@@ -305,10 +305,16 @@ pub(super) fn spell_repeat_echo_chances(db: &ModDb, cfg: &CalcConfig) -> (f64, f
         .skill_type_table
         .from_name("Instant")
         .is_some_and(|instant| cfg.skill_types_intersect(instant));
+    let is_inbuilt_trigger = cfg
+        .skill_type_table
+        .from_name("InbuiltTrigger")
+        .is_some_and(|kind| cfg.skill_types_intersect(kind));
     let can_repeat = !db.flag(cfg, "CannotRepeat")
         && !is_channel
         && !is_instant
-        && !cfg.skill_types_intersect(SkillTypes::TRIGGERED);
+        && !cfg.skill_types_intersect(SkillTypes::TRIGGERED)
+        && !is_inbuilt_trigger
+        && !db.flag(cfg, "SkillIsTriggered");
     let repeat = if can_repeat {
         db.sum_by_name(ModType::Base, cfg, &["ExtraSpellRepeatChance"])
             .clamp(0.0, 100.0)
@@ -335,5 +341,75 @@ pub(super) fn barrage_repeats(db: &ModDb, cfg: &CalcConfig) -> f64 {
         db.sum_by_name(ModType::Base, cfg, &["BarrageRepeats"])
     } else {
         0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Modifier;
+    use pobr_data::catalog::skill_types::ActiveSkillTypeDef;
+    use pobr_data::skill::SkillTypeTable;
+
+    #[test]
+    fn spell_repeat_excludes_skill_is_triggered_and_inbuilt_trigger() {
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("ExtraSpellRepeatChance", ModType::Base, 40.0),
+            Modifier::number("CascadableSpellEchoChance", ModType::Base, 25.0),
+        ]);
+        let rows: Vec<_> = ["Channel", "Triggered", "InbuiltTrigger", "Instant"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| ActiveSkillTypeDef {
+                id: id.into(),
+                index: i as u32 + 1,
+            })
+            .collect();
+        let table = SkillTypeTable::new(&rows).unwrap();
+        let inbuilt = table.from_name("InbuiltTrigger").unwrap();
+        let instant = table.from_name("Instant").unwrap();
+
+        let mut base_cfg = CalcConfig::spell();
+        base_cfg.skill_type_table = table;
+
+        // Normal self-cast spell gets both repeat and echo.
+        assert_eq!(spell_repeat_echo_chances(&db, &base_cfg), (40.0, 25.0));
+
+        // InbuiltTrigger suppresses repeat while keeping echo.
+        let mut inbuilt_cfg = base_cfg.clone();
+        inbuilt_cfg.skill_types |= inbuilt;
+        assert_eq!(spell_repeat_echo_chances(&db, &inbuilt_cfg), (0.0, 25.0));
+
+        // SkillTypes::TRIGGERED suppresses repeat.
+        let mut triggered_cfg = base_cfg.clone();
+        triggered_cfg.skill_types |= SkillTypes::TRIGGERED;
+        assert_eq!(spell_repeat_echo_chances(&db, &triggered_cfg), (0.0, 25.0));
+
+        // Instant suppresses repeat.
+        let mut instant_cfg = base_cfg.clone();
+        instant_cfg.skill_types |= instant;
+        assert_eq!(spell_repeat_echo_chances(&db, &instant_cfg), (0.0, 25.0));
+
+        // Channel suppresses both repeat and echo.
+        let mut channel_cfg = base_cfg.clone();
+        channel_cfg.skill_types |= SkillTypes::CHANNEL;
+        assert_eq!(spell_repeat_echo_chances(&db, &channel_cfg), (0.0, 0.0));
+
+        // ModDb `SkillIsTriggered` flag suppresses repeat while keeping echo.
+        let mut flagged_db = db.clone();
+        flagged_db.add_mod(Modifier::flag("SkillIsTriggered"));
+        assert_eq!(
+            spell_repeat_echo_chances(&flagged_db, &base_cfg),
+            (0.0, 25.0)
+        );
+
+        // `CannotRepeat` suppresses repeat.
+        let mut cannot_db = db;
+        cannot_db.add_mod(Modifier::flag("CannotRepeat"));
+        assert_eq!(
+            spell_repeat_echo_chances(&cannot_db, &base_cfg),
+            (0.0, 25.0)
+        );
     }
 }

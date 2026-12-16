@@ -266,13 +266,14 @@ class Sources:
             self.records[f"jewel_family:{ident}:attribute"] = (ident, family.get("attribute_additions") or [])
 
     def name(self, source):
-        return self.records.get(source, (source.partition(":")[2], []))[0]
+        fallback = source.partition(":")[2]
+        return self.records.get(source, (fallback, []))[0] or fallback
 
     def describe(self, source):
         kind, _, ident = source.partition(":")
         name, lines = self.records.get(source, (ident, []))
-        result = {"source": source, "name": name, "lines": list(lines)}
-        if kind in ("unique", "passive", "jewel_node"):
+        result = {"source": source, "name": name or ident, "lines": list(lines)}
+        if kind in ("unique", "passive", "jewel_node") and isinstance(name, str) and name:
             result["poe2db_guess"] = "https://poe2db.tw/us/" + quote(name.replace(" ", "_"), safe="_'")
         if kind in ("stat", "compound"):
             scope, _, stat = ident.partition(":")

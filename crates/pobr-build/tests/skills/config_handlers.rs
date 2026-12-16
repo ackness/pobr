@@ -104,24 +104,28 @@ fn frostfire_uses_explicit_freezes_for_one_ignite_only() {
     assert!(modern_options.iter().any(|r| r["var"] == INPUT));
     assert!(!old_options.iter().any(|r| r["var"] == INPUT));
 
-    let snapshot = modern.skill_stat_sets.get_mut(SUPPORT).unwrap();
-    // Pin the historical compatibility layout independently of future data packs.
-    snapshot.sets.truncate(1);
-    let set = &mut snapshot.sets[0];
-    set.levels.clear();
-    set.constant_stats = [
-        ("ignite_effect_+%_final_against_frozen_enemies", 50.0),
-        (
-            "support_frostfire_ignite_effect_+%_final_vs_frozen_unique_enemies",
-            25.0,
-        ),
-    ]
-    .map(|(stat, value)| SkillDamageStat {
-        stat: stat.into(),
-        value,
-    })
-    .into();
-    set.implicit_stats = vec!["never_freeze".into(), "remove_freeze_on_ignite".into()];
+    let snapshot = modern.skill_stat_sets.get(SUPPORT).unwrap();
+    let set = &snapshot.sets[0];
+    assert!(
+        set.constant_stats.iter().any(|row| {
+            row.stat == "ignite_effect_+%_final_against_frozen_enemies"
+                && (row.value - 25.0).abs() < 1e-9
+        }),
+        "expected native 1.0 base frozen ignite stat on {SUPPORT}"
+    );
+    assert!(
+        set.constant_stats.iter().any(|row| {
+            row.stat == "support_frostfire_ignite_effect_+%_final_per_freeze_consumption"
+                && (row.value - 25.0).abs() < 1e-9
+        }),
+        "expected native 1.0 per-freeze-consumption stat on {SUPPORT}"
+    );
+    assert!(set.implicit_stats.iter().any(|s| s == "never_freeze"));
+    assert!(
+        set.implicit_stats
+            .iter()
+            .any(|s| s == "consume_all_freeze_on_ignite")
+    );
 
     let run = |data: &BuildData, skill: &str, supported, frozen, effective, enemy, count: &str| {
         let count = if count.is_empty() {
@@ -159,7 +163,13 @@ Implicits: 0
     let armor_breaker = "ArmourBreakerPlayer";
     let compare = |base: &OutputTable, changed: &OutputTable, factor: f64| {
         assert!(base.ignite_dps > 0.0);
-        assert!((changed.ignite_dps / base.ignite_dps - factor).abs() < 1e-6);
+        assert!(
+            (changed.ignite_dps / base.ignite_dps - factor).abs() < 1e-6,
+            "expected ignite factor {factor}, got {} (base={}, changed={})",
+            changed.ignite_dps / base.ignite_dps,
+            base.ignite_dps,
+            changed.ignite_dps
+        );
         assert_eq!(changed.total_hit_avg, base.total_hit_avg);
         assert_eq!(changed.poison_dps, base.poison_dps);
         assert_eq!(changed.bleed_dps, base.bleed_dps);
@@ -213,21 +223,75 @@ Implicits: 0
     let ignored = run(&old, armor_breaker, true, true, true, "None", six);
     compare(legacy.output(), ignored.output(), 1.0);
 
-    // A changed layout follows mapped data alone; the previous bonuses cannot stack.
+    // Native 1.0 layout reports zero unsupported limits, applies CannotFreeze,
+    // and exposes `frostfireFreezesConsumed` via `FrostfireIgniteBonusUnits`.
+    let active_build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{armor_breaker}" level="20" enabled="true"/><Gem skillId="{SUPPORT}" level="1" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wooden Club
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config><Input name="enemyIsBoss" string="None"/><Input name="conditionEnemyFrozen" boolean="true"/><Input name="{INPUT}" number="1"/></Config>
+</PathOfBuilding2>"#)).unwrap();
+    let diag = pobr_build::diagnose(
+        &active_build,
+        &modern,
+        &DataOrchestratorOptions {
+            mode_effective: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        diag.session.unsupported_modifier_texts().is_empty(),
+        "native 1.0 Frostfire must not emit unsupported limits: {:?}",
+        diag.session.unsupported_modifier_texts()
+    );
+    assert!(diag.session.has_flag("CannotFreeze"));
+    let ctx = pobr_build::api::config_context::collect(&active_build, &modern, &diag.session);
+    assert_eq!(
+        ctx.predicates["if_mult"]["FrostfireIgniteBonusUnits"],
+        Some(true)
+    );
+
+    // Native rules follow the actual game-data values rather than hardcoded 25%,
+    // and compose cleanly with additional mapped Ignite modifiers.
+    for row in &mut modern.skill_stat_sets.get_mut(SUPPORT).unwrap().sets[0].constant_stats {
+        if matches!(
+            row.stat.as_str(),
+            "ignite_effect_+%_final_against_frozen_enemies"
+                | "support_frostfire_ignite_effect_+%_final_per_freeze_consumption"
+        ) {
+            row.value = 30.0;
+        }
+    }
+    let scaled_one = run(
+        &modern,
+        armor_breaker,
+        true,
+        true,
+        true,
+        "None",
+        r#"number="1""#,
+    );
+    compare(baseline.output(), scaled_one.output(), 1.60);
     modern.skill_stat_sets.get_mut(SUPPORT).unwrap().sets[0]
         .constant_stats
         .push(SkillDamageStat {
             stat: "active_skill_ignite_effect_+%_final".into(),
             value: 40.0,
         });
-    let changed = run(&modern, armor_breaker, true, true, true, "None", six);
-    compare(baseline.output(), changed.output(), 1.40);
-    assert!(
-        changed
-            .unsupported_modifier_texts()
-            .iter()
-            .any(|line| line.contains("unrecognized Frostfire stat layout"))
+    let composed = run(
+        &modern,
+        armor_breaker,
+        true,
+        true,
+        true,
+        "None",
+        r#"number="1""#,
     );
+    compare(baseline.output(), composed.output(), 1.60 * 1.40);
 }
 
 #[test]
@@ -1835,4 +1899,216 @@ Makeshift Crossbow
         many_out.total_hit_avg,
         zero_out.total_hit_avg
     );
+}
+
+#[test]
+fn config_context_exposes_1_0_flag_and_read_gate_options_without_pre_enabling_them() {
+    use pobr_build::api::config_context::{self, ConfigContext};
+    use pobr_build::{BuildData, DataOrchestratorOptions, diagnose, parse_build};
+    use pobr_gamedata::{GameData, data_version, repo_data_root};
+
+    let data = crate::test_data();
+    let game = GameData::new(repo_data_root().join(data_version()));
+    let ui_rows = game.effective_config_rows().expect("effective_config_rows");
+
+    // Mirror web/src/lib/configVisibility.ts `configApplicability`:
+    // alternatives within a predicate family are OR; separate families are AND.
+    let applicability = |data: &BuildData, ctx: &ConfigContext, var: &str| -> &'static str {
+        let option = data
+            .config_catalog
+            .as_ref()
+            .expect("config catalog loaded")
+            .options
+            .iter()
+            .find(|option| option.var == var)
+            .unwrap_or_else(|| panic!("missing catalog option {var}"));
+        let visibility = serde_json::to_value(&option.visibility).expect("visibility serializes");
+        let ui_row = ui_rows
+            .iter()
+            .find(|row| row["var"] == var)
+            .unwrap_or_else(|| panic!("missing effective_config_rows entry for {var}"));
+        assert_eq!(
+            ui_row["visibility"], visibility,
+            "UI effective_config_rows visibility drifted from calculation catalog for {var}"
+        );
+        let mut unknown = false;
+        for (family, args) in visibility.as_object().expect("visibility object") {
+            let args = args.as_array().expect("visibility list");
+            if args.is_empty() {
+                continue;
+            }
+            let mut any_true = false;
+            let mut any_unknown = false;
+            for arg in args.iter().filter_map(|v| v.as_str()) {
+                match ctx
+                    .predicates
+                    .get(family)
+                    .and_then(|map| map.get(arg))
+                    .copied()
+                    .flatten()
+                {
+                    Some(true) => any_true = true,
+                    Some(false) => {}
+                    None => any_unknown = true,
+                }
+            }
+            if any_true {
+                continue;
+            }
+            if any_unknown {
+                unknown = true;
+            } else {
+                return "not_applicable";
+            }
+        }
+        if unknown { "unknown" } else { "applicable" }
+    };
+
+    let base_xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items/>
+<Config/>
+</PathOfBuilding2>"#;
+
+    let companion_xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills>
+  <Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill>
+  <Skill enabled="true"><Gem skillId="WolfPackPlayer" level="19" enabled="true"/></Skill>
+</Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Ultimate Life Flask
+Implicits: 0
+</Item>
+  <ItemSet id="1"><Slot name="Flask 1" itemId="1" active="false"/></ItemSet>
+</Items>
+<Config/>
+</PathOfBuilding2>"#;
+
+    let collect_context = |xml: &str, mods: &[&str]| -> (ConfigContext, usize) {
+        let build = parse_build(xml).expect("parse visibility build");
+        let mut opts = DataOrchestratorOptions::against_reference_enemy();
+        opts.extra_modifier_texts = mods.iter().map(|s| (*s).to_owned()).collect();
+        let diag = diagnose(&build, data, &opts).expect("diagnose");
+        let ctx = config_context::collect(&build, data, &diag.session);
+        (ctx, diag.session.output().minions.len())
+    };
+
+    // Baseline build without any of these modifiers: all tested options must be not_applicable.
+    let (plain_ctx, plain_minions) = collect_context(base_xml, &[]);
+    assert_eq!(plain_minions, 0);
+
+    // Every 1.0 option from M2 (all 9 options + multi-modifier alternatives),
+    // Sands of Time (if_cond -> if_flag), and Abyssal Wasting (enemy mod + ReadGate rider).
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "multiplierDruidicProwess",
+            base_xml,
+            &["Gain 1 Druidic Prowess for every 20 total Rage spent"],
+        ),
+        (
+            "timeSinceEnemyArmourBreak",
+            base_xml,
+            &["Enemies you Fully Armour Break are Maimed"],
+        ),
+        (
+            "timeSinceEnemyArmourBreak",
+            base_xml,
+            &["Enemies you Fully Armour Break cannot Regenerate Life"],
+        ),
+        (
+            "conditionEnemyIgnitedByYou",
+            base_xml,
+            &["Withered does not expire on Enemies Ignited by you"],
+        ),
+        (
+            "conditionSelectedTotemSummonedRecently",
+            base_xml,
+            &["Your Totems cannot die if they have been Summoned Recently"],
+        ),
+        (
+            "conditionCompanionReachedLowLife",
+            companion_xml,
+            &["Your Companions use your Life Flasks when reaching Low Life"],
+        ),
+        (
+            "companionLifeFlaskCharges",
+            companion_xml,
+            &["Your Companions use your Life Flasks when reaching Low Life"],
+        ),
+        (
+            "conditionEnemyParalysedByNeurotoxin",
+            base_xml,
+            &["Chaos area damage dealt when Extracting Impales inflicts Neurotoxin"],
+        ),
+        (
+            "conditionSelectedOfferingCreatedRecently",
+            base_xml,
+            &["Offerings cannot be damaged if they have been created Recently"],
+        ),
+        (
+            "powerChargeMaximumElapsedSeconds",
+            base_xml,
+            &["Lose all Power Charges on reaching maximum Power Charges"],
+        ),
+        (
+            "powerChargeMaximumElapsedSeconds",
+            base_xml,
+            &["Shocks you when you reach maximum Power Charges"],
+        ),
+        (
+            "multiplierSandsOfTimeSkillSpeed",
+            base_xml,
+            &["Grants Sands of Time"],
+        ),
+        (
+            "multiplierSandsOfTimeAreaOfEffect",
+            base_xml,
+            &["Grants Sands of Time"],
+        ),
+        (
+            "timeSinceAbyssalWasting",
+            base_xml,
+            &["Inflict Abyssal Wasting on Hit"],
+        ),
+        (
+            "timeSinceAbyssalWasting",
+            base_xml,
+            &["Abyssal Wasting also applies -15% to Fire Resistance"],
+        ),
+    ];
+
+    for &(var, xml, mods) in cases {
+        assert_eq!(
+            applicability(data, &plain_ctx, var),
+            "not_applicable",
+            "{var} must be not_applicable without its modifier"
+        );
+        let (with_mod_ctx, _) = collect_context(xml, mods);
+        assert_eq!(
+            applicability(data, &with_mod_ctx, var),
+            "applicable",
+            "{var} must be applicable when the build grants {mods:?} without pre-enabling the option"
+        );
+    }
+
+    // Companion build without Emergency Aid still has active minions, yet absent player-only
+    // companion flask flags must remain not_applicable rather than degrading to unknown.
+    let (companion_plain_ctx, companion_minions) = collect_context(companion_xml, &[]);
+    assert!(
+        companion_minions > 0,
+        "expected Companion build to model active minions"
+    );
+    for var in [
+        "conditionCompanionReachedLowLife",
+        "companionLifeFlaskCharges",
+    ] {
+        assert_eq!(
+            applicability(data, &companion_plain_ctx, var),
+            "not_applicable",
+            "{var} must stay not_applicable on a Companion build without Emergency Aid"
+        );
+    }
 }

@@ -13,6 +13,7 @@ import { formatApiError } from '../../api/error';
 import { isUnsupportedTreeVersion } from '../../api/import';
 import type { SocketGroupInput } from '../../api/types';
 import { compareBuilds, comparisonGemForm, hasComparisonSource, isPercentageStat, defaultCompareSides, configDifferences, copySection, formatComparisonDelta, itemDifferences, skillDifferences, weaponDifferences, type ConfigBasis, type CopySection } from '../../lib/compare';
+import { formatWeaponSetRestriction, hasThirdWeaponSet } from '../../lib/weaponSets';
 import { bindT, slotLabel, statCategoryLabel, statNameLabel, t, type Lang } from '../../lib/i18n';
 import { activeSkillEffects } from '../../lib/skillSelection';
 import { skillDisplayName } from '../../lib/skillNames';
@@ -137,12 +138,14 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
     return { list: [...ordered, ...extra.values()], appended: new Set([...extra.values()].flatMap(section => section.rows.map(row => row.id))) };
   }, [value, lang]);
   const absent = tt('compare.notSet');
+  const hasThirdCompare = Boolean((a && hasThirdWeaponSet(a.saved.state)) || (b && hasThirdWeaponSet(b.saved.state)));
   const skill = (group: SocketGroupInput | undefined, main: boolean, other: SocketGroupInput | undefined) => {
     if (!group) return <p>{absent}</p>;
     const effect = activeSkillEffects(group, catalog)[(group.main_active_skill ?? 1) - 1];
+    const weapon = formatWeaponSetRestriction(group, hasThirdCompare, tt('compare.weaponSet'), tt('weapons.none'));
     return <>
       <p>{main && <strong>{tt('sidebar.mainSkill')} · </strong>}{tt(group.enabled ? 'compare.enabled' : 'compare.disabled')}
-        {group.weapon_set && <> · {tt('compare.weaponSet')} {group.weapon_set}</>}</p>
+        {weapon && <> · {weapon}</>}</p>
       <ul>{group.gems.map((gem, index) => {
         const otherGem = other?.gems[index]?.skill_id === gem.skill_id ? other.gems[index] : other?.gems.find(value => value.skill_id === gem.skill_id);
         const form = comparisonGemForm(gem, otherGem, catalog, lang, effect?.gemIndex === index ? effect.skillId : gem.skill_id);

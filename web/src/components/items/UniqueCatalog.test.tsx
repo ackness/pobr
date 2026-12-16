@@ -139,3 +139,21 @@ it('preserves an explicit catalogue slot filter during slot inspection', async (
   expect(html).toContain('Example Bow');
   expect(html).toContain('Example Ring');
 });
+
+it('includes imported uniques equipped in weaponSwap.third_items', async () => {
+  const text = 'Rarity: UNIQUE\nAegis Aurora\nDeified Crest Shield\nLevelReq: 65\nImplicits: 0\n+18% to all Elemental Resistances';
+  session.weaponSwap = {
+    active: 1,
+    alternate_items: [],
+    third_items: [{ slot: 'weapon2', text }],
+    exclusive_nodes: [[], []],
+    third_exclusive_nodes: [],
+  };
+  try {
+    render('weapon2');
+    await vi.waitFor(() => expect(render('weapon2')).toContain('Aegis Aurora'));
+    expect(render('weapon2')).toContain('From your build or library');
+  } finally {
+    session.weaponSwap = undefined;
+  }
+});

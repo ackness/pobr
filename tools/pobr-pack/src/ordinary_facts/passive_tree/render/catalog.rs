@@ -98,20 +98,11 @@ impl Renderer<'_> {
             let (numeric, lookups) = split_handlers(handlers, ids.len(), &self.lookups)?;
             number::apply(&mut numbers, &numeric)?;
             validate_lookup_formats(&numbers, &lookups)?;
-            let text = placeholders(
+            let text = normalize_catalog_template(
                 branch["template_raw"]
                     .as_str()
                     .ok_or("missing CSD template")?,
-                |i, format| {
-                    if i >= ids.len() {
-                        return Err("CSD placeholder out of bounds".into());
-                    }
-                    match format {
-                        "" => Ok(format!("{{{i}}}")),
-                        "d" | "+d" | "-d" => Ok(format!("{{{i}:{format}}}")),
-                        _ => Err(format!("unsupported CSD placeholder format {format}")),
-                    }
-                },
+                ids.len(),
             )?;
             let template = pobr_data::text::strip_display_markup(&text.replace("\\n", "\n"));
             if template.trim().is_empty() {
@@ -171,4 +162,95 @@ fn parse_condition(token: &str) -> Result<StatCondition, String> {
         out.max = Some(v);
     }
     Ok(out)
+}
+
+/// Validate and normalize catalog template placeholders while preserving escaped
+/// literal braces (`{{` / `}}`) so downstream template consumers (such as
+/// `representative()`) do not re-parse literal braces as placeholder syntax.
+fn normalize_catalog_template(text: &str, id_count: usize) -> Result<String, String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut next_index = 0usize;
+    while !rest.is_empty() {
+        if let Some(tail) = rest.strip_prefix("{{") {
+            out.push_str("{{");
+            rest = tail;
+            continue;
+        }
+        if let Some(tail) = rest.strip_prefix("}}") {
+            out.push_str("}}");
+            rest = tail;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix('{') {
+            let (token, tail) = after.split_once('}').ok_or("unclosed CSD placeholder")?;
+            let (index, format) = token.split_once(':').unwrap_or((token, ""));
+            let index = if index.is_empty() {
+                next_index
+            } else {
+                index
+                    .parse::<usize>()
+                    .map_err(|_| "invalid CSD placeholder index")?
+            };
+            next_index = index
+                .checked_add(1)
+                .ok_or("CSD placeholder index overflow")?;
+            if index >= id_count {
+                return Err("CSD placeholder out of bounds".into());
+            }
+            match format {
+                "" => out.push_str(&format!("{{{index}}}")),
+                "d" | "+d" | "-d" => out.push_str(&format!("{{{index}:{format}}}")),
+                _ => return Err(format!("unsupported CSD placeholder format {format}")),
+            }
+            rest = tail;
+        } else {
+            let ch = rest.chars().next().ok_or("empty template suffix")?;
+            if ch == '}' {
+                return Err("unmatched CSD brace".into());
+            }
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    Ok(out.replace("%%", "%"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_preserves_escaped_literal_braces_for_representative_rendering() {
+        let scope = SCOPES[1];
+        let document = json!({"files": {scope: {"path": scope, "records": [{
+            "kind": "description",
+            "ids": ["literal_brace_stat"],
+            "raw_slice_sha256": "a".repeat(64),
+            "groups": [{"language_origin": "implicit-default", "declared_language": null, "branches": [{
+                "condition_tokens_raw": ["#"],
+                "restrictions_raw": [],
+                "template_syntax_diagnostics": [],
+                "quantifiers_lexical": [],
+                "quantifier_tokens_raw": [],
+                "template_raw": "{{tag}} {:+d}%% literal {{0}}"
+            }]}]
+        }]}}});
+        let renderer = Renderer::global(&document).unwrap();
+        let (descriptor, _) = renderer.catalog("literal_brace_stat").unwrap();
+        assert_eq!(
+            descriptor.branches[0].template,
+            "{{tag}} {0:+d}% literal {{0}}"
+        );
+        let rep = representative(&descriptor.branches[0].template, 1).unwrap();
+        assert_eq!(rep, "{tag} +1% literal {0}");
+    }
+
+    #[test]
+    fn normalize_catalog_template_rejects_malformed_or_oob_placeholders() {
+        assert!(normalize_catalog_template("{1}", 1).is_err());
+        assert!(normalize_catalog_template("{0", 1).is_err());
+        assert!(normalize_catalog_template("{0} }", 1).is_err());
+        assert!(normalize_catalog_template("{0:f}", 1).is_err());
+    }
 }

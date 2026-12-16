@@ -258,6 +258,10 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     }
 
     super::env_finalize::resolve_unholy_might_magnitude(env);
+    // Refresh after env_finalize, charges, and resource snapshots so flask,
+    // aura, buff, and conditional CullPercent INC sources (and direct perform)
+    // reach IncreasedCullingStrikeThreshold consumers before offence runs.
+    super::session::preparation::bridge_culling_strike_threshold(env);
 
     // Growing Peril counts full positive points after the player's resistance
     // cap. Use the same resistance as the defence panel, before skill damage.
@@ -2342,24 +2346,30 @@ pub(super) fn external_event_rate(db: &ModDb, cfg: &CalcConfig) -> super::trigge
         0.0,
         cfg.constants.game().server_tick_seconds,
     );
-    let interval_cap = base("TriggerRateCapOverride");
+    let interval_cap = base("TriggerRateCapOverride").max(0.0);
     if interval_cap > 0.0 {
         result.trigger_rate_cap = interval_cap;
     }
-    let moving = base("PressureMovingFraction");
+    let raw_moving = base("PressureMovingFraction");
+    let moving = if raw_moving.is_finite() {
+        raw_moving.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let source = if moving > 0.0 {
         // UniqueMountainsWake1: 250 ms stationary per stack, 200 ms moving
         // per use. Assume short alternating phases with no waste at 15 stacks.
-        (moving * interval_cap).min((1.0 - moving) * base("CrushingPressurePerSecond"))
+        let pressure_rate = base("CrushingPressurePerSecond").max(0.0);
+        (moving * interval_cap).min((1.0 - moving) * pressure_rate)
     } else {
-        base("TriggerSourceRate")
+        base("TriggerSourceRate").max(0.0)
     };
     result.skill_trigger_rate = if result.trigger_rate_cap > 0.0 {
         source.min(result.trigger_rate_cap)
     } else {
         source
     };
-    result.skill_trigger_rate = round(result.skill_trigger_rate);
+    result.skill_trigger_rate = round(result.skill_trigger_rate.max(0.0));
     result
 }
 
@@ -3701,4 +3711,106 @@ fn fill_resource_cost_rates(env: &mut Env) {
         _,
         out.ward_percent_per_second_cost,
     ] = percent_per_second;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ModTag;
+    use crate::calc::{Actor, ActorBaseStats};
+
+    #[test]
+    fn perform_refreshes_culling_strike_threshold_after_env_finalize() {
+        let mut env = Env::new(Actor::new(
+            80,
+            ActorBaseStats {
+                hit_min: 100.0,
+                hit_max: 100.0,
+                action_rate: 1.0,
+                ..Default::default()
+            },
+        ));
+        env.cfg = CalcConfig::spell()
+            .with_mode_combat(true)
+            .with_mode_effective(true);
+        // Active flask grants +25% CullPercent INC and sets UsingFlask;
+        // Stage 7 ShockOverride sets EnemyShocked which gates another +25% CullPercent INC.
+        let flask_mods = vec![Modifier::number("CullPercent", ModType::Inc, 25.0)];
+        env.player.mod_db.add_list([
+            Modifier::new(
+                super::super::constants::FLASK_BUFF_LIST_NAME,
+                ModType::List,
+                ModValue::NestedMods(flask_mods),
+            )
+            .with_source("Flask 1"),
+            Modifier::number("ShockOverride", ModType::Base, 20.0),
+            Modifier::number("CullPercent", ModType::Inc, 25.0)
+                .with_tag(ModTag::condition("EnemyShocked", false)),
+            Modifier::number("CriticalStrikeMultiplier", ModType::Inc, 1.0).with_tag(
+                ModTag::multiplier("IncreasedCullingStrikeThreshold", 5.0, None),
+            ),
+        ]);
+
+        perform(&mut env).unwrap();
+        assert_eq!(env.cfg.multiplier("IncreasedCullingStrikeThreshold"), 50.0);
+        // Base 2.0 crit mult + 10% (50 / 5 * 1%) = 2.1.
+        assert!((env.player.output.crit_multiplier - 2.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn external_event_rate_clamps_moving_fraction_and_negative_rates() {
+        let cfg = CalcConfig::default();
+
+        // Moving fraction > 1.0 must clamp to 1.0 (0.0 rate, never negative).
+        let mut over_one = ModDb::new();
+        over_one.add_list([
+            Modifier::number("TriggerRateCapOverride", ModType::Base, 5.0),
+            Modifier::number("PressureMovingFraction", ModType::Base, 1.5),
+            Modifier::number("CrushingPressurePerSecond", ModType::Base, 4.0),
+        ]);
+        assert_eq!(external_event_rate(&over_one, &cfg).skill_trigger_rate, 0.0);
+
+        // Negative CrushingPressurePerSecond must not produce a negative trigger rate.
+        let mut neg_pressure = ModDb::new();
+        neg_pressure.add_list([
+            Modifier::number("TriggerRateCapOverride", ModType::Base, 5.0),
+            Modifier::number("PressureMovingFraction", ModType::Base, 0.5),
+            Modifier::number("CrushingPressurePerSecond", ModType::Base, -4.0),
+        ]);
+        assert_eq!(
+            external_event_rate(&neg_pressure, &cfg).skill_trigger_rate,
+            0.0
+        );
+
+        // Negative TriggerSourceRate must clamp to 0.0.
+        let mut neg_source = ModDb::new();
+        neg_source.add_mod(Modifier::number("TriggerSourceRate", ModType::Base, -3.0));
+        assert_eq!(
+            external_event_rate(&neg_source, &cfg).skill_trigger_rate,
+            0.0
+        );
+
+        // Negative or NaN PressureMovingFraction falls back to TriggerSourceRate >= 0.
+        for bad_moving in [-0.5, f64::NAN] {
+            let mut db = ModDb::new();
+            db.add_list([
+                Modifier::number("PressureMovingFraction", ModType::Base, bad_moving),
+                Modifier::number("TriggerSourceRate", ModType::Base, 2.5),
+            ]);
+            assert_eq!(
+                external_event_rate(&db, &cfg).skill_trigger_rate,
+                2.5,
+                "bad_moving={bad_moving:?}"
+            );
+        }
+
+        // Valid moving fraction within [0, 1] preserves exact alternating rate.
+        let mut normal = ModDb::new();
+        normal.add_list([
+            Modifier::number("TriggerRateCapOverride", ModType::Base, 5.0),
+            Modifier::number("PressureMovingFraction", ModType::Base, 0.5),
+            Modifier::number("CrushingPressurePerSecond", ModType::Base, 4.0),
+        ]);
+        assert_eq!(external_event_rate(&normal, &cfg).skill_trigger_rate, 2.0);
+    }
 }

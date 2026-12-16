@@ -1,4 +1,5 @@
 import { charmSlotCap, DOLL_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
+import { allEquippedItems } from '../../lib/weaponSets';
 import { normalizedSearchFields } from '../../lib/searchMatch';
 import { useEntryTranslations, useSearchAliases } from '../../hooks/useSearchAliases';
 import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
@@ -53,7 +54,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   }, [jewelsOnly]);
   const data = useMemo(() => {
     if (!source) return null;
-    const texts = [...session.items, ...(session.weaponSwap?.alternate_items ?? []),
+    const texts = [...allEquippedItems(session),
       ...(session.flasks ?? []), ...(session.limbs ?? []), ...(session.jewels ?? []),
       ...(session.library?.items ?? [])].map(item => item.text);
     const entries = [...importedUniques(texts, source.game, jewelsOnly), ...source.entries];

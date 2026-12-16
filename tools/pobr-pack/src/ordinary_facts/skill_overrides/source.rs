@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::super::skill_stat_map::policy::identity;
+use super::policy::identity;
 use crate::facts::reader::{Tables, VerifiedFacts};
 
 pub(super) struct Facts {

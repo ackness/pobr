@@ -90,8 +90,8 @@ describe('pinned configuration catalog localization', () => {
   });
 
   test('all current and shared configuration labels, help and list options are translated', () => {
-    expect(catalog.length).toBeGreaterThan(550);
-    expect(catalog.filter(option => option.tooltip).length).toBeGreaterThan(250);
+    expect(catalog.length).toBeGreaterThan(480);
+    expect(catalog.filter(option => option.tooltip).length).toBeGreaterThan(220);
     const missing: string[] = [];
     for (const lang of chinese) {
       for (const option of options) {

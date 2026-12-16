@@ -92,6 +92,7 @@ pub(super) fn check_columns(input: &VerifiedFacts) -> Result<(), String> {
     for (table, field, array, target) in [
         ("MonsterVarieties", "MonsterType", false, "MonsterTypes"),
         ("MonsterVarieties", "Tags", true, "Tags"),
+        ("MonsterVarieties", "GrantedEffects", true, "GrantedEffects"),
         (
             "MonsterTypes",
             "MonsterResistances",
@@ -263,18 +264,9 @@ pub(super) fn project(tables: &Tables<'_>, variety_row: usize) -> Result<Project
 
 /// The catalog selects actors; this source list selects their actual ordered skills.
 pub(super) fn skills(
-    input: &VerifiedFacts,
     tables: &Tables<'_>,
     variety_row: usize,
 ) -> Result<(Vec<String>, Vec<Value>), String> {
-    column(
-        input,
-        "MonsterVarieties",
-        "GrantedEffects",
-        "foreignrow",
-        true,
-        Some("GrantedEffects"),
-    )?;
     let variety = tables.row("MonsterVarieties", variety_row)?;
     let mut ids = Vec::new();
     let mut occurrences = Vec::new();

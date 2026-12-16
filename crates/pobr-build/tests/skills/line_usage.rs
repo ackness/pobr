@@ -598,7 +598,7 @@ fn every_line_says_what_became_of_it() {
             "+1 to Level of all Spell Skills",
             "Adds 5 to 10 Physical Damage to Attacks",
             "16% increased Rarity of Items found",
-            "Targets affected by Abyssal Wasting you inflict are Hindered",
+            "Abyssal Wasting you inflict also prevents targets from inflicting Elemental Ailments",
             "+1 to Level of all Minion Skills",
             "Minions deal 10% increased Damage",
         ],
@@ -683,12 +683,12 @@ fn every_line_says_what_became_of_it() {
         "5% increased Experience Gain",
     );
     assert_eq!(experience.status, LineStatus::NoEffect);
-    let hindered = line(
+    let unmodelled = line(
         &ledger,
         "item.amulet.explicit",
-        "Targets affected by Abyssal Wasting you inflict are Hindered",
+        "Abyssal Wasting you inflict also prevents targets from inflicting Elemental Ailments",
     );
-    assert_eq!(hindered.status, LineStatus::Unmodelled);
+    assert_eq!(unmodelled.status, LineStatus::Unmodelled);
 
     // No rule parses it: listed with its exact source, and among the unparsed.
     let unknown = "Wields a feather that sings at dawn";
@@ -992,6 +992,31 @@ Implicits: 1
             "WitheredInfiniteDuration" => "Withered you inflict has infinite Duration",
             "WitheredPreservedByIgnite" => "Withered does not expire on Enemies Ignited by you",
             "AbyssalWastingInfiniteDuration" => "Abyssal Wasting you inflict has Infinite Duration",
+            "AbyssalWastingFireResistance" => {
+                "Abyssal Wasting also applies -15% to Fire Resistance"
+            }
+            "AbyssalWastingColdResistance" => {
+                "Abyssal Wasting also applies -15% to Cold Resistance"
+            }
+            "AbyssalWastingLightningResistance" => {
+                "Abyssal Wasting also applies -15% to Lightning Resistance"
+            }
+            "AbyssalWastingExplodeChance" => {
+                "Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage"
+            }
+            "AbyssalWastingPreventsCrits" => {
+                "Abyssal Wasting you inflict also prevents targets from dealing Critical Hits"
+            }
+            "AbyssalWastingHinders" => {
+                "Targets affected by Abyssal Wasting you inflict are Hindered"
+            }
+            "AbyssalWastingBlinds" => "Targets affected by Abyssal Wasting you inflict are Blinded",
+            "AbyssalWastingDebilitates" => {
+                "Targets affected by Abyssal Wasting you inflict are Debilitated"
+            }
+            "AbyssalWastingDoubleEnemyPower" => {
+                "Targets affected by Abyssal Wasting in your Presence have double Power"
+            }
             "WeaponIgniteSpreadDelay" => {
                 "Ignites inflicted with this Weapon Spread to other\nEnemies that stay within 2 metres for 0.5 seconds"
             }
@@ -1366,6 +1391,19 @@ Implicits: 0
                         } else {
                             r#"<Config><Input name="conditionEnemyArmourBroken" boolean="true"/></Config>"#.to_string()
                         }
+                    } else if option == "timeSinceAbyssalWasting" {
+                        if active {
+                            let presence = if name == "AbyssalWastingDoubleEnemyPower" {
+                                r#"<Input name="conditionEnemyInPresence" boolean="true"/>"#
+                            } else {
+                                ""
+                            };
+                            format!(
+                                r#"<Config><Input name="timeSinceAbyssalWasting" number="2"/>{presence}</Config>"#
+                            )
+                        } else {
+                            String::new()
+                        }
                     } else if option == "multiplierMinionsInPresence" {
                         String::new()
                     } else if option == "multiplierImpalesOnEnemy" {
@@ -1556,11 +1594,11 @@ Implicits: 0
             let mut options = DataOrchestratorOptions {
                 mode_effective: name.starts_with("ArmourBreak")
                     || name.starts_with("ArmourDefenseAgainst")
+                    || name.starts_with("AbyssalWasting")
                     || matches!(
                         name,
                         "WitheredInfiniteDuration"
                             | "WitheredPreservedByIgnite"
-                            | "AbyssalWastingInfiniteDuration"
                             | "WeaponIgniteSpreadDelay"
                             | "IgniteSpreadDelay"
                             | "IgniteFasterAffectsSpread"
@@ -1594,7 +1632,7 @@ Implicits: 0
                     .extra_modifier_texts
                     .push("25% chance to inflict Withered for 2 seconds on Hit".into());
             }
-            if active && name == "AbyssalWastingInfiniteDuration" {
+            if active && name.starts_with("AbyssalWasting") {
                 options
                     .extra_modifier_texts
                     .push("Inflict Abyssal Wasting on Hit".into());
@@ -3657,5 +3695,294 @@ Implicits: 0
     assert!(
         karui_row.modifiers.iter().all(|m| m.read_gate.is_some()),
         "zero LifeCost PercentStat should carry build-derived state read_gate: {karui_row:?}"
+    );
+}
+
+#[test]
+fn orchestration_conditions_zero_multipliers_decay_gem_reach_and_gated_slots_in_ledger() {
+    use pobr_build::{Build, CharacterIdentity, SocketGroup};
+    use pobr_data::item::EquipmentSlot;
+    use pobr_item::calculation::parse_pob_xml_item;
+
+    let data = data();
+    let parse_item = |raw: &str| parse_pob_xml_item(raw).unwrap();
+
+    // 1. M16: InvocationSkill / CreatesBuriedBlades / GemCorrupted are registered
+    // OrchestrationConditions so non-Invocation builds do not emit false unset_conditions.
+    let build = parse_build(r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+</PathOfBuilding2>"#)
+    .unwrap();
+    let opts = DataOrchestratorOptions {
+        extra_modifier_texts: vec![
+            "Invocated Skills deal 20% increased Damage".into(),
+            "+10 to maximum Life for each Corrupted Item Equipped".into(),
+            "+10 to maximum Life for each Uncorrupted Item Equipped".into(),
+            "10% increased Damage for each Herald affecting you".into(),
+            "+10 to maximum Life per socketed Grand Spectrum".into(),
+            "+10% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier".into(),
+        ],
+        ..Default::default()
+    };
+    let diag = diagnose(&build, data, &opts).unwrap();
+    assert!(
+        !diag
+            .unset_conditions
+            .iter()
+            .any(|c| c.condition == "InvocationSkill"),
+        "InvocationSkill must be recognized as an OrchestrationCondition: {:?}",
+        diag.unset_conditions
+    );
+    let ledger = pobr_build::usage::line_usage(&diag, &build, data);
+    // All 5 zero-count build-derived multipliers must be state-gated (`read_gate: Some`),
+    // never misfiled as unprovided/dropped modifiers.
+    for text in [
+        "+10 to maximum Life for each Corrupted Item Equipped",
+        "+10 to maximum Life for each Uncorrupted Item Equipped",
+        "10% increased Damage for each Herald affecting you",
+        "+10 to maximum Life per socketed Grand Spectrum",
+        "+10% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier",
+    ] {
+        let row = ledger
+            .lines
+            .iter()
+            .find(|r| r.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("missing ledger row for {text}"));
+        assert_eq!(row.status, LineStatus::Inactive, "{text}: {row:?}");
+        assert!(
+            row.modifiers.iter().all(|m| m.read_gate.is_some()),
+            "zero-count build multiplier must carry state read_gate for {text}: {row:?}"
+        );
+    }
+
+    // Also check a per-slot attribute requirement stat at 0 (boots have no Str requirement).
+    let req_line = "Gain Armour equal to 100% of total Strength Requirements of Equipped Boots, Gloves and Helmet";
+    let req_diag = diagnose(
+        &build,
+        data,
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec![req_line.into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let req_ledger = pobr_build::usage::line_usage(&req_diag, &build, data);
+    let req_row = req_ledger
+        .lines
+        .iter()
+        .find(|r| r.text.as_deref() == Some(req_line))
+        .expect("per-slot StrRequirementsOn line");
+    assert_eq!(req_row.status, LineStatus::Inactive, "{req_row:?}");
+    assert!(
+        req_row.modifiers.iter().all(|m| m.read_gate.is_some()),
+        "zero StrRequirementsOn* PercentStat must carry state read_gate: {req_row:?}"
+    );
+
+    // 2. M17.2: DecayInflictedPerSecond appears in line-level UsageLine::used_in.
+    let mut decay_build = parse_build(r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="ContagionPlayer" level="20" statSetIndex="1"/></Skill></Skills>
+</PathOfBuilding2>"#)
+    .unwrap();
+    decay_build
+        .tree
+        .allocated_nodes
+        .push(pobr_data::passive_tree::NodeId(56176));
+    let decay_diag = diagnose(&decay_build, data, &Default::default()).unwrap();
+    let decay_ledger = pobr_build::usage::line_usage(&decay_diag, &decay_build, data);
+    let decay_row = decay_ledger
+        .lines
+        .iter()
+        .find(|r| r.source_id.as_deref() == Some("node.56176"))
+        .expect("Decay passive row");
+    assert!(
+        decay_row.used_in.contains(&"DecayInflictedPerSecond"),
+        "line-level used_in must include DecayInflictedPerSecond: {decay_row:?}"
+    );
+
+    // 3. M17.3: gem_bonus_reach ignores disabled gems, includes support gems for
+    // Quality (not Level), and includes item-granted skills.
+    let mut reach_xml = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true">
+  <Gem skillId="FireballPlayer" level="20" enabled="false"/>
+  <Gem skillId="SupportRapidCastingPlayer" level="1" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Cold Wand
+Withered Wand
+Implicits: 0
+Grants Skill: Level 10 Freezing Shards</Item>
+  <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+</Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let reach_opts = DataOrchestratorOptions {
+        extra_modifier_texts: vec![
+            "+1 to Level of all Fire Skills".into(),
+            "+1 to Level of all Cold Skills".into(),
+            "+10% to Quality of all Skills".into(),
+        ],
+        ..Default::default()
+    };
+    let reach_diag = diagnose(&reach_xml, data, &reach_opts).unwrap();
+    let reach_ledger = pobr_build::usage::line_usage(&reach_diag, &reach_xml, data);
+    // Disabled FireballPlayer must NOT count for Fire level bonus.
+    let fire_lvl = reach_ledger
+        .lines
+        .iter()
+        .find(|r| r.text.as_deref() == Some("+1 to Level of all Fire Skills"))
+        .unwrap();
+    assert_eq!(fire_lvl.status, LineStatus::Unread, "{fire_lvl:?}");
+    // Item-granted Freezing Shards (Cold) MUST count for Cold level bonus.
+    let cold_lvl = reach_ledger
+        .lines
+        .iter()
+        .find(|r| r.text.as_deref() == Some("+1 to Level of all Cold Skills"))
+        .unwrap();
+    assert_eq!(cold_lvl.status, LineStatus::Outside, "{cold_lvl:?}");
+    // Support gem (SupportRapidCastingPlayer) MUST count for Quality bonus.
+    let qual_row = reach_ledger
+        .lines
+        .iter()
+        .find(|r| r.text.as_deref() == Some("+10% to Quality of all Skills"))
+        .unwrap();
+    assert_eq!(qual_row.status, LineStatus::Outside, "{qual_row:?}");
+    assert!(
+        qual_row
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("SupportRapidCastingPlayer")),
+        "Quality bonus reach should include enabled support gems: {qual_row:?}"
+    );
+
+    // 4. M17.3: Gated Ring3 and Talisman+Sceptre Weapon2 appear as LeftOut (Inactive).
+    reach_xml = reach_xml
+        .set_item(
+            EquipmentSlot::Ring3,
+            parse_item(
+                "Rarity: RARE\nLocked Ring\nSapphire Ring\nImplicits: 0\n+42 to maximum Life",
+            ),
+        )
+        .set_item(
+            EquipmentSlot::Weapon1,
+            parse_item("Rarity: NORMAL\nChangeling Talisman\nImplicits: 0"),
+        )
+        .set_item(
+            EquipmentSlot::Weapon2,
+            parse_item(
+                "Rarity: RARE\nLocked Sceptre\nRattling Sceptre\nImplicits: 0\n+55 to Spirit",
+            ),
+        );
+    let gated_diag = diagnose(&reach_xml, data, &Default::default()).unwrap();
+    let gated_ledger = pobr_build::usage::line_usage(&gated_diag, &reach_xml, data);
+    let ring3_row = line(&gated_ledger, "item.ring3.explicit", "+42 to maximum Life");
+    assert_eq!(ring3_row.status, LineStatus::Inactive, "{ring3_row:?}");
+    assert!(
+        ring3_row
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("ring slot")),
+        "{ring3_row:?}"
+    );
+    let w2_row = line(&gated_ledger, "item.weapon2.explicit", "+55 to Spirit");
+    assert_eq!(w2_row.status, LineStatus::Inactive, "{w2_row:?}");
+    assert!(
+        w2_row
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("Lord of the Wilds")),
+        "{w2_row:?}"
+    );
+
+    // 5. S6 #3: Thrilling Chase (node 23508) on a non-SpiralVolley skill is LeftOut, not Unparsed.
+    let mut chase_build = parse_build(r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="23508"/></Tree>
+<Skills><Skill enabled="true"><Gem skillId="IceShotPlayer" level="20" enabled="true"/></Skill></Skills>
+</PathOfBuilding2>"#)
+    .unwrap();
+    let chase_diag = diagnose(&chase_build, data, &Default::default()).unwrap();
+    assert!(
+        !chase_diag
+            .unparsed_lines
+            .iter()
+            .any(|l| l.contains("Frenzy Charges")),
+        "Thrilling Chase on non-SpiralVolley must not be Unparsed: {:?}",
+        chase_diag.unparsed_lines
+    );
+    let chase_ledger = pobr_build::usage::line_usage(&chase_diag, &chase_build, data);
+    let chase_row = chase_ledger
+        .lines
+        .iter()
+        .find(|r| r.source_id.as_deref() == Some("node.23508"))
+        .expect("Thrilling Chase ledger row");
+    assert_eq!(chase_row.status, LineStatus::Inactive, "{chase_row:?}");
+
+    // 6. S6 #5: resolve_tree_granted_skills disables a Tree:<node> group when
+    // that node is replaced by a Timeless jewel.
+    let mut timeless_data = data.clone();
+    let socket_id = 900_001u32;
+    let notable_id = 900_002u32;
+    let mut socket_node = timeless_data
+        .passive_nodes
+        .values()
+        .find(|n| {
+            n.kind == pobr_data::catalog::PassiveNodeKind::JewelSocket && n.ascendancy_id.is_none()
+        })
+        .unwrap()
+        .clone();
+    socket_node.skill = socket_id;
+    socket_node.id = "test_timeless_socket".into();
+    socket_node.x = Some(0.0);
+    socket_node.y = Some(0.0);
+    let mut notable_node = timeless_data
+        .passive_nodes
+        .values()
+        .find(|n| {
+            n.kind == pobr_data::catalog::PassiveNodeKind::Notable && n.ascendancy_id.is_none()
+        })
+        .unwrap()
+        .clone();
+    notable_node.skill = notable_id;
+    notable_node.id = "test_timeless_notable".into();
+    notable_node.name = Some("Replaced Notable".into());
+    notable_node.stats = vec!["+10 to Strength".into()];
+    notable_node.x = Some(50.0);
+    notable_node.y = Some(0.0);
+    timeless_data.passive_nodes.insert(socket_id, socket_node);
+    timeless_data.passive_nodes.insert(notable_id, notable_node);
+    let timeless_text = "Rarity: UNIQUE\nUndying Hate\nTimeless Jewel\nImplicits: 0\nGlorifying the defilement of 8000 souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals\nHistoric";
+    let timeless_item = parse_item(timeless_text);
+    let radius = pobr_build::radius_jewel_from_text(socket_id, timeless_text).unwrap();
+    chase_build = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Ranger".into(),
+            ..CharacterIdentity::default()
+        })
+        .add_socket_group(
+            SocketGroup::new()
+                .with_source(format!("Tree:{notable_id}"))
+                .with_gem_skill("FireballPlayer", 1),
+        );
+    chase_build.tree.allocated_nodes = vec![
+        pobr_data::passive_tree::NodeId(socket_id),
+        pobr_data::passive_tree::NodeId(notable_id),
+    ];
+    chase_build.jewels.push((
+        pobr_build::build::JewelSocket::Node(socket_id),
+        timeless_item,
+    ));
+    chase_build.radius_jewels.push(radius);
+    let timeless_diag = diagnose(&chase_build, &timeless_data, &Default::default()).unwrap();
+    assert!(
+        timeless_diag.skills.is_empty(),
+        "Tree-granted skill on a Timeless-replaced node must be disabled: {:?}",
+        timeless_diag.skills
     );
 }

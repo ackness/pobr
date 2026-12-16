@@ -27,12 +27,12 @@ fn find<'a>(doc: &'a ConfigOptionsDef, var: &str) -> &'a ConfigOptionDef {
         .unwrap_or_else(|| panic!("missing entry {var}"))
 }
 
-/// Volume and sort order: ≥550 entries (542 static + quest-dynamic ones), ascending by var.
+/// Volume and sort order: ≥480 entries after pruning pure-PoE1 dead options, ascending by var.
 #[test]
 fn volume_and_sorted_by_var() {
     let doc = load();
     assert!(
-        doc.options.len() >= 550,
+        doc.options.len() >= 480,
         "entry count {} is suspiciously low",
         doc.options.len()
     );
@@ -253,10 +253,10 @@ fn custom_mods_is_text_handler() {
 /// presetBossSkills etc. read build/env state).
 #[test]
 fn known_real_logic_entries_are_handlers() {
-    let raw = GameData::new(repo_data_root().join(version()))
-        .raw_config_options()
-        .expect("compatibility config should load");
-    let options = raw
+    let rows = GameData::new(repo_data_root().join(version()))
+        .effective_config_rows()
+        .expect("effective config rows should load");
+    let options = rows
         .into_iter()
         .map(|option| serde_json::from_value(option).unwrap())
         .collect();

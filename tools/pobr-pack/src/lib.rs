@@ -31,10 +31,15 @@ pub(crate) fn is_placeholder(name: &str) -> bool {
     name.is_empty() || name.contains("[DNT") || name.contains("[UNUSED") || name.contains("[OLD")
 }
 
+pub use pack::config_relevance::{ConfigRelevanceArgs, ConfigRelevanceMode};
 pub use pack::pipeline::{BuildArgs, BuildSummary};
 
 pub fn run_build(args: &BuildArgs) -> Result<BuildSummary, String> {
     pack::pipeline::build(args)
+}
+
+pub fn run_config_relevance(args: &ConfigRelevanceArgs) -> Result<Vec<u8>, String> {
+    pack::config_relevance::run(args)
 }
 
 pub fn run_verify_rules(rules_dir: &Path) -> Result<String, String> {

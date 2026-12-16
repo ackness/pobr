@@ -1,0 +1,7251 @@
+{
+  "_meta": {
+    "schema": "skill_stat_map/v1",
+    "generator": "sync-pob-catalog extract-lua",
+    "vendor": "PathOfBuilding-PoE2",
+    "vendor_commit": "bb52d6b368307457eb9c54bb13f1829993d390b1",
+    "vendor_commit_subject": "bb52d6b368307457eb9c54bb13f1829993d390b1",
+    "extracted_files": [
+      "Data/SkillStatMap.lua",
+      "Data/Skills/act_dex.lua",
+      "Data/Skills/act_int.lua",
+      "Data/Skills/act_str.lua",
+      "Data/Skills/other.lua",
+      "Data/Skills/sup_dex.lua",
+      "Data/Skills/sup_int.lua",
+      "Data/Skills/sup_str.lua"
+    ],
+    "regen_command": "cargo run -p sync-pob-catalog -- extract-lua --what stat-map --vendor-root vendor/PathOfBuilding-PoE2/src --files act_dex,act_int,act_str,other,sup_dex,sup_int,sup_str --out data/0.5.5.4.2/overlay/skill_stat_map.json"
+  },
+  "global": {},
+  "per_stat_set": {
+    "AcidicConcoctionPlayer": {
+      "2": {
+        "poisonous_concoction_area_of_effect_+%_final_per_active_poison_consumed": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AreaOfEffect",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "Multiplier",
+                  "var": "PoisonStacks"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "AlchemistsBoonPlayer": {
+      "1": {
+        "alchemists_boon_attack_speed_granted_+%_during_life_flask": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "INC",
+              "flags": [
+                "Attack"
+              ],
+              "tags": [
+                {
+                  "effectName": "Alchemists Boon",
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "type": "Condition",
+                  "var": "UsingLifeFlask"
+                }
+              ]
+            }
+          ]
+        },
+        "alchemists_boon_cast_speed_granted_+%_during_mana_flask": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "INC",
+              "flags": [
+                "Cast"
+              ],
+              "tags": [
+                {
+                  "effectName": "Alchemists Boon",
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "type": "Condition",
+                  "var": "UsingManaFlask"
+                }
+              ]
+            }
+          ]
+        },
+        "skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute": {
+          "div": 60.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FlaskChargesGenerated",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Alchemists Boon",
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ArcPlayer": {
+      "1": {
+        "active_skill_projectile_damage_+%_final_for_each_remaining_chain": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Projectile",
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "stat": "ChainRemaining",
+                  "type": "PerStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ArchmagePlayer": {
+      "1": {
+        "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsLightning",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "neg": true,
+                  "skillType": "Channel",
+                  "type": "SkillType"
+                },
+                {
+                  "skillType": "Spell",
+                  "type": "SkillType"
+                },
+                {
+                  "div": 100.0,
+                  "stat": "Mana",
+                  "type": "PerStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "AttritionPlayer": {
+      "1": {
+        "presence_area_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PresenceArea",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "skill_attrition_culling_strike_at_x_or_more_stacks": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:AttritionCullSeconds",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "CanCull",
+              "mod_type": "FLAG",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "actor": "enemy",
+                  "thresholdActor": "player",
+                  "thresholdVar": "AttritionCullSeconds",
+                  "type": "MultiplierThreshold",
+                  "var": "EnemyPresenceSeconds"
+                },
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "RareOrUnique"
+                }
+              ]
+            }
+          ]
+        },
+        "skill_attrition_hit_damage_+%_final_vs_rare_or_unique_enemy_per_second_ever_in_presence_up_to_max": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "actor": "enemy",
+                  "div": 2.0,
+                  "limitTotal": true,
+                  "limitVar": "AttritionMaxDamage",
+                  "type": "Multiplier",
+                  "var": "EnemyPresenceSeconds"
+                },
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "RareOrUnique"
+                }
+              ]
+            }
+          ]
+        },
+        "skill_attrition_presence_max_seconds": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:AttritionMaxDamage",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "AzmerianSwarmPlayer": {
+      "1": {
+        "non_skill_base_physical_damage_%_to_convert_to_random_element": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "BASE",
+                  "name": "PhysicalDamageConvertToRandom"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "BarragePlayer": {
+      "1": {
+        "empower_barrage_base_number_of_barrage_repeats": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "BarrageRepeats",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Barrage",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "SequentialProjectiles",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Barrage",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "empower_barrage_damage_-%_final_with_repeated_projectiles": {
+          "mult": -1.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "BarrageRepeatDamage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Barrage",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "empower_barrage_number_of_barrage_repeats_per_frenzy_charge": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "BarrageRepeats",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Barrage",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "scalar": "ConsumedFrenzyChargeEffect",
+                  "type": "Multiplier",
+                  "var": "RemovableFrenzyCharge"
+                },
+                {
+                  "neg": true,
+                  "type": "Condition",
+                  "var": "CannotConsumeCharges"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "BerserkPlayer": {
+      "1": {
+        "berserk_maximum_rage_granted_+": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MaximumRage",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply": {
+          "div": 60.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LifeDegenPercent",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "type": "Multiplier",
+                  "var": "Rage"
+                }
+              ]
+            }
+          ]
+        },
+        "skill_base_rage_effect_+%_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "RageEffect",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "BlasphemyPlayer": {
+      "1": {
+        "blasphemy_base_spirit_reservation_per_socketed_curse": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SkillData",
+              "mod_type": "LIST",
+              "value": {
+                "key": "blasphemyReservationFlatSpirit"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "BoneshatterPlayer": {
+      "2": {
+        "boneshatter_damage_+%_final_if_created_from_unique": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Unique"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "BonestormPlayer": {
+      "1": {
+        "base_number_of_allowed_bone_storm_projectiles": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:BonestormMaxStages",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      },
+      "2": {
+        "base_number_of_allowed_bone_storm_projectiles": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:BonestormMaxStages",
+              "mod_type": "BASE"
+            }
+          ]
+        },
+        "bone_spear_power_charged_aoe_+%_final_per_additional_power_charge": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AreaOfEffect",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "RemovablePowerCharge"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ChargeRegulationPlayer": {
+      "1": {
+        "charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Armour",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "stat": "EnduranceCharges",
+                  "threshold": 1.0,
+                  "type": "StatThreshold"
+                },
+                {
+                  "effectName": "Charge Infusion",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "Evasion",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "stat": "EnduranceCharges",
+                  "threshold": 1.0,
+                  "type": "StatThreshold"
+                },
+                {
+                  "effectName": "Charge Infusion",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "EnergyShield",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "stat": "EnduranceCharges",
+                  "threshold": 1.0,
+                  "type": "StatThreshold"
+                },
+                {
+                  "effectName": "Charge Infusion",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "charge_mastery_skill_speed_+%_with_frenzy_charges": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "stat": "FrenzyCharges",
+                  "threshold": 1.0,
+                  "type": "StatThreshold"
+                },
+                {
+                  "effectName": "Charge Infusion",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "WarcrySpeed",
+              "mod_type": "INC",
+              "keyword_flags": [
+                "Warcry"
+              ],
+              "tags": [
+                {
+                  "stat": "FrenzyCharges",
+                  "threshold": 1.0,
+                  "type": "StatThreshold"
+                },
+                {
+                  "effectName": "Charge Infusion",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "TotemPlacementSpeed",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "stat": "FrenzyCharges",
+                  "threshold": 1.0,
+                  "type": "StatThreshold"
+                },
+                {
+                  "effectName": "Charge Infusion",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "charge_regulation_damage_per_charge_granted_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "TotalCharges"
+                },
+                {
+                  "effectName": "Charge Infusion",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ChargedStaffPlayer": {
+      "1": {
+        "charged_staff_attack_maximum_added_lightning_damage_per_stack": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LightningMax",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "scalar": "ConsumedPowerChargeEffect",
+                  "type": "Multiplier",
+                  "var": "RemovablePowerCharge"
+                },
+                {
+                  "effectCond": "UsePowerCharges",
+                  "effectName": "Charged Staff",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "charged_staff_attack_minimum_added_lightning_damage_per_stack": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LightningMin",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "scalar": "ConsumedPowerChargeEffect",
+                  "type": "Multiplier",
+                  "var": "RemovablePowerCharge"
+                },
+                {
+                  "effectCond": "UsePowerCharges",
+                  "effectName": "Charged Staff",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "charged_staff_buff_duration_per_stack_ms": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ChargedStaffBuffDuration",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "scalar": "ConsumedPowerChargeEffect",
+                  "type": "Multiplier",
+                  "var": "RemovablePowerCharge"
+                },
+                {
+                  "effectCond": "UsePowerCharges",
+                  "effectName": "Charged Staff",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "CombatFrenzyPlayer": {
+      "1": {
+        "skill_combat_frenzy_x_ms_cooldown": {
+          "div": 1000.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CombatFrenzyCooldown",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Combat Frenzy",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "CompressedDurationSupportPlayer": {
+      "1": {
+        "support_reduced_duration_skill_effect_duration_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "CompressedDurationSupportPlayerTwo": {
+      "1": {
+        "support_reduced_duration_skill_effect_duration_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "DefianceBannerPlayer": {
+      "1": {
+        "base_skill_buff_armour_evasion_+%_final_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Armour",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "BannerPlanted"
+                },
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "Evasion",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "BannerPlanted"
+                },
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "base_skill_buff_movement_speed_+%_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MovementSpeed",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "BannerPlanted"
+                },
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "DemonFormPlayer": {
+      "1": {
+        "demon_form_grants_cast_speed_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "INC",
+              "flags": [
+                "Cast"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "DemonForm"
+                },
+                {
+                  "effectName": "Demon Form",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "demon_form_life_loss_per_minute_per_stack": {
+          "div": 60.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LifeDegen",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "DemonForm"
+                },
+                {
+                  "effectName": "Demon Form",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "limitVar": "DemonFlameMaximum",
+                  "type": "Multiplier",
+                  "var": "DemonFlameStacks"
+                }
+              ]
+            }
+          ]
+        },
+        "demon_form_spell_damage_+%_final_per_stack": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Spell"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "DemonForm"
+                },
+                {
+                  "effectName": "Demon Form",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "limitVar": "DemonFlameMaximum",
+                  "type": "Multiplier",
+                  "var": "DemonFlameStacks"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "DisciplinePlayer": {
+      "1": {
+        "base_skill_buff_total_maximum_energy_shield_+_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnergyShieldTotal",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "DreadBannerPlayer": {
+      "1": {
+        "base_skill_buff_flask_charge_per_min_to_apply": {
+          "div": 60.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FlaskChargesGenerated",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "BannerPlanted"
+                },
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "EarthquakePlayer": {
+      "1": {
+        "gem_quality_earthquake_damaging_ailment_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Poison",
+                "Bleed",
+                "Ignite"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ElectrocutingArrowPlayer": {
+      "1": {
+        "electrocuting_arrow_%_damage_gained_as_extra_lightning_on_debuffed_target": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsLightning",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ElementalConfluxPlayer": {
+      "1": {
+        "skill_elemental_conflux_active_element_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LightningDamage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Elemental Conflux",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "invert": true,
+                  "type": "Multiplier",
+                  "var": "ElementalConfluxLightningEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "ColdDamage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Elemental Conflux",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "invert": true,
+                  "type": "Multiplier",
+                  "var": "ElementalConfluxColdEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "FireDamage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Elemental Conflux",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "invert": true,
+                  "type": "Multiplier",
+                  "var": "ElementalConfluxFireEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "EternalRagePlayer": {
+      "1": {
+        "ceaseless_rage_base_rage_regeneration_per_minute": {
+          "div": 60.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "RageRegen",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "EternalRage",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "Condition:CanGainRage",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Rage",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "EyeOfWinterPlayer": {
+      "1": {
+        "eye_of_winter_damage_%_to_gain_as_element_per_ground_effect_type": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SkillDamageGainAsCold",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "EyeOfWinterCold"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "SkillDamageGainAsFire",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "EyeOfWinterFire"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "SkillDamageGainAsLightning",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "EyeOfWinterLightning"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "FallingThunderPlayer": {
+      "2": {
+        "lightning_strike_base_number_of_projectiles_per_power_charge": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ProjectileCount",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "base": -1.0,
+                  "type": "Multiplier",
+                  "var": "RemovablePowerCharge"
+                }
+              ]
+            }
+          ]
+        },
+        "lightning_strike_damage_+%_final_when_charged": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Projectile"
+              ],
+              "tags": [
+                {
+                  "threshold": 1.0,
+                  "type": "MultiplierThreshold",
+                  "var": "RemovablePowerCharge"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "FlameWallPlayer": {
+      "2": {
+        "flame_wall_maximum_added_fire_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FireMax",
+              "mod_type": "BASE",
+              "flags": [
+                "Projectile"
+              ],
+              "tags": [
+                {
+                  "effectCond": "FlameWallAddedDamage",
+                  "effectName": "Flame Wall",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "flame_wall_maximum_added_lightning_damage_to_add_to_projectile": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LightningMax",
+              "mod_type": "BASE",
+              "flags": [
+                "Projectile"
+              ],
+              "tags": [
+                {
+                  "effectCond": "FlameWallInfused",
+                  "effectName": "Infused Flame Wall",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "flame_wall_minimum_added_fire_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FireMin",
+              "mod_type": "BASE",
+              "flags": [
+                "Projectile"
+              ],
+              "tags": [
+                {
+                  "effectCond": "FlameWallAddedDamage",
+                  "effectName": "Flame Wall",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "flame_wall_minimum_added_lightning_damage_to_add_to_projectile": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LightningMin",
+              "mod_type": "BASE",
+              "flags": [
+                "Projectile"
+              ],
+              "tags": [
+                {
+                  "effectCond": "FlameWallInfused",
+                  "effectName": "Infused Flame Wall",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "FlameblastPlayer": {
+      "1": {
+        "gem_quality_flameblast_damaging_ailment_effect_per_stage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Poison",
+                "Bleed",
+                "Ignite"
+              ],
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "FlameblastStage"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "FreezingMarkPlayer": {
+      "1": {
+        "freezing_mark_damage_buff_damage_%_to_gain_as_cold": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsCold",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "GaleStrikePlayer": {
+      "1": {
+        "wind_blast_damage_+%_final_from_distance": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "ramp": [
+                    [
+                      15.0,
+                      1.0
+                    ],
+                    [
+                      40.0,
+                      0.0
+                    ]
+                  ],
+                  "type": "DistanceRamp"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "GalvanicFieldBuffPlayer": {
+      "1": {
+        "galvanic_field_shock_chance_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyShockChance",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Galvanic Field",
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "HarbingerOfMadnessPlayer": {
+      "1": {
+        "harbinger_of_madness_damage_+%_final_per_power_of_source_enemy": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "EnemyPower"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "HeraldOfAshPlayer": {
+      "1": {
+        "herald_of_ash_fire_damage_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FireDamage",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Herald of Ash",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "herald_of_ash_overkill_threshold_%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "HeraldOfAshBuff",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Herald of Ash",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "HeraldOfBloodPlayer": {
+      "1": {
+        "display_herald_of_blood_behaviour": {
+          "mods": [
+            {
+              "kind": "flag",
+              "name": "Condition:EnemiesExplode",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Herald of Blood",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "herald_of_blood_global_physical_damage_granted_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalDamage",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Herald of Blood",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "HeraldOfIcePlayer": {
+      "1": {
+        "display_herald_of_ice_behaviour": {
+          "mods": [
+            {
+              "kind": "flag",
+              "name": "Condition:EnemiesExplode",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Herald of Ice",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "herald_of_ice_cold_damage_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ColdDamage",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Herald of Ice",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "HeraldOfPlaguePlayer": {
+      "1": {
+        "herald_of_agony_poison_spread_on_kill_radius_base_magnitude_to_grant": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PoisonProlifRange",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Herald of Plague",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "HeraldOfThunderPlayer": {
+      "1": {
+        "herald_of_thunder_lightning_damage_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LightningDamage",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Herald of Thunder",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "herald_of_thunder_storm_max_hits": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "HeraldOfThunderHits",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Herald of Thunder",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ImpurityPlayer": {
+      "1": {
+        "base_skill_buff_chaos_damage_resistance_%_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ChaosResist",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "IncineratePlayer": {
+      "1": {
+        "incinerate_damage_+%_final_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "IncinerateStage"
+                }
+              ]
+            }
+          ]
+        },
+        "incinerate_maximum_stages": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:IncinerateMaxStages",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "InfernalCryPlayer": {
+      "1": {
+        "infernal_cry_exerted_attack_all_damage_%_to_gain_as_fire_%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "InfernalExtraFireDamageMultiplier",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "LeapSlamPlayer": {
+      "1": {
+        "active_skill_consume_enemy_fully_broken_armour_to_gain_hit_damage_stun_multiplier_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyHeavyStunBuildup",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "ArmourFullyBroken"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "LeylinesPlayer": {
+      "1": {
+        "skill_leylines_ward_degeneration_per_minute": {
+          "div": 60.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "WardDegen",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "type": "Condition",
+                  "var": "OnLeyline"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "LightningConduitPlayer": {
+      "1": {
+        "lightning_conduit_damage_+%_final_per_5%_increased_damage_taken_from_shock": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "div": 5.0,
+                  "type": "Multiplier",
+                  "var": "ShockEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "MagmaBarrierPlayer": {
+      "1": {
+        "magma_barrier_maximum_block_chance_granted_%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "BlockChance",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Magma Barrier",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "skill_igneous_shield_grants_block_chance_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "BlockChance",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Magma Barrier",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ManaRemnantsPlayer": {
+      "1": {
+        "mana_remnants_global_mana_regeneration_rate_granted_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ManaRegen",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "PinnacleOfPowerPlayer": {
+      "1": {
+        "elemental_power_elemental_damage_+%_final_per_power_charge": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "skillTypeList": [
+                    "Cold",
+                    "Fire",
+                    "Lightning"
+                  ],
+                  "type": "SkillType"
+                },
+                {
+                  "scalar": "ConsumedPowerChargeEffect",
+                  "type": "Multiplier",
+                  "var": "RemovablePowerCharge"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "ColdCanIgnite",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "ColdCanShock",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "FireCanFreeze",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "FireCanShock",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "LightningCanFreeze",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "LightningCanIgnite",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "PlagueBearerPlayer": {
+      "1": {
+        "plague_bearer_maximum_stored_poison_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PlagueBearerMaxDamage",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Plague Bearer",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "poison_effect_+%_vs_non_poisoned_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "INC",
+              "keyword_flags": [
+                "Poison"
+              ],
+              "tags": [
+                {
+                  "effectName": "Plague Bearer",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "actor": "enemy",
+                  "threshold": 1.0,
+                  "type": "MultiplierThreshold",
+                  "upper": true,
+                  "var": "PoisonStacks"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "PoisonBurstArrowPlayer": {
+      "1": {
+        "armour_break_for_%_of_poison_damage_over_poison_duration": {
+          "mods": [
+            {
+              "kind": "flag",
+              "name": "Condition:CanArmourBreak",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "ArmourBreak",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ProlongedDurationSupportPlayer": {
+      "1": {
+        "support_more_duration_skill_effect_duration_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "ProlongedDurationSupportPlayerTwo": {
+      "1": {
+        "support_more_duration_skill_effect_duration_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "PurityOfFirePlayer": {
+      "1": {
+        "base_skill_buff_fire_damage_resistance_%_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FireResist",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "PurityOfIcePlayer": {
+      "1": {
+        "base_skill_buff_cold_damage_resistance_%_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ColdResist",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "PurityOfLightningPlayer": {
+      "1": {
+        "base_skill_buff_lightning_damage_resistance_%_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LightningResist",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "RunicTemperingPlayer": {
+      "1": {
+        "runic_tempering_damage_taken_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageTaken",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect",
+                  "unscalable": true
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "RuthlessSupportPlayer": {
+      "1": {
+        "support_ruthless_big_hit_max_count": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "RuthlessBlowMaxCount",
+              "mod_type": "BASE"
+            }
+          ]
+        },
+        "support_ruthless_big_hit_stun_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "RuthlessBlowStunMultiplier",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SacrificePlayer": {
+      "1": {
+        "harvester_minion_resummon_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionRevivalSpeed",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "sacrifice_minion_life_granted_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "INC",
+                  "name": "Life"
+                }
+              },
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SanguineRevelryPlayer": {
+      "1": {
+        "sanguine_revelry_rage_gain_per_pickup": {
+          "mods": [
+            {
+              "kind": "flag",
+              "name": "Condition:CanGainRage",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Sanguine Revelry",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SavageFuryActivePlayer": {
+      "1": {
+        "wild_beast_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Savage Fury",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "skillTypeList": [
+                    "UsableWhileShapeshifted",
+                    "UsableWhileShapeshifted"
+                  ],
+                  "type": "SkillType"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "Onslaught",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Savage Fury",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "skillTypeList": [
+                    "UsableWhileShapeshifted",
+                    "UsableWhileShapeshifted"
+                  ],
+                  "type": "SkillType"
+                }
+              ]
+            }
+          ]
+        },
+        "wild_beast_life_lost_%_per_minute_nonlethal": {
+          "div": 60.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LifeDegen",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "Life",
+                  "type": "PercentStat"
+                },
+                {
+                  "effectName": "Savage Fury",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "skillTypeList": [
+                    "UsableWhileShapeshifted",
+                    "UsableWhileShapeshifted"
+                  ],
+                  "type": "SkillType"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ScavengedPlatingPlayer": {
+      "1": {
+        "scavenged_plating_armour_+%_final_per_stack": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Armour",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Scavenged Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "limitVar": "ScavengedPlatingStacksLimit",
+                  "type": "Multiplier",
+                  "var": "ScavengedPlatingStacks"
+                }
+              ]
+            }
+          ]
+        },
+        "scavenged_plating_maximum_stacks_display": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:ScavengedPlatingStacksLimit",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Scavenged Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "scavenged_plating_thorns_maximum_physical_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalMax",
+              "mod_type": "BASE",
+              "flags": [
+                "Thorns"
+              ],
+              "tags": [
+                {
+                  "effectName": "Scavenged Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "limitVar": "ScavengedPlatingStacksLimit",
+                  "type": "Multiplier",
+                  "var": "ScavengedPlatingStacks"
+                }
+              ]
+            }
+          ]
+        },
+        "scavenged_plating_thorns_minimum_physical_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalMin",
+              "mod_type": "BASE",
+              "flags": [
+                "Thorns"
+              ],
+              "tags": [
+                {
+                  "effectName": "Scavenged Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "limitVar": "ScavengedPlatingStacksLimit",
+                  "type": "Multiplier",
+                  "var": "ScavengedPlatingStacks"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ShieldChargePlayer": {
+      "1": {
+        "shield_charge_hit_damage_stun_multiplier_when_fully_charged_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyHeavyStunBuildup",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      },
+      "2": {
+        "shield_charge_hit_damage_stun_multiplier_when_fully_charged_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyHeavyStunBuildup",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SigilOfPowerPlayer": {
+      "1": {
+        "circle_of_power_max_stages": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:SigilOfPowerMaxStages",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect",
+                  "unscalable": true
+                }
+              ]
+            }
+          ]
+        },
+        "circle_of_power_spell_damage_+%_final_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Spell"
+              ],
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "limitVar": "SigilOfPowerMaxStages",
+                  "type": "Multiplier",
+                  "var": "SigilOfPowerStage"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SoulOfferingPlayer": {
+      "1": {
+        "power_offering_buff_spell_damage_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "INC",
+              "flags": [
+                "Spell"
+              ],
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SummonSkeletalReaversPlayer": {
+      "1": {
+        "attack_speed_+%_per_rage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "flags": [
+                    "Attack"
+                  ],
+                  "kind": "mod",
+                  "mod_type": "INC",
+                  "name": "Speed",
+                  "tags": [
+                    {
+                      "type": "Multiplier",
+                      "var": "RageEffect"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "minion_rage_effect_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "INC",
+                  "name": "RageEffect"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SummonSpiralingConspiracyPlayer": {
+      "1": {
+        "base_skill_area_of_effect_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "INC",
+                  "name": "AreaOfEffect"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SupportAddedColdDamagePlayer": {
+      "1": {
+        "support_fire_and_lightning_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FireDamage",
+              "mod_type": "MORE"
+            },
+            {
+              "kind": "mod",
+              "name": "LightningDamage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportAddedFireDamagePlayer": {
+      "1": {
+        "support_cold_and_lightning_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ColdDamage",
+              "mod_type": "MORE"
+            },
+            {
+              "kind": "mod",
+              "name": "LightningDamage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportAddedLightningDamagePlayer": {
+      "1": {
+        "support_cold_and_fire_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ColdDamage",
+              "mod_type": "MORE"
+            },
+            {
+              "kind": "mod",
+              "name": "FireDamage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportAdmixturePlayer": {
+      "1": {
+        "mixed_maladies_bleed_effect_+%_final_vs_poisoned": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Bleed"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Poisoned"
+                }
+              ]
+            }
+          ]
+        },
+        "mixed_maladies_poison_effect_+%_final_vs_bleeding": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Poison"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Bleeding"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportAmbrosiaPlayer": {
+      "1": {
+        "consume_%_of_maximum_mana_flask_charges_on_skill_use": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:ManaFlaskMaxChargesPercent",
+              "mod_type": "BASE"
+            }
+          ]
+        },
+        "gain_%_damage_as_lighting_per_mana_flask_charge_consumed": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsLightning",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "ManaFlaskChargeConsumed"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportAmbrosiaPlayerTwo": {
+      "1": {
+        "consume_%_of_maximum_mana_flask_charges_on_skill_use": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:ManaFlaskMaxChargesPercent",
+              "mod_type": "BASE"
+            }
+          ]
+        },
+        "gain_%_damage_as_lighting_per_mana_flask_charge_consumed": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsLightning",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "ManaFlaskChargeConsumed"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportAmmoConservationPlayer": {
+      "1": {
+        "crossbow_attack_%_chance_to_not_consume_ammo": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ChanceToNotConsumeAmmo",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportAmmoConservationPlayerThree": {
+      "1": {
+        "crossbow_attack_%_chance_to_not_consume_ammo": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ChanceToNotConsumeAmmo",
+              "mod_type": "BASE"
+            }
+          ]
+        },
+        "support_ammo_conservation_crossbow_reload_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ReloadSpeed",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportAmmoConservationPlayerTwo": {
+      "1": {
+        "crossbow_attack_%_chance_to_not_consume_ammo": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ChanceToNotConsumeAmmo",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportArakaalisLustPlayer": {
+      "1": {
+        "support_debilitate_hit_damage_+%_final_per_poison_stack": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "limitTotal": true,
+                  "limitVar": "ArakaaliMaxHitDamage",
+                  "type": "Multiplier",
+                  "var": "PoisonStacks"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportArmsLengthPlayer": {
+      "1": {
+        "support_arms_length_knockback_distance_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyKnockbackDistance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportAtaluiBloodlettingPlayer": {
+      "1": {
+        "gain_%_of_damage_as_physical_per_20_life_cost_up_to_40_%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsPhysical",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "div": 20.0,
+                  "limit": 40.0,
+                  "limitTotal": true,
+                  "stat": "LifeCost",
+                  "type": "PerStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportBitingFrostPlayer": {
+      "1": {
+        "support_active_skill_consume_enemy_freeze_to_gain_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Frozen"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportBitingFrostPlayerTwo": {
+      "1": {
+        "support_active_skill_consume_enemy_freeze_to_gain_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Frozen"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportBlazingCriticalPlayer": {
+      "1": {
+        "support_blazing_crits_gain_%_fire_damage_with_attacks_on_critical_hit": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsFire",
+              "mod_type": "BASE",
+              "flags": [
+                "Attack"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "CritRecently"
+                },
+                {
+                  "effectName": "Blazing Critical",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect",
+                  "unscalable": true
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportBleedPlayerFour": {
+      "1": {
+        "support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalDamage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Bleeding"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportBlindsidePlayer": {
+      "1": {
+        "support_unseen_critical_damage_multiplier_+%_final_vs_blinded_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CritMultiplier",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Blinded"
+                }
+              ]
+            }
+          ]
+        },
+        "support_unseen_critical_strike_chance_+%_final_vs_blinded_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CritChance",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Blinded"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportBloodlustPlayer": {
+      "1": {
+        "support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalDamage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Bleeding"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportBreachlordsRift": {
+      "1": {
+        "fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to_cold_and_lightning_damage": {
+          "mods": [
+            {
+              "kind": "flag",
+              "name": "ArmourBreakColdDamageTaken",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Breachlords Rift",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "flag",
+              "name": "ArmourBreakLightningDamageTaken",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Breachlords Rift",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "support_break_%_armour_on_freeze_or_electrocute": {
+          "mods": [
+            {
+              "kind": "flag",
+              "name": "Condition:CanArmourBreak",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Breachlords Rift",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "varList": [
+                    "Frozen",
+                    "Electrocuted"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportBrutalityPlayerThree": {
+      "1": {
+        "support_brutality_physical_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalDamage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportCannibalismPlayer": {
+      "1": {
+        "support_cannibalism_recover_%_maximum_life_on_kill": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LifeOnKill",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "Life",
+                  "type": "PercentStat"
+                },
+                {
+                  "effectName": "Cannibalism I",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportCannibalismPlayerTwo": {
+      "1": {
+        "support_cannibalism_recover_%_maximum_life_on_kill": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LifeOnKill",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "Life",
+                  "type": "PercentStat"
+                },
+                {
+                  "effectName": "Cannibalism II",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportChaoticFreezePlayer": {
+      "1": {
+        "support_chaotic_freeze_dots_allow_enemies_to_be_frozen_by_chaos_damage": {
+          "mods": [
+            {
+              "kind": "flag",
+              "name": "ChaosCanFreeze",
+              "mod_type": "FLAG",
+              "value": true,
+              "tags": [
+                {
+                  "effectName": "Chaotic Freeze",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportChargedShotsPlayer": {
+      "1": {
+        "support_charged_shots_%_damage_to_gain_as_lightning": {
+          "div": 3.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsLightning",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportChargedShotsPlayerTwo": {
+      "1": {
+        "support_charged_shots_%_damage_to_gain_as_lightning": {
+          "div": 3.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsLightning",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportClarityPlayer": {
+      "1": {
+        "support_clarity_mana_regeneration_rate_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ManaRegen",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Clarity I",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportClarityPlayerTwo": {
+      "1": {
+        "support_clarity_mana_regeneration_rate_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ManaRegen",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Clarity II",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportClashPlayer": {
+      "1": {
+        "support_melee_damage_+%_final_vs_higher_percent_life_target": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "EnemyHigherLifePercent"
+                }
+              ]
+            }
+          ]
+        },
+        "support_melee_damage_+%_final_vs_lower_percent_life_target": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ],
+              "tags": [
+                {
+                  "neg": true,
+                  "type": "Condition",
+                  "var": "EnemyHigherLifePercent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportCloseCombatPlayer": {
+      "1": {
+        "support_close_combat_attack_damage_+%_final_from_distance": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "ramp": [
+                    [
+                      10.0,
+                      1.0
+                    ],
+                    [
+                      35.0,
+                      0.0
+                    ]
+                  ],
+                  "type": "DistanceRamp"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportCloseCombatPlayerTwo": {
+      "1": {
+        "support_close_combat_attack_damage_+%_final_from_distance": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "ramp": [
+                    [
+                      10.0,
+                      1.0
+                    ],
+                    [
+                      35.0,
+                      0.0
+                    ]
+                  ],
+                  "type": "DistanceRamp"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportCommandment": {
+      "1": {
+        "support_minion_damage_with_non_command_skills_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "MORE",
+                  "name": "Damage",
+                  "tags": [
+                    {
+                      "neg": true,
+                      "type": "Condition",
+                      "var": "CommandableSkill"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SupportCommiseratePlayer": {
+      "1": {
+        "support_ailment_effect_+%_final_while_afflicted_by_relevant_ailment": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Bleed"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Bleeding"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Ignite"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Ignited"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Poison"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Poisoned"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "EnemyShockMagnitude",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Shocked"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "EnemyChillMagnitude",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Chilled"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "EnemyFreezeBuildup",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Frozen"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "EnemyElectrocuteBuildup",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Electrocuted"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportConcentratedAreaPlayer": {
+      "1": {
+        "support_area_concentrate_area_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Area"
+              ]
+            }
+          ]
+        },
+        "support_concentrated_effect_skill_area_of_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AreaOfEffect",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportConcoctPlayer": {
+      "1": {
+        "consume_%_of_maximum_life_flask_charges_on_skill_use": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:LifeFlaskMaxChargesPercent",
+              "mod_type": "BASE"
+            }
+          ]
+        },
+        "support_concoct_bleed_effect_+%_final_per_life_flask_charge_consumed": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Bleed"
+              ],
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "LifeFlaskChargeConsumed"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportConcoctPlayerTwo": {
+      "1": {
+        "consume_%_of_maximum_life_flask_charges_on_skill_use": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:LifeFlaskMaxChargesPercent",
+              "mod_type": "BASE"
+            }
+          ]
+        },
+        "support_concoct_bleed_effect_+%_final_per_life_flask_charge_consumed": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Bleed"
+              ],
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "LifeFlaskChargeConsumed"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportConsideredCastingPlayer": {
+      "1": {
+        "support_slow_cast_cast_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE",
+              "flags": [
+                "Cast"
+              ]
+            }
+          ]
+        },
+        "support_slow_cast_spell_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportControlledDestructionPlayer": {
+      "1": {
+        "support_controlled_destruction_spell_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportCoolheadedPlayer": {
+      "1": {
+        "support_ignite_protection_spirit_cost_ignite_duration_on_self_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SelfIgniteDuration",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Cool Headed",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportCorruptingCryPlayer": {
+      "1": {
+        "support_corrupting_cry_area_of_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AreaOfEffect",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Warcry"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportCracklingBarrierPlayer": {
+      "1": {
+        "return_%_of_maximum_mana_as_lightning_damage_to_attacker_while_channelling": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LightningMin",
+              "mod_type": "BASE",
+              "flags": [
+                "Thorns"
+              ],
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "Mana",
+                  "type": "PercentStat"
+                },
+                {
+                  "effectName": "Crackling Barrier",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "type": "Condition",
+                  "var": "Channelling"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "LightningMax",
+              "mod_type": "BASE",
+              "flags": [
+                "Thorns"
+              ],
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "Mana",
+                  "type": "PercentStat"
+                },
+                {
+                  "effectName": "Crackling Barrier",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "type": "Condition",
+                  "var": "Channelling"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportDanseMacabrePlayer": {
+      "1": {
+        "support_danse_macabre_offering_skill_damage_+%_final_if_consumed_additional_skeleton": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "skillType": "Offering",
+                  "type": "SkillType"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportDauntlessPlayer": {
+      "1": {
+        "support_unmoving_damage_+%_final_per_250_ms_stationary": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Stationary"
+                },
+                {
+                  "div": 0.25,
+                  "limitTotal": true,
+                  "limitVar": "DauntlessMaxDamage",
+                  "type": "Multiplier",
+                  "var": "StationarySeconds"
+                }
+              ]
+            }
+          ]
+        },
+        "support_unmoving_damage_multiplier_cap": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:DauntlessMaxDamage",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportDeadlyHeraldsPlayer": {
+      "1": {
+        "support_deadly_heralds_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportDeadlyPoisonPlayer": {
+      "1": {
+        "support_deadly_poison_hit_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ]
+            }
+          ]
+        },
+        "support_deadly_poison_poison_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Poison"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportDeadlyPoisonPlayerTwo": {
+      "1": {
+        "support_deadly_poison_hit_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ]
+            }
+          ]
+        },
+        "support_deadly_poison_poison_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Poison"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportDeepCutsPlayer": {
+      "1": {
+        "support_deep_cuts_bleeding_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Bleed"
+              ]
+            }
+          ]
+        },
+        "support_deep_cuts_hit_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportDeepCutsPlayerTwo": {
+      "1": {
+        "support_deep_cuts_bleeding_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Bleed"
+              ]
+            }
+          ]
+        },
+        "support_deep_cuts_hit_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportDelayedReactionPlayer": {
+      "1": {
+        "support_sunblast_hazard_hazard_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportDeliberationPlayer": {
+      "1": {
+        "support_deliberation_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportDirestrikePlayer": {
+      "1": {
+        "support_attack_damage_spirit_cost_attack_damage_+%_on_low_life": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "INC",
+              "flags": [
+                "Attack"
+              ],
+              "tags": [
+                {
+                  "effectName": "Direstrike I",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "type": "Condition",
+                  "var": "LowLife"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportDirestrikePlayerTwo": {
+      "1": {
+        "support_attack_damage_spirit_cost_attack_damage_+%_on_low_life": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "INC",
+              "flags": [
+                "Attack"
+              ],
+              "tags": [
+                {
+                  "effectName": "Direstrike II",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "type": "Condition",
+                  "var": "LowLife"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportDoubleBarrelPlayer": {
+      "1": {
+        "support_double_barrel_crossbow_reload_speed_-%_final": {
+          "mult": -1.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ReloadSpeed",
+              "mod_type": "MORE"
+            }
+          ]
+        },
+        "support_double_barrel_number_of_crossbow_bolts_+": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CrossbowBoltCount",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportDoubleBarrelPlayerThree": {
+      "1": {
+        "support_double_barrel_number_of_crossbow_bolts_+": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CrossbowBoltCount",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportDoubleBarrelPlayerTwo": {
+      "1": {
+        "support_double_barrel_crossbow_reload_speed_-%_final": {
+          "mult": -1.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ReloadSpeed",
+              "mod_type": "MORE"
+            }
+          ]
+        },
+        "support_double_barrel_number_of_crossbow_bolts_+": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CrossbowBoltCount",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportDrainedAilmentPlayer": {
+      "1": {
+        "support_drained_ailment_damage_over_time_+%_final_if_ailment_consumed": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Dot"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "AilmentConsumed"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportElementalArmamentPlayer": {
+      "1": {
+        "support_attack_skills_elemental_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ElementalDamage",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Attack"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportElementalArmamentPlayerTwo": {
+      "1": {
+        "support_attack_skills_elemental_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ElementalDamage",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Attack"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportElementalFocusPlayer": {
+      "1": {
+        "support_gem_elemental_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ElementalDamage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportEmpoweredCullPlayer": {
+      "1": {
+        "support_empowered_culling_strike": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ExtraEmpowerMod",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "FLAG",
+                  "name": "CanCull"
+                },
+                "unscalable": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SupportEnergyShieldOnShockKillPlayer": {
+      "1": {
+        "support_recover_%_maximum_energy_shield_killing_shocked_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnergyShieldOnKill",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "EnergyShield",
+                  "type": "PercentStat"
+                },
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Shocked"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportEscalatingPoisonPlayer": {
+      "1": {
+        "support_multi_poison_poison_duration_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyPoisonDuration",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportExcisePlayer": {
+      "1": {
+        "support_crit_cooldown_crit_chance_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CritChance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportExecratePlayer": {
+      "1": {
+        "support_ailment_cooldown_ailment_chance_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyIgniteChance",
+              "mod_type": "MORE"
+            },
+            {
+              "kind": "mod",
+              "name": "EnemyShockChance",
+              "mod_type": "MORE"
+            },
+            {
+              "kind": "mod",
+              "name": "BleedChance",
+              "mod_type": "MORE"
+            },
+            {
+              "kind": "mod",
+              "name": "PoisonChance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportExecutePlayer": {
+      "1": {
+        "support_executioner_damage_vs_enemies_on_low_life_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "LowLife"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportExecutePlayerThree": {
+      "1": {
+        "support_executioner_damage_+%_final_while_on_low_life": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "LowLife"
+                }
+              ]
+            }
+          ]
+        },
+        "support_executioner_damage_vs_enemies_on_low_life_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "LowLife"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportExecutePlayerTwo": {
+      "1": {
+        "support_executioner_damage_vs_enemies_on_low_life_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "LowLife"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportExpandPlayer": {
+      "1": {
+        "skill_area_of_effect_+%_per_broken_seal": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SealRepeatPenalty",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportExploitWeaknessPlayer": {
+      "1": {
+        "support_gem_consume_enemy_fully_broken_armour_to_gain_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "ArmourFullyBroken"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportFarCombatPlayer": {
+      "1": {
+        "support_far_combat_attack_damage_+%_final_from_distance": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "ramp": [
+                    [
+                      35.0,
+                      0.0
+                    ],
+                    [
+                      70.0,
+                      1.0
+                    ]
+                  ],
+                  "type": "DistanceRamp"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportFarCombatPlayerTwo": {
+      "1": {
+        "support_far_combat_attack_damage_+%_final_from_distance": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "ramp": [
+                    [
+                      35.0,
+                      0.0
+                    ],
+                    [
+                      70.0,
+                      1.0
+                    ]
+                  ],
+                  "type": "DistanceRamp"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportFocusedCursePlayer": {
+      "1": {
+        "support_focus_curse_curse_delay_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CurseDelay",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportForkPlayer": {
+      "1": {
+        "support_fork_forked_projectile_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "stat": "ForkedCount",
+                  "threshold": 1.0,
+                  "type": "StatThreshold"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportFrostfirePlayer": {
+      "1": {
+        "ignite_effect_+%_final_against_frozen_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Ignite"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Frozen"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportGarukhansResolvePlayer": {
+      "1": {
+        "maximum_critical_strike_chance_is_%_from_support_garukhans_resolve": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CritChanceCap",
+              "mod_type": "OVERRIDE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportGlacierPlayer": {
+      "1": {
+        "support_glacier_ice_crystal_maximum_life_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "IceCrystalLife",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportHardyTotemsPlayer": {
+      "1": {
+        "support_totem_life_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "TotemLife",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportHardyTotemsPlayerThree": {
+      "1": {
+        "support_totem_life_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "TotemLife",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportHardyTotemsPlayerTwo": {
+      "1": {
+        "support_totem_life_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "TotemLife",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportHeftPlayer": {
+      "1": {
+        "support_heft_maximum_physical_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MaxPhysicalDamage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportHeightenedAccuracyPlayer": {
+      "1": {
+        "support_additional_accurary_rating_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Accuracy",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportHeightenedAccuracyPlayerTwo": {
+      "1": {
+        "support_additional_accurary_rating_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Accuracy",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportHerbalismPlayer": {
+      "1": {
+        "support_herbalism_life_recovery_+%_from_life_flasks": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FlaskLifeRecovery",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Herbalism I",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportHerbalismPlayerTwo": {
+      "1": {
+        "support_herbalism_life_recovery_+%_from_life_flasks": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FlaskLifeRecovery",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Herbalism II",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportHitAndRunPlayer": {
+      "1": {
+        "support_mobile_assault_skill_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportHollowFormPlayer": {
+      "1": {
+        "mantra_of_illusions_triggered_skill_attack_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE",
+              "flags": [
+                "Attack"
+              ]
+            }
+          ]
+        },
+        "mantra_of_illusions_triggered_skill_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportHourglassPlayer": {
+      "1": {
+        "support_hourglass_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportIceBitePlayer": {
+      "1": {
+        "support_ice_bite_base_buff_duration": {
+          "div": 1000.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "FrozenEnemyRecently"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportIceBitePlayerTwo": {
+      "1": {
+        "support_ice_bite_base_buff_duration": {
+          "div": 1000.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "FrozenEnemyRecently"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportIciclePlayer": {
+      "1": {
+        "support_icicle_ice_crystal_maximum_life_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "IceCrystalLife",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportIgnitePlayer": {
+      "1": {
+        "support_ignition_chance_to_ignite_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyIgniteChance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportIgnitePlayerThree": {
+      "1": {
+        "faster_burn_%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "IgniteFaster",
+              "mod_type": "INC"
+            }
+          ]
+        },
+        "support_ignition_chance_to_ignite_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyIgniteChance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportIgnitePlayerTwo": {
+      "1": {
+        "support_ignition_chance_to_ignite_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyIgniteChance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportIncisionPlayer": {
+      "1": {
+        "support_incision_bleeding_effect_+%_final_per_incision_consumed_recently_up_to_30%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Bleed"
+              ],
+              "tags": [
+                {
+                  "limit": 30.0,
+                  "limitTotal": true,
+                  "type": "Multiplier",
+                  "var": "IncisionConsumedRecently"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportIncreaseLimitPlayer": {
+      "1": {
+        "support_limit_skill_effect_duration_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportIncreaseLimitPlayerTwo": {
+      "1": {
+        "support_limit_skill_effect_duration_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportIncreasedCriticalDamagePlayer": {
+      "1": {
+        "support_critical_damage_critical_strike_chance_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CritChance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportInfernalLegionPlayer": {
+      "1": {
+        "minion_fire_damage_%_of_maximum_life_taken_per_minute": {
+          "div": 6000.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "BASE",
+                  "name": "FireDegen",
+                  "tags": [
+                    {
+                      "stat": "Life",
+                      "type": "PerStat"
+                    },
+                    {
+                      "effectType": "Buff",
+                      "type": "GlobalEffect"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SupportInfernalLegionPlayerThree": {
+      "1": {
+        "minion_fire_damage_%_of_maximum_life_taken_per_minute": {
+          "div": 6000.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "BASE",
+                  "name": "FireDegen",
+                  "tags": [
+                    {
+                      "stat": "Life",
+                      "type": "PerStat"
+                    },
+                    {
+                      "effectType": "Buff",
+                      "type": "GlobalEffect"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SupportInfernalLegionPlayerTwo": {
+      "1": {
+        "minion_fire_damage_%_of_maximum_life_taken_per_minute": {
+          "div": 6000.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "BASE",
+                  "name": "FireDegen",
+                  "tags": [
+                    {
+                      "stat": "Life",
+                      "type": "PerStat"
+                    },
+                    {
+                      "effectType": "Buff",
+                      "type": "GlobalEffect"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SupportInnervatePlayer": {
+      "1": {
+        "support_innervate_buff_base_duration_ms": {
+          "div": 1000.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "KilledShockedLast3Seconds"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "support_innervate_buff_grant_%_added_lightning_attack_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsLightning",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "KilledShockedLast3Seconds"
+                },
+                {
+                  "effectName": "Innervate",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportIntenseAgonyPlayer": {
+      "1": {
+        "support_chaotic_assassination_damage_over_time_+%_final_against_full_life_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Dot"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "FullLife"
+                }
+              ]
+            }
+          ]
+        },
+        "support_chaotic_assassination_skill_effect_duration_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Duration",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportKaomsMadnessPlayer": {
+      "1": {
+        "support_additional_fissures_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ]
+            }
+          ]
+        },
+        "support_additional_fissures_skill_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE"
+            }
+          ]
+        },
+        "support_upheaval_area_of_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AreaOfEffect",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportKnockbackPlayer": {
+      "1": {
+        "support_arms_length_knockback_distance_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyKnockbackDistance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportLastingShockPlayer": {
+      "1": {
+        "support_lasting_shock_chance_to_shock_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyShockChance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportMeleePhysicalDamagePlayer": {
+      "1": {
+        "support_melee_physical_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalDamage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ]
+            }
+          ]
+        },
+        "support_melee_physical_damage_attack_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE",
+              "flags": [
+                "Attack"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportMetaTotemSpellTotemPlayer": {
+      "1": {
+        "support_spell_totem_cast_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE",
+              "flags": [
+                "Cast"
+              ]
+            }
+          ]
+        },
+        "totems_spells_cast_speed_+%_per_active_totem": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "INC",
+              "flags": [
+                "Cast"
+              ],
+              "tags": [
+                {
+                  "stat": "TotemsSummoned",
+                  "type": "PerStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportMinionInstabilityPlayer": {
+      "1": {
+        "explode_on_low_life_%_maximum_life_to_deal": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "BASE",
+                  "name": "Multiplier:MinionInstabilityBaseDamage"
+                }
+              }
+            },
+            {
+              "kind": "mod",
+              "name": "ExtraMinionSkill",
+              "mod_type": "LIST",
+              "value": {
+                "skillId": "MinionInstability"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SupportMinionPactPlayer": {
+      "1": {
+        "support_minion_pact_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "threshold": 1.0,
+                  "type": "MultiplierThreshold",
+                  "var": "MinionPresenceCount"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportMinionPactPlayerTwo": {
+      "1": {
+        "support_minion_pact_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "threshold": 1.0,
+                  "type": "MultiplierThreshold",
+                  "var": "MinionPresenceCount"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportMirageArcherPlayer": {
+      "1": {
+        "support_lingering_mirage_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportMirageDeadeyePlayer": {
+      "1": {
+        "support_lingering_mirage_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportMomentumPlayer": {
+      "1": {
+        "support_momnetum_damage_+%_final_with_momentum": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Moved2m"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportMorganasTempestPlayer": {
+      "1": {
+        "support_approaching_storms_area_of_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AreaOfEffect",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "skillType": "Storm",
+                  "type": "SkillType"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportMorrigansInsight": {
+      "1": {
+        "support_morrigans_refuge_damage_+%_final_vs_frozen_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Frozen"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportMortarCannonPlayer": {
+      "1": {
+        "support_grenade_ballista_attack_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE",
+              "flags": [
+                "Attack"
+              ]
+            }
+          ]
+        },
+        "support_grenade_ballista_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportMultishotPlayer": {
+      "1": {
+        "support_multiple_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportMultishotPlayerTwo": {
+      "1": {
+        "support_multiple_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportNovaProjectilesTwoPlayer": {
+      "1": {
+        "support_nova_projectiles_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportOlrothsHubrisPlayer": {
+      "1": {
+        "added_cold_damage_%_ward_cost": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ColdMin",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "WardCost",
+                  "type": "PercentStat"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "ColdMax",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "WardCost",
+                  "type": "PercentStat"
+                }
+              ]
+            }
+          ]
+        },
+        "added_physical_damage_%_ward_cost": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalMin",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "WardCost",
+                  "type": "PercentStat"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "PhysicalMax",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "WardCost",
+                  "type": "PercentStat"
+                }
+              ]
+            }
+          ]
+        },
+        "base_ward_cost_+_%_of_maximum_ward": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "WardCostBase",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "Ward",
+                  "type": "PercentStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportOverextendPlayer": {
+      "1": {
+        "support_overextend_critical_strike_multiplier_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CritMultiplier",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportOverreachPlayer": {
+      "1": {
+        "support_reach_accuracy_within_2m_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Accuracy",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "threshold": 20.0,
+                  "type": "MultiplierThreshold",
+                  "upper": true,
+                  "var": "enemyDistance"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportPiercePlayerThree": {
+      "1": {
+        "support_pierce_damage_+%_final_per_pierced_target": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "stat": "PiercedCount",
+                  "type": "PerStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportPietysMercyPlayer": {
+      "1": {
+        "support_dominus_grasp_chain_count_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ChainCountMax",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportPinpointCriticalPlayer": {
+      "1": {
+        "support_pinpoint_critical_strike_chance_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CritChance",
+              "mod_type": "MORE"
+            }
+          ]
+        },
+        "support_pinpoint_critical_strike_multiplier_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CritMultiplier",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportPoisonPlayerThree": {
+      "1": {
+        "mixed_maladies_poison_effect_+%_final_vs_bleeding": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Poison"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Bleeding"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportPrecisionPlayer": {
+      "1": {
+        "support_precision_accuracy_rating_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Accuracy",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Precision I",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportPrecisionPlayerTwo": {
+      "1": {
+        "support_precision_accuracy_rating_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Accuracy",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectName": "Precision II",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportPursuitPlayer": {
+      "1": {
+        "support_advancing_assault_melee_damage_+%_final_if_projectile_attack_damage_hit_in_past_8_seconds": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "HitProjectileRecently"
+                }
+              ]
+            }
+          ]
+        },
+        "support_advancing_assault_projectile_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Projectile"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportPursuitPlayerThree": {
+      "1": {
+        "support_advancing_assault_projectile_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Projectile"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportPursuitPlayerTwo": {
+      "1": {
+        "support_advancing_assault_melee_damage_+%_final_if_projectile_attack_damage_hit_in_past_8_seconds": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "HitProjectileRecently"
+                }
+              ]
+            }
+          ]
+        },
+        "support_advancing_assault_projectile_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Projectile"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRagePlayerThree": {
+      "1": {
+        "support_rage_attack_speed_+%_while_not_at_maximum_rage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "INC",
+              "flags": [
+                "Attack"
+              ],
+              "tags": [
+                {
+                  "neg": true,
+                  "type": "Condition",
+                  "var": "HaveMaximumRage"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRageforgedPlayer": {
+      "1": {
+        "support_rageforged_enraged_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "threshold": 10.0,
+                  "type": "MultiplierThreshold",
+                  "var": "Rage"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRageforgedPlayerTwo": {
+      "1": {
+        "support_rageforged_enraged_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "threshold": 10.0,
+                  "type": "MultiplierThreshold",
+                  "var": "Rage"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRapidAttacksPlayerThree": {
+      "1": {
+        "support_faster_attacks_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Attack"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRefractionPlayer": {
+      "1": {
+        "support_tempered_valour_%_armour_to_apply_to_elemental_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ArmourAppliesToFireDamageTaken",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Refractive Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "thresholdVar": "RefractionMinimumValour",
+                  "type": "MultiplierThreshold",
+                  "var": "ValourStacks"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "ArmourAppliesToColdDamageTaken",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Refractive Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "thresholdVar": "RefractionMinimumValour",
+                  "type": "MultiplierThreshold",
+                  "var": "ValourStacks"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "ArmourAppliesToLightningDamageTaken",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Refractive Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "thresholdVar": "RefractionMinimumValour",
+                  "type": "MultiplierThreshold",
+                  "var": "ValourStacks"
+                }
+              ]
+            }
+          ]
+        },
+        "support_tempered_valour_deflection_rating_%_of_evasion_rating": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EvasionGainAsDeflection",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Refractive Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "thresholdVar": "RefractionMinimumValour",
+                  "type": "MultiplierThreshold",
+                  "var": "ValourStacks"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRefractionPlayerThree": {
+      "1": {
+        "support_tempered_valour_banner_applies_%_elemental_exposure_per_1000_armour": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FireExposure",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "actor": "player",
+                  "type": "ActorCondition",
+                  "var": "BannerPlanted"
+                },
+                {
+                  "effectType": "AuraDebuff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "actor": "player",
+                  "div": 1000.0,
+                  "limit": 80.0,
+                  "limitTotal": true,
+                  "stat": "Armour",
+                  "type": "PerStat"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "ColdExposure",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "actor": "player",
+                  "type": "ActorCondition",
+                  "var": "BannerPlanted"
+                },
+                {
+                  "effectType": "AuraDebuff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "actor": "player",
+                  "div": 1000.0,
+                  "limit": 80.0,
+                  "limitTotal": true,
+                  "stat": "Armour",
+                  "type": "PerStat"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "LightningExposure",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "actor": "player",
+                  "type": "ActorCondition",
+                  "var": "BannerPlanted"
+                },
+                {
+                  "effectType": "AuraDebuff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "actor": "player",
+                  "div": 1000.0,
+                  "limit": 80.0,
+                  "limitTotal": true,
+                  "stat": "Armour",
+                  "type": "PerStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRefractionPlayerTwo": {
+      "1": {
+        "support_tempered_valour_%_armour_to_apply_to_elemental_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ArmourAppliesToFireDamageTaken",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Refractive Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "thresholdVar": "RefractionMinimumValour",
+                  "type": "MultiplierThreshold",
+                  "var": "ValourStacks"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "ArmourAppliesToColdDamageTaken",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Refractive Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "thresholdVar": "RefractionMinimumValour",
+                  "type": "MultiplierThreshold",
+                  "var": "ValourStacks"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "ArmourAppliesToLightningDamageTaken",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Refractive Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "thresholdVar": "RefractionMinimumValour",
+                  "type": "MultiplierThreshold",
+                  "var": "ValourStacks"
+                }
+              ]
+            }
+          ]
+        },
+        "support_tempered_valour_deflection_rating_%_of_evasion_rating": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EvasionGainAsDeflection",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Refractive Plating",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "thresholdVar": "RefractionMinimumValour",
+                  "type": "MultiplierThreshold",
+                  "var": "ValourStacks"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRetreatPlayer": {
+      "1": {
+        "support_retreating_assault_melee_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ]
+            }
+          ]
+        },
+        "support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Projectile"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "HitMeleeRecently"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRetreatPlayerThree": {
+      "1": {
+        "support_retreating_assault_melee_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRetreatPlayerTwo": {
+      "1": {
+        "support_retreating_assault_melee_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Melee"
+              ]
+            }
+          ]
+        },
+        "support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Projectile"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "HitMeleeRecently"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportRitualisticCursePlayer": {
+      "1": {
+        "support_ritual_curse_curse_delay_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CurseDelay",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportRunicInfusionPlayer": {
+      "1": {
+        "added_physical_damage_%_ward_cost": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalMin",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "WardCost",
+                  "type": "PercentStat"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "PhysicalMax",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "WardCost",
+                  "type": "PercentStat"
+                }
+              ]
+            }
+          ]
+        },
+        "base_ward_cost_+_%_of_maximum_ward": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "WardCostBase",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "Ward",
+                  "type": "PercentStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportSacrificalOfferingPlayer": {
+      "1": {
+        "support_ablation_offering_skill_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "skillType": "Offering",
+                  "type": "SkillType"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportScouringFlamePlayer": {
+      "1": {
+        "support_scouring_flame_ignite_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AilmentMagnitude",
+              "mod_type": "MORE",
+              "keyword_flags": [
+                "Ignite"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportShockPlayer": {
+      "1": {
+        "support_conduction_chance_to_shock_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyShockChance",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportShortFusePlayer": {
+      "1": {
+        "support_fast_forward_detonation_time_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DetonationTime",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportShortFusePlayerTwo": {
+      "1": {
+        "support_fast_forward_detonation_time_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DetonationTime",
+              "mod_type": "MORE"
+            }
+          ]
+        },
+        "support_short_fuse_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportSpellCascadePlayer": {
+      "1": {
+        "support_spell_cascade_area_of_effect_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AreaOfEffect",
+              "mod_type": "MORE"
+            }
+          ]
+        },
+        "support_spell_cascade_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportSpellEchoPlayer": {
+      "1": {
+        "support_multicast_cast_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE",
+              "flags": [
+                "Cast"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportStreamlinedRoundsPlayer": {
+      "1": {
+        "support_auto_shotgun_attack_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE",
+              "flags": [
+                "Attack"
+              ]
+            }
+          ]
+        },
+        "support_auto_shotgun_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        },
+        "support_auto_shotgun_reload_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ReloadSpeed",
+              "mod_type": "MORE"
+            }
+          ]
+        },
+        "support_double_barrel_number_of_crossbow_bolts_+": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "CrossbowBoltCount",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportStrongHeartedPlayer": {
+      "1": {
+        "support_shock_protection_spirit_cost_shock_duration_on_self_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SelfShockDuration",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Strong Hearted",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportStunPlayer": {
+      "1": {
+        "support_overpower_hit_damage_stun_multiplier_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyHeavyStunBuildup",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportStunPlayerThree": {
+      "1": {
+        "support_overpower_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        },
+        "support_overpower_hit_damage_stun_multiplier_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyHeavyStunBuildup",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportStunPlayerTwo": {
+      "1": {
+        "support_overpower_hit_damage_stun_multiplier_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyHeavyStunBuildup",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportStyrnsMountain": {
+      "1": {
+        "knights_legacy_non_active_blocking_melee_skill_damage_+%_final_to_grant_if_active_blocked_with_supported_skills_recently": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Styrn's Mountain",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                },
+                {
+                  "neg": true,
+                  "skillType": "ActiveBlock",
+                  "type": "SkillType"
+                },
+                {
+                  "type": "Condition",
+                  "var": "BlockedRecently"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportSwiftAfflictionPlayer": {
+      "1": {
+        "support_rapid_decay_damage_over_time_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Dot"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportSwiftAfflictionPlayerThree": {
+      "1": {
+        "support_swift_affliction_non_ailment_damage_over_time_+%_final_if_duration_below_1_second": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Dot"
+              ],
+              "tags": [
+                {
+                  "stat": "Duration",
+                  "threshold": 1.0,
+                  "type": "StatThreshold",
+                  "upper": true
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportSwiftAfflictionPlayerTwo": {
+      "1": {
+        "support_rapid_decay_damage_over_time_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Dot"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportTacatisIrePlayer": {
+      "1": {
+        "faster_poison_%_per_current_rage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PoisonFaster",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "stat": "Rage",
+                  "type": "PerStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportTangMazusThuriblePlayer": {
+      "1": {
+        "companion_deflection_rating_+_per_10_summoner_deflection_rating": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "BASE",
+                  "name": "DeflectionRating",
+                  "tags": [
+                    {
+                      "actor": "parent",
+                      "div": 10.0,
+                      "stat": "DeflectionRating",
+                      "type": "PerStat"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "companion_evasion_rating_+_per_10_summoner_evasion_rating": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "MinionModifier",
+              "mod_type": "LIST",
+              "value": {
+                "mod": {
+                  "kind": "mod",
+                  "mod_type": "BASE",
+                  "name": "Evasion",
+                  "tags": [
+                    {
+                      "actor": "parent",
+                      "div": 10.0,
+                      "stat": "Evasion",
+                      "type": "PerStat"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "SupportThornskinPlayer": {
+      "1": {
+        "support_thorns_spirit_cost_thorns_damage_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "INC",
+              "flags": [
+                "Thorns"
+              ],
+              "tags": [
+                {
+                  "effectName": "Thornskin I",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportThornskinPlayerTwo": {
+      "1": {
+        "support_thorns_spirit_cost_thorns_damage_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "INC",
+              "flags": [
+                "Thorns"
+              ],
+              "tags": [
+                {
+                  "effectName": "Thornskin II",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportUhtredAuguryPlayer": {
+      "1": {
+        "supported_active_skill_gem_level_+_if_two_other_supports": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SupportedGemProperty",
+              "mod_type": "LIST",
+              "value": {
+                "key": "level",
+                "keyword": "grants_active_skill"
+              },
+              "tags": [
+                {
+                  "equals": true,
+                  "threshold": 3.0,
+                  "type": "MultiplierThreshold",
+                  "var": "SupportCount"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportUhtredExodusPlayer": {
+      "1": {
+        "supported_active_skill_gem_level_+_if_no_other_supports": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SupportedGemProperty",
+              "mod_type": "LIST",
+              "value": {
+                "key": "level",
+                "keyword": "grants_active_skill"
+              },
+              "tags": [
+                {
+                  "equals": true,
+                  "threshold": 1.0,
+                  "type": "MultiplierThreshold",
+                  "var": "SupportCount"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportUhtredOmenPlayer": {
+      "1": {
+        "supported_active_skill_gem_level_+_if_one_other_support": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SupportedGemProperty",
+              "mod_type": "LIST",
+              "value": {
+                "key": "level",
+                "keyword": "grants_active_skill"
+              },
+              "tags": [
+                {
+                  "equals": true,
+                  "threshold": 2.0,
+                  "type": "MultiplierThreshold",
+                  "var": "SupportCount"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportUnerringPowerPlayer": {
+      "1": {
+        "support_discount_accuracy_rating_+%_final_if_empowered": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Accuracy",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Empowered"
+                }
+              ]
+            }
+          ]
+        },
+        "support_discount_skill_cost_+%_final_if_empowered": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Cost",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "Empowered"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportUpheavalPlayer": {
+      "1": {
+        "support_additional_fissures_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ]
+            }
+          ]
+        },
+        "support_additional_fissures_skill_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportUpheavalPlayerTwo": {
+      "1": {
+        "support_additional_fissures_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ]
+            }
+          ]
+        },
+        "support_additional_fissures_skill_speed_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportVitalityPlayer": {
+      "1": {
+        "support_vitality_life_regeneration_rate_per_minute_%": {
+          "div": 60.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LifeRegenPercent",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Vitality I",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportVitalityPlayerTwo": {
+      "1": {
+        "support_vitality_life_regeneration_rate_per_minute_%": {
+          "div": 60.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LifeRegenPercent",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Vitality II",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportVoranasSiege": {
+      "1": {
+        "support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Hit"
+              ],
+              "tags": [
+                {
+                  "actor": "enemy",
+                  "type": "ActorCondition",
+                  "var": "Isolated"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportWallFortressPlayer": {
+      "1": {
+        "support_wall_fortress_hit_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportWallFortressPlayerTwo": {
+      "1": {
+        "support_wall_fortress_hit_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE"
+            }
+          ]
+        }
+      }
+    },
+    "SupportWarmbloodedPlayer": {
+      "1": {
+        "support_freeze_protection_spirit_cost_freeze_duration_on_self_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SelfFreezeDuration",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Warm Blooded",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportWindowOfOpportunityPlayer": {
+      "1": {
+        "support_window_of_opportunity_perfect_timing_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "PerfectTiming"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportWindowOfOpportunityPlayerTwo": {
+      "1": {
+        "support_window_of_opportunity_perfect_timing_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "PerfectTiming"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SupportZerphisLegacyPlayer": {
+      "1": {
+        "support_zerphis_legacy_area_of_effect_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AreaOfEffect",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "skillTypeList": [
+                    "Warcry",
+                    "Area"
+                  ],
+                  "type": "SkillType"
+                }
+              ]
+            }
+          ]
+        },
+        "support_zerphis_legacy_damage_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "skillTypeList": [
+                    "Warcry",
+                    "Area"
+                  ],
+                  "type": "SkillType"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "TemperWeaponPlayer": {
+      "1": {
+        "imbue_weapon_max_exerts": {
+          "div": 3.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:TemperWeaponMaxStages",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "ThunderstormPlayer": {
+      "1": {
+        "thunderstorm_wet_debuff_hit_damage_freeze_multiplier_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyFreezeBuildup",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Thunderstorm",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "thunderstorm_wet_debuff_shock_chance_on_+%_final": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyShockChance",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "effectName": "Thunderstorm",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "TimeOfNeedPlayer": {
+      "1": {
+        "time_of_need_global_life_regeneration_rate_granted_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LifeRegen",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "TriggeredBurningRunesPlayer": {
+      "1": {
+        "support_burning_runes_base_fire_damage_equal_to_%_maximum_mana": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "IgniteFireHitDamage",
+              "mod_type": "OVERRIDE",
+              "tags": [
+                {
+                  "percent": 1.0,
+                  "stat": "Mana",
+                  "type": "PercentStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "TriggeredDeadlyResolvePlayer": {
+      "1": {
+        "dangerous_resolve_attack_damage_+1%_final_per_X_armour": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:DamagePerArmour",
+              "mod_type": "BASE"
+            }
+          ]
+        }
+      }
+    },
+    "TriggeredManaFlarePlayer": {
+      "1": {
+        "support_mana_flare_%_of_current_mana_consumed": {
+          "div": 100.0,
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "FireMin",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percentVar": "CurrentManaPercentage",
+                  "stat": "Mana",
+                  "type": "PercentStat"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "FireMax",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "percentVar": "CurrentManaPercentage",
+                  "stat": "Mana",
+                  "type": "PercentStat"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "TriggeredMorrigansInsightPlayer": {
+      "1": {
+        "morrigan_ward_thorns_maximum_base_cold_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ColdMax",
+              "mod_type": "BASE",
+              "flags": [
+                "Thorns"
+              ],
+              "tags": [
+                {
+                  "effectName": "Nature's Exchange",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "morrigan_ward_thorns_minimum_base_cold_damage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ColdMin",
+              "mod_type": "BASE",
+              "flags": [
+                "Thorns"
+              ],
+              "tags": [
+                {
+                  "effectName": "Nature's Exchange",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "TriggeredWindDancerPlayer": {
+      "1": {
+        "wind_dancer_area_of_effect_+%_final_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "AreaOfEffect",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "limitVar": "WindDancerStacksLimit",
+                  "type": "Multiplier",
+                  "var": "WindDancerStacks"
+                }
+              ]
+            }
+          ]
+        },
+        "wind_dancer_damage_+%_final_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "limitVar": "WindDancerStacksLimit",
+                  "type": "Multiplier",
+                  "var": "WindDancerStacks"
+                }
+              ]
+            }
+          ]
+        },
+        "wind_dancer_knockback_+%_final_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnemyKnockbackDistance",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "limitVar": "WindDancerStacksLimit",
+                  "type": "Multiplier",
+                  "var": "WindDancerStacks"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "TrinityPlayer": {
+      "1": {
+        "trinity_%_physical_damage_to_convert_to_random_element_granted": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "PhysicalDamageConvertToRandom",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Trinity",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "trinity_damage_+%_final_to_grant_per_50_resonance": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ElementalDamage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "div": 30.0,
+                  "type": "Multiplier",
+                  "var": "ResonanceCount"
+                },
+                {
+                  "effectName": "Trinity",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "trinity_skill_speed_+%_while_all_resonance_is_at_least_250_to_grant": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Speed",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "threshold": 250.0,
+                  "type": "MultiplierThreshold",
+                  "var": "ResonanceCount"
+                },
+                {
+                  "effectName": "Trinity",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "WarcrySpeed",
+              "mod_type": "INC",
+              "keyword_flags": [
+                "Warcry"
+              ],
+              "tags": [
+                {
+                  "threshold": 250.0,
+                  "type": "MultiplierThreshold",
+                  "var": "ResonanceCount"
+                },
+                {
+                  "effectName": "Trinity",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "TotemPlacementSpeed",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "threshold": 250.0,
+                  "type": "MultiplierThreshold",
+                  "var": "ResonanceCount"
+                },
+                {
+                  "effectName": "Trinity",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "TwisterPlayer": {
+      "1": {
+        "twister_damage_+%_final_per_whirling_slash_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "WhirlwindStages"
+                }
+              ]
+            }
+          ]
+        },
+        "twister_gain_%_elemental_damage_of_corresponding_type": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "SkillDamageGainAsCold",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "TwisterCold"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "SkillDamageGainAsFire",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "TwisterFire"
+                }
+              ]
+            },
+            {
+              "kind": "mod",
+              "name": "SkillDamageGainAsLightning",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "TwisterLightning"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "VirtuousBarrierPlayer": {
+      "1": {
+        "gem_barrier_blue_grants_life_regeneration_rate_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "LifeRegen",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "IntelligenceMoteSkillCount"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "gem_barrier_blue_grants_mana_regeneration_rate_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "ManaRegen",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "IntelligenceMoteSkillCount"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "gem_barrier_green_grants_energy_shield_delay_-%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "EnergyShield",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "DexterityMoteSkillCount"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "gem_barrier_green_grants_evasion_rating_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Evasion",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "DexterityMoteSkillCount"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "gem_barrier_green_grants_physical_damage_reduction_rating_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Armour",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "DexterityMoteSkillCount"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "gem_barrier_red_grants_maximum_life_+%": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Life",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "type": "Multiplier",
+                  "var": "StrengthMoteSkillCount"
+                },
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "VoltaicMarkPlayer": {
+      "1": {
+        "thaumaturgist_mark_damage_buff_damage_%_to_gain_as_lightning": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "DamageGainAsLightning",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "WarBannerPlayer": {
+      "1": {
+        "base_skill_buff_attack_damage_+%_final_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "flags": [
+                "Attack"
+              ],
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "BannerPlanted"
+                },
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "base_skill_buff_banner_accuracy_+%_to_apply": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Accuracy",
+              "mod_type": "INC",
+              "tags": [
+                {
+                  "type": "Condition",
+                  "var": "BannerPlanted"
+                },
+                {
+                  "effectType": "Aura",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "WhirlingSlashPlayer": {
+      "2": {
+        "sandstorm_swipe_storm_damage_+%_final_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "limit": 2.0,
+                  "type": "Multiplier",
+                  "var": "WhirlwindStageAfterFirst"
+                }
+              ]
+            }
+          ]
+        },
+        "sandstorm_swipe_storm_radius_+_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "radiusExtra",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "limit": 2.0,
+                  "type": "Multiplier",
+                  "var": "WhirlwindStageAfterFirst"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "WhirlwindLancePlayer": {
+      "2": {
+        "sandstorm_swipe_storm_damage_+%_final_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Damage",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "limit": 3.0,
+                  "type": "Multiplier",
+                  "var": "WhirlwindStageAfterFirst"
+                }
+              ]
+            }
+          ]
+        },
+        "sandstorm_swipe_storm_radius_+_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "radiusExtra",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "limit": 3.0,
+                  "type": "Multiplier",
+                  "var": "WhirlwindStageAfterFirst"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "WindDancerPlayer": {
+      "1": {
+        "wind_dancer_evasion_rating_+%_final_per_stage": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Evasion",
+              "mod_type": "MORE",
+              "tags": [
+                {
+                  "limitVar": "WindDancerStacksLimit",
+                  "type": "Multiplier",
+                  "var": "WindDancerStacks"
+                },
+                {
+                  "effectName": "Wind Dancer",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        },
+        "wind_dancer_maximum_number_of_stages": {
+          "mods": [
+            {
+              "kind": "mod",
+              "name": "Multiplier:WindDancerStacksLimit",
+              "mod_type": "BASE",
+              "tags": [
+                {
+                  "effectName": "Wind Dancer",
+                  "effectType": "Buff",
+                  "type": "GlobalEffect"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

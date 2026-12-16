@@ -422,6 +422,24 @@ where
             crate::xml_build::parse_beast_companion(source).map_err(ApiError::build_xml)?
         }
     };
+    let xml_config_inputs: BTreeMap<&str, XmlConfigValue<'_>> = config_inputs
+        .iter()
+        .map(|(name, value)| {
+            let value = match value {
+                serde_json::Value::Bool(value) => XmlConfigValue::Bool(*value),
+                serde_json::Value::Number(value) if value.as_f64().is_some_and(f64::is_finite) => {
+                    XmlConfigValue::Number(value.to_string())
+                }
+                serde_json::Value::String(value) => XmlConfigValue::Text(value.as_str()),
+                _ => {
+                    return Err(ApiError::bad_request(format!(
+                        "config input `{name}` must be a boolean, finite number, or string"
+                    )));
+                }
+            };
+            Ok((name.as_str(), value))
+        })
+        .collect::<Result<_, ApiError>>()?;
     let input = XmlInput {
         active_weapon_set,
         weapon_set_nodes: &weapon_set_nodes,
@@ -446,17 +464,7 @@ where
         beast_companion: beast_companion.as_deref(),
         socket_groups,
         main_socket_group: req.main_socket_group,
-        config_inputs: config_inputs
-            .iter()
-            .map(|(name, value)| {
-                let value = match value {
-                    serde_json::Value::Bool(value) => XmlConfigValue::Bool(*value),
-                    serde_json::Value::Number(value) => XmlConfigValue::Number(value.to_string()),
-                    other => XmlConfigValue::Text(other.as_str().unwrap_or_default()),
-                };
-                (name.as_str(), value)
-            })
-            .collect(),
+        config_inputs: xml_config_inputs,
         custom_modifier_blocks: &custom_modifier_blocks,
         notes: req.notes.as_deref(),
         party: &party,

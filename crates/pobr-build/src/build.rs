@@ -184,21 +184,26 @@ impl SocketGroup {
     /// Whether the group can be used with this equipment/passive context.
     /// Independent of user enablement: persistent effects may span weapon sets.
     pub fn active_in_weapon_set(&self, set: WeaponSet) -> bool {
+        if let Some(number) = self.weapon_set {
+            return number == set.number();
+        }
         if let Some(mask) = self.weapon_set_mask {
             return mask[set.index()];
         }
-        self.weapon_set.is_none_or(|number| number == set.number())
+        true
     }
 
-    /// Availability across `[set1, set2, set3]`.
+    /// Availability across `[set1, set2, set3]` for calculation-time weapon set
+    /// evaluation (`weapon_set` takes precedence when a `selected != held`
+    /// projection retains the XML-declared `weapon_set_mask` for export).
     pub fn weapon_set_availability(&self) -> [bool; 3] {
+        if let Some(number @ 1..=3) = self.weapon_set {
+            return [1, 2, 3].map(|set| set == number);
+        }
         if let Some(mask) = self.weapon_set_mask {
             return mask;
         }
-        match self.weapon_set {
-            Some(n @ 1..=3) => [1, 2, 3].map(|set| set == n),
-            _ => [true, true, true],
-        }
+        [true, true, true]
     }
 
     /// Whether the active skills are socketed gems rather than granted by equipment.

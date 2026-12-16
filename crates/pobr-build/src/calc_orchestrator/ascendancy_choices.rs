@@ -163,7 +163,7 @@ pub(super) fn append_choice_nodes(
                 diagnostic,
             } => {
                 let source = node_source(parent, ascendancy);
-                session.record_unsupported_modifier_text(diagnostic.clone());
+                session.record_unsupported_modifier_text(format!("Tree:{parent}: {diagnostic}"));
                 session.note_line(&source, &diagnostic, LineFate::Unparsed);
             }
             ChoiceResolution::Matched { parent_def, effect } => {

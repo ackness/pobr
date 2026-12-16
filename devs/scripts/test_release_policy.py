@@ -96,7 +96,7 @@ if args[0] == "ls-remote":
         sys.exit(int(os.environ["REMOTE_EXIT"]))
     print(os.environ["REMOTE_OUTPUT"], end="")
     sys.exit(0)
-if args[0] not in ("show", "rev-parse"):
+if args[0] not in ("show", "rev-parse", "ls-files"):
     sys.exit("unexpected git operation: " + repr(args))
 os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *args])
 ''')
@@ -446,6 +446,102 @@ version.workspace = true
         # Even if a sparse checkout omits pipeline/data.lock.json on disk, HEAD:pipeline/data.lock.json is still checked.
         (self.root / "pipeline/data.lock.json").unlink()
         self.assert_error(self.run_policy("bump", base_with_lock), "must not modify pipeline/data.lock.json")
+
+    def test_bump_rejects_deletion_and_modifications_of_all_guarded_data_files(self):
+        initial = {
+            "pipeline/data.lock.json": '{"schema": "pobr-data-lock/v3", "target": {"game_patch": "1.0.0.4.3"}}\n',
+            "pipeline/data.lock.v3.json": '{"schema": "pobr-data-lock/v3", "target": {"game_patch": "1.0.0.4.3"}}\n',
+            "data/CURRENT": "1.0.0.4.3\n",
+        }
+        for rel, content in initial.items():
+            self.write(rel, content)
+        self.git("add", *initial.keys())
+        self.git("commit", "-qm", "add guarded data files")
+        base_sha = self.git("rev-parse", "HEAD")
+
+        # Committed deletion of any guarded file must not bypass the release gate.
+        for idx, rel in enumerate(initial, start=10):
+            with self.subTest(committed_delete=rel):
+                self.git("reset", "--hard", "-q", base_sha)
+                self.git("rm", "-q", rel)
+                self.set_version(f"0.0.{idx}")
+                self.assert_error(self.run_policy("bump", base_sha), f"must not modify {rel}")
+
+        # Committed modification of pipeline/data.lock.v3.json or data/CURRENT is rejected.
+        for idx, (rel, updated) in enumerate(
+            (("pipeline/data.lock.v3.json", '{"changed": true}\n'), ("data/CURRENT", "1.0.0.5\n")),
+            start=20,
+        ):
+            with self.subTest(committed_modify=rel):
+                self.git("reset", "--hard", "-q", base_sha)
+                self.write(rel, updated)
+                self.git("add", rel)
+                self.set_version(f"0.0.{idx}")
+                self.assert_error(self.run_policy("bump", base_sha), f"must not modify {rel}")
+
+        # Uncommitted working-tree deletion in a full checkout is also rejected.
+        self.git("reset", "--hard", "-q", base_sha)
+        self.set_version("0.0.30")
+        self.assert_output(self.run_policy("bump", base_sha), "release=true")
+        (self.root / "data/CURRENT").unlink()
+        self.assert_error(self.run_policy("bump", base_sha), "must not modify data/CURRENT")
+
+        # Staged-only deletion (git rm --cached) is rejected even when the file remains on disk.
+        self.write("data/CURRENT", initial["data/CURRENT"])
+        self.git("rm", "--cached", "-q", "pipeline/data.lock.v3.json")
+        self.assert_error(self.run_policy("bump", base_sha), "must not modify pipeline/data.lock.v3.json")
+
+        # Adding a guarded file in a release PR when absent at base is rejected.
+        self.git("reset", "--hard", "-q", base_sha)
+        self.git("rm", "-q", "pipeline/data.lock.v3.json")
+        self.git("commit", "-qm", "drop v3 lock before release")
+        base_without_v3 = self.git("rev-parse", "HEAD")
+        self.write("pipeline/data.lock.v3.json", '{"new": true}\n')
+        self.git("add", "pipeline/data.lock.v3.json")
+        self.set_version("0.0.31")
+        self.assert_error(self.run_policy("bump", base_without_v3), "must not modify pipeline/data.lock.v3.json")
+
+    def test_bump_handles_sparse_checkout_without_false_positives_and_catches_committed_changes(self):
+        for rel, content in (
+            ("pipeline/data.lock.json", '{"v": 1}\n'),
+            ("pipeline/data.lock.v3.json", '{"v": 1}\n'),
+            ("data/CURRENT", "1.0.0.4.3\n"),
+        ):
+            self.write(rel, content)
+        self.git("add", "pipeline/data.lock.json", "pipeline/data.lock.v3.json", "data/CURRENT")
+        self.git("commit", "-qm", "add guarded data files")
+        base_sha = self.git("rev-parse", "HEAD")
+        self.set_version("0.0.10")
+
+        # Mirror pr.yml sparse-checkout: pipeline/data.lock.json is checked out, while
+        # pipeline/data.lock.v3.json and data/CURRENT are omitted from disk (skip-worktree).
+        sparse_patterns = "\n".join([
+            "devs/scripts/release-policy.py",
+            "Cargo.toml",
+            "Cargo.lock",
+            "CHANGELOG.md",
+            "apps/*/Cargo.toml",
+            "tools/*/Cargo.toml",
+            "crates/*/Cargo.toml",
+            "pipeline/data.lock.json",
+        ]) + "\n"
+        subprocess.run(
+            [self.real_git, "sparse-checkout", "set", "--no-cone", "--stdin"],
+            cwd=self.root, env=self.env, input=sparse_patterns, text=True, check=True,
+        )
+        self.assertFalse((self.root / "pipeline/data.lock.v3.json").exists())
+        self.assertFalse((self.root / "data/CURRENT").exists())
+        self.assert_output(self.run_policy("bump", base_sha), "release=true")
+
+        # Deleting a sparse-omitted file in HEAD must still be rejected.
+        self.git("sparse-checkout", "disable")
+        self.git("rm", "-q", "data/CURRENT")
+        self.git("commit", "-qm", "delete CURRENT in release PR")
+        subprocess.run(
+            [self.real_git, "sparse-checkout", "set", "--no-cone", "--stdin"],
+            cwd=self.root, env=self.env, input=sparse_patterns, text=True, check=True,
+        )
+        self.assert_error(self.run_policy("bump", base_sha), "must not modify data/CURRENT")
     def test_changelog_rejects_bad_subsection_order_and_wrapped_bullets(self):
         self.set_version("0.0.10")
         self.write_changelog(

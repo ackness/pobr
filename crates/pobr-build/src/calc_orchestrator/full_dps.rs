@@ -62,7 +62,10 @@ pub(super) fn calculate_prepared(
     }
     let trigger_memo = (options.stat_map_mode != StatMapMode::Compare)
         .then(|| trigger_memo.unwrap_or_else(|| Rc::new(RefCell::new(TriggerMemo::new(64)))));
-    let primary_selection = super::skill::resolve::main_skill_selection_in_view(prepared, data);
+    // Every primary-set effect is calculated from this one build, whose selection alone changes.
+    let primary_memo = SelectionMemo::with_affinities(data, options.affinities);
+    let primary_selection =
+        super::skill::resolve::main_skill_selection_in_scope(primary_memo.scoped_to(prepared));
     let primary_group_index = prepared
         .main_socket_group
         .and_then(|n| n.checked_sub(1))
@@ -76,8 +79,6 @@ pub(super) fn calculate_prepared(
     let primary_snapshot =
         primary_group_index.map(|idx| super::extract_primary_skill_snapshot(prepared, idx));
     let mut primary = prepared.clone();
-    // Every primary-set effect is calculated from this one build, whose selection alone changes.
-    let primary_memo = SelectionMemo::with_affinities(data, options.affinities);
     let mut result = FullDpsOutput::default();
     let mut cooldown_rows: BTreeMap<&str, Vec<(usize, bool)>> = BTreeMap::new();
     let mut ailments: [Vec<StackSource>; 3] = std::array::from_fn(|_| Vec::new());
