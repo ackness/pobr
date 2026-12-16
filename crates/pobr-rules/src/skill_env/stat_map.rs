@@ -210,7 +210,8 @@ pub(super) fn mapped_effect_stat_modifiers_observed(
 ) -> Vec<Modifier> {
     let mut mods = Vec::new();
     let quality_label = format!("gem.{effect_id}.q{quality}");
-    for stat in stats.merged() {
+    let merged = stats.merged();
+    for stat in &merged {
         let quality_value: f64 = stats
             .quality
             .iter()
@@ -222,9 +223,10 @@ pub(super) fn mapped_effect_stat_modifiers_observed(
         } else {
             (source.kind.clone(), source.id.as_str())
         };
-        let mut mapped = mapped_stat_modifiers_observed(
+        let mut mapped = mapped_stat_modifiers_with_siblings(
             ctx,
-            std::slice::from_ref(&stat),
+            std::slice::from_ref(stat),
+            &merged,
             kind,
             label,
             effect_id,
@@ -262,6 +264,29 @@ pub(super) fn mapped_effect_stat_modifiers_observed(
 pub(super) fn mapped_stat_modifiers_observed(
     ctx: &mut StatMapCtx<'_>,
     stats: &[pobr_data::catalog::SkillDamageStat],
+    source_kind: SourceKind,
+    label_prefix: &str,
+    effect_id: &str,
+    set_key: Option<&str>,
+    observe: impl FnMut(&pobr_data::catalog::SkillDamageStat, &MappedOutcome),
+) -> Vec<Modifier> {
+    mapped_stat_modifiers_with_siblings(
+        ctx,
+        stats,
+        stats,
+        source_kind,
+        label_prefix,
+        effect_id,
+        set_key,
+        observe,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mapped_stat_modifiers_with_siblings(
+    ctx: &mut StatMapCtx<'_>,
+    stats: &[pobr_data::catalog::SkillDamageStat],
+    siblings: &[pobr_data::catalog::SkillDamageStat],
     source_kind: SourceKind,
     label_prefix: &str,
     effect_id: &str,
@@ -323,6 +348,22 @@ pub(super) fn mapped_stat_modifiers_observed(
                     .with_tag(crate::ModTag::condition("Effective", false))
                     .with_tag(crate::ModTag::condition("EnemyFrozen", false)),
             ]),
+            // Frostfire (1.0): `ignite_effect_+%_final_against_frozen_enemies`
+            // (25%) and `support_frostfire_ignite_effect_+%_final_per_freeze_consumption`
+            // (25%) combine additively into one MORE multiplier via
+            // `FrostfireIgniteBonusUnits = N + 1` (`prepare.rs`). Suppress the
+            // paired equal base stat here so it neither applies at 0 consumed
+            // Freezes nor multiplies separately.
+            (_, _, "ignite_effect_+%_final_against_frozen_enemies")
+                if ctx.poe_1_0_enemy_rules
+                    && siblings.iter().any(|other| {
+                        other.stat
+                            == "support_frostfire_ignite_effect_+%_final_per_freeze_consumption"
+                            && (other.value - ds.value).abs() < 1e-9
+                    }) =>
+            {
+                Some(Vec::new())
+            }
             // Skills that suppress `base_skill_show_average_damage_instead_of_dps`
             // so the panel reports DPS rather than average hit.
             (

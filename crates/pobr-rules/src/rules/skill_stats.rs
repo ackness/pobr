@@ -595,7 +595,9 @@ pub fn skill_modifiers_with_charge_benefit(
                 .with_tag(ModTag::multiplier("RemovablePowerCharge", 1.0, None))
                 .with_tag(can_consume()),
         ]),
-        _ => skill_modifiers_impl(stat, value),
+        _ => skill_modifiers_impl(stat, value)
+            .or_else(|| global_skill_modifiers(stat, value))
+            .or_else(|| global_skill_flag_or_compound_modifiers(stat, value)),
     }
 }
 
@@ -1242,13 +1244,16 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         // Put on the enemy as the skill's debuff (`debuff_modifiers`).
         stat if debuff_modifiers(stat, 0.0).is_some() => Some(Vec::new()),
         // Ice Bite grants a player buff, not an additional skill-local gain.
+        // Frostfire (1.0) models Freeze consumption explicitly via
+        // `frostfireFreezesConsumed` / `FrostfireIgniteBonusUnits`.
         ICE_BITE_GAIN_AS_COLD
         | "companion_takes_%_damage_before_you_from_support"
         | "support_loyalty_parent_damage_takes_%_from_companion_life"
         | "gain_x_rage_on_attack_hit"
         | "gain_x_rage_on_melee_hit"
         | "warcry_grant_X_rage_per_5_power"
-        | "skill_can_fire_arrows" => Some(Vec::new()),
+        | "skill_can_fire_arrows"
+        | "consume_all_freeze_on_ignite" => Some(Vec::new()),
         // Raise the buff of the Offering, or the effect of the Remnants, of
         // the skill they are on, where that buff is made
         // (`skill_env::buff_specs`).
@@ -1388,7 +1393,7 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         } else {
             Vec::new()
         }),
-        _ => global_skill_modifiers(stat, value),
+        _ => None,
     }
 }
 
@@ -1639,7 +1644,7 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::Base,
             value / 1000.0,
         ),
-        _ => return global_skill_flag_or_compound_modifiers(stat, value),
+        _ => return None,
     };
     Some(vec![Modifier::number(single.0, single.1, single.2)])
 }
@@ -1751,6 +1756,31 @@ fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec
         "active_skill_ignite_effect_+%_final" => Some(vec![
             Modifier::number("AilmentMagnitude", ModType::More, value)
                 .with_keyword_flags(KeywordFlags::IGNITE),
+        ]),
+        "ignite_effect_+%_final_against_frozen_enemies" => Some(vec![
+            Modifier::number("AilmentMagnitude", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::IGNITE)
+                .with_tag(ModTag::condition("Effective", false))
+                .with_tag(ModTag::condition("EnemyFrozen", false)),
+        ]),
+        // Frostfire (1.0): consumes all Freeze consumptions on an ignited
+        // Frozen enemy for 25% more Ignite Magnitude plus 25% per Freeze
+        // consumed. `prepare.rs` maps an explicit whole count N >= 1 to
+        // `FrostfireIgniteBonusUnits = N + 1` (0 when blank/invalid), so a
+        // single MORE modifier scales linearly as `value * (N + 1)` without
+        // multiplying the base and per-consumption portions separately;
+        // `stat_map.rs` suppresses the paired equal base row in 1.0.
+        "support_frostfire_ignite_effect_+%_final_per_freeze_consumption" => Some(vec![
+            Modifier::number("AilmentMagnitude", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::IGNITE)
+                .with_tag(ModTag::condition("Effective", false))
+                .with_tag(ModTag::condition("EnemyFrozen", false))
+                .with_tag(ModTag::MultiplierThreshold {
+                    var: "FrostfireIgniteBonusUnits".into(),
+                    threshold: 2.0,
+                    upper: false,
+                })
+                .with_tag(ModTag::multiplier("FrostfireIgniteBonusUnits", 1.0, None)),
         ]),
         "active_skill_bleeding_effect_+%_final" => Some(vec![
             Modifier::number("AilmentMagnitude", ModType::More, value)
@@ -4299,6 +4329,41 @@ mod tests {
             Some(vec![
                 Modifier::flag("DealNoPhysical"),
                 Modifier::flag("DealNoChaos"),
+            ])
+        );
+    }
+
+    #[test]
+    fn frostfire_1_0_stats_map_natively_without_catalog() {
+        assert_eq!(
+            skill_modifiers("consume_all_freeze_on_ignite", 1.0),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            skill_modifiers("ignite_effect_+%_final_against_frozen_enemies", 25.0),
+            Some(vec![
+                Modifier::number("AilmentMagnitude", ModType::More, 25.0)
+                    .with_keyword_flags(KeywordFlags::IGNITE)
+                    .with_tag(ModTag::condition("Effective", false))
+                    .with_tag(ModTag::condition("EnemyFrozen", false)),
+            ])
+        );
+        assert_eq!(
+            skill_modifiers(
+                "support_frostfire_ignite_effect_+%_final_per_freeze_consumption",
+                25.0,
+            ),
+            Some(vec![
+                Modifier::number("AilmentMagnitude", ModType::More, 25.0)
+                    .with_keyword_flags(KeywordFlags::IGNITE)
+                    .with_tag(ModTag::condition("Effective", false))
+                    .with_tag(ModTag::condition("EnemyFrozen", false))
+                    .with_tag(ModTag::MultiplierThreshold {
+                        var: "FrostfireIgniteBonusUnits".into(),
+                        threshold: 2.0,
+                        upper: false,
+                    })
+                    .with_tag(ModTag::multiplier("FrostfireIgniteBonusUnits", 1.0, None)),
             ])
         );
     }
