@@ -864,12 +864,6 @@ pub(crate) fn leech_instance(amount: f64, speed: f64, cap: LeechCapTerms) -> Lee
     }
 }
 
-pub(crate) fn leech_modifier_factor(db: &ModDb, cfg: &CalcConfig, name: &str) -> f64 {
-    let names = [name];
-    ((1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0) * db.more_by_name(cfg, &names))
-        .max(0.0)
-}
-
 fn leech_source_percent(
     db: &ModDb,
     cfg: &CalcConfig,
@@ -1036,8 +1030,8 @@ pub(crate) fn calc_leech_for_hit(
         })
         .sum();
     leech_instance(
-        amount * leech_modifier_factor(db, cfg, resource.amount_mod_name()),
-        leech_modifier_factor(db, cfg, resource.rate_mod_name()),
+        amount * db.factor_by_name(cfg, &[resource.amount_mod_name()]),
+        db.factor_by_name(cfg, &[resource.rate_mod_name()]),
         leech_cap_terms(db, cfg, pool, resource),
     )
 }

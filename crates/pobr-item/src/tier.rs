@@ -30,7 +30,12 @@ use std::sync::Arc;
 use pobr_data::catalog::stat_descriptions::{StatDescriptionsDef, StatDescriptor};
 
 mod branches;
+pub mod csd;
 mod groups;
+use csd::{
+    Slot, bind_float_captures, compound_template_slots, expand_branch_templates,
+    single_template_slots, spawn_weight_positive, tokenize, valid_descriptor,
+};
 use pobr_data::catalog::{ModDef, ModStat, SpawnWeight};
 
 /// GGG `Mods.GenerationType`: 1 = prefix, 2 = suffix (other generation types don't participate in tiering).
@@ -68,14 +73,6 @@ pub struct TierMatch {
     pub is_prefix: bool,
     pub tier: Option<TierInfo>,
     pub requires_catalyst: bool,
-}
-
-/// A template slot: either a numeric capture position (mapped to the k-th
-/// stat) or a literal constant that must match exactly.
-#[derive(Debug, Clone, PartialEq)]
-enum Slot {
-    Value(usize),
-    Literal(f64),
 }
 
 /// One reverse-lookupable description template (single and compound entries
@@ -163,7 +160,7 @@ impl TierIndex {
             .flat_map(|d| &d.member_stats)
             .collect();
         for descriptor in scope.descriptors.values() {
-            if !branches::valid(descriptor) {
+            if !valid_descriptor(descriptor) {
                 continue;
             }
             let descriptor = Arc::new(descriptor.clone());
@@ -171,53 +168,17 @@ impl TierIndex {
                 descriptor.member_stats.iter().map(String::as_str),
             ));
             for (branch, b) in descriptor.branches.iter().enumerate() {
-                let lookup = b
-                    .lookups
-                    .iter()
-                    .enumerate()
-                    .find_map(|(i, l)| l.as_ref().map(|name| (i, name)));
-                let templates = if let Some((member, handler)) = lookup {
-                    let Some(pool) = pool else {
-                        continue;
-                    };
-                    let Some(mapping) = scope.lookup_values.get(handler) else {
-                        continue;
-                    };
-                    let mut keys = BTreeSet::new();
-                    for &mod_index in pool {
-                        if let Some(stat) = index.mods[mod_index]
-                            .stats
-                            .iter()
-                            .find(|s| s.stat_id == descriptor.member_stats[member])
-                        {
-                            if stat.min > stat.max {
-                                continue;
-                            }
-                            for (&key, _) in mapping.range(stat.min..=stat.max) {
-                                let c = &b.conditions[member];
-                                if c.min.is_none_or(|m| m <= key)
-                                    && c.max.is_none_or(|m| m >= key)
-                                    && c.not != Some(key)
-                                {
-                                    keys.insert(key);
-                                }
-                            }
-                        }
-                    }
-                    keys.into_iter()
-                        .filter_map(|key| {
-                            branches::literal_template(&b.template, member, &mapping[&key])
-                                .map(|text| (text, Some((member, key))))
-                        })
-                        .collect::<Vec<_>>()
-                } else {
-                    vec![(b.template.clone(), None)]
-                };
+                let templates = expand_branch_templates(
+                    b,
+                    &descriptor.member_stats,
+                    &scope.lookup_values,
+                    |_| pool.map(|p| p.iter().map(|&i| index.mods[i].stats.as_slice())),
+                );
                 for (template, lookup_key) in templates {
-                    if let Some((skeleton, slots)) = compound_template_slots(&template) {
-                        if slots.iter().any(
-                            |s| matches!(s, Slot::Value(k) if *k >= descriptor.member_stats.len()),
-                        ) {
+                    if let Some((skeleton, slots)) = compound_template_slots(&template, false) {
+                        if slots.iter().any(|s| {
+                            matches!(s, Slot::Value { index, .. } if *index >= descriptor.member_stats.len())
+                        }) {
                             continue;
                         }
                         index
@@ -257,7 +218,7 @@ impl TierIndex {
             if compound.member_stats.iter().any(|s| owned.contains(s)) {
                 continue;
             }
-            if let Some((skeleton, slots)) = compound_template_slots(&compound.template) {
+            if let Some((skeleton, slots)) = compound_template_slots(&compound.template, false) {
                 index
                     .templates
                     .entry(skeleton)
@@ -371,55 +332,6 @@ fn stat_magnitude(stats: &[ModStat]) -> u64 {
         .map_or_default(|s| s.max.unsigned_abs().max(s.min.unsigned_abs()))
 }
 
-/// Skeletonizes a line of text: replaces each numeric run
-/// (`[+-]?\d+(\.\d+)?`) with `#`, capturing the values in order.
-fn skeletonize(text: &str) -> (String, Vec<f64>) {
-    let (skeleton, tokens) = tokenize(text);
-    (
-        skeleton,
-        tokens.into_iter().filter_map(|s| s.parse().ok()).collect(),
-    )
-}
-
-fn tokenize(text: &str) -> (String, Vec<&str>) {
-    let mut skeleton = String::with_capacity(text.len());
-    let mut captures = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i];
-        let signed = (c == b'+' || c == b'-') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
-        if c.is_ascii_digit() || signed {
-            let start = i;
-            if signed {
-                i += 1;
-            }
-            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-                i += 1;
-            }
-            if bytes.get(i) == Some(&b'.') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
-                i += 1;
-                while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-                    i += 1;
-                }
-            }
-            if text[start..i].parse::<f64>().is_ok() {
-                captures.push(&text[start..i]);
-                skeleton.push('#');
-                continue;
-            }
-            // Parse failure: keep the original text (theoretically unreachable).
-            skeleton.push_str(&text[start..i]);
-            continue;
-        }
-        // Byte-by-byte advance: multi-byte UTF-8 not starting with a digit is copied wholesale.
-        let ch_len = utf8_len(c);
-        skeleton.push_str(&text[i..i + ch_len]);
-        i += ch_len;
-    }
-    (skeleton, captures)
-}
-
 pub enum CatalystRoll {
     Unscaled(String),
     NoIntegralRoll,
@@ -490,121 +402,8 @@ pub fn unscale_catalyst_line(
     CatalystRoll::Unscaled(replace(&values))
 }
 
-fn utf8_len(first_byte: u8) -> usize {
-    match first_byte {
-        b if b >= 0xF0 => 4,
-        b if b >= 0xE0 => 3,
-        b if b >= 0xC0 => 2,
-        _ => 1,
-    }
-}
-
-/// A single template (rendered at V=1, where the placeholder value is
-/// always literal `1`) -> skeleton plus slots.
-///
-/// A numeric position whose value is 1 is treated as a capture slot (always
-/// mapped to stat 0); every other numeric value is a template constant (e.g.
-/// the 3 in `per 3 Red Support Gems`) that must match literally. Templates
-/// with no numeric positions at all (boolean mods) are also collected.
-fn single_template_slots(template: &str) -> Option<(String, Vec<Slot>)> {
-    let (skeleton, values) = skeletonize(template);
-    let mut slots = Vec::with_capacity(values.len());
-    let mut has_value_slot = false;
-    for v in values {
-        if (v - 1.0).abs() < f64::EPSILON {
-            slots.push(Slot::Value(0));
-            has_value_slot = true;
-        } else {
-            slots.push(Slot::Literal(v));
-        }
-    }
-    // Has numeric positions but they're all constants -> no capture slot to anchor on, so give up on this template.
-    if !slots.is_empty() && !has_value_slot {
-        return None;
-    }
-    Some((skeleton, slots))
-}
-
-/// A compound template (`{0}`/`{1}` placeholders plus possible literal constants) -> skeleton plus slots.
-fn compound_template_slots(template: &str) -> Option<(String, Vec<Slot>)> {
-    // First replace {k} (including the {k:...} format spec) with a
-    // placeholder marker, then skeletonize the literal numbers.
-    let mut rendered = String::with_capacity(template.len());
-    let mut placeholder_order = Vec::new();
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        let close = rest[open..].find('}')? + open;
-        let inner = &rest[open + 1..close];
-        let key = inner.split(':').next().unwrap_or(inner);
-        let k: usize = key.parse().ok()?;
-        // `tokenize` consumes a leading plus as part of a numeric capture.
-        let text = &rest[..open];
-        rendered.push_str(text.trim_suffix('+'));
-        rendered.push('\u{1}'); // placeholder sentinel (never appears in real game text)
-        placeholder_order.push(k);
-        rest = &rest[close + 1..];
-    }
-    rendered.push_str(rest);
-
-    let mut slots = Vec::new();
-    let mut ph = placeholder_order.into_iter();
-    let mut skeleton = String::with_capacity(rendered.len());
-    // Both sentinels and literal numbers become `#`; slots are interleaved back in text order.
-    for piece in split_keep_sentinel(&rendered) {
-        match piece {
-            Piece::Sentinel => {
-                slots.push(Slot::Value(ph.next()?));
-                skeleton.push('#');
-            }
-            Piece::Text(t) => {
-                let (skel, values) = skeletonize(t);
-                skeleton.push_str(&skel);
-                slots.extend(values.into_iter().map(Slot::Literal));
-            }
-        }
-    }
-    Some((skeleton, slots))
-}
-
-enum Piece<'a> {
-    Sentinel,
-    Text(&'a str),
-}
-
-fn split_keep_sentinel(s: &str) -> impl Iterator<Item = Piece<'_>> {
-    s.split_inclusive('\u{1}').flat_map(|chunk| {
-        if let Some(text) = chunk.strip_suffix('\u{1}') {
-            vec![Piece::Text(text), Piece::Sentinel]
-        } else {
-            vec![Piece::Text(chunk)]
-        }
-    })
-}
-
-/// Binds a line's captured values to the template's slots: constant
-/// positions must match exactly; a capture position reused multiple times
-/// must agree each time. Returns `values[k]` = the k-th stat's line value
-/// (a boolean template returns an all-`None` binding).
 fn bind_captures(entry: &TemplateEntry, captures: &[f64]) -> Option<Vec<Option<f64>>> {
-    if captures.len() != entry.slots.len() {
-        return None;
-    }
-    let mut values: Vec<Option<f64>> = vec![None; entry.stat_ids.len()];
-    for (cap, slot) in captures.iter().zip(&entry.slots) {
-        match slot {
-            Slot::Literal(v) => {
-                if (cap - v).abs() > 1e-9 {
-                    return None;
-                }
-            }
-            Slot::Value(k) => match values.get(*k) {
-                Some(None) => values[*k] = Some(*cap),
-                Some(Some(prev)) if (prev - cap).abs() < 1e-9 => {}
-                _ => return None,
-            },
-        }
-    }
-    Some(values)
+    bind_float_captures(entry.stat_ids.len(), &entry.slots, captures)
 }
 
 /// Whether every captured value falls within that mod's roll range for its
@@ -628,17 +427,6 @@ fn values_in_range(stats: &[ModStat], stat_ids: &[String], values: &[Option<f64>
         }
     }
     true
-}
-
-/// Mirrors PoB2 `Item:GetModSpawnWeight` semantics: takes the first weight
-/// entry whose tag matches a base tag, in order; `default` always matches as a fallback.
-fn spawn_weight_positive(weights: &[SpawnWeight], base_tags: &BTreeSet<&str>) -> bool {
-    for w in weights {
-        if w.tag == "default" || base_tags.contains(w.tag.as_str()) {
-            return w.weight > 0;
-        }
-    }
-    false
 }
 
 #[cfg(test)]

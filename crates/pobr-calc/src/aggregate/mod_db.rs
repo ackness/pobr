@@ -1160,6 +1160,17 @@ impl ModDb {
         self.more_rounded(ctx.into(), names, Query::Of(ModType::More, names), |_| true)
     }
 
+    /// Standard PoE multiplier factor `(1 + INC / 100).max(0) * MORE.max(0)`.
+    pub fn factor_by_name<'a>(
+        &self,
+        ctx: impl Into<EvalContext<'a>>,
+        names: &[impl Borrow<str>],
+    ) -> f64 {
+        let ctx = ctx.into();
+        (1.0 + self.sum_by_name(ModType::Inc, ctx, names) / 100.0).max(0.0)
+            * self.more_by_name(ctx, names).max(0.0)
+    }
+
     /// PoB2's `MoreInternal` semantics (`ModDB.lua:156-190`, the bucketed
     /// variant): **per modName**, first multiplies together all the MORE
     /// mods under that name to get `modResult`, rounds it to precision, then

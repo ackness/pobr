@@ -439,10 +439,9 @@ pub fn encode_planner_files<E>(
     // chain — order and internal messages included — so no future parser
     // strictness can shift the error precedence.
     parse_raw_items_view(&xml).map_err(|e| format!("parse items: {e}"))?;
-    parse_build_sets(&xml).map_err(|e| format!("parse sets: {e}"))?;
+    let sets = parse_build_sets(&xml).map_err(|e| format!("parse sets: {e}"))?;
     parse_notes(&xml).map_err(|e| format!("parse notes: {e}"))?;
     let selections: Vec<_> = if req.all_loadouts {
-        let sets = parse_build_sets(&xml).map_err(|e| PlannerError::Decode(e.to_string()))?;
         derive_loadouts(&sets)
             .iter()
             .map(|l| {

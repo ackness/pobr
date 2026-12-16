@@ -133,12 +133,6 @@ pub(super) fn duration_factor(db: &ModDb, cfg: &CalcConfig, stat: &str) -> f64 {
     duration_percent(db, cfg, stat) / 100.0
 }
 
-pub(super) fn effect(db: &ModDb, cfg: &CalcConfig, name: &str) -> f64 {
-    let names = [name];
-    ((1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0) * db.more_by_name(cfg, &names))
-        .max(0.0)
-}
-
 fn apply_self_despair(env: &mut Env) {
     let cfg = &mut env.cfg;
     let db = &mut env.player.mod_db;
@@ -154,7 +148,7 @@ fn apply_self_despair(env: &mut Env) {
     cfg.conditions.insert("AffectedByDespair".into(), true);
     *cfg.multipliers.entry("CurseOnSelf".into()).or_default() += 1.0;
     let scope = cfg.clone().with_skill_name(Some("despair".into()));
-    let reduction = (base * effect(db, &scope, "CurseEffectOnSelf")).round();
+    let reduction = (base * db.factor_by_name(&scope, &["CurseEffectOnSelf"])).round();
     if reduction != 0.0 && !db.flag(cfg, "UnaffectedByCurses") {
         let mut modifier = Modifier::number("ChaosResistance", ModType::Base, reduction);
         modifier.origin = db
@@ -189,7 +183,7 @@ pub(super) fn apply(env: &mut Env) {
         let scale = if db.flag(cfg, "ShockImmune") {
             0.0
         } else {
-            effect(db, cfg, "SelfShockEffect")
+            db.factor_by_name(cfg, &["SelfShockEffect"])
         };
         for mut modifier in shocks {
             if let Some(value) = modifier.value.as_number() {
@@ -205,7 +199,7 @@ pub(super) fn apply(env: &mut Env) {
         && !db.flag(cfg, "ChillImmune")
         && let Some(magnitude) = db.override_(cfg, "ChillVal")
     {
-        let magnitude = magnitude.max(0.0) * effect(db, cfg, "SelfChillEffect");
+        let magnitude = magnitude.max(0.0) * db.factor_by_name(cfg, &["SelfChillEffect"]);
         let sign = if db.flag(cfg, "SelfChillEffectIsReversed") {
             1.0
         } else {

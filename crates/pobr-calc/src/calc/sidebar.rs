@@ -6,11 +6,6 @@ use crate::{CalcConfig, ModDb, Modifier};
 
 use super::env::Env;
 
-fn factor(db: &ModDb, cfg: &CalcConfig, names: &[&str]) -> f64 {
-    ((1.0 + db.sum_by_name(ModType::Inc, cfg, names) / 100.0) * db.more_by_name(cfg, names))
-        .max(0.0)
-}
-
 /// Amanamu's Gaze and Queen of the Forest exclude all other Movement Speed
 /// modifiers except Sprinting. Match numeric Movement Speed modifiers that
 /// share the same item section, slot and combined raw text as an active
@@ -162,8 +157,8 @@ pub(super) fn presence_radius(db: &ModDb, global: &CalcConfig) -> f64 {
     // Content Update 0.2.0 (pathofexile.com/forum/view-thread/3740562).
     let radius = 40.0 + db.sum_by_name(ModType::Base, global, &["PresenceRadius"]);
 
-    (super::skill_mechanics::calc_radius(radius, factor(db, global, &["PresenceArea"]))
-        * factor(db, global, &["PresenceRadius"]))
+    (super::skill_mechanics::calc_radius(radius, db.factor_by_name(global, &["PresenceArea"]))
+        * db.factor_by_name(global, &["PresenceRadius"]))
     .floor()
 }
 
@@ -194,7 +189,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
     // Sprinting's innate +50% increased Movement Speed. Unwavering Stance
     // (keystone_unwavering_stance) halves this bonus alone.
     let sprint_bonus = if global.condition("Sprinting") {
-        50.0 * factor(db, &global, &["SprintMovementBonus"])
+        50.0 * db.factor_by_name(&global, &["SprintMovementBonus"])
     } else {
         0.0
     };
@@ -247,22 +242,19 @@ pub(super) fn fill_sidebar(env: &mut Env) {
     let action_speed = super::skill_use_time::action_speed_factor(db, &global);
     out.limit_views.action_speed_mod = action_speed;
     out.limit_views.movement_speed_mod = movement;
-    out.limit_views.light_radius_mod = factor(db, &global, &["LightRadius"]);
+    out.limit_views.light_radius_mod = db.factor_by_name(&global, &["LightRadius"]);
     out.limit_views.freeze_threshold_added = db
         .sum_by_name(ModType::Base, &global, &["FreezeThreshold"])
         .max(0.0);
-    out.limit_views.freeze_threshold_mod = factor(db, &global, &["FreezeThreshold"]);
+    out.limit_views.freeze_threshold_mod = db.factor_by_name(&global, &["FreezeThreshold"]);
     out.limit_views.freeze_threshold = (out.ailment_threshold
         + out.limit_views.freeze_threshold_added)
         * out.limit_views.freeze_threshold_mod;
     let mut loot_rarity = if db.has_name("LootRarityExclusive") {
-        factor(
-            &db.filtered(loot_rarity_filter(db, &global)),
-            &global,
-            &["LootRarity"],
-        )
+        db.filtered(loot_rarity_filter(db, &global))
+            .factor_by_name(&global, &["LootRarity"])
     } else {
-        factor(db, &global, &["LootRarity"])
+        db.factor_by_name(&global, &["LootRarity"])
     };
     if db.flag(&global, "CannotIncreaseLootRarity") {
         loot_rarity = loot_rarity.min(1.0);
@@ -277,10 +269,10 @@ pub(super) fn fill_sidebar(env: &mut Env) {
     {
         let penalty = db
             .override_(cfg, "MovementSpeedPenalty")
-            .unwrap_or_else(|| factor(db, cfg, &["MovementSpeedPenalty"]))
+            .unwrap_or_else(|| db.factor_by_name(cfg, &["MovementSpeedPenalty"]))
             .max(0.0);
-        out.movement_speed_while_using_skill =
-            movement * (1.0 - (1.0 - factor(db, cfg, &["SkillMovementSpeed"])) * penalty).max(0.0);
+        out.movement_speed_while_using_skill = movement
+            * (1.0 - (1.0 - db.factor_by_name(cfg, &["SkillMovementSpeed"])) * penalty).max(0.0);
     }
     out.presence_radius_metres = presence_radius(db, &global) / 10.0;
     if cfg.skill_types_intersect(SkillTypes::AURA) {
@@ -294,11 +286,11 @@ pub(super) fn fill_sidebar(env: &mut Env) {
                 "SelectedSkillAuraEffectOnSelf",
             ]
         };
-        out.aura_effect_mod =
-            factor(db, cfg, names) * factor(db, cfg, &["Magnitude", "SelectedMagnitude"]);
+        out.aura_effect_mod = db.factor_by_name(cfg, names)
+            * db.factor_by_name(cfg, &["Magnitude", "SelectedMagnitude"]);
     }
     if cfg.skill_types_intersect(SkillTypes::APPLIES_CURSE) {
-        out.curse_effect_mod = factor(db, cfg, &["CurseEffect", "SelectedCurseEffect"]);
+        out.curse_effect_mod = db.factor_by_name(cfg, &["CurseEffect", "SelectedCurseEffect"]);
     }
     out.active_minion_limit = db
         .max_of_by_name(ModType::Base, cfg, &["SelectedMinionLimit"])
@@ -332,7 +324,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
         // GameConstants.datc64: BaseMaximumNumberOfShadesLimit and BaseShadeLifetimeMs.
         let additional_shades = db.sum_by_name(ModType::Base, &global, &["AdditionalShadeLimit"]);
         views.shade_limit = Some((3.0 + additional_shades).max(0.0));
-        views.shade_duration = Some(6.0 * factor(db, &global, &["ShadeDuration"]));
+        views.shade_duration = Some(6.0 * db.factor_by_name(&global, &["ShadeDuration"]));
     }
     out.shade_life = super::pool_setup::shade_maximum_life(db, cfg);
     // These are amounts for one event. Neither predicts a sustained rate.
@@ -370,7 +362,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
         out.decay_dps = out.skill_total_dot;
     }
     let decay_base = db.sum_by_name(ModType::Base, cfg, &["DecayInflicted"]);
-    out.decay_inflicted_per_second = decay_base * factor(db, cfg, &["DecayInflicted"]);
+    out.decay_inflicted_per_second = decay_base * db.factor_by_name(cfg, &["DecayInflicted"]);
     super::limit_display::fill(env);
     super::cadiro_arrows::fill(env);
     super::volatility_events::calculate(env);
@@ -388,7 +380,7 @@ fn fill_threshold_and_kill_views(env: &mut Env) {
         .unwrap_or_else(|| {
             (super::ailment::player_ailment_threshold(out.life)
                 + super::stun::sum_threshold_base(db, cfg, "AilmentThreshold", out.mana))
-                * factor(db, cfg, &["AilmentThreshold"])
+                * db.factor_by_name(cfg, &["AilmentThreshold"])
         })
         .max(0.0);
     let hit_cfg = cfg

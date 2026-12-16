@@ -1,176 +1,8 @@
 //! Raw integer interval matching for branch-aware display templates.
+use super::csd::{
+    bind_decimal_captures, condition_ranges, image_range, intersect, survives_earlier_branches,
+};
 use super::*;
-use pobr_data::catalog::stat_descriptions::{StatCondition, StatValueFormat};
-use std::cmp::Ordering;
-
-type Range = (i64, i64);
-type BoxRanges = Vec<Range>;
-const MAX_BOXES: usize = 4096;
-
-pub(super) fn valid(d: &StatDescriptor) -> bool {
-    !d.member_stats.is_empty()
-        && d.member_stats.iter().collect::<BTreeSet<_>>().len() == d.member_stats.len()
-        && !d.branches.is_empty()
-        && d.branches.iter().all(|b| {
-            b.conditions.len() == d.member_stats.len()
-                && b.formats.len() == d.member_stats.len()
-                && (b.lookups.is_empty() || b.lookups.len() == d.member_stats.len())
-                && b.lookups.iter().filter(|l| l.is_some()).count() <= 1
-                && b.lookups
-                    .iter()
-                    .zip(&b.formats)
-                    .all(|(l, f)| l.is_none() || *f == Default::default())
-                && b.conditions
-                    .iter()
-                    .all(|c| c.min.zip(c.max).is_none_or(|(a, b)| a <= b))
-                && b.formats.iter().all(|f| {
-                    f.multiplier != 0 && f.divisor > 0 && f.precision.is_none_or(|p| p <= 12)
-                })
-        })
-}
-
-// Decimal comparison remains exact; capture float rounding never supplies raw values.
-#[derive(Clone, Copy, Debug)]
-struct Decimal(i128, i128);
-impl Decimal {
-    fn parse(text: &str) -> Option<Self> {
-        let (text, exp) = text
-            .split_once(['e', 'E'])
-            .map_or(Some((text, 0)), |(a, b)| Some((a, b.parse::<i32>().ok()?)))?;
-        let negative = text.starts_with('-');
-        let text = text.trim_start_matches(['+', '-']);
-        let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
-        if whole.is_empty()
-            || !whole
-                .bytes()
-                .chain(frac.bytes())
-                .all(|c| c.is_ascii_digit())
-        {
-            return None;
-        }
-        let digits = format!("{whole}{frac}").parse::<i128>().ok()?;
-        let power = i32::try_from(frac.len()).ok()?.checked_sub(exp)?;
-        let (num, den) = if power >= 0 {
-            (digits, 10i128.checked_pow(power as u32)?)
-        } else {
-            (
-                digits.checked_mul(10i128.checked_pow(power.unsigned_abs())?)?,
-                1,
-            )
-        };
-        Some(Self(if negative { num.checked_neg()? } else { num }, den))
-    }
-    fn cmp(self, other: Self) -> Option<Ordering> {
-        Some(
-            self.0
-                .checked_mul(other.1)?
-                .cmp(&other.0.checked_mul(self.1)?),
-        )
-    }
-}
-
-fn image_range(format: &StatValueFormat, capture: Decimal, range: Range) -> Option<Range> {
-    // The known affine transforms and decimal format are monotone. Binary search
-    // their exact forward image on supplied raw integers, including rounding ties.
-    let compare = |raw: i64| -> Option<Ordering> {
-        let order = Decimal::parse(&format.display(raw, false)?)?.cmp(capture)?;
-        Some(if format.multiplier < 0 {
-            order.reverse()
-        } else {
-            order
-        })
-    };
-    let lower = |strict: bool| -> Option<i128> {
-        let mut lo = i128::from(range.0);
-        let mut hi = i128::from(range.1) + 1;
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            let order = compare(i64::try_from(mid).ok()?)?;
-            if order == Ordering::Less || (strict && order == Ordering::Equal) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        Some(lo)
-    };
-    let lo = lower(false)?;
-    let hi = lower(true)?.checked_sub(1)?;
-    if lo > hi || lo > i128::from(range.1) {
-        return None;
-    }
-    Some((i64::try_from(lo).ok()?, i64::try_from(hi).ok()?))
-}
-
-fn intersect(a: Range, b: Range) -> Option<Range> {
-    let out = (a.0.max(b.0), a.1.min(b.1));
-    (out.0 <= out.1).then_some(out)
-}
-fn condition_ranges(c: &StatCondition, range: Range) -> Vec<Range> {
-    let Some((lo, hi)) = intersect(
-        range,
-        (c.min.unwrap_or(i64::MIN), c.max.unwrap_or(i64::MAX)),
-    ) else {
-        return vec![];
-    };
-    match c.not {
-        Some(n) if lo <= n && n <= hi => {
-            let mut out = Vec::new();
-            if lo < n {
-                out.push((lo, n - 1));
-            }
-            if n < hi {
-                out.push((n + 1, hi));
-            }
-            out
-        }
-        _ => vec![(lo, hi)],
-    }
-}
-fn product(ranges: &[Vec<Range>]) -> Option<Vec<BoxRanges>> {
-    let mut boxes = vec![vec![]];
-    for choices in ranges {
-        let mut next = Vec::new();
-        for b in boxes {
-            for &r in choices {
-                let mut b = b.clone();
-                b.push(r);
-                next.push(b);
-                if next.len() > MAX_BOXES {
-                    return None;
-                }
-            }
-        }
-        boxes = next;
-    }
-    Some(boxes)
-}
-fn subtract(mut b: BoxRanges, cut: &[Range]) -> Vec<BoxRanges> {
-    let Some(overlap) = b
-        .iter()
-        .zip(cut)
-        .map(|(&a, &c)| intersect(a, c))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return vec![b];
-    };
-    let mut out = Vec::new();
-    for (i, &(lo, hi)) in overlap.iter().enumerate() {
-        if b[i].0 < lo {
-            let mut piece = b.clone();
-            piece[i].1 = lo - 1;
-            out.push(piece);
-            b[i].0 = lo;
-        }
-        if hi < b[i].1 {
-            let mut piece = b.clone();
-            piece[i].0 = hi + 1;
-            out.push(piece);
-            b[i].1 = hi;
-        }
-    }
-    out
-}
 
 pub(super) fn matches(
     stats: &[ModStat],
@@ -181,6 +13,7 @@ pub(super) fn matches(
 ) -> bool {
     matches_inner(stats, entry, d, branch, captures).unwrap_or(false)
 }
+
 fn matches_inner(
     stats: &[ModStat],
     entry: &TemplateEntry,
@@ -188,27 +21,10 @@ fn matches_inner(
     branch: usize,
     captures: &[&str],
 ) -> Option<bool> {
-    if stats.len() != d.member_stats.len() || captures.len() != entry.slots.len() {
+    if stats.len() != d.member_stats.len() {
         return Some(false);
     }
-    let mut values = vec![None; d.member_stats.len()];
-    for (capture, slot) in captures.iter().zip(&entry.slots) {
-        let capture = Decimal::parse(capture)?;
-        match slot {
-            Slot::Literal(v) => {
-                if capture.cmp(Decimal::parse(&v.to_string())?)? != Ordering::Equal {
-                    return Some(false);
-                }
-            }
-            Slot::Value(k) => {
-                let slot = values.get_mut(*k)?;
-                if slot.is_some_and(|prev: Decimal| prev.cmp(capture) != Some(Ordering::Equal)) {
-                    return Some(false);
-                }
-                *slot = Some(capture);
-            }
-        }
-    }
+    let values = bind_decimal_captures(d.member_stats.len(), &entry.slots, captures)?;
     let current = d.branches.get(branch)?;
     let mut ranges = Vec::new();
     for (i, id) in d.member_stats.iter().enumerate() {
@@ -237,61 +53,16 @@ fn matches_inner(
         }
         ranges.push(parts);
     }
-    let mut boxes = product(&ranges)?;
-    for earlier in d.branches.iter().take(branch) {
-        let cuts = product(
-            &earlier
-                .conditions
-                .iter()
-                .map(|c| condition_ranges(c, (i64::MIN, i64::MAX)))
-                .collect::<Vec<_>>(),
-        )?;
-        for cut in cuts {
-            boxes = boxes.into_iter().flat_map(|b| subtract(b, &cut)).collect();
-            if boxes.len() > MAX_BOXES {
-                return None;
-            }
-            if boxes.is_empty() {
-                return Some(false);
-            }
-        }
-    }
-    Some(!boxes.is_empty())
-}
-
-// Bind one already normalized numeric placeholder to a source-owned name.
-// This does not parse source CSD or infer a key from the name.
-pub(super) fn literal_template(template: &str, index: usize, literal: &str) -> Option<String> {
-    if literal.trim().is_empty() || literal.contains(['{', '}']) {
-        return None;
-    }
-    let mut rest = template;
-    let mut out = String::new();
-    while let Some((before, after)) = rest.split_once('{') {
-        let (token, tail) = after.split_once('}')?;
-        let (key, format) = token.split_once(':').unwrap_or((token, ""));
-        let key = key.parse::<usize>().ok()?;
-        out.push_str(before);
-        if key == index {
-            if !format.is_empty() {
-                return None;
-            }
-            out.push_str(literal);
-        } else {
-            out.push('{');
-            out.push_str(token);
-            out.push('}');
-        }
-        rest = tail;
-    }
-    out.push_str(rest);
-    Some(out)
+    survives_earlier_branches(d, branch, &ranges)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::csd::{Decimal, valid_descriptor as valid};
     use super::*;
-    use pobr_data::catalog::stat_descriptions::DescriptionBranch;
+    use pobr_data::catalog::stat_descriptions::{
+        DescriptionBranch, StatCondition, StatValueFormat,
+    };
     fn descriptor(format: StatValueFormat) -> StatDescriptor {
         StatDescriptor {
             member_stats: vec!["value".into()],
@@ -306,7 +77,10 @@ mod tests {
     fn matches_value(d: &StatDescriptor, branch: usize, min: i64, max: i64, capture: &str) -> bool {
         let entry = TemplateEntry {
             stat_ids: d.member_stats.clone(),
-            slots: vec![Slot::Value(0)],
+            slots: vec![Slot::Value {
+                index: 0,
+                negated: false,
+            }],
             descriptor: Some((Arc::new(d.clone()), branch)),
             lookup_key: None,
         };
