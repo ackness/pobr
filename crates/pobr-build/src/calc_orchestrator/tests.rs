@@ -73,6 +73,7 @@ mod ring3_tests {
             ascendancy_id: Some("Huntress3".into()),
             unlock_constraint: None,
             variants: vec![],
+            variant_effects: vec![],
         };
         let mut passive_nodes = HashMap::new();
         passive_nodes.insert(34785u32, node);
@@ -406,6 +407,7 @@ fn normal_node_at(
         ascendancy_id: None,
         unlock_constraint: None,
         variants: vec![],
+        variant_effects: vec![],
     }
 }
 
@@ -978,6 +980,7 @@ fn slot_bonus_effect_scales_covers_equipped_quiver() {
         ascendancy_id: None,
         unlock_constraint: None,
         variants: vec![],
+        variant_effects: vec![],
     };
     let mut passive_nodes = HashMap::new();
     passive_nodes.insert(30341u32, quiver_node);

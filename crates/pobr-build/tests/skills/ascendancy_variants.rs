@@ -277,3 +277,208 @@ Leeches 5.9% of Physical Damage as Life
         run(0, 30, false).life_leech_gain_rate
     );
 }
+
+#[test]
+fn choice_values_come_from_game_data_not_hardcoded_constants() {
+    let mut mutated = crate::test_data().clone();
+
+    // Mutate Lead the Crusade (52121 -> 48839) from 15% to 40% more Damage.
+    for effect in &mut mutated
+        .passive_nodes
+        .get_mut(&52121)
+        .unwrap()
+        .variant_effects
+    {
+        if effect.effect == 48839 {
+            for line in &mut effect.stats {
+                *line = line.replace("15% more Damage", "40% more Damage");
+            }
+        }
+    }
+    // Mutate Implanted Gems (60287 -> 37397) from +2 to +5 skill levels.
+    for effect in &mut mutated
+        .passive_nodes
+        .get_mut(&60287)
+        .unwrap()
+        .variant_effects
+    {
+        if effect.effect == 37397 {
+            for line in &mut effect.stats {
+                *line = line.replace("+2 to Level", "+5 to Level");
+            }
+        }
+    }
+    // Mutate Far Shot (42416 -> 59542) from 20% to 50% at 7 metres.
+    for effect in &mut mutated
+        .passive_nodes
+        .get_mut(&42416)
+        .unwrap()
+        .variant_effects
+    {
+        if effect.effect == 59542 {
+            for line in &mut effect.stats {
+                *line = line.replace("reach 20% after 7 metres", "reach 50% after 7 metres");
+            }
+        }
+    }
+
+    let opts = DataOrchestratorOptions::against_reference_enemy();
+
+    // Crusade of Justice: 40% more Damage instead of 15%.
+    let mut base_crusade = build(
+        "Duelist",
+        "Knight",
+        52121,
+        48839,
+        r#"<Input name="multiplierNearbyRareOrUniqueEnemies" number="1"/>"#,
+    );
+    let justice_40 = calculate_with_data(&base_crusade, &mutated, &opts)
+        .unwrap()
+        .dps;
+    base_crusade.tree.variant_overrides.clear();
+    let baseline_dps = calculate_with_data(&base_crusade, &mutated, &opts)
+        .unwrap()
+        .dps;
+    assert!(
+        (justice_40 / baseline_dps - 1.40).abs() < 1e-4,
+        "mutated Crusade of Justice should scale by 1.40x, got {}",
+        justice_40 / baseline_dps
+    );
+
+    // Neurological Implants: +5 levels (L25) instead of +2 (L22).
+    let implant = build("Mercenary", "Gemling Legionnaire", 60287, 37397, "");
+    let mut lvl25 = implant.clone();
+    lvl25.tree.variant_overrides.clear();
+    lvl25.socket_groups[0].gem_skills[0].gem_level = 25;
+    lvl25.socket_groups[0].active_gem_level = Some(25);
+    assert_eq!(
+        calculate_with_data(&implant, &mutated, &opts).unwrap().dps,
+        calculate_with_data(&lvl25, &mutated, &opts).unwrap().dps
+    );
+
+    // Far Shot: 50% more projectile hit damage at 7 m instead of 20%.
+    let mut far = build(
+        "Ranger",
+        "Deadeye",
+        42416,
+        59542,
+        r#"<Input name="enemyDistance" number="70"/>"#,
+    );
+    let far_50 = calculate_with_data(&far, &mutated, &opts).unwrap().dps;
+    far.tree.variant_overrides.clear();
+    let far_base = calculate_with_data(&far, &mutated, &opts).unwrap().dps;
+    assert!(
+        (far_50 / far_base - 1.50).abs() < 1e-4,
+        "mutated Far Shot should scale by 1.50x at 7 m, got {}",
+        far_50 / far_base
+    );
+}
+
+#[test]
+fn mismatched_allocated_variant_overrides_emit_diagnostics_while_unallocated_stay_silent() {
+    use pobr_build::{calculate_with_data_session, diagnose};
+
+    let data = crate::test_data();
+    let opts = DataOrchestratorOptions::against_reference_enemy();
+
+    // 1. Unknown effect ID on an allocated choice parent.
+    let bad_effect = build("Mercenary", "Gemling Legionnaire", 60287, 999_999, "");
+    let session = calculate_with_data_session(&bad_effect, data, &opts).unwrap();
+    assert!(
+        session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|msg| msg.contains("VariantOverride(60287=999999)") && msg.contains("not found")),
+        "expected diagnostic for unknown effect ID, got {:?}",
+        session.unsupported_modifier_texts()
+    );
+    let diag = diagnose(&bad_effect, data, &opts).unwrap();
+    assert!(
+        diag.unparsed_lines
+            .iter()
+            .any(|line| line.contains("VariantOverride(60287=999999)")),
+        "expected unparsed diagnostic line, got {:?}",
+        diag.unparsed_lines
+    );
+
+    // 2. Unknown parent node ID.
+    let bad_parent = build("Mercenary", "Gemling Legionnaire", 999_998, 12_345, "");
+    let session = calculate_with_data_session(&bad_parent, data, &opts).unwrap();
+    assert!(
+        session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|msg| msg.contains("VariantOverride(999998=12345)")
+                && msg.contains("unknown passive node")),
+        "expected diagnostic for unknown parent node, got {:?}",
+        session.unsupported_modifier_texts()
+    );
+
+    // 3. Wrong character ascendancy for allocated ascendancy choice parent.
+    let wrong_asc = build("Mercenary", "Witchhunter", 60287, 37397, "");
+    let session = calculate_with_data_session(&wrong_asc, data, &opts).unwrap();
+    assert!(
+        session.unsupported_modifier_texts().iter().any(|msg| {
+            msg.contains("VariantOverride(60287=37397)")
+                && msg.contains("Gemling Legionnaire")
+                && msg.contains("Witchhunter")
+        }),
+        "expected diagnostic for ascendancy mismatch, got {:?}",
+        session.unsupported_modifier_texts()
+    );
+
+    // 4. Parent node has no variant_effects (simulates non-choice node or legacy data pack).
+    let mut legacy_data = data.clone();
+    legacy_data
+        .passive_nodes
+        .get_mut(&60287)
+        .unwrap()
+        .variant_effects
+        .clear();
+    let valid_build = build("Mercenary", "Gemling Legionnaire", 60287, 37397, "");
+    let session = calculate_with_data_session(&valid_build, &legacy_data, &opts).unwrap();
+    assert!(
+        session.unsupported_modifier_texts().iter().any(|msg| {
+            msg.contains("VariantOverride(60287=37397)") && msg.contains("no variant_effects")
+        }),
+        "expected diagnostic when node lacks variant_effects, got {:?}",
+        session.unsupported_modifier_texts()
+    );
+
+    // 5. Unallocated node with a variant_override stays silent (PoB keeps stale overrides on respec).
+    let mut unallocated = bad_effect.clone();
+    unallocated.tree.allocated_nodes.clear();
+    let session = calculate_with_data_session(&unallocated, data, &opts).unwrap();
+    assert!(
+        !session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|msg| msg.contains("VariantOverride")),
+        "unallocated override must not emit diagnostic, got {:?}",
+        session.unsupported_modifier_texts()
+    );
+}
+
+#[test]
+fn threads_of_chaos_choices_work_directly_from_game_data() {
+    use pobr_build::calculate_with_data_session;
+
+    let data = crate::test_data();
+    // PassiveSkills: parent 3781 (Threads of Chaos, Acolyte of Chayula):
+    // - 63530 Weaving Fire (base_chaos_damage_can_ignite -> ChaosCanIgnite)
+    // - 48096 Weaving Cold (chaos_damage_can_freeze -> ChaosCanFreeze)
+    // - 53592 Weaving Lightning (chaos_damage_can_shock -> ChaosCanShock)
+    let opts = DataOrchestratorOptions::against_reference_enemy();
+    for (effect, flag) in [
+        (63530, "ChaosCanIgnite"),
+        (48096, "ChaosCanFreeze"),
+        (53592, "ChaosCanShock"),
+    ] {
+        let b = build("Monk", "Acolyte of Chayula", 3781, effect, "");
+        let session = calculate_with_data_session(&b, data, &opts).unwrap();
+        assert!(
+            session.has_flag(flag),
+            "Threads of Chaos choice {effect} should grant {flag} from passive_tree.json variant_effects"
+        );
+    }
+}
