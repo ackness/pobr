@@ -261,6 +261,17 @@ describe('saved-session validation', () => {
       .toEqual([{ ...flasks[0], slot: 'Flask 3' }]);
   });
 
+  test('keeps observed timeless notables on the socket through import, save and calculation', () => {
+    const jewel = { socket_node: 54258, text: 'Undying Hate', timeless_choices: { '62439': 'abyss_notable_26' } };
+    const decoded = { tree: {}, socket_groups: [], items: { equipped: [], socket_jewels: [jewel] } } as unknown as BuildJson;
+    const state = parseState(materialize(decoded))!.state;
+    expect(toRequest(state).jewels).toEqual([jewel]);
+    expect(toRequest(backfillFromDecoded({ ...state, jewels: [] }, decoded)).jewels).toEqual([]);
+    for (const timeless_choices of [[], null, { x: 'test' }, { 1: 2 }, { 2: '' }, { 4294967296: 'invalid' }]) {
+      expect(parseState({ jewels: [{ ...jewel, timeless_choices }] })).toBeNull();
+    }
+  });
+
   test('equipment jewels survive old saves, tree edits and explicit removal', () => {
     const jewel = { slot: 'Gloves Jewel Socket 1', text: 'Rarity: RARE\nKraken Eye\nRuby\n+20 to maximum Life' };
     const decoded = { tree: {}, socket_groups: [], items: { equipped: [], equipment_jewels: [jewel] } } as unknown as BuildJson;

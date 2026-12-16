@@ -44,6 +44,7 @@ import { passiveNodeMatcher, translatePassiveCard, type PassiveNodeNames } from 
 import { createTooltipPositionStore, TreeTooltip } from './TreeTooltip';
 import { TreeAttributePanel, allocatedAttributeNodes } from './TreeAttributePanel';
 import { TreeJewelEditor } from './TreeJewelEditor';
+import { TreeTimelessChoices } from './TreeTimelessChoices';
 import { useTreePanZoom } from './useTreePanZoom';
 import { useTreeScene } from './useTreeScene';
 
@@ -64,6 +65,7 @@ interface CanvasProps {
   settledCalc?: CalculateBuildResponse | null;
   onJewelSearch?: (socket: number) => void;
   nodes: PassiveNode[] | null;
+  originalNodes: PassiveNode[] | null;
   nodeNames: PassiveNodeNames;
   socketLabels: ReadonlyMap<number, string>;
   onSearch: (query: string) => void;
@@ -81,7 +83,7 @@ interface CanvasProps {
   overlayReset: number;
 }
 
-export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, allocationMode, onAllocationMode, session, lang, settledCalc, onJewelSearch, nodes, nodeNames, socketLabels, onSearch, error, routePreview, graph, startSkill, implicitStarts, grants, allocated, pointSummary, importCheckReason, planner, overlayReset }: CanvasProps) {
+export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, allocationMode, onAllocationMode, session, lang, settledCalc, onJewelSearch, nodes, originalNodes, nodeNames, socketLabels, onSearch, error, routePreview, graph, startSkill, implicitStarts, grants, allocated, pointSummary, importCheckReason, planner, overlayReset }: CanvasProps) {
   const plannedNodes = routePreview?.plan ?? null;
   const routeText = messages(lang, 'treeOptimizer');
   const tt = bindT(lang);
@@ -932,6 +934,10 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
       {socketPicker && <div className="tree-side-socket-picker">{socketPicker}</div>}
       {jewelEl}
       {detailsEl}
+      {treeEffects?.timeless?.map(group => (
+        <TreeTimelessChoices key={group.socket_node} group={group} session={session} lang={lang}
+          originalNodes={originalNodes} selected={selectedSkill} allocated={allocated} />
+      ))}
       <TreeAttributePanel session={session} lang={lang} allocatedAttrNodes={allocatedAttrNodes} />
       {warnEl}
       {powerEl}

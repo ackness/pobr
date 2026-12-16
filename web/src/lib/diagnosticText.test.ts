@@ -20,6 +20,9 @@ test('engine limitations retain the source without passing internal codes to the
   expect(unsupportedLine('Tree:62439: missing timeless jewel seed data', 'zh-CN')).toEqual({
     source: '天赋 #62439', text: '缺少永恒珠宝在该天赋上的种子数据。',
   });
+  expect(unsupportedLine('Tree:62439: invalid timeless jewel choice at socket 54258', 'zh-CN')).toEqual({
+    source: '天赋 #62439', text: '该选择不适用于孔位 #54258 的永恒珠宝。',
+  });
   const raw = 'Weapon weapon1: unsupported weapon flag TrapTool; generic weapon classification and UsingTrapTool conditions remain available';
   expect(unsupportedLine(raw, 'zh-CN').source).toBe('主手');
   expect(unsupportedLine(raw, 'zh-TW').text).toContain('陷阱武器');

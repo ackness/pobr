@@ -285,12 +285,16 @@ test('conquered keystone shows its replacement and warns about unavailable seed 
   const pair = sockets.flatMap(socket => nodes.filter(node => node.kind === 'keystone' && !node.ascendancy_id
     && distance(node, socket) <= radius).map(node => ({ socket, node })))[0];
   expect(pair).toBeDefined();
-  await start(page, 'Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nRadius: Very Large\nImplicits: 0\nRemembrancing 1234 songworthy deeds by the line of Vorana\nPassives in radius are Conquered by the Kalguur\nHistoric', pair.socket, path(pair.socket));
+  const notable = nodes.find(node => node.kind === 'notable' && !node.ascendancy_id
+    && distance(node, pair.socket) <= radius && shortestAllocationPath(graph, new Set(), root, node.skill).length > 0)!;
+  expect(notable).toBeDefined();
+  const allocation = [...new Set([...path(pair.socket), ...shortestAllocationPath(graph, new Set(), root, notable.skill)])];
+  await start(page, 'Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nRadius: Very Large\nImplicits: 0\nRemembrancing 1234 songworthy deeds by the line of Vorana\nPassives in radius are Conquered by the Kalguur\nHistoric', pair.socket, allocation);
   await expect(circle(page, pair.node.skill)).toHaveClass(/node-transformed/);
   await circle(page, pair.node.skill).dispatchEvent('pointerover', { clientX: 600, clientY: 400 });
   await expect(page.locator('.tree-tooltip')).toContainText('Black Scythe Training');
   await expect(page.locator('.tree-tooltip')).toContainText('Gain no inherent bonus from Strength');
-  await expect(page.getByText('Known jewel transformations are shown.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Some allocated passives still need a Timeless Jewel result.')).toBeVisible();
 });
 
 test('removing an allocation jewel also cleans its inactive weapon-set dependency', async ({ page }) => {
@@ -470,4 +474,26 @@ test('socket, equipment and try-on editors preserve the same mixed modifier bloc
   await fit.getByRole('button', { name: 'Equip in Ring 1', exact: true }).click();
   await expect(fit).toHaveCount(0);
   expect(await equipped()).toBe(edited(ring));
+});
+
+test('observed timeless results update the socket without replacing the jewel text', async ({ page }) => {
+  // UniqueJewelAlternateTreeInRadiusAbyssal. The in-game result is a manual choice.
+  const text = 'Rarity: UNIQUE\nUndying Hate\nTimeless Jewel\nImplicits: 0\nGlorifying the defilement of 8682 souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals\nHistoric';
+  const abyss = sockets.find(node => node.skill === 54258)!;
+  await start(page, text, abyss, [...new Set([...path(abyss), ...shortestAllocationPath(graph, new Set(), root, 62439)])]);
+  const group = page.getByRole('region', { name: 'Timeless Jewel · Socket #54258' });
+  const select = group.getByRole('combobox', { name: /^#62439 ·/ });
+  await expect(select).toHaveText(/Not selected/);
+  await select.click();
+  const choice = page.locator('[role="option"][data-value="abyss_notable_26"]');
+  await expect(choice).toContainText('2% increased Armour per 10 Tribute');
+  await expect(page.locator('[role="option"][data-value^="kalguur"]')).toHaveCount(0);
+  await choice.click();
+  await expect(select).toHaveText(/Deformed Steel/);
+  await expect.poll(async () => (await saved(page)).jewels).toEqual([
+    { socket_node: 54258, text, timeless_choices: { '62439': 'abyss_notable_26' } },
+  ]);
+  await select.click();
+  await page.getByRole('option', { name: 'Not selected' }).click();
+  await expect.poll(async () => (await saved(page)).jewels).toEqual([{ socket_node: 54258, text }]);
 });

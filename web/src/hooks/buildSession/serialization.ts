@@ -258,7 +258,10 @@ export function parseSaved(json: string): SavedSession | null {
     const variantOverrides = state.variantOverrides;
     const params = state.params ?? {};
     if (!utilityList(flasks) || !itemList(limbs)
-      || !Array.isArray(jewels) || !jewels.every(jewel => record(jewel) && uint(jewel.socket_node) && typeof jewel.text === 'string')
+      || !Array.isArray(jewels) || !jewels.every(jewel => record(jewel) && uint(jewel.socket_node) && typeof jewel.text === 'string'
+        && (jewel.timeless_choices === undefined || (record(jewel.timeless_choices)
+          && Object.entries(jewel.timeless_choices).every(([node, id]) => /^(0|[1-9]\d*)$/.test(node)
+            && uint(Number(node)) && typeof id === 'string' && id.length > 0))))
       || equipmentJewels !== undefined && !itemList(equipmentJewels)
       || !textMap(annotations) || !record(attributeChoices)
       || !Object.entries(attributeChoices).every(([node, choice]) => /^\d+$/.test(node) && uint(Number(node)) && typeof choice === 'string' && ['str', 'dex', 'int'].includes(choice))
@@ -458,9 +461,9 @@ export function materialize(
     equipmentJewels: (decoded.items.equipment_jewels ?? []).map(item => ({ slot: item.slot, text: item.text })),
     flasks: (decoded.items.flasks ?? []).map((f) => ({ slot: f.slot, text: f.text, active: f.active ?? true })),
     limbs: (decoded.items.limbs ?? []).map((limb) => ({ slot: limb.slot, text: limb.text })),
-    jewels: (decoded.items.socket_jewels ?? []).map((j) => ({
-      socket_node: j.socket_node,
-      text: j.text,
+    jewels: (decoded.items.socket_jewels ?? []).map(jewel => ({
+      ...jewel,
+      ...(jewel.timeless_choices ? { timeless_choices: { ...jewel.timeless_choices } } : {}),
     })),
   };
 }
