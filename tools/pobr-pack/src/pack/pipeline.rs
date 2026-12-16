@@ -479,10 +479,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             "stat-descriptions",
             ordinary_facts::run_stat_descriptions(
                 &mut facts,
-                &CodecArgs::from_paths(
-                    legacy_data_dir.join("overlay/stat_descriptions.json"),
-                    policies.join("stat-descriptions.json"),
-                )?,
+                &policies.join("stat-descriptions.json"),
                 &loaded_descriptions,
                 Some(&sd_supp),
             )?,

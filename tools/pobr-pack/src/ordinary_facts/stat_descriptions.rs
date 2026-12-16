@@ -11,6 +11,7 @@ use super::passive_tree::render::Renderer;
 use super::stat_set_codec::{Pinned, read_json};
 use crate::facts::reader::{self, VerifiedFacts};
 use crate::raw_source::sha256_hex;
+use crate::schema_id;
 
 mod lookups;
 
@@ -91,6 +92,7 @@ pub(crate) fn load_descriptions(
 #[serde(deny_unknown_fields)]
 struct Policy {
     schema: String,
+    scopes: Vec<String>,
     statement: String,
     #[serde(default)]
     diagnostic_ownership: Option<DiagnosticOwnership>,
@@ -123,19 +125,16 @@ pub(super) struct Converted {
 
 pub(super) fn convert(
     input: &VerifiedFacts,
-    args: &super::CodecArgs,
+    policy_path: &Path,
     loaded: &VerifiedDescriptions,
     supplement: Option<&reader::selected::Input>,
 ) -> Result<Converted, String> {
-    let policy_input = read_json(&args.policy, "description policy")?;
+    let policy_input = read_json(policy_path, "description policy")?;
+    let policy_sha256 = sha256_hex(&policy_input.bytes);
     let policy: Policy =
         serde_json::from_value(policy_input.document).map_err(|e| e.to_string())?;
-    if policy.schema != "pobr-ordinary-stat-descriptions-policy/v1"
-        || policy.statement.trim().is_empty()
-    {
-        return Err("description policy identity mismatch".into());
-    }
-    let legacy = read_json(&args.source, "legacy descriptions")?;
+    validate_policy(&policy)?;
+
     let csd = &loaded.csd;
     let manifest = &loaded.manifest;
     let descriptions_sha256 = &loaded.descriptions_sha256;
@@ -145,34 +144,34 @@ pub(super) fn convert(
     let empty = BTreeMap::new();
     let values = lookup_source.as_ref().map(|l| &l.values).unwrap_or(&empty);
     let mut projection = project_with_lookups(
-        &legacy.document,
+        &policy.scopes,
         &csd.document,
         values,
         policy.diagnostic_ownership,
         policy.descriptor_equivalence,
     )?;
-    let compatibility_sha256 = sha256_hex(&reader::json_bytes(&projection.compatibility)?);
     projection.document["_meta"] = json!({
-        "generator":"pobr-data-adapter ordinary stat-descriptions",
-        "facts_manifest_sha256":sha256_hex(&input.manifest_bytes),
-        "source_identity":input.manifest["source_identity"],
-        "lookup_manifest_sha256":lookup_manifest_sha256,
-        "descriptions_sha256":descriptions_sha256,
-        "descriptions_manifest_sha256":descriptions_manifest_sha256,
-        "policy_sha256":args.policy_sha256,
-        "legacy_source_sha256":args.source_sha256,"legacy_metadata":legacy.document["_meta"],
-        "status":"domain candidate; source acquisition draft; not adopted"
+        "schema": schema_id::STAT_DESCRIPTIONS,
+        "generator": "pobr-pack ordinary stat-descriptions",
+        "facts_manifest_sha256": sha256_hex(&input.manifest_bytes),
+        "source_identity": input.manifest["source_identity"],
+        "lookup_manifest_sha256": lookup_manifest_sha256,
+        "descriptions_sha256": descriptions_sha256,
+        "descriptions_manifest_sha256": descriptions_manifest_sha256,
+        "policy_sha256": policy_sha256,
     });
     let mut receipt = json!({
-        "owned":"Own global/passive/aura CSD descriptors, ordered ordinary branches, representative single/compound templates and matching unrendered membership",
-        "target":projection.target,"compatibility":projection.compatibility,
-        "lookups":lookup_source.as_ref().map(|l|&l.receipt),
-        "compatibility_sha256":compatibility_sha256,"statement":policy.statement,
-        "legacy_source":{"sha256":args.source_sha256,"metadata":legacy.document["_meta"]},
-        "descriptions":{"sha256":descriptions_sha256,
-            "manifest_sha256":descriptions_manifest_sha256,"source_identity":manifest.document["source_identity"]},
-        "preserved":"Unknown fields and unsupported/absent complete descriptors remain pinned compatibility. No generated modifier rules, translation or calculation law is changed.",
-        "limits":"Representative numeric 1 remains a capture marker. Optional raw-unit branch/format metadata owns reverse tier matching; ambiguous/unknown records remain complete diagnostics, never effectless approval."
+        "owned": "Own global/passive/aura CSD descriptors, ordered ordinary branches, representative single/compound templates, and explicit unrendered diagnostics without compat_seed",
+        "target": projection.target,
+        "unsupported": projection.unsupported,
+        "lookups": lookup_source.as_ref().map(|l| &l.receipt),
+        "statement": policy.statement,
+        "descriptions": {
+            "sha256": descriptions_sha256,
+            "manifest_sha256": descriptions_manifest_sha256,
+            "source_identity": manifest.document["source_identity"]
+        },
+        "limits": "Representative numeric 1 remains a capture marker. Optional raw-unit branch/format metadata owns reverse tier matching; ambiguous/unknown records remain diagnostics in receipt, never effectless approval."
     });
     if let Some(ownership) = policy.diagnostic_ownership {
         receipt["diagnostic_ownership"] = json!(ownership);
@@ -185,9 +184,10 @@ pub(super) fn convert(
         receipt["descriptor_equivalence"] = json!(equivalence);
         projection.document["_meta"]["descriptor_equivalence"] = json!(equivalence);
     }
+    let _: StatDescriptionsDef = serde_json::from_value(projection.document.clone())
+        .map_err(|e| format!("stat_descriptions: output DTO validation failed: {e}"))?;
     let mut sidecars = BTreeMap::from([
         ("description-policy.json".into(), policy_input.bytes),
-        ("legacy-stat-descriptions.json".into(), legacy.bytes),
         ("description-manifest.json".into(), manifest.bytes.clone()),
     ]);
     if let Some(extra) = supplement {
@@ -202,7 +202,6 @@ pub(super) fn convert(
         sidecars,
         protected_parents: vec![
             policy_input.parent,
-            legacy.parent,
             csd.parent.clone(),
             manifest.parent.clone(),
         ],
@@ -210,10 +209,31 @@ pub(super) fn convert(
     })
 }
 
+fn validate_policy(policy: &Policy) -> Result<(), String> {
+    if policy.schema != "pobr-ordinary-stat-descriptions-policy/v2"
+        || policy.statement.trim().is_empty()
+    {
+        return Err("description policy identity mismatch".into());
+    }
+    if policy.scopes.is_empty()
+        || policy.scopes.iter().any(|s| s.trim().is_empty())
+        || !policy.scopes.iter().any(|s| s == SCOPE)
+    {
+        return Err(
+            "description policy must declare non-empty scopes including global scope".into(),
+        );
+    }
+    let unique: BTreeSet<&str> = policy.scopes.iter().map(String::as_str).collect();
+    if unique.len() != policy.scopes.len() {
+        return Err("description policy contains duplicate scope names".into());
+    }
+    Ok(())
+}
+
 struct Projection {
     document: Value,
     target: BTreeMap<String, Value>,
-    compatibility: BTreeMap<String, Value>,
+    unsupported: BTreeMap<String, Value>,
 }
 
 fn entry_key(scope: &str, id: &str) -> String {
@@ -225,45 +245,27 @@ fn entry_key(scope: &str, id: &str) -> String {
 }
 
 fn project_with_lookups(
-    legacy: &Value,
+    declared_scopes: &[String],
     csd: &Value,
     lookup_values: &super::passive_tree::render::LookupValues,
     diagnostic_ownership: Option<DiagnosticOwnership>,
     descriptor_equivalence: Option<DescriptorEquivalence>,
 ) -> Result<Projection, String> {
-    let typed: StatDescriptionsDef =
-        serde_json::from_value(legacy.clone()).map_err(|e| e.to_string())?;
-    if !typed.scopes.contains_key(SCOPE) {
-        return Err("missing legacy global scope".into());
-    }
-    let mut document = legacy.clone();
+    let mut scopes_map = serde_json::Map::new();
     let mut target = BTreeMap::new();
-    let mut compatibility = BTreeMap::new();
-    let mut scopes: BTreeSet<_> = typed.scopes.keys().cloned().collect();
-    scopes.insert(SCOPE.into());
-    for name in scopes {
+    let mut unsupported = BTreeMap::new();
+    let ordered_scopes: BTreeSet<&str> = declared_scopes.iter().map(String::as_str).collect();
+
+    for name in ordered_scopes {
         let path = if name == SCOPE {
             GLOBAL.to_owned()
         } else {
             format!("Data/StatDescriptions/{name}.csd")
         };
-        let legacy_scope = typed.scopes.get(&name).cloned().unwrap_or_default();
-        let mut old_ids: BTreeSet<_> = legacy_scope
-            .single
-            .keys()
-            .chain(legacy_scope.unrendered.iter())
-            .chain(legacy_scope.compound.values().flat_map(|c| &c.member_stats))
-            .cloned()
-            .collect();
-        let Some(records) = csd["files"][&path]["records"].as_array() else {
-            for id in old_ids {
-                compatibility.insert(entry_key(&name,&id),json!({"scope":name,"reason":"absent target CSD scope; legacy compatibility only","exact_path":path}));
-            }
-            continue;
-        };
-        if document["scopes"][&name].is_null() {
-            document["scopes"][&name] = json!({"single":{},"compound":{},"unrendered":[]});
-        }
+        let records = csd["files"][&path]["records"]
+            .as_array()
+            .ok_or_else(|| format!("stat_descriptions: missing declared CSD scope {path}"))?;
+
         let renderer = Renderer::scope(csd, &path)?.with_lookup_values(lookup_values);
         let renderer = match descriptor_equivalence {
             Some(DescriptorEquivalence::PlainDisplay) => {
@@ -288,12 +290,14 @@ fn project_with_lookups(
                 owners.entry(id.into()).or_default().push(record);
             }
         }
+
         let mut completed = BTreeSet::new();
-        let mut migrated = BTreeSet::new();
-        let mut branch_only = BTreeSet::new();
+        let mut unrendered = BTreeSet::new();
+        let mut single = serde_json::Map::new();
+        let mut compound = serde_json::Map::new();
         let mut descriptors = serde_json::Map::new();
+
         for (id, source) in &owners {
-            old_ids.remove(id);
             if completed.contains(id) {
                 continue;
             }
@@ -303,25 +307,16 @@ fn project_with_lookups(
             if diagnostic_ownership.is_some()
                 && matches!(source.as_slice(), [record]
                     if record["kind"] == "no_description" && record["ids"] == json!([id]))
-                && !legacy_scope.single.contains_key(id)
-                && !legacy_scope
-                    .compound
-                    .values()
-                    .any(|c| c.member_stats.contains(id))
-                && !legacy_scope
-                    .descriptors
-                    .values()
-                    .any(|d| d.member_stats.contains(id))
             {
                 completed.insert(id.clone());
-                migrated.insert(id.clone());
-                branch_only.insert(id.clone());
+                unrendered.insert(id.clone());
                 target.insert(
-                    entry_key(&name, id),
+                    entry_key(name, id),
                     json!({
-                        "scope":name,"ownership":"unrendered-diagnostic",
-                        "source_records_sha256":sha256_hex(&reader::json_bytes(source)?),
-                        "effectless":false
+                        "scope": name,
+                        "ownership": "unrendered-diagnostic",
+                        "source_records_sha256": sha256_hex(&reader::json_bytes(source)?),
+                        "effectless": false
                     }),
                 );
                 continue;
@@ -332,27 +327,6 @@ fn project_with_lookups(
                         .member_stats
                         .first()
                         .ok_or("empty descriptor ids")?;
-                    let owned: BTreeSet<_> = descriptor.member_stats.iter().cloned().collect();
-                    let original_compound = legacy_scope
-                        .compound
-                        .iter()
-                        .find(|(_, c)| {
-                            c.member_stats.iter().cloned().collect::<BTreeSet<_>>() == owned
-                        })
-                        .map(|(key, _)| legacy["scopes"][&name]["compound"][key].clone());
-                    // Erase stale forms only for members now represented by this complete descriptor.
-                    if let Some(single) = document["scopes"][&name]["single"].as_object_mut() {
-                        single.retain(|id, _| !owned.contains(id));
-                    }
-                    if let Some(compounds) = document["scopes"][&name]["compound"].as_object_mut() {
-                        compounds.retain(|key, c| {
-                            key == first
-                                || c["member_stats"].as_array().is_none_or(|a| {
-                                    !a.iter()
-                                        .any(|id| id.as_str().is_some_and(|id| owned.contains(id)))
-                                })
-                        });
-                    }
                     if descriptor.member_stats.len() == 1 {
                         // The old single channel uses numeric 1 as a capture, not
                         // the actual scaled display of raw=1. Metadata owns units.
@@ -365,19 +339,18 @@ fn project_with_lookups(
                         }) {
                             let text =
                                 super::passive_tree::render::representative(&branch.template, 1)?;
-                            document["scopes"][&name]["single"][first] = json!([text]);
+                            single.insert(first.clone(), json!([text]));
                         } else {
-                            branch_only.insert(first.clone());
+                            unrendered.insert(first.clone());
                         }
                     } else {
-                        if !document["scopes"][&name]["compound"][first].is_object() {
-                            document["scopes"][&name]["compound"][first] =
-                                original_compound.unwrap_or_else(|| json!({}));
-                        }
-                        document["scopes"][&name]["compound"][first]["member_stats"] =
-                            json!(descriptor.member_stats);
-                        document["scopes"][&name]["compound"][first]["template"] =
-                            json!(descriptor.branches[0].template);
+                        compound.insert(
+                            first.clone(),
+                            json!({
+                                "member_stats": descriptor.member_stats,
+                                "template": descriptor.branches[0].template,
+                            }),
+                        );
                     }
                     descriptors.insert(
                         first.clone(),
@@ -385,59 +358,179 @@ fn project_with_lookups(
                     );
                     for member in &descriptor.member_stats {
                         completed.insert(member.clone());
-                        migrated.insert(member.clone());
                         target.insert(
-                            entry_key(&name, member),
-                            json!({"scope":name,"descriptor":first,"evidence":evidence}),
+                            entry_key(name, member),
+                            json!({"scope": name, "descriptor": first, "evidence": evidence}),
                         );
                     }
                 }
                 Err(reason) => {
-                    compatibility.insert(entry_key(&name,id),json!({"scope":name,"reason":reason,
-                        "source_records_sha256":sha256_hex(&reader::json_bytes(source)?),
-                        "legacy_single":legacy_scope.single.get(id),
-                        "legacy_compounds":legacy_scope.compound.iter().filter(|(_,c)|c.member_stats.contains(id)).collect::<BTreeMap<_,_>>(),
-                        "legacy_unrendered":legacy_scope.unrendered.contains(id)}));
+                    unsupported.insert(
+                        entry_key(name, id),
+                        json!({
+                            "scope": name,
+                            "reason": reason,
+                            "source_records_sha256": sha256_hex(&reader::json_bytes(source)?),
+                        }),
+                    );
                 }
             }
         }
-        for id in old_ids {
-            compatibility.insert(
-                entry_key(&name, &id),
-                json!({"scope":name,"reason":"absent from target CSD; legacy compatibility only"}),
-            );
-        }
-        if diagnostic_ownership.is_some()
-            && !branch_only.is_empty()
-            && document["scopes"][&name]["unrendered"].is_null()
-        {
-            document["scopes"][&name]["unrendered"] = json!([]);
-        }
-        if let Some(unrendered) = document["scopes"][&name]["unrendered"].as_array_mut() {
-            unrendered.retain(|id| id.as_str().is_none_or(|id| !migrated.contains(id)));
-            unrendered.extend(branch_only.into_iter().map(Value::String));
-            unrendered.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
-        }
+
         let used: BTreeSet<_> = descriptors
             .values()
             .flat_map(|d| d["branches"].as_array().into_iter().flatten())
             .flat_map(|b| b["lookups"].as_array().into_iter().flatten())
             .filter_map(Value::as_str)
             .collect();
+        let mut scope_obj = serde_json::Map::new();
+        scope_obj.insert("single".into(), Value::Object(single));
+        scope_obj.insert("compound".into(), Value::Object(compound));
+        scope_obj.insert(
+            "unrendered".into(),
+            Value::Array(unrendered.into_iter().map(Value::String).collect()),
+        );
         if !used.is_empty() {
-            document["scopes"][&name]["lookup_values"] = serde_json::to_value(
-                lookup_values
-                    .iter()
-                    .filter(|(name, _)| used.contains(name.as_str()))
-                    .collect::<BTreeMap<_, _>>(),
-            )
-            .map_err(|e| e.to_string())?;
+            scope_obj.insert(
+                "lookup_values".into(),
+                serde_json::to_value(
+                    lookup_values
+                        .iter()
+                        .filter(|(k, _)| used.contains(k.as_str()))
+                        .collect::<BTreeMap<_, _>>(),
+                )
+                .map_err(|e| e.to_string())?,
+            );
         }
-        document["scopes"][&name]["descriptors"] = Value::Object(descriptors);
+        scope_obj.insert("descriptors".into(), Value::Object(descriptors));
+        scopes_map.insert(name.to_owned(), Value::Object(scope_obj));
     }
+
     Ok(Projection {
-        document,
+        document: json!({ "scopes": Value::Object(scopes_map) }),
         target,
-        compatibility,
+        unsupported,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_csd() -> Value {
+        json!({
+            "files": {
+                "Data/StatDescriptions/stat_descriptions.csd": {
+                    "path": "Data/StatDescriptions/stat_descriptions.csd",
+                    "records": [
+                        {
+                            "kind": "description",
+                            "ids": ["base_maximum_life"],
+                            "groups": [{
+                                "language_origin": "implicit-default",
+                                "declared_language": null,
+                                "branches": [{
+                                    "restrictions_raw": [],
+                                    "template_syntax_diagnostics": [],
+                                    "condition_tokens_raw": ["#"],
+                                    "quantifiers_lexical": [],
+                                    "quantifier_tokens_raw": [],
+                                    "template_raw": "{0:+d} to maximum [Life]"
+                                }]
+                            }]
+                        },
+                        {
+                            "kind": "description",
+                            "ids": ["min_fire", "max_fire"],
+                            "groups": [{
+                                "language_origin": "implicit-default",
+                                "declared_language": null,
+                                "branches": [{
+                                    "restrictions_raw": [],
+                                    "template_syntax_diagnostics": [],
+                                    "condition_tokens_raw": ["#", "#"],
+                                    "quantifiers_lexical": [],
+                                    "quantifier_tokens_raw": [],
+                                    "template_raw": "Adds {0} to {1} Fire Damage"
+                                }]
+                            }]
+                        },
+                        {
+                            "kind": "no_description",
+                            "ids": ["internal_flag"],
+                            "groups": []
+                        }
+                    ]
+                },
+                "Data/StatDescriptions/passive_skill_stat_descriptions.csd": {
+                    "path": "Data/StatDescriptions/passive_skill_stat_descriptions.csd",
+                    "records": [
+                        {
+                            "kind": "no_description",
+                            "ids": ["damage_taken_+%_from_hits"],
+                            "groups": []
+                        }
+                    ]
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn projects_single_compound_and_unrendered_without_compat_seed() {
+        let scopes = vec![
+            "stat_descriptions".to_owned(),
+            "passive_skill_stat_descriptions".to_owned(),
+        ];
+        let proj = project_with_lookups(
+            &scopes,
+            &sample_csd(),
+            &BTreeMap::new(),
+            Some(DiagnosticOwnership::ExplicitNoDescription),
+            Some(DescriptorEquivalence::PlainDisplay),
+        )
+        .unwrap();
+        let typed: StatDescriptionsDef = serde_json::from_value(proj.document).unwrap();
+        let global = &typed.scopes["stat_descriptions"];
+        assert_eq!(global.single["base_maximum_life"], ["+1 to maximum Life"]);
+        assert_eq!(
+            global.compound["min_fire"].member_stats,
+            ["min_fire", "max_fire"]
+        );
+        assert_eq!(global.unrendered, BTreeSet::from(["internal_flag".into()]));
+        assert!(global.descriptors.contains_key("base_maximum_life"));
+        assert!(global.descriptors.contains_key("min_fire"));
+        assert_eq!(
+            typed.scopes["passive_skill_stat_descriptions"].unrendered,
+            BTreeSet::from(["damage_taken_+%_from_hits".into()])
+        );
+    }
+
+    #[test]
+    fn rejects_missing_declared_scope() {
+        let scopes = vec!["stat_descriptions".to_owned(), "missing_scope".to_owned()];
+        let err = project_with_lookups(
+            &scopes,
+            &sample_csd(),
+            &BTreeMap::new(),
+            Some(DiagnosticOwnership::ExplicitNoDescription),
+            Some(DescriptorEquivalence::PlainDisplay),
+        )
+        .err()
+        .expect("must fail closed on missing scope");
+        assert!(
+            err.contains("missing declared CSD scope"),
+            "unexpected: {err}"
+        );
+    }
+
+    #[test]
+    fn repo_policy_validates_without_compat_seed() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rules/policies/stat-descriptions.json");
+        let pinned = read_json(&path, "repo stat-descriptions policy").unwrap();
+        let policy: Policy = serde_json::from_value(pinned.document).unwrap();
+        validate_policy(&policy).unwrap();
+        assert_eq!(policy.scopes.len(), 3);
+    }
 }

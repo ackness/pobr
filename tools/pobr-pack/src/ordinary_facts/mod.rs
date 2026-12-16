@@ -40,21 +40,14 @@ pub(crate) use stat_descriptions::{
 #[derive(Debug, Clone)]
 pub(crate) struct CodecArgs {
     pub source: PathBuf,
-    pub source_sha256: String,
     pub policy: PathBuf,
-    pub policy_sha256: String,
 }
 
 impl CodecArgs {
     pub(crate) fn from_paths(source: PathBuf, policy: PathBuf) -> Result<Self, String> {
-        let source_sha256 = sha256_hex(&read_regular(&source)?);
-        let policy_sha256 = sha256_hex(&read_regular(&policy)?);
-        Ok(Self {
-            source,
-            source_sha256,
-            policy,
-            policy_sha256,
-        })
+        let _ = read_regular(&source)?;
+        let _ = read_regular(&policy)?;
+        Ok(Self { source, policy })
     }
 }
 
@@ -518,12 +511,12 @@ pub(crate) fn run_socketables(
 
 pub(crate) fn run_stat_descriptions(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
+    policy_path: &Path,
     descriptions: &VerifiedDescriptions,
     supplement: Option<&reader::selected::Input>,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&stat_descriptions::TABLES)?;
-    let converted = stat_descriptions::convert(facts, codec, descriptions, supplement)?;
+    let converted = stat_descriptions::convert(facts, policy_path, descriptions, supplement)?;
     let files = BTreeMap::from([("overlay/stat_descriptions.json".into(), converted.bytes)]);
     Ok(DomainOutput {
         files,
