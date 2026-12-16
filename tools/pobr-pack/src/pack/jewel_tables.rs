@@ -270,7 +270,10 @@ fn resolve_affinities(
 }
 
 fn rows_of<'a>(tables: &'a BTreeMap<&str, Value>, table: &str) -> Result<Vec<&'a Value>, String> {
-    let rows = tables[table]["rows"]
+    let doc = tables
+        .get(table)
+        .ok_or_else(|| format!("{PATH}: missing physical table {table}"))?;
+    let rows = doc["rows"]
         .as_array()
         .ok_or_else(|| format!("{PATH}: {table}: missing rows array"))?;
     rows.iter()
@@ -344,11 +347,16 @@ fn render_single_stat_text(
         if descriptor.member_stats.len() != 1 || descriptor.member_stats[0] != stat_id {
             continue;
         }
-        let branch = descriptor
+        let Some(branch) = descriptor
             .branches
             .iter()
-            .find(|b| b.conditions.len() == 1 && matches_condition(&b.conditions[0], value))?;
-        return render_branch_single(scope, branch, value);
+            .find(|b| b.conditions.len() == 1 && matches_condition(&b.conditions[0], value))
+        else {
+            continue;
+        };
+        if let Some(text) = render_branch_single(scope, branch, value) {
+            return Some(text);
+        }
     }
     None
 }
@@ -655,6 +663,64 @@ mod tests {
             encode(&tables, &mut facts, None)
                 .unwrap_err()
                 .contains("PassiveJewelSlots: physical row order mismatch")
+        );
+    }
+
+    #[test]
+    fn render_single_stat_text_falls_back_to_next_scope_on_unmatched_or_unrenderable_branch() {
+        let sd: StatDescriptionsDef = serde_json::from_value(json!({
+            "scopes": {
+                "stat_descriptions": {
+                    "descriptors": {
+                        "fire_damage_+%": {
+                            "member_stats": ["fire_damage_+%"],
+                            "branches": [{
+                                "template": "{0}% increased Fire Damage",
+                                "conditions": [{"min": 100, "max": null, "not": null}],
+                                "formats": [{"multiplier": 1, "divisor": 1, "offset": 0, "precision": null, "fixed": false}]
+                            }]
+                        },
+                        "cold_damage_+%": {
+                            "member_stats": ["cold_damage_+%"],
+                            "branches": [{
+                                "template": "{0}% increased Cold Damage",
+                                "conditions": [{"min": 1, "max": null, "not": null}],
+                                "formats": []
+                            }]
+                        }
+                    }
+                },
+                "passive_skill_stat_descriptions": {
+                    "descriptors": {
+                        "fire_damage_+%": {
+                            "member_stats": ["fire_damage_+%"],
+                            "branches": [{
+                                "template": "{0}% increased Fire Damage (Passive)",
+                                "conditions": [{"min": 1, "max": null, "not": null}],
+                                "formats": [{"multiplier": 1, "divisor": 1, "offset": 0, "precision": null, "fixed": false}]
+                            }]
+                        },
+                        "cold_damage_+%": {
+                            "member_stats": ["cold_damage_+%"],
+                            "branches": [{
+                                "template": "{0}% increased Cold Damage (Passive)",
+                                "conditions": [{"min": 1, "max": null, "not": null}],
+                                "formats": [{"multiplier": 1, "divisor": 1, "offset": 0, "precision": null, "fixed": false}]
+                            }]
+                        }
+                    }
+                }
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(
+            render_single_stat_text("fire_damage_+%", 10, &sd).as_deref(),
+            Some("10% increased Fire Damage (Passive)")
+        );
+        assert_eq!(
+            render_single_stat_text("cold_damage_+%", 15, &sd).as_deref(),
+            Some("15% increased Cold Damage (Passive)")
         );
     }
 }
