@@ -4,6 +4,51 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.4] - 2026-12-16
+
+PoBR now runs on Path of Exile 2 patch 1.0.0.4.3 with full three-weapon-set planning, Pale Sovereign's Demand affinity jewels, Prospero's Coin slots, Runic Meridians tattoo sockets, expanded 1.0 unique items and player minions, and broad modifier coverage across 1.0 builds. This release also completes a comprehensive pre-release hardening and cleanup pass across the calculation engine, interactive editor sessions, Web workspace, and offline data compiler.
+
+### Breaking changes
+
+- The standalone WASM JSON API handshake is now schema 27 (previously 26). Update the bindings and WASM binary together: `previewTreeConversionJson` has been removed, retired pre-1.0 passive trees (`0_1` through `0_5`) and legacy China `.build` files are rejected, `WeaponSwapInput` replaces `source_sets` with native third-weapon-set fields (`third_items`, `third_exclusive_nodes`, `weapon_set_mask`) and `TreeConnectivityRequest` adds `third_exclusive_nodes`, and `encode_build_json` returns `decode_error` when `base_code` is corrupt. Existing browser saves from v0.1.3 with `source_sets` migrate automatically on load. (#470, #476, #484, #518)
+- Energy-driven meta skills and invocations without a modelled or configured event source now report zero trigger rate and zero DPS (while keeping per-hit damage) with `at_own_rate: false` and a `missing_source` diagnostic instead of falling back to casting at their own rate. (#487)
+
+### Added
+
+- Plan with a full third weapon set (Master at Arms / Manifold Master) across equipment, passive tree exclusive nodes, skill-group bindings, WeGame imports, and build export round-trips, plus Prospero's Coin `coin1`/`coin2` slots in the Web workspace. (#484, #488, #518)
+- Model `Pale Sovereign's Demand` affinity jewels from verified `base/jewel_tables.json` (97 affinities), manual conquered-notable choices for `Heroic Tragedy` and `Undying Hate` Timeless Jewels, and Runic Meridians tattoo rune sockets. (#477, #483, #484, #500, #512)
+- Project lookup diamond uniques (`Prism of Belief`, `From Nothing`, `Megalomaniac`) and 10 curated 1.0 and Abyssal uniques (bringing the catalog to 448 uniques, including `Grip of Kulemak` Abyssal Wasting riders) plus 9 PoE 2 1.0 player minions and skill links directly from game facts. (#503, #506, #519)
+- Broaden PoE 2 1.0 modifier coverage across batches 18 through 24, including 1.0 ascendancy choice effects, conditional passives and combat conditions, defence/immunity/ailment modifiers, minion/Shade/Impale/Infusion/Darkness/Prowess/Glory rules, Splash/Overkill/Decay/TerrainChain/DetonationTime effects, and Spell Repeat/Echo DPS scaling. (#471, #477, #484, #487, #489, #501, #502, #504, #512)
+- Surface owned and 1.0-native build configuration options directly in the Configuration panel, including previously hidden flag-driven and read-gated 1.0 options. (#510, #526)
+
+### Changed
+
+- Compile PoE 2 1.0 runtime data directly from neutral RePoE facts via `tools/pobr-pack`, decoupling `mod_scalability`, catalysts, unarmed data, jewel slots and radii, item-granted skills, runtime constants, weapon types, passive jewels, gem effects, skill overrides, trigger configs, base item overrides, socketables, stat descriptions, stat set labels, minions/spectres, passive trees, and `skill_stat_map` from the legacy `compat_seed` archive and retiring dead PoE 1 config options. (#486, #492, #494, #495, #496, #497, #498, #499, #505, #507, #508, #509, #511, #521, #523, #527)
+- Unify Web configuration relevance generation onto `pobr-pack config-relevance`, include all 71 PoE 2 1.0 options while excluding retired Volatility options, and fail closed on missing evidence files. (#530)
+- Prefer current localized gem names in skill level lines and recover cleanly from unsupported saved passive trees without losing edits or exports. (#476, #482)
+
+### Fixed
+
+- Harden interactive `EditSession` patching, weapon-set swaps, compound slot issue accumulation, flask state pruning, affinity option gating, diagnostic usage ledgers, XML attribute scanning/merging, weapon-set export round-trips, and non-finite (`NaN`/`Infinity`) XML/Party inputs. (#529)
+- Fix calculation edge cases across unbacked Shade soak capping, player Intimidate effective-mode gating, Blind-on-Shock stage ordering and immunity checks, Armour Break Maim and Offering life scaling, Tailwind/Unravelling idempotency, Culling Strike refresh, charm pack gating, triggered Spell Echo guards, Unlucky enemy damage range, zero-cost Energy triggers, Burgeon channel duration generalization across all channelled skills, and real 1.0 Frostfire native stats. (#487, #525, #533)
+- Harden item parsing and rules for Heatshiver base variants, resistance modifier scaling metadata, `Soul Core:`/`Idol:` lines, UTF-8 safe `strip_during_effect`, `Selected Variant` and `{enchant}` round-trips, `ExplodeMod` and Fragment `DetonationTime` rules, `S0` rule validation gates, WeGame charm charge parsing, and `Prism of Belief` / jewel-limit / CSD projection checks. (#531)
+- Harden WeGame imports with per-item isolation, set-3 and equipment jewel support, structured warnings, and browser library quota sync, delete confirmation guards, and a 4 MiB local file import cap. (#485, #488, #518)
+- Unblock four season 1.0 builds and expand the L2 reference corpus to 32 builds across 13 ascendancies, while repairing `data:update` parity test gating, `v3_lock` transport environment variables, streaming ZIP decompression limits, E2E data manifest checks, `display-audit` non-finite and third-set checks, `install-tool` lockfile verification, and `pobr-pack` path-traversal, unified actor supplement, atomic output, locale validation, and 20-policy schema checks. (#480, #481, #515, #517, #520, #522, #524, #534)
+
+### Data
+
+- Update international Path of Exile 2 game data and Chinese translations through patch `1.0.0.2.5` to `1.0.0.4.3` (`facts/1.0.0.4.3-2`, `locale/1.0.0.4.3-4`), moving `pipeline/data.lock.json` to an input-only `pobr-data-lock/v3` lock whose compiled outputs are verified deterministically at prepare time. (#473, #474, #490, #493, #513)
+
+### For developers
+
+- `CONTRACT_VERSION` remains `1` and `pobr` CLI subcommands and flags have no breaking changes; `pobr explain` now describes `SourceSlot` and `ExposureSource` tags and `pobr-cli` resolves classes via `import_build_from_code_with_classes`. (#470, #500, #520)
+- `tools/pobr-pack verify-rules` now validates all 20 policy schemas offline with strict unknown-field checks, and `pobr-pack config-relevance` exposes the single-source config-relevance generator used by `devtools`. (#530, #534)
+
+### Internal
+
+- Remove over 5,000 net lines of dead code, retired `pobr-data-adapter` receipts, pre-Rust Web display helpers, Radix UI remnants, duplicated CSD matchers, and symmetric `special_mods.json` boilerplate with zero calculation or snapshot changes, and consolidate shared `devtools` and `pobr-parity` helpers. (#528, #532, #535, #536, #537)
+- Split Web CI validation and share default-branch WASM and Playwright caches across PR runs, and align repository, architecture, API, mechanics, pipeline, and release documentation across the codebase. (#478, #479, #514, #516, #538)
+
 ## [0.1.3] - 2026-12-14
 
 PoBR now recognizes more Path of Exile 2 1.0 builds and keeps weapon set choices intact when you edit them. You can craft more bases from current game data and compare the unique items already in your build or library.
@@ -657,6 +702,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.4]: https://github.com/ackness/pobr/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/ackness/pobr/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ackness/pobr/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ackness/pobr/compare/v0.1.0...v0.1.1
