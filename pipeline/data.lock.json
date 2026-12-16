@@ -9,19 +9,19 @@
   "inputs": {
     "facts": {
       "repository": "ackness/repoe",
-      "tag": "facts/1.0.0.4.3-1",
+      "tag": "facts/1.0.0.4.3-2",
       "asset": "repoe-facts-1.0.0.4.3.zip",
-      "url": "https://github.com/ackness/repoe/releases/download/facts/1.0.0.4.3-1/repoe-facts-1.0.0.4.3.zip",
-      "bytes": 49531202,
-      "sha256": "3e9138969be68dac0e44396930bb72da69812d1917359ceab0de794a01d78c33"
+      "url": "https://github.com/ackness/repoe/releases/download/facts/1.0.0.4.3-2/repoe-facts-1.0.0.4.3.zip",
+      "bytes": 49657111,
+      "sha256": "437a9f17ae2e16aa90eb8836de227d1b042e3091ff0371705f30d61195b19809"
     },
     "locale": {
       "repository": "ackness/poe2-zh-cn-stats",
-      "tag": "locale/1.0.0.4.3-2",
+      "tag": "locale/1.0.0.4.3-4",
       "asset": "pobr-locale-1.0.0.4.3.zip",
-      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/1.0.0.4.3-2/pobr-locale-1.0.0.4.3.zip",
+      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/1.0.0.4.3-4/pobr-locale-1.0.0.4.3.zip",
       "bytes": 9723051,
-      "sha256": "e3bf89aec6d924a82532b6b0f742a27ca61e9ca57034b15c026fe00d006b6772"
+      "sha256": "b27c1d5a871f7c6f9d31e50027940cd9d1e10a6eab9f16ba307bed069bb89be9"
     }
   },
   "compat_seed": {
@@ -34,10 +34,10 @@
   },
   "snapshot_manifest": {
     "bytes": 7027,
-    "sha256": "58e16b9ed06b71134fad8445ffbb5f599c68f77dfaab1c1d01a13bb808e11a9c"
+    "sha256": "ceaa623503717957ef849da173401fb1967f475842d91f2051d1fcd81805491a"
   },
-  "runtime_identity": "e22e5d9c71ffef44901c973c5ab904a1902de4a213ec990047b3bd1334a10fe2",
-  "release_id": "605bf741b55827dff752ad0beb97ceaca7d175ddcc2f4067b66f9125dfc522a5",
+  "runtime_identity": "a06a9c17d93db2a3ab70113213d40eb0769ca2f793a3827cd61fbd25def9ca3d",
+  "release_id": "316af49dc8e45b90b660739a4ddebae097762641282cc4c7cb0c58d867f80498",
   "test_fixtures": {
     "repository": "ackness/repoe",
     "revision": "dbd35717c0807e42e398093d72554ea91b149809",
