@@ -1,5 +1,22 @@
 import { expect, test } from 'vitest';
-import { applyTreeAllocation, treeAllocationRequest, skillWeaponSet, switchWeapons, validWeaponSwap, weaponSetRequest, type WeaponSetState } from './weaponSets';
+import {
+  allEquippedItems,
+  allExclusiveNodes,
+  applyTreeAllocation,
+  formatWeaponSetRestriction,
+  groupEnabledInSet,
+  groupEnabledSets,
+  hasThirdWeaponSet,
+  isWeaponSetRestricted,
+  migrateLegacyWeaponSwap,
+  resolveSkillWeaponSet,
+  skillWeaponSet,
+  switchWeapons,
+  treeAllocationRequest,
+  validWeaponSwap,
+  weaponSetRequest,
+  type WeaponSetState,
+} from './weaponSets';
 const state: WeaponSetState = {
   items: [{ slot: 'weapon1', text: 'Bow' }, { slot: 'weapon2', text: 'Quiver' }, { slot: 'ring1', text: 'Ring' }],
   allocatedNodes: [10, 11], socketGroups: [{ enabled: true, weapon_set: 2, gems: [] }],
@@ -110,4 +127,133 @@ test('validated tree edits keep inactive allocations and alternate equipment thr
   expect(preview.attribute_choices).toEqual({ '22': 'dex' });
   expect(preview.jewels).toEqual([]);
   expect(preview.weapon_swap?.exclusive_nodes).toEqual([[], [22]]);
+});
+
+test('domain helpers collect all equipped items, exclusive nodes, and multi-set mask rules', () => {
+  const three: WeaponSetState = {
+    items: [{ slot: 'weapon1', text: 'Bow' }, { slot: 'ring1', text: 'Ring' }],
+    allocatedNodes: [10, 11],
+    socketGroups: [
+      { enabled: true, weapon_set: null, weapon_set_mask: [true, false, true], gems: [] },
+      { enabled: true, weapon_set: null, weapon_set_mask: [false, false, false], gems: [] },
+      { enabled: true, weapon_set: 2, gems: [] },
+      { enabled: true, weapon_set: null, gems: [] },
+    ],
+    weaponSwap: {
+      active: 2,
+      alternate_items: [{ slot: 'weapon1', text: 'Staff' }],
+      third_items: [{ slot: 'weapon1', text: 'Crossbow' }],
+      exclusive_nodes: [[11], [22]],
+      third_exclusive_nodes: [33],
+    },
+  };
+  expect(allEquippedItems(three).map(item => item.text)).toEqual(['Bow', 'Ring', 'Staff', 'Crossbow']);
+  expect(allExclusiveNodes(three.weaponSwap)).toEqual([11, 22, 33]);
+  expect(hasThirdWeaponSet({ socketGroups: [three.socketGroups[0]] })).toBe(true);
+  expect(hasThirdWeaponSet({ socketGroups: [three.socketGroups[3]] })).toBe(false);
+
+  expect(groupEnabledInSet(three.socketGroups[0], 1)).toBe(true);
+  expect(groupEnabledInSet(three.socketGroups[0], 2)).toBe(false);
+  expect(groupEnabledInSet(three.socketGroups[0], 3)).toBe(true);
+  expect(groupEnabledSets(three.socketGroups[0], true)).toEqual([1, 3]);
+  expect(isWeaponSetRestricted(three.socketGroups[0], true)).toBe(true);
+  expect(isWeaponSetRestricted(three.socketGroups[3], true)).toBe(false);
+  expect(formatWeaponSetRestriction(three.socketGroups[0], true, 'Set', 'No weapon set')).toBe('Set 1 / 3');
+  expect(formatWeaponSetRestriction(three.socketGroups[1], true, 'Set', 'No weapon set')).toBe('No weapon set');
+  expect(formatWeaponSetRestriction(three.socketGroups[2], true, 'Set', 'No weapon set')).toBe('Set 2');
+  expect(formatWeaponSetRestriction(three.socketGroups[3], true, 'Set', 'No weapon set')).toBeNull();
+
+  // Active set 2 is disabled in [true, false, true], so resolveSkillWeaponSet selects Set 1;
+  // when Set 3 is active it stays on Set 3 rather than jumping away.
+  expect(resolveSkillWeaponSet(three, 0)).toBe(1);
+  expect(resolveSkillWeaponSet(switchWeapons(three, 3), 0)).toBe(3);
+  expect(resolveSkillWeaponSet(three, 1)).toBe(2);
+  expect(resolveSkillWeaponSet(three, 2)).toBe(2);
+  expect(resolveSkillWeaponSet(three, 3)).toBe(2);
+});
+
+test('migrates v0.1.3 weaponSwap.source_sets into native 1/2/3 slots and strips zombie keys', () => {
+  const bow = { slot: 'weapon1', text: 'Bow' };
+  const staff = { slot: 'weapon1', text: 'Staff' };
+  const ring = { slot: 'ring1', text: 'Ring' };
+  const groups = [
+    { enabled: true, weapon_set: 1 as const, gems: [] },
+    { enabled: true, weapon_set: 2 as const, gems: [] },
+    { enabled: true, weapon_set: null, gems: [] },
+  ];
+
+  // Default [1, 2] simply strips the deprecated source_sets key.
+  const identity = migrateLegacyWeaponSwap(
+    { active: 1, alternate_items: [staff], exclusive_nodes: [[11], [22]], source_sets: [1, 2] },
+    groups,
+  );
+  expect(identity?.weaponSwap).toEqual({ active: 1, alternate_items: [staff], exclusive_nodes: [[11], [22]] });
+  expect('source_sets' in identity!.weaponSwap).toBe(false);
+  expect(identity?.socketGroups).toEqual(groups);
+
+  // [1, 3] with active 1 (holding Set 1, alternate holds Set 3).
+  const oneThreeActive1 = migrateLegacyWeaponSwap(
+    { active: 1, alternate_items: [staff], exclusive_nodes: [[11], [33]], source_sets: [1, 3] },
+    groups,
+  )!;
+  expect(oneThreeActive1.weaponSwap).toEqual({
+    active: 1,
+    alternate_items: [],
+    third_items: [staff],
+    exclusive_nodes: [[11], []],
+    third_exclusive_nodes: [33],
+  });
+  expect('source_sets' in oneThreeActive1.weaponSwap).toBe(false);
+  expect(oneThreeActive1.socketGroups.map(g => g.weapon_set)).toEqual([1, 3, null]);
+  const swappedTo3 = switchWeapons({
+    items: [ring, bow],
+    allocatedNodes: [10, 11],
+    socketGroups: oneThreeActive1.socketGroups,
+    weaponSwap: oneThreeActive1.weaponSwap,
+  }, 3);
+  expect(swappedTo3.items).toEqual([ring, staff]);
+  expect(swappedTo3.allocatedNodes).toEqual([10, 33]);
+
+  // [1, 3] with active 2 (holding Set 3, alternate holds Set 1).
+  const oneThreeActive2 = migrateLegacyWeaponSwap(
+    { active: 2, alternate_items: [bow], exclusive_nodes: [[11], [33]], source_sets: [1, 3] },
+    groups,
+  )!;
+  expect(oneThreeActive2.weaponSwap).toEqual({
+    active: 3,
+    alternate_items: [bow],
+    third_items: [],
+    exclusive_nodes: [[11], []],
+    third_exclusive_nodes: [33],
+  });
+
+  // [3, 2] with active 1 (holding Set 3, alternate holds Set 2).
+  const threeTwoActive1 = migrateLegacyWeaponSwap(
+    { active: 1, alternate_items: [staff], exclusive_nodes: [[33], [22]], source_sets: [3, 2] },
+    groups,
+  )!;
+  expect(threeTwoActive1.weaponSwap).toEqual({
+    active: 3,
+    alternate_items: [],
+    third_items: [staff],
+    exclusive_nodes: [[], [22]],
+    third_exclusive_nodes: [33],
+  });
+  expect(threeTwoActive1.socketGroups.map(g => g.weapon_set)).toEqual([3, 2, null]);
+
+  // [3, 2] with active 2 (holding Set 2, alternate holds Set 3).
+  const threeTwoActive2 = migrateLegacyWeaponSwap(
+    { active: 2, alternate_items: [bow], exclusive_nodes: [[33], [22]], source_sets: [3, 2] },
+    groups,
+  )!;
+  expect(threeTwoActive2.weaponSwap).toEqual({
+    active: 2,
+    alternate_items: [],
+    third_items: [bow],
+    exclusive_nodes: [[], [22]],
+    third_exclusive_nodes: [33],
+  });
+
+  // Malformed source_sets is rejected.
+  expect(validWeaponSwap({ active: 1, alternate_items: [], exclusive_nodes: [[], []], source_sets: [2, 3] })).toBeUndefined();
 });

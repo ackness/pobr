@@ -1,0 +1,192 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, expect, test, vi } from 'vitest';
+import type { PassiveJewelState, PassiveNode } from '../../api/types';
+import type { TreeConnectivityRequest } from '../../api/backend';
+import type { BuildSession } from '../../hooks/useBuildSession';
+import { buildPassiveGraph } from '../../lib/passiveGraph';
+import { TreeCanvas } from './TreeCanvas';
+import type { TreeOptimizerState } from './TreeOptimizer';
+
+const ui = vi.hoisted(() => ({
+  connectivity: vi.fn<(req: TreeConnectivityRequest) => Promise<{ disconnected: boolean; free_nodes: number[] }>>(),
+  onLocate: undefined as ((node: PassiveNode, fromList: boolean) => void) | undefined,
+}));
+
+const hooks = await vi.hoisted(async () => {
+  const { createHookHarness } = await import('../../testing/hookHarness');
+  return createHookHarness({
+    refs: true,
+    memo: 'deps',
+    callback: 'deps',
+    effects: { comparison: 'objectIs', cleanup: 'previous' },
+    layoutEffect: 'ignore',
+  });
+});
+
+vi.mock('react', async original => hooks.mockReact(await original<typeof import('react')>()));
+vi.mock('../../api/backend', () => ({
+  getBackend: async () => ({
+    checkTreeConnectivity: ui.connectivity,
+    previewTreeEdit: vi.fn(async () => ({ valid: false, reason: 'no_legal_path', result: null })),
+    translateLines: async (lines: string[]) => lines,
+    translateNames: async (names: { name: string }[]) => names.map(entry => entry.name),
+  }),
+}));
+vi.mock('../../hooks/useTreeEditPreview', () => ({ useTreeEditPreview: () => null }));
+vi.mock('../../hooks/useLocalizedLines', async original => ({
+  ...await original<typeof import('../../hooks/useLocalizedLines')>(),
+  useItemDisplayNames: (texts: (string | undefined)[]) => texts.map(t => t ?? ''),
+}));
+vi.mock('./TreeHeatmap', () => ({
+  TreeHeatmap: () => null,
+  useTreeHeatmap: () => ({ heatStat: '', heatData: null, heatMax: 0, heatStatOptions: ['Life'] }),
+}));
+vi.mock('./TreeOptimizer', () => ({ TreeOptimizer: () => null }));
+vi.mock('./NodePowerTable', () => ({ NodePowerTable: () => null }));
+vi.mock('./TreeNodeSearch', () => ({
+  TreeNodeSearch: (props: { onLocate: (node: PassiveNode, fromList: boolean) => void }) => {
+    ui.onLocate = props.onLocate;
+    return null;
+  },
+}));
+vi.mock('./TreeLandmarks', () => ({ TreeLandmarks: () => null }));
+vi.mock('./TreeAttributePanel', () => ({ TreeAttributePanel: () => null, allocatedAttributeNodes: () => [] }));
+vi.mock('./TreeNodeChanges', () => ({ TreeNodeChanges: () => null }));
+vi.mock('./TreeTooltip', () => ({ createTooltipPositionStore: () => ({ set() {}, subscribe: () => () => {}, snapshot: () => ({ x: 0, y: 0 }) }), TreeTooltip: () => null }));
+vi.mock('./useTreeHover', () => ({
+  useTreeHover: () => ({ hover: null, setHover: vi.fn(), hoverNode: vi.fn(), keepHover: vi.fn(), leaveHover: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() }),
+}));
+vi.mock('./useTreeLocation', () => ({ useTreeLocation: () => {} }));
+vi.mock('./useTreePanZoom', () => ({
+  useTreePanZoom: () => ({
+    view: { x: 0, y: 0, w: 1000, h: 1000 },
+    canvasSize: { width: 1000, height: 1000 },
+    dragRef: { current: null },
+    svgRef: { current: null },
+    attachSvg: vi.fn(),
+    sceneRef: { current: null },
+    suppressClickRef: { current: false },
+    onWheel: vi.fn(),
+    onPointerDown: vi.fn(),
+    onPointerMove: vi.fn(),
+    finishDrag: vi.fn(),
+  }),
+}));
+vi.mock('../shared/AppDialogs', () => ({ useAppDialogs: () => ({ confirm: vi.fn() }) }));
+vi.mock('../shared/useSessionAction', () => ({ useSessionAction: () => () => () => true }));
+vi.mock('../shared/AppSelect', () => ({ AppSelect: () => null }));
+vi.mock('./SidebarResizeHandle', () => ({ SidebarResizeHandle: () => null }));
+
+const nodes: PassiveNode[] = [
+  { skill: 1, id: 'start', name: 'Start', kind: 'normal', x: 0, y: 0, connections: [2, 3] },
+  { skill: 2, id: 'set1_node', name: 'Set 1 Node', kind: 'notable', x: 100, y: 0, connections: [1] },
+  { skill: 3, id: 'set3_node', name: 'Set 3 Node', kind: 'notable', x: 200, y: 0, connections: [1, 4] },
+  { skill: 4, id: 'set3_island', name: 'Set 3 Island', kind: 'notable', x: 300, y: 0, connections: [3] },
+];
+const graph = buildPassiveGraph(nodes);
+const effects: PassiveJewelState = {
+  class_starts: { witch: 1 }, allocation_grants: [], nodes: {}, conquered: [], unresolved: [], rings: [], warnings: [],
+};
+const planner = { expanded: false, goal: { preset: 'dps' }, clearPreview: vi.fn(), containerRef: { current: null } } as unknown as TreeOptimizerState;
+
+function makeSession(thirdExclusive: number[]): BuildSession {
+  return {
+    treeVersion: '1_0',
+    stateVersion: 1,
+    busy: false,
+    calcError: null,
+    calc: { tree_effects: effects },
+    character: { class_name: 'Witch', ascendancy_name: '', level: 50 },
+    allocatedNodes: [1, 2],
+    attributeChoices: {},
+    jewels: [],
+    editorDrafts: {},
+    activeWeaponSet: 1,
+    weaponSwap: {
+      active: 1,
+      alternate_items: [],
+      third_items: [],
+      exclusive_nodes: [[2], []],
+      third_exclusive_nodes: thirdExclusive,
+    },
+    treeMeta: { tree: '1_0', classes: [{ name: 'Witch', base_str: 7, base_dex: 7, base_int: 30 }] },
+    classNames: { classes: {}, ascendancies: {} },
+    currentRequest: () => ({ allocated_nodes: [1, 2] }),
+    canUndoTree: false,
+    undoTree: vi.fn(),
+    setEditorDraft: vi.fn(),
+  } as unknown as BuildSession;
+}
+
+function renderCanvas(session: BuildSession, lang: 'en-US' | 'zh-CN' = 'en-US') {
+  hooks.beginRender();
+  const html = renderToStaticMarkup(
+    <TreeCanvas
+      consumedLocation={{ current: undefined }}
+      ascendancyFocus={{ current: null }}
+      allocationMode={3}
+      onAllocationMode={vi.fn()}
+      session={session}
+      lang={lang}
+      nodes={nodes}
+      originalNodes={nodes}
+      nodeNames={new Map()}
+      socketLabels={new Map()}
+      onSearch={vi.fn()}
+      error={null}
+      routePreview={null}
+      graph={graph}
+      startSkill={1}
+      implicitStarts={new Set([1])}
+      grants={[]}
+      allocated={new Set(session.allocatedNodes)}
+      pointSummary={{ used: 1, max: 50, weapon: [1, 0, session.weaponSwap?.third_exclusive_nodes?.length ?? 0] }}
+      importCheckReason={null}
+      planner={planner}
+      overlayReset={0}
+    />,
+  );
+  hooks.runEffects();
+  return html;
+}
+
+beforeEach(() => {
+  hooks.reset();
+  ui.onLocate = undefined;
+  ui.connectivity.mockReset().mockResolvedValue({ disconnected: false, free_nodes: [] });
+});
+
+test('passes third_exclusive_nodes to checkTreeConnectivity and re-queries when Set 3 exclusive nodes change', async () => {
+  renderCanvas(makeSession([3]));
+  await vi.waitFor(() => expect(ui.connectivity).toHaveBeenCalledTimes(1));
+  expect(ui.connectivity).toHaveBeenLastCalledWith(expect.objectContaining({
+    allocated: [1, 2],
+    exclusive_nodes: [[2], []],
+    third_exclusive_nodes: [3],
+    root: 1,
+  }));
+
+  ui.connectivity.mockResolvedValueOnce({ disconnected: true, free_nodes: [] });
+  renderCanvas(makeSession([4]));
+  await vi.waitFor(() => expect(ui.connectivity).toHaveBeenCalledTimes(2));
+  expect(ui.connectivity).toHaveBeenLastCalledWith(expect.objectContaining({
+    third_exclusive_nodes: [4],
+  }));
+  const updated = renderCanvas(makeSession([4]));
+  expect(updated).toContain('tree-import-notice');
+});
+
+test('renders Weapon set 3 in node details for Set 3 exclusive nodes and defines .node.node-weapon-3 stroke style', () => {
+  const session = makeSession([3]);
+  renderCanvas(session, 'zh-CN');
+  ui.onLocate?.(nodes[2], false);
+  const html = renderCanvas(session, 'zh-CN');
+  expect(html).toContain('#3 · 未加点 · 武器组 3');
+  expect(html).not.toContain('#3 · 未加点 · 共用');
+
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'tree.css'), 'utf8');
+  expect(css).toMatch(/\.node\.node-weapon-3\s*\{[^}]*stroke:/);
+});

@@ -3,6 +3,7 @@ export function SlotSymbol({ slot }: { slot: string }) {
   const path = slot === 'gems' || slot.startsWith('Jewel@') ? 'M12 3 3 10l9 11 9-11-9-7Zm-9 7h18M8 6l4 15 4-15'
     : slot.startsWith('weapon') ? 'M5 3c17 2 17 16 0 18M5 3l5 9-5 9M3 12h18m-4-3 4 3-4 3'
     : slot.startsWith('ring') ? 'M8 5l4-3 4 3-4 4-4-4Zm1 4a7 7 0 1 0 6 0'
+    : slot.startsWith('coin') ? 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4 3.5 5-3.5 5-3.5-5L12 7Z'
     : slot === 'amulet' ? 'M5 3c0 8 3 11 7 11s7-3 7-11M12 14l4 4-4 4-4-4 4-4Z'
     : slot === 'helmet' ? 'M5 19V10a7 7 0 0 1 14 0v9l-5 2v-7h-4v7l-5-2ZM5 12h5m4 0h5'
     : slot === 'gloves' ? 'M7 21 4 12a2 2 0 0 1 3-2l2 3V5a1 1 0 0 1 2 0v5-7h2v7-6h2v7-5h2v10l-3 5H7Z'

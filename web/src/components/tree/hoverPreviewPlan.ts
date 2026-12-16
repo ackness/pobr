@@ -5,7 +5,7 @@ import type {
   TreeEditResponse,
 } from '../../api/types';
 import { connectedAllocation, shortestPathToTarget, type PassiveGraph } from '../../lib/passiveGraph';
-import { treeAllocationRequest } from '../../lib/weaponSets';
+import { exclusiveNodesBySet, treeAllocationRequest, type WeaponSetNumber } from '../../lib/weaponSets';
 
 export type HoverPreviewNote = 'over_budget' | 'cross_set';
 
@@ -62,16 +62,20 @@ function buildRequestWithActiveNodes(
     jewels: request.jewels?.filter(jewel => kept.has(jewel.socket_node)),
   };
   if (request.weapon_swap) {
-    const activeIndex = request.weapon_swap.active === 2 ? 1 : 0;
-    const otherIndex = activeIndex === 0 ? 1 : 0;
-    const exclusive: [number[], number[]] = [
-      [...request.weapon_swap.exclusive_nodes[0]],
-      [...request.weapon_swap.exclusive_nodes[1]],
-    ];
+    const active: WeaponSetNumber = request.weapon_swap.active;
+    const activeIndex = active - 1;
     // Preserve preview_tree_edit_json invariants: exclusive[active] ⊆ allocated and exclusive[other] ∩ allocated = ∅.
-    exclusive[activeIndex] = exclusive[activeIndex].filter(id => kept.has(id));
-    exclusive[otherIndex] = exclusive[otherIndex].filter(id => !kept.has(id));
-    next.weapon_swap = { ...request.weapon_swap, exclusive_nodes: exclusive };
+    const exclusive = exclusiveNodesBySet(request.weapon_swap).map((nodes, idx) =>
+      idx === activeIndex
+        ? nodes.filter(id => kept.has(id))
+        : nodes.filter(id => !kept.has(id)),
+    );
+    const keepThird = active === 3 || request.weapon_swap.third_exclusive_nodes !== undefined || exclusive[2].length > 0;
+    next.weapon_swap = {
+      ...request.weapon_swap,
+      exclusive_nodes: [exclusive[0], exclusive[1]],
+      ...(keepThird ? { third_exclusive_nodes: exclusive[2] } : {}),
+    };
   }
   return next;
 }
@@ -105,12 +109,15 @@ export function resolveTreeHoverPlan({
 }: ResolveTreeHoverPlanInput): TreeHoverPlan | null {
   if (!request || target === null || !editPreview) return null;
 
-  const activeIndex = request.weapon_swap?.active === 2 ? 1 : 0;
-  const otherIndex = activeIndex === 0 ? 1 : 0;
+  const activeSet: WeaponSetNumber = request.weapon_swap?.active ?? 1;
+  const activeIndex = activeSet - 1;
 
   if (editPreview.valid && editPreview.result) {
     const res = editPreview.result;
-    const nextActive = new Set([...res.allocation.shared, ...res.allocation.exclusive[activeIndex]]);
+    const activeExclusive = activeIndex === 2
+      ? (res.allocation.exclusive_third ?? [])
+      : res.allocation.exclusive[activeIndex];
+    const nextActive = new Set([...res.allocation.shared, ...activeExclusive]);
     const newlyActive = [...nextActive].filter(id => !allocated.has(id));
     if (action === 'allocate' && newlyActive.length === 0 && res.added.length > 0) {
       const nextAllocated = [...new Set([...allocated, ...res.added])];
@@ -224,7 +231,11 @@ export function resolveTreeHoverPlan({
   const route = shortestPathToTarget(graph, allocated, routeRoot, target, routeGrants, canTraverse);
   if (!route || route.added.length === 0) return null;
 
-  const otherExclusive = new Set(request.weapon_swap?.exclusive_nodes[otherIndex] ?? []);
+  const otherExclusive = new Set(
+    exclusiveNodesBySet(request.weapon_swap)
+      .filter((_, idx) => idx !== activeIndex)
+      .flat(),
+  );
   const crossesSet = route.added.some(id => otherExclusive.has(id));
   const note: HoverPreviewNote | null = isBudgetBlock ? 'over_budget' : crossesSet ? 'cross_set' : null;
   const nextAllocated = [...new Set([...allocated, ...route.added])];

@@ -221,3 +221,32 @@ it.each(['dialog', 'body', 'reopened menu', 'another editor'])('cancelling delet
   expect(session.removeBuild).not.toHaveBeenCalled();
   expect(focus).toHaveBeenCalledTimes(destination === 'dialog' || destination === 'body' ? 1 : 0);
 });
+
+it('counts weaponSwap.third_items in the class-reset confirmation message', async () => {
+  const { session, render } = fixture();
+  session.weaponSwap = {
+    active: 1,
+    alternate_items: [{ slot: 'weapon1', text: 'Set 2 Weapon' }],
+    third_items: [{ slot: 'weapon1', text: 'Set 3 Weapon' }, { slot: 'weapon2', text: 'Set 3 Shield' }],
+    exclusive_nodes: [[], []],
+    third_exclusive_nodes: [],
+  };
+  harness.confirm.mockResolvedValueOnce(false);
+  await control(render(), AppSelectControl, props => props.value === 'Witch').onChange({ target: { value: 'Ranger' } });
+  const message = harness.confirm.mock.calls[0][0] as string;
+  // 1 item in session.items + 1 in alternate_items + 2 in third_items = 4.
+  expect(message).toContain('jewels: 4');
+});
+
+it('rejects local import files larger than 4 MiB before reading them and shows a localized error', async () => {
+  const { render } = fixture();
+  const nodes = render();
+  const fileInput = control(nodes, AppInput, props => props.type === 'file');
+  const readText = vi.fn(async () => '{}');
+  const oversized = { size: 4 * 1024 * 1024 + 1, name: 'huge.json', text: readText } as unknown as File;
+  await fileInput.onChange({ target: { files: [oversized], value: 'huge.json' } });
+  expect(readText).not.toHaveBeenCalled();
+  const after = render();
+  const alert = after.find(node => node.props.id === 'bd-import-error');
+  expect(alert?.props.children).toContain('4 MiB');
+});

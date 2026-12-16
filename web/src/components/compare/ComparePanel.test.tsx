@@ -315,3 +315,27 @@ test('comparison controls and unavailable or percentage values keep explanations
   expect(html).toContain('aria-label="Unavailable or unbounded"');
   expect(html).toContain('aria-label="Difference (percentage points): +10 pp"');
 });
+
+test('shows weapon_set_mask bindings in skill comparison differences', () => {
+  const workspace = duplicateWorkspaceStage(createWorkspace(saved()), 'Later');
+  const [a, b] = workspace.builds[0].stages;
+  b.saved = {
+    ...saved(),
+    state: {
+      ...saved().state,
+      socketGroups: [{
+        enabled: true,
+        weapon_set: null,
+        weapon_set_mask: [true, false, true],
+        gems: [{ skill_id: 'SparkPlayer', level: 5, quality: 0 }],
+      }],
+    },
+  };
+  hooks.slots = [a.id, b.id, 'own', true, '', 'skills', {
+    key: JSON.stringify([a.saved.state, b.saved.state, 'own']),
+    value: { stats: [], before: { unsupported_modifiers: [], item_errors: [] }, after: { unsupported_modifiers: [], item_errors: [] } },
+  }];
+  const html = render({ workspace, dataVersion: '0.5', applyComparedStage: vi.fn() } as unknown as BuildSession);
+  expect(html).toContain('Weapon set 1 / 3');
+  expect(html).not.toContain('Weapon set null');
+});
