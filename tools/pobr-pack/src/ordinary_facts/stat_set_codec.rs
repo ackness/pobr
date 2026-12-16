@@ -70,6 +70,12 @@ pub(super) struct Owner {
     additional: Vec<SetRef>,
 }
 
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: policy::Policy =
+        serde_json::from_value(doc).map_err(|e| format!("stat-set codec policy: {e}"))?;
+    policy.validate()
+}
+
 pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Converted, String> {
     let policy_input = read_json(policy_path, "stat-set codec policy")?;
     let policy_sha256 = sha256_hex(&policy_input.bytes);

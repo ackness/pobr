@@ -673,11 +673,12 @@ fn assemble_enemy_damage_with_luck(
         let min = enemy_db.sum_by_name(ModType::Base, cfg, &[min_name]);
         let max = enemy_db.sum_by_name(ModType::Base, cfg, &[max_name]);
         let enemy_damage = placeholder + (min + max) / 2.0;
-        let width = if max > min {
-            max - min
-        } else {
-            2.0 * variation * enemy_damage.max(0.0)
-        };
+        let width = 2.0 * variation * placeholder.max(0.0)
+            + if max > min {
+                max - min
+            } else {
+                2.0 * variation * ((min + max) / 2.0).max(0.0)
+            };
         let chance = unlucky_damage_chance(dtype, unlucky_chance, unlucky_lightning);
         // The Unlucky keyword chooses the lower of two rolls. For a uniform
         // range its mean is min + width/3, a reduction of width/6; scaling
@@ -2286,4 +2287,56 @@ pub fn fill_ehp_pob2(
     out.stun_duration = computed.stun_duration;
 
     computed.recoupable_by_type
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Modifier;
+
+    #[test]
+    fn unlucky_enemy_damage_preserves_base_placeholder_spread_with_added_flat_range() {
+        let cfg = CalcConfig::default();
+
+        // Base placeholder 1000 (default 20% spread -> width 400) plus added 10..30 (width 20):
+        // mean = 1020, total width = 420 -> unlucky roll_factor = 1 - 420 / (6 * 1020).
+        let mut combined = ModDb::new();
+        combined.add_list([
+            Modifier::number("EnemyPhysicalDamage", ModType::Base, 1000.0),
+            Modifier::number("PhysicalMin", ModType::Base, 10.0),
+            Modifier::number("PhysicalMax", ModType::Base, 30.0),
+        ]);
+        let res = assemble_enemy_damage_with_luck(&combined, &cfg, 1.0, 1.0, false);
+        let expected_factor = 1.0 - 420.0 / (6.0 * 1020.0);
+        assert!(
+            (res.mult_by_type[DamageType::Physical as usize] - expected_factor).abs() < 1e-12,
+            "expected {expected_factor}, got {}",
+            res.mult_by_type[DamageType::Physical as usize]
+        );
+
+        // Pure placeholder without added flat range still uses 2 * variation * placeholder.
+        let mut base_only = ModDb::new();
+        base_only.add_mod(Modifier::number(
+            "EnemyPhysicalDamage",
+            ModType::Base,
+            1000.0,
+        ));
+        let base_res = assemble_enemy_damage_with_luck(&base_only, &cfg, 1.0, 1.0, false);
+        let expected_base = 1.0 - 400.0 / (6.0 * 1000.0);
+        assert!(
+            (base_res.mult_by_type[DamageType::Physical as usize] - expected_base).abs() < 1e-12
+        );
+
+        // Pure explicit range without placeholder uses max - min.
+        let mut flat_only = ModDb::new();
+        flat_only.add_list([
+            Modifier::number("PhysicalMin", ModType::Base, 100.0),
+            Modifier::number("PhysicalMax", ModType::Base, 300.0),
+        ]);
+        let flat_res = assemble_enemy_damage_with_luck(&flat_only, &cfg, 1.0, 1.0, false);
+        let expected_flat = 1.0 - 200.0 / (6.0 * 200.0);
+        assert!(
+            (flat_res.mult_by_type[DamageType::Physical as usize] - expected_flat).abs() < 1e-12
+        );
+    }
 }

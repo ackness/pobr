@@ -377,3 +377,99 @@ fn blasphemy_quality_scales_only_its_compatible_enabled_curse() {
         "Blasphemy cannot support Fireball"
     );
 }
+
+#[test]
+fn blasphemy_curse_effect_scales_once_and_does_not_leak_to_other_curses_or_marks() {
+    let data = crate::test_data();
+    let options = DataOrchestratorOptions {
+        enemy_tier: EnemyTier::None,
+        mode_effective: true,
+        extra_modifier_texts: vec!["You can apply an additional Curse".into()],
+        ..Default::default()
+    };
+    let effective_cfg = CalcConfig::new().with_condition("Effective", true);
+    let make_build = |with_blasphemy: bool| {
+        let primary_group = if with_blasphemy {
+            SocketGroup::new()
+                .with_gem_skill_quality("BlasphemyPlayer", 20, 0)
+                .with_gem_skill("DespairPlayer", 20)
+                .with_main_active_skill(2)
+        } else {
+            SocketGroup::new()
+                .with_gem_skill("DespairPlayer", 20)
+                .with_main_active_skill(1)
+        };
+        Build::new()
+            .add_socket_group(primary_group)
+            .add_socket_group(SocketGroup::new().with_gem_skill("ElementalWeaknessPlayer", 20))
+            .add_socket_group(SocketGroup::new().with_gem_skill("SnipersMarkPlayer", 20))
+            .with_main_socket_group(1)
+    };
+
+    let plain = calculate_with_data_session(&make_build(false), data, &options).unwrap();
+    let blasphemed = calculate_with_data_session(&make_build(true), data, &options).unwrap();
+
+    // Selecting a Blasphemy-supported curse must emit SelectedCurseEffect (sidebar),
+    // never global CurseEffect (which would double-scale and leak).
+    assert!(
+        stat_mods(
+            &blasphemed,
+            "CurseEffect",
+            "support_blasphemy_curse_effect_+%_final"
+        )
+        .is_empty(),
+        "Blasphemy must not inject global CurseEffect"
+    );
+    assert_eq!(
+        stat_mods(
+            &blasphemed,
+            "SelectedCurseEffect",
+            "support_blasphemy_curse_effect_+%_final"
+        )
+        .len(),
+        1
+    );
+    close(plain.output().curse_effect_mod, 1.0);
+    // Level 20 Blasphemy: support_blasphemy_curse_effect_+%_final = -41 -> 0.59x (not 0.59^2).
+    close(blasphemed.output().curse_effect_mod, 0.59);
+
+    let enemy_sum = |session: &CompletedCalculationSession, stat: &str| {
+        session.calc_session().enemy_mod_db().sum(
+            ModType::Base,
+            &effective_cfg,
+            &[ModName::from(stat)],
+        )
+    };
+    let plain_chaos = enemy_sum(&plain, "ChaosResist");
+    let blasphemed_chaos = enemy_sum(&blasphemed, "ChaosResist");
+    assert!(plain_chaos < 0.0, "Despair must lower enemy ChaosResist");
+    // Buff pass truncates scaled curse values toward zero; verify 1x scaling (~0.59), not 2x (~0.3481).
+    let expected_once = (plain_chaos * 0.59).trunc();
+    assert_eq!(
+        blasphemed_chaos, expected_once,
+        "Blasphemy Despair ChaosResist must scale once by 0.59 (plain={plain_chaos}, got={blasphemed_chaos})"
+    );
+
+    // Non-Blasphemy hex (Elemental Weakness) and mark (Sniper's Mark) in other groups
+    // must remain completely unaffected.
+    let plain_fire = enemy_sum(&plain, "FireResist");
+    assert!(
+        plain_fire < 0.0,
+        "Elemental Weakness must lower enemy FireResist"
+    );
+    assert_eq!(
+        enemy_sum(&blasphemed, "FireResist"),
+        plain_fire,
+        "Blasphemy must not leak onto other hexes"
+    );
+    let plain_crit = enemy_sum(&plain, "SelfCritMultiplier");
+    assert!(
+        plain_crit > 0.0,
+        "Sniper's Mark must add enemy SelfCritMultiplier"
+    );
+    assert_eq!(
+        enemy_sum(&blasphemed, "SelfCritMultiplier"),
+        plain_crit,
+        "Blasphemy must not leak onto marks"
+    );
+}

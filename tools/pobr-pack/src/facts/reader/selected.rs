@@ -33,7 +33,12 @@ impl Input {
         fields: &[&str],
         schema: &Value,
     ) -> Result<(), String> {
-        let columns = self.documents[&format!("tables/{table}.json")]["columns"]
+        let path = format!("tables/{table}.json");
+        let doc = self
+            .documents
+            .get(&path)
+            .ok_or_else(|| format!("unverified supplement table: {table}"))?;
+        let columns = doc["columns"]
             .as_array()
             .ok_or("missing supplement columns")?;
         let column = columns
@@ -53,7 +58,7 @@ impl Input {
 /// Open a `repoe-native-tables/v1` supplement directory and check self-consistent
 /// payload digests and target identity against the parent facts manifest.
 pub(crate) fn open(path: &Path, parent: &Value) -> Result<Input, String> {
-    let manifest_bytes = trust::read_regular(&path.join("manifest.json"))?;
+    let manifest_bytes = trust::read_regular_under(path, "manifest.json")?;
     let manifest = trust::strict_json(&manifest_bytes)?;
     trust::require(
         manifest["format"] == "repoe-native-tables/v1",
@@ -66,7 +71,7 @@ pub(crate) fn open(path: &Path, parent: &Value) -> Result<Input, String> {
             &format!("supplement source identity mismatch: {key}"),
         )?;
     }
-    let tables_bytes = trust::read_regular(&path.join("tables.json"))?;
+    let tables_bytes = trust::read_regular_under(path, "tables.json")?;
     let fp = &manifest["files"]["tables.json"];
     trust::require(
         fp["bytes"] == tables_bytes.len() && fp["sha256"] == sha256_hex(&tables_bytes),
@@ -109,4 +114,25 @@ pub(crate) fn from_facts(facts: &mut VerifiedFacts, tables: &[&str]) -> Result<I
         manifest_bytes: facts.manifest_bytes.clone(),
         documents,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_fields_returns_err_for_missing_table_without_panicking() {
+        let empty = Input {
+            manifest: Value::Null,
+            manifest_bytes: Vec::new(),
+            documents: BTreeMap::new(),
+        };
+        let err = empty
+            .column_fields("Missing", &["Id"], &json!({"type": "string"}))
+            .expect_err("missing supplement table must return Err");
+        assert!(
+            err.contains("unverified supplement table: Missing"),
+            "unexpected: {err}"
+        );
+    }
 }

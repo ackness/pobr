@@ -66,7 +66,7 @@ fn intimidate_mods(magnitude: f64, origin: ModifierSource) -> [Modifier; 2] {
 pub(super) fn apply_player_intimidate(env: &mut Env) {
     const FLAG: &str = "IntimidateThisEnemy";
     let db = &env.player.mod_db;
-    if !db.flag(&env.cfg, FLAG) {
+    if !env.cfg.mode_effective || !db.flag(&env.cfg, FLAG) {
         return;
     }
     let magnitude = intimidate_magnitude(db, &env.cfg, &["IntimidateEffect"]);
@@ -741,4 +741,109 @@ pub fn env_with_enemy(
     env.cfg.constants = constants.into();
     setup_enemy(&mut env, config_level, tier);
     env
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calc::ActorBaseStats;
+
+    #[test]
+    fn apply_player_intimidate_requires_effective_mode() {
+        let build_env = |mode_effective: bool| {
+            let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+            env.cfg = CalcConfig::attack().with_mode_effective(mode_effective);
+            env.player.mod_db.add_list([
+                Modifier::flag("IntimidateThisEnemy"),
+                Modifier::number("IntimidateEffect", ModType::Inc, 25.0),
+            ]);
+            apply_player_intimidate(&mut env);
+            env
+        };
+
+        // Panel view (`mode_effective == false`): enemy debuff must not leak.
+        let panel = build_env(false);
+        assert!(!panel.cfg.condition("EnemyIntimidated"));
+        assert_eq!(
+            panel
+                .enemy
+                .mod_db
+                .sum_by_name(ModType::Inc, &panel.cfg, &["DamageTaken"]),
+            0.0
+        );
+        assert_eq!(
+            panel
+                .enemy
+                .mod_db
+                .sum_by_name(ModType::Inc, &panel.cfg, &["Damage"]),
+            0.0
+        );
+
+        // Effective view (`mode_effective == true`): sets condition and scaled debuffs.
+        let effective = build_env(true);
+        assert!(effective.cfg.condition("EnemyIntimidated"));
+        assert_eq!(
+            effective
+                .enemy
+                .mod_db
+                .sum_by_name(ModType::Inc, &effective.cfg, &["DamageTaken"]),
+            12.0
+        );
+        assert_eq!(
+            effective
+                .enemy
+                .mod_db
+                .sum_by_name(ModType::Inc, &effective.cfg, &["Damage"]),
+            -12.0
+        );
+    }
+
+    #[test]
+    fn enemy_accuracy_for_player_distance_falloff_and_immunity() {
+        let mut enemy = Actor::new(80, ActorBaseStats::default());
+        enemy.base.accuracy = 1000.0;
+        let mut player_db = ModDb::new();
+        player_db.add_mod(Modifier::flag("EnemyAccuracyDistancePenalty"));
+
+        // Without distance or without player flag: no penalty.
+        let base_cfg = CalcConfig::attack();
+        assert_eq!(
+            enemy_accuracy_for_player(&enemy, &player_db, &base_cfg),
+            1000.0
+        );
+        assert_eq!(
+            enemy_accuracy_for_player(
+                &enemy,
+                &ModDb::new(),
+                &base_cfg.clone().with_skill_distance(Some(90.0)),
+            ),
+            1000.0
+        );
+
+        // Default falloff: start=20, end=90, max_penalty=90%.
+        for (distance, expected) in [
+            (0.0, 1000.0),
+            (20.0, 1000.0),
+            (55.0, 550.0),
+            (90.0, 100.0),
+            (120.0, 100.0),
+        ] {
+            let cfg = base_cfg.clone().with_skill_distance(Some(distance));
+            let actual = enemy_accuracy_for_player(&enemy, &player_db, &cfg);
+            assert!(
+                (actual - expected).abs() < 1e-9,
+                "distance={distance}: expected {expected}, got {actual}"
+            );
+        }
+
+        // Enemy immunity suppresses the distance penalty at every range.
+        enemy
+            .mod_db
+            .add_mod(Modifier::flag("NoAccuracyDistancePenalty"));
+        let far_cfg = base_cfg.with_skill_distance(Some(90.0));
+        assert_eq!(
+            enemy_accuracy_for_player(&enemy, &player_db, &far_cfg),
+            1000.0
+        );
+    }
 }

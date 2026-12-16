@@ -105,7 +105,7 @@ fn class_overrides_replace_the_base_packet_on_the_allocated_node() {
 fn shadow_class_passives_require_the_players_recent_events() {
     use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
-    let run = |class: &str, events: &[&str]| {
+    let run_with_mode = |class: &str, events: &[&str], mode_effective: bool| {
         let mut build = parse_build(&format!(
             r#"<PathOfBuilding2><Build level="80" className="{class}" mainSocketGroup="1"/>
 <Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
@@ -119,9 +119,15 @@ fn shadow_class_passives_require_the_players_recent_events() {
                 .values
                 .insert(format!("condition{event}"), ConfigInputValue::Bool(true));
         }
-        let session =
-            calculate_with_data_session(&build, data(), &DataOrchestratorOptions::default())
-                .unwrap();
+        let session = calculate_with_data_session(
+            &build,
+            data(),
+            &DataOrchestratorOptions {
+                mode_effective,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let inc = |stat| {
             session
                 .mod_db()
@@ -133,6 +139,7 @@ fn shadow_class_passives_require_the_players_recent_events() {
             session.config().condition("EnemyIntimidated"),
         )
     };
+    let run = |class: &str, events: &[&str]| run_with_mode(class, events, true);
     let ailment = "InflictedDamagingAilmentPast8Seconds";
     let impale = "ExtractedImpalePast8Seconds";
     let stealth = "StealthBrokenRecently";
@@ -156,6 +163,11 @@ fn shadow_class_passives_require_the_players_recent_events() {
     }
     assert_eq!(run("Shadow", &[stealth]), (damage, evasion + 30.0, false));
     assert_eq!(run("Shadow", &[immobilise]), (damage, evasion, true));
+    // Panel view (`mode_effective == false`) must not leak enemy Intimidate.
+    assert_eq!(
+        run_with_mode("Shadow", &[immobilise], false),
+        (damage, evasion, false)
+    );
     let all = [ailment, impale, stealth, immobilise];
     assert_eq!(run("Shadow", &all), (damage + 32.0, evasion + 30.0, true));
     assert_eq!(run("Monk", &all), run("Monk", &[]));

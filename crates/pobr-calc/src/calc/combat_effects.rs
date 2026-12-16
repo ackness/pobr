@@ -121,14 +121,20 @@ fn apply_enemy_maim_from(env: &mut Env, flag_name: &str) {
     }
 }
 
+fn armour_break_maim_applies(env: &Env) -> bool {
+    player_broke_armour(env)
+        && super::armour_break::configured_age(env)
+            .is_some_and(|age| age < super::effect_views::MAIM_BASE_DURATION)
+        && env.player.mod_db.flag(&env.cfg, "MaimOnFullArmourBreak")
+        && !env.player.mod_db.flag(&env.cfg, "CannotMaim")
+        && !env.enemy.mod_db.flag(&env.cfg, "MaimImmune")
+}
+
 /// Punctured Lung (maim_enemy_on_full_armour_break) applies Maim once
 /// when the player fully breaks Armour. The Maim keyword reduces Evasion
 /// Rating by 15% for four seconds (BuffDefinitions.maim; KeywordPopups.Maim).
 pub(super) fn apply_maim_on_armour_break(env: &mut Env) {
-    if player_broke_armour(env)
-        && super::armour_break::configured_age(env)
-            .is_some_and(|age| age < super::effect_views::MAIM_BASE_DURATION)
-    {
+    if armour_break_maim_applies(env) {
         apply_enemy_maim_from(env, "MaimOnFullArmourBreak");
     }
 }
@@ -730,10 +736,10 @@ fn offering_life_factor(db: &ModDb, cfg: &CalcConfig) -> f64 {
         {
             continue;
         }
-        if let Some(value) = entry.inner.value.as_number() {
+        if let Some(value) = entry.inner.effective_number(cfg) {
             match entry.inner.mod_type {
                 ModType::Inc => inc += value,
-                ModType::More => more *= 1.0 + value / 100.0,
+                ModType::More => more *= (1.0 + value / 100.0).max(0.0),
                 _ => {}
             }
         }
@@ -763,11 +769,7 @@ pub(super) fn calculate(env: &mut Env) {
     {
         effects.armour_break_duration = super::armour_break::duration(env);
     }
-    effects.armour_break_maim_active = env
-        .enemy
-        .mod_db
-        .named("Evasion")
-        .any(|modifier| modifier.source.as_deref() == Some("Maim"));
+    effects.armour_break_maim_active = armour_break_maim_applies(env);
     (effects.withered_stacks, effects.withered_stacks_persist) = super::withered::snapshot(env);
     effects.crushing_blow_primed_threshold = crushing_blow_threshold(env);
     effects.crushing_blow_heavy_stuns =
@@ -1008,5 +1010,122 @@ mod tests {
             !env.enemy.mod_db.flag(&env.cfg, "Condition:Blinded"),
             "CannotBlind on player must prevent AbyssalWastingBlinds from blinding the enemy"
         );
+    }
+
+    #[test]
+    fn maim_after_unpinned_does_not_activate_armour_break_maim_indicator() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg = CalcConfig::attack()
+            .with_mode_effective(true)
+            .with_condition("EnemyBecameUnpinnedRecently", true);
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("MaimAfterUnpinned"));
+
+        apply_maim_on_armour_break(&mut env);
+        apply_maim_after_unpinned(&mut env);
+        calculate(&mut env);
+
+        assert!(env.cfg.condition("EnemyMaimed"));
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Inc, &env.cfg, &["Evasion"]),
+            -15.0
+        );
+        assert!(!env.player.output.combat_effects.armour_break_maim_active);
+    }
+
+    #[test]
+    fn armour_break_maim_respects_age_and_immunities() {
+        let setup = |age: f64, cannot_maim: bool, enemy_immune: bool| {
+            let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+            env.cfg = CalcConfig::attack()
+                .with_mode_effective(true)
+                .with_condition("EnemyArmourFullyBroken", true);
+            env.player
+                .mod_db
+                .add_mod(Modifier::flag("MaimOnFullArmourBreak"));
+            if cannot_maim {
+                env.player.mod_db.add_mod(Modifier::flag("CannotMaim"));
+            }
+            if enemy_immune {
+                env.enemy.mod_db.add_mod(Modifier::flag("MaimImmune"));
+            }
+            env.enemy
+                .mod_db
+                .add_mod(Modifier::number("ArmourBreakTime", ModType::Override, age));
+            apply_maim_on_armour_break(&mut env);
+            calculate(&mut env);
+            env
+        };
+
+        let active = setup(2.0, false, false);
+        assert!(active.cfg.condition("EnemyMaimed"));
+        assert!(active.player.output.combat_effects.armour_break_maim_active);
+
+        let expired = setup(4.0, false, false);
+        assert!(!expired.cfg.condition("EnemyMaimed"));
+        assert!(
+            !expired
+                .player
+                .output
+                .combat_effects
+                .armour_break_maim_active
+        );
+
+        let blocked_player = setup(2.0, true, false);
+        assert!(
+            !blocked_player
+                .player
+                .output
+                .combat_effects
+                .armour_break_maim_active
+        );
+
+        let blocked_enemy = setup(2.0, false, true);
+        assert!(
+            !blocked_enemy
+                .player
+                .output
+                .combat_effects
+                .armour_break_maim_active
+        );
+    }
+
+    #[test]
+    fn offering_life_factor_scales_tagged_minion_life_and_clamps_negative_more() {
+        use crate::{ModTag, ModValue};
+
+        let mut db = ModDb::new();
+        db.add_mod(Modifier::number("OfferingLife", ModType::Inc, 20.0));
+        // Tagged minion maximum Life (`+5% inc Life per 10 Int`, with Int = 40 -> +20% inc).
+        let tagged_inc = Modifier::number("Life", ModType::Inc, 5.0).with_tag(ModTag::PerStat {
+            stat: "Int".into(),
+            div: 10.0,
+            limit: None,
+            limit_var: None,
+            actor: None,
+        });
+        db.add_mod(Modifier::new(
+            "MinionModifier",
+            ModType::List,
+            ModValue::NestedMods(vec![tagged_inc]),
+        ));
+        let mut cfg = CalcConfig::default();
+        cfg.stats.insert("Int".into(), 40.0);
+        // 1 + (20 + 20) / 100 = 1.40
+        assert!((offering_life_factor(&db, &cfg) - 1.4).abs() < 1e-9);
+
+        // Two < -100% More modifiers must clamp each factor at 0 instead of multiplying negatives.
+        let mut neg_db = ModDb::new();
+        for _ in 0..2 {
+            neg_db.add_mod(Modifier::new(
+                "MinionModifier",
+                ModType::List,
+                ModValue::NestedMods(vec![Modifier::number("Life", ModType::More, -150.0)]),
+            ));
+        }
+        assert_eq!(offering_life_factor(&neg_db, &cfg), 0.0);
     }
 }

@@ -15,7 +15,7 @@ pub(super) fn build(
     source: &PhysicalSkills<'_>,
     bundle: &SkillsBundle,
     converted_sets: &[SkillStatSetDef],
-    added_attack_time_mapped: bool,
+    added_attack_time_field: Option<&str>,
 ) -> Result<Value, String> {
     let tables = &source.tables;
     let effect_levels = groups(tables, "GrantedEffectsPerLevel", "GrantedEffect")?;
@@ -183,8 +183,10 @@ pub(super) fn build(
         if table == "GrantedEffectsPerLevel" && source.optional_level_multiplier {
             used.insert("BaseMultiplier");
         }
-        if table == "GrantedEffectsPerLevel" && added_attack_time_mapped {
-            used.insert(super::attack_time::SOURCE_FIELD);
+        if table == "GrantedEffectsPerLevel"
+            && let Some(field) = added_attack_time_field
+        {
+            used.insert(field);
         }
         let columns: Vec<_> = list(&input.documents[&payload]["physical_fields"])?
             .iter()
@@ -236,11 +238,11 @@ pub(super) fn build(
             {"fields":["translation","gem effect display ordering outside SkillGemDef"],"affected_ids":"provenance.gems and provenance.effects","reason":"no language/vendor sidecar in this domain"}
         ]
     });
-    if added_attack_time_mapped {
-        receipt["optional_columns"]["GrantedEffectsPerLevel.Unknown6"] = json!({
+    if let Some(field) = added_attack_time_field {
+        receipt["optional_columns"][format!("GrantedEffectsPerLevel.{field}")] = json!({
             "present": true,
             "projection": "constant additional_weapon_base_attack_time_ms per stat set",
-            "scope": "PoE2 international 1.0.0 releases with the verified 120-byte DAT row layout",
+            "scope": "PoE2 1.x+ releases with a verified Added Attack Time column",
             "policy": "positive level-invariant attack value; named stat and IgnoredStats take precedence"
         });
     }

@@ -825,7 +825,7 @@ pub fn support_granted_quality_applies_to_supported_active_skill() {
             .with_gem_skill("SupportDiallasDesirePlayer", 1),
     );
 
-    let adjusted = super::skill::resolve::apply_gem_quality_bonuses(&build, &data)
+    let adjusted = super::skill::resolve::apply_gem_quality_bonuses(&build, &data, true)
         .expect("the support grants quality");
     let quality: Vec<u32> = adjusted.socket_groups[0]
         .gem_skills
@@ -836,7 +836,7 @@ pub fn support_granted_quality_applies_to_supported_active_skill() {
 
     let alone =
         Build::new().add_socket_group(SocketGroup::new().with_gem_skill("TrinityPlayer", 19));
-    assert!(super::skill::resolve::apply_gem_quality_bonuses(&alone, &data).is_none());
+    assert!(super::skill::resolve::apply_gem_quality_bonuses(&alone, &data, true).is_none());
 }
 
 /// The main skill's quality segment also carries alt quality stats on a Gemling
@@ -1126,6 +1126,26 @@ pub fn buff_skill_specs_skips_curse_without_payload() {
         .find(|s| s.skill_id == "TemporalChainsPlayer")
         .expect("Temporal Chains has a payload (counts even outside the allow-list) → registered");
     assert_eq!(hex.kind, BuffKind::Curse);
+
+    // Native `has_curse_payload` enforces the same gate even without a catalog.
+    let mut no_catalog = data.clone();
+    no_catalog.stat_map_catalog = None;
+    let specs_no_catalog = buff_skill_specs(
+        &mut test_context(&no_catalog),
+        SelectionMemo::new(&no_catalog).scoped_to(&build),
+    );
+    assert!(
+        !specs_no_catalog
+            .iter()
+            .any(|s| s.skill_id == "CurseOfRepulsionPlayer"),
+        "Repulsion must still be skipped when catalog is None"
+    );
+    assert!(
+        specs_no_catalog
+            .iter()
+            .any(|s| s.skill_id == "TemporalChainsPlayer" && s.kind == BuffKind::Curse),
+        "Temporal Chains must still register natively when catalog is None"
+    );
 }
 
 /// Debuff classification: Frost Bomb (an active skill that's neither
@@ -1779,21 +1799,53 @@ pub fn trigger_subcalc_preserves_outer_exposure_supports() {
         "both the trigger source and the outer calculation must record exposure mapping"
     );
 
-    // An explicit empty catalog must override BuildData for all mapping domains,
-    // including the outer calculation after its trigger source has completed.
+    // Native exposure rules now keep FireExposureEffect working even with an
+    // explicit empty catalog, while catalog-backed per_stat_set mappings
+    // (such as Precision II's Accuracy buff on a Persistent host) must still
+    // obey the empty override in the outer calculation after the trigger
+    // source completes.
+    let build_with_catalog_buff = build.clone().add_socket_group(
+        SocketGroup::new()
+            .with_gem_skill("HeraldOfAshPlayer", 1)
+            .with_gem_skill("SupportPrecisionPlayerTwo", 1),
+    );
+    let has_precision_accuracy = |report: &CalculationReport| {
+        report.session.mods_named("Accuracy").iter().any(|m| {
+            m.mod_type == ModType::Inc
+                && m.origin
+                    .as_ref()
+                    .is_some_and(|o| o.source_id.id.contains("SupportPrecisionPlayerTwo"))
+        })
+    };
+    let with_default_catalog = calculate_with_data_report(
+        &build_with_catalog_buff,
+        &data,
+        &DataOrchestratorOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        has_precision_accuracy(&with_default_catalog),
+        "default catalog should map SupportPrecisionPlayerTwo's Accuracy buff"
+    );
     let override_options = DataOrchestratorOptions {
         stat_map_catalog: Some(std::sync::Arc::new(StatMapCatalog::new(
             serde_json::from_str(r#"{"global":{}}"#).unwrap(),
         ))),
         ..Default::default()
     };
-    let overridden = calculate_with_data_report(&build, &data, &override_options).unwrap();
+    let overridden =
+        calculate_with_data_report(&build_with_catalog_buff, &data, &override_options).unwrap();
     assert!(overridden.stat_map_records.is_empty());
     assert!(
-        overridden
+        !overridden
             .session
             .mods_named("FireExposureEffect")
-            .is_empty()
+            .is_empty(),
+        "native Exposure inflict and Potent Exposure work without catalog global entries"
+    );
+    assert!(
+        !has_precision_accuracy(&overridden),
+        "explicit empty catalog must override BuildData for catalog-backed outer mappings"
     );
 
     // Keeping an earlier report alive requires no take/clear protocol. A later

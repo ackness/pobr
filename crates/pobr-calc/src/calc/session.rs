@@ -602,6 +602,17 @@ impl CalculationSession {
     /// to recalculate changed inputs. Invalid actor state also returns an error.
     pub fn perform_minimal(&mut self) -> Result<MinimalOutput, super::CalcError> {
         perform(&mut self.env)?;
+        if super::flameblast::burgeon_missing_channel_duration(&self.env) {
+            let skill = self
+                .env
+                .cfg
+                .skill_name
+                .as_deref()
+                .unwrap_or("channelled skill");
+            self.unsupported_modifier_texts.push(format!(
+                "SupportBurgeon: {skill} has no modelled channel duration; set Channeling for # seconds (multiplierChannelling) to apply Burgeon's damage bonus"
+            ));
+        }
         Ok(MinimalOutput::from_output_and_breakdown(
             &self.env.player.output,
             &self.env.player.breakdown,

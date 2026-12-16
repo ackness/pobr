@@ -210,7 +210,8 @@ pub(super) fn mapped_effect_stat_modifiers_observed(
 ) -> Vec<Modifier> {
     let mut mods = Vec::new();
     let quality_label = format!("gem.{effect_id}.q{quality}");
-    for stat in stats.merged() {
+    let merged = stats.merged();
+    for stat in &merged {
         let quality_value: f64 = stats
             .quality
             .iter()
@@ -222,9 +223,10 @@ pub(super) fn mapped_effect_stat_modifiers_observed(
         } else {
             (source.kind.clone(), source.id.as_str())
         };
-        let mut mapped = mapped_stat_modifiers_observed(
+        let mut mapped = mapped_stat_modifiers_with_siblings(
             ctx,
-            std::slice::from_ref(&stat),
+            std::slice::from_ref(stat),
+            &merged,
             kind,
             label,
             effect_id,
@@ -262,6 +264,29 @@ pub(super) fn mapped_effect_stat_modifiers_observed(
 pub(super) fn mapped_stat_modifiers_observed(
     ctx: &mut StatMapCtx<'_>,
     stats: &[pobr_data::catalog::SkillDamageStat],
+    source_kind: SourceKind,
+    label_prefix: &str,
+    effect_id: &str,
+    set_key: Option<&str>,
+    observe: impl FnMut(&pobr_data::catalog::SkillDamageStat, &MappedOutcome),
+) -> Vec<Modifier> {
+    mapped_stat_modifiers_with_siblings(
+        ctx,
+        stats,
+        stats,
+        source_kind,
+        label_prefix,
+        effect_id,
+        set_key,
+        observe,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mapped_stat_modifiers_with_siblings(
+    ctx: &mut StatMapCtx<'_>,
+    stats: &[pobr_data::catalog::SkillDamageStat],
+    siblings: &[pobr_data::catalog::SkillDamageStat],
     source_kind: SourceKind,
     label_prefix: &str,
     effect_id: &str,
@@ -323,6 +348,67 @@ pub(super) fn mapped_stat_modifiers_observed(
                     .with_tag(crate::ModTag::condition("Effective", false))
                     .with_tag(crate::ModTag::condition("EnemyFrozen", false)),
             ]),
+            // Frostfire (1.0): `ignite_effect_+%_final_against_frozen_enemies`
+            // (25%) and `support_frostfire_ignite_effect_+%_final_per_freeze_consumption`
+            // (25%) combine additively into one MORE multiplier via
+            // `FrostfireIgniteBonusUnits = N + 1` (`prepare.rs`). Suppress the
+            // paired equal base stat here so it neither applies at 0 consumed
+            // Freezes nor multiplies separately.
+            (_, _, "ignite_effect_+%_final_against_frozen_enemies")
+                if ctx.poe_1_0_enemy_rules
+                    && siblings.iter().any(|other| {
+                        other.stat
+                            == "support_frostfire_ignite_effect_+%_final_per_freeze_consumption"
+                            && (other.value - ds.value).abs() < 1e-9
+                    }) =>
+            {
+                Some(Vec::new())
+            }
+            // Skills that suppress `base_skill_show_average_damage_instead_of_dps`
+            // so the panel reports DPS rather than average hit.
+            (
+                "CometPlayer" | "ShieldChargePlayer" | "SuperchargedSlamPlayer",
+                None | Some("1" | "2"),
+                "base_skill_show_average_damage_instead_of_dps",
+            )
+            | (
+                "ExplosiveGrenadePlayer" | "FlickerStrikePlayer",
+                None | Some("1"),
+                "base_skill_show_average_damage_instead_of_dps",
+            )
+            | ("SpearfieldPlayer", Some("2"), "base_skill_show_average_damage_instead_of_dps") => {
+                Some(Vec::new())
+            }
+            // Scoped radius overrides: secondary/tertiary radii act as the
+            // primary radius on Acidic Concoction's cloud and Earthquake's
+            // aftershock, while Blasphemy's radius is an extra-radius bonus.
+            (
+                "AcidicConcoctionPlayer",
+                Some("2"),
+                "active_skill_base_secondary_area_of_effect_radius",
+            )
+            | ("EarthquakePlayer", Some("2"), "active_skill_base_tertiary_area_of_effect_radius") => {
+                Some(vec![Modifier::number(
+                    "SkillAreaRadiusBase",
+                    pobr_data::modifier::ModType::Base,
+                    ds.value,
+                )])
+            }
+            (
+                "SupportBlasphemyPlayer",
+                None | Some("1"),
+                "active_skill_base_area_of_effect_radius",
+            ) => Some(vec![Modifier::number(
+                "SkillAreaRadiusExtra",
+                pobr_data::modifier::ModType::Base,
+                ds.value,
+            )]),
+            // Preserve per-stat-set override until W9-3c adopts it natively.
+            (
+                "SummonSpiralingConspiracyPlayer",
+                None | Some("1"),
+                "base_skill_area_of_effect_+%",
+            ) => None,
             _ => crate::rules::spell_hits::modifiers(effect_id, set_key, &ds.stat, ds.value)
                 .or_else(|| {
                     skill_stats::skill_modifiers_with_charge_benefit(
@@ -602,17 +688,21 @@ fn curse_stat_modifiers_owned(
         } else {
             skill_stats::curse_modifiers(&ds.stat, ds.value, &merged)
         };
-        let outcome = match (native, ctx.catalog) {
-            (Some(modifiers), _) => MappedOutcome::Mapped(
+        let outcome = if let Some(modifiers) = native {
+            MappedOutcome::Mapped(
                 modifiers
                     .into_iter()
                     .map(|modifier| MappedItem::Modifier(Box::new(modifier)))
                     .collect(),
-            ),
-            (None, Some(catalog)) => {
-                stat_map_engine::map_curse_stat(catalog, skill_id, set_key, &ds.stat, ds.value)
-            }
-            (None, None) => MappedOutcome::Unknown,
+            )
+        } else if let Some(name) = skill_stats::unmodeled_curse_payload_name(&ds.stat) {
+            MappedOutcome::Unsupported(stat_map_engine::UnsupportedReason::UnknownModName(
+                name.to_string(),
+            ))
+        } else if let Some(catalog) = ctx.catalog {
+            stat_map_engine::map_curse_stat(catalog, skill_id, set_key, &ds.stat, ds.value)
+        } else {
+            MappedOutcome::Unknown
         };
         if let Some((classification, detail)) = classify_outcome(&outcome, "curse") {
             ctx.record(
@@ -732,9 +822,10 @@ pub fn has_exposure_inflict_stats(
 ) -> bool {
     stats.all().any(|ds| {
         ds.value != 0.0
-            && stat_map_engine::has_exposure_inflict_payload(
-                catalog, skill_id, set_key, &ds.stat, element,
-            )
+            && (skill_stats::inflicts_exposure(&ds.stat, element)
+                || stat_map_engine::has_exposure_inflict_payload(
+                    catalog, skill_id, set_key, &ds.stat, element,
+                ))
     })
 }
 

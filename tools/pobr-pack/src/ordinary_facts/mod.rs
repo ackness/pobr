@@ -29,12 +29,35 @@ use crate::facts::trust::read_regular;
 use crate::raw_source::sha256_hex;
 use coverage::{AdapterMode, Coverage};
 
+#[cfg(test)]
+pub(crate) use actors::project_prepared_actor_for_test;
 pub(crate) use convert::column as check_column;
-pub(crate) use passive_tree::RefreshArgs as PassiveTreeRefreshArgs;
 pub(crate) use passive_tree::render::Renderer as CsdRenderer;
 pub(crate) use stat_descriptions::{
     VerifiedDescriptions, load_descriptions as load_item_descriptions,
 };
+
+/// Deserialize and validate one `rules/policies/*.json` document owned by `ordinary_facts`.
+/// Returns `Ok(true)` if `name` is an `ordinary_facts` policy, `Ok(false)` otherwise.
+pub(crate) fn validate_policy_doc(name: &str, doc: serde_json::Value) -> Result<bool, String> {
+    match name {
+        "actors-minion-links.json" => minion_links::validate_policy_doc(doc)?,
+        "actors-minions.json" => actors::validate_policy_doc(doc, actors::Catalog::Minions)?,
+        "actors-spectres.json" => actors::validate_policy_doc(doc, actors::Catalog::Spectres)?,
+        "base-items-inherited-tags.json" => base_items::compatibility::validate_policy_doc(doc)?,
+        "boss-poise.json" => boss_poise::validate_policy_doc(doc)?,
+        "gem-effects.json" => gem_effects::validate_policy_doc(doc)?,
+        "gem-quality.json" => quality::validate_policy_doc(doc)?,
+        "passive-tree.json" => passive_tree::validate_policy_doc(doc)?,
+        "runtime-constants.json" => runtime_constants::validate_policy_doc(doc)?,
+        "skill-overrides.json" => skill_overrides::validate_policy_doc(doc)?,
+        "socketables.json" => socketables::validate_policy_doc(doc)?,
+        "stat-descriptions.json" => stat_descriptions::validate_policy_doc(doc)?,
+        "stat-set-codec.json" => stat_set_codec::validate_policy_doc(doc)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct BranchCodecArgs {
@@ -343,11 +366,11 @@ pub(crate) fn run_boss_poise(
 
 pub(crate) fn run_runtime_constants(
     facts: &mut VerifiedFacts,
-    character_metadata_path: &Path,
+    character_metadata: &serde_json::Value,
     policy_path: &Path,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&runtime_constants::TABLES)?;
-    let converted = runtime_constants::convert(facts, character_metadata_path, policy_path)?;
+    let converted = runtime_constants::convert(facts, character_metadata, policy_path)?;
     let files = converted
         .base
         .into_iter()
@@ -362,15 +385,22 @@ pub(crate) fn run_runtime_constants(
 pub(crate) fn run_passive_tree(
     facts: &mut VerifiedFacts,
     policy_path: &Path,
-    refresh: &PassiveTreeRefreshArgs,
+    reference_path: &Path,
+    descriptions: &VerifiedDescriptions,
     supplement: &reader::selected::Input,
     mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&passive_tree::REFRESH_TABLES)?;
     reader::read_tree(facts)?;
     let mut coverage = Coverage::new(mode, "passive-tree");
-    let mut converted =
-        passive_tree::convert(facts, policy_path, refresh, supplement, &mut coverage)?;
+    let mut converted = passive_tree::convert_with_descriptions(
+        facts,
+        policy_path,
+        reference_path,
+        descriptions,
+        supplement,
+        &mut coverage,
+    )?;
     let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .base
@@ -383,12 +413,13 @@ pub(crate) fn run_passive_tree(
 pub(crate) fn run_socketables(
     facts: &mut VerifiedFacts,
     policy_path: &Path,
-    descriptions: &Path,
+    descriptions: &VerifiedDescriptions,
     mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&socketables::TABLES)?;
     let mut coverage = Coverage::new(mode, "socketables");
-    let mut converted = socketables::convert(facts, policy_path, descriptions, &mut coverage)?;
+    let mut converted =
+        socketables::convert_with_descriptions(facts, policy_path, descriptions, &mut coverage)?;
     let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
