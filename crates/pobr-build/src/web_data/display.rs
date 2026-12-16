@@ -17,6 +17,7 @@ const ITEM_CLASS_META_SCHEMA: &str = "repoe-item-class-names/v1";
 const ITEM_CLASSES_SCOPE: &str = "ItemClasses.Name";
 const PASSIVE_SCOPE: &str = "PassiveSkills.Name";
 const BASE_ITEMS_SCOPE: &str = "BaseItemTypes.Name";
+const POBR_BASE_ITEMS_SCOPE: &str = "PoBR.BaseItemTypes.Name";
 const MONSTER_SCOPE: &str = "MonsterVarieties.Name";
 
 /// Validated projection of `i18n/<locale>/display_texts.json`.
@@ -422,6 +423,24 @@ fn normalize_item_class_key(text: &str) -> String {
         .collect()
 }
 
+fn is_positive_level_roll(roll: &str) -> bool {
+    let Some(rest) = roll.strip_prefix('+') else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits(rest)
+        || rest
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .and_then(|s| s.split_once('-'))
+            .is_some_and(|(low, high)| digits(low) && digits(high))
+}
+
+fn ends_with_roll(text: &str, roll: &str) -> bool {
+    text.strip_suffix(roll)
+        .is_some_and(|prefix| !prefix.ends_with(['+', '-']))
+}
+
 fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|s| !s.is_empty())
 }
@@ -722,6 +741,60 @@ impl DisplayLocalizer {
         (entry.name.clone(), false)
     }
 
+    fn gem_base_ids(&self, title: &str) -> Option<Vec<&str>> {
+        Some(
+            self.base_ids
+                .get(title)?
+                .iter()
+                .map(String::as_str)
+                .filter(|id| {
+                    id.starts_with("Metadata/Items/Gem/") || id.starts_with("Metadata/Items/Gems/")
+                })
+                .collect(),
+        )
+    }
+
+    // The generic level template can resolve a skill through a stale word
+    // (e.g. Perforate, Viper Strike, Eclipse). An exact jewel line may
+    // disambiguate it only when the current gem scope agrees and the signed
+    // roll is unchanged.
+    fn corrects_gem_level(
+        &self,
+        line: &str,
+        text: &str,
+        rendered: &str,
+        catalog: &NativeDisplayTexts,
+    ) -> bool {
+        let Some((roll, title)) = line
+            .strip_suffix(" Skills")
+            .and_then(|line| line.split_once(" to Level of all "))
+        else {
+            return false;
+        };
+        if !is_positive_level_roll(roll)
+            || !ends_with_roll(text, roll)
+            || !ends_with_roll(rendered, roll)
+        {
+            return false;
+        }
+        let Some(ids) = self.gem_base_ids(title).filter(|ids| !ids.is_empty()) else {
+            return false;
+        };
+        let resolved = match catalog
+            .scopes
+            .get(BASE_ITEMS_SCOPE)
+            .map_or(LinkedName::Unowned, |scope| linked_name(scope, &ids, title))
+        {
+            LinkedName::Unowned => catalog
+                .scopes
+                .get(POBR_BASE_ITEMS_SCOPE)
+                .map_or(LinkedName::Unowned, |scope| linked_name(scope, &ids, title)),
+            other => other,
+        };
+        matches!(resolved, LinkedName::Resolved(name)
+            if name != title && text.contains(name) && !rendered.contains(name))
+    }
+
     // Item grants can include a level. Passive grants can carry an underlined
     // name. Resolve the complete title before formatting a translated grant.
     fn skill_grant(&self, line: &str, lang: &str, chain: &[String]) -> Option<LocalizedText> {
@@ -757,15 +830,7 @@ impl DisplayLocalizer {
                 catalog.entry_origins.get(title).copied().flatten(),
             ));
         }
-        let ids: Vec<_> = self
-            .base_ids
-            .get(title)?
-            .iter()
-            .map(String::as_str)
-            .filter(|id| {
-                id.starts_with("Metadata/Items/Gem/") || id.starts_with("Metadata/Items/Gems/")
-            })
-            .collect();
+        let ids = self.gem_base_ids(title)?;
         // A grant can have a gem base but no scoped translation (Blood Nova).
         // Use an attributed, exact display label only for a single known gem.
         // An existing scoped translation or explicit block always takes priority.
@@ -834,6 +899,7 @@ impl DisplayLocalizer {
             if origin.is_none()
                 || rendered_origin.is_some()
                 || rendered_text == line
+                || catalog.is_some_and(|c| self.corrects_gem_level(line, text, &rendered_text, c))
                 || rendered_text.split_whitespace().any(|word| {
                     word.len() > 2
                         && word.bytes().all(|b| b.is_ascii_alphabetic())
