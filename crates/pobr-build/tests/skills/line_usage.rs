@@ -1867,11 +1867,59 @@ Grants Greater Glacial Affinity
 }
 
 #[test]
+fn weapon_ignite_spread_preserves_the_full_unmodelled_line() {
+    // The Flame of Hope wraps local_ignite_proliferation_radius across two
+    // lines. Its faster-spread transfer is a separate effect.
+    let first = "Ignites inflicted with this Weapon Spread to other";
+    let second = "Enemies that stay within 2 metres for 0.5 seconds";
+    let faster =
+        "Modifiers which make Ignite deal damage faster also affect how quickly it Spreads";
+    let usage = ledger(data(), &[], &[first, second, faster]);
+    for text in [format!("{first}\n{second}"), faster.into()] {
+        let row = line(&usage, "item.amulet.explicit", &text);
+        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+    }
+    let broken = ledger(data(), &[], &[first, "+10 to maximum Life", second]);
+    for text in [first, second] {
+        assert_eq!(
+            line(&broken, "item.amulet.explicit", text).status,
+            LineStatus::Unparsed
+        );
+    }
+}
+
+#[test]
 fn miscellaneous_lines_distinguish_unmodelled_no_effect_and_external_readers() {
     let data = data();
     let cases = [
         ("Grants 3 additional Skill Slots", LineStatus::NoEffect),
         ("25% increased Knockback Distance", LineStatus::NoEffect),
+        (
+            "You discovered Maligaro's Workshop and stole the Black Venom, granting:",
+            LineStatus::NoEffect,
+        ),
+        (
+            "• Chaos area damage dealt when Extracting Impales inflicts Neurotoxin",
+            LineStatus::Unmodelled,
+        ),
+        (
+            "Withered does not expire on Enemies Ignited by you",
+            LineStatus::Unmodelled,
+        ),
+        (
+            "Withered you inflict has infinite Duration",
+            LineStatus::Unmodelled,
+        ),
+        (
+            "Abyssal Wasting you inflict has Infinite Duration",
+            LineStatus::Unmodelled,
+        ),
+        ("Extra blood", LineStatus::Unmodelled),
+        ("Purifies on Killing Blow", LineStatus::Unmodelled),
+        (
+            "20% chance for Damage of Enemies Hitting you to be Unlucky",
+            LineStatus::Unmodelled,
+        ),
         ("Grants 1 Passive Skill Point", LineStatus::Applied),
         (
             "Remembrancing 1234 songworthy deeds by the line of Vorana",
