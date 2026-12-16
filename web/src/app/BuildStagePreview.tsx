@@ -8,6 +8,7 @@ import { bindT, slotLabel, type Lang } from '../lib/i18n';
 import { classDisplayName } from '../lib/nativeDisplayNames';
 import { activeSkillEffects } from '../lib/skillSelection';
 import { isSyntheticSkill, skillDisplayName } from '../lib/skillNames';
+import { groupEnabledInSet } from '../lib/weaponSets';
 import { stageDisplayName } from '../lib/workspaceNames';
 
 // A support can grant an active effect; the stored ordinal is not a gem index.
@@ -36,8 +37,9 @@ export function BuildStagePreview({ build, stage, classNames, lang, current, bus
   const mainName = main && savedEffect(main, catalog, lang);
   const names = new Set<string>();
   if (mainIndex === undefined) {
+    const activeSet = stage.saved.state.weaponSwap?.active ?? 1;
     for (const group of socketGroups) {
-      if (!group.enabled || (group.weapon_set && group.weapon_set !== (stage.saved.state.weaponSwap?.active ?? 1))) continue;
+      if (!group.enabled || !groupEnabledInSet(group, activeSet)) continue;
       const name = savedEffect(group, catalog, lang);
       if (name) names.add(name);
       if (names.size === 3) break;

@@ -1,5 +1,6 @@
 import type { BuildSession } from '../hooks/useBuildSession';
 import { bindT, type Lang } from '../lib/i18n';
+import { allEquippedItems } from '../lib/weaponSets';
 
 /** newBuild resets only the active stage. Describe its current contents before calling it. */
 export function classChangeMessage(session: BuildSession, lang: Lang, stageName: string, className: string): string {
@@ -13,9 +14,8 @@ export function classChangeMessage(session: BuildSession, lang: Lang, stageName:
   count('build.classResetSkills', session.socketGroups.length);
   const build = session.workspace?.builds.find(entry => entry.id === session.workspace?.activeBuild);
   const saved = build?.stages.find(stage => stage.id === build.activeStage)?.saved.state;
-  count('build.classResetItems', session.items.length + session.flasks.length + session.limbs.length + session.jewels.length
-    + (saved?.equipmentJewels?.length ?? 0) + Object.keys(saved?.tattooRunes ?? {}).length
-    + (session.weaponSwap?.alternate_items.length ?? 0));
+  count('build.classResetItems', allEquippedItems(session).length + session.flasks.length + session.limbs.length + session.jewels.length
+    + (saved?.equipmentJewels?.length ?? 0) + Object.keys(saved?.tattooRunes ?? {}).length);
   if (session.loadouts.length) lines.push(tt('build.classResetLoadouts'));
   if (session.notes || Object.keys(session.annotations).length) lines.push(tt('build.classResetNotes'));
   if (Object.keys(session.calcParams).length) lines.push(tt('build.classResetConfig'));

@@ -8,7 +8,12 @@ use pobr_data::catalog::skill_overrides::{
 };
 use serde::Deserialize;
 
-use super::super::skill_stat_map::policy::identity;
+pub(super) fn identity(value: &str, field: &str) -> Result<(), String> {
+    if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
+        return Err(format!("{field}: nonempty canonical identity required"));
+    }
+    Ok(())
+}
 
 pub(super) const POLICY_SCHEMA: &str = "pobr-ordinary-skill-overrides-policy/v3";
 

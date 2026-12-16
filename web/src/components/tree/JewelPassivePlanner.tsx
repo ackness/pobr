@@ -16,6 +16,7 @@ import {
 } from '../../lib/jewelPassivePlanner';
 import { allocationRoutes } from '../../lib/passiveGraph';
 import { passivePlanningContext, withTravelAttributes, type PassivePlan } from '../../lib/passivePlanner';
+import { allExclusiveNodes } from '../../lib/weaponSets';
 import { feasibleOf, type Objective } from '../../lib/optimize';
 import { AppSelect } from '../shared/AppSelect';
 import { PlannerResultsNotice } from './PlannerResultsNotice';
@@ -91,12 +92,12 @@ export function useJewelPassivePlanner({ session, lang, nodes, nodeLabel, onLoca
   const previewRef = useRef(onPreview);
   previewRef.current = onPreview;
   const request = session.currentRequest();
-  const exclusive = session.weaponSwap?.exclusive_nodes.flat() ?? [];
+  const exclusive = useMemo(() => allExclusiveNodes(session.weaponSwap), [session.weaponSwap]);
   const ascendancy = session.treeMeta?.classes.flatMap(entry => entry.ascendancies ?? [])
     .find(entry => entry.name === session.character?.ascendancy_name)?.id ?? session.character?.ascendancy_name;
   const context = useMemo(() => passivePlanningContext(nodes, session.allocatedNodes, session.character?.class_name,
-    session.weaponSwap?.exclusive_nodes.flat() ?? [], session.jewels.map(jewel => jewel.socket_node), ascendancy, session.calc?.tree_effects),
-  [nodes, session.allocatedNodes, session.character?.class_name, session.weaponSwap, session.jewels, ascendancy, session.calc]);
+    exclusive, session.jewels.map(jewel => jewel.socket_node), ascendancy, session.calc?.tree_effects),
+  [nodes, session.allocatedNodes, session.character?.class_name, exclusive, session.jewels, ascendancy, session.calc]);
   const sockets = useMemo(() => {
     const routes = allocationRoutes(context.graph, context.allocated, context.root, context.grants, points);
     return nodes.filter(node => node.kind === 'jewel_socket' && context.byId.has(node.skill) && routes.has(node.skill))

@@ -9,7 +9,9 @@ import { SkillsPanel, SkillSets } from './SkillsPanel';
 import { NamedSets } from '../shared/NamedSets';
 
 const harness = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[],
-  inputs: [] as ComponentProps<'input'>[], metrics: null as SkillMetricsSnapshot | null, localized: {} as Record<string, string>, confirm: vi.fn(), valid: true, pickers: [] as { placeholder: string; disabled: boolean }[] }));
+  inputs: [] as ComponentProps<'input'>[], selects: [] as { ariaLabel: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }[],
+  metrics: null as SkillMetricsSnapshot | null, localized: {} as Record<string, string>, confirm: vi.fn(), valid: true,
+  pickers: [] as { placeholder: string; disabled: boolean; supportCompare?: { canCompare: boolean; unavailableReason?: string } }[] }));
 const hooks = await vi.hoisted(async () => {
   const { createHookHarness } = await import('../../testing/hookHarness');
   return createHookHarness();
@@ -23,13 +25,13 @@ vi.mock('../shared/controls', () => ({
 }));
 vi.mock('../shared/AppDialogs', () => ({ useAppDialogs: () => ({ confirm: harness.confirm }) }));
 vi.mock('../shared/useSessionAction', () => ({ useSessionAction: () => () => () => harness.valid }));
-vi.mock('../shared/AppSelect', () => ({ AppSelect: () => null }));
+vi.mock('../shared/AppSelect', () => ({ AppSelect: (props: typeof harness.selects[number]) => { harness.selects.push(props); return null; } }));
 vi.mock('../shared/WeaponSetControl', () => ({ WeaponSetControl: () => null }));
 vi.mock('../shared/NoteEditor', () => ({ NoteEditor: () => null }));
 vi.mock('./GemNameCopy', () => ({ GemNameCopy: () => null }));
 vi.mock('./GemOptimizer', () => ({ GemOptimizer: () => <div className="gem-optimizer">Recommendations</div> }));
 vi.mock('./MinionSelection', () => ({ MinionSelection: () => null }));
-vi.mock('./GemPicker', () => ({ GemPicker: (props: { placeholder: string; disabled: boolean }) => { harness.pickers.push(props); return <input placeholder={props.placeholder} disabled={props.disabled} />; } }));
+vi.mock('./GemPicker', () => ({ GemPicker: (props: typeof harness.pickers[number]) => { harness.pickers.push(props); return <input placeholder={props.placeholder} disabled={props.disabled} />; } }));
 vi.mock('../../app/pages/skills/useSkillMetrics', () => ({ useSkillMetrics: () => harness.metrics }));
 vi.mock('../../hooks/useLocalizedLines', async original => ({
   ...await original<typeof import('../../hooks/useLocalizedLines')>(),
@@ -49,7 +51,7 @@ function session() {
   } as unknown as BuildSession;
 }
 function render(current: BuildSession, templates = false, lang: Lang = 'en-US') {
-  hooks.beginRender(); harness.buttons = []; harness.inputs = []; harness.pickers = [];
+  hooks.beginRender(); harness.buttons = []; harness.inputs = []; harness.pickers = []; harness.selects = [];
   return renderToStaticMarkup(templates ? <SkillSets session={current} lang="en-US" catalog={catalog} /> : <SkillsPanel session={current} lang={lang} active />);
 }
 beforeEach(() => { hooks.reset(); harness.metrics = null; harness.localized = {}; harness.valid = true; harness.confirm.mockReset().mockResolvedValue(false); });
@@ -302,3 +304,51 @@ for (const lang of ['en-US', 'zh-CN', 'zh-TW'] as const) {
     expect(render(current, false, lang)).toContain(`<div class="skill-detail-dps"><span>${tt('sidebar.combinedDps')}</span><strong>1,000</strong></div>`);
   });
 }
+
+it.each([
+  ['en-US', 'Set 1 / 3', 'Switch to Set 1 / 3 to compare'],
+  ['zh-CN', '武器组 1 / 3', '切换到 武器组 1 / 3 后可比较'],
+  ['zh-TW', '武器組 1 / 3', '切換到 武器組 1 / 3 後可比較'],
+] as const)('formats weapon_set_mask badges, select options, and inactive compare hints without literal null in %s', (lang, badge, reason) => {
+  const current = session();
+  current.activeWeaponSet = 2;
+  current.socketGroups[0] = {
+    ...current.socketGroups[0],
+    weapon_set: null,
+    weapon_set_mask: [true, false, true],
+  };
+  hooks.slots = [[fire, support], [], false, false];
+  const html = render(current, false, lang);
+  expect(html).toContain(`<span class="ui-badge">${badge}</span>`);
+  expect(html).not.toContain('null');
+  const supportPicker = harness.pickers.find(picker => picker.supportCompare);
+  expect(supportPicker?.supportCompare?.canCompare).toBe(false);
+  expect(supportPicker?.supportCompare?.unavailableReason).toBe(reason);
+  expect(supportPicker?.supportCompare?.unavailableReason).not.toContain('null');
+
+  const binding = harness.selects.find(select => select.ariaLabel === bindT(lang)('weapons.binding'))!;
+  expect(binding.value).toBe('1,3');
+  expect(binding.options.map(option => option.value)).toEqual(['0', '1', '2', '3', '1,2', '1,3', '2,3']);
+  binding.onChange('2,3');
+  expect(current.setSocketGroups).toHaveBeenLastCalledWith([
+    expect.objectContaining({ weapon_set: null, weapon_set_mask: [false, true, true] }),
+  ]);
+});
+
+it('resolves granted skill source labels from weaponSwap.third_items', () => {
+  const current = session();
+  current.socketGroups[0].source = 'Item:9:Storm Song, Gemini Bow';
+  current.items = [];
+  current.weaponSwap = {
+    active: 1,
+    alternate_items: [],
+    third_items: [{ slot: 'weapon1', text: 'Rarity: RARE\nStorm Song\nGemini Bow' }],
+    exclusive_nodes: [[], []],
+    third_exclusive_nodes: [],
+  };
+  harness.localized['Gemini Bow'] = '双生弓';
+  hooks.slots = [[fire, support], [], false, false];
+  const html = render(current, false, 'zh-CN');
+  expect(html).toContain('装备附赠 · 双生弓');
+  expect(html).not.toContain('Storm Song（未翻译）');
+});

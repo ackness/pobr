@@ -30,6 +30,7 @@ import { AppSelect } from '../shared/AppSelect';
 import { ObjectiveEditor, OptimizerProgress, objectiveOf, type ObjectiveState } from '../shared/OptimizerControls';
 import { PlannerResultsNotice } from './PlannerResultsNotice';
 import { WeaponSetControl } from '../shared/WeaponSetControl';
+import { allExclusiveNodes } from '../../lib/weaponSets';
 import { JewelPassivePlanner, useJewelPassivePlanner, type JewelPassivePlannerState } from './JewelPassivePlanner';
 
 interface Props {
@@ -119,7 +120,7 @@ export function useTreeOptimizer({ session, lang, active, nodes, pointSummary, n
   const previewRef = useRef(onPreview);
   previewRef.current = onPreview;
   const context = useMemo(() => passivePlanningContext(nodes, session.allocatedNodes,
-    session.character?.class_name, session.weaponSwap?.exclusive_nodes.flat() ?? [],
+    session.character?.class_name, allExclusiveNodes(session.weaponSwap),
     session.jewels.map(jewel => jewel.socket_node), session.treeMeta?.classes.flatMap(entry => entry.ascendancies ?? [])
       .find(entry => entry.name === session.character?.ascendancy_name)?.id ?? session.character?.ascendancy_name,
     session.calc?.tree_effects),

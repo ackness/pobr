@@ -121,3 +121,32 @@ it('selects the exact active effect atomically and leaves the current row alone'
   expect(baseSession.setSocketGroups).not.toHaveBeenCalled();
   expect(baseSession.updateParams).not.toHaveBeenCalled();
 });
+
+it('displays multi-set mask badges in the skill context list', () => {
+  h.skills = [{ group_index: 0, active_skill_index: 1, skill_id: 'Fireball', status: 'calculated', metrics: { combined_dps: 200 } }] as SkillMetricsEntry[];
+  const html = render({
+    ...baseSession,
+    socketGroups: [
+      { enabled: true, weapon_set: null, weapon_set_mask: [true, false, true], gems: [] },
+      { enabled: true, gems: [] },
+    ],
+  });
+  expect(html).toContain('Set 1 / 3');
+});
+
+it('makes equipped Prospero\'s Coins addressable in Overview contributions', () => {
+  h.contribution = {
+    version: 2,
+    selection: '1:1',
+    data: { baseline: { CombinedDPS: 100 }, entries: [{ kind: 'item', id: 'coin1', deltas: { CombinedDPS: 10 } }] },
+  };
+  const html = render({
+    ...baseSession,
+    items: [{ slot: 'coin1', text: "Rarity: MAGIC\nProspero's Coin\nImplicits: 0\n+10% to all Elemental Resistances" }],
+    flasks: [],
+    limbs: [],
+  });
+  const list = html.match(/<ol class="ov-rank ov-contrib">(.*?)<\/ol>/s)![1];
+  expect(list).toContain('<button type="button"');
+  expect(list).toContain("Equipment · Prospero&#x27;s Coin 1");
+});
