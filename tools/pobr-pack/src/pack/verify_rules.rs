@@ -4,7 +4,7 @@
 //! 1. No patch stamps (`game_patch`, `facts_manifest_sha256`, `source_audit`) inside
 //!    `rules/policies/*.json`, and no local machine paths (`/Users/`, `/home/`, `C:\`) inside
 //!    any `rules/` JSON file.
-//! 2. `passive-tree.json` retains a valid 64-hex `base_policy.qualification.context_sha256`.
+//! 2. `passive-tree.json` retains a valid 64-hex `qualification.context_sha256`.
 //! 3. All required policy, engine, and common rule files exist and parse as strict JSON.
 
 use std::collections::BTreeSet;
@@ -79,9 +79,9 @@ pub(crate) fn verify_rules_dir(rules_dir: &Path) -> Result<String, String> {
         let doc = strict_json(&raw).map_err(|e| format!("rules/policies/{name}: {e}"))?;
         check_no_forbidden_keys(&doc, name)?;
         if name == "passive-tree.json" {
-            let ctx_sha = doc["base_policy"]["qualification"]["context_sha256"]
+            let ctx_sha = doc["qualification"]["context_sha256"]
                 .as_str()
-                .ok_or("rules/policies/passive-tree.json missing base_policy.qualification.context_sha256")?;
+                .ok_or("rules/policies/passive-tree.json missing qualification.context_sha256")?;
             require(
                 ctx_sha.len() == 64
                     && ctx_sha

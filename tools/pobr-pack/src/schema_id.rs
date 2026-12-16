@@ -51,11 +51,13 @@ pub(crate) const BOSS_POISE_THRESHOLDS: &str = "boss_poise_thresholds/v1";
 pub(crate) const PASSIVE_TREE_DOMAIN: &str = PASSIVE_TREE.id;
 
 /// The schema of one selected input file, as policies name it.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SchemaId {
     pub(crate) id: &'static str,
 }
 
+#[cfg(test)]
 impl SchemaId {
     pub(crate) fn accepts(self, value: &str) -> bool {
         value == self.id
@@ -68,12 +70,9 @@ pub(crate) const GAME_CONSTANTS: SchemaId = SchemaId {
 };
 /// The member `base/passive_tree.json` (a `PassiveNodeDef` array). The
 /// passive-tree domain reuses its ID ([`PASSIVE_TREE_DOMAIN`]).
+#[cfg(test)]
 pub(crate) const PASSIVE_TREE: SchemaId = SchemaId {
     id: "passive_tree/v1",
-};
-/// The member `base/passive_tree_meta.json`.
-pub(crate) const PASSIVE_TREE_META: SchemaId = SchemaId {
-    id: "passive_tree_meta/v1",
 };
 
 #[cfg(test)]

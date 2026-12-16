@@ -40,14 +40,17 @@ const STAT_DESC_SUPPLEMENT_TABLES: [&str; 14] = [
     "Words",
 ];
 
-const PASSIVE_TREE_SUPPLEMENT_TABLES: [&str; 7] = [
+const PASSIVE_TREE_SUPPLEMENT_TABLES: [&str; 10] = [
     "Ascendancy",
     "AscendancyPassiveSkillOverrides",
+    "BaseItemTypes",
+    "ClientStrings",
+    "GrantedEffects",
     "PassiveJewelRadii",
     "PassiveJewelSlots",
     "PassiveSkills",
     "PassiveSkillStatCategories",
-    "GrantedEffects",
+    "SkillGems",
 ];
 
 const ACTOR_SUPPLEMENT_TABLES: [&str; 1] = ["MonsterVarieties"];
@@ -331,11 +334,8 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         ],
         "tree-descriptions/descriptions.json",
     )?;
-    let tree_reference = resolve_tree_reference_path(
-        args.tree_reference.as_deref(),
-        facts_root.path(),
-        compat_root.path(),
-    )?;
+    let tree_reference =
+        resolve_tree_reference_path(args.tree_reference.as_deref(), facts_root.path())?;
 
     let mut jewel_tables = BTreeMap::new();
     {
@@ -349,23 +349,18 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         let refresh = PassiveTreeRefreshArgs {
             reference: tree_reference,
             descriptions: tree_descriptions.clone(),
-            context_baseline: None,
         };
-        record_domain_checked(
+        record_domain(
             &mut snapshot,
             &mut coverage_issues,
             "passive-tree",
             ordinary_facts::run_passive_tree(
                 &mut facts,
-                &CodecArgs::from_paths(
-                    legacy_data_dir.join("base/passive_tree.json"),
-                    policies.join("passive-tree.json"),
-                )?,
+                &policies.join("passive-tree.json"),
                 &refresh,
-                Some(&tree_supp),
-                compat_mode,
+                &tree_supp,
+                mode,
             )?,
-            args.strict && cross_major_compat,
         )?;
         let jewel_slots_bytes = projections::passive_jewel_slots::project(&mut facts, &tree_supp)?;
         insert_unique(
@@ -706,21 +701,6 @@ fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
             "stat-absent-stale",
             "stat-absent-unlisted",
         ],
-        "passive-tree" => &[
-            "ascendancy-exclusion-changed",
-            "ascendancy-frame",
-            "excluded-ascendancy-node",
-            "excluded-definition",
-            "placement-rebase",
-            "reference-context-changed",
-            "reference-membership",
-            "reference-missing",
-            "render-context-changed",
-            "text-binding-stale",
-            "unclassified-name",
-            "variant-context-changed",
-            "variant-context-missing",
-        ],
         _ => &[],
     }
 }
@@ -898,7 +878,6 @@ fn open_supplement(
 fn resolve_tree_reference_path(
     explicit: Option<&Path>,
     facts_root: &Path,
-    compat_root: &Path,
 ) -> Result<PathBuf, String> {
     if let Some(path) = explicit {
         return if path.is_file() {
@@ -939,12 +918,10 @@ fn resolve_tree_reference_path(
             ));
         }
     }
-    resolve_required_path(
-        None,
-        compat_root,
-        &["official-tree-bd87e651.json"],
-        "official-tree-bd87e651.json",
-    )
+    Err(format!(
+        "official-tree-*.json reference not found under {}",
+        facts_root.display()
+    ))
 }
 
 fn collect_locale_files(
@@ -1119,30 +1096,23 @@ mod tests {
     }
 
     #[test]
-    fn resolve_tree_reference_path_discovers_versioned_official_tree_or_falls_back() {
+    fn resolve_tree_reference_path_discovers_versioned_official_tree() {
         let tmp = TempDir::new("tree-ref");
         let facts_root = tmp.0.join("facts");
-        let compat_root = tmp.0.join("compat");
         let tree_dir = facts_root.join("passive-tree/tree-reference");
         fs::create_dir_all(&tree_dir).unwrap();
-        fs::create_dir_all(&compat_root).unwrap();
-        let fallback = compat_root.join("official-tree-bd87e651.json");
-        fs::write(&fallback, b"{}").unwrap();
 
-        assert_eq!(
-            resolve_tree_reference_path(None, &facts_root, &compat_root).unwrap(),
-            fallback
-        );
+        assert!(resolve_tree_reference_path(None, &facts_root).is_err());
 
         let tree_1_0 = tree_dir.join("official-tree-73854d1d.json");
         fs::write(&tree_1_0, b"{}").unwrap();
         assert_eq!(
-            resolve_tree_reference_path(None, &facts_root, &compat_root).unwrap(),
+            resolve_tree_reference_path(None, &facts_root).unwrap(),
             tree_1_0
         );
 
         fs::write(tree_dir.join("official-tree-bd87e651.json"), b"{}").unwrap();
-        assert!(resolve_tree_reference_path(None, &facts_root, &compat_root).is_err());
+        assert!(resolve_tree_reference_path(None, &facts_root).is_err());
     }
 
     #[test]

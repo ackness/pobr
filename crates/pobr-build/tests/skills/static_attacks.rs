@@ -178,9 +178,14 @@ fn coagulation_applies_to_ground_forms_and_transfers_only_bleeding_increases() {
 
 #[test]
 fn shattering_blow_exposes_both_armour_and_hit_controls_without_enabling_them() {
-    // Shattering Blow (53527) with Hammer of the Gods. The selected hit
+    // Hammer of the Gods with the armour-break-on-heavy-stun modifier (PoE2 1.0
+    // reworked passive node 53527 Shattering Blow to melee damage vs Heavy Stunned
+    // enemies, so this test supplies the modifier line directly). The selected hit
     // can Heavy Stun independently of the enemy's configured Armour Break.
-    let mut b = with_nodes(build("HammerOfTheGodsPlayer", "Wooden Club", 1), "53527");
+    let mut b = build("HammerOfTheGodsPlayer", "Wooden Club", 1);
+    b.config
+        .global_modifier_texts
+        .push("Break 50% of Armour on Heavy Stunning an Enemy".into());
     let data = crate::test_data();
     let options = DataOrchestratorOptions::against_reference_enemy();
     let before = diagnose(&b, data, &options).unwrap();
