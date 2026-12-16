@@ -1194,6 +1194,24 @@
     "value_type": "Number"
   },
   {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "TerrainChainChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": false,
+    "id": "DetonationTime",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "MeleeStrikeRange",
+    "value_type": "Number"
+  },
+  {
     "category": "Requirement",
     "higher_is_better": false,
     "id": "ReqStr",
@@ -2865,6 +2883,18 @@
     "category": "Offence",
     "higher_is_better": true,
     "id": "PurifyExplosionBaseDamage",
+    "value_type": "Number"
+  },
+  {
+    "category": "Offence",
+    "higher_is_better": true,
+    "id": "OverkillNearbyDamage",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "DecayTransferredOnKill",
     "value_type": "Number"
   },
   {

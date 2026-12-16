@@ -92,6 +92,7 @@ export const STAT_SECTIONS: StatSectionDef[] = [
       { id: 'MeleeSplashSecondaryDPS', format: 'float2', hideZero: true },
       { id: 'IgniteSpreadTotalDamage', format: 'float2', hideZero: true },
       { id: 'PurifyExplosionBaseDamage', format: 'float2', hideZero: true },
+      { id: 'OverkillNearbyDamage', format: 'float2', hideZero: true },
     ],
   },
   {
@@ -325,6 +326,10 @@ export const STAT_SECTIONS: StatSectionDef[] = [
       { id: 'ChainMax', format: 'float2', hideZero: true },
       { id: 'SplitCount', format: 'float2', hideZero: true },
       { id: 'BounceCount', format: 'float2', hideZero: true },
+      { id: 'TerrainChainChance', hideZero: true },
+      { id: 'DetonationTime', format: 'float2', hideZero: true },
+      { id: 'MeleeStrikeRange', format: 'float2', hideZero: true },
+      { id: 'DecayTransferredOnKill', format: 'float2', hideZero: true },
       { id: 'ReqStr', format: 'int', hideZero: true },
       { id: 'ReqDex', format: 'int', hideZero: true },
       { id: 'ReqInt', format: 'int', hideZero: true },

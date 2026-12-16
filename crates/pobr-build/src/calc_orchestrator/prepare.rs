@@ -723,17 +723,22 @@ pub(super) fn stage_build_cfg(
     // equipment requirement, independent of the selected skill's weapon flags.
     // A real weapon base and its original grip exclude unarmed, caster weapons
     // and two-handed weapons held in one hand through Giant's Blood.
-    let one_handed_martial = build
-        .items
-        .get(&EquipmentSlot::Weapon1)
-        .and_then(|item| data.base_item(&item.base.to_string()))
-        .is_some_and(|base| {
-            base.weapon.is_some()
-                && weapon_type_info(data, &base.item_class)
-                    .is_some_and(|weapon| weapon.one_hand && weapon.melee)
-        });
+    let weapon_info_in = |slot: EquipmentSlot| {
+        build
+            .items
+            .get(&slot)
+            .and_then(|item| data.base_item(&item.base.to_string()))
+            .filter(|base| base.weapon.is_some())
+            .and_then(|base| weapon_type_info(data, &base.item_class))
+    };
+    let weapon1_info = weapon_info_in(EquipmentSlot::Weapon1);
+    let weapon2_info = weapon_info_in(EquipmentSlot::Weapon2);
+    let one_handed_martial = weapon1_info.is_some_and(|weapon| weapon.one_hand && weapon.melee);
+    let two_handed_weapon = weapon1_info.is_some_and(|weapon| !weapon.one_hand)
+        || weapon2_info.is_some_and(|weapon| !weapon.one_hand);
     cfg = cfg
         .with_condition("UsingOneHandedWeapon", one_handed_martial)
+        .with_condition("UsingTwoHandedWeapon", two_handed_weapon)
         .with_condition(
             "OffHandIsEmpty",
             !build.items.contains_key(&EquipmentSlot::Weapon2),
@@ -950,6 +955,7 @@ pub(super) fn stage_weapon_bases(
         attack_rate: (w.attack_rate > 0.0).then_some(w.attack_rate * asm),
         crit_chance: w.crit_chance,
         flags: w.flags,
+        range: w.range,
     };
     let hand_weapon = weapon.as_ref().map(to_hand_base);
     let off_hand_weapon = off_weapon.as_ref().map(to_hand_base);

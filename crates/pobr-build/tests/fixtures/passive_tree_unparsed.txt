@@ -7,7 +7,6 @@ node.10561	Grants Skill: <underline>{Navira's Fracturing}
 node.10612	Immune to [Freeze] and [Chill] while affected by an [Archon] [Buff]
 node.10694	Summon 2 additional Infernal Hounds
 node.10727	12% increased [Attack] Damage for each different Non-Instant [Spell] you've used in the past 8 seconds
-node.10731	Grants [Chronobuff|Sands of Time]
 node.11178	50% chance to gain [Onslaught|Onslaught] on [KillingBlow|Killing Blow] with [Axe|Axes]
 node.11312	Grants Skill: <underline>{Into The Shadows}
 node.11376	Enemies your [Undead] [Minion|Minions] [Critical|Critically] [Hit] have 75% reduced Life Regeneration Rate for 4 seconds
@@ -34,7 +33,6 @@ node.14559	20% chance to gain a [Charges|Power Charge] when your [Shade|Shades] 
 node.14559	When you create a [Shade] consume all your [Charges|Power Charges] to create an additional [Shade] per [Charges|Power Charge] consumed
 node.14777	100% increased [StunThreshold|Stun Threshold] during [Empowered] [Attack|Attacks]
 node.14777	[Empowered] [Attack|Attacks] have 50% increased [Stun] Buildup
-node.14799	Enemies you Kill inflict 20% of their [Decay] on another enemy within 3 metres
 node.1502	Remove a [Curse] after Channelling for 2 seconds
 node.15234	Gain added [Fire] [Attack] damage equal to 30% of thrown weapon's [Fire] damage
 node.15287	[Hit|Hits] ignore [Physical|Physical] Damage Reduction of [Pinned] Enemy Monsters
@@ -48,7 +46,6 @@ node.17330	20% chance for [Bleeding] to be [Aggravate|Aggravated] when Inflicted
 node.17356	Grants Skill: <underline>{Hollow Resonance}
 node.1739	Grants Skill: <underline>{Hollow Form}
 node.17600	[LifeLeech|Leeching Life] from your [Hit|Hits] causes your [Companion] to also Leech the [LeechSameAmount|same amount] of Life
-node.17646	[DecimatingStrike|Decimating Strike]
 node.17754	Grants Skill: <underline>{Summon Infernal Hound}
 node.18081	Damage Penetrates 20% [ElementalDamage|Elemental] [Resistances] for each time you've used a Skill that Requires [Glory] in the past 6 seconds
 node.18280	Can instead consume 20% of maximum Mana to trigger [Charm|Charms] with insufficient charges
@@ -67,7 +64,6 @@ node.20159	Grants Skill: <underline>{Assassin's Mark}
 node.2021	30% of Mana Recovery from [Flask|Flasks] also applies to Life
 node.20495	[Withered] also causes enemies to deal 1% reduced Damage
 node.20511	[Empowered] [Attack|Attacks] [Gain] 15% of [Physical] Damage as Extra [Fire] damage
-node.20677	Collect all [Remnant|Remnants] in your [Presence] when [Stealth] breaks
 node.21251	25% Chance to revive a random Permanent [Minion] whenever you use a [Command|Command] Skill
 node.21453	10% chance to Defend with 200% of [Armour]
 node.21877	Enemies within 2 metres of your [Shade|Shades] are [Haunted]
@@ -91,9 +87,7 @@ node.23685	Remove [Bleeding] on you when you use a Life [Flask]
 node.23685	Remove [CorruptedBlood|Corrupted Blood] from you when you use a Life [Flask]
 node.23935	Enemies killed by your [Melee] [Totem|Totems] have a 10% chance to Explode, dealing 25% of their maximum Life as [Fire] Damage
 node.24344	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Lightning] Damage
-node.24387	20% increased Sand Disk Travel Distance
 node.24438	50% reduced duration of [Ignite|Ignites] inflicted on you while you have a [Totem]
-node.2516	[Spell|Spells] which do not already consume [Charges|Power Charges] consume a [Charges|Power Charge] if able to deal 40% more Damage
 node.25239	Grants Skill: <underline>{Demon Form}
 node.25653	Grants Skill: <underline>{Kelari's Judgement}
 node.25683	Grants Skill: <underline>{Ruzhan's Reckoning}
@@ -178,18 +172,9 @@ node.39204	20% increased [BuffEffect|Effect] of [ArcaneSurge|Arcane Surge] on yo
 node.39210	Grants Skill: <underline>{Honourbound Blade}
 node.39411	Grants Skill: <underline>{Ancestral Spirits}
 node.39568	[Charm|Charms] applied to you have 100% increased Effect per empty [Charm] slot
-node.39595	Gloves you equip have their [BaseType|Base Type] transformed to [HandWraps|Fists of Stone] while equipped, and
-node.39595	Ignore [Attributes|Attribute] Requirements to equip Gloves
-node.39595	their Explicit Modifiers are transformed into more powerful related Modifiers
-node.39887	Can have up to one Unique Tamed Beast summoned
-node.39887	Tame Beast can capture [Rarity|Unique] Beasts
-node.39887	[Rarity|Unique] Tamed Beasts are [SpiritPossessed|Possessed] by random [AzmeriSpirit|Azmeri Spirits], changing every 20 seconds
-node.39887	[Rarity|Unique] Tamed Beasts have 30% increased movement speed
-node.39972	5% increased Sand Disk Travel Distance
 node.40578	Create 3 Tempests with 40% less Durability
 node.40578	Tempests no longer copy [Projectile|Projectiles]
 node.40687	[Allies] in your [Presence] have 30% increased [Glory] generation
-node.40904	30% reduced Sand Disk Travel Distance
 node.40926	Fissures created by [Empowered] Attacks create [JaggedGround|Jagged Ground] with a radius of 2 metres at the end of the Fissures
 node.41401	Expend all Vivid Wisps to trigger Vivid Stampede when you [Attack]
 node.41401	Gain a Vivid Wisp for every 10 metres you move, up to a maximum of 3
@@ -200,7 +185,6 @@ node.4197	Grants Skill: <underline>{Moment of Vulnerability}
 node.42032	10% increased Damage for each [Hazard] triggered in the last 8 seconds, up to 50%
 node.42035	Grants Skill: <underline>{Inevitable Agony}
 node.42045	Gain [ElementalArchon|Elemental Archon] when your [ESRecharge|Energy Shield Recharge] begins
-node.42354	15% increased Sand Disk Travel Distance
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Cold Surge]
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Fire Surge]
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Lightning Surge]
@@ -208,7 +192,6 @@ node.43090	20% increased [Electrocute|Electrocution] Duration
 node.43370	Gain [SandGladiator|Champion of Sarn] for 8 seconds when you enter a [ReadyStance|Sand Stance]
 node.43396	50% reduced duration of [Chill] inflicted on you while you have a [Totem]
 node.43426	Grants Skill: <underline>{Navira's Well}
-node.43592	5% increased Sand Disk Travel Distance
 node.4367	Dodging can expend up to 3 Owl Feathers, granting Primal Bounty 100% more
 node.4367	Gain Owl Feathers 50% faster
 node.4367	[Empowered|Empowerment] effect per additional Feather expended
@@ -240,7 +223,6 @@ node.4810	Every 3 seconds, Consume a [Corpse] in your [Presence] to gain 1 [Defi
 node.48549	[Exposure] you inflict does not expire on Enemies affected by an [ElementalAilments|Elemental Ailment]
 node.48925	8% increased Skill Effect Duration per Enemy you've [Freeze|Frozen] in the past 8 seconds, up to 40%
 node.4914	Remove [Chill] on you when you use a Mana [Flask]
-node.49189	[Remnant|Remnants] you create reappear once, 3 seconds after being collected
 node.49467	You have [Onslaught] while at maximum [Satiated]
 node.49769	7% chance to Avoid Death from [Hit|Hits]
 node.49819	1% Increased [Blind|Blind] Effect per [Darkness|Darkness] spent in the last 8 seconds up to 30%

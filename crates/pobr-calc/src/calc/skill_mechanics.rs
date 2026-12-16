@@ -1133,6 +1133,7 @@ pub struct ProjectileCounts {
     pub chain: f64,
     pub split: f64,
     pub bounce: f64,
+    pub terrain_chain_chance: f64,
 }
 
 /// Damage is for the selected hit along the chain. With no chain-count
@@ -1239,6 +1240,22 @@ pub fn projectile_behavior_counts(db: &ModDb, enemy: &ModDb, cfg: &CalcConfig) -
         ..ProjectileBehaviorInput::default()
     };
     let resolved = resolve_projectile_behavior(&input, 0);
+    let cannot_terrain_chain = !projectile
+        || flag("CannotChain")
+        || flag("NoAdditionalChains")
+        || cfg
+            .skill_type_table
+            .from_name("CannotTerrainChain")
+            .is_some_and(|t| cfg.skill_types_intersect(t))
+        || cfg
+            .skill_type_table
+            .from_name("CannotChain")
+            .is_some_and(|t| cfg.skill_types_intersect(t));
+    let terrain_chain_chance = if cannot_terrain_chain {
+        0.0
+    } else {
+        sum("TerrainChainChance").clamp(0.0, 100.0)
+    };
     ProjectileCounts {
         pierce: if resolved.effective_pierce_all {
             100.0
@@ -1265,6 +1282,7 @@ pub fn projectile_behavior_counts(db: &ModDb, enemy: &ModDb, cfg: &CalcConfig) -
         } else {
             0.0
         },
+        terrain_chain_chance,
     }
 }
 
@@ -1567,4 +1585,59 @@ pub fn skill_timings(db: &ModDb, cfg: &CalcConfig, base_use_time: f64) -> SkillT
         },
         channel,
     }
+}
+
+/// Grenade / bomb fuse detonation time in seconds (`base_skill_detonation_time`
+/// scaled by `DetonationTime` INC and MORE). Returns 0 when the skill has no
+/// base detonation time.
+pub fn calc_detonation_time(db: &ModDb, cfg: &CalcConfig) -> f64 {
+    if !db.has_matching_base(cfg, "DetonationTime") {
+        return 0.0;
+    }
+    let base = db.sum_by_name(ModType::Base, cfg, &["DetonationTime"]);
+    if base <= 0.0 {
+        return 0.0;
+    }
+    let mult = ((1.0 + db.sum_by_name(ModType::Inc, cfg, &["DetonationTime"]) / 100.0)
+        * db.more_by_name(cfg, &["DetonationTime"]))
+    .max(0.0);
+    round((base * mult).max(0.0))
+}
+
+/// Melee strike range in metres for melee attacks, combining the weapon's base
+/// range (`WeaponTypes.RangeMax / 10`) with `MeleeWeaponRangeMetre` /
+/// `MeleeWeaponRange` (or `UnarmedRangeMetre` / `UnarmedRange` when unarmed).
+pub fn calc_melee_strike_range(env: &super::Env) -> f64 {
+    let db = &env.player.mod_db;
+    let cfg = &env.cfg;
+    if !cfg.flags.intersects(ModFlags::MELEE) {
+        return 0.0;
+    }
+    let hand_range = |hand_cfg: &CalcConfig, base_range_dm: f64, unarmed: bool| {
+        let range = if unarmed {
+            base_range_dm / 10.0
+                + db.sum_by_name(ModType::Base, hand_cfg, &["UnarmedRangeMetre"])
+                + db.sum_by_name(ModType::Base, hand_cfg, &["UnarmedRange"]) / 10.0
+        } else {
+            base_range_dm / 10.0
+                + db.sum_by_name(ModType::Base, hand_cfg, &["MeleeWeaponRangeMetre"])
+                + db.sum_by_name(ModType::Base, hand_cfg, &["MeleeWeaponRange"]) / 10.0
+        };
+        range.max(0.0)
+    };
+    if env.hand_sources.is_empty() {
+        let unarmed = cfg.flags.intersects(ModFlags::UNARMED);
+        return round(hand_range(cfg, 0.0, unarmed));
+    }
+    let input = super::perform::player_input(env);
+    let mut best = 0.0_f64;
+    for source in &env.hand_sources {
+        let (hand_cfg, _) = super::hand_pass::hand_scope(db, source, cfg, &input);
+        if !hand_cfg.flags.intersects(ModFlags::MELEE) {
+            continue;
+        }
+        let unarmed = source.weapon.flags.intersects(ModFlags::UNARMED);
+        best = best.max(hand_range(&hand_cfg, source.weapon.range, unarmed));
+    }
+    round(best)
 }

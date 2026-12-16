@@ -583,6 +583,25 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::Base,
             value / 1000.0,
         )]),
+        "base_skill_detonation_time" => Some(vec![Modifier::number(
+            "DetonationTime",
+            ModType::Base,
+            value / 1000.0,
+        )]),
+        "skill_detonation_time_+%" => Some(vec![Modifier::number(
+            "DetonationTime",
+            ModType::Inc,
+            value,
+        )]),
+        "melee_range_+" => Some(vec![
+            Modifier::number("MeleeWeaponRange", ModType::Base, value),
+            Modifier::number("UnarmedRange", ModType::Base, value),
+        ]),
+        "melee_weapon_range_+" => Some(vec![Modifier::number(
+            "MeleeWeaponRange",
+            ModType::Base,
+            value,
+        )]),
         // "{0}% increased amount of Life/Mana Leeched" and "Leech ...
         // {0}% faster" are distinct: speed changes duration, not amount.
         "base_life_leech_amount_+%" => Some(vec![Modifier::number(
@@ -1407,6 +1426,9 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         // Projectiles, chaining, piercing, splitting, seals
         "number_of_additional_projectiles" => ("ProjectileCount", ModType::Base, value),
         "number_of_chains" => ("ChainCountMax", ModType::Base, value),
+        "projectile_chance_to_chain_1_extra_time_from_terrain_%" => {
+            ("TerrainChainChance", ModType::Base, value)
+        }
         "projectile_base_number_of_targets_to_pierce" => ("PierceCount", ModType::Base, value),
         "projectile_number_to_split" => ("SplitCount", ModType::Base, value),
         "base_maximum_seals_for_skill" => ("SealCount", ModType::Base, value),

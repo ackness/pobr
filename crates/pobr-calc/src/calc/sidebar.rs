@@ -11,6 +11,39 @@ fn factor(db: &ModDb, cfg: &CalcConfig, names: &[&str]) -> f64 {
         .max(0.0)
 }
 
+/// Amanamu's Gaze and Queen of the Forest exclude all other Movement Speed
+/// modifiers except Sprinting. Match numeric Movement Speed modifiers that
+/// share the same item section, slot and combined raw text as an active
+/// `MovementSpeedExclusive` flag.
+pub fn movement_speed_filter<'a>(
+    db: &'a ModDb,
+    cfg: &CalcConfig,
+) -> impl Fn(&Modifier) -> bool + 'a {
+    let origins: Vec<_> = if db.flag(cfg, "MovementSpeedExclusive") {
+        db.named("MovementSpeedExclusive")
+            .filter(|modifier| {
+                modifier.mod_type == ModType::Flag
+                    && modifier.matches(cfg)
+                    && modifier.value.as_bool().unwrap_or(false)
+            })
+            .filter_map(|modifier| modifier.origin.as_ref())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    move |modifier| {
+        origins.is_empty()
+            || modifier.origin.as_ref().is_some_and(|origin| {
+                origins.iter().any(|allowed| {
+                    origin.source_id == allowed.source_id
+                        && origin.parent_source_id == allowed.parent_source_id
+                        && origin.slot == allowed.slot
+                        && origin.raw_text == allowed.raw_text
+                })
+            })
+    }
+}
+
 /// Loreweave's rarity and exclusion are one game stat. Derived stat/type
 /// metadata differs between its numeric and flag modifiers, but their
 /// originating item section, slot and combined raw text must all agree.
@@ -114,7 +147,7 @@ fn critical_roll_view(env: &Env) -> f64 {
     }
 }
 
-pub(super) fn character_scope(cfg: &CalcConfig) -> CalcConfig {
+pub fn character_scope(cfg: &CalcConfig) -> CalcConfig {
     let mut global = cfg.clone();
     global.flags = ModFlags::NONE;
     global.keyword_flags = KeywordFlags::NONE;
@@ -158,13 +191,6 @@ pub(super) fn fill_sidebar(env: &mut Env) {
     };
     out.archon_duration = archon.duration;
     out.archon_recovery_period = archon.recovery_period;
-    let armour_penalty = if db.flag(&global, "Condition:IgnoreMovementPenalties")
-        || global.condition("IgnoreMovementPenalties")
-    {
-        0.0
-    } else {
-        db.sum_by_name(ModType::Base, &global, &["ArmourMovementPenalty"])
-    };
     // Sprinting's innate +50% increased Movement Speed. Unwavering Stance
     // (keystone_unwavering_stance) halves this bonus alone.
     let sprint_bonus = if global.condition("Sprinting") {
@@ -172,16 +198,49 @@ pub(super) fn fill_sidebar(env: &mut Env) {
     } else {
         0.0
     };
-    let mut movement = db
-        .override_(&global, "MovementSpeed")
-        .unwrap_or_else(|| {
+    let mut movement = if db.flag(&global, "MovementSpeedExclusive") {
+        let exclusive = db.filtered(movement_speed_filter(db, &global));
+        let mut inc = exclusive.sum_by_name(ModType::Inc, &global, &["MovementSpeed"]);
+        let qotf_divisor =
+            db.sum_by_name(ModType::Base, &global, &["QueenOfTheForestEvasionDivisor"]);
+        if qotf_divisor > 0.0 {
+            let base = db.sum_by_name(
+                ModType::Base,
+                &global,
+                &["QueenOfTheForestMovementSpeedBase"],
+            );
+            let per_step = db.sum_by_name(
+                ModType::Base,
+                &global,
+                &["QueenOfTheForestMovementSpeedPerStep"],
+            );
+            let cap = db.sum_by_name(
+                ModType::Base,
+                &global,
+                &["QueenOfTheForestMovementSpeedCap"],
+            );
+            let qotf_inc =
+                (base + (out.evasion.max(0.0) / qotf_divisor).floor() * per_step).min(cap);
+            inc += qotf_inc;
+        }
+        (1.0 + (inc + sprint_bonus) / 100.0) * exclusive.more_by_name(&global, &["MovementSpeed"])
+    } else {
+        let armour_penalty = if db.flag(&global, "Condition:IgnoreMovementPenalties")
+            || global.condition("IgnoreMovementPenalties")
+        {
+            0.0
+        } else {
+            db.sum_by_name(ModType::Base, &global, &["ArmourMovementPenalty"])
+        };
+        db.override_(&global, "MovementSpeed").unwrap_or_else(|| {
             (1.0 + db.sum_by_name(ModType::Base, &global, &["MovementSpeed"]) - armour_penalty)
                 * (1.0
                     + (db.sum_by_name(ModType::Inc, &global, &["MovementSpeed"]) + sprint_bonus)
                         / 100.0)
                 * db.more_by_name(&global, &["MovementSpeed"])
         })
-        .max(0.0);
+    }
+    .max(0.0);
     if db.flag(&global, "MovementSpeedCannotBeBelowBase") {
         movement = movement.max(1.0);
     }

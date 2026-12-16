@@ -78,6 +78,9 @@ pub(super) fn calculate(env: &mut Env) {
     let chance = db
         .sum_by_name(ModType::Base, &cfg, &["CreatedRemnantDuplicateChance"])
         .clamp(0.0, 100.0);
+    let reappear = db
+        .sum_by_name(ModType::Base, &cfg, &["CreatedRemnantReappearCount"])
+        .max(0.0);
     let combat = f64::from(cfg.mode_combat);
     let mana = env.player.output.mana.max(0.0);
     // Without a deficit, this remains explicitly labelled potential recovery.
@@ -166,15 +169,30 @@ pub(super) fn calculate(env: &mut Env) {
             ("RemnantFiniteLimit", f64::MAX),
         ],
     );
-    write(
-        env,
-        "CreatedRemnantPotentialEffectGrantsPerUse",
-        (grants * remnants).min(f64::MAX),
-        "min(CreatedRemnantEffectGrantsPerPickup * RemnantsPerUse, RemnantFiniteLimit)",
-        &[
-            ("CreatedRemnantEffectGrantsPerPickup", grants),
-            ("RemnantsPerUse", remnants),
-            ("RemnantFiniteLimit", f64::MAX),
-        ],
-    );
+    if reappear > 0.0 {
+        write(
+            env,
+            "CreatedRemnantPotentialEffectGrantsPerUse",
+            (grants * remnants * (1.0 + reappear)).min(f64::MAX),
+            "min(CreatedRemnantEffectGrantsPerPickup * RemnantsPerUse * (1 + CreatedRemnantReappearCount), RemnantFiniteLimit)",
+            &[
+                ("CreatedRemnantEffectGrantsPerPickup", grants),
+                ("RemnantsPerUse", remnants),
+                ("CreatedRemnantReappearCount", reappear),
+                ("RemnantFiniteLimit", f64::MAX),
+            ],
+        );
+    } else {
+        write(
+            env,
+            "CreatedRemnantPotentialEffectGrantsPerUse",
+            (grants * remnants).min(f64::MAX),
+            "min(CreatedRemnantEffectGrantsPerPickup * RemnantsPerUse, RemnantFiniteLimit)",
+            &[
+                ("CreatedRemnantEffectGrantsPerPickup", grants),
+                ("RemnantsPerUse", remnants),
+                ("RemnantFiniteLimit", f64::MAX),
+            ],
+        );
+    }
 }

@@ -383,6 +383,7 @@ fn is_xml_metadata_line(line: &str) -> bool {
         "Limited to:",
         "Requires",
         "Crafted:",
+        "League:",
         "Prefix:",
         "Suffix:",
         "Catalyst:",
@@ -697,6 +698,33 @@ pub fn join_loreweave_rarity(texts: &[String]) -> impl Iterator<Item = std::borr
     join_adjacent_modifiers(texts, is_loreweave_rarity)
 }
 
+fn is_exclusive_movement_speed(first: &str, second: &str) -> bool {
+    static AMANAMU: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^[+-]?\d+(?:\.\d+)?% increased movement speed per 15 spirit, up to a maximum of 40%$",
+        )
+        .expect("literal Amanamu's Gaze movement speed pattern")
+    });
+    static QUEEN_OF_THE_FOREST: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^increases movement speed by \d+(?:\.\d+)?%, plus \d+(?:\.\d+)?% per \d+(?:\.\d+)? evasion rating, up to a maximum of \d+(?:\.\d+)?%$",
+        )
+        .expect("literal Queen of the Forest movement speed pattern")
+    });
+    second
+        .eq_ignore_ascii_case("Other Modifiers to Movement Speed except for Sprinting do not apply")
+        && (AMANAMU.is_match(first) || QUEEN_OF_THE_FOREST.is_match(first))
+}
+
+fn is_ignite_spread_on_stay(first: &str, second: &str) -> bool {
+    static STAY_TAIL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^stay within \d+(?:\.\d+)? metres? for \d+(?:\.\d+)? seconds?$")
+            .expect("literal From the Ashes second line pattern")
+    });
+    first.eq_ignore_ascii_case("Ignites you inflict spread to other Enemies that")
+        && STAY_TAIL.is_match(second)
+}
+
 /// Join known two-line affixes within one item modifier section. Keep the
 /// original line break so the diagnostic still shows the whole description.
 pub fn join_known_wrapped_modifiers(
@@ -714,21 +742,16 @@ pub fn join_known_wrapped_modifiers(
         Regex::new(r"(?i)^gain \d+(?:\.\d+)?% of damage as extra damage of a random element per$")
             .expect("Emergent Possibility first line")
     });
-    static IGNITE_SPREAD_END: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^stay within \d+(?:\.\d+)? metres for \d+(?:\.\d+)? seconds?$")
-            .expect("From the Ashes second line")
-    });
     join_adjacent_modifiers(texts, |first, second| {
         is_loreweave_rarity(first, second)
+            || is_exclusive_movement_speed(first, second)
+            || is_ignite_spread_on_stay(first, second)
             // The Flame of Hope, local_ignite_proliferation_radius.
             || (first.eq_ignore_ascii_case("Ignites inflicted with this Weapon Spread to other")
                 && second.eq_ignore_ascii_case("Enemies that stay within 2 metres for 0.5 seconds"))
             // Corona of the Red Sun, life_leeched_from_hits_also_leeches_same_amount_to_allies_in_presence.
             || (first.eq_ignore_ascii_case("Leeching Life from your Hits causes Allies in your Presence to")
                 && second.eq_ignore_ascii_case("also Leech the same amount of Life"))
-            // From the Ashes, ignite_proliferation_radius_15.
-            || (first.eq_ignore_ascii_case("Ignites you inflict spread to other Enemies that")
-                && IGNITE_SPREAD_END.is_match(second))
             || (second.eq_ignore_ascii_case("second if you have used a Life Flask Recently")
                 && GLORY_START.is_match(first))
             || (first == "若你近期使用过生命药剂，" && GLORY_END_ZH.is_match(second))
@@ -878,6 +901,63 @@ mod tests {
             vec![
                 "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 1 second",
                 "+10 to Intelligence",
+            ]
+        );
+    }
+
+    #[test]
+    fn league_xml_header_is_ignored_as_metadata() {
+        let xml_raw = "Rarity: UNIQUE\nHeatshiver\nVelvet Cap\nLeague: Dawn of the Hunt\nImplicits: 0\n+25% to Cold Resistance";
+        let item = parse_pob_xml_item(xml_raw).expect("parse PoB XML item with League header");
+        assert!(item.implicit_texts.is_empty());
+        assert_eq!(item.modifier_texts, ["+25% to Cold Resistance"]);
+    }
+
+    #[test]
+    fn exclusive_movement_speed_lines_join_adjacent_pairs() {
+        let amanamu = vec![
+            "1% increased Movement Speed per 15 Spirit, up to a maximum of 40%".to_string(),
+            "Other Modifiers to Movement Speed except for Sprinting do not apply".to_string(),
+        ];
+        let joined: Vec<_> = super::join_known_wrapped_modifiers(&amanamu)
+            .map(|c| c.into_owned())
+            .collect();
+        assert_eq!(
+            joined,
+            [
+                "1% increased Movement Speed per 15 Spirit, up to a maximum of 40%\nOther Modifiers to Movement Speed except for Sprinting do not apply"
+            ]
+        );
+
+        let qotf = vec![
+            "Increases Movement Speed by 25%, plus 1% per 500 Evasion Rating, up to a maximum of 75%"
+                .to_string(),
+            "Other Modifiers to Movement Speed except for Sprinting do not apply".to_string(),
+        ];
+        let joined: Vec<_> = super::join_known_wrapped_modifiers(&qotf)
+            .map(|c| c.into_owned())
+            .collect();
+        assert_eq!(
+            joined,
+            [
+                "Increases Movement Speed by 25%, plus 1% per 500 Evasion Rating, up to a maximum of 75%\nOther Modifiers to Movement Speed except for Sprinting do not apply"
+            ]
+        );
+    }
+
+    #[test]
+    fn ignite_spread_on_stay_lines_join_adjacent_pairs() {
+        let lines = vec![
+            "Ignites you inflict spread to other Enemies that".to_string(),
+            "stay within 1.5 metres for 0.5 seconds".to_string(),
+        ];
+        let joined: Vec<_> = super::join_known_wrapped_modifiers(&lines)
+            .map(|c| c.into_owned())
+            .collect();
+        assert_eq!(
+            joined,
+            [
+                "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 0.5 seconds"
             ]
         );
     }

@@ -576,7 +576,7 @@ pub fn fill_defence_panels(env: &mut Env, keystones: &crate::calc::keystones::De
         cfg,
         env.player.output.armour,
         env.player.output.evasion,
-        super::setup_env::enemy_accuracy(&env.enemy, cfg),
+        super::setup_env::enemy_accuracy_for_player(&env.enemy, db, cfg),
     );
     env.player.output.deflection_rating = deflect.rating;
     env.player.output.deflect_chance = deflect.chance;

@@ -973,7 +973,7 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
                 db,
                 cfg,
                 out.evasion,
-                pobr_calc::calc::setup_env::enemy_accuracy(&env.enemy, cfg),
+                pobr_calc::calc::setup_env::enemy_accuracy_for_player(&env.enemy, db, cfg),
                 enemy_multiplier,
                 enemy.flag(cfg, "CannotBeEvaded"),
             );
@@ -1268,7 +1268,8 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
                 )
             } else {
                 let rating = base + (evasion + armour) * scaling;
-                let accuracy = pobr_calc::calc::setup_env::enemy_accuracy(&env.enemy, cfg);
+                let accuracy =
+                    pobr_calc::calc::setup_env::enemy_accuracy_for_player(&env.enemy, db, cfg);
                 let chance = pobr_calc::calc::defence_panels::deflect_chance_pct(
                     rating,
                     accuracy,

@@ -119,9 +119,15 @@ def line_buckets(line, reads, conditions, states):
                 else:
                     buckets.add("dropped")
     if not buckets and line.get("status") in ("unread", "inactive", "partial"):
-        # A received line without modifiers has no proven reader/gate.
+        # A received line without modifiers has no proven reader/gate, except
+        # explicit skill-mismatch fates emitted by dedicated orchestrator readers.
         if not line.get("modifiers"):
-            buckets.add("dropped")
+            line_reason = line.get("reason") or ""
+            if (line_reason == "added damage local to a weapon the main skill does not hit with"
+                    or re.search(r"raises the (?:level|quality) of no gem in this build$", line_reason)):
+                buckets.add("skill-mismatch")
+            else:
+                buckets.add("dropped")
     return ([bucket for bucket in BUCKETS if bucket in buckets] or ["handled"], sorted(reasons))
 
 

@@ -87,7 +87,12 @@ pub(crate) fn parse_grants_skill(text: &str) -> Option<(String, Option<u32>)> {
     }
     if let Some(after) = rest.strip_prefix("level ")
         && let Some((num, name)) = after.split_once(' ')
-        && let Ok(level) = num.parse::<u32>()
+        && let Some(level) = num.parse::<u32>().ok().or_else(|| {
+            num.parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.5 && *v <= f64::from(u32::MAX))
+                .map(|v| v.round() as u32)
+        })
         && !name.trim().is_empty()
     {
         return Some((name.trim().to_string(), Some(level)));
@@ -854,6 +859,16 @@ mod tests {
         assert_eq!(
             parse_grants_skill(&shown),
             Some(("mirage deadeye".to_string(), None))
+        );
+        // Positive fractional levels >= 0.5 round to the nearest integer; values
+        // below 0.5 must not synthesize level 0.
+        assert_eq!(
+            parse_grants_skill("Grants Skill: Level 10.5 Malice"),
+            Some(("malice".to_string(), Some(11)))
+        );
+        assert_eq!(
+            parse_grants_skill("Grants Skill: Level 0.2 Malice"),
+            Some(("level 0.2 malice".to_string(), None))
         );
     }
 

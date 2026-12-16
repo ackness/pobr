@@ -684,6 +684,36 @@
       "visibility": { "if_flag": ["MaimAfterUnpinned"] },
       "verified": true,
       "effects": [{ "target": "player", "name": "Condition:EnemyBecameUnpinnedRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "multiplierSacrificialFlame",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Sacrificial Flame stacks",
+      "tooltip": "Number of Sacrificial Flame stacks currently on you.",
+      "visibility": { "if_mult": ["SacrificialFlame"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:SacrificialFlame", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "killingBlowOverkillDamage",
+      "input_type": "float",
+      "section": "For Effective DPS",
+      "label": "Overkill damage on Killing Blow",
+      "tooltip": "Enter the overkill damage from the killing blow to calculate damage dealt to nearby enemies.",
+      "visibility": { "if_mod": ["OverkillDamageToNearbyPercent"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "KillingBlowOverkillDamage", "mod_type": "OVERRIDE", "value": { "kind": "input" }, "tags": [{ "type": "condition", "var": "Effective" }] }]
+    },
+    {
+      "var": "killingBlowEnemyDecay",
+      "input_type": "float",
+      "section": "For Effective DPS",
+      "label": "Decay on enemy at Killing Blow",
+      "tooltip": "Enter the Decay magnitude on the enemy killed by you to calculate Decay transferred to another nearby enemy.",
+      "visibility": { "if_mod": ["DecayTransferOnKillPercent"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "KillingBlowEnemyDecay", "mod_type": "OVERRIDE", "value": { "kind": "input" }, "tags": [{ "type": "condition", "var": "Effective" }] }]
     }
   ]
 }

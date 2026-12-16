@@ -150,6 +150,8 @@ pub struct WeaponContribution {
     /// hand_pass's per-hand cfg weapon-bit replacement (`WeaponBase::flags` →
     /// `replace_weapon_flags`).
     pub flags: ModFlags,
+    /// Base weapon strike range in game distance units (decimetres; /10 gives metres).
+    pub range: f64,
 }
 
 /// The lookup surface weapon contribution resolution needs.
@@ -297,6 +299,7 @@ pub fn weapon_item_contribution(
         // before global increases and per-hand hit-chance corrections.
         crit_chance: ((crit_base * (1.0 + crit_inc / 100.0) * 100.0) + 0.5).floor() / 100.0,
         flags,
+        range: f64::from(w.range),
     })
 }
 
@@ -423,6 +426,7 @@ pub fn non_weapon_attack_contribution(
         // off-hand stat-set rather than a weapon item, so there's no weapon type bit
         // (vendor's weaponData 2 goes through the dedicated shieldAttack path).
         flags: ModFlags::NONE,
+        range: 0.0,
     }
 }
 
@@ -580,6 +584,7 @@ pub fn unarmed_contribution(data: &dyn UnarmedDataLookup, class_name: &str) -> W
             crit_chance: e.crit_chance * 100.0,
             // Unarmed: matching vendor's `weaponData.type = "None"` → only the Unarmed bit (always NONE when the feature is off).
             flags: ModFlags::weapon_flags("None", "Unarmed", true, true),
+            range: 0.0,
         };
     }
     // Unknown-class fallback: same values as the old match's "other classes" branch
@@ -591,6 +596,7 @@ pub fn unarmed_contribution(data: &dyn UnarmedDataLookup, class_name: &str) -> W
         attack_rate: 1.65,
         crit_chance: 5.0,
         flags: ModFlags::weapon_flags("None", "Unarmed", true, true),
+        range: 0.0,
     }
 }
 

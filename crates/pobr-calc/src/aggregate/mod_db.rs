@@ -571,6 +571,16 @@ impl ModDb {
         self.mods.get(name).is_some_and(|mods| !mods.is_empty())
     }
 
+    /// Whether any matching `BASE` modifier is stored under `name`. Not a read,
+    /// so state-gated readers can skip querying scaling modifiers when a skill
+    /// has no base value for that mechanic.
+    pub fn has_matching_base(&self, cfg: &CalcConfig, name: &str) -> bool {
+        self.mods.get(name).is_some_and(|mods| {
+            mods.iter()
+                .any(|m| m.mod_type == ModType::Base && m.matches(cfg))
+        })
+    }
+
     /// The bucket for `name`, noting `query` when reads are tracked. Every
     /// query takes its modifiers from here; writes and whole-db iteration do not.
     #[inline]
