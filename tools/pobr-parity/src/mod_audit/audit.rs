@@ -341,15 +341,6 @@ fn collect(data: &Path) -> Result<(Corpus, BTreeMap<String, usize>), String> {
     } else {
         counts.insert("missing_translation_catalog".into(), 1);
     }
-    for sources in corpus.values() {
-        for domain in sources
-            .iter()
-            .filter_map(|s| s.split(':').next())
-            .collect::<BTreeSet<_>>()
-        {
-            *counts.entry(domain.into()).or_default() += 1;
-        }
-    }
     for domain in [
         game.special_mods(),
         game.special_derived(),
@@ -361,6 +352,15 @@ fn collect(data: &Path) -> Result<(Corpus, BTreeMap<String, usize>), String> {
                     add(&mut corpus, example, format!("rule:{}", rule.id));
                 }
             }
+        }
+    }
+    for sources in corpus.values() {
+        for domain in sources
+            .iter()
+            .filter_map(|s| s.split(':').next())
+            .collect::<BTreeSet<_>>()
+        {
+            *counts.entry(domain.into()).or_default() += 1;
         }
     }
     Ok((corpus, counts))
@@ -542,7 +542,7 @@ pub fn compare(current: &Audit, previous: &Audit) -> Delta {
     let previous_sources: BTreeSet<_> = previous
         .entries
         .iter()
-        .filter(|(_, entry)| entry.status == Status::Parsed)
+        .filter(|(_, entry)| entry.status.handled())
         .flat_map(|(text, entry)| {
             entry
                 .sources
@@ -865,5 +865,89 @@ mod tests {
             corpus.keys().map(String::as_str).collect::<Vec<_>>(),
             ["3% increased Speed", "7% increased Speed"]
         );
+    }
+
+    #[test]
+    fn reworded_no_effect_source_becoming_unhandled_counts_as_regression() {
+        let before = snapshot(&[
+            ("old flavour line", "stat:s0_reworded", Status::NoEffect),
+            ("old partial target", "stat:s0_partial", Status::NoEffect),
+            ("stable flavour", "unique:s0_keep", Status::NoEffect),
+        ]);
+        let after = snapshot(&[
+            (
+                "new flavour wording",
+                "stat:s0_reworded",
+                Status::Unsupported,
+            ),
+            (
+                "partial flavour wording",
+                "stat:s0_partial",
+                Status::Partial,
+            ),
+            ("stable flavour", "unique:s0_keep", Status::NoEffect),
+            ("brand new gap", "unique:s0_keep", Status::Unsupported),
+        ]);
+        let delta = compare(&after, &before);
+        assert_eq!(
+            delta.regressions,
+            BTreeMap::from([
+                (
+                    "new flavour wording".into(),
+                    BTreeSet::from(["stat:s0_reworded".into()])
+                ),
+                (
+                    "partial flavour wording".into(),
+                    BTreeSet::from(["stat:s0_partial".into()])
+                ),
+            ])
+        );
+        assert!(delta.new_gaps.contains("brand new gap"));
+        assert!(!delta.regressions.contains_key("brand new gap"));
+    }
+
+    #[test]
+    fn collect_counts_rule_domain_examples() {
+        let tmp =
+            std::env::temp_dir().join(format!("pobr-audit-rule-counts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let data = tmp.join("version");
+        let write = |rel: &str, value: serde_json::Value| {
+            let path = data.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+        };
+        write(
+            "overlay/stat_descriptions.json",
+            serde_json::json!({ "scopes": {} }),
+        );
+        write(
+            "overlay/trade_catalog.json",
+            serde_json::json!({ "mods": [], "search_mods": [], "bases": [] }),
+        );
+        write("overlay/uniques.json", serde_json::json!({ "uniques": [] }));
+        write("base/passive_tree.json", serde_json::json!([]));
+        write(
+            "overlay/special_mods.json",
+            serde_json::json!({
+                "entries": [{
+                    "id": "rule_example_test",
+                    "pattern": "gain life",
+                    "batch": "test",
+                    "examples": ["Gain 10 Life"],
+                    "mods": []
+                }]
+            }),
+        );
+
+        let (corpus, counts) = collect(&data).expect("collect synthetic corpus");
+        assert!(
+            corpus
+                .get("Gain 10 Life")
+                .is_some_and(|sources| sources.contains("rule:rule_example_test"))
+        );
+        assert_eq!(counts.get("rule"), Some(&1));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
