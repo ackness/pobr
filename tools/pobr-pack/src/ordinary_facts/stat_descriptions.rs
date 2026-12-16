@@ -64,25 +64,48 @@ pub(crate) fn load_descriptions(
     input: &VerifiedFacts,
     descriptions: &Path,
 ) -> Result<VerifiedDescriptions, String> {
-    let csd = read_json(descriptions, "descriptions")?;
-    let manifest = read_json(
-        &descriptions.with_file_name("manifest.json"),
-        "description manifest",
-    )?;
-    let descriptions_sha256 = sha256_hex(&csd.bytes);
-    let descriptions_manifest_sha256 = sha256_hex(&manifest.bytes);
-    if csd.document["format"] != "repoe-native-description-branches/v1"
-        || manifest.document["format"] != "repoe-native-descriptions/v1"
-        || manifest.document["files"]["descriptions.json"]["sha256"] != descriptions_sha256
-        || manifest.document["files"]["descriptions.json"]["bytes"] != csd.bytes.len()
-        || manifest.document["source_identity"]["game_patch"]
+    let dir = descriptions.parent().ok_or_else(|| {
+        format!(
+            "descriptions path has no parent: {}",
+            descriptions.display()
+        )
+    })?;
+    let file_name = descriptions
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("invalid descriptions file name: {}", descriptions.display()))?;
+    let csd_bytes = crate::facts::trust::read_regular_under(dir, file_name)
+        .map_err(|e| format!("descriptions: {e}"))?;
+    let csd_doc =
+        crate::facts::trust::strict_json(&csd_bytes).map_err(|e| format!("descriptions: {e}"))?;
+    let manifest_bytes = crate::facts::trust::read_regular_under(dir, "manifest.json")
+        .map_err(|e| format!("description manifest: {e}"))?;
+    let manifest_doc = crate::facts::trust::strict_json(&manifest_bytes)
+        .map_err(|e| format!("description manifest: {e}"))?;
+    let descriptions_sha256 = sha256_hex(&csd_bytes);
+    let descriptions_manifest_sha256 = sha256_hex(&manifest_bytes);
+    if csd_doc["format"] != "repoe-native-description-branches/v1"
+        || manifest_doc["format"] != "repoe-native-descriptions/v1"
+        || manifest_doc["files"]["descriptions.json"]["sha256"] != descriptions_sha256
+        || manifest_doc["files"]["descriptions.json"]["bytes"] != csd_bytes.len()
+        || manifest_doc["source_identity"]["game"] != input.manifest["source_identity"]["game"]
+        || manifest_doc["source_identity"]["game_patch"]
             != input.manifest["source_identity"]["game_patch"]
+        || manifest_doc["source_identity"]["realm"] != input.manifest["source_identity"]["realm"]
     {
         return Err("description source identity mismatch".into());
     }
     Ok(VerifiedDescriptions {
-        csd,
-        manifest,
+        csd: Pinned {
+            bytes: csd_bytes,
+            document: csd_doc,
+            parent: dir.to_path_buf(),
+        },
+        manifest: Pinned {
+            bytes: manifest_bytes,
+            document: manifest_doc,
+            parent: dir.to_path_buf(),
+        },
         descriptions_sha256,
         descriptions_manifest_sha256,
     })
@@ -532,5 +555,83 @@ mod tests {
         let policy: Policy = serde_json::from_value(pinned.document).unwrap();
         validate_policy(&policy).unwrap();
         assert_eq!(policy.scopes.len(), 3);
+    }
+
+    #[test]
+    fn load_descriptions_verifies_format_manifest_digest_and_identity() {
+        use std::fs;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "pobr-desc-test-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+
+        let facts = VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({
+                "source_identity": {
+                    "game": "poe2",
+                    "game_patch": "1.0.0.4.3",
+                    "realm": "international"
+                }
+            }),
+            manifest_bytes: Vec::new(),
+            documents: BTreeMap::new(),
+            bytes: BTreeMap::new(),
+        };
+
+        let write_pair = |csd_format: &str, game_patch: &str, realm: &str| {
+            let csd_bytes = serde_json::to_vec(&json!({
+                "format": csd_format,
+                "files": {}
+            }))
+            .unwrap();
+            let manifest_bytes = serde_json::to_vec(&json!({
+                "format": "repoe-native-descriptions/v1",
+                "source_identity": {
+                    "game": "poe2",
+                    "game_patch": game_patch,
+                    "realm": realm
+                },
+                "files": {
+                    "descriptions.json": {
+                        "bytes": csd_bytes.len(),
+                        "sha256": sha256_hex(&csd_bytes)
+                    }
+                }
+            }))
+            .unwrap();
+            fs::write(dir.join("descriptions.json"), &csd_bytes).unwrap();
+            fs::write(dir.join("manifest.json"), &manifest_bytes).unwrap();
+        };
+
+        write_pair(
+            "repoe-native-description-branches/v1",
+            "1.0.0.4.3",
+            "international",
+        );
+        assert!(load_descriptions(&facts, &dir.join("descriptions.json")).is_ok());
+
+        write_pair("wrong-csd-format", "1.0.0.4.3", "international");
+        assert!(
+            load_descriptions(&facts, &dir.join("descriptions.json"))
+                .err()
+                .expect("wrong CSD format must fail")
+                .contains("source identity mismatch")
+        );
+
+        write_pair("repoe-native-description-branches/v1", "1.0.0.4.3", "china");
+        assert!(
+            load_descriptions(&facts, &dir.join("descriptions.json"))
+                .err()
+                .expect("wrong realm must fail")
+                .contains("source identity mismatch")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

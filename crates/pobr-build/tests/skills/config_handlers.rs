@@ -1836,3 +1836,215 @@ Makeshift Crossbow
         zero_out.total_hit_avg
     );
 }
+
+#[test]
+fn config_context_exposes_1_0_flag_and_read_gate_options_without_pre_enabling_them() {
+    use pobr_build::api::config_context::{self, ConfigContext};
+    use pobr_build::{BuildData, DataOrchestratorOptions, diagnose, parse_build};
+    use pobr_gamedata::{GameData, data_version, repo_data_root};
+
+    let data = crate::test_data();
+    let game = GameData::new(repo_data_root().join(data_version()));
+    let ui_rows = game.effective_config_rows().expect("effective_config_rows");
+
+    // Mirror web/src/lib/configVisibility.ts `configApplicability`:
+    // alternatives within a predicate family are OR; separate families are AND.
+    let applicability = |data: &BuildData, ctx: &ConfigContext, var: &str| -> &'static str {
+        let option = data
+            .config_catalog
+            .as_ref()
+            .expect("config catalog loaded")
+            .options
+            .iter()
+            .find(|option| option.var == var)
+            .unwrap_or_else(|| panic!("missing catalog option {var}"));
+        let visibility = serde_json::to_value(&option.visibility).expect("visibility serializes");
+        let ui_row = ui_rows
+            .iter()
+            .find(|row| row["var"] == var)
+            .unwrap_or_else(|| panic!("missing effective_config_rows entry for {var}"));
+        assert_eq!(
+            ui_row["visibility"], visibility,
+            "UI effective_config_rows visibility drifted from calculation catalog for {var}"
+        );
+        let mut unknown = false;
+        for (family, args) in visibility.as_object().expect("visibility object") {
+            let args = args.as_array().expect("visibility list");
+            if args.is_empty() {
+                continue;
+            }
+            let mut any_true = false;
+            let mut any_unknown = false;
+            for arg in args.iter().filter_map(|v| v.as_str()) {
+                match ctx
+                    .predicates
+                    .get(family)
+                    .and_then(|map| map.get(arg))
+                    .copied()
+                    .flatten()
+                {
+                    Some(true) => any_true = true,
+                    Some(false) => {}
+                    None => any_unknown = true,
+                }
+            }
+            if any_true {
+                continue;
+            }
+            if any_unknown {
+                unknown = true;
+            } else {
+                return "not_applicable";
+            }
+        }
+        if unknown { "unknown" } else { "applicable" }
+    };
+
+    let base_xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items/>
+<Config/>
+</PathOfBuilding2>"#;
+
+    let companion_xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills>
+  <Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill>
+  <Skill enabled="true"><Gem skillId="WolfPackPlayer" level="19" enabled="true"/></Skill>
+</Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Ultimate Life Flask
+Implicits: 0
+</Item>
+  <ItemSet id="1"><Slot name="Flask 1" itemId="1" active="false"/></ItemSet>
+</Items>
+<Config/>
+</PathOfBuilding2>"#;
+
+    let collect_context = |xml: &str, mods: &[&str]| -> (ConfigContext, usize) {
+        let build = parse_build(xml).expect("parse visibility build");
+        let mut opts = DataOrchestratorOptions::against_reference_enemy();
+        opts.extra_modifier_texts = mods.iter().map(|s| (*s).to_owned()).collect();
+        let diag = diagnose(&build, data, &opts).expect("diagnose");
+        let ctx = config_context::collect(&build, data, &diag.session);
+        (ctx, diag.session.output().minions.len())
+    };
+
+    // Baseline build without any of these modifiers: all tested options must be not_applicable.
+    let (plain_ctx, plain_minions) = collect_context(base_xml, &[]);
+    assert_eq!(plain_minions, 0);
+
+    // Every 1.0 option from M2 (all 9 options + multi-modifier alternatives),
+    // Sands of Time (if_cond -> if_flag), and Abyssal Wasting (enemy mod + ReadGate rider).
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "multiplierDruidicProwess",
+            base_xml,
+            &["Gain 1 Druidic Prowess for every 20 total Rage spent"],
+        ),
+        (
+            "timeSinceEnemyArmourBreak",
+            base_xml,
+            &["Enemies you Fully Armour Break are Maimed"],
+        ),
+        (
+            "timeSinceEnemyArmourBreak",
+            base_xml,
+            &["Enemies you Fully Armour Break cannot Regenerate Life"],
+        ),
+        (
+            "conditionEnemyIgnitedByYou",
+            base_xml,
+            &["Withered does not expire on Enemies Ignited by you"],
+        ),
+        (
+            "conditionSelectedTotemSummonedRecently",
+            base_xml,
+            &["Your Totems cannot die if they have been Summoned Recently"],
+        ),
+        (
+            "conditionCompanionReachedLowLife",
+            companion_xml,
+            &["Your Companions use your Life Flasks when reaching Low Life"],
+        ),
+        (
+            "companionLifeFlaskCharges",
+            companion_xml,
+            &["Your Companions use your Life Flasks when reaching Low Life"],
+        ),
+        (
+            "conditionEnemyParalysedByNeurotoxin",
+            base_xml,
+            &["Chaos area damage dealt when Extracting Impales inflicts Neurotoxin"],
+        ),
+        (
+            "conditionSelectedOfferingCreatedRecently",
+            base_xml,
+            &["Offerings cannot be damaged if they have been created Recently"],
+        ),
+        (
+            "powerChargeMaximumElapsedSeconds",
+            base_xml,
+            &["Lose all Power Charges on reaching maximum Power Charges"],
+        ),
+        (
+            "powerChargeMaximumElapsedSeconds",
+            base_xml,
+            &["Shocks you when you reach maximum Power Charges"],
+        ),
+        (
+            "multiplierSandsOfTimeSkillSpeed",
+            base_xml,
+            &["Grants Sands of Time"],
+        ),
+        (
+            "multiplierSandsOfTimeAreaOfEffect",
+            base_xml,
+            &["Grants Sands of Time"],
+        ),
+        (
+            "timeSinceAbyssalWasting",
+            base_xml,
+            &["Inflict Abyssal Wasting on Hit"],
+        ),
+        (
+            "timeSinceAbyssalWasting",
+            base_xml,
+            &["Abyssal Wasting also applies -15% to Fire Resistance"],
+        ),
+    ];
+
+    for &(var, xml, mods) in cases {
+        assert_eq!(
+            applicability(data, &plain_ctx, var),
+            "not_applicable",
+            "{var} must be not_applicable without its modifier"
+        );
+        let (with_mod_ctx, _) = collect_context(xml, mods);
+        assert_eq!(
+            applicability(data, &with_mod_ctx, var),
+            "applicable",
+            "{var} must be applicable when the build grants {mods:?} without pre-enabling the option"
+        );
+    }
+
+    // Companion build without Emergency Aid still has active minions, yet absent player-only
+    // companion flask flags must remain not_applicable rather than degrading to unknown.
+    let (companion_plain_ctx, companion_minions) = collect_context(companion_xml, &[]);
+    assert!(
+        companion_minions > 0,
+        "expected Companion build to model active minions"
+    );
+    for var in [
+        "conditionCompanionReachedLowLife",
+        "companionLifeFlaskCharges",
+    ] {
+        assert_eq!(
+            applicability(data, &companion_plain_ctx, var),
+            "not_applicable",
+            "{var} must stay not_applicable on a Companion build without Emergency Aid"
+        );
+    }
+}

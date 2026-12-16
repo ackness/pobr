@@ -202,7 +202,11 @@ pub(super) fn project(
 }
 
 pub(super) fn resolve_damage_flag_column(input: &VerifiedFacts) -> Result<&'static str, String> {
-    let flags = input.documents["tables/MonsterTypes.json"]["columns"]
+    let doc = input
+        .documents
+        .get("tables/MonsterTypes.json")
+        .ok_or("unverified physical table: MonsterTypes")?;
+    let flags = doc["columns"]
         .as_array()
         .ok_or("missing monster type columns")?;
     for (field, schema_name) in [
@@ -296,6 +300,18 @@ mod tests {
         );
         assert!(
             resolve_damage_flag_column(&facts_with_col(8, "Flag0", json!(null), "i32")).is_err()
+        );
+        let empty = VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({}),
+            manifest_bytes: Vec::new(),
+            documents: BTreeMap::new(),
+            bytes: BTreeMap::new(),
+        };
+        assert!(
+            resolve_damage_flag_column(&empty)
+                .expect_err("missing MonsterTypes table must return Err")
+                .contains("unverified physical table: MonsterTypes")
         );
     }
 }
