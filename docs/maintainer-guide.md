@@ -60,7 +60,7 @@
 | 跨 crate API / 数据结构 | 直接使用者的契约与回归用例；合并前须有绿色的 `PR integration / Full gate` |
 | Web TS / React / Worker | typecheck、相关 Vitest / Worker 测试；交互改动运行本地 [`mise run e2e`](development-workflow.md#浏览器测试)（`@smoke` 加受影响的 spec） |
 | Rust → WASM / Web 契约 | 完整 CI 重建 WASM、真实 WASM 契约与打包计算；交互影响用本地 `mise run e2e` |
-| 数据锁 bump | 审阅 `data:bump` 打印的身份差异；合并前须有绿色的 `PR integration / Full gate`（锁变化时含冒烟 E2E） |
+| 数据锁采用 / 换数据 | 审阅 `patch:sync` 回放收据与 `data:adopt`（历史 v2 用 `data:bump`）的身份差异；合并前须有绿色的 `PR integration / Full gate`（锁变化时含冒烟 E2E） |
 | 验证脚本 | `mise run check:workflows`（shell/Actions/Python/Node，不编译 Rust）；冷依赖场景验证安装顺序 |
 | 仅文档 | diff、链接与示例审阅；不运行产品构建，不额外创建固定 reviewer |
 
@@ -85,10 +85,9 @@
 mise run check:pr                                 # 推送前按变更选区检查；hook 设置见开发工作流
 mise run targets                                  # 测试目标，不编译
 mise run verify build skills support_gating::     # 定向测试 + fmt + Clippy
-mise run test core parser mod_parser::            # 一个套件 + filter（也接受原始 cargo test 参数）
-mise run regen                                    # 改了词条规则后：校验规则与示例、重生成产物
-mise run data:prepare && mise run data:check      # 导入固定 owner 数据；离线检查数据归属与工作树干净
-mise run data:bump <owner> <tag> [<owner> <tag>]  # 换数据：锁改到 owner 的 Release 并导入，打印身份差异（步骤见 RELEASING.md）
+mise run test rules parser mod_parser::           # 一个套件 + filter（也接受原始 cargo test 参数）
+mise run data:prepare && mise run data:check      # 编译／导入固定 owner 数据；离线检查数据归属与工作树干净
+mise run data:adopt .cache/<replay>               # 换数据：把严格回放通过的 v3 审阅锁写入生产锁（步骤见 RELEASING.md；历史 v2 用 data:bump）
 mise run gate [--only 步骤,...]                   # 批次门禁
 
 mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> [--breakdown TotalDPS,Life] [--usage] [--full-dps] [--json]
@@ -110,13 +109,13 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 ## 并行 Agent、提交与 PR
 
 - 并行写入者各用独立的 checkout／branch（worktree）；只读助手可以共用一个稳定版本。**不用 `git stash`**：所有 worktree 共用同一个 stash。
-- 被委派的 worker 只在本地提交；集成与经授权的 push／PR 由协调者负责。追加型冲突（catalog 条目、标签、规则列表）保留两侧并检查接线；生成文件重新生成，不手工合并；规则批次集成后统一 `mise run regen` 一次。
+- 被委派的 worker 只在本地提交；集成与经授权的 push／PR 由协调者负责。追加型冲突（catalog 条目、标签、规则列表）保留两侧并检查接线；生成文件重新生成，不手工合并；规则批次集成后统一运行 `pobr-parity mod-audit --check`、`cargo test -p pobr-parity --test real_data` 并同步刷新生产锁输出 pin。
 - 并发 agent 尽量修改不相交的文件。两个 agent 添加同一个显示 id 或规则是语义冲突，退回给后到的一方。完成时交代审阅／运行了什么、留给集成的是什么。
 - 提交标题沿用现有风格（如 `fix: preserve skill selection`、`docs(pipeline): …`），一次提交一件事。PR 说明问题、结果行为、实际验证与剩余限制，链接相关 issue，可见 UI 改动附截图。push、PR 更新、合并与发版只在授权范围内进行；外部贡献的要求见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 
 ## Workspace 结构
 
-以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。12 个成员：8 个库、2 个应用、2 个 Rust 工具（`tools/pobr-pack`、`tools/pobr-parity`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。把 RePoE 事实转换成运行 JSON 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
+以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。12 个成员：8 个库、2 个应用、2 个 Rust 工具（`tools/pobr-pack`、`tools/pobr-parity`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。v3 数据管线由 `tools/pobr-pack` 与 `rules/` 把 RePoE 发布的 `facts`、翻译库 `locale` 和固定 `compat_seed` 编译成运行快照（历史 v2 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`）。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
 
 | 成员 | 职责 |
 |------|------|
@@ -136,9 +135,9 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 依赖方向：`pobr-data` 在最底层；`pobr-build` 组合计算、物品、树与数据加载；应用层使用它们。生产计算核心不读文件；测试辅助（`pobr-rules` 的 `test-rules`、`pobr-gamedata` 的 `test-pins`、`pobr-data` 的 `test-fixtures`）在 feature 后面，只由 dev-dependencies 启用。
 
-其他目录：`web/`（React / TypeScript / Vite；`src/api/` 定义 JSON 边界并默认在 module Worker 中运行 WASM，`public/` 是静态资源、同步数据与 Pages Worker，另有 `e2e/` 与 `worker-tests/`）、`data/`（Git 只跟踪 `CURRENT` 与两份自有规则；版本目录和七份外部 shared 输入按 `pipeline/data.lock.json` 临时准备）、`pipeline/`（固定输入声明、导入、组包、候选与诊断）、`examples/`（回归与参考语料）、`devs/`（开发脚本、CI 基线与 fixtures；差异登记在 `scripts/known-differences.json`）、`docs/mechanics/reference/`（被代码引用的早期机制研究）。当前行为契约集中在 `docs/`。
+其他目录：`web/`（React / TypeScript / Vite；`web/src/api/` 定义 JSON 边界并默认在 module Worker 中运行 WASM，`web/public/` 是静态资源、同步数据与 Pages Worker，另有 `web/e2e/` 与 `web/worker-tests/`）、`rules/`（常青领域策略、引擎预设与九份共享覆盖表）、`data/`（Git 只跟踪 `CURRENT` 与两份自有规则；版本目录与其余七份共享文件按 `pipeline/data.lock.json` 临时准备）、`pipeline/`（固定输入声明、导入、组包、候选与诊断）、`examples/`（回归与参考语料）、`devs/`（开发脚本、CI 基线与 fixtures；差异登记在 `devs/scripts/known-differences.json`）、`docs/mechanics/reference/`（被代码引用的早期机制研究）。当前行为契约集中在 `docs/`。
 
-**数据管线**：游戏与语言数据只来自 RePoE 与翻译库的不可变 Release，按唯一数据锁 `pipeline/data.lock.json` 临时导入（`mise run data:prepare`，来源缺失或 pin 不符即失败），组成 schema 3 运行包与精简发行包，经 `pobr-gamedata` 进入计算；计算所需的游戏文件访问集中在 `pobr-gamedata`。完整数据不进 PoBR Git，`mise run data:check` 离线确认 `data/` 只跟踪自有文件。缺数据或缺翻译在 owner 仓库修复并发布，不在 PoBR 内补；PoB2 vendor 只作测试参考，PoBR 不从 vendor Lua 或本地原表再生数据。设计见[数据架构](data-architecture.md)，现状见[数据现状](data-status.md)，命令见[数据管线](../pipeline/README.md)，换数据与发版步骤见 [RELEASING.md](../RELEASING.md)。
+**数据管线**：游戏事实与语言包只来自 RePoE（`facts/<patch>-<n>`）与翻译库（`locale/<patch>-<n>`）的不可变 Release，按唯一数据锁 `pipeline/data.lock.json`（`pobr-data-lock/v3`）由 `mise run data:prepare`（内部调用 `tools/pobr-pack` 与 `rules/`，来源缺失或 pin 不符即失败）编译出 schema 3 运行包与精简发行包，经 `pobr-gamedata` 进入计算；计算所需的游戏文件访问集中在 `pobr-gamedata`。完整数据不进 PoBR Git，`mise run data:check` 离线确认 `data/` 只跟踪自有文件并与 `rules/common/` 同步。缺原始游戏事实或缺翻译在 owner 仓库修复并发布，不在 PoBR 内补；PoB2 vendor 只作测试参考，PoBR 不从 vendor Lua 或本地原表再生数据。设计见[数据架构](data-architecture.md)，现状见[数据现状](data-status.md)，命令见[数据管线](../pipeline/README.md)，换数据与发版步骤见 [RELEASING.md](../RELEASING.md)。
 
 ## 运行时数据与会话
 
@@ -166,7 +165,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | `attribute/` | TraceGraph 与 direct / marginal / interaction 归因 |
 | `pobr-build::display` | 可展示字段目录（`catalog.rs`）、单位、PoB key、面板视图与明细来源（`SessionDetailExt`） |
 
-数据流：数据 / 文本 → 解析与规则映射 → 来源接入 → ModDb → calc → OutputTable / Breakdown / Trace / Attribution。旧的 `pobr_core::mod_parser`、`mod_db`、`modifier` 等公共路径由 `lib.rs` 重导出保留，不代表源码仍在根目录。
+数据流：数据 / 文本 → 解析与规则映射 → 来源接入 → ModDb → calc → OutputTable / Breakdown / Trace / Attribution。各 crate 的公共导出以自身 `src/lib.rs` 为准。
 
 完整 Build 的计算步骤由 `crates/pobr-build/src/calc_orchestrator/` 组织：`prepare.rs` 前置解析，`sources.rs` 来源写入，`inject.rs` 注入，`skill/` 技能解析、buff 与触发，`item/` 武器来源，`full_dps.rs`，`diagnosis.rs`。以下规则必须保持：
 
@@ -211,7 +210,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 - `new content unsupported`（新内容不支持）：进入覆盖率报告并开后续任务；
 - `unexplained`（说不清）：开 issue 调查，不阻塞数据合并。
 
-`snapshot:report` 与 `data:bump` 只生成待填写的归因栏，不自动推断原因（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时可附带按事实差异分组的候选摘要，证据不足的行保持待归因）。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的配置相关性清单、覆盖率基线和有变化的 L2 快照算数据轴。
+`snapshot:report` 与 `data:migrate` 只生成待填写的归因栏，不自动推断原因（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时可附带按事实差异分组的候选摘要，证据不足的行保持待归因）。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的配置相关性清单、覆盖率基线和有变化的 L2 快照算数据轴。
 
 L2 的 [examples/output-snapshot.json](../examples/output-snapshot.json) 记录 `runtime_identity`、`engine_version` 和当前构筑目录的原生数值，按构筑路径和指标名比较。更换样本时先在旧引擎与新引擎上分别测量同一批当前样本，区分样本变更与算法变化。
 
@@ -219,11 +218,11 @@ L2 的 [examples/output-snapshot.json](../examples/output-snapshot.json) 记录 
 
 [devs/reference-sources.json](../devs/reference-sources.json) 固定 PoB2 对照版本。只有确认完整数据补丁时才填写 `pob2.data_version`；只有树版本可证时另记 `tree_version`。引擎变更不能为通过测试下调基线。核对模式、主技能、角色条件、游戏表与计算分解后再判断偏差。
 
-- 与构筑码参考值比较的入口统一用 `DataOrchestratorOptions::reference_conditions()` = `against_reference_enemy()`（有效口径、Pinnacle 首领、引擎模型全开）+ `on_reference_basis()`（关掉导出工具没有的模型）。新增导出工具没有的**模型**时把开关加进 `on_reference_basis()`；单条**词条规则**用 `exporter` 字段，不逐构筑降基线。模型本身用游戏数值的测试验证，不靠参考值。
+- 与构筑码参考值比较的入口统一用 `pobr_parity::reference_conditions()` = `DataOrchestratorOptions::against_reference_enemy()`（有效口径、Pinnacle 首领、引擎模型全开）+ `pobr_parity::on_reference_basis()`（关掉导出工具没有的模型）。新增导出工具没有的**模型**时把开关加进 `tools/pobr-parity/src/basis.rs::on_reference_basis`；单条**词条规则**用 `exporter` 字段，不逐构筑降基线。模型本身用游戏数值的测试验证，不靠参考值。
 - 语料为 [当前赛季构筑](../examples/reference-builds/README.md)。临时采集和诊断输出放入忽略的 `.cache/`。
 - 依赖本地 vendor 的对照可能跳过，要如实记录，不能把跳过当作公式已验证。
 
-集成测试目标：`pobr-calc` 是 `aggregation`、`defence`、`engine`、`offence`；`pobr-rules` 是 `aggregation`、`defence`、`engine`、`golden`、`offence`、`parser`、`real_data`、`sources`；`pobr-build` 是 `codec`、`display`、`dualrun`、`parity`、`real_data`、`skills`。子目录里的文件是这些目标的模块，`--test` 用汇总目标名。参考口径的细节见 [diagnostics.md](diagnostics.md#参考口径导出工具规则与语料)。
+集成测试目标：`pobr-calc` 是 `aggregation`、`defence`、`engine`、`offence`；`pobr-rules` 是 `aggregation`、`defence`、`engine`、`golden`、`offence`、`parser`、`real_data`、`sources`；`pobr-build` 是 `codec`、`display`、`dualrun`、`parity`、`planner_file`、`real_data`、`skills`。子目录里的文件是这些目标的模块，`--test` 用汇总目标名。参考口径的细节见 [diagnostics.md](diagnostics.md#参考口径导出工具规则与语料)。
 
 ## 排查数值差异（诊断闭环）
 
