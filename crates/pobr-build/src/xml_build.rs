@@ -143,9 +143,10 @@ fn parse_reference_stats(xml: &str, element: &str) -> Result<BTreeMap<String, f6
                 if element_name(&e) == element
                     && let (Some(stat), Some(value)) = (
                         attr_value(&e, b"stat"),
-                        attr_value(&e, b"value").and_then(|v| v.parse::<f64>().ok()),
-                    )
-                    && !value.is_nan() =>
+                        attr_value(&e, b"value")
+                            .and_then(|v| v.parse::<f64>().ok())
+                            .filter(|v| !v.is_nan()),
+                    ) =>
             {
                 stats.entry(stat).or_insert(value);
             }
@@ -369,17 +370,55 @@ pub fn parse_custom_modifier_blocks(xml: &str) -> Vec<CustomModifierBlock> {
 
 /// Scan Inputs and custom groups together so calculation and editing share
 /// the same selected-set, XML entity, and legacy migration semantics.
+/// Returns the 0-based ordinal of the selected `<ConfigSet>` under `<Config>`,
+/// matching `<Config activeConfigSet="...">` (default `"1"`) by `id`, or falling
+/// back to the first `<ConfigSet>` (`Some(0)`) when the target ID is absent.
+/// Returns `None` for legacy flat `<Config>` elements with no `<ConfigSet>`.
+fn active_config_set_index(xml: &str) -> Option<usize> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut in_config = false;
+    let mut active_set = String::from("1");
+    let mut set_ids: Vec<Option<String>> = Vec::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) if element_name(&e) == "Config" => {
+                in_config = true;
+                active_set = attr_value(&e, b"activeConfigSet").unwrap_or_else(|| "1".into());
+            }
+            Ok(Event::Start(e)) | Ok(Event::Empty(e))
+                if in_config && element_name(&e) == "ConfigSet" =>
+            {
+                set_ids.push(attr_value(&e, b"id"));
+            }
+            Ok(Event::End(e)) if element_name_end(&e) == "Config" => break,
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    if set_ids.is_empty() {
+        return None;
+    }
+    Some(
+        set_ids
+            .iter()
+            .position(|id| id.as_deref() == Some(active_set.as_str()))
+            .unwrap_or(0),
+    )
+}
+
 fn parse_config_document(
     xml: &str,
     mut fallback: Option<&mut BuildConfig>,
 ) -> (RawConfigInputs, Vec<CustomModifierBlock>) {
+    let target_set_index = active_config_set_index(xml);
     let mut inputs = RawConfigInputs::new();
     let mut seen_inputs = HashSet::new();
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut in_config = false;
     let mut in_set = false;
-    let mut active_set = String::from("1");
+    let mut set_ordinal = 0usize;
     let mut selected_set = false;
     let mut current_block: Option<CustomModifierBlock> = None;
     let mut blocks = Vec::new();
@@ -387,11 +426,14 @@ fn parse_config_document(
         match reader.read_event() {
             Ok(Event::Start(e)) if element_name(&e) == "Config" => {
                 in_config = true;
-                active_set = attr_value(&e, b"activeConfigSet").unwrap_or_else(|| "1".into());
             }
             Ok(Event::Start(e)) if in_config && element_name(&e) == "ConfigSet" => {
                 in_set = true;
-                selected_set = attr_value(&e, b"id").as_deref() == Some(active_set.as_str());
+                selected_set = target_set_index == Some(set_ordinal);
+                set_ordinal += 1;
+            }
+            Ok(Event::Empty(e)) if in_config && element_name(&e) == "ConfigSet" => {
+                set_ordinal += 1;
             }
             Ok(Event::Start(e)) if in_config && element_name(&e) == "CustomModifierBlock" => {
                 if !in_set || selected_set {
@@ -446,8 +488,9 @@ fn parse_config_document(
                 }
                 let value = if let Some(b) = attr_value(&e, b"boolean") {
                     ConfigInputValue::Bool(b == "true")
-                } else if let Some(n) =
-                    attr_value(&e, b"number").and_then(|v| v.parse::<f64>().ok())
+                } else if let Some(n) = attr_value(&e, b"number")
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
                 {
                     ConfigInputValue::Number(n)
                 } else if let Some(s) = attr_value(&e, b"string") {
@@ -525,8 +568,9 @@ fn apply_fallback_config_input(config: &mut BuildConfig, name: &str, element: &B
             .conditions
             .insert((*cond_var).to_string(), value == "true");
     } else if let Some(var) = name.strip_prefix("multiplier")
-        && let Some(value) =
-            attr_value(element, b"number").and_then(|value| value.parse::<f64>().ok())
+        && let Some(value) = attr_value(element, b"number")
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
     {
         config.multipliers.insert(var.to_string(), value);
     } else if name == "enemyIsBoss" {
@@ -535,6 +579,7 @@ fn apply_fallback_config_input(config: &mut BuildConfig, name: &str, element: &B
     } else if name == "resistancePenalty" {
         config.campaign_progress = attr_value(element, b"number")
             .and_then(|value| value.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
             .and_then(CampaignProgress::from_resistance_penalty);
     } else if name.starts_with("quest") {
         if let Some(text) = attr_value(element, b"string") {
@@ -676,14 +721,19 @@ fn resolve_weapon_sets(
             [true, false, false] => (Some(1), None),
             [false, true, false] => (Some(2), None),
             [false, false, true] => (Some(3), None),
-            [true, true, true] if selected != held => (Some(bound.unwrap_or(held)), None),
+            // Keep the XML-declared availability mask alongside the calc-time
+            // `held` projection so export writes the original `set1`/`set2`/`set3`
+            // flags instead of permanently locking unbound/multi-set skills.
+            [true, true, true] if selected != held => {
+                (Some(bound.unwrap_or(held)), Some([true, true, true]))
+            }
             [true, true, true] => (None, None),
             other
                 if selected != held
                     && other[usize::from(selected - 1)]
                     && other[usize::from(held - 1)] =>
             {
-                (Some(bound.unwrap_or(held)), None)
+                (Some(bound.unwrap_or(held)), Some(other))
             }
             other => (None, Some(other)),
         };
@@ -1353,7 +1403,10 @@ pub fn parse_build_sets(xml: &str) -> Result<BuildSets, XmlError> {
                     .filter(|t| !t.trim().is_empty())
                     .unwrap_or_else(|| "Default".to_string());
                 bucket.push(SetRef {
-                    id: if matches!(element_name(&e).as_str(), "ConfigSet" | "SkillSet") {
+                    id: if matches!(
+                        element_name(&e).as_str(),
+                        "ItemSet" | "ConfigSet" | "SkillSet"
+                    ) {
                         attr_value(&e, b"id")
                             .and_then(|id| id.parse().ok())
                             .unwrap_or(bucket.len() + 1)
@@ -1992,23 +2045,36 @@ fn parse_socket_groups(
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
+                let is_empty = matches!(event, Event::Empty(_));
+                let (Event::Start(e) | Event::Empty(e)) = event else {
+                    unreachable!();
+                };
                 let name = element_name(&e);
                 match name.as_str() {
                     "SkillSet" => {
                         let set_id = attr_value(&e, b"id");
-                        in_target_set = match active_skill_set.as_deref() {
+                        let matched = match active_skill_set.as_deref() {
                             Some(target) => set_id.as_deref() == Some(target),
                             None => !first_set_consumed,
                         };
+                        if is_empty {
+                            if matched {
+                                first_set_consumed = true;
+                            }
+                            in_target_set = false;
+                        } else {
+                            in_target_set = matched;
+                        }
                     }
                     "Skill" if in_target_set => {
                         let enabled = attr_bool_default_true(&e, b"enabled");
                         let mut group = SocketGroup::new().with_enabled(enabled);
                         group.include_in_full_dps =
                             attr_value(&e, b"includeInFullDPS").is_some_and(|v| v == "true");
-                        group.group_count =
-                            attr_value(&e, b"groupCount").and_then(|v| v.parse().ok());
+                        group.group_count = attr_value(&e, b"groupCount")
+                            .and_then(|v| v.parse::<f64>().ok())
+                            .filter(|v| v.is_finite());
                         if let Some(source) = attr_value(&e, b"source") {
                             group = group.with_source(source);
                         }
@@ -2099,7 +2165,9 @@ fn parse_socket_groups(
                             cur.gem_requirement_levels.push(own_level);
                             cur.gem_skills.push(crate::build::GemSkillRef {
                                 enabled,
-                                count: attr_value(&e, b"count").and_then(|v| v.parse().ok()),
+                                count: attr_value(&e, b"count")
+                                    .and_then(|v| v.parse::<f64>().ok())
+                                    .filter(|v| v.is_finite()),
                                 enable_global_1: attr_value(&e, b"enableGlobal1")
                                     .map(|v| v == "true"),
                                 enable_global_2: attr_value(&e, b"enableGlobal2")
@@ -3215,5 +3283,102 @@ Implicits: 0
             .map(|(node, _, _)| *node)
             .collect();
         assert_eq!(granted_nodes, vec![2491, 46882]);
+    }
+
+    #[test]
+    fn rejects_non_finite_floats_in_xml_inputs_counts_and_reference_stats() {
+        let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch">
+  <PlayerStat stat="Life" value="NaN"/>
+  <PlayerStat stat="ChaosMaxHit" value="inf"/>
+  <PlayerStat stat="EnergyShield" value="500"/>
+</Build>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <Input name="multiplierPowerCharges" number="NaN"/>
+  <Input name="multiplierRage" number="inf"/>
+  <Input name="multiplierEnduranceCharges" number="3"/>
+</ConfigSet></Config>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" groupCount="NaN">
+    <Gem skillId="FireballPlayer" level="20" count="inf" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#;
+        let imported = import_build(xml).expect("parse");
+        let raw = &imported.build.config.raw_inputs.values;
+        assert!(!raw.contains_key("multiplierPowerCharges"));
+        assert!(!raw.contains_key("multiplierRage"));
+        assert_eq!(
+            raw.get("multiplierEnduranceCharges"),
+            Some(&ConfigInputValue::Number(3.0))
+        );
+        assert!(
+            !imported
+                .build
+                .config
+                .multipliers
+                .contains_key("PowerCharges")
+        );
+        assert!(!imported.build.config.multipliers.contains_key("Rage"));
+        assert_eq!(
+            imported.build.config.multipliers.get("EnduranceCharges"),
+            Some(&3.0)
+        );
+        assert_eq!(imported.build.socket_groups[0].group_count, None);
+        assert_eq!(imported.build.socket_groups[0].gem_skills[0].count, None);
+        assert!(!imported.report.reference_stats.contains_key("Life"));
+        assert_eq!(
+            imported.report.reference_stats.get("ChaosMaxHit"),
+            Some(&f64::INFINITY)
+        );
+        assert_eq!(
+            imported.report.reference_stats.get("EnergyShield"),
+            Some(&500.0)
+        );
+    }
+
+    #[test]
+    fn parse_build_sets_reads_explicit_item_set_ids() {
+        let xml = r#"<PathOfBuilding2><Items activeItemSet="5"><ItemSet id="2" title="Early"/><ItemSet id="5" title="Late"/></Items></PathOfBuilding2>"#;
+        let sets = parse_build_sets(xml).expect("parse sets");
+        let ids: Vec<(usize, &str)> = sets
+            .items
+            .iter()
+            .map(|s| (s.id, s.title.as_str()))
+            .collect();
+        assert_eq!(ids, vec![(2, "Early"), (5, "Late")]);
+    }
+
+    #[test]
+    fn empty_self_closing_first_skill_set_does_not_leak_second_set() {
+        let xml = r#"<PathOfBuilding2>
+<Build level="70" className="Witch"/>
+<Skills>
+  <SkillSet id="1"/>
+  <SkillSet id="2"><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></SkillSet>
+</Skills>
+</PathOfBuilding2>"#;
+        let build = parse_build(xml).expect("parse");
+        assert!(
+            build.socket_groups.is_empty(),
+            "empty first SkillSet must not absorb SkillSet 2's groups: {:?}",
+            build.socket_groups
+        );
+    }
+
+    #[test]
+    fn missing_active_config_set_id_falls_back_to_first_config_set() {
+        let xml = r#"<PathOfBuilding2>
+<Build level="70" className="Witch"/>
+<Config activeConfigSet="99">
+  <ConfigSet id="2"><Input name="conditionMoving" boolean="true"/></ConfigSet>
+  <ConfigSet id="5"><Input name="conditionMoving" boolean="false"/></ConfigSet>
+</Config>
+</PathOfBuilding2>"#;
+        let build = parse_build(xml).expect("parse");
+        assert_eq!(
+            build.config.raw_inputs.values.get("conditionMoving"),
+            Some(&ConfigInputValue::Bool(true))
+        );
     }
 }

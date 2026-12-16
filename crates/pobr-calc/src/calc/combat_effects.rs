@@ -121,14 +121,20 @@ fn apply_enemy_maim_from(env: &mut Env, flag_name: &str) {
     }
 }
 
+fn armour_break_maim_applies(env: &Env) -> bool {
+    player_broke_armour(env)
+        && super::armour_break::configured_age(env)
+            .is_some_and(|age| age < super::effect_views::MAIM_BASE_DURATION)
+        && env.player.mod_db.flag(&env.cfg, "MaimOnFullArmourBreak")
+        && !env.player.mod_db.flag(&env.cfg, "CannotMaim")
+        && !env.enemy.mod_db.flag(&env.cfg, "MaimImmune")
+}
+
 /// Punctured Lung (maim_enemy_on_full_armour_break) applies Maim once
 /// when the player fully breaks Armour. The Maim keyword reduces Evasion
 /// Rating by 15% for four seconds (BuffDefinitions.maim; KeywordPopups.Maim).
 pub(super) fn apply_maim_on_armour_break(env: &mut Env) {
-    if player_broke_armour(env)
-        && super::armour_break::configured_age(env)
-            .is_some_and(|age| age < super::effect_views::MAIM_BASE_DURATION)
-    {
+    if armour_break_maim_applies(env) {
         apply_enemy_maim_from(env, "MaimOnFullArmourBreak");
     }
 }
@@ -296,6 +302,183 @@ pub(super) fn apply_crushing_blow(env: &mut Env) {
     }
 }
 
+/// Evaluates whether Abyssal Wasting is currently active and whether it has
+/// infinite duration (`BuffDefinitions.abyssal_wasting`: 6s base duration,
+/// source from `AbyssalWasted` on enemy).
+pub(super) fn abyssal_wasting_state(env: &Env) -> (bool, bool) {
+    if !env.cfg.mode_effective {
+        return (false, false);
+    }
+    let can_waste = env.enemy.mod_db.flag(&env.cfg, "AbyssalWasted");
+    let persists = can_waste
+        && env
+            .player
+            .mod_db
+            .flag(&env.cfg, "AbyssalWastingInfiniteDuration");
+    let active = can_waste
+        && env
+            .enemy
+            .mod_db
+            .override_(&env.cfg, "AbyssalWastingTime")
+            .is_some_and(|age| age.is_finite() && age >= 0.0 && (age < 6.0 || persists));
+    (active, persists)
+}
+
+/// Applies active Abyssal Wasting state and Grip of Kulemak's Abyssal Wasting
+/// modifier riders (`BuffDefinitions.abyssal_wasting` resistance reductions,
+/// crit prevention, implied Hinder/Blind/Debilitate debuffs, and doubled enemy
+/// Power in Presence). Idempotent across repeated `env_finalize` calls.
+pub(super) fn apply_abyssal_wasting(env: &mut Env) {
+    const DOUBLE_POWER_SOURCE: &str = "Abyssal Wasting (Double Power)";
+    let (active, _) = abyssal_wasting_state(env);
+    if !active {
+        return;
+    }
+    env.cfg
+        .set_pass_condition(PassCondition::EnemyAbyssalWasted, true);
+
+    let effect = factor(&env.player.mod_db, &env.cfg, &["AbyssalWastingEffect"]);
+    for (player_stat, enemy_stat, id) in [
+        (
+            "AbyssalWastingFireResistance",
+            "FireResist",
+            "abyssal_wasting.fire_res",
+        ),
+        (
+            "AbyssalWastingColdResistance",
+            "ColdResist",
+            "abyssal_wasting.cold_res",
+        ),
+        (
+            "AbyssalWastingLightningResistance",
+            "LightningResist",
+            "abyssal_wasting.lightning_res",
+        ),
+    ] {
+        let base = env
+            .player
+            .mod_db
+            .sum_by_name(ModType::Base, &env.cfg, &[player_stat]);
+        if base != 0.0 {
+            env.enemy.mod_db.replace_mod(
+                Modifier::number(enemy_stat, ModType::Base, base * effect)
+                    .with_source("Abyssal Wasting")
+                    .with_origin(ModifierSource::new(SourceId::new(SourceKind::Buff, id))),
+            );
+        }
+    }
+
+    // `BuffDefinitions.abyssal_wasting`: `chance_%_to_explode_from_abyssal_wasting_on_death_for_10%_of_maximum_life`
+    // is a scalable stat on the buff (`Stats.IsScalable = true`), so it scales with `AbyssalWastingEffect`.
+    let explode_base =
+        env.player
+            .mod_db
+            .sum_by_name(ModType::Base, &env.cfg, &["AbyssalWastingExplodeChance"]);
+    if explode_base != 0.0 {
+        env.player.mod_db.replace_mod(
+            Modifier::number("EnemyExplodeChance", ModType::Base, explode_base * effect)
+                .with_source("Abyssal Wasting")
+                .with_origin(ModifierSource::new(SourceId::new(
+                    SourceKind::Buff,
+                    "abyssal_wasting.explode",
+                ))),
+        );
+    }
+
+    if env
+        .player
+        .mod_db
+        .flag(&env.cfg, "AbyssalWastingPreventsCrits")
+    {
+        env.enemy.mod_db.replace_mod(
+            Modifier::flag("NeverCrit")
+                .with_source("Abyssal Wasting")
+                .with_origin(ModifierSource::new(SourceId::new(
+                    SourceKind::Buff,
+                    "abyssal_wasting.never_crit",
+                ))),
+        );
+    }
+
+    for (flag_name, enemy_cond, id) in [
+        (
+            "AbyssalWastingHinders",
+            "Condition:Hindered",
+            "abyssal_wasting.hindered",
+        ),
+        (
+            "AbyssalWastingBlinds",
+            "Condition:Blinded",
+            "abyssal_wasting.blinded",
+        ),
+        (
+            "AbyssalWastingDebilitates",
+            "Condition:Debilitated",
+            "abyssal_wasting.debilitated",
+        ),
+    ] {
+        if flag_name == "AbyssalWastingBlinds" && env.player.mod_db.flag(&env.cfg, "CannotBlind") {
+            continue;
+        }
+        if env.player.mod_db.flag(&env.cfg, flag_name) {
+            env.enemy.mod_db.replace_mod(
+                Modifier::flag(enemy_cond)
+                    .with_source("Abyssal Wasting")
+                    .with_origin(ModifierSource::new(SourceId::new(SourceKind::Buff, id))),
+            );
+        }
+    }
+
+    if env.cfg.condition("EnemyInPresence")
+        && env
+            .player
+            .mod_db
+            .flag(&env.cfg, "AbyssalWastingDoubleEnemyPower")
+    {
+        let already_applied = env
+            .player
+            .mod_db
+            .named("Multiplier:EnemyPower")
+            .any(|m| m.source.as_deref() == Some(DOUBLE_POWER_SOURCE));
+        if !already_applied {
+            let current_power =
+                env.player
+                    .mod_db
+                    .sum_by_name(ModType::Base, &env.cfg, &["Multiplier:EnemyPower"]);
+            // Ordinary enemies have an implicit base Power of 1 when no tier
+            // preset injects `Multiplier:EnemyPower`; adding 2 doubles 1 -> 2,
+            // while adding `current_power` doubles Boss/Pinnacle 20 -> 40.
+            let added_power = if current_power > 0.0 {
+                current_power
+            } else {
+                2.0
+            };
+            env.player.mod_db.add_mod(
+                Modifier::number("Multiplier:EnemyPower", ModType::Base, added_power)
+                    .with_source(DOUBLE_POWER_SOURCE)
+                    .with_origin(ModifierSource::new(SourceId::new(
+                        SourceKind::Buff,
+                        "abyssal_wasting.double_enemy_power",
+                    ))),
+            );
+            let current_warcry =
+                env.player
+                    .mod_db
+                    .sum_by_name(ModType::Base, &env.cfg, &["WarcryPower"]);
+            if current_warcry > 0.0 {
+                env.player.mod_db.add_mod(
+                    Modifier::number("WarcryPower", ModType::Base, current_warcry)
+                        .with_source(DOUBLE_POWER_SOURCE)
+                        .with_origin(ModifierSource::new(SourceId::new(
+                            SourceKind::Buff,
+                            "abyssal_wasting.double_warcry_power",
+                        ))),
+                );
+            }
+        }
+    }
+}
+
 fn enemy_recovery(env: &Env, effects: &mut CombatEffects) {
     if !env.cfg.mode_effective {
         return;
@@ -311,15 +494,9 @@ fn enemy_recovery(env: &Env, effects: &mut CombatEffects) {
     // Grip of Kulemak. BuffDefinitions.abyssal_wasting and the in-game
     // keyword describe 50% reduced Life regeneration rate for six seconds.
     // Source comes from vnd_inflict_abyssal_wasting_on_hit (`AbyssalWasted` on enemy).
-    let can_waste = enemy.flag(cfg, "AbyssalWasted");
-    effects.abyssal_wasting_persists =
-        can_waste && player.flag(cfg, "AbyssalWastingInfiniteDuration");
-    effects.abyssal_wasting_active = can_waste
-        && enemy
-            .override_(cfg, "AbyssalWastingTime")
-            .is_some_and(|age| {
-                age.is_finite() && age >= 0.0 && (age < 6.0 || effects.abyssal_wasting_persists)
-            });
+    let (active, persists) = abyssal_wasting_state(env);
+    effects.abyssal_wasting_active = active;
+    effects.abyssal_wasting_persists = persists;
 
     effects.enemy_life_regeneration_blocked =
         player_broke_armour(env) && player.flag(cfg, "DisableEnemyRegenerationOnFullArmourBreak");
@@ -559,10 +736,10 @@ fn offering_life_factor(db: &ModDb, cfg: &CalcConfig) -> f64 {
         {
             continue;
         }
-        if let Some(value) = entry.inner.value.as_number() {
+        if let Some(value) = entry.inner.effective_number(cfg) {
             match entry.inner.mod_type {
                 ModType::Inc => inc += value,
-                ModType::More => more *= 1.0 + value / 100.0,
+                ModType::More => more *= (1.0 + value / 100.0).max(0.0),
                 _ => {}
             }
         }
@@ -592,11 +769,7 @@ pub(super) fn calculate(env: &mut Env) {
     {
         effects.armour_break_duration = super::armour_break::duration(env);
     }
-    effects.armour_break_maim_active = env
-        .enemy
-        .mod_db
-        .named("Evasion")
-        .any(|modifier| modifier.source.as_deref() == Some("Maim"));
+    effects.armour_break_maim_active = armour_break_maim_applies(env);
     (effects.withered_stacks, effects.withered_stacks_persist) = super::withered::snapshot(env);
     effects.crushing_blow_primed_threshold = crushing_blow_threshold(env);
     effects.crushing_blow_heavy_stuns =
@@ -716,5 +889,243 @@ mod tests {
             assert_eq!(effects.overkill_nearby_damage, 0.0);
             assert_eq!(effects.decay_transferred_on_kill, 0.0);
         }
+    }
+
+    #[test]
+    fn apply_abyssal_wasting_doubles_enemy_power_idempotently_in_presence() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg.mode_effective = true;
+        env.cfg
+            .set_pass_condition(PassCondition::EnemyInPresence, true);
+        env.enemy.mod_db.add_mod(Modifier::flag("AbyssalWasted"));
+        env.enemy.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingTime",
+            ModType::Override,
+            2.0,
+        ));
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("AbyssalWastingDoubleEnemyPower"));
+        env.player.mod_db.add_mod(Modifier::number(
+            "Multiplier:EnemyPower",
+            ModType::Base,
+            20.0,
+        ));
+        env.player
+            .mod_db
+            .add_mod(Modifier::number("WarcryPower", ModType::Base, 20.0));
+
+        apply_abyssal_wasting(&mut env);
+        apply_abyssal_wasting(&mut env);
+
+        assert!(env.cfg.condition("EnemyAbyssalWasted"));
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["Multiplier:EnemyPower"]),
+            40.0
+        );
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["WarcryPower"]),
+            40.0
+        );
+    }
+
+    #[test]
+    fn apply_abyssal_wasting_writes_short_enemy_resist_scales_explode_and_respects_cannot_blind() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg.mode_effective = true;
+        env.enemy.mod_db.add_mod(Modifier::flag("AbyssalWasted"));
+        env.enemy.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingTime",
+            ModType::Override,
+            2.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingFireResistance",
+            ModType::Base,
+            -15.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingColdResistance",
+            ModType::Base,
+            -10.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingLightningResistance",
+            ModType::Base,
+            -12.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingExplodeChance",
+            ModType::Base,
+            10.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingEffect",
+            ModType::Inc,
+            100.0,
+        ));
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("AbyssalWastingBlinds"));
+        env.player.mod_db.add_mod(Modifier::flag("CannotBlind"));
+
+        apply_abyssal_wasting(&mut env);
+        apply_abyssal_wasting(&mut env);
+
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["FireResist"]),
+            -30.0
+        );
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["ColdResist"]),
+            -20.0
+        );
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["LightningResist"]),
+            -24.0
+        );
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["FireResistance"]),
+            0.0
+        );
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["EnemyExplodeChance"]),
+            20.0
+        );
+        assert!(
+            !env.enemy.mod_db.flag(&env.cfg, "Condition:Blinded"),
+            "CannotBlind on player must prevent AbyssalWastingBlinds from blinding the enemy"
+        );
+    }
+
+    #[test]
+    fn maim_after_unpinned_does_not_activate_armour_break_maim_indicator() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg = CalcConfig::attack()
+            .with_mode_effective(true)
+            .with_condition("EnemyBecameUnpinnedRecently", true);
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("MaimAfterUnpinned"));
+
+        apply_maim_on_armour_break(&mut env);
+        apply_maim_after_unpinned(&mut env);
+        calculate(&mut env);
+
+        assert!(env.cfg.condition("EnemyMaimed"));
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Inc, &env.cfg, &["Evasion"]),
+            -15.0
+        );
+        assert!(!env.player.output.combat_effects.armour_break_maim_active);
+    }
+
+    #[test]
+    fn armour_break_maim_respects_age_and_immunities() {
+        let setup = |age: f64, cannot_maim: bool, enemy_immune: bool| {
+            let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+            env.cfg = CalcConfig::attack()
+                .with_mode_effective(true)
+                .with_condition("EnemyArmourFullyBroken", true);
+            env.player
+                .mod_db
+                .add_mod(Modifier::flag("MaimOnFullArmourBreak"));
+            if cannot_maim {
+                env.player.mod_db.add_mod(Modifier::flag("CannotMaim"));
+            }
+            if enemy_immune {
+                env.enemy.mod_db.add_mod(Modifier::flag("MaimImmune"));
+            }
+            env.enemy
+                .mod_db
+                .add_mod(Modifier::number("ArmourBreakTime", ModType::Override, age));
+            apply_maim_on_armour_break(&mut env);
+            calculate(&mut env);
+            env
+        };
+
+        let active = setup(2.0, false, false);
+        assert!(active.cfg.condition("EnemyMaimed"));
+        assert!(active.player.output.combat_effects.armour_break_maim_active);
+
+        let expired = setup(4.0, false, false);
+        assert!(!expired.cfg.condition("EnemyMaimed"));
+        assert!(
+            !expired
+                .player
+                .output
+                .combat_effects
+                .armour_break_maim_active
+        );
+
+        let blocked_player = setup(2.0, true, false);
+        assert!(
+            !blocked_player
+                .player
+                .output
+                .combat_effects
+                .armour_break_maim_active
+        );
+
+        let blocked_enemy = setup(2.0, false, true);
+        assert!(
+            !blocked_enemy
+                .player
+                .output
+                .combat_effects
+                .armour_break_maim_active
+        );
+    }
+
+    #[test]
+    fn offering_life_factor_scales_tagged_minion_life_and_clamps_negative_more() {
+        use crate::{ModTag, ModValue};
+
+        let mut db = ModDb::new();
+        db.add_mod(Modifier::number("OfferingLife", ModType::Inc, 20.0));
+        // Tagged minion maximum Life (`+5% inc Life per 10 Int`, with Int = 40 -> +20% inc).
+        let tagged_inc = Modifier::number("Life", ModType::Inc, 5.0).with_tag(ModTag::PerStat {
+            stat: "Int".into(),
+            div: 10.0,
+            limit: None,
+            limit_var: None,
+            actor: None,
+        });
+        db.add_mod(Modifier::new(
+            "MinionModifier",
+            ModType::List,
+            ModValue::NestedMods(vec![tagged_inc]),
+        ));
+        let mut cfg = CalcConfig::default();
+        cfg.stats.insert("Int".into(), 40.0);
+        // 1 + (20 + 20) / 100 = 1.40
+        assert!((offering_life_factor(&db, &cfg) - 1.4).abs() < 1e-9);
+
+        // Two < -100% More modifiers must clamp each factor at 0 instead of multiplying negatives.
+        let mut neg_db = ModDb::new();
+        for _ in 0..2 {
+            neg_db.add_mod(Modifier::new(
+                "MinionModifier",
+                ModType::List,
+                ModValue::NestedMods(vec![Modifier::number("Life", ModType::More, -150.0)]),
+            ));
+        }
+        assert_eq!(offering_life_factor(&neg_db, &cfg), 0.0);
     }
 }

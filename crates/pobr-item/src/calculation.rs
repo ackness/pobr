@@ -60,7 +60,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 use crate::ParsedItem;
-use crate::annotations::leading_annotations;
+use crate::annotations::{leading_annotations, parse_mod_line};
 use crate::selection::{ItemSelection, annotation};
 use crate::text::{ItemLine, StateLine, consume_implicit, has_title, rarity_value, state_line};
 
@@ -193,6 +193,12 @@ impl ParsedItem<'_> {
         sections: impl Iterator<Item = &'a [ItemLine<'a>]>,
     ) -> Item {
         let selection = ItemSelection::from_lines(&self.lines);
+        let has_implicits_header = self
+            .lines
+            .iter()
+            .any(|line| implicits_header(line.text).is_some());
+        let mut seen_implicits_header = false;
+        let mut has_selection_headers = false;
         let mut item = Item {
             base,
             rarity,
@@ -206,7 +212,7 @@ impl ParsedItem<'_> {
             parsed_stats: Vec::new(),
             mod_line_meta: Vec::new(),
         };
-        let mut resistance_rolls = Vec::new();
+        let mut resistance_rolls: Vec<(usize, usize)> = Vec::new();
         let crafted = self.lines.iter().any(|line| line.text == "Crafted: true");
         let mut implicit_remaining = 0;
         let mut runic_ward_seen = false;
@@ -219,6 +225,7 @@ impl ParsedItem<'_> {
                 if let Some(value) = quality_from_line(line) {
                     item.quality = value;
                 } else if let Some(count) = implicits_header(line) {
+                    seen_implicits_header = true;
                     implicit_remaining = count;
                 } else if accumulate_rolled_defence(
                     line,
@@ -232,7 +239,17 @@ impl ParsedItem<'_> {
                         state_line(line),
                         Some(StateLine::Corrupted | StateLine::TwiceCorrupted)
                     );
-                } else if !is_xml_metadata_line(line) {
+                } else if is_xml_metadata_line(line) {
+                    has_selection_headers |= is_selection_header(line);
+                } else if has_implicits_header
+                    && !seen_implicits_header
+                    && has_selection_headers
+                    && let Some(base_name) = variant_base_line_name(line)
+                {
+                    if selection.accepts(line) && !base_name.is_empty() {
+                        item.base = ItemBaseId::from(base_name.as_str());
+                    }
+                } else {
                     mod_lines.push(line);
                 }
             }
@@ -280,17 +297,14 @@ impl ParsedItem<'_> {
                 // resistance. A tier range or crafted template is a raw roll.
                 // Clipboard current(min-max) and final exported numbers already
                 // include local effects. Never infer tags from the output stat.
-                if !implicit
+                let is_resistance_roll = !implicit
                     && !is_enchant
                     && (crafted || text != roll)
                     && line_tags
                         .iter()
                         .any(|t| t.eq_ignore_ascii_case("resistance"))
                     && !line.contains("{unscalable}")
-                    && !text.starts_with("Grants Skill:")
-                {
-                    resistance_rolls.push(item.modifier_texts.len());
-                }
+                    && !text.starts_with("Grants Skill:");
                 let text = roll;
                 let section = if is_enchant {
                     item.enchant_texts.push(text.clone());
@@ -299,6 +313,10 @@ impl ParsedItem<'_> {
                     item.implicit_texts.push(text.clone());
                     pobr_data::item::ItemModSectionKind::Implicit
                 } else {
+                    if is_resistance_roll {
+                        resistance_rolls
+                            .push((item.modifier_texts.len(), item.mod_line_meta.len()));
+                    }
                     item.modifier_texts.push(text.clone());
                     pobr_data::item::ItemModSectionKind::Explicit
                 };
@@ -328,19 +346,14 @@ impl ParsedItem<'_> {
                 .iter()
                 .chain(&item.enchant_texts)
                 .filter_map(|line| resistance_magnitude(line))
-                .sum();
+                .fold(0u32, u32::saturating_add);
             if percent > 0 {
-                for index in resistance_rolls {
-                    let old_text = item.modifier_texts[index].clone();
-                    if resistance_magnitude(&old_text).is_none() {
-                        let scaled = crate::local::scale_magnitude(&old_text, percent);
-                        item.modifier_texts[index] = scaled.clone();
-                        if let Some(meta) = item.mod_line_meta.iter_mut().find(|meta| {
-                            meta.section == pobr_data::item::ItemModSectionKind::Explicit
-                                && meta.text == old_text
-                        }) {
-                            meta.text = scaled;
-                        }
+                for (modifier_idx, meta_idx) in resistance_rolls {
+                    let old_text = &item.modifier_texts[modifier_idx];
+                    if resistance_magnitude(old_text).is_none() {
+                        let scaled = crate::local::scale_magnitude(old_text, percent);
+                        item.modifier_texts[modifier_idx] = scaled.clone();
+                        item.mod_line_meta[meta_idx].text = scaled;
                     }
                 }
             }
@@ -368,6 +381,8 @@ fn is_xml_metadata_line(line: &str) -> bool {
     const XML_PREFIXES: &[&str] = &[
         "Base Type Id:",
         "Rune:",
+        "Soul Core:",
+        "Idol:",
         "Sockets:",
         "Implicits:",
         "Selected Variant",
@@ -391,6 +406,28 @@ fn is_xml_metadata_line(line: &str) -> bool {
         "Source:",
     ];
     is_metadata_line(line) || XML_PREFIXES.iter().any(|prefix| line.starts_with(prefix))
+}
+
+fn is_selection_header(line: &str) -> bool {
+    line.starts_with("Variant:")
+        || line.starts_with("Version:")
+        || line.starts_with("Base Variant:")
+        || line.starts_with("Selected Variant Group:")
+}
+
+fn variant_base_line_name(line: &str) -> Option<String> {
+    let (ann, text) = parse_mod_line(line);
+    if !ann.rune
+        && !ann.enchant
+        && (ann.bases.is_some()
+            || ann.variants.is_some()
+            || ann.versions.is_some()
+            || ann.groups.is_some())
+    {
+        Some(text)
+    } else {
+        None
+    }
 }
 
 /// Reads and parses the `Rarity:` header from the first line.
@@ -507,7 +544,7 @@ fn accumulate_rolled_defence(
     false
 }
 
-/// A socket line (`Rune: <name>` / `Soul Core: <name>`): one socket of the
+/// A socket line (`Rune: <name>` / `Soul Core: <name>` / `Idol: <name>`): one socket of the
 /// item and what it holds. Returns `false` for any other line. An empty socket
 /// (`None`, or no name) is recognized and adds nothing. What a socket holds
 /// gives the item modifiers, which the text lists separately with a `{rune}`
@@ -516,6 +553,7 @@ fn accumulate_socketed(line: &str, out: &mut Vec<String>) -> bool {
     let Some(name) = line
         .strip_prefix("Rune:")
         .or_else(|| line.strip_prefix("Soul Core:"))
+        .or_else(|| line.strip_prefix("Idol:"))
     else {
         return false;
     };
@@ -784,6 +822,16 @@ pub fn join_known_wrapped_modifiers(
         Regex::new(r"(?i)^take \d+(?:\.\d+)?% (?:less|more) damage over time$")
             .expect("Keeper of the Arc DoT phase line")
     });
+    static ABYSSAL_WASTING_KILL_START: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^\d+(?:\.\d+)?% chance to (?:revive one of your persistent minions|gain onslaught for 3 seconds) when you kill an$",
+        )
+        .expect("Grip of Kulemak wrapped kill-trigger first line")
+    });
+    static ABYSSAL_WASTING_FLASK_END: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^grant \d+(?:\.\d+)?% increased flask charges$")
+            .expect("Grip of Kulemak wrapped flask-charges second line")
+    });
 
     let matches_pair = |first: &str, second: &str| {
         is_loreweave_rarity(first, second)
@@ -795,6 +843,11 @@ pub fn join_known_wrapped_modifiers(
             // Corona of the Red Sun, life_leeched_from_hits_also_leeches_same_amount_to_allies_in_presence.
             || (first.eq_ignore_ascii_case("Leeching Life from your Hits causes Allies in your Presence to")
                 && second.eq_ignore_ascii_case("also Leech the same amount of Life"))
+            // Grip of Kulemak wrapped Abyssal Wasting kill-trigger lines.
+            || (second.eq_ignore_ascii_case("enemy affected by Abyssal Wasting")
+                && ABYSSAL_WASTING_KILL_START.is_match(first))
+            || (first.eq_ignore_ascii_case("Enemies you kill while they are affected by Abyssal Wasting")
+                && ABYSSAL_WASTING_FLASK_END.is_match(second))
             || (second.eq_ignore_ascii_case("second if you have used a Life Flask Recently")
                 && GLORY_START.is_match(first))
             || (first == "若你近期使用过生命药剂，" && GLORY_END_ZH.is_match(second))
@@ -1052,6 +1105,29 @@ mod tests {
             joined,
             [
                 "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 0.5 seconds"
+            ]
+        );
+    }
+
+    #[test]
+    fn grip_of_kulemak_wrapped_abyssal_wasting_lines_join() {
+        let lines = vec![
+            "10% chance to gain Onslaught for 3 seconds when you kill an".to_string(),
+            "enemy affected by Abyssal Wasting".to_string(),
+            "Enemies you kill while they are affected by Abyssal Wasting".to_string(),
+            "grant 100% increased Flask Charges".to_string(),
+            "10% chance to revive one of your Persistent Minions when you kill an".to_string(),
+            "enemy affected by Abyssal Wasting".to_string(),
+        ];
+        let joined: Vec<_> = super::join_known_wrapped_modifiers(&lines)
+            .map(|c| c.into_owned())
+            .collect();
+        assert_eq!(
+            joined,
+            [
+                "10% chance to gain Onslaught for 3 seconds when you kill an\nenemy affected by Abyssal Wasting",
+                "Enemies you kill while they are affected by Abyssal Wasting\ngrant 100% increased Flask Charges",
+                "10% chance to revive one of your Persistent Minions when you kill an\nenemy affected by Abyssal Wasting",
             ]
         );
     }

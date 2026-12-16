@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, FileUp, MoreHorizontal, Plus, Trash2 } from 'lucide-react';
-import { buildFileKind, buildImportErrorMessage, formatBuildImportError, plannerExportWarning } from '../api/import';
+import { buildFileKind, buildImportErrorMessage, formatBuildImportError, MAX_IMPORT_FILE_BYTES, plannerExportWarning } from '../api/import';
 import { formatApiError } from '../api/error';
 import type { BuildPlannerExport } from '../api/types';
 import { Button } from '../components/ui/button';
@@ -98,6 +98,10 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
     const current = captureAction();
     setFailure(null); setImporting(true);
     try {
+      if (file.size > MAX_IMPORT_FILE_BYTES) {
+        setFailure({ message: 'build.fileTooLarge', kind: 'file' });
+        return;
+      }
       const content = await file.text();
       if (!current()) return;
       const kind = buildFileKind(content);

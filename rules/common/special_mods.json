@@ -6154,6 +6154,353 @@
       ]
     },
     {
+      "id": "abyssal_wasting_elemental_resistance",
+      "pattern": "^abyssal wasting also applies ([+-]?\\d+(?:\\.\\d+)?)% to (fire|cold|lightning) resistance$",
+      "mods": [
+        {
+          "name": {
+            "enum": 2
+          },
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "enums": {
+        "2": {
+          "fire": "AbyssalWastingFireResistance",
+          "cold": "AbyssalWastingColdResistance",
+          "lightning": "AbyssalWastingLightningResistance"
+        }
+      },
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, BuffDefinitions.abyssal_wasting: abyssal_wasting_fire_resistance_%, abyssal_wasting_cold_resistance_%, abyssal_wasting_lightning_resistance_%",
+      "source_note": "Applied to enemy elemental resistance scaled by AbyssalWastingEffect while Abyssal Wasting is active in effective mode (calc::combat_effects::apply_abyssal_wasting).",
+      "examples": [
+        "Abyssal Wasting also applies -15% to Fire Resistance",
+        "Abyssal Wasting also applies -10% to Cold Resistance",
+        "Abyssal Wasting also applies -12% to Lightning Resistance"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_prevents_crits",
+      "pattern": "^abyssal wasting you inflict also prevents targets from dealing critical hits$",
+      "mods": [
+        {
+          "name": "AbyssalWastingPreventsCrits",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, BuffDefinitions.abyssal_wasting: abyssal_wasting_also_prevents_enemies_from_dealing_critical_strikes",
+      "source_note": "Sets enemy NeverCrit while Abyssal Wasting is active in effective mode (calc::combat_effects::apply_abyssal_wasting).",
+      "examples": [
+        "Abyssal Wasting you inflict also prevents targets from dealing Critical Hits"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_implies_enemy_condition",
+      "pattern": "^targets affected by abyssal wasting you inflict are (hindered|blinded|debilitated)$",
+      "mods": [
+        {
+          "name": {
+            "enum": 1
+          },
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "enums": {
+        "1": {
+          "hindered": "AbyssalWastingHinders",
+          "blinded": "AbyssalWastingBlinds",
+          "debilitated": "AbyssalWastingDebilitates"
+        }
+      },
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak: abyssal_wasting_also_hinders, abyssal_wasting_also_blinds, abyssal_wasting_also_debilitates",
+      "source_note": "Applies Condition:Hindered, Condition:Blinded, or Condition:Debilitated to the enemy while Abyssal Wasting is active in effective mode (calc::combat_effects::apply_abyssal_wasting). Supersedes vendor's unused AbyssalWastingImpliesCondition marker.",
+      "examples": [
+        "Targets affected by Abyssal Wasting you inflict are Hindered",
+        "Targets affected by Abyssal Wasting you inflict are Blinded",
+        "Targets affected by Abyssal Wasting you inflict are Debilitated"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_double_enemy_power",
+      "pattern": "^targets affected by abyssal wasting in your presence have double power$",
+      "mods": [
+        {
+          "name": "AbyssalWastingDoubleEnemyPower",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_in_your_presence_with_abyssal_wasting_have_doubled_power",
+      "source_note": "Doubles Multiplier:EnemyPower and base WarcryPower while Abyssal Wasting is active on an enemy in your Presence in effective mode (calc::combat_effects::apply_abyssal_wasting).",
+      "examples": [
+        "Targets affected by Abyssal Wasting in your Presence have double Power"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_instant_leech",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of (life|mana) leeched from targets affected by abyssal wasting is instant$",
+      "mods": [
+        {
+          "name": {
+            "enum": 2
+          },
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "enums": {
+        "2": {
+          "life": "InstantLifeLeech",
+          "mana": "InstantManaLeech"
+        }
+      },
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak: abyssal_wasting_instant_life_leech_%, abyssal_wasting_instant_mana_leech_%",
+      "source_note": "Grants InstantLifeLeech or InstantManaLeech while Abyssal Wasting is active on the target.",
+      "examples": [
+        "20% of Life Leeched from targets affected by Abyssal Wasting is Instant",
+        "30% of Mana Leeched from targets affected by Abyssal Wasting is Instant"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_ailment_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased chance to inflict ailments against enemies affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "AilmentChance",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, ailment_chance_+%_vs_abyssal_wasting_afflicted",
+      "source_note": "Increases AilmentChance while Abyssal Wasting is active on the target.",
+      "examples": [
+        "40% increased chance to inflict Ailments against Enemies affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_immobilisation_buildup",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased immobilisation buildup against targets affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "EnemyImmobilisationBuildup",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, immobilisation_buildup_+%_against_enemies_with_abyssal_wasting",
+      "source_note": "Increases EnemyImmobilisationBuildup while Abyssal Wasting is active on the target.",
+      "examples": [
+        "30% increased Immobilisation buildup against targets affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_wither_on_hit",
+      "pattern": "^(?:\\d+(?:\\.\\d+)?)% chance to inflict withered with hits against targets affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "Condition:CanWither",
+          "type": "FLAG",
+          "value": true,
+          "flags": [
+            "Hit"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, chance_to_inflict_wither_%_against_enemies_with_abyssal_wasting",
+      "source_note": "Enables Withered stack calculation for Hit skills while Abyssal Wasting is active on the target.",
+      "examples": [
+        "10% chance to inflict Withered with Hits against targets affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_explode_on_death",
+      "pattern": "^abyssal wasting you inflict also gives targets (\\d+(?:\\.\\d+)?)% chance to explode on death, dealing a tenth of their life as physical damage$",
+      "mods": [
+        {
+          "name": "AbyssalWastingExplodeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, BuffDefinitions.abyssal_wasting: enemies_dying_while_afflicted_by_abyssal_wasting_have_x%_chance_to_explode_on_death_for_10%_of_maximum_life",
+      "source_note": "Applied as EnemyExplodeChance BASE scaled by AbyssalWastingEffect while Abyssal Wasting is active in effective mode (calc::combat_effects::apply_abyssal_wasting; Stats.IsScalable = true on BuffDefinitions.abyssal_wasting).",
+      "examples": [
+        "Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_flask_charges_on_kill",
+      "pattern": "^enemies you kill while they are affected by abyssal wasting\\s+grant (\\d+(?:\\.\\d+)?)% increased flask charges$",
+      "mods": [
+        {
+          "name": "FlaskChargesGained",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_grant_+%_flask_charges",
+      "source_note": "Increases FlaskChargesGained while Abyssal Wasting is active on the target.",
+      "examples": [
+        "Enemies you kill while they are affected by Abyssal Wasting grant 100% increased Flask Charges"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_onslaught_on_kill",
+      "pattern": "^(?:\\d+(?:\\.\\d+)?)% chance to gain onslaught for 3 seconds when you kill an\\s+enemy affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "Condition:Onslaught",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "KilledRecently"
+            },
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_have_%_chance_to_grant_you_onslaught_for_3_seconds",
+      "source_note": "Grants Onslaught when the player has KilledRecently and Abyssal Wasting is active on the target.",
+      "examples": [
+        "10% chance to gain Onslaught for 3 seconds when you kill an enemy affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_rage_on_kill",
+      "pattern": "^gain \\d+ rage when you kill an enemy affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "Condition:CanGainRage",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_grant_x_rage",
+      "source_note": "Unlocks Rage (Condition:CanGainRage) while Abyssal Wasting is active on the target, matching gain_rage_on_melee_hit.",
+      "examples": [
+        "Gain 1 Rage when you kill an enemy affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_prevents_elemental_ailments",
+      "pattern": "^abyssal wasting you inflict also prevents targets from inflicting elemental ailments$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, BuffDefinitions.abyssal_wasting: abyssal_wasting_also_prevents_enemies_from_applying_elemental_ailments",
+      "source_note": "Enemy elemental ailment infliction on the player is not simulated in PoBR's defence or EHP pipeline.",
+      "examples": [
+        "Abyssal Wasting you inflict also prevents targets from inflicting Elemental Ailments"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_volatility_on_kill",
+      "pattern": "^gain \\d+ volatility when you kill an enemy affected by abyssal wasting$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_grant_x_volatility",
+      "source_note": "Gaining Volatility on kill has no simulated kill frequency; consistent with volatility_gain_events, calc::volatility_events takes an explicit explosion snapshot instead.",
+      "examples": [
+        "Gain 1 Volatility when you kill an enemy affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_revive_minion_on_kill",
+      "pattern": "^(?:\\d+(?:\\.\\d+)?)% chance to revive one of your persistent minions when you kill an\\s+enemy affected by abyssal wasting$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_have_%_chance_to_revive_a_minion",
+      "source_note": "Persistent minion death and kill-triggered instant revival timelines are not simulated.",
+      "examples": [
+        "10% chance to revive one of your Persistent Minions when you kill an enemy affected by Abyssal Wasting"
+      ]
+    },
+    {
       "id": "weapon_ignite_spread",
       "pattern": "^ignites inflicted with this weapon spread to other\\s+enemies that stay within 2 metres for 0\\.5 seconds$",
       "mods": [
@@ -8388,7 +8735,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "Chaos Inoculation（PoE2 树文本）；pobr 准源 mod_parser.rs:524-528；vendor 近似 key = 'maximum life becomes 1, immune to chaos damage'（:2354，另含 ChaosDamageTaken MORE -100——pobr 暂未消费，B-3 升级时对齐）"
     },
     {
@@ -8403,7 +8750,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "pobr 准源 mod_parser.rs:508-522；vendor ModParser.lua:2396 同形"
     },
     {
@@ -8418,7 +8765,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "Eldritch Battery 型；pobr 准源 mod_parser.rs:533-538；vendor ModParser.lua:2395"
     },
     {
@@ -8693,7 +9040,16 @@
             "keyOfScaledMod": "value",
             "type": "Fire",
             "value": "$1"
-          }
+          },
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Empowered"
+            }
+          ]
         },
         {
           "name": "CanExplode",
@@ -9516,31 +9872,6 @@
       "source_note": "ModParser.lua:2543（探针求值自动转写；样本：+15% of Armour also applies to Cold Damage）"
     },
     {
-      "id": "of_armour_also_applies_to_elemental_damage",
-      "pattern": "\\+?(\\d+)% of armour (also )applies to elemental damage",
-      "vendor_pattern": "%+?(%d+)%% of armour (a?l?s?o? ?)applies to elemental damage",
-      "mods": [
-        {
-          "name": "ArmourAppliesToFireDamageTaken",
-          "type": "BASE",
-          "value": "$1"
-        },
-        {
-          "name": "ArmourAppliesToColdDamageTaken",
-          "type": "BASE",
-          "value": "$1"
-        },
-        {
-          "name": "ArmourAppliesToLightningDamageTaken",
-          "type": "BASE",
-          "value": "$1"
-        }
-      ],
-      "verified": false,
-      "batch": "S2",
-      "source_note": "ModParser.lua:2535（探针求值自动转写；样本：+5% of Armour also applies to Elemental Damage）"
-    },
-    {
       "id": "of_armour_also_applies_to_fire_damage",
       "pattern": "\\+?(\\d+)% of armour also applies to (fire) damage",
       "vendor_pattern": "%+?(%d+)%% of armour also applies to (%a+) damage",
@@ -9707,7 +10038,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "pobr 准源 mod_parser.rs:529-531；vendor ModParser.lua:2392（ModName 为 Mana，pobr 现行稳定名 MaximumMana）"
     },
     {
@@ -9722,7 +10053,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "pobr 准源 mod_parser.rs:490-506（dynamic_overrides）；vendor ModParser.lua:5798 同语义但 ModName 为 CritMultiplier（pobr 现行稳定名 CriticalStrikeMultiplier，B-3 双跑以 pobr 现状为基准）"
     },
     {
@@ -9736,7 +10067,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "pobr 准源 mod_parser.rs:490-506；vendor 无数值形同 key（仅 lucky 系 :3730-3732）"
     },
     {
@@ -16634,6 +16965,11 @@
               "var": "{Hand}Attack"
             },
             {
+              "type": "SkillType",
+              "skillType": "SkillType:NonWeaponAttack",
+              "neg": true
+            },
+            {
               "type": "ActorCondition",
               "actor": "enemy",
               "var": "Frozen"
@@ -16645,7 +16981,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique (Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies)",
-      "source_note": "Replaces partial unparsed='Hits' parse with full Hit-flagged ColdPenetration BASE gated on {Hand}Attack and enemy Frozen state.",
+      "source_note": "Replaces partial unparsed='Hits' parse with full Hit-flagged ColdPenetration BASE gated on {Hand}Attack, non-NonWeaponAttack, and enemy Frozen state.",
       "examples": [
         "Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies"
       ]
@@ -16667,6 +17003,11 @@
               "var": "{Hand}Attack"
             },
             {
+              "type": "SkillType",
+              "skillType": "SkillType:NonWeaponAttack",
+              "neg": true
+            },
+            {
               "type": "ActorCondition",
               "actor": "enemy",
               "var": "Chilled"
@@ -16678,7 +17019,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique penetration against Chilled enemies",
-      "source_note": "Full Hit-flagged ColdPenetration BASE gated on {Hand}Attack and enemy Chilled state.",
+      "source_note": "Full Hit-flagged ColdPenetration BASE gated on {Hand}Attack, non-NonWeaponAttack, and enemy Chilled state.",
       "examples": [
         "Hits with this Weapon Penetrate 50% Cold Resistance against Chilled Enemies"
       ]
@@ -16700,6 +17041,11 @@
               "var": "{Hand}Attack"
             },
             {
+              "type": "SkillType",
+              "skillType": "SkillType:NonWeaponAttack",
+              "neg": true
+            },
+            {
               "type": "ActorCondition",
               "actor": "enemy",
               "var": "Ignited"
@@ -16711,7 +17057,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique penetration against Ignited enemies",
-      "source_note": "Full Hit-flagged FirePenetration BASE gated on {Hand}Attack and enemy Ignited state.",
+      "source_note": "Full Hit-flagged FirePenetration BASE gated on {Hand}Attack, non-NonWeaponAttack, and enemy Ignited state.",
       "examples": [
         "Hits with this Weapon Penetrate 50% Fire Resistance against Ignited Enemies"
       ]
@@ -16733,6 +17079,11 @@
               "var": "{Hand}Attack"
             },
             {
+              "type": "SkillType",
+              "skillType": "SkillType:NonWeaponAttack",
+              "neg": true
+            },
+            {
               "type": "ActorCondition",
               "actor": "enemy",
               "var": "Shocked"
@@ -16744,7 +17095,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique penetration against Shocked enemies",
-      "source_note": "Full Hit-flagged LightningPenetration BASE gated on {Hand}Attack and enemy Shocked state.",
+      "source_note": "Full Hit-flagged LightningPenetration BASE gated on {Hand}Attack, non-NonWeaponAttack, and enemy Shocked state.",
       "examples": [
         "Hits with this Weapon Penetrate 50% Lightning Resistance against Shocked Enemies"
       ]
@@ -17817,17 +18168,60 @@
       ]
     },
     {
-      "id": "fragment_skills_detonation_time",
-      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% (?:increased|reduced) detonation time$",
-      "mods": [],
-      "batch": "unmodelled",
+      "id": "fragment_skills_increased_detonation_time",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% increased detonation time$",
+      "mods": [
+        {
+          "name": "DetonationTime",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "passive_tree.json Fragment Skill Detonation Time / Congelation / Avalanche",
-      "source_note": "Fragment detonation delay is not consumed by calc output metrics yet.",
+      "source_note": "Scoped to SkillType:Fragment active skills via existing DetonationTime INC channel.",
       "examples": [
-        "Fragment Skills have 10% reduced Detonation Time",
         "Fragment Skills have 30% increased Detonation Time"
+      ]
+    },
+    {
+      "id": "fragment_skills_reduced_detonation_time",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% reduced detonation time$",
+      "mods": [
+        {
+          "name": "DetonationTime",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fragment Skill Detonation Time / Congelation / Avalanche",
+      "source_note": "Scoped to SkillType:Fragment active skills via negated DetonationTime INC channel.",
+      "examples": [
+        "Fragment Skills have 10% reduced Detonation Time"
       ]
     },
     {
@@ -19469,46 +19863,19 @@
       "id": "recover_mana_when_used",
       "pattern": "recovers? (\\d+) mana when used",
       "vendor_pattern": null,
-      "mods": [
-        {
-          "name": "ManaOnFlaskUse",
-          "type": "BASE",
-          "value": "$1"
-        }
-      ],
+      "mods": [],
       "verified": false,
-      "batch": "S0",
-      "source_note": "药剂/护符使用时瞬时回魔：解析为 ManaOnFlaskUse BASE（归因/Calcs 可见；稳态面板无消费——瞬时恢复不属于稳态模型，flask 恢复面板落地时接线）。vendor 走 flaskData 本地系统不产 mod"
-    },
-    {
-      "id": "flask_mana_recovery_overflow",
-      "pattern": "mana recovery from flasks can overflow maximum mana( during effect)?",
-      "vendor_pattern": null,
-      "mods": [
-        {
-          "name": "FlaskManaRecoveryOverflow",
-          "type": "FLAG",
-          "value": true
-        }
-      ],
-      "verified": false,
-      "batch": "S0",
-      "source_note": "Melting Maelstrom：效果期间药剂魔力恢复可溢出上限 → FLAG 进 ModDb（归因可见；溢出魔力稳态无消费者，vendor 亦未建模）"
+      "batch": "unmodelled",
+      "source_note": "Instant mana recovery on flask/charm use (non-charm/singular-verb wording not covered by charm_mana_on_use); not yet consumed by steady-state flask outputs."
     },
     {
       "id": "possessed_by_spirit_on_use",
       "pattern": "possessed by [a-z' ]+ for (\\d+) seconds on use",
       "vendor_pattern": null,
-      "mods": [
-        {
-          "name": "SpiritPossessionOnUse",
-          "type": "FLAG",
-          "value": true
-        }
-      ],
+      "mods": [],
       "verified": false,
-      "batch": "S0",
-      "source_note": "金护符阿兹莫里之灵附身（Stag/Wolf/Bear…）：玩家侧 buff 数值无可验证一手来源（poe2db/wiki 仅载敌方附身效果，BuffDefinitions 未入库）→ 暂解析为 FLAG 登记，数据可得后升级 handler 接具体 buff"
+      "batch": "unmodelled",
+      "source_note": "Azmeri spirit possession on golden charm use: player-side buff stats are absent from pinned game data."
     },
     {
       "id": "armour_applies_to_fcl_instead_of_physical",

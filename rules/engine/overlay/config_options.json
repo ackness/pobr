@@ -171,20 +171,6 @@
       "verified": true
     },
     {
-      "var": "ColdSnapBypassCD",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Bypass CD?",
-      "visibility": {
-        "if_skill": [
-          "Cold Snap"
-        ]
-      },
-      "handler_id": "config:ColdSnapBypassCD",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
       "var": "ConcPathBypassCD",
       "input_type": "check",
       "section": "Skill Options",
@@ -280,26 +266,6 @@
           "value": "4",
           "number": 4.0,
           "label": "Very Unlucky"
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "EVBypass",
-      "input_type": "check",
-      "section": "General",
-      "label": "Disable Emperor's Vigilance Bypass",
-      "visibility": {
-        "if_cond": [
-          "EVBypass"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:EVBypass",
-          "mod_type": "FLAG",
-          "value_bool": true
         }
       ],
       "verified": true
@@ -581,21 +547,6 @@
       "verified": true
     },
     {
-      "var": "MoltenShellDamageMitigated",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Damage mitigated:",
-      "tooltip": "Molten Shell reflects damage to the enemy,\nbased on the amount of damage it has mitigated.",
-      "visibility": {
-        "if_skill": [
-          "Molten Shell"
-        ]
-      },
-      "handler_id": "config:MoltenShellDamageMitigated",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
       "var": "ScorchStacks",
       "input_type": "count_allow_zero",
       "section": "For Effective DPS",
@@ -685,21 +636,6 @@
       "verified": true
     },
     {
-      "var": "ShrapnelBallistaProjectileOverlap",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Shotgunning Projectiles:",
-      "tooltip": "Maximum is limited by the number of Projectiles., default of 1, if Arrow nova then default of maximum projectiles",
-      "visibility": {
-        "if_skill": [
-          "Shrapnel Ballista"
-        ]
-      },
-      "handler_id": "config:ShrapnelBallistaProjectileOverlap",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
       "var": "TotalCompanionLife",
       "input_type": "count_allow_zero",
       "section": "Skill Options",
@@ -786,32 +722,6 @@
         {
           "target": "player",
           "name": "TotalTotemLife",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "TotalVaalRejuvenationTotemLife",
-      "input_type": "count_allow_zero",
-      "section": "Skill Options",
-      "label": "Total Vaal Rejuvenation Totem Life:",
-      "tooltip": "The total life of your Vaal Rejuvenation Totems that can be taken before yours",
-      "visibility": {
-        "if_skill": [
-          "Vaal Rejuvenation Totem"
-        ],
-        "if_mod": [
-          "takenFromVaalRejuvenationTotemsBeforeYou"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "TotalVaalRejuvenationTotemLife",
           "mod_type": "BASE",
           "value": {
             "kind": "input"
@@ -914,21 +824,6 @@
       "verified": true
     },
     {
-      "var": "VaalMoltenShellDamageMitigated",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Damage mitigated:",
-      "tooltip": "Vaal Molten Shell reflects damage to the enemy,\nbased on the amount of damage it has mitigated in the last second.",
-      "visibility": {
-        "if_skill": [
-          "Vaal Molten Shell"
-        ]
-      },
-      "handler_id": "config:VaalMoltenShellDamageMitigated",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
       "var": "VigilantStrikeBypassCD",
       "input_type": "check",
       "section": "Skill Options",
@@ -946,33 +841,6 @@
       "verified": false
     },
     {
-      "var": "absolutionSkillDamageCountedOnce",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Absolution: Count skill damage once",
-      "tooltip": "Your Absolution Skill Damage will not be scaled with Count setting.\nBy default it multiplies both minion count and skill hit count which leads to incorrect\nTotal DPS calculation since Absolution cannot inherently shotgun.\nDo not enable if you use Spell Totem support, Spell Cascade support or similar supports",
-      "visibility": {
-        "if_skill": [
-          "Absolution"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:AbsolutionSkillDamageCountedOnce",
-          "mod_type": "FLAG",
-          "value_bool": true,
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Combat"
-            }
-          ]
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "ailmentMode",
       "input_type": "list",
       "section": "General",
@@ -986,27 +854,6 @@
         {
           "value": "CRIT",
           "label": "Crits Only"
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "animateWeaponLingeringBlade",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Are you animating Lingering Blades?",
-      "tooltip": "Enables additional damage given to Lingering Blades\nThe exact weapon is unknown but should be similar to Glass Shank",
-      "visibility": {
-        "if_skill": [
-          "Animate Weapon"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:AnimatingLingeringBlades",
-          "mod_type": "FLAG",
-          "value_bool": true
         }
       ],
       "verified": true
@@ -1034,27 +881,6 @@
               "neg": true
             }
           ]
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "arcaneCloakUsedRecentlyCheck",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Include in ^x7070FFMana ^7spent Recently?",
-      "tooltip": "When enabled, the mana spent by Arcane Cloak used at full mana \nwill be added to the value provided in # of ^x7070FFMana ^7spent Recently.",
-      "visibility": {
-        "if_skill": [
-          "Arcane Cloak"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:ArcaneCloakUsedRecently",
-          "mod_type": "FLAG",
-          "value_bool": true
         }
       ],
       "verified": true
@@ -1107,100 +933,6 @@
       "verified": true
     },
     {
-      "var": "aspectOfTheAvianAviansFlight",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Avian's Flight active?",
-      "visibility": {
-        "if_skill": [
-          "Aspect of the Avian"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:AviansFlightActive",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "aspectOfTheAvianAviansMight",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Avian's Might active?",
-      "visibility": {
-        "if_skill": [
-          "Aspect of the Avian"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:AviansMightActive",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "aspectOfTheCatCatsAgility",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Cat's Agility active?",
-      "visibility": {
-        "if_skill": [
-          "Aspect of the Cat"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:CatsAgilityActive",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "aspectOfTheCatCatsStealth",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Cat's Stealth active?",
-      "visibility": {
-        "if_skill": [
-          "Aspect of the Cat"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:CatsStealthActive",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "aspectOfTheSpiderWebStacks",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Spider's Web Stacks:",
-      "visibility": {
-        "if_skill": [
-          "Aspect of the Spider"
-        ]
-      },
-      "handler_id": "config:aspectOfTheSpiderWebStacks",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
       "var": "bannerPlanted",
       "input_type": "check",
       "section": "Skill Options",
@@ -1249,55 +981,6 @@
               "var": "Combat"
             }
           ]
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "bladestormInBloodstorm",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Are you in a Bloodstorm?",
-      "visibility": {
-        "if_skill": [
-          "Bladestorm"
-        ]
-      },
-      "handler_id": "config:bladestormInBloodstorm",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "bladestormInSandstorm",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Are you in a Sandstorm?",
-      "visibility": {
-        "if_skill": [
-          "Bladestorm"
-        ]
-      },
-      "handler_id": "config:bladestormInSandstorm",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "bloodSacramentReservationEHP",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Count Skill Reservation towards eHP?",
-      "tooltip": "Use this option to disable the skill reservation factoring into eHP calculations",
-      "visibility": {
-        "if_skill": [
-          "Blood Sacrament"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:BloodSacramentReservationEHP",
-          "mod_type": "FLAG",
-          "value_bool": true
         }
       ],
       "verified": true
@@ -1878,64 +1561,6 @@
       "verified": true
     },
     {
-      "var": "buffPendulum",
-      "input_type": "list",
-      "section": "When In Combat",
-      "label": "Is Pendulum of Destruction active?",
-      "list_options": [
-        {
-          "value": "0",
-          "number": 0.0,
-          "label": "None"
-        },
-        {
-          "value": "AREA",
-          "label": "Area of Effect"
-        },
-        {
-          "value": "DAMAGE",
-          "label": "Elemental Damage"
-        }
-      ],
-      "visibility": {
-        "if_cond": [
-          "PendulumOfDestructionAreaOfEffect"
-        ]
-      },
-      "option_effects": {
-        "0": [],
-        "AREA": [
-          {
-            "target": "player",
-            "name": "Condition:PendulumOfDestructionAreaOfEffect",
-            "mod_type": "FLAG",
-            "value_bool": true,
-            "tags": [
-              {
-                "type": "condition",
-                "var": "Combat"
-              }
-            ]
-          }
-        ],
-        "DAMAGE": [
-          {
-            "target": "player",
-            "name": "Condition:PendulumOfDestructionElementalDamage",
-            "mod_type": "FLAG",
-            "value_bool": true,
-            "tags": [
-              {
-                "type": "condition",
-                "var": "Combat"
-              }
-            ]
-          }
-        ]
-      },
-      "verified": true
-    },
-    {
       "var": "buffPhasing",
       "input_type": "check",
       "section": "When In Combat",
@@ -2026,51 +1651,6 @@
       "verified": false
     },
     {
-      "var": "carrionGolemEqualsChaosGolem",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "# Carrion Golem = # Chaos Golem:",
-      "visibility": {
-        "if_cond": [
-          "CarrionEqualChaosGolem"
-        ],
-        "if_skill": [
-          "Summon Chaos Golem"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:CarrionEqualChaosGolem",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "carrionGolemNearbyMinion",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Nearby Non-Golem Minions:",
-      "visibility": {
-        "if_skill": [
-          "Summon Carrion Golem"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:NearbyNonGolemMinion",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "changedStance",
       "input_type": "check",
       "section": "Skill Options",
@@ -2104,29 +1684,6 @@
         {
           "target": "player",
           "name": "Condition:ChannellingCyclone",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "chaosGolemEqualsStoneGolem",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "# Chaos Golem = # Stone Golem:",
-      "visibility": {
-        "if_cond": [
-          "ChaosEqualStoneGolem"
-        ],
-        "if_skill": [
-          "Summon Stone Golem"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:ChaosEqualStoneGolem",
           "mod_type": "FLAG",
           "value_bool": true
         }
@@ -3930,7 +3487,7 @@
       "verified": true
     },
     {
-      "var": "conditionEnemyExitedPresenceRecently",
+      "var": "conditionEnemyEnteredPresenceRecently",
       "input_type": "check",
       "section": "For Effective DPS",
       "label": "Enemy entered Presence Recently?",
@@ -4832,33 +4389,6 @@
       "verified": true
     },
     {
-      "var": "conditionEnemyPacified",
-      "input_type": "check",
-      "section": "For Effective DPS",
-      "label": "Is the enemy Pacified?",
-      "tooltip": "Enemies are Pacified after 60% of Pacify's duration has expired",
-      "visibility": {
-        "if_skill": [
-          "Pacify"
-        ]
-      },
-      "effects": [
-        {
-          "target": "enemy",
-          "name": "Condition:Pacified",
-          "mod_type": "FLAG",
-          "value_bool": true,
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Effective"
-            }
-          ]
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "conditionEnemyPinned",
       "input_type": "check",
       "section": "For Effective DPS",
@@ -5458,71 +4988,6 @@
       "verified": true
     },
     {
-      "var": "conditionHaveAugyre",
-      "input_type": "list",
-      "section": "When In Combat",
-      "label": "Augyre rotating buff:",
-      "tooltip": "This option is specific to Augyre.",
-      "list_options": [
-        {
-          "value": "EleOverload",
-          "label": "Elemental Overload"
-        },
-        {
-          "value": "ResTechnique",
-          "label": "Resolute Technique"
-        }
-      ],
-      "visibility": {
-        "if_flag": [
-          "Condition:HaveAugyre"
-        ]
-      },
-      "option_effects": {
-        "EleOverload": [
-          {
-            "target": "player",
-            "name": "Condition:HaveElementalOverload",
-            "mod_type": "FLAG",
-            "value_bool": true,
-            "tags": [
-              {
-                "type": "condition",
-                "var": "Combat"
-              }
-            ]
-          },
-          {
-            "target": "player",
-            "name": "Keystone",
-            "mod_type": "LIST",
-            "value_text": "Elemental Overload"
-          }
-        ],
-        "ResTechnique": [
-          {
-            "target": "player",
-            "name": "Condition:HaveResoluteTechnique",
-            "mod_type": "FLAG",
-            "value_bool": true,
-            "tags": [
-              {
-                "type": "condition",
-                "var": "Combat"
-              }
-            ]
-          },
-          {
-            "target": "player",
-            "name": "Keystone",
-            "mod_type": "LIST",
-            "value_text": "Resolute Technique"
-          }
-        ]
-      },
-      "verified": true
-    },
-    {
       "var": "conditionHaveEnergyShield",
       "input_type": "check",
       "section": "General",
@@ -5592,39 +5057,6 @@
               "var": "Combat"
             }
           ]
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "conditionHaveVulconus",
-      "input_type": "check",
-      "section": "When In Combat",
-      "label": "Do you have Avatar Of Fire?",
-      "tooltip": "This option is specific to Vulconus.",
-      "visibility": {
-        "if_flag": [
-          "Condition:HaveVulconus"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:HaveAvatarOfFire",
-          "mod_type": "FLAG",
-          "value_bool": true,
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Combat"
-            }
-          ]
-        },
-        {
-          "target": "player",
-          "name": "Keystone",
-          "mod_type": "LIST",
-          "value_text": "Avatar of Fire"
         }
       ],
       "verified": true
@@ -7297,36 +6729,6 @@
       "verified": true
     },
     {
-      "var": "conditionRavenousCorpseConsumed",
-      "input_type": "check",
-      "section": "When In Combat",
-      "label": "Has Ravenous consumed a corpse?",
-      "tooltip": "Corpse must be the same type as the monster you're fighting.\nThis also implies you have 'Consumed a corpse Recently'",
-      "visibility": {
-        "if_skill": [
-          "Ravenous"
-        ]
-      },
-      "imply_conditions": [
-        "ConsumedCorpseRecently"
-      ],
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:RavenousCorpseConsumed",
-          "mod_type": "FLAG",
-          "value_bool": true,
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Combat"
-            }
-          ]
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "conditionReloadedRecently",
       "input_type": "check",
       "section": "When In Combat",
@@ -7785,36 +7187,6 @@
             {
               "type": "condition",
               "var": "Combat"
-            }
-          ]
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "conditionSprinting",
-      "input_type": "check",
-      "section": "When In Combat",
-      "label": "Are you Sprinting?",
-      "visibility": {
-        "if_flag": [
-          "Condition:CanSprint"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:Sprinting",
-          "mod_type": "FLAG",
-          "value_bool": true,
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Combat"
-            },
-            {
-              "type": "condition",
-              "var": "CanSprint"
             }
           ]
         }
@@ -9043,33 +8415,6 @@
       "verified": true
     },
     {
-      "var": "configSpectralWolfCount",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Active Spectral Wolves:",
-      "tooltip": "Sets the number of active Spectral Wolves.\nThe maximum number of Spectral Wolves is 10.",
-      "visibility": {
-        "if_skill": [
-          "Summon Spectral Wolf"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:SpectralWolfCount",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "clamp",
-            "max": 10.0,
-            "inner": {
-              "kind": "input"
-            }
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "cooldownMode",
       "input_type": "list",
       "section": "General",
@@ -9141,26 +8486,6 @@
       "handler_id": "config:darkPactSkeletonLife",
       "handler_reason": "tag 类型 SkillName 不在白名单",
       "verified": false
-    },
-    {
-      "var": "deathmarkDeathmarkActive",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is the enemy marked with Signal Prey?",
-      "visibility": {
-        "if_skill": [
-          "Predator"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:EnemyHasDeathmark",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
     },
     {
       "var": "deliriousPercentage",
@@ -9465,26 +8790,6 @@
       "verified": false
     },
     {
-      "var": "embraceMadnessActive",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Embrace Madness active?",
-      "visibility": {
-        "if_skill": [
-          "Embrace Madness"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:AffectedByGloriousMadness",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "enemyArmour",
       "input_type": "count_allow_zero",
       "section": "Enemy Stats",
@@ -9502,45 +8807,10 @@
       "verified": true
     },
     {
-      "var": "enemyBlockChance",
-      "input_type": "count_allow_zero",
-      "section": "Enemy Stats",
-      "label": "Enemy Block Chance:",
-      "effects": [
-        {
-          "target": "enemy",
-          "name": "BlockChance",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "enemyChaosDamage",
       "input_type": "count_allow_zero",
       "section": "Enemy Stats",
       "label": "Enemy Skill ^xD02090Chaos Damage:",
-      "verified": true
-    },
-    {
-      "var": "enemyChaosResist",
-      "input_type": "count_allow_zero",
-      "section": "Enemy Stats",
-      "label": "Enemy ^xD02090Chaos Resistance:",
-      "effects": [
-        {
-          "target": "enemy",
-          "name": "ChaosResist",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          },
-          "source": "EnemyConfig"
-        }
-      ],
       "verified": true
     },
     {
@@ -9555,24 +8825,6 @@
       "input_type": "count_allow_zero",
       "section": "Enemy Stats",
       "label": "Enemy Skill ^x3F6DB3Cold Pen:",
-      "verified": true
-    },
-    {
-      "var": "enemyColdResist",
-      "input_type": "count_allow_zero",
-      "section": "Enemy Stats",
-      "label": "Enemy ^x3F6DB3Cold Resistance:",
-      "effects": [
-        {
-          "target": "enemy",
-          "name": "ColdResist",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          },
-          "source": "EnemyConfig"
-        }
-      ],
       "verified": true
     },
     {
@@ -9806,97 +9058,6 @@
       "verified": true
     },
     {
-      "var": "enemyFireResist",
-      "input_type": "count_allow_zero",
-      "section": "Enemy Stats",
-      "label": "Enemy ^xB97123Fire Resistance:",
-      "effects": [
-        {
-          "target": "enemy",
-          "name": "FireResist",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          },
-          "source": "EnemyConfig"
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "enemyInRFOrScorchingRay",
-      "input_type": "check",
-      "section": "For Effective DPS",
-      "label": "Is the enemy in RF or Scorching Ray:",
-      "visibility": {
-        "if_cond": [
-          "InRFOrScorchingRay"
-        ],
-        "if_skill": [
-          "Righteous Fire",
-          "Scorching Ray"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:InRFOrScorchingRay",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "enemyIsBoss",
-      "input_type": "list",
-      "section": "Enemy Stats",
-      "label": "Is the enemy a Boss?",
-      "tooltip": "Bosses' damage is monster damage scaled to an average damage of their attacks\nThis is divided by 4.40 to represent 4 damage types + some (40% as much) ^xD02090chaos\n^7Fill in the exact damage numbers if more precision is needed\n\nBosses' armour and evasion multiplier are calculated using the average of the boss type\n\nStandard Boss adds the following modifiers:\n\t+30% to enemy Elemental Resistances\n\t^790% of monster Damage of each type\n\t400% of monster Damage total\n\nGuardian / Pinnacle Boss adds the following modifiers:\n\t+50% to enemy Elemental Resistances\n\t^7150% of monster Armour\n\t124% of monster ^x33FF77Evasion\n\t^7181% of monster Damage of each type\n\t800% of monster Damage total\n\t3% penetration\n\nUber Pinnacle Boss adds the following modifiers:\n\t+50% to enemy Elemental Resistances\n\t^7125% of monster Armour\n\t116% of monster ^x33FF77Evasion\n\t^770% less to enemy Damage taken\n\t235% of monster Damage of each type\n\t1000% of monster Damage total\n\t8% penetration",
-      "default": {
-        "index": 3
-      },
-      "list_options": [
-        {
-          "value": "None",
-          "label": "No"
-        },
-        {
-          "value": "Boss",
-          "label": "Standard Boss"
-        },
-        {
-          "value": "Pinnacle",
-          "label": "Guardian/Pinnacle Boss"
-        },
-        {
-          "value": "Uber",
-          "label": "Uber Pinnacle Boss"
-        }
-      ],
-      "handler_id": "config:enemyIsBoss",
-      "handler_reason": "apply 运行报错: Modules/ConfigOptions.lua:2001: attempt to perform arithmetic on a nil value",
-      "verified": false
-    },
-    {
-      "var": "enemyKillsPerSecond",
-      "input_type": "count_allow_zero",
-      "section": "When In Combat",
-      "label": "Enemies you kill per second:",
-      "tooltip": "Enemies you kill per second. Used for on-kill charge gain only. Leave empty for no on-kill charges; set 0 for zero kills.",
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:EnemyKillsPerSecond",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "enemyLevel",
       "input_type": "count",
       "section": "Enemy Stats",
@@ -9916,24 +9077,6 @@
       "input_type": "count_allow_zero",
       "section": "Enemy Stats",
       "label": "Enemy Skill ^xADAA47Lightning Pen:",
-      "verified": true
-    },
-    {
-      "var": "enemyLightningResist",
-      "input_type": "count_allow_zero",
-      "section": "Enemy Stats",
-      "label": "Enemy ^xADAA47Lightning Resistance:",
-      "effects": [
-        {
-          "target": "enemy",
-          "name": "LightningResist",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          },
-          "source": "EnemyConfig"
-        }
-      ],
       "verified": true
     },
     {
@@ -9983,29 +9126,6 @@
       "verified": true
     },
     {
-      "var": "enemyMultiplierPvpDamage",
-      "input_type": "count",
-      "section": "Enemy Stats",
-      "label": "Custom PvP Damage multiplier percent:",
-      "tooltip": "This multiplies the damage of a given skill in pvp, for instance any with damage multiplier specific to pvp (from skill or support or item like sire of shards)",
-      "visibility": {
-        "if_flag": [
-          "isPvP"
-        ]
-      },
-      "effects": [
-        {
-          "target": "enemy",
-          "name": "MultiplierPvpDamage",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "enemyPhysicalDamage",
       "input_type": "count_allow_zero",
       "section": "Enemy Stats",
@@ -10021,53 +9141,6 @@
       "input_type": "count_allow_zero",
       "section": "Enemy Stats",
       "label": "Enemy Skill Physical Overwhelm:",
-      "verified": true
-    },
-    {
-      "var": "enemyPhysicalReduction",
-      "input_type": "integer",
-      "section": "Enemy Stats",
-      "label": "Enemy Phys. Damage Reduction:",
-      "effects": [
-        {
-          "target": "enemy",
-          "name": "PhysicalDamageReduction",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          },
-          "source": "EnemyConfig"
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "enemyRadius",
-      "input_type": "count_allow_zero",
-      "section": "Skill Options",
-      "label": "Enemy radius:",
-      "tooltip": "Configure the radius of an enemy hitbox to calculate some area overlapping (shotgunning) effects.",
-      "visibility": {
-        "if_skill": [
-          "Seismic Trap",
-          "Lightning Spire Trap",
-          "Explosive Trap"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "EnemyRadius",
-          "mod_type": "OVERRIDE",
-          "value": {
-            "kind": "clamp",
-            "min": 1.0,
-            "inner": {
-              "kind": "input"
-            }
-          }
-        }
-      ],
       "verified": true
     },
     {
@@ -10116,99 +9189,6 @@
       "default": {
         "placeholder_number": 700.0
       },
-      "verified": true
-    },
-    {
-      "var": "energyIncomingHitRate",
-      "input_type": "count_allow_zero",
-      "section": "Skill Options",
-      "label": "Incoming blockable hits per second:",
-      "tooltip": "Incoming blockable hits reaching the block check. If absent, uses an explicitly configured enemy attack / cast time; with neither input, keeps the spell’s own rate. Set 0 for zero events.",
-      "visibility": {
-        "if_skill": [
-          "MetaCastOnBlockPlayer"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:EnergyIncomingHitRate",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "energyInvocationUsesPerSecond",
-      "input_type": "count_allow_zero",
-      "section": "Skill Options",
-      "label": "Invocation uses per second:",
-      "tooltip": "Leave empty to estimate immediate use whenever enough Energy is available, limited by the Invocation cooldown. Set 0 to disable manual activations.",
-      "visibility": {
-        "if_skill": [
-          "MetaSpellslingerPlayer",
-          "MetaElementalInvocationPlayer"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:EnergyInvocationUsesPerSecond",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "energyMinionDeathsPerSecond",
-      "input_type": "count_allow_zero",
-      "section": "Skill Options",
-      "label": "Minions killed per second:",
-      "tooltip": "Rate of minions killed, not minions expiring. If absent, keeps the spell’s own rate. Set 0 for zero events.",
-      "visibility": {
-        "if_skill": [
-          "MetaCastOnMinionDeathPlayer"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:EnergyMinionDeathsPerSecond",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "energyMinionPower",
-      "input_type": "count_allow_zero",
-      "section": "Skill Options",
-      "label": "Average Power of killed minions:",
-      "tooltip": "Power of the minions counted in Minions killed per second. Defaults to 1.",
-      "visibility": {
-        "if_skill": [
-          "MetaCastOnMinionDeathPlayer"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:EnergyMinionPower",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
       "verified": true
     },
     {
@@ -10316,112 +9296,6 @@
               "var": "FlameWallAddedDamage"
             }
           ]
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "freshMeatBuffs",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Fresh Meat active?",
-      "visibility": {
-        "if_skill": [
-          "Fresh Meat"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:FreshMeatActive",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "frostShieldStages",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Stages:",
-      "visibility": {
-        "if_skill": [
-          "Frost Shield"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:FrostShieldStage",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "greaterHarbingerOfTimeSlipstream",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Slipstream active?:",
-      "tooltip": "Greater Harbinger of Time Slipstream buff grants:\n10% increased Action Speed\nBuff affects the player and allies\nBuff has a base duration of 8s with a 10s Cooldown",
-      "visibility": {
-        "if_skill": [
-          "Summon Greater Harbinger of Time"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:GreaterHarbingerOfTime",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "harbingerOfTimeSlipstream",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Slipstream active?:",
-      "tooltip": "Harbinger of Time Slipstream buff grants:\n10% increased Action Speed\nBuff affects the player, allies and enemies in a small radius\nBuff has a base duration of 8s with a 20s Cooldown",
-      "visibility": {
-        "if_skill": [
-          "Summon Harbinger of Time"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:HarbingerOfTime",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "heraldOfAgonyVirulenceStack",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Virulence Stacks:",
-      "visibility": {
-        "if_skill": [
-          "Herald of Agony"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:VirulenceStack",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
         }
       ],
       "verified": true
@@ -10554,20 +9428,6 @@
       "verified": false
     },
     {
-      "var": "iceNovaCastOnFrostbolt",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Cast on Frostbolt?",
-      "visibility": {
-        "if_skill": [
-          "Ice Nova of Frostbolts"
-        ]
-      },
-      "handler_id": "config:iceNovaCastOnFrostbolt",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
       "var": "ignoreItemDisablers",
       "input_type": "check",
       "section": "General",
@@ -10629,50 +9489,6 @@
       "verified": true
     },
     {
-      "var": "infusedChannellingInfusion",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Infusion active?",
-      "visibility": {
-        "if_skill": [
-          "Infused Channelling"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:InfusionActive",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "intensifyIntensity",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Intensity:",
-      "visibility": {
-        "if_skill": [
-          "Intensify",
-          "Crackling Lance",
-          "Pinpoint"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:Intensity",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "lifeRegenMode",
       "input_type": "list",
       "section": "General",
@@ -10720,28 +9536,6 @@
       "verified": true
     },
     {
-      "var": "linkedSourceRate",
-      "input_type": "float",
-      "section": "Skill Options",
-      "label": "Source rate for Intuitive Link",
-      "visibility": {
-        "if_skill": [
-          "Intuitive Link"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "IntuitiveLinkSourceRate",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "linkedToMinion",
       "input_type": "check",
       "section": "Skill Options",
@@ -10763,41 +9557,6 @@
         {
           "target": "player",
           "name": "Condition:LinkedToMinion",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "manabondMissingUnreservedManaPercentage",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Missing Unreserved ^x7070FFMana^7 %:",
-      "tooltip": "Ignores values outside the 0-100 range, defaults to 100% if not specified. \nA more realistic value would be to match your Arcane Cloak spend %.",
-      "visibility": {
-        "if_skill": [
-          "Manabond"
-        ]
-      },
-      "handler_id": "config:manabondMissingUnreservedManaPercentage",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "meatShieldEnemyNearYou",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is the enemy near you?",
-      "visibility": {
-        "if_skill": [
-          "Meat Shield"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:MeatShieldEnemyNearYou",
           "mod_type": "FLAG",
           "value_bool": true
         }
@@ -11888,23 +10647,6 @@
       "verified": true
     },
     {
-      "var": "multiplierCursesOnSelf",
-      "input_type": "count",
-      "section": "When In Combat",
-      "label": "# of Curses on you:",
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:CurseOnSelf",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "multiplierDefiance",
       "input_type": "count",
       "section": "When In Combat",
@@ -12946,59 +11688,6 @@
       "verified": true
     },
     {
-      "var": "multiplierPvpDamage",
-      "input_type": "count",
-      "section": "When In Combat",
-      "label": "Custom PvP Damage multiplier percent:",
-      "tooltip": "This multiplies the damage of a given skill in pvp, for instance any with damage multiplier specific to pvp (from skill or support or item like sire of shards)",
-      "visibility": {
-        "if_flag": [
-          "isPvP"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "PvpDamageMultiplier",
-          "mod_type": "MORE",
-          "value": {
-            "kind": "input",
-            "base": -100.0
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "multiplierPvpTvalueOverride",
-      "input_type": "count",
-      "section": "When In Combat",
-      "label": "PvP Tvalue override (ms):",
-      "tooltip": "Tvalue in milliseconds. This overrides the Tvalue of a given skill, for instance any with fixed Tvalues, or modified Tvalues",
-      "visibility": {
-        "if_flag": [
-          "isPvP"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "MultiplierPvpTvalueOverride",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          },
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Combat"
-            }
-          ]
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "multiplierRage",
       "input_type": "count",
       "section": "When In Combat",
@@ -13452,35 +12141,6 @@
       "verified": true
     },
     {
-      "var": "multiplierWitheredStackCount",
-      "input_type": "count",
-      "section": "For Effective DPS",
-      "label": "# of Withered Stacks:",
-      "tooltip": "Withered applies 5% increased ^xD02090Chaos ^7Damage Taken to the enemy, up to 10 stacks.",
-      "visibility": {
-        "if_flag": [
-          "Condition:CanWither"
-        ]
-      },
-      "effects": [
-        {
-          "target": "enemy",
-          "name": "Multiplier:WitheredStack",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          },
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Effective"
-            }
-          ]
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "multiplierWitheredStackCountSelf",
       "input_type": "count_allow_zero",
       "section": "When In Combat",
@@ -13508,84 +12168,6 @@
               "var": "Effective"
             }
           ]
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "multiplierWoCExpiredDuration",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "% Wave of Conviction duration expired:",
-      "visibility": {
-        "if_mod": [
-          "WaveOfConvictionDurationDotMulti"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:WoCDurationExpired",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "clamp",
-            "max": 100.0,
-            "inner": {
-              "kind": "input"
-            }
-          },
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Effective"
-            }
-          ]
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "nearbyBleedingEnemies",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Nearby Bleeding Enemies:",
-      "visibility": {
-        "if_skill": [
-          "Thirst for Blood"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:NearbyBleedingEnemies",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "olrothGuard",
-      "input_type": "count_allow_zero",
-      "section": "When In Combat",
-      "label": "Remaining Guard from Olroth's Resolve:",
-      "tooltip": "Guard still present from a previous flask effect ending, within its 10 second duration. Starts equal to Runic Ward at that time and is reduced by damage taken; capped at 200% maximum Life. Leave blank or set 0 for no Guard. The flask may be active again while this Guard persists.",
-      "visibility": {
-        "if_mod": [
-          "LocalUtility:Flask1:UtilityWardAsGuardDuration",
-          "LocalUtility:Flask2:UtilityWardAsGuardDuration"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:OlrothGuard",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
         }
       ],
       "verified": true
@@ -13713,67 +12295,6 @@
           "mod_type": "OVERRIDE",
           "value": {
             "kind": "input"
-          },
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Combat"
-            }
-          ]
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "overrideCrabBarriers",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Crab Barriers (if not maximum):",
-      "visibility": {
-        "if_skill": [
-          "Aspect of the Crab"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "CrabBarriers",
-          "mod_type": "OVERRIDE",
-          "value": {
-            "kind": "input"
-          },
-          "tags": [
-            {
-              "type": "condition",
-              "var": "Combat"
-            }
-          ]
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "overrideCruelty",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Damage % (if not maximum):",
-      "tooltip": "Cruelty is a buff provided by Cruelty Support which grants\nup to 40% more damage over time to the skills it supports.",
-      "visibility": {
-        "if_skill": [
-          "Cruelty"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Cruelty",
-          "mod_type": "OVERRIDE",
-          "value": {
-            "kind": "clamp",
-            "max": 40.0,
-            "inner": {
-              "kind": "input"
-            }
           },
           "tags": [
             {
@@ -14078,26 +12599,6 @@
       "verified": true
     },
     {
-      "var": "physicalAegisDepleted",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Is Physical Aegis depleted?",
-      "visibility": {
-        "if_skill": [
-          "Physical Aegis"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:PhysicalAegisDepleted",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "plagueBearerState",
       "input_type": "list",
       "section": "Skill Options",
@@ -14194,40 +12695,6 @@
       "handler_id": "config:presetBossSkills",
       "handler_reason": "apply 读取 build/env 状态（真逻辑）",
       "verified": false
-    },
-    {
-      "var": "prideEffect",
-      "input_type": "list",
-      "section": "Skill Options",
-      "label": "Pride Aura Effect:",
-      "list_options": [
-        {
-          "value": "MIN",
-          "label": "Initial effect"
-        },
-        {
-          "value": "MAX",
-          "label": "Maximum effect"
-        }
-      ],
-      "visibility": {
-        "if_skill": [
-          "Pride",
-          "AzmeriDemonPhysicalDamageAura"
-        ]
-      },
-      "option_effects": {
-        "MAX": [
-          {
-            "target": "player",
-            "name": "Condition:PrideMaxEffect",
-            "mod_type": "FLAG",
-            "value_bool": true
-          }
-        ],
-        "MIN": []
-      },
-      "verified": true
     },
     {
       "var": "purpleFlameStacks",
@@ -14889,22 +13356,6 @@
       "verified": true
     },
     {
-      "var": "raiseSpectreBladeVortexBladeCount",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Blade Vortex blade count:",
-      "tooltip": "Sets the blade count for Blade Vortex skills used by spectres.\nDefault is 1; maximum is 5.",
-      "visibility": {
-        "if_skill": [
-          "DemonModularBladeVortexSpectre",
-          "GhostPirateBladeVortexSpectre"
-        ]
-      },
-      "handler_id": "config:raiseSpectreBladeVortexBladeCount",
-      "handler_reason": "tag 类型 SkillId 不在白名单",
-      "verified": false
-    },
-    {
       "var": "raiseSpectreEnableBuffs",
       "input_type": "check",
       "section": "Skill Options",
@@ -14939,96 +13390,6 @@
       "handler_id": "config:raiseSpectreEnableCurses",
       "handler_reason": "tag 类型 SkillType 不在白名单",
       "verified": false
-    },
-    {
-      "var": "raiseSpectreEnableSanguimancerDemonLowLife",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Sanguimancer Demon not on Low Life:",
-      "visibility": {
-        "if_skill": [
-          "ABTTAzmeriShepherdSpellDamage"
-        ]
-      },
-      "handler_id": "config:raiseSpectreEnableSanguimancerDemonLowLife",
-      "handler_reason": "tag 类型 SkillId 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "raiseSpectreEnableSlashingHorrorEnrage",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Disable Slashing Horror's Enrage:",
-      "visibility": {
-        "if_skill": [
-          "AzmeriDualStrikeDemonFireEnrage"
-        ]
-      },
-      "handler_id": "config:raiseSpectreEnableSlashingHorrorEnrage",
-      "handler_reason": "tag 类型 SkillId 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "raiseSpectreEnableSummonedUrsaRallyingCry",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Enable Summoned Ursa's Rallying Cry:",
-      "visibility": {
-        "if_skill": [
-          "DropBearSummonedRallyingCry"
-        ]
-      },
-      "handler_id": "config:raiseSpectreEnableSummonedUrsaRallyingCry",
-      "handler_reason": "tag 类型 SkillId 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "raiseSpectreKaomFireBeamTotemStage",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Scorching Ray Totem stage count:",
-      "visibility": {
-        "if_skill": [
-          "KaomFireBeamTotemSpectre"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:KaomFireBeamTotemStage",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "raiseSpidersSpiderCount",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Spiders:",
-      "visibility": {
-        "if_skill": [
-          "Raise Spiders"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:RaisedSpider",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "clamp",
-            "max": 20.0,
-            "inner": {
-              "kind": "input"
-            }
-          }
-        }
-      ],
-      "verified": true
     },
     {
       "var": "repeatMode",
@@ -15340,28 +13701,6 @@
       "verified": true
     },
     {
-      "var": "sacrificedRageCount",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Amount of ^xFF9922Rage ^7Sacrificed (if not maximum):",
-      "visibility": {
-        "if_skill": [
-          "Rage Vortex"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:RageSacrificedStacks",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "scavengedPlatingStacks",
       "input_type": "count",
       "section": "Skill Options",
@@ -15378,35 +13717,6 @@
           "mod_type": "BASE",
           "value": {
             "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "shardsConsumed",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Steel Shards consumed:",
-      "visibility": {
-        "if_skill": [
-          "Splitting Steel of Ammunition",
-          "Shattering Steel of Ammunition",
-          "Lancing Steel",
-          "Shrapnel Ballista of Steel"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:SteelShardConsumed",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "clamp",
-            "max": 12.0,
-            "inner": {
-              "kind": "input"
-            }
           }
         }
       ],
@@ -15433,35 +13743,6 @@
           "value": {
             "kind": "input"
           }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "siphoningTrapAffectedEnemies",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Enemies affected:",
-      "tooltip": "Sets the number of enemies affected by Siphoning Trap.",
-      "visibility": {
-        "if_skill": [
-          "Siphoning Trap"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:EnemyAffectedBySiphoningTrap",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        },
-        {
-          "target": "player",
-          "name": "Condition:SiphoningTrapSiphoning",
-          "mod_type": "FLAG",
-          "value_bool": true
         }
       ],
       "verified": true
@@ -15558,29 +13839,6 @@
       "verified": true
     },
     {
-      "var": "steelWards",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "Steel Wards:",
-      "tooltip": "Steel Wards are gained from using Shattering Steel of Ammunition with at least 2 Steel Shards.\nYou can have up to 6 Steel Wards, and each grants +8% chance to Block Projectile Attack Damage.",
-      "visibility": {
-        "if_skill": [
-          "Shattering Steel of Ammunition"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:SteelWardCount",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
       "var": "stoicismSeconds",
       "input_type": "count",
       "section": "Skill Options",
@@ -15624,57 +13882,6 @@
       "verified": true
     },
     {
-      "var": "stoneGolemEqualsCarrionGolem",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "# Stone Golem = # Carrion Golem:",
-      "visibility": {
-        "if_cond": [
-          "StoneEqualCarrionGolem"
-        ],
-        "if_skill": [
-          "Summon Carrion Golem"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:StoneEqualCarrionGolem",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "stormRainActiveArrows",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Active Arrows:",
-      "visibility": {
-        "if_skill": [
-          "Storm Rain of the Conduit"
-        ]
-      },
-      "handler_id": "config:stormRainActiveArrows",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "stormRainBeamOverlap",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Overlapping Beams:",
-      "visibility": {
-        "if_skill": [
-          "Storm Rain"
-        ]
-      },
-      "handler_id": "config:stormRainBeamOverlap",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
-    },
-    {
       "var": "summonCompanionEnableBuffs",
       "input_type": "check",
       "section": "Skill Options",
@@ -15708,105 +13915,6 @@
       },
       "handler_id": "config:summonCompanionEnableCurses",
       "handler_reason": "tag 类型 SkillType 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "summonElementalRelicEnableAngerAura",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Enable Anger Aura:",
-      "default": {
-        "state_bool": true
-      },
-      "visibility": {
-        "if_skill": [
-          "Summon Elemental Relic"
-        ]
-      },
-      "handler_id": "config:summonElementalRelicEnableAngerAura",
-      "handler_reason": "tag 类型 SkillId 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "summonElementalRelicEnableHatredAura",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Enable Hatred Aura:",
-      "default": {
-        "state_bool": true
-      },
-      "visibility": {
-        "if_skill": [
-          "Summon Elemental Relic"
-        ]
-      },
-      "handler_id": "config:summonElementalRelicEnableHatredAura",
-      "handler_reason": "tag 类型 SkillId 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "summonElementalRelicEnableWrathAura",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Enable Wrath Aura:",
-      "default": {
-        "state_bool": true
-      },
-      "visibility": {
-        "if_skill": [
-          "Summon Elemental Relic"
-        ]
-      },
-      "handler_id": "config:summonElementalRelicEnableWrathAura",
-      "handler_reason": "tag 类型 SkillId 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "summonHolyRelicEnableHolyRelicBoon",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Enable Holy Relic's Boon Aura:",
-      "visibility": {
-        "if_skill": [
-          "Summon Holy Relic"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Condition:HolyRelicBoonActive",
-          "mod_type": "FLAG",
-          "value_bool": true
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "summonLightningGolemEnableWrath",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Enable Wrath Aura:",
-      "visibility": {
-        "if_skill": [
-          "Summon Lightning Golem"
-        ]
-      },
-      "handler_id": "config:summonLightningGolemEnableWrath",
-      "handler_reason": "tag 类型 SkillId 不在白名单",
-      "verified": false
-    },
-    {
-      "var": "summonReaperConsumeRecently",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Reaper Consumed recently?",
-      "visibility": {
-        "if_skill": [
-          "Summon Reaper"
-        ]
-      },
-      "handler_id": "config:summonReaperConsumeRecently",
-      "handler_reason": "tag 类型 SkillId 不在白名单",
       "verified": false
     },
     {
@@ -16171,42 +14279,6 @@
         }
       ],
       "verified": true
-    },
-    {
-      "var": "voltaxicBurstSpellsQueued",
-      "input_type": "count",
-      "section": "Skill Options",
-      "label": "# of Casts currently waiting:",
-      "visibility": {
-        "if_skill": [
-          "Voltaxic Burst"
-        ]
-      },
-      "effects": [
-        {
-          "target": "player",
-          "name": "Multiplier:WhirlwindStages",
-          "mod_type": "BASE",
-          "value": {
-            "kind": "input"
-          }
-        }
-      ],
-      "verified": true
-    },
-    {
-      "var": "vortexCastOnFrostbolt",
-      "input_type": "check",
-      "section": "Skill Options",
-      "label": "Cast on Frostbolt?",
-      "visibility": {
-        "if_skill": [
-          "Vortex of Projection"
-        ]
-      },
-      "handler_id": "config:vortexCastOnFrostbolt",
-      "handler_reason": "tag 类型 SkillName 不在白名单",
-      "verified": false
     },
     {
       "var": "waitForMaxSeals",

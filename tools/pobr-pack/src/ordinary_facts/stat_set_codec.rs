@@ -70,10 +70,10 @@ pub(super) struct Owner {
     additional: Vec<SetRef>,
 }
 
-impl Owner {
-    pub(super) fn contains(&self, set_id: &str) -> bool {
-        self.primary.set_id == set_id || self.additional.iter().any(|s| s.set_id == set_id)
-    }
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: policy::Policy =
+        serde_json::from_value(doc).map_err(|e| format!("stat-set codec policy: {e}"))?;
+    policy.validate()
 }
 
 pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Converted, String> {

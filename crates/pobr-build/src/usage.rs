@@ -586,7 +586,7 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
         let slot = origin.and_then(|origin| origin.slot.clone());
         let holder = source_id
             .as_deref()
-            .and_then(|id| holder_name(id, slot.as_deref(), build, nodes));
+            .and_then(|id| holder_name(id, slot.as_deref(), diagnosis, build, nodes));
         // A config option is the user's setting, not a line of the build: a
         // condition or multiplier it sets that nothing in this build asks for
         // has no effect here rather than a missing reader.
@@ -1162,10 +1162,48 @@ fn is_per_slot_defence_key(name: &str) -> bool {
     false
 }
 
+/// Keys populated into both `cfg.multipliers` and `cfg.stats` by
+/// `calc_orchestrator::item::weapon::weapon_accuracy_multipliers`.
+fn is_weapon_accuracy_key(name: &str) -> bool {
+    matches!(name, "AccuracyOnweapon1" | "AccuracyOnweapon2")
+}
+
+/// Keys populated into `cfg.stats` by `per_slot_attribute_requirements` and
+/// `requirements::requirement_snapshots`.
+fn is_attribute_requirement_stat_key(name: &str) -> bool {
+    for prefix in [
+        "StrRequirementsOn",
+        "DexRequirementsOn",
+        "IntRequirementsOn",
+    ] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            return is_equipment_slot_id(rest);
+        }
+    }
+    for prefix in [
+        "ItemRequirement",
+        "WeaponRequirement",
+        "MeleeWeaponRequirement",
+        "GemRequirement",
+        "MeleeGemRequirement",
+        "SupportRequirement",
+    ] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            return matches!(rest, "Str" | "Dex" | "Int");
+        }
+    }
+    false
+}
+
 /// Whether `name` is a known multiplier actually populated into `cfg.multipliers`
 /// by the build/engine itself (not a user config input, and not an unprovided
 /// missing variable).
 fn is_build_derived_multiplier(name: &str) -> bool {
+    use crate::calc_orchestrator::inject::{
+        MULT_CORRUPTED_ITEM, MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE, MULT_GRAND_SPECTRUM,
+        MULT_HERALD, MULT_NON_CORRUPTED_ITEM,
+    };
+
     if pobr_calc::calc::PassMultiplier::contains(name)
         || matches!(
             name,
@@ -1185,9 +1223,11 @@ fn is_build_derived_multiplier(name: &str) -> bool {
                 | "StrengthMoteSkillCount"
                 | "DexterityMoteSkillCount"
                 | "IntelligenceMoteSkillCount"
-                | "EmptyCharmSlots"
-                | "EquippedUniqueItems"
-                | "EquippedCorruptedItems"
+                | MULT_CORRUPTED_ITEM
+                | MULT_NON_CORRUPTED_ITEM
+                | MULT_HERALD
+                | MULT_GRAND_SPECTRUM
+                | MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE
                 | "LifeCost"
                 | "Life"
                 | "Mana"
@@ -1213,7 +1253,7 @@ fn is_build_derived_multiplier(name: &str) -> bool {
     if let Some(rest) = name.strip_prefix("RunesSocketedIn") {
         return is_equipment_slot_id(rest);
     }
-    is_per_slot_defence_key(name)
+    is_per_slot_defence_key(name) || is_weapon_accuracy_key(name)
 }
 
 /// Whether `name` is a known calculated stat actually populated into `cfg.stats`
@@ -1242,10 +1282,13 @@ fn is_build_derived_stat(name: &str) -> bool {
             | "LowestAttribute"
             | "Tribute"
             | "EmptyCharms"
+            | "SelfDespairChaosResistance"
     ) {
         return true;
     }
     is_per_slot_defence_key(name)
+        || is_weapon_accuracy_key(name)
+        || is_attribute_requirement_stat_key(name)
 }
 
 /// Config option supplying an enemy-actor ailment effect multiplier.
@@ -1618,6 +1661,7 @@ fn line_status<'a>(modifiers: impl IntoIterator<Item = &'a UsageModifier>) -> Li
 fn holder_name(
     id: &str,
     slot: Option<&str>,
+    diagnosis: &Diagnosis,
     build: &Build,
     nodes: &HashMap<u32, PassiveNodeDef>,
 ) -> Option<String> {
@@ -1638,11 +1682,18 @@ fn holder_name(
     if let Some(index) = id
         .strip_prefix("jewel.")
         .and_then(|index| index.parse::<usize>().ok())
+        .and_then(|index| index.checked_sub(1))
     {
-        return index
-            .checked_sub(1)
-            .and_then(|index| build.jewels.get(index))
-            .map(|(_, item)| item.base.to_string());
+        if let Some(holder) = diagnosis.jewel_holders.get(index) {
+            return Some(holder.clone());
+        }
+        return build
+            .jewels
+            .iter()
+            .map(|(_, item)| item)
+            .chain(build.granted_socket_jewels.iter().map(|(_, item, _)| item))
+            .nth(index)
+            .map(|item| item.base.to_string());
     }
     let slot = slot.or_else(|| item_slot(id))?;
     build
@@ -1664,11 +1715,17 @@ fn item_slot(id: &str) -> Option<&str> {
     id.strip_prefix("item.")?.split('.').next()
 }
 
-/// The breakdown stats any of `modifiers` reaches, in [`BREAKDOWN_STATS`] order.
-fn stats_reached(modifiers: &[UsageModifier]) -> Vec<&'static str> {
+/// Breakdown stats tracked by both [`breakdown_uses`] and [`stats_reached`].
+fn usage_breakdown_stats() -> impl Iterator<Item = &'static str> {
     BREAKDOWN_STATS
         .iter()
         .copied()
+        .chain(["DecayInflictedPerSecond"])
+}
+
+/// The breakdown stats any of `modifiers` reaches, in [`usage_breakdown_stats`] order.
+fn stats_reached(modifiers: &[UsageModifier]) -> Vec<&'static str> {
+    usage_breakdown_stats()
         .filter(|stat| {
             modifiers
                 .iter()
@@ -1678,9 +1735,15 @@ fn stats_reached(modifiers: &[UsageModifier]) -> Vec<&'static str> {
 }
 
 /// What a gem level or quality line does in this build: the skills of the
-/// enabled groups whose gems are of the kind it names, or `Unread` when no
-/// gem is. `None` for a line that is no such bonus.
-fn gem_bonus_reach(text: &str, build: &Build, data: &BuildData) -> Option<(LineStatus, String)> {
+/// enabled groups whose gems are of the kind it names (plus item/tree-granted
+/// active skills in `diagnosis.skills`), or `Unread` when no gem is. `None`
+/// for a line that is no such bonus.
+fn gem_bonus_reach(
+    text: &str,
+    diagnosis: &Diagnosis,
+    build: &Build,
+    data: &BuildData,
+) -> Option<(LineStatus, String)> {
     use pobr_rules::skill_env::{
         EffectLookup, GemPropertyKind, gem_property_applies, parse_gem_property_bonus,
     };
@@ -1693,11 +1756,13 @@ fn gem_bonus_reach(text: &str, build: &Build, data: &BuildData) -> Option<(LineS
     for gem in build
         .enabled_socket_groups()
         .flat_map(|group| &group.gem_skills)
+        .filter(|gem| gem.enabled)
     {
-        // A support gem has neither levels nor quality of its own here.
+        // Support gems have no skill levels of their own, while quality bonuses
+        // (`apply_gem_quality_bonuses`) apply to both active and support gems.
         let Some(effect) = data
             .effect(&gem.skill_id)
-            .filter(|effect| !effect.is_support)
+            .filter(|effect| bonus.kind == GemPropertyKind::Quality || !effect.is_support)
         else {
             continue;
         };
@@ -1711,6 +1776,22 @@ fn gem_bonus_reach(text: &str, build: &Build, data: &BuildData) -> Option<(LineS
             )
         {
             raised.push(&gem.skill_id);
+        }
+    }
+    // Include enabled skills synthesized in the prepared view (such as item-
+    // and tree-granted skills) that do not appear in the raw build's groups.
+    for skill in &diagnosis.skills {
+        if raised.contains(&skill.skill_id.as_str()) {
+            continue;
+        }
+        let Some(effect) = data
+            .effect(&skill.skill_id)
+            .filter(|effect| bonus.kind == GemPropertyKind::Quality || !effect.is_support)
+        else {
+            continue;
+        };
+        if gem_property_applies(&bonus, data, &effect.skill_types, &skill.skill_id, false) {
+            raised.push(&skill.skill_id);
         }
     }
     Some(if raised.is_empty() {
@@ -1837,7 +1918,7 @@ fn unpacked_utility_carrier_lines(
         } else {
             (line_status(&modifiers), None)
         };
-        let holder = holder_name(&id, slot.as_deref(), build, nodes);
+        let holder = holder_name(&id, slot.as_deref(), diagnosis, build, nodes);
         lines.push(UsageLine {
             source_kind: Some(kind),
             source_id: Some(id),
@@ -1887,7 +1968,7 @@ fn lines_without_modifiers(
             continue;
         }
         let (status, reason) = match received.fate {
-            LineFate::ReadBy(reader) => match gem_bonus_reach(text, build, data) {
+            LineFate::ReadBy(reader) => match gem_bonus_reach(text, diagnosis, build, data) {
                 Some((status, reach)) => (status, Some(format!("{reader}: {reach}"))),
                 None => (LineStatus::Outside, Some(reader.to_string())),
             },
@@ -1933,7 +2014,7 @@ fn lines_without_modifiers(
         lines.push(UsageLine {
             source_kind: Some(kind),
             source_id: Some(id.to_string()),
-            holder: holder_name(id, slot.as_deref(), build, nodes),
+            holder: holder_name(id, slot.as_deref(), diagnosis, build, nodes),
             slot,
             text: Some(text.to_string()),
             status,
@@ -1956,7 +2037,7 @@ fn breakdown_uses(session: &CalculationSession) -> HashMap<*const Modifier, Vec<
     let mut uses: HashMap<*const Modifier, Vec<&'static str>> = HashMap::new();
     let output = session.output();
     let passes = session.combined_hands().len().max(1);
-    for &stat in BREAKDOWN_STATS.iter().chain(&["DecayInflictedPerSecond"]) {
+    for stat in usage_breakdown_stats() {
         let contribution = match stat {
             "IgniteDPS" => Some(output.ignite_dps),
             "BleedDPS" => Some(output.bleed_dps),
@@ -2388,6 +2469,54 @@ mod tests {
         ));
         let cfg = CalcConfig::new().with_multiplier("CurseOnSelf", 2.0);
         assert!(multiplier_zero_gate(&capped, &EvalContext::new(&cfg), &data).is_none());
+
+        // M17.1: Build-derived multipliers and requirement stats are recognized
+        // as state gates at zero, while retired non-existent keys are rejected.
+        for mult in [
+            "CorruptedItem",
+            "NonCorruptedItem",
+            "Herald",
+            "GrandSpectrum",
+            "EquippedItemsWithLightningResistance",
+            "AccuracyOnweapon1",
+            "AccuracyOnweapon2",
+        ] {
+            let m = Modifier::number("Damage", ModType::Inc, 10.0)
+                .with_tag(ModTag::multiplier(mult, 1.0, None));
+            let gate = multiplier_zero_gate(&m, &ctx, &data)
+                .unwrap_or_else(|| panic!("expected state gate for build multiplier {mult}"));
+            assert!(gate.config_option.is_none(), "{mult}: {gate:?}");
+        }
+        for dead in [
+            "EmptyCharmSlots",
+            "EquippedUniqueItems",
+            "EquippedCorruptedItems",
+        ] {
+            assert!(
+                !is_build_derived_multiplier(dead),
+                "dead key {dead} must not remain in is_build_derived_multiplier"
+            );
+        }
+        for stat in [
+            "AccuracyOnweapon1",
+            "AccuracyOnweapon2",
+            "StrRequirementsOnboots",
+            "DexRequirementsOngloves",
+            "IntRequirementsOnhelmet",
+            "ItemRequirementStr",
+            "WeaponRequirementDex",
+            "GemRequirementInt",
+            "SupportRequirementStr",
+        ] {
+            let m =
+                Modifier::number("Armour", ModType::Base, 100.0).with_tag(ModTag::PercentStat {
+                    stat: stat.to_string(),
+                    percent: Some(100.0),
+                });
+            let gate = multiplier_zero_gate(&m, &ctx, &data)
+                .unwrap_or_else(|| panic!("expected state gate for build stat {stat}"));
+            assert!(gate.config_option.is_none(), "{stat}: {gate:?}");
+        }
     }
 
     #[test]
@@ -2562,6 +2691,7 @@ mod tests {
             reads,
             variables,
             received_lines: Vec::new(),
+            jewel_holders: Vec::new(),
         };
         let ledger = line_usage(&diagnosis, &Build::new(), &BuildData::empty());
         let row = ledger

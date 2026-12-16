@@ -29,7 +29,7 @@
 
 ### 冻结输入与退出顺序
 
-仍依赖 PoB2 或手工整理的输入只在这里维护一份清单。当前 v3 锁里，`tools/pobr-pack` 仅从固定 `--compat-seed`（`handoff/rollback-0.5.5.4.2-20261101`）读取 **4 个文件**（`COMPAT_SEED_FROZEN` 原样拷贝 `generated/special_vendor.json` 与 `overlay/trade_catalog.json`，另加 `overlay/skill_stat_map.json` 与 `overlay/uniques.json` 作兼容底表）；其余冻结引擎预设与规则表已迁入本仓 `rules/engine/`（4 个文件）与 `rules/common/`。历史冻结队列记录在 RePoE 的
+仍依赖 PoB2 或手工整理的输入只在这里维护一份清单。当前 v3 锁里，`tools/pobr-pack` 仅从固定 `--compat-seed`（`handoff/rollback-0.5.5.4.2-20261101`）读取 **3 个文件**（`COMPAT_SEED_FROZEN` 原样拷贝 `generated/special_vendor.json` 与 `overlay/trade_catalog.json`，另加 `overlay/uniques.json` 作兼容底表）；其余冻结引擎预设与规则表已迁入本仓 `rules/engine/`（5 个文件）与 `rules/common/`。历史冻结队列记录在 RePoE 的
 [`release/0.5.5.8/frozen-inputs.json`](https://github.com/ackness/repoe/blob/master/release/0.5.5.8/frozen-inputs.json)，
 它按成员记录类别、字节与摘要、原因和退出方式；本表不复制摘要。
 表中标“冻结”的是以固定字节随 `compat_seed` 或 `rules/` 进入快照的成员，没有原生 facts producer 或缺固定输入。
@@ -43,13 +43,13 @@
 | 顺序 | 输入（现状） | 对计算的影响 | 归属与退出 |
 | --- | --- | --- | --- |
 | 1 | `rules/engine/overlay/mod_parser_rules.json`（本仓冻结）、`generated/special_vendor.json`（`compat_seed` 冻结） | 所有构筑的每一行词条 | PoBR：改为自有 Rust parser／special 规则；原版本层 15 条 `overlay/special_mods.json` 已并入 `rules/common/special_mods.json`，新的解析能力已只写进 Rust 规则 |
-| 2 | `overlay/skill_stat_map.json`（`compat_seed` 底表） | 所有技能的 stat→modifier 解释 | PoBR：并入 `crates/pobr-rules/src/rules/skill_stats.rs`（以游戏 stat id 为键，先于抽取映射查询） |
+| 2 | `rules/engine/overlay/skill_stat_map.json`（本仓冻结，已退出 `compat_seed`；`global` 段与 `per_stat_set` 的 Curse/Debuff/MinionLife/SkillData/Flag 等已收编入原生 Rust 规则，现仅剩 360 条 `per_stat_set`） | 所有技能的 stat→modifier 解释 | PoBR：分批裁剪死项并收编入 `crates/pobr-rules/src/rules/skill_stats.rs`（以游戏 stat id 为键，先于抽取映射查询） |
 | 3 | `rules/engine/overlay/config_options.json`（本仓冻结） | 配置项对应的条件与数值；`if*`／`tooltip` 只决定界面可见性 | PoBR：改为自有 config 语义；项目自有的十四份配置选项（`crates/pobr-gamedata/src/domains/config_options/`，含 `poe_1_0.json`）已编译进 `pobr-gamedata` |
 | 4 | `rules/engine/base/enemy_presets.json`（本仓冻结，由 PoB2 常量迁移） | 敌人预设 | PoBR：移入自有模拟预设；数值部分可由 RePoE 从客户端常量生成（原 `base/base_player_mods.json` 无生产消费者已移除） |
 | 5 | `rules/common/buff_definitions.json`、`rules/engine/overlay/curse_priority.json`（本仓冻结） | 光环、buff 与诅咒的生效和选择 | PoBR：自有 Rust buff 规则，或由 RePoE 生成客户端 `BuffDefinitions` 事实；诅咒优先级同理 |
 | 6 | `rules/common/high_precision_mods.json`（本仓冻结） | 词条汇总数值精度 | PoBR 自有规则（原 `overlay/mod_scalability.json` 已由 `tools/pobr-pack` 改从客户端 `Stats.IsScalable` 与 `stat_descriptions.csd` 生成并退出 `compat_seed`） |
 | 7 | `rules/policies/actors-{minions,spectres,minion-links}.json` 的策展成员、历史 `mod_list`、限制、灵体 `spawn_location` 与技能→召唤物链接（已退出 `compat_seed` 重放） | 召唤生物与灵体的选择 | PoBR／RePoE：数值、技能列表、分类、武器与全量 `ignore_minion_types` 均直接按 `facts` 投影，`overlay/{minions,spectres,granted_effect_minions}.json` 已完全停止读取 `compat_seed`；扩展新召唤物/灵体目录与替换历史 `mod_list` 仍需独立客户端或实测依据 |
-| 8 | `overlay/uniques.json`（`compat_seed` 兼容底表 + `facts` 查表投影） | 传奇的词缀归属、roll 与变体；导入的物品原文不经它 | `pobr-pack` 已直接从目标 `facts` + CSD 投影 3 件查表钻石珠宝（`From Nothing`、`Pale Sovereign's Demand`、`Prism of Belief`，含 `UniqueJewelLimits`、半径与全部变体）；其余 435 件仍保留 `compat_seed` 兼容底表，剩余 10 件缺失 1.0/深渊传奇因客户端无服务端 `Unique -> Base/Mods/Rolls` 装配表，需上游官方 Trade API 快照与独立策展 |
+| 8 | `overlay/uniques.json`（`compat_seed` 兼容底表 + `facts` 查表与策展投影） | 传奇的词缀归属、roll 与变体；导入的物品原文不经它 | `pobr-pack` 已直接从目标 `facts` + CSD 投影 3 件查表钻石珠宝（`From Nothing`、`Pale Sovereign's Demand`、`Prism of Belief`，含 `UniqueJewelLimits`、半径与全部变体）以及 `rules/policies/uniques.json` 策展的 10 件 1.0/深渊传奇（含 `Heart of the Well` 68 条前缀/后缀池与 `Grip of Kulemak` 92 条深渊词缀池，共 448 件）；其余 435 件仍保留 `compat_seed` 兼容底表（客户端无服务端 `Unique -> Base/Mods/Rolls` 装配表） |
 | 9 | `overlay/trade_catalog.json`（`compat_seed` 冻结） | 无：只用于交易与打造界面 | RePoE／`pobr-pack`：从客户端 Mods／BaseItemTypes 与 crafting 事实生成（原 `overlay/trade_stat_map.json` 无生产消费者已移除） |
 
 不在清单里的输入：`data/overlay-common/local_mods.json` 与 `special_mods.json` 是 PoBR 入库的自有规则（v3 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，并与 `rules/common/` 同名文件保持逐字节一致），

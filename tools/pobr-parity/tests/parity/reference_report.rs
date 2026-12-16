@@ -48,17 +48,17 @@ fn reference_agreement_does_not_regress() {
         total.rows
     );
 
-    // Measured on the season's committed 1_0 codes with game data 1.0.0.2.5.
+    // Measured on the season's committed 1_0 codes with game data 1.0.0.4.3.
     // These are the exports in the codes, with no dependency on the vendor pin.
     assert_eq!(total.builds, 32, "every build must reach the comparison");
-    assert!(total.rows >= 1968, "lost reference rows ({})", total.rows);
+    assert!(total.rows >= 3005, "lost reference rows ({})", total.rows);
     assert!(
-        total.dps_builds >= 9,
+        total.dps_builds >= 14,
         "TotalDPS agrees on {} builds",
         total.dps_builds
     );
     assert!(
-        total.agreeing_rows >= 1831,
+        total.agreeing_rows >= 2792,
         "only {}/{} rows agree",
         total.agreeing_rows,
         total.rows
@@ -66,30 +66,30 @@ fn reference_agreement_does_not_regress() {
     // Keep distinct floors for offence, ailments, minions and defence so gains
     // in one part of the output cannot hide regressions in these rows.
     for (stat, agreeing, compared) in [
-        ("ActionRate", 17, 21),
-        ("AverageDamage", 5, 12),
-        ("CritChance", 16, 17),
-        ("CritMultiplier", 21, 21),
-        ("CombinedDPS", 9, 19),
-        ("TotalDotDPS", 14, 21),
-        ("IgniteDPS", 1, 8),
-        ("PoisonDPS", 0, 1),
-        ("MinionLife", 2, 2),
-        ("MinionTotalDPS", 0, 2),
-        ("Life", 21, 21),
-        ("Armour", 20, 21),
-        ("Evasion", 20, 21),
-        ("EnergyShield", 20, 21),
-        ("EffectiveBlockChance", 21, 21),
-        ("EffectiveSpellBlockChance", 21, 21),
-        ("DeflectionRating", 19, 21),
-        ("DeflectChance", 19, 21),
-        ("SpiritUnreserved", 21, 21),
-        ("LifeRegenRecovery", 21, 21),
-        ("ManaRegenRecovery", 21, 21),
-        ("TotalEHP", 20, 21),
-        ("PhysicalMaxHit", 21, 21),
-        ("ChaosMaxHit", 21, 21),
+        ("ActionRate", 25, 32),
+        ("AverageDamage", 8, 18),
+        ("CritChance", 25, 26),
+        ("CritMultiplier", 31, 32),
+        ("CombinedDPS", 13, 28),
+        ("TotalDotDPS", 20, 32),
+        ("IgniteDPS", 3, 13),
+        ("PoisonDPS", 0, 2),
+        ("MinionLife", 4, 4),
+        ("MinionTotalDPS", 1, 4),
+        ("Life", 32, 32),
+        ("Armour", 31, 32),
+        ("Evasion", 31, 32),
+        ("EnergyShield", 31, 32),
+        ("EffectiveBlockChance", 32, 32),
+        ("EffectiveSpellBlockChance", 32, 32),
+        ("DeflectionRating", 30, 32),
+        ("DeflectChance", 30, 32),
+        ("SpiritUnreserved", 30, 32),
+        ("LifeRegenRecovery", 32, 32),
+        ("ManaRegenRecovery", 32, 32),
+        ("TotalEHP", 30, 32),
+        ("PhysicalMaxHit", 32, 32),
+        ("ChaosMaxHit", 32, 32),
     ] {
         let &(actual_agreeing, actual_compared) = total
             .per_stat

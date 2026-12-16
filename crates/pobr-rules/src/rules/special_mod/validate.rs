@@ -9,6 +9,12 @@ pub(super) fn entry(
 ) -> Result<(), SpecialCompileError> {
     let validate = || -> Result<(), (String, String)> {
         name(&def.id).map_err(|e| ("id".into(), e))?;
+        if def.batch == "S0" && (!def.mods.is_empty() || def.handler_id.is_some()) {
+            return Err((
+                "batch".into(),
+                "S0 no-effect rules must have empty mods and no handler_id".into(),
+            ));
+        }
         if let Some(handler) = &def.handler_id {
             if registry.get(handler).is_none() {
                 return Err((
@@ -517,5 +523,45 @@ mod tests {
             session.add_modifier_texts([&text]).unwrap();
             assert_eq!(session.perform_minimal().expect("perform").life, expected);
         }
+    }
+
+    #[test]
+    fn rejects_s0_rules_with_mods_or_handler() {
+        let mut registry = HandlerRegistry::new();
+        crate::rules::register_special_handlers(&mut registry).unwrap();
+
+        let with_mods: SpecialTemplateDef = serde_json::from_value(json!({
+            "id": "bad_s0_mods",
+            "pattern": "bad s0 rule",
+            "batch": "S0",
+            "mods": [{"name": "MaximumLife", "type": "BASE", "value": 10}]
+        }))
+        .unwrap();
+        let err = SpecialModRules::compile(&[with_mods], &registry)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("batch"), "{err}");
+
+        let with_handler: SpecialTemplateDef = serde_json::from_value(json!({
+            "id": "bad_s0_handler",
+            "pattern": "allocates (.+)",
+            "batch": "S0",
+            "handler_id": "special:granted_passive",
+            "handler_args": ["$1"]
+        }))
+        .unwrap();
+        let err = SpecialModRules::compile(&[with_handler], &registry)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("batch"), "{err}");
+
+        let clean_s0: SpecialTemplateDef = serde_json::from_value(json!({
+            "id": "valid_s0",
+            "pattern": "cosmetic line",
+            "batch": "S0",
+            "mods": []
+        }))
+        .unwrap();
+        assert!(SpecialModRules::compile(&[clean_s0], &registry).is_ok());
     }
 }

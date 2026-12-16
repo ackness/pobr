@@ -369,7 +369,7 @@ pub fn resolve_main_skill_selection(
     build: &Build,
     data: &BuildData,
 ) -> Option<(usize, usize, String)> {
-    main_skill_selection_in_view(&super::super::stage_build_view(build, data), data)
+    main_skill_selection_in_view(&super::super::stage_build_view(build, data, true), data)
 }
 
 /// [`resolve_main_skill_selection`] for `prepared`, a view a calculation already
@@ -380,7 +380,14 @@ pub fn main_skill_selection_in_view(
     data: &BuildData,
 ) -> Option<(usize, usize, String)> {
     let memo = SelectionMemo::new(data);
-    let (_, group, skill_id, _) = resolve_main_skill(memo.scoped_to(prepared))?;
+    main_skill_selection_in_scope(memo.scoped_to(prepared))
+}
+
+pub(in crate::calc_orchestrator) fn main_skill_selection_in_scope(
+    scope: SelectionScope<'_>,
+) -> Option<(usize, usize, String)> {
+    let prepared = scope.build;
+    let (_, group, skill_id, _) = resolve_main_skill(scope)?;
     let index = prepared
         .socket_groups
         .iter()
@@ -1105,8 +1112,12 @@ pub(in crate::calc_orchestrator) fn additional_gem_levels(
 /// / aura path).
 ///
 /// Returns `None` when there's no Quality bonus mod at all (zero cloning overhead, behavior byte-for-byte unchanged).
-pub(crate) fn apply_gem_quality_bonuses(build: &Build, data: &BuildData) -> Option<Build> {
-    let memo = SelectionMemo::new(data);
+pub(crate) fn apply_gem_quality_bonuses(
+    build: &Build,
+    data: &BuildData,
+    affinities: bool,
+) -> Option<Build> {
+    let memo = SelectionMemo::with_affinities(data, affinities);
     let bonuses: Vec<_> = memo
         .scoped_to(build)
         .gem_property_bonuses()

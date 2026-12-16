@@ -156,20 +156,26 @@ fn repo_data_ruleset_loads_config_catalog() {
         .config_catalog
         .expect("config_catalog domain should be wired up");
     assert!(
-        catalog.options.len() >= 542,
-        "config entry count {} is below vendor's static entry count of 542",
+        catalog.options.len() >= 480,
+        "config entry count {} is suspiciously low after pruning dead PoE1 options",
         catalog.options.len()
     );
-    // Vendor's ConfigOptions.lua has one place with a shared var
-    // (conditionEnemyExitedPresenceRecently's var carries both the
-    // Exited and Entered entries — vendor itself reuses the same input
-    // key) — by_var converges to a unique index by taking the later write.
-    let unique_vars: std::collections::BTreeSet<&str> =
-        catalog.options.iter().map(|o| o.var.as_str()).collect();
+    // Every entry has a unique var (the legacy duplicate on
+    // conditionEnemyExitedPresenceRecently / EnteredPresenceRecently is fixed).
     assert_eq!(
         catalog.by_var.len(),
-        unique_vars.len(),
-        "by_var indices must correspond 1:1 with the deduplicated var set"
+        catalog.options.len(),
+        "by_var indices must correspond 1:1 with catalog options"
+    );
+    assert!(
+        catalog
+            .get("conditionEnemyExitedPresenceRecently")
+            .is_some()
+    );
+    assert!(
+        catalog
+            .get("conditionEnemyEnteredPresenceRecently")
+            .is_some()
     );
     for (var, &index) in &catalog.by_var {
         assert_eq!(
@@ -452,9 +458,9 @@ fn loads_repo_overlay_smoke() {
         .skill_stat_map()
         .expect("load the prepared repository skill stat map")
         .expect("the active data package must include overlay/skill_stat_map.json");
-    assert!(def.global.len() >= 950, "global={}", def.global.len());
+    assert!(def.global.is_empty(), "global={}", def.global.len());
     assert!(
-        def.per_stat_set.len() >= 300,
+        def.per_stat_set.len() >= 250,
         "per_set effects={}",
         def.per_stat_set.len()
     );

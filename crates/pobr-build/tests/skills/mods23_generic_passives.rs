@@ -514,6 +514,60 @@ fn detonation_time_scales_grenade_fuse_and_deflected_maim_immunity_reports() {
             .action_effects
             .deflected_hit_maim_immunity
     );
+
+    // Fragment Skills Detonation Time scales Fragment skills and ignores non-Fragment skills.
+    let frag_xml = r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="IceFragmentsPlayer" level="20" enabled="true"/></Skill></Skills>
+</PathOfBuilding2>"#;
+    let frag_base = run_xml(frag_xml, &DataOrchestratorOptions::default())
+        .session
+        .output()
+        .detonation_time;
+    assert!(
+        frag_base > 0.0,
+        "IceFragmentsPlayer must have base detonation time"
+    );
+    let frag_inc = run_xml(
+        frag_xml,
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec!["Fragment Skills have 30% increased Detonation Time".into()],
+            ..Default::default()
+        },
+    )
+    .session
+    .output()
+    .detonation_time;
+    let frag_red = run_xml(
+        frag_xml,
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec!["Fragment Skills have 10% reduced Detonation Time".into()],
+            ..Default::default()
+        },
+    )
+    .session
+    .output()
+    .detonation_time;
+    assert!(
+        (frag_inc - frag_base * 1.3).abs() < 1e-6,
+        "{frag_inc} vs {frag_base}"
+    );
+    assert!(
+        (frag_red - frag_base * 0.9).abs() < 1e-6,
+        "{frag_red} vs {frag_base}"
+    );
+
+    let grenade_with_frag = run_xml(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Mercenary" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="OilGrenadePlayer" level="20" enabled="true"/></Skill></Skills>
+</PathOfBuilding2>"#,
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec!["Fragment Skills have 10% reduced Detonation Time".into()],
+            ..Default::default()
+        },
+    );
+    assert!((grenade_with_frag.session.output().detonation_time - 1.6).abs() < 1e-6);
 }
 
 #[test]

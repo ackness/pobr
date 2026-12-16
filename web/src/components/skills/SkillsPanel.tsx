@@ -7,7 +7,14 @@ import { classDisplayName } from '../../lib/nativeDisplayNames';
 import { AppTooltip, AppButton, AppInput } from '../shared/controls';
 import { NamedSets } from '../shared/NamedSets';
 import { WeaponSetControl } from '../shared/WeaponSetControl';
-import { hasThirdWeaponSet, type WeaponSetNumber } from '../../lib/weaponSets';
+import {
+  formatWeaponSetRestriction,
+  groupEnabledInSet,
+  groupEnabledSets,
+  hasThirdWeaponSet,
+  isWeaponSetRestricted,
+  type WeaponSetNumber,
+} from '../../lib/weaponSets';
 import { PageHeader } from '../shared/PageHeader';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getBackend } from '../../api/backend';
@@ -152,6 +159,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
   const mainSkill = session.calc?.main_skill, minion = mainMinion(session.calc);
   const damageStat = headlineDpsStat(session.calc);
   const activeWeaponSet = session.activeWeaponSet ?? 1;
+  const hasThird = hasThirdWeaponSet(session);
   const weaponSetLabel = `${tt('weapons.set')} ${activeWeaponSet}`;
   const metricLabel = tt(minion ? 'sidebar.minionHitDps' : 'sidebar.combinedDps');
   const calculatedMinion = mainSkill && minion ? { group_index: mainSkill.group_index, active_skill_index: mainSkill.active_skill_index, dps: minion.dps } : null;
@@ -216,15 +224,16 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         onFocusConsumed={consumeOptimizerFocus}
       />
     );
-    const boundInactive = group.weapon_set != null
-      ? group.weapon_set !== activeWeaponSet
-      : group.weapon_set_mask != null && !group.weapon_set_mask[activeWeaponSet - 1];
+    const availableSets: WeaponSetNumber[] = hasThird || group.weapon_set === 3 || group.weapon_set_mask?.[2] === true ? [1, 2, 3] : [1, 2];
+    const hasThreeForGroup = availableSets.length === 3;
+    const enabledSets = groupEnabledSets(group, hasThreeForGroup);
+    const boundInactive = !groupEnabledInSet(group, activeWeaponSet);
     const calculatedMainIdx = mainSkill?.group_index;
     const isTargetMain = idx === (mainIndex ?? calculatedMainIdx);
-    const unavailableReason = !group.enabled
+    const unavailableReason = !group.enabled || (boundInactive && enabledSets.length === 0)
       ? tt('picker.compareDisabled')
       : boundInactive
-        ? tt('picker.compareInactiveWeaponSet').replace('{weaponSet}', `${tt('weapons.set')} ${group.weapon_set}`)
+        ? tt('picker.compareInactiveWeaponSet').replace('{weaponSet}', `${tt('weapons.set')} ${enabledSets.join(' / ')}`)
         : !isTargetMain
           ? tt('picker.compareNotMain')
           : session.calcError || calculatedMainIdx !== idx
@@ -297,15 +306,36 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         />
       </div>
     );
-    const availableSets: WeaponSetNumber[] = hasThirdWeaponSet(session) || group.weapon_set === 3 ? [1, 2, 3] : [1, 2];
+    const weaponBadge = formatWeaponSetRestriction(group, hasThreeForGroup, tt('weapons.set'), tt('weapons.none'));
+    const restricted = isWeaponSetRestricted(group, hasThreeForGroup);
+    const weaponBindingValue = !restricted ? '0' : enabledSets.length === 0 ? 'none' : enabledSets.join(',');
+    const multiSetOptions = hasThreeForGroup
+      ? ([[1, 2], [1, 3], [2, 3]] as const).map(pair => ({
+          value: pair.join(','),
+          label: `${tt('weapons.set')} ${pair.join(' / ')}`,
+        }))
+      : [];
     const weaponBinding = (
       <div className="skill-weapon-binding"><label>{tt('weapons.binding')}</label>
-        <AppSelect ariaLabel={tt('weapons.binding')} value={String(group.weapon_set ?? 0)}
-          options={[{ value: '0', label: tt('weapons.both') }, ...availableSets.map(set => ({ value: String(set), label: `${tt('weapons.set')} ${set}` }))]}
-          disabled={session.busy} onChange={value => updateGroup(idx, {
-            weapon_set: value === '0' ? null : Number(value) as WeaponSetNumber,
-            weapon_set_mask: undefined,
-          })} />
+        <AppSelect ariaLabel={tt('weapons.binding')} value={weaponBindingValue}
+          options={[
+            { value: '0', label: tt('weapons.both') },
+            ...availableSets.map(set => ({ value: String(set), label: `${tt('weapons.set')} ${set}` })),
+            ...multiSetOptions,
+            ...(weaponBindingValue === 'none' ? [{ value: 'none', label: tt('weapons.none') }] : []),
+          ]}
+          disabled={session.busy} onChange={value => {
+            if (value === '0') {
+              updateGroup(idx, { weapon_set: null, weapon_set_mask: undefined });
+            } else if (value === 'none') {
+              updateGroup(idx, { weapon_set: null, weapon_set_mask: [false, false, false] });
+            } else if (value === '1' || value === '2' || value === '3') {
+              updateGroup(idx, { weapon_set: Number(value) as WeaponSetNumber, weapon_set_mask: undefined });
+            } else {
+              const picked = new Set(value.split(',').map(Number));
+              updateGroup(idx, { weapon_set: null, weapon_set_mask: [picked.has(1), picked.has(2), picked.has(3)] });
+            }
+          }} />
       </div>
     );
     const fullDps = (
@@ -438,7 +468,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
                 <span className="note-dot" aria-hidden />
               )}
             </span>
-            {group.weapon_set && <span className="ui-badge">{tt('weapons.set')} {group.weapon_set}</span>}
+            {weaponBadge && <span className="ui-badge">{weaponBadge}</span>}
                   {spirit?.reserves && <span className="skill-spirit-cost">
                     {spiritReport!.shared.some(entry => entry.groups.includes(idx)) ? tt('skills.spiritShared')
                       : tt('skills.spiritReserving')}

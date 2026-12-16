@@ -157,3 +157,20 @@ test('future apply rejects a receipt when the build changes during confirmation'
   confirm(true); await apply;
   expect(setAllocatedNodes).not.toHaveBeenCalled();
 });
+
+test('disables automatic reallocation when only third_exclusive_nodes is populated', () => {
+  pointSummary = { ...pointSummary, used: 113 };
+  session.allocatedNodes = [1, 2];
+  session.weaponSwap = {
+    active: 3,
+    alternate_items: [],
+    third_items: [],
+    exclusive_nodes: [[], []],
+    third_exclusive_nodes: [2],
+  };
+  session.currentRequest = () => ({ allocated_nodes: [1, 2], weapon_swap: session.weaponSwap });
+  render();
+  expect(planner.context.canRefund).toBe(false);
+  expect(planner.canReallocate).toBe(false);
+  expect(planner.mode).toBe('allocate');
+});

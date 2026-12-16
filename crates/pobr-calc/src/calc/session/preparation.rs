@@ -243,15 +243,7 @@ impl CalculationSession {
             }
         }
         self.bridge_surrounded();
-        let cull_inc = self
-            .env
-            .player
-            .mod_db
-            .sum_by_name(ModType::Inc, &self.env.cfg, &["CullPercent"])
-            .max(0.0);
-        if cull_inc > 0.0 {
-            self.set_multiplier("IncreasedCullingStrikeThreshold", cull_inc);
-        }
+        bridge_culling_strike_threshold(&mut self.env);
     }
 
     /// Surrounded: as many enemies near the character as the game requires,
@@ -290,6 +282,23 @@ impl CalculationSession {
     /// minion calculations share the snapshot without adding its source again.
     pub fn bridge_minion_presence(&mut self) {
         super::super::minion::bridge_count_multipliers(&self.env.player.mod_db, &mut self.env.cfg);
+    }
+}
+
+/// Snapshot total `CullPercent INC` into `IncreasedCullingStrikeThreshold`
+/// so modifiers scaling per 5% increased Culling Strike Threshold observe
+/// flasks, buffs, and post-finalize conditions (including direct `perform()`).
+pub(in crate::calc) fn bridge_culling_strike_threshold(env: &mut Env) {
+    let key = super::super::PassMultiplier::IncreasedCullingStrikeThreshold.as_str();
+    let cull_inc = env
+        .player
+        .mod_db
+        .sum_by_name(ModType::Inc, &env.cfg, &["CullPercent"])
+        .max(0.0);
+    if cull_inc > 0.0 {
+        env.cfg.multipliers.insert(key.into(), cull_inc);
+    } else if env.cfg.multipliers.contains_key(key) {
+        env.cfg.multipliers.insert(key.into(), 0.0);
     }
 }
 

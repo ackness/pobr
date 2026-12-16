@@ -169,22 +169,64 @@ struct RawSpecialModEntry {
 
 fn read_raw_special_file(
     path: &Path,
+    patch_root: Option<&Path>,
 ) -> Result<Option<Vec<RawSpecialModEntry>>, ExporterRuleError> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            let doc: RawSpecialModsFile =
-                serde_json::from_slice(&bytes).map_err(|source| ExporterRuleError::Json {
-                    path: path.to_path_buf(),
-                    source,
-                })?;
-            Ok(Some(doc.entries))
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(ExporterRuleError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(ExporterRuleError::Io {
+    };
+    let base_doc: RawSpecialModsFile =
+        serde_json::from_slice(&bytes).map_err(|source| ExporterRuleError::Json {
             path: path.to_path_buf(),
             source,
-        }),
+        })?;
+    if let Some(data_dir) = patch_root
+        && let Ok(rel) = path.strip_prefix(data_dir)
+    {
+        let patch_path = data_dir.join("patch").join(rel);
+        match std::fs::read(&patch_path) {
+            Ok(patch_bytes) => {
+                let base_val: serde_json::Value =
+                    serde_json::from_slice(&bytes).map_err(|source| ExporterRuleError::Json {
+                        path: path.to_path_buf(),
+                        source,
+                    })?;
+                let patch_val: serde_json::Value =
+                    serde_json::from_slice(&patch_bytes).map_err(|source| {
+                        ExporterRuleError::Json {
+                            path: patch_path.clone(),
+                            source,
+                        }
+                    })?;
+                let merged = pobr_gamedata::merge(base_val, patch_val).map_err(|err| {
+                    ExporterRuleError::GameData(LoadError::Overlay {
+                        path: patch_path.clone(),
+                        message: err.to_string(),
+                    })
+                })?;
+                let doc: RawSpecialModsFile =
+                    serde_json::from_value(merged).map_err(|source| ExporterRuleError::Json {
+                        path: patch_path,
+                        source,
+                    })?;
+                return Ok(Some(doc.entries));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(ExporterRuleError::Io {
+                    path: patch_path,
+                    source,
+                });
+            }
+        }
     }
+    Ok(Some(base_doc.entries))
 }
 
 /// Loads merged `special_mods` exporter annotations from the same layers as
@@ -200,10 +242,10 @@ pub fn load_special_mod_exporter_rules(
     let vendor_path = data_dir.join("generated/special_vendor.json");
 
     let common = match common_path {
-        Some(path) => read_raw_special_file(&path)?,
+        Some(path) => read_raw_special_file(&path, None)?,
         None => None,
     };
-    let version = read_raw_special_file(&version_path)?;
+    let version = read_raw_special_file(&version_path, Some(data_dir))?;
     let mut merged: Vec<RawSpecialModEntry> = match (common, version) {
         (None, None) => Vec::new(),
         (Some(entries), None) | (None, Some(entries)) => entries,
@@ -224,10 +266,10 @@ pub fn load_special_mod_exporter_rules(
             common
         }
     };
-    if let Some(derived) = read_raw_special_file(&derived_path)? {
+    if let Some(derived) = read_raw_special_file(&derived_path, Some(data_dir))? {
         merged.extend(derived);
     }
-    if let Some(vendor) = read_raw_special_file(&vendor_path)? {
+    if let Some(vendor) = read_raw_special_file(&vendor_path, Some(data_dir))? {
         merged.extend(vendor);
     }
 
@@ -274,7 +316,7 @@ fn validate_raw_entries(entries: &[RawSpecialModEntry]) -> Result<(), ExporterRu
 
 /// Validates a standalone `special_mods.json` file's exporter annotations.
 pub fn validate_special_mods_exporter_file(path: &Path) -> Result<usize, ExporterRuleError> {
-    let entries = read_raw_special_file(path)?.unwrap_or_default();
+    let entries = read_raw_special_file(path, None)?.unwrap_or_default();
     validate_raw_entries(&entries)?;
     Ok(entries.iter().filter(|e| !e.exporter.is_same()).count())
 }
@@ -393,6 +435,11 @@ impl ParityData {
             base_stat_map_def,
             single_rule_parser_cache: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Whether fresh flask/charm Guard comparison is active (gated by 1.0 enemy rules).
+    pub const fn fresh_guard(&self) -> bool {
+        self.fresh_guard
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -801,5 +848,146 @@ mod tests {
             game_source: Some("stat_id".into()),
         }];
         assert!(validate_raw_entries(&vendor_non_same).is_err());
+    }
+
+    #[test]
+    fn load_special_mod_exporter_rules_merges_version_patch_layers() {
+        use serde_json::json;
+
+        let tmp =
+            std::env::temp_dir().join(format!("pobr-exporter-patch-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let data_dir = tmp.join("1.0.test");
+        let write = |rel: &str, value: serde_json::Value| {
+            let path = tmp.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+        };
+
+        write(
+            "overlay-common/special_mods.json",
+            json!({
+                "entries": [
+                    { "id": "common_kept", "exporter": "absent", "game_source": "Stats.dat: common" },
+                    { "id": "common_reverted", "exporter": "absent", "game_source": "Stats.dat: old" }
+                ]
+            }),
+        );
+        write(
+            "1.0.test/overlay/special_mods.json",
+            json!({
+                "entries": [
+                    { "id": "version_rule", "exporter": "same" },
+                    { "id": "common_reverted", "exporter": "absent", "game_source": "Stats.dat: old" }
+                ]
+            }),
+        );
+        write(
+            "1.0.test/generated/special_derived.json",
+            json!({
+                "entries": [
+                    { "id": "keystone_test" }
+                ]
+            }),
+        );
+        write(
+            "1.0.test/generated/special_vendor.json",
+            json!({
+                "entries": [
+                    { "id": "vnd_100" }
+                ]
+            }),
+        );
+
+        // Patch layer marks version & derived rules absent, appends a new patched rule,
+        // and reverts `common_reverted` back to `same`.
+        write(
+            "1.0.test/patch/overlay/special_mods.json",
+            json!({
+                "entries": [
+                    { "id": "version_rule", "exporter": "absent", "game_source": "Stats.dat: patched_version" },
+                    { "id": "common_reverted", "exporter": "same" },
+                    { "id": "patch_only_rule", "exporter": "differs", "game_source": "Stats.dat: patch_only" }
+                ]
+            }),
+        );
+        write(
+            "1.0.test/patch/generated/special_derived.json",
+            json!({
+                "entries": [
+                    { "id": "keystone_test", "exporter": "absent", "game_source": "PassiveSkills.dat: keystone_test" }
+                ]
+            }),
+        );
+        write(
+            "1.0.test/patch/generated/special_vendor.json",
+            json!({
+                "entries": [
+                    { "id": "vnd_100", "exporter": "same" }
+                ]
+            }),
+        );
+
+        let rules = load_special_mod_exporter_rules(&data_dir).expect("patched rules should load");
+        assert_eq!(
+            rules.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "common_kept",
+                "keystone_test",
+                "patch_only_rule",
+                "version_rule"
+            ]
+        );
+        assert_eq!(rules["version_rule"].exporter, ExporterCoverage::Absent);
+        assert_eq!(
+            rules["version_rule"].game_source,
+            "Stats.dat: patched_version"
+        );
+        assert_eq!(rules["patch_only_rule"].exporter, ExporterCoverage::Differs);
+        assert_eq!(rules["keystone_test"].exporter, ExporterCoverage::Absent);
+
+        // Patching a vendor rule to non-same must be rejected.
+        write(
+            "1.0.test/patch/generated/special_vendor.json",
+            json!({
+                "entries": [
+                    { "id": "vnd_100", "exporter": "differs", "game_source": "Stats.dat: bad" }
+                ]
+            }),
+        );
+        assert!(matches!(
+            load_special_mod_exporter_rules(&data_dir),
+            Err(ExporterRuleError::InvalidAnnotation { ref entry_id, .. }) if entry_id == "vnd_100"
+        ));
+
+        // Restore valid vendor patch and verify invalid exporter typo in patch is rejected.
+        write(
+            "1.0.test/patch/generated/special_vendor.json",
+            json!({ "entries": [{ "id": "vnd_100", "exporter": "same" }] }),
+        );
+        write(
+            "1.0.test/patch/overlay/special_mods.json",
+            json!({
+                "entries": [
+                    { "id": "version_rule", "exporter": "absnet", "game_source": "Stats.dat: typo" }
+                ]
+            }),
+        );
+        assert!(matches!(
+            load_special_mod_exporter_rules(&data_dir),
+            Err(ExporterRuleError::Json { .. })
+        ));
+
+        // Merge type conflict in patch must fail closed.
+        write(
+            "1.0.test/patch/overlay/special_mods.json",
+            json!({ "entries": {} }),
+        );
+        assert!(matches!(
+            load_special_mod_exporter_rules(&data_dir),
+            Err(ExporterRuleError::GameData(LoadError::Overlay { .. }))
+        ));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

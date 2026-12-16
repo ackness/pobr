@@ -80,6 +80,7 @@ impl ItemAugmentInfo {
 pub struct ItemAugmentAnalysis {
     pub draft: ItemDraft,
     pub info: ItemAugmentInfo,
+    has_base_ward: bool,
 }
 
 /// The data the augment analysis reads. Loaders are closures so a data
@@ -477,8 +478,13 @@ pub fn analyze_item_augments(
     }
     let Some(base) = input.base_items.get(&draft.header.base_name) else {
         info.reject("unknown_base");
-        return Ok(ItemAugmentAnalysis { draft, info });
+        return Ok(ItemAugmentAnalysis {
+            draft,
+            info,
+            has_base_ward: false,
+        });
     };
+    let has_base_ward = base.armour.as_ref().is_some_and(|a| a.ward > 0);
     let overrides = (input.overrides)().map_err(ItemEditError::DataLoad)?;
     let base_override = overrides
         .as_ref()
@@ -492,11 +498,11 @@ pub fn analyze_item_augments(
         .iter()
         .find_map(|line| armour_override(&line.text))
         .filter(|_| matches!(base.item_class.as_str(), "Belt" | "Ring" | "Amulet"));
-    let effect = draft
+    let effect: u32 = draft
         .lines
         .iter()
         .filter_map(|line| augment_effect(&line.text))
-        .sum();
+        .fold(0u32, u32::saturating_add);
     let limit = if armour_slot.is_some() {
         Some(info.sockets)
     } else {
@@ -507,7 +513,11 @@ pub fn analyze_item_augments(
         .or_else(|| slot_types(base, subtype))
     else {
         info.reject("unsupported_item_type");
-        return Ok(ItemAugmentAnalysis { draft, info });
+        return Ok(ItemAugmentAnalysis {
+            draft,
+            info,
+            has_base_ward,
+        });
     };
     match limit {
         Some(limit) if limit <= MAX_INPUT_SOCKETS => {
@@ -524,7 +534,7 @@ pub fn analyze_item_augments(
         unsupported_socket_mechanic(&line.text)
             && !(armour_slot.is_some()
                 && (armour_override(&line.text).is_some() || augment_effect(&line.text).is_some()))
-    }) || !draft.variant.names.is_empty()
+    }) || draft.variant.has_selection_headers()
     {
         info.reject("special_augment_rules");
     }
@@ -588,7 +598,11 @@ pub fn analyze_item_augments(
             info.reject("unknown_augments");
         }
     }
-    Ok(ItemAugmentAnalysis { draft, info })
+    Ok(ItemAugmentAnalysis {
+        draft,
+        info,
+        has_base_ward,
+    })
 }
 
 /// The context-free rune catalog: one entry per rune in the data, lines
@@ -627,7 +641,11 @@ pub fn reforge_runes(
     runes: &[String],
     sockets: Option<u32>,
 ) -> Result<ItemDraft, ItemEditError> {
-    let ItemAugmentAnalysis { mut draft, info } = analysis;
+    let ItemAugmentAnalysis {
+        mut draft,
+        info,
+        has_base_ward,
+    } = analysis;
     if !info.editable {
         return Err(ItemEditError::NotEditable(
             info.reason.unwrap_or("unsupported_augments"),
@@ -683,8 +701,13 @@ pub fn reforge_runes(
     draft.lines.extend(new_lines);
     // Displayed item defences already contain the previous runes. Known bases are
     // recomputed by the calc layer; stale import values must never become new bases.
+    // Only clear Ward when the base itself carries Runic Ward; non-Ward bases keep
+    // any fallback `Ward:` line (matching `item_local_ward` and `rune_reforge`).
     draft.header.armour = None;
     draft.header.evasion = None;
     draft.header.energy_shield = None;
+    if has_base_ward {
+        draft.header.ward = None;
+    }
     Ok(draft)
 }

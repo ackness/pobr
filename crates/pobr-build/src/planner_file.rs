@@ -597,6 +597,16 @@ fn export_build<E>(
             .get(&pobr_data::passive_tree::NodeId(id))
         {
             entry["additional_text"] = json!(format!("Attribute: {}", choice.as_str()));
+        } else if entry
+            .get("additional_text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| {
+                text.trim()
+                    .strip_prefix("Attribute: ")
+                    .is_some_and(|choice| matches!(choice, "str" | "dex" | "int"))
+            })
+        {
+            entry.as_object_mut().unwrap().remove("additional_text");
         }
         out["passives"].as_array_mut().unwrap().push(entry);
     }
@@ -626,7 +636,17 @@ fn export_build<E>(
         }
         for (gem, base) in gems.iter().filter(|(_, b)| !b.is_support) {
             let mut entry = existing(source, "skills", &base.id);
-            entry["weapon_set"] = json!(group.weapon_set.unwrap_or(0));
+            if let Some(mask) = group.weapon_set_mask {
+                if mask != [true, true, true] {
+                    warnings.push(format!(
+                        "Skill {} has a multi-set weapon mask that planner .build cannot encode; exported as all weapon sets.",
+                        gem.skill_id
+                    ));
+                }
+                entry["weapon_set"] = json!(0);
+            } else {
+                entry["weapon_set"] = json!(group.weapon_set.unwrap_or(0));
+            }
             if entry
                 .get("additional_text")
                 .and_then(Value::as_str)

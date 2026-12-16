@@ -48,7 +48,13 @@ fn apply_unravelling(env: &mut Env) {
         ("LightningUnravel", "ChaosCanShock"),
     ] {
         let cond_flag = format!("Condition:{cond}");
-        if env.cfg.condition(cond) || env.player.mod_db.flag(&global, &cond_flag) {
+        if (env.cfg.condition(cond) || env.player.mod_db.flag(&global, &cond_flag))
+            && !env
+                .player
+                .mod_db
+                .named(flag_name)
+                .any(|m| m.source.as_deref() == Some("Unravelling"))
+        {
             let modifier = Modifier::flag(flag_name).with_source("Unravelling");
             env.player.mod_db.add_mod(match &origin {
                 Some(o) => modifier
@@ -103,6 +109,9 @@ pub fn env_finalize(env: &mut Env) {
     // Stage 5 (T5): a second keystone merge pass (for keystones granted by buffs/flasks).
     merge_keystones(env);
     enforce_cannot_sprint(env);
+    // Evaluate Abyssal Wasting before Stage 6 misc buffs so Onslaught/Rage/Wither
+    // riders gated on `EnemyAbyssalWasted` are active in Stage 6 & 6.5.
+    super::combat_effects::apply_abyssal_wasting(env);
     // Stage 6 (T2): equivalent to doActorMisc (flag → buff_definitions → mods).
     expand_misc_buffs(env);
     apply_tailwind(env);
@@ -112,6 +121,7 @@ pub fn env_finalize(env: &mut Env) {
     // Stage 5 keystones granted by flasks/buffs and Stage 6 misc buffs can add
     // or activate EnemyModifier entries; forward newly eligible ones idempotently.
     forward_enemy_modifiers(env);
+    super::combat_effects::apply_abyssal_wasting(env);
     // Stage 6.5: Rage, after the buffs that change its maximum and effect.
     super::rage::apply_rage(env);
     // Stage 6.6: modifiers to something else that also apply to the player.
@@ -120,9 +130,9 @@ pub fn env_finalize(env: &mut Env) {
     // Stage 6.7: the Withered the enemy is stated to hold, once the skills,
     // items and buffs that can inflict it are all in.
     super::withered::apply_withered(env);
-    // Stage 6.8: Blind on whichever side is stated to be Blinded, after the
-    // modifiers to its effect have reached that side.
-    super::blind::apply_blind(env);
+    // Stage 6.8: pre-Stage-7 enemy Blind condition sources (configured Shock
+    // and Unsight) so Stage 7 ailment modifiers gated on `EnemyBlinded` see it.
+    super::blind::apply_blind_sources(env);
     super::consecrated_ground::apply(&mut env.player.mod_db, &mut env.cfg);
     super::resource_generation::apply_power_charge_shock(env);
     super::player_debuffs::apply(env);
@@ -142,6 +152,9 @@ pub fn env_finalize(env: &mut Env) {
     super::bear_form::apply_wyvern_form(env);
     // Stage 7 (T4): applies non-damaging ailments (Chill/Shock → enemy db).
     apply_nondamaging_ailments(env);
+    // Stage 7.2: apply Blind (including BlindOnShock triggered by Stage 7
+    // ShockOverride/ShockVal, Stolen Sight, and Blind accuracy/evasion debuffs).
+    super::blind::apply_blind(env);
     super::setup_env::apply_player_intimidate(env);
     // Stage 7.5: bridges enemy-side condition flags → cfg conditions (vendor
     // ModStore's GetCondition semantics: a condition's truth value = the
@@ -643,8 +656,23 @@ fn apply_tailwind(env: &mut Env) {
     if !cfg.mode_combat || !db.flag(cfg, "Condition:CanHaveTailwind") {
         return;
     }
-    let stacks = cfg.multiplier("Tailwind").clamp(0.0, 10.0);
+    if db.named("MovementSpeed").any(|m| {
+        m.origin
+            .as_ref()
+            .is_some_and(|o| o.source_id.id == "buff.Tailwind")
+    }) {
+        return;
+    }
+    let raw = cfg.multiplier("Tailwind");
+    let stacks = if raw.is_finite() && raw >= 1.0 {
+        raw.floor().min(10.0)
+    } else {
+        0.0
+    };
     if stacks <= 0.0 {
+        if cfg.multipliers.contains_key("Tailwind") {
+            cfg.multipliers.insert("Tailwind".into(), 0.0);
+        }
         return;
     }
     cfg.multipliers.insert("Tailwind".into(), stacks);
@@ -775,7 +803,7 @@ pub(super) fn resolve_unholy_might_magnitude(env: &mut Env) {
     if let Some(magnitude) = env.cfg.multipliers.get_mut("UnholyMightMagnitude") {
         // Add magnitude points before the definition's multiplier tag rounds
         // them: 100 + 16 must not become 115.999... through 100 * 1.16.
-        *magnitude += *magnitude * inc / 100.0;
+        *magnitude = (*magnitude + *magnitude * inc / 100.0).max(0.0);
     }
 }
 
@@ -858,6 +886,7 @@ fn bridge_enemy_condition_flags(env: &mut Env) {
         ("Condition:Crushed", "EnemyCrushed"),
         ("Condition:Dazed", "EnemyDazed"),
         ("Condition:Hindered", "EnemyHindered"),
+        ("Condition:Debilitated", "EnemyDebilitated"),
         ("Condition:BleedAggravated", "EnemyBleedAggravated"),
         ("Condition:Moving", "EnemyMoving"),
         ("Condition:Immobilised", "EnemyImmobilised"),
@@ -935,6 +964,189 @@ mod tests {
                 .sum_by_name(ModType::Base, &env.cfg, &["RageOnSpellHit"]),
             6.0
         );
+    }
+
+    #[test]
+    fn apply_tailwind_guards_nan_floors_stacks_and_is_idempotent() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -2.0, 0.5] {
+            let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+            env.cfg.mode_combat = true;
+            env.cfg.multipliers.insert("Tailwind".into(), bad);
+            env.player
+                .mod_db
+                .add_mod(Modifier::flag("Condition:CanHaveTailwind"));
+            env_finalize(&mut env);
+            assert_eq!(env.cfg.multiplier("Tailwind"), 0.0, "bad={bad:?}");
+            for name in [
+                "MovementSpeed",
+                "SkillSpeed",
+                "WarcrySpeed",
+                "TotemPlacementSpeed",
+                "Evasion",
+            ] {
+                let value = env
+                    .player
+                    .mod_db
+                    .sum_by_name(ModType::Inc, &env.cfg, &[name]);
+                assert!(value.is_finite() && value == 0.0, "{name} for {bad:?}");
+            }
+            assert_eq!(
+                env.player
+                    .mod_db
+                    .sum_by_name(ModType::Base, &env.cfg, &["DeflectEffect"]),
+                0.0
+            );
+        }
+
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg.mode_combat = true;
+        env.cfg.multipliers.insert("Tailwind".into(), 3.9);
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("Condition:CanHaveTailwind"));
+        env_finalize(&mut env);
+        let mods_after_first = env.player.mod_db.iter_mods().count();
+        assert_eq!(env.cfg.multiplier("Tailwind"), 3.0);
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Inc, &env.cfg, &["MovementSpeed"]),
+            3.0
+        );
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Inc, &env.cfg, &["SkillSpeed"]),
+            6.0
+        );
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Inc, &env.cfg, &["Evasion"]),
+            30.0
+        );
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["DeflectEffect"]),
+            3.0
+        );
+
+        // Second finalize must be completely idempotent (no doubling).
+        env_finalize(&mut env);
+        assert_eq!(env.player.mod_db.iter_mods().count(), mods_after_first);
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Inc, &env.cfg, &["Evasion"]),
+            30.0
+        );
+    }
+
+    #[test]
+    fn apply_unravelling_is_idempotent_across_repeated_env_finalize() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg.conditions.insert("ColdUnravel".into(), true);
+        env.cfg.conditions.insert("LightningUnravel".into(), true);
+        env.player.mod_db.add_mod(Modifier::flag("Unravelling"));
+
+        env_finalize(&mut env);
+        let count_after_first = env.player.mod_db.iter_mods().count();
+        assert!(env.player.mod_db.flag(&env.cfg, "ChaosCanFreeze"));
+        assert!(env.player.mod_db.flag(&env.cfg, "ChaosCanShock"));
+        assert!(!env.player.mod_db.flag(&env.cfg, "ChaosCanIgnite"));
+
+        env_finalize(&mut env);
+        assert_eq!(env.player.mod_db.iter_mods().count(), count_after_first);
+    }
+
+    #[test]
+    fn resolve_unholy_might_magnitude_clamps_negative_scaling_to_zero() {
+        let mut positive = Env::new(Actor::new(80, ActorBaseStats::default()));
+        positive
+            .cfg
+            .multipliers
+            .insert("UnholyMightMagnitude".into(), 100.0);
+        positive.player.mod_db.add_mod(Modifier::number(
+            "UnholyMightGrantedMagnitude",
+            ModType::Inc,
+            16.0,
+        ));
+        resolve_unholy_might_magnitude(&mut positive);
+        assert_eq!(positive.cfg.multiplier("UnholyMightMagnitude"), 116.0);
+
+        let mut negative = Env::new(Actor::new(80, ActorBaseStats::default()));
+        negative
+            .cfg
+            .multipliers
+            .insert("UnholyMightMagnitude".into(), 100.0);
+        negative.player.mod_db.add_mod(Modifier::number(
+            "UnholyMightGrantedMagnitude",
+            ModType::Inc,
+            -150.0,
+        ));
+        resolve_unholy_might_magnitude(&mut negative);
+        assert_eq!(negative.cfg.multiplier("UnholyMightMagnitude"), 0.0);
+    }
+
+    #[test]
+    fn stage7_shock_override_triggers_blind_on_shock_stolen_sight_and_blind_debuff() {
+        use crate::calc::setup_env::{enemy_accuracy, enemy_evasion};
+
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg = crate::CalcConfig::attack().with_mode_effective(true);
+        env.enemy.base.accuracy = 1000.0;
+        env.enemy.base.evasion = 2000.0;
+        // Shocked Ground / skill-granted ShockOverride (no ShockedConfig checkbox).
+        env.player.mod_db.add_list([
+            Modifier::number("ShockOverride", ModType::Base, 20.0),
+            Modifier::flag("BlindOnShock"),
+            Modifier::flag("StolenSight"),
+        ]);
+
+        env_finalize(&mut env);
+        assert!(env.cfg.condition("EnemyShocked"));
+        assert!(env.cfg.condition("EnemyBlinded"));
+        assert!(
+            env.enemy
+                .mod_db
+                .flag(&env.cfg, super::super::blind::BLINDED)
+        );
+        assert_eq!(enemy_accuracy(&env.enemy, &env.cfg), 800.0);
+        assert_eq!(enemy_evasion(&env.enemy, &env.cfg), 1600.0);
+        assert_eq!(env.player.mod_db.more_by_name(&env.cfg, &["Accuracy"]), 1.2);
+        assert_eq!(env.player.mod_db.more_by_name(&env.cfg, &["Evasion"]), 1.2);
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Inc, &env.cfg, &["CriticalStrikeChance"]),
+            30.0
+        );
+
+        // Repeated finalize remains idempotent.
+        let mods_after_first = env.player.mod_db.iter_mods().count();
+        env_finalize(&mut env);
+        assert_eq!(env.player.mod_db.iter_mods().count(), mods_after_first);
+        assert_eq!(enemy_evasion(&env.enemy, &env.cfg), 1600.0);
+    }
+
+    #[test]
+    fn configured_shock_blind_on_shock_sets_enemy_blinded_before_stage7_ailment_scaling() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg = crate::CalcConfig::attack().with_mode_effective(true);
+        env.enemy
+            .mod_db
+            .add_mod(Modifier::flag("Condition:ShockedConfig"));
+        env.player.mod_db.add_list([
+            Modifier::flag("BlindOnShock"),
+            Modifier::number("EnemyShockMagnitude", ModType::Inc, 50.0)
+                .with_tag(crate::ModTag::condition("EnemyBlinded", false)),
+        ]);
+
+        env_finalize(&mut env);
+        assert!(env.cfg.condition("EnemyBlinded"));
+        // Default 20% Shock * 1.50 (EnemyShockMagnitude vs Blinded) = 30%.
+        assert_eq!(env.applied_ailments.shock.current, 30.0);
     }
 }
 

@@ -106,8 +106,9 @@ def collect(args):
     manifest["fetched_at"] = fetched_at
     manifest["failures"] = [f for f in manifest["failures"] if "candidate" not in f]
     manifest["fixtures"] = []
+    snapshot_version = ninja.path_segment(manifest["snapshot"].get("version"), "snapshot version")
     for candidate in manifest["candidates"]:
-        api_url = ninja.ORIGIN + f"/poe2/api/builds/{manifest['snapshot']['version']}/character?" + urlencode({
+        api_url = ninja.ORIGIN + f"/poe2/api/builds/{snapshot_version}/character?" + urlencode({
             "account": candidate["account"], "name": candidate["character"],
             "overview": manifest["snapshot"]["snapshotName"]})
         try:

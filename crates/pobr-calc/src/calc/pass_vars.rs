@@ -88,7 +88,10 @@ define_pass_registry! {
         EnemyInPresence => "EnemyInPresence",
         EnemyCrushed => "EnemyCrushed",
         EnemyHindered => "EnemyHindered",
+        EnemyDebilitated => "EnemyDebilitated",
         EnemyBleedAggravated => "EnemyBleedAggravated",
+        // `calc::combat_effects::apply_abyssal_wasting`: active Abyssal Wasting on enemy.
+        EnemyAbyssalWasted => "EnemyAbyssalWasted",
         // `calc::armour_break`: derived from the enemy's remaining Armour.
         EnemyArmourBroken => "EnemyArmourBroken",
         EnemyArmourFullyBroken => "EnemyArmourFullyBroken",
@@ -165,8 +168,9 @@ define_pass_registry! {
         EarthshatterPillars => "EarthshatterPillars",
         // The configured parent melee attacks still contributing to Packleader.
         PackleaderMeleeAttacks => "PackleaderMeleeAttacks",
-        // `calc::flameblast`: elapsed channel time and Burgeon's support-gem cap.
-        FlameblastChannelMilliseconds => "FlameblastChannelMilliseconds",
+        // `calc::flameblast` / `calc::channel` / `calc::hand_pass`: elapsed channel time
+        // (modelled or configured) and Burgeon's support-gem cap.
+        ChannelMilliseconds => "ChannelMilliseconds",
         BurgeonDamageCap => "BurgeonDamageCap",
         // `session::preparation`: total increased Culling Strike Threshold (CullPercent INC).
         IncreasedCullingStrikeThreshold => "IncreasedCullingStrikeThreshold",

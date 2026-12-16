@@ -363,3 +363,28 @@ it('guards item library deletion with data-agent-confirm, confirmation dialog, a
   const fallbackDelete = button('Delete') as ComponentProps<'button'> & { 'data-agent-confirm'?: string };
   expect(fallbackDelete['data-agent-confirm']).toBe('Delete “Saved Fallback” from the item library? This cannot be undone.');
 });
+
+it('shows Prospero\'s Coin slots on demand when unlocked or equipped and allows editing/removing them', () => {
+  const current = session();
+  expect(render(current)).not.toContain("Prospero&#x27;s Coin 1");
+
+  // Unlocking Prospero's Blade (1053) exposes both coin slots.
+  current.allocatedNodes = [1053];
+  const unlocked = render(current);
+  expect(unlocked).toContain("Prospero&#x27;s Coin 1");
+  expect(unlocked).toContain("Prospero&#x27;s Coin 2");
+
+  // Equipped coin remains visible, selectable, and removable even without the ascendancy node.
+  const coinText = "Rarity: MAGIC\nProspero's Coin\nImplicits: 0\n+10% to all Elemental Resistances";
+  current.allocatedNodes = [];
+  current.items = [...current.items, { slot: 'coin1', text: coinText }];
+  const equipped = render(current, vi.fn());
+  expect(equipped).toContain("Prospero&#x27;s Coin 1");
+  expect(equipped).not.toContain("Prospero&#x27;s Coin 2");
+  button("Prospero's Coin 1").onClick!({} as never);
+  const detail = render(current, vi.fn());
+  expect(detail).not.toContain('Find a better one on the trade site');
+  expect(detail).not.toContain('Edit in item crafter');
+  button('Remove').onClick!({} as never);
+  expect(current.setItems).toHaveBeenCalledWith([{ slot: 'ring1', text }]);
+});

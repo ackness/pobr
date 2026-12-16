@@ -93,7 +93,7 @@ mod sources;
 use sources::SourceWriter;
 pub use sources::{LineFate, ReceivedLine};
 mod enemy_config;
-mod inject;
+pub(crate) mod inject;
 mod requirements;
 use inject::*;
 
@@ -390,7 +390,7 @@ pub fn calculate_skill_metrics(
     let mut scoped = prepared.as_ref().clone();
     // Every effect is calculated from this one build, whose selection alone changes.
     let memo = SelectionMemo::with_affinities(data, options.affinities);
-    let primary = skill::resolve::main_skill_selection_in_view(&prepared, data);
+    let primary = skill::resolve::main_skill_selection_in_scope(memo.scoped_to(&prepared));
     // Boosted and Ambushing describe the original group, not every effect
     // temporarily selected to populate the overview. Trigger sources still
     // need the original snapshot when they resolve to that group.
@@ -596,11 +596,21 @@ fn calculate_with_context(
     context: &mut CalculationContext,
 ) -> Result<CompletedCalculationSession, BuildError> {
     let prepared = prepared_build_view(build, data, options);
-    let mut session = calculate_prepared_with_context(&prepared, data, options, context)?;
+    calculate_with_prepared_view(build, &prepared, data, options, context)
+}
+
+fn calculate_with_prepared_view(
+    build: &Build,
+    prepared: &Build,
+    data: &BuildData,
+    options: &DataOrchestratorOptions,
+    context: &mut CalculationContext,
+) -> Result<CompletedCalculationSession, BuildError> {
+    let mut session = calculate_prepared_with_context(prepared, data, options, context)?;
     if options.full_dps && !context.is_trigger_source {
         session = session.with_full_dps(full_dps::calculate_prepared(
             build,
-            &prepared,
+            prepared,
             data,
             options,
             context.trigger_memo.clone(),
@@ -618,8 +628,10 @@ pub(crate) fn prepared_build_view<'a>(
     options: &DataOrchestratorOptions,
 ) -> Cow<'a, Build> {
     let view = match with_extra_gem_bonuses(build, options) {
-        Cow::Borrowed(build) => stage_build_view(build, data),
-        Cow::Owned(build) => Cow::Owned(stage_build_view(&build, data).into_owned()),
+        Cow::Borrowed(build) => stage_build_view(build, data, options.affinities),
+        Cow::Owned(build) => {
+            Cow::Owned(stage_build_view(&build, data, options.affinities).into_owned())
+        }
     };
     // A skill an item grants is used at the level the character meets the
     // requirements of, which depends on the attributes its items and passives
@@ -999,12 +1011,48 @@ struct StageCtx<'a> {
     enemy_tier: EnemyTier,
 }
 
+/// Lord of the Wilds (`passive_keystone_lord_of_the_wilds`): a non-Unique
+/// Sceptre in Weapon2 is only permitted alongside a Talisman in Weapon1 when
+/// the keystone is allocated. Returns the `LeftOut` reason when Weapon2 is gated.
+fn weapon2_talisman_sceptre_gate(build: &Build, data: &BuildData) -> Option<&'static str> {
+    let talisman_in_main_hand = build
+        .items
+        .get(&EquipmentSlot::Weapon1)
+        .and_then(|item| data.base_item(&item.base.to_string()))
+        .is_some_and(|base| base.item_class == "Talisman");
+    if !talisman_in_main_hand {
+        return None;
+    }
+    let offhand = build.items.get(&EquipmentSlot::Weapon2)?;
+    let sceptre_in_off_hand = data
+        .base_item(&offhand.base.to_string())
+        .is_some_and(|base| base.item_class == "Sceptre");
+    if !sceptre_in_off_hand {
+        return None;
+    }
+    if !lord_of_the_wilds_unlocked(build, data) {
+        Some("requires Lord of the Wilds to equip a Sceptre alongside a Talisman")
+    } else if offhand.rarity == pobr_data::item::ItemRarity::Unique {
+        Some("Lord of the Wilds only permits a non-Unique Sceptre alongside a Talisman")
+    } else {
+        None
+    }
+}
+
 /// Stage 0: build view transformation (the collapsed form of what was originally a
 /// chain of shadow variables) — each step clones only when it actually takes effect
 /// (Cow), value-equal to mutating the build in place. Following vendor CalcSetup's
 /// item pre-processing, strips inactive items and synthesizes granted skill groups.
 /// Gem identities are resolved before applying type-dependent quality bonuses.
-fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
+fn stage_build_view<'a>(build: &'a Build, data: &BuildData, affinities: bool) -> Cow<'a, Build> {
+    stage_build_view_inner(build, data, Some(affinities))
+}
+
+fn stage_build_view_inner<'a>(
+    build: &'a Build,
+    data: &BuildData,
+    gem_quality_affinities: Option<bool>,
+) -> Cow<'a, Build> {
     let mut build = Cow::Borrowed(build);
 
     // Keep disabled slots in the editable build; remove them from the prepared
@@ -1081,21 +1129,7 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
             build.to_mut().items.remove(&slot);
         }
     }
-    // Lord of the Wilds (passive_keystone_lord_of_the_wilds): a non-Unique
-    // Sceptre in Weapon2 is only permitted alongside a Talisman in Weapon1 when
-    // the keystone is allocated.
-    if build
-        .items
-        .get(&EquipmentSlot::Weapon1)
-        .and_then(|item| data.base_item(&item.base.to_string()))
-        .is_some_and(|base| base.item_class == "Talisman")
-        && let Some(offhand) = build.items.get(&EquipmentSlot::Weapon2)
-        && data
-            .base_item(&offhand.base.to_string())
-            .is_some_and(|base| base.item_class == "Sceptre")
-        && (!lord_of_the_wilds_unlocked(&build, data)
-            || offhand.rarity == pobr_data::item::ItemRarity::Unique)
-    {
+    if weapon2_talisman_sceptre_gate(&build, data).is_some() {
         build.to_mut().items.remove(&EquipmentSlot::Weapon2);
     }
 
@@ -1204,7 +1238,9 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
     // stacks effect.quality onto every gem effect, CalcSetup.lua:410-435), so it applies
     // consistently at every downstream quality consumption point. Resolved skill ids
     // are required to match skill types and gem attribute requirements.
-    if let Some(adjusted) = apply_gem_quality_bonuses(&build, data) {
+    if let Some(affinities) = gem_quality_affinities
+        && let Some(adjusted) = apply_gem_quality_bonuses(&build, data, affinities)
+    {
         build = Cow::Owned(adjusted);
     }
 
@@ -1218,7 +1254,7 @@ pub fn passive_jewel_state(
     build: &Build,
     data: &BuildData,
 ) -> crate::jewel_tree::PassiveJewelState {
-    crate::jewel_tree::passive_jewel_state(&stage_build_view(build, data), data)
+    crate::jewel_tree::passive_jewel_state(&stage_build_view_inner(build, data, None), data)
 }
 
 /// [`passive_jewel_state`] for the view [`calculate_with_data_session_prepared`]

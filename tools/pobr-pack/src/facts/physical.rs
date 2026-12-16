@@ -41,7 +41,7 @@ pub(crate) fn normalize_graph(
     // Only instantiated IDs require a unique physical join. Off-graph placeholder IDs
     // may repeat and still represent distinct definitions.
     let mut physical_definitions = BTreeMap::<u64, Vec<usize>>::new();
-    for row in 0..tables.len("PassiveSkills") {
+    for row in 0..tables.try_len("PassiveSkills")? {
         if let Some(id) = tables.row("PassiveSkills", row)?["PassiveSkillGraphId"].as_u64()
             && instances.contains_key(&id)
         {
@@ -172,8 +172,15 @@ impl<'src> Tables<'src> {
         Ok(Self { rows })
     }
 
+    pub(crate) fn try_len(&self, table: &str) -> Result<usize, String> {
+        self.rows
+            .get(table)
+            .map(Vec::len)
+            .ok_or_else(|| format!("unverified physical table: {table}"))
+    }
+
     pub(crate) fn len(&self, table: &str) -> usize {
-        self.rows[table].len()
+        self.rows.get(table).map_or(0, Vec::len)
     }
 
     pub(crate) fn row(&self, table: &str, row: usize) -> Result<&'src Value, String> {
@@ -270,4 +277,23 @@ pub(crate) fn text(value: &Value) -> Result<&str, String> {
     value
         .as_str()
         .ok_or_else(|| "expected stable string id".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tables_len_and_try_len_handle_missing_table_without_panicking() {
+        let docs = BTreeMap::new();
+        let tables = Tables::selected_documents(&docs, &[]).unwrap();
+        assert_eq!(tables.len("Missing"), 0);
+        let err = tables
+            .try_len("Missing")
+            .expect_err("try_len on missing table must return Err");
+        assert!(
+            err.contains("unverified physical table: Missing"),
+            "unexpected: {err}"
+        );
+    }
 }
