@@ -57,7 +57,7 @@ PoBR 不生产数据。把 RePoE 事实转换成运行 JSON 的
 ## 运行时数据组合封存
 
 运行包的版本文件与共享规则可独立封存并核验，见[运行时数据组合封存](runtime/runtime-bundle.md)。
-精简发行包由 `mise run data:pack build` 直接从已准备的 owner 快照组装，发行身份记录在数据锁的 `release_id`；
+精简发行包由 `mise run data:pack build` 直接从已准备的快照组装，并与 `data:prepare` 编译产生的 `release_id`（历史锁或 CI `--expected-id`）核对一致；
 CI 不重跑 owner 的领域生产或显示生成。
 
 ## 词条审计

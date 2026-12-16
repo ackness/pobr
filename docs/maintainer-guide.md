@@ -109,7 +109,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 ## 并行 Agent、提交与 PR
 
 - 并行写入者各用独立的 checkout／branch（worktree）；只读助手可以共用一个稳定版本。**不用 `git stash`**：所有 worktree 共用同一个 stash。
-- 被委派的 worker 只在本地提交；集成与经授权的 push／PR 由协调者负责。追加型冲突（catalog 条目、标签、规则列表）保留两侧并检查接线；生成文件重新生成，不手工合并；规则批次集成后统一运行 `pobr-parity mod-audit --check`、`cargo test -p pobr-parity --test real_data` 并同步刷新生产锁输出 pin。
+- 被委派的 worker 只在本地提交；集成与经授权的 push／PR 由协调者负责。追加型冲突（catalog 条目、标签、规则列表）保留两侧并检查接线；生成文件重新生成，不手工合并；规则批次集成后统一运行 `pobr-parity mod-audit --check` 与 `cargo test -p pobr-parity --test real_data`（v3 纯输入锁不再需要手改 `pipeline/data.lock.json` 输出 pin，`mise run data:prepare` 与 CI 按当前锁、规则及 `pobr-pack` 可复现编译并校验）。
 - 并发 agent 尽量修改不相交的文件。两个 agent 添加同一个显示 id 或规则是语义冲突，退回给后到的一方。完成时交代审阅／运行了什么、留给集成的是什么。
 - 提交标题沿用现有风格（如 `fix: preserve skill selection`、`docs(pipeline): …`），一次提交一件事。PR 说明问题、结果行为、实际验证与剩余限制，链接相关 issue，可见 UI 改动附截图。push、PR 更新、合并与发版只在授权范围内进行；外部贡献的要求见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 
@@ -137,7 +137,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 其他目录：`web/`（React / TypeScript / Vite；`web/src/api/` 定义 JSON 边界并默认在 module Worker 中运行 WASM，`web/public/` 是静态资源、同步数据与 Pages Worker，另有 `web/e2e/` 与 `web/worker-tests/`）、`rules/`（常青领域策略、引擎预设与四份共享覆盖表）、`data/`（Git 只跟踪 `CURRENT` 与两份自有规则；版本目录与其余两份共享文件按 `pipeline/data.lock.json` 临时准备）、`pipeline/`（固定输入声明、导入、组包、候选与诊断）、`examples/`（回归与参考语料）、`devs/`（开发脚本、CI 基线与 fixtures；差异登记在 `devs/scripts/known-differences.json`）、`docs/mechanics/reference/`（被代码引用的早期机制研究）。当前行为契约集中在 `docs/`。
 
-**数据管线**：游戏事实与语言包只来自 RePoE（`facts/<patch>-<n>`）与翻译库（`locale/<patch>-<n>`）的不可变 Release，按唯一数据锁 `pipeline/data.lock.json`（`pobr-data-lock/v3`）由 `mise run data:prepare`（内部调用 `tools/pobr-pack` 与 `rules/`，来源缺失或 pin 不符即失败）编译出 schema 3 运行包与精简发行包，经 `pobr-gamedata` 进入计算；计算所需的游戏文件访问集中在 `pobr-gamedata`。完整数据不进 PoBR Git，`mise run data:check` 离线确认 `data/` 只跟踪自有文件并与 `rules/common/` 同步。缺原始游戏事实或缺翻译在 owner 仓库修复并发布，不在 PoBR 内补；PoB2 vendor 只作测试参考，PoBR 不从 vendor Lua 或本地原表再生数据。设计见[数据架构](data-architecture.md)，现状见[数据现状](data-status.md)，命令见[数据管线](../pipeline/README.md)，换数据与发版步骤见 [RELEASING.md](../RELEASING.md)。
+**数据管线**：游戏事实与语言包只来自 RePoE（`facts/<patch>-<n>`）与翻译库（`locale/<patch>-<n>`）的不可变 Release，按唯一数据锁 `pipeline/data.lock.json`（`pobr-data-lock/v3`）由 `mise run data:prepare`（内部调用 `tools/pobr-pack` 与 `rules/`，来源缺失或输入 pin 不符即失败，并写出受 `lock_sha256` 与 `compiler_inputs_sha256` 保护的 `generated/prepared-receipt.json`）编译出 schema 3 运行包与精简发行包，经 `pobr-gamedata` 进入计算；计算所需的游戏文件访问集中在 `pobr-gamedata`。完整数据不进 PoBR Git，`mise run data:check` 离线确认 `data/` 只跟踪自有文件并与 `rules/common/` 同步。缺原始游戏事实或缺翻译在 owner 仓库修复并发布，不在 PoBR 内补；PoB2 vendor 只作测试参考，PoBR 不从 vendor Lua 或本地原表再生数据。设计见[数据架构](data-architecture.md)，现状见[数据现状](data-status.md)，命令见[数据管线](../pipeline/README.md)，换数据与发版步骤见 [RELEASING.md](../RELEASING.md)。
 
 ## 运行时数据与会话
 

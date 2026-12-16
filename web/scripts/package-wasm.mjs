@@ -97,7 +97,20 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
     }
     cpSync(join(root, '.agents/skills/use-pobr-wasm'), join(stage, 'skills/use-pobr-wasm'), { recursive: true });
     const commit = build.commit;
-    const manifest = { packageVersion: pkg.version, schemaVersion, dataVersion: version, commit, build,
+    const snapshotManifest = JSON.parse(dataFiles['manifest.json']);
+    const runtimeHashes = Object.fromEntries(
+      Object.keys(dataFiles)
+        .filter(file => file !== 'manifest.json')
+        .sort()
+        .map(file => [file, sha256(Buffer.from(dataFiles[file], 'utf8'))]),
+    );
+    const dataRuntimeIdentity = sha256(Buffer.from(
+      JSON.stringify(['pobr-data-pack-v1', snapshotManifest.schema_version ?? null, version, runtimeHashes]),
+      'utf8',
+    ));
+    const dataManifestSha256 = sha256(Buffer.from(dataFiles['manifest.json'], 'utf8'));
+    const manifest = { packageVersion: pkg.version, schemaVersion, dataVersion: version,
+      dataRuntimeIdentity, dataManifestSha256, commit, build,
       target: 'web', dataFileCount: dataManifest.files.length,
       files: [...runtime, { name: 'pobr-data.json.gz', bytes: compressedData.length,
         uncompressedBytes: data.length, sha256: sha256(compressedData) }] };

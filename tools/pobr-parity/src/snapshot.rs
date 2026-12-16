@@ -194,15 +194,145 @@ fn write_migration_snapshot(
     write_new_json(path, snapshot)
 }
 
-fn lock_identity(lock_path: &Path) -> Result<String, String> {
+const PREPARED_RECEIPT_SCHEMA: &str = "pobr-prepared-data/v1";
+const PREPARED_RECEIPT_REL: &str = "generated/prepared-receipt.json";
+const COMPILER_INPUTS_TAG: &str = "pobr-v3-inputs-v1";
+
+fn walk_matching_files(
+    root: &Path,
+    dir: &Path,
+    suffix: &str,
+    hashes: &mut BTreeMap<String, String>,
+) -> Result<usize, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
+    let mut children: Vec<PathBuf> = entries
+        .map(|entry| entry.map(|item| item.path()))
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("read {}: {e}", dir.display()))?;
+    children.sort();
+    let mut count = 0usize;
+    for path in children {
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("stat {}: {e}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!("symlink in v3 compiler inputs: {}", path.display()));
+        }
+        if meta.is_dir() {
+            count += walk_matching_files(root, &path, suffix, hashes)?;
+        } else if meta.is_file()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(suffix))
+        {
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|e| format!("strip prefix {}: {e}", path.display()))?
+                .to_str()
+                .ok_or_else(|| format!("non-UTF-8 path: {}", path.display()))?
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            let bytes =
+                std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            hashes.insert(rel, pobr_gamedata::sha256_hex(&bytes));
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn compiler_inputs_sha256(repo_root: &Path) -> Result<String, String> {
+    let mut hashes = BTreeMap::new();
+    for rel in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "tools/pobr-pack/Cargo.toml",
+        "crates/pobr-data/Cargo.toml",
+        "data/overlay-common/local_mods.json",
+        "data/overlay-common/special_mods.json",
+    ] {
+        let path = repo_root.join(rel);
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("missing v3 compiler input {rel}: {e}"))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(format!("invalid v3 compiler input {rel}"));
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {rel}: {e}"))?;
+        hashes.insert(rel.to_owned(), pobr_gamedata::sha256_hex(&bytes));
+    }
+    for (rel_dir, suffix) in [
+        ("rules", ".json"),
+        ("tools/pobr-pack/src", ".rs"),
+        ("crates/pobr-data/src", ".rs"),
+    ] {
+        let dir = repo_root.join(rel_dir);
+        let count = walk_matching_files(repo_root, &dir, suffix, &mut hashes)?;
+        if count == 0 {
+            return Err(format!("empty v3 compiler input directory: {rel_dir}"));
+        }
+    }
+    let encoded = serde_json::to_vec(&(COMPILER_INPUTS_TAG, hashes))
+        .map_err(|e| format!("encode v3 compiler inputs: {e}"))?;
+    Ok(pobr_gamedata::sha256_hex(&encoded))
+}
+
+fn lock_identity(lock_path: &Path, data_dir: &Path, repo_root: &Path) -> Result<String, String> {
     let bytes =
         std::fs::read(lock_path).map_err(|e| format!("read {}: {e}", lock_path.display()))?;
     let lock: Value = serde_json::from_slice(&bytes)
         .map_err(|e| format!("parse {}: {e}", lock_path.display()))?;
-    lock["runtime_identity"]
+    if let Some(identity) = lock["runtime_identity"].as_str() {
+        return Ok(identity.to_owned());
+    }
+    if lock["schema"].as_str() != Some("pobr-data-lock/v3") {
+        return Err(format!(
+            "missing runtime_identity in {}",
+            lock_path.display()
+        ));
+    }
+    let version = lock["target"]["game_patch"]
+        .as_str()
+        .ok_or_else(|| format!("missing target.game_patch in {}", lock_path.display()))?;
+    let receipt_path = data_dir.join(PREPARED_RECEIPT_REL);
+    let receipt_bytes = std::fs::read(&receipt_path).map_err(|e| {
+        format!(
+            "missing v3 prepared data receipt ({}): {e}; run `mise run data:prepare`",
+            receipt_path.display()
+        )
+    })?;
+    let receipt: Value = serde_json::from_slice(&receipt_bytes)
+        .map_err(|e| format!("parse {}: {e}", receipt_path.display()))?;
+    if receipt["schema"].as_str() != Some(PREPARED_RECEIPT_SCHEMA) {
+        return Err("invalid v3 prepared data receipt schema; run `mise run data:prepare`".into());
+    }
+    if receipt["data_version"].as_str() != Some(version) {
+        return Err(
+            "prepared data receipt version differs from active lock; run `mise run data:prepare`"
+                .into(),
+        );
+    }
+    let expected_lock_sha = pobr_gamedata::sha256_hex(&bytes);
+    if receipt["lock_sha256"].as_str() != Some(expected_lock_sha.as_str()) {
+        return Err(
+            "prepared data is stale relative to pipeline/data.lock.json; run `mise run data:prepare`"
+                .into(),
+        );
+    }
+    let expected_inputs = compiler_inputs_sha256(repo_root)?;
+    if receipt["compiler_inputs_sha256"].as_str() != Some(expected_inputs.as_str()) {
+        return Err(
+            "prepared data is stale relative to rules/ or pobr-pack; run `mise run data:prepare`"
+                .into(),
+        );
+    }
+    receipt["runtime_identity"]
         .as_str()
         .map(ToOwned::to_owned)
-        .ok_or_else(|| format!("missing runtime_identity in {}", lock_path.display()))
+        .ok_or_else(|| {
+            format!(
+                "missing runtime_identity in {}; run `mise run data:prepare`",
+                receipt_path.display()
+            )
+        })
 }
 
 fn number(value: f64) -> String {
@@ -836,7 +966,7 @@ pub fn run_snapshot(
         return Err("missing snapshot; record the old lock before bumping".into());
     }
 
-    let identity = lock_identity(&lock_path)?;
+    let identity = lock_identity(&lock_path, &pobr_gamedata::current_data_dir(), &repo)?;
     let (after, build_refs) = capture_with_refs(&repo, identity)?;
     let empty = Snapshot {
         builds: BTreeMap::new(),

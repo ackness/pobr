@@ -19,12 +19,14 @@ def stage_tunnel_inputs(stage):
     # Work from verified runtime bytes, and read static files and reference
     # builds from Git so old generated files cannot become public assets.
     sys.path.insert(0, str(ROOT))
-    from pipeline.runtime.data_bundle import data_inputs
+    from pipeline.runtime import active_data
 
-    lock = json.loads((ROOT / "pipeline/data.lock.json").read_bytes())
-    files, identity = data_inputs(ROOT / "data", lock["target"]["game_patch"])
-    if identity != lock["runtime_identity"]:
-        raise Stop("prepared data differs from the data lock; run `mise run data:prepare`")
+    try:
+        files, _, _ = active_data.verify_installed_data(
+            ROOT / "data", ROOT / "pipeline/data.lock.json", root=ROOT,
+        )
+    except (OSError, ValueError) as exc:
+        raise Stop(f"{exc}") from exc
     for name, content in files.items():
         path = stage / name
         path.parent.mkdir(parents=True, exist_ok=True)

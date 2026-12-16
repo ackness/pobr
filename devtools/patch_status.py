@@ -418,7 +418,37 @@ def master_ci_evidence(sources, sha):
     return aggregate(observations, "No verified Full gate for remote master in the inspected workflows")
 
 
-def site_evidence(sources, base, lock):
+def release_runtime_identity(sources, tag, lock):
+    """Return the expected runtime identity for an application release tag.
+
+    v2 and historical pinned-v3 locks carry `runtime_identity` directly.
+    Input-only v3 locks derive runtime outputs at build time, so the immutable
+    release's `SHA256SUMS`-verified `wasm-size.json` carries `dataRuntimeIdentity`.
+    """
+    if not lock:
+        return None
+    if lock.get("runtime_identity"):
+        return lock["runtime_identity"]
+    if not tag:
+        return None
+    try:
+        sums = imports.parse_sums(sources.metadata("pobr", tag, "SHA256SUMS"))
+        expected_sha = sums.get("wasm-size.json")
+        if not expected_sha:
+            return None
+        size_raw = sources.metadata("pobr", tag, "wasm-size.json")
+        if data_bundle.sha256(size_raw) != expected_sha:
+            raise ValueError(f"Release {tag} wasm-size.json does not match SHA256SUMS")
+        doc = json_object(size_raw)
+        identity = doc.get("dataRuntimeIdentity")
+        if isinstance(identity, str) and v3_lock.HEX64_RE.fullmatch(identity):
+            return identity
+    except (Unavailable, OSError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
+def site_evidence(sources, base, lock, *, expected_runtime_identity=None):
     try:
         manifest = sources.site(base)
         version, files, digests = (manifest.get(key) for key in ("version", "files", "digests"))
@@ -437,7 +467,12 @@ def site_evidence(sources, base, lock):
                     "app_version": None}
         if not lock:
             return record("unknown", "Site manifest observed, but release-tag lock is unavailable", **evidence)
-        if version != lock["target"]["game_patch"] or identity != lock["runtime_identity"]:
+        if version != lock["target"]["game_patch"]:
+            return record("blocked", "Served manifest version differs from the release-tag lock", **evidence)
+        expected = expected_runtime_identity if expected_runtime_identity is not None else lock.get("runtime_identity")
+        if not expected:
+            return record("unknown", "Served manifest version matches tag lock, but release runtime identity is unavailable", **evidence)
+        if identity != expected:
             return record("blocked", "Served manifest identity differs from the release-tag lock", **evidence)
         return record("observed", "Served data manifest matches tag lock; app version and payload bytes not verified", **evidence)
     except (Unavailable, OSError, ValueError, KeyError, TypeError) as error:
@@ -590,7 +625,7 @@ def make_report(paths, patch=None, sources=None):
         adoption = record(
             "pending", "Remote master has not adopted the selected package pair", commit=main_sha,
             target=main_lock["target"], inputs=main_lock["inputs"],
-            runtime_identity=main_lock["runtime_identity"], release_id=main_lock["release_id"])
+            runtime_identity=main_lock.get("runtime_identity"), release_id=main_lock.get("release_id"))
     else:
         adoption = record(
             "pending", "Remote master has not adopted the selected package pair", commit=main_sha,
@@ -664,6 +699,7 @@ def make_report(paths, patch=None, sources=None):
     app_lock, app_error = safely(read_lock, paths["pobr"], app_sha) if app_sha else (None, "No stable application tag available")
     app = record("unknown", app_error, tag=app_tag, commit=app_sha)
     release_run = None
+    app_runtime_identity = release_runtime_identity(sources, app_tag, app_lock) if app_lock else None
     if app_lock:
         proof, release_run = ci_evidence(sources, "pobr", "release.yml", app_sha, app_tag)
         try:
@@ -682,7 +718,7 @@ def make_report(paths, patch=None, sources=None):
                          "Selected adoption evidence unavailable; application lock comparison is unknown" if pair_unknown else
                          "Highest stable tag does not carry the selected adopted lock",
                          tag=app_tag, commit=app_sha, url=release.get("url"), published_at=release.get("publishedAt"),
-                         runtime_identity=app_lock["runtime_identity"], ci=proof,
+                         runtime_identity=app_runtime_identity, ci=proof,
                          assets_checked="required names and uploaded state only; asset bytes/digests not verified")
         except (Unavailable, OSError, ValueError, KeyError, TypeError) as error:
             app = record("unknown", str(error), tag=app_tag, commit=app_sha, ci=proof)
@@ -707,7 +743,7 @@ def make_report(paths, patch=None, sources=None):
         deployment["detail"] = ("Selected adoption comparison unavailable; latest-app deployment observed separately"
                                 if comparison_unknown else "Deployment evidence is for the latest app, not the selected adopted package pair")
     stage("deployment", deployment, "Inspect the exact-tag release workflow's deployment step, not just its aggregate conclusion")
-    sites = [site_evidence(sources, base, app_lock) for base in SITES]
+    sites = [site_evidence(sources, base, app_lock, expected_runtime_identity=app_runtime_identity) for base in SITES]
     site_summary = aggregate(sites, "Live manifest comparison only; no app-version endpoint or browser/strict-audit verification")
     if not selected_lock and site_summary["state"] == "ready":
         site_summary["state"] = "unknown" if comparison_unknown else "pending"

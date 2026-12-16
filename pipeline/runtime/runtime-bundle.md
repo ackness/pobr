@@ -119,8 +119,8 @@ mise run data:pack build --out .cache/runtime-pack     # 从已准备的 owner �
 mise run data:pack verify --pack .cache/runtime-pack/player
 ```
 
-`build` 逐项校验已安装快照的 schema-3 清单摘要，确认其运行身份等于数据锁，再投影成三块；
-锁中记录了 `release_id` 时结果必须一致（`--expected-id` 可另行指定）。
+`build` 逐项校验已安装快照的 schema-3 清单摘要，确认其运行身份匹配数据锁或 v3 `prepared-receipt.json`（含 `lock_sha256` 与 `compiler_inputs_sha256`），再投影成三块；
+结果必须与锁记录的 `release_id`、v3 编译回执或显式 `--expected-id` 一致。
 它不重跑任何领域生产或显示生成：这些字节已在 owner 发布中，PoBR 只负责打包。
 数据锁固定 game 与 language 两个 owner 的 Release 附件（仓库、tag、附件名）及其字节数与 SHA-256。
 

@@ -523,6 +523,28 @@ class PatchStatusTests(unittest.TestCase):
         })
         self.assertEqual(self.stage("adoption", self.report(patch_v3))["state"], "pending")
 
+        # Input-only v3 lock (no output pins) verifies sites via Release SHA256SUMS + wasm-size.json.
+        locale_receipt["inputs"]["facts"]["sha256"] = pin(facts_bytes)["sha256"]
+        self.sources.asset_release("locale", locale_tag, {
+            locale_asset: locale_bytes, "receipt.json": encoded(locale_receipt),
+        })
+        v3_input_only = {k: v for k, v in v3_active.items() if k not in status.v3_lock.ADOPTION_PINS}
+        self.write("pobr", "pipeline/data.lock.json", encoded(v3_input_only))
+        size_bytes = encoded({"packageVersion": "0.0.52", "dataVersion": patch_v3, "dataRuntimeIdentity": identity})
+        sums_bytes = f"{status.data_bundle.sha256(size_bytes)}  wasm-size.json\n".encode()
+        self.sources.bytes[("pobr", "v0.0.52", "SHA256SUMS")] = sums_bytes
+        self.sources.bytes[("pobr", "v0.0.52", "wasm-size.json")] = size_bytes
+        report_io = self.report(patch_v3)
+        self.assertIsNone(report_io["first_incomplete"])
+        self.assertEqual(self.stage("release", report_io)["runtime_identity"], identity)
+        self.assertEqual(self.stage("sites", report_io)["state"], "ready")
+
+        # Tampered wasm-size.json fails SHA256SUMS verification -> sites cannot claim match.
+        self.sources.bytes[("pobr", "v0.0.52", "wasm-size.json")] = encoded(
+            {"packageVersion": "0.0.52", "dataVersion": patch_v3, "dataRuntimeIdentity": "0" * 64}
+        )
+        self.assertEqual(self.stage("sites", self.report(patch_v3))["state"], "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()

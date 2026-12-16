@@ -52,8 +52,8 @@ facts 包与语言包的序号各自递增，`<n>` 与 `<m>` 不必相同。
 - `patch:sync --lock pipeline/data.lock.v3.json --fetch --strict --verify-display --verify-l2` 在 `.cache/` 下隔离重建完整快照、
   精简 Web pack 与 `configGameRelevance.json`，并写入 `build-receipt.json`（含严格显示审计与 L2 报告）。
 - `mise run data:adopt <replay-dir>` 核对回放锁与跟踪的 `pipeline/data.lock.v3.json` 一致、拒绝补丁或 owner 序号降级、
-  要求 `display_audit` 通过且 L2 为零数值差异，保留独立的 `test_fixtures` pin，然后原子写入
-  `pipeline/data.lock.json`（带 `snapshot_manifest`、`runtime_identity`、`release_id` 三个输出 pin）、`data/CURRENT` 与 `web/src/lib/configGameRelevance.json`。
+  要求 `display_audit` 通过且 L2 为零数值差异，验证回放产物中的 `snapshot_manifest`、`runtime_identity` 与 `release_id`，保留独立的 `test_fixtures` pin，然后原子写入
+  纯输入 v3 `pipeline/data.lock.json`、`data/CURRENT` 与 `web/src/lib/configGameRelevance.json`（不在锁中提交派生输出 pin；改为输出到终端与 PR 说明留痕）。
   若出现非零 L2 数值变化，`data:adopt` 会拒绝自动晋升，需先按下方 L2 规则逐行归因后再迁移。
 - `data:adopt` 不提交、不推送，也不开 PR；历史 `pobr-data-lock/v2` 锁仍保留 `mise run data:bump`（对 v3 锁会明确拒绝并指向 `data:adopt`）。
 
@@ -92,8 +92,8 @@ mise run ci-status --branch chore/data-adopt-<patch>-<n>
 ```
 
 - 生产锁 PR 自动运行完整 CI 和浏览器冒烟，其中包含 [data-bump-smoke.spec.ts](web/e2e/data-bump-smoke.spec.ts)。核对运行的 head SHA 与结果。
-- 审阅身份差异：两个输入 Release 的 tag 与 SHA-256 与审阅锁一致，`snapshot_manifest`、`runtime_identity`、
-  `release_id` 与严格回放收据一致；可选的 `test_fixtures` 保留原条目并带着它们发布时的 `target`。
+- 审阅身份差异：两个输入 Release 的 tag 与 SHA-256 与审阅锁一致，回放收据与 Full CI 摘要中的 `snapshot_manifest`、`runtime_identity`、
+  `release_id` 一致；可选的 `test_fixtures` 保留原条目并带着它们发布时的 `target`。
 - PR gate 与完整 CI 都在当前 head 上通过后，用 merge commit 合并（用 `gh pr checks <N>` 核对 `PR gate`，用 `mise run ci-status --branch <分支>` 或 `gh run view <run-id>` 核对当前 head 上的 `Full gate`）。
   master 只在缺少同一合并树的完整验证时补跑。要上线，按 §4 发版。
 

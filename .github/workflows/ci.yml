@@ -49,6 +49,7 @@ jobs:
     name: Compile the pinned snapshot once
     outputs:
       bundle_id: ${{ steps.snapshot.outputs.bundle_id }}
+      release_id: ${{ steps.snapshot.outputs.release_id }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -296,9 +297,13 @@ jobs:
           bundle_id: ${{ needs.prepare.outputs.bundle_id }}
       # The owner snapshot already holds every runtime file; PoBR only packages it.
       - name: Assemble the compact release from the prepared owner snapshot
+        env:
+          EXPECTED_RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
         run: |
           mkdir -p .cache
-          python3 -m pipeline.runtime.runtime_pack build --data data --out .cache/ci-runtime-pack \
+          extra=()
+          if [ -n "$EXPECTED_RELEASE_ID" ]; then extra=(--expected-id "$EXPECTED_RELEASE_ID"); fi
+          python3 -m pipeline.runtime.runtime_pack build --data data --out .cache/ci-runtime-pack "${extra[@]}" \
             > .cache/runtime-pack-status.json
       - uses: actions/download-artifact@v8.0.2
         with:

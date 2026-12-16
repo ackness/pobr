@@ -37,8 +37,11 @@ def adoption_lock(previous, reviewed, receipt, *, baseline_snapshot=None):
         entry = reviewed['inputs'][key] if key != 'compat_seed' else reviewed[key]
         require(all(receipt['inputs'][key][k] == entry[k] for k in ('bytes', 'sha256')), f"Different reviewed {key}")
     full = receipt['outputs']['full_snapshot']
-    doc = {**copy.deepcopy(reviewed), 'snapshot_manifest': copy.deepcopy(full['manifest']),
-           'runtime_identity': full['runtime_identity'], 'release_id': receipt['outputs']['web_pack']['release_id']}
+    validate_pin(full['manifest'])
+    for key, value in (('runtime_identity', full['runtime_identity']),
+                       ('release_id', receipt['outputs']['web_pack']['release_id'])):
+        require(isinstance(value, str) and v3_lock.HEX64_RE.fullmatch(value), f"Invalid replay {key}")
+    doc = copy.deepcopy(reviewed)
     if 'test_fixtures' in previous:
         require(reviewed.get('test_fixtures', previous['test_fixtures']) == previous['test_fixtures'],
                 "Patch adoption must not replace the independent fixture pin")
@@ -65,9 +68,11 @@ def main():
     require(originals[1] == (old['target']['game_patch'] + '\n').encode(), 'Active lock disagrees with CURRENT')
     doc = adoption_lock(old, reviewed, receipt, baseline_snapshot=baseline_pin)
     version = reviewed['target']['game_patch']
-    pinned(regular(run / 'data' / version / 'manifest.json'), doc['snapshot_manifest'])
-    require(bundle.data_inputs(run / 'data', version)[1] == doc['runtime_identity'], 'Replay snapshot changed')
-    runtime_pack.read_release(run / 'web-pack', doc['release_id'])
+    full = receipt['outputs']['full_snapshot']
+    release_id = receipt['outputs']['web_pack']['release_id']
+    pinned(regular(run / 'data' / version / 'manifest.json'), full['manifest'])
+    require(bundle.data_inputs(run / 'data', version)[1] == full['runtime_identity'], 'Replay snapshot changed')
+    runtime_pack.read_release(run / 'web-pack', release_id)
     relevance = pinned(regular(run / 'configGameRelevance.json'), receipt['outputs']['config_relevance'])
     new = [encoded(doc), (version + '\n').encode(), relevance]
     with data_snapshot.workspace_lock(ROOT):
@@ -84,7 +89,11 @@ def main():
             for i in reversed(changed):
                 replace_atomically(paths[i], originals[i])
             raise
-    print(f'Prepared tracked adoption for {version}; run data:prepare and data:accept before submitting.')
+    print(f'Prepared tracked adoption for {version} '
+          f'(manifest={full["manifest"]["sha256"][:12]}, '
+          f'runtime_identity={full["runtime_identity"][:12]}, '
+          f'release_id={release_id[:12]}); '
+          'run data:prepare and data:accept before submitting.')
 
 
 if __name__ == '__main__':

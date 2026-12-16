@@ -85,6 +85,20 @@ test('archive preserves complete data, bindings and skill; hashes and size arith
     '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022', 'api-types.ts'],
   { cwd: packageRoot, stdio: 'pipe' });
   assert.equal(report.totals.wasmJsCompressedDataBytes, report.files.reduce((sum, file) => sum + file.bytes, 0));
+  const expectedRuntimeHashes = Object.fromEntries(
+    Object.entries(data.files)
+      .filter(([name]) => name !== 'manifest.json')
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, text]) => [name, createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')]),
+  );
+  const expectedIdentity = createHash('sha256')
+    .update(Buffer.from(JSON.stringify(['pobr-data-pack-v1', 2, '1.2.3', expectedRuntimeHashes]), 'utf8'))
+    .digest('hex');
+  assert.equal(report.dataRuntimeIdentity, expectedIdentity);
+  assert.equal(
+    report.dataManifestSha256,
+    createHash('sha256').update(Buffer.from(data.files['manifest.json'], 'utf8')).digest('hex'),
+  );
   for (const line of readFileSync(join(root, '.cache/wasm-release/SHA256SUMS'), 'utf8').trim().split('\n')) {
     const [expected, name] = line.split('  ');
     assert.equal(createHash('sha256').update(readFileSync(join(root, '.cache/wasm-release', name))).digest('hex'), expected);

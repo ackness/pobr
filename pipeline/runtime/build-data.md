@@ -18,9 +18,15 @@ replaces `CURRENT` and is a byte-bound comparison input rather than newly
 certified official source data. The compact release is packaged separately from
 the prepared snapshot.
 
-[`pipeline/data.lock.json`](../data.lock.json) is the only data declaration. It
-fixes the target, locale, snapshot manifest bytes/SHA, full runtime identity, the
-compact `release_id`, and each owner artifact's source and exact bytes/SHA.
+[`pipeline/data.lock.json`](../data.lock.json) is the only data declaration.
+Under `pobr-data-lock/v3`, it pins only the immutable external inputs (target,
+locale, owner Release assets `inputs.facts` and `inputs.locale`, immutable
+`compat_seed`, and optional `test_fixtures`); compiled outputs (`snapshot_manifest`,
+`runtime_identity`, compact `release_id`) are derived reproducibly from those
+inputs plus tracked `rules/` and `tools/pobr-pack/`, verified by `data:prepare`
+and recorded in the ignored `data/<patch>/generated/prepared-receipt.json`
+(bound by `lock_sha256` and `compiler_inputs_sha256`). Historical v2 locks and
+pinned v3 locks that still carry explicit output pins remain accepted and enforced.
 A source is either a GitHub Release asset (`repository`, `tag`, `asset`;
 downloaded from `https://github.com/<repository>/releases/download/<tag>/<asset>`,
 or through `gh release download` with `POBR_RELEASE_TRANSPORT=gh`) or, for an

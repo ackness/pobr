@@ -271,15 +271,25 @@ class Inputs:
             raise Stop("the Playwright Chromium for the locked version is not installed: run `mise run setup:e2e`")
 
     def data_key(self):
-        lock = (self.root / planner.DATA_LOCK).read_bytes()
-        version = json.loads(lock)["target"]["game_patch"]
+        lock_bytes = (self.root / planner.DATA_LOCK).read_bytes()
+        lock = json.loads(lock_bytes)
+        version = lock["target"]["game_patch"]
         current = self.root / "data/CURRENT"
         manifest = self.root / f"data/{version}/manifest.json"
         if not current.is_file() or current.read_text().strip() != version or not manifest.is_file():
             return None
-        return sha256(json.dumps([sha256(lock), sha256(manifest.read_bytes()),
-                                  tree_digest(self.root, ["data/overlay-common", f"data/{version}/patch"]),
-                                  tree_digest(self.web, ["scripts/sync-data.mjs"])]).encode())
+        parts = [sha256(lock_bytes), sha256(manifest.read_bytes()),
+                 tree_digest(self.root, ["data/overlay-common", f"data/{version}/patch"]),
+                 tree_digest(self.web, ["scripts/sync-data.mjs"])]
+        if lock.get("schema") == "pobr-data-lock/v3":
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            from pipeline.runtime import v3_lock
+            try:
+                parts.append(v3_lock.compiler_inputs_sha256(self.root))
+            except (OSError, ValueError):
+                return None
+        return sha256(json.dumps(parts).encode())
 
     def install_locked_data(self):
         # The pinned install verifies every byte against the lock; offline it only reuses verified downloads.
