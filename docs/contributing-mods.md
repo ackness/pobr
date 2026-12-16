@@ -51,8 +51,8 @@ PoBR 把 `35% increased Fire Damage` 这样的文本解析成 `Modifier`，再�
 版本目录随 RePoE owner 包导入，修改其中的文件属于 owner 仓库；PoBR 的修正放在共享文件。
 设计背景见[版本升级记录的 P1-3](version-bump-architecture.md#p1-3-version-independent-curated-overlay-dataoverlay-common)。
 
-共享目录还包含 `buff_definitions.json`、`high_precision_mods.json`、`local_mods.json`、
-`vendor_name_aliases.json` 等人工数据。`buff_definitions` 与特殊规则一样按 `id` 合并；
+共享目录还包含 `buff_definitions.json`、`high_precision_mods.json` 和 `local_mods.json` 等人工数据。
+`buff_definitions` 与特殊规则一样按 `id` 合并；
 `high_precision_mods` 和 `local_mods` 则优先使用版本目录文件，缺失时才用共享文件，
 不会逐字段混合。非版本专用的修改应放在共享文件。
 其他 overlay（基底修正、传奇、宝石效果、诅咒、stat 描述等）使用 `pobr-data` 中各自的格式，

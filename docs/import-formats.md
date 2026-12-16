@@ -65,7 +65,7 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
   例如 Coming Calamity 授予的版本不会挤掉普通 Herald of Ice。同名仍有歧义时
   （如各武器的默认攻击），导入器报告 `Unknown or ambiguous gem`。
 - `PassiveJewel_<n>` 的 `n` 是游戏 `PassiveJewelSlots` 表的行号，不是插槽顺序或节点号。
-  该行经 `Slot` 指向天赋节点；映射优先读取活动版本 `overlay/passive_jewel_slots.json`（缺失时回退 `rules/common/passive_jewel_slots.json` 经 `data:prepare` 安装的 `data/overlay-common/passive_jewel_slots.json`）。
+  该行经 `Slot` 指向天赋节点；映射读取活动版本 `overlay/passive_jewel_slots.json`。
   找不到有效插槽时报告问题，不放入该珠宝。
 - 羁绊（`Bonded`）符文行依赖特定职业，导入器不应用，并在笔记中说明。
 - 任务奖励按文本读取；`N Broken Boss Faces` 是进度计数，标为未建模，不作为普通词条。

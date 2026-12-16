@@ -207,7 +207,7 @@ WeGame 在 `crates/pobr-build/src/wegame.rs` 统一平台写法，不能统一�
 简中宝石按“名、是否辅助”查找；普通宝石优先同名的 item_granted_skills／Unique 变体，
 仍有歧义报 `Unknown or ambiguous gem`。等级／品质读开头数字，如 `20(最高等级)`。
 `PassiveJewel_<n>` 指游戏 PassiveJewelSlots 行号，该行 Slot 对应 PassiveSkills.Id。
-手工映射在 `rules/common/passive_jewel_slots.json`（及 `rules/engine/overlay/passive_jewel_slots.json`，由 `data:prepare` 安装到 `data/overlay-common/passive_jewel_slots.json`），带导出哈希；曾用真实分享核对行 4、5、12、17。
+手工映射在 `rules/engine/overlay/passive_jewel_slots.json`（编译至活动版本 `overlay/passive_jewel_slots.json`），带导出哈希；曾用真实分享核对行 4、5、12、17。
 adapter 读到原表后应改为生成。WeGame 不提供主技能、授予来源或技能组绑定，必须提示。
 详见[格式差异](import-formats.md)和 [WeGame 部署与限制](wegame-import.md)。
 

@@ -1,12 +1,12 @@
-//! Game-sourced boss poise percentages, with a shared curated fallback file.
+//! Game-sourced boss poise percentages (`overlay/boss_poise_thresholds.json`).
 
 use pobr_data::catalog::boss_poise_thresholds::BossPoiseThresholdsDef;
 
 use crate::{GameData, LoadError};
 
 impl GameData {
-    /// Loads the version's overlay first, then `overlay-common/`.
+    /// Loads boss poise thresholds from the version's `overlay/` layer only.
     pub fn boss_poise_thresholds(&self) -> Result<BossPoiseThresholdsDef, LoadError> {
-        self.load_overlay_or_common("boss_poise_thresholds.json")
+        self.load_json_at(self.overlay_path("boss_poise_thresholds.json"))
     }
 }

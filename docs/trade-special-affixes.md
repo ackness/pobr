@@ -62,4 +62,4 @@ mise run data:prepare
 mise run web test src/lib/tradeCatalog.test.ts src/lib/equipmentScore.test.ts src/lib/tradeOptimizer.test.ts
 ```
 
-`trade_catalog.json`（来自固定 `compat_seed`）与 `trade_stat_map.json`（`rules/engine/overlay/trade_stat_map.json`）是从固定 PoB2 转换的兼容数据；其文本／交易 hash 关联尚未从客户端事实再生。投影产出的 `trade_crafting_sources.json` 不证明 catalog 已消费全部制作事实。完整数据只留在独立来源仓库或临时构建／测试目录。
+`trade_catalog.json`（来自固定 `compat_seed`）是从固定 PoB2 转换的兼容数据；其文本／交易 hash 关联尚未从客户端事实再生。投影产出的 `trade_crafting_sources.json` 不证明 catalog 已消费全部制作事实。完整数据只留在独立来源仓库或临时构建／测试目录。

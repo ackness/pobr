@@ -206,42 +206,6 @@
       "file": "jewel_radii.json",
       "source_id": "PassiveTreeJewelDistanceMultiplier",
       "target_pointer": "/distance_multiplier"
-    },
-    {
-      "additional_divisors": [],
-      "file": "non_damaging_ailments.json",
-      "source_id": "ChillMaxEffect",
-      "target_pointer": "/ailments/Chill/max"
-    },
-    {
-      "additional_divisors": [],
-      "file": "non_damaging_ailments.json",
-      "source_id": "BaseChillDuration",
-      "target_pointer": "/ailments/Chill/duration"
-    },
-    {
-      "additional_divisors": [],
-      "file": "non_damaging_ailments.json",
-      "source_id": "FreezeDuration",
-      "target_pointer": "/ailments/Freeze/duration"
-    },
-    {
-      "additional_divisors": [],
-      "file": "non_damaging_ailments.json",
-      "source_id": "BaseShockMagnitude",
-      "target_pointer": "/ailments/Shock/default"
-    },
-    {
-      "additional_divisors": [],
-      "file": "non_damaging_ailments.json",
-      "source_id": "BaseShockMagnitude",
-      "target_pointer": "/ailments/Shock/min"
-    },
-    {
-      "additional_divisors": [],
-      "file": "non_damaging_ailments.json",
-      "source_id": "BaseShockDuration",
-      "target_pointer": "/ailments/Shock/duration"
     }
   ],
   "normalization": "value_over_divisor_then_divide_in_order/v1",
@@ -264,12 +228,6 @@
       "relative_path": "base/jewel_radii.json",
       "schema": "jewel_radii/v1",
       "sha256": "00c1e71af6666521c2e1fc3afd7af7f5eb9cb14b1a4537dbb44e8f2de6d7d336"
-    },
-    {
-      "file": "non_damaging_ailments.json",
-      "relative_path": "base/non_damaging_ailments.json",
-      "schema": "non_damaging_ailments/v1",
-      "sha256": "8a15a0840b02f76b5b3dbad8474f438e2611252582d2b57a747ec065e0da1291"
     }
   ],
   "source_snapshot": {
@@ -278,5 +236,5 @@
     "sha256": "bfd31a4607da98af53b139ed101f31a67a3122e4520434fd2e3fda14672fcca4",
     "snapshot_version": "0.5.5.4.2"
   },
-  "statement": "Regenerate38 declared numeric leaves from exact target GameConstants Id/Value/Divisor and existing DTO units. The original three domains and their31 bindings are unchanged; the optional non_damaging_ailments file adds six bindings, and game.base_maximum_rage (absent from the 0.5.5.4.2 file) is inserted from BaseMaximumRage. Preserve all other raw fields, unknowns, arrays, missing fields, type/scaling relationships and unowned bounds from the exact0.5.5.4.2 inputs as explicit compatibility. No new mechanism, actor law, source approval, complete-patch certification or adoption."
+  "statement": "Regenerate 32 declared numeric leaves across game_constants, character_constants, and jewel_radii from exact target GameConstants Id/Value/Divisor and existing DTO units (including game.base_maximum_rage inserted from BaseMaximumRage). Preserve all other raw fields, unknowns, arrays, missing fields, type/scaling relationships and unowned bounds from the exact 0.5.5.4.2 inputs as explicit compatibility. No new mechanism, actor law, source approval, complete-patch certification or adoption."
 }

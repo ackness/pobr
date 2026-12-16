@@ -1,6 +1,7 @@
 //! Differential comparison of special_mods against PoB2's parseMod.
 //!
-//! For every template entry in `overlay/special_mods.json`, instantiates its
+//! For every curated template entry in `special_mods.json` (common + optional
+//! version overlay), instantiates its
 //! pattern into a concrete mod line using sample numeric/enum values, and
 //! feeds the same line to both sides -- PoB2's headless `parseMod`
 //! (`tools/pob2-oracle/run-parsemod.sh`, JSONL output) and pobr's
@@ -23,7 +24,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use pobr_data::catalog::parser_rules::{SpecialModsDef, SpecialTemplateDef};
+use pobr_data::catalog::parser_rules::SpecialTemplateDef;
+use pobr_gamedata::GameData;
 use pobr_rules::parse::mod_parser::{parse_mod_engine, test_compiled_rules};
 
 fn repo_root() -> PathBuf {
@@ -66,13 +68,12 @@ fn which(cmd: &str) -> bool {
 }
 
 fn load_entries() -> Vec<SpecialTemplateDef> {
-    let path = repo_root()
-        .join("data")
-        .join(pobr_gamedata::data_version())
-        .join("overlay/special_mods.json");
-    let raw = std::fs::read_to_string(&path).expect("special_mods.json should be readable");
-    let doc: SpecialModsDef = serde_json::from_str(&raw).expect("special_mods.json should parse");
-    doc.entries
+    let dir = repo_root().join("data").join(pobr_gamedata::data_version());
+    GameData::new(&dir)
+        .special_mods()
+        .expect("special_mods.json should load")
+        .expect("special_mods.json should be present")
+        .entries
 }
 
 /// Instantiates a pattern into one concrete mod-text line (numeric slots -> 37,

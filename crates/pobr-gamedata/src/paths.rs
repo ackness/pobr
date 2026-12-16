@@ -153,4 +153,47 @@ mod tests {
         let gd = GameData::new(&dir);
         assert_eq!(gd.domain_path("stats.json"), dir.join("stats.json"));
     }
+
+    /// Version-scoped overlay domains must not fall back to `overlay-common/`.
+    #[test]
+    fn version_overlay_domains_ignore_overlay_common() {
+        let root = temp_dir("version-overlay-only");
+        let ver = root.join("1.0.0");
+        std::fs::create_dir_all(root.join("overlay-common")).unwrap();
+        std::fs::create_dir_all(ver.join("overlay")).unwrap();
+        std::fs::write(
+            root.join("overlay-common/boss_poise_thresholds.json"),
+            r#"{"boss":313,"pinnacle":1700,"uber":1700}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("overlay-common/item_granted_skills.json"),
+            r#"{"reservation_free_bases":[],"variants":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("overlay-common/passive_jewel_slots.json"),
+            r#"{"slots":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("overlay-common/totem_varieties.json"),
+            r#"{"totems":[]}"#,
+        )
+        .unwrap();
+
+        let gd = GameData::new(&ver);
+        for err in [
+            gd.boss_poise_thresholds().unwrap_err(),
+            gd.item_granted_skills().unwrap_err(),
+            gd.passive_jewel_slots().unwrap_err(),
+            gd.totem_varieties().unwrap_err(),
+        ] {
+            std::assert_matches!(
+                err,
+                crate::LoadError::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

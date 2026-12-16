@@ -10,10 +10,6 @@ pub(super) const FILES: [(&str, SchemaId); 3] = [
     ("character_constants.json", schema_id::CHARACTER_CONSTANTS),
     ("jewel_radii.json", schema_id::JEWEL_RADII),
 ];
-const OPTIONAL_FILES: [(&str, SchemaId); 1] = [(
-    "non_damaging_ailments.json",
-    schema_id::NON_DAMAGING_AILMENTS,
-)];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Policy {
@@ -72,7 +68,6 @@ impl Policy {
         for f in &self.source_files {
             let schema = FILES
                 .iter()
-                .chain(OPTIONAL_FILES.iter())
                 .find(|(name, _)| *name == f.file)
                 .map(|(_, schema)| *schema)
                 .ok_or("unknown selected constants file")?;

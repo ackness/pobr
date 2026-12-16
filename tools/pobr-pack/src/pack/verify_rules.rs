@@ -32,36 +32,27 @@ pub(crate) const EXPECTED_POLICIES: [&str; 14] = [
     "stat-set-codec.json",
 ];
 
-pub(crate) const EXPECTED_ENGINE_BASE: [&str; 4] = [
-    "base_player_mods.json",
+pub(crate) const EXPECTED_ENGINE_BASE: [&str; 3] = [
     "enemy_presets.json",
     "unarmed_data.json",
     "weapon_types.json",
 ];
 
-pub(crate) const EXPECTED_ENGINE_OVERLAY: [&str; 10] = [
+pub(crate) const EXPECTED_ENGINE_OVERLAY: [&str; 7] = [
     "catalysts.json",
     "config_options.json",
     "curse_priority.json",
     "item_granted_skills.json",
-    "mirage_configs.json",
     "mod_parser_rules.json",
     "passive_jewel_slots.json",
     "passive_jewels.json",
-    "special_mods.json",
-    "trade_stat_map.json",
 ];
 
-pub(crate) const EXPECTED_COMMON: [&str; 9] = [
-    "boss_poise_thresholds.json",
+pub(crate) const EXPECTED_COMMON: [&str; 4] = [
     "buff_definitions.json",
     "high_precision_mods.json",
-    "item_granted_skills.json",
     "local_mods.json",
-    "passive_jewel_slots.json",
     "special_mods.json",
-    "totem_varieties.json",
-    "vendor_name_aliases.json",
 ];
 
 const FORBIDDEN_POLICY_KEYS: [&str; 3] = ["game_patch", "facts_manifest_sha256", "source_audit"];
@@ -190,8 +181,8 @@ mod tests {
         let rules_dir = repo_root.join("rules");
         let summary = verify_rules_dir(&rules_dir).expect("rules/ must pass verify-rules");
         assert!(summary.contains("14 policies"));
-        assert!(summary.contains("14 engine files"));
-        assert!(summary.contains("9 common overlays"));
+        assert!(summary.contains("10 engine files"));
+        assert!(summary.contains("4 common overlays"));
         for shared in ["local_mods.json", "special_mods.json"] {
             let a = fs::read(rules_dir.join("common").join(shared)).expect(shared);
             let b = fs::read(repo_root.join("data/overlay-common").join(shared)).expect(shared);
