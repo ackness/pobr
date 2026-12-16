@@ -148,6 +148,86 @@ Has 3 Charm Slots
 }
 
 #[test]
+fn prosperos_blade_gates_both_coins_and_retains_the_imported_items() {
+    use pobr_build::api::encode::encode_build_json;
+    use pobr_build::{decode_pob_code, import_build};
+    use serde_json::json;
+
+    // has_ascendancy_assassin_contracts (1053). AssassinCoinCoalStoker1
+    // grants 10-12% all resistances and AssassinCoinPrefixFireResistance1
+    // grants 6-10% Fire Resistance (base/mods.json).
+    let data = data();
+    let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
+    let all = "+10% to all Elemental Resistances";
+    let fire = "+6% to Fire Resistance";
+    let coin = |stat| format!("Rarity: MAGIC\nProspero's Coin\nImplicits: 0\n{stat}");
+    let code = encode_build_json(
+        &json!({
+            "character": {"level": 80, "class_name": "Shadow", "ascendancy_name": "Assassin"},
+            "tree_version": "1_0", "allocated_nodes": [1053],
+            "items": [{"slot":"coin1", "text":coin(all)}, {"slot":"coin2", "text":coin(fire)}]
+        })
+        .to_string(),
+        || Ok(data),
+        || Ok(&game),
+        str::to_owned,
+    )
+    .unwrap();
+    let xml = decode_pob_code(&code).unwrap();
+    let imported = import_build(&xml).unwrap();
+    assert!(imported.report.unmodelled_slots.is_empty());
+    assert!(imported.report.skipped_items.is_empty());
+    let raw = pobr_build::xml_build::parse_raw_items_view(&xml).unwrap();
+    assert_eq!(
+        raw.equipped
+            .iter()
+            .map(|(slot, text)| (slot.as_str(), text.trim()))
+            .collect::<Vec<_>>(),
+        [
+            ("coin1", coin(all).as_str()),
+            ("coin2", coin(fire).as_str())
+        ]
+    );
+    let mut build = imported.build;
+    let run = |build: &pobr_build::Build| {
+        let diagnosis = diagnose(build, data, &Default::default()).unwrap();
+        let usage = pobr_build::usage::line_usage(&diagnosis, build, data);
+        let out = diagnosis.session.output();
+        (out.fire_resistance, out.cold_resistance, usage)
+    };
+    let (active_fire, active_cold, usage) = run(&build);
+    for text in [
+        "Unlocks: Soul Contracts",
+        "[Rarity|Unique] Bosses drop Prospero's Coins when slain",
+    ] {
+        assert_eq!(line(&usage, "node.1053", text).status, LineStatus::NoEffect);
+    }
+    let unlock = line(
+        &usage,
+        "node.1053",
+        "You can equip up to 2 Prospero's Coins",
+    );
+    assert_eq!(unlock.modifiers[0].status, ModifierStatus::Outside);
+    build.tree.allocated_nodes.clear();
+    let (locked_fire, locked_cold, locked) = run(&build);
+    assert_eq!(active_fire - locked_fire, 16.0);
+    assert_eq!(active_cold - locked_cold, 10.0);
+    for (source, text) in [("item.coin1.explicit", all), ("item.coin2.explicit", fire)] {
+        assert_eq!(line(&usage, source, text).status, LineStatus::Applied);
+        assert_eq!(line(&locked, source, text).status, LineStatus::Inactive);
+    }
+    assert_eq!(build.items.len(), 2);
+
+    // The slot and the item class must both match. Neither an empty slot
+    // nor unrelated equipment in it should supply a bonus.
+    let mut invalid =
+        parse_build(&xml.replace("Prospero's Coin\nImplicits:", "Gold Ring\nImplicits:")).unwrap();
+    assert_eq!(run(&invalid).0, locked_fire);
+    invalid.items.clear();
+    assert_eq!(run(&invalid).0, locked_fire);
+}
+
+#[test]
 fn structure_flags_report_real_passive_consumers_without_hiding_other_sources() {
     let data = data();
     for (node, skill, weapon, name, text) in [

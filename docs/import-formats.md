@@ -51,6 +51,12 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 <a id="per-field-differences-the-importer-normalises"></a>
 ## 导入器怎样处理写法差异
 
+### PoB2 金币槽
+
+分享码中 `Prospero's Coin 1`、`Prospero's Coin 2` 对应装备槽 `coin1`、`coin2`。
+导入和导出保留所选装备组里的金币原文。只有分配 Prospero's Blade（`has_ascendancy_assassin_contracts`）后，
+`AssassinCoin` 类物品的词缀才参与计算。空槽没有加成，未解锁或物品类别不符时，逐行台账说明跳过原因。
+
 <a id="wegame"></a>
 ### WeGame
 

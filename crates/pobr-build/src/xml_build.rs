@@ -1876,6 +1876,8 @@ fn slot_from_pob_name(name: &str) -> Option<EquipmentSlot> {
         // AdditionalRingSlot allocation state (PoB2 CalcSetup.lua:821).
         "Ring 3" => Some(EquipmentSlot::Ring3),
         "Belt" => Some(EquipmentSlot::Belt),
+        "Prospero's Coin 1" => Some(EquipmentSlot::Coin1),
+        "Prospero's Coin 2" => Some(EquipmentSlot::Coin2),
         _ => None,
     }
 }

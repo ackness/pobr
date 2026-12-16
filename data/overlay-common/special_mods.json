@@ -11634,6 +11634,29 @@
       ]
     },
     {
+      "id": "soul_contracts_heading_and_drops",
+      "pattern": "(?:unlocks: soul contracts|unique bosses drop prospero's coins when slain)",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "has_ascendancy_assassin_contracts (Prospero's Blade, node 1053)",
+      "source_note": "The heading and the item drop rule grant no stats. The separate equipment line unlocks two slots whose actual items supply their own modifiers.",
+      "examples": [
+        "Unlocks: Soul Contracts",
+        "Unique Bosses drop Prospero's Coins when slain"
+      ]
+    },
+    {
+      "id": "prosperos_coin_slots",
+      "pattern": "you can equip up to 2 prospero's coins",
+      "mods": [{"name": "EnableProsperosCoins", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "has_ascendancy_assassin_contracts (Prospero's Blade, node 1053), base_items.json AssassinCoin1 and AssassinCoin2",
+      "source_note": "The allocated passive unlocks both coin slots in the calculation view before equipment effects are read. Empty slots contribute nothing.",
+      "examples": ["You can equip up to 2 Prospero's Coins"]
+    },
+    {
       "id": "additional_weapon_set",
       "pattern": "^gain an additional weapon set$",
       "mods": [],

@@ -3,9 +3,6 @@ node.10371	Skills can store up to double their maximum [Glory]
 node.10371	[Banner|Banners] gain 5 [Glory] per second
 node.10414	Skills that consume [Darkness] count as consuming 8% increased amount of [Darkness]
 node.10451	-1 second to [EnergyShield|Energy Shield] [ESRecharge|Recharge Delay] when you enter [Stealth]
-node.1053	Unlocks: Soul Contracts
-node.1053	You can equip up to 2 Prospero's Coins
-node.1053	[Rarity|Unique] Bosses drop Prospero's Coins when slain
 node.10561	Grants Skill: <underline>{Navira's Fracturing}
 node.10612	Immune to [Freeze] and [Chill] while affected by an [Archon] [Buff]
 node.10694	Summon 2 additional Infernal Hounds

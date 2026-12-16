@@ -596,7 +596,7 @@ fn calculate_with_context(
 
 /// Stage 0: the build as a calculation under `options` reads it. Its lines
 /// first ([`with_extra_gem_bonuses`]), then the view of them
-/// ([`stage_build_view`]: Ring 3 gate → item-granted skills → quality).
+/// ([`stage_build_view`]: equipment gates → item-granted skills → quality).
 pub(crate) fn prepared_build_view<'a>(
     build: &'a Build,
     data: &BuildData,
@@ -1020,13 +1020,22 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
         }
     }
 
-    // Ring 3 gate (PoB2 CalcSetup.lua:821): when "+1 Ring Slot" isn't allocated on the
-    // tree (vendor's `AdditionalRingSlot` flag, ModParser.lua:3128; the Ritualist
-    // ascendancy's "Unfurled Finger"), the Ring 3 item is ignored entirely — stripped
-    // from the build view once here, so it applies consistently at every downstream
-    // consumption point (injection/gem-level scanning/text collection).
-    if let Some(gated) = gate_locked_ring3(&build, data) {
-        build = Cow::Owned(gated);
+    // Keep imported items for editing. Gate extra slots before reading any
+    // grants, gem levels or other item text from this calculation's view.
+    if build.items.contains_key(&EquipmentSlot::Ring3)
+        && !additional_ring_slot_allocated(&build, data)
+    {
+        build.to_mut().items.remove(&EquipmentSlot::Ring3);
+    }
+    for slot in [EquipmentSlot::Coin1, EquipmentSlot::Coin2] {
+        if let Some(item) = build.items.get(&slot)
+            && (!prospero_coins_unlocked(&build, data)
+                || data
+                    .base_item(&item.base.to_string())
+                    .is_none_or(|base| base.item_class != "AssassinCoin"))
+        {
+            build.to_mut().items.remove(&slot);
+        }
     }
 
     // Bonded modifiers of socketed Runes and Idols: the ones in effect become
@@ -1505,17 +1514,14 @@ pub fn main_skill_minion_in_view<'a>(
         .or_else(|| output.minions.iter().find(summoned))
 }
 
-/// Returns a calc view with the locked Ring 3 item removed; avoids cloning the Build when no gating is needed.
-fn gate_locked_ring3(build: &Build, data: &BuildData) -> Option<Build> {
-    if !build.items.contains_key(&EquipmentSlot::Ring3)
-        || additional_ring_slot_allocated(build, data)
-    {
-        return None;
-    }
-
-    let mut gated = build.clone();
-    gated.items.remove(&EquipmentSlot::Ring3);
-    Some(gated)
+/// has_ascendancy_assassin_contracts (Prospero's Blade, base/passive_tree.json).
+/// A custom modifier cannot grant the Assassin's equipment slots.
+fn prospero_coins_unlocked(build: &Build, data: &BuildData) -> bool {
+    build.tree.allocated_nodes.iter().any(|id| {
+        data.passive_nodes
+            .get(&id.0)
+            .is_some_and(|node| node.id == "AscendancyShadow1Notable5")
+    })
 }
 
 #[cfg(test)]
