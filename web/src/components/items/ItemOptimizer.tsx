@@ -131,7 +131,7 @@ export function ItemOptimizer({
               >
                 {progress
                   ? tt('opt.running')
-                  : `${tt('opt.run')}（${variantDefs.length} ${tt('opt.combos')}）`}
+                  : tt('format.parenthetical', { label: tt('opt.run'), detail: `${variantDefs.length} ${tt('opt.combos')}` })}
               </AppButton>
             </div>
           )}

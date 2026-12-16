@@ -629,13 +629,14 @@ export function SkillSets({ session, lang, catalog }: { session: BuildSession; l
         const confirmRemove = tt('sets.confirmRemove', { name: displayName });
         return (
           <span key={set.id} className="skill-set-chip">
-            {displayName}（{set.groups.length}）
+            {tt('format.parenthetical', { label: displayName, detail: set.groups.length })}
             <AppButton disabled={session.busy} onClick={async () => {
               const valid = captureAction();
               const replaced = session.socketGroups.map((group, index) => {
                 const effect = activeSkillEffects(group, catalog)[(group.main_active_skill ?? 1) - 1];
                 const names = group.gems.map(gem => gem.skill_id ? skillDisplayName(gem.skill_id, lang, catalog) : gem.name_spec || tt('skills.unresolved'));
-                return `${index + 1}. ${effect ? skillDisplayName(effect.skillId, lang, catalog) : tt(group.gems.length ? 'skills.unrecognisedActive' : 'skills.emptyGroup')}（${names.join(' · ')}）`;
+                const activeLabel = effect ? skillDisplayName(effect.skillId, lang, catalog) : tt(group.gems.length ? 'skills.unrecognisedActive' : 'skills.emptyGroup');
+                return `${index + 1}. ${tt('format.parenthetical', { label: activeLabel, detail: names.join(' · ') })}`;
               }).join('\n');
               if (await dialogs.confirm(tt('sets.confirmApply').replace('{name}', displayName).replace('{groups}', replaced || tt('skills.emptyGroup'))) && valid() && !session.busy) session.applySkillSet(set.id);
             }}>

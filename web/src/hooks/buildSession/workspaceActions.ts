@@ -13,14 +13,10 @@ import { activeWorkspaceStage, addWorkspaceBuild, appendImportedBuild, duplicate
 import { createId } from '../../lib/createId';
 import { composeNotes, splitNotes } from '../../lib/annotations';
 import { skillWeaponSet, switchWeapons } from '../../lib/weaponSets';
-import { backfillFromDecoded, backfillWorkspaceVariants, createLibraryItem, materialize, paramsFromDecoded, parseSaved, toRequest, workspaceSessions } from './serialization';
+import { backfillFromDecoded, backfillWorkspaceVariants, createLibraryItem, isCharacterLevel, materialize, paramsFromDecoded, parseSaved, toRequest, workspaceSessions } from './serialization';
 import type { SessionCore } from './core';
 import type { BuildState, ImportDestination, ImportOptions, LibraryItem, SavedSession, SkillSet } from './types';
 import type { Lang } from '../../lib/i18n';
-
-function isCharacterLevel(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100;
-}
 
 export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaselineComparison: () => void) {
   const { apply, stateRef, state, busy, setBuild, dataVersionRef, defaultStarterRef, classNames, currentTreeVersion,
