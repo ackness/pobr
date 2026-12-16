@@ -14,6 +14,7 @@ pub mod channel;
 pub mod character;
 pub mod charge_generation;
 pub mod charm_spirits;
+pub mod combat_effects;
 pub mod combo;
 pub mod conditional_hit;
 mod configured_damage;

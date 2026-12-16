@@ -766,20 +766,23 @@ pub fn base_immobilisation_consumptions(env: &Env) -> u8 {
     }
 }
 
+pub(super) fn primed_buildup_threshold(enemy: &ModDb, cfg: &CalcConfig) -> f64 {
+    if enemy.flag(cfg, "Condition:Unique") {
+        70.0
+    } else if enemy.flag(cfg, "Condition:Rare") || enemy.flag(cfg, "Condition:RareOrUnique") {
+        60.0
+    } else if enemy.flag(cfg, "Condition:Magic") {
+        50.0
+    } else {
+        40.0
+    }
+}
+
 fn pin_application_terms(env: &Env, hit_rate: f64) -> PinApplicationTerms {
     let db = &env.player.mod_db;
     let enemy = &env.enemy.mod_db;
     let cfg = hit_cfg(&env.cfg);
     let on_primed = db.flag(&cfg, "PinOnPrimed");
-    let primed_threshold = if enemy.flag(&cfg, "Condition:Unique") {
-        70.0
-    } else if enemy.flag(&cfg, "Condition:Rare") || enemy.flag(&cfg, "Condition:RareOrUnique") {
-        60.0
-    } else if enemy.flag(&cfg, "Condition:Magic") {
-        50.0
-    } else {
-        40.0
-    };
     let names = ["EnemyPinDuration"];
     let target = ["SelfPinDuration"];
     PinApplicationTerms {
@@ -788,7 +791,7 @@ fn pin_application_terms(env: &Env, hit_rate: f64) -> PinApplicationTerms {
             && !enemy.flag(&cfg, "PinImmune")
             && (on_primed || env.player.output.pin_buildup_avg > 0.0),
         on_primed,
-        primed_threshold,
+        primed_threshold: primed_buildup_threshold(enemy, &cfg),
         duration: super::ailment::AilmentDurationTerms {
             base: cfg.constants.game().pin_base_duration,
             increased: db.sum_by_name(ModType::Inc, &cfg, &names)

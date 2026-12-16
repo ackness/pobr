@@ -29,10 +29,19 @@ use crate::Modifier;
 
 use super::Env;
 
+fn enforce_cannot_sprint(env: &mut Env) {
+    if env.cfg.condition("Sprinting") && env.player.mod_db.flag(&env.cfg, "Condition:CannotSprint")
+    {
+        env.cfg
+            .set_pass_condition(super::PassCondition::Sprinting, false);
+    }
+}
+
 /// The environment-finalize dispatch entry point (the sole call site, at the
 /// start of `perform`). Stage order mirrors PoB2's perform stage tree
 /// (omitting the unimplemented Banner/Warcry/party stages); **must not be reordered**.
 pub fn env_finalize(env: &mut Env) {
+    enforce_cannot_sprint(env);
     // Stage 1 (T5): merges mod-granted keystones (including flask/buff grants, idempotent deduplication).
     merge_keystones(env);
     // Stage 2 (T3): forwards the player(+minion) db's EnemyModifier LIST into the enemy db.
@@ -63,6 +72,7 @@ pub fn env_finalize(env: &mut Env) {
     forward_enemy_modifiers(env);
     // Stage 5 (T5): a second keystone merge pass (for keystones granted by buffs/flasks).
     merge_keystones(env);
+    enforce_cannot_sprint(env);
     // Stage 6 (T2): equivalent to doActorMisc (flag → buff_definitions → mods).
     expand_misc_buffs(env);
     apply_tailwind(env);
@@ -85,6 +95,8 @@ pub fn env_finalize(env: &mut Env) {
     super::player_debuffs::apply(env);
     super::armour_break::apply_armour_break(env);
     super::armour_break::apply_fully_broken_effect(env);
+    super::combat_effects::apply_maim_on_armour_break(env);
+    super::combat_effects::apply_crushing_blow(env);
     super::crit::apply_inexorable_critical(env);
     super::configured_damage::apply(env);
     super::cadiro_arrows::apply(env);

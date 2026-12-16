@@ -641,26 +641,61 @@ pub fn assemble_enemy_damage(
     cfg: &CalcConfig,
     crit_effect: f64,
 ) -> EnemyDamageIn {
+    assemble_enemy_damage_with_luck(enemy_db, cfg, crit_effect, 0.0, false)
+}
+
+fn assemble_enemy_damage_with_luck(
+    enemy_db: &ModDb,
+    cfg: &CalcConfig,
+    crit_effect: f64,
+    unlucky_chance: f64,
+    unlucky_lightning: bool,
+) -> EnemyDamageIn {
     let mut result = EnemyDamageIn::default();
     let mut per_type = [0.0_f64; 5];
+    let mut rolled_width = [0.0_f64; 5];
     let mut base_by_type = [0.0_f64; 5];
+    let mut width_by_type = [0.0_f64; 5];
+    // Standard PoE2 monster base hit spread is 20% (MonsterTypes.DamageSpread = 20
+    // on 1,716 of 1,875 monster types, i.e. uniform [0.8, 1.2] around mean damage).
+    // Explicit EnemyDamageRollVariation overrides this (including 0 for fixed hits).
+    let variation = enemy_db
+        .override_(cfg, "EnemyDamageRollVariation")
+        .unwrap_or(20.0)
+        .clamp(0.0, 100.0)
+        / 100.0;
     for dtype in DAMAGE_TYPE_BY_INDEX {
         let i = dtype as usize;
         let (placeholder_name, min_name, max_name, _, mult_names) = ENEMY_DAMAGE_NAMES[i];
         // Placeholder (injected by setup_enemy; 0 under a bare Env with no enemy config → neutral).
         let placeholder = enemy_base(enemy_db, cfg, placeholder_name);
         // :2098 the enemy Min/Max mod average.
-        let min_max = (enemy_db.sum_by_name(ModType::Base, cfg, &[min_name])
-            + enemy_db.sum_by_name(ModType::Base, cfg, &[max_name]))
-            / 2.0;
-        let enemy_damage = placeholder + min_max;
+        let min = enemy_db.sum_by_name(ModType::Base, cfg, &[min_name]);
+        let max = enemy_db.sum_by_name(ModType::Base, cfg, &[max_name]);
+        let enemy_damage = placeholder + (min + max) / 2.0;
+        let width = if max > min {
+            max - min
+        } else {
+            2.0 * variation * enemy_damage.max(0.0)
+        };
+        let chance = unlucky_damage_chance(dtype, unlucky_chance, unlucky_lightning);
+        // The Unlucky keyword chooses the lower of two rolls. For a uniform
+        // range its mean is min + width/3, a reduction of width/6; scaling
+        // mult_by_type applies the same expected-value ratio to Max Hit.
+        let roll_factor = if enemy_damage > 0.0 {
+            1.0 - chance * width / (6.0 * enemy_damage)
+        } else {
+            1.0 - chance * variation / 3.0
+        };
         // :2133 enemyDamageMult.
         let mult = (1.0 + enemy_db.sum_by_name(ModType::Inc, cfg, mult_names) / 100.0)
             * enemy_db.more_by_name(cfg, mult_names);
-        result.mult_by_type[i] = mult;
+        result.mult_by_type[i] = mult * roll_factor;
         result.total_in += enemy_damage;
         base_by_type[i] = enemy_damage;
+        width_by_type[i] = width;
         per_type[i] = enemy_damage * mult * crit_effect;
+        rolled_width[i] = width * mult * crit_effect;
     }
     // What the enemy gains as another type: Evergrasping Ring's "Enemies in
     // your Presence Gain (6-12)% of Damage as Extra Chaos Damage" is
@@ -688,7 +723,13 @@ pub fn assemble_enemy_damage(
             let mult = (1.0 + enemy_db.sum_by_name(ModType::Inc, cfg, names) / 100.0)
                 * enemy_db.more_by_name(cfg, names);
             per_type[to as usize] += base_by_type[from as usize] * share * mult * crit_effect;
+            rolled_width[to as usize] += width_by_type[from as usize] * share * mult * crit_effect;
         }
+    }
+    for dtype in DAMAGE_TYPE_BY_INDEX {
+        let i = dtype as usize;
+        let chance = unlucky_damage_chance(dtype, unlucky_chance, unlucky_lightning);
+        per_type[i] -= chance * rolled_width[i] / 6.0;
     }
     result.damage = TypedDamage {
         physical: per_type[0],
@@ -698,6 +739,14 @@ pub fn assemble_enemy_damage(
         chaos: per_type[4],
     };
     result
+}
+
+fn unlucky_damage_chance(dtype: DamageType, chance: f64, lightning: bool) -> f64 {
+    if lightning && dtype == DamageType::Lightning {
+        1.0
+    } else {
+        chance
+    }
 }
 
 /// A typed damage as an array in `DAMAGE_TYPE_BY_INDEX` order.
@@ -1816,7 +1865,17 @@ pub fn fill_ehp_pob2(
             }
         }
         let damage_multiplier = if critical.is_some() { 1.0 } else { crit_effect };
-        let mut enemy_in = assemble_enemy_damage(enemy_db, cfg, damage_multiplier);
+        let unlucky_chance = db
+            .sum_by_name(ModType::Base, cfg, &["IncomingDamageUnluckyChance"])
+            .clamp(0.0, 100.0)
+            / 100.0;
+        let mut enemy_in = assemble_enemy_damage_with_luck(
+            enemy_db,
+            cfg,
+            damage_multiplier,
+            unlucky_chance,
+            db.flag(cfg, "IncomingLightningDamageUnlucky"),
+        );
 
         // Retain the same conversion and mitigation terms used by the EHP loop.
         let hit = taken_hit_terms(&enemy_in.damage, &mit, critical.as_ref());

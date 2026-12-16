@@ -20,6 +20,15 @@ pub(crate) fn apply_armour_break(env: &mut Env) {
     {
         return;
     }
+    if let Some(age) = configured_age(env)
+        && age >= duration(env)
+    {
+        env.cfg
+            .set_pass_condition(super::PassCondition::EnemyArmourBroken, false);
+        env.cfg
+            .set_pass_condition(super::PassCondition::EnemyArmourFullyBroken, false);
+        return;
+    }
     let original = enemy_armour(&env.enemy.mod_db, &env.cfg);
     env.unbroken_enemy_armour = Some(original);
     let db = &env.enemy.mod_db;
@@ -60,6 +69,48 @@ pub(crate) fn apply_armour_break(env: &mut Env) {
             .with_origin(origin.clone()),
         );
     }
+}
+
+pub(super) fn configured_age(env: &Env) -> Option<f64> {
+    env.enemy
+        .mod_db
+        .override_(&env.cfg, "ArmourBreakTime")
+        .filter(|age| age.is_finite() && *age >= 0.0)
+}
+
+pub(super) fn duration(env: &Env) -> f64 {
+    // GameConstants.BaseBrokenArmourDurationMs = 15000 (15s in 1.0, 12s pre-1.0);
+    // armour_break_and_sundered_armour_duration_+% modifies that duration.
+    let names = ["ArmourBreakDuration"];
+    let db = &env.player.mod_db;
+    let cfg = &env.cfg;
+    let base = if cfg.constants.poe_1_0_enemy_rules {
+        15.0
+    } else {
+        12.0
+    };
+    base * (1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0).max(0.0)
+        * db.more_by_name(cfg, &names)
+}
+
+pub(super) fn player_armour_break(env: &mut Env) {
+    let cfg = &env.cfg;
+    let db = &env.player.mod_db;
+    let Some(amount) = db.override_(cfg, "IncomingArmourBreak") else {
+        return;
+    };
+    if amount <= 0.0 || db.flag(cfg, "ArmourBreakImmune") {
+        return;
+    }
+    // armour_break_taken_+% scales the amount of Armour removed. Apply the
+    // loss to the final rating, after Armour scaling and conversions.
+    let names = ["ArmourBreakTaken"];
+    let taken = (1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0).max(0.0)
+        * db.more_by_name(cfg, &names);
+    let out = &mut env.player.output;
+    let removed = (amount * taken).min(out.armour);
+    out.combat_effects.armour_break_taken = removed;
+    out.armour -= removed;
 }
 
 /// The enemy's Armour, before a configured break replaces it.

@@ -92,6 +92,9 @@ define_pass_registry! {
         // `calc::armour_break`: derived from the enemy's remaining Armour.
         EnemyArmourBroken => "EnemyArmourBroken",
         EnemyArmourFullyBroken => "EnemyArmourFullyBroken",
+        EnemyMaimed => "EnemyMaimed",
+        AlwaysHeavyStunning => "AlwaysHeavyStunning",
+        Sprinting => "Sprinting",
         // `rules::buff_expander`: the Elusive handler.
         Elusive => "Elusive",
         // `bridge_player_conditions`: from the flag of what grants it.

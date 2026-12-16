@@ -160,6 +160,8 @@ pub struct CursePassOutput {
     /// Curse slot occupancy list (order = vendor `curseSlots`'s merge order:
     /// hex slots → mark slots → `ignoreCurseLimit` appended beyond slots, `:2878-2896`).
     pub curse_slots: Vec<String>,
+    /// Hexes from the player, eligible for on-death spread.
+    pub player_hexes: usize,
 }
 
 /// A curse candidate that has passed the gate (pobr's equivalent of vendor `:2290-2298`'s `curse` table entry).
@@ -1198,6 +1200,10 @@ pub fn buff_pass(env: &mut Env) {
             occupied.iter().map(|s| s.name.clone()).collect::<Vec<_>>()
         );
     }
+    let player_hexes = occupied
+        .iter()
+        .filter(|slot| slot.owner == 0 && !slot.is_mark)
+        .count();
     let mut slot_names = Vec::with_capacity(occupied.len());
     for slot in occupied {
         conditions.push("EnemyCursed".to_string());
@@ -1213,6 +1219,7 @@ pub fn buff_pass(env: &mut Env) {
     env.curse_pass_output = Some(CursePassOutput {
         enemy_curse_limit: curse_limit,
         curse_slots: slot_names,
+        player_hexes,
     });
 }
 

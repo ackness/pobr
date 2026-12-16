@@ -416,6 +416,7 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     env.player.breakdown = BreakdownTable::from_steps(output.breakdown);
     let enemy_accuracy = super::setup_env::enemy_accuracy(&env.enemy, &env.cfg);
     calc_defence(&mut env.player, &env.cfg, enemy_accuracy);
+    super::armour_break::player_armour_break(env);
 
     // Minions (Lane4): each minion is an independent Actor, reusing the player's same
     // offence/defence pipeline. This block is a no-op with no minions. Positioned **before**
@@ -497,6 +498,7 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         super::energy::channel_time_to_trigger(&env.player.mod_db, &env.cfg);
 
     super::recovery::fill_recovery(env, &output.stored_hit_avg, &output.stored_crit_avg);
+    super::combat_effects::calculate(env);
 
     env.performed = true;
     Ok(())

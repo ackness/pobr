@@ -107,6 +107,7 @@ pub struct OutputTable {
     pub charge_generation: super::charge_generation::ChargeGeneration,
     pub resource_generation: super::resource_generation::ResourceGeneration,
     pub action_effects: super::action_effects::ActionEffects,
+    pub combat_effects: super::combat_effects::CombatEffects,
     pub combo_generation: super::combo::ComboGeneration,
     /// Explicit Volatility explosion terms, without event scheduling or damage.
     pub volatility_events: super::volatility_events::VolatilityEvents,
@@ -774,6 +775,7 @@ impl Default for OutputTable {
             charge_generation: Default::default(),
             resource_generation: Default::default(),
             action_effects: Default::default(),
+            combat_effects: Default::default(),
             combo_generation: Default::default(),
             volatility_events: Default::default(),
             decay_dps: 0.0,

@@ -1,0 +1,407 @@
+//! Results for explicit combat events and secondary targets.
+use pobr_data::prelude::*;
+
+use crate::{CalcConfig, HandTag, ModDb, Modifier};
+
+use super::{Env, LeechResource, PassCondition};
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CombatEffects {
+    pub sprint_hit_heavy_stun_buildup: f64,
+    pub armour_break_duration: f64,
+    pub armour_break_taken: f64,
+    pub armour_break_maim_active: bool,
+    pub enemy_life_regeneration_blocked: bool,
+    pub enemy_life_regeneration: f64,
+    pub withered_stacks: f64,
+    pub withered_stacks_persist: bool,
+    pub abyssal_wasting_active: bool,
+    pub abyssal_wasting_persists: bool,
+    pub splash_targets: f64,
+    pub splash_secondary_dps: f64,
+    pub ignite_spread_delay: f64,
+    pub ignite_spread_targets: f64,
+    pub ignite_spread_total_damage: f64,
+    pub curse_spread_targets: f64,
+    pub curse_spread_applications: f64,
+    pub crushing_blow_primed_threshold: f64,
+    pub crushing_blow_heavy_stuns: bool,
+    pub totem_cannot_die: bool,
+    pub blood_loss_life_leech: f64,
+    pub blood_loss_life_leech_rate: f64,
+    pub companion_revive_time: f64,
+    pub purify_on_killing_blow_chance: f64,
+    pub purify_explosion_base_damage: f64,
+    pub offering_life: f64,
+}
+
+fn factor(db: &ModDb, cfg: &CalcConfig, names: &[&str]) -> f64 {
+    (1.0 + db.sum_by_name(ModType::Inc, cfg, names) / 100.0).max(0.0) * db.more_by_name(cfg, names)
+}
+
+fn player_broke_armour(env: &Env) -> bool {
+    env.cfg.mode_effective
+        && env.cfg.condition("EnemyArmourFullyBroken")
+        && super::armour_break::configured_age(env)
+            .is_some_and(|age| age < super::armour_break::duration(env))
+}
+
+/// Punctured Lung (maim_enemy_on_full_armour_break) applies Maim once
+/// when the player fully breaks Armour. The Maim keyword reduces Evasion
+/// Rating by 15% for four seconds (BuffDefinitions.maim; KeywordPopups.Maim).
+pub(super) fn apply_maim_on_armour_break(env: &mut Env) {
+    let player = &env.player.mod_db;
+    let enemy = &env.enemy.mod_db;
+    let cfg = &env.cfg;
+    if player_broke_armour(env)
+        && super::armour_break::configured_age(env)
+            .is_some_and(|age| age < super::effect_views::MAIM_BASE_DURATION)
+        && player.flag(cfg, "MaimOnFullArmourBreak")
+        && !player.flag(cfg, "CannotMaim")
+        && !enemy.flag(cfg, "MaimImmune")
+        && !enemy
+            .named("Evasion")
+            .any(|modifier| modifier.source.as_deref() == Some("Maim"))
+    {
+        let origin = player.flag_source(cfg, "MaimOnFullArmourBreak").cloned();
+        let maim = Modifier::number("Evasion", ModType::Inc, -15.0).with_source("Maim");
+        env.enemy.mod_db.add_mod(match origin {
+            Some(origin) => {
+                maim.with_origin(origin.with_stat("Evasion").with_mod_type(ModType::Inc))
+            }
+            None => maim,
+        });
+        env.cfg.set_pass_condition(PassCondition::EnemyMaimed, true);
+    }
+}
+
+fn is_proxy_skill(cfg: &CalcConfig) -> bool {
+    super::recovery::proxy(cfg)
+        || cfg.skill_types_intersect(pobr_data::skill::SkillTypes::SUMMONS_TOTEM)
+}
+
+fn crushing_blow_threshold(env: &Env) -> f64 {
+    let cfg = &env.cfg;
+    let player = &env.player.mod_db;
+    let enemy = &env.enemy.mod_db;
+    // KeywordPopups.CrushingBlow / PrimedForStun, Crushing Impacts passive.
+    if cfg.flags.intersects(ModFlags::HIT)
+        && player.flag(cfg, "CrushingBlows")
+        && !is_proxy_skill(cfg)
+        && !player.flag(cfg, "CannotHeavyStun")
+        && !player.flag(cfg, "CannotStun")
+        && !player.flag(cfg, "PinBuildupInsteadOfHeavyStunBuildup")
+        && !enemy.flag(cfg, "HeavyStunImmune")
+    {
+        super::effect_views::primed_buildup_threshold(enemy, cfg)
+    } else {
+        0.0
+    }
+}
+
+fn crushing_blow_primed(env: &Env, threshold: f64) -> bool {
+    threshold > 0.0
+        && env.cfg.mode_effective
+        && !env.cfg.condition("EnemyHeavyStunned")
+        && env
+            .enemy
+            .mod_db
+            .override_(&env.cfg, "EnemyHeavyStunBuildupBeforeHit")
+            .is_some_and(|buildup| (threshold..100.0).contains(&buildup))
+}
+
+pub(super) fn apply_crushing_blow(env: &mut Env) {
+    if crushing_blow_primed(env, crushing_blow_threshold(env)) {
+        env.cfg
+            .set_pass_condition(PassCondition::AlwaysHeavyStunning, true);
+    }
+}
+
+fn enemy_recovery(env: &Env, effects: &mut CombatEffects) {
+    if !env.cfg.mode_effective {
+        return;
+    }
+    let player = &env.player.mod_db;
+    let enemy = &env.enemy.mod_db;
+    let cfg = &env.cfg;
+    let baseline_regeneration = enemy
+        .override_(cfg, "EnemyLifeRegenerationBase")
+        .unwrap_or(0.0)
+        .max(0.0);
+
+    // Grip of Kulemak. BuffDefinitions.abyssal_wasting and the in-game
+    // keyword describe 50% reduced Life regeneration rate for six seconds.
+    // Source comes from vnd_inflict_abyssal_wasting_on_hit (`AbyssalWasted` on enemy).
+    let can_waste = enemy.flag(cfg, "AbyssalWasted");
+    effects.abyssal_wasting_persists =
+        can_waste && player.flag(cfg, "AbyssalWastingInfiniteDuration");
+    effects.abyssal_wasting_active = can_waste
+        && enemy
+            .override_(cfg, "AbyssalWastingTime")
+            .is_some_and(|age| {
+                age.is_finite() && age >= 0.0 && (age < 6.0 || effects.abyssal_wasting_persists)
+            });
+
+    effects.enemy_life_regeneration_blocked =
+        player_broke_armour(env) && player.flag(cfg, "DisableEnemyRegenerationOnFullArmourBreak");
+    let wasting = if effects.abyssal_wasting_active {
+        50.0 * factor(player, cfg, &["AbyssalWastingEffect"])
+    } else {
+        0.0
+    };
+    let names = ["LifeRegen", "LifeRegenerationRate"];
+    if !effects.enemy_life_regeneration_blocked && !enemy.flag(cfg, "NoLifeRegen") {
+        effects.enemy_life_regeneration = baseline_regeneration
+            * (1.0 + (enemy.sum_by_name(ModType::Inc, cfg, &names) - wasting) / 100.0).max(0.0)
+            * enemy.more_by_name(cfg, &names);
+    }
+}
+
+fn secondary_targets(env: &Env, effects: &mut CombatEffects) {
+    let cfg = &env.cfg;
+    let db = &env.player.mod_db;
+    let out = &env.player.output;
+    let nearby = db
+        .override_(cfg, "NearbySecondaryEnemyCount")
+        .unwrap_or(0.0)
+        .max(0.0)
+        .floor();
+
+    // Weapon Mastery: Ruin (melee_splash); each other enemy in Splash
+    // range receives a separate hit. The secondary-target preview uses the
+    // selected enemy profile for each of those enemies.
+    if db.flag(cfg, "StrikeHasMeleeSplash") && out.hit_speed > 0.0 {
+        effects.splash_targets = nearby;
+        effects.splash_secondary_dps =
+            out.average_damage * out.hit_speed * nearby * factor(db, cfg, &["MeleeSplashDamage"]);
+    }
+    // Veilpiercer's transfer_hexes_to_X_nearby_enemies_on_kill transfers
+    // the player's active Hexes, excluding Marks and curses from allies.
+    if db.flag(cfg, "CurseSpreadOnDeath")
+        && (db.flag(cfg, "Condition:CursedEnemyDied") || cfg.condition("CursedEnemyDied"))
+    {
+        let hexes = env
+            .curse_pass_output
+            .as_ref()
+            .map_or(0, |curse| curse.player_hexes);
+        if hexes > 0 {
+            effects.curse_spread_targets = nearby;
+            effects.curse_spread_applications = nearby * hexes as f64;
+        }
+    }
+
+    if !db.has_name("WeaponIgniteSpreadDelay") {
+        return;
+    }
+    let Some((_, ignite)) = out
+        .ailment_terms
+        .iter()
+        .find(|(kind, _)| *kind == AilmentType::Ignite)
+    else {
+        return;
+    };
+    let stay = db.override_(cfg, "NearbyIgniteStayTime").unwrap_or(0.0);
+    for (hand, hand_cfg, _) in super::perform::pass_scopes(env) {
+        let delay = db.sum_by_name(ModType::Base, &hand_cfg, &["WeaponIgniteSpreadDelay"]);
+        if delay <= 0.0 {
+            continue;
+        }
+        let Some((_, terms)) = ignite
+            .passes
+            .iter()
+            .find(|(tag, terms)| *tag == hand && terms.apply_chance_rolled > 0.0)
+        else {
+            continue;
+        };
+        // The Flame of Hope: 0.5 s within 2 m. Faster burn shortens the
+        // spread delay; target-side expiration rates do not hasten spread.
+        let rate = if db.flag(&hand_cfg, "IgniteFasterAffectsSpread") {
+            factor(
+                db,
+                &super::ailment::ailment_scoped_cfg(&hand_cfg, AilmentType::Ignite),
+                &["IgniteFaster"],
+            )
+        } else {
+            1.0
+        };
+        if rate <= 0.0 {
+            continue;
+        }
+        let delay = delay / rate;
+        effects.ignite_spread_delay = if effects.ignite_spread_delay > 0.0 {
+            effects.ignite_spread_delay.min(delay)
+        } else {
+            delay
+        };
+        if stay >= delay && terms.duration > delay {
+            effects.ignite_spread_targets = nearby;
+            let damage = terms.magnitude_dps * (terms.duration - delay) * nearby;
+            effects.ignite_spread_total_damage = effects.ignite_spread_total_damage.max(damage);
+        }
+    }
+}
+
+fn killing_blow(env: &Env, effects: &mut CombatEffects) {
+    let cfg = &env.cfg;
+    let db = &env.player.mod_db;
+    let enemy = &env.enemy.mod_db;
+    if is_proxy_skill(cfg) {
+        return;
+    }
+
+    // Conviction (leech_%_blood_loss_of_target_on_kill) creates one Life
+    // leech instance. Its source is already the actual Blood Loss on the
+    // slain target; it isn't a share of the selected attack's hit damage.
+    let share = db.sum_by_name(ModType::Base, cfg, &["KillingBlowBloodLossLeech"]);
+    let blood_loss = db
+        .override_(cfg, "KillingBlowEnemyBloodLoss")
+        .unwrap_or(0.0);
+    if share > 0.0
+        && blood_loss > 0.0
+        && !db.flag(cfg, "CannotGainLife")
+        && !db.flag(cfg, "CannotLeechLife")
+        && !enemy.flag(cfg, "CannotLeechLifeFromSelf")
+    {
+        let amount = blood_loss
+            * (share / 100.0)
+            * super::survivability::leech_modifier_factor(db, cfg, "LifeLeechAmount");
+        let instant_fraction = if db.flag(cfg, "InstantLifeLeech") {
+            1.0
+        } else {
+            (db.sum_by_name(ModType::Base, cfg, &["InstantLifeLeech"]) / 100.0).clamp(0.0, 1.0)
+        };
+        let recovery = super::survivability::leech_modifier_factor(db, cfg, "LifeRecoveryRate");
+        let speed = super::survivability::leech_modifier_factor(db, cfg, "LifeLeechRate");
+        let cap = super::survivability::leech_cap_terms(
+            db,
+            cfg,
+            env.player.output.life,
+            LeechResource::Life,
+        );
+        let gradual =
+            super::survivability::leech_instance(amount * (1.0 - instant_fraction), speed, cap);
+        effects.blood_loss_life_leech =
+            gradual.instance_total * recovery + amount * instant_fraction;
+        effects.blood_loss_life_leech_rate = gradual.display_rate_per_second * recovery;
+    }
+
+    if !cfg.flags.intersects(ModFlags::HIT) || !db.has_name("PurifyOnKillingBlowChance") {
+        return;
+    }
+    let passes = super::perform::pass_scopes(env);
+    let preferred = if db.flag(cfg, "Condition:KillingBlowWithOffHand")
+        || cfg.condition("KillingBlowWithOffHand")
+    {
+        HandTag::OffHand
+    } else {
+        HandTag::MainHand
+    };
+    let Some((_, hand_cfg, _)) = passes
+        .iter()
+        .find(|(hand, _, _)| *hand == preferred)
+        .or_else(|| (passes.len() == 1).then(|| &passes[0]))
+    else {
+        return;
+    };
+    let chance = db
+        .sum_by_name(ModType::Base, hand_cfg, &["PurifyOnKillingBlowChance"])
+        .clamp(0.0, 100.0);
+    effects.purify_on_killing_blow_chance = chance;
+    // GameConstants.PurifiedCorpseExplodeLifePercent = 10; KeywordPopups.PurifyCorpse:
+    // purified Undead or Demons explode for 10% of their maximum Life as base Lightning.
+    let life = db
+        .override_(cfg, "PurifiedCorpseLife")
+        .unwrap_or(0.0)
+        .max(0.0);
+    effects.purify_explosion_base_damage = (chance / 100.0) * (life / 10.0);
+}
+
+fn offering_life_factor(db: &ModDb, cfg: &CalcConfig) -> f64 {
+    let mut inc = db.sum_by_name(ModType::Inc, cfg, &["OfferingLife"]);
+    let mut more = db.more_by_name(cfg, &["OfferingLife"]);
+    for entry in super::minion::granted_minion_modifiers(db, cfg) {
+        if entry.minion_type.is_some()
+            || !matches!(entry.inner.name.as_str(), "Life" | "MaximumLife")
+            || !entry.inner.matches(cfg)
+        {
+            continue;
+        }
+        if let Some(value) = entry.inner.value.as_number() {
+            match entry.inner.mod_type {
+                ModType::Inc => inc += value,
+                ModType::More => more *= 1.0 + value / 100.0,
+                _ => {}
+            }
+        }
+    }
+    (1.0 + inc / 100.0).max(0.0) * more.max(0.0)
+}
+
+pub(super) fn calculate(env: &mut Env) {
+    let cfg = &env.cfg;
+    let db = &env.player.mod_db;
+    let out = &env.player.output;
+    let mut effects = CombatEffects {
+        armour_break_taken: out.combat_effects.armour_break_taken,
+        ..Default::default()
+    };
+    if cfg.condition("Sprinting") && !db.flag(cfg, "StunImmune") && !db.flag(cfg, "HeavyStunImmune")
+    {
+        effects.sprint_hit_heavy_stun_buildup = db
+            .override_(cfg, "SprintHitHeavyStunBuildup")
+            .unwrap_or(100.0)
+            .clamp(0.0, 100.0);
+    }
+    if out.effect_terms.armour_break.per_hit() > 0.0
+        || db.has_name("ArmourBreakDuration")
+        || env.enemy.mod_db.flag(cfg, "ArmourBreakConfigured")
+        || db.flag(cfg, "Condition:CanArmourBreak")
+    {
+        effects.armour_break_duration = super::armour_break::duration(env);
+    }
+    effects.armour_break_maim_active = env
+        .enemy
+        .mod_db
+        .named("Evasion")
+        .any(|modifier| modifier.source.as_deref() == Some("Maim"));
+    (effects.withered_stacks, effects.withered_stacks_persist) = super::withered::snapshot(env);
+    effects.crushing_blow_primed_threshold = crushing_blow_threshold(env);
+    effects.crushing_blow_heavy_stuns =
+        crushing_blow_primed(env, effects.crushing_blow_primed_threshold)
+            && out.hit_chance > 0.0
+            && out.total_hit_avg > 0.0;
+    effects.totem_cannot_die = out.totem_life > 0.0
+        && (db.flag(cfg, "Condition:SelectedTotemSummonedRecently")
+            || cfg.condition("SelectedTotemSummonedRecently"))
+        && db.flag(cfg, "RecentlySummonedTotemsCannotDie");
+
+    if env
+        .minions
+        .iter()
+        .any(|minion| minion.is_companion && !minion.is_undamageable)
+    {
+        // 1.0.0 patch notes: a Companion takes 15 seconds to revive.
+        // minion_resummon_speed_+% (`MinionRevivalSpeed`) always applies;
+        // minion_resummon_speed_+%_if_all_active_minions_are_companions
+        // (`CompanionOnlyReviveSpeed`) applies only when every active minion is a Companion.
+        let all_companions = env.minions.iter().all(|minion| minion.is_companion);
+        let speed = if all_companions {
+            factor(db, cfg, &["MinionRevivalSpeed", "CompanionOnlyReviveSpeed"])
+        } else {
+            factor(db, cfg, &["MinionRevivalSpeed"])
+        };
+        if speed > 0.0 {
+            effects.companion_revive_time = 15.0 / speed;
+        }
+    }
+    let offering = db.sum_by_name(ModType::Base, cfg, &["OfferingBaseLife"]);
+    if offering > 0.0 {
+        effects.offering_life = (offering * offering_life_factor(db, cfg)).round();
+    }
+    enemy_recovery(env, &mut effects);
+    if cfg.mode_effective {
+        secondary_targets(env, &mut effects);
+        killing_blow(env, &mut effects);
+    }
+    env.player.output.combat_effects = effects;
+}

@@ -718,6 +718,27 @@ pub(super) fn inject_main_skill_mods(
             super::skill::resolve::selected_effect_levels(ctx.scope, group)
         {
             session.set_main_skill_level(gem_level, bonus_levels);
+            // RePoE MonsterVarieties, Metadata/Monsters/OfferingSpike:
+            // BoneOfferingSpike: 35%, PainOfferingSpike / PowerOfferingSpike
+            // (Soul Offering): 18%. Their base is DefaultMonsterStats.AllyLife
+            // at the level given by the Offering's effective gem level.
+            let multiplier = match *skill_id {
+                "BoneOfferingPlayer" => Some(0.35),
+                "PainOfferingPlayer" | "SoulOfferingPlayer" => Some(0.18),
+                _ => None,
+            };
+            if let Some(multiplier) = multiplier {
+                let level = pobr_calc::calc::minion_level_from_gem_level(
+                    gem_level.saturating_add(bonus_levels),
+                );
+                let ally_life = data.constants.monster_scaling.ally_life_at(level);
+                let base = (f64::from(ally_life) * multiplier).floor();
+                session.add_modifiers([Modifier::number("OfferingBaseLife", ModType::Base, base)
+                    .with_origin(ModifierSource::new(SourceId::new(
+                        SourceKind::SkillGem,
+                        format!("skill.{skill_id}.OfferingBaseLife"),
+                    )))]);
+            }
         }
         if skill
             .base_damage
