@@ -103,7 +103,7 @@ fn planner_errors_match_recorded_bytes_and_precedence() {
     golden(
         "error-invalid-planner-source.json",
         &error(
-            json!({"code":good_code,"name":"x","source":json!({"name":"s","passives":[{"id":"melee17","weapon_set":3}]}).to_string()}),
+            json!({"code":good_code,"name":"x","source":json!({"name":"s","passives":[{"id":"melee17","weapon_set":4}]}).to_string()}),
         ),
     );
     golden(
@@ -113,7 +113,7 @@ fn planner_errors_match_recorded_bytes_and_precedence() {
     golden(
         "error-invalid-code-and-source.json",
         &error(
-            json!({"code":"not-a-build-code","name":"x","source":json!({"name":"s","passives":[{"id":"melee17","weapon_set":3}]}).to_string()}),
+            json!({"code":"not-a-build-code","name":"x","source":json!({"name":"s","passives":[{"id":"melee17","weapon_set":4}]}).to_string()}),
         ),
     );
 

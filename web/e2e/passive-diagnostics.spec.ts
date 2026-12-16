@@ -12,16 +12,15 @@ const starts = new Set<string>(Object.values(catalog.class_starts));
 const root = nodes.find(node => node.id === catalog.class_starts.witch)!.skill;
 const graph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id && (!starts.has(node.id) || node.skill === root)));
 const socket = nodes.find(node => node.skill === 61419)!;
-const allocated = shortestAllocationPath(graph, new Set(), root, socket.skill);
+const allocated = [...shortestAllocationPath(graph, new Set(), root, socket.skill), 28975, 27785];
 const attributeChoices = Object.fromEntries(nodes.filter(node => node.name === 'Attribute' && allocated.includes(node.skill))
   .map(node => [String(node.skill), 'int']));
-// Pinned 1_0 topology: the allocated path to socket #61419 places 5 Lightning Damage
-// nodes inside the Very Large Vorana radius; the two-point route to #36293 traverses #27785.
-// Kalguur seed-dependent transformations are deliberately unresolved, not scored as zero.
-// jewel_tree.rs marks these radius nodes unresolved; calc_orchestrator/mod.rs preserves
-// the exact Tree:<id>: missing timeless jewel seed data engine diagnostic.
-const baselineReasons = [11736, 18651, 26905, 63863, 8821].map(id => `Tree:${id}: missing timeless jewel seed data`);
-const newReasons = ['Tree:27785: missing timeless jewel seed data', 'Tree:36293: missing timeless jewel seed data'];
+// Pinned 1_0 topology (AlternateTreeVersions row Kalguuran): small passives in radius stay
+// unchanged while conquered notables are replaced and remain unresolved until manually chosen.
+// Pure Power (#28975) is allocated inside the Very Large Vorana radius; the two-point route
+// through #36293 reaches unchosen Electric Amplification (#55708).
+const baselineReasons = ['Tree:28975: missing timeless jewel seed data'];
+const newReasons = ['Tree:55708: missing timeless jewel seed data'];
 const seedMessage = 'Missing Timeless Jewel seed data for this passive.';
 const timeless = 'Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nRadius: Very Large\nImplicits: 0\nRemembrancing 1234 songworthy deeds by the line of Vorana\nPassives in radius are Conquered by the Kalguur\nHistoric';
 const replacement = 'Rarity: MAGIC\nRuby\nImplicits: 0\n+20 to maximum Life';
@@ -83,7 +82,7 @@ async function assertPairedDiagnostics(page: Page) {
   await outer.locator(':scope > summary').click();
   // Match the complete allocation, not just a duplicated target name or reason elsewhere.
   const route = exclusions(page).locator(':scope > li').filter({ has: page.locator('p', {
-    hasText: /^Allocate: Lightning Penetration #27785 · Lightning Penetration #36293$/,
+    hasText: /^Allocate: Lightning Penetration #36293 · Electric Amplification #55708$/,
   }) });
   await expect(route).toHaveCount(1);
   const routeDetails = route.locator(':scope > details');

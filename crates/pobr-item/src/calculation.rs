@@ -205,6 +205,8 @@ impl ParsedItem<'_> {
             socketed: Vec::new(),
             parsed_stats: Vec::new(),
         };
+        let mut resistance_rolls = Vec::new();
+        let crafted = self.lines.iter().any(|line| line.text == "Crafted: true");
         let mut implicit_remaining = 0;
         let mut runic_ward_seen = false;
         let mut mod_lines = Vec::new();
@@ -247,7 +249,26 @@ impl ParsedItem<'_> {
                     .filter(|value| value.is_finite())
                     .unwrap_or(1.0)
                     .clamp(0.0, 1.0);
-                let text = crate::apply_range::apply_range(&text, range, None, 1.0);
+                let roll = crate::apply_range::apply_range(&text, range, None, 1.0);
+                // AlloyEffectOfResistanceMods1 targets explicit affixes tagged
+                // resistance. A tier range or crafted template is a raw roll.
+                // Clipboard current(min-max) and final exported numbers already
+                // include local effects. Never infer tags from the output stat.
+                if !implicit
+                    && !is_enchant
+                    && (crafted || text != roll)
+                    && leading_annotations(line).any(|(tag, _)| {
+                        tag.strip_prefix("tags:").is_some_and(|tags| {
+                            tags.split(',')
+                                .any(|t| t.trim().eq_ignore_ascii_case("resistance"))
+                        })
+                    })
+                    && !line.contains("{unscalable}")
+                    && !text.starts_with("Grants Skill:")
+                {
+                    resistance_rolls.push(item.modifier_texts.len());
+                }
+                let text = roll;
                 if is_enchant {
                     item.enchant_texts.push(text);
                 } else if implicit {
@@ -257,8 +278,33 @@ impl ParsedItem<'_> {
                 }
             }
         }
+        if !resistance_rolls.is_empty() {
+            let percent: u32 = item
+                .modifier_texts
+                .iter()
+                .chain(&item.enchant_texts)
+                .filter_map(|line| resistance_magnitude(line))
+                .sum();
+            if percent > 0 {
+                for index in resistance_rolls {
+                    let text = &mut item.modifier_texts[index];
+                    if resistance_magnitude(text).is_none() {
+                        *text = crate::local::scale_magnitude(text, percent);
+                    }
+                }
+            }
+        }
         item
     }
+}
+
+/// Mods.AlloyEffectOfResistanceMods1 (heist_enchantment_resistance_mod_effect_+%).
+pub fn resistance_magnitude(line: &str) -> Option<u32> {
+    line.strip_suffix("% increased Explicit Resistance Modifier magnitudes")?
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .map(|value| value.round() as u32)
 }
 
 /// Determines whether a line is metadata / not a modifier line, for PoB Build XML item blocks.

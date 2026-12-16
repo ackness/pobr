@@ -117,6 +117,15 @@ fn parse_mod_engine_inner(
         }
         return (cand_outcome, cand_diag);
     }
+    if allow_past_8s
+        && let Some((mut cand_outcome, cand_diag)) =
+            try_per_tribute_fallback(&normalized, rules, &outcome, &diag)
+    {
+        for modifier in &mut cand_outcome.mods {
+            restore_modifier_source(modifier, original);
+        }
+        return (cand_outcome, cand_diag);
+    }
     (outcome, diag)
 }
 
@@ -433,6 +442,88 @@ fn try_past_8_seconds_fallback(
         return Some((cand_outcome, cand_diag));
     }
     None
+}
+
+fn match_per_tribute_trailing(normalized: &str) -> Option<(&str, f64)> {
+    if !contains_ascii_ci(normalized, b"tribute") {
+        return None;
+    }
+    static PER_TRIBUTE_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\s+per\s+(\d+)\s+tribute$").expect("valid per-tribute regex")
+    });
+    let caps = PER_TRIBUTE_RE.captures(normalized)?;
+    let whole = caps.get(0)?;
+    let div: u32 = caps.get(1)?.as_str().parse().ok()?;
+    if div == 0 {
+        return None;
+    }
+    let base_clause = normalized[..whole.start()].trim_end_matches([',', ' ']);
+    if base_clause.is_empty() {
+        return None;
+    }
+    Some((base_clause, f64::from(div)))
+}
+
+fn all_modifiers_numeric(mods: &[Modifier]) -> bool {
+    mods.iter().all(|m| match &m.value {
+        ModValue::Number(_) => true,
+        ModValue::NestedMods(inner) => !inner.is_empty() && all_modifiers_numeric(inner),
+        ModValue::Bool(_) | ModValue::Text(_) => false,
+    })
+}
+
+fn prepend_tribute_multiplier(modifier: &mut Modifier, div: f64) {
+    if let ModValue::NestedMods(inner) = &mut modifier.value {
+        for nested in inner {
+            prepend_tribute_multiplier(nested, div);
+        }
+        return;
+    }
+    // Insert before PercentStat so "Recover 1% of maximum Life on Kill per 50 Tribute"
+    // scales the percentage before PercentStat rounds up the recovered amount.
+    modifier.tags.insert(
+        0,
+        ModTag::Multiplier {
+            var: "Tribute".into(),
+            div,
+            limit: None,
+            actor: None,
+            limit_var: None,
+            limit_actor: None,
+            invert: false,
+            limit_total: false,
+        },
+    );
+}
+
+/// Applies trailing `per N Tribute` scaling (AlternatePassiveSkills abyss notables)
+/// to lines whose base clause is matched by a whole-line special rule.
+fn try_per_tribute_fallback(
+    normalized: &str,
+    rules: &CompiledParserRules,
+    primary: &ParseOutcome,
+    primary_diag: &EngineDiag,
+) -> Option<(ParseOutcome, EngineDiag)> {
+    let (base_clause, div) = match_per_tribute_trailing(normalized)?;
+    let (mut cand_outcome, cand_diag) = parse_mod_engine_inner(base_clause, false, rules);
+    let preserves_tag_quality = primary.status != ParseStatus::Parsed
+        || cand_diag.dropped_pre_flag_tags <= primary_diag.dropped_pre_flag_tags;
+    if !cand_outcome.is_complete() || !preserves_tag_quality {
+        return None;
+    }
+    if cand_outcome.mods.is_empty() {
+        return cand_outcome
+            .special_meta
+            .is_some()
+            .then_some((cand_outcome, cand_diag));
+    }
+    if !all_modifiers_numeric(&cand_outcome.mods) {
+        return None;
+    }
+    for modifier in &mut cand_outcome.mods {
+        prepend_tribute_multiplier(modifier, div);
+    }
+    Some((cand_outcome, cand_diag))
 }
 
 fn rewrite_while_blocking_to_actively_blocking(text: &str) -> Option<String> {
@@ -1446,5 +1537,86 @@ mod tests {
         let r = crate::parse::mod_parser::synthetic_compiled_rules();
         let o = parse_mod_engine("Mirrored", &r);
         assert_eq!(o.status, ParseStatus::Unsupported);
+    }
+
+    #[test]
+    fn per_tribute_fallback_scales_numeric_special_rules_and_rejects_flags_or_zero() {
+        let entries: Vec<pobr_data::catalog::parser_rules::SpecialTemplateDef> =
+            serde_json::from_value(serde_json::json!([
+                {
+                    "id": "evasion_deflect",
+                    "batch": "S1",
+                    "pattern": r"gain deflection rating equal to (\d+)% of evasion rating",
+                    "mods": [{"name": "EvasionGainAsDeflection", "type": "BASE", "value": "$1"}]
+                },
+                {
+                    "id": "life_on_kill_pct",
+                    "batch": "S2",
+                    "pattern": r"recover (\d+)% of maximum life on kill",
+                    "mods": [{
+                        "name": "LifeOnKill",
+                        "type": "BASE",
+                        "value": 1,
+                        "tags": [{"type": "PercentStat", "stat": "Life", "percent": "$1"}]
+                    }]
+                },
+                {
+                    "id": "flag_only",
+                    "batch": "S2",
+                    "pattern": "you count as on low life",
+                    "mods": [{"name": "Condition:LowLife", "type": "FLAG", "value": true}]
+                },
+                {
+                    "id": "fork_unmodelled",
+                    "batch": "unmodelled",
+                    "pattern": r"projectiles have (\d+)% chance for an additional projectile when forking",
+                    "mods": []
+                }
+            ]))
+            .unwrap();
+        let rules =
+            CompiledParserRules::compile_with_special(&Default::default(), &entries).unwrap();
+
+        let deflect = parse_mod_engine(
+            "Gain Deflection Rating equal to 2% of Evasion Rating per 25 Tribute",
+            &rules,
+        );
+        assert!(deflect.is_complete());
+        assert_eq!(deflect.mods.len(), 1);
+        assert_eq!(deflect.mods[0].name.as_str(), "EvasionGainAsDeflection");
+        assert_eq!(deflect.mods[0].value, ModValue::Number(2.0));
+        assert!(matches!(
+            deflect.mods[0].tags.first(),
+            Some(ModTag::Multiplier { var, div, .. }) if var == "Tribute" && (*div - 25.0).abs() < 1e-9
+        ));
+
+        let on_kill = parse_mod_engine("Recover 1% of maximum Life on Kill per 50 Tribute", &rules);
+        assert!(on_kill.is_complete());
+        assert_eq!(on_kill.mods.len(), 1);
+        assert!(matches!(
+            on_kill.mods[0].tags.as_slice(),
+            [
+                ModTag::Multiplier { var, div, .. },
+                ModTag::PercentStat { stat, percent: Some(p) }
+            ] if var == "Tribute" && (*div - 50.0).abs() < 1e-9 && stat == "Life" && (*p - 1.0).abs() < 1e-9
+        ));
+
+        let fork = parse_mod_engine(
+            "Projectiles have 10% chance for an additional Projectile when Forking per 10 Tribute",
+            &rules,
+        );
+        assert!(fork.is_complete());
+        assert!(fork.mods.is_empty());
+        assert_eq!(fork.special_meta.unwrap().entry_id, "fork_unmodelled");
+
+        // Zero divisor and non-numeric FLAG rules must not be scaled by Tribute.
+        assert!(
+            !parse_mod_engine(
+                "Gain Deflection Rating equal to 2% of Evasion Rating per 0 Tribute",
+                &rules,
+            )
+            .is_complete()
+        );
+        assert!(!parse_mod_engine("You count as on Low Life per 10 Tribute", &rules).is_complete());
     }
 }

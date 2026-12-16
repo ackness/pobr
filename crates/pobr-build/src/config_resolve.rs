@@ -153,6 +153,16 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
         "ImmobilisedThisEnemyRecently",
     ),
     ("conditionKillingBlowIsCritical", "KillingBlowIsCritical"),
+    ("conditionRageOnHitFilledRage", "RageOnHitFilledRage"),
+    ("conditionGainedRageRecently", "GainedRageRecently"),
+    (
+        "conditionUsedGlorySkillPast20Seconds",
+        "UsedGlorySkillPast20Seconds",
+    ),
+    (
+        "conditionNoPowerChargeLossRecently",
+        "NoPowerChargeLossRecently",
+    ),
 ];
 
 /// The enemy conditions for the five PoE2 elemental ailment types.

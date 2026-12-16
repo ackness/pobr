@@ -110,6 +110,7 @@ Full DPS 用消费式 `with_full_dps` 附加汇总，不再开放输入修改。
 
 `Build.jewels` 的每颗珠宝带 `JewelSocket`，可表示树上插槽、导入记录的节点
 （`JewelSocket::Node`，PoB `<Socket nodeId>`）、被授予插槽或装备插槽。
+永恒珠宝的手动显著天赋选择绑定在对应 `RadiusJewel.timeless_choices`（原显著节点 ID → 候选 `AlternatePassiveSkills` ID），PoB 构筑码导出时以 `<Socket … pobrTimeless="…"/>` 扩展属性保留，不改动物品原文与 PoB 既有节点属性；增量编辑会话（`EditSession`）在树节点变更重分区时保持该映射。
 Sinister、带孔核心，以及珠宝的 `Allocates <插槽>` 都可授予孔，
 例如 Megalomaniac 的 `Allocates Zarokh's Gift`。
 “珠宝插槽天赋效果”只缩放树上真正的珠宝插槽天赋。
@@ -129,26 +130,19 @@ PoB 的 `Implicits: N` 是序列化行边界，区间内的附魔与符文行也
 
 ### 武器组与主动效果序号
 
-`Build.weapon_set` 标明 `items` 属于哪组，另一对在 `Build.other_weapons`。
+`Build.weapon_set`（`WeaponSet::{First, Second, Third}`）标明 `items` 属于哪组，其余非活动武器组分别存放在 `Build.inactive_weapons` 与 `Build.inactive_weapon_set_nodes`。
 PoB 导入按主技能选组：武器授予技能必须使用该武器，显式绑定的组用其绑定，
 其余读取活动物品集的 `weaponSet`，旧版导出回退到 `useSecondWeaponSet`。
 当武器授予技能又作为普通组出现时，以“组首、等级等于授予等级、零品质、未腐化”等信息识别。
-主技能不在物品集活动组时，两组都可用的常驻组绑定到物品集那组，代表平时持有武器。
-树上的组专属点随选组变化。
+主技能不在物品集活动组时，跨组可用的常驻组绑定到物品集那组，代表平时持有武器。
+树上的组专属点随选组变化；三套中启用两套的技能（如 `set1="true" set2="false" set3="true"`）在 `SocketGroup::weapon_set_mask` 中保留原掩码。
 
-1.0 的武器大师可用第三组。XML 导入优先保留主技能使用的武器组和当前持有的武器组。
-两者相同时优先保留另一组已装备的武器。主技能用第三组时，装备、技能绑定和专属天赋一起映射到两个计算视图中的一个，
-原生计算保留原始组号，以免误用第一组或第二组的专属加成。
-编辑器仍只能展示两组。三个武器组都有装备时，未纳入视图的装备记入导入报告，专属于该组的技能保留序号并停用。
-
-WASM 的 `weapon_swap.active` 指定当前计算槽，`alternate_items` 是另一槽的装备。
-`weapon_swap.source_sets` 按槽顺序记录原始组号，省略时新构筑使用 `[1, 2]`。
-Web 切换武器时保留该顺序，XML 导出按原始组号写入装备、技能绑定和专属天赋。
-以原始构筑码为底稿导出时，也保留未进入编辑器的武器组。技能绑定无法可靠合并时，导出会报错。
-`SocketGroup::weapon_set` 绑定另一组时（含 `granted_skills::mark_item_granted_skills` 标记的物品技能），
-宝石等级／品质由 `skill::resolve::apply_other_weapon_set_gem_bonuses` 按另一组武器求得，
-其余计算保持当前组上下文。编排按原始组号设置 `WeaponSet1`／`WeaponSet2`／`WeaponSet3` 条件，
-Rigwald's Ferocity 的 `support_rigwald_*_in_weapon_set_*` 等只在对应组生效。
+1.0 的武器大师（Manifold Master，节点 `50042` / `enable_third_weapon_set`，词缀 `Gain an additional Weapon Set`）解锁第三武器组（`AdditionalWeaponSet` flag）。
+XML 导入、WASM API、编辑器、天赋分配与 Full DPS 均原生支持三套武器组同时共存：
+- 未解锁 `AdditionalWeaponSet` 时，计算阶段将第三武器组门控回退至第一武器组并忽略第三组装备与专属天赋（`line_usage` 记录缺失前置提示），天赋编辑器也拒绝往模式 `3` 分配节点（`third_weapon_set_locked`）。
+- WASM 的 `weapon_swap.active` 取 `1 | 2 | 3`；`alternate_items` 与可选字段 `third_items` 按 `active.others()` 顺序承载两套非活动武器（`active=1` 为 `[2, 3]`、`active=2` 为 `[1, 3]`、`active=3` 为 `[1, 2]`）；`exclusive_nodes` 承载 1/2 组专属天赋，可选字段 `third_exclusive_nodes` 承载第 3 组专属天赋。二套构筑省略可选字段以保持 JSON/XML 导出与既有格式兼容。
+- XML 导出直接写入 `<WeaponSet3>`、`Weapon 1/2 Set 3`、`weaponSet` 与 `set3` 属性，并用 `merge_active_sets` 合并回多套构筑底稿。
+- `SocketGroup::weapon_set` 绑定非活动武器组时（含 `granted_skills::mark_item_granted_skills` 标记的物品技能），宝石等级／品质由 `skill::resolve::apply_other_weapon_set_gem_bonuses` 按对应武器组求得，其余计算保持当前组上下文。编排设置 `WeaponSet1`／`WeaponSet2`／`WeaponSet3` 条件，Rigwald's Ferocity 的 `support_rigwald_*_in_weapon_set_*` 等只在对应组生效。
 
 `mainActiveSkill` 从 1 起，数技能组里可选择的主动效果，而不是只数主动宝石。
 每颗宝石内部先按 `GemEffects.GrantedEffectDisplayOrder`

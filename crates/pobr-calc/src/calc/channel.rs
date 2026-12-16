@@ -9,7 +9,7 @@
 //! Shield Charge assumes an immediate collision after its minimum channel.
 
 use super::formula::{FormulaBuilder, FormulaOp};
-use crate::{CalcConfig, ModDb, ModTag, Modifier};
+use crate::{CalcConfig, ModDb, Modifier};
 use pobr_data::prelude::*;
 
 pub const STAGES: &str = "ChannelStages";
@@ -64,15 +64,8 @@ pub fn skill_modifiers(
             ));
         }
         // channelled_slam_max_stages: "Releases 1 Aftershock per Stage".
-        // The impact set counts impact + aftershocks; the aftershock set only
-        // counts the aftershocks. Each hits the target once, after its delay.
-        mods.push(
-            Modifier::number("DPS", ModType::More, 100.0).with_tag(ModTag::multiplier(
-                "ChannelExtraHits",
-                1.0,
-                None,
-            )),
-        );
+        // Resolve stages and additional Aftershocks in one additive count.
+        mods.push(Modifier::flag("ChannelStageAftershocks"));
         if aftershocks_only {
             mods.push(Modifier::flag("ChannelAftershocksOnly"));
         }
@@ -116,13 +109,6 @@ pub(crate) fn resolve_stages(db: &ModDb, cfg: &mut CalcConfig) {
     cfg.multipliers.insert(STAGES.into(), count);
     cfg.conditions
         .insert("ChannelStagesDefaulted".into(), defaulted);
-    let extra_hits = if db.flag(cfg, "ChannelAftershocksOnly") {
-        (count - 1.0).max(0.0)
-    } else {
-        count
-    };
-    cfg.multipliers
-        .insert("ChannelExtraHits".into(), extra_hits);
 }
 
 /// `attack_rate` already includes speed and added attack time. A skill whose text
@@ -396,7 +382,8 @@ mod tests {
             (Some(9.0), 3.0),
             (Some(-1.0), 1.0),
         ] {
-            let mut cfg = CalcConfig::attack();
+            let mut cfg =
+                CalcConfig::attack().with_skill_types(SkillTypes::ATTACK | SkillTypes::SLAM);
             cfg.keyword_flags = KeywordFlags::HIT;
             if let Some(request) = request {
                 cfg.multipliers.insert(STAGES.into(), request);
@@ -409,7 +396,10 @@ mod tests {
             assert_eq!(db.more_by_name(&cfg, &["Damage"]), 1.0 + selected * 0.4);
             let ailment_cfg = cfg.clone().with_keyword_flags(KeywordFlags::AILMENT);
             assert_eq!(db.more_by_name(&ailment_cfg, &["Damage"]), 1.0);
-            assert_eq!(db.more_by_name(&cfg, &["DPS"]), 1.0 + selected);
+            assert_eq!(
+                super::super::scaled_damage::dps_end_factors(&db, &cfg, None).dps_multiplier,
+                1.0 + selected
+            );
         }
     }
 }

@@ -371,9 +371,21 @@ pub fn apply_energy_trigger(env: &mut Env) {
     if auto_invocation {
         best.trigger_rate_cap = invocation_cap;
     }
+    // Ritual Cadence (keystone_auto_invocation) suspends Energy gains while
+    // triggering. The configured share gives the mean available event rate.
+    // The automatic activation cadence and per-event Energy stay unchanged.
+    let paused = if invocation && db.flag(cfg, "InvocationPausesEnergy") {
+        cfg.multiplier_if_set("InvocationEnergyPausedPercent")
+            .filter(|value| value.is_finite())
+            .unwrap_or(0.0)
+            .clamp(0.0, 100.0)
+            / 100.0
+    } else {
+        0.0
+    };
     let mut consider = |source: String, rate: f64, energy: f64| {
         let energy = (energy * gain).max(0.0);
-        let rate = rate.max(0.0);
+        let rate = rate.max(0.0) * (1.0 - paused);
         let (limited, events) = if invocation {
             // Invocations retain unspent Energy and can spend several cycles at once.
             let spent = cost * (1.0 - refund / 2.0);
@@ -513,9 +525,10 @@ pub fn apply_energy_trigger(env: &mut Env) {
     out.energy_trigger_maximum = round(maximum);
     // A missing source is unknown, not a configured zero. Explicitly disabling
     // manual activations still stops an Invocation even without a source skill.
-    let stopped = invocation
-        && !auto_invocation
-        && cfg.multiplier_if_set("EnergyInvocationUsesPerSecond") == Some(0.0);
+    let stopped = paused == 1.0
+        || (invocation
+            && !auto_invocation
+            && cfg.multiplier_if_set("EnergyInvocationUsesPerSecond") == Some(0.0));
     if best.source.is_none() && !stopped {
         best.missing_source = Some(missing_source);
         if !auto_invocation {

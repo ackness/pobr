@@ -28,14 +28,14 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
     [apply, stateRef],
   );
 
-  const setWeaponSet = useCallback((set: 1 | 2) => {
+  const setWeaponSet = useCallback((set: 1 | 2 | 3) => {
     const current = stateRef.current;
     if (!current) return;
     const main = current.params.main_socket_group;
     const next = switchWeapons(current, set);
     // Explicitly switching the selected skill changes its exclusive binding too.
     apply({ ...next, socketGroups: next.socketGroups.map((group, i) =>
-      i === main && group.weapon_set ? { ...group, weapon_set: set } : group) });
+      i === main && group.weapon_set ? { ...group, weapon_set: set, weapon_set_mask: undefined } : group) });
   }, [apply, stateRef]);
 
   const removeSocketGroup = useCallback(

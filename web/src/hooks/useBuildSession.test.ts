@@ -191,6 +191,18 @@ describe('saved-session validation', () => {
     expect(parseSaved(JSON.stringify(saved))).toEqual(saved);
   });
 
+  test('preserves third weapon set bindings and weapon_set_mask across save/reload', () => {
+    const groups = [
+      { enabled: true, weapon_set: 3 as const, gems: [{ skill_id: 'IceNovaPlayer', level: 20, quality: 0 }] },
+      { enabled: true, weapon_set: null, weapon_set_mask: [true, false, true] as [boolean, boolean, boolean], gems: [{ skill_id: 'SparkPlayer', level: 20, quality: 0 }] },
+    ];
+    const restored = parseState({ socketGroups: groups });
+    expect(restored?.state.socketGroups[0].weapon_set).toBe(3);
+    expect(restored?.state.socketGroups[1].weapon_set_mask).toEqual([true, false, true]);
+    expect(parseState({ socketGroups: [{ enabled: true, weapon_set: 4, gems: [] }] })).toBeNull();
+    expect(parseState({ socketGroups: [{ enabled: true, weapon_set_mask: [true, false], gems: [] }] })).toBeNull();
+  });
+
   test('keeps passive variant maps intact and restores only a missing map from the source', () => {
     const variants = { '60287': 63259, '4294967295': 4294967295 };
     const decoded = { tree: { tree_version: '1_0', variant_overrides: variants },
@@ -261,6 +273,17 @@ describe('saved-session validation', () => {
       .toEqual([{ ...flasks[0], slot: 'Flask 3' }]);
   });
 
+  test('keeps observed timeless notables on the socket through import, save and calculation', () => {
+    const jewel = { socket_node: 54258, text: 'Undying Hate', timeless_choices: { '62439': 'abyss_notable_26' } };
+    const decoded = { tree: {}, socket_groups: [], items: { equipped: [], socket_jewels: [jewel] } } as unknown as BuildJson;
+    const state = parseState(materialize(decoded))!.state;
+    expect(toRequest(state).jewels).toEqual([jewel]);
+    expect(toRequest(backfillFromDecoded({ ...state, jewels: [] }, decoded)).jewels).toEqual([]);
+    for (const timeless_choices of [[], null, { x: 'test' }, { 1: 2 }, { 2: '' }, { 4294967296: 'invalid' }]) {
+      expect(parseState({ jewels: [{ ...jewel, timeless_choices }] })).toBeNull();
+    }
+  });
+
   test('equipment jewels survive old saves, tree edits and explicit removal', () => {
     const jewel = { slot: 'Gloves Jewel Socket 1', text: 'Rarity: RARE\nKraken Eye\nRuby\n+20 to maximum Life' };
     const decoded = { tree: {}, socket_groups: [], items: { equipped: [], equipment_jewels: [jewel] } } as unknown as BuildJson;
@@ -308,7 +331,7 @@ describe('saved-session validation', () => {
     { params: { custom_modifier_blocks: [{ title: 'Active', enabled: 'true', text: '+10 to maximum Life' }] } },
     { params: { custom_modifier_blocks: [{ title: 'Active', enabled: true, text: ['+10 to maximum Life'] }] } },
     { params: { enemy_tier: 1 } },
-    { weaponSwap: { active: 3, alternate_items: [], exclusive_nodes: [[], []] } },
+    { weaponSwap: { active: 4, alternate_items: [], exclusive_nodes: [[], []] } },
   ])('rejects malformed nested state %j', patch => {
     expect(parseState(patch)).toBeNull();
   });

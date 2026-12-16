@@ -2265,133 +2265,133 @@
     {
       "id": "withered_no_expiry_on_ignited",
       "pattern": "^withered does not expire on enemies ignited by you$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "WitheredPreservedByIgnite", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Blackflame, enemies_you_ignite_wither_does_not_expire",
-      "source_note": "Withered expiry and maintenance by the player's Ignites are not simulated. Only the stated Withered stack count affects the target.",
+      "source_note": "Only a player-inflicted Ignite prevents expiry. An explicit stack count takes precedence.",
       "examples": ["Withered does not expire on Enemies Ignited by you"]
     },
     {
       "id": "withered_infinite_duration",
       "pattern": "^withered you inflict has infinite duration$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "WitheredInfiniteDuration", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Cospri's Will, wither_never_expires",
-      "source_note": "No Withered application or expiry timeline. Infinite duration does not establish a source or a stack count.",
+      "source_note": "Withered can ramp to its stack cap if its source can build stacks. This modifier does not grant a source.",
       "examples": ["Withered you inflict has infinite Duration"]
     },
     {
       "id": "abyssal_wasting_infinite_duration",
       "pattern": "^abyssal wasting you inflict has infinite duration$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "AbyssalWastingInfiniteDuration", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Grip of Kulemak, abyssal_wasting_infinite_duration",
-      "source_note": "The duration and renewal of Abyssal Wasting on the target are not simulated.",
+      "source_note": "Extends an applied Abyssal Wasting debuff without granting a source.",
       "examples": ["Abyssal Wasting you inflict has Infinite Duration"]
     },
     {
       "id": "weapon_ignite_spread",
       "pattern": "^ignites inflicted with this weapon spread to other\\s+enemies that stay within 2 metres for 0\\.5 seconds$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "WeaponIgniteSpreadDelay", "type": "BASE", "value": 0.5, "tags": [{"type": "Condition", "var": "{Hand}Attack"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "The Flame of Hope, local_ignite_proliferation_radius",
-      "source_note": "Ignite propagation requires another enemy and time spent in range. The primary target receives no additional Ignite.",
+      "source_note": "The first weapon Ignite can reach additional enemies after the stated stay in range. The primary Ignite is unchanged.",
       "examples": ["Ignites inflicted with this Weapon Spread to other\nEnemies that stay within 2 metres for 0.5 seconds"]
     },
     {
       "id": "faster_ignite_spread",
       "pattern": "^modifiers which make ignite deal damage faster also affect how quickly it spreads$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "IgniteFasterAffectsSpread", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "{Hand}Attack"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "The Flame of Hope, ignite_faster_burn_%_applies_to_ignite_proliferation_delay_ms",
-      "source_note": "No propagation delay model for nearby enemies. This transfer grants no extra Ignite damage rate on the primary target.",
+      "source_note": "Faster Ignite modifies propagation delay only. It is local to the weapon inflicting the Ignite.",
       "examples": ["Modifiers which make Ignite deal damage faster also affect how quickly it Spreads"]
     },
     {
       "id": "blood_loss_killing_blow_leech",
-      "pattern": "^\\d+% of blood loss on enemies leeched as life on killing blow$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of blood loss on enemies leeched as life on killing blow$",
+      "mods": [{"name": "KillingBlowBloodLossLeech", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Weapon Mastery: Conviction (13437), leech_%_blood_loss_of_target_on_kill",
-      "source_note": "Blood Loss on the killed target is unknown. A Killing Blow leech instance is separate from ongoing hit leech and instant Life on Kill.",
+      "source_note": "Creates a separate Life leech instance using the slain target’s configured Blood Loss.",
       "examples": ["20% of [BloodLoss|Blood Loss] on enemies [LifeLeech|Leeched] as Life on [KillingBlow|Killing Blow]"]
     },
     {
       "id": "strike_melee_splash",
       "pattern": "^strikes deal splash damage$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "StrikeHasMeleeSplash", "type": "FLAG", "value": true, "tags": [{"type": "SkillType", "skillType": "Strike"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Weapon Mastery: Ruin (32805), melee_splash",
-      "source_note": "Splash damage to secondary targets needs a separate hit area and nearby enemies. It does not repeat the primary Strike.",
+      "source_note": "The Splash Damage keyword causes one separate Hit to other enemies in range.",
       "examples": ["[Strike|Strikes] deal [MeleeSplash|Splash Damage]"]
     },
     {
       "id": "crushing_blows_on_hit",
       "pattern": "^your hits are crushing blows$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "CrushingBlows", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Crushing Impacts (59372), crushing_blow",
-      "source_note": "The model reports Heavy Stun buildup but has no Primed for Stun state or threshold crossing. Crushing Blows do not guarantee every hit Heavy Stuns.",
+      "source_note": "Guaranteed Heavy Stun against an already Primed enemy, provided the selected skill can Heavy Stun.",
       "examples": ["Your [Hit|Hits] are [CrushingBlow|Crushing Blows]"]
     },
     {
       "id": "maim_on_full_armour_break",
       "pattern": "^enemies you fully armour break are maimed$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "MaimOnFullArmourBreak", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Punctured Lung (13482), maim_enemy_on_full_armour_break",
-      "source_note": "The transition to Fully Broken Armour and the remaining Maim duration are unknown. The enemy Armour and Maim states are independent snapshots.",
+      "source_note": "Applies Maim when the configured character fully breaks the target’s Armour.",
       "examples": ["Enemies you [ArmourBreak|Fully Armour Break] are [Maim|Maimed]"]
     },
     {
       "id": "disable_regeneration_on_full_armour_break",
       "pattern": "^enemies you fully armour break cannot regenerate life$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "DisableEnemyRegenerationOnFullArmourBreak", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Punctured Lung (13482), broken_armour_enemies_cannot_regenerate_life",
-      "source_note": "Enemy Life regeneration is not simulated. This restriction does not modify player regeneration or damage taken.",
+      "source_note": "Stops the target’s Life regeneration while its Armour is fully broken by the player.",
       "examples": ["Enemies you [ArmourBreak|Fully Armour Break] cannot Regenerate Life"]
     },
     {
       "id": "unlucky_incoming_hit_damage_chance",
-      "pattern": "^\\d+% chance for damage of enemies hitting you to be unlucky$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance for damage of enemies hitting you to be unlucky$",
+      "mods": [{"name": "IncomingDamageUnluckyChance", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "The Spring Hare (11774) and Deceptive Coin (19206), enemy_extra_damage_rolls_chance_%",
-      "source_note": "The incoming hit has fixed amounts by type, with no damage roll ranges for choosing the lower of two rolls. This does not reroll critical chance or avoidance.",
+      "source_note": "The Unlucky keyword chooses the lower of two incoming damage rolls when this chance succeeds.",
       "examples": ["20% chance for Damage of Enemies [Hit|Hitting] you to be [Unlucky]", "25% chance for Damage of Enemies Hitting you to be Unlucky"]
     },
     {
       "id": "unlucky_incoming_lightning_during_charm",
       "pattern": "^lightning damage of enemies hitting you is unlucky(?: during effect)?$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "IncomingLightningDamageUnlucky", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "The Black Cat, charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect and enemies_extra_damage_rolls_with_lightning_damage",
-      "source_note": "Even with the charm active, the incoming Lightning hit lacks a minimum and maximum damage roll. A fixed hit cannot quantify the reroll.",
+      "source_note": "The selected charm applies this effect to the Lightning portion of enemy hits only.",
       "examples": ["Lightning Damage of Enemies Hitting you is Unlucky during effect", "Lightning Damage of Enemies Hitting you is Unlucky"]
     },
     {
@@ -2430,12 +2430,12 @@
     {
       "id": "curse_spread_on_death",
       "pattern": "^curses you inflict spread to enemies within 3 metres when cursed enemy dies$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "CurseSpreadOnDeath", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Veilpiercer, transfer_hexes_to_X_nearby_enemies_on_kill",
-      "source_note": "No model of a dying cursed target and surviving nearby enemies that inherit its curses.",
+      "source_note": "Transfers Hexes from the dying target to eligible enemies within three metres.",
       "examples": ["Curses you inflict spread to enemies within 3 metres when Cursed enemy dies"]
     },
     {
@@ -2452,24 +2452,40 @@
     {
       "id": "weapon_purify_on_killing_blow",
       "pattern": "^purifies on killing blow$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "PurifyOnKillingBlowChance", "type": "BASE", "value": 100, "tags": [{"type": "Condition", "var": "{Hand}Attack"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Holy Longsword and Regalia Longsword, local_weapon_purifies_corpse_on_killing_blow_chance_%",
-      "source_note": "No corpse purification state or follow-up corpse interactions are modelled on a Killing Blow.",
+      "source_note": "The base implicit has a 100% chance to purify the corpse when this weapon lands a Killing Blow.",
       "examples": ["Purifies on Killing Blow"]
     },
     {
       "id": "glory_generation",
-      "pattern": "^skills which require glory generate (\\d+(?:\\.\\d+)?) glory every (\\d+(?:\\.\\d+)?) seconds$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^skills which require glory generate (\\d+(?:\\.\\d+)?) glory every 2 seconds$",
+      "mods": [
+        {
+          "name": "GloryPerTwoSeconds",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "CanGainGlory"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
       "verified": false,
-      "game_source": "Periodic Glory generation",
+      "game_source": "Stats skill_glory_gain_per_2_seconds",
       "exporter": "absent",
-      "source_note": "This periodic grant needs its own interval. Per-use and expiry fields do not assume periodic gains.",
-      "examples": ["Skills which require Glory generate 1 Glory every 2 seconds"]
+      "source_note": "The selected skill must require Glory. Read the amount per two-second interval, independent of skill use.",
+      "examples": [
+        "Skills which require Glory generate 1 Glory every 2 seconds",
+        "Skills which require Glory generate 3 Glory every 2 seconds",
+        "Skills which require Glory generate 5 Glory every 2 seconds"
+      ]
     },
     {
       "id": "elemental_infusion_events",
@@ -2535,31 +2551,47 @@
     },
     {
       "id": "armour_break_duration_and_taken",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% increased armour break duration|(\\d+(?:\\.\\d+)?)% reduced armour break taken)$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased armour break duration$",
+      "mods": [{"name": "ArmourBreakDuration", "type": "INC", "value": "$1"}],
+      "batch": "S2",
       "verified": false,
-      "game_source": "Armour Break passives",
+      "game_source": "armour_break_and_sundered_armour_duration_+%; 1.0.0 patch notes",
       "exporter": "absent",
-      "source_note": "How long enemy Armour stays broken, and the Armour Break enemies inflict on the character, are not simulated: only the per-hit amount and the hits needed are reported.",
-      "examples": [
-        "100% increased Armour Break Duration",
-        "50% reduced Armour Break taken"
-      ]
+      "source_note": "Armour Break and Fully Broken Armour applied to an enemy have a 15 second base duration in 1.0.",
+      "examples": ["25% increased [ArmourBreak|Armour Break] Duration", "100% increased Armour Break Duration"]
+    },
+    {
+      "id": "armour_break_taken",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced armour break taken$",
+      "mods": [{"name": "ArmourBreakTaken", "type": "INC", "value": {"ref": "$1", "ops": [{"negate": {}}]}}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "armour_break_taken_+%",
+      "source_note": "Scales the Armour removed by the configured incoming break. The reduction does not change its duration.",
+      "examples": ["25% reduced [ArmourBreak|Armour Break] taken", "50% reduced Armour Break taken"]
     },
     {
       "id": "offering_maximum_life",
-      "pattern": "^offerings have (\\d+(?:\\.\\d+)?)% (?:increased|reduced) maximum life$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^offerings have (\\d+(?:\\.\\d+)?)% increased maximum life$",
+      "mods": [{"name": "OfferingLife", "type": "INC", "value": "$1"}],
+      "batch": "S2",
       "verified": false,
-      "game_source": "Offering skills (passive)",
+      "game_source": "offering_life_+%; PassiveSkills: corpses9_ (Stigmata)",
       "exporter": "absent",
-      "source_note": "An Offering's Life is not reported: it has no damage or defence output.",
-      "examples": [
-        "Offerings have 15% increased Maximum Life",
-        "Offerings have 30% reduced Maximum Life"
-      ]
+      "source_note": "Scales the Life of the Offering entity itself.",
+      "examples": ["[Offering|Offerings] have 22% increased Maximum Life", "Offerings have 30% increased Maximum Life"]
+    },
+    {
+      "id": "offering_reduced_maximum_life",
+      "pattern": "^offerings have (\\d+(?:\\.\\d+)?)% reduced maximum life$",
+      "mods": [{"name": "OfferingLife", "type": "INC", "value": {"ref": "$1", "ops": [{"negate": {}}]}}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "offering_life_+%",
+      "source_note": "Scales the Life of the Offering entity itself.",
+      "examples": ["Offerings have 30% reduced Maximum Life"]
     },
     {
       "id": "corpse_consumption_chance",
@@ -2591,19 +2623,26 @@
     {
       "id": "rage_on_ignite",
       "pattern": "^gain (\\d+) rage when your hit ignites a target$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "RageOnIgniteHit",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {"name": "Condition:CanGainRage", "type": "FLAG", "value": true}
+      ],
+      "batch": "S2",
       "verified": false,
-      "game_source": "Rage from igniting (passive)",
+      "game_source": "Stats gain_X_rage_on_ignite_hit",
       "exporter": "absent",
-      "source_note": "Rage gained from an event is not simulated; the Rage count is a configured input.",
+      "source_note": "One successful hit that ignites a target. Use the configured eligible event rate for gross Rage gain.",
       "examples": [
         "Gain 1 Rage when your Hit Ignites a target"
       ]
     },
     {
       "id": "charge_gain_and_consume_events",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% chance that if you would gain (?:endurance|frenzy|power) charges, you instead gain up to (?:your )?maximum (?:number of )?(?:endurance|frenzy|power) charges|(\\d+(?:\\.\\d+)?)% chance when you gain an? (?:endurance|frenzy|power) charge to gain an additional (?:endurance|frenzy|power) charge|(\\d+(?:\\.\\d+)?)% chance that if you would gain rage on hit, you instead gain up to your maximum rage|recover (\\d+(?:\\.\\d+)?)% of maximum mana when you consume a power charge|recover (\\d+(?:\\.\\d+)?)% of maximum life for each endurance charge consumed)$",
+      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% chance that if you would gain (?:endurance|frenzy|power) charges, you instead gain up to (?:your )?maximum (?:number of )?(?:endurance|frenzy|power) charges|recover (\\d+(?:\\.\\d+)?)% of maximum mana when you consume a power charge|recover (\\d+(?:\\.\\d+)?)% of maximum life for each endurance charge consumed)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
@@ -2614,12 +2653,86 @@
         "2% chance that if you would gain Endurance Charges, you instead gain up to maximum Endurance Charges",
         "2% chance that if you would gain Frenzy Charges, you instead gain up to your maximum number of Frenzy Charges",
         "2% chance that if you would gain Power Charges, you instead gain up to your maximum number of Power Charges",
-        "4% chance that if you would gain Rage on Hit, you instead gain up to your maximum Rage",
-        "10% chance when you gain a Power Charge to gain an additional Power Charge",
-        "10% chance when you gain an Endurance Charge to gain an additional Endurance Charge",
-        "50% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge",
         "Recover 2% of maximum Mana when you consume a Power Charge",
         "Recover 2% of maximum Life for each Endurance Charge consumed"
+      ]
+    },
+    {
+      "id": "extra_power_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance when you gain an? power charge to gain an additional power charge$",
+      "mods": [
+        {
+          "name": "ExtraPowerChargeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats chance_to_gain_1_more_power_charge_%",
+      "source_note": "One additional charge roll per eligible gain. Use the configured incoming rate, before additional gains.",
+      "examples": [
+        "10% chance when you gain a Power Charge to gain an additional Power Charge"
+      ]
+    },
+    {
+      "id": "extra_frenzy_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance when you gain an? frenzy charge to gain an additional frenzy charge$",
+      "mods": [
+        {
+          "name": "ExtraFrenzyChargeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats chance_to_gain_1_more_frenzy_charge_%",
+      "source_note": "One additional charge roll per eligible gain. Use the configured incoming rate, before additional gains.",
+      "examples": [
+        "50% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge",
+        "15% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge",
+        "50% chance when you gain a [Charges|Frenzy Charge] to gain an additional [Charges|Frenzy Charge]"
+      ]
+    },
+    {
+      "id": "extra_endurance_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance when you gain an? endurance charge to gain an additional endurance charge$",
+      "mods": [
+        {
+          "name": "ExtraEnduranceChargeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats chance_to_gain_1_more_endurance_charge_%",
+      "source_note": "One additional charge roll per eligible gain. Use the configured incoming rate, before additional gains.",
+      "examples": [
+        "10% chance when you gain an Endurance Charge to gain an additional Endurance Charge"
+      ]
+    },
+    {
+      "id": "maximum_rage_on_hit_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance that if you would gain rage on hit, you instead gain up to your maximum rage$",
+      "mods": [
+        {
+          "name": "MaxRageOnHitChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats gain_max_rage_on_rage_gain_from_hit_%_chance",
+      "source_note": "Show the chance per eligible gain. An explicitly successful roll sets the current Rage to its maximum.",
+      "examples": [
+        "4% chance that if you would gain Rage on Hit, you instead gain up to your maximum Rage"
       ]
     },
     {
@@ -2704,21 +2817,81 @@
     },
     {
       "id": "slam_aftershock_chance",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% (?:surpassing )?chance for (?:mace |shapeshift )?slam skills(?: you use yourself)? to cause an (?:additional )?aftershock|slam skills you use yourself have (\\d+(?:\\.\\d+)?)% increased aftershock area of effect|every third slam skill that doesn't create fissures which you use yourself causes 3 additional aftershocks ahead and to each side of the initial area)$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance for slam skills you use yourself to cause an aftershock$",
+      "mods": [{"name": "AftershockChance", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "SelfUsedSlam"}]}],
+      "batch": "S2",
       "verified": false,
-      "game_source": "Slam Aftershock passives",
+      "game_source": "your_slam_aftershock_chance_%",
       "exporter": "absent",
-      "source_note": "A Slam's Aftershocks are not part of its reported damage (only Supercharged Slam's are, in calc::channel), so a chance for another one, its area or an extra wave has no damage to scale.",
+      "source_note": "Earthbreaker (42275), Groundbreaking (56959) and small passives. Each full 100% grants another Aftershock.",
       "examples": [
-        "8% chance for Mace Slam Skills you use yourself to cause an additional Aftershock",
-        "15% chance for Shapeshift Slam Skills you use yourself to cause an additional Aftershock",
-        "5% chance for Slam Skills to cause an additional Aftershock",
         "5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
-        "Slam Skills you use yourself have 30% increased Aftershock Area of Effect",
-        "Every Third Slam skill that doesn't create Fissures which you use yourself causes 3 additional Aftershocks ahead and to each side of the initial area"
+        "8% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
+        "10% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
+        "15% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
+        "35% Surpassing chance for Slam Skills you use yourself to cause an Aftershock"
       ]
+    },
+    {
+      "id": "mace_slam_aftershock_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance for mace slam skills you use yourself to cause an aftershock$",
+      "mods": [{"name": "AftershockChance", "type": "BASE", "value": "$1", "flags": ["Attack", "Mace"], "tags": [{"type": "Condition", "var": "SelfUsedSlam"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "your_mace_slam_aftershock_chance_%",
+      "exporter": "absent",
+      "source_note": "Split the Earth (13980) and Mace Aftershock Chance (12276) check the attacking hand.",
+      "examples": [
+        "8% Surpassing chance for Mace Slam Skills you use yourself to cause an Aftershock",
+        "20% Surpassing chance for Mace Slam Skills you use yourself to cause an Aftershock"
+      ]
+    },
+    {
+      "id": "shapeshift_slam_aftershock_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance for shapeshift slam skills you use yourself to cause an aftershock$",
+      "mods": [{"name": "AftershockChance", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "SelfUsedSlam"}, {"type": "SkillType", "skillType": "SkillType:Shapeshift"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "shapeshift_slam_skill_aftershock_chance_%",
+      "exporter": "absent",
+      "source_note": "Echoes of Ferocity (18972) and Shapeshifted Aftershock Chance (34490) require the Shapeshift skill type.",
+      "examples": [
+        "10% Surpassing chance for Shapeshift Slam Skills you use yourself to cause an Aftershock",
+        "15% Surpassing chance for Shapeshift Slam Skills you use yourself to cause an Aftershock"
+      ]
+    },
+    {
+      "id": "all_slam_aftershock_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance for slam skills to cause an aftershock$",
+      "mods": [{"name": "AftershockChance", "type": "BASE", "value": "$1", "tags": [{"type": "SkillType", "skillType": "SkillType:Slam"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "slam_aftershock_chance_%",
+      "exporter": "absent",
+      "source_note": "Rhythm of Fire (37619) also applies to Slams used by proxies.",
+      "examples": ["5% Surpassing chance for Slam Skills to cause an Aftershock"]
+    },
+    {
+      "id": "slam_aftershock_area",
+      "pattern": "^slam skills you use yourself have (\\d+(?:\\.\\d+)?)% increased aftershock area of effect$",
+      "mods": [{"name": "AftershockAreaOfEffect", "type": "INC", "value": "$1", "tags": [{"type": "Condition", "var": "SelfUsedSlam"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "your_aftershock_area_of_effect_+%",
+      "exporter": "absent",
+      "source_note": "Aftershocks (50253) adds to increased area for the Aftershock alone.",
+      "examples": ["Slam Skills you use yourself have 30% increased Aftershock Area of Effect"]
+    },
+    {
+      "id": "third_slam_aftershocks",
+      "pattern": "^every third slam skill that doesn't create fissures which you use yourself causes 3 additional aftershocks ahead and to each side of the initial area$",
+      "mods": [{"name": "ThirdSlamAftershocks", "type": "BASE", "value": 3, "tags": [{"type": "Condition", "var": "SelfUsedSlam"}, {"type": "SkillType", "skillType": "SkillType:CreatesFissure", "neg": true}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "num_cascade_aftershocks_every_third_slam",
+      "exporter": "absent",
+      "source_note": "Mountain Splitter (59540) adds three displaced Aftershocks once per three eligible uses.",
+      "examples": ["Every Third Slam skill that doesn't create Fissures which you use yourself causes 3 additional Aftershocks ahead and to each side of the initial area"]
     },
     {
       "id": "fork_additional_projectile",
@@ -2965,7 +3138,7 @@
     },
     {
       "id": "rage_events_and_rage_scaled_bonuses",
-      "pattern": "^(?:consume all rage when shapeshifting to human form to recover (\\d+(?:\\.\\d+)?)% of maximum life per rage consumed|gain (\\d+) rage when you use a life flask|every rage also grants you (\\d+(?:\\.\\d+)?)% increased minion damage|every five rage also grants you (\\d+(?:\\.\\d+)?)% increased minion attack speed|allies in your presence regenerate (\\d+) rage per second if you have gained rage recently|\\+(\\d+) maximum rage if you've used a skill that requires glory in the past (\\d+) seconds|(\\d+)% faster start of inherent rage loss)$",
+      "pattern": "^(?:consume all rage when shapeshifting to human form to recover (\\d+(?:\\.\\d+)?)% of maximum life per rage consumed|every rage also grants you (\\d+(?:\\.\\d+)?)% increased minion damage|every five rage also grants you (\\d+(?:\\.\\d+)?)% increased minion attack speed|(\\d+)% faster start of inherent rage loss)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
@@ -2974,12 +3147,79 @@
       "source_note": "Rage gained, consumed and lost over time is not simulated: the Rage count is a configured input, so gains and losses have no rate to apply. A bonus a Rage count gives to Minions would need the minion calculation to read the player's Rage, which is not built.",
       "examples": [
         "Consume all Rage when Shapeshifting to Human form to recover 1% of maximum life per Rage Consumed",
-        "Gain 8 Rage when you use a Life Flask",
         "Every Rage also grants you 1% increased Minion Damage",
         "Every five Rage also grants you 2% increased Minion Attack Speed",
-        "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently",
-        "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds",
         "200% faster start of inherent Rage loss"
+      ]
+    },
+    {
+      "id": "rage_on_life_flask_use",
+      "pattern": "^gain (\\d+) rage when you use a life flask$",
+      "mods": [
+        {
+          "name": "RageOnLifeFlaskUse",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {"name": "Condition:CanGainRage", "type": "FLAG", "value": true}
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats rage_gained_on_life_flask_use",
+      "source_note": "Use the configured life flask uses per second. Merely having a flask active does not generate Rage.",
+      "examples": [
+        "Gain 8 Rage when you use a Life Flask"
+      ]
+    },
+    {
+      "id": "rage_regeneration_to_allies",
+      "pattern": "^allies in your presence regenerate (\\d+(?:\\.\\d+)?) rage per second if you have gained rage recently$",
+      "mods": [
+        {
+          "name": "AllyRageRegen",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "GainedRageRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats allies_in_presence_regenerate_X_rage_per_minute_if_you_gained_rage_recently",
+      "source_note": "Grants flat Rage regeneration to allies in Presence, using the explicit recent Rage gain state.",
+      "examples": [
+        "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently"
+      ]
+    },
+    {
+      "id": "maximum_rage_after_glory_skill",
+      "pattern": "^\\+(\\d+) maximum rage if you've used a skill that requires glory in the past 20 seconds$",
+      "mods": [
+        {
+          "name": "MaximumRage",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedGlorySkillPast20Seconds"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats max_rage_+_if_glory_skill_used_in_last_20_seconds",
+      "source_note": "Use the explicitly configured 20-second history.",
+      "examples": [
+        "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds"
       ]
     },
     {
@@ -2994,6 +3234,25 @@
       "examples": [
         "Damage taken is Reserved from Darkness before being taken from Life or Energy Shield",
         "Darkness Reservation lasts for 5 seconds"
+      ]
+    },
+    {
+      "id": "dark_fortune_darkness_regen",
+      "pattern": "^regenerate (\\d+(?:\\.\\d+)?) darkness per second$",
+      "mods": [
+        {
+          "name": "DarknessRegen",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 63282 (Dark Fortune), base_darkness_regeneration_per_minute; StatDescriptions renders the value divided by 60",
+      "source_note": "Flat regeneration of the Darkness resource, independent of Nightguard reservation.",
+      "examples": [
+        "Regenerate 3 [Darkness] per second"
       ]
     },
     {
@@ -10761,56 +11020,56 @@
     {
       "id": "molten_shower_hit_trigger",
       "pattern": "^hits with this weapon have \\d+(?:\\.\\d+)?% chance to trigger molten shower per 25 strength$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "SkillIsTriggered", "type": "FLAG", "value": true, "tags": [{"type": "SkillName", "skillName": "Triggered Molten Shower"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "local_%_chance_to_trigger_molten_shower_on_hit_with_this_weapon_per_25_strength",
-      "source_note": "The hit rate of each granting weapon is missing. Strength alone cannot turn the local chance into a sustained rate.",
+      "source_note": "Enter successful procs per second for the selected grant. Do not combine local chance rolls across weapons.",
       "examples": ["Hits with this Weapon have 6% chance to Trigger Molten Shower per 25 Strength"]
     },
     {
       "id": "moonbeam_charge_trigger",
       "pattern": "^spend a power charge if able when you hit an enemy to trigger moonbeams$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "SkillIsTriggered", "type": "FLAG", "value": true, "tags": [{"type": "SkillName", "skillName": "Triggered Moonbeam From Power Charge"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "spend_power_charge_to_trigger_moonbeam_on_hit",
-      "source_note": "No sequence of eligible hits and expendable Power Charges is available. The count held does not determine the spending rate.",
+      "source_note": "The configured rate counts hits that spend a Power Charge. One beam per target is assumed.",
       "examples": ["Spend a Power Charge if able when you Hit an enemy to Trigger Moonbeams"]
     },
     {
       "id": "blood_nova_flask_trigger",
       "pattern": "^trigger blood nova when you use a life flask$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "SkillIsTriggered", "type": "FLAG", "value": true, "tags": [{"type": "SkillName", "skillName": "Triggered Blood Nova From Life Flask"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "display_trigger_blood_nova_on_using_life_flask",
-      "source_note": "A flask's available uses do not specify a use frequency. The selected Nova has a separate per-hit calculation.",
+      "source_note": "Use the configured Life Flask frequency with the same current Life snapshot per hit.",
       "examples": ["Trigger Blood Nova when you use a Life Flask"]
     },
     {
       "id": "curtain_call_mark_trigger",
       "pattern": "^trigger curtain call when your marks activate$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "SkillIsTriggered", "type": "FLAG", "value": true, "tags": [{"type": "SkillName", "skillName": "Curtain Call"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "unique_trigger_hold_your_applause_when_mark_activates",
-      "source_note": "The selected Shade has a Life value, but no Mark activation rate, resulting Stealth or Blind uptime is modelled.",
+      "source_note": "Use configured Mark activations for the Shade creation rate.",
       "examples": ["Trigger Curtain Call when your Marks Activate"]
     },
     {
       "id": "stationary_crushing_pressure",
-      "pattern": "^gain 1 crushing pressure every \\d+(?:\\.\\d+)? seconds while stationary, up to a maximum of 15$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^gain 1 crushing pressure every 0\\.25 seconds while stationary, up to a maximum of 15$",
+      "mods": [{"name": "CrushingPressurePerSecond", "type": "BASE", "value": 4, "tags": [{"type": "SkillName", "skillName": "Triggered Mountains Wake"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "unique_kaoms_roots_gain_unyielding_stance_every_X_ms_while_not_moving",
-      "source_note": "Stationary time does not give the stack count carried into movement. Remaining stacks and time spent consuming them are unknown.",
+      "source_note": "UniqueMountainsWake1 grants four stacks per stationary second. The movement ratio estimates short cycles below the 15-stack cap.",
       "examples": ["Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15"]
     },
     {
@@ -10827,111 +11086,192 @@
     {
       "id": "dart_traps_hazard_trigger",
       "pattern": "^(?:you secretly entered the lord's labyrinth, taking its defences for your own:\\s*)?(?:•\\s*)?trigger dart traps when one of your hazards detonate$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "SkillIsTriggered", "type": "FLAG", "value": true, "tags": [{"type": "SkillName", "skillName": "Release Darts"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills 38263, dummy_display_dart_traps, skill_is_triggered_when_your_hazard_triggers",
-      "source_note": "The number of detonations per second is unknown. Throwing a trap does not establish a detonation.",
+      "source_note": "Use configured Hazard detonations per second, subject to the skill cooldown.",
       "examples": ["• Trigger Dart Traps when one of your Hazards detonate", "You secretly entered the Lord's Labyrinth, taking its defences for your own: • Trigger Dart Traps when one of your Hazards detonate"]
     },
     {
       "id": "additional_charge_on_gain",
       "pattern": "^gain an additional charge when you gain a charge$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "ExtraChargeChance",
+          "type": "BASE",
+          "value": 100
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "chance_to_gain_1_more_charge_% (UniqueAdditionalChargeGeneration1)",
-      "source_note": "Configured counts are the charges held. No incoming event count is available to grant another charge of the same type.",
-      "examples": ["Gain an additional Charge when you gain a Charge"]
+      "source_note": "One extra charge of the same type per eligible gain, before enforcing the holding limit.",
+      "examples": [
+        "Gain an additional Charge when you gain a Charge"
+      ]
+    },
+    {
+      "id": "extra_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance when you gain a charge to gain an additional charge$",
+      "mods": [
+        {
+          "name": "ExtraChargeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats chance_to_gain_1_more_charge_% (1..99% branch)",
+      "source_note": "Chance for one extra charge of the same type per eligible gain, before enforcing the holding limit.",
+      "examples": [
+        "25% chance when you gain a Charge to gain an additional Charge"
+      ]
     },
     {
       "id": "power_charge_gain_on_hit",
-      "pattern": "^\\d+(?:\\.\\d+)?% chance to gain a power charge on hit$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to gain a power charge on hit$",
+      "mods": [
+        {
+          "name": "PowerChargeOnHitChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "add_power_charge_on_skill_hit_% (UniquePowerChargeOnHit1)",
-      "source_note": "The snapshot specifies charges held, without the history of eligible hits and successful gains.",
-      "examples": ["20% chance to gain a Power Charge on Hit"]
+      "source_note": "Show the per-hit chance; use the configured rate of eligible hits to calculate gross generation.",
+      "examples": [
+        "20% chance to gain a Power Charge on Hit"
+      ]
     },
     {
       "id": "power_charge_loss_at_maximum",
       "pattern": "^lose all power charges on reaching maximum power charges$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "LosePowerChargesAtMaximum",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "lose_all_power_charges_on_reaching_maximum_power_charges",
-      "source_note": "There is no transition from a previous count to the maximum. Do not clear the user's chosen charge count.",
-      "examples": ["Lose all Power Charges on reaching maximum Power Charges"]
+      "source_note": "On an explicitly specified transition to maximum, remove Power Charges down to the always-held minimum.",
+      "examples": [
+        "Lose all Power Charges on reaching maximum Power Charges"
+      ]
     },
     {
       "id": "self_shock_at_maximum_power_charges",
       "pattern": "^shocks you when you reach maximum power charges$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "ShockAtMaximumPowerChargesDuration",
+          "type": "BASE",
+          "value": 4
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "shocked_for_4_seconds_on_reaching_maximum_power_charges",
-      "source_note": "The current count does not establish when the maximum was reached or whether the four-second self-Shock is active.",
-      "examples": ["Shocks you when you reach maximum Power Charges"]
+      "source_note": "Apply self-Shock during the reported interval after the transition, using the game's default magnitude.",
+      "examples": [
+        "Shocks you when you reach maximum Power Charges"
+      ]
     },
     {
       "id": "power_charge_gain_without_recent_loss",
       "pattern": "^gain a power charge every second if you haven't lost power charges recently$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "PowerChargesPerSecondWithoutRecentLoss",
+          "type": "BASE",
+          "value": 1,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "NoPowerChargeLossRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "gain_power_charge_per_second_if_have_not_lost_power_charge_recently",
-      "source_note": "No elapsed intervals or Power Charge loss history are known. A recently gained charge does not imply no recent loss.",
-      "examples": ["Gain a Power Charge every Second if you haven't lost Power Charges Recently"]
+      "source_note": "The stated recent loss history gates one base Power Charge per second.",
+      "examples": [
+        "Gain a Power Charge every Second if you haven't lost Power Charges Recently"
+      ]
     },
     {
       "id": "killstreak_by_slain_power",
-      "pattern": "^gain 1 killstreak per power of slain enemies$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^gain (\\d+) killstreak per power of slain enemies$",
+      "mods": [
+        {
+          "name": "KillstreakPerSlainPower",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills 29307, gain_X_killstreak_per_monster_power_on_kill",
-      "source_note": "Missing milestone rewards, including thresholds, stat values, triggering conditions and per-area retention. A kill count does not supply monster Power.",
-      "examples": ["Gain 1 Killstreak per Power of slain enemies"]
+      "source_note": "Allow a configured current Killstreak when the character has this source. Milestone rewards require the unpublished runtime threshold table.",
+      "examples": [
+        "Gain 1 Killstreak per Power of slain enemies"
+      ]
     },
     {
       "id": "reapers_touch_by_slain_power",
-      "pattern": "^gain 1 reaper's touch per power of slain rare or unique enemies$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^gain (\\d+) reaper's touch per power of slain rare or unique enemies$",
+      "mods": [
+        {
+          "name": "ReapersTouchPerSlainPower",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills 12799, gain_X_reapers_touch_per_monster_power_of_slain_rare_or_unique_enemies",
-      "source_note": "No stock of unspent stacks or single-hit execution model for Normal and Magic targets. A finite boss Culling Strike threshold cannot represent this effect.",
-      "examples": ["Gain 1 Reaper's Touch per Power of slain Rare or Unique Enemies"]
+      "source_note": "Allow a configured current Reaper's Touch when the character has this source. The input describes already retained stacks from eligible monsters.",
+      "examples": [
+        "Gain 1 Reaper's Touch per Power of slain Rare or Unique Enemies"
+      ]
     },
     {
       "id": "revive_with_only_companions",
-      "pattern": "^minions revive \\d+% faster if all your minions are companions$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^minions revive (\\d+(?:\\.\\d+)?)% faster if all your minions are companions$",
+      "mods": [{"name": "CompanionOnlyReviveSpeed", "type": "INC", "value": "$1"}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills 31129, minion_resummon_speed_+%_if_all_active_minions_are_companions",
-      "source_note": "No minion death or revival delay model. Revival speed cannot be applied to Life recovered per revival or to attack speed.",
+      "source_note": "Increases revival speed when at least one active minion is a Companion and no active minion is of another type.",
       "examples": ["Minions Revive 35% faster if all your Minions are Companions"]
     },
     {
       "id": "recently_summoned_totems_cannot_die",
       "pattern": "^your totems cannot die if they have been summoned recently$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "RecentlySummonedTotemsCannotDie", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills 5660, totems_cannot_die_if_summoned_recently",
-      "source_note": "No per-totem age and lethal-hit history. Temporary death prevention changes neither maximum Life nor the totem limit.",
+      "source_note": "Death prevention applies to a totem created within the Recently window and does not increase its Life.",
       "examples": ["Your Totems cannot die if they have been Summoned Recently"]
     },
     {
@@ -12241,12 +12581,11 @@
     {
       "id": "additional_weapon_set",
       "pattern": "^gain an additional weapon set$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "AdditionalWeaponSet", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
-      "exporter": "absent",
-      "game_source": "passive_tree.json Manifold Master: Gain an additional Weapon Set",
-      "source_note": "A third weapon set is not modelled in build equipment/weapon-set switching yet.",
+      "game_source": "enable_third_weapon_set (passive_tree.json Manifold Master, node 50042)",
+      "source_note": "Unlocks the third weapon set (Weapon 1 Set 3, Weapon 2 Set 3, WeaponSet3 passives, and skill set3) in build import, calculation, and switching.",
       "examples": [
         "Gain an additional Weapon Set"
       ]
@@ -12660,17 +12999,25 @@
     },
     {
       "id": "sprinting_mechanics",
-      "pattern": "^(?:hits taken while sprinting only cause (\\d+(?:\\.\\d+)?)% heavy stun buildup|movement speed bonus from sprinting is halved)$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^hits taken while sprinting only cause (\\d+(?:\\.\\d+)?)% heavy stun buildup$",
+      "mods": [{"name": "SprintHitHeavyStunBuildup", "type": "OVERRIDE", "value": "$1", "tags": [{"type": "Condition", "var": "Sprinting"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "passive_tree.json / stat_descriptions 1.0 Sprinting nodes",
-      "source_note": "Sprinting movement bonus and stun-buildup penalty are not modelled in calc.",
-      "examples": [
-        "Hits taken while Sprinting only cause 35% Heavy Stun buildup",
-        "Movement Speed bonus from Sprinting is halved"
-      ]
+      "game_source": "keystone_unwavering_stance; 1.0.0 patch notes",
+      "source_note": "A hit taken while Sprinting builds the stated percentage of Heavy Stun instead of filling the bar immediately.",
+      "examples": ["Hits taken while Sprinting only cause 35% Heavy Stun buildup"]
+    },
+    {
+      "id": "sprinting_movement_bonus_halved",
+      "pattern": "^movement speed bonus from sprinting is halved$",
+      "mods": [{"name": "SprintMovementBonus", "type": "MORE", "value": -50, "tags": [{"type": "Condition", "var": "Sprinting"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "keystone_unwavering_stance; 1.0.0 patch notes",
+      "source_note": "Halves the Sprint movement bonus without halving ordinary movement speed.",
+      "examples": ["Movement Speed bonus from Sprinting is halved"]
     },
     {
       "id": "corpse_not_destroyed_on_consume",
@@ -13501,12 +13848,12 @@
     {
       "id": "emergency_aid_companion_flask_use",
       "pattern": "your companions use your life flasks when reaching low life",
-      "mods": [],
+      "mods": [{"name": "CompanionUsesLifeFlaskAtLowLife", "type": "FLAG", "value": true}],
       "verified": false,
-      "batch": "unmodelled",
+      "batch": "S2",
       "exporter": "absent",
       "game_source": "keystone_emergency_aid; PassiveSkills: passive_keystone_emergency_aid (33255, Emergency Aid)",
-      "source_note": "Requires a Companion crossing into Low Life and an available Life Flask at that event. A static player or Companion life state cannot establish the crossing or which effects the resulting use applies.",
+      "source_note": "Allows a damageable Companion reaching Low Life to use an equipped Life Flask with enough charges for that use.",
       "examples": ["Your Companions use your Life Flasks when reaching Low Life"]
     },
     {
@@ -13627,13 +13974,30 @@
     {
       "id": "ritual_cadence_no_energy_while_triggering",
       "pattern": "^invocation skills cannot gain energy while triggering spells$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "InvocationPausesEnergy",
+          "type": "FLAG",
+          "value": true,
+          "flags": [
+            "Spell"
+          ],
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Invocation"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
-      "source_note": "The Energy model does not resolve how long an Invocation spends triggering spells.",
-      "examples": ["Invocation Skills cannot gain Energy while Triggering Spells"]
+      "source_note": "Scale Invocation energy event opportunities by the explicitly configured share of time outside the trigger pause.",
+      "examples": [
+        "Invocation Skills cannot gain Energy while Triggering Spells"
+      ]
     },
     {
       "id": "ritual_cadence_energy_cost",

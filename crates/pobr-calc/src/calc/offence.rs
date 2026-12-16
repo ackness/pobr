@@ -712,6 +712,9 @@ fn fixed_use_rate(db: &ModDb, cfg: &CalcConfig) -> Option<f64> {
     if db.flag(cfg, super::trigger::EVENT_RATE_UNMODELLED) {
         return Some(0.0);
     }
+    if db.flag(cfg, super::trigger::EXTERNAL_EVENT) {
+        return Some(super::perform::external_event_rate(db, cfg).skill_trigger_rate);
+    }
     let rate = db.sum_by_name(ModType::Base, cfg, &["SkillUseRate"]);
     (rate > 0.0).then_some(rate)
 }

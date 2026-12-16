@@ -31,6 +31,7 @@ fn set_paths_cannot_use_the_other_set_and_shared_promotion_connects() {
     let mut a = Allocation {
         shared: set(&[2]),
         exclusive: [set(&[3]), set(&[5])],
+        ..Default::default()
     };
     assert_eq!(
         t.edit(&a, 4, 2, EditAction::Allocate).unwrap_err(),
@@ -52,6 +53,7 @@ fn shared_refund_previews_both_sets_but_exclusive_refund_keeps_inactive_set() {
     let a = Allocation {
         shared: set(&[2]),
         exclusive: [set(&[3, 4]), set(&[5])],
+        ..Default::default()
     };
     let one = t.edit(&a, 3, 1, EditAction::Refund).unwrap();
     assert_eq!(one.removed, vec![3, 4]);
@@ -66,6 +68,7 @@ fn socket_paths_are_shared_and_budget_counts_the_larger_set() {
     let a = Allocation {
         shared: set(&[2]),
         exclusive: [set(&[3]), set(&[5])],
+        ..Default::default()
     };
     let socket = t.edit(&a, 6, 1, EditAction::Allocate).unwrap();
     assert_eq!(socket.allocation.shared, set(&[2, 3, 6]));
@@ -94,6 +97,7 @@ fn disconnected_nodes_and_incompatible_shared_imports_are_rejected() {
     let a = Allocation {
         shared: set(&[4]),
         exclusive: [set(&[2, 3]), set(&[])],
+        ..Default::default()
     };
     assert_eq!(t.validate(&a).unwrap_err(), "disconnected_shared_path");
 }
@@ -115,6 +119,7 @@ fn radius_grants_do_not_make_travel_bridges_and_refund_removes_both_sets() {
     let a = Allocation {
         shared: set(&[2, 3, 6]),
         exclusive: [set(&[7]), set(&[5])],
+        ..Default::default()
     };
     t.validate(&a).unwrap();
     assert_eq!(
@@ -137,6 +142,7 @@ fn prerequisites_are_validated_and_refunded_even_when_physically_connected() {
     let a = Allocation {
         shared: set(&[2, 3, 5]),
         exclusive: [set(&[]), set(&[])],
+        ..Default::default()
     };
     assert_eq!(
         t.edit(&a, 4, 1, EditAction::Allocate).unwrap_err(),
@@ -159,6 +165,7 @@ fn conversion_increases_only_weapon_budget_and_cannot_be_refunded_under_spent_po
     let a = Allocation {
         shared: set(&[2, 5]),
         exclusive: [set(&[3, 4]), set(&[])],
+        ..Default::default()
     };
     assert_eq!(
         t.edit(&a, 5, 0, EditAction::Refund).unwrap_err(),
@@ -195,9 +202,13 @@ fn conversion_disconnections_respect_sets_and_connected_jewel_grants() {
     let a = Allocation {
         shared: set(&[2, 6, 7]),
         exclusive: [set(&[3, 4]), set(&[5])],
+        ..Default::default()
     };
     // Shared socket 6 cannot use weapon set 1's exclusive connector 3.
-    assert_eq!(t.disconnected(&a), [set(&[6, 7]), set(&[]), set(&[])]);
+    assert_eq!(
+        t.disconnected(&a),
+        [set(&[6, 7]), set(&[]), set(&[]), set(&[])]
+    );
     t.grants.push(Grant {
         source: 6,
         nodes: vec![7],
@@ -207,7 +218,10 @@ fn conversion_disconnections_respect_sets_and_connected_jewel_grants() {
     let mut connected = a.clone();
     connected.shared.insert(3);
     connected.exclusive[0].remove(&3);
-    assert_eq!(t.disconnected(&connected), [set(&[]), set(&[]), set(&[])]);
+    assert_eq!(
+        t.disconnected(&connected),
+        [set(&[]), set(&[]), set(&[]), set(&[])]
+    );
     assert_eq!(a.shared, set(&[2, 6, 7]));
 }
 
@@ -307,6 +321,7 @@ fn a_jewel_granted_start_is_implicit_and_never_stored() {
     let a = Allocation {
         shared: set(&[2]),
         exclusive: [set(&[]), set(&[])],
+        ..Default::default()
     };
     for mode in 0..=2 {
         let result = t.edit(&a, 8, mode, EditAction::Allocate).unwrap();
@@ -318,7 +333,53 @@ fn a_jewel_granted_start_is_implicit_and_never_stored() {
     let carried = Allocation {
         shared: set(&[2, 7]),
         exclusive: [set(&[]), set(&[])],
+        ..Default::default()
     };
     let result = t.edit(&carried, 8, 0, EditAction::Allocate).unwrap();
     assert_eq!(result.allocation.shared, set(&[2, 7, 8]));
+}
+
+#[test]
+fn third_weapon_set_allocations_require_unlock_and_share_weapon_point_budget() {
+    // enable_third_weapon_set (Manifold Master, PassiveSkills 50042).
+    let mut n = nodes();
+    n[1].stats = vec!["Gain an additional [WeaponSets|Weapon Set]".into()];
+    let t = tree(&n);
+    // Without the unlocking passive in shared, mode 3 allocation is rejected.
+    let locked = Allocation::default();
+    assert_eq!(
+        t.edit(&locked, 2, 3, EditAction::Allocate).unwrap_err(),
+        "third_weapon_set_locked"
+    );
+    // Once unlocked in shared, set 3 can allocate, stays disjoint from sets 1 & 2,
+    // and counts max(set1, set2, set3) toward points_used.
+    let unlocked = Allocation {
+        shared: set(&[2]),
+        exclusive: [set(&[5]), set(&[])],
+        exclusive_third: set(&[]),
+    };
+    let res = t.edit(&unlocked, 4, 3, EditAction::Allocate).unwrap();
+    assert_eq!(res.allocation.exclusive_third, set(&[3, 4]));
+    assert_eq!(res.weapon_points_used, [1, 0]);
+    assert_eq!(res.third_weapon_points_used, Some(2));
+    // 1 shared (node 2) + max(1, 0, 2) = 3 total points.
+    assert_eq!(res.points_used, 3);
+    // Set 2 cannot route through set 3's exclusive node 3.
+    assert_eq!(
+        t.edit(&res.allocation, 4, 2, EditAction::Allocate)
+            .unwrap_err(),
+        "no_legal_path"
+    );
+    // Set 3 cannot be refunded while in mode 1.
+    assert_eq!(
+        t.edit(&res.allocation, 3, 1, EditAction::Refund)
+            .unwrap_err(),
+        "wrong_weapon_set"
+    );
+    // Refunding set 3 removes only set 3 nodes and preserves set 1.
+    let refunded = t.edit(&res.allocation, 3, 3, EditAction::Refund).unwrap();
+    assert_eq!(refunded.removed, vec![3, 4]);
+    assert_eq!(refunded.allocation.exclusive[0], set(&[5]));
+    assert!(refunded.allocation.exclusive_third.is_empty());
+    assert_eq!(refunded.third_weapon_points_used, Some(0));
 }

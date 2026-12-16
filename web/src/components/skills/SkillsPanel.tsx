@@ -7,6 +7,7 @@ import { classDisplayName } from '../../lib/nativeDisplayNames';
 import { AppTooltip, AppButton, AppInput } from '../shared/controls';
 import { NamedSets } from '../shared/NamedSets';
 import { WeaponSetControl } from '../shared/WeaponSetControl';
+import { hasThirdWeaponSet, type WeaponSetNumber } from '../../lib/weaponSets';
 import { PageHeader } from '../shared/PageHeader';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getBackend } from '../../api/backend';
@@ -215,7 +216,9 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         onFocusConsumed={consumeOptimizerFocus}
       />
     );
-    const boundInactive = group.weapon_set != null && group.weapon_set !== activeWeaponSet;
+    const boundInactive = group.weapon_set != null
+      ? group.weapon_set !== activeWeaponSet
+      : group.weapon_set_mask != null && !group.weapon_set_mask[activeWeaponSet - 1];
     const calculatedMainIdx = mainSkill?.group_index;
     const isTargetMain = idx === (mainIndex ?? calculatedMainIdx);
     const unavailableReason = !group.enabled
@@ -294,11 +297,15 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         />
       </div>
     );
+    const availableSets: WeaponSetNumber[] = hasThirdWeaponSet(session) || group.weapon_set === 3 ? [1, 2, 3] : [1, 2];
     const weaponBinding = (
       <div className="skill-weapon-binding"><label>{tt('weapons.binding')}</label>
         <AppSelect ariaLabel={tt('weapons.binding')} value={String(group.weapon_set ?? 0)}
-          options={[{ value: '0', label: tt('weapons.both') }, ...[1, 2].map(set => ({ value: String(set), label: `${tt('weapons.set')} ${set}` }))]}
-          disabled={session.busy} onChange={value => updateGroup(idx, { weapon_set: value === '0' ? null : Number(value) as 1 | 2 })} />
+          options={[{ value: '0', label: tt('weapons.both') }, ...availableSets.map(set => ({ value: String(set), label: `${tt('weapons.set')} ${set}` }))]}
+          disabled={session.busy} onChange={value => updateGroup(idx, {
+            weapon_set: value === '0' ? null : Number(value) as WeaponSetNumber,
+            weapon_set_mask: undefined,
+          })} />
       </div>
     );
     const fullDps = (

@@ -335,9 +335,26 @@ pub(super) fn stage_build_cfg(
     if disabled {
         cfg = cfg.with_condition("ComboReceiverDisabled", true);
     }
+    cfg.skip_slam_aftershocks = !options.slam_aftershocks;
     if let Some((_, _, id)) = &main.main_skill
         && let Some(set) = data.select_stat_set(id, main.main_stat_set_index)
     {
+        // GrantedEffectStatSets: the skill carries Slam across all forms,
+        // including separate projectiles, secondary explosions and shockwaves.
+        cfg.skip_slam_aftershocks |= matches!(
+            set.set_id.as_str(),
+            "FallingThunderProjectilePlayer"
+                | "EarthshatterSpikePlayer"
+                | "SunderShockwavePlayer"
+                | "BearLandslideShockwavePlayer"
+                | "StampedePlayer"
+                | "StampedeEruptionPlayer"
+                | "ShockwaveTotemJaggedQuakePlayer"
+                | "ForgeHammerRecallPlayer"
+                | "StarbornOnslaughtExplosions"
+                | "FangsOfAgnarCrystalPlayer"
+                | "FangsOfAgnarSlashPlayer"
+        );
         // Game descriptions for the gas clouds and Rapid Assault name a
         // Detonator as the cause of these explosions. A fuse, a projectile
         // impact or an explosion with multiple possible causes is insufficient.
@@ -745,12 +762,7 @@ pub(super) fn stage_build_cfg(
     // The weapon set in use: "Supported Skills deal 30% more Damage while
     // using Weapon Set 2" (`support_rigwald_damage_+%_final_in_weapon_set_two`)
     // and the other modifiers of one set.
-    let set = if build.third_weapon_slot == Some(build.weapon_set) {
-        3
-    } else {
-        build.weapon_set.number()
-    };
-    cfg = cfg.with_condition(format!("WeaponSet{set}"), true);
+    cfg = cfg.with_condition(format!("WeaponSet{}", build.weapon_set.number()), true);
     // Main-hand weapon bits → cfg.flags: derived from the **same source**
     // (weapon_type_info table) as the Using* conditions above. The conditions
     // describe what the character wields; the bits describe the hits, so only

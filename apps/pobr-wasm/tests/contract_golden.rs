@@ -3768,7 +3768,26 @@ fn weapon_swap_active_is_the_weapon_set_calculated() {
     let kept = stat(&calculate(&from_code), "ActionRate");
     assert!(close(kept, stat(&second, "ActionRate")), "{kept}");
 
-    let rejected = pobr_wasm::calculate_build_json(&request(Some(3)).to_string()).unwrap_err();
+    // Without Manifold Master (50042), Set 3 falls back to Set 1 (using Set 1's alternate_items).
+    let mut gated_req = request(Some(3));
+    gated_req["weapon_swap"]["alternate_items"] =
+        serde_json::json!([{ "slot": "weapon1", "text": "Rarity: NORMAL\nCrude Bow" }]);
+    gated_req["items"] =
+        serde_json::json!([{ "slot": "weapon1", "text": "Rarity: NORMAL\nWooden Club" }]);
+    let gated_third = calculate(&gated_req);
+    assert!(close(
+        stat(&gated_third, "ActionRate"),
+        stat(&first, "ActionRate")
+    ));
+
+    // With Manifold Master allocated, Set 3 is active (neither Rigwald Set 1 nor Set 2 applies).
+    let mut unlocked_third = request(Some(3));
+    unlocked_third["allocated_nodes"] = serde_json::json!([50042]);
+    let third = calculate(&unlocked_third);
+    let base_speed = stat(&first, "ActionRate") / 1.30;
+    assert!((stat(&third, "ActionRate") - base_speed).abs() < 1e-6);
+
+    let rejected = pobr_wasm::calculate_build_json(&request(Some(4)).to_string()).unwrap_err();
     let error: Value = serde_json::from_str(&rejected).unwrap();
     assert_eq!(error["code"], "bad_request", "{error}");
 }

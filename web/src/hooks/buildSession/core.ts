@@ -70,7 +70,23 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
       record(previous ? { state: previous, build: buildRef.current } : null, opts);
       if (!opts?.clean && previous?.weaponSwap && next.weaponSwap === previous.weaponSwap && next.allocatedNodes !== previous.allocatedNodes) {
         const index = previous.weaponSwap.active - 1;
-        next = { ...next, weaponSwap: { ...previous.weaponSwap, exclusive_nodes: previous.weaponSwap.exclusive_nodes.map((nodes, i) => i === index ? nodes.filter(node => next.allocatedNodes.includes(node)) : nodes) as [number[], number[]] } };
+        if (index === 2) {
+          next = {
+            ...next,
+            weaponSwap: {
+              ...previous.weaponSwap,
+              third_exclusive_nodes: (previous.weaponSwap.third_exclusive_nodes ?? []).filter(node => next.allocatedNodes.includes(node)),
+            },
+          };
+        } else {
+          next = {
+            ...next,
+            weaponSwap: {
+              ...previous.weaponSwap,
+              exclusive_nodes: previous.weaponSwap.exclusive_nodes.map((nodes, i) => i === index ? nodes.filter(node => next.allocatedNodes.includes(node)) : nodes) as [number[], number[]],
+            },
+          };
+        }
       }
       next = switchWeapons(next, skillWeaponSet(next, next.params.main_socket_group));
       setState(next);
@@ -273,7 +289,9 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
     || state.socketGroups.length || state.allocatedNodes.length
     || Object.keys(state.variantOverrides ?? {}).length
     || state.weaponSwap?.alternate_items.length
+    || state.weaponSwap?.third_items?.length
     || state.weaponSwap?.exclusive_nodes.some(nodes => nodes.length > 0)
+    || state.weaponSwap?.third_exclusive_nodes?.length
     || Object.keys(state.annotations).length
     || Object.keys(state.params.config_inputs).length
     || Object.entries(state.params).some(([key, value]) => key !== 'config_inputs' && value !== undefined)

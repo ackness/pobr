@@ -48,7 +48,7 @@ interface AppliedReplacement {
   scope: BuildSession['calculationScope'];
   version: number;
   annotations: BuildSession['annotations'];
-  weaponSet: 1 | 2;
+  weaponSet: 1 | 2 | 3;
   slot: string;
   name: string;
   text: string;

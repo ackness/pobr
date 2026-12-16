@@ -184,7 +184,7 @@ fn grant_identity<'a>(
     by_name: &'a HashMap<String, String>,
 ) -> Option<GrantIdentity<'a>> {
     let base = item.base.to_string();
-    let other_set = 3 - build.weapon_set.number();
+    let active_set = build.weapon_set.number();
     if item.rarity == ItemRarity::Unique {
         for variant in &data.item_granted_skill_variants {
             if !variant.skill_name.eq_ignore_ascii_case(name)
@@ -199,9 +199,7 @@ fn grant_identity<'a>(
             let attached = build.socket_groups.iter().any(|group| {
                 is_item_skill_source(group.source.as_deref())
                     && group.slot.as_deref().map(normalized_slot).as_deref() == Some(slot)
-                    && set.is_none_or(|set| {
-                        (group.weapon_set == Some(other_set)) == (set == other_set)
-                    })
+                    && set.is_none_or(|set| group.weapon_set.unwrap_or(active_set) == set)
                     && (group.active_skill_id.as_deref() == Some(&variant.granted_effect_id)
                         || group
                             .source
@@ -260,15 +258,19 @@ pub(crate) fn resolve_spear_throw_level(build: &Build, data: &BuildData) -> Opti
     resolved
 }
 
-/// XML uses `Weapon 1` / `Weapon 1 Swap`, the equipment table uses `weapon1`; normalizes to the stable slot key.
+/// XML uses `Weapon 1` / `Weapon 1 Swap` / `Weapon 1 Set 3`, the equipment table uses `weapon1`;
+/// normalizes to the stable slot key.
 fn normalized_slot(slot: &str) -> String {
     let mut normalized = slot
         .chars()
         .filter(|c| !c.is_ascii_whitespace())
         .flat_map(char::to_lowercase)
         .collect::<String>();
-    if normalized.ends_with("swap") {
-        normalized.truncate(normalized.len() - "swap".len());
+    for suffix in ["swap", "set3"] {
+        if let Some(prefix) = normalized.strip_suffix(suffix) {
+            normalized = prefix.to_string();
+            break;
+        }
     }
     normalized
 }
@@ -322,8 +324,8 @@ pub(crate) fn augment_item_granted_skills(build: &Build, data: &BuildData) -> Op
     }
 
     let by_name = data.skill_id_by_gem_name();
-    let other_set = 3 - build.weapon_set.number();
-    let mut existing: HashSet<(String, String, u32, bool)> = build
+    let active_set = build.weapon_set.number();
+    let mut existing: HashSet<(String, String, u32, u8)> = build
         .socket_groups
         .iter()
         .filter(|g| is_item_skill_source(g.source.as_deref()))
@@ -332,7 +334,7 @@ pub(crate) fn augment_item_granted_skills(build: &Build, data: &BuildData) -> Op
                 normalized_slot(g.slot.as_deref()?),
                 g.active_skill_id.clone()?,
                 g.active_gem_level?,
-                g.weapon_set == Some(other_set),
+                g.weapon_set.unwrap_or(active_set),
             ))
         })
         .collect();
@@ -352,11 +354,11 @@ pub(crate) fn augment_item_granted_skills(build: &Build, data: &BuildData) -> Op
             .unwrap_or_default();
         // A line without a level stands for the group the build already
         // has for that skill in that slot, whatever its level.
-        if existing.iter().any(|(s, id, existing_level, other)| {
+        if existing.iter().any(|(s, id, existing_level, group_set)| {
             s == slot.id()
                 && identity.matches(id)
                 && level.is_none_or(|level| level == *existing_level)
-                && set.is_none_or(|set| *other == (set == other_set))
+                && set.is_none_or(|set| *group_set == set)
         }) {
             continue;
         }
@@ -365,7 +367,7 @@ pub(crate) fn augment_item_granted_skills(build: &Build, data: &BuildData) -> Op
             slot.id().to_string(),
             skill_id.to_string(),
             level,
-            set == Some(other_set),
+            set.unwrap_or(active_set),
         )) {
             continue; // A group with the same item source, slot, skill, and level already exists.
         }
@@ -374,6 +376,7 @@ pub(crate) fn augment_item_granted_skills(build: &Build, data: &BuildData) -> Op
             include_in_full_dps: false,
             group_count: None,
             weapon_set: set,
+            weapon_set_mask: None,
             source: Some(ITEM_SKILL_SOURCE.to_string()),
             slot: Some(slot.id().to_string()),
             enabled: true,
@@ -421,8 +424,8 @@ pub(crate) fn augment_item_granted_skills(build: &Build, data: &BuildData) -> Op
 /// level ([`SocketGroup::granted_level`]). The Lament, Portent and Absent
 /// Amulets also waive the Spirit their granted skill reserves as a gem
 /// ([`BuildData::reservation_free_grant_bases`];
-/// [`SocketGroup::reservation_free_skill`]). A skill a weapon of the other
-/// weapon set grants ([`Build::other_weapons`]) is bound to that set
+/// [`SocketGroup::reservation_free_skill`]). A skill a weapon of an inactive
+/// weapon set grants ([`Build::inactive_weapons`]) is bound to that set
 /// ([`SocketGroup::weapon_set`]): the character swaps to it to use the skill.
 ///
 /// Returns `None` when no group is a skill the equipment grants.
@@ -438,21 +441,22 @@ pub(crate) fn mark_item_granted_skills(build: &Build, data: &BuildData) -> Optio
         /// The weapon set it binds the skill to.
         set: Option<u8>,
     }
-    // A weapon of the other set grants a skill used with that set.
-    let other_set = match build.weapon_set {
-        crate::build::WeaponSet::First => 2,
-        crate::build::WeaponSet::Second => 1,
-    };
-    let mut other_weapons: Vec<_> = build.other_weapons.iter().collect();
-    other_weapons.sort_by_key(|(slot, _)| slot.id());
+    let active_set = build.weapon_set.number();
+    // A weapon of an inactive set grants a skill used with that set.
+    let mut inactive_weapons: Vec<_> = build
+        .inactive_weapons
+        .iter()
+        .flat_map(|(&set, weapons)| weapons.iter().map(move |(slot, item)| (set, *slot, item)))
+        .collect();
+    inactive_weapons.sort_by_key(|(set, slot, _)| (*set, slot.id()));
     let mut grants: Vec<Grant> = Vec::new();
     let equipped = build.equipped_items().into_iter().map(|(slot, item)| {
         let set = item_weapon_set(build, slot);
         (slot, item, set)
     });
-    let other = other_weapons
+    let other = inactive_weapons
         .into_iter()
-        .map(|(slot, item)| (*slot, item, Some(other_set)));
+        .map(|(set, slot, item)| (slot, item, Some(set.number())));
     for (slot, item, set) in equipped.chain(other) {
         let reservation_free = data
             .reservation_free_grant_bases
@@ -503,11 +507,14 @@ pub(crate) fn mark_item_granted_skills(build: &Build, data: &BuildData) -> Optio
                     .active_skill_id
                     .as_deref()
                     .is_some_and(|id| identity.matches(id))
-                && set.is_none_or(|set| (group.weapon_set == Some(other_set)) == (set == other_set))
+                && set.is_none_or(|set| group.weapon_set.unwrap_or(active_set) == set)
         };
         let listed = |group: &SocketGroup| {
             group.from_gem()
-                && set.is_none_or(|set| group.weapon_set.is_none_or(|group_set| group_set == set))
+                && set.is_none_or(|set| {
+                    crate::build::WeaponSet::from_number(set)
+                        .is_some_and(|ws| group.active_in_weapon_set(ws))
+                })
                 && group.gem_skills.first().is_some_and(|gem| {
                     identity.matches(&gem.skill_id)
                         && level.is_none_or(|level| gem.gem_level == level)
@@ -568,8 +575,9 @@ pub(crate) fn mark_item_granted_skills(build: &Build, data: &BuildData) -> Optio
                 group.reservation_free_skill = Some(skill_id.to_string());
                 any = true;
             }
-            if set.is_some() && group.weapon_set != set {
+            if set.is_some() && (group.weapon_set != set || group.weapon_set_mask.is_some()) {
                 group.weapon_set = set;
+                group.weapon_set_mask = None;
                 any = true;
             }
         }
@@ -676,13 +684,13 @@ pub(crate) fn resolve_tree_granted_skills(build: &Build, data: &BuildData) -> Op
 /// [`pobr_data::catalog::SkillGemDef::attribute_requirements`]); when no
 /// level qualifies, the skill is used at the lowest level it has.
 ///
-/// `attributes` gives Strength, Dexterity and Intelligence in the current
-/// (`false`) or other (`true`) weapon set. Each set is evaluated at most once,
-/// only if a requirement needs it. Returns `None` when no group changes.
+/// `attributes` gives Strength, Dexterity and Intelligence in the given
+/// weapon set. Each set is evaluated at most once, only if a requirement needs
+/// it. Returns `None` when no group changes.
 pub(crate) fn scale_granted_skills(
     build: &Build,
     data: &BuildData,
-    mut attributes: impl FnMut(bool) -> [f64; 3],
+    mut attributes: impl FnMut(crate::build::WeaponSet) -> [f64; 3],
 ) -> Option<Build> {
     let character_level = build.character.level;
     let granted: Vec<(usize, &pobr_data::catalog::SkillGemDef, u32)> = build
@@ -703,7 +711,7 @@ pub(crate) fn scale_granted_skills(
     if granted.is_empty() {
         return None;
     }
-    let mut attribute_sets = [None, None];
+    let mut attribute_sets: [Option<[f64; 3]>; 3] = [None, None, None];
     let meets = |def: &pobr_data::catalog::SkillGemDef, level: u32, attributes: [f64; 3]| {
         def.level_requirement(level)
             .is_some_and(|required| required <= character_level)
@@ -718,15 +726,16 @@ pub(crate) fn scale_granted_skills(
     let mut any = false;
     for (index, def, level) in granted {
         let group = &mut scaled.socket_groups[index];
-        let other_set = group
+        let target_set = group
             .weapon_set
-            .is_some_and(|set| set != build.weapon_set.number());
+            .and_then(crate::build::WeaponSet::from_number)
+            .unwrap_or(build.weapon_set);
         let attributes = if def
             .attribute_requirements(level)
             .is_some_and(|required| required.iter().any(|r| *r > 0))
         {
-            *attribute_sets[usize::from(other_set)]
-                .get_or_insert_with(|| attributes(other_set).map(f64::floor))
+            *attribute_sets[target_set.index()]
+                .get_or_insert_with(|| attributes(target_set).map(f64::floor))
         } else {
             [0.0; 3]
         };
@@ -984,7 +993,7 @@ mod tests {
         let data = with_requirements(data());
         let mut build = Build::new();
         build.character.level = 100;
-        for set in [1, 2] {
+        for set in [1, 2, 3] {
             let mut group = SocketGroup::new()
                 .with_active_skill(SKILL_ID, 18)
                 .with_gem_skill(SKILL_ID, 18);
@@ -992,12 +1001,15 @@ mod tests {
             group.weapon_set = Some(set);
             build.socket_groups.push(group);
         }
-        let scaled = scale_granted_skills(&build, &data, |other| {
-            [42.0, 0.0, if other { 106.0 } else { 70.0 }]
+        let scaled = scale_granted_skills(&build, &data, |set| match set {
+            crate::build::WeaponSet::First => [42.0, 0.0, 70.0],
+            crate::build::WeaponSet::Second => [42.0, 0.0, 106.0],
+            crate::build::WeaponSet::Third => [42.0, 0.0, 106.0],
         })
         .unwrap();
         assert_eq!(scaled.socket_groups[0].gem_skills[0].gem_level, 12);
         assert_eq!(scaled.socket_groups[1].gem_skills[0].gem_level, 18);
+        assert_eq!(scaled.socket_groups[2].gem_skills[0].gem_level, 18);
     }
 
     /// A skill an allocated passive grants is used at the highest level the

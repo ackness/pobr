@@ -151,6 +151,8 @@ pub struct DataOrchestratorOptions {
     /// Resolve Ancestral Boost for an explicitly selected attack snapshot.
     /// Defaults to `true`; `false` retains the always-boosted support state.
     pub ancestral_boost_snapshots: bool,
+    /// Include additional Slam Aftershocks in expected hits on the target.
+    pub slam_aftershocks: bool,
     /// Model continued hits on a single target for the full Flammability window.
     pub sustained_flammability: bool,
     /// Assume selected flasks just granted Guard. No uptime is implied by default.
@@ -175,6 +177,7 @@ impl Default for DataOrchestratorOptions {
             rain_landings: true,
             periodic_uptime: true,
             ancestral_boost_snapshots: true,
+            slam_aftershocks: true,
             sustained_flammability: false,
             fresh_flask_guard: false,
             full_dps: false,
@@ -614,10 +617,10 @@ pub(crate) fn prepared_build_view<'a>(
     // A skill an item grants is used at the level the character meets the
     // requirements of, which depends on the attributes its items and passives
     // give it: settled from the view without its skills.
-    let view = match scale_granted_skills(&view, data, |other_set| {
-        if other_set {
+    let view = match scale_granted_skills(&view, data, |set| {
+        if set != view.weapon_set {
             attributes_without_skills(
-                &skill::resolve::other_weapon_set_view(&view, data),
+                &skill::resolve::weapon_set_view(&view, set, data),
                 data,
                 options,
             )
@@ -1025,6 +1028,24 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
         }
     }
 
+    if !additional_weapon_set_unlocked(&build, data) {
+        if build.weapon_set == crate::build::WeaponSet::Third {
+            build = Cow::Owned(build.with_weapon_set(crate::build::WeaponSet::First));
+        }
+        if build
+            .inactive_weapons
+            .contains_key(&crate::build::WeaponSet::Third)
+            || build
+                .inactive_weapon_set_nodes
+                .contains_key(&crate::build::WeaponSet::Third)
+        {
+            let m = build.to_mut();
+            m.inactive_weapons.remove(&crate::build::WeaponSet::Third);
+            m.inactive_weapon_set_nodes
+                .remove(&crate::build::WeaponSet::Third);
+        }
+    }
+
     // Keep imported items for editing. Gate extra slots before reading any
     // grants, gem levels or other item text from this calculation's view.
     if build.items.contains_key(&EquipmentSlot::Ring3)
@@ -1040,6 +1061,29 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
                     .is_none_or(|base| base.item_class != "AssassinCoin"))
         {
             build.to_mut().items.remove(&slot);
+        }
+    }
+
+    for slot in [
+        EquipmentSlot::Belt,
+        EquipmentSlot::Ring1,
+        EquipmentSlot::Ring2,
+        EquipmentSlot::Ring3,
+        EquipmentSlot::Amulet,
+    ] {
+        if let Some(jewellery) = build.items.get(&slot)
+            && !jewellery.socketed.is_empty()
+        {
+            let missing = item::bonded::belt_augments(jewellery, data);
+            if !missing.is_empty() {
+                build
+                    .to_mut()
+                    .items
+                    .get_mut(&slot)
+                    .unwrap()
+                    .enchant_texts
+                    .extend(missing);
+            }
         }
     }
 
@@ -1517,6 +1561,22 @@ pub fn main_skill_minion_in_view<'a>(
                 .find(|minion| minion.minion_id == id)
         })
         .or_else(|| output.minions.iter().find(summoned))
+}
+
+/// enable_third_weapon_set (Manifold Master, base/passive_tree.json node 50042).
+/// Only a passive carrying "Gain an additional Weapon Set" unlocks the third
+/// weapon set in the calculation view.
+pub(crate) fn additional_weapon_set_unlocked(build: &Build, data: &BuildData) -> bool {
+    let nodes = &data.passive_nodes;
+    build.tree.allocated_nodes.iter().any(|id| {
+        nodes.get(&id.0).is_some_and(|node| {
+            node.stats.iter().any(|s| {
+                skill::resolve::clean_grant_text(s)
+                    .trim()
+                    .eq_ignore_ascii_case("gain an additional weapon set")
+            })
+        })
+    })
 }
 
 /// has_ascendancy_assassin_contracts (Prospero's Blade, base/passive_tree.json).

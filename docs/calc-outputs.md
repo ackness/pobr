@@ -159,6 +159,8 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `EffectiveSpellBlockChance` | 1.0 数据规则下（`poe_1_0_enemy_rules`）可格挡击中共用基础格挡几率。独立法术格挡来源、上限和幸运判定仍分别生效；非 1.0 数据包沿用旧版分开计算的口径。 |
 | `GrenadesPerSecondFromCooldown` | 1.0 [弩发射榴弹](mechanics/offence.md#弩发射榴弹)时显示：自然回充每秒可供给的榴弹数，即有效冷却秒数的倒数，不是实际发射、命中或动作频率。明细单列每颗的消耗；发射需求确定时还列出满储存能供给的发数。 |
 | `DoubleProjectileChance` | 所选匕首攻击发射双倍投射物的几率，最高 100%。 |
+| `AftershockChance`、`AftershockHits` | 重击攻击的余震超越几率（可超过 100%）以及计入位移余震与配置重叠比例后、每次重击预计命中主目标的余震次数。 |
+| `AftershockAreaMod`、`AftershockRadiusMetres` | 重击首次余震的范围面积倍率与半径（米），独立于初始重击范围，合入 `AftershockAreaOfEffect` 的增加与总增／总降。 |
 | `AdditionalFissureChance`、`AdditionalFissureBranchChance` | 所选攻击额外生成裂隙、已有裂隙额外分叉的超越几率。两者分别计数，可超过 100%。 |
 | `MaximumNightguard`、`NightguardReservationDuration` | Embrace the Night 的总容量和单次保留秒数。未模拟当前已用容量，不额外增加常驻有效生命。 |
 | `BaseEnergyShieldRecoveryPerBlock` | 每次格挡后 4 秒内的基础能量护盾回复总量，按最终护甲计算，不计入瞬时格挡回复或每秒再生。 |
@@ -218,9 +220,20 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 | `GloryPerSecondAfterLifeFlask` | 选择消耗荣耀的技能并明确勾选近期使用生命药剂时，按荣耀产生修正计算每秒获得量。8 秒内用过或启用药剂效果均不代表近期使用。 |
 | `FinalStrikesInSuccession` | 允许重复最后一击时，显示具备 `PerformsFinalStrike` 的技能可连续使用的终结打击次数，不更改命中次数或持续伤害。 |
 | `SelfBlindChanceOnHit` | 以每次命中对敌人施加致盲的几率计算反施给自己的几率，检查双方免疫。当前是否被致盲仍读取配置。 |
+| `RageOnIgniteHit`、`RageOnLifeFlaskUse`、`EventRagePerSecond`、`MaxRageOnHitChance`、`AllyRageRegen` | 怒火单次生成量、配置事件速率对应的总生成量、每次得怒直接满怒的几率、在场友方每秒再生量。详见[资源生成与当前状态](mechanics/snapshots.md#资源生成与当前状态)。 |
+| `GloryPerTwoSeconds` | 所选技能需要荣耀时，经生成倍率修正后的每两秒固定生成量。 |
+| `PowerChargeOnHitChance`、`{Power,Frenzy,Endurance}ChargesGeneratedPerSecond` | 成功击中获得暴击球的几率，以及配置和词缀给出的各类球每秒总生成量。 |
+| `DarknessRegen`、`Killstreak`、`ReapersTouch` | 每秒基础黑暗再生量和已配置的当前层数。 |
 | `RageOnLifeFlaskExpiry` | 使用角色最终力量判断门槛，显示一次生命药剂效果结束时可获得的怒火。不会设置当前怒火。 |
 | `ArmourGrantedToAllies` | 取给予护甲的装备自身的本地护甲乘以给予比例。仅授予在场的合格友军，角色自己的护甲不重复增加。 |
 | `ReadyStanceSwordEchoChance` | 主技能从备战姿态使用且属于合格的剑类攻击时显示回响几率。技能总览和完整 DPS 中的其他效果单独判断，不额外乘算伤害。 |
+| `SprintHitHeavyStunBuildup` | 疾跑（`conditionSprinting`）期间被击中时造成的重度晕眩累积百分比（默认 100%，Unwavering Stance 覆写为 35%，晕眩免疫时为 0）；疾跑固有 +50% 移速加成并入 `EffectiveMovementSpeedMod`，Unwavering Stance 仅将其减半。 |
+| `ArmourBreakDuration`、`ArmourBreakTaken`、`ArmourBreakMaimActive`、`EnemyLifeRegenerationBlocked`、`EnemyLifeRegeneration` | 破甲持续时间（1.0 基础 15 秒，取自 `GameConstants.BaseBrokenArmourDurationMs`）；配置 `incomingArmourBreak` 时按 `ArmourBreakTaken` 扣除玩家最终护甲；配置 `timeSinceEnemyArmourBreak` 与完全破甲时按时间窗口判定瘫痪（4 秒内，-15% 敌人闪避）与阻止敌人生命再生；敌人有效再生另计深渊腐化（6 秒或无限持续，-50% × 幅度）。 |
+| `WitheredStacksEffective`、`WitheredStacksPersist`、`AbyssalWastingActive`、`AbyssalWastingPersists` | 显式 `multiplierWitheredStackCount`（含 0）优先；留空时若玩家自身有凋零来源且满足无限持续或由你点燃不过期，则默认按 10 层稳态计算，否则为 0。深渊腐化消费 `AbyssalWasted` 并以 `timeSinceAbyssalWasting` 判定是否过期。 |
+| `MeleeSplashTargets`、`MeleeSplashSecondaryDPS`、`IgniteSpreadDelay`、`IgniteSpreadTargets`、`IgniteSpreadTotalDamage`、`CurseSpreadTargets`、`CurseSpreadApplications` | 以 `nearbySecondaryEnemyCount` 计入范围内的额外目标（不含主目标）：近战溅射计算额外目标 DPS；武器点燃扩散按延迟（受更快点燃缩减）与 `nearbyIgniteStayTime` 计算剩余时间扩散总伤害；魔蛊扩散在 `conditionCursedEnemyDied` 为真时仅统计玩家施加的魔蛊。 |
+| `CrushingBlowPrimedThreshold`、`CrushingBlowHeavyStuns` | 合格击中技能的预备重度晕眩阈值（普通 40%／魔法 50%／稀有 60%／传奇 70%）；敌人击中前累积达到阈值且未重度晕眩时设置 `AlwaysHeavyStunning` 并保证重度晕眩。 |
+| `TotemCannotDie`、`BloodLossKillingBlowLifeLeech`、`BloodLossKillingBlowLifeLeechRate`、`CompanionReviveTime`、`PurifyOnKillingBlowChance`、`PurifyExplosionBaseDamage`、`OfferingLife` | 近期召唤图腾免死标志；最后一击按配置敌人失血量计算独立生命偷取实例与速率；伙伴复活时间（15 秒基础，通用与纯伙伴复活速度缩放）；武器本地净化灵柩几率与 10% 灵柩最大生命基础闪电爆炸伤害（`GameConstants.PurifiedCorpseExplodeLifePercent`）；奉献尖刺最大生命（`BoneOffering` 35%、`Pain/SoulOffering` 18% × 对应等级 `AllyLife`，受奉献与通用召唤物最大生命缩放）。 |
+| `Flask<N>CompanionLifeRecoveryOnLowLife`、`Flask<N>CompanionLifeFlaskChargesOnLowLife` | Emergency Aid 下可受伤伙伴触发低血事件时使用装备生命药剂的单次恢复与消耗充能。 |
 
 ### 平均伤害、区间与别名
 
@@ -251,7 +264,7 @@ Calcs 的 Physical／Fire／Cold／Lightning／Chaos + Min／Max 及 TotalMin／
 是非暴击经敌人减伤后的区间。直接用已有分量乘保留的 EffMult，明细列减伤前界限／倍率，不再求减伤。
 保留小数，PoB2 取整可能让小命中相对误差较大，见[精度差异](pob2-differences.md#已知的有意差异)。
 攻击区间、EffMult、CritEffect 放 MainHand…／OffHand…，顶层同名为 0；法术用顶层。
-DpsMultiplier 含技能、INC、MORE、手榴弹重复与弹幕因子，双持交替取平均、同时取和，不含 QuantityMultiplier。
+DpsMultiplier 含技能、INC、MORE、手榴弹重复、弹幕与重击余震因子（`AftershockDpsFactor`），双持交替取平均、同时取和，不含 QuantityMultiplier。
 Repeats 沿用重复数，TotalNumberOfHits 是死亡前承受敌人攻击次数（含避免命中），不是技能命中数。
 StrikeTargets 不乘单目标伤害。
 

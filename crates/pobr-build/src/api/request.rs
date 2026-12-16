@@ -53,6 +53,7 @@ pub struct EquipmentEntry {
 pub struct BuildOverrideIssues {
     pub items: Option<Vec<EquipmentEntry>>,
     pub alternate_items: Option<Vec<EquipmentEntry>>,
+    pub third_items: Option<Vec<EquipmentEntry>>,
     pub rest: Vec<SlotIssue>,
 }
 
@@ -63,6 +64,7 @@ impl BuildOverrideIssues {
             self.items
                 .iter()
                 .chain(&self.alternate_items)
+                .chain(&self.third_items)
                 .flatten()
                 .filter_map(|entry| entry.issue.clone()),
         );
@@ -73,11 +75,16 @@ impl BuildOverrideIssues {
 
 pub fn equipment_slot(id: &str, target: EquipmentTarget) -> Result<EquipmentSlot, ApiError> {
     let slot = slot_from_id(id).map_err(|e| ApiError::bad_request(e).with_slot(id))?;
-    if matches!(target, EquipmentTarget::Alternate)
+    if matches!(target, EquipmentTarget::Alternate | EquipmentTarget::Third)
         && !matches!(slot, EquipmentSlot::Weapon1 | EquipmentSlot::Weapon2)
     {
+        let label = match target {
+            EquipmentTarget::Alternate => "alternate_items",
+            EquipmentTarget::Third => "third_items",
+            EquipmentTarget::Active => unreachable!(),
+        };
         return Err(
-            ApiError::bad_request("alternate_items must contain only weapons").with_slot(id),
+            ApiError::bad_request(format!("{label} must contain only weapons")).with_slot(id),
         );
     }
     Ok(slot)
@@ -200,8 +207,11 @@ pub struct SocketGroupInput {
     #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
     pub include_in_full_dps: bool,
     pub group_count: Option<f64>,
-    #[cfg_attr(feature = "ts-rs", ts(optional = nullable, type = "1 | 2 | null"))]
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable, type = "1 | 2 | 3 | null"))]
     pub weapon_set: Option<u8>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
+    pub weapon_set_mask: Option<[bool; 3]>,
     pub slot: Option<String>,
     pub enabled: bool,
     /// PoB's 1-based selection among non-support gems; absent selects the first.
@@ -219,6 +229,7 @@ impl Default for SocketGroupInput {
             include_in_full_dps: false,
             group_count: None,
             weapon_set: None,
+            weapon_set_mask: None,
             slot: None,
             enabled: true,
             main_active_skill: None,
@@ -259,31 +270,30 @@ fn utility_active_default() -> bool {
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(rename = "WeaponSwap"))]
 pub struct WeaponSwapInput {
-    /// The weapon set in use, 1 or 2.
-    #[cfg_attr(feature = "ts-rs", ts(type = "1 | 2"))]
+    /// The weapon set in use, 1, 2, or 3.
+    #[cfg_attr(feature = "ts-rs", ts(type = "1 | 2 | 3"))]
     pub active: u8,
-    /// The other set's weapons. A group bound to that set (a skill one of
-    /// them grants) is used with them.
+    /// The first inactive set's weapons (`active == 1` -> Set 2, `active == 2|3` -> Set 1).
     pub alternate_items: Vec<SlotItemInput>,
-    /// The passives allocated in only one set, per set (export only).
-    pub exclusive_nodes: [Vec<u32>; 2],
-    /// Original weapon set numbers, in runtime slot order.
+    /// The second inactive set's weapons (`active == 1|2` -> Set 3, `active == 3` -> Set 2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
-    pub source_sets: Option<[u8; 2]>,
+    pub third_items: Option<Vec<SlotItemInput>>,
+    /// The passives allocated exclusively in Weapon Set 1 and Weapon Set 2.
+    pub exclusive_nodes: [Vec<u32>; 2],
+    /// The passives allocated exclusively in Weapon Set 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub third_exclusive_nodes: Option<Vec<u32>>,
 }
 
 impl WeaponSwapInput {
-    pub(crate) fn source_sets(&self) -> Result<Option<[u8; 2]>, ApiError> {
-        if self
-            .source_sets
-            .is_some_and(|sets| !crate::build::valid_source_weapon_sets(sets))
-        {
-            return Err(ApiError::bad_request(
-                "weapon_swap.source_sets must be [1, 2], [1, 3], or [3, 2]",
-            ));
-        }
-        Ok(self.source_sets)
+    pub(crate) fn all_exclusive_nodes(&self) -> [Vec<u32>; 3] {
+        [
+            self.exclusive_nodes[0].clone(),
+            self.exclusive_nodes[1].clone(),
+            self.third_exclusive_nodes.clone().unwrap_or_default(),
+        ]
     }
 }
 
@@ -295,6 +305,13 @@ impl WeaponSwapInput {
 pub struct JewelInput {
     pub socket_node: u32,
     pub text: String,
+    /// Observed results for conquered notables, keyed by their original skill IDs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<BTreeMap<String, String>>", optional)
+    )]
+    pub timeless_choices: BTreeMap<u32, String>,
 }
 
 /// A calculation request: at least one of `pob_code` and `character` must
@@ -462,6 +479,7 @@ pub fn socket_group_from_input(input: &SocketGroupInput, data: &BuildData) -> So
         include_in_full_dps: input.include_in_full_dps,
         group_count: input.group_count,
         weapon_set: input.weapon_set,
+        weapon_set_mask: input.weapon_set_mask,
         slot: input.slot.clone(),
         enabled: input.enabled,
         main_active_skill: input.main_active_skill,
@@ -602,33 +620,38 @@ pub fn apply_build_overrides_with_parser(
             entries.push(entry);
         }
     }
-    // The weapon set in use decides modifiers "while using Weapon Set 1/2".
+    // The weapon set in use decides modifiers "while using Weapon Set 1/2/3".
     // Without `weapon_swap` the build keeps its own set.
     if let Some(swap) = &req.weapon_swap {
         let active = swap.active;
-        build.weapon_set = WeaponSet::from_number(active).ok_or_else(|| {
-            ApiError::bad_request(format!("weapon_swap.active must be 1 or 2, got {active}"))
+        let active_set = WeaponSet::from_number(active).ok_or_else(|| {
+            ApiError::bad_request(format!(
+                "weapon_swap.active must be 1, 2, or 3, got {active}"
+            ))
         })?;
-        if let Some(source_sets) = swap.source_sets()? {
-            build.third_weapon_slot = source_sets
-                .iter()
-                .position(|&source| source == 3)
-                .and_then(|index| WeaponSet::from_number(index as u8 + 1));
-        }
-        let mut other_nodes: Vec<_> = build
+        build.weapon_set = active_set;
+        let all_exclusive = swap.all_exclusive_nodes();
+        let shared_nodes: Vec<_> = build
             .tree
             .allocated_nodes
             .iter()
             .copied()
-            .filter(|node| !swap.exclusive_nodes[usize::from(active - 1)].contains(&node.0))
+            .filter(|node| !all_exclusive[active_set.index()].contains(&node.0))
             .collect();
-        for &node in &swap.exclusive_nodes[usize::from(2 - active)] {
-            if !other_nodes.contains(&NodeId(node)) {
-                other_nodes.push(NodeId(node));
+        build.inactive_weapon_set_nodes.clear();
+        for other_set in active_set.others() {
+            let mut other_nodes = shared_nodes.clone();
+            for &node in &all_exclusive[other_set.index()] {
+                if !other_nodes.contains(&NodeId(node)) {
+                    other_nodes.push(NodeId(node));
+                }
             }
+            build
+                .inactive_weapon_set_nodes
+                .insert(other_set, other_nodes);
         }
-        build.other_weapon_set_nodes = Some(other_nodes);
-        build.other_weapons.clear();
+        build.inactive_weapons.clear();
+        let [alt_set, third_set] = active_set.others();
         let entries = issues
             .alternate_items
             .insert(Vec::with_capacity(swap.alternate_items.len()));
@@ -637,9 +660,23 @@ pub fn apply_build_overrides_with_parser(
             let (parsed, entry) =
                 parse_equipment_with_parser(slot, &item.text, localize, parse_item);
             if let Some(parsed) = parsed {
-                build.other_weapons.insert(slot, parsed);
+                build.set_inactive_weapon(alt_set, slot, parsed);
             }
             entries.push(entry);
+        }
+        if let Some(third_items) = &swap.third_items {
+            let entries = issues
+                .third_items
+                .insert(Vec::with_capacity(third_items.len()));
+            for item in third_items {
+                let slot = equipment_slot(&item.slot, EquipmentTarget::Third)?;
+                let (parsed, entry) =
+                    parse_equipment_with_parser(slot, &item.text, localize, parse_item);
+                if let Some(parsed) = parsed {
+                    build.set_inactive_weapon(third_set, slot, parsed);
+                }
+                entries.push(entry);
+            }
         }
     }
     if let Some(flasks) = &req.flasks {
@@ -719,7 +756,15 @@ pub fn apply_build_overrides_with_parser(
                     continue;
                 }
             };
-            let radius_jewel = radius_jewel_from_text(jewel.socket_node, &text);
+            let mut radius_jewel = radius_jewel_from_text(jewel.socket_node, &text);
+            if let Some(radius) = &mut radius_jewel {
+                radius.timeless_choices.clone_from(&jewel.timeless_choices);
+            } else if !jewel.timeless_choices.is_empty() {
+                return Err(ApiError::bad_request(format!(
+                    "Jewel@{}: expected a timeless jewel",
+                    jewel.socket_node
+                )));
+            }
             if !allocated.contains(&jewel.socket_node) {
                 build
                     .granted_socket_jewels
@@ -1137,7 +1182,28 @@ mod tests {
 
     #[test]
     fn third_weapon_set_survives_structured_calculation_and_xml_roundtrip() {
-        let data = crate::synthetic_build_data();
+        let mut data = crate::synthetic_build_data();
+        data.passive_nodes.insert(
+            10,
+            pobr_data::catalog::PassiveNodeDef {
+                skill: 10,
+                id: "AscendancyDuelist1ThreeWeaponSetsNode_".into(),
+                name: Some("Manifold Master".into()),
+                kind: pobr_data::catalog::PassiveNodeKind::Notable,
+                stats: vec!["Gain an additional Weapon Set".into()],
+                native_stats: None,
+                group: None,
+                orbit: None,
+                orbit_index: None,
+                x: None,
+                y: None,
+                connections: vec![],
+                ascendancy_id: None,
+                unlock_constraint: None,
+                variants: vec![],
+                apply_to_armour: false,
+            },
+        );
         let game = crate::synthetic_game();
         let item_text = |items: &Value| {
             assert_eq!(items.as_array().unwrap().len(), 1);
@@ -1172,102 +1238,120 @@ mod tests {
             }
         };
 
-        for (other, slot, source_sets, third_slot) in
-            [(1, "Weapon 1", [1, 3], 2), (2, "Weapon 1 Swap", [3, 2], 1)]
-        {
-            let xml = format!(
-                r#"<PathOfBuilding2><Build level="20" className="Moonkeeper"/>
-<Tree><Spec nodes="10,20,30"><WeaponSet{other} nodes="20"/><WeaponSet3 nodes="30"/></Spec></Tree>
-<Skills><Skill slot="Weapon 1 Set 3" source="Item:2:Staff" enabled="false" set1="false" set2="false" set3="true">
+        let xml = r#"<PathOfBuilding2><Build level="20" className="Moonkeeper"/>
+<Tree><Spec nodes="10,20,25,30"><WeaponSet1 nodes="20"/><WeaponSet2 nodes="25"/><WeaponSet3 nodes="30"/></Spec></Tree>
+<Skills><Skill slot="Weapon 1 Set 3" source="Item:3:Staff" enabled="false" set1="false" set2="false" set3="true">
   <Gem skillId="FireballPlayer" level="1"/>
 </Skill></Skills>
 <Items><Item id="1">Rarity: NORMAL
 Wooden Club</Item><Item id="2">Rarity: NORMAL
+Crude Bow</Item><Item id="3">Rarity: NORMAL
 Changeling Talisman</Item>
-<ItemSet id="1" weaponSet="3"><Slot name="{slot}" itemId="1"/>
-<Slot name="Weapon 1 Set 3" itemId="2"/></ItemSet></Items></PathOfBuilding2>"#
-            );
-            let code = crate::encode_pob_code(&xml).unwrap();
-            let decoded = decode(&code);
-            assert_eq!(decoded["weapon_swap"]["source_sets"], json!(source_sets));
-            assert_eq!(decoded["weapon_swap"]["active"], third_slot);
-            assert_eq!(decoded["socket_groups"][0]["weapon_set"], third_slot);
-            assert_condition(&json!({"pob_code": code}), 3);
+<ItemSet id="1" weaponSet="3"><Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/>
+<Slot name="Weapon 1 Set 3" itemId="3"/></ItemSet></Items></PathOfBuilding2>"#;
+        let code = crate::encode_pob_code(xml).unwrap();
+        let decoded = decode(&code);
+        assert_eq!(decoded["weapon_swap"]["active"], 3);
+        assert_eq!(
+            decoded["weapon_swap"]["exclusive_nodes"],
+            json!([[20], [25]])
+        );
+        assert_eq!(decoded["weapon_swap"]["third_exclusive_nodes"], json!([30]));
+        assert_eq!(
+            item_text(&decoded["items"]["equipped"]),
+            "Rarity: NORMAL\nChangeling Talisman"
+        );
+        assert_eq!(
+            item_text(&decoded["weapon_swap"]["alternate_items"]),
+            "Rarity: NORMAL\nWooden Club"
+        );
+        assert_eq!(
+            item_text(&decoded["weapon_swap"]["third_items"]),
+            "Rarity: NORMAL\nCrude Bow"
+        );
+        assert_eq!(decoded["socket_groups"][0]["weapon_set"], 3);
+        assert_condition(&json!({"pob_code": code}), 3);
 
-            let mut socket_groups = decoded["socket_groups"].clone();
-            socket_groups[0]
-                .as_object_mut()
-                .unwrap()
-                .remove("active_skill_id");
-            let mut request = json!({
-                "character": decoded["character"],
-                "allocated_nodes": decoded["tree"]["allocated_nodes"],
-                "items": decoded["items"]["equipped"],
-                "socket_groups": socket_groups,
-                "weapon_swap": decoded["weapon_swap"],
-            });
-            assert_condition(&request, 3);
+        // Without Manifold Master allocated, Set 3 falls back to Set 1 during calculation.
+        assert_condition(&json!({"pob_code": code, "allocated_nodes": [30]}), 1);
 
-            let mut legacy = request.clone();
-            legacy["weapon_swap"]
-                .as_object_mut()
-                .unwrap()
-                .remove("source_sets");
-            assert_condition(&legacy, third_slot);
-            assert!(
-                decode(&export(&legacy))["weapon_swap"]
-                    .get("source_sets")
-                    .is_none()
-            );
+        let mut socket_groups = decoded["socket_groups"].clone();
+        socket_groups[0]
+            .as_object_mut()
+            .unwrap()
+            .remove("active_skill_id");
+        let mut request = json!({
+            "character": decoded["character"],
+            "allocated_nodes": decoded["tree"]["allocated_nodes"],
+            "items": decoded["items"]["equipped"],
+            "socket_groups": socket_groups,
+            "weapon_swap": decoded["weapon_swap"],
+        });
+        assert_condition(&request, 3);
 
-            // Match the Web swap: move gear and passives, keeping the slot map fixed.
-            request["weapon_swap"]["active"] = json!(3 - third_slot);
-            request["weapon_swap"]["alternate_items"] = request["items"].clone();
-            request["items"] = decoded["weapon_swap"]["alternate_items"].clone();
-            request["allocated_nodes"] = json!([10, 20]);
-            assert_condition(&request, other);
+        // Switch active set from 3 -> 1: active gets Set 1, alternate gets Set 2, third gets Set 3.
+        let set3_items = request["items"].clone();
+        let set1_items = decoded["weapon_swap"]["alternate_items"].clone();
+        let set2_items = decoded["weapon_swap"]["third_items"].clone();
+        request["weapon_swap"]["active"] = json!(1);
+        request["items"] = set1_items;
+        request["weapon_swap"]["alternate_items"] = set2_items;
+        request["weapon_swap"]["third_items"] = set3_items;
+        request["allocated_nodes"] = json!([10, 20]);
+        assert_condition(&request, 1);
 
-            for base_code in [Value::Null, json!(code)] {
-                request["base_code"] = base_code;
-                let exported = export(&request);
-                let xml = decode_pob_code(&exported).unwrap();
-                assert!(xml.contains(r#"<WeaponSet3 nodes="30"/>"#));
-                assert!(xml.contains(&format!(r#"weaponSet="{other}""#)));
-                let restored = decode(&exported);
-                for key in ["active", "exclusive_nodes", "source_sets"] {
-                    assert_eq!(
-                        restored["weapon_swap"][key], request["weapon_swap"][key],
-                        "{key}"
-                    );
-                }
+        for base_code in [Value::Null, json!(code)] {
+            request["base_code"] = base_code;
+            let exported = export(&request);
+            let xml = decode_pob_code(&exported).unwrap();
+            assert!(xml.contains(r#"<WeaponSet3 nodes="30"/>"#));
+            assert!(xml.contains(r#"weaponSet="1""#));
+            let restored = decode(&exported);
+            for key in ["active", "exclusive_nodes", "third_exclusive_nodes"] {
                 assert_eq!(
-                    item_text(&restored["weapon_swap"]["alternate_items"]),
-                    item_text(&request["weapon_swap"]["alternate_items"])
+                    restored["weapon_swap"][key], request["weapon_swap"][key],
+                    "{key}"
                 );
-                assert_eq!(
-                    item_text(&restored["items"]["equipped"]),
-                    item_text(&request["items"])
-                );
-                assert_eq!(
-                    restored["tree"]["allocated_nodes"],
-                    request["allocated_nodes"]
-                );
-                assert_eq!(restored["socket_groups"][0]["weapon_set"], third_slot);
-                assert_eq!(
-                    restored["socket_groups"][0]["slot"],
-                    decoded["socket_groups"][0]["slot"]
-                );
-                assert_condition(&json!({"pob_code": exported}), other);
             }
-
-            request["items"] = json!([]);
-            request["socket_groups"] = json!([]);
-            request["weapon_swap"]["alternate_items"] = json!([]);
             assert_eq!(
-                decode(&export(&request))["weapon_swap"],
-                request["weapon_swap"]
+                item_text(&restored["items"]["equipped"]),
+                item_text(&request["items"])
             );
+            assert_eq!(
+                item_text(&restored["weapon_swap"]["alternate_items"]),
+                item_text(&request["weapon_swap"]["alternate_items"])
+            );
+            assert_eq!(
+                item_text(&restored["weapon_swap"]["third_items"]),
+                item_text(&request["weapon_swap"]["third_items"])
+            );
+            assert_eq!(
+                restored["tree"]["allocated_nodes"],
+                request["allocated_nodes"]
+            );
+            assert_eq!(restored["socket_groups"][0]["weapon_set"], 3);
+            assert_eq!(
+                restored["socket_groups"][0]["slot"],
+                decoded["socket_groups"][0]["slot"]
+            );
+            assert_condition(&json!({"pob_code": exported}), 1);
         }
+
+        // Clearing Set 3 weapons, nodes, and bindings omits third_* fields on re-decode.
+        request["base_code"] = Value::Null;
+        request["items"] = json!([]);
+        request["socket_groups"] = json!([]);
+        request["weapon_swap"]["alternate_items"] = json!([]);
+        request["weapon_swap"]["third_items"] = json!([]);
+        request["weapon_swap"]["third_exclusive_nodes"] = json!([]);
+        let two_set = decode(&export(&request));
+        assert!(two_set["weapon_swap"].get("third_items").is_none());
+        assert!(
+            two_set["weapon_swap"]
+                .get("third_exclusive_nodes")
+                .is_none()
+        );
     }
 
     #[test]

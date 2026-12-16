@@ -11,7 +11,8 @@
 //! reserves 100 / 1.12 = 89.
 
 use pobr_build::{
-    BuildData, DataOrchestratorOptions, calculate_with_data, item_edit::reforge_runes, parse_build,
+    BuildData, DataOrchestratorOptions, calculate_with_data, calculate_with_data_report,
+    item_edit::reforge_runes, parse_build,
 };
 use pobr_calc::calc::OutputTable;
 use pobr_gamedata::GameData;
@@ -177,4 +178,130 @@ fn reforged_stone_rune_adds_to_both_thresholds_without_bonding() {
         assert_eq!(with.ailment_threshold - plain.ailment_threshold, amount);
         assert_eq!(with.life, plain.life);
     }
+}
+
+#[test]
+fn darkness_enthroned_selects_armour_bonuses_and_preserves_finished_rolls() {
+    // Mods.local_item_benefit_socketable_as_if_{helmet,body_armour,gloves,boots,shield},
+    // local_socketed_items_effect_+%, and the corresponding runes.json slots.
+    let game = GameData::new(pobr_gamedata::current_data_dir());
+    let belt = |as_if: &str, effect: u32| {
+        format!(
+            "Rarity: UNIQUE\nDarkness Enthroned\nFine Belt\nSockets: S S\nImplicits: 0\n{effect}% increased effect of Socketed Augment Items\nThis item gains bonuses from Socketed Items as though it was {as_if}"
+        )
+    };
+    let run_report = |text: &str, nodes: &str| {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Sorceress"/>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
+<Items><Item id="1">{text}</Item><ItemSet id="1"><Slot name="Belt" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        calculate_with_data_report(&build, data(), &DataOrchestratorOptions::default()).unwrap()
+    };
+    let run = |text: &str, nodes: &str| run_report(text, nodes).session.output().clone();
+    let helmet = belt("a Helmet", 100);
+    let bare = run(&helmet, "");
+    let runes = [
+        "Saqawal's Rune of Memory".into(),
+        "Greater Desert Rune".into(),
+    ];
+    let names = format!("{helmet}\nRune: {}\nRune: {}", runes[0], runes[1]);
+    let rolled = reforge_runes(&helmet, &runes, None, str::to_owned, data(), &game)
+        .unwrap()
+        .build_raw();
+    assert!(rolled.contains("+36% to Fire Resistance"), "{rolled}");
+    for text in [names.as_str(), rolled.as_str()] {
+        let report = run_report(text, "");
+        assert_eq!(
+            report.session.output().fire_resistance_total,
+            bare.fire_resistance_total + 36.0
+        );
+        assert!(
+            !report
+                .session
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|m| m.contains("as though it was")),
+            "{:?}",
+            report.session.unsupported_modifier_texts()
+        );
+        let bonded = run(text, WISDOM_OF_THE_MAJI);
+        assert_eq!(
+            bonded.fire_resistance_total,
+            bare.fire_resistance_total + 56.0
+        );
+        assert_eq!(
+            bonded.life,
+            run(&format!("{helmet}\n+40 to maximum Life"), "").life
+        );
+    }
+    let body = belt("a Body Armour", 99);
+    assert!(reforge_runes(&body, &runes, None, str::to_owned, data(), &game).is_err());
+    let regen = ["Tecrod's Gaze".into(), "Perfect Rebirth Rune".into()];
+    let rolled = reforge_runes(&body, &regen, None, str::to_owned, data(), &game)
+        .unwrap()
+        .build_raw();
+    assert!(rolled.contains("Regenerate 2.98%"), "{rolled}");
+    assert!(rolled.contains("Regenerate 0.98%"), "{rolled}");
+    let named = format!("{body}\nRune: {}\nRune: {}", regen[0], regen[1]);
+    let calc = run(&rolled, "");
+    assert!(calc.life_regen > bare.life_regen);
+    assert_eq!(calc.life_regen, run(&named, "").life_regen);
+    assert_eq!(
+        calc.life_regen,
+        run(
+            &format!("{body}\n{{rune}}Regenerate 3.96% of maximum Life per second"),
+            ""
+        )
+        .life_regen
+    );
+    // Gloves / Boots / Shield variants (no "a " before Gloves/Boots).
+    let gloves = belt("Gloves", 100);
+    let gloves_rolled = reforge_runes(
+        &gloves,
+        &["The Greatwolf's Rune of Claws".into()],
+        None,
+        str::to_owned,
+        data(),
+        &game,
+    )
+    .unwrap()
+    .build_raw();
+    assert!(
+        gloves_rolled.contains("Adds 10 to 24 Physical Damage to Attacks"),
+        "{gloves_rolled}"
+    );
+    let boots = belt("Boots", 50);
+    let boots_rolled = reforge_runes(
+        &boots,
+        &["Farrul's Rune of the Chase".into()],
+        None,
+        str::to_owned,
+        data(),
+        &game,
+    )
+    .unwrap()
+    .build_raw();
+    assert!(
+        boots_rolled.contains("7% increased Movement Speed"),
+        "{boots_rolled}"
+    );
+    let shield = belt("a Shield", 100);
+    let shield_rolled = reforge_runes(
+        &shield,
+        &["Ox Idol".into()],
+        None,
+        str::to_owned,
+        data(),
+        &game,
+    )
+    .unwrap()
+    .build_raw();
+    assert!(
+        shield_rolled.contains("30% increased Block chance"),
+        "{shield_rolled}"
+    );
 }

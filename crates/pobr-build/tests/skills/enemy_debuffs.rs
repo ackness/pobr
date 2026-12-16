@@ -100,9 +100,11 @@ fn weapon_restricted_exposure_debuffs_require_a_compatible_active_weapon() {
         .set_item(EquipmentSlot::Weapon1, item("Ashen Staff", &[]))
         .add_socket_group(SocketGroup::new().with_gem_skill("OilGrenadePlayer", 20));
     let mut staff_with_swap = staff_only.clone();
-    staff_with_swap
-        .other_weapons
-        .insert(EquipmentSlot::Weapon1, item("Siege Crossbow", &[]));
+    staff_with_swap.set_inactive_weapon(
+        pobr_build::WeaponSet::Second,
+        EquipmentSlot::Weapon1,
+        item("Siege Crossbow", &[]),
+    );
     let no_oil =
         build("FlameblastPlayer").set_item(EquipmentSlot::Weapon1, item("Ashen Staff", &[]));
     assert_eq!(dps(&staff_only, &data, &[]), dps(&no_oil, &data, &[]));

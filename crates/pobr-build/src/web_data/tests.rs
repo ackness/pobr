@@ -324,6 +324,305 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
 }
 
 #[test]
+fn specific_skill_levels_prefer_the_verified_gem_over_a_generic_word() {
+    let gem = "Metadata/Items/Gems/SkillGemPerforate";
+    let pobr_gem = "Metadata/Items/Gems/SkillGemCloakOfDarkness";
+    let blocked_gem = "Metadata/Items/Gems/SkillGemBlocked";
+    let twin_a = "Metadata/Items/Gems/SkillGemTwinA";
+    let twin_b = "Metadata/Items/Gems/SkillGemTwinB";
+    let lines = [
+        "+1 to Level of all Perforate Skills",
+        "+(1-3) to Level of all Perforate Skills",
+        "+2 to Level of all Perforate Skills",
+        "+3 to Level of all Perforate Skills",
+        "+1 to Level of all Attack Skills",
+        "Perforate",
+        "+(1-2) to Level of all Perforate Skills",
+        "+1 to Level of all Cloak of Darkness Skills",
+        "+1 to Level of all BlockedGem Skills",
+        "+1 to Level of all TwinGem Skills",
+        "+x to Level of all Perforate Skills",
+        "+1 to Level of all Perforate Skills",
+    ];
+    let mut cn = valid_display_texts(
+        "test",
+        "zh-CN",
+        json!({
+            (lines[0]): "所有连环突刺技能等级 +1",
+            (lines[1]): "所有连环突刺技能等级 +(1-3)",
+            (lines[2]): "所有其他技能等级 +2",
+            (lines[3]): "所有连环突刺技能等级 +1",
+            (lines[4]): "所有攻击技能等级 +1",
+            (lines[5]): "连环突刺",
+            (lines[6]): "所有连环突刺技能等级 +(1-2)",
+            (lines[7]): "所有黑暗斗篷技能等级 +1",
+            (lines[8]): "所有已阻断宝石技能等级 +1",
+            (lines[9]): "所有同名宝石甲技能等级 +1",
+            (lines[10]): "所有连环突刺技能等级 +x"
+        }),
+        json!({
+            "BaseItemTypes.Name": {
+                (gem): ["Perforate", "连环突刺"],
+                (blocked_gem): ["BlockedGem", null],
+                (twin_a): ["TwinGem", "同名宝石甲"],
+                (twin_b): ["TwinGem", "同名宝石乙"]
+            },
+            "PoBR.BaseItemTypes.Name": {
+                (pobr_gem): ["Cloak of Darkness", "黑暗斗篷"],
+                (blocked_gem): ["BlockedGem", "已阻断宝石"]
+            }
+        }),
+    );
+    cn["origins"] =
+        json!({"entries":lines.iter().map(|line| (*line, "agent")).collect::<BTreeMap<_,_>>()});
+    let localizer = DisplayLocalizer::from_parts(
+        vec![validate_native_display_texts(&cn, "test", "zh-CN").unwrap()],
+        vec![
+            (gem.into(), "Perforate".into()),
+            (pobr_gem.into(), "Cloak of Darkness".into()),
+            (blocked_gem.into(), "BlockedGem".into()),
+            (twin_a.into(), "TwinGem".into()),
+            (twin_b.into(), "TwinGem".into()),
+            ("Metadata/Items/Rings/A".into(), "Attack".into()),
+        ],
+        None,
+        vec![],
+    )
+    .unwrap();
+    let rendered = [
+        "所有凿击技能等级 +1",
+        "所有凿击技能等级 +(1-3)",
+        "所有凿击技能等级 +2",
+        "所有凿击技能等级 +3",
+        "已有攻击等级译文",
+        "凿击",
+        "连环突刺技能等级 +(1-2)",
+        "所有旧暗篷技能等级 +1",
+        "所有旧阻断技能等级 +1",
+        "所有旧同名技能等级 +1",
+        "所有凿击技能等级 +x",
+        "所有凿击技能等级 ++1",
+    ];
+    let result = localizer.localize_prerendered_lines(
+        &lines.map(str::to_owned),
+        rendered.map(|text| (text.to_owned(), None)).to_vec(),
+        "zh-CN",
+        &["zh-CN".into()],
+    );
+    assert_eq!(result[0].text, "所有连环突刺技能等级 +1");
+    assert_eq!(result[1].text, "所有连环突刺技能等级 +(1-3)");
+    assert_eq!(result[0].origin, Some(TextOrigin::Agent));
+    for (row, old) in result[2..7].iter().zip(&rendered[2..7]) {
+        assert_eq!(&row.text, old);
+    }
+    // Unowned BaseItemTypes.Name falls back to PoBR.BaseItemTypes.Name.
+    assert_eq!(result[7].text, "所有黑暗斗篷技能等级 +1");
+    assert_eq!(result[7].origin, Some(TextOrigin::Agent));
+    // Explicit null block, conflicting gem IDs, invalid rolls, and double signs stay rejected.
+    for (row, old) in result[8..].iter().zip(&rendered[8..]) {
+        assert_eq!(&row.text, old);
+    }
+}
+
+#[test]
+fn specific_skill_level_lines_end_to_end_resolve_stale_words_for_gems() {
+    let viper = "Metadata/Items/Gems/SkillGemViperStrike";
+    let perforate = "Metadata/Items/Gems/SkillGemPerforate";
+    let eclipse = "Metadata/Items/Gems/SkillGemEclipse";
+    let cyclone = "Metadata/Items/Gems/SkillGemCyclone";
+    let rending_a = "Metadata/Items/Gems/SkillGemRendingDash";
+    let rending_b = "Metadata/Items/Gems/UniqueSkillGemRendingDash";
+    let base_item = |id: &str, name: &str| {
+        json!({
+            "id": id,
+            "name": name,
+            "item_class": "Active Skill Gem",
+            "drop_level": 1,
+            "width": 1,
+            "height": 1,
+            "tags": ["gem"],
+            "implicits": [],
+            "mod_domain": 1
+        })
+    };
+    let cn_entries = json!({
+        "+1 to Level of all Viper Strike Skills": "所有蝮蛇打击技能等级 +1",
+        "+(1-3) to Level of all Viper Strike Skills": "所有蝮蛇打击技能等级 +(1-3)",
+        "+1 to Level of all Perforate Skills": "所有连环突刺技能等级 +1",
+        "+(1-3) to Level of all Perforate Skills": "所有连环突刺技能等级 +(1-3)",
+        "+1 to Level of all Eclipse Skills": "所有黑暗之蚀技能等级 +1",
+        "+(1-3) to Level of all Eclipse Skills": "所有黑暗之蚀技能等级 +(1-3)",
+        "+1 to Level of all Cyclone Skills": "所有旋风斩技能等级 +1",
+        "+2 to Level of all Rending Dash Skills": "所有撕裂冲刺技能等级 +2",
+        "+1 to Level of all Attack Skills": "所有补译攻击技能等级 +1"
+    });
+    let mut cn = valid_display_texts(
+        "test",
+        "zh-CN",
+        cn_entries.clone(),
+        json!({
+            "BaseItemTypes.Name": {
+                (viper): ["Viper Strike", "蝮蛇打击"],
+                (perforate): ["Perforate", "连环突刺"],
+                (eclipse): ["Eclipse", "黑暗之蚀"],
+                (cyclone): ["Cyclone", "旋风斩"],
+                (rending_a): ["Rending Dash", "撕裂冲刺"],
+                (rending_b): ["Rending Dash", "撕裂冲刺"]
+            }
+        }),
+    );
+    cn["origins"] = json!({
+        "entries": cn_entries
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| (k.as_str(), "agent"))
+            .collect::<BTreeMap<_, _>>(),
+        "scopes": {
+            "BaseItemTypes.Name": {
+                (viper): "agent",
+                (perforate): "agent",
+                (eclipse): "agent"
+            }
+        }
+    });
+    let tw_entries = json!({
+        "+1 to Level of all Viper Strike Skills": "所有毒蛇打擊技能等級 +1",
+        "+(1-3) to Level of all Viper Strike Skills": "所有毒蛇打擊技能等級 +(1-3)",
+        "+1 to Level of all Perforate Skills": "所有裂地刺穿技能等級 +1",
+        "+(1-3) to Level of all Perforate Skills": "所有裂地刺穿技能等級 +(1-3)",
+        "+1 to Level of all Eclipse Skills": "所有日蝕技能等級 +1",
+        "+(1-3) to Level of all Eclipse Skills": "所有日蝕技能等級 +(1-3)",
+        "+1 to Level of all Cyclone Skills": "所有旋風斬技能等級 +1",
+        "+2 to Level of all Rending Dash Skills": "所有風切突刺技能等級 +2"
+    });
+    let mut tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        tw_entries.clone(),
+        json!({
+            "BaseItemTypes.Name": {
+                (viper): ["Viper Strike", "毒蛇打擊"],
+                (perforate): ["Perforate", "裂地刺穿"],
+                (eclipse): ["Eclipse", "日蝕"],
+                (cyclone): ["Cyclone", "旋風斬"],
+                (rending_a): ["Rending Dash", "風切突刺"],
+                (rending_b): ["Rending Dash", "風切突刺"]
+            }
+        }),
+    );
+    tw["origins"] = json!({
+        "entries": tw_entries
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| (k.as_str(), "agent"))
+            .collect::<BTreeMap<_, _>>()
+    });
+    let game = memory_game(
+        "test",
+        &["zh-CN", "zh-TW"],
+        &[
+            (
+                "base/base_items.json",
+                json!([
+                    base_item(viper, "Viper Strike"),
+                    base_item(perforate, "Perforate"),
+                    base_item(eclipse, "Eclipse"),
+                    base_item(cyclone, "Cyclone"),
+                    base_item(rending_a, "Rending Dash"),
+                    base_item(rending_b, "Rending Dash")
+                ]),
+            ),
+            ("i18n/zh-CN/_meta.json", json!({ "fallback": [] })),
+            (
+                "i18n/zh-CN/stat_lines.json",
+                json!([
+                    { "src": "所有{1}技能等级 +{0}", "en": "+{0} to Level of all {1} Skills" }
+                ]),
+            ),
+            (
+                "i18n/zh-CN/words.json",
+                json!({
+                    "Viper Strike": "毒蛇打击",
+                    "Perforate": "凿击",
+                    "Eclipse": "日蚀",
+                    "Cyclone": "旋风斩",
+                    "Rending Dash": "旧突刺",
+                    "Attack": "攻击"
+                }),
+            ),
+            ("i18n/zh-CN/display_texts.json", cn),
+            ("i18n/zh-TW/_meta.json", json!({ "fallback": ["zh-CN"] })),
+            ("i18n/zh-TW/display_texts.json", tw),
+        ],
+    );
+    let mut session = LocaleSession::new(game.clone(), Rc::new(BuildData::empty()));
+    let localizer = DisplayLocalizer::load(&game, vec![]).unwrap();
+    let lines = [
+        "+1 to Level of all Viper Strike Skills",
+        "+(1-3) to Level of all Viper Strike Skills",
+        "+1 to Level of all Perforate Skills",
+        "+(1-3) to Level of all Perforate Skills",
+        "+1 to Level of all Eclipse Skills",
+        "+(1-3) to Level of all Eclipse Skills",
+        "+1 to Level of all Cyclone Skills",
+        "+2 to Level of all Rending Dash Skills",
+        "+1 to Level of all Attack Skills",
+    ]
+    .map(str::to_owned);
+
+    let cn_out = localizer.localize_lines_detailed(&mut session, &lines, "zh-CN");
+    assert_eq!(
+        cn_out.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        [
+            "所有蝮蛇打击技能等级 +1",
+            "所有蝮蛇打击技能等级 +(1-3)",
+            "所有连环突刺技能等级 +1",
+            "所有连环突刺技能等级 +(1-3)",
+            "所有黑暗之蚀技能等级 +1",
+            "所有黑暗之蚀技能等级 +(1-3)",
+            "所有旋风斩技能等级 +1",
+            "所有撕裂冲刺技能等级 +2",
+            "所有攻击技能等级 +1",
+        ]
+    );
+    assert_eq!(
+        cn_out.iter().map(|r| r.origin).collect::<Vec<_>>(),
+        [
+            Some(TextOrigin::Agent),
+            Some(TextOrigin::Agent),
+            Some(TextOrigin::Agent),
+            Some(TextOrigin::Agent),
+            Some(TextOrigin::Agent),
+            Some(TextOrigin::Agent),
+            None,
+            Some(TextOrigin::Agent),
+            None,
+        ]
+    );
+    for i in [0, 1, 2, 3, 4, 5, 7] {
+        assert!(!cn_out[i].script_convert, "line {}", lines[i]);
+    }
+
+    let tw_out = localizer.localize_lines_detailed(&mut session, &lines[..8], "zh-TW");
+    assert_eq!(
+        tw_out.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        [
+            "所有毒蛇打擊技能等級 +1",
+            "所有毒蛇打擊技能等級 +(1-3)",
+            "所有裂地刺穿技能等級 +1",
+            "所有裂地刺穿技能等級 +(1-3)",
+            "所有日蝕技能等級 +1",
+            "所有日蝕技能等級 +(1-3)",
+            "所有旋風斬技能等級 +1",
+            "所有風切突刺技能等級 +2",
+        ]
+    );
+    assert!(tw_out.iter().all(|r| !r.script_convert));
+}
+
+#[test]
 fn grant_lines_preserve_the_level_and_use_only_verified_gem_names() {
     let mut cn = valid_display_texts(
         "test",

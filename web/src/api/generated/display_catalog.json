@@ -2486,6 +2486,12 @@
   {
     "category": "SkillMechanics",
     "higher_is_better": true,
+    "id": "GloryPerTwoSeconds",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
     "id": "GloryPerWarcry",
     "value_type": "Number"
   },
@@ -2610,10 +2616,190 @@
     "value_type": "Number"
   },
   {
+    "category": "Defence",
+    "higher_is_better": false,
+    "id": "SprintHitHeavyStunBuildup",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "ArmourBreakDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": false,
+    "id": "ArmourBreakTaken",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "ArmourBreakMaimActive",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "EnemyLifeRegenerationBlocked",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": false,
+    "id": "EnemyLifeRegeneration",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "WitheredStacksEffective",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "WitheredStacksPersist",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "AbyssalWastingActive",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "AbyssalWastingPersists",
+    "value_type": "Bool"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "MeleeSplashTargets",
+    "value_type": "Number"
+  },
+  {
+    "category": "Offence",
+    "higher_is_better": true,
+    "id": "MeleeSplashSecondaryDPS",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": false,
+    "id": "IgniteSpreadDelay",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "IgniteSpreadTargets",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "IgniteSpreadTotalDamage",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "CurseSpreadTargets",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "CurseSpreadApplications",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": false,
+    "id": "CrushingBlowPrimedThreshold",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "CrushingBlowHeavyStuns",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "TotemCannotDie",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "BloodLossKillingBlowLifeLeech",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "BloodLossKillingBlowLifeLeechRate",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": false,
+    "id": "CompanionReviveTime",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "PurifyOnKillingBlowChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Offence",
+    "higher_is_better": true,
+    "id": "PurifyExplosionBaseDamage",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "OfferingLife",
+    "value_type": "Number"
+  },
+  {
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "DoubleProjectileChance",
     "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AftershockChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AftershockHits",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AftershockAreaMod",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AftershockRadiusMetres",
+    "value_type": "Number"
   },
   {
     "category": "SkillMechanics",
@@ -3792,6 +3978,78 @@
     "value_type": "Number"
   },
   {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "RageOnIgniteHit",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "RageOnLifeFlaskUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "EventRagePerSecond",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "MaxRageOnHitChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "AllyRageRegen",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "PowerChargeOnHitChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "PowerChargesGeneratedPerSecond",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "FrenzyChargesGeneratedPerSecond",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "EnduranceChargesGeneratedPerSecond",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "DarknessRegen",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "Killstreak",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "ReapersTouch",
+    "value_type": "Number"
+  },
+  {
     "category": "Recovery",
     "higher_is_better": true,
     "id": "FlaskEffect",
@@ -3903,6 +4161,18 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Flask1CompanionLifeRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask1CompanionLifeRecoveryOnLowLife",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": false,
+    "id": "Flask1CompanionLifeFlaskChargesOnLowLife",
     "value_type": "Number"
   },
   {
@@ -4059,6 +4329,18 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Flask2CompanionLifeRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask2CompanionLifeRecoveryOnLowLife",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": false,
+    "id": "Flask2CompanionLifeFlaskChargesOnLowLife",
     "value_type": "Number"
   },
   {

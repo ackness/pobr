@@ -259,8 +259,9 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
         codes.push(
             pobr_build::encode_pob_code(&format!(
                 r#"<PathOfBuilding2><Build level="80" className="Witch"/>
-<Tree activeSpec="1"><Spec nodes="15617,49874,60992" treeVersion="1_0"/></Tree>
+<Tree activeSpec="1"><Spec nodes="15617,49874,60992,33255" treeVersion="1_0"/></Tree>
 <Skills><Skill enabled="true"><Gem skillId="WolfPackPlayer" level="20"/></Skill></Skills>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionCompanionReachedLowLife" boolean="true"/></ConfigSet></Config>
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
 Ultimate Life Flask
 Implicits: 0

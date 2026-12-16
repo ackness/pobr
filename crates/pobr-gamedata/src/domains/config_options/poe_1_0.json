@@ -11,6 +11,36 @@
   },
   "options": [
     {
+      "var": "multiplierAftershockOverlap",
+      "input_type": "float",
+      "section": "When In Combat",
+      "label": "Aftershocks overlapping the target (%)",
+      "tooltip": "Enter 0–100%. By default all Aftershocks cover the target. Set 0 to count only the impact. This also applies to the selected displaced Aftershock areas.",
+      "visibility": {"if_mult": ["AftershockOverlap"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:AftershockOverlap", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "multiplierCascadeAftershockHits",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Tectonic Slams areas covering the target",
+      "tooltip": "Tectonic Slams adds a displaced Aftershock per use. Select how many areas overlap the target (0–1, default 1).",
+      "visibility": {"if_mult": ["CascadeAftershockHits"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:CascadeAftershockHits", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "multiplierThirdSlamAftershockHits",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Mountain Splitter areas covering the target",
+      "tooltip": "Every third Slam you use that creates no Fissures adds three Aftershocks. Select how many areas overlap the target (0–3, default 3). The result is averaged over three uses.",
+      "visibility": {"if_mult": ["ThirdSlamAftershockHits"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:ThirdSlamAftershockHits", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
       "var": "multiplierDarkWhispers",
       "input_type": "count_allow_zero",
       "section": "When In Combat",

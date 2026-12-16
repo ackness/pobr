@@ -190,8 +190,6 @@ function editorPatch(previous: CalculateBuildRequest, next: CalculateBuildReques
   if (name === 'equipment') {
     const { weapon_swap: oldSwap, items: oldItems } = previous;
     const { weapon_swap: swap, items } = next;
-    // The slot mapping is fixed for the lifetime of a retained session.
-    if (!sameJson(oldSwap?.source_sets, swap?.source_sets)) return;
     const itemsChanged = changed.has('items' as Key);
     const swapChanged = changed.has('weapon_swap' as Key);
     const treeChanged = changed.has('allocated_nodes' as Key) || changed.has('attribute_choices' as Key);
@@ -214,13 +212,21 @@ function editorPatch(previous: CalculateBuildRequest, next: CalculateBuildReques
       if (patch) return patch;
     }
     const alternateOf = (value: typeof swap) => value?.alternate_items;
+    const thirdOf = (value: typeof swap) => value?.third_items;
     const activeOf = (value: typeof swap) => value?.active;
     const exclusiveOf = (value: typeof swap) => value?.exclusive_nodes;
-    // Alternate-only edits keep the cheaper protocol op as well.
+    const thirdExclusiveOf = (value: typeof swap) => value?.third_exclusive_nodes;
+    // Alternate-only or third-only edits keep the cheaper protocol op as well.
     if (!treeChanged && !itemsChanged && swapChanged) {
-      const contextChanged = !sameJson(activeOf(oldSwap), activeOf(swap)) || !sameJson(exclusiveOf(oldSwap), exclusiveOf(swap));
-      if (!contextChanged) {
+      const contextChanged = !sameJson(activeOf(oldSwap), activeOf(swap))
+        || !sameJson(exclusiveOf(oldSwap), exclusiveOf(swap))
+        || !sameJson(thirdExclusiveOf(oldSwap), thirdExclusiveOf(swap));
+      if (!contextChanged && sameJson(thirdOf(oldSwap), thirdOf(swap))) {
         const patch = equipmentPatch(alternateOf(oldSwap), alternateOf(swap), 'alternate');
+        if (patch) return patch;
+      }
+      if (!contextChanged && sameJson(alternateOf(oldSwap), alternateOf(swap))) {
+        const patch = equipmentPatch(thirdOf(oldSwap), thirdOf(swap), 'third');
         if (patch) return patch;
       }
     }
@@ -238,12 +244,20 @@ function editorPatch(previous: CalculateBuildRequest, next: CalculateBuildReques
         if (!rows) return;
         patch.alternate_items = rows;
       }
+      if (!sameJson(thirdOf(oldSwap), thirdOf(swap))) {
+        const rows = equipmentRows(thirdOf(oldSwap) ?? [], thirdOf(swap) ?? []);
+        if (!rows) return;
+        patch.third_items = rows;
+      }
       if (!sameJson(activeOf(oldSwap), activeOf(swap))) {
-        if (swap.active !== 1 && swap.active !== 2) return;
+        if (swap.active !== 1 && swap.active !== 2 && swap.active !== 3) return;
         patch.active = swap.active;
       }
       if (!sameJson(exclusiveOf(oldSwap), exclusiveOf(swap))) {
         patch.exclusive_nodes = swap.exclusive_nodes;
+      }
+      if (!sameJson(thirdExclusiveOf(oldSwap), thirdExclusiveOf(swap))) {
+        patch.third_exclusive_nodes = swap.third_exclusive_nodes ?? [];
       }
     }
     if (changed.has('allocated_nodes' as Key)) {

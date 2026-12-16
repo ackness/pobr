@@ -36,6 +36,10 @@ Grand Spectrum 在所选已镶嵌珠宝的隐式、显式、附魔中识别计�
 
 Loreweave 的稀有度与排他条款在同一段相邻行合并后解析，原文不改。只保留它自己的稀有度来源，不是同物品所有稀有度。原生和参考口径都保留允许的 84%（1.84 倍）；钉定 PoB2 还加 15% 咒符，得到 1.99。此部分支持标为 `differs`，不能在参考比较时把已支持数字一并丢掉。
 
+Verisium 合金词缀 `AlloyEffectOfResistanceMods1`（`heist_enchantment_resistance_mod_effect_+%`，“#% increased Explicit Resistance Modifier magnitudes”）只放大带 `resistance` 标签的未定稿显式抗性词缀（带范围或 `Crafted: true`），不放大隐式、符文附魔或 `{unscalable}` 行。交易／角色 API 导入的成品数值与剪贴板 `current(min-max)` 行已含局部效果，直接保留原值，避免重复放大；词条行由物品计算消费，在台账记为 `Outside`。
+
+Darkness Enthroned 及同类饰品的 `local_item_benefit_socketable_as_if_{body_armour,helmet,gloves,boots,shield}`（“This item gains bonuses from Socketed Items as though it was …”）只改变镶嵌物读取的护甲槽位类别（并受 `can_socket_in_jewellery` 约束），不赋予护甲防御或改变孔数上限。编排层与重铸编辑器按 `local_socketed_items_effect_+%` 缩放原始镶嵌物行（每分钟生命再生按 `60` 换算截断到两位小数），且仅补全导入附魔中缺失的模板行，在结算 Bonded 前注入，避免与已烘焙的 `{enchant}{rune}` 行重复计算。
+
 ## 传奇、珠宝与天赋文本
 
 传奇目录可以检索当前装备、备用武器组、珠宝和本地物品库里的实物。按物品稀有度、名称、基底和原文区分副本，相同副本忽略唯一标识去重。实物直接使用原文中的数值和条件，不从一件成品推算传奇的可调范围或其他版本。内置模板继续通过后端的变体和数值选择器生成。
@@ -64,9 +68,9 @@ Berek's Grip/Pass/Respite 和 The Taming 的 `wind_skills_count_as_empowered_by_
 
 `wind_skills_can_be_empowered_by_multiple_elements`（规则 `wind_ground_multiple_surfaces`）当前标为 S0：引擎本来就逐元素独立应用，不限制 Twister 只能一种元素，所以两枚 Berek's 即使没有 The Taming 也都生效。这是已知简化，未实测，不应据此宣称游戏不需要该条款。五条来源规则为 `absent`，参考口径不变。
 
-天赋节点 11335 / 47190 / 12183 / 36676 的额外天赋点由 `AllocationTree::edit` 计入候选预算；移除已花掉的额外点会被拒绝，`ExtraPoints` 在 ModDb 外读取。Heroic Tragedy 的 `local_unique_jewel_alternate_tree_seed` / `_version` Remembrancing 行由 `jewel_tree` 作为 `JewelData` 读取；缺种子节点数据仍报告未支持。
+天赋节点 11335 / 47190 / 12183 / 36676 的额外天赋点由 `AllocationTree::edit` 计入候选预算；移除已花掉的额外点会被拒绝，`ExtraPoints` 在 ModDb 外读取。Heroic Tragedy 的 `local_unique_jewel_alternate_tree_seed` / `_version` Remembrancing 行与 [Undying Hate](https://www.poe2wiki.net/wiki/Undying_Hate) 的 Glorifying 行均由 `jewel_tree` 在确认插槽和半径后读取，征服者决定基石替换；按游戏 `AlternateTreeVersions` 表，Kalguuran 不改变半径内的小型／属性节点，Abyssal 把非属性小型节点替换为 `+5 to Tribute` 并给属性节点追加 `+3 to Tribute`。
 
-[Undying Hate](https://www.poe2wiki.net/wiki/Undying_Hate) 的 Glorifying 行由 `jewel_tree` 在确认插槽和半径后读取。`UniqueJewelAlternateTreeInRadiusAbyssal` 的征服者决定基石，显著天赋则由种子决定。缺少种子对应表时，已分配的深渊显著天赋仍逐点报告未支持，原天赋的加成也不再参与计算，包括提前读取的宝石等级和箭袋加成。
+PoE2 客户端不提供种子→显著天赋结果表（`seed_tables = "unavailable"`），因此被征服的显著天赋不从种子推算，而是由用户按插槽手动选择游戏内实际出现的结果（`RadiusJewel.timeless_choices` / XML `<Socket pobrTimeless="…"/>`）。未选中的已分配显著天赋仍逐点报告 `Tree:<id>: missing timeless jewel seed data`，原天赋加成不参与计算（含提前读取的宝石等级与箭袋加成）；非法选择（跨族、非半径显著节点或非候选 ID）报告 `Tree:<id>: invalid timeless jewel choice at socket <socket>` 且不注入解析器。选中深渊显著天赋后，`Tribute` 经 `attribute_total("Tribute", 0)` 在属性与精魂保留前结算（含 Disciple of Darkness 的 `20% increased Tribute`），`mod_parser::engine::try_per_tribute_fallback` 为全行特殊规则的末尾 `per N Tribute` 追加 Tribute 缩放（Deflection、Life/Mana on Kill、Empowered Attack、Remnant/Charm 效果、Rage 衰减速率与已登记未建模的 Fork 额外投射物）。当前 1.0.0.2.5 数据锁由 `jewel_tree::timeless_family_catalog` 从 `overlay/passive_jewels.json` 按族前缀筛选候选；数据锁升至含 `base/jewel_tables.json`（`jewel_tables/v1`，含 `AlternateTreeVersions` / `AlternatePassiveSkills` / `AlternatePassiveAdditions` 等 7 张 `passive-tree/supplement` 表）后，在同一入口接入权重筛选（`SpawnWeight > 0`，排除权重为 0 的条目如 `abyss_notable_22`）、数值范围与显式显著覆盖表。
 
 `spell_damage_+%_while_wielding_melee_weapon` 看当前武器类别的 `UsingMeleeWeapon`。旧的 `critical_hit_damage_bonus_+%_if_consumed_power_charge_recently` 按至少一个可移除暴击球近似，由 `usePowerCharges` / `overridePowerCharges` 控制，最小球不能激活。它不是实际近期消耗模拟；新增的耐力球消耗计数另见[配置快照](snapshots.md#敌人类型近期消耗与计数)。
 

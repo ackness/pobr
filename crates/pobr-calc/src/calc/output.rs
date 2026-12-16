@@ -105,7 +105,9 @@ pub struct OutputTable {
     pub fully_broken_armour_effect: f64,
     pub utility_stats: std::collections::BTreeMap<String, f64>,
     pub charge_generation: super::charge_generation::ChargeGeneration,
+    pub resource_generation: super::resource_generation::ResourceGeneration,
     pub action_effects: super::action_effects::ActionEffects,
+    pub combat_effects: super::combat_effects::CombatEffects,
     pub combo_generation: super::combo::ComboGeneration,
     /// Explicit Volatility explosion terms, without event scheduling or damage.
     pub volatility_events: super::volatility_events::VolatilityEvents,
@@ -461,6 +463,9 @@ pub struct OutputTable {
     /// Final AoE radius (internal coordinate units) and the area multiplier.
     pub aoe_radius: f64,
     pub aoe_area_mod: f64,
+    /// Area multiplier and radius of the first Aftershock, independent of the impact.
+    pub aftershock_area_mod: f64,
+    pub aftershock_radius: f64,
     /// Projectile count (0 without a projectile mod).
     pub projectile_count: f64,
     /// Chance for the selected attack to fire double its usual projectile count.
@@ -771,7 +776,9 @@ impl Default for OutputTable {
             fully_broken_armour_effect: 0.0,
             utility_stats: Default::default(),
             charge_generation: Default::default(),
+            resource_generation: Default::default(),
             action_effects: Default::default(),
+            combat_effects: Default::default(),
             combo_generation: Default::default(),
             volatility_events: Default::default(),
             decay_dps: 0.0,
@@ -1012,6 +1019,8 @@ impl Default for OutputTable {
             // Unknown skill mechanics default to 0; an area multiplier is neutral at 1.
             aoe_radius: 0.0,
             aoe_area_mod: 1.0,
+            aftershock_area_mod: 0.0,
+            aftershock_radius: 0.0,
             projectile_count: 0.0,
             double_projectile_chance: 0.0,
             additional_fissure_branch_chance: 0.0,

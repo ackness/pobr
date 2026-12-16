@@ -32,7 +32,11 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
   /** Collect imported items by text and observed weapon-hand role; skill sets by name. */
   const mergeImportedIntoLibrary = useCallback((decoded: BuildJson, workspace: BuildWorkspace | null) => {
     const imported: LibraryItem[] = [
-      ...[...decoded.items.equipped, ...(decoded.weapon_swap?.alternate_items ?? [])].map((it) => ({
+      ...[
+        ...decoded.items.equipped,
+        ...(decoded.weapon_swap?.alternate_items ?? []),
+        ...(decoded.weapon_swap?.third_items ?? []),
+      ].map((it) => ({
         kind: 'item' as const,
         text: it.text,
         slot: it.slot as string | undefined,

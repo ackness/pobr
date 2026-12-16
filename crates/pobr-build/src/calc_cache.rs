@@ -424,6 +424,7 @@ mod tests {
             notable_effect_inc: 0,
             small_effect_inc: 0,
             tree_texts: vec![],
+            timeless_choices: Default::default(),
             rarity: pobr_data::item::ItemRarity::Rare,
             corrupted: false,
             socket: crate::build::JewelSocket::Tree,
