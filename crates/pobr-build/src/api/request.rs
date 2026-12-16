@@ -157,6 +157,11 @@ pub struct GemInput {
     pub quality: u32,
     /// PoB stat-set selection (1-based); omitted selects the primary form.
     pub stat_set_index: Option<u32>,
+    /// Per-granted-effect stat-set selections (PoB2 `<StatSetIndex grantedEffect="X" index="N"/>`,
+    /// 1-based); takes precedence over `stat_set_index` for exact effect ids.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BTreeMap<String, u32>>", optional))]
+    pub stat_set_indexes: BTreeMap<String, u32>,
     /// Source display metadata for unresolved slots; never used to resolve calculation effects.
     pub name_spec: Option<String>,
     /// Whether the gem is corrupted; omitted means it is not.
@@ -181,6 +186,7 @@ impl Default for GemInput {
             level: 20,
             quality: 0,
             stat_set_index: None,
+            stat_set_indexes: BTreeMap::new(),
             name_spec: None,
             corrupted: false,
             minion: None,
@@ -507,6 +513,7 @@ pub fn socket_group_from_input(input: &SocketGroupInput, data: &BuildData) -> So
             global_level_bonus: None,
             quality: gem.quality,
             stat_set_index: gem.stat_set_index,
+            stat_set_indexes: gem.stat_set_indexes.clone(),
             name_spec: None,
             corrupted: gem.corrupted,
             minion: gem.minion.clone(),

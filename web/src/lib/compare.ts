@@ -9,6 +9,7 @@ import { implicitClassStarts } from './passiveGraph';
 import { STAT_SECTIONS, formatStatValue, statFormat, type StatFormat, type Lang } from './statDisplay';
 import { t } from './i18n';
 import { switchWeapons } from './weaponSets';
+import { gemStatSetIndex } from './skillSelection';
 import { getBackend } from '../api/backend';
 import type { CalculateBuildRequest, CalculateBuildResponse, DisplayStatValue, GemCatalogEntry, SocketGroupInput } from '../api/types';
 
@@ -268,8 +269,8 @@ export function hasComparisonSource(b: StageState, section: CopySection): boolea
 /** Default forms add no information unless this gem changed form across the comparison. */
 export function comparisonGemForm(gem: SocketGroupInput['gems'][number], other: SocketGroupInput['gems'][number] | undefined,
   catalog: ReadonlyMap<string, GemCatalogEntry>, lang: Lang, effectId = gem.skill_id): string | null {
-  const index = gem.stat_set_index ?? 1;
-  if (index === 1 && (!other || other.skill_id !== gem.skill_id || (other.stat_set_index ?? 1) === 1)) return null;
+  const index = gemStatSetIndex(gem, effectId) ?? 1;
+  if (index === 1 && (!other || other.skill_id !== gem.skill_id || (gemStatSetIndex(other, effectId) ?? 1) === 1)) return null;
   const forms = catalog.get(gem.skill_id)?.effect_forms?.find(effect => effect.skill_id === effectId)?.stat_sets;
   const form = forms?.find(form => form.index === index);
   return form?.label ? skillFormName(form.label, form.id, lang, catalog) : `${t(lang, 'compare.form')} ${index}`;

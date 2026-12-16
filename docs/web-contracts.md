@@ -135,7 +135,7 @@ WeGame 魔法药剂／咒符只用一条标准基底行，修饰名、恢复／�
 计算和 WASM 批量接口 `supportGroupsCompatibleJson` 共用 Rust 的 `judge_group_supports`。
 调用者传入组来源对应的 `from_gem`；物品授予技能须拒绝 `supportGemsOnly`。
 类型增加与最终排除只由 Rust 实现。TS 负责搜索、宽松初筛、预算、词族冲突与血脉份数限制。
-批量响应保持请求顺序；解码、编辑、计算和导出保留 `stat_set_index`、`tree_version`。
+批量响应保持请求顺序；解码、编辑、计算和导出保留 `stat_set_index`、`stat_set_indexes`、`tree_version`。
 版本 6 开始要求该兼容接口；当前握手版本见下方存档契约。
 装备插槽珠宝通过 `equipment_jewels` 保留原 PoB 槽名及物品文本，与树珠宝分别覆盖。
 导入、编辑态计算和导出均保留此集合；旧存档缺失该字段时从原码补齐，显式空集合表示删除。
@@ -533,7 +533,7 @@ WeGame 的 `IncursionArmRight/Left`、`IncursionLegRight/Left` 分别对应第�
 只是附加效果／stat-set 别名的显示元数据，不额外加入宝石选择器。
 编辑和升级应用按身份保持效果，不只记旧序号；省略时选第一个。
 
-形态另用授予宝石的 `stat_set_index`。`effect_forms` 按游戏顺序列出 index、稳定 id、标签，
+形态另用授予宝石的 `stat_set_index`（以及按授予效果区分的 `stat_set_indexes`，对应 PoB2 `<StatSetIndex>`）。`effect_forms` 按游戏顺序列出 index、稳定 id、标签，
 缺标签用本地化回退，没有可选 index 则不提供。技能与 Calcs 共用 `SkillFormControls`，导出重导入保留。
 附属技能可在 `effect_forms` 中提供 `name_zh_cn` 和 `name_zh_tw`，由授予效果关联的
 `ActiveSkills.DisplayedName` 取得。多个宝石共用同一附属效果时，优先使用效果自身的译名。

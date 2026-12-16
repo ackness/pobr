@@ -458,6 +458,7 @@ pub fn apply_variant(
                 global_level_bonus: None,
                 quality: gem.quality,
                 stat_set_index: gem.stat_set_index,
+                stat_set_indexes: gem.stat_set_indexes.clone(),
                 name_spec: None,
                 corrupted: gem.corrupted,
                 minion: gem.minion.clone(),

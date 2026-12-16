@@ -3,7 +3,7 @@ import type { GemCatalogEntry } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { bindT, type Lang } from '../../lib/i18n';
 import { skillFormName } from '../../lib/skillNames';
-import { activeSkillEffects } from '../../lib/skillSelection';
+import { activeSkillEffects, gemStatSetIndex, withGemStatSetIndex } from '../../lib/skillSelection';
 import { AppSelect } from '../shared/AppSelect';
 import './skills.css';
 
@@ -17,15 +17,16 @@ export function SkillFormControls({ session, lang, groupIndex, catalog }: {
   const gem = effect && group.gems[effect.gemIndex];
   const forms = gem && catalog.get(gem.skill_id)?.effect_forms?.find(row => row.skill_id === effect.skillId)?.stat_sets;
   if (!gem || !forms?.length) return null;
-  const form = forms.find(row => row.index === (gem.stat_set_index ?? forms[0].index)) ?? forms[0];
+  const selectedIndex = gemStatSetIndex(gem, effect.skillId) ?? forms[0].index;
+  const form = forms.find(row => row.index === selectedIndex) ?? forms[0];
   const stage = form.stage;
   const raw = stage && session.calcParams.config_inputs[stage.config_input];
   return <div className="skill-form-controls" onClick={event => event.stopPropagation()}>
     {forms.length > 1 && <label>{tt('skills.form')}
-      <AppSelect ariaLabel={tt('skills.form')} value={String(gem.stat_set_index ?? forms[0].index)}
+      <AppSelect ariaLabel={tt('skills.form')} value={String(selectedIndex)}
         options={forms.map(row => ({ value: String(row.index), label: row.label ? skillFormName(row.label, row.id, lang, catalog) : `${tt('skills.defaultForm')} ${row.index}` }))}
         disabled={session.busy} onChange={value => session.setSocketGroups(session.socketGroups.map((item, index) => index === groupIndex
-          ? { ...item, gems: item.gems.map((valueGem, indexGem) => indexGem === effect.gemIndex ? { ...valueGem, stat_set_index: Number(value) } : valueGem) } : item))} />
+          ? { ...item, gems: item.gems.map((valueGem, indexGem) => indexGem === effect.gemIndex ? withGemStatSetIndex(valueGem, effect.skillId, Number(value)) : valueGem) } : item))} />
     </label>}
     {stage && <label>{tt('skills.stages')}
       <AppInput type="number" min={stage.min} max={stage.max} step={1} disabled={session.busy}

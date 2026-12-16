@@ -253,9 +253,15 @@ test('gem comparisons hide unchanged default forms and name both sides of a form
 test('form labels use the selected secondary active effect supplied by a gem', () => {
   const gem = { skill_id: 'MultiEffectPlayer', level: 20, quality: 0, stat_set_index: 2 };
   const catalog = new Map([[gem.skill_id, { effect_forms: [{ skill_id: 'SecondaryPlayer', stat_sets: [
+    { index: 1, label: 'Secondary base form', id: 'secondary_base', stage: null },
     { index: 2, label: 'Secondary empowered form', id: 'secondary', stage: null },
   ] }] } as GemCatalogEntry]]);
   expect(comparisonGemForm(gem, undefined, catalog, 'en-US', 'SecondaryPlayer')).toBe('Secondary empowered form');
+
+  const perEffect = { skill_id: 'MultiEffectPlayer', level: 20, quality: 0, stat_set_indexes: { SecondaryPlayer: 2 } };
+  const basePerEffect = { skill_id: 'MultiEffectPlayer', level: 20, quality: 0 };
+  expect(comparisonGemForm(perEffect, basePerEffect, catalog, 'en-US', 'SecondaryPlayer')).toBe('Secondary empowered form');
+  expect(comparisonGemForm(basePerEffect, perEffect, catalog, 'en-US', 'SecondaryPlayer')).toBe('Secondary base form');
 });
 
 

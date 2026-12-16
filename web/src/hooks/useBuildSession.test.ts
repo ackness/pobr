@@ -447,6 +447,8 @@ describe('unresolved imported gem persistence', () => {
     ...[-1, 0.5, '20', 0x100000000].map(level => ({ skill_id: 'FirestormPlayer', level })),
     ...[-1, 0.5, '0', 0x100000000].map(quality => ({ quality })),
     ...[0, -1, 0.5, '1', 0x100000000].map(stat_set_index => ({ stat_set_index })),
+    ...[1, '2', [], { '': 2 }, { Effect: 0 }, { Effect: -1 }, { Effect: 1.5 }, { Effect: '2' }, { Effect: 0x100000000 }]
+      .map(stat_set_indexes => ({ stat_set_indexes })),
     ...[1, true, [], {}].map(name_spec => ({ name_spec })),
     ...[1, 'true', [], {}].map(corrupted => ({ corrupted })),
     ...[0, -1, 0.5, '2', []].map(minion_skill => ({ minion_skill })),
@@ -524,6 +526,28 @@ describe('unresolved imported gem persistence', () => {
     } as unknown as BuildJson;
     const gems = materialize(decoded).socketGroups[0].gems;
     expect(gems.map(gem => gem.corrupted)).toEqual([true, undefined, undefined]);
+  });
+
+  test('keeps per-effect stat_set_indexes through import, save, reload and legacy backfill', () => {
+    const session = structuredClone(unresolved);
+    session.state.socketGroups[0].gems[0].stat_set_indexes = { FragmentationRoundsPlayer: 2 };
+    expect(parseSaved(JSON.stringify(session))).toEqual(session);
+
+    // An empty map normalizes to omitted.
+    const empty = structuredClone(unresolved);
+    empty.state.socketGroups[0].gems[0].stat_set_indexes = {};
+    expect(parseSaved(JSON.stringify(empty))).toEqual(unresolved);
+
+    const decoded = {
+      config_inputs: {}, tree: {}, items: { equipped: [], socket_jewels: [], flasks: [] },
+      socket_groups: session.state.socketGroups,
+    } as unknown as BuildJson;
+    expect(materialize(decoded).socketGroups[0].gems[0].stat_set_indexes)
+      .toEqual({ FragmentationRoundsPlayer: 2 });
+
+    const legacy = structuredClone(unresolved.state);
+    expect(backfillFromDecoded(legacy, decoded).socketGroups[0].gems[0].stat_set_indexes)
+      .toEqual({ FragmentationRoundsPlayer: 2 });
   });
 
   test('backfills an old unnamed slot only for intact gem order and keeps deliberate name edits', () => {
