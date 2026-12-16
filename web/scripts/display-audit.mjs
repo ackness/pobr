@@ -75,6 +75,8 @@ export function checkMissingLanguages(langs, availableLocales, files) {
 }
 
 const RELEASE_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
+const SAFE_TOP_PREFIX_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+const RELEASE_ARCHIVE_RE = /^pobr-wasm-[A-Za-z0-9._+-]+-web\.tar\.gz$/;
 const MAX_DATA_JSON_BYTES = 256 * 1024 * 1024;
 const REQUIRED_PACKAGE_MEMBERS = ['manifest.json', 'pobr-data.json.gz', 'pobr_wasm.js', 'pobr_wasm_bg.wasm'];
 
@@ -128,6 +130,9 @@ export function validateArchiveListing(members, descriptions) {
     if (parts.length < 2 && !desc.startsWith('d')) {
       throw new Error(`Archive entries must live under a single top-level directory: ${raw}`);
     }
+    if (!SAFE_TOP_PREFIX_RE.test(parts[0])) {
+      throw new Error(`Unsafe archive top-level directory: ${raw}`);
+    }
     topPrefix ??= parts[0];
     if (parts[0] !== topPrefix) {
       throw new Error(`Archive must have a single top-level directory (${topPrefix}): ${raw}`);
@@ -149,7 +154,7 @@ export function validateArchiveListing(members, descriptions) {
 }
 
 // ---- engine and data ----
-function extract(archive, cleanupDirs = []) {
+export function extract(archive, cleanupDirs = []) {
   const listingOpts = { maxBuffer: 64 * 1024 * 1024, timeout: 60_000, env: { ...process.env, LC_ALL: 'C' } };
   const members = execFileSync('tar', ['-tzf', archive], listingOpts).toString('utf8').split('\n');
   const descriptions = execFileSync('tar', ['-tvzf', archive], listingOpts).toString('utf8').split('\n');
@@ -162,8 +167,9 @@ function extract(archive, cleanupDirs = []) {
   const out = mkdtempSync(join(baseDir, 'extract-'));
   cleanupDirs.push(out);
   // Extract only the fixed allowlisted members to stdout so arbitrary paths never touch disk.
+  // SAFE_TOP_PREFIX_RE forbids leading '-' and glob characters, and `--` ends option parsing across GNU and BSD tar.
   for (const name of REQUIRED_PACKAGE_MEMBERS) {
-    const bytes = execFileSync('tar', ['-xOzf', archive, `${prefix}/${name}`], listingOpts);
+    const bytes = execFileSync('tar', ['-xOzf', archive, '--', `${prefix}/${name}`], listingOpts);
     writeFileSync(join(out, name), bytes, { flag: 'wx' });
   }
   return out;
@@ -188,18 +194,39 @@ export function verifyArchiveChecksum(dir, archiveName) {
   const actual = sha256(readFileSync(join(dir, archiveName)));
   if (actual !== expected) throw new Error(`SHA-256 mismatch for ${archiveName}: expected ${expected}, got ${actual}`);
 }
+export function selectReleaseArchive(dir, tag) {
+  const safeTag = validateReleaseTag(tag);
+  const expected = `pobr-wasm-${safeTag}-web.tar.gz`;
+  const webArchives = readdirSync(dir).sort().filter(name => name.endsWith('-web.tar.gz'));
+  if (!webArchives.length) {
+    throw new Error(`No ${expected} downloaded for release ${safeTag}`);
+  }
+  if (webArchives.length > 1) {
+    throw new Error(`Ambiguous release archives for ${safeTag}: ${webArchives.join(', ')}`);
+  }
+  if (webArchives[0] !== expected || !RELEASE_ARCHIVE_RE.test(webArchives[0])) {
+    throw new Error(`Unexpected release archive for ${safeTag}: expected ${expected}, found ${webArchives[0]}`);
+  }
+  return expected;
+}
 function releasePackage(tag, refresh = false, cleanupDirs = []) {
-  const dir = releaseCacheDir(tag);
-  const cachedArchive = !refresh && existsSync(dir) && readdirSync(dir).find(name => name.endsWith('-web.tar.gz'));
-  if (!cachedArchive || !existsSync(join(dir, 'SHA256SUMS'))) {
+  const safeTag = validateReleaseTag(tag);
+  const expectedArchive = `pobr-wasm-${safeTag}-web.tar.gz`;
+  const dir = releaseCacheDir(safeTag);
+  const cachedArchives = !refresh && existsSync(dir)
+    ? readdirSync(dir).filter(name => name.endsWith('-web.tar.gz'))
+    : [];
+  const hasValidCache = cachedArchives.length === 1
+    && cachedArchives[0] === expectedArchive
+    && existsSync(join(dir, 'SHA256SUMS'));
+  if (!hasValidCache) {
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
-    execFileSync('gh', ['release', 'download', tag, '--repo', 'ackness/pobr',
-      '--pattern', 'pobr-wasm-*-web.tar.gz', '--pattern', 'SHA256SUMS',
+    execFileSync('gh', ['release', 'download', safeTag, '--repo', 'ackness/pobr',
+      '--pattern', expectedArchive, '--pattern', 'SHA256SUMS',
       '--dir', dir, '--clobber'], { stdio: 'inherit' });
   }
-  const archiveName = readdirSync(dir).find(name => name.endsWith('-web.tar.gz'));
-  if (!archiveName) throw new Error(`No pobr-wasm-*-web.tar.gz downloaded for release ${tag}`);
+  const archiveName = selectReleaseArchive(dir, safeTag);
   verifyArchiveChecksum(dir, archiveName);
   return extract(join(dir, archiveName), cleanupDirs);
 }
@@ -352,22 +379,105 @@ export function isCatalogRawId(text, id, lang = SOURCE_LANG) {
 export const untranslated = text => !CJK.test(text) && /[A-Za-z]{3,}/.test(text.replace(/\{[^}]*\}|[+-]?\d[\d.,%]*/g, ''));
 const statOf = (stats, id) => stats.find(stat => stat.id === id)?.value;
 
+// Display stats that crates/pobr-calc and display/catalog.rs can legitimately compute as
+// f64::INFINITY (serialized by serde_json as JSON null), e.g. Chaos Inoculation immunity
+// or an infinite-duration curse. All other display stats must be finite numbers.
+export const UNBOUNDED_STAT_IDS = new Set([
+  'PhysicalMaxHit', 'FireMaxHit', 'ColdMaxHit', 'LightningMaxHit', 'ChaosMaxHit',
+  'SecondMinimalMaximumHitTaken',
+  'PhysicalDotEHP', 'FireDotEHP', 'ColdDotEHP', 'LightningDotEHP', 'ChaosDotEHP',
+  'TotalEHP', 'TotalEHPLowestMaxHit',
+  'NumberOfDamagingHits', 'NumberOfMitigatedHits',
+  'EHPSurvivalTime',
+  'Duration',
+  'LifeHitPool',
+  'PhysicalManaEffectiveLife', 'FireManaEffectiveLife', 'ColdManaEffectiveLife', 'LightningManaEffectiveLife', 'ChaosManaEffectiveLife',
+  'PhysicalMoMHitPool', 'FireMoMHitPool', 'ColdMoMHitPool', 'LightningMoMHitPool', 'ChaosMoMHitPool',
+  'PhysicalTotalHitPool', 'FireTotalHitPool', 'ColdTotalHitPool', 'LightningTotalHitPool', 'ChaosTotalHitPool',
+  'PhysicalTotalPool', 'FireTotalPool', 'ColdTotalPool', 'LightningTotalPool', 'ChaosTotalPool',
+]);
+
+export function auditDisplayStats(stats, add) {
+  for (const stat of stats ?? []) {
+    if (stat.value === null && UNBOUNDED_STAT_IDS.has(stat.id)) continue;
+    if (!Number.isFinite(stat.value)) add('non-finite stat', `${stat.id}=${stat.value}`);
+  }
+}
+
+export function collectAuditItems(build) {
+  return [
+    ...(build.items?.equipped ?? []).map(item => ({ ...item, where: item.slot })),
+    ...(build.weapon_swap?.alternate_items ?? []).map(item => ({ ...item, where: `swap:${item.slot}` })),
+    ...(build.weapon_swap?.third_items ?? []).map(item => ({ ...item, where: `swap3:${item.slot}` })),
+    ...(build.items?.flasks ?? []).map(item => ({ ...item, where: item.slot })),
+    ...(build.items?.limbs ?? []).map(item => ({ ...item, where: item.slot })),
+    ...(build.items?.socket_jewels ?? []).map(item => ({ ...item, where: `socket ${item.socket_node}` })),
+    ...(build.items?.equipment_jewels ?? []).map(item => ({ ...item, where: item.slot })),
+  ];
+}
+
+export function collectAuditNodeIds(build) {
+  const nodeIds = [];
+  const seenNodes = new Set();
+  for (const id of [
+    ...(build.tree?.allocated_nodes ?? []),
+    ...(build.weapon_swap?.exclusive_nodes?.[0] ?? []),
+    ...(build.weapon_swap?.exclusive_nodes?.[1] ?? []),
+    ...(build.weapon_swap?.third_exclusive_nodes ?? []),
+  ]) {
+    if (seenNodes.has(id)) continue;
+    seenNodes.add(id);
+    nodeIds.push(id);
+  }
+  return nodeIds;
+}
+
+const SKILL_METRIC_KEYS = [
+  'combined_dps', 'hit_dps', 'dot_dps', 'average_hit',
+  'action_rate', 'mana_cost', 'life_cost', 'cooldown',
+];
+
+function skillMetricLocation(row) {
+  return row.group_index != null && row.active_skill_index != null
+    ? `g${row.group_index} #${row.active_skill_index} ${row.skill_id}`
+    : row.skill_id;
+}
+
+/** Baseline checks run on skillMetricsJson even when --skill-metrics is not passed. */
+export function auditSkillMetricsBasics(report, add) {
+  for (const problem of report?.item_errors ?? []) add('skill metrics item error', JSON.stringify(problem));
+  for (const skill of report?.skills ?? []) {
+    if (skill.error) add('skill metrics error', `${skillMetricLocation(skill)}: ${skill.error}`);
+    for (const [field, value] of Object.entries(skill.metrics ?? {})) {
+      if (!Number.isFinite(value)) add('non-finite skill metric', `${skill.skill_id}.${field}=${value}`);
+    }
+    if (skill.event) {
+      for (const field of ['average_hit', 'chance_percent']) {
+        const value = skill.event[field];
+        if (value !== undefined && !Number.isFinite(value)) {
+          add('non-finite skill metric', `${skill.skill_id}.event.${field}=${value}`);
+        }
+      }
+    }
+  }
+}
+
 /** Recalculating every effect also exercises skills outside the selected group. */
 export function auditSkillMetrics(report, add) {
   const counts = { calculated: 0, events: 0, failed: 0 };
-  for (const problem of report.item_errors) add('skill metrics item error', JSON.stringify(problem));
-  for (const row of report.skills) {
-    const where = `g${row.group_index} #${row.active_skill_index} ${row.skill_id}`;
+  for (const problem of report?.item_errors ?? []) add('skill metrics item error', JSON.stringify(problem));
+  for (const row of report?.skills ?? []) {
+    const where = skillMetricLocation(row);
     if (row.error) {
       add('skill metrics error', `${where}: ${row.error}`);
     } else if (row.status === 'event' && row.metrics === null && isSyntheticSkill(row.skill_id)
         && row.event?.kind === (row.skill_id === 'ThornsPlayer' ? 'thorns' : 'enemy_explode')
-        && [row.event.average_hit, row.event.chance_percent].every(v => v == null || Number.isFinite(v))) {
+        && [row.event.average_hit, row.event.chance_percent].every(v => v === undefined || Number.isFinite(v))) {
       counts.events++;
       continue;
     } else if (row.status === 'calculated' && row.metrics) {
-      if (['combined_dps', 'hit_dps', 'dot_dps', 'average_hit', 'action_rate', 'mana_cost', 'life_cost', 'cooldown']
-        .every(key => Number.isFinite(row.metrics[key]))) {
+      if (SKILL_METRIC_KEYS.every(key => Number.isFinite(row.metrics[key]))
+          && Object.values(row.metrics).every(Number.isFinite)) {
         counts.calculated++;
         continue;
       }
@@ -574,9 +684,7 @@ export async function runCli(argv = process.argv.slice(2)) {
           add('0 DPS (main, minions and full)', `${out.main_skill.skill_id} combined=${out.main_skill.combined_dps}`);
         }
       }
-      for (const stat of stats) {
-        if (typeof stat.value === 'number' && !Number.isFinite(stat.value)) add('non-finite stat', `${stat.id}=${stat.value}`);
-      }
+      auditDisplayStats(stats, add);
       if (!(life > 0) && !(es > 0)) add('Life and ES <= 0', `Life=${life} ES=${es}`);
       const minions = out.minions ?? [];
       const nonEnglishLangs = LANGS.filter(lang => lang !== 'en-US');
@@ -606,14 +714,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       for (const line of out.unsupported_modifiers ?? []) add('unsupported modifier', line);
       for (const issue of out.item_errors ?? []) add('item error', JSON.stringify(issue));
 
-      const allItems = [
-        ...(build.items?.equipped ?? []).map(item => ({ ...item, where: item.slot })),
-        ...(build.weapon_swap?.alternate_items ?? []).map(item => ({ ...item, where: `swap:${item.slot}` })),
-        ...(build.items?.flasks ?? []).map(item => ({ ...item, where: item.slot })),
-        ...(build.items?.limbs ?? []).map(item => ({ ...item, where: item.slot })),
-        ...(build.items?.socket_jewels ?? []).map(item => ({ ...item, where: `socket ${item.socket_node}` })),
-        ...(build.items?.equipment_jewels ?? []).map(item => ({ ...item, where: item.slot })),
-      ];
+      const allItems = collectAuditItems(build);
       for (const item of allItems) {
         if (!item.text?.trim()) add('missing item (empty text)', item.where);
       }
@@ -629,17 +730,13 @@ export async function runCli(argv = process.argv.slice(2)) {
       if (metrics.error) add('skillMetrics error', metrics.error);
       else {
         if (opt['skill-metrics']) r.skillMetrics = auditSkillMetrics(metrics.value, add);
+        else auditSkillMetricsBasics(metrics.value, add);
         for (const skill of metrics.value?.skills ?? []) {
           for (const lang of LANGS) {
             const shown = skillDisplayName(skill.skill_id, lang, byId, undefined, declaredLocales);
             const { core } = unwrapSkillDisplayName(shown, lang);
             const why = rawIdReason(core, skill.skill_id);
             if (why) add(`skillMetrics name is ${why} [${lang}]`, `${skill.skill_id} → "${shown}"`);
-          }
-          if (!opt['skill-metrics']) for (const [field, value] of Object.entries(skill.metrics ?? {})) {
-            if (typeof value === 'number' && !Number.isFinite(value)) {
-              add('non-finite skill metric', `${skill.skill_id}.${field}=${value}`);
-            }
           }
         }
       }
@@ -668,17 +765,7 @@ export async function runCli(argv = process.argv.slice(2)) {
         }
 
         const tree = getTree(build.tree?.tree_version ?? '');
-        const nodeIds = [];
-        const seenNodes = new Set();
-        for (const id of [
-          ...(build.tree?.allocated_nodes ?? []),
-          ...(build.weapon_swap?.exclusive_nodes?.[0] ?? []),
-          ...(build.weapon_swap?.exclusive_nodes?.[1] ?? []),
-        ]) {
-          if (seenNodes.has(id)) continue;
-          seenNodes.add(id);
-          nodeIds.push(id);
-        }
+        const nodeIds = collectAuditNodeIds(build);
         const passiveNameRows = [];
         const passiveStatRows = [];
         for (const id of nodeIds) {

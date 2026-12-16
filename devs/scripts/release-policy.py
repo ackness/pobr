@@ -46,6 +46,11 @@ CHANGELOG_SUBSECTIONS = (
 SECTION = re.compile(r"## \[([^\]]+)\](.*)")
 DATED = re.compile(r" - ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 LINK = re.compile(r"\[([^\]]+)\]: (\S+)")
+GUARDED_DATA_FILES = (
+    "pipeline/data.lock.json",
+    "pipeline/data.lock.v3.json",
+    "data/CURRENT",
+)
 
 
 class PolicyError(Exception):
@@ -243,6 +248,54 @@ def remote_tags(*patterns):
             for ref, sha in refs.items() if not ref.endswith("^{}")}
 
 
+def git_blob(revision, rel):
+    result = subprocess.run(
+        ["git", "show", f"{revision}:{rel}"],
+        cwd=ROOT,
+        env={**os.environ, "LC_ALL": "C"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return result.stdout.strip()
+    stderr = result.stderr.strip()
+    if result.returncode == 128 and (
+        "does not exist" in stderr or "exists on disk, but not in" in stderr
+    ):
+        return None
+    raise PolicyError(f"git show failed ({result.returncode}): {stderr}")
+
+
+def is_skip_worktree(rel):
+    output = git("ls-files", "-v", "--", rel)
+    return any(line.startswith("S ") for line in output.splitlines())
+
+
+def check_guarded_data_files(base_sha):
+    for rel in GUARDED_DATA_FILES:
+        old = git_blob(base_sha, rel)
+        head = git_blob("HEAD", rel)
+        index = git_blob("", rel)
+        path = ROOT / rel
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise PolicyError(
+                f"release PR must not modify {rel} alongside [workspace.package].version; "
+                "split data adoption and app release into separate PRs"
+            )
+        if path.is_file():
+            disk = path.read_text(encoding="utf-8").strip()
+            disk_checked = True
+        else:
+            disk = None
+            disk_checked = not is_skip_worktree(rel)
+        if head != old or index != old or (disk_checked and disk != old):
+            raise PolicyError(
+                f"release PR must not modify {rel} alongside [workspace.package].version; "
+                "split data adoption and app release into separate PRs"
+            )
+
+
 def bump(base, allow_existing_tag=False, detect_only=False, *, offline=False):
     manifest = read_toml(ROOT / "Cargo.toml")
     new = workspace_version(manifest)
@@ -255,24 +308,7 @@ def bump(base, allow_existing_tag=False, detect_only=False, *, offline=False):
         return "release", False
     if current.precedence() <= previous.precedence():
         raise PolicyError(f"workspace version must increase in SemVer precedence: {old} -> {new}")
-    lock_path = ROOT / "pipeline/data.lock.json"
-    if lock_path.is_file():
-        current_lock = lock_path.read_text(encoding="utf-8")
-    else:
-        try:
-            current_lock = git("show", "HEAD:pipeline/data.lock.json")
-        except PolicyError:
-            current_lock = None
-    if current_lock is not None:
-        try:
-            old_lock = git("show", f"{base_sha}:pipeline/data.lock.json")
-        except PolicyError:
-            old_lock = None
-        if old_lock is not None and old_lock.strip() != current_lock.strip():
-            raise PolicyError(
-                "release PR must not modify pipeline/data.lock.json alongside [workspace.package].version; "
-                "split data adoption and app release into separate PRs"
-            )
+    check_guarded_data_files(base_sha)
     check_lock(manifest, new)
     changelog_section(new)
     if offline:

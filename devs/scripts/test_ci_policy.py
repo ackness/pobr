@@ -949,6 +949,98 @@ class ActionlintInstallerTests(unittest.TestCase):
                         lambda url: sums if url.endswith("checksums.txt") else data)
                 self.assertEqual(binary.read_bytes(), b"existing")
 
+    def test_locked_install_uses_mise_lock_without_fetching_remote_checksums(self):
+        import hashlib
+        payload, archive, _ = self.release("amd64")
+        digest = hashlib.sha256(archive).hexdigest()
+        url = "https://github.com/rhysd/actionlint/releases/download/v1.2.3/actionlint_1.2.3_linux_amd64.tar.gz"
+        lock = {
+            "lockfile_version": 3,
+            "tools": {
+                "actionlint": [{
+                    "version": "1.2.3",
+                    "platforms.linux-x64": {"checksum": f"sha256:{digest}", "url": url},
+                }],
+            },
+        }
+        requests = []
+        def fetch(req_url):
+            requests.append(req_url)
+            if req_url.endswith("checksums.txt"):
+                raise AssertionError("locked install must not fetch remote checksums.txt")
+            return archive
+        with tempfile.TemporaryDirectory() as root:
+            binary = tool_installer.install("actionlint", "1.2.3", "X64", root, fetch, lock=lock) / "actionlint"
+            self.assertEqual(binary.read_bytes(), payload)
+            self.assertEqual(requests, [url])
+            # Tampered archive fails even if remote checksums were also replaced.
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                tool_installer.install("actionlint", "1.2.3", "X64", root, lambda _: b"tampered", lock=lock)
+            # Unlocked platform, mismatched URL, bad lockfile version or malformed digest fail closed.
+            with self.assertRaisesRegex(ValueError, r"missing platforms\.linux-arm64"):
+                tool_installer.install("actionlint", "1.2.3", "ARM64", root, fetch, lock=lock)
+            bad_url_lock = {
+                "lockfile_version": 3,
+                "tools": {"actionlint": [{"version": "1.2.3", "platforms.linux-x64": {
+                    "checksum": f"sha256:{digest}", "url": "https://evil.invalid/a.tar.gz"}}]},
+            }
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                tool_installer.install("actionlint", "1.2.3", "X64", root, fetch, lock=bad_url_lock)
+            bad_sum_lock = {
+                "lockfile_version": 3,
+                "tools": {"actionlint": [{"version": "1.2.3", "platforms.linux-x64": {
+                    "checksum": "md5:deadbeef", "url": url}}]},
+            }
+            with self.assertRaisesRegex(ValueError, "invalid mise.lock"):
+                tool_installer.install("actionlint", "1.2.3", "X64", root, fetch, lock=bad_sum_lock)
+
+    def test_repo_mise_lock_pins_linux_x64_checksums_for_ci_tools(self):
+        config = tomllib.loads((REPO / "mise.toml").read_text(encoding="utf-8"))
+        rust = tomllib.loads((REPO / "rust-toolchain.toml").read_text(encoding="utf-8"))
+        lock = tomllib.loads((REPO / "mise.lock").read_text(encoding="utf-8"))
+        resolved = tool_pins.versions(config, rust, lock)
+        for tool in ("actionlint", "gh"):
+            version = resolved[tool]
+            spec = tool_installer.TOOLS[tool]
+            url = f"https://github.com/{spec.repo}/releases/download/v{version}/{tool}_{version}_linux_amd64.tar.gz"
+            digest = tool_installer.locked_checksum(lock, tool, version, "X64", url)
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+    def test_install_enforces_download_and_extracted_binary_size_limits(self):
+        import hashlib, io, tarfile
+        # Small gzipped archive whose extracted binary expands beyond max_binary_bytes.
+        big_payload = b"A" * 4096
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as bundle:
+            info = tarfile.TarInfo("actionlint")
+            info.size = len(big_payload)
+            bundle.addfile(info, io.BytesIO(big_payload))
+        archive = buf.getvalue()
+        digest = hashlib.sha256(archive).hexdigest()
+        url = "https://github.com/rhysd/actionlint/releases/download/v1.2.3/actionlint_1.2.3_linux_amd64.tar.gz"
+        lock = {
+            "lockfile_version": 3,
+            "tools": {"actionlint": [{"version": "1.2.3", "platforms.linux-x64": {
+                "checksum": f"sha256:{digest}", "url": url}}]},
+        }
+        with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+            tool_installer.read_limited(io.BytesIO(b"0123456789"), 5, "stream")
+        with tempfile.TemporaryDirectory() as root:
+            binary = Path(root) / "bin/actionlint"
+            binary.parent.mkdir()
+            binary.write_bytes(b"existing")
+            with self.assertRaisesRegex(ValueError, "archive exceeds size limit"):
+                tool_installer.install(
+                    "actionlint", "1.2.3", "X64", root, lambda _: archive,
+                    lock=lock, max_archive_bytes=len(archive) - 1,
+                )
+            with self.assertRaisesRegex(ValueError, "executable exceeds size limit"):
+                tool_installer.install(
+                    "actionlint", "1.2.3", "X64", root, lambda _: archive,
+                    lock=lock, max_binary_bytes=1024,
+                )
+            self.assertEqual(binary.read_bytes(), b"existing")
+
 
 if __name__ == "__main__":
     unittest.main()

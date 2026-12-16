@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,8 +13,14 @@ import {
 } from '../src/lib/itemLineLocalization.mjs';
 import { sha256 } from './wasm-build-inputs.mjs';
 import {
+  UNBOUNDED_STAT_IDS,
+  auditDisplayStats,
   auditSkillMetrics,
+  auditSkillMetricsBasics,
   checkMissingLanguages,
+  collectAuditItems,
+  collectAuditNodeIds,
+  extract,
   gemDisplayName,
   isAuditedContinuation,
   isCatalogRawId,
@@ -23,6 +29,7 @@ import {
   rawIdReason,
   releaseCacheDir,
   sectionOf,
+  selectReleaseArchive,
   skillDisplayName,
   uiText,
   untranslated,
@@ -370,4 +377,206 @@ test('shared itemLineLocalization helpers align display audit item and passive t
     { text: '羈絆：持長鋒時獲得額外力量', origin: 'human' },
     { text: '', origin: null },
   ]);
+});
+
+test('auditDisplayStats rejects JSON null on finite stats while allowing whitelisted unbounded stats', () => {
+  const findings = [];
+  const add = (kind, detail) => findings.push({ kind, detail });
+  // Simulate serde_json serializing Rust NaN/Infinity as JSON null.
+  const stats = JSON.parse(JSON.stringify([
+    { id: 'Life', value: 1500 },
+    { id: 'ChaosMaxHit', value: null },
+    { id: 'ChaosDotEHP', value: null },
+    { id: 'TotalEHP', value: null },
+    { id: 'NumberOfDamagingHits', value: null },
+    { id: 'NumberOfMitigatedHits', value: null },
+    { id: 'Duration', value: null },
+    { id: 'Armour', value: null },
+    { id: 'TotalDPS', value: null },
+  ]));
+  auditDisplayStats(stats, add);
+  assert.deepEqual(findings, [
+    { kind: 'non-finite stat', detail: 'Armour=null' },
+    { kind: 'non-finite stat', detail: 'TotalDPS=null' },
+  ]);
+  assert.equal(sectionOf('non-finite stat').strict, true);
+  assert.ok(UNBOUNDED_STAT_IDS.has('ChaosMaxHit'));
+  assert.ok(UNBOUNDED_STAT_IDS.has('ChaosDotEHP'));
+  assert.ok(!UNBOUNDED_STAT_IDS.has('Life'));
+
+  // Non-null non-finite values (NaN/undefined) are rejected even for whitelisted ids.
+  const bad = [];
+  auditDisplayStats([
+    { id: 'ChaosMaxHit', value: Number.NaN },
+    { id: 'Life', value: undefined },
+  ], (kind, detail) => bad.push({ kind, detail }));
+  assert.deepEqual(bad, [
+    { kind: 'non-finite stat', detail: 'ChaosMaxHit=NaN' },
+    { kind: 'non-finite stat', detail: 'Life=undefined' },
+  ]);
+});
+
+test('auditSkillMetricsBasics catches item_errors, skill.error and JSON null metrics even without --skill-metrics', () => {
+  const findings = [];
+  const add = (kind, detail) => findings.push({ kind, detail });
+  const report = JSON.parse(JSON.stringify({
+    item_errors: [{ slot: 'Weapon 1', message: 'bad item' }],
+    skills: [
+      {
+        group_index: 0,
+        active_skill_index: 1,
+        skill_id: 'SparkPlayer',
+        status: 'calculated',
+        metrics: { combined_dps: 1200, hit_dps: 1200, dot_dps: 0, average_hit: 600, action_rate: 2, mana_cost: 10, life_cost: 0, cooldown: 0 },
+        error: null,
+      },
+      {
+        group_index: 1,
+        active_skill_index: 1,
+        skill_id: 'BrokenSkill',
+        status: 'unavailable',
+        metrics: null,
+        error: 'Skill calculation produced non-finite metrics',
+      },
+      {
+        group_index: 2,
+        active_skill_index: 1,
+        skill_id: 'NullMetricSkill',
+        status: 'calculated',
+        metrics: { combined_dps: null, hit_dps: 100 },
+        error: null,
+      },
+      {
+        group_index: 3,
+        active_skill_index: 1,
+        skill_id: 'ThornsPlayer',
+        status: 'event',
+        metrics: null,
+        event: { kind: 'thorns', average_hit: null },
+        error: null,
+      },
+    ],
+  }));
+  auditSkillMetricsBasics(report, add);
+  assert.deepEqual(findings, [
+    { kind: 'skill metrics item error', detail: '{"slot":"Weapon 1","message":"bad item"}' },
+    { kind: 'skill metrics error', detail: 'g1 #1 BrokenSkill: Skill calculation produced non-finite metrics' },
+    { kind: 'non-finite skill metric', detail: 'NullMetricSkill.combined_dps=null' },
+    { kind: 'non-finite skill metric', detail: 'ThornsPlayer.event.average_hit=null' },
+  ]);
+  assert.ok(findings.every(f => sectionOf(f.kind).strict));
+
+  // Strict event mode also rejects null serialized from Some(NaN) while permitting omitted fields.
+  const eventErrors = [];
+  auditSkillMetrics({
+    item_errors: [],
+    skills: [
+      { group_index: 0, active_skill_index: 1, skill_id: 'ThornsPlayer', status: 'event', metrics: null, event: { kind: 'thorns', average_hit: null } },
+      { group_index: 1, active_skill_index: 1, skill_id: 'EnemyExplode', status: 'event', metrics: null, event: { kind: 'enemy_explode' } },
+    ],
+  }, kind => eventErrors.push(kind));
+  assert.deepEqual(eventErrors, ['skill metrics unresolved']);
+});
+
+test('validateArchiveListing and extract reject option-like or wildcard top-level prefixes and extract safely with --', () => {
+  for (const badPrefix of ['--checkpoint=1', '-rf', 'pkg*', 'pkg?', 'pkg[0]', 'bad pkg']) {
+    assert.throws(
+      () => validateArchiveListing(
+        [`${badPrefix}/`, `${badPrefix}/manifest.json`],
+        [
+          `drwxr-xr-x 0/0 0 2026-01-01 00:00 ${badPrefix}/`,
+          `-rw-r--r-- 0/0 10 2026-01-01 00:00 ${badPrefix}/manifest.json`,
+        ],
+      ),
+      /Unsafe archive top-level directory/,
+      badPrefix,
+    );
+  }
+  assert.doesNotThrow(() => validateArchiveListing(
+    ['pobr-wasm-v0.1.4-rc.1+build-web/', 'pobr-wasm-v0.1.4-rc.1+build-web/manifest.json'],
+    [
+      'drwxr-xr-x 0/0 0 2026-01-01 00:00 pobr-wasm-v0.1.4-rc.1+build-web/',
+      '-rw-r--r-- 0/0 10 2026-01-01 00:00 pobr-wasm-v0.1.4-rc.1+build-web/manifest.json',
+    ],
+  ));
+
+  const dir = mkdtempSync(join(tmpdir(), 'pobr-audit-tar-'));
+  const cleanupDirs = [];
+  try {
+    const okRoot = 'pobr-wasm-v0.1.4-web';
+    mkdirSync(join(dir, okRoot));
+    for (const [name, content] of [
+      ['manifest.json', '{"packageVersion":"0.1.4"}\n'],
+      ['pobr-data.json.gz', 'gz-bytes'],
+      ['pobr_wasm.js', 'export {};\n'],
+      ['pobr_wasm_bg.wasm', 'wasm-bytes'],
+    ]) {
+      writeFileSync(join(dir, okRoot, name), content);
+    }
+    const okArchive = join(dir, 'ok.tar.gz');
+    execFileSync('tar', ['-czf', okArchive, '-C', dir, okRoot]);
+    const extracted = extract(okArchive, cleanupDirs);
+    assert.equal(readFileSync(join(extracted, 'manifest.json'), 'utf8'), '{"packageVersion":"0.1.4"}\n');
+    assert.equal(readFileSync(join(extracted, 'pobr_wasm_bg.wasm'), 'utf8'), 'wasm-bytes');
+
+    const badRoot = '--checkpoint=1';
+    mkdirSync(join(dir, badRoot));
+    writeFileSync(join(dir, badRoot, 'manifest.json'), '{}');
+    const badArchive = join(dir, 'bad.tar.gz');
+    execFileSync('tar', ['-czf', badArchive, '-C', dir, '--', badRoot]);
+    assert.throws(() => extract(badArchive, cleanupDirs), /Unsafe archive top-level directory/);
+  } finally {
+    for (const d of cleanupDirs) rmSync(d, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('selectReleaseArchive requires exact unique match for the requested tag', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pobr-audit-rel-'));
+  try {
+    assert.throws(() => selectReleaseArchive(dir, 'v0.1.4'), /No pobr-wasm-v0\.1\.4-web\.tar\.gz/);
+
+    writeFileSync(join(dir, 'pobr-wasm-v0.1.3-web.tar.gz'), 'old');
+    assert.throws(() => selectReleaseArchive(dir, 'v0.1.4'), /Unexpected release archive/);
+
+    writeFileSync(join(dir, 'pobr-wasm-v0.1.4-web.tar.gz'), 'new');
+    assert.throws(() => selectReleaseArchive(dir, 'v0.1.4'), /Ambiguous release archives/);
+
+    rmSync(join(dir, 'pobr-wasm-v0.1.3-web.tar.gz'));
+    writeFileSync(join(dir, 'SHA256SUMS'), '');
+    assert.equal(selectReleaseArchive(dir, 'v0.1.4'), 'pobr-wasm-v0.1.4-web.tar.gz');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('collectAuditItems and collectAuditNodeIds include weapon_swap third_items and third_exclusive_nodes', () => {
+  const build = {
+    items: {
+      equipped: [{ slot: 'Weapon 1', text: 'Rarity: RARE\nMain Weapon' }],
+      flasks: [],
+      limbs: [],
+      socket_jewels: [],
+      equipment_jewels: [],
+    },
+    tree: { allocated_nodes: [10, 20] },
+    weapon_swap: {
+      active: 1,
+      alternate_items: [{ slot: 'Weapon 1', text: 'Rarity: RARE\nSwap 2 Weapon' }],
+      third_items: [{ slot: 'Weapon 1', text: 'Rarity: RARE\nSwap 3 Weapon' }, { slot: 'Weapon 2', text: '' }],
+      exclusive_nodes: [[20, 30], [40]],
+      third_exclusive_nodes: [30, 50, 60],
+    },
+  };
+  const items = collectAuditItems(build);
+  assert.deepEqual(
+    items.map(item => [item.where, item.text]),
+    [
+      ['Weapon 1', 'Rarity: RARE\nMain Weapon'],
+      ['swap:Weapon 1', 'Rarity: RARE\nSwap 2 Weapon'],
+      ['swap3:Weapon 1', 'Rarity: RARE\nSwap 3 Weapon'],
+      ['swap3:Weapon 2', ''],
+    ],
+  );
+  assert.deepEqual(collectAuditNodeIds(build), [10, 20, 30, 40, 50, 60]);
 });
