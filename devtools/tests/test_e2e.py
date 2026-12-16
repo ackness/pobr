@@ -119,8 +119,8 @@ class TierTests(unittest.TestCase):
             root = Path(temp)
             specs = root / "web/e2e"
             specs.mkdir(parents=True)
-            for stem in ("import", "edit"):
-                (specs / f"{stem}.spec.ts").write_text(f"const fixture = '../../{name}';")
+            for stem, quote in (("import", "'"), ("edit", '"')):
+                (specs / f"{stem}.spec.ts").write_text(f"const fixture = {quote}../../{name}{quote};")
             code = root / name
             code.parent.mkdir(parents=True)
             code.write_text("synthetic code")
@@ -170,6 +170,16 @@ class PortTests(unittest.TestCase):
         with self.assertRaisesRegex(e2e.Stop, "no free port"):
             e2e.free_port(root, lambda port: False)
 
+    def test_parse_port_validates_range_and_rejects_zero_or_overflow(self):
+        self.assertIsNone(e2e.parse_port({}))
+        self.assertIsNone(e2e.parse_port({"POBR_E2E_PORT": ""}))
+        self.assertEqual(e2e.parse_port({"POBR_E2E_PORT": "1"}), 1)
+        self.assertEqual(e2e.parse_port({"POBR_E2E_PORT": "4321"}), 4321)
+        self.assertEqual(e2e.parse_port({"POBR_E2E_PORT": "65535"}), 65535)
+        for bad in ("0", "-1", "65536", "999999", "abc"):
+            with self.subTest(port=bad), self.assertRaisesRegex(e2e.Stop, "POBR_E2E_PORT"):
+                e2e.parse_port({"POBR_E2E_PORT": bad})
+
 
 class FakeRun:
     """Records commands; answers by the first matching substring of the joined command."""
@@ -181,6 +191,9 @@ class FakeRun:
     def __call__(self, command, **kwargs):
         line = " ".join(str(part) for part in command)
         self.calls.append(line)
+        if "pnpm sync-data" in line:
+            (self.root / "web/public/data").mkdir(parents=True, exist_ok=True)
+            (self.root / "web/public/data/manifest.json").write_text(f'{{"sync":{len(self.calls)}}}')
         if "vite build" in line:
             (self.root / "web/dist").mkdir(parents=True, exist_ok=True)
             (self.root / "web/dist/index.html").write_text(f"build {len(self.calls)}")
@@ -279,6 +292,33 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(run.ran("build_data --install data --offline"))
         self.assertTrue(run.ran("sync-data"))
         self.assertTrue(run.ran("vite build"))
+
+    def test_missing_or_replaced_synced_data_manifest_resyncs_data_and_rebuilds_dist(self):
+        self.prepared()
+        manifest = self.root / "web/public/data/manifest.json"
+        self.assertTrue(manifest.is_file())
+
+        # Emptying public/data/ (manifest missing while directory exists) must invalidate the cache.
+        manifest.unlink()
+        run = self.prepared()
+        self.assertTrue(run.ran("build_data --install data --offline"))
+        self.assertTrue(run.ran("pnpm sync-data"))
+        self.assertTrue(run.ran("vite build"))
+        self.assertFalse(self.prepared().ran("pnpm sync-data"))
+
+        # Replacing public/data/manifest.json (e.g. switching to a release pack) must also invalidate.
+        manifest.write_text('{"release_id":"stale-pack"}')
+        run = self.prepared()
+        self.assertTrue(run.ran("build_data --install data --offline"))
+        self.assertTrue(run.ran("pnpm sync-data"))
+        self.assertTrue(run.ran("vite build"))
+        self.assertFalse(self.prepared().ran("pnpm sync-data"))
+
+        # If sync-data exits 0 without producing manifest.json, preflight must fail closed.
+        manifest.unlink()
+        inputs, _ = self.inputs({"pnpm sync-data": lambda: manifest.unlink(missing_ok=True)})
+        with self.assertRaisesRegex(e2e.Stop, "sync-data"), contextlib.redirect_stdout(io.StringIO()):
+            inputs.prepare()
 
     def test_missing_node_modules_installs_offline(self):
         (self.root / "web/node_modules/.modules.yaml").unlink()

@@ -159,6 +159,24 @@ pub(crate) fn assemble(
         .get(&manifest_key)
         .ok_or_else(|| format!("missing snapshot manifest: {manifest_key}"))?;
     let snapshot: Value = serde_json::from_slice(snapshot_bytes).map_err(|e| e.to_string())?;
+    let domains = snapshot
+        .get("domains")
+        .filter(|v| v.is_object())
+        .ok_or("snapshot manifest missing domains object")?;
+    let poe_version = snapshot
+        .get("poe_version")
+        .and_then(Value::as_str)
+        .ok_or("snapshot manifest missing poe_version")?;
+    require(
+        poe_version == version,
+        &format!(
+            "snapshot manifest poe_version {poe_version:?} differs from target version {version:?}"
+        ),
+    )?;
+    let schema_version = snapshot
+        .get("schema_version")
+        .filter(|v| v.as_u64().is_some())
+        .ok_or("snapshot manifest missing numeric schema_version")?;
     let languages = snapshot["languages"]
         .as_array()
         .ok_or("snapshot manifest missing languages")?;
@@ -232,7 +250,7 @@ pub(crate) fn assemble(
     if let Some(cv) = snapshot.get("contract_version") {
         new_manifest.insert("contract_version".into(), cv.clone());
     }
-    new_manifest.insert("domains".into(), snapshot["domains"].clone());
+    new_manifest.insert("domains".into(), domains.clone());
     new_manifest.insert("files".into(), Value::Object(inventory));
     let mut packed_languages = vec![locale];
     if include_tw {
@@ -244,8 +262,8 @@ pub(crate) fn assemble(
         packed_languages.push("zh-TW");
     }
     new_manifest.insert("languages".into(), json!(packed_languages));
-    new_manifest.insert("poe_version".into(), snapshot["poe_version"].clone());
-    new_manifest.insert("schema_version".into(), snapshot["schema_version"].clone());
+    new_manifest.insert("poe_version".into(), Value::String(poe_version.to_owned()));
+    new_manifest.insert("schema_version".into(), schema_version.clone());
     selected.insert(
         "manifest.json".into(),
         compact_value(&Value::Object(new_manifest))?,
@@ -320,5 +338,96 @@ mod tests {
         );
         let file_bytes = compact_value(&release).unwrap();
         assert_eq!(file_bytes.last(), Some(&b'\n'));
+    }
+
+    fn minimal_pack_files(manifest: Value) -> BTreeMap<String, Vec<u8>> {
+        let version = "1.0.0.4.3";
+        let display = json!({
+            "schema": "pobr-native-display-texts/v1",
+            "game_patch": version,
+            "realm": "international",
+            "locale": "zh-CN",
+            "entries": {}
+        });
+        BTreeMap::from([
+            (
+                format!("{version}/manifest.json"),
+                serde_json::to_vec(&manifest).unwrap(),
+            ),
+            (
+                format!("{version}/base/stats.json"),
+                br#"{"stats":[]}"#.to_vec(),
+            ),
+            (
+                format!("{version}/i18n/zh-CN/display_texts.json"),
+                serde_json::to_vec(&display).unwrap(),
+            ),
+        ])
+    }
+
+    #[test]
+    fn assemble_requires_valid_domains_poe_version_and_schema_version() {
+        let valid_manifest = json!({
+            "domains": {"base": ["stats"], "generated": [], "overlay": []},
+            "files": {},
+            "languages": ["zh-CN"],
+            "poe_version": "1.0.0.4.3",
+            "schema_version": 3
+        });
+        let (_release, payloads) = assemble(
+            &minimal_pack_files(valid_manifest.clone()),
+            "1.0.0.4.3",
+            "international",
+            "zh-CN",
+        )
+        .expect("valid snapshot manifest must assemble");
+        assert!(payloads.contains_key("manifest.json"));
+        assert!(payloads.contains_key("blocks/core.json"));
+        assert!(payloads.contains_key("blocks/rules.json"));
+        assert!(payloads.contains_key("blocks/locale.json"));
+
+        let mut no_domains = valid_manifest.clone();
+        no_domains.as_object_mut().unwrap().remove("domains");
+        let err = assemble(
+            &minimal_pack_files(no_domains),
+            "1.0.0.4.3",
+            "international",
+            "zh-CN",
+        )
+        .unwrap_err();
+        assert!(err.contains("missing domains"), "unexpected: {err}");
+
+        let mut no_ver = valid_manifest.clone();
+        no_ver.as_object_mut().unwrap().remove("poe_version");
+        let err = assemble(
+            &minimal_pack_files(no_ver),
+            "1.0.0.4.3",
+            "international",
+            "zh-CN",
+        )
+        .unwrap_err();
+        assert!(err.contains("missing poe_version"), "unexpected: {err}");
+
+        let mut wrong_ver = valid_manifest.clone();
+        wrong_ver["poe_version"] = json!("0.5.5.8");
+        let err = assemble(
+            &minimal_pack_files(wrong_ver),
+            "1.0.0.4.3",
+            "international",
+            "zh-CN",
+        )
+        .unwrap_err();
+        assert!(err.contains("differs from target"), "unexpected: {err}");
+
+        let mut no_schema = valid_manifest;
+        no_schema.as_object_mut().unwrap().remove("schema_version");
+        let err = assemble(
+            &minimal_pack_files(no_schema),
+            "1.0.0.4.3",
+            "international",
+            "zh-CN",
+        )
+        .unwrap_err();
+        assert!(err.contains("schema_version"), "unexpected: {err}");
     }
 }

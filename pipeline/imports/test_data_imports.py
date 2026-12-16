@@ -5,6 +5,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import io
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import threading
@@ -17,6 +18,27 @@ from pipeline.runtime import data_bundle as bundle
 
 def pin(raw):
     return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def spoof_zip_file_sizes(raw, fake_sizes):
+    """Patch LFH and Central Directory 32-bit uncompressed sizes in a ZIP archive (for bomb tests)."""
+    data = bytearray(raw)
+    eocd = data.rfind(b"PK\x05\x06")
+    assert eocd != -1, "Missing ZIP EOCD"
+    cd_size, cd_offset = struct.unpack_from("<II", data, eocd + 12)
+    pos = cd_offset
+    cd_end = cd_offset + cd_size
+    while pos < cd_end:
+        assert data[pos:pos + 4] == b"PK\x01\x02", f"Unexpected CD header at {pos}"
+        name_len, extra_len, comment_len = struct.unpack_from("<HHH", data, pos + 28)
+        lfh_offset, = struct.unpack_from("<I", data, pos + 42)
+        name = data[pos + 46:pos + 46 + name_len].decode("utf-8")
+        if name in fake_sizes:
+            struct.pack_into("<I", data, pos + 24, fake_sizes[name])
+            assert data[lfh_offset:lfh_offset + 4] == b"PK\x03\x04"
+            struct.pack_into("<I", data, lfh_offset + 22, fake_sizes[name])
+        pos += 46 + name_len + extra_len + comment_len
+    return bytes(data)
 
 
 SOURCE = {"repository": "ackness/repoe", "revision": "a" * 40}
@@ -158,6 +180,82 @@ class TransportTests(unittest.TestCase):
                 spec = {"manifest": pin(manifest), "expanded_bytes": len(manifest)}
                 with self.assertRaisesRegex(ValueError, "Invalid archive file inventory"):
                     imports.unpack(raw.getvalue(), spec, self.root / "invalid")
+
+    def test_zip_limited_read_and_unpack_reject_spoofed_file_size_bombs_and_oversized_totals(self):
+        # 1. Direct streaming cap proof: even if info.file_size lies (16) while the stream yields 256 KiB,
+        #    read_zip_member_limited reads at most max_bytes + 1 bytes and fails closed.
+        class LyingStream(io.RawIOBase):
+            def __init__(self, total):
+                self.left = total
+                self.bytes_read = 0
+
+            def readable(self):
+                return True
+
+            def read(self, size=-1):
+                take = self.left if size is None or size < 0 else min(size, self.left)
+                self.left -= take
+                self.bytes_read += take
+                return b"A" * take
+
+        class LyingArchive:
+            def __init__(self, stream):
+                self.info = zipfile.ZipInfo("bomb.json")
+                self.info.file_size = 16
+                self.stream = stream
+
+            def getinfo(self, name):
+                return self.info
+
+            def open(self, member, mode="r"):
+                return self.stream
+
+        stream = LyingStream(256 * 1024)
+        with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+            imports.read_zip_member_limited(LyingArchive(stream), "bomb.json", 128)
+        self.assertEqual(stream.bytes_read, 129)
+
+        # 2. Real binary ZIP with spoofed small file_size header is rejected as ValueError (never succeeds/OOMs).
+        bomb_payload = b"A" * (256 * 1024)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("bomb.json", bomb_payload)
+        spoofed = spoof_zip_file_sizes(buf.getvalue(), {"bomb.json": 16})
+
+        with zipfile.ZipFile(io.BytesIO(spoofed)) as archive:
+            info = archive.getinfo("bomb.json")
+            self.assertEqual(info.file_size, 16)
+            with self.assertRaisesRegex(ValueError, "exceeds size limit|Invalid ZIP member"):
+                imports.read_zip_member_limited(archive, info, 128)
+
+        # 3. Boundary: exact-size valid member passes; limit - 1 fails with size limit.
+        exact_buf = io.BytesIO()
+        with zipfile.ZipFile(exact_buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("ok.json", b"0123456789")
+        with zipfile.ZipFile(io.BytesIO(exact_buf.getvalue())) as archive:
+            self.assertEqual(imports.read_zip_member_limited(archive, "ok.json", 10), b"0123456789")
+            with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                imports.read_zip_member_limited(archive, "ok.json", 9)
+
+        # 4. unpack() rejects a spoofed-file_size member bomb when its actual stream disagrees with pin["bytes"].
+        fake_pin = {"bytes": 16, "sha256": hashlib.sha256(b"x" * 16).hexdigest()}
+        manifest = bundle.encoded({"files": {"bomb.json": fake_pin}})
+        unpack_buf = io.BytesIO()
+        with zipfile.ZipFile(unpack_buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", manifest)
+            archive.writestr("bomb.json", bomb_payload)
+        spoofed_unpack = spoof_zip_file_sizes(unpack_buf.getvalue(), {"bomb.json": 16})
+        spec = {"manifest": pin(manifest), "expanded_bytes": len(manifest) + 16}
+        with self.assertRaisesRegex(ValueError, "exceeds size limit|Invalid ZIP member"):
+            imports.unpack(spoofed_unpack, spec, self.root / "bomb-unpacked")
+
+        # 5. unpack() rejects declared expanded_bytes above the 1 GiB hard limit.
+        with self.assertRaisesRegex(ValueError, "Expanded archive size exceeds limit"):
+            imports.unpack(
+                exact_buf.getvalue(),
+                {"manifest": pin(b'{"files":{}}'), "expanded_bytes": imports.MAX_EXPANDED_BYTES + 1},
+                self.root / "too-big",
+            )
 
     def test_atomic_replacement_rejects_symlinks_without_changing_the_target(self):
         target = self.root / "asset.json"

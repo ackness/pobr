@@ -141,7 +141,7 @@ pub struct VariantState {
 }
 
 impl VariantState {
-    fn has_selection_headers(&self) -> bool {
+    pub(crate) fn has_selection_headers(&self) -> bool {
         !self.names.is_empty()
             || !self.versions.is_empty()
             || !self.base_variants.is_empty()
@@ -575,7 +575,7 @@ fn apply_spec(
             draft.header.socket_count = draft.header.socket_count.saturating_add(s);
             draft.header.jewel_socket_count = draft.header.jewel_socket_count.saturating_add(j);
         }
-        "Rune" => draft.header.runes.push(val.to_string()),
+        "Rune" | "Soul Core" | "Idol" => draft.header.runes.push(val.to_string()),
         "Note" | "Str" | "Dex" | "Int" | "Requirements" | "Base Type Id" => {
             draft.metadata_lines.push(format!("{spec}: {val}"));
         }
@@ -1291,6 +1291,29 @@ Implicits: 3
         fixpoint(raw);
         let rebuilt = d.build_raw();
         assert_same_calculation(raw, &rebuilt);
+        let calc = ParsedItem::parse(raw).calculation().unwrap();
+        assert!(
+            calc.implicit_texts.is_empty(),
+            "variant base lines must not leak into implicit_texts: {:?}",
+            calc.implicit_texts
+        );
+        assert_eq!(calc.base, pobr_data::item::ItemBaseId::from("Velvet Cap"));
+        assert_eq!(calc.enchant_texts.len(), 3);
+        assert_eq!(calc.modifier_texts.len(), 2);
+
+        let raw_v2 = raw.replace("Selected Base Variant: 1", "Selected Base Variant: 2");
+        let calc_v2 = ParsedItem::parse(&raw_v2).calculation().unwrap();
+        assert!(
+            calc_v2.implicit_texts.is_empty(),
+            "variant base lines must not leak into implicit_texts: {:?}",
+            calc_v2.implicit_texts
+        );
+        assert_eq!(
+            calc_v2.base,
+            pobr_data::item::ItemBaseId::from("Runemastered Velvet Cap")
+        );
+        let rebuilt_v2 = ItemDraft::parse(&raw_v2).unwrap().build_raw();
+        assert_same_calculation(&raw_v2, &rebuilt_v2);
         let display = classify_display_lines(raw);
         for line in display.iter().filter(|l| {
             l.text.starts_with("Base Variant:")

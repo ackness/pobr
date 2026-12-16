@@ -6,7 +6,7 @@ fixed immutable `compat_seed`, compiles a candidate runtime snapshot, 3-block
 Web pack and `configGameRelevance.json` via `pobr-pack build` into a fresh
 `.cache/` directory, writes a candidate `pobr-data-lock/v3` lock, a layered
 `build-receipt.json`, and a domain-grouped diff report, without touching the
-active v2 lock (`pipeline/data.lock.json`) or active `data/`.
+active production lock (`pipeline/data.lock.json`) or active `data/`.
 """
 
 import argparse
@@ -676,7 +676,7 @@ def prepare_pr_files(root, out, document, receipt):
         f"- Strict display: {'passed' if display.get('passed') is True else 'failed' if display['ran'] else 'not run'}",
         f"- L2 report: {'valid' if l2.get('report_valid') else 'invalid' if l2['ran'] else 'not run'}; "
         f"changed stats: {l2.get('changed_stats', 'unknown')}", "",
-        "Review any changed L2 rows before updating the tracked snapshot. The contribution check rebuilds the exact proposed lock; production remains on the v2 path.", "",
+        "Review any changed L2 rows before updating the tracked snapshot. The candidate check rebuilds the exact proposed lock; `pipeline/data.lock.json` is only updated after review via `mise run data:adopt`.", "",
     ]
     body = out / "pr-body.md"
     write(body, "\n".join(lines).encode())
@@ -755,7 +755,7 @@ def sync_patch(
     release_fetcher=None,
     release_pages=v3_lock.github_release_page,
     git_fetcher=None,
-    release_base="https://github.com",
+    release_base=None,
     runner=subprocess.run,
 ):
     root = v3_lock.safe_path(root)

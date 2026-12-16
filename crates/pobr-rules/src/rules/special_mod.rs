@@ -1241,9 +1241,10 @@ fn instantiate_template(
         let Some(name) = resolve_name(&m.name, captures, enums).filter(|n| !n.is_empty()) else {
             continue;
         };
-        // Retain the static chance from the legacy explosion list for the
-        // event query. The outer modifier keeps its source and conditions.
-        let value = if name == "ExplodeMod"
+        // Map legacy ExplodeMod LIST templates to top-level EnemyExplodeChance
+        // BASE so sidebar, detail breakdown, and event queries share one channel
+        // while keeping the outer modifier's source, flags, and conditions.
+        let (mod_name, mod_type, value) = if name == "ExplodeMod"
             && m.mod_type == ModType::List
             && let TemplateValueDef::List(fields) = &m.value
         {
@@ -1257,11 +1258,11 @@ fn instantiate_template(
             let Some(chance) = chance.filter(|chance| chance.is_finite()) else {
                 continue;
             };
-            ModValue::NestedMods(vec![Modifier::number(
-                "EnemyExplodeChance",
+            (
+                "EnemyExplodeChance".to_string(),
                 ModType::Base,
-                chance,
-            )])
+                ModValue::Number(chance),
+            )
         } else {
             let Some(value) = instantiate_value(
                 &m.value,
@@ -1274,9 +1275,9 @@ fn instantiate_template(
             ) else {
                 continue;
             };
-            value
+            (name, m.mod_type, value)
         };
-        let mut modifier = Modifier::new(name, m.mod_type, value).with_source(source);
+        let mut modifier = Modifier::new(mod_name, mod_type, value).with_source(source);
         if !m.flags.is_empty() {
             modifier = modifier.with_flags(m.flags);
         }

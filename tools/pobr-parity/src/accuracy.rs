@@ -19,11 +19,21 @@ pub const TOL: f64 = 0.05;
 
 /// Build directories (`*/code.txt`) under `root`, sorted by path.
 pub fn builds_in(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
-        .map_err(|e| format!("read {}: {e}", root.display()))?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.join("code.txt").is_file())
-        .collect();
+    let mut dirs = Vec::new();
+    for entry in std::fs::read_dir(root).map_err(|e| format!("read {}: {e}", root.display()))? {
+        let path = entry
+            .map_err(|e| format!("read {}: {e}", root.display()))?
+            .path();
+        if path.join("code.txt").is_file() {
+            dirs.push(path);
+        }
+    }
+    if dirs.is_empty() {
+        return Err(format!(
+            "no build directories (*/code.txt) found under {}",
+            root.display()
+        ));
+    }
     dirs.sort();
     Ok(dirs)
 }
@@ -220,4 +230,40 @@ pub fn run_accuracy(
         println!("    {id:<28}{agree}/{compared}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::builds_in;
+
+    #[test]
+    fn builds_in_fails_closed_on_empty_or_non_build_directory_and_sorts_matches() {
+        let tmp =
+            std::env::temp_dir().join(format!("pobr-accuracy-builds-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let err = builds_in(&tmp).unwrap_err();
+        assert!(err.contains("no build directories"), "{err}");
+
+        // Non-build entries (loose file and subdirectory without code.txt) still fail.
+        std::fs::write(tmp.join("README.md"), "empty").unwrap();
+        std::fs::create_dir_all(tmp.join("empty-subdir")).unwrap();
+        assert!(builds_in(&tmp).is_err());
+
+        // Valid `*/code.txt` directories are returned in sorted order.
+        for name in ["build-b", "build-a"] {
+            let dir = tmp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("code.txt"), "stub").unwrap();
+        }
+        let found = builds_in(&tmp).expect("valid builds");
+        let names: Vec<String> = found
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["build-a", "build-b"]);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

@@ -82,6 +82,44 @@ fn from_config(modifier: &ModifierRef) -> bool {
         .any(|kind| modifier.source.starts_with(kind))
 }
 
+fn resolve_data_version(data_dir: &Path) -> String {
+    pobr_gamedata::GameData::new(data_dir)
+        .manifest()
+        .map(|manifest| manifest.poe_version)
+        .unwrap_or_else(|_| {
+            data_dir.file_name().map_or_else(
+                || data_dir.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        })
+}
+
+fn format_energy_trigger_summary(output: &pobr_calc::calc::OutputTable) -> Option<String> {
+    if output.energy_trigger_maximum <= 0.0 {
+        return None;
+    }
+    Some(match &output.energy_trigger_source {
+        Some(source) => format!(
+            "triggered {:.3} times a second: its meta gem holds {:.0} Energy and {source} gives it {:.2} per critical hit",
+            output.skill_trigger_rate,
+            output.energy_trigger_maximum,
+            output.energy_per_trigger_event,
+        ),
+        None => {
+            let reason = output
+                .energy_trigger
+                .as_ref()
+                .and_then(|terms| terms.missing_source)
+                .map(|missing| format!(" ({missing})"))
+                .unwrap_or_default();
+            format!(
+                "in a meta gem that holds {:.0} Energy; no Energy source fills it{reason}, so trigger rate and DPS are 0",
+                output.energy_trigger_maximum,
+            )
+        }
+    })
+}
+
 /// Runs the full diagnostic report for `target` (build directory, code file, or
 /// committed build name fragment) and prints it to stdout (matching the
 /// historical `diagnose_build` output format).
@@ -105,7 +143,7 @@ pub fn run_diagnose(target: &str, data_dir: &Path) -> Result<(), Box<dyn std::er
         build.character.class_name,
         build.character.ascendancy_name,
         build.character.level,
-        pobr_gamedata::data_version(),
+        resolve_data_version(data_dir),
     );
 
     match &diagnosis.main_skill {
@@ -128,19 +166,8 @@ pub fn run_diagnose(target: &str, data_dir: &Path) -> Result<(), Box<dyn std::er
         }
         None => println!("main skill: none resolves"),
     }
-    if output.energy_trigger_maximum > 0.0 {
-        match &output.energy_trigger_source {
-            Some(source) => println!(
-                "triggered {:.3} times a second: its meta gem holds {:.0} Energy and {source} gives it {:.2} per critical hit",
-                output.skill_trigger_rate,
-                output.energy_trigger_maximum,
-                output.energy_per_trigger_event,
-            ),
-            None => println!(
-                "in a meta gem that holds {:.0} Energy; no skill of the build fills it, so the spell is at its own rate",
-                output.energy_trigger_maximum,
-            ),
-        }
+    if let Some(summary) = format_energy_trigger_summary(output) {
+        println!("{summary}");
     }
 
     println!("\n== 1. Import: what the build code holds that the build does not");
@@ -169,7 +196,11 @@ pub fn run_diagnose(target: &str, data_dir: &Path) -> Result<(), Box<dyn std::er
     } else {
         let on_ref = calculate_with_data(&build, ref_data, &on_reference_basis(options.clone()))
             .map_err(|e| format!("{name}: calculation failed: {e}"))?;
-        if output.energy_trigger_source.is_some() {
+        if output
+            .energy_trigger
+            .as_ref()
+            .is_some_and(|terms| !terms.at_own_rate)
+        {
             println!(
                 "    (the triggered spell is counted at its own rate of use, as the reference counts it)"
             );
@@ -357,4 +388,69 @@ pub fn run_diagnose(target: &str, data_dir: &Path) -> Result<(), Box<dyn std::er
     );
     println!("    {}", names.join(", "));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pobr_calc::calc::OutputTable;
+    use pobr_calc::calc::energy::EnergyTriggerTerms;
+
+    #[test]
+    fn resolve_data_version_reads_given_data_dir_manifest_or_dir_name() {
+        let tmp =
+            std::env::temp_dir().join(format!("pobr-diagnose-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let dir = tmp.join("9.9.9.custom");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Without manifest.json, falls back to directory name instead of data/CURRENT.
+        assert_eq!(resolve_data_version(&dir), "9.9.9.custom");
+
+        // With manifest.json, reads `poe_version` from that directory.
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{"schema_version":3,"contract_version":1,"poe_version":"9.9.9.manifest","domains":{"base":[],"overlay":[],"generated":[]},"languages":[],"files":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_data_version(&dir), "9.9.9.manifest");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn energy_trigger_summary_reports_zero_rate_and_dps_when_source_is_missing() {
+        let mut output = OutputTable::default();
+        assert!(format_energy_trigger_summary(&output).is_none());
+
+        output.energy_trigger_maximum = 240.0;
+        output.energy_trigger = Some(EnergyTriggerTerms {
+            maximum_energy: 240.0,
+            energy_per_trigger: 240.0,
+            source: None,
+            at_own_rate: false,
+            missing_source: Some("EnergyNeedsDodgeRolls"),
+            events_per_second: 0.0,
+            energy_per_event: 0.0,
+            refund_half_chance: 0.0,
+            events_per_trigger: 0.0,
+            energy_limited_rate: 0.0,
+            trigger_rate_cap: 10.0,
+            triggers_per_second: 0.0,
+            invocation: false,
+            rate_multiplier: 0.0,
+        });
+        let missing = format_energy_trigger_summary(&output).expect("missing source summary");
+        assert!(missing.contains("240 Energy"), "{missing}");
+        assert!(missing.contains("EnergyNeedsDodgeRolls"), "{missing}");
+        assert!(missing.contains("trigger rate and DPS are 0"), "{missing}");
+        assert!(!missing.contains("at its own rate"), "{missing}");
+
+        output.energy_trigger_source = Some("SparkPlayer".into());
+        output.skill_trigger_rate = 1.25;
+        output.energy_per_trigger_event = 20.0;
+        let sourced = format_energy_trigger_summary(&output).expect("sourced summary");
+        assert!(sourced.contains("1.250 times a second"), "{sourced}");
+        assert!(sourced.contains("SparkPlayer"), "{sourced}");
+    }
 }

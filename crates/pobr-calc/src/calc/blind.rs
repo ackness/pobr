@@ -32,29 +32,44 @@ const BLIND_SOURCE: &str = "Blind";
 /// The two ratings Blind lowers.
 const BLINDED_RATINGS: [&str; 2] = ["Accuracy", "Evasion"];
 
+/// Applies Blind to an enemy that is already Shocked in effective mode
+/// ("Enemies you Shock are Blinded for N seconds", `blind_on_shock_inflicted`).
+fn apply_blind_on_shock(env: &mut Env) {
+    if !env.cfg.mode_effective
+        || !(env.cfg.condition("EnemyShocked")
+            || env.enemy.mod_db.flag(&env.cfg, "Condition:ShockedConfig"))
+        || !env.player.mod_db.flag(&env.cfg, "BlindOnShock")
+        || env.player.mod_db.flag(&env.cfg, "CannotBlind")
+        || env.enemy.mod_db.flag(&env.cfg, BLINDED)
+        || env.enemy.mod_db.flag(&env.cfg, "BlindImmune")
+        || env.enemy.mod_db.flag(&env.cfg, "Condition:CannotBeBlinded")
+    {
+        return;
+    }
+    let origin = env
+        .player
+        .mod_db
+        .flag_source(&env.cfg, "BlindOnShock")
+        .cloned();
+    let mut flag = Modifier::flag(BLINDED).with_source("Blind on Shock");
+    if let Some(origin) = origin {
+        flag = flag.with_origin(origin);
+    }
+    env.enemy.mod_db.add_mod(flag);
+    env.cfg.conditions.insert("EnemyBlinded".into(), true);
+}
+
+/// Applies enemy Blind condition sources (`BlindOnShock`, `Unsight`) that are
+/// already active before Stage 7 so Stage 7 ailment modifiers gated on
+/// `EnemyBlinded` can observe the Blinded state.
+pub(super) fn apply_blind_sources(env: &mut Env) {
+    apply_blind_on_shock(env);
+    apply_unsight_nearby_blind(env);
+}
+
 /// Applies Blind to the character and to the enemy, whichever is Blinded.
 pub fn apply_blind(env: &mut Env) {
-    // "Enemies you Shock are Blinded for N seconds" (`blind_on_shock_inflicted`):
-    // applies Blind to an enemy configured as Shocked in effective mode.
-    if env.cfg.mode_effective
-        && (env.cfg.condition("EnemyShocked")
-            || env.enemy.mod_db.flag(&env.cfg, "Condition:ShockedConfig"))
-        && env.player.mod_db.flag(&env.cfg, "BlindOnShock")
-        && !env.player.mod_db.flag(&env.cfg, "CannotBlind")
-        && !env.enemy.mod_db.flag(&env.cfg, BLINDED)
-    {
-        let origin = env
-            .player
-            .mod_db
-            .flag_source(&env.cfg, "BlindOnShock")
-            .cloned();
-        let mut flag = Modifier::flag(BLINDED).with_source("Blind on Shock");
-        if let Some(origin) = origin {
-            flag = flag.with_origin(origin);
-        }
-        env.enemy.mod_db.add_mod(flag);
-    }
-    apply_unsight_nearby_blind(env);
+    apply_blind_sources(env);
     apply_stolen_sight(env);
     for (actor, id) in [
         (&mut env.player, "debuff.Blind.player"),
@@ -114,6 +129,7 @@ fn apply_stolen_sight(env: &mut Env) {
     if !player.flag(cfg, "StolenSight")
         || !enemy.flag(cfg, BLINDED)
         || enemy.flag(cfg, "BlindImmune")
+        || enemy.flag(cfg, "Condition:CannotBeBlinded")
         || player
             .named("Accuracy")
             .any(|m| m.source.as_deref() == Some("Stolen Sight"))
@@ -321,6 +337,86 @@ mod tests {
                 "{immunity}: damage vs Blinded enemies must not apply"
             );
             assert_eq!(enemy_evasion(&env.enemy, &env.cfg), 2000.0);
+        }
+    }
+
+    #[test]
+    fn blind_on_shock_sets_enemy_blinded_and_respects_both_immunities() {
+        let mut active = Env::new(Actor::new(80, ActorBaseStats::default()));
+        active.cfg = CalcConfig::attack()
+            .with_mode_effective(true)
+            .with_condition("EnemyShocked", true);
+        active.enemy.base.accuracy = 1000.0;
+        active.enemy.base.evasion = 2000.0;
+        active.player.mod_db.add_list([
+            Modifier::flag("BlindOnShock"),
+            Modifier::flag("StolenSight"),
+        ]);
+        apply_blind(&mut active);
+        assert!(active.cfg.condition("EnemyBlinded"));
+        assert!(active.enemy.mod_db.flag(&active.cfg, BLINDED));
+        assert_eq!(enemy_evasion(&active.enemy, &active.cfg), 1600.0);
+        assert_eq!(player_more(&active, "Accuracy"), 1.2);
+        assert_eq!(player_more(&active, "Evasion"), 1.2);
+        assert_eq!(
+            active
+                .player
+                .mod_db
+                .sum_by_name(ModType::Inc, &active.cfg, &["CriticalStrikeChance"]),
+            30.0
+        );
+
+        for immunity in ["BlindImmune", "Condition:CannotBeBlinded"] {
+            let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+            env.cfg = CalcConfig::attack()
+                .with_mode_effective(true)
+                .with_condition("EnemyShocked", true);
+            env.enemy.base.accuracy = 1000.0;
+            env.enemy.base.evasion = 2000.0;
+            env.player.mod_db.add_list([
+                Modifier::flag("BlindOnShock"),
+                Modifier::flag("StolenSight"),
+            ]);
+            env.enemy.mod_db.add_mod(Modifier::flag(immunity));
+            apply_blind(&mut env);
+            assert!(
+                !env.cfg.condition("EnemyBlinded"),
+                "{immunity}: EnemyBlinded must stay false"
+            );
+            assert!(
+                !env.enemy.mod_db.flag(&env.cfg, BLINDED),
+                "{immunity}: Condition:Blinded must not be injected"
+            );
+            assert_eq!(enemy_evasion(&env.enemy, &env.cfg), 2000.0);
+            assert_eq!(player_more(&env, "Accuracy"), 1.0);
+            assert_eq!(player_more(&env, "Evasion"), 1.0);
+            assert_eq!(
+                env.player
+                    .mod_db
+                    .sum_by_name(ModType::Inc, &env.cfg, &["CriticalStrikeChance"]),
+                0.0
+            );
+        }
+    }
+
+    #[test]
+    fn stolen_sight_respects_cannot_be_blinded_even_when_enemy_blinded_flag_is_present() {
+        for immunity in ["BlindImmune", "Condition:CannotBeBlinded"] {
+            let env = run(
+                vec![Modifier::flag("StolenSight")],
+                vec![enemy_blinded(), Modifier::flag(immunity)],
+                true,
+            );
+            assert_eq!(player_more(&env, "Accuracy"), 1.0, "{immunity}");
+            assert_eq!(player_more(&env, "Evasion"), 1.0, "{immunity}");
+            assert_eq!(
+                env.player
+                    .mod_db
+                    .sum_by_name(ModType::Inc, &env.cfg, &["CriticalStrikeChance"]),
+                0.0,
+                "{immunity}"
+            );
+            assert_eq!(enemy_evasion(&env.enemy, &env.cfg), 2000.0, "{immunity}");
         }
     }
 }

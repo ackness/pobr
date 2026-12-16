@@ -1,5 +1,7 @@
 //! CLI entry point for `pobr-pack`.
 
+use std::fs;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -61,10 +63,31 @@ struct BuildCmd {
     strict: bool,
 }
 
+#[derive(Args)]
+struct ConfigRelevanceCmd {
+    /// Compiled snapshot directory (`data/<patch>/`).
+    #[arg(long)]
+    data_dir: PathBuf,
+    /// Optional directory of PoBR-owned `*_config_options.json` (and `poe_1_0.json`) files.
+    #[arg(long)]
+    owned_config_options: Option<PathBuf>,
+    /// Optional output path (writes JSON to stdout when omitted).
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Output format: `manifest`, `all`, or `catalog`.
+    #[arg(long, value_enum, default_value_t = pobr_pack::ConfigRelevanceMode::Manifest)]
+    mode: pobr_pack::ConfigRelevanceMode,
+    /// Read a JSON array of config option objects from stdin instead of loading the catalog.
+    #[arg(long)]
+    options_stdin: bool,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Compile neutral facts + evergreen rules + compat-seed into a PoBR runtime snapshot.
     Build(Box<BuildCmd>),
+    /// Classify config options against a compiled runtime snapshot (`configGameRelevance.json`).
+    ConfigRelevance(ConfigRelevanceCmd),
     /// Verify evergreen `rules/` invariants (no patch stamps, no local paths, valid policies).
     VerifyRules {
         /// Path to PoBR evergreen `rules/` directory.
@@ -125,6 +148,29 @@ fn main() -> ExitCode {
                     println!(
                         "pobr-pack: web pack [{locale}] runtime_identity={rt_id} release_id={rel_id}"
                     );
+                }
+            })
+        }
+        Command::ConfigRelevance(cmd) => {
+            let args = pobr_pack::ConfigRelevanceArgs {
+                data_dir: cmd.data_dir,
+                owned_config_options: cmd.owned_config_options,
+                mode: cmd.mode,
+                options_stdin: cmd.options_stdin,
+            };
+            pobr_pack::run_config_relevance(&args).and_then(|bytes| {
+                if let Some(out) = cmd.out {
+                    if let Some(parent) = out.parent()
+                        && !parent.as_os_str().is_empty()
+                    {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("create {}: {e}", parent.display()))?;
+                    }
+                    fs::write(&out, &bytes).map_err(|e| format!("write {}: {e}", out.display()))
+                } else {
+                    io::stdout()
+                        .write_all(&bytes)
+                        .map_err(|e| format!("write stdout: {e}"))
                 }
             })
         }

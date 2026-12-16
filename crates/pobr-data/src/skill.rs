@@ -98,6 +98,8 @@ impl SkillTypes {
     pub const APPLIES_CURSE: Self = Self::bit(68);
     /// The type named `Slam`.
     pub const SLAM: Self = Self::bit(92);
+    /// The type named `Mark`.
+    pub const MARK: Self = Self::bit(94);
     /// The type named `UsedByTotem`.
     pub const USED_BY_TOTEM: Self = Self::bit(95);
     /// The type named `TotemsAreBallistae`.

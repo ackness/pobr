@@ -432,10 +432,12 @@ pub fn parse_local_effect_inc(text: &str) -> Option<f64> {
 /// Strips the `... during [flask] effect` suffix (case-insensitive), returning the remaining slice.
 pub fn strip_during_effect(text: &str) -> &str {
     let trimmed = text.trim();
-    let lower = trimmed.to_lowercase();
     for suffix in [" during flask effect", " during effect"] {
-        if lower.ends_with(suffix) {
-            return trimmed[..trimmed.len() - suffix.len()].trim_end();
+        if let Some(start) = trimmed.len().checked_sub(suffix.len())
+            && trimmed.is_char_boundary(start)
+            && trimmed[start..].eq_ignore_ascii_case(suffix)
+        {
+            return trimmed[..start].trim_end();
         }
     }
     trimmed
@@ -666,6 +668,33 @@ mod tests {
         assert_eq!(
             item_per_level_defence_at_level(&item, 97),
             [0.0, 192.0, 96.0]
+        );
+    }
+
+    #[test]
+    fn strip_during_effect_handles_ascii_case_and_unicode_boundaries() {
+        assert_eq!(
+            strip_during_effect("  50% increased Armour DURING FLASK EFFECT  "),
+            "50% increased Armour"
+        );
+        assert_eq!(
+            strip_during_effect("Grants Onslaught During Effect"),
+            "Grants Onslaught"
+        );
+        // Kelvin U+212A (3 bytes -> ASCII 'k' 1 byte) and ligature U+FB00 (3 bytes -> "ff" 2 bytes)
+        // shrink when lowercased; UTF-8 boundary-safe ASCII comparison must never panic or corrupt.
+        assert_eq!(strip_during_effect("\u{212A} during effect"), "\u{212A}");
+        assert_eq!(
+            strip_during_effect("\u{FB00} during flask effect"),
+            "\u{FB00}"
+        );
+        assert_eq!(
+            strip_during_effect("foo during e\u{FB00}ect"),
+            "foo during e\u{FB00}ect"
+        );
+        assert_eq!(
+            strip_during_effect("\u{212A} during flas\u{212A} effect"),
+            "\u{212A} during flas\u{212A} effect"
         );
     }
 }

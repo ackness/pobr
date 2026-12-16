@@ -391,7 +391,7 @@ class SyncPrIntegrationTests(unittest.TestCase):
         create_cmd = next(cmd for cmd in recorded if cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] == "create")
         self.assertIn(branch, create_cmd)
         self.assertNotIn("test-token", " ".join(create_cmd))
-        # The pushed commit touches only the review lock, never the active v2 lock.
+        # The pushed commit touches only the review lock, never the active production lock.
         touched = subprocess.run(
             ["git", "show", "--name-only", "--pretty=format:", f"origin/{branch}"],
             cwd=self.root, check=True, capture_output=True, text=True,
@@ -476,7 +476,7 @@ class SyncPrIntegrationTests(unittest.TestCase):
         self.assertFalse(result["changed"])
 
     def test_single_file_invariant_rejects_a_patch_that_also_touches_the_active_lock(self):
-        """A corrupted/attacker-tampered data-lock.patch touching the v2 lock must abort, not push."""
+        """A corrupted/attacker-tampered data-lock.patch touching the active production lock must abort, not push."""
         tainted_template = Template(FAKE_SYNC_TEMPLATE.template + '''
 patch_text = Path(pr_info["patch"]).read_text(encoding="utf-8")
 patch_text += (
@@ -507,6 +507,39 @@ Path(pr_info["patch"]).write_text(patch_text, encoding="utf-8")
             )
         # The tampering attempt must never reach the remote.
         self.assertEqual(self._remote_heads(), self.baseline_heads)
+
+    def test_generated_lock_pin_mismatch_aborts_before_push(self):
+        """A TOCTOU asset/bytes/sha256 drift between release verification and patch:sync must fail closed."""
+        cases = (
+            ("sha256", {"facts_sha": "c" * 64, "facts_bytes": FACTS_BYTES, "asset_override": None}),
+            ("bytes", {"facts_sha": FACTS_SHA, "facts_bytes": FACTS_BYTES + 1, "asset_override": None}),
+            ("asset", {"facts_sha": FACTS_SHA, "facts_bytes": FACTS_BYTES, "asset_override": f"repoe-facts-{PATCH}-alt.zip"}),
+        )
+        env = dict(os.environ, POBR_PATCH_PR_TOKEN="test-token")
+        for label, cfg in cases:
+            with self.subTest(mismatch=label):
+                source = FAKE_SYNC_TEMPLATE.substitute(
+                    real_root=str(ROOT),
+                    facts_sha=cfg["facts_sha"],
+                    facts_bytes=cfg["facts_bytes"],
+                    locale_sha=LOCALE_SHA,
+                    locale_bytes=LOCALE_BYTES,
+                )
+                if cfg["asset_override"]:
+                    source = source.replace(
+                        'facts_asset = "repoe-facts-{0}.zip".format(args.patch)',
+                        f'facts_asset = {cfg["asset_override"]!r}',
+                    )
+                script_path = Path(self._tmp.name) / f"drift_{label}_sync.py"
+                script_path.write_text(source, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "does not match verified owner Release"):
+                    patch_sync_pr.sync_pr(
+                        root=self.root, patch=PATCH, out=self.root / f".cache/out-drift-{label}",
+                        dry_run=False, patch_sync_cmd=[sys.executable, str(script_path)],
+                        runner=self._make_runner(releases=self._default_releases()),
+                        environ=env,
+                    )
+                self.assertEqual(self._remote_heads(), self.baseline_heads)
 
 
 if __name__ == "__main__":

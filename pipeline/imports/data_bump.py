@@ -108,9 +108,17 @@ def resolve(owner, tag, cache, fetcher, asset=None):
     archive = fetch_verified(imports.release_address(source, asset), sums[asset], cache, fetcher, MAX_PACKAGE)
     with tempfile.TemporaryDirectory(prefix=".bump-part-", dir=cache.parent) as temporary:
         # Read the embedded manifest first: unpack checks it against the entry.
-        with zipfile.ZipFile(io.BytesIO(archive)) as package:
-            manifest_raw = package.read("manifest.json")
-            expanded = sum(entry.file_size for entry in package.infolist())
+        try:
+            with zipfile.ZipFile(io.BytesIO(archive)) as package:
+                entries = package.infolist()
+                names = [entry.filename for entry in entries]
+                require("manifest.json" in names, "Archive lacks manifest.json")
+                manifest_raw = imports.read_zip_member_limited(package, "manifest.json", imports.MAX_METADATA)
+                expanded = sum(entry.file_size for entry in entries)
+                require(0 <= expanded <= imports.MAX_EXPANDED_BYTES,
+                        f"Expanded archive size exceeds limit ({imports.MAX_EXPANDED_BYTES} bytes)")
+        except zipfile.BadZipFile as error:
+            raise ValueError(f"Invalid ZIP archive: {error}") from error
         spec = {"repository": owner, "tag": tag, "asset": asset, **pin(archive),
                 "manifest": pin(manifest_raw), "expanded_bytes": expanded,
                 "receipt": pin(receipt_raw), "producer_commit": commit,

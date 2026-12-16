@@ -315,7 +315,11 @@ fn check_columns(input: &VerifiedFacts) -> Result<(), String> {
             slot_fields.insert(format!("{stat}{suffix}"));
         }
     }
-    for field in array(&input.documents["tables/Mods.json"]["physical_fields"])? {
+    let mods_doc = input
+        .documents
+        .get("tables/Mods.json")
+        .ok_or("unverified physical table: Mods")?;
+    for field in array(&mods_doc["physical_fields"])? {
         let field = text(field)?;
         if field
             .strip_prefix("Stat")
@@ -336,7 +340,11 @@ pub(crate) fn column(
     fields: &[&str],
     schema: &Value,
 ) -> Result<(), String> {
-    let doc = &input.documents[&format!("tables/{table}.json")];
+    let path = format!("tables/{table}.json");
+    let doc = input
+        .documents
+        .get(&path)
+        .ok_or_else(|| format!("unverified physical table: {table}"))?;
     let expected = json!(fields);
     let found = array(&doc["columns"])?
         .iter()
@@ -444,5 +452,27 @@ mod tests {
             "references": null,
         }));
         assert!(check_gem_type_column(&wrong_type).is_err());
+    }
+
+    #[test]
+    fn column_returns_err_for_missing_table_without_panicking() {
+        let empty = VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({}),
+            manifest_bytes: Vec::new(),
+            documents: BTreeMap::new(),
+            bytes: BTreeMap::new(),
+        };
+        let err = super::column(
+            &empty,
+            "MissingTable",
+            &["Id"],
+            &json!({"name": "Id", "type": "string"}),
+        )
+        .expect_err("missing table must return Err instead of panicking");
+        assert!(
+            err.contains("unverified physical table: MissingTable"),
+            "unexpected: {err}"
+        );
     }
 }

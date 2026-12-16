@@ -206,19 +206,72 @@ class LockedUpdateTests(unittest.TestCase):
 
     def test_default_runtime_gates_use_candidate_and_never_bless_pins(self):
         calls = []
-        def run(command, **kwargs): calls.append((command, kwargs))
-        with patch.object(subprocess, 'run', run), patch.dict(update.os.environ, {'POBR_BLESS_PINS': '1'}):
-            update.validate_candidate(self.root / 'candidate-data', '9.1')
+        observed_lock = {}
+
+        def run(command, **kwargs):
+            calls.append((command, kwargs))
+            lock_path = kwargs['env'].get('POBR_SNAPSHOT_LOCK')
+            if lock_path and Path(lock_path).is_file():
+                observed_lock['doc'] = json.loads(Path(lock_path).read_text(encoding='utf-8'))
+                observed_lock['path'] = Path(lock_path)
+            return subprocess.CompletedProcess(
+                command, 0,
+                stdout="running 1 test\n.\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;\n",
+            )
+
+        staged_data = self.f.out / 'data'
+        stderr = io.StringIO()
+        with (patch.object(subprocess, 'run', run),
+              patch.dict(update.os.environ, {
+                  'POBR_BLESS_PINS': '1',
+                  'POBR_OUTPUT_SNAPSHOT': '/tmp/fake-snapshot.json',
+                  'POBR_SNAPSHOT_LOCK': '/tmp/stale-lock.json',
+              }),
+              contextlib.redirect_stderr(stderr)):
+            update.validate_candidate(staged_data, '9.1')
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0][0], ['python3', '-m', 'devtools', 'dev', 'versions'])
         self.assertIn('pobr-gamedata', calls[1][0])
-        self.assertIn('parity_no_regression', calls[2][0])
-        for _, kwargs in calls:
-            self.assertTrue(kwargs['check'])
+        self.assertEqual(
+            calls[2][0],
+            ['cargo', 'test', '--locked', '--quiet', '-p', 'pobr-build', '--test', 'parity',
+             'output_snapshot::output_snapshot_matches', '--', '--exact'],
+        )
+        self.assertNotIn('parity_no_regression', calls[2][0])
+        self.assertEqual(observed_lock.get('doc'), {'runtime_identity': self.receipt['runtime_identity']})
+        # Temporary snapshot-lock file is cleaned up after validation.
+        self.assertFalse(observed_lock['path'].exists())
+        self.assertIn('1 passed; 0 failed', stderr.getvalue())
+        for index, (_, kwargs) in enumerate(calls):
+            if index < 2:
+                self.assertTrue(kwargs['check'])
+            else:
+                self.assertEqual(kwargs['stdout'], subprocess.PIPE)
             self.assertEqual(kwargs['env']['POBR_DATA_VERSION'], '9.1')
-            self.assertEqual(kwargs['env']['POBR_DATA_ROOT'], str(self.root / 'candidate-data'))
+            self.assertEqual(kwargs['env']['POBR_DATA_ROOT'], str(staged_data))
             self.assertNotIn('POBR_BLESS_PINS', kwargs['env'])
+            self.assertNotIn('POBR_OUTPUT_SNAPSHOT', kwargs['env'])
+            self.assertNotEqual(kwargs['env'].get('POBR_SNAPSHOT_LOCK'), '/tmp/stale-lock.json')
             self.assertEqual(kwargs['env']['CARGO_BUILD_RUSTC_WRAPPER'], '')
+
+    def test_parity_gate_rejects_zero_executed_tests_and_matches_real_rust_test(self):
+        # Runtime guard: 0 passed must fail closed instead of silently passing.
+        def run_zero(command, **kwargs):
+            return subprocess.CompletedProcess(
+                command, 0,
+                stdout="running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured;\n",
+            )
+
+        with patch.object(subprocess, 'run', run_zero), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'Parity gate ran zero tests'):
+                update.validate_candidate(self.root / 'candidate-data', '9.1')
+
+        # Static contract guard: the configured Rust parity test must exist in pobr-build.
+        module_name, test_fn = update.PARITY_GATE_TEST.split('::', 1)
+        parity_entry = (ROOT / 'crates/pobr-build/tests/parity.rs').read_text(encoding='utf-8')
+        self.assertIn(f'mod {module_name};', parity_entry)
+        snapshot_src = (ROOT / f'crates/pobr-build/tests/parity/{module_name}.rs').read_text(encoding='utf-8')
+        self.assertRegex(snapshot_src, rf'#\[test\]\s+fn\s+{test_fn}\s*\(')
 
     def test_unlisted_candidate_file_or_symlink_and_parent_alias_refuse(self):
         extra = self.f.out / 'data/9.1/extra.json'

@@ -115,3 +115,121 @@ pub(super) fn resolve(db: &ModDb, cfg: &CalcConfig) -> Aftershocks {
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Modifier;
+
+    fn slam_cfg() -> CalcConfig {
+        let mut cfg = CalcConfig::attack();
+        cfg.skill_types |= SkillTypes::ATTACK | SkillTypes::SLAM;
+        cfg
+    }
+
+    #[test]
+    fn prepare_sets_self_used_slam_only_for_untriggered_non_proxy_slams() {
+        let db = ModDb::new();
+        let mut own = slam_cfg();
+        prepare(&db, &mut own);
+        assert!(own.condition(PassCondition::SelfUsedSlam.as_str()));
+
+        // Non-slam attack is excluded.
+        let mut non_slam = CalcConfig::attack();
+        non_slam.skill_types |= SkillTypes::ATTACK;
+        prepare(&db, &mut non_slam);
+        assert!(!non_slam.condition(PassCondition::SelfUsedSlam.as_str()));
+
+        // skip_slam_aftershocks excludes SelfUsedSlam.
+        let mut skipped = slam_cfg();
+        skipped.skip_slam_aftershocks = true;
+        prepare(&db, &mut skipped);
+        assert!(!skipped.condition(PassCondition::SelfUsedSlam.as_str()));
+
+        // Each proxy/triggered/persistent/minion skill type excludes SelfUsedSlam.
+        for excluded in [
+            SkillTypes::TRIGGERED,
+            SkillTypes::USED_BY_PROXY,
+            SkillTypes::USED_BY_TOTEM,
+            SkillTypes::SUMMONS_TOTEM,
+            SkillTypes::TRAPPED,
+            SkillTypes::REMOTE_MINED,
+            SkillTypes::PERSISTENT,
+            SkillTypes::MINION,
+        ] {
+            let mut cfg = slam_cfg();
+            cfg.skill_types |= excluded.clone();
+            prepare(&db, &mut cfg);
+            assert!(
+                !cfg.condition(PassCondition::SelfUsedSlam.as_str()),
+                "excluded type {excluded:?} must clear SelfUsedSlam"
+            );
+        }
+
+        // ModDb `SkillIsTriggered` also excludes SelfUsedSlam.
+        let mut triggered_db = ModDb::new();
+        triggered_db.add_mod(Modifier::flag("SkillIsTriggered"));
+        let mut cfg = slam_cfg();
+        prepare(&triggered_db, &mut cfg);
+        assert!(!cfg.condition(PassCondition::SelfUsedSlam.as_str()));
+    }
+
+    #[test]
+    fn resolve_computes_surpassing_cascade_third_slam_overlap_and_damage_scaling() {
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("AftershockChance", ModType::Base, 150.0),
+            Modifier::number("CascadeAftershocks", ModType::Base, 2.0),
+            Modifier::number("ThirdSlamAftershocks", ModType::Base, 3.0),
+            Modifier::number("AftershockDamage", ModType::More, 20.0),
+        ]);
+        let mut cfg = slam_cfg();
+        // Default overlap 100%, full cascade (2), full third slam (3 / 3 = 1):
+        // hits = 1.5 + 2.0 + 1.0 = 4.5, damage = 1.2, damage_factor = 1 + 4.5 * 1.2 = 6.4.
+        let full = resolve(&db, &cfg);
+        assert_eq!(full.chance, 150.0);
+        assert_eq!(full.impact, 1.0);
+        assert!((full.hits - 4.5).abs() < 1e-9);
+        assert!((full.damage - 1.2).abs() < 1e-9);
+        assert!((full.damage_factor() - 6.4).abs() < 1e-9);
+
+        // Explicit clamped multipliers: cascade=5 -> 2, third=1.5 -> 0.5/use, overlap=50% -> half hits.
+        cfg.multipliers.insert("CascadeAftershockHits".into(), 5.0);
+        cfg.multipliers
+            .insert("ThirdSlamAftershockHits".into(), 1.5);
+        cfg.multipliers.insert("AftershockOverlap".into(), 50.0);
+        let partial = resolve(&db, &cfg);
+        assert!((partial.hits - (1.5 + 2.0 + 0.5) * 0.5).abs() < 1e-9);
+
+        // Non-finite overlap falls back to 100%.
+        cfg.multipliers.insert("AftershockOverlap".into(), f64::NAN);
+        let fallback = resolve(&db, &cfg);
+        assert!((fallback.hits - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn resolve_handles_channel_stages_earthquake_and_skip_flag() {
+        // Channel stage aftershocks survive `skip_slam_aftershocks = true`, ignoring generic chance.
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::flag("ChannelStageAftershocks"),
+            Modifier::flag("ChannelAftershocksOnly"),
+            Modifier::number("AftershockChance", ModType::Base, 100.0),
+        ]);
+        let mut cfg = slam_cfg();
+        cfg.skip_slam_aftershocks = true;
+        cfg.multipliers
+            .insert(super::super::channel::STAGES.into(), 3.0);
+        let staged = resolve(&db, &cfg);
+        assert_eq!(staged.impact, 0.0);
+        assert_eq!(staged.hits, 3.0);
+        assert_eq!(staged.chance, 0.0);
+
+        // EarthquakeAftershock replaces impact with 1 aftershock hit.
+        let mut eq_db = ModDb::new();
+        eq_db.add_mod(Modifier::flag("EarthquakeAftershock"));
+        let eq = resolve(&eq_db, &slam_cfg());
+        assert_eq!(eq.impact, 0.0);
+        assert_eq!(eq.hits, 1.0);
+    }
+}

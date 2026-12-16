@@ -520,20 +520,28 @@ fn planner_build<E>(
         }],
         active_skill_set: 1,
         custom_modifier_blocks: Vec::new(),
-        notes: (!file.name.trim().is_empty()).then(|| {
-            let mut note = file.name.trim().to_string();
+        notes: {
+            let mut lines = Vec::new();
+            let trimmed_name = file.name.trim();
+            if !trimmed_name.is_empty() {
+                lines.push(trimmed_name.to_string());
+            }
             if unknown_passives + unknown_gems > 0 {
-                note.push_str(&format!(
-                    "\n[import] skipped: {unknown_passives} unknown passives, {unknown_gems} unknown gems"
+                lines.push(format!(
+                    "[import] skipped: {unknown_passives} unknown passives, {unknown_gems} unknown gems"
                 ));
             }
-            if file.passives.iter().any(|p| p.id().starts_with("jewel_slot")) {
-                note.push_str(
-                    "\n[import] .build has no jewel body (only socket allocations) -- add jewels manually on the passive tree page",
+            if file
+                .passives
+                .iter()
+                .any(|p| p.id().starts_with("jewel_slot"))
+            {
+                lines.push(
+                    "[import] .build has no jewel body (only socket allocations) -- add jewels manually on the passive tree page".to_string(),
                 );
             }
-            note
-        }),
+            (!lines.is_empty()).then(|| lines.join("\n"))
+        },
         // A planner file has no multi-set concept: give it one
         // fully-exempt Default entry, so the frontend's dropdown shape stays consistent.
         loadouts: vec![DecodedLoadout {
