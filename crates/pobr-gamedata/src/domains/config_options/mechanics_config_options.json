@@ -7,8 +7,8 @@
       "label": "Druidic Prowess stacks:",
       "tooltip": "Each active stack grants 10% increased Skill Speed and causes Hits with Spell Damage to grant 3 Rage, up to 3 stacks. Does not infer stacks from Rage spent.",
       "visibility": {
-        "if_cond": [
-          "CanHaveDruidicProwess"
+        "if_flag": [
+          "Condition:CanHaveDruidicProwess"
         ]
       },
       "effects": [
@@ -30,7 +30,7 @@
       "label": "Is the enemy Paralysed by Neurotoxin?",
       "tooltip": "At 100% Neurotoxin accumulation, the enemy is Immobilised for 5 seconds and takes 20% increased Chaos Damage. Requires a source of Neurotoxin such as Target: Maligaro's Workshop.",
       "visibility": {
-        "if_mod": [
+        "if_flag": [
           "ImpaleExplosionsInflictNeurotoxin"
         ]
       },
@@ -74,7 +74,7 @@
       "label": "Was the selected Offering created Recently?",
       "tooltip": "Declares that the selected Offering Spike was created within the past 4 seconds.",
       "visibility": {
-        "if_mod": [
+        "if_flag": [
           "RecentlyCreatedOfferingsCannotBeDamaged"
         ]
       },
@@ -240,8 +240,8 @@
       "label": "Sands of Time increased Skill Speed (%):",
       "tooltip": "Enter your current Sands of Time Skill Speed percentage (BuffDefinitions.chronomancer_cast_speed). Oscillating peak values and cycle phase are not exported in game data.",
       "visibility": {
-        "if_cond": [
-          "HasSandsOfTime"
+        "if_flag": [
+          "Condition:HasSandsOfTime"
         ]
       },
       "effects": [
@@ -263,8 +263,8 @@
       "label": "Sands of Time increased Area of Effect (%):",
       "tooltip": "Enter your current Sands of Time Area of Effect percentage (BuffDefinitions.chronomancer_area_of_effect). Oscillating peak values and cycle phase are not exported in game data.",
       "visibility": {
-        "if_cond": [
-          "HasSandsOfTime"
+        "if_flag": [
+          "Condition:HasSandsOfTime"
         ]
       },
       "effects": [
