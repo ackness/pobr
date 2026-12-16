@@ -151,10 +151,11 @@ pub fn party_xml(party: &Party) -> String {
                 let incoming = lines
                     .next()
                     .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
                     .unwrap_or(1.0);
                 let existing = entry
                     .lines()
-                    .find_map(|s| s.parse::<f64>().ok())
+                    .find_map(|s| s.parse::<f64>().ok().filter(|v| v.is_finite()))
                     .unwrap_or(1.0);
                 let body = entry
                     .lines()
@@ -218,7 +219,7 @@ pub fn member_effects(
             let (key, value) = line.split_once('=')?;
             Some((
                 key.split('|').next()?.to_string(),
-                value.parse::<f64>().ok()?,
+                value.parse::<f64>().ok().filter(|v| v.is_finite())?,
             ))
         })
         .collect();
@@ -256,7 +257,12 @@ pub fn member_effects(
                 continue;
             }
             if need_limit {
-                limit = line.parse::<f64>().unwrap_or(1.0).clamp(0.0, 100.0);
+                limit = line
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(1.0)
+                    .clamp(0.0, 100.0);
                 need_limit = false;
                 continue;
             }
@@ -296,7 +302,12 @@ pub fn member_effects(
             }
             if phase == 1 {
                 if let Some(spec) = &mut spec {
-                    spec.magnitude = line.parse::<f64>().unwrap_or(100.0) / 100.0;
+                    spec.magnitude = line
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(100.0)
+                        / 100.0;
                 }
                 phase = if kind == BuffKind::Curse { 2 } else { 3 };
                 continue;
@@ -311,7 +322,10 @@ pub fn member_effects(
             if other_effects {
                 let mut fields = line.splitn(3, '|');
                 let name = fields.next().unwrap_or_default();
-                let strength = fields.next().and_then(|v| v.parse::<f64>().ok());
+                let strength = fields
+                    .next()
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .filter(|v| v.is_finite());
                 let payload = fields.next();
                 if let (Some(strength), Some(payload), Some(template)) = (strength, payload, &spec)
                     && let Some(modifier) =
@@ -437,6 +451,9 @@ fn parse_modifier(
             let value = if value == "true" || value == "false" {
                 StatMapValue::Bool(value == "true")
             } else if let Ok(number) = value.parse::<f64>() {
+                if !number.is_finite() {
+                    return None;
+                }
                 StatMapValue::Number(number)
             } else {
                 StatMapValue::Text(value.into())
@@ -697,4 +714,79 @@ fn merge_resolved_blocks(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_floats_in_party_blocks() {
+        let mut blocks = BTreeMap::new();
+        blocks.insert(
+            "PartyMemberStats".to_string(),
+            "Life=NaN\nMana=inf\nEnergyShield=200".to_string(),
+        );
+        blocks.insert(
+            "Curse".to_string(),
+            concat!(
+                "--- Curse Limit ---\nNaN\nDespair\ninf\nfalse\n",
+                "-20|Ally|ChaosResist|BASE|-|-|type=GlobalEffect/div=inf/warcryPowerBonus=NaN\n",
+                "-15|Ally|ChaosResist|BASE|-|-|-",
+            )
+            .to_string(),
+        );
+        blocks.insert(
+            "Aura".to_string(),
+            concat!(
+                "otherEffects\n",
+                "BadBuff|NaN|50|Ally|Life|BASE|-|-|-\n",
+                "InfBuff|inf|50|Ally|Life|BASE|-|-|-\n",
+                "GoodBuff|100|50|Ally|Life|BASE|-|-|-",
+            )
+            .to_string(),
+        );
+        let member = PartyMember {
+            id: "m1".to_string(),
+            name: "Ally".to_string(),
+            enabled: true,
+            blocks,
+            warnings: Vec::new(),
+        };
+        let table = &crate::synthetic_build_data().skill_type_table;
+        let effects = member_effects(&member, 0, table);
+        for buff in &effects.buffs {
+            assert!(buff.curse_limit.is_finite(), "curse_limit must be finite");
+            assert!(buff.spec.magnitude.is_finite(), "magnitude must be finite");
+            for m in &buff.spec.mods {
+                if let ModValue::Number(v) = m.value {
+                    assert!(v.is_finite(), "modifier value must be finite");
+                }
+            }
+        }
+        assert!(
+            effects.buffs.iter().any(|b| b.spec.name == "GoodBuff"),
+            "valid finite buff must still parse"
+        );
+        assert!(
+            !effects
+                .buffs
+                .iter()
+                .any(|b| matches!(b.spec.name.as_str(), "BadBuff" | "InfBuff")),
+            "NaN/Inf otherEffects buffs must be rejected"
+        );
+        let curse = effects
+            .buffs
+            .iter()
+            .find(|b| b.spec.name == "Despair")
+            .expect("Despair header");
+        assert_eq!(curse.curse_limit, 1.0);
+        assert_eq!(curse.spec.magnitude, 1.0);
+        assert_eq!(
+            curse.spec.mods.len(),
+            1,
+            "modifier with non-finite tag number must be rejected while valid mod stays: {:?}",
+            curse.spec.mods
+        );
+    }
 }

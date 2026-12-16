@@ -82,14 +82,9 @@ type EquipmentSection = (
     RetainedEquipment,
 );
 
-/// `(key, Some((text, outcome)))` retains a row; `(key, None)` drops it.
-type RetentionUpdate = (
-    (EquipmentTarget, EquipmentSlot),
-    Option<(String, RetainedOutcome)>,
-);
-
 /// One utility row as the session carries it, in input order. Flask text is
 /// never re-parsed; a selection toggle only re-partitions already-parsed items.
+#[derive(Clone)]
 struct RetainedFlask {
     slot: String,
     item: Option<Item>,
@@ -195,8 +190,8 @@ pub enum BuildPatchInput {
         #[cfg_attr(feature = "ts-rs", ts(optional))]
         full_dps: Option<bool>,
     },
-    /// Character identity. An explicit null field restores the imported value,
-    /// matching a request that omits it.
+    /// Partial character identity. Omitted fields stay unchanged; explicit null
+    /// restores the imported baseline value.
     Character {
         #[serde(default, deserialize_with = "tri_state")]
         #[cfg_attr(feature = "ts-rs", ts(optional, type = "number | null"))]
@@ -538,21 +533,26 @@ impl EditSession {
         // without touching session state. Parsing happens here, exactly once per
         // row whose text changed.
         let mut new_issues: Option<BuildOverrideIssues> = None;
-        // `(key, Some((text, outcome)))` retains a row; `(key, None)` drops it.
-        let mut equipment_retention: Vec<RetentionUpdate> = Vec::new();
-        let mut equipment_sections: Vec<RetainedEquipment> = Vec::new();
+        let mut new_equipment: Option<RetainedEquipment> = None;
+        let mut new_flasks: Option<Vec<RetainedFlask>> = None;
         let mut request_socket_groups: Option<Vec<SocketGroupInput>> = None;
-        let patch = prepare(
+        let patch = match prepare(
             input,
             self,
             data,
             localize,
             parse_item,
             &mut new_issues,
-            &mut equipment_retention,
-            &mut equipment_sections,
+            &mut new_equipment,
+            &mut new_flasks,
             &mut request_socket_groups,
-        )?;
+        ) {
+            Ok(patch) => patch,
+            Err(error) => {
+                self.request = request_snapshot;
+                return Err(error);
+            }
+        };
 
         // Phase 2: calculate. A failure restores the request fields and the
         // build session's own rollback restores everything the mutation touched.
@@ -584,20 +584,11 @@ impl EditSession {
         if let Some(issues) = new_issues {
             self.override_issues = issues;
         }
-        for (key, value) in equipment_retention {
-            match value {
-                Some(value) => {
-                    self.equipment.insert(key, value);
-                }
-                None => {
-                    self.equipment.remove(&key);
-                }
-            }
+        if let Some(equipment) = new_equipment {
+            self.equipment = equipment;
         }
-        for section in equipment_sections {
-            for (key, value) in section {
-                self.equipment.insert(key, value);
-            }
+        if let Some(flasks) = new_flasks {
+            self.flasks = Some(flasks);
         }
         if let Some(groups) = request_socket_groups {
             self.request.socket_groups = Some(groups);
@@ -608,8 +599,8 @@ impl EditSession {
 }
 
 /// Translate one patch input into the engine mutation, filling the commit
-/// accumulators. Compound patches prepare their children in order: disjoint
-/// edit groups never interact, and a repeated section is wholesale either way.
+/// accumulators. Compound patches prepare their children in order, accumulating
+/// staged issues, equipment retention, and flask retention across sub-patches.
 #[allow(clippy::too_many_arguments)]
 fn prepare(
     input: BuildPatchInput,
@@ -618,8 +609,8 @@ fn prepare(
     localize: impl Fn(&str) -> String + Copy,
     parse_item: impl Fn(&str) -> Result<Item, ItemTextError> + Copy,
     new_issues: &mut Option<BuildOverrideIssues>,
-    equipment_retention: &mut Vec<RetentionUpdate>,
-    equipment_sections: &mut Vec<RetainedEquipment>,
+    new_equipment: &mut Option<RetainedEquipment>,
+    new_flasks: &mut Option<Vec<RetainedFlask>>,
     request_socket_groups: &mut Option<Vec<SocketGroupInput>>,
 ) -> Result<BuildPatch, ApiError> {
     Ok(match input {
@@ -634,8 +625,8 @@ fn prepare(
                         localize,
                         parse_item,
                         new_issues,
-                        equipment_retention,
-                        equipment_sections,
+                        new_equipment,
+                        new_flasks,
                         request_socket_groups,
                     )
                 })
@@ -667,7 +658,7 @@ fn prepare(
             index,
         } => {
             let slot = equipment_slot(&slot, target)?;
-            let mut issues = edit.override_issues.clone();
+            let mut issues = new_issues.as_ref().unwrap_or(&edit.override_issues).clone();
             let entries = match target {
                 EquipmentTarget::Active => &mut issues.items,
                 EquipmentTarget::Alternate => &mut issues.alternate_items,
@@ -692,12 +683,15 @@ fn prepare(
             let key = (target, slot);
             let item = match (text, index) {
                 (Value::Null, None) => {
-                    equipment_retention.push((key, None));
+                    new_equipment
+                        .get_or_insert_with(|| edit.equipment.clone())
+                        .remove(&key);
                     None
                 }
                 (Value::String(text), Some(index)) if index <= entries.len() => {
-                    let retained = edit
-                        .equipment
+                    let retained = new_equipment
+                        .as_ref()
+                        .unwrap_or(&edit.equipment)
                         .get(&key)
                         .filter(|(retained, _)| retained == &text);
                     let (item, entry, outcome) = if let Some((_, outcome)) = retained {
@@ -710,7 +704,9 @@ fn prepare(
                         (item, entry, outcome)
                     };
                     entries.insert(index, entry);
-                    equipment_retention.push((key, Some((text, outcome))));
+                    new_equipment
+                        .get_or_insert_with(|| edit.equipment.clone())
+                        .insert(key, (text, outcome));
                     item
                 }
                 _ => {
@@ -732,7 +728,7 @@ fn prepare(
             allocated_nodes,
             attribute_choices,
         } => {
-            let mut issues = edit.override_issues.clone();
+            let mut issues = new_issues.as_ref().unwrap_or(&edit.override_issues).clone();
             let weapon_set = active
                 .map(|number| {
                     WeaponSet::from_number(number).ok_or_else(|| {
@@ -742,47 +738,38 @@ fn prepare(
                     })
                 })
                 .transpose()?;
+            type ParsedEquipmentSection = (Vec<(EquipmentSlot, Option<Item>)>, Vec<EquipmentEntry>);
+            let mut replace_section = |rows: &[PatchSlotItem],
+                                       target: EquipmentTarget|
+             -> Result<ParsedEquipmentSection, ApiError> {
+                let current = new_equipment.as_ref().unwrap_or(&edit.equipment);
+                let (parsed, entries, retention) =
+                    parse_equipment_rows(rows, target, current, localize, parse_item)?;
+                let staged = new_equipment.get_or_insert_with(|| edit.equipment.clone());
+                staged.retain(|(existing_target, _), _| *existing_target != target);
+                staged.extend(retention);
+                Ok((parsed, entries))
+            };
             let active_rows = match &items {
                 Some(rows) => {
-                    let (parsed, entries, retention) = parse_equipment_rows(
-                        rows,
-                        EquipmentTarget::Active,
-                        &edit.equipment,
-                        localize,
-                        parse_item,
-                    )?;
+                    let (parsed, entries) = replace_section(rows, EquipmentTarget::Active)?;
                     issues.items = Some(entries);
-                    equipment_sections.push(retention);
                     Some(parsed)
                 }
                 None => None,
             };
             let alternate_rows = match &alternate_items {
                 Some(rows) => {
-                    let (parsed, entries, retention) = parse_equipment_rows(
-                        rows,
-                        EquipmentTarget::Alternate,
-                        &edit.equipment,
-                        localize,
-                        parse_item,
-                    )?;
+                    let (parsed, entries) = replace_section(rows, EquipmentTarget::Alternate)?;
                     issues.alternate_items = Some(entries);
-                    equipment_sections.push(retention);
                     Some(parsed)
                 }
                 None => None,
             };
             let third_rows = match &third_items {
                 Some(rows) => {
-                    let (parsed, entries, retention) = parse_equipment_rows(
-                        rows,
-                        EquipmentTarget::Third,
-                        &edit.equipment,
-                        localize,
-                        parse_item,
-                    )?;
+                    let (parsed, entries) = replace_section(rows, EquipmentTarget::Third)?;
                     issues.third_items = Some(entries);
-                    equipment_sections.push(retention);
                     Some(parsed)
                 }
                 None => None,
@@ -842,9 +829,9 @@ fn prepare(
             class_name,
             ascendancy_name,
         } => BuildPatch::Character {
-            level: level.flatten(),
-            class_name: class_name.flatten(),
-            ascendancy_name: ascendancy_name.flatten(),
+            level,
+            class_name,
+            ascendancy_name,
         },
         BuildPatchInput::CalcOptions {
             mode_effective,
@@ -859,22 +846,35 @@ fn prepare(
             BuildPatch::CalcOptions
         }
         BuildPatchInput::FlaskActive { slots } => {
-            let flasks = edit.flasks.as_ref().ok_or_else(|| {
-                ApiError::bad_request("flask selection patch requires an explicit flask list")
-            })?;
+            let flasks = new_flasks
+                .as_ref()
+                .or(edit.flasks.as_ref())
+                .ok_or_else(|| {
+                    ApiError::bad_request("flask selection patch requires an explicit flask list")
+                })?;
+            let mut seen = std::collections::HashSet::with_capacity(slots.len());
             let mut ordered = Vec::with_capacity(slots.len());
+            let mut retained = Vec::with_capacity(slots.len());
             for entry in &slots {
-                let item = flasks
+                if !seen.insert(entry.slot.as_str()) {
+                    return Err(ApiError::bad_request(format!(
+                        "duplicate flask/charm slot: {}",
+                        entry.slot
+                    ))
+                    .with_slot(entry.slot.as_str()));
+                }
+                let flask = flasks
                     .iter()
-                    .find(|flask| flask.slot == entry.slot)
-                    .and_then(|flask| flask.item.as_ref());
-                if item.is_none() {
+                    .find(|flask| flask.slot == entry.slot && flask.item.is_some());
+                let Some(flask) = flask else {
                     return Err(ApiError::bad_request(
                         "flask selection patch requires every slot's parsed item",
                     ));
-                }
+                };
                 ordered.push((entry.slot.clone(), entry.active));
+                retained.push(flask.clone());
             }
+            *new_flasks = Some(retained);
             BuildPatch::FlaskActive(ordered)
         }
     })

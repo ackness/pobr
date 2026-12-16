@@ -47,8 +47,8 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
         .collect();
     let active_loadout = loadouts.iter().position(|l| {
         l.tree == active.tree.unwrap_or(1)
-            && l.item.is_none_or(|i| Some(i) == active.item)
-            && l.skill.is_none_or(|s| Some(s) == active.skill)
+            && l.item.is_none_or(|i| i == active.item.unwrap_or(1))
+            && l.skill.is_none_or(|s| s == active.skill.unwrap_or(1))
             && l.config.is_none_or(|s| s == active.config.unwrap_or(1))
     });
     let [set1_nodes, set2_nodes, set3_nodes] = raw_items.weapon_set_nodes;

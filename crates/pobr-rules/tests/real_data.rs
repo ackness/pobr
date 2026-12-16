@@ -3,7 +3,7 @@ use pobr_calc::model::modifier::{ActorRef, ModExpansion, ModTag, ModValue};
 use pobr_data::catalog::parser_rules::ModParserRulesDoc;
 use pobr_data::modifier::ModType;
 use pobr_rules::parse::mod_parser::{CompiledParserRules, ParseStatus, compiled, parse_mod_engine};
-use pobr_rules::rules::stat_map_engine::{MappedItem, MappedOutcome, StatMapCatalog, map_stat};
+use pobr_rules::rules::stat_map_engine::{MappedOutcome, StatMapCatalog, map_stat};
 
 #[path = "../src/parse/mod_parser/test_data.rs"]
 mod test_data;
@@ -269,21 +269,25 @@ fn oisin_native_stat_keeps_both_leech_eligibility_flags() {
     let catalog =
         StatMapCatalog::new(serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap())
             .with_skill_type_table(test_data::test_skill_type_table());
-    let MappedOutcome::Mapped(mods) = map_stat(
-        &catalog,
-        "SupportOisinsOathPlayer",
-        None,
-        "mana_leech_from_elemental_instead",
-        1.0,
-    ) else {
-        panic!("expected mapped leech flags")
-    };
+    assert!(
+        matches!(
+            map_stat(
+                &catalog,
+                "SupportOisinsOathPlayer",
+                None,
+                "mana_leech_from_elemental_instead",
+                1.0,
+            ),
+            MappedOutcome::Unknown
+        ),
+        "SupportOisinsOathPlayer retired from skill_stat_map in W9-3a"
+    );
+    let mods =
+        pobr_rules::rules::skill_stats::skill_modifiers("mana_leech_from_elemental_instead", 1.0)
+            .expect("native Oisin's Oath leech flags");
     assert_eq!(mods.len(), 2);
     let mut db = pobr_calc::ModDb::new();
-    db.add_list(mods.into_iter().map(|item| match item {
-        MappedItem::Modifier(m) => *m,
-        item => panic!("expected Modifier, got {item:?}"),
-    }));
+    db.add_list(mods);
     for flag in [
         "ManaLeechBasedOnElementalDamage",
         "Condition:NoManaLeechFromPhysicalDamage",

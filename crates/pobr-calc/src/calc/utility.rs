@@ -643,7 +643,14 @@ pub fn calculate(env: &mut Env) {
             }
             let frenzy = sum(db, cfg, ModType::Base, &local("UtilityFrenzyChargesOnUse"));
             if frenzy > 0.0 {
-                let eligible = f64::from(can_use && charges_max >= charges_used);
+                let eligible = f64::from(
+                    can_use
+                        && charges_max >= charges_used
+                        && charm_slot_in_pack(
+                            &item.slot,
+                            super::env_finalize::charm_slots(db, cfg),
+                        ),
+                );
                 write(
                     "FrenzyChargesOnUse",
                     eligible * frenzy,
@@ -1113,5 +1120,63 @@ pub fn derived(terms: &UtilityTerms) -> DerivedDetail {
         formula: terms.formula.clone(),
         inputs: terms.inputs.clone(),
         context: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Modifier;
+    use crate::calc::{Actor, ActorBaseStats};
+
+    #[test]
+    fn frenzy_charges_on_use_respects_charm_slot_limit() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        let base = UtilityBaseStats {
+            life: 0.0,
+            mana: 0.0,
+            duration: 3.0,
+            charges_max: 40.0,
+            charges_used: 20.0,
+        };
+        env.utility_items = vec![
+            UtilityItemSpec {
+                slot: "Charm 1".into(),
+                is_charm: true,
+                quality: 0.0,
+                rarity: ItemRarity::Unique,
+                base: base.clone(),
+            },
+            UtilityItemSpec {
+                slot: "Charm 2".into(),
+                is_charm: true,
+                quality: 0.0,
+                rarity: ItemRarity::Unique,
+                base,
+            },
+        ];
+        env.player.mod_db.add_list([
+            Modifier::number("CharmLimit", ModType::Base, 1.0),
+            Modifier::number(
+                local_name("Charm1", "UtilityFrenzyChargesOnUse"),
+                ModType::Base,
+                2.0,
+            ),
+            Modifier::number(
+                local_name("Charm2", "UtilityFrenzyChargesOnUse"),
+                ModType::Base,
+                3.0,
+            ),
+        ]);
+
+        calculate(&mut env);
+        assert_eq!(
+            env.player.output.utility_stats["Charm1FrenzyChargesOnUse"],
+            2.0
+        );
+        assert_eq!(
+            env.player.output.utility_stats["Charm2FrenzyChargesOnUse"],
+            0.0
+        );
     }
 }

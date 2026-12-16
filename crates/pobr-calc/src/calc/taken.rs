@@ -791,4 +791,57 @@ mod configured_hit_tests {
             assert_eq!(ctx.after_reduction_multi[0], mult);
         }
     }
+
+    #[test]
+    fn impenetrable_shell_distant_armour_defense_excludes_60_and_applies_at_61() {
+        let mut db = ModDb::new();
+        db.add_mod(Modifier::number(
+            "ArmourDefenseAgainstDistantHits",
+            ModType::Base,
+            100.0,
+        ));
+        let base_cfg = CalcConfig::default();
+
+        // Excluded boundary: None and <= 60 units (6.0 m) do not trigger distant armour bonus.
+        for distance in [None, Some(0.0), Some(60.0)] {
+            let cfg = base_cfg.clone().with_skill_distance(distance);
+            assert_eq!(
+                armour_defence(&db, &cfg, HitCategory::Average, false),
+                0.0,
+                "distance={distance:?}"
+            );
+            assert_eq!(
+                effective_applied_armour(&db, &cfg, 1000.0, 0.0, 0.0, DamageType::Physical),
+                1000.0,
+                "distance={distance:?}"
+            );
+        }
+
+        // > 60 units (e.g. 61 units = 6.1 m) activates the bonus (100% -> 2x applied armour).
+        let distant_cfg = base_cfg.clone().with_skill_distance(Some(61.0));
+        assert_eq!(
+            armour_defence(&db, &distant_cfg, HitCategory::Average, false),
+            1.0
+        );
+        assert_eq!(
+            effective_applied_armour(&db, &distant_cfg, 1000.0, 0.0, 0.0, DamageType::Physical),
+            2000.0
+        );
+
+        // Takes the strongest applicable "Defend with" value rather than summing.
+        db.add_mod(Modifier::number("ArmourDefense", ModType::Base, 50.0));
+        assert_eq!(
+            armour_defence(
+                &db,
+                &base_cfg.clone().with_skill_distance(Some(60.0)),
+                HitCategory::Average,
+                false
+            ),
+            0.5
+        );
+        assert_eq!(
+            armour_defence(&db, &distant_cfg, HitCategory::Average, false),
+            1.0
+        );
+    }
 }
