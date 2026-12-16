@@ -406,6 +406,9 @@ pub(super) fn stage_build_cfg(
     for (input, var) in [
         ("multiplierKilledRecently", "EnemyKilledRecently"),
         ("multiplierBuriedBladesInPresence", "BuriedBladesInPresence"),
+        ("multiplierTailwind", "Tailwind"),
+        ("multiplierFearIncarnate", "FearIncarnate"),
+        ("multiplierDarkWhispers", "DarkWhispers"),
         ("multiplierPackleaderMeleeAttacks", "PackleaderMeleeAttacks"),
         (
             "multiplierEnemyIgnitedByYouSeconds",

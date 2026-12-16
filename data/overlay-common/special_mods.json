@@ -10726,6 +10726,39 @@
       "examples": ["Your [Shade|Shades] are [SpectralShade|Spectral]", "Your Shades are Spectral"]
     },
     {
+      "id": "tailwind_on_entering_stealth",
+      "pattern": "^gain 1 tailwind when you enter stealth$",
+      "mods": [{"name": "Condition:CanHaveTailwind", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_tailwind_stacks_when_entering_stealth (BodyArmourImplictTailwindOnStealth1, AssassinCoinGatheringWinds1). https://poe2db.tw/us/Tailwind",
+      "source_note": "Enables the shared Tailwind stack input. Neither current Stealth nor a recent hit determines the selected count.",
+      "examples": ["Gain 1 Tailwind when you enter Stealth"]
+    },
+    {
+      "id": "fear_incarnate_on_cull",
+      "pattern": "^gain 1 fear incarnate when you cull a target$",
+      "mods": [{"name": "CullPercent", "type": "INC", "value": 10, "tags": [{"type": "MultiplierThreshold", "var": "FearIncarnate", "threshold": 1}, {"type": "Multiplier", "var": "FearIncarnate", "limit": 20}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "grant_fear_incarnate_stack_on_culling_enemies (UniqueGainFearIncarnateOnCulling1). https://poe2db.tw/us/Fear_Incarnate",
+      "source_note": "Each active stack increases the existing Culling Strike threshold by 10%, up to 20 stacks. Does not grant Culling Strike.",
+      "examples": ["Gain 1 Fear Incarnate when you Cull a target"]
+    },
+    {
+      "id": "dark_whisper_from_cursed_enemy",
+      "pattern": "^gain 1 dark whisper every second there is a cursed enemy in your presence$",
+      "mods": [{"name": "CurseEffect", "type": "INC", "value": 4, "tags": [{"type": "MultiplierThreshold", "var": "DarkWhispers", "threshold": 1}, {"type": "Multiplier", "var": "DarkWhispers", "limit": 10}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_dark_whispers_every_second_there_is_a_cursed_enemy_in_presence, curse_effect_+%_per_dark_whispers_stack. https://poe2db.tw/us/Dark_Whispers",
+      "source_note": "Each active stack grants 4% increased Curse Magnitudes, up to 10 stacks. No elapsed time or resource loss on expiry is assumed.",
+      "examples": ["Gain 1 Dark Whisper every second there is a Cursed Enemy in your Presence"]
+    },
+    {
       "id": "lose_all_tailwind_when_hit",
       "pattern": "^lose all tailwind when hit$",
       "mods": [],
