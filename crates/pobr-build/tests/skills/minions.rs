@@ -736,6 +736,12 @@ fn packleader_diagnoses_werewolf_pack_without_a_linked_combat_actor() {
     options.extra_modifier_texts.push("Packleader".into());
     let result = pobr_build::diagnose(&build, data, &options).unwrap();
     assert!(result.session.output().minions.is_empty());
+    assert_eq!(result.session.base_sum("Multiplier:SummonedMinion"), 4.0);
+    assert_eq!(
+        result.session.base_sum("Multiplier:MinionPresenceCount"),
+        4.0
+    );
+    assert_eq!(result.session.base_sum("DifferentCompanions"), 1.0);
     assert!(result.unmapped_stats.iter().any(|stat| {
         stat.stat == "can_have_unlimited_pack_companions" && stat.owner == "Packleader"
     }));
@@ -745,6 +751,59 @@ fn packleader_diagnoses_werewolf_pack_without_a_linked_combat_actor() {
             && stat.stat == "skill_werewolf_pack_size"
             && stat.reason.contains("no linked minion combat data")
     }));
+}
+
+#[test]
+fn werewolf_grant_counts_one_pack_without_fabricating_a_combat_actor() {
+    // Alpha's Howl grants Werewolf Pack. GrantedEffectStatSets gives
+    // skill_werewolf_pack_size = 3 at level 14 and 4 at 15 and 18.
+    let data = load_data();
+    for (level, size) in [(14, 3.0), (15, 4.0), (18, 4.0)] {
+        let line = format!("Grants Skill: Level {level} Werewolf Pack");
+        let build = pobr_build::parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="95" className="Druid" mainSocketGroup="1"/>
+<Items><Item id="1">Rarity: UNIQUE
+Alpha's Howl
+Plumed Cap
+Implicits: 1
+{line}
+Packleader
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let d = pobr_build::diagnose(&build, data, &default_opts()).unwrap();
+        assert_eq!(
+            d.main_skill.as_ref().unwrap().skill_id,
+            "WerewolfPackPlayer"
+        );
+        assert_eq!(d.session.output().active_minion_limit, size);
+        assert_eq!(d.session.base_sum("Multiplier:SummonedMinion"), size);
+        assert!(d.session.output().minions.is_empty());
+        let usage = pobr_build::usage::line_usage(&d, &build, data);
+        assert!(
+            usage
+                .lines
+                .iter()
+                .any(|row| row.text.as_deref() == Some(&line)
+                    && row.status == pobr_build::usage::LineStatus::Outside)
+        );
+    }
+
+    // Packleader allows different packs, not extra copies of the same pack.
+    let build = Build::new()
+        .add_socket_group(SocketGroup::new().with_gem_skill_quality("WerewolfPackPlayer", 20, 20))
+        .add_socket_group(SocketGroup::new().with_gem_skill("WerewolfPackPlayer", 20))
+        .add_socket_group(SocketGroup::new().with_gem_skill("WolfPackPlayer", 20));
+    let mut options = default_opts();
+    options.extra_modifier_texts.push("Packleader".into());
+    let s = pobr_build::calculate_with_data_session(&build, data, &options).unwrap();
+    assert_eq!(s.output().active_minion_limit, 5.0);
+    assert_eq!(s.base_sum("Multiplier:SummonedMinion"), 5.0 + 6.0);
+    assert_eq!(s.base_sum("DifferentCompanions"), 2.0);
+    assert_eq!(s.output().minions.len(), 1);
+    assert_eq!(s.output().minions[0].minion_id, "WolfMinion");
 }
 
 /// Predator's Mark has Duration, Mark and `triggerable_in_any_set`, separate

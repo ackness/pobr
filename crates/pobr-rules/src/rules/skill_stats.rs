@@ -157,11 +157,13 @@ pub(crate) fn blood_nova_damage(percent: f64) -> Vec<Modifier> {
 
 /// The stats that set the count or limit used for a summoning skill's
 /// minion snapshot, for each kind of minion it summons.
-const SUMMONED_MINION_COUNTS: [&str; 4] = [
+const SUMMONED_MINION_COUNTS: [&str; 5] = [
     // Cackling Companions: "Summons {0} Hyenas".
     "skill_hyena_cackle_size",
     // Wolf Pack: pack size grows from 3 at gem level 1 to 6 at level 20.
     "skill_wolf_pack_size",
+    // Werewolf Pack: the grant has its own size and quality progression.
+    "skill_werewolf_pack_size",
     // Raise Zombie: the skill's base limit, before temporary-minion bonuses.
     "base_number_of_zombies_allowed",
     // Living Lightning (SupportLivingLightningPlayer[Two]): base limit (5 / 8).
