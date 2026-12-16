@@ -275,7 +275,7 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
   const saveState = session.workspaceRecovery ? t(lang, 'shell.savingPaused') : saveFailed ? tt('shell.saveFailed') : session.busy ? tt('shell.calculating') : t(lang, 'shell.saved');
   const rail = <ResultsRail route={route} session={session} view={view} lang={lang} onStatClick={inspectStat} onNavigate={navigate} onOpenImport={openImport} pinned={pinned} onTogglePin={togglePin} />;
   const importNotice = route === 'overview' && reviewStage && reviewStage.scope === stageKey && <ImportReviewNotice route={route} lang={lang}
-    summary={reviewStage.summary ?? { character: session.character, classNames: session.classNames, calc: null, failed: !!session.calcError, importSource: session.importSource }}
+    summary={reviewStage.summary ?? { character: session.character, classNames: session.classNames, calc: null, failed: !!session.calcError, importSource: session.importSource, importWarnings: session.build?.import_warnings }}
     empty={!session.hasBuildContent && session.socketGroups.length === 0}
     modifierCount={view.calc?.unsupported_modifiers.length ?? 0}
     onDismiss={() => setReviewStage(null)} onReview={() => { setReviewStage(null); navigate('config'); }}

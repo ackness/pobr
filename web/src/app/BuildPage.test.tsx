@@ -161,6 +161,19 @@ it('each row menu renames, duplicates and deletes its own build, including an in
   vi.unstubAllGlobals();
 });
 
+it('renders structured decoded import warnings even when free-text notes are cleared', () => {
+  const { session, render } = fixture();
+  session.notes = '';
+  session.build = {
+    import_warnings: [
+      { kind: 'skipped_item', target: 'Helmet', message: 'Skipped item in Helmet: WeGame item is missing its base type' },
+    ],
+  } as BuildSession['build'];
+  const nodes = render();
+  const listItems = nodes.filter(node => node.type === 'li').map(node => node.props.children);
+  expect(listItems).toContain('Skipped item in Helmet: WeGame item is missing its base type');
+});
+
 it('only lists the active stage in the class confirmation', async () => {
   const { session, render } = fixture();
   session.workspace!.builds[1].stages.push({ ...session.workspace!.builds[1].stages[0], id: 'other', name: 'Keep this stage' });

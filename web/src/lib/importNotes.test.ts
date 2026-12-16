@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { extractLocalizedImportNotes } from './importNotes';
+import type { ImportWarningJson } from '../api/types';
+import { extractLocalizedImportNotes, formatImportWarnings } from './importNotes';
 
 const SAMPLE_WEGAME_NOTES = [
   'WeGame import',
@@ -13,6 +14,8 @@ const SAMPLE_WEGAME_NOTES = [
   '[import] Unknown passive node: 99999',
   '[import] Equipment slot omitted: Trinket',
   '[import] Unknown jewel socket: PassiveJewel_9',
+  '[import] Ambiguous item base: 剑',
+  '[import] Skipped item in Helmet: WeGame item is missing its base type',
   '[import] Unrecognized diagnostic stays omitted',
   'User custom note line',
 ].join('\n');
@@ -34,6 +37,8 @@ test('zh-CN translates all known exact and parameterized [import] warnings', () 
     '未知天赋节点：99999',
     '已忽略不支持的装备栏位：Trinket',
     '未知珠宝插槽：PassiveJewel_9',
+    '存在歧义的装备基底：剑',
+    '已跳过无法导入的物品：Helmet: WeGame item is missing its base type',
   ]);
 });
 
@@ -49,7 +54,45 @@ test('zh-TW translates all known exact and parameterized [import] warnings', () 
     '未知天賦節點：99999',
     '已略過不支援的裝備欄位：Trinket',
     '未知珠寶插槽：PassiveJewel_9',
+    '存在歧義的裝備基底：剑',
+    '已略過無法匯入的物品：Helmet: WeGame item is missing its base type',
   ]);
+});
+
+test('formatImportWarnings formats structured diagnostics across locales without scraping notes', () => {
+  const warnings: ImportWarningJson[] = [
+    { kind: 'skipped_item', target: 'Helmet', message: 'Skipped item in Helmet: WeGame item is missing its base type' },
+    { kind: 'ambiguous_item_base', target: '剑', message: 'Ambiguous item base: 剑' },
+    { kind: 'equipment_jewels_review', message: 'Equipment-socketed jewels require manual review.' },
+    { kind: 'shaman_bond_omitted', message: 'Shaman-only rune bonuses were not applied.' },
+    { kind: 'inactive_specialisation_omitted', target: 'set4', message: 'Inactive passive specialisation omitted: set4' },
+    { kind: 'unknown_passive_node', target: '99999', message: 'Unknown passive node: 99999' },
+    { kind: 'equipment_slot_omitted', target: 'Trinket', message: 'Equipment slot omitted: Trinket' },
+    { kind: 'unknown_jewel_socket', target: 'PassiveJewel_9', message: 'Unknown jewel socket: PassiveJewel_9' },
+    { kind: 'unknown_gem', target: 'Custom Gem', message: 'Unknown or ambiguous gem: Custom Gem' },
+    { kind: 'missing_gem_level', target: 'Spark', message: 'Missing gem level; using level 1: Spark' },
+    { kind: 'check_setup', message: 'Check the main skill, combat configuration and resistance penalty before comparing upgrades.' },
+    { kind: 'weapon_set_bindings', message: 'WeGame does not provide skill weapon-set bindings. Assign them on the Skills page.' },
+  ];
+  expect(formatImportWarnings([], 'zh-CN')).toEqual([]);
+  expect(formatImportWarnings(warnings, 'en-US')).toEqual(warnings.map(w => w.message));
+  expect(formatImportWarnings(warnings, 'zh-CN')).toEqual([
+    '已跳过无法导入的物品：Helmet: WeGame item is missing its base type',
+    '存在歧义的装备基底：剑',
+    '镶嵌在装备上的珠宝需要手动核对。',
+    '未应用仅限萨满的符文加成。',
+    '已忽略未激活的武器组专精天赋：set4',
+    '未知天赋节点：99999',
+    '已忽略不支持的装备栏位：Trinket',
+    '未知珠宝插槽：PassiveJewel_9',
+    '未识别或存在歧义的宝石：Custom Gem',
+    '缺少宝石等级，已按 1 级导入：Spark',
+    '请在对比装备提升前核对主技能、战斗配置与抗性惩罚。',
+    'WeGame 未提供技能武器组绑定，请在「技能」页手动指定。',
+  ]);
+  expect(formatImportWarnings(warnings, 'zh-TW')[0]).toBe(
+    '已略過無法匯入的物品：Helmet: WeGame item is missing its base type',
+  );
 });
 
 test('planner and .build diagnostics are translated, and prototype names are not notes', () => {

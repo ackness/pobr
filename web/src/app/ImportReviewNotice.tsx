@@ -14,6 +14,7 @@ export function ImportReviewNotice({ route, lang, summary, empty = false, onDism
   if (route === 'config') return null;
   const count = modifierCount ?? summary.calc?.unsupported_modifiers.length ?? 0;
   const overviewHasModifiers = route === 'overview' && !!summary.calc && count > 0;
+  const skippedItems = summary.importWarnings?.filter(warning => warning.kind === 'skipped_item').length ?? 0;
   return <div className="shell-notice import-summary" role="note" aria-label={tt('build.importSummary')}>
     <div className="import-summary-body">
       {empty ? <p><strong>{tt('build.importedEmptyStage')}</strong></p> : <p><strong>{tt('build.imported')}</strong>{' · '}{tt('config.importReview')}{' '}
@@ -28,7 +29,9 @@ export function ImportReviewNotice({ route, lang, summary, empty = false, onDism
           target.focus();
         }}>{tt('build.summaryModifiersLink').replace('{count}', String(count))}</a></>}
       </p>}
-      {!empty && summary.importSource === 'wegame' && <p>{tt('build.wegameReview')}{' '}
+      {!empty && summary.importSource === 'wegame' && <p>
+        {skippedItems > 0 ? <>{tt('build.wegameSkippedItems').replace('{count}', String(skippedItems))}{' '}</> : null}
+        {tt('build.wegameReview')}{' '}
         <a href="/build#bd-notes" onClick={onReviewNotes ? event => { event.preventDefault(); onReviewNotes(); } : undefined}>{tt('build.reviewImportNotes')}</a>{' '}
         {tt('build.wegameWeaponSets')}
       </p>}

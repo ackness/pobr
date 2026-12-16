@@ -251,6 +251,63 @@ pub struct DecodedLoadout {
     pub config: Option<usize>,
 }
 
+/// Category of a non-fatal diagnostic emitted while decoding a build file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub enum ImportWarningKind {
+    SkippedItem,
+    AmbiguousItemBase,
+    EquipmentJewelsReview,
+    ShamanBondOmitted,
+    InactiveSpecialisationOmitted,
+    UnknownPassiveNode,
+    EquipmentSlotOmitted,
+    UnknownJewelSocket,
+    UnknownGem,
+    MissingGemLevel,
+    CheckSetup,
+    WeaponSetBindings,
+}
+
+/// Structured non-fatal diagnostic emitted while decoding a build file
+/// (for example, skipped items or unrecognized gems in a WeGame share).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "ImportWarningJson"))]
+pub struct DecodedImportWarning {
+    pub kind: ImportWarningKind,
+    /// Affected equipment slot, socket id, passive node id, gem name, or item base, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub target: Option<String>,
+    /// Human-readable English diagnostic (also mirrored into `[import]` lines in `notes`).
+    pub message: String,
+}
+
+impl DecodedImportWarning {
+    pub fn plain(kind: ImportWarningKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            target: None,
+            message: message.into(),
+        }
+    }
+
+    pub fn with_target(
+        kind: ImportWarningKind,
+        target: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        let target = target.into();
+        Self {
+            kind,
+            target: (!target.is_empty()).then_some(target),
+            message: message.into(),
+        }
+    }
+}
+
 /// Canonical editable build JSON contract shared across PoB XML decode,
 /// Build Planner v1 `.build`, and WeGame share imports.
 #[derive(Debug, Clone, Serialize)]
@@ -297,6 +354,14 @@ pub struct DecodedBuild {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub planner_source: Option<String>,
+    /// Structured non-fatal diagnostics emitted while decoding a build file (e.g. WeGame share).
+    /// Omitted when empty to keep PoB XML and planner responses backward-compatible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<Vec<DecodedImportWarning>>", optional)
+    )]
+    pub import_warnings: Vec<DecodedImportWarning>,
 }
 
 /// Resolve the current planner's identifiers before applying weapon-set and level hints.
@@ -468,6 +533,7 @@ fn planner_build<E>(
         }],
         active_loadout: Some(0),
         planner_source: None,
+        import_warnings: Vec::new(),
     })
 }
 

@@ -4,10 +4,12 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 导入成功只表示文件可读，不表示装备、技能和战斗条件都完整，也不表示所有效果都能计算。
 本文说明各格式读到了什么、缺少什么，以及导入器怎样报告问题。
 
-导入器把跳过的物品和无模型栏位写入 `ImportReport`，把计算不能应用的词条保留在
-`unsupported_modifier_texts`（Web 响应为 `unsupported_modifiers`）。WeGame 导入时跳过的内容，
-如无法识别的宝石或珠宝孔，会在 BD 库的「笔记」中以 `[import]` 标明。导入回执可跳到笔记和
-概览的未计入词缀清单，分别核对未导入的内容与已保留但未参与计算的词缀。
+导入器把 PoB XML 跳过的物品和无模型栏位写入 `ImportReport`，把计算不能应用的词条保留在
+`unsupported_modifier_texts`（Web 响应为 `unsupported_modifiers`）。WeGame 导入时的非致命警告
+（如缺底子/解析失败而跳过的单件物品、无法识别的宝石或珠宝孔、未应用的羁绊词缀）会以结构化列表写入
+`DecodedBuild.import_warnings`（可选字段，无警告时省略，不改变握手版本），同时在 BD 库的「笔记」中以
+`[import]` 标明以保持兼容。导入回执按结构化警告提示跳过件数并可跳到笔记，概览的未计入词缀清单
+单独核对已保留但未参与计算的词缀。
 
 <a id="where-each-format-is-decided"></a>
 ## 怎样识别格式
@@ -39,8 +41,8 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 | 内容 | PoB2 码（含上述分享站点） | WeGame 分享 | Planner v1 `.build` |
 |---|---|---|---|
 | 角色等级、职业、升华 | 有 | 有；升华角色的 `class_name` 是升华名 | 等级固定默认 1；可带升华 |
-| 天赋树 | 节点 id、树版本、武器组专属点、属性选择 | 节点 hash、`specialisations` 专属点、`skill_overrides` 属性选择 | 游戏节点 id、武器组；识别属性提示 |
-| 装备 | 完整文本，含变体、数值范围和符文 | 按栏位的 JSON，由导入器重建文本 | 只有提示，不生成物品 |
+| 天赋树 | 节点 id、树版本、武器组专属点、属性选择 | 节点 hash、`specialisations`（`set1`–`set3`）专属点、`skill_overrides` 属性选择 | 游戏节点 id、武器组；识别属性提示 |
+| 装备 | 完整文本，含变体、数值范围和符文 | 按栏位的 JSON（含 `Weapon2`/`Weapon3` 与活跃装备插槽珠宝），由导入器重建文本 | 只有提示，不生成物品 |
 | 技能和辅助 | 稳定 id、等级、品质、启用状态、效果序号、配置组 | 只有简中名；等级和品质来自属性字符串 | 游戏宝石 id；默认 1 级、0 品质，精确的 `Level N, Q% Quality` 提示可恢复数值 |
 | 主技能选择 | 有 | 无 | 无 |
 | 天赋／物品授予技能的来源 | `Tree:<node>`、物品来源、`enableGlobal` 等 | 无来源标记，作为普通组出现 | 不携带 |
@@ -67,7 +69,14 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 - `PassiveJewel_<n>` 的 `n` 是游戏 `PassiveJewelSlots` 表的行号，不是插槽顺序或节点号。
   该行经 `Slot` 指向天赋节点；映射读取活动版本 `overlay/passive_jewel_slots.json`。
   找不到有效插槽时报告问题，不放入该珠宝。
-- 羁绊（`Bonded`）符文行依赖特定职业，导入器不应用，并在笔记中说明。
+- 单件装备、备用武器或珠宝缺少基底类型或生成的物品文本无法解析时，导入器跳过该件并在 `import_warnings`
+  （`kind: "skipped_item"`）与 `[import]` 笔记中记录栏位和原因，其余可导入装备、天赋、技能与提示继续保留。
+- 第三武器组专属天赋（`specialisations.set3`）和武器（`Weapon3`/`Offhand3`）分别导入到
+  `weapon_swap.third_exclusive_nodes` 与 `weapon_swap.third_items`；其他未知 `specialisations` 键仍报告省略。
+- 活跃装备与肢体上的珠宝插槽（`sockets[].type == "jewel"`）中已镶嵌的珠宝导入到 `items.equipment_jewels`
+  （按 `<PoB 槽名> Jewel Socket <n>` 编号，仅统计珠宝孔）；空珠宝孔不产生警告。非活动武器组（`Weapon2`/`Weapon3`）
+  上的装备珠宝因当前 `equipment_jewels` 通道不按武器组区分，保留在 Set 1 之外并报告 `equipment_jewels_review`。
+- 羁绊（`Bonded`）符文行依赖特定职业，导入器不应用，并在 `import_warnings` 与笔记中说明。
 - 任务奖励按文本读取；`N Broken Boss Faces` 是进度计数，标为未建模，不作为普通词条。
 - WeGame 分享不指定计算技能，也不提供命名技能集或技能武器组绑定。Web 首次计算后会在已启用、可计算的技能中
   选综合 DPS 最高项；没有可计算技能就不选。可到「概览 → 技能伤害」改选，到「技能 → 对应技能组 → 技能武器组」核对绑定。
