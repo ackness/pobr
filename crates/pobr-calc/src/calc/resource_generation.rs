@@ -72,11 +72,13 @@ pub struct ResourceGeneration {
     pub max_rage_on_hit_chance: f64,
     pub ally_rage_regen: f64,
     pub power_charge_on_hit_chance: f64,
+    pub power_charge_on_crit_chance: f64,
     pub power_charge_on_infusion_consumption: f64,
     pub charge_per_second: [f64; 3],
     pub ally_charge_on_hit_chance: [f64; 3],
     pub maximum_darkness: f64,
     pub darkness_regen: f64,
+    pub fragile_regrowth_per_second: f64,
     pub killstreak: u32,
     pub reapers_touch: u32,
 }
@@ -93,6 +95,7 @@ impl ResourceGeneration {
             "MaxRageOnHitChance" => self.max_rage_on_hit_chance,
             "AllyRageRegen" => self.ally_rage_regen,
             "PowerChargeOnHitChance" => self.power_charge_on_hit_chance,
+            "PowerChargeOnCritChance" => self.power_charge_on_crit_chance,
             "PowerChargeOnInfusionConsumption" => self.power_charge_on_infusion_consumption,
             "PowerChargesGeneratedPerSecond" => self.charge_per_second[0],
             "FrenzyChargesGeneratedPerSecond" => self.charge_per_second[1],
@@ -102,6 +105,7 @@ impl ResourceGeneration {
             "AllyPowerChargeOnHitChance" => self.ally_charge_on_hit_chance[2],
             "MaximumDarkness" => self.maximum_darkness,
             "DarknessRegen" => self.darkness_regen,
+            "FragileRegrowthPerSecond" => self.fragile_regrowth_per_second,
             "Killstreak" => f64::from(self.killstreak),
             "ReapersTouch" => f64::from(self.reapers_touch),
             _ => return None,
@@ -150,6 +154,7 @@ pub const STATS: &[(&str, &[&str])] = &[
         &["AllyRageRegen", "Condition:GainedRageRecently"],
     ),
     ("PowerChargeOnHitChance", &["PowerChargeOnHitChance"]),
+    ("PowerChargeOnCritChance", &["PowerChargeOnCritChance"]),
     (
         "PowerChargeOnInfusionConsumption",
         &["PowerChargeOnInfusionConsumption"],
@@ -160,6 +165,7 @@ pub const STATS: &[(&str, &[&str])] = &[
             "ExtraChargeChance",
             "ExtraPowerChargeChance",
             "PowerChargeOnHitChance",
+            "PowerChargeOnCritChance",
             "PowerChargeOnInfusionConsumption",
             "PowerChargesPerSecondWithoutRecentLoss",
             "Condition:NoPowerChargeLossRecently",
@@ -212,6 +218,7 @@ pub const STATS: &[(&str, &[&str])] = &[
     ),
     ("MaximumDarkness", &["Darkness", "PlayerHasDarkness"]),
     ("DarknessRegen", &["DarknessRegen"]),
+    ("FragileRegrowthPerSecond", &["FragileRegrowthPerSecond"]),
     (
         "Killstreak",
         &["KillstreakPerSlainPower", "Multiplier:KillstreakStacks"],
@@ -237,7 +244,9 @@ pub(super) fn calculate(env: &mut Env) {
     let rage_on_spell_hit = base("RageOnSpellHit");
     let max_rage_on_hit_chance = chance("MaxRageOnHitChance");
     let power_charge_on_hit_chance = chance("PowerChargeOnHitChance");
+    let power_charge_on_crit_chance = chance("PowerChargeOnCritChance");
     let power_charge_on_infusion_consumption = base("PowerChargeOnInfusionConsumption");
+    let fragile_regrowth_per_second = base("FragileRegrowthPerSecond");
 
     // Inherent Rage loss (rage_decay_speed_+%, rage_loss_delay_ms_+, no_inherent_rage_loss).
     // Base values come from `GameConstants.BaseRageLossPerMinute` (300 / 60 = 5/s)
@@ -311,9 +320,12 @@ pub(super) fn calculate(env: &mut Env) {
     } else {
         periodic_power
     };
+    let crit_fraction = env.player.output.crit_chance.clamp(0.0, 1.0);
     let raw_gains = [
         input("PowerChargeGainsPerSecond")
-            + input("PowerChargeHitsPerSecond") * power_charge_on_hit_chance / 100.0
+            + input("PowerChargeHitsPerSecond")
+                * (power_charge_on_hit_chance + crit_fraction * power_charge_on_crit_chance)
+                / 100.0
             + input("InfusionsConsumedPerSecond") * power_charge_on_infusion_consumption
             + periodic_power,
         input("FrenzyChargeGainsPerSecond"),
@@ -360,6 +372,7 @@ pub(super) fn calculate(env: &mut Env) {
         max_rage_on_hit_chance,
         ally_rage_regen: base("AllyRageRegen"),
         power_charge_on_hit_chance,
+        power_charge_on_crit_chance,
         power_charge_on_infusion_consumption,
         charge_per_second: gains,
         ally_charge_on_hit_chance: [
@@ -369,6 +382,7 @@ pub(super) fn calculate(env: &mut Env) {
         ],
         maximum_darkness,
         darkness_regen,
+        fragile_regrowth_per_second,
         killstreak: stacks("KillstreakPerSlainPower", "KillstreakStacks"),
         reapers_touch: stacks("ReapersTouchPerSlainPower", "ReapersTouchStacks"),
     };

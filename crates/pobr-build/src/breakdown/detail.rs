@@ -241,6 +241,7 @@ pub fn minion_detail_descriptors() -> BTreeMap<String, DetailKind> {
         "Accuracy",
         "LifeRegen",
         "CurseEffectOnSelf",
+        "MovementSpeedMod",
     ]
     .into_iter()
     .map(|id| {
@@ -254,6 +255,7 @@ pub fn minion_detail_descriptors() -> BTreeMap<String, DetailKind> {
                     | "Accuracy"
                     | "LifeRegen"
                     | "CurseEffectOnSelf"
+                    | "MovementSpeedMod"
             ) {
                 DetailKind::Sources
             } else {

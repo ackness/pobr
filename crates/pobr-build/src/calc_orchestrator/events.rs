@@ -1,7 +1,6 @@
 //! Build-code events without a game GrantedEffects row or a sustained use rate.
 
-use pobr_data::constants::DamageType;
-use pobr_data::modifier::{ModFlags, ModType};
+use pobr_data::modifier::ModType;
 use pobr_rules::{session::CompletedCalculationSession, skill_env::ActiveEffect};
 use serde::Serialize;
 
@@ -51,45 +50,8 @@ impl BuildEventKind {
         let db = session.mod_db();
         match self {
             Self::Thorns => {
-                let mut cfg = session.config().clone().with_flags(ModFlags::THORNS);
-                let average = [
-                    DamageType::Physical,
-                    DamageType::Fire,
-                    DamageType::Cold,
-                    DamageType::Lightning,
-                    DamageType::Chaos,
-                ]
-                .into_iter()
-                .filter_map(|damage_type| {
-                    cfg.damage_type = Some(damage_type);
-                    let prefix = damage_type.as_str();
-                    let typed_damage = format!("{prefix}Damage");
-                    // Mods.datc64's thorns_minimum/maximum_base_*_damage supply
-                    // the event's range. Text ranges use the DamageMin/Max
-                    // names; skill stat maps also use the shorter Min/Max.
-                    let range_end = |end| {
-                        db.sum_where(
-                            ModType::Base,
-                            &cfg,
-                            &[format!("{prefix}{end}"), format!("{typed_damage}{end}")],
-                            |modifier| modifier.flags.intersects(ModFlags::THORNS),
-                        )
-                    };
-                    let base = f64::midpoint(range_end("Min"), range_end("Max"));
-                    if base <= 0.0 {
-                        return None;
-                    }
-                    let names = ["Damage", typed_damage.as_str(), "ElementalDamage"];
-                    let names = if damage_type.is_elemental() {
-                        &names[..]
-                    } else {
-                        &names[..2]
-                    };
-                    let inc = db.sum_by_name(ModType::Inc, &cfg, names);
-                    Some((base * (1.0 + inc / 100.0) * db.more_by_name(&cfg, names)).max(0.0))
-                })
-                .reduce(|total, damage| total + damage);
-                event.average_hit = average.filter(|damage| damage.is_finite());
+                event.average_hit =
+                    pobr_calc::calc::combat_effects::thorns_average_hit(db, session.config());
             }
             Self::EnemyExplode if group.gem_skills.len() == 1 => {
                 // The export has no per-row source key. A single known chance

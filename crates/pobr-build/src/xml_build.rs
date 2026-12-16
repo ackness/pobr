@@ -269,6 +269,8 @@ pub(crate) fn import_build_with_classes(
     for (slot, limb) in limbs {
         build = build.set_limb(slot, limb);
     }
+    build.tattoo_runes = item_set.tattoo_runes;
+    build.beast_companion = parse_beast_companion(xml)?;
     for group in socket_groups {
         build = build.add_socket_group(group);
     }
@@ -1739,13 +1741,15 @@ fn parse_item_blocks(xml: &str) -> Result<ItemBlocks, XmlError> {
     Ok(result)
 }
 
-/// Accumulates a `<ItemSet>`'s slot mapping and weapon-set flag.
+/// Accumulates a `<ItemSet>`'s slot mapping, tattoo rune slots, and weapon-set flag.
 struct ItemSetData {
     id: String,
     held: u8,
     /// `(slot name, item_id, active)` — `active` only matters for Flask/Charm slots
     /// (PoB's `<Slot active="true">` marks a flask/charm's enabled state).
     slots: Vec<(String, u32, bool)>,
+    /// Tattooed Rune slots (`<RuneSlot slotName="..." runeName="..."/>`), omitting `"None"`.
+    tattoo_runes: BTreeMap<String, String>,
 }
 
 /// Numeric weaponSet supersedes the older useSecondWeaponSet flag.
@@ -1763,6 +1767,46 @@ fn item_set_data(e: &BytesStart<'_>) -> ItemSetData {
                 }
             }),
         slots: Vec::new(),
+        tattoo_runes: BTreeMap::new(),
+    }
+}
+
+pub(crate) fn parse_active_tattoo_runes(xml: &str) -> Result<BTreeMap<String, String>, XmlError> {
+    Ok(parse_active_item_set(xml)?.tattoo_runes)
+}
+
+pub(crate) fn parse_beast_companion(xml: &str) -> Result<Option<String>, XmlError> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut in_build = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) if element_name(&e) == "Build" => in_build = true,
+            Ok(Event::End(e)) if element_name_end(&e) == "Build" => in_build = false,
+            Ok(Event::Start(e)) | Ok(Event::Empty(e))
+                if in_build && element_name(&e) == "BeastCompanion" =>
+            {
+                if let Some(id) = attr_value(&e, b"id").filter(|id| !id.trim().is_empty()) {
+                    return Ok(Some(id));
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(XmlError::Parse(e.to_string())),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+fn record_rune_slot(cur: &mut ItemSetData, e: &BytesStart<'_>) {
+    if let (Some(slot_name), Some(rune_name)) =
+        (attr_value(e, b"slotName"), attr_value(e, b"runeName"))
+    {
+        let slot = slot_name.trim();
+        let rune = rune_name.trim();
+        if !slot.is_empty() && !rune.is_empty() && !rune.eq_ignore_ascii_case("None") {
+            cur.tattoo_runes.insert(slot.to_string(), rune.to_string());
+        }
     }
 }
 
@@ -1780,6 +1824,7 @@ fn parse_active_item_set(xml: &str) -> Result<ItemSetData, XmlError> {
             Ok(Event::Start(e)) => match element_name(&e).as_str() {
                 "Items" => active_item_set = attr_value(&e, b"activeItemSet"),
                 "ItemSet" => current = Some(item_set_data(&e)),
+                "RuneSlot" if let Some(cur) = current.as_mut() => record_rune_slot(cur, &e),
                 _ => {}
             },
             // `<Slot/>` is always self-closing; `<ItemSet/>` (with no slots) can be too.
@@ -1796,6 +1841,7 @@ fn parse_active_item_set(xml: &str) -> Result<ItemSetData, XmlError> {
                     cur.slots
                         .push((slot_name, item_id, attr_bool(&e, b"active")));
                 }
+                "RuneSlot" if let Some(cur) = current.as_mut() => record_rune_slot(cur, &e),
                 _ => {}
             },
             Ok(Event::End(e)) if element_name_end(&e) == "ItemSet" => {
@@ -1814,6 +1860,7 @@ fn parse_active_item_set(xml: &str) -> Result<ItemSetData, XmlError> {
             id: String::new(),
             held: 1,
             slots: Vec::new(),
+            tattoo_runes: BTreeMap::new(),
         });
     }
     let index = active_item_set

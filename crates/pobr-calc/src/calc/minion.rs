@@ -66,6 +66,7 @@ pub fn minion_stat_value(output: &super::OutputTable, id: &str) -> f64 {
         "ChaosResistOverCap" => output.chaos_resistance_over_cap,
         "LifeRegen" => output.life_regen,
         "CurseEffectOnSelf" => output.curse_effect_on_self,
+        "MovementSpeedMod" => output.limit_views.movement_speed_mod,
         _ => 0.0,
     }
 }

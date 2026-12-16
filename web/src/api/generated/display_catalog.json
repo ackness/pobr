@@ -828,6 +828,12 @@
     "value_type": "Number"
   },
   {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "UniqueTamedBeastLimit",
+    "value_type": "Number"
+  },
+  {
     "category": "Defence",
     "higher_is_better": true,
     "id": "ActionSpeedMod",
@@ -2730,6 +2736,90 @@
     "value_type": "Number"
   },
   {
+    "category": "Misc",
+    "higher_is_better": true,
+    "id": "HasShrineEffect",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "EnduranceChargeConsumeLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "PowerChargeConsumeManaRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Avoidance",
+    "higher_is_better": true,
+    "id": "AvoidDeathFromHitsChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "CrossbowNotConsumeAmmoChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "WarcryExplodeCorpsePercent",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Offence",
+    "higher_is_better": true,
+    "id": "CritKillExplodeLifePercent",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "IntimidateOnHitChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "IntimidateOnHitMagnitude",
+    "value_type": "Percent"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "BlockCorruptedBloodDPS",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "BlockCorruptedBloodDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "LifeLeechCanOverflow",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "PeriodicRegenBurstLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": null,
+    "id": "PeriodicRegenBurstInterval",
+    "value_type": "TimeSeconds"
+  },
+  {
     "category": "Defence",
     "higher_is_better": false,
     "id": "SprintHitHeavyStunBuildup",
@@ -2907,6 +2997,24 @@
     "category": "Defence",
     "higher_is_better": true,
     "id": "OfferingCannotBeDamaged",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Offence",
+    "higher_is_better": true,
+    "id": "HitThornsChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Offence",
+    "higher_is_better": true,
+    "id": "HitThornsAverageDamage",
+    "value_type": "Number"
+  },
+  {
+    "category": "Offence",
+    "higher_is_better": true,
+    "id": "DecimatingStrikeActive",
     "value_type": "Bool"
   },
   {
@@ -4184,6 +4292,12 @@
   {
     "category": "Resource",
     "higher_is_better": true,
+    "id": "PowerChargeOnCritChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
     "id": "PowerChargeOnInfusionConsumption",
     "value_type": "Number"
   },
@@ -4233,6 +4347,12 @@
     "category": "Resource",
     "higher_is_better": true,
     "id": "DarknessRegen",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "FragileRegrowthPerSecond",
     "value_type": "Number"
   },
   {
@@ -4378,6 +4498,24 @@
     "higher_is_better": true,
     "id": "Flask1LifeRecoveryCanOverflow",
     "value_type": "Bool"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask1EffectNotRemovedAtFullLife",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": false,
+    "id": "Flask1BowAttackLifeFlaskChargesConsumed",
+    "value_type": "Number"
+  },
+  {
+    "category": "Offence",
+    "higher_is_better": true,
+    "id": "Flask1BowAttackAddedPhysicalDamage",
+    "value_type": "Number"
   },
   {
     "category": "Recovery",
@@ -4546,6 +4684,24 @@
     "higher_is_better": true,
     "id": "Flask2LifeRecoveryCanOverflow",
     "value_type": "Bool"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask2EffectNotRemovedAtFullLife",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": false,
+    "id": "Flask2BowAttackLifeFlaskChargesConsumed",
+    "value_type": "Number"
+  },
+  {
+    "category": "Offence",
+    "higher_is_better": true,
+    "id": "Flask2BowAttackAddedPhysicalDamage",
+    "value_type": "Number"
   },
   {
     "category": "Recovery",

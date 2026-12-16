@@ -231,6 +231,11 @@ pub trait EquipmentView {
 
     /// The player's level, used by equipped items' per-level defences.
     fn player_level(&self) -> u32;
+
+    /// Captured beast companion id (`<BeastCompanion id="..."/>`), when present.
+    fn beast_companion(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// Socket-group view (the `Build.socket_groups` domain) — read-only access to the

@@ -224,6 +224,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "SurpassingAdditionalImpaleExtractionChance",
             "SpellsCanExtractImpale",
             "CannotExtractImpale",
+            "CritCannotExtractImpale",
         ],
         "OpeningBlowFreezeChance" => &["FreezeOnOpeningBlow", "CannotFreeze", "FreezeImmune"],
         "FreezeBuildupPct" => &[
@@ -287,6 +288,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "OrbLimit" => &["OrbLimitBase", "AdditionalOrbLimit"],
         "AdditionalOrbLimit" => &["AdditionalOrbLimit"],
         "DifferentCompanionAllowance" => &["DifferentCompanionAllowance"],
+        "UniqueTamedBeastLimit" => &["UniqueTamedBeastLimit", "CanCaptureUniqueBeasts"],
         "ActionSpeedMod" => &["ActionSpeed", "SlowEffectOnSelf", "UnaffectedBySlows"],
         "MovementSpeedMod" => &[
             "MovementSpeed",
@@ -680,6 +682,35 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "ThirdStealthTrapRearmChance" => &["RearmChance", "ThirdStealthTrapRearmBonus"],
         "AdditionalHazardFreezeUses" => &["AdditionalHazardFreezeUses"],
         "AdditionalHazardElectrocuteUses" => &["AdditionalHazardElectrocuteUses"],
+        "HasShrineEffect" => &["Condition:HasShrineEffect"],
+        "EnduranceChargeConsumeLifeRecovery" => &[
+            "EnduranceChargeConsumeLifeRecoveryPercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
+        "PowerChargeConsumeManaRecovery" => {
+            &["PowerChargeConsumeManaRecoveryPercent", "CannotGainMana"]
+        }
+        "AvoidDeathFromHitsChance" => &["AvoidDeathFromHitsChance"],
+        "CrossbowNotConsumeAmmoChance" => &["CrossbowNotConsumeAmmoChance"],
+        "WarcryExplodeCorpsePercent" => &["WarcryExplodeCorpsePercent"],
+        "CritKillExplodeLifePercent" => &["EnemyExplodeOnCritKillPercent"],
+        "IntimidateOnHitChance" => &["IntimidateOnHitChance"],
+        "IntimidateOnHitMagnitude" => &["IntimidateOnHitChance", "IntimidateEffect"],
+        "BlockCorruptedBloodDPS" | "BlockCorruptedBloodDuration" => &[
+            "BlockCorruptedBloodLifePercent",
+            "BlockCorruptedBloodDuration",
+            "BlockCorruptedBloodStacks",
+        ],
+        "LifeLeechCanOverflow" => &["LifeLeechCanOverflow"],
+        "PeriodicRegenBurstLifeRecovery" | "PeriodicRegenBurstInterval" => &[
+            "PeriodicRegenBurstInterval",
+            "PeriodicRegenBurstAmount",
+            "PeriodicRegenBurstPerRegen",
+            "UnaffectedByLifeRegen",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
         "SprintHitHeavyStunBuildup" => {
             &["SprintHitHeavyStunBuildup", "StunImmune", "HeavyStunImmune"]
         }
@@ -757,6 +788,31 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "RecentlyCreatedOfferingsCannotBeDamaged",
             "Condition:SelectedOfferingCreatedRecently",
         ],
+        "HitThornsChance" => &["HitThornsChance"],
+        "HitThornsAverageDamage" => &[
+            "HitThornsChance",
+            "PhysicalDamageMin",
+            "PhysicalDamageMax",
+            "PhysicalMin",
+            "PhysicalMax",
+            "FireDamageMin",
+            "FireDamageMax",
+            "FireMin",
+            "FireMax",
+            "ColdDamageMin",
+            "ColdDamageMax",
+            "ColdMin",
+            "ColdMax",
+            "LightningDamageMin",
+            "LightningDamageMax",
+            "LightningMin",
+            "LightningMax",
+            "ChaosDamageMin",
+            "ChaosDamageMax",
+            "ChaosMin",
+            "ChaosMax",
+        ],
+        "DecimatingStrikeActive" => &["DecimatingStrike"],
         "AllySharedLifeLeechGainRate" => &[
             "ShareHitLifeLeechWithAllies",
             "LifeLeech",
@@ -839,6 +895,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "ZealotsOath",
             "NoEnergyShieldRecharge",
             "MovementSpeedAppliesToEnergyShieldRecharge",
+            "ManaRegenAppliesToEnergyShieldRecharge",
         ],
         "EsRechargeDelay" => &[
             "EnergyShieldRechargeFaster",
@@ -1006,7 +1063,11 @@ impl SessionDetailExt for CalculationSession {
             || pobr_calc::calc::charge_generation::STATS.contains(&stat)
             || matches!(
                 stat,
-                "TrapLimit" | "ShadeLimit" | "ShadeDuration" | "DifferentCompanionAllowance"
+                "TrapLimit"
+                    | "ShadeLimit"
+                    | "ShadeDuration"
+                    | "DifferentCompanionAllowance"
+                    | "UniqueTamedBeastLimit"
             )
             || pobr_calc::calc::utility::GLOBAL_STATS
                 .iter()

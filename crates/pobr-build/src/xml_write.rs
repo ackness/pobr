@@ -95,6 +95,10 @@ pub struct XmlInput<'a> {
     /// Equipped flasks/charms, including their selection.
     pub flasks: Vec<XmlUtility<'a>>,
     pub jewels: Vec<crate::build_file::DecodedSocketJewel>,
+    /// Tattooed Rune slots (`<RuneSlot slotName="..." runeName="..."/>`).
+    pub tattoo_runes: &'a BTreeMap<String, String>,
+    /// Captured beast companion id (`<BeastCompanion id="..."/>`).
+    pub beast_companion: Option<&'a str>,
     pub socket_groups: Vec<XmlSkillGroup>,
     /// 0-based (written as 1-based in the XML).
     pub main_socket_group: Option<usize>,
@@ -156,7 +160,13 @@ pub(crate) fn write_build_xml_with_spec_identity(
     if let Some(main) = input.main_socket_group {
         w!(w, r#" mainSocketGroup="{}""#, main + 1);
     }
-    wln!(w, "/>");
+    if let Some(beast) = input.beast_companion.filter(|id| !id.trim().is_empty()) {
+        wln!(w, ">");
+        wln!(w, r#"    <BeastCompanion id="{}"/>"#, esc_attr(beast));
+        wln!(w, "  </Build>");
+    } else {
+        wln!(w, "/>");
+    }
 
     // Items: equipment, flasks/charms, and tree jewels are numbered
     // together as ids (1-based, document order).
@@ -387,6 +397,14 @@ pub(crate) fn write_build_xml_with_spec_identity(
     for line in &slot_lines {
         wln!(w, "{line}");
     }
+    for (slot_name, rune_name) in input.tattoo_runes {
+        wln!(
+            w,
+            r#"      <RuneSlot runeName="{}" slotName="{}"/>"#,
+            esc_attr(rune_name),
+            esc_attr(slot_name),
+        );
+    }
     wln!(w, "    </ItemSet>");
     wln!(w, "  </Items>");
 
@@ -440,6 +458,7 @@ mod tests {
 
         let empty_sets = [Vec::new(), Vec::new(), Vec::new()];
         let empty_attrs = BTreeMap::new();
+        let empty_runes = BTreeMap::new();
         let blocks = [CustomModifierBlock {
             title: "DPS > 1M".to_string(),
             enabled: true,
@@ -458,6 +477,8 @@ mod tests {
             items: Vec::new(),
             flasks: Vec::new(),
             jewels: Vec::new(),
+            tattoo_runes: &empty_runes,
+            beast_companion: None,
             socket_groups: Vec::new(),
             main_socket_group: None,
             config_inputs: BTreeMap::new(),

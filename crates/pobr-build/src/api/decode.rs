@@ -162,6 +162,7 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 .into_iter()
                 .map(|(slot, text)| SlotItemJson { slot, text })
                 .collect(),
+            tattoo_runes: build.tattoo_runes.clone(),
         },
         socket_groups: build
             .socket_groups
@@ -215,6 +216,7 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
         loadouts,
         active_loadout,
         planner_source: None,
+        beast_companion: build.beast_companion.clone(),
         import_warnings: Vec::new(),
     })
 }

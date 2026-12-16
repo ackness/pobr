@@ -362,6 +362,8 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         );
     }
 
+    apply_facebreaker_unarmed_damage(env);
+    super::utility::apply_lethal_draw_bow_damage(env);
     let input = player_input(env);
     super::flameblast::configure_burgeon(&env.player.mod_db, &mut env.cfg, &input);
     apply_unleash_seal_dps(env, &input);
@@ -504,6 +506,63 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
 
     env.performed = true;
     Ok(())
+}
+
+/// Facebreaker (`UseFacebreakerItemDamage`): replaces the unarmed base damage
+/// with the gloves' flat damage plus per-Boss's-Face-Broken scaling.
+fn apply_facebreaker_unarmed_damage(env: &mut Env) {
+    if !env.cfg.is_attack()
+        || !env.cfg.flags.intersects(ModFlags::UNARMED)
+        || !env.player.mod_db.flag(&env.cfg, "UseFacebreakerItemDamage")
+    {
+        return;
+    }
+    let db = &env.player.mod_db;
+    let cfg = &env.cfg;
+    let phys_min = db.sum_by_name(ModType::Base, cfg, &["FacebreakerPhysicalMin"]);
+    let phys_max = db.sum_by_name(ModType::Base, cfg, &["FacebreakerPhysicalMax"]);
+    let mut extras = Vec::new();
+    for (prefix, min_name, max_name) in [
+        ("Fire", "FacebreakerFireMin", "FacebreakerFireMax"),
+        ("Cold", "FacebreakerColdMin", "FacebreakerColdMax"),
+        (
+            "Lightning",
+            "FacebreakerLightningMin",
+            "FacebreakerLightningMax",
+        ),
+        ("Chaos", "FacebreakerChaosMin", "FacebreakerChaosMax"),
+    ] {
+        let min = db.sum_by_name(ModType::Base, cfg, &[min_name]);
+        let max = db.sum_by_name(ModType::Base, cfg, &[max_name]);
+        if min > 0.0 || max > 0.0 {
+            let flags = ModFlags::ATTACK | ModFlags::UNARMED;
+            extras.push(
+                Modifier::number(format!("{prefix}DamageMin"), ModType::Base, min)
+                    .with_flags(flags)
+                    .with_source("Facebreaker"),
+            );
+            extras.push(
+                Modifier::number(format!("{prefix}DamageMax"), ModType::Base, max)
+                    .with_flags(flags)
+                    .with_source("Facebreaker"),
+            );
+        }
+    }
+    if phys_min > 0.0 || phys_max > 0.0 || !extras.is_empty() {
+        for hand in &mut env.hand_sources {
+            if hand.weapon.flags.intersects(ModFlags::UNARMED) {
+                hand.weapon.hit_min = phys_min;
+                hand.weapon.hit_max = phys_max;
+            }
+        }
+        if env.hand_sources.is_empty() {
+            env.player.base.hit_min = phys_min;
+            env.player.base.hit_max = phys_max;
+        }
+    }
+    if !extras.is_empty() {
+        env.player.mod_db.add_list(extras);
+    }
 }
 
 /// Skin of the Loyal's defence increases use the total resistance before its
@@ -1167,6 +1226,21 @@ fn perform_minions(env: &mut Env) {
             calc_regen(&minion.mod_db, &minion_cfg, minion.output.life, "LifeRegen");
         minion.output.curse_effect_on_self =
             100.0 * super::player_debuffs::effect(&minion.mod_db, &minion_cfg, "CurseEffectOnSelf");
+        minion.output.limit_views.movement_speed_mod = minion
+            .mod_db
+            .override_(&minion_cfg, "MovementSpeed")
+            .unwrap_or_else(|| {
+                (1.0 + minion
+                    .mod_db
+                    .sum_by_name(ModType::Base, &minion_cfg, &["MovementSpeed"]))
+                    * (1.0
+                        + minion
+                            .mod_db
+                            .sum_by_name(ModType::Inc, &minion_cfg, &["MovementSpeed"])
+                            / 100.0)
+                    * minion.mod_db.more_by_name(&minion_cfg, &["MovementSpeed"])
+            })
+            .max(0.0);
 
         // Cross-Actor trace edge: player count cap → this minion's DPS output (player-source → minion-output).
         let minion_dps_node =
@@ -1187,7 +1261,7 @@ fn perform_minions(env: &mut Env) {
             energy_shield: minion.output.energy_shield,
             stats: super::minion::MINION_RESISTANCE_STATS
                 .into_iter()
-                .chain(["LifeRegen", "CurseEffectOnSelf"])
+                .chain(["LifeRegen", "CurseEffectOnSelf", "MovementSpeedMod"])
                 .map(|id| {
                     (
                         id.into(),

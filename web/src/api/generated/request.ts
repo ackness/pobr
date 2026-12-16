@@ -87,6 +87,16 @@ jewels?: Array<JewelInput>,
  */
 equipment_jewels?: Array<SlotItemInput>,
 /**
+ * Body-tattoo runes from Runic Meridians (`<RuneSlot slotName="..." runeName="..."/>`),
+ * keyed by slot name. An explicit empty map clears them; omission retains imported runes.
+ */
+tattoo_runes?: { [key in string]: string },
+/**
+ * Captured beast companion monster variety id (`<BeastCompanion id="..."/>`).
+ * Omission retains an imported companion; an empty string clears it.
+ */
+beast_companion?: string | null,
+/**
  * The main-socket-group override (0-based, used for switching the main skill on the Skills page).
  */
 main_socket_group?: number,

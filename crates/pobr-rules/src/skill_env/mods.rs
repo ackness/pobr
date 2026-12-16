@@ -493,9 +493,10 @@ impl CorruptedJewelEffect {
     const MIDDLE: &str = "% increased Effect of Jewel Socket Passive Skills containing Corrupted ";
 
     /// `(rarity, N)` when `line` is the whole modifier. Item text wraps it
-    /// after "Passive Skills", so a caller joins the two halves with a space.
+    /// after "Passive Skills", so both spaces and newlines between words match.
     pub fn parse_line(line: &str) -> Option<(pobr_data::item::ItemRarity, f64)> {
-        let (number, rest) = line.trim().split_once(Self::MIDDLE)?;
+        let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (number, rest) = normalized.split_once(Self::MIDDLE)?;
         let rarity = match rest {
             "Magic Jewels" => pobr_data::item::ItemRarity::Magic,
             "Rare Jewels" => pobr_data::item::ItemRarity::Rare,

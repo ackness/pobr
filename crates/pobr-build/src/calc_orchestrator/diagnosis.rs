@@ -191,6 +191,30 @@ pub(crate) const READ_OUTSIDE_THE_DATABASE: &[(&str, &str)] = &[
         "TotemsSummoned",
         "the configured number of summoned totems (prepare::stage_build_cfg)",
     ),
+    (
+        "SocketRunesOnCharacter",
+        "enables Runic Meridians body-tattoo Rune sockets (item::bonded::tattoo_rune_lines_for_build)",
+    ),
+    (
+        "TattooRuneSocketsHelmet",
+        "Runic Meridians Helmet tattoo socket capacity (item::bonded::tattoo_rune_lines_for_build)",
+    ),
+    (
+        "TattooRuneSocketsBodyArmour",
+        "Runic Meridians Body Armour tattoo socket capacity (item::bonded::tattoo_rune_lines_for_build)",
+    ),
+    (
+        "TattooRuneSocketsGloves",
+        "Runic Meridians Gloves tattoo socket capacity (item::bonded::tattoo_rune_lines_for_build)",
+    ),
+    (
+        "TattooRuneSocketsBoots",
+        "Runic Meridians Boots tattoo socket capacity (item::bonded::tattoo_rune_lines_for_build)",
+    ),
+    (
+        "GlovesBaseTransformedToFistsOfStone",
+        "transforms equipped Gloves base type to Fists of Stone (calc_orchestrator::stage_build_view)",
+    ),
 ];
 
 /// A confirmed reader that only runs under a particular state. Every entry
@@ -1206,6 +1230,96 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
         "DecayTransferOnKillPercent",
         ReadGate {
             state: Cow::Borrowed("a non-proxy skill is evaluated in effective mode"),
+            config_option: None,
+        },
+    ),
+    // `calc::defence::calc_es_recharge` (Waveshaper): read only when ES recharge is active.
+    (
+        "ManaRegenAppliesToEnergyShieldRecharge",
+        ReadGate {
+            state: Cow::Borrowed(
+                "you have Energy Shield and recharge is enabled (no Zealot's Oath or recharge prohibition)",
+            ),
+            config_option: None,
+        },
+    ),
+    // `calc::utility::calculate`: read per equipped flask type.
+    (
+        "ManaRegenAppliesToManaFlaskRecovery",
+        ReadGate {
+            state: Cow::Borrowed("a Mana Flask is equipped"),
+            config_option: None,
+        },
+    ),
+    (
+        "FlasksDoNotRecoverLife",
+        ReadGate {
+            state: Cow::Borrowed("a Life Flask is equipped, or a Mana Flask recovers Life"),
+            config_option: None,
+        },
+    ),
+    (
+        "LifeFlaskEffectNotRemoved",
+        ReadGate {
+            state: Cow::Borrowed("a Life Flask is equipped"),
+            config_option: None,
+        },
+    ),
+    (
+        "BowAttackLifeFlaskConsumePercent",
+        ReadGate {
+            state: Cow::Borrowed("a Life Flask is equipped"),
+            config_option: None,
+        },
+    ),
+    (
+        "BowAttackLifeFlaskAddedPhysPercent",
+        ReadGate {
+            state: Cow::Borrowed("a Life Flask is equipped"),
+            config_option: None,
+        },
+    ),
+    // `calc::effect_views::impale_terms` (Dreadfist).
+    (
+        "CritCannotExtractImpale",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill hits and can extract Impales"),
+            config_option: Some(Cow::Borrowed("multiplierImpalesOnEnemy")),
+        },
+    ),
+    // `calc::perform::apply_facebreaker_unarmed_damage` (Facebreaker).
+    (
+        "UseFacebreakerItemDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected attack is Unarmed"),
+            config_option: None,
+        },
+    ),
+    (
+        "FacebreakerPhysicalMin",
+        ReadGate {
+            state: Cow::Borrowed("the selected attack is Unarmed and uses Facebreaker item damage"),
+            config_option: None,
+        },
+    ),
+    (
+        "FacebreakerPhysicalMax",
+        ReadGate {
+            state: Cow::Borrowed("the selected attack is Unarmed and uses Facebreaker item damage"),
+            config_option: None,
+        },
+    ),
+    (
+        "FacebreakerFireMin",
+        ReadGate {
+            state: Cow::Borrowed("the selected attack is Unarmed and uses Facebreaker item damage"),
+            config_option: None,
+        },
+    ),
+    (
+        "FacebreakerFireMax",
+        ReadGate {
+            state: Cow::Borrowed("the selected attack is Unarmed and uses Facebreaker item damage"),
             config_option: None,
         },
     ),

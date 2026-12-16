@@ -1109,6 +1109,27 @@ Implicits: 1
             "DecayTransferOnKillPercent" => {
                 "Enemies you Kill inflict 20% of their Decay on another enemy within 3 metres"
             }
+            "ManaRegenAppliesToEnergyShieldRecharge" => {
+                "Increases and Reductions to Mana Regeneration Rate also apply to Energy Shield Recharge Rate"
+            }
+            "ManaRegenAppliesToManaFlaskRecovery" => {
+                "Increases and Reductions to Mana Regeneration Rate also apply to amount of Mana Recovered by Flasks"
+            }
+            "FlasksDoNotRecoverLife" => "Flasks do not Recover Life",
+            "LifeFlaskEffectNotRemoved" => "Effect is not removed when Unreserved Life is Filled",
+            "BowAttackLifeFlaskConsumePercent" | "BowAttackLifeFlaskAddedPhysPercent" => {
+                "Bow Attacks consume 20% of your maximum Life Flask Charges if possible to deal added Physical damage equal to 5% of Flask's Life Recovery amount"
+            }
+            "CritCannotExtractImpale" => "Critical Hits cannot Extract Impale",
+            "UseFacebreakerItemDamage" => {
+                "Unarmed Attacks that would use an Equipped One Hand Mace's damage use this Item's damage"
+            }
+            "FacebreakerPhysicalMin" | "FacebreakerPhysicalMax" => {
+                "Has 8 to 12 Physical damage, +3 to +4 per Boss's Face Broken"
+            }
+            "FacebreakerFireMin" | "FacebreakerFireMax" => {
+                "Has 9 to 14 Fire damage, +3 to +5 per Boss's Face Broken"
+            }
             _ => panic!("new registered reader {name} needs an off/on fixture"),
         };
         for active in [false, true] {
@@ -1175,7 +1196,9 @@ Implicits: 1
                 matches!(name, "ImpaleEffect" | "SpectralImpales" | "ColdCanImpale");
             let impale_extract_reader = matches!(
                 name,
-                "AdditionalImpalesExtracted" | "SurpassingAdditionalImpaleExtractionChance"
+                "AdditionalImpalesExtracted"
+                    | "SurpassingAdditionalImpaleExtractionChance"
+                    | "CritCannotExtractImpale"
             );
             let skill = if (damage_reader
                 || (weapon_reader && !impale_extract_reader)
@@ -1198,7 +1221,17 @@ Implicits: 1
             } else if weapon_reader
                 || (name == "PeriodicStrikeBoostCooldown" && active)
                 || ((weapon_damage_base.is_some()
-                    || matches!(name, "UnarmedDamage" | "UnarmedRangeMetre" | "UnarmedRange"))
+                    || matches!(
+                        name,
+                        "UnarmedDamage"
+                            | "UnarmedRangeMetre"
+                            | "UnarmedRange"
+                            | "UseFacebreakerItemDamage"
+                            | "FacebreakerPhysicalMin"
+                            | "FacebreakerPhysicalMax"
+                            | "FacebreakerFireMin"
+                            | "FacebreakerFireMax"
+                    ))
                     && active)
             {
                 "MeleePlayer"
@@ -1256,11 +1289,18 @@ Implicits: 1
                     | "LifeFlaskGuardOnUsePercent"
                     | "ManaFlaskGuardOnUsePercent"
                     | "CompanionUsesLifeFlaskAtLowLife"
+                    | "ManaRegenAppliesToManaFlaskRecovery"
+                    | "FlasksDoNotRecoverLife"
+                    | "LifeFlaskEffectNotRemoved"
+                    | "BowAttackLifeFlaskConsumePercent"
+                    | "BowAttackLifeFlaskAddedPhysPercent"
             );
             let flask = if is_flask_flag && active {
                 let base = if matches!(
                     name,
-                    "ManaFlaskAppliesToLife" | "ManaFlaskGuardOnUsePercent"
+                    "ManaFlaskAppliesToLife"
+                        | "ManaFlaskGuardOnUsePercent"
+                        | "ManaRegenAppliesToManaFlaskRecovery"
                 ) {
                     "Ultimate Mana Flask"
                 } else {
@@ -1612,11 +1652,26 @@ Implicits: 0
                     "EnergyShieldRecharge"
                         | "EnergyShieldRechargeFaster"
                         | "EnergyShieldRechargeBase"
+                        | "ManaRegenAppliesToEnergyShieldRecharge"
                 )
             {
                 options
                     .extra_modifier_texts
                     .push("+100 to maximum Energy Shield".into());
+            }
+            if active
+                && matches!(
+                    name,
+                    "FacebreakerPhysicalMin"
+                        | "FacebreakerPhysicalMax"
+                        | "FacebreakerFireMin"
+                        | "FacebreakerFireMax"
+                )
+            {
+                options.extra_modifier_texts.push(
+                    "Unarmed Attacks that would use an Equipped One Hand Mace's damage use this Item's damage"
+                        .into(),
+                );
             }
             if active && matches!(name, "BleedFaster" | "PoisonFaster") {
                 options.extra_modifier_texts.extend([
@@ -3510,7 +3565,8 @@ Cannot be Knocked Back
     );
 
     // 2. Build-derived MultiplierThreshold / PerStat / PercentStat gates, Heatshiver ChillEffect
-    //    config gate, KnockbackImmune NoEffect, Runic Meridians & Guided Freezing Shrine Unmodelled.
+    //    config gate, KnockbackImmune NoEffect, Runic Meridians & Guided Freezing Shrine Applied,
+    //    and Headhunter stolen-modifiers Unmodelled.
     let lines = [
         "12% increased Maximum Mana if you have at least 4 Blue Support Gems Socketed",
         "Attacks gain added Physical damage equal to 15% of their Life Cost",
@@ -3518,6 +3574,7 @@ Cannot be Knocked Back
         "Cannot be Knocked Back",
         "• 2 Body Armour sockets",
         "Grants effect of Guided Freezing Shrine",
+        "When you Kill a Rare monster, you gain its Modifiers for 60 seconds",
     ];
     let off = ledger(data, &["Adds 1 to 1 Cold Damage to Spells"], &lines);
 
@@ -3562,14 +3619,17 @@ Cannot be Knocked Back
     assert_eq!(kb_row.status, LineStatus::NoEffect, "{kb_row:?}");
 
     let sockets_row = line(&off, "item.amulet.explicit", lines[4]);
-    assert_eq!(
-        sockets_row.status,
-        LineStatus::Unmodelled,
-        "{sockets_row:?}"
-    );
+    assert_eq!(sockets_row.status, LineStatus::Applied, "{sockets_row:?}");
 
     let shrine_row = line(&off, "item.amulet.explicit", lines[5]);
-    assert_eq!(shrine_row.status, LineStatus::Unmodelled, "{shrine_row:?}");
+    assert_eq!(shrine_row.status, LineStatus::Applied, "{shrine_row:?}");
+
+    let unmodelled_row = line(&off, "item.amulet.explicit", lines[6]);
+    assert_eq!(
+        unmodelled_row.status,
+        LineStatus::Unmodelled,
+        "{unmodelled_row:?}"
+    );
 
     // 3. PercentStat LifeCost on an Attack with 0 LifeCost gets a build-derived state read_gate.
     let attack_xml = r#"<PathOfBuilding2>

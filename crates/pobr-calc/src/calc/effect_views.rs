@@ -320,10 +320,21 @@ fn impale_terms(env: &Env, pre_mitigation: &[(DamageType, f64)], hit_rate: f64) 
         if (cfg.is_attack() || (cfg.is_spell() && db.flag(&cfg, "SpellsCanExtractImpale")))
             && !db.flag(&cfg, "CannotExtractImpale")
         {
+            // Dreadfist (`critical_hits_cannot_extract_impale`): only non-critical
+            // hits extract Impale stacks.
+            let extract_share = if db.flag(&cfg, "CritCannotExtractImpale") {
+                let crit_chance = hand
+                    .map_or(output.crit_chance, |hand| hand.crit_chance)
+                    .clamp(0.0, 1.0);
+                1.0 - crit_chance
+            } else {
+                1.0
+            };
             let extra = base(db, &cfg, "AdditionalImpalesExtracted").max(0.0);
             // Each full 100% guarantees an extra, with one roll for the remainder.
             let chance = base(db, &cfg, "SurpassingAdditionalImpaleExtractionChance").max(0.0);
-            terms.extracted_per_hit += hit_chance * available.min(1.0 + extra + chance / 100.0);
+            terms.extracted_per_hit +=
+                hit_chance * extract_share * available.min(1.0 + extra + chance / 100.0);
         }
     }
     if inflicted > 0.0 {

@@ -64,6 +64,10 @@ export interface BuildState {
   jewels: JewelInput[];
   /** Exact PoB equipment socket names; undefined only in older saved states. */
   equipmentJewels?: SlotItemInput[];
+  /** Body-tattoo runes from Runic Meridians (`<RuneSlot>`), keyed by slot name; undefined only in older saved states. */
+  tattooRunes?: Record<string, string>;
+  /** Captured beast companion variety ID (`<BeastCompanion id="..."/>`), when present. */
+  beastCompanion?: string | null;
   /** Per-entity annotations (key format in `lib/annotations`); excluded from calculation, embedded into `<Notes>` on share. */
   annotations: Annotations;
   params: CalcParams;

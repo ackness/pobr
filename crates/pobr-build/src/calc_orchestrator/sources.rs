@@ -208,13 +208,15 @@ impl SourceWriter {
             for node in nodes {
                 let source =
                     pobr_rules::ingest::passive::node_source(node.node_id.0, node.ascendancy);
-                for text in &node.modifier_texts {
+                for text in
+                    pobr_rules::ingest::item::join_known_wrapped_modifiers(&node.modifier_texts)
+                {
                     let fate = if node.native.is_some() {
                         LineFate::ReadBy("PoBR native passive stat rule (rules::passive_stats)")
                     } else {
                         LineFate::Parsed
                     };
-                    self.note_line(&source, text, fate);
+                    self.note_line(&source, text.as_ref(), fate);
                 }
             }
         }

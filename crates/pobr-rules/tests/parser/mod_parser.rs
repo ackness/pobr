@@ -3908,17 +3908,25 @@ fn mods23_b_rules_and_thorns_base_parse_cleanly() {
         );
     }
 
-    // Guided Freezing Shrine and Runic Meridians tattoo sockets are recognized as unmodelled.
+    // Guided Freezing Shrine and Runic Meridians tattoo sockets emit their modeled modifiers.
     let shrine = parse_mod("Grants effect of Guided Freezing Shrine").unwrap();
     assert_eq!(shrine.status, ParseStatus::Parsed);
-    assert!(shrine.mods.is_empty());
+    assert!(shrine.mods.iter().any(|m| {
+        m.name.as_str() == "Condition:HasShrineEffect"
+            && m.mod_type == ModType::Flag
+            && m.value == ModValue::Bool(true)
+    }));
     let shrine_meta = shrine.special_meta.as_ref().expect("shrine special_meta");
     assert_eq!(shrine_meta.entry_id, "guided_shrine_effect");
     assert!(!shrine_meta.no_effect);
 
     let sockets = parse_mod("• 2 Body Armour sockets").unwrap();
     assert_eq!(sockets.status, ParseStatus::Parsed);
-    assert!(sockets.mods.is_empty());
+    assert!(sockets.mods.iter().any(|m| {
+        m.name.as_str() == "TattooRuneSocketsBodyArmour"
+            && m.mod_type == ModType::Base
+            && m.value == ModValue::Number(2.0)
+    }));
     let sockets_meta = sockets.special_meta.as_ref().expect("sockets special_meta");
     assert_eq!(sockets_meta.entry_id, "runic_meridians_tattoo_sockets");
     assert!(!sockets_meta.no_effect);

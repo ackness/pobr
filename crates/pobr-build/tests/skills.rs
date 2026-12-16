@@ -233,5 +233,7 @@ mod remnant_pickup;
 
 #[path = "skills/mods23_generic_passives.rs"]
 mod mods23_generic_passives;
+#[path = "skills/mods24_modifiers.rs"]
+mod mods24_modifiers;
 #[path = "skills/native_passive_stats.rs"]
 mod native_passive_stats;

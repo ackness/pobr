@@ -188,12 +188,13 @@ pub fn ingest_passive_nodes_with_ctx(
         }
         let source_id = node_source(node.node_id.0, node.ascendancy);
 
-        for text in &node.modifier_texts {
+        for text in crate::ingest::item::join_known_wrapped_modifiers(&node.modifier_texts) {
+            let text = text.as_ref();
             match ctx.parse(text)?.into_applicable(text) {
                 Ok(mods) => {
                     for modifier in mods {
                         let origin =
-                            ModifierSource::new(source_id.clone()).with_raw_text(text.clone());
+                            ModifierSource::new(source_id.clone()).with_raw_text(text.to_string());
                         ingest.modifiers.push(modifier.with_origin(origin));
                     }
                 }

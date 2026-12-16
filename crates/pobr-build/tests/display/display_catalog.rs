@@ -338,6 +338,7 @@ fn extract_covers_every_computed_catalog_entry() {
             shade_limit: Some(3.0),
             shade_duration: Some(6.0),
             different_companion_allowance: Some(2.0),
+            unique_tamed_beast_limit: Some(1.0),
             ..Default::default()
         },
         ..Default::default()

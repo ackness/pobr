@@ -61,6 +61,12 @@
 - `enemies_from_which_you_extract_impale_life_regeneration_rate_+%_for_8_seconds_per_impale_extracted`（Lasting Anguish）读取 `multiplierImpalesExtractedFromEnemyPast8Seconds`，按层数降低敌人有效生命再生速率。
 - `offerings_cannot_be_damaged_if_created_recently`（Utmost Offering）读取 `conditionSelectedOfferingCreatedRecently`，在选中奉献技能时输出 `OfferingCannotBeDamaged`。
 - `gain_a_power_charge_when_you_consume_an_elemental_infusion` 读取 `infusionsConsumedPerSecond`，将消耗元素灌注获得的暴击球计入 `PowerChargesGeneratedPerSecond`。已收集的元素灌注持续时间取自 `GameConstants.BaseInfusionDurationMs = 20000`（20 秒，与地面残片 `InfusionRemnantBaseDuration = 12000` 区分）并按 `ElementalInfusionDuration` 缩放，保留几率独立输出；拾取额外灌注与异色灌注事件仍标为 `unmodelled`。
+- `Grants Sands of Time`（Quicksand Hourglass，`AscendancySorceress2Notable8`）依据 `BuffDefinitions.{chronomancer_cast_speed,chronomancer_area_of_effect}` 启用 `multiplierSandsOfTimeSkillSpeed` 与 `multiplierSandsOfTimeAreaOfEffect`；因导出数据不含周期振荡峰值与相位，默认 0 且仅按用户输入的百分比施加技能速度与效果范围加成。
+- `Serle's Grit`（`# to # added Physical Thorns damage per Runic Plate`）依据 `RunicTemperingPlayer.runic_tempering_max_runes = 4` 启用 `multiplierRunicPlates`（上限 4），按层数附加物理荆棘伤害。
+- `Keeper of the Arc`（`Alternating every 5 seconds:` / `Take #% less Damage from Hits` / `Take #% less Damage over time`）将三行合并为单条互斥相位词缀，由默认不生效的 `configAlternatingDamageTakenPhase`（`NONE` / `HITS` / `DOT`）分别门控 `DamageTakenWhenHit` 与 `DamageTakenOverTime`，防止两个互斥相位同时生效。
+- `Olrovasara`（`On Hitting an enemy, gains maximum added Lightning damage equal to the enemy's Power for 20 seconds, up to a total of #`）由默认 0 的 `multiplierEnemiesHitPowerPast20Seconds` 驱动武器手部 `LightningMax`，并按词缀捕获上限（如 500）截断。
+- `The Lethal Draw`（弓箭攻击消耗生命药剂充能附加物理伤害）在药剂面板展示单瓶数值（`Killjoy` 下归零），并由默认关闭的 `conditionLethalDrawActive` 可选开关决定是否将最优可用生命药剂的附加物理伤害注入弓箭攻击。
+- `Runic Meridians`（`enable_chakras`）解析 `<RuneSlot>` 并在启用纹身符文与对应槽位容量上限内，仅注入 `kind == "Rune"` 的护甲符文词缀（按 `limit` / `limit_id` 与已装备护甲共享上限，并按 `gains_all_bonded` 结算 `Bonded:` 行）。`Way of the Stonefist`（`ascendancy_hand_wraps`）在装备手套尚非 `Fists of Stone` / `Runeforged Fists of Stone` 时转换其基底为 `Fists of Stone` 并注入 `Mod[17408]` 基底隐式（每 2 级 +3 闪避、+1 能量护盾）；任意显式词缀到 `HandWraps*` 的改写表在导出数据中缺失，故第二行显式转化保持 `unmodelled`。
 
 ### 伙伴和幽影
 
@@ -76,7 +82,7 @@ Perfect Crime（1226）令最近一只幽影分担 20% 的击中伤害。`neares
 
 ### 识别但没有事件模型的词条
 
-当前 `special_mods.json` 已识别多类事件词条，并标为 `batch: "unmodelled"`：元素灌注拾取衍生、Seal 获得、Puppet Master、Volatility 获得／爆炸延迟、尸体消耗、咒符使用、充能球随机直满与消耗回复、怒气保留／流失时序、法术命中 Hinder 几率／时长、招架时状态、普通 Slam 余震附加、分叉额外投射物、连接召唤物继承稀有怪词缀以及 Vestige of Darkness 的 Bodach 显形（缺少运行时技能与区域伤害数据且间隔随机）等。
+当前 `special_mods.json` 已识别多类事件与纯随机词条，并标为 `batch: "unmodelled"`：元素灌注拾取衍生、Seal 获得、Puppet Master、Volatility 获得／爆炸延迟、尸体消耗、咒符使用、充能球随机直满、怒气保留／流失时序、法术命中 Hinder 几率／时长、招架时状态、普通 Slam 余震附加、分叉额外投射物、连接召唤物继承稀有怪词缀、Headhunter 击杀稀有怪夺取词缀、The Hammer of Faith 随机非伤害神龛、The Natural Order 随机阿兹莫里之灵附身、Way of the Stonefist 显式词缀改写表缺失、Vestige of Darkness 的 Bodach 显形、Double Vision 交替装填触发、Keeper of the Arc 5 秒交替时序以及 Olrovasara 20 秒累计敌人威力值等。
 
 识别后它们可离开“无法解析”列表，但仍留在逐行台账和缺口队列。下文某个显式事件视图已支持，不代表整个事件家族都已实现；例如 Volatility 恢复视图不模拟获层过程。也不能因为静态计算暂时不需要，就把它们改成 `no_effect` / S0。
 

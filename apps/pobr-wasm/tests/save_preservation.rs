@@ -30,7 +30,7 @@ fn materialized(decoded: &Value) -> Value {
             group
         })
         .collect();
-    json!({
+    let mut request = json!({
         "character": decoded["character"],
         "tree_version": decoded["tree"]["tree_version"],
         "allocated_nodes": decoded["tree"]["allocated_nodes"],
@@ -42,13 +42,21 @@ fn materialized(decoded: &Value) -> Value {
         "limbs": decoded["items"]["limbs"],
         "jewels": decoded["items"]["socket_jewels"],
         "equipment_jewels": decoded["items"]["equipment_jewels"],
+        "tattoo_runes": decoded["items"]
+            .get("tattoo_runes")
+            .cloned()
+            .unwrap_or_else(|| json!({})),
         "weapon_swap": decoded["weapon_swap"],
         "main_socket_group": decoded["main_socket_group"],
         "config_inputs": decoded["config_inputs"],
         "custom_modifier_blocks": decoded["custom_modifier_blocks"],
         "party": decoded["party"],
         "breakdowns": [],
-    })
+    });
+    if let Some(beast) = decoded.get("beast_companion") {
+        request["beast_companion"] = beast.clone();
+    }
+    request
 }
 
 fn assert_roundtrip(request: &Value) -> Value {
@@ -602,5 +610,77 @@ fn timeless_socket_choices_survive_export_reopen_and_clear() {
                 .unwrap()
                 .contains(&json!(node))
         );
+    }
+}
+
+#[test]
+fn tattoo_runes_and_beast_companion_survive_materialization_and_save() {
+    init();
+    let code = current_builds::code("pobb-2026-12-16-monk-martial-artist-rend-9640f6bf5a02");
+    let decoded = decode(&code);
+    let runes = decoded["items"]["tattoo_runes"].as_object().unwrap();
+    assert!(!runes.is_empty());
+    let original = materialized(&decoded);
+    assert_eq!(
+        calculate(&original),
+        calculate(&json!({
+            "pob_code": code,
+            "full_dps": original["full_dps"],
+            "breakdowns": []
+        }))
+    );
+    for with_base in [false, true] {
+        let mut request = original.clone();
+        if with_base {
+            request["base_code"] = json!(code);
+        }
+        let reopened = assert_roundtrip(&request);
+        assert_eq!(
+            reopened["items"]["tattoo_runes"],
+            decoded["items"]["tattoo_runes"]
+        );
+        request["tattoo_runes"] = json!({});
+        assert!(
+            assert_roundtrip(&request)["items"]
+                .get("tattoo_runes")
+                .is_none()
+        );
+        assert_ne!(calculate(&request)["stats"], calculate(&original)["stats"]);
+    }
+
+    let beast_code = pobr_build::encode_pob_code(
+        r#"<PathOfBuilding2>
+<Build level="85" className="Huntress" ascendClassName="Amazon" mainSocketGroup="1">
+  <BeastCompanion id="Metadata/Monsters/Quadrilla/QuadrillaBossMinion1"/>
+</Build>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes=""/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+  <Gem skillId="SummonBeastPlayer" level="20" enabled="true"/>
+</Skill></SkillSet></Skills>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let beast_decoded = decode(&beast_code);
+    assert_eq!(
+        beast_decoded["beast_companion"],
+        json!("Metadata/Monsters/Quadrilla/QuadrillaBossMinion1")
+    );
+    let beast_req = materialized(&beast_decoded);
+    assert_eq!(
+        calculate(&beast_req),
+        calculate(&json!({"pob_code": beast_code, "full_dps": false, "breakdowns": []}))
+    );
+    for with_base in [false, true] {
+        let mut request = beast_req.clone();
+        if with_base {
+            request["base_code"] = json!(beast_code);
+        }
+        let reopened = assert_roundtrip(&request);
+        assert_eq!(
+            reopened["beast_companion"],
+            beast_decoded["beast_companion"]
+        );
+        request["beast_companion"] = json!("");
+        assert!(assert_roundtrip(&request).get("beast_companion").is_none());
     }
 }

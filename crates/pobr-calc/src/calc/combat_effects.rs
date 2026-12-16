@@ -38,6 +38,53 @@ pub struct CombatEffects {
     pub decay_transferred_on_kill: f64,
     pub offering_life: f64,
     pub offering_cannot_be_damaged: bool,
+    pub hit_thorns_chance: f64,
+    pub hit_thorns_average_damage: f64,
+    pub decimating_strike_active: bool,
+}
+
+/// Non-critical average Thorns hit damage before enemy mitigation, shared by
+/// standalone Thorns event previews and hit-triggered Thorns chances.
+pub fn thorns_average_hit(db: &ModDb, cfg: &CalcConfig) -> Option<f64> {
+    let mut thorns_cfg = cfg.clone().with_flags(ModFlags::THORNS);
+    let average = [
+        DamageType::Physical,
+        DamageType::Fire,
+        DamageType::Cold,
+        DamageType::Lightning,
+        DamageType::Chaos,
+    ]
+    .into_iter()
+    .filter_map(|damage_type| {
+        thorns_cfg.damage_type = Some(damage_type);
+        let prefix = damage_type.as_str();
+        let typed_damage = format!("{prefix}Damage");
+        // Mods.datc64's thorns_minimum/maximum_base_*_damage supply
+        // the event's range. Text ranges use the DamageMin/Max
+        // names; skill stat maps also use the shorter Min/Max.
+        let range_end = |end| {
+            db.sum_where(
+                ModType::Base,
+                &thorns_cfg,
+                &[format!("{prefix}{end}"), format!("{typed_damage}{end}")],
+                |modifier| modifier.flags.intersects(ModFlags::THORNS),
+            )
+        };
+        let base = f64::midpoint(range_end("Min"), range_end("Max"));
+        if base <= 0.0 {
+            return None;
+        }
+        let names = ["Damage", typed_damage.as_str(), "ElementalDamage"];
+        let names = if damage_type.is_elemental() {
+            &names[..]
+        } else {
+            &names[..2]
+        };
+        let inc = db.sum_by_name(ModType::Inc, &thorns_cfg, names);
+        Some((base * (1.0 + inc / 100.0) * db.more_by_name(&thorns_cfg, names)).max(0.0))
+    })
+    .reduce(|total, damage| total + damage);
+    average.filter(|damage| damage.is_finite())
 }
 
 fn factor(db: &ModDb, cfg: &CalcConfig, names: &[&str]) -> f64 {
@@ -605,6 +652,23 @@ pub(super) fn calculate(env: &mut Env) {
     if db.flag(cfg, "ShareHitLifeLeechWithAllies") {
         effects.ally_shared_life_leech_rate = out.life_leech_gain_rate;
     }
+    let hit_thorns_chance = db
+        .sum_by_name(ModType::Base, cfg, &["HitThornsChance"])
+        .clamp(0.0, 100.0);
+    effects.hit_thorns_chance = hit_thorns_chance;
+    if hit_thorns_chance > 0.0
+        && let Some(thorns_hit) = thorns_average_hit(db, cfg)
+    {
+        effects.hit_thorns_average_damage = super::round(thorns_hit * hit_thorns_chance / 100.0);
+    }
+    // Decimating Strike (Aerisvane's Wings / Judge, Jury, and Executioner):
+    // triggers before a Hit deals damage against a Full Life enemy. The random
+    // 5-30% removal band is absent from GameConstants, so report only the
+    // deterministic eligibility state without inventing a percentage.
+    let has_decimating_strike = db.flag(cfg, "DecimatingStrike");
+    effects.decimating_strike_active = has_decimating_strike
+        && cfg.flags.intersects(ModFlags::HIT)
+        && (cfg.condition("EnemyFullLife") || db.flag(cfg, "Condition:EnemyFullLife"));
     enemy_recovery(env, &mut effects);
     if cfg.mode_effective {
         secondary_targets(env, &mut effects);

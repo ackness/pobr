@@ -516,6 +516,13 @@ pub struct Build {
     /// The Transcendent limbs, by slot: a set of their own beside the
     /// equipment. Their lines are global modifiers, attributed to the slot.
     pub limbs: BTreeMap<LimbSlot, Item>,
+    /// Tattooed Rune slots from Runic Meridians (`<RuneSlot slotName="..." runeName="..."/>`
+    /// in the active `<ItemSet>`), excluding empty/`"None"` entries.
+    #[serde(default)]
+    pub tattoo_runes: BTreeMap<String, String>,
+    /// Captured beast companion monster variety id (`<BeastCompanion id="..."/>`).
+    #[serde(default)]
+    pub beast_companion: Option<String>,
     /// The weapon set in use; its weapons are the ones in `items`. Modifiers
     /// "while using Weapon Set 1/2/3" apply to it.
     pub weapon_set: WeaponSet,
@@ -727,6 +734,10 @@ impl pobr_rules::skill_env::EquipmentView for Build {
 
     fn player_level(&self) -> u32 {
         self.character.level
+    }
+
+    fn beast_companion(&self) -> Option<&str> {
+        self.beast_companion.as_deref()
     }
 }
 

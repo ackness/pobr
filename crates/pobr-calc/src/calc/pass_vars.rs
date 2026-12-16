@@ -132,6 +132,10 @@ define_pass_registry! {
         // Exposed to the Inferno grants ailment_duration_+%_vs_exposed
         // against enemies with an applied Exposure.
         EnemyHasExposure => "EnemyHasExposure",
+        // Guiding Palm of the Eye/Heart/Mind (`unqiue_guiding_palm_shrine_*`).
+        HasShrineEffect => "HasShrineEffect",
+        // Quicksand Hourglass (`AscendancySorceress2Notable8`, Sands of Time).
+        HasSandsOfTime => "HasSandsOfTime",
     }
 }
 

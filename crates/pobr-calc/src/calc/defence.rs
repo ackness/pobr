@@ -918,8 +918,26 @@ pub fn calc_es_recharge(
         };
     }
 
-    // Recharge rate: base 750%/min, scaled by EnergyShieldRecharge INC/MORE.
-    let rate_inc = db.sum_by_name(ModType::Inc, cfg, es_recharge_increase_names(db, cfg));
+    // Recharge rate: base 750%/min, scaled by EnergyShieldRecharge INC/MORE
+    // plus any transferred INC pools (MovementSpeed, ManaRegen/ManaRegenRate),
+    // deduplicating combined-line sources that already apply directly.
+    let names = es_recharge_increase_names(db, cfg);
+    let rate_inc = if names.len() == 1 {
+        db.sum_by_name(ModType::Inc, cfg, names)
+    } else {
+        let direct: Vec<&crate::Modifier> = db
+            .evaluate_names_by_name(cfg, &["EnergyShieldRecharge"])
+            .into_iter()
+            .filter(|row| row.active && row.modifier.mod_type == ModType::Inc)
+            .map(|row| row.modifier)
+            .collect();
+        db.sum_where(ModType::Inc, cfg, names, |modifier| {
+            modifier.name.as_str() == "EnergyShieldRecharge"
+                || !direct.iter().any(|existing| {
+                    super::survivability::same_regen_modifier_source(modifier, existing, None)
+                })
+        })
+    };
     let rate_more = db.more_by_name(cfg, &["EnergyShieldRecharge"]);
     let rate_per_min =
         (ES_RECHARGE_RATE_PER_MINUTE_BASE * (1.0 + rate_inc / 100.0) * rate_more).max(0.0);
@@ -952,14 +970,23 @@ pub fn calc_es_recharge(
     }
 }
 
-/// `increases_and_reductions_to_move_speed_apply_to_es_recharge_rate`
-/// shares only MovementSpeed INC, with the original modifier conditions.
+/// `increases_and_reductions_to_move_speed_apply_to_es_recharge_rate` and
+/// `additive_modifiers_to_mana_regeneration_also_apply_to_energy_shield_recharge_rate`
+/// (Waveshaper) share only INC modifiers, with their original conditions.
 /// Movement penalties, action speed and the source's BASE/MORE are separate.
 pub fn es_recharge_increase_names(db: &ModDb, cfg: &CalcConfig) -> &'static [&'static str] {
-    if db.flag(cfg, "MovementSpeedAppliesToEnergyShieldRecharge") {
-        &["EnergyShieldRecharge", "MovementSpeed"]
-    } else {
-        &["EnergyShieldRecharge"]
+    let move_speed = db.flag(cfg, "MovementSpeedAppliesToEnergyShieldRecharge");
+    let mana_regen = db.flag(cfg, "ManaRegenAppliesToEnergyShieldRecharge");
+    match (move_speed, mana_regen) {
+        (true, true) => &[
+            "EnergyShieldRecharge",
+            "MovementSpeed",
+            "ManaRegen",
+            "ManaRegenRate",
+        ],
+        (true, false) => &["EnergyShieldRecharge", "MovementSpeed"],
+        (false, true) => &["EnergyShieldRecharge", "ManaRegen", "ManaRegenRate"],
+        (false, false) => &["EnergyShieldRecharge"],
     }
 }
 

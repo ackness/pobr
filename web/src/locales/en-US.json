@@ -3208,7 +3208,11 @@
     "SecondaryIncreasedCritBonus": "Secondary pass: increased critical damage bonus (%)",
     "SecondaryMoreCritBonus": "Secondary pass: more critical damage bonus multiplier",
     "SecondaryCritBonusOverride": "Secondary pass: critical damage bonus override (%)",
-    "MainMinionDPS": "Minion hit DPS (one minion)"
+    "MainMinionDPS": "Minion hit DPS (one minion)",
+    "UniqueTamedBeastLimit": "Unique Tamed Beast limit",
+    "UtilityFieldEffectNotRemovedAtFullLife": "Effect not removed at full unreserved Life",
+    "UtilityFieldBowAttackLifeFlaskChargesConsumed": "Life Flask charges consumed per Bow Attack",
+    "UtilityFieldBowAttackAddedPhysicalDamage": "Added Physical damage per Bow Attack"
   },
   "support": {
     "title": "Recommend supports",
@@ -4052,7 +4056,27 @@
     "StoredUses": "Stored Uses",
     "FiringRate": "Firing Rate",
     "ReloadTime": "Reload Time (s)",
-    "ProjectileSpeedMod": "Projectile Speed Multiplier"
+    "ProjectileSpeedMod": "Projectile Speed Multiplier",
+    "UniqueTamedBeastLimit": "Unique Tamed Beast limit",
+    "HasShrineEffect": "Shrine effect active",
+    "EnduranceChargeConsumeLifeRecovery": "Life recovered per Endurance Charge consumed",
+    "PowerChargeConsumeManaRecovery": "Mana recovered per Power Charge consumed",
+    "AvoidDeathFromHitsChance": "Chance to avoid death from Hits",
+    "CrossbowNotConsumeAmmoChance": "Chance to not expend Crossbow Ammunition",
+    "WarcryExplodeCorpsePercent": "Warcry corpse explosion Life (%)",
+    "CritKillExplodeLifePercent": "Critical-kill explosion Life (%)",
+    "IntimidateOnHitChance": "Chance to Intimidate on Hit",
+    "IntimidateOnHitMagnitude": "On-hit Intimidate magnitude",
+    "BlockCorruptedBloodDPS": "Corrupted Blood DPS on Block",
+    "BlockCorruptedBloodDuration": "Corrupted Blood duration on Block",
+    "LifeLeechCanOverflow": "Life Leech can overflow maximum Life",
+    "PeriodicRegenBurstLifeRecovery": "Periodic regeneration burst Life recovery",
+    "PeriodicRegenBurstInterval": "Periodic regeneration burst interval",
+    "HitThornsChance": "Chance to deal Thorns Damage on Hit",
+    "HitThornsAverageDamage": "Expected Thorns Damage per Hit",
+    "DecimatingStrikeActive": "Decimating Strike active",
+    "PowerChargeOnCritChance": "Chance to gain a Power Charge on Critical Hit",
+    "FragileRegrowthPerSecond": "Fragile Regrowth gained per second"
   },
   "statSection": {
     "includedSkills": "Included skills",
@@ -4289,7 +4313,13 @@
     "remnantPickupMissingMana": "Optional player Mana deficit immediately before a pickup. Caps Arcane Remnants recovery; zero prevents recovery. When unset, output is the potential recoverable amount from maximum Mana. Full Mana prevents recovery. No Mana spending or pickup timing is inferred.",
     "remnantPickupsPerSecond": "Explicit player pickup frequency, regardless of creator. Arcane Remnants recovers Mana once per collection. Unset or zero gives no recovery rate. Recovery is potential and assumes the specified missing Mana before each pickup; it is not regeneration or sustain.",
     "volatilityExplosionQuantity": "Explicit whole-number quantity on you that explodes in one eligible event; unset or zero is off. Capped by the game maximum (200 by default, or 30 with Controlled Chaos). Expected restoration is this quantity times your refresh chance. This snapshot does not grant stacks, apply Volatile Power or calculate damage.",
-    "volatilityExplosionsPerSecond": "Optional explicit rate of eligible explosions with the configured quantity. Unset or zero gives no per-second estimate. The resetting four-second timer and attack speed do not establish this rate. Regained stacks do not schedule further explosions; no recursive chain or average uptime is assumed."
+    "volatilityExplosionsPerSecond": "Optional explicit rate of eligible explosions with the configured quantity. Unset or zero gives no per-second estimate. The resetting four-second timer and attack speed do not establish this rate. Regained stacks do not schedule further explosions; no recursive chain or average uptime is assumed.",
+    "multiplierSandsOfTimeSkillSpeed": "Enter your current Sands of Time Skill Speed percentage (BuffDefinitions.chronomancer_cast_speed). Oscillating peak values and cycle phase are not exported in game data.",
+    "multiplierSandsOfTimeAreaOfEffect": "Enter your current Sands of Time Area of Effect percentage (BuffDefinitions.chronomancer_area_of_effect). Oscillating peak values and cycle phase are not exported in game data.",
+    "multiplierRunicPlates": "Number of active Runic Plates from Runic Tempering (up to 4, RunicTemperingPlayer.runic_tempering_max_runes).",
+    "configAlternatingDamageTakenPhase": "Select the active 5-second alternating phase (Keeper of the Arc): none by default, Damage from Hits, or Damage over Time.",
+    "multiplierEnemiesHitPowerPast20Seconds": "Total Monster Power of enemies hit in the past 20 seconds, capped by the weapon's maximum added Lightning damage (e.g. 500 on Olrovasara).",
+    "conditionLethalDrawActive": "Apply added Physical damage from an equipped usable Life Flask's recovery amount to Bow Attacks (The Lethal Draw). Off by default because flask charge sustainability depends on combat."
   },
   "language": {
     "name": "English"

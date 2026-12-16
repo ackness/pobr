@@ -381,6 +381,14 @@ pub struct CalculateBuildRequest {
     /// Equipment-socket jewels, by exact PoB ItemSet slot name. An explicit
     /// empty list clears these; omission retains imported equipment jewels.
     pub equipment_jewels: Option<Vec<SlotItemInput>>,
+    /// Body-tattoo runes from Runic Meridians (`<RuneSlot slotName="..." runeName="..."/>`),
+    /// keyed by slot name. An explicit empty map clears them; omission retains imported runes.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BTreeMap<String, String>>"))]
+    pub tattoo_runes: Option<BTreeMap<String, String>>,
+    /// Captured beast companion monster variety id (`<BeastCompanion id="..."/>`).
+    /// Omission retains an imported companion; an empty string clears it.
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
+    pub beast_companion: Option<String>,
     /// The main-socket-group override (0-based, used for switching the main skill on the Skills page).
     pub main_socket_group: Option<usize>,
     /// The effective-DPS basis (defaults to true, matching PoB2's main panel basis).
@@ -449,6 +457,23 @@ pub fn validate_equipment_jewels(jewels: &[SlotItemInput]) -> Result<(), ApiErro
         }
     }
     Ok(())
+}
+
+pub(super) fn normalize_tattoo_runes(runes: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    runes
+        .iter()
+        .filter_map(|(slot, rune)| {
+            let slot = slot.trim();
+            let rune = rune.trim();
+            (!slot.is_empty() && !rune.is_empty() && !rune.eq_ignore_ascii_case("None"))
+                .then(|| (slot.to_string(), rune.to_string()))
+        })
+        .collect()
+}
+
+pub(super) fn normalize_beast_companion(id: &str) -> Option<String> {
+    let trimmed = id.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 fn parse_enemy_tier(s: &str) -> Result<EnemyTier, String> {
@@ -735,6 +760,12 @@ pub fn apply_build_overrides_with_parser(
                 }),
             }
         }
+    }
+    if let Some(tattoo_runes) = &req.tattoo_runes {
+        build.tattoo_runes = normalize_tattoo_runes(tattoo_runes);
+    }
+    if let Some(beast) = &req.beast_companion {
+        build.beast_companion = normalize_beast_companion(beast);
     }
     if let Some(jewels) = &req.jewels {
         // Explicit allocations can be resolved now. Item-granted sockets are
@@ -1353,6 +1384,127 @@ Changeling Talisman</Item>
                 .get("third_exclusive_nodes")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn tattoo_runes_and_beast_companion_roundtrip_through_structured_requests_and_xml() {
+        let code = crate::encode_pob_code(
+            r#"<PathOfBuilding2>
+<Build level="85" className="Monk" ascendClassName="Martial Artist">
+  <BeastCompanion id="Metadata/Monsters/Quadrilla/QuadrillaBossMinion1"/>
+</Build>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="100"/></Tree>
+<Items activeItemSet="1">
+  <ItemSet id="1">
+    <RuneSlot slotName="Body Armour 1" runeName="Greater Glacial Rune"/>
+    <RuneSlot slotName="Gloves 1" runeName="Greater Desert Rune"/>
+    <RuneSlot slotName="Helmet 1" runeName="None"/>
+  </ItemSet>
+  <ItemSet id="2">
+    <RuneSlot slotName="Boots 1" runeName="Greater Storm Rune"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#,
+        )
+        .unwrap();
+        let decode = |code: &str| -> Value {
+            serde_json::from_str(&decode_build_json(code).unwrap()).unwrap()
+        };
+        let decoded = decode(&code);
+        assert_eq!(
+            decoded["items"]["tattoo_runes"],
+            json!({
+                "Body Armour 1": "Greater Glacial Rune",
+                "Gloves 1": "Greater Desert Rune",
+            })
+        );
+        assert_eq!(
+            decoded["beast_companion"],
+            json!("Metadata/Monsters/Quadrilla/QuadrillaBossMinion1")
+        );
+
+        let data = crate::synthetic_build_data();
+        let game = crate::synthetic_game();
+        let request = json!({
+            "pob_code": code,
+            "base_code": code,
+            "character": {"class_name": "Monk", "level": 85},
+            "tree_version": "1_0",
+            "allocated_nodes": [100],
+        });
+        let build_from_request = |request: &Value| {
+            let req = serde_json::from_value(request.clone()).unwrap();
+            let mut build = parse_build_from_request(&req).unwrap();
+            apply_request_overrides_with(&mut build, &req, &data, str::to_owned).unwrap();
+            build
+        };
+        let export = |request: &Value| {
+            encode_build_json(
+                &request.to_string(),
+                || Ok(&data),
+                || Ok(&game),
+                str::to_owned,
+            )
+            .unwrap()
+        };
+
+        let inherited = build_from_request(&request);
+        assert_eq!(inherited.tattoo_runes.len(), 2);
+        assert_eq!(
+            inherited.beast_companion.as_deref(),
+            Some("Metadata/Monsters/Quadrilla/QuadrillaBossMinion1")
+        );
+
+        let mut edited = request.clone();
+        edited["tattoo_runes"] = json!({"Boots 1": "Greater Storm Rune", "Helmet 1": "None"});
+        edited["beast_companion"] = json!("Metadata/Monsters/Bear/BearBossMinion1");
+        let replaced = build_from_request(&edited);
+        assert_eq!(
+            replaced.tattoo_runes,
+            [("Boots 1".to_string(), "Greater Storm Rune".to_string())].into()
+        );
+        assert_eq!(
+            replaced.beast_companion.as_deref(),
+            Some("Metadata/Monsters/Bear/BearBossMinion1")
+        );
+        assert!(!crate::snapshot::same_build(&inherited, &replaced));
+
+        let mut cleared = request.clone();
+        cleared["tattoo_runes"] = json!({});
+        cleared["beast_companion"] = json!("");
+        let cleared_build = build_from_request(&cleared);
+        assert!(cleared_build.tattoo_runes.is_empty());
+        assert!(cleared_build.beast_companion.is_none());
+
+        for (req, expected_runes, expected_beast) in [
+            (
+                &request,
+                Some(json!({
+                    "Body Armour 1": "Greater Glacial Rune",
+                    "Gloves 1": "Greater Desert Rune",
+                })),
+                Some(json!("Metadata/Monsters/Quadrilla/QuadrillaBossMinion1")),
+            ),
+            (
+                &edited,
+                Some(json!({"Boots 1": "Greater Storm Rune"})),
+                Some(json!("Metadata/Monsters/Bear/BearBossMinion1")),
+            ),
+            (&cleared, None, None),
+        ] {
+            for with_base in [false, true] {
+                let mut payload = req.clone();
+                if !with_base {
+                    payload.as_object_mut().unwrap().remove("base_code");
+                }
+                let reopened = decode(&export(&payload));
+                assert_eq!(
+                    reopened["items"].get("tattoo_runes"),
+                    expected_runes.as_ref()
+                );
+                assert_eq!(reopened.get("beast_companion"), expected_beast.as_ref());
+            }
+        }
     }
 
     #[test]

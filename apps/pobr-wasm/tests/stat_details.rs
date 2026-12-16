@@ -265,6 +265,7 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
 Ultimate Life Flask
 Implicits: 0
+Effect is not removed when Unreserved Life is Filled
 </Item><Item id="2">Rarity: NORMAL
 Ultimate Mana Flask
 Implicits: 0
@@ -273,6 +274,7 @@ Gnashing Sash
 Wide Belt
 Implicits: 0
 Life Recovery from Flasks can Overflow Maximum Life
+Bow Attacks consume 20% of your maximum Life Flask Charges if possible to deal added Physical damage equal to 5% of Flask's Life Recovery amount
 </Item><ItemSet id="1"><Slot name="Flask 1" itemId="{first}"/>
 <Slot name="Flask 2" itemId="{second}"/><Slot name="Belt" itemId="3"/>
 </ItemSet></Items></PathOfBuilding2>"#

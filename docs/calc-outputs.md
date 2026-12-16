@@ -199,7 +199,10 @@ Reverie 禁止生命药剂使用时 `Uses` 为零，单瓶恢复属性仍保留�
 `Charm<N>LifeRecoveryOnUse` / `ManaRecoveryOnUse` 包含 Arakaali's Gift 按装备药剂算出的咒符单次回复。
 `Charm<N>FrenzyChargesOnUse` 表示可用咒符一次使用授予的狂怒球数，未扣除角色已达上限的部分。
 该数值与咒符的充能次数分开计算，不改变配置中的当前球数。
-`Flask<N>LifeRecoveryCanOverflow` 表示生命药剂可让生命溢出。`Flask<N>GuardOnUse` /
+`Flask<N>LifeRecoveryCanOverflow` 表示生命药剂可让生命溢出，`Flask<N>EffectNotRemovedAtFullLife`
+表示未保留生命回满时不移除生命药剂效果。`Flask<N>BowAttackLifeFlaskChargesConsumed` 与
+`Flask<N>BowAttackAddedPhysicalDamage` 表示 The Lethal Draw 弓类攻击消耗最大生命药剂充能比例与按装备生命药剂回复量换算的附加物理伤害。
+`Flask<N>GuardOnUse` /
 `GuardOnUseDuration` 是药剂单次使用可获得的 Guard 与名义持续时间。
 
 分组侧栏明细覆盖全部字段。NumberOfDamagingHits／NumberOfMitigatedHits 为 none，尚无耗尽模拟迭代轨迹。
@@ -224,8 +227,8 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 | `SelfBlindChanceOnHit`、`SelfIgniteChanceOnHit` | 分别以每次命中施加致盲或点燃的几率计算反施给自己的几率，检查双方免疫（点燃并计入自身点燃回避）。当前是否被致盲或点燃仍读取配置。 |
 | `RageOnIgniteHit`、`RageOnLifeFlaskUse`、`RageOnSpellHit`、`EventRagePerSecond`、`InherentRageLossRate`、`InherentRageLossDelay`、`MaxRageOnHitChance`、`AllyRageRegen` | 怒火单次生成量（含德鲁伊之力 `BuffTemplates.DruidicProwess` / `BuffDefinitions.druidic_prowess` 提供的法术击中获怒）、配置事件速率对应的总生成量、固有怒火损耗速率（取自 `GameConstants.BaseRageLossPerMinute = 300` 即每秒 5 点，受 `InherentRageLoss` 缩放与免除标记控制）与延迟（取自 `GameConstants.BaseRageLossDelayMs = 4000` 即 4 秒）、每次得怒直接满怒的几率、在场友方每秒再生量。详见[资源生成与当前状态](mechanics/snapshots.md#资源生成与当前状态)。 |
 | `GloryPerTwoSeconds` | 所选技能需要荣耀时，经生成倍率修正后的每两秒固定生成量。 |
-| `PowerChargeOnHitChance`、`PowerChargeOnInfusionConsumption`、`{Power,Frenzy,Endurance}ChargesGeneratedPerSecond`、`Ally{Endurance,Frenzy,Power}ChargeOnHitChance` | 成功击中获得暴击球的几率、消耗元素灌注时获得的暴击球数（配合 `infusionsConsumedPerSecond` 计入每秒总生成量）、各类球每秒总生成量，以及击中时赋予在场友军对应充能球的几率。 |
-| `MaximumDarkness`、`DarknessRegen`、`Killstreak`、`ReapersTouch` | 最大黑暗值（取自 `GameConstants.BaseMaximumDarkness = 30`，旧 Chayula 的 `Base Maximum Darkness is 100` 经 `PlayerHasDarkness` 改写基础值，叠加固定与比例修正）、每秒基础黑暗再生量和已配置的当前层数。 |
+| `PowerChargeOnHitChance`、`PowerChargeOnCritChance`、`PowerChargeOnInfusionConsumption`、`{Power,Frenzy,Endurance}ChargesGeneratedPerSecond`、`Ally{Endurance,Frenzy,Power}ChargeOnHitChance` | 成功击中或暴击获得暴击球的几率、消耗元素灌注时获得的暴击球数（配合 `infusionsConsumedPerSecond` 计入每秒总生成量）、各类球每秒总生成量，以及击中时赋予在场友军对应充能球的几率。 |
+| `MaximumDarkness`、`DarknessRegen`、`FragileRegrowthPerSecond`、`Killstreak`、`ReapersTouch` | 最大黑暗值（取自 `GameConstants.BaseMaximumDarkness = 30`，旧 Chayula 的 `Base Maximum Darkness is 100` 经 `PlayerHasDarkness` 改写基础值，叠加固定与比例修正）、每秒基础黑暗再生量、每秒脆弱重生获取速率（Dustbloom；持有层数仍由 `multiplierFragileRegrowth` 控制）和已配置的当前层数。 |
 | `ElementalInfusionDuration`、`InfusionPreservationChance` | 已收集的元素灌注持续时间（取自 `GameConstants.BaseInfusionDurationMs = 20000` 即 20 秒，与地面残片 `InfusionRemnantBaseDuration = 12000` 区分，受 `ElementalInfusionDuration` 缩放）与技能消耗元素灌注时不移除该灌注的几率（0–100%）。 |
 | `NeurotoxinBuildupPerSpectralImpale` | 提取幽魂穿刺的混沌范围爆炸可造成的神经毒素单次累积比例，直接读取 `GameConstants.NeurotoxinMultiplier = 80`、`MinNeurotoxinPercentAppliedPerHit = 1`（低于 1% 按 0 计）与 `MaxNeurotoxinPercentAppliedPerHitVsUnique = 20`（对传奇目标封顶 20%，其余封顶 100%）。客户端 `KeywordPopups.Neurotoxin` 文本写作每 5% 异常阈值 1%（`* 20`），存在 4 倍分歧；此处优先采用数值表 `GameConstants`（与 `IgniteChanceMultiplier = 20` / `ShockChanceMultiplier = 25` 同口径），尚未游戏内实测。勾选 `conditionEnemyParalysedByNeurotoxin` 后按 `BuffDefinitions.paralysed` 与 `GameConstants.BaseParalysisIncreasedChaosDamageTaken = 20` 同时置敌方 `EnemyImmobilised` / `Condition:Immobilised` 并提高 20% 混沌承伤。 |
 | `RageOnLifeFlaskExpiry` | 使用角色最终力量判断门槛，显示一次生命药剂效果结束时可获得的怒火。不会设置当前怒火。 |
@@ -238,6 +241,9 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 | `CrushingBlowPrimedThreshold`、`CrushingBlowHeavyStuns` | 合格击中技能的预备重度晕眩阈值（普通 40%／魔法 50%／稀有 60%／传奇 70%）；敌人击中前累积达到阈值且未重度晕眩时设置 `AlwaysHeavyStunning` 并保证重度晕眩。 |
 | `TotemCannotDie`、`BloodLossKillingBlowLifeLeech`、`BloodLossKillingBlowLifeLeechRate`、`AllySharedLifeLeechGainRate`、`CompanionReviveTime`、`MinionRevivalSpeedModifier`、`PurifyOnKillingBlowChance`、`PurifyExplosionBaseDamage`、`OfferingLife`、`OfferingCannotBeDamaged` | 近期召唤图腾免死标志；最后一击按配置敌人失血量计算独立生命偷取实例与速率；Corona of the Red Sun 与在场友军共享的击中生命偷取速率；伙伴复活时间（15 秒基础，通用与纯伙伴复活速度缩放）与常驻可复活召唤生物复活速度修正（由 `granted_effect_stat_sets` 的 `is_resummoning_minion` 识别，排除 `RagingSpirits`/`RavenousSwarm`/`AzmerianSwarm` 等非复活精魂保留增益；因客户端表无机器可读基础复活秒数且 `KeywordPopups.RevivingMinions` 写 8 秒而 1.0.0 外部日志写 7.5 秒，不硬编码基础秒数而输出确定的复活速度百分比修正）；武器本地净化灵柩几率与 10% 灵柩最大生命基础闪电爆炸伤害（`GameConstants.PurifiedCorpseExplodeLifePercent`）；奉献尖刺最大生命（`BoneOffering` 35%、`Pain/SoulOffering` 18% × 对应等级 `AllyLife`，受奉献与通用召唤物最大生命缩放）与近期创造奉献免伤标志（`conditionSelectedOfferingCreatedRecently`）。 |
 | `Flask<N>CompanionLifeRecoveryOnLowLife`、`Flask<N>CompanionLifeFlaskChargesOnLowLife` | Emergency Aid 下可受伤伙伴触发低血事件时使用装备生命药剂的单次恢复与消耗充能。 |
+| `UniqueTamedBeastLimit`、`HasShrineEffect`、`HitThornsChance`、`HitThornsAverageDamage`、`DecimatingStrikeActive` | The Natural Order 授予的传奇驯服野兽上限（并支持 `<BeastCompanion>` 缺省回退）；Guiding Palm 固定神龛生效标志（依据 `BuffTemplates.unqiue_guiding_palm_shrine_*` 仅提供 `has_shrine_effect=1`，25% 额外元素伤已在装备显式行；`GTShrine*Player` 缺少等级伤害与冷却表故不估算脉冲 DPS）；Prized Pain 等击中触发荆棘几率与单次击中期望减伤前荆棘伤害；Decimating Strike 在满血敌人击中时的确定性生效标志（客户端数值表不含 5%–30% 随机扣除区间，不硬编码随机值）。 |
+| `EnduranceChargeConsumeLifeRecovery`、`PowerChargeConsumeManaRecovery`、`PeriodicRegenBurstLifeRecovery`、`PeriodicRegenBurstInterval`、`LifeLeechCanOverflow` | Kingsguard 每消耗耐力球回复的生命与消耗暴击球回复的魔力（单次事件量，不虚构消耗速率）；Igniferis 抑制连续生命再生（`UnaffectedByLifeRegen`）后按原始每秒生命再生换算的周期爆发生命回复与间隔秒数；Couture of Crimson 生命偷取溢出上限标志。 |
+| `AvoidDeathFromHitsChance`、`CrossbowNotConsumeAmmoChance`、`WarcryExplodeCorpsePercent`、`CritKillExplodeLifePercent`、`IntimidateOnHitChance`、`IntimidateOnHitMagnitude`、`BlockCorruptedBloodDPS`、`BlockCorruptedBloodDuration` | 避免被击中击败几率（The Barrow Dweller / Corruption Endures）；近期装填后战弩不消耗弹药几率（Rampart Raptor / Reusable Ammunition）；战吼引爆灵柩生命比例（Deidbell / Warcaller's Bellow）；暴击击杀爆炸物理伤害生命比例（Quecholli）；击中威吓几率与幅度（Blackheart，不强行设置威吓覆盖率）；Bloodbarrier 格挡施加腐化之血的单次物理每秒伤害与持续秒数。 |
 
 ### 平均伤害、区间与别名
 

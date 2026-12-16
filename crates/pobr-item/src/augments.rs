@@ -328,6 +328,35 @@ pub fn armour_augment_lines(rune: &RuneDef, slot: &str, effect: u32) -> Vec<Stri
         .collect()
 }
 
+/// Resolve Rune-only armour slot lines for Runic Meridians body tattoos,
+/// returning each matching slot's lines plus its optional per-rune limit.
+/// Resolve a tattoo Rune's lines, per-build `limit`, and optional shared
+/// `limit_id` for a body-tattoo armour slot (`helmet` / `body armour` /
+/// `gloves` / `boots`). Only `kind == "Rune"` entries are accepted.
+pub fn tattoo_rune_slot(
+    rune: &RuneDef,
+    slot: &str,
+) -> Option<(Vec<String>, Option<u32>, Option<String>)> {
+    let entries: Vec<_> = matching_slots(rune, "armour", slot)
+        .into_iter()
+        .filter(|entry| entry.kind.eq_ignore_ascii_case("Rune"))
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let limit = entries.iter().filter_map(|entry| entry.limit).min();
+    let limit_id = entries
+        .iter()
+        .find_map(|entry| entry.limit_id.as_deref())
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    let lines = entries
+        .into_iter()
+        .flat_map(|entry| entry.lines.iter().cloned())
+        .collect();
+    Some((lines, limit, limit_id))
+}
+
 /// Whether a line describes a socket interaction the engine does not model
 /// (socketed-augment scaling, jewel sockets, augmentation rules changes).
 pub fn unsupported_socket_mechanic(text: &str) -> bool {

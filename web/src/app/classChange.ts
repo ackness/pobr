@@ -14,7 +14,8 @@ export function classChangeMessage(session: BuildSession, lang: Lang, stageName:
   const build = session.workspace?.builds.find(entry => entry.id === session.workspace?.activeBuild);
   const saved = build?.stages.find(stage => stage.id === build.activeStage)?.saved.state;
   count('build.classResetItems', session.items.length + session.flasks.length + session.limbs.length + session.jewels.length
-    + (saved?.equipmentJewels?.length ?? 0) + (session.weaponSwap?.alternate_items.length ?? 0));
+    + (saved?.equipmentJewels?.length ?? 0) + Object.keys(saved?.tattooRunes ?? {}).length
+    + (session.weaponSwap?.alternate_items.length ?? 0));
   if (session.loadouts.length) lines.push(tt('build.classResetLoadouts'));
   if (session.notes || Object.keys(session.annotations).length) lines.push(tt('build.classResetNotes'));
   if (Object.keys(session.calcParams).length) lines.push(tt('build.classResetConfig'));

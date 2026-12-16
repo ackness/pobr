@@ -1761,6 +1761,7 @@ impl CalculationSession {
             ]),
             "Life" => Cow::Borrowed(&["MaximumLife", "Life"]),
             "ActionRate" => Cow::Borrowed(super::skill_use_time::speed_names_slice(cfg)),
+            "MovementSpeedMod" => Cow::Borrowed(&["MovementSpeed"]),
             _ => self.stat_mod_names_cow(stat),
         }
     }

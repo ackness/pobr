@@ -274,7 +274,7 @@ pub fn shared_regen_increase_filter<'a>(
     }
 }
 
-fn same_regen_modifier_source(
+pub(crate) fn same_regen_modifier_source(
     shared: &crate::Modifier,
     direct: &crate::Modifier,
     buff_token_pair: Option<(&str, &str)>,

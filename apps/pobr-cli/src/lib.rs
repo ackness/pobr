@@ -1853,6 +1853,8 @@ mod shared_build_api_tests {
             custom_modifier_blocks: &[],
             notes: Some("cli direct xml_write"),
             party: &Default::default(),
+            tattoo_runes: &BTreeMap::new(),
+            beast_companion: None,
         });
         let direct_code = encode_pob_code(&xml).expect("encode direct xml");
         let decoded: Value = serde_json::from_str(

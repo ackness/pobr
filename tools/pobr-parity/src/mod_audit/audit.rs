@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use pobr_data::text::strip_display_markup;
+use pobr_rules::ingest::item::join_known_wrapped_modifiers;
 use pobr_rules::ingest::item_text::{parse_pob_xml_item, strip_pob_annotations};
 use pobr_rules::parse::apply_range::apply_range;
 use pobr_rules::parse::mod_parser::{ParseStatus, parse_mod_engine_diag};
-use pobr_rules::skill_env::parse_gem_property_bonus;
+use pobr_rules::skill_env::{CorruptedJewelEffect, parse_gem_property_bonus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -91,19 +92,45 @@ fn clean_source_text(text: &str) -> String {
     strip_pob_annotations(&strip_display_markup(&text))
 }
 
+/// Join wrapped modifiers for audit sampling: delegates to the runtime item
+/// wrapper joiner and also reassembles The Adorned's two-line jewel effect,
+/// which `CorruptedJewelEffect::from_jewels` and `collect.rs` consume as a
+/// dedicated wrapped pair rather than flattening inside `Item.modifier_texts`.
+fn join_audit_wrapped_lines(lines: &[String]) -> Vec<String> {
+    let joined: Vec<String> = join_known_wrapped_modifiers(lines)
+        .map(|s| s.into_owned())
+        .collect();
+    let mut out = Vec::with_capacity(joined.len());
+    let mut i = 0;
+    while i < joined.len() {
+        if i + 1 < joined.len() {
+            let pair = format!("{} {}", joined[i], joined[i + 1]);
+            if pobr_rules::skill_env::CorruptedJewelEffect::parse_line(&pair).is_some() {
+                out.push(pair);
+                i += 2;
+                continue;
+            }
+        }
+        out.push(joined[i].clone());
+        i += 1;
+    }
+    out
+}
+
 fn add(corpus: &mut Corpus, text: &str, source: String) {
     let text = clean_source_text(text);
     // Low/high samples exercise roll boundaries; no template becomes a rule.
     for roll in [0.0, 1.0] {
         let text = apply_range(&text, roll, None, 1.0);
-        for line in text.replace("\\n", "\n").lines() {
-            let line = line.trim();
-            if !line.is_empty() {
-                corpus
-                    .entry(line.into())
-                    .or_default()
-                    .insert(source.clone());
-            }
+        let lines: Vec<String> = text
+            .replace("\\n", "\n")
+            .lines()
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect();
+        for joined in join_audit_wrapped_lines(&lines) {
+            let line = joined.replace('\n', " ");
+            corpus.entry(line).or_default().insert(source.clone());
         }
     }
 }
@@ -135,13 +162,24 @@ fn add_unique(corpus: &mut Corpus, name: &str, raw: &str) -> Result<(), String> 
         let rolled = apply_range(&raw, roll, None, 1.0);
         let item = parse_pob_xml_item(&format!("Rarity: UNIQUE\n{rolled}"))
             .map_err(|e| format!("invalid unique {name}: {e}"))?;
-        for text in item
-            .implicit_texts
-            .iter()
-            .chain(&item.modifier_texts)
-            .chain(&item.enchant_texts)
-        {
-            add(corpus, text, format!("unique:{name}"));
+        for section in [
+            &item.implicit_texts,
+            &item.modifier_texts,
+            &item.enchant_texts,
+        ] {
+            let expanded: Vec<String> = section
+                .iter()
+                .flat_map(|line| {
+                    line.replace("\\n", "\n")
+                        .lines()
+                        .map(|l| l.trim().to_string())
+                        .collect::<Vec<_>>()
+                })
+                .filter(|line| !line.is_empty())
+                .collect();
+            for text in join_audit_wrapped_lines(&expanded) {
+                add(corpus, &text.replace('\n', " "), format!("unique:{name}"));
+            }
         }
     }
     Ok(())
@@ -222,10 +260,20 @@ fn collect(data: &Path) -> Result<(Corpus, BTreeMap<String, usize>), String> {
             } else {
                 "lines"
             };
+            let mut lines: Vec<String> = Vec::new();
             for line in row[field].as_array().into_iter().flatten() {
+                let s = line.as_str().ok_or("invalid catalog line")?;
+                for part in clean_source_text(s).replace("\\n", "\n").lines() {
+                    let part = part.trim();
+                    if !part.is_empty() {
+                        lines.push(part.to_string());
+                    }
+                }
+            }
+            for text in join_audit_wrapped_lines(&lines) {
                 add(
                     &mut corpus,
-                    line.as_str().ok_or("invalid catalog line")?,
+                    &text.replace('\n', " "),
                     format!("{group}:{id}"),
                 );
             }
@@ -247,10 +295,20 @@ fn collect(data: &Path) -> Result<(Corpus, BTreeMap<String, usize>), String> {
         .or_else(|| tree["nodes"].as_array())
         .ok_or("missing passive nodes")?;
     for row in nodes {
+        let mut stats: Vec<String> = Vec::new();
         for text in row["stats"].as_array().into_iter().flatten() {
+            let s = text.as_str().ok_or("invalid passive text")?;
+            for line in clean_source_text(s).replace("\\n", "\n").lines() {
+                let line = line.trim();
+                if !line.is_empty() {
+                    stats.push(line.to_string());
+                }
+            }
+        }
+        for text in join_audit_wrapped_lines(&stats) {
             add(
                 &mut corpus,
-                text.as_str().ok_or("invalid passive text")?,
+                &text.replace('\n', " "),
                 format!("passive:{}", row["skill"]),
             );
         }
@@ -356,6 +414,8 @@ fn parse_entry(
     let (outcome, diag) = parse_mod_engine_diag(parsed_text, rules);
     let text_channel = if parse_gem_property_bonus(parsed_text).is_some() {
         Some("gem_property".to_string())
+    } else if CorruptedJewelEffect::parse_line(parsed_text).is_some() {
+        Some("corrupted_jewel_effect".to_string())
     } else if parsed_text
         .to_ascii_lowercase()
         .strip_prefix("grants skill:")

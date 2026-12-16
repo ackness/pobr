@@ -414,7 +414,13 @@ pub fn spawn_minions(
             if is_support {
                 continue;
             }
-            let minion_ids = summoned_minions(data, &skill_id, chosen.as_deref());
+            let beast_fallback = (skill_id == "SummonBeastPlayer"
+                && chosen.is_none()
+                && session.has_flag("CanCaptureUniqueBeasts"))
+            .then(|| equipment.beast_companion())
+            .flatten();
+            let minion_ids =
+                summoned_minions(data, &skill_id, chosen.as_deref().or(beast_fallback));
             if minion_ids.is_empty() {
                 continue;
             }

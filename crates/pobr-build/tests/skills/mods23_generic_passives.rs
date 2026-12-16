@@ -710,27 +710,43 @@ Unique Tamed Beasts are Possessed by random Azmeri Spirits, changing every 20 se
         "For each colour of Socketed Support Gem that is most numerous, gain:",
         "20% increased Sand Disk Travel Distance",
         "Bejewelled",
+        "additional Rune-only sockets:",
     ] {
         assert_eq!(find(s0).status, LineStatus::NoEffect, "{s0}");
     }
 
-    // Vendor rule emits SocketRunesOnCharacter, which remains Unread until <RuneSlot> is modeled.
-    let tattoo = find("Can tattoo Runes onto your body, gaining");
-    assert_eq!(tattoo.status, LineStatus::Unread);
-    assert_eq!(tattoo.modifiers[0].name, "SocketRunesOnCharacter");
-
-    // Unmodelled -> Unmodelled.
-    for unmod in [
-        "Decimating Strike",
-        "15% chance to deal your Thorns Damage to Enemies you Hit with Melee Attacks",
-        "Grants Sands of Time",
-        "additional Rune-only sockets:",
+    // Build-structure consumers outside ModDb (Runic Meridians & Way of the Stonefist base transform).
+    for outside in [
+        "Can tattoo Runes onto your body, gaining",
         "• 1 Helmet socket",
         "Gloves you equip have their Base Type transformed to Fists of Stone while equipped, and",
-        "their Explicit Modifiers are transformed into more powerful related Modifiers",
+    ] {
+        assert_eq!(find(outside).status, LineStatus::Applied, "{outside}");
+    }
+
+    // Modeled Part 1 mechanics (Decimating Strike, Sands of Time, The Natural Order capture/limit).
+    for applied in [
+        "Decimating Strike",
+        "Grants Sands of Time",
         "Tame Beast can capture Unique Beasts",
         "Can have up to one Unique Tamed Beast summoned",
-        "Unique Tamed Beasts have 30% increased movement speed",
+    ] {
+        assert_eq!(find(applied).status, LineStatus::Applied, "{applied}");
+    }
+    // Prized Pain (Melee Attack hit) is inactive on a bare spell build; The Natural Order
+    // companion movement speed reports Unread when the build creates no minion.
+    assert_eq!(
+        find("15% chance to deal your Thorns Damage to Enemies you Hit with Melee Attacks").status,
+        LineStatus::Inactive
+    );
+    assert_eq!(
+        find("Unique Tamed Beasts have 30% increased movement speed").status,
+        LineStatus::Unread
+    );
+
+    // Genuinely unmodelled (missing HandWraps affix rewrite table / random Azmeri Spirit rotation).
+    for unmod in [
+        "their Explicit Modifiers are transformed into more powerful related Modifiers",
         "Unique Tamed Beasts are Possessed by random Azmeri Spirits, changing every 20 seconds",
     ] {
         assert_eq!(find(unmod).status, LineStatus::Unmodelled, "{unmod}");

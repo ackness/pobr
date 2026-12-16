@@ -266,7 +266,7 @@ pub(super) fn tag(
                 }
             }
             "div" | "limit" | "globalLimit" | "percent" | "threshold" => {
-                if field == "percent"
+                if (field == "percent" || (field == "limit" && tag.tag_type == "Multiplier"))
                     && let TemplateScalarDef::Text(s) = value
                 {
                     capture(s, count)?;
