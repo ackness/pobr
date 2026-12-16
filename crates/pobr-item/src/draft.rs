@@ -116,7 +116,7 @@ impl Default for DraftHeader {
     }
 }
 
-/// Variant selection state (mirrors ParseRaw's `variant`/`variantAlt`..`variantAlt5`).
+/// Variant selection state (mirrors PoB2 item variant/version/base headers).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VariantState {
     /// The name list from `Variant: <name>` lines (used by the edit-view UI; the calc path can drop it).
@@ -126,6 +126,27 @@ pub struct VariantState {
     /// `Has Alt Variant [Two..Five]: true` plus `Selected Alt Variant ...: N`.
     /// `alts[i]` corresponds to the (i+1)-th alt slot (alt1 / altTwo / ...); `None` means that slot isn't enabled.
     pub alts: [Option<u32>; 5],
+    /// `Version: <name>` lines.
+    pub versions: Vec<String>,
+    /// `Selected Version: N` (1-based).
+    pub selected_version: Option<u32>,
+    /// `Base Variant: <name>` lines.
+    pub base_variants: Vec<String>,
+    /// `Selected Base Variant: N` (1-based).
+    pub selected_base_variant: Option<u32>,
+    /// `Selected Variant Group: <group>=<variant>` values.
+    pub variant_groups: Vec<String>,
+    /// Annotated base-type lines serialized in the variant header block before `Implicits:`.
+    pub base_lines: Vec<String>,
+}
+
+impl VariantState {
+    fn has_selection_headers(&self) -> bool {
+        !self.names.is_empty()
+            || !self.versions.is_empty()
+            || !self.base_variants.is_empty()
+            || !self.variant_groups.is_empty()
+    }
 }
 
 /// Trailing item state lines (mirrored / sanctified / corrupted).
@@ -155,6 +176,8 @@ pub struct ItemDraft {
     pub catalyst: CatalystState,
     pub states: ItemStates,
     pub crafted: bool,
+    /// `Prefix: ...` / `Suffix: ...` crafting-slot metadata lines on PoB2 crafted items.
+    pub crafted_affixes: Vec<String>,
     /// The total line count declared by the `Implicits: N` header ("rune +
     /// enchant + classReq + implicit"). Verified against the running bucket
     /// tally while parsing; `None` for legacy exports without this header.
@@ -282,8 +305,21 @@ impl ParsedItem<'_> {
                 continue;
             }
 
-            // Everything else is a mod line. Strip annotations, assign a bucket.
+            // Everything else is a mod line, except variant-gated base lines
+            // emitted inside the header block before `Implicits:`.
             let (ann, text) = parse_mod_line(line);
+            if draft.implicit_count.is_none()
+                && draft.variant.has_selection_headers()
+                && !ann.rune
+                && !ann.enchant
+                && (ann.bases.is_some()
+                    || ann.variants.is_some()
+                    || ann.versions.is_some()
+                    || ann.groups.is_some())
+            {
+                draft.variant.base_lines.push(line.to_string());
+                continue;
+            }
             let bucket = if consume_implicit(&mut implicit_remaining) {
                 bucket_from_annotations(&ann, &text)
             } else if ann.rune {
@@ -447,19 +483,7 @@ pub fn classify_display_lines(raw: &str) -> Vec<DisplayLine> {
         },
     ) in lines.iter().enumerate().skip(idx)
     {
-        let selection_header = matches!(
-            line.split_once(':').map(|(key, _)| key),
-            Some(
-                "Version"
-                    | "Selected Version"
-                    | "Base Variant"
-                    | "Selected Base Variant"
-                    | "Selected Variant Group"
-            )
-        );
-        if let Some((_, mod_line)) = mods.next_if(|(mod_position, _)| *mod_position == position)
-            && !selection_header
-        {
+        if let Some((_, mod_line)) = mods.next_if(|(mod_position, _)| *mod_position == position) {
             out.push(DisplayLine {
                 text: mod_line.text,
                 kind: bucket_to_display_kind(mod_line.bucket),
@@ -559,6 +583,11 @@ fn apply_spec(
             draft.variant.names.push(name);
         }
         "Selected Variant" => draft.variant.selected = parse_u32(val),
+        "Version" => draft.variant.versions.push(val.to_string()),
+        "Selected Version" => draft.variant.selected_version = parse_u32(val),
+        "Base Variant" => draft.variant.base_variants.push(val.to_string()),
+        "Selected Base Variant" => draft.variant.selected_base_variant = parse_u32(val),
+        "Selected Variant Group" => draft.variant.variant_groups.push(val.to_string()),
         "Has Alt Variant"
         | "Has Alt Variant Two"
         | "Has Alt Variant Three"
@@ -569,7 +598,8 @@ fn apply_spec(
         "Selected Alt Variant Three" => set_alt(&mut draft.variant, 2, val),
         "Selected Alt Variant Four" => set_alt(&mut draft.variant, 3, val),
         "Selected Alt Variant Five" => set_alt(&mut draft.variant, 4, val),
-        "Crafted" => draft.crafted = true,
+        "Crafted" => draft.crafted = val.eq_ignore_ascii_case("true"),
+        "Prefix" | "Suffix" => draft.crafted_affixes.push(format!("{spec}: {val}")),
         s if let Some(descriptor) = catalyst_descriptor(s) => {
             draft.catalyst.descriptor = Some(descriptor.to_owned());
             draft.catalyst.quality = parse_percent(val);
@@ -711,6 +741,19 @@ mod tests {
         let rebuilt = d1.build_raw();
         let d2 = ItemDraft::parse(&rebuilt).expect("re-parse");
         assert_eq!(d1, d2, "not a fixpoint.\nrebuilt:\n{rebuilt}");
+    }
+
+    fn assert_same_calculation(raw: &str, rebuilt: &str) {
+        let a = ParsedItem::parse(raw).calculation().unwrap();
+        let b = ParsedItem::parse(rebuilt).calculation().unwrap();
+        assert_eq!(a.base, b.base);
+        assert_eq!(a.rarity, b.rarity);
+        assert_eq!(a.quality, b.quality);
+        assert_eq!(a.corrupted, b.corrupted);
+        assert_eq!(a.implicit_texts, b.implicit_texts);
+        assert_eq!(a.enchant_texts, b.enchant_texts);
+        assert_eq!(a.modifier_texts, b.modifier_texts);
+        assert_eq!(a.socketed, b.socketed);
     }
 
     #[test]
@@ -1140,5 +1183,136 @@ Implicits: 0
             let calc_item = crate::calculation::parse_pob_xml_item(&malformed).unwrap();
             assert_eq!(calc_item.rolled_defence.ward, Some(150.0), "{headers}");
         }
+    }
+
+    #[test]
+    fn crafted_prefix_and_suffix_metadata_roundtrip_fixpoint() {
+        let raw = "\
+Rarity: RARE
+Aspirational
+Desolate Crossbow
+Crafted: true
+Prefix: {range:0.592}LocalIncreasedPhysicalDamagePercent7
+Prefix: {fractured}{range:0.676}LocalIncreasedPhysicalDamagePercentAndAccuracyRating7
+Prefix: None
+Suffix: None
+Suffix: {range:0.507}LifeGainedFromEnemyDeath7
+Suffix: {range:0.398}LocalLightRadiusAndAccuracy3
+Quality: 20
+Sockets: S S S S
+Rune: Astrid's Creativity
+Rune: Greater Iron Rune
+Rune: Greater Iron Rune
+Rune: None
+LevelReq: 77
+Implicits: 4
+{enchant}{rune}Can have 1 additional Crafted Modifier
+{enchant}{rune}36% increased Physical Damage
+{enchant}{rune}Bonded: 40% increased effect of Fully Broken Armour
+Load an Additional Bolt
+234% increased Physical Damage
++215 to Accuracy Rating
+Gain 61 Life per enemy killed
+{tags:attack}{custom}+3 to Level of all Attack Skills";
+        let d = ItemDraft::parse(raw).unwrap();
+        assert!(d.crafted);
+        assert!(
+            !d.lines
+                .iter()
+                .any(|l| l.text.starts_with("Prefix:") || l.text.starts_with("Suffix:")),
+            "Prefix/Suffix metadata must not enter mod lines: {:?}",
+            d.lines
+        );
+        fixpoint(raw);
+        let rebuilt = d.build_raw();
+        assert_same_calculation(raw, &rebuilt);
+        let display = classify_display_lines(raw);
+        for line in display.iter().filter(|l| {
+            l.text == "Crafted: true"
+                || l.text.starts_with("Prefix:")
+                || l.text.starts_with("Suffix:")
+        }) {
+            assert_eq!(line.kind, DisplayLineKind::Struct, "{}", line.text);
+        }
+
+        // Prefix/Suffix without Crafted: true still round-trips cleanly.
+        let unflagged = "\
+Rarity: RARE
+Loose Affix
+Crude Bow
+Prefix: {range:0.5}LocalAddedPhysicalDamage5
+Suffix: None
+Implicits: 1
+{enchant}{rune}14% increased Physical Damage
+Adds 13 to 22 Physical Damage";
+        fixpoint(unflagged);
+    }
+
+    #[test]
+    fn base_variant_and_selection_headers_roundtrip_fixpoint() {
+        let raw = "\
+Rarity: UNIQUE
+Heatshiver
+Velvet Cap
+Evasion: 461
+League: Dawn of the Hunt
+Base Variant: Regular Base
+Base Variant: Runemastered
+Selected Base Variant: 1
+{base:2}Runemastered Velvet Cap
+{base:1}Velvet Cap
+Quality: 20
+Sockets: S
+Rune: Greater Body Rune
+LevelReq: 65
+Implicits: 3
+{enchant}{rune}+60 to maximum Life
+{enchant}{rune}Bonded: +20 to maximum Life
+{enchant}{rune}Bonded: +20 to maximum Mana
+{range:0.5}(50-70)% increased Evasion Rating
+{range:0.5}+(60-100) to maximum Mana";
+        let d = ItemDraft::parse(raw).unwrap();
+        assert!(
+            !d.lines.iter().any(|l| {
+                l.text.starts_with("Base Variant:")
+                    || l.text.starts_with("Selected Base Variant:")
+                    || l.text == "Velvet Cap"
+                    || l.text == "Runemastered Velvet Cap"
+            }),
+            "variant selection headers and base lines must not enter mod lines: {:?}",
+            d.lines
+        );
+        fixpoint(raw);
+        let rebuilt = d.build_raw();
+        assert_same_calculation(raw, &rebuilt);
+        let display = classify_display_lines(raw);
+        for line in display.iter().filter(|l| {
+            l.text.starts_with("Base Variant:")
+                || l.text.starts_with("Selected Base Variant:")
+                || l.text.contains("Velvet Cap")
+        }) {
+            assert!(
+                matches!(line.kind, DisplayLineKind::Base | DisplayLineKind::Struct),
+                "{}: {:?}",
+                line.text,
+                line.kind
+            );
+        }
+
+        // Version / Selected Version / Selected Variant Group headers before Implicits.
+        let versioned = "\
+Rarity: UNIQUE
+Atziri's Splendour
+Sacrificial Garb
+Version: 0.1
+Version: Current
+Selected Version: 2
+Variant: Armour
+Variant: Evasion
+Selected Variant Group: 1=2
+Implicits: 1
+{enchant}{rune}+20 to maximum Life
+{version:2}{group:1}{variant:2}+(120-150) to Evasion";
+        fixpoint(versioned);
     }
 }
