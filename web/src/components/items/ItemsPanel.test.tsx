@@ -8,7 +8,8 @@ import { ItemsPanel } from './ItemsPanel';
 const harness = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[],
   toolKeys: [] as { name: string; key: string | null }[], inputs: [] as ComponentProps<'input'>[],
   compare: vi.fn(), fit: vi.fn(), newCrafter: vi.fn(), crafter: vi.fn(), reforge: vi.fn(),
-  previewShow: vi.fn(), previewClear: vi.fn(), usePreview: false, craftUnavailable: false, craftLoading: false }));
+  previewShow: vi.fn(), previewClear: vi.fn(), confirm: vi.fn(async () => false), actionValid: true,
+  usePreview: false, craftUnavailable: false, craftLoading: false }));
 // Observe React's reconciliation identity at the real parent boundary; child
 // state tests alone cannot catch a parent resetting the entire tool via its key.
 vi.mock('react/jsx-runtime', async original => {
@@ -64,6 +65,8 @@ vi.mock('../shared/CopyButton', () => ({ CopyButton: () => <button>Copy</button>
 vi.mock('../shared/NoteEditor', () => ({ NoteEditor: () => null }));
 vi.mock('../shared/WeaponSetControl', () => ({ WeaponSetControl: () => null }));
 vi.mock('../shared/AppSelect', () => ({ AppSelect: () => null }));
+vi.mock('../shared/AppDialogs', () => ({ useAppDialogs: () => ({ confirm: harness.confirm }) }));
+vi.mock('../shared/useSessionAction', () => ({ useSessionAction: () => () => () => harness.actionValid }));
 vi.mock('../shared/PreviewContext', () => ({ usePreview: () => harness.usePreview ? { state: null, show: harness.previewShow, showChanges: vi.fn(), clear: harness.previewClear } : null }));
 
 const text = 'Rarity: RARE\nVictory Ring\nSapphire Ring\n+50 to maximum Life';
@@ -104,6 +107,8 @@ beforeEach(() => {
   harness.fit.mockReset();
   harness.previewShow.mockClear();
   harness.previewClear.mockClear();
+  harness.confirm.mockReset().mockResolvedValue(false);
+  harness.actionValid = true;
   harness.newCrafter.mockClear();
   vi.stubGlobal('requestAnimationFrame', (callback: () => void) => callback());
 });
@@ -322,4 +327,39 @@ it.each(['Craft item', 'Unique catalog'])('keeps %s mounted with the same identi
   button('Main Hand').onClick!({} as never);
   render(current);
   expect(harness.toolKeys).toEqual(identity);
+});
+
+it('guards item library deletion with data-agent-confirm, confirmation dialog, and session-action checks', async () => {
+  const current = session();
+  render(current);
+  const del = button('Delete') as ComponentProps<'button'> & { 'data-agent-confirm'?: string };
+  const expectedMessage = 'Delete “Victory Ring” from the item library? This cannot be undone.';
+  expect(del['data-agent-confirm']).toBe(expectedMessage);
+
+  const trigger = {} as HTMLButtonElement;
+  harness.confirm.mockResolvedValueOnce(false);
+  await del.onClick!({ currentTarget: trigger } as never);
+  expect(harness.confirm).toHaveBeenCalledWith(expectedMessage, 'Delete', trigger);
+  expect(current.removeLibraryItem).not.toHaveBeenCalled();
+
+  // Stage or build edits while the dialog is open cancel pending deletion even if confirmed.
+  let resolveConfirm!: (value: boolean) => void;
+  harness.confirm.mockReturnValueOnce(new Promise(resolve => { resolveConfirm = resolve; }));
+  const pending = del.onClick!({ currentTarget: trigger } as never);
+  harness.actionValid = false;
+  resolveConfirm(true);
+  await pending;
+  expect(current.removeLibraryItem).not.toHaveBeenCalled();
+
+  harness.actionValid = true;
+  harness.confirm.mockResolvedValueOnce(true);
+  await del.onClick!({ currentTarget: trigger } as never);
+  expect(current.removeLibraryItem).toHaveBeenCalledTimes(1);
+  expect(current.removeLibraryItem).toHaveBeenCalledWith('ring');
+
+  // Empty localized display names fall back to the saved entry name.
+  current.library.items = [{ id: 'fallback', kind: 'item', slot: 'ring1', name: 'Saved Fallback', text: 'Rarity: RARE' }];
+  render(current);
+  const fallbackDelete = button('Delete') as ComponentProps<'button'> & { 'data-agent-confirm'?: string };
+  expect(fallbackDelete['data-agent-confirm']).toBe('Delete “Saved Fallback” from the item library? This cannot be undone.');
 });
