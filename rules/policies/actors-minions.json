@@ -5,52 +5,654 @@
     "output_schema": "minions/v1",
     "variety_identity_field": "monster_variety_id"
   },
-  "curated_additions": [
+  "entries": [
     {
-      "accuracy": 1.0,
+      "id": "AncestralSpiritCaster",
+      "monster_variety_id": "Metadata/Monsters/LeagueAncestral/AncestralSpiritCasterTotemSpirit"
+    },
+    {
+      "id": "AncestralSpiritHulk",
+      "monster_variety_id": "Metadata/Monsters/LeagueAncestral/AncestralJadeHulkTotemSpirit"
+    },
+    {
+      "id": "AncestralSpiritTurtle",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/LeagueAncestral/AncestralTurtleTotemSpirit"
+    },
+    {
+      "id": "AncestralSpiritWarhorn",
+      "monster_variety_id": "Metadata/Monsters/LeagueAncestral/AncestralKaruiHornTotemSpirit"
+    },
+    {
+      "id": "AzmerianSwarm",
+      "limit": "AzmerianSwarmLimit",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "CurseImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "FrenzyChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "EnduranceChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "PowerChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "HiddenMonster",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "Condition:CannotBeDamaged",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "KnockbackImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "FreezeImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "Life",
+          "type": "OVERRIDE",
+          "value": 1.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/UniqueItemMonsters/AzmerianSwarmMinion/AzmerianSwarmMinion"
+    },
+    {
+      "id": "AzmerianWolf",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunDuration",
+          "type": "OVERRIDE",
+          "value": 2.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/UniqueItemMonsters/AzmerianPackleader/PackleaderWolfMinion"
+    },
+    {
+      "id": "BearCompanion",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "DamageTaken",
+          "type": "INC",
+          "value": -50.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned"
+    },
+    {
+      "id": "BeetleMinion",
+      "limit": "BeetleLimit",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "CurseImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "FrenzyChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "EnduranceChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "PowerChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "KnockbackImmune",
+          "type": "FLAG",
+          "value": 1.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/Monsters/CorpseBeetlePlayerSummoned"
+    },
+    {
       "id": "BeetleSwarmMinion",
       "monster_variety_id": "Metadata/Monsters/Monsters/BeetleSwarmBeetlePlayerSummoned"
     },
     {
-      "accuracy": 1.0,
       "id": "BloatflyMinion",
       "monster_variety_id": "Metadata/Monsters/Monsters/BloatflyPlayerSummoned_"
     },
     {
-      "accuracy": 1.0,
+      "id": "FireDjinn",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "KnockbackImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunDuration",
+          "type": "OVERRIDE",
+          "value": 5.6
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/MarakethTimeDjinn/FireDjinn"
+    },
+    {
       "id": "FoulEye",
       "monster_variety_id": "Metadata/Monsters/LeagueAbyss/Soulwrest/PhantasmalEye"
     },
     {
-      "accuracy": 1.0,
+      "id": "HyenaMinion",
+      "limit": "HyenaLimit",
+      "monster_variety_id": "Metadata/Monsters/HyenaMonster/HyenaCompanionPlayerSummoned"
+    },
+    {
       "id": "LightlessStalker",
       "monster_variety_id": "Metadata/Monsters/LeagueAbyss/Soulwrest/LightlessStalker"
     },
     {
-      "accuracy": 1.0,
+      "id": "LivingLightning",
+      "limit": "ActiveLivingLightningLimit",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "CurseImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "FrenzyChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "EnduranceChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "PowerChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "KnockbackImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "DamageTaken",
+          "type": "MORE",
+          "value": -100.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "Life",
+          "type": "OVERRIDE",
+          "value": 1.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/Monsters/LivingLightningPlayerSummoned"
+    },
+    {
+      "id": "ManifestWeapon",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "DamageTaken",
+          "type": "MORE",
+          "value": -100.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "Life",
+          "type": "OVERRIDE",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "KnockbackImmune",
+          "type": "FLAG",
+          "value": 1.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/AnimatedItem/AnimatedWeaponPlayerSummoned"
+    },
+    {
+      "id": "MistRaven",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "CurseImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "FrenzyChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "EnduranceChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "PowerChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "HiddenMonster",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "Condition:CannotBeDamaged",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "KnockbackImmune",
+          "type": "FLAG",
+          "value": 1.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/Daemon/TangmazuRavensDaemon/TangmazuRavensDaemon"
+    },
+    {
       "id": "MistRavenCompanion",
       "monster_variety_id": "Metadata/Monsters/UniqueItemMonsters/MistRavenCompanion/MistRavenCompanion"
     },
     {
-      "accuracy": 1.0,
+      "id": "RaisedSkeletonArsonist",
+      "limit": "ActiveSkeletonLimit",
+      "monster_variety_id": "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArsonistPlayerSummoned"
+    },
+    {
+      "id": "RaisedSkeletonBrute",
+      "limit": "ActiveSkeletonLimit",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "EnemyHeavyStunBuildup",
+          "type": "MORE",
+          "value": 50.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonBrutePlayerSummoned_"
+    },
+    {
+      "id": "RaisedSkeletonCleric",
+      "limit": "ActiveSkeletonLimit",
+      "monster_variety_id": "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonClericPlayerSummoned_"
+    },
+    {
+      "id": "RaisedSkeletonFrostMage",
+      "limit": "ActiveSkeletonLimit",
+      "monster_variety_id": "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonFrostMagePlayerSummoned"
+    },
+    {
+      "id": "RaisedSkeletonReaver",
+      "limit": "ActiveSkeletonLimit",
+      "mod_list": [
+        {
+          "name": "Condition:CanGainRage",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonReaverPlayerSummoned"
+    },
+    {
+      "id": "RaisedSkeletonSniper",
+      "limit": "ActiveSkeletonLimit",
+      "monster_variety_id": "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+    },
+    {
+      "id": "RaisedSkeletonStormMage",
+      "limit": "ActiveSkeletonLimit",
+      "monster_variety_id": "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonStormMagePlayerSummoned_"
+    },
+    {
+      "id": "RaisedSkeletonWarriors",
+      "limit": "ActiveSkeletonLimit",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "BlockChance",
+          "type": "BASE",
+          "value": 30.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "BlockChanceMax",
+          "type": "BASE",
+          "value": 0.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonWarriorPlayerSummoned"
+    },
+    {
+      "id": "RaisedZombie",
+      "limit": "ActiveZombieLimit",
+      "monster_variety_id": "Metadata/Monsters/Zombies/PlayerSummoned/PlayerSummonedZombie_"
+    },
+    {
+      "id": "RavenousSwarm",
+      "monster_variety_id": "Metadata/Monsters/Daemon/RavenousSwarmPlayer/RavenousSwarmPlayerSummoned"
+    },
+    {
+      "id": "SandDjinn",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "KnockbackImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunDuration",
+          "type": "OVERRIDE",
+          "value": 5.6
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/MarakethSamdDjinn/SandDjinn"
+    },
+    {
       "id": "SkitteringStone",
       "limit": "ActiveSkitteringStoneLimit",
       "monster_variety_id": "Metadata/Monsters/Bugbot/BugbotRockyNoEmergePlayerSummoned"
     },
     {
-      "accuracy": 1.0,
+      "id": "SummonedHellhound",
+      "monster_variety_id": "Metadata/Monsters/Hellhound/HellhoundPlayerSummoned"
+    },
+    {
+      "id": "SummonedRagingSpirit",
+      "limit": "ActiveRagingSpiritLimit",
+      "mod_list": [
+        {
+          "flags": 1.0,
+          "keyword_flags": 0.0,
+          "name": "Speed",
+          "type": "MORE",
+          "value": 40.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/RagingSpirit/RagingSpiritPlayerSummoned"
+    },
+    {
+      "id": "SummonedRhoa",
+      "monster_variety_id": "Metadata/Monsters/RhoaPlayerSummoned/RhoaPlayerSummoned"
+    },
+    {
+      "id": "TacticianMinion",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "CurseImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "FrenzyChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "EnduranceChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "PowerChargesMax",
+          "type": "OVERRIDE",
+          "value": 0.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "HiddenMonster",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "Condition:CannotBeDamaged",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "KnockbackImmune",
+          "type": "FLAG",
+          "value": 1.0
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/Daemon/ArtilleryPlayer/SummonArtilleryDaemon"
+    },
+    {
+      "id": "UnearthBoneConstruct",
+      "limit": "ActiveUnearthBoneConstructLimit",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunDuration",
+          "type": "OVERRIDE",
+          "value": 2.93
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/SkeletalConstruct/BoneConstructPlayerSummoned"
+    },
+    {
       "id": "VerisiumCometSpawn",
       "monster_variety_id": "Metadata/Monsters/LeagueExpeditionNew/PlayerSummoned/OctopusParasitePlayerSummoned"
     },
     {
-      "accuracy": 1.0,
       "id": "VerisiumManifestation",
       "monster_variety_id": "Metadata/Monsters/LeagueExpeditionNew/PlayerSummoned/KalguurManifestationWispPlayerSummoned_"
     },
     {
-      "accuracy": 1.0,
+      "id": "Wardbound",
+      "limit": "WardboundLimit",
+      "monster_variety_id": "Metadata/Monsters/LeagueExpeditionNew/PlayerSummoned/WardboundMinionPlayerSummoned"
+    },
+    {
+      "id": "WaterDjinn",
+      "mod_list": [
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "KnockbackImmune",
+          "type": "FLAG",
+          "value": 1.0
+        },
+        {
+          "flags": 0.0,
+          "keyword_flags": 0.0,
+          "name": "StunDuration",
+          "type": "OVERRIDE",
+          "value": 5.6
+        }
+      ],
+      "monster_variety_id": "Metadata/Monsters/MarakethWaterDjinn/WaterDjinn"
+    },
+    {
       "id": "WerewolfMinion",
       "monster_variety_id": "Metadata/Monsters/Werewolves/WerewolfCompanionPlayerSummoned"
+    },
+    {
+      "id": "WolfMinion",
+      "limit": "WolfLimit",
+      "monster_variety_id": "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned"
     }
   ],
   "owned_fields": [
@@ -126,31 +728,10 @@
     }
   },
   "projection_schema": "pobr-actor-fields/target-prepared-v3",
-  "retained_compatibility_fields_observed": [
-    "accuracy",
-    "limit",
-    "mod_list"
-  ],
-  "schema": "pobr-ordinary-actor-catalog-policy/v3",
+  "schema": "pobr-ordinary-actor-catalog-policy/v4",
   "skill_list": {
     "authored_additions": [],
     "projection": "MonsterVarieties.GrantedEffects/ordered-v1"
   },
-  "source": {
-    "metadata": {
-      "extracted_files": [
-        "Data/Minions.lua",
-        "Export/Minions/Minions.txt"
-      ],
-      "generator": "sync-pob-catalog extract-lua",
-      "regen_command": "cargo run -p sync-pob-catalog -- extract-lua --what minions --vendor-root vendor/PathOfBuilding-PoE2/src --out data/0.5.5.4.2/overlay/minions.json",
-      "schema": "minions/v1",
-      "vendor": "PathOfBuilding-PoE2",
-      "vendor_commit": "bb52d6b368307457eb9c54bb13f1829993d390b1",
-      "vendor_commit_subject": "bb52d6b368307457eb9c54bb13f1829993d390b1"
-    },
-    "path": "data/0.5.5.4.2/overlay/minions.json",
-    "snapshot_version": "0.5.5.4.2"
-  },
-  "statement": "Regenerate declared actor fields only from target F with the existing pinned projection semantics. Preserve curated membership/aliases, accuracy, mod_list, extra flags, location/limit and every unknown non-owned field as explicit fixed community interpretation, with original source version. The archived first-resistance projection is not a new aggregation law; original normal-resistance domain/consumers remain unchanged. No old value fills missing facts, no automatic creature admission/AI/law certification, filtering, retargeting, source approval, complete runtime or adoption. Skill lists are target ordered GrantedEffects identities, including duplicates and empty lists. The pinned authored template explicitly adds no extra skills; do not infer a primary or restore removed old membership. Prepared category uses the stable category Tag identity and an explicit engine vocabulary, never localized Name or Unknown0 as an enum. Weapon fields use target class IDs through declared engine vocabulary, with null/known non-weapon classes explicit. Target MonsterTypes.Flag0 is interpreted only under the pinned community schema position/name declaration; official semantic confirmation is not claimed."
+  "statement": "Project all declared minion actor fields (stats, tags, resistances, reservations, skills, category, weapons, and base_damage_ignores_attack_speed) directly from target client facts without compat_seed. Policy entries own only curated player-minion membership, id-to-MonsterVarieties bindings, accuracy overrides, limit stat names, and curated mod_list entries. Fail closed if any curated monster_variety_id is absent from target facts."
 }

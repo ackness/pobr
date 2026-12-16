@@ -343,24 +343,12 @@ pub(crate) fn run_skill_overrides(
 
 pub(crate) fn run_minions(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
-    supplement: Option<&reader::selected::Input>,
-    mode: AdapterMode,
+    policy_path: &Path,
+    supplement: &reader::selected::Input,
 ) -> Result<DomainOutput, String> {
-    if supplement.is_some() {
-        facts.ensure_tables(&actors::PREPARED_TABLES)?;
-    } else {
-        facts.ensure_tables(&actors::TABLES)?;
-    }
-    let mut coverage = Coverage::new(mode, "minions");
-    let mut converted = actors::convert_with_prepared(
-        facts,
-        codec,
-        actors::Catalog::Minions,
-        supplement,
-        &mut coverage,
-    )?;
-    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
+    facts.ensure_tables(&actors::PREPARED_TABLES)?;
+    let converted =
+        actors::convert_with_prepared(facts, policy_path, actors::Catalog::Minions, supplement)?;
     let files = converted
         .overlay
         .into_iter()
@@ -368,31 +356,19 @@ pub(crate) fn run_minions(
         .collect();
     Ok(DomainOutput {
         files,
-        issue_count,
-        issue_kinds,
+        issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 
 pub(crate) fn run_spectres(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
-    supplement: Option<&reader::selected::Input>,
-    mode: AdapterMode,
+    policy_path: &Path,
+    supplement: &reader::selected::Input,
 ) -> Result<DomainOutput, String> {
-    if supplement.is_some() {
-        facts.ensure_tables(&actors::PREPARED_TABLES)?;
-    } else {
-        facts.ensure_tables(&actors::TABLES)?;
-    }
-    let mut coverage = Coverage::new(mode, "spectres");
-    let mut converted = actors::convert_with_prepared(
-        facts,
-        codec,
-        actors::Catalog::Spectres,
-        supplement,
-        &mut coverage,
-    )?;
-    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
+    facts.ensure_tables(&actors::PREPARED_TABLES)?;
+    let converted =
+        actors::convert_with_prepared(facts, policy_path, actors::Catalog::Spectres, supplement)?;
     let files = converted
         .overlay
         .into_iter()
@@ -400,8 +376,8 @@ pub(crate) fn run_spectres(
         .collect();
     Ok(DomainOutput {
         files,
-        issue_count,
-        issue_kinds,
+        issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 

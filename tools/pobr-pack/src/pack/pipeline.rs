@@ -295,12 +295,8 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             "minions",
             ordinary_facts::run_minions(
                 &mut facts,
-                &CodecArgs::from_paths(
-                    legacy_data_dir.join("overlay/minions.json"),
-                    policies.join("actors-minions.json"),
-                )?,
-                Some(&minions_supp),
-                mode,
+                &policies.join("actors-minions.json"),
+                &minions_supp,
             )?,
         )?;
     }
@@ -312,20 +308,15 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             &ACTOR_SUPPLEMENT_TABLES,
             &[],
         )?;
-        record_domain_checked(
+        record_domain(
             &mut snapshot,
             &mut coverage_issues,
             "spectres",
             ordinary_facts::run_spectres(
                 &mut facts,
-                &CodecArgs::from_paths(
-                    legacy_data_dir.join("overlay/spectres.json"),
-                    policies.join("actors-spectres.json"),
-                )?,
-                Some(&spectres_supp),
-                compat_mode,
+                &policies.join("actors-spectres.json"),
+                &spectres_supp,
             )?,
-            args.strict && cross_major_compat,
         )?;
     }
 
@@ -717,7 +708,6 @@ fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
             "stat-absent-unlisted",
         ],
         "granted-effect-minions" => &["missing-target-effect"],
-        "spectres" => &["missing-target-variety"],
         "passive-tree" => &[
             "ascendancy-exclusion-changed",
             "ascendancy-frame",
