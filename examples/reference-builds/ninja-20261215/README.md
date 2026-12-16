@@ -4,7 +4,7 @@ This opt-in diagnostic corpus comes from a user-supplied poe.ninja capture of
 Conquerors of Wraeclast. It contains 53 selected builds across 10 ascendancies.
 The archive contains 63 PoE2 builds with `Spec.treeVersion=1_0`. The exporter
 writes `Build.targetVersion=0_1`. The exact poe.ninja client patch is unknown.
-The [21 default reference builds](../current/builds/)
+The [32 default reference builds](../current/builds/)
 continue to serve as the L2 and L3 regression corpus.
 
 ## Rebuild locally
@@ -22,10 +22,11 @@ mise exec -- python3 -I -B examples/reference-builds/ninja-20261215/stage.py \
   "$ARCHIVE" .cache/ninja-1215/rebuilt
 ```
 
-`validation.json` records decisions against the 21 current builds. Code hashes,
-XML hashes and calculation input fingerprints have no matches. Ten archived
-builds share an ascendancy and multiple rare item identities with existing
-builds. The matching slots or jewel sockets have the same rare names and bases
+`validation.json` records decisions against the 32 current builds (validated
+against `current/validation.json`). Against the initial 21 current builds, code
+hashes, XML hashes and calculation input fingerprints had no matches, while ten
+archived builds shared an ascendancy and multiple rare item identities with
+existing builds. The matching slots or jewel sockets have the same rare names and bases
 and at least three matching item lines. At least one rare item per pair has
 identical full text. This similarity heuristic places probable alternate
 snapshots under `excluded/`, which can be passed directly to `accuracy` or `triage`.

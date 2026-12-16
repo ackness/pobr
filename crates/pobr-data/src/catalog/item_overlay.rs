@@ -5,7 +5,7 @@
 //! | `mod_scalability.json` | overlay/ | Projected by `pobr-pack` from `Stats.IsScalable` and `stat_descriptions.csd` |
 //! | `catalysts.json`       | overlay/ | Projected by `pobr-pack` from `AlternateQualityTypes` + `ModEffectStats` + `BaseItemTypes` + `Tags` |
 //! | `runes.json`           | overlay/ | `pobr-pack` socketables (`SoulCores*` + CSD, with bounded compatibility fallback) |
-//! | `uniques.json`         | overlay/ | Legacy `compat_seed` catalog + `pobr-pack` facts-projected lookup Diamonds (`From Nothing`, `Pale Sovereign's Demand`, `Prism of Belief`) |
+//! | `uniques.json`         | overlay/ | Legacy `compat_seed` catalog + `pobr-pack` facts-projected lookup Diamonds and curated 1.0/Abyssal uniques (`rules/policies/uniques.json`) |
 //!
 //! This module only defines the serde shape, zero logic, zero I/O.
 //!

@@ -60,6 +60,10 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
         include_str!("config_options/volatility_config_options.json"),
     ),
     (
+        "enemy_encounter_config_options.json",
+        include_str!("config_options/enemy_encounter_config_options.json"),
+    ),
+    (
         "enemy_type_and_consumption_config_options.json",
         include_str!("config_options/enemy_type_and_consumption_config_options.json"),
     ),
@@ -115,7 +119,11 @@ fn calculation_options(compatibility: Vec<ConfigOptionDef>, poe_1_0: bool) -> Ve
         let owned: ConfigOptionsDef = serde_json::from_str(text)
             .unwrap_or_else(|err| panic!("bundled {name} is invalid: {err}"));
         for option in owned.options {
-            options.insert(option.var.clone(), option);
+            if file_name == "enemy_encounter_config_options.json" {
+                options.entry(option.var.clone()).or_insert(option);
+            } else {
+                options.insert(option.var.clone(), option);
+            }
         }
     }
     for mut option in enemy_encounter_options() {
@@ -432,8 +440,33 @@ mod tests {
         assert_eq!(fire.label.take().as_deref(), Some("a display label"));
         assert_eq!(fire.visibility.if_cond, ["Visible"]);
         fire.section.clone_from(&expected.section);
+        fire.label.clone_from(&expected.label);
         fire.visibility = Default::default();
         assert_eq!(&fire, expected);
+    }
+
+    #[test]
+    fn effective_config_rows_supply_owned_enemy_encounter_options() {
+        let data = GameData::from_memory(std::collections::BTreeMap::from([(
+            "overlay/config_options.json".to_owned(),
+            br#"{"options":[]}"#.to_vec(),
+        )]));
+        let rows = data.effective_config_rows().unwrap();
+        for var in [
+            "enemyFireResist",
+            "enemyColdResist",
+            "enemyLightningResist",
+            "enemyChaosResist",
+            "enemyBlockChance",
+            "enemyPhysicalReduction",
+            "enemyIsBoss",
+        ] {
+            let row = rows
+                .iter()
+                .find(|row| row["var"] == var)
+                .unwrap_or_else(|| panic!("missing owned encounter option {var}"));
+            assert_eq!(row["section"], "Enemy Stats");
+        }
     }
 
     #[test]

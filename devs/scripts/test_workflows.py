@@ -275,12 +275,15 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
                 self.assertEqual(sum(call[0] == command for call in calls), 1)
 
     def test_gate_runs_every_selected_step_and_names_the_failures(self):
+        from devtools import check_pr as check
+        features = ",".join(f"{name}/{feature}"
+                            for name, feats in check.CLIPPY_FEATURES.items() for feature in feats)
         self.env["FAIL_COMMAND"] = "fmt"
         result = self.run_dev("gate", "--only", "fmt,clippy,core")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [
             ["fmt", "--all", "--check"],
-            ["clippy", "--workspace", "--lib", "--tests", "--", "-D", "warnings"],
+            ["clippy", "--workspace", "--all-targets", "--features", features, "--", "-D", "warnings"],
             ["test", "-q", "-p", "pobr-calc", "-p", "pobr-rules"],
         ])
         self.assertIn("FAIL fmt", result.stdout)
@@ -492,7 +495,8 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         [call] = self.calls()
         self.assertEqual(call[:2], ["test", "-q"])
-        for pkg in ("pobr-data", "pobr-gamedata", "pobr-i18n", "pobr-tree", "pobr-item", "pobr-wasm", "pobr-cli"):
+        for pkg in ("pobr-data", "pobr-gamedata", "pobr-i18n", "pobr-tree",
+                    "pobr-item", "pobr-wasm", "pobr-cli", "pobr-pack"):
             self.assertIn(pkg, call)
         self.assertNotIn("sync-pob-catalog", call)
 
@@ -572,6 +576,13 @@ class ModifierWorkflowTests(unittest.TestCase):
         self.cargo.write_text('''#!/usr/bin/env python3
 import os, pathlib, sys
 args = sys.argv[1:]
+assert args[:1] == ["build"] and "pobr-parity" in args, f"Expected cargo build -p pobr-parity, got {args}"
+target_dir = pathlib.Path(os.environ.get("CARGO_TARGET_DIR") or (pathlib.Path.cwd() / "target"))
+binary = target_dir / "debug/pobr-parity"
+binary.parent.mkdir(parents=True, exist_ok=True)
+binary.write_text("""#!/usr/bin/env python3
+import os, pathlib, sys
+args = sys.argv[1:]
 if "--check" in args:
     sys.exit(int(os.environ.get("CHECK_EXIT", "0")))
 if "--audit-corpus" in args:
@@ -582,6 +593,8 @@ assert pathlib.Path(args[args.index("--baseline") + 1]).read_text() == "previous
 out = pathlib.Path(args[args.index("--audit") + 1])
 out.write_text("candidate snapshot", encoding="utf-8")
 sys.exit(int(os.environ.get("AUDIT_EXIT", "0")))
+""", encoding="utf-8")
+binary.chmod(0o755)
 ''', encoding="utf-8")
         self.cargo.chmod(0o755)
 
@@ -618,6 +631,7 @@ sys.exit(int(os.environ.get("AUDIT_EXIT", "0")))
         overlay = self.root / "data/test/overlay"
         overlay.mkdir()
         (overlay / "mod_parser_rules.json").write_text(json.dumps({"_meta": {"vendor_commit": "b" * 40}}))
+        (self.root / "vendor/PathOfBuilding-PoE2/src").mkdir(parents=True, exist_ok=True)
         git = self.root / "bin/git"
         git.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' '{actual}'\n")
         git.chmod(0o755)

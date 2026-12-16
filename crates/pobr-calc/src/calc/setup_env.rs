@@ -39,6 +39,8 @@ use super::{Actor, Env};
 
 /// Base magnitude of Intimidate's damage taken and damage dealt modifiers.
 const INTIMIDATE_MAGNITUDE: f64 = 10.0;
+/// Base less-damage magnitude of Debilitate (`BuffDefinitions.debilitate`).
+const DEBILITATE_DAMAGE_LESS: f64 = 10.0;
 
 /// `EnemyConfig` attribution source (a unified id prefix, so TraceGraph can
 /// tell an enemy's inherent stats apart from our applied debuffs).
@@ -456,6 +458,14 @@ fn inject_enemy_mods(
         INTIMIDATE_MAGNITUDE,
         enemy_source("intimidated_base"),
     ));
+    // BuffDefinitions.debilitate (`debilitate_damage_+%_final`) makes
+    // Debilitated enemies deal 10% less damage.
+    db.add_mod(
+        Modifier::number("Damage", ModType::More, -DEBILITATE_DAMAGE_LESS)
+            .with_source("enemy debilitated_base")
+            .with_origin(enemy_source("debilitated_base"))
+            .with_tag(ModTag::condition("EnemyDebilitated", false)),
+    );
     // Crushed lowers Physical Damage Reduction by 15 (the debuff's stat
     // `base_additional_physical_damage_reduction_%`), below zero too, so the
     // target then takes more physical damage.

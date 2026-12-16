@@ -539,8 +539,12 @@ def oracle_names(stats, entries: dict) -> list:
 
 
 def agrees(a: float, b: float) -> bool:
+    if a == b:
+        return True
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return False
     scale = max(abs(a), abs(b))
-    return a == b or scale == 0 or abs(a - b) <= TOLERANCE * scale
+    return scale == 0 or abs(a - b) <= TOLERANCE * scale
 
 
 def disagreeing_stats(entries: dict, main_output: dict) -> list:
@@ -605,14 +609,17 @@ def run_oracle(xml: str, out: Path, names) -> None:
         raise SystemExit("compare: the PoB2 oracle needs the pinned vendor checkout: "
                          "run `mise run vendor` (and `mise run deps` for LuaJIT)")
     out.parent.mkdir(parents=True, exist_ok=True)
-    xml_file = out.with_suffix(".xml")
-    xml_file.write_text(xml, encoding="utf-8")
-    handle, partial_name = tempfile.mkstemp(dir=out.parent, suffix=".partial")
-    os.close(handle)
-    partial = Path(partial_name)
-    print("compare: calculating with the PoB2 oracle (tools/pob2-oracle/run.sh) ...", file=sys.stderr)
-    env = {**os.environ, "ORACLE_EXTRA_STATS": ",".join(names)}
+    xml_handle, xml_name = tempfile.mkstemp(dir=out.parent, prefix=f"{out.stem}.", suffix=".xml")
+    xml_file = Path(xml_name)
+    partial = None
     try:
+        with os.fdopen(xml_handle, "w", encoding="utf-8") as handle:
+            handle.write(xml)
+        partial_handle, partial_name = tempfile.mkstemp(dir=out.parent, prefix=f"{out.stem}.", suffix=".partial")
+        os.close(partial_handle)
+        partial = Path(partial_name)
+        print("compare: calculating with the PoB2 oracle (tools/pob2-oracle/run.sh) ...", file=sys.stderr)
+        env = {**os.environ, "ORACLE_EXTRA_STATS": ",".join(names)}
         result = subprocess.run(["bash", str(ORACLE / "run.sh"), str(xml_file), str(partial)],
                                 cwd=REPO, env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=900)
@@ -623,7 +630,9 @@ def run_oracle(xml: str, out: Path, names) -> None:
     except subprocess.TimeoutExpired:
         raise SystemExit("compare: the PoB2 oracle did not finish in 15 minutes") from None
     finally:
-        partial.unlink(missing_ok=True)
+        xml_file.unlink(missing_ok=True)
+        if partial is not None:
+            partial.unlink(missing_ok=True)
 
 
 # Report

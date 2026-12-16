@@ -227,18 +227,29 @@ def write_json(path, data):
     path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def stage(archive_path, output):
-    cache = REPO / ".cache"
-    require(cache.resolve() == cache and output.resolve().is_relative_to(cache) and output != cache,
-            "choose a fresh output directory under this checkout's .cache")
+def load_legacy_builds(current_dir=None):
+    current_dir = Path(current_dir) if current_dir is not None else HERE.parent / "current"
+    validation = json.loads((current_dir / "validation.json").read_text(encoding="utf-8"))
+    expected = validation.get("build_codes")
+    require(isinstance(expected, int) and expected > 0,
+            "current/validation.json must declare a positive build_codes count")
     legacy = []
-    for i, path in enumerate(sorted((HERE.parent / "current/builds").glob("*/code.txt")), 1):
+    for i, path in enumerate(sorted((current_dir / "builds").glob("*/code.txt")), 1):
         code = path.read_bytes().strip()
         xml = decode_code(code)
         root = parse_xml(xml)
         legacy.append((f"current-{i:02d}", build_keys(code, xml, root),
                        root.find("Build").get("ascendClassName"), rare_equipment(root)))
-    require(len(legacy) == 21, "expected the established 21-build regression set")
+    require(len(legacy) == expected,
+            f"expected {expected} current reference builds per current/validation.json, found {len(legacy)}")
+    return legacy
+
+
+def stage(archive_path, output):
+    cache = REPO / ".cache"
+    require(cache.resolve() == cache and output.resolve().is_relative_to(cache) and output != cache,
+            "choose a fresh output directory under this checkout's .cache")
+    legacy = load_legacy_builds()
     with archive_path.open("rb") as handle:
         require(hashlib.file_digest(handle, "sha256").hexdigest() == ARCHIVE_SHA256, "archive SHA-256 differs")
         handle.seek(0)

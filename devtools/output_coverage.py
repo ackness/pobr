@@ -49,9 +49,10 @@ def sidebar_stats(source):
     player = source.split("local minionDisplayStats", 1)[0]
     keys = set()
     for line in player.splitlines():
-        match = re.search(r'\bstat\s*=\s*"([^"]+)"', line.split("--", 1)[0])
+        code = line.split("--", 1)[0]
+        match = re.search(r'\bstat\s*=\s*"([^"]+)"', code)
         if match and not EXCLUDED.search(match[1]):
-            child = re.search(r'\bchildStat\s*=\s*"([^"]+)"', line)
+            child = re.search(r'\bchildStat\s*=\s*"([^"]+)"', code)
             keys.add(f"{match[1]}.{child[1]}" if child else match[1])
     return keys
 
@@ -161,7 +162,12 @@ def main(argv=None):
     parser.add_argument("--worst", type=int, default=3)
     args = parser.parse_args(argv)
     catalog = catalog_stats(args.binary.resolve())
-    sidebar = sidebar_stats((compare.VENDOR / "src/Modules/BuildDisplayStats.lua").read_text())
+    display_stats = compare.VENDOR / "src/Modules/BuildDisplayStats.lua"
+    if not display_stats.is_file():
+        print(f"output-coverage: missing pinned PoB2 checkout ({display_stats}); run `mise run vendor`",
+              file=sys.stderr)
+        return 1
+    sidebar = sidebar_stats(display_stats.read_text(encoding="utf-8"))
     files = build_files(args.paths or [REPO / CURRENT_BUILDS])
     caches = [Path(os.environ.get("POBR_CACHE_DIR") or REPO / ".cache").resolve() / "pob2-oracle", *[p.resolve() for p in args.oracle_cache]]
     commit = compare.vendor_commit()
