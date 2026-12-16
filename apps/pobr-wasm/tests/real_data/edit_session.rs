@@ -425,8 +425,8 @@ pub fn character_custom_mods_and_calc_options_restore_defaults() {
         parsed(&response)
     };
 
-    // Level only: the class inherits the imported baseline. Then an all-null
-    // patch restores the imported identity entirely.
+    // Partial single-field Character patches preserve earlier fields across
+    // edits, an empty patch is a no-op, and explicit nulls restore the baseline.
     let mut leveled = request.clone();
     leveled["character"] = json!({"level": 90});
     zero_parse(
@@ -434,7 +434,16 @@ pub fn character_custom_mods_and_calc_options_restore_defaults() {
         json!({"op":"character", "level": 90}),
         &mut leveled,
     );
-    zero_parse(&mut revision, json!({"op":"character"}), &mut request);
+    let mut reascended = leveled.clone();
+    reascended["character"] = json!({"level": 90, "ascendancy_name": "Blood Mage"});
+    zero_parse(
+        &mut revision,
+        json!({"op":"character", "ascendancy_name": "Blood Mage"}),
+        &mut reascended,
+    );
+    // An omitted-fields Character patch leaves both level and ascendancy intact.
+    zero_parse(&mut revision, json!({"op":"character"}), &mut reascended);
+    // Explicit null restores the imported identity entirely.
     zero_parse(
         &mut revision,
         json!({"op":"character", "level": null, "class_name": null, "ascendancy_name": null}),
@@ -561,4 +570,170 @@ pub fn failed_calc_options_render_rolls_back_request_inputs_and_revision() {
     )
     .unwrap();
     assert_eq!(parsed(&after), full(&tiered));
+}
+
+pub fn weapon_swap_compound_issues_retention_and_flask_pruning_stay_consistent() {
+    init();
+    let zombie_wand = "Rarity: RARE\nGhost Wand\nWithered Wand\nImplicits: 0\nGrants Skill: Level 10 Raise Zombie";
+    let plain_wand = "Rarity: RARE\nPlain Wand\nWithered Wand\nImplicits: 0\n+20 to maximum Mana";
+    let mut request = json!({
+        "character": {"level": 70, "class_name": "Witch"},
+        "items": [
+            {"slot":"weapon1", "text": plain_wand},
+            {"slot":"ring1", "text": RING},
+            {"slot":"ring2", "text": RING}
+        ],
+        "weapon_swap": {
+            "active": 1,
+            "alternate_items": [{"slot":"weapon1", "text": zombie_wand}],
+            "exclusive_nodes": [[], []]
+        },
+        "flasks": [
+            {"slot":"Flask 1", "text":"Rarity: NORMAL\nUltimate Life Flask\nImplicits: 0", "active": true},
+            {"slot":"Charm 1", "text":"Rarity: NORMAL\nRuby Charm\nImplicits: 0", "active": true}
+        ],
+        "breakdowns": []
+    });
+    let mut active_zombie_request = request.clone();
+    active_zombie_request["items"][0]["text"] = json!(zombie_wand);
+    active_zombie_request["weapon_swap"]["active"] = json!(2);
+    active_zombie_request["weapon_swap"]["alternate_items"] =
+        json!([{"slot":"weapon1", "text": plain_wand}]);
+    let active_zombie = full(&active_zombie_request);
+    assert!(
+        !active_zombie["minions"].as_array().unwrap().is_empty(),
+        "zombie wand must grant Raise Zombie when equipped in the active set"
+    );
+
+    let (mut revision, initial) = start(&request.to_string()).unwrap();
+    let initial = parsed(&initial);
+    assert_eq!(initial, full(&request));
+
+    // 1a. Switch to Weapon Set 2 without changing alternate_items: the stored
+    // alternate weapon must re-key from Second to First so it does not stay
+    // active in Set 2 as a ghost granted skill.
+    let (next, response) = patch(
+        revision,
+        &json!({"op": "equipment", "active": 2}).to_string(),
+    )
+    .unwrap();
+    revision = next;
+    request["weapon_swap"]["active"] = json!(2);
+    let swapped_omitted = parsed(&response);
+    assert_eq!(swapped_omitted, full(&request));
+    assert!(
+        swapped_omitted["minions"].as_array().unwrap().is_empty(),
+        "re-keyed alternate wand must not stay active as a ghost minion in Set 2: {:?}",
+        swapped_omitted["minions"]
+    );
+
+    // 1b. Switch back to Weapon Set 1 and replace the granting wand with a plain wand:
+    // inactive_weapons[First] must be removed so no ghost granted skill survives.
+    let swap_items = json!([
+        {"slot":"weapon1", "text": plain_wand},
+        {"slot":"ring1", "text": RING},
+        {"slot":"ring2", "text": RING}
+    ]);
+    let swap_alt = json!([{"slot":"weapon1", "text": plain_wand}]);
+    let swap_patch = json!({
+        "op": "equipment",
+        "active": 1,
+        "items": swap_items,
+        "alternate_items": swap_alt,
+        "exclusive_nodes": [[], []]
+    });
+    let (next, response) = patch(revision, &swap_patch.to_string()).unwrap();
+    revision = next;
+    request["items"] = swap_items;
+    request["weapon_swap"]["active"] = json!(1);
+    request["weapon_swap"]["alternate_items"] = swap_alt;
+    let swapped = parsed(&response);
+    assert_eq!(swapped, full(&request));
+    assert!(
+        swapped["minions"].as_array().unwrap().is_empty(),
+        "replaced set 1 wand must not keep granting Raise Zombie: {:?}",
+        swapped["minions"]
+    );
+
+    // 2. Compound patch with two EquipmentSlot errors keeps both SlotIssues in order.
+    let compound = json!({
+        "op": "compound",
+        "patches": [
+            {"op":"equipment_slot", "target":"active", "slot":"ring1", "text":"", "index": 1},
+            {"op":"equipment_slot", "target":"active", "slot":"ring2", "text":"", "index": 2}
+        ]
+    });
+    let (next, response) = patch(revision, &compound.to_string()).unwrap();
+    revision = next;
+    request["items"] = json!([
+        {"slot":"weapon1", "text": plain_wand},
+        {"slot":"ring1", "text": ""},
+        {"slot":"ring2", "text": ""}
+    ]);
+    let compounded = parsed(&response);
+    assert_eq!(compounded, full(&request));
+    let error_slots: Vec<&str> = compounded["item_errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["slot"].as_str().unwrap())
+        .collect();
+    assert_eq!(error_slots, vec!["ring1", "ring2"]);
+
+    // 3. Wholesale Equipment removing ring1 must prune retention so omitting text
+    // for ring1 later fails instead of resurrecting the unequipped item.
+    let pruned_items = json!([
+        {"slot":"weapon1", "text": plain_wand},
+        {"slot":"ring2", "text": RING}
+    ]);
+    let (next, response) = patch(
+        revision,
+        &json!({"op":"equipment", "items": pruned_items}).to_string(),
+    )
+    .unwrap();
+    revision = next;
+    request["items"] = pruned_items;
+    assert_eq!(parsed(&response), full(&request));
+    assert!(
+        patch(
+            revision,
+            &json!({"op":"equipment", "items": [{"slot":"weapon1"}, {"slot":"ring1"}]}).to_string()
+        )
+        .is_err(),
+        "unequipped ring1 must not be resurrected from stale retention"
+    );
+
+    // 4. FlaskActive rejects duplicate slots and prunes omitted flasks so
+    // re-referencing an unequipped flask returns an error instead of ignoring it.
+    let dup_flask = json!({
+        "op": "flask_active",
+        "slots": [
+            {"slot":"Flask 1", "active": true},
+            {"slot":"Flask 1", "active": true}
+        ]
+    });
+    assert!(patch(revision, &dup_flask.to_string()).is_err());
+
+    let drop_charm = json!({
+        "op": "flask_active",
+        "slots": [{"slot":"Flask 1", "active": false}]
+    });
+    let (next, response) = patch(revision, &drop_charm.to_string()).unwrap();
+    revision = next;
+    request["flasks"] = json!([
+        {"slot":"Flask 1", "text":"Rarity: NORMAL\nUltimate Life Flask\nImplicits: 0", "active": false}
+    ]);
+    assert_eq!(parsed(&response), full(&request));
+
+    let revive_charm = json!({
+        "op": "flask_active",
+        "slots": [
+            {"slot":"Flask 1", "active": false},
+            {"slot":"Charm 1", "active": true}
+        ]
+    });
+    assert!(
+        patch(revision, &revive_charm.to_string()).is_err(),
+        "omitted Charm 1 must be pruned from edit.flasks"
+    );
 }

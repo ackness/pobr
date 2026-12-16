@@ -38,7 +38,6 @@ Emerald
   </Items>
   <Config activeConfigSet="1">
     <ConfigSet id="1" title="Default">
-      <Input name="array" string=""/>
       <Input name="boolean" boolean="false"/>
       <Input name="large" number="9007199254740993"/>
       <Input name="scaled" number="1.0"/>
