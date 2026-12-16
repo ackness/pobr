@@ -115,7 +115,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     let mut snapshot: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut coverage_issues: BTreeMap<String, usize> = BTreeMap::new();
 
-    // 1. Copy the 14 PoBR-owned frozen files from `rules/engine/{base,overlay}/`.
+    // 1. Copy the PoBR-owned frozen files from `rules/engine/{base,overlay}/`.
     for name in verify_rules::EXPECTED_ENGINE_BASE {
         let bytes = read_regular(&args.rules.join("engine/base").join(name))?;
         insert_unique(&mut snapshot, format!("base/{name}"), bytes)?;
@@ -145,7 +145,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         insert_unique(&mut snapshot, rel.to_owned(), bytes)?;
     }
 
-    // 3. Copy the 9 shared overlay-common files from `rules/common/`.
+    // 3. Copy the shared overlay-common files from `rules/common/`.
     let mut common_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for name in verify_rules::EXPECTED_COMMON {
         let bytes = read_regular(&args.rules.join("common").join(name))?;

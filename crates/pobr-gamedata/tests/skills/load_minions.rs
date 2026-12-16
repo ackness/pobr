@@ -1,6 +1,5 @@
 //! Load tests for the data prerequisites: `overlay/minions.json` /
-//! `overlay/spectres.json` / `overlay/granted_effect_minions.json` /
-//! `overlay/mirage_configs.json`.
+//! `overlay/spectres.json` / `overlay/granted_effect_minions.json`.
 //!
 //! Every sample assertion notes its vendor line-number source (commit
 //! `2df5a74`, see `vendor/.pob2-version.txt`); the migration-invariant
@@ -301,50 +300,8 @@ fn granted_effects_merge_minion_list() {
     }
 }
 
-/// mirage_configs.json: 5 configs (vendor CalcMirages.lua's five
-/// branches), a spot check on mirage_archer's stat names (:74-76).
-#[test]
-fn mirage_configs_five_branches() {
-    let def = game_data()
-        .mirage_configs()
-        .unwrap()
-        .expect("mirage_configs.json should be present");
-    assert_eq!(def.configs.len(), 5);
-    let ids: Vec<&str> = def.configs.iter().map(|c| c.mirage_id.as_str()).collect();
-    assert_eq!(
-        ids,
-        [
-            "generals_cry",
-            "mirage_archer",
-            "sacred_wisps",
-            "saviour_mirage_warriors",
-            "tawhoas_chosen"
-        ]
-    );
-    let archer = &def.configs[1];
-    assert_eq!(
-        archer.trigger.skill_data_flag.as_deref(),
-        Some("triggeredByMirageArcher")
-    );
-    assert_eq!(archer.count_stat.as_deref(), Some("MirageArcherMaxCount"));
-    assert_eq!(
-        archer.less_damage_stat.as_deref(),
-        Some("MirageArcherLessDamage")
-    );
-    assert_eq!(
-        archer.less_attack_speed_stat.as_deref(),
-        Some("MirageArcherLessAttackSpeed")
-    );
-    assert_eq!(
-        archer.source_skill_filter.weapon_type.as_deref(),
-        Some("Bow")
-    );
-    assert!(archer.calc_main_skill_offence);
-    assert!(archer.handler_id.is_none());
-}
-
-/// Missing-table tolerance: in an empty directory, every new domain
-/// returns Ok(None), no panic.
+/// Missing-table tolerance: in an empty directory, every optional actor/mirage
+/// domain returns Ok(None), no panic.
 #[test]
 fn missing_overlay_files_yield_none() {
     let dir = std::env::temp_dir().join(format!("pobr-pre-m5a-missing-{}", std::process::id()));

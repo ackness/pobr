@@ -47,11 +47,12 @@ fn read_layer(path: std::path::PathBuf) -> Option<SpecialModsDef> {
 fn load_layered_entries() -> (Vec<SpecialTemplateDef>, Vec<SpecialTemplateDef>) {
     let mut primary =
         read_layer(overlay_common_special_mods_path()).map_or_default(|doc| doc.entries);
-    let version = read_layer(special_mods_path()).expect("read prepared special_mods.json");
-    for entry in version.entries {
-        match primary.iter_mut().find(|e| e.id == entry.id) {
-            Some(slot) => *slot = entry,
-            None => primary.push(entry),
+    if let Some(version) = read_layer(special_mods_path()) {
+        for entry in version.entries {
+            match primary.iter_mut().find(|e| e.id == entry.id) {
+                Some(slot) => *slot = entry,
+                None => primary.push(entry),
+            }
         }
     }
     if let Some(doc) = read_layer(special_derived_path()) {

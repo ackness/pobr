@@ -169,16 +169,12 @@ def _active_data_dir():
 
 
 def _item_granted_skills_path():
-    """Match GameData::load_overlay_or_common: version overlay first, then overlay-common."""
-    candidates = []
+    """Match GameData::item_granted_skills: read from the version overlay only."""
     directory = _active_data_dir()
-    if directory is not None:
-        candidates.append(directory / "overlay" / RESERVATION_FREE_FILE)
-    candidates.append(_data_root() / "overlay-common" / RESERVATION_FREE_FILE)
-    for path in candidates:
-        if path.is_file():
-            return path
-    return None
+    if directory is None:
+        return None
+    path = directory / "overlay" / RESERVATION_FREE_FILE
+    return path if path.is_file() else None
 
 
 def skill_names() -> dict:

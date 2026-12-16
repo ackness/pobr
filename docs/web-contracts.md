@@ -70,8 +70,7 @@ stat 是游戏属性标识，stat set 是技能效果的一组数值，ModDb 是
 
 ### 目录与特殊来源
 
-`trade_catalog.json` 提供类别／基底生成权重、词缀组、原始范围、宝石族与逐级需求。
-它（来自固定 `compat_seed`）与 `trade_stat_map.json`（`rules/engine/overlay/trade_stat_map.json`）都是从钉定 PoB2 转换的兼容数据。
+`trade_catalog.json` 提供类别／基底生成权重、词缀组、原始范围、宝石族与逐级需求，目前来自固定 `compat_seed`（从钉定 PoB2 转换的兼容数据）。
 手动词缀模拟用完整阶级池，检查等级与前后缀容量；无法拆解的合并 stat 保留未解析状态，不能猜空位。
 中值只是数值估计，不是打造概率。
 
@@ -846,7 +845,7 @@ Playwright 使用的 DOM 标记需保留，
 - 确认／输入框（带仍在页面上的触发按钮时）与行操作下拉菜单关闭后把焦点还给触发按钮，但只在焦点仍在 `body` 时这样做：
   关闭动画结束前用户已打开另一个菜单、对话框或移到其他控件时，焦点保持原位。重新点开同一行菜单不会被正在退出的菜单当作外部点击关掉。
 - VITE_POBR_BACKEND=mock 使用 fixture，DPS 随 enemy_tier 变化以便界面测试，不证明真实引擎行为。
-- WebMCP agent bridge：`web/src/main.tsx` 在应用启动时无条件调用 `initAgentBridge()`（`web/src/app/agentBridge.ts`），通过 `@ui-sdk/react/agent` 的 `createAgent`／`registerTools` 暴露页面交互工具，当前无运行时关闭开关。`allowAgentStep` 仅拦截带 `data-agent-confirm` 属性的控件（例如 `AppDialogs.tsx` 中的确认按钮），未标注该属性的控件仍可被调用。
+- WebMCP agent bridge：`web/src/main.tsx` 在应用启动时无条件调用 `initAgentBridge()`（`web/src/app/agentBridge.ts`），通过 `@ui-sdk/react/agent` 的 `createAgent`／`registerTools` 暴露页面交互工具，当前无运行时关闭开关。`allowAgentStep` 拦截带 `data-agent-confirm` 属性的控件（`AppDialogs.tsx` 中的确认按钮，以及物品库与技能模板库的删除控件），未标注该属性的控件仍可被调用。
 
 ### 各页面的布局
 

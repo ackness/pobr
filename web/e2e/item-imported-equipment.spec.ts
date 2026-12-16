@@ -58,9 +58,11 @@ test('library writes can be retried after quota failure and deletion requires co
   const withCopy = await stored();
   expect(withCopy).toHaveLength(before.length + 1);
   const remove = page.locator('.items-library .library-row').last().getByRole('button', { name: 'Delete', exact: true });
+  await expect(remove).toHaveAttribute('data-agent-confirm', /Synthetic Amulet/);
   await remove.click();
   await expect(page.getByRole('alertdialog')).toContainText('Synthetic Amulet');
   await answerConfirm(page, false);
+  await expect(remove).toBeFocused();
   expect(await stored()).toEqual(withCopy);
   await remove.click();
   await answerConfirm(page, true);

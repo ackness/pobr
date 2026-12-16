@@ -154,7 +154,11 @@ export function useSessionPersistence({ dataVersionRef, currentTreeVersionRef }:
       const stored = localStorage.getItem(STORAGE.library);
       if (stored !== null && stored !== librarySyncedRef.current.raw) {
         const theirs = readStoredLibrary(stored);
-        if (theirs) write = mergeLibraries(librarySyncedRef.current.library, next, theirs);
+        if (theirs) {
+          write = mergeLibraries(librarySyncedRef.current.library, next, theirs);
+          // The stored revision is already merged; keep it as the merge base if the write below fails.
+          librarySyncedRef.current = { raw: stored, library: theirs };
+        }
       }
     } catch { /* storage cannot be read: write as before */ }
     libraryRef.current = write;

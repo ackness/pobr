@@ -34,11 +34,11 @@ fn load_special(rel: &str) -> Vec<SpecialTemplateDef> {
 /// channel concatenation), for downstream integration tests to thread the
 /// A2 engine path.
 ///
-/// Reads `overlay/mod_parser_rules.json` + `overlay/special_mods.json` +
+/// Reads `overlay/mod_parser_rules.json` + `../overlay-common/special_mods.json`
+/// (with optional `overlay/special_mods.json` overrides by id) +
 /// `generated/special_derived.json` + `generated/special_vendor.json` (the
-/// same three sources, in the same order, as pobr-gamedata's
-/// `load_ruleset`; a missing special file concatenates as empty, and id
-/// conflicts fail fast in
+/// same sources, in the same order, as pobr-gamedata's `load_ruleset`; a
+/// missing special file concatenates as empty, and id conflicts fail fast in
 /// [`CompiledParserRules::compile_with_special`]). Missing or unparsable
 /// files panic directly (this is a test environment; the repo's data
 /// package is always present).
@@ -47,7 +47,13 @@ pub fn test_compiled_rules() -> CompiledParserRules {
     let path = test_data_dir().join("overlay/mod_parser_rules.json");
     let json = std::fs::read_to_string(&path).expect("read mod_parser_rules.json");
     let doc: ModParserRulesDoc = serde_json::from_str(&json).expect("deserialize the rule table");
-    let mut special = load_special("overlay/special_mods.json");
+    let mut special = load_special("../overlay-common/special_mods.json");
+    for entry in load_special("overlay/special_mods.json") {
+        match special.iter_mut().find(|e| e.id == entry.id) {
+            Some(slot) => *slot = entry,
+            None => special.push(entry),
+        }
+    }
     special.extend(load_special("generated/special_derived.json"));
     let vendor = load_special("generated/special_vendor.json");
     CompiledParserRules::compile_for_tables_with_vendor(

@@ -1,5 +1,5 @@
-//! Data loading: mods / local mods / special / high-precision / base player
-//! mods / overlays / curse priority.
+//! Data loading: mods / local mods / special / high-precision /
+//! overlays / curse priority.
 //!
 //! An aggregated binary: formerly-separate test files merged into
 //! submodules (26→4), reducing the number of linked binaries to speed up builds.
@@ -7,8 +7,6 @@
 
 #[path = "mods/charm_spirits.rs"]
 mod charm_spirits;
-#[path = "mods/load_base_player_mods.rs"]
-mod load_base_player_mods;
 #[path = "mods/load_curse_priority.rs"]
 mod load_curse_priority;
 #[path = "mods/load_high_precision_mods.rs"]
