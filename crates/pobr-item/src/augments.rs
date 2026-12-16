@@ -296,6 +296,38 @@ pub fn rune_catalog_entry(
     }
 }
 
+/// Mods.local_item_benefit_socketable_as_if_{body_armour,helmet,gloves,boots,shield}.
+/// Only the augment class changes. Armour defences and socket capacity do not.
+pub fn armour_override(text: &str) -> Option<&'static str> {
+    match text.strip_prefix("This item gains bonuses from Socketed Items as though it was ")? {
+        "a Body Armour" => Some("body armour"),
+        "a Helmet" => Some("helmet"),
+        "Gloves" => Some("gloves"),
+        "Boots" => Some("boots"),
+        "a Shield" => Some("shield"),
+        _ => None,
+    }
+}
+
+/// Mods.local_socketed_items_effect_+% on Darkness Enthroned.
+pub fn augment_effect(text: &str) -> Option<u32> {
+    text.strip_suffix("% increased effect of Socketed Augment Items")?
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .map(|value| value.round() as u32)
+}
+
+/// Resolve the same raw slot bonuses for editing and for name-only imports.
+pub fn armour_augment_lines(rune: &RuneDef, slot: &str, effect: u32) -> Vec<String> {
+    matching_slots(rune, "armour", slot)
+        .into_iter()
+        .filter(|entry| entry.can_socket_in_jewellery)
+        .flat_map(|entry| &entry.lines)
+        .map(|line| crate::local::scale_magnitude(line, effect))
+        .collect()
+}
+
 /// Whether a line describes a socket interaction the engine does not model
 /// (socketed-augment scaling, jewel sockets, augmentation rules changes).
 pub fn unsupported_socket_mechanic(text: &str) -> bool {
@@ -426,7 +458,25 @@ pub fn analyze_item_augments(
         .and_then(|entry| entry.socket_limit)
         .or_else(|| default_socket_limit(base));
     let subtype = base_override.and_then(|entry| entry.sub_type.as_deref());
-    let Some((broad, specific)) = slot_types(base, subtype) else {
+    let armour_slot = draft
+        .lines
+        .iter()
+        .find_map(|line| armour_override(&line.text))
+        .filter(|_| matches!(base.item_class.as_str(), "Belt" | "Ring" | "Amulet"));
+    let effect = draft
+        .lines
+        .iter()
+        .filter_map(|line| augment_effect(&line.text))
+        .sum();
+    let limit = if armour_slot.is_some() {
+        Some(info.sockets)
+    } else {
+        limit
+    };
+    let Some((broad, specific)) = armour_slot
+        .map(|slot| ("armour", slot.to_string()))
+        .or_else(|| slot_types(base, subtype))
+    else {
         info.reject("unsupported_item_type");
         return Ok(ItemAugmentAnalysis { draft, info });
     };
@@ -441,11 +491,11 @@ pub fn analyze_item_augments(
         }
         _ => info.reject("unknown_socket_limit"),
     }
-    if draft
-        .lines
-        .iter()
-        .any(|line| unsupported_socket_mechanic(&line.text))
-        || !draft.variant.names.is_empty()
+    if draft.lines.iter().any(|line| {
+        unsupported_socket_mechanic(&line.text)
+            && !(armour_slot.is_some()
+                && (armour_override(&line.text).is_some() || augment_effect(&line.text).is_some()))
+    }) || !draft.variant.names.is_empty()
     {
         info.reject("special_augment_rules");
     }
@@ -479,7 +529,8 @@ pub fn analyze_item_augments(
         let slots: Vec<_> = matching_slots(rune, broad, &specific)
             .into_iter()
             .filter(|slot| {
-                (!unique || slot.can_socket_in_unique_items)
+                (armour_slot.is_none() || slot.can_socket_in_jewellery)
+                    && (!unique || slot.can_socket_in_unique_items)
                     && (!draft.states.corrupted && !draft.states.sanctified
                         || slot.can_socket_in_corrupted_sanctified)
                     && restricted_kind.is_none_or(|kind| kind == slot.kind)
@@ -494,8 +545,13 @@ pub fn analyze_item_augments(
             })
             .collect();
         if !slots.is_empty() {
-            info.options
-                .push(rune_catalog_entry(rune, &slots, input.base_items, &names));
+            let mut entry = rune_catalog_entry(rune, &slots, input.base_items, &names);
+            if armour_slot.is_some() {
+                for line in &mut entry.lines {
+                    *line = crate::local::scale_magnitude(line, effect);
+                }
+            }
+            info.options.push(entry);
         }
     }
     for name in info.runes.clone().iter().filter(|name| !name.is_empty()) {

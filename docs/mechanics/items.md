@@ -38,6 +38,8 @@ Loreweave 的稀有度与排他条款在同一段相邻行合并后解析，原�
 
 Verisium 合金词缀 `AlloyEffectOfResistanceMods1`（`heist_enchantment_resistance_mod_effect_+%`，“#% increased Explicit Resistance Modifier magnitudes”）只放大带 `resistance` 标签的未定稿显式抗性词缀（带范围或 `Crafted: true`），不放大隐式、符文附魔或 `{unscalable}` 行。交易／角色 API 导入的成品数值与剪贴板 `current(min-max)` 行已含局部效果，直接保留原值，避免重复放大；词条行由物品计算消费，在台账记为 `Outside`。
 
+Darkness Enthroned 及同类饰品的 `local_item_benefit_socketable_as_if_{body_armour,helmet,gloves,boots,shield}`（“This item gains bonuses from Socketed Items as though it was …”）只改变镶嵌物读取的护甲槽位类别（并受 `can_socket_in_jewellery` 约束），不赋予护甲防御或改变孔数上限。编排层与重铸编辑器按 `local_socketed_items_effect_+%` 缩放原始镶嵌物行（每分钟生命再生按 `60` 换算截断到两位小数），且仅补全导入附魔中缺失的模板行，在结算 Bonded 前注入，避免与已烘焙的 `{enchant}{rune}` 行重复计算。
+
 ## 传奇、珠宝与天赋文本
 
 传奇目录可以检索当前装备、备用武器组、珠宝和本地物品库里的实物。按物品稀有度、名称、基底和原文区分副本，相同副本忽略唯一标识去重。实物直接使用原文中的数值和条件，不从一件成品推算传奇的可调范围或其他版本。内置模板继续通过后端的变体和数值选择器生成。

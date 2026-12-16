@@ -954,6 +954,8 @@ pub(crate) fn filter_item_parseable(
     let reader_of = |text: &String| -> Option<&'static str> {
         if pobr_item::calculation::resistance_magnitude(text).is_some() {
             Some("explicit resistance affix rolls (item calculation)")
+        } else if pobr_item::augments::armour_override(text).is_some() {
+            Some("socketed item bonuses (armour augment class)")
         } else if dedicated_texts.contains(text) {
             Some(dedicated_reader)
         } else if parse_gem_property_bonus(text).is_some() {

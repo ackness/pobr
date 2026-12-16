@@ -1046,6 +1046,29 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
         }
     }
 
+    for slot in [
+        EquipmentSlot::Belt,
+        EquipmentSlot::Ring1,
+        EquipmentSlot::Ring2,
+        EquipmentSlot::Ring3,
+        EquipmentSlot::Amulet,
+    ] {
+        if let Some(jewellery) = build.items.get(&slot)
+            && !jewellery.socketed.is_empty()
+        {
+            let missing = item::bonded::belt_augments(jewellery, data);
+            if !missing.is_empty() {
+                build
+                    .to_mut()
+                    .items
+                    .get_mut(&slot)
+                    .unwrap()
+                    .enchant_texts
+                    .extend(missing);
+            }
+        }
+    }
+
     // Bonded modifiers of socketed Runes and Idols: the ones in effect become
     // ordinary lines of their item and the rest are removed, before anything
     // reads an item's lines.
