@@ -1,9 +1,9 @@
 //! Rules for the skills that items grant (`overlay/item_granted_skills.json`).
 //!
-//! A versioned community interpretation of `ItemInherentSkills` marks bases
-//! whose item skills reserve no Spirit. The raw schema calls its third boolean
-//! `IsWeapon`; the pinned community schema calls it `NoReservation`. The producer
-//! records both identities instead of claiming an official field definition.
+//! Projected by `tools/pobr-pack` from target `ItemInherentSkills.NoReservation`
+//! (`reservation_free_bases`) and `ModGrantedSkills` + `SkillGems` +
+//! `GemEffects` + `GrantedEffects` + `ActiveSkills` (`variants`), paired with
+//! the evergreen unique-item curation policy in `rules/policies/item-granted-skills.json`.
 
 use serde::{Deserialize, Serialize};
 

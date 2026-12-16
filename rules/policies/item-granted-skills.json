@@ -1,0 +1,42 @@
+{
+  "schema": "pobr-item-granted-skills-policy/v1",
+  "statement": "Evergreen curation policy for overlay/item_granted_skills.json: reservation_free_bases are derived directly from target ItemInherentSkills.NoReservation -> BaseItemTypes.Name; each curated unique variant resolves granted_effect_id from target ModGrantedSkills (Mods -> SkillGems -> GemEffects -> GrantedEffects) and resolves its colliding skill_name from the exported ordinary effect's ActiveSkills.DisplayedName, retaining only unique-item/base identity and historical exporter effect aliases that client DAT tables do not encode.",
+  "variants": [
+    {
+      "item_name": "The Coming Calamity",
+      "base_names": [
+        "Heroic Armour",
+        "Runemastered Heroic Armour"
+      ],
+      "game_mod_id": "UniqueGrantsHeraldOfAsh1",
+      "exported_effect_id": "HeraldOfAshPlayer"
+    },
+    {
+      "item_name": "The Coming Calamity",
+      "base_names": [
+        "Heroic Armour",
+        "Runemastered Heroic Armour"
+      ],
+      "game_mod_id": "UniqueGrantsHeraldOfIce1",
+      "exported_effect_id": "HeraldOfIcePlayer"
+    },
+    {
+      "item_name": "The Coming Calamity",
+      "base_names": [
+        "Heroic Armour",
+        "Runemastered Heroic Armour"
+      ],
+      "game_mod_id": "UniqueGrantsHeraldOfThunder1",
+      "exported_effect_id": "HeraldOfThunderPlayer"
+    },
+    {
+      "item_name": "Sands of Silk",
+      "base_names": [
+        "Shrouded Vest",
+        "Runemastered Shrouded Vest"
+      ],
+      "game_mod_id": "UniqueGrantsBlinkSand1",
+      "exported_effect_id": "BlinkReservationPlayer"
+    }
+  ]
+}

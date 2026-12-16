@@ -25,11 +25,12 @@ const COMPAT_SEED_FROZEN: [&str; 4] = [
     "overlay/uniques.json",
 ];
 
-const STAT_DESC_SUPPLEMENT_TABLES: [&str; 11] = [
+const STAT_DESC_SUPPLEMENT_TABLES: [&str; 12] = [
     "AlternateQualityTypes",
     "BaseItemTypes",
     "ItemClasses",
     "ModEffectStats",
+    "ModGrantedSkills",
     "PassiveKeystoneList",
     "PassiveSkills",
     "PassiveTreeExpansionJewelSizes",
@@ -451,7 +452,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
     }
 
-    // Stat descriptions, mod scalability, and catalysts share item-descriptions / sd_supp.
+    // Stat descriptions, mod scalability, catalysts, and item granted skills share item-descriptions / sd_supp.
     {
         let item_descriptions = resolve_required_path(
             args.item_descriptions.as_deref(),
@@ -502,6 +503,16 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             &mut snapshot,
             "overlay/catalysts.json".into(),
             catalysts_bytes,
+        )?;
+        let item_grants_bytes = projections::item_granted_skills::project(
+            &mut facts,
+            &sd_supp,
+            &policies.join("item-granted-skills.json"),
+        )?;
+        insert_unique(
+            &mut snapshot,
+            "overlay/item_granted_skills.json".into(),
+            item_grants_bytes,
         )?;
         jewel_tables::collect(sd_supp, jewel_tables::AFFINITY_TABLES, &mut jewel_tables);
     }
