@@ -493,26 +493,20 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
             self.assertEqual(got4, raw)
             self.assertEqual(source4, "remote_git")
 
-    def test_validate_active_accepts_input_only_or_full_output_pins_and_rejects_partial(self):
+    def test_validate_active_requires_input_only_v3_lock_and_rejects_output_pins(self):
         base = sample_formal_lock()
-        active = {
-            **base,
+        self.assertEqual(v3_lock.validate_active(base), "0.5.5.8")
+        # Any derived output pin (single or full set) must be rejected on active v3 locks.
+        output_pins = {
             "snapshot_manifest": {"bytes": 7885, "sha256": "c" * 64},
             "runtime_identity": "d" * 64,
             "release_id": "e" * 64,
         }
-        self.assertEqual(v3_lock.validate_active(base), "0.5.5.8")
-        self.assertFalse(v3_lock.has_output_pins(base))
-        self.assertEqual(v3_lock.validate_active(active), "0.5.5.8")
-        self.assertTrue(v3_lock.has_output_pins(active))
-        # Partial output pins must be rejected.
-        for key in ("snapshot_manifest", "runtime_identity", "release_id"):
-            partial = {k: v for k, v in active.items() if k != key}
-            with self.assertRaisesRegex(ValueError, "either omit all output pins or include all three"):
-                v3_lock.validate_active(partial)
-        for key in ("runtime_identity", "release_id"):
-            with self.assertRaisesRegex(ValueError, f"Invalid active v3 {key}"):
-                v3_lock.validate_active({**active, key: "not-hex"})
+        with self.assertRaisesRegex(ValueError, "must not pin derived outputs"):
+            v3_lock.validate_active({**base, **output_pins})
+        for key, value in output_pins.items():
+            with self.assertRaisesRegex(ValueError, "must not pin derived outputs"):
+                v3_lock.validate_active({**base, key: value})
         wrong_seed = {**base, "compat_seed": {**base["compat_seed"], "sha256": "f" * 64}}
         with self.assertRaisesRegex(ValueError, "Unknown compatibility seed"):
             v3_lock.validate_active(wrong_seed)
@@ -523,6 +517,7 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
             files = {
                 "Cargo.toml": b"[workspace]\n",
                 "Cargo.lock": b"version = 4\n",
+                "rust-toolchain.toml": b"[toolchain]\nchannel = '1.93.0'\n",
                 "tools/pobr-pack/Cargo.toml": b"[package]\nname = 'pobr-pack'\n",
                 "tools/pobr-pack/src/lib.rs": b"pub fn pack() {}\n",
                 "crates/pobr-data/Cargo.toml": b"[package]\nname = 'pobr-data'\n",
@@ -568,6 +563,12 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stale relative to rules/ or pobr-pack"):
                 v3_lock.verify_prepared_receipt(receipt_path, lock_raw, "0.5.5.8", root, "a" * 64, manifest_raw)
             (root / "tools/pobr-pack/src/lib.rs").write_bytes(files["tools/pobr-pack/src/lib.rs"])
+
+            # Changing rust-toolchain.toml fails closed.
+            (root / "rust-toolchain.toml").write_bytes(b"[toolchain]\nchannel = '1.94.0'\n")
+            with self.assertRaisesRegex(ValueError, "stale relative to rules/ or pobr-pack"):
+                v3_lock.verify_prepared_receipt(receipt_path, lock_raw, "0.5.5.8", root, "a" * 64, manifest_raw)
+            (root / "rust-toolchain.toml").write_bytes(files["rust-toolchain.toml"])
 
             # Runtime identity drift (e.g. local user patch/) fails closed.
             with self.assertRaisesRegex(ValueError, "differs from its prepared receipt"):

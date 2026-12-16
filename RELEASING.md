@@ -243,6 +243,7 @@ mise run ci-status --branch release/v0.x.y
 
 - 浏览器套件只在本地运行（`mise run ci` 不再接受 `--e2e`）；层级与端口见[浏览器测试](docs/development-workflow.md#浏览器测试)。
   发版带新游戏补丁时，先完成 [§2 的新补丁验收](#2-新游戏补丁pobr-改锁)；仍须运行完整的 `e2e release`。
+  注意：发版 PR 改写根 `Cargo.toml` / `Cargo.lock` 版本号会改变 v3 `compiler_inputs_sha256`，因此首次在发版分支运行 `mise run e2e release` 时会自动离线重编一次 `pobr-pack` 并刷新忽略的 `generated/prepared-receipt.json`（需本地已有下载缓存，或先跑一次 `mise run data:prepare`）。
 - 若 `e2e release` 失败，**不要把修补提交到 `release/v0.x.y`**：先在针对 `origin/master` 的独立修复 PR 中修复并合入，再 `git fetch origin && git switch -C release/v0.x.y origin/master` 重建发版分支，将修复 PR 补入 `CHANGELOG.md`，重新提交、核对新的自动 CI 并重跑 `e2e release`。
 - 完整执行要点与常见坑恢复步骤见 [release-pobr skill](.agents/skills/release-pobr/SKILL.md)。
 
@@ -297,8 +298,7 @@ tag 不可移动、不可删除。同一 tag 的失败作业可以重跑（重�
 
 只能向前回退：已发布的 tag 不动，只有最高的稳定 v0 tag 会部署，重跑旧 tag 的 workflow 不会部署旧版本。
 
-1. **数据回退。** 在新分支上回退 bump PR 的合并提交，恢复上一份锁的原字节（连同 `data/CURRENT`、
-   `release_id` 和迁移过的消费者）：
+1. **数据回退。** 在新分支上回退 bump / adopt PR 的合并提交，恢复上一份锁的原字节（连同 `data/CURRENT` 与迁移过的消费者；v3 派生输出身份由 `mise run data:prepare` 自动重算并写入 `generated/prepared-receipt.json`）：
 
    ```sh
    git switch -c revert/data-bump-<patch>-<n> origin/master

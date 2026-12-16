@@ -419,36 +419,69 @@ def master_ci_evidence(sources, sha):
 
 
 def release_runtime_identity(sources, tag, lock):
-    """Return the expected runtime identity for an application release tag.
+    """Return `(state, runtime_identity, detail)` for an application release tag.
 
-    v2 and historical pinned-v3 locks carry `runtime_identity` directly.
-    Input-only v3 locks derive runtime outputs at build time, so the immutable
-    release's `SHA256SUMS`-verified `wasm-size.json` carries `dataRuntimeIdentity`.
+    `state` distinguishes verified identity (`ready`), unavailable remote metadata
+    (`unknown`), and checksum or metadata verification failure (`blocked`).
+    Historical v2 and pre-v0.1.4 immutable release tags carry `runtime_identity`
+    directly in their tag lock. Input-only v3 locks derive runtime outputs at
+    build time, so the immutable release's `SHA256SUMS`-verified `wasm-size.json`
+    provides `dataRuntimeIdentity`, cross-checked against `packageVersion` and
+    `dataVersion`.
     """
     if not lock:
-        return None
-    if lock.get("runtime_identity"):
-        return lock["runtime_identity"]
-    if not tag:
-        return None
-    try:
-        sums = imports.parse_sums(sources.metadata("pobr", tag, "SHA256SUMS"))
-        expected_sha = sums.get("wasm-size.json")
-        if not expected_sha:
-            return None
-        size_raw = sources.metadata("pobr", tag, "wasm-size.json")
-        if data_bundle.sha256(size_raw) != expected_sha:
-            raise ValueError(f"Release {tag} wasm-size.json does not match SHA256SUMS")
-        doc = json_object(size_raw)
-        identity = doc.get("dataRuntimeIdentity")
+        return "unknown", None, "Release-tag lock is unavailable"
+    if "runtime_identity" in lock:
+        identity = lock.get("runtime_identity")
         if isinstance(identity, str) and v3_lock.HEX64_RE.fullmatch(identity):
-            return identity
-    except (Unavailable, OSError, ValueError, KeyError, TypeError):
-        return None
-    return None
+            return "ready", identity, "Release runtime identity read from historical tag lock"
+        return "blocked", None, "Malformed runtime_identity in release-tag lock"
+    if not tag:
+        return "unknown", None, "No stable application tag available"
+    try:
+        sums_raw = sources.metadata("pobr", tag, "SHA256SUMS")
+    except (Unavailable, OSError) as error:
+        return "unknown", None, f"Release {tag} SHA256SUMS unavailable: {error}"
+    try:
+        sums = imports.parse_sums(sums_raw)
+    except (ValueError, UnicodeDecodeError, TypeError) as error:
+        return "blocked", None, f"Malformed SHA256SUMS for release {tag}: {error}"
+    expected_sha = sums.get("wasm-size.json")
+    if not expected_sha:
+        return "blocked", None, f"Release {tag} SHA256SUMS does not pin wasm-size.json"
+    try:
+        size_raw = sources.metadata("pobr", tag, "wasm-size.json")
+    except (Unavailable, OSError) as error:
+        return "unknown", None, f"Release {tag} wasm-size.json unavailable: {error}"
+    if data_bundle.sha256(size_raw) != expected_sha:
+        return "blocked", None, f"Release {tag} wasm-size.json does not match SHA256SUMS"
+    try:
+        doc = json_object(size_raw)
+    except (ValueError, UnicodeDecodeError, TypeError) as error:
+        return "blocked", None, f"Malformed wasm-size.json for release {tag}: {error}"
+    expected_package = tag.removeprefix("v")
+    if doc.get("packageVersion") != expected_package:
+        return (
+            "blocked",
+            None,
+            f"Release {tag} wasm-size.json packageVersion {doc.get('packageVersion')!r} != {expected_package!r}",
+        )
+    expected_patch = lock["target"]["game_patch"]
+    if doc.get("dataVersion") != expected_patch:
+        return (
+            "blocked",
+            None,
+            f"Release {tag} wasm-size.json dataVersion {doc.get('dataVersion')!r} != {expected_patch!r}",
+        )
+    if "dataRuntimeIdentity" not in doc or doc["dataRuntimeIdentity"] is None:
+        return "unknown", None, f"Release {tag} wasm-size.json lacks dataRuntimeIdentity"
+    identity = doc["dataRuntimeIdentity"]
+    if not isinstance(identity, str) or not v3_lock.HEX64_RE.fullmatch(identity):
+        return "blocked", None, f"Release {tag} wasm-size.json has invalid dataRuntimeIdentity"
+    return "ready", identity, f"Release {tag} wasm-size.json verified against SHA256SUMS"
 
 
-def site_evidence(sources, base, lock, *, expected_runtime_identity=None):
+def site_evidence(sources, base, lock, *, expected_runtime_identity=None, runtime_identity_error=None):
     try:
         manifest = sources.site(base)
         version, files, digests = (manifest.get(key) for key in ("version", "files", "digests"))
@@ -469,6 +502,8 @@ def site_evidence(sources, base, lock, *, expected_runtime_identity=None):
             return record("unknown", "Site manifest observed, but release-tag lock is unavailable", **evidence)
         if version != lock["target"]["game_patch"]:
             return record("blocked", "Served manifest version differs from the release-tag lock", **evidence)
+        if runtime_identity_error:
+            return record("blocked", runtime_identity_error, **evidence)
         expected = expected_runtime_identity if expected_runtime_identity is not None else lock.get("runtime_identity")
         if not expected:
             return record("unknown", "Served manifest version matches tag lock, but release runtime identity is unavailable", **evidence)
@@ -476,6 +511,8 @@ def site_evidence(sources, base, lock, *, expected_runtime_identity=None):
             return record("blocked", "Served manifest identity differs from the release-tag lock", **evidence)
         return record("observed", "Served data manifest matches tag lock; app version and payload bytes not verified", **evidence)
     except (Unavailable, OSError, ValueError, KeyError, TypeError) as error:
+        if runtime_identity_error:
+            return record("blocked", runtime_identity_error, url=base + "/data/manifest.json")
         return record("unknown", str(error), url=base + "/data/manifest.json")
 
 
@@ -487,6 +524,27 @@ def aggregate(items, detail):
 def read_lock(path, revision=None):
     raw = (path / "pipeline/data.lock.json").read_bytes() if revision is None else git_read(path, revision, "pipeline/data.lock.json")
     lock = json_object(raw)
+    build_data.validate(lock)
+    return lock
+
+
+def read_release_tag_lock(path, revision):
+    """Read `pipeline/data.lock.json` at an immutable release tag.
+
+    Historical tags published before input-only v3 locks (e.g. `v0.1.3`) carried
+    output pins on `pobr-data-lock/v3` and shipped `wasm-size.json` without
+    `dataRuntimeIdentity`. Keep that historical-tag allowance local here rather
+    than retaining dual-mode active-lock validation.
+    """
+    raw = git_read(path, revision, "pipeline/data.lock.json")
+    lock = json_object(raw)
+    if lock.get("schema") == v3_lock.SCHEMA and (v3_lock.FORBIDDEN_ACTIVE_OUTPUT_PINS & lock.keys()):
+        stripped = {k: v for k, v in lock.items() if k not in v3_lock.FORBIDDEN_ACTIVE_OUTPUT_PINS}
+        v3_lock.validate_active(stripped)
+        runtime_id = lock.get("runtime_identity")
+        if runtime_id is not None and not (isinstance(runtime_id, str) and v3_lock.HEX64_RE.fullmatch(runtime_id)):
+            raise ValueError("Invalid historical v3 runtime_identity in release tag lock")
+        return lock
     build_data.validate(lock)
     return lock
 
@@ -696,10 +754,13 @@ def make_report(paths, patch=None, sources=None):
                 pass
     app_tag = max(app_tags)[1] if app_tags else None
     app_sha = (refs["pobr"] or {}).get(f"refs/tags/{app_tag}")
-    app_lock, app_error = safely(read_lock, paths["pobr"], app_sha) if app_sha else (None, "No stable application tag available")
+    app_lock, app_error = safely(read_release_tag_lock, paths["pobr"], app_sha) if app_sha else (None, "No stable application tag available")
     app = record("unknown", app_error, tag=app_tag, commit=app_sha)
     release_run = None
-    app_runtime_identity = release_runtime_identity(sources, app_tag, app_lock) if app_lock else None
+    runtime_state, app_runtime_identity, runtime_detail = (
+        release_runtime_identity(sources, app_tag, app_lock) if app_lock else ("unknown", None, app_error)
+    )
+    runtime_identity_error = runtime_detail if runtime_state == "blocked" else None
     if app_lock:
         proof, release_run = ci_evidence(sources, "pobr", "release.yml", app_sha, app_tag)
         try:
@@ -713,15 +774,28 @@ def make_report(paths, patch=None, sources=None):
                 raise ValueError("Application Release lacks uploaded required assets")
             pair_matches = main_lock is not None and app_lock == main_lock and adoption["state"] == "ready"
             pair_unknown = main_lock is None or adoption["state"] == "unknown"
-            app = record(proof["state"] if pair_matches else "unknown" if pair_unknown else "pending",
-                         "Highest stable tag carries the adopted lock" if pair_matches else
-                         "Selected adoption evidence unavailable; application lock comparison is unknown" if pair_unknown else
-                         "Highest stable tag does not carry the selected adopted lock",
+            app_state = proof["state"] if pair_matches else "unknown" if pair_unknown else "pending"
+            app_detail = (
+                "Highest stable tag carries the adopted lock" if pair_matches else
+                "Selected adoption evidence unavailable; application lock comparison is unknown" if pair_unknown else
+                "Highest stable tag does not carry the selected adopted lock"
+            )
+            if runtime_state == "blocked":
+                app_state, app_detail = "blocked", runtime_detail
+            assets_checked = (
+                "required names and uploaded state; wasm-size.json verified against SHA256SUMS"
+                if "runtime_identity" not in app_lock and runtime_state in ("ready", "blocked")
+                else "required names and uploaded state only; asset bytes/digests not verified"
+            )
+            app = record(app_state, app_detail,
                          tag=app_tag, commit=app_sha, url=release.get("url"), published_at=release.get("publishedAt"),
                          runtime_identity=app_runtime_identity, ci=proof,
-                         assets_checked="required names and uploaded state only; asset bytes/digests not verified")
+                         assets_checked=assets_checked)
         except (Unavailable, OSError, ValueError, KeyError, TypeError) as error:
-            app = record("unknown", str(error), tag=app_tag, commit=app_sha, ci=proof)
+            if runtime_state == "blocked":
+                app = record("blocked", runtime_detail, tag=app_tag, commit=app_sha, ci=proof)
+            else:
+                app = record("unknown", str(error), tag=app_tag, commit=app_sha, ci=proof)
     stage("release", app, "Follow PoBR RELEASING.md §4: separate version PR, local e2e release, then authorized immutable tag")
 
     deployment = record("unknown", "No completed exact-tag release run available", tag=app_tag)
@@ -743,7 +817,8 @@ def make_report(paths, patch=None, sources=None):
         deployment["detail"] = ("Selected adoption comparison unavailable; latest-app deployment observed separately"
                                 if comparison_unknown else "Deployment evidence is for the latest app, not the selected adopted package pair")
     stage("deployment", deployment, "Inspect the exact-tag release workflow's deployment step, not just its aggregate conclusion")
-    sites = [site_evidence(sources, base, app_lock, expected_runtime_identity=app_runtime_identity) for base in SITES]
+    sites = [site_evidence(sources, base, app_lock, expected_runtime_identity=app_runtime_identity,
+                           runtime_identity_error=runtime_identity_error) for base in SITES]
     site_summary = aggregate(sites, "Live manifest comparison only; no app-version endpoint or browser/strict-audit verification")
     if not selected_lock and site_summary["state"] == "ready":
         site_summary["state"] = "unknown" if comparison_unknown else "pending"

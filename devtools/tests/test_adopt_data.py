@@ -153,8 +153,7 @@ class AdoptDataTests(unittest.TestCase):
     def test_adoption_lock_promotes_v2_and_preserves_test_fixtures(self):
         doc = adopt_data.adoption_lock(self.previous_v2, self.reviewed, self.receipt)
         self.assertEqual(v3_lock.validate_active(doc), self.new_patch)
-        self.assertFalse(v3_lock.has_output_pins(doc))
-        for key in v3_lock.ADOPTION_PINS:
+        for key in v3_lock.FORBIDDEN_ACTIVE_OUTPUT_PINS:
             self.assertNotIn(key, doc)
         self.assertEqual(doc["test_fixtures"], self.fixtures_spec)
 

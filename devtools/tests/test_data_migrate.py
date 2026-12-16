@@ -232,6 +232,7 @@ class MigrationTests(unittest.TestCase):
         for rel, content in {
             "Cargo.toml": "[workspace]\n",
             "Cargo.lock": "version = 4\n",
+            "rust-toolchain.toml": "[toolchain]\nchannel = '1.93.0'\n",
             "tools/pobr-pack/Cargo.toml": "[package]\n",
             "tools/pobr-pack/src/lib.rs": "pub fn pack() {}\n",
             "crates/pobr-data/Cargo.toml": "[package]\n",

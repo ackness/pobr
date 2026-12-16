@@ -32,9 +32,6 @@ def share_outputs(directory, lock_path, cache, root=build_data.ROOT):
             prepared_path, raw, version, root, receipt["runtime_identity"],
             actual_manifest_raw=manifest_raw,
         )
-        if "release_id" in lock:
-            require(prepared["release_id"] == lock["release_id"],
-                    "Prepared release_id differs from active lock")
         outputs["release_id"] = prepared["release_id"]
         outputs["snapshot_manifest_sha256"] = prepared["snapshot_manifest"]["sha256"]
     return outputs
@@ -57,10 +54,6 @@ def restore(directory, lock_path, root, expected_id):
     build_data.require_contract(bundle.decode(manifest))
     prepared_receipt_bytes = None
     if lock["schema"] == v3_lock.SCHEMA:
-        if v3_lock.has_output_pins(lock):
-            require(receipt["runtime_identity"] == lock["runtime_identity"],
-                    "CI snapshot differs from the active lock")
-            pinned(manifest, lock["snapshot_manifest"])
         prepared_path = directory / "prepared-receipt.json"
         v3_lock.verify_prepared_receipt(
             prepared_path, raw, version, root, receipt["runtime_identity"],

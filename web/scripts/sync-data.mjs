@@ -18,7 +18,8 @@ const webRoot = fileURLToPath(new URL('..', import.meta.url));
 const repoRoot = join(webRoot, '..');
 const maintenanceFiles = new Set([
   'generated/modifier-audit.json', 'generated/parsed_mods.json',
-  'generated/parse-coverage.json', 'generated/test_pins.json', 'overlay/stat_id_map.json',
+  'generated/parse-coverage.json', 'generated/prepared-receipt.json',
+  'generated/test_pins.json', 'overlay/stat_id_map.json',
 ]);
 
 function walkJson(dir) {

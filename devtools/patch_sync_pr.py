@@ -277,7 +277,7 @@ def _read_active_v3_lock_from_ref(run, root, ref):
     if not isinstance(doc, dict) or doc.get("schema") != v3_lock.SCHEMA:
         return None
     v3_lock.validate_active(doc)
-    return {key: value for key, value in doc.items() if key not in v3_lock.ADOPTION_PINS}
+    return doc
 
 
 def _resolve_base_commit(run, root, remote, base_branch):

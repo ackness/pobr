@@ -47,6 +47,7 @@ class ActiveV3DataTests(unittest.TestCase):
         for rel, raw in {
             "Cargo.toml": b"[workspace]\n",
             "Cargo.lock": b"version = 4\n",
+            "rust-toolchain.toml": b"[toolchain]\nchannel = '1.93.0'\n",
             "tools/pobr-pack/Cargo.toml": b"[package]\nname = 'pobr-pack'\n",
             "tools/pobr-pack/src/lib.rs": b"pub fn pack() {}\n",
             "crates/pobr-data/Cargo.toml": b"[package]\nname = 'pobr-data'\n",
@@ -127,9 +128,6 @@ class ActiveV3DataTests(unittest.TestCase):
                 },
             },
             "compat_seed": dict(self.seed_spec),
-            "snapshot_manifest": make_pin(self.snapshot_manifest_raw),
-            "runtime_identity": self.runtime_identity,
-            "release_id": self.release_id,
         }
         self.cache = self.root / "cache"
         self.cache.mkdir()
@@ -205,7 +203,7 @@ class ActiveV3DataTests(unittest.TestCase):
         build_data.install(stage, self.root / "data", v3_lock.OWNED_SHARED)
         self.assertEqual(user_patch.read_text(encoding="utf-8"), '{"note":"keep"}\n')
 
-    def test_compile_bundle_rejects_shared_rule_and_output_pin_mismatches(self):
+    def test_compile_bundle_rejects_shared_rule_mismatch_and_invalid_outputs(self):
         _, runner = self._fake_runner()
         with mock_patch.object(v3_lock, "DEFAULT_COMPAT_SEED", self.seed_spec):
             # 1. Tracked shared rule diverges from compiler input rules/common/
@@ -217,28 +215,33 @@ class ActiveV3DataTests(unittest.TestCase):
                 )
             (self.installed_shared / "local_mods.json").write_bytes(self.shared_files["local_mods.json"])
 
-            # 2. Tampered snapshot_manifest pin fails closed
-            bad_manifest = {**self.lock, "snapshot_manifest": {"bytes": 1, "sha256": "f" * 64}}
-            with self.assertRaisesRegex(ValueError, "Input bytes/SHA256 mismatch"):
+            # 2. Active v3 lock with legacy output pins is rejected by validation
+            with self.assertRaisesRegex(ValueError, "must not pin derived outputs"):
+                build_data.validate({
+                    **self.lock,
+                    "snapshot_manifest": make_pin(self.snapshot_manifest_raw),
+                    "runtime_identity": self.runtime_identity,
+                    "release_id": self.release_id,
+                })
+
+            # 3. Corrupted compiled snapshot manifest contract fails closed
+            bad_manifest = pack.raw_json({
+                **json.loads(self.snapshot_manifest_raw),
+                "contract_version": self.contract + 99,
+            })
+            _, bad_manifest_runner = self._fake_runner(mutate_manifest=bad_manifest)
+            with self.assertRaisesRegex(ValueError, "data contract"):
                 active_data.compile_bundle(
-                    bad_manifest, self.root / "s2", self.root / "t2", self.cache, self.installed_shared,
-                    offline=True, root=self.root, runner=runner,
+                    self.lock, self.root / "s2", self.root / "t2", self.cache, self.installed_shared,
+                    offline=True, root=self.root, runner=bad_manifest_runner,
                 )
 
-            # 3. Tampered runtime_identity pin fails closed
-            bad_rt = {**self.lock, "runtime_identity": "f" * 64}
-            with self.assertRaisesRegex(ValueError, "Compiled full snapshot differs from active lock"):
+            # 4. Corrupted compiled web-pack release_id fails closed
+            _, bad_pack_runner = self._fake_runner(mutate_pack_locale=True)
+            with self.assertRaisesRegex(ValueError, "Runtime release identity/inventory mismatch"):
                 active_data.compile_bundle(
-                    bad_rt, self.root / "s3", self.root / "t3", self.cache, self.installed_shared,
-                    offline=True, root=self.root, runner=runner,
-                )
-
-            # 4. Tampered release_id pin fails closed
-            bad_rel = {**self.lock, "release_id": "f" * 64}
-            with self.assertRaisesRegex(ValueError, "Unexpected release identity"):
-                active_data.compile_bundle(
-                    bad_rel, self.root / "s4", self.root / "t4", self.cache, self.installed_shared,
-                    offline=True, root=self.root, runner=runner,
+                    self.lock, self.root / "s3", self.root / "t3", self.cache, self.installed_shared,
+                    offline=True, root=self.root, runner=bad_pack_runner,
                 )
 
     def test_build_data_prepare_rejects_local_overrides_for_active_v3(self):
@@ -261,35 +264,45 @@ class ActiveV3DataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "External data cannot be tracked"):
             check_data_ownership.check(["data/overlay-common/buff_definitions.json"], self.lock)
 
-        # runtime_pack.build_release accepts active v3 lock and enforces its release_id
-        lock_path = self.root / "data.lock.json"
-        lock_path.write_bytes(encoded(self.lock))
+        # runtime_pack.build_release requires prepared-receipt.json for input-only v3 lock
+        lock_path = self.root / "pipeline/data.lock.json"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_raw = encoded(self.lock)
+        lock_path.write_bytes(lock_raw)
         with mock_patch.object(v3_lock, "DEFAULT_COMPAT_SEED", self.seed_spec):
-            res = pack.build_release(lock_path, self.root / "probe/data", self.root / "pack-out")
+            with self.assertRaisesRegex(ValueError, "Missing v3 prepared data receipt"):
+                pack.build_release(lock_path, self.root / "probe/data", self.root / "pack-missing", root=self.root)
+            receipt_doc = v3_lock.prepared_receipt_doc(
+                lock_raw, self.patch, v3_lock.compiler_inputs_sha256(self.root),
+                make_pin(self.snapshot_manifest_raw), self.runtime_identity, self.release_id,
+            )
+            receipt_path = self.root / "probe/data" / self.patch / v3_lock.PREPARED_RECEIPT_REL
+            receipt_path.parent.mkdir(parents=True, exist_ok=True)
+            receipt_path.write_bytes(encoded(receipt_doc))
+            res = pack.build_release(lock_path, self.root / "probe/data", self.root / "pack-out", root=self.root)
             self.assertEqual(res["release_id"], self.release_id)
-            with self.assertRaisesRegex(ValueError, "Explicit identity differs from active lock"):
+            with self.assertRaisesRegex(ValueError, "Explicit identity differs from prepared v3 release"):
                 pack.build_release(lock_path, self.root / "probe/data", self.root / "pack-out-bad",
-                                   expected_id="0" * 64)
+                                   expected_id="0" * 64, root=self.root)
 
         # data:bump refuses v3 locks and points to data:adopt
         with self.assertRaisesRegex(ValueError, "data:adopt"):
             data_bump.bump(lock_path, [], self.cache, self.installed_shared)
 
     def test_input_only_v3_lock_writes_and_verifies_prepared_receipt(self):
-        input_only_lock = {k: v for k, v in self.lock.items() if k not in v3_lock.ADOPTION_PINS}
         lock_path = self.root / "pipeline/data.lock.json"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_raw = encoded(input_only_lock)
+        lock_raw = encoded(self.lock)
         lock_path.write_bytes(lock_raw)
         _, runner = self._fake_runner()
         with mock_patch.object(v3_lock, "DEFAULT_COMPAT_SEED", self.seed_spec):
-            self.assertEqual(build_data.validate(input_only_lock), self.patch)
+            self.assertEqual(build_data.validate(self.lock), self.patch)
             stage = self.root / "prepared-v3"
             temp = self.root / "temp-v3"
             temp.mkdir()
             receipt_out = self.root / "prepared-receipt.json"
             receipt = active_data.compile_bundle(
-                input_only_lock, stage, temp, self.cache, self.installed_shared, offline=True,
+                self.lock, stage, temp, self.cache, self.installed_shared, offline=True,
                 root=self.root, runner=runner, lock_raw=lock_raw, prepared_receipt_out=receipt_out,
             )
             self.assertEqual(receipt["runtime_identity"], self.runtime_identity)
@@ -320,13 +333,14 @@ class ActiveV3DataTests(unittest.TestCase):
             shared_temp = self.root / "ci-temp"
             shared_temp.mkdir()
             active_data.compile_bundle(
-                input_only_lock, shared_bundle, shared_temp, self.cache, self.installed_shared, offline=True,
+                self.lock, shared_bundle, shared_temp, self.cache, self.installed_shared, offline=True,
                 root=self.root, runner=runner, lock_raw=lock_raw,
                 prepared_receipt_out=shared_dir / "prepared-receipt.json",
             )
             outs = ci_data.share_outputs(shared_dir, lock_path, self.cache, root=self.root)
             self.assertEqual(outs["release_id"], self.release_id)
             self.assertEqual(outs["runtime_identity"], self.runtime_identity)
+            self.assertEqual(outs["snapshot_manifest_sha256"], make_pin(self.snapshot_manifest_raw)["sha256"])
             ci_data.restore(shared_dir, lock_path, self.root, outs["bundle_id"])
             _, restored_id, restored_rel = active_data.verify_installed_data(
                 self.root / "data", lock_path, root=self.root,

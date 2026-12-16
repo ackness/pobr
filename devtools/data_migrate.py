@@ -134,15 +134,17 @@ def collect(root, out, skip, run=subprocess.run):
     if (root / "data/CURRENT").read_text().strip() != version:
         raise ValueError("data/CURRENT differs from the data lock; run data:prepare")
     files, identity = data_bundle.data_inputs(root / "data", version)
-    if "runtime_identity" in lock:
-        if identity != lock["runtime_identity"]:
-            raise ValueError("prepared runtime identity differs from the lock; run data:prepare")
-    elif lock.get("schema") == v3_lock.SCHEMA:
+    if lock.get("schema") == v3_lock.SCHEMA:
+        if v3_lock.FORBIDDEN_ACTIVE_OUTPUT_PINS & lock.keys():
+            raise ValueError("active v3 lock must not pin derived outputs")
         v3_lock.verify_prepared_receipt(
             root / "data" / version / v3_lock.PREPARED_RECEIPT_REL,
             lock_raw, version, root, identity,
             actual_manifest_raw=files[f"data/{version}/manifest.json"],
         )
+    elif "runtime_identity" in lock:
+        if identity != lock["runtime_identity"]:
+            raise ValueError("prepared runtime identity differs from the lock; run data:prepare")
     else:
         raise ValueError("missing runtime_identity in data lock")
     manifest = data_bundle.decode(files[f"data/{version}/manifest.json"])

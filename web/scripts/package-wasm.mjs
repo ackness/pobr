@@ -1,6 +1,6 @@
 // Package the same WASM and data inputs used by the Web gate. No rebuild or download.
 import { execFileSync } from 'node:child_process';
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,82 @@ function readInput(root, relative) {
     if (lstatSync(path).isSymbolicLink()) throw new Error(`Symlink in package input: ${relative}`);
   }
   return readFileSync(path);
+}
+
+function walkCompilerInputs(root, relDir, suffix, hashes) {
+  const dir = join(root, relDir);
+  if (!existsSync(dir) || lstatSync(dir).isSymbolicLink() || !lstatSync(dir).isDirectory()) {
+    throw new Error(`Missing v3 compiler input directory: ${relDir}`);
+  }
+  let matched = 0;
+  function walk(currentRel) {
+    const current = join(root, currentRel);
+    for (const name of readdirSync(current).sort()) {
+      const childRel = `${currentRel}/${name}`;
+      const child = join(root, childRel);
+      const stat = lstatSync(child);
+      if (stat.isSymbolicLink()) throw new Error(`Symlink in v3 compiler inputs: ${childRel}`);
+      if (stat.isDirectory()) {
+        walk(childRel);
+      } else if (stat.isFile() && name.endsWith(suffix)) {
+        hashes[childRel] = sha256(readFileSync(child));
+        matched += 1;
+      }
+    }
+  }
+  walk(relDir);
+  if (matched === 0) throw new Error(`Empty v3 compiler input directory: ${relDir}`);
+}
+
+export function compilerInputsSha256(root) {
+  const hashes = {};
+  for (const rel of [
+    'Cargo.toml',
+    'Cargo.lock',
+    'rust-toolchain.toml',
+    'tools/pobr-pack/Cargo.toml',
+    'crates/pobr-data/Cargo.toml',
+    'data/overlay-common/local_mods.json',
+    'data/overlay-common/special_mods.json',
+  ]) {
+    hashes[rel] = sha256(readInput(root, rel));
+  }
+  walkCompilerInputs(root, 'rules', '.json', hashes);
+  walkCompilerInputs(root, 'tools/pobr-pack/src', '.rs', hashes);
+  walkCompilerInputs(root, 'crates/pobr-data/src', '.rs', hashes);
+  const sorted = Object.fromEntries(Object.keys(hashes).sort().map(key => [key, hashes[key]]));
+  return sha256(Buffer.from(JSON.stringify(['pobr-v3-inputs-v1', sorted]), 'utf8'));
+}
+
+function verifyPreparedV3Receipt(root, version, manifestBytes, manifestSha256, runtimeIdentity) {
+  const lockPath = join(root, 'pipeline/data.lock.json');
+  if (!existsSync(lockPath)) return;
+  const lockRaw = readInput(root, 'pipeline/data.lock.json');
+  const lock = JSON.parse(lockRaw.toString('utf8'));
+  if (lock.schema !== 'pobr-data-lock/v3') return;
+  if (lock.target?.game_patch !== version) {
+    throw new Error(`Stale game data: active v3 lock targets ${lock.target?.game_patch}, not ${version}`);
+  }
+  const receiptRel = `data/${version}/generated/prepared-receipt.json`;
+  if (!existsSync(join(root, receiptRel))) {
+    throw new Error('Missing v3 prepared data receipt: run mise run data:prepare');
+  }
+  const receipt = JSON.parse(readInput(root, receiptRel).toString('utf8'));
+  if (receipt.schema !== 'pobr-prepared-data/v1' || receipt.data_version !== version) {
+    throw new Error('Invalid v3 prepared data receipt: run mise run data:prepare');
+  }
+  if (receipt.lock_sha256 !== sha256(lockRaw)) {
+    throw new Error('Prepared data is stale relative to pipeline/data.lock.json: run mise run data:prepare');
+  }
+  if (receipt.compiler_inputs_sha256 !== compilerInputsSha256(root)) {
+    throw new Error('Prepared data is stale relative to rules/ or pobr-pack: run mise run data:prepare');
+  }
+  if (receipt.snapshot_manifest?.bytes !== manifestBytes || receipt.snapshot_manifest?.sha256 !== manifestSha256) {
+    throw new Error('Prepared data manifest differs from its prepared receipt: run mise run data:prepare');
+  }
+  if (receipt.runtime_identity !== runtimeIdentity) {
+    throw new Error('Prepared data differs from its prepared receipt (local edits or patches?): run mise run data:prepare');
+  }
 }
 
 export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-release'), tag } = {}) {
@@ -98,9 +174,23 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
     cpSync(join(root, '.agents/skills/use-pobr-wasm'), join(stage, 'skills/use-pobr-wasm'), { recursive: true });
     const commit = build.commit;
     const snapshotManifest = JSON.parse(dataFiles['manifest.json']);
+    const isSchema3 = snapshotManifest.schema_version >= 3
+      && snapshotManifest.files && typeof snapshotManifest.files === 'object';
+    const baseFiles = isSchema3
+      ? new Set(Object.keys(snapshotManifest.files))
+      : new Set(Object.keys(dataFiles).filter(file =>
+          file !== 'manifest.json' && !file.startsWith('patch/') && !file.startsWith('overlay-common/')
+        ));
+    // Match Rust `GameData::identity()`: include manifest/base files, shared overlay-common
+    // rules, and patches of present snapshot files, excluding orphan `patch/*` files.
     const runtimeHashes = Object.fromEntries(
       Object.keys(dataFiles)
-        .filter(file => file !== 'manifest.json')
+        .filter(file => {
+          if (file === 'manifest.json') return false;
+          if (file.startsWith('overlay-common/')) return true;
+          if (file.startsWith('patch/')) return baseFiles.has(file.slice('patch/'.length));
+          return baseFiles.has(file);
+        })
         .sort()
         .map(file => [file, sha256(Buffer.from(dataFiles[file], 'utf8'))]),
     );
@@ -108,7 +198,9 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
       JSON.stringify(['pobr-data-pack-v1', snapshotManifest.schema_version ?? null, version, runtimeHashes]),
       'utf8',
     ));
-    const dataManifestSha256 = sha256(Buffer.from(dataFiles['manifest.json'], 'utf8'));
+    const manifestBuffer = Buffer.from(dataFiles['manifest.json'], 'utf8');
+    const dataManifestSha256 = sha256(manifestBuffer);
+    verifyPreparedV3Receipt(root, version, manifestBuffer.length, dataManifestSha256, dataRuntimeIdentity);
     const manifest = { packageVersion: pkg.version, schemaVersion, dataVersion: version,
       dataRuntimeIdentity, dataManifestSha256, commit, build,
       target: 'web', dataFileCount: dataManifest.files.length,

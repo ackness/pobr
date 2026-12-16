@@ -16,8 +16,7 @@ def adoption_lock(previous, reviewed, receipt, *, baseline_snapshot=None):
     require(patch_tuple(patch) >= patch_tuple(previous_patch), "Refusing patch downgrade")
     if previous['schema'] == v3_lock.SCHEMA:
         _, facts_seq, locale_seq, _ = lock_order_from_doc(reviewed)
-        old_inputs = {k: v for k, v in previous.items() if k not in v3_lock.ADOPTION_PINS}
-        require(compare_against_existing(patch, facts_seq, locale_seq, old_inputs, 'active') is None,
+        require(compare_against_existing(patch, facts_seq, locale_seq, previous, 'active') is None,
                 "Refusing owner sequence downgrade")
     checks = receipt['verifications']
     require(receipt['schema'] == 'pobr-patch-sync-receipt/v1' and receipt['mode'] == 'formal'

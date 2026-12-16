@@ -74,6 +74,8 @@ class FakeSources:
 
     def metadata(self, owner, tag, name):
         self.check("metadata", owner, tag, name)
+        if (owner, tag, name) not in self.bytes:
+            raise status.Unavailable(f"Metadata asset unavailable: {name}")
         return self.bytes[(owner, tag, name)]
 
     def runs(self, owner, workflow, sha):
@@ -498,13 +500,14 @@ class PatchStatusTests(unittest.TestCase):
                 },
             },
             "compat_seed": dict(status.v3_lock.DEFAULT_COMPAT_SEED),
-            "snapshot_manifest": pin(b"{}"),
-            "runtime_identity": identity,
-            "release_id": "1" * 64,
         }
         # Remove local v2 adapter so contract stage exercises v3 not-applicable path.
         (self.paths["repoe"] / "tools/pobr-data-adapter/Cargo.toml").unlink()
         self.write("pobr", "pipeline/data.lock.json", encoded(v3_active))
+        size_bytes = encoded({"packageVersion": "0.0.52", "dataVersion": patch_v3, "dataRuntimeIdentity": identity})
+        sums_bytes = f"{status.data_bundle.sha256(size_bytes)}  wasm-size.json\n".encode()
+        self.sources.bytes[("pobr", "v0.0.52", "SHA256SUMS")] = sums_bytes
+        self.sources.bytes[("pobr", "v0.0.52", "wasm-size.json")] = size_bytes
 
         report = self.report(patch_v3)
         self.assertIsNone(report["first_incomplete"])
@@ -514,6 +517,9 @@ class PatchStatusTests(unittest.TestCase):
         self.assertEqual(self.stage("locale", report)["tag"], locale_tag)
         self.assertEqual(self.stage("adoption", report)["state"], "ready")
         self.assertEqual(self.stage("ci", report)["state"], "ready")
+        self.assertEqual(self.stage("release", report)["state"], "ready")
+        self.assertEqual(self.stage("release", report)["runtime_identity"], identity)
+        self.assertEqual(self.stage("sites", report)["state"], "ready")
         self.assertIn("data:adopt", self.stage("adoption", report)["next"])
 
         # Mismatched locale receipt facts binding must keep adoption pending.
@@ -522,28 +528,73 @@ class PatchStatusTests(unittest.TestCase):
             locale_asset: locale_bytes, "receipt.json": encoded(locale_receipt),
         })
         self.assertEqual(self.stage("adoption", self.report(patch_v3))["state"], "pending")
-
-        # Input-only v3 lock (no output pins) verifies sites via Release SHA256SUMS + wasm-size.json.
         locale_receipt["inputs"]["facts"]["sha256"] = pin(facts_bytes)["sha256"]
         self.sources.asset_release("locale", locale_tag, {
             locale_asset: locale_bytes, "receipt.json": encoded(locale_receipt),
         })
-        v3_input_only = {k: v for k, v in v3_active.items() if k not in status.v3_lock.ADOPTION_PINS}
-        self.write("pobr", "pipeline/data.lock.json", encoded(v3_input_only))
-        size_bytes = encoded({"packageVersion": "0.0.52", "dataVersion": patch_v3, "dataRuntimeIdentity": identity})
-        sums_bytes = f"{status.data_bundle.sha256(size_bytes)}  wasm-size.json\n".encode()
-        self.sources.bytes[("pobr", "v0.0.52", "SHA256SUMS")] = sums_bytes
-        self.sources.bytes[("pobr", "v0.0.52", "wasm-size.json")] = size_bytes
-        report_io = self.report(patch_v3)
-        self.assertIsNone(report_io["first_incomplete"])
-        self.assertEqual(self.stage("release", report_io)["runtime_identity"], identity)
-        self.assertEqual(self.stage("sites", report_io)["state"], "ready")
 
-        # Tampered wasm-size.json fails SHA256SUMS verification -> sites cannot claim match.
+        # Tampered wasm-size.json (SHA256SUMS mismatch) must block BOTH release and sites (never unknown/ready).
         self.sources.bytes[("pobr", "v0.0.52", "wasm-size.json")] = encoded(
             {"packageVersion": "0.0.52", "dataVersion": patch_v3, "dataRuntimeIdentity": "0" * 64}
         )
-        self.assertEqual(self.stage("sites", self.report(patch_v3))["state"], "unknown")
+        tampered = self.report(patch_v3)
+        self.assertEqual(self.stage("release", tampered)["state"], "blocked")
+        self.assertIn("SHA256SUMS", self.stage("release", tampered)["detail"])
+        self.assertEqual(self.stage("sites", tampered)["state"], "blocked")
+
+        # Metadata mismatches (dataVersion / packageVersion / malformed JSON) must also block BOTH release and sites.
+        for label, bad_bytes in (
+            ("wrong_data_version", encoded({"packageVersion": "0.0.52", "dataVersion": "0.9.9.9", "dataRuntimeIdentity": identity})),
+            ("wrong_package_version", encoded({"packageVersion": "0.0.51", "dataVersion": patch_v3, "dataRuntimeIdentity": identity})),
+            ("invalid_identity", encoded({"packageVersion": "0.0.52", "dataVersion": patch_v3, "dataRuntimeIdentity": "not-hex"})),
+            ("malformed_json", b"{not-json"),
+        ):
+            with self.subTest(case=label):
+                self.sources.bytes[("pobr", "v0.0.52", "wasm-size.json")] = bad_bytes
+                self.sources.bytes[("pobr", "v0.0.52", "SHA256SUMS")] = (
+                    f"{status.data_bundle.sha256(bad_bytes)}  wasm-size.json\n".encode()
+                )
+                bad_report = self.report(patch_v3)
+                self.assertEqual(self.stage("release", bad_report)["state"], "blocked", label)
+                self.assertEqual(self.stage("sites", bad_report)["state"], "blocked", label)
+
+        # Unavailable remote metadata (missing SHA256SUMS or absent dataRuntimeIdentity) degrades to unknown, not blocked.
+        missing_field = encoded({"packageVersion": "0.0.52", "dataVersion": patch_v3})
+        self.sources.bytes[("pobr", "v0.0.52", "wasm-size.json")] = missing_field
+        self.sources.bytes[("pobr", "v0.0.52", "SHA256SUMS")] = (
+            f"{status.data_bundle.sha256(missing_field)}  wasm-size.json\n".encode()
+        )
+        missing_report = self.report(patch_v3)
+        self.assertEqual(self.stage("release", missing_report)["state"], "ready")
+        self.assertEqual(self.stage("sites", missing_report)["state"], "unknown")
+
+        self.sources.bytes.pop(("pobr", "v0.0.52", "SHA256SUMS"))
+        unavail_report = self.report(patch_v3)
+        self.assertEqual(self.stage("release", unavail_report)["state"], "ready")
+        self.assertEqual(self.stage("sites", unavail_report)["state"], "unknown")
+
+        # Historical immutable release tag (pre-input-only v3 lock carrying runtime_identity) remains readable narrowly.
+        historical_v3 = {
+            **v3_active,
+            "snapshot_manifest": pin(b"{}"),
+            "runtime_identity": identity,
+            "release_id": "1" * 64,
+        }
+        hist_sha = "7" * 40
+        self.sources.tags["pobr"]["refs/tags/v0.0.52"] = hist_sha
+        self.sources.workflow_runs[("pobr", "release.yml")] = {
+            **self.sources.workflow_runs[("pobr", "release.yml")],
+            "headSha": hist_sha,
+        }
+        orig_read_git = self.read_git
+        def read_git_with_historical_tag(path, revision, name):
+            if revision == hist_sha and name == "pipeline/data.lock.json":
+                return encoded(historical_v3)
+            return orig_read_git(path, revision, name)
+        with patch.object(status, "git_read", side_effect=read_git_with_historical_tag):
+            hist_report = self.report(patch_v3)
+        self.assertEqual(self.stage("release", hist_report)["runtime_identity"], identity)
+        self.assertEqual(self.stage("sites", hist_report)["checks"][0]["state"], "observed")
 
 
 if __name__ == "__main__":

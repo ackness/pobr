@@ -165,156 +165,15 @@ fn write_migration_snapshot(mode: &str, path: &Path, snapshot: &Snapshot) -> std
     pobr_gamedata::test_pins::write_new_json(path, snapshot)
 }
 
-const PREPARED_RECEIPT_SCHEMA: &str = "pobr-prepared-data/v1";
-const PREPARED_RECEIPT_REL: &str = "generated/prepared-receipt.json";
-const COMPILER_INPUTS_TAG: &str = "pobr-v3-inputs-v1";
-
-fn walk_matching_files(
-    root: &Path,
-    dir: &Path,
-    suffix: &str,
-    hashes: &mut BTreeMap<String, String>,
-) -> Result<usize, String> {
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
-    let mut children: Vec<PathBuf> = entries
-        .map(|entry| entry.map(|item| item.path()))
-        .collect::<Result<_, _>>()
-        .map_err(|e| format!("read {}: {e}", dir.display()))?;
-    children.sort();
-    let mut count = 0usize;
-    for path in children {
-        let meta = std::fs::symlink_metadata(&path)
-            .map_err(|e| format!("stat {}: {e}", path.display()))?;
-        if meta.file_type().is_symlink() {
-            return Err(format!("symlink in v3 compiler inputs: {}", path.display()));
-        }
-        if meta.is_dir() {
-            count += walk_matching_files(root, &path, suffix, hashes)?;
-        } else if meta.is_file()
-            && path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.ends_with(suffix))
-        {
-            let rel = path
-                .strip_prefix(root)
-                .map_err(|e| format!("strip prefix {}: {e}", path.display()))?
-                .to_str()
-                .ok_or_else(|| format!("non-UTF-8 path: {}", path.display()))?
-                .replace(std::path::MAIN_SEPARATOR, "/");
-            let bytes =
-                std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-            hashes.insert(rel, pobr_gamedata::sha256_hex(&bytes));
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-fn compiler_inputs_sha256(repo_root: &Path) -> Result<String, String> {
-    let mut hashes = BTreeMap::new();
-    for rel in [
-        "Cargo.toml",
-        "Cargo.lock",
-        "tools/pobr-pack/Cargo.toml",
-        "crates/pobr-data/Cargo.toml",
-        "data/overlay-common/local_mods.json",
-        "data/overlay-common/special_mods.json",
-    ] {
-        let path = repo_root.join(rel);
-        let meta = std::fs::symlink_metadata(&path)
-            .map_err(|e| format!("missing v3 compiler input {rel}: {e}"))?;
-        if meta.file_type().is_symlink() || !meta.is_file() {
-            return Err(format!("invalid v3 compiler input {rel}"));
-        }
-        let bytes = std::fs::read(&path).map_err(|e| format!("read {rel}: {e}"))?;
-        hashes.insert(rel.to_owned(), pobr_gamedata::sha256_hex(&bytes));
-    }
-    for (rel_dir, suffix) in [
-        ("rules", ".json"),
-        ("tools/pobr-pack/src", ".rs"),
-        ("crates/pobr-data/src", ".rs"),
-    ] {
-        let dir = repo_root.join(rel_dir);
-        let count = walk_matching_files(repo_root, &dir, suffix, &mut hashes)?;
-        if count == 0 {
-            return Err(format!("empty v3 compiler input directory: {rel_dir}"));
-        }
-    }
-    let encoded = serde_json::to_vec(&(COMPILER_INPUTS_TAG, hashes))
-        .map_err(|e| format!("encode v3 compiler inputs: {e}"))?;
-    Ok(pobr_gamedata::sha256_hex(&encoded))
-}
-
-fn resolve_lock_identity(
-    lock_path: &Path,
-    data_dir: &Path,
-    repo_root: &Path,
-) -> Result<String, String> {
-    let lock_bytes =
-        std::fs::read(lock_path).map_err(|e| format!("read {}: {e}", lock_path.display()))?;
-    let lock: Value = serde_json::from_slice(&lock_bytes)
-        .map_err(|e| format!("parse {}: {e}", lock_path.display()))?;
-    if let Some(identity) = lock["runtime_identity"].as_str() {
-        return Ok(identity.to_owned());
-    }
-    if lock["schema"].as_str() != Some("pobr-data-lock/v3") {
-        return Err(format!(
-            "missing runtime_identity in {}",
-            lock_path.display()
-        ));
-    }
-    let version = lock["target"]["game_patch"]
-        .as_str()
-        .ok_or_else(|| format!("missing target.game_patch in {}", lock_path.display()))?;
-    let receipt_path = data_dir.join(PREPARED_RECEIPT_REL);
-    let receipt_bytes = std::fs::read(&receipt_path).map_err(|e| {
-        format!(
-            "missing v3 prepared data receipt ({}): {e}; run `mise run data:prepare`",
-            receipt_path.display()
-        )
-    })?;
-    let receipt: Value = serde_json::from_slice(&receipt_bytes)
-        .map_err(|e| format!("parse {}: {e}", receipt_path.display()))?;
-    if receipt["schema"].as_str() != Some(PREPARED_RECEIPT_SCHEMA) {
-        return Err("invalid v3 prepared data receipt schema; run `mise run data:prepare`".into());
-    }
-    if receipt["data_version"].as_str() != Some(version) {
-        return Err(
-            "prepared data receipt version differs from active lock; run `mise run data:prepare`"
-                .into(),
-        );
-    }
-    let expected_lock_sha = pobr_gamedata::sha256_hex(&lock_bytes);
-    if receipt["lock_sha256"].as_str() != Some(expected_lock_sha.as_str()) {
-        return Err(
-            "prepared data is stale relative to pipeline/data.lock.json; run `mise run data:prepare`"
-                .into(),
-        );
-    }
-    let expected_inputs = compiler_inputs_sha256(repo_root)?;
-    if receipt["compiler_inputs_sha256"].as_str() != Some(expected_inputs.as_str()) {
-        return Err(
-            "prepared data is stale relative to rules/ or pobr-pack; run `mise run data:prepare`"
-                .into(),
-        );
-    }
-    receipt["runtime_identity"]
-        .as_str()
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| {
-            format!(
-                "missing runtime_identity in {}; run `mise run data:prepare`",
-                receipt_path.display()
-            )
-        })
-}
-
 fn lock_identity() -> String {
     let path = std::env::var_os("POBR_SNAPSHOT_LOCK")
         .map_or_else(|| root().join("pipeline/data.lock.json"), PathBuf::from);
-    resolve_lock_identity(&path, &pobr_gamedata::current_data_dir(), &root())
-        .unwrap_or_else(|error| panic!("{error}"))
+    pobr_gamedata::lock_receipt::resolve_lock_identity(
+        &path,
+        &pobr_gamedata::current_data_dir(),
+        &root(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn number(value: f64) -> String {
@@ -1222,6 +1081,10 @@ fn root_cause_grouping_links_fact_changes_and_preserves_unattributed_rows() {
 
 #[test]
 fn v3_input_only_lock_verifies_prepared_receipt_and_rejects_staleness() {
+    use pobr_gamedata::lock_receipt::{
+        PREPARED_RECEIPT_SCHEMA, compiler_inputs_sha256, resolve_lock_identity,
+    };
+
     let dir = std::env::temp_dir().join(format!("pobr-v3-prepared-receipt-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let write = |rel: &str, body: &str| {
@@ -1232,6 +1095,7 @@ fn v3_input_only_lock_verifies_prepared_receipt_and_rejects_staleness() {
     };
     write("Cargo.toml", "[workspace]\n");
     write("Cargo.lock", "version = 4\n");
+    write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.93.0\"\n");
     write(
         "tools/pobr-pack/Cargo.toml",
         "[package]\nname = 'pobr-pack'\n",
@@ -1252,6 +1116,8 @@ fn v3_input_only_lock_verifies_prepared_receipt_and_rejects_staleness() {
 
     let lock_body = r#"{"schema":"pobr-data-lock/v3","target":{"game":"poe2","game_patch":"1.0.0.4.3","realm":"international"}}"#;
     let lock_path = write("pipeline/data.lock.json", lock_body);
+    let manifest_body = r#"{"schema_version":3,"poe_version":"1.0.0.4.3","files":{}}"#;
+    write("data/1.0.0.4.3/manifest.json", manifest_body);
     let data_dir = dir.join("data/1.0.0.4.3");
     let inputs_sha = compiler_inputs_sha256(&dir).expect("compiler inputs sha");
     let lock_sha = pobr_gamedata::sha256_hex(lock_body.as_bytes());
@@ -1261,7 +1127,10 @@ fn v3_input_only_lock_verifies_prepared_receipt_and_rejects_staleness() {
         "data_version": "1.0.0.4.3",
         "lock_sha256": lock_sha,
         "compiler_inputs_sha256": inputs_sha,
-        "snapshot_manifest": {"bytes": 10, "sha256": "b".repeat(64)},
+        "snapshot_manifest": {
+            "bytes": manifest_body.len(),
+            "sha256": pobr_gamedata::sha256_hex(manifest_body.as_bytes()),
+        },
         "runtime_identity": expected_identity,
         "release_id": "c".repeat(64),
     });

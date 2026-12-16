@@ -15,7 +15,7 @@ PoBR 不生产数据。把 RePoE 事实转换成运行 JSON 的
 
 | 目录 | 内容与入口 |
 | --- | --- |
-| [data.lock.json](data.lock.json) | 唯一数据锁：两个 owner 的 Release 附件（或旧 `handoff/*` 的 commit + 路径）与 SHA-256，目标、自有规则 pin 与期望身份 |
+| [data.lock.json](data.lock.json) | 唯一数据锁：目标、locale、两个 owner 的 Release 附件（或旧 `handoff/*` 的 commit + 路径）与 SHA-256 及 `compat_seed`/`test_fixtures`（派生输出身份由输入与 `rules/`/`tools/pobr-pack/` 可复现计算，不入锁） |
 | [runtime/](runtime/build-data.md) | 按锁临时导入、快照封存与精简发行包（`data:prepare`、`data:pack`）；按另一份锁的本地选择与回退演练（`data:update`，见[锁驱动的本地选择](runtime/locked-update.md)） |
 | [imports/](imports/sources.lock.json) | Release 附件与固定 Git 传输、`data:bump`、测试夹具导入、数据归属检查；台账仅存消费范围接受决定 |
 | [diagnostics/](diagnostics/README.md) | 数据版本差异、描述来源核对与词条审计；不自动采用数据 |

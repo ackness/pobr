@@ -3,7 +3,7 @@
 最后核对：2026-12-16。本页原地更新：状态变化时直接改写，不追加历史。
 长期设计与规则见[数据架构](data-architecture.md)，命令见[数据管线](../pipeline/README.md)。
 
-活动目标、输入包、manifest、运行身份与紧凑发行身份都以[数据锁](../pipeline/data.lock.json)（`pobr-data-lock/v3`）和 `data/CURRENT` 为准，
+活动目标与不可变外部输入包以[数据锁](../pipeline/data.lock.json)（`pobr-data-lock/v3`）和 `data/CURRENT` 为准；运行 manifest、运行身份与紧凑发行身份由 `tools/pobr-pack` 根据锁定的外部输入与 `rules/` 可复现编译并写入忽略的 `generated/prepared-receipt.json`，
 换数据走审阅锁 [`pipeline/data.lock.v3.json`](../pipeline/data.lock.v3.json) 与 `mise run data:adopt`（历史 v2 锁才使用 `mise run data:bump`）。
 各 owner 发布见 [RePoE Releases](https://github.com/ackness/repoe/releases)（`facts/<patch>-<n>`，流程见 [RELEASING.md](https://github.com/ackness/repoe/blob/master/RELEASING.md)）
 与[翻译库 Releases](https://github.com/ackness/poe2-zh-cn-stats/releases)（`locale/<patch>-<n>`，带 `receipt.json`，流程见 [RELEASING.md](https://github.com/ackness/poe2-zh-cn-stats/blob/main/RELEASING.md)）；本页不复制版本号、哈希与发布记录。
@@ -16,7 +16,7 @@ PoBR 一侧的换数据、发版与回退步骤见 [RELEASING.md](../RELEASING.m
 | 游戏输入与编译 | 由[数据锁](../pipeline/data.lock.json)从 `facts/<patch>-<n>` Release 固定，并配合固定 `compat_seed` 由 `tools/pobr-pack` 与 `rules/` 本地编译成运行快照。包含英文宝石说明、技能类型表、原生 stat packet，以及按目标 facts 投影的 `overlay/item_class_names.json`（`contract/1.4`）；引擎内嵌数据的保留项见 `crates/pobr-data/tests/no_embedded_data.rs` | `compat_seed` 仍来自 `0.5.5.4.2` 回退包，未迁出的 PoB2 兼容解释文件按[退出清单](pob2-differences.md#数据来源现状与退出顺序)逐步迁出 |
 | 语言包 | 由[数据锁](../pipeline/data.lock.json)从 `locale/<patch>-<n>` Release 固定，正式 v3 锁校验 `source.facts` 与当前 `facts` 归档精确绑定。沿用已登记的简中词条、宝石说明与繁中显示来源，简中和繁中均提供与目标游戏成员按稳定 ID、精确英文核对的 `ItemClasses.Name` 作用域。同一 `facts` 上只换语言发布不需要新的 `facts` 发布；锁的 `locale` 须是语言包提供的语言（当前支持英文、简中、繁中） | 无 |
 | 测试夹具 | `test_fixtures` 按 `handoff/*` tag + commit 拉取，保留发布时的原始 `target`；换活动目标不重贴夹具身份 | 无 |
-| 运行 manifest | v3 下由 `tools/pobr-pack` 根据锁定的外部输入与 `rules/` 编译产出含游戏与 `i18n/**`、`languages` 与 `contract_version` 的 schema-3 manifest 与精简 Web 包；`data:prepare` 校验完整性并写入忽略的 `generated/prepared-receipt.json`（含 `lock_sha256`、`compiler_inputs_sha256`、`snapshot_manifest`、`runtime_identity` 与 `release_id`），供本地与 CI 下游核验陈旧性，不再把派生输出 pin 写入 `pipeline/data.lock.json`。历史带输出 pin 的 v3 锁与 v2 组合路径仍兼容校验 | 无 |
+| 运行 manifest | v3 下由 `tools/pobr-pack` 根据锁定的外部输入与 `rules/` 编译产出含游戏与 `i18n/**`、`languages` 与 `contract_version` 的 schema-3 manifest 与精简 Web 包；`data:prepare` 校验完整性并写入忽略的 `generated/prepared-receipt.json`（含 `lock_sha256`、`compiler_inputs_sha256`、`snapshot_manifest`、`runtime_identity` 与 `release_id`），供本地与 CI 下游核验陈旧性，活动 v3 锁拒绝携带派生输出 pin（历史 `pobr-data-lock/v2` 锁仍保留回放路径） | 无 |
 | PoBR 自有规则 | `local_mods.json`、`special_mods.json` 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，在 `data/overlay-common/` 与 `rules/common/` 保持逐字节一致；常青领域策略、引擎预设与其余共享表放在 `rules/`（由 `pobr-pack verify-rules` 校验）；自有构筑配置选项（`crates/pobr-gamedata/src/domains/config_options/`，含 `poe_1_0.json`）与 PoE2 触发规则（`crates/pobr-gamedata/src/domains/trigger_configs.rs`，原冻结 `overlay/trigger_configs.json` 已退出 `compat_seed`）编译进 `pobr-gamedata`，计入引擎身份 | 无 |
 | 采用流程 | 审阅锁 `pipeline/data.lock.v3.json` 经 `patch:sync` 严格回放后由 `mise run data:adopt` 写入生产锁；真实数据测试采用结构不变量（精确计数迁至合成夹具），L2 在 0 数值变化时允许跨锁自动通过 | 每次数据采用须通过审阅、PR gate 与 Full CI |
 | 新补丁迁移与回退 | 换目标时同步完成双包改锁、组合安装、消费者绑定迁移与四步组合验收；正式包与本地已验组合保持成员、运行及紧凑身份一致 | 线上回退须在发版窗口手动验收；数据 PR 与应用发版分别完成采用和上线 |

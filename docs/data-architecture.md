@@ -156,7 +156,7 @@ RePoE 发布 ───┐
 - **唯一数据锁。** [`pipeline/data.lock.json`](../pipeline/data.lock.json)（当前为 `pobr-data-lock/v3`）是 PoBR 唯一的数据输入声明：
   目标游戏／补丁／服别、语言、`inputs.facts` 与 `inputs.locale` 的 Release 附件 pin、固定不可变的 `compat_seed`，
   以及可选的 `test_fixtures`。v3 活动锁不再把由 `tools/pobr-pack` 与 `rules/` 派生的 `snapshot_manifest`、
-  `runtime_identity`、`release_id` 写入 Git（历史带全套三项输出 pin 的 v3 锁与历史 `pobr-data-lock/v2` 锁仍兼容校验），
+  `runtime_identity`、`release_id` 写入 Git（活动 v3 锁拒绝携带派生输出 pin；历史 `pobr-data-lock/v2` 锁仍支持回放，历史不可变发版 tag 仅在 `patch:status` 局部读取），
   避免规则与编译器 PR 在锁文件上串行冲突。
   待采用的新输入先写入审阅锁 [`pipeline/data.lock.v3.json`](../pipeline/data.lock.v3.json)，严格回放后由 `mise run data:adopt` 晋升至活动锁
   （历史 `pobr-data-lock/v2` 锁仍由 `mise run data:bump` 与 `build_data.py` 支持回放）。

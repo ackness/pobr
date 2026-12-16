@@ -280,9 +280,9 @@ def build_release(lock_path, data, output, expected_id=None, *, root=ROOT):
 
     The owner game and language publications already contain every runtime file,
     including the selected locale's display texts; nothing is reproduced here.
-    The data lock fixes target and locale; v2 and pinned historical v3 locks also
-    fix runtime/release identities directly, while input-only v3 locks verify the
-    installed snapshot against its prepared-data receipt and current compiler inputs.
+    Active v3 locks pin only external inputs and verify the installed snapshot
+    against its prepared-data receipt and current compiler inputs; historical
+    v2 locks carry runtime/release identities directly.
     """
     lock_raw = regular(lock_path)
     lock = bundle.decode(lock_raw)
@@ -291,17 +291,11 @@ def build_release(lock_path, data, output, expected_id=None, *, root=ROOT):
     version = target["game_patch"]
     if lock.get("schema") == v3_lock.SCHEMA:
         v3_lock.validate_active(lock)
-        if v3_lock.has_output_pins(lock):
-            require(expected_id in (None, lock["release_id"]), "Explicit identity differs from active lock")
-            files, runtime_identity = bundle.data_inputs(data, version)
-            require(runtime_identity == lock["runtime_identity"], "Prepared data differs from the data lock")
-            locked_release_id = lock["release_id"]
-        else:
-            files, runtime_identity, locked_release_id = active_data.verify_installed_data(
-                data, lock_path, root=root,
-            )
-            require(expected_id in (None, locked_release_id),
-                    "Explicit identity differs from prepared v3 release")
+        files, runtime_identity, locked_release_id = active_data.verify_installed_data(
+            data, lock_path, root=root,
+        )
+        require(expected_id in (None, locked_release_id),
+                "Explicit identity differs from prepared v3 release")
     else:
         require(lock.get("schema") == "pobr-data-lock/v2", "Release build requires the data lock")
         files, runtime_identity = bundle.data_inputs(data, version)

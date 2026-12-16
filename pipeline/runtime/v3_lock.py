@@ -261,32 +261,22 @@ def validate(lock, *, allow_candidate=False, release_base="https://github.com"):
     return patch
 
 
-# Active v3 locks pin immutable external inputs; compiled outputs are derived
+# Active v3 locks pin only immutable external inputs; compiled outputs are derived
 # deterministically from those inputs plus tracked `rules/` and `tools/pobr-pack/`.
-# Historical active v3 locks that still carry all three output pins remain accepted
-# and enforced for replay/rollback compatibility.
-ADOPTION_PINS = frozenset({"snapshot_manifest", "runtime_identity", "release_id"})
+FORBIDDEN_ACTIVE_OUTPUT_PINS = frozenset({"snapshot_manifest", "runtime_identity", "release_id"})
 OWNED_SHARED = frozenset({"local_mods.json", "special_mods.json"})
 PREPARED_RECEIPT_SCHEMA = "pobr-prepared-data/v1"
 PREPARED_RECEIPT_REL = "generated/prepared-receipt.json"
 COMPILER_INPUTS_TAG = "pobr-v3-inputs-v1"
 
 
-def has_output_pins(lock):
-    return isinstance(lock, dict) and bool(ADOPTION_PINS & lock.keys())
-
-
 def validate_active(lock):
     require(isinstance(lock, dict), "Active v3 lock must be a JSON object")
-    present = ADOPTION_PINS & lock.keys()
-    require(not present or present == ADOPTION_PINS,
-            "Active v3 lock must either omit all output pins or include all three")
-    version = validate({key: value for key, value in lock.items() if key not in ADOPTION_PINS})
+    present = sorted(FORBIDDEN_ACTIVE_OUTPUT_PINS & lock.keys())
+    require(not present,
+            f"Active v3 lock must not pin derived outputs ({', '.join(present)})")
+    version = validate(lock)
     require(lock["compat_seed"] == DEFAULT_COMPAT_SEED, "Unknown compatibility seed")
-    if present:
-        validate_pin(lock["snapshot_manifest"])
-        for key in ("runtime_identity", "release_id"):
-            require(isinstance(lock[key], str) and HEX64_RE.fullmatch(lock[key]), f"Invalid active v3 {key}")
     return version
 
 
@@ -314,7 +304,8 @@ def _walk_matching_files(root, rel_dir, suffix, hashes):
 def compiler_inputs_sha256(root=ROOT):
     """Deterministic SHA-256 of tracked PoBR sources and rules that compile a v3 snapshot.
 
-    Matches the Rust verification in `output_snapshot.rs` and `pobr-parity/src/snapshot.rs`:
+    Matches `pobr_gamedata::lock_receipt::compiler_inputs_sha256` and
+    `web/scripts/package-wasm.mjs`:
     `sha256(compact_json(["pobr-v3-inputs-v1", sorted_rel_path_to_sha256]))`.
     """
     root = safe_path(root)
@@ -322,6 +313,7 @@ def compiler_inputs_sha256(root=ROOT):
     required_files = (
         "Cargo.toml",
         "Cargo.lock",
+        "rust-toolchain.toml",
         "tools/pobr-pack/Cargo.toml",
         "crates/pobr-data/Cargo.toml",
         *(f"data/overlay-common/{name}" for name in sorted(OWNED_SHARED)),

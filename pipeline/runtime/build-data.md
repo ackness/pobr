@@ -25,8 +25,9 @@ locale, owner Release assets `inputs.facts` and `inputs.locale`, immutable
 `runtime_identity`, compact `release_id`) are derived reproducibly from those
 inputs plus tracked `rules/` and `tools/pobr-pack/`, verified by `data:prepare`
 and recorded in the ignored `data/<patch>/generated/prepared-receipt.json`
-(bound by `lock_sha256` and `compiler_inputs_sha256`). Historical v2 locks and
-pinned v3 locks that still carry explicit output pins remain accepted and enforced.
+(bound by `lock_sha256` and `compiler_inputs_sha256`). Active v3 locks carrying
+legacy output pins are rejected; historical `pobr-data-lock/v2` locks remain
+accepted for replay/rollback.
 A source is either a GitHub Release asset (`repository`, `tag`, `asset`;
 downloaded from `https://github.com/<repository>/releases/download/<tag>/<asset>`,
 or through `gh release download` with `POBR_RELEASE_TRANSPORT=gh`) or, for an
@@ -115,13 +116,17 @@ are command arguments, never version-lock fields. Deleting an ignored prepared
 version and rerunning prepare rebuilds it from its external owner pins;
 rerunning prepare on an intact stale same-version install refreshes it in place.
 
-The current snapshot, runtime identity and compact `release_id` are the values
-in the lock; this page does not copy them. `prepare` must reproduce the snapshot
-and runtime identity, `data:pack` the `release_id`, and `mise run data:bump`
-prints the before/after identities whenever a bump moves them. Older version
-directories are not inputs; historical Git objects are neither rewritten nor
-used as runtime fallbacks. `check_data_ownership.py` rejects full payloads
-forced into PoBR's Git index.
+Under `pobr-data-lock/v3`, `pipeline/data.lock.json` pins only external inputs;
+the compiled `snapshot_manifest`, `runtime_identity` and compact `release_id`
+are derived reproducibly from those inputs plus tracked `rules/` and
+`tools/pobr-pack/` and sealed into the ignored
+`data/<patch>/generated/prepared-receipt.json` by `prepare` (and verified
+fail-closed by `data:pack`, CI `runtime --expected-id`, and `package-wasm`).
+For historical v2 locks, those three values come from the lock directly, and
+`mise run data:bump` prints the before/after identities whenever a bump moves
+them. Older version directories are not inputs; historical Git objects are
+neither rewritten nor used as runtime fallbacks. `check_data_ownership.py`
+rejects full payloads forced into PoBR's Git index.
 
 Gem descriptions come from the game part's optional
 `overlay/gem_descriptions.json` and the language part's `display_texts.json`
