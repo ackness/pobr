@@ -338,16 +338,35 @@ pub(super) fn mapped_stat_modifiers_observed(
             | ("SpearfieldPlayer", Some("2"), "base_skill_show_average_damage_instead_of_dps") => {
                 Some(Vec::new())
             }
-            // Preserve per-stat-set overrides until W9-3 adopts them natively.
+            // Scoped radius overrides: secondary/tertiary radii act as the
+            // primary radius on Acidic Concoction's cloud and Earthquake's
+            // aftershock, while Blasphemy's radius is an extra-radius bonus.
+            (
+                "AcidicConcoctionPlayer",
+                Some("2"),
+                "active_skill_base_secondary_area_of_effect_radius",
+            )
+            | ("EarthquakePlayer", Some("2"), "active_skill_base_tertiary_area_of_effect_radius") => {
+                Some(vec![Modifier::number(
+                    "SkillAreaRadiusBase",
+                    pobr_data::modifier::ModType::Base,
+                    ds.value,
+                )])
+            }
+            (
+                "SupportBlasphemyPlayer",
+                None | Some("1"),
+                "active_skill_base_area_of_effect_radius",
+            ) => Some(vec![Modifier::number(
+                "SkillAreaRadiusExtra",
+                pobr_data::modifier::ModType::Base,
+                ds.value,
+            )]),
+            // Preserve per-stat-set override until W9-3c adopts it natively.
             (
                 "SummonSpiralingConspiracyPlayer",
                 None | Some("1"),
                 "base_skill_area_of_effect_+%",
-            )
-            | (
-                "SupportBlasphemyPlayer",
-                None | Some("1"),
-                "active_skill_base_area_of_effect_radius",
             ) => None,
             _ => crate::rules::spell_hits::modifiers(effect_id, set_key, &ds.stat, ds.value)
                 .or_else(|| {
@@ -628,17 +647,21 @@ fn curse_stat_modifiers_owned(
         } else {
             skill_stats::curse_modifiers(&ds.stat, ds.value, &merged)
         };
-        let outcome = match (native, ctx.catalog) {
-            (Some(modifiers), _) => MappedOutcome::Mapped(
+        let outcome = if let Some(modifiers) = native {
+            MappedOutcome::Mapped(
                 modifiers
                     .into_iter()
                     .map(|modifier| MappedItem::Modifier(Box::new(modifier)))
                     .collect(),
-            ),
-            (None, Some(catalog)) => {
-                stat_map_engine::map_curse_stat(catalog, skill_id, set_key, &ds.stat, ds.value)
-            }
-            (None, None) => MappedOutcome::Unknown,
+            )
+        } else if let Some(name) = skill_stats::unmodeled_curse_payload_name(&ds.stat) {
+            MappedOutcome::Unsupported(stat_map_engine::UnsupportedReason::UnknownModName(
+                name.to_string(),
+            ))
+        } else if let Some(catalog) = ctx.catalog {
+            stat_map_engine::map_curse_stat(catalog, skill_id, set_key, &ds.stat, ds.value)
+        } else {
+            MappedOutcome::Unknown
         };
         if let Some((classification, detail)) = classify_outcome(&outcome, "curse") {
             ctx.record(

@@ -1250,26 +1250,24 @@ pub fn buff_skill_specs(
                             });
                         }
                     }
-                    // Vendor's registration precondition: buffList is built purely
-                    // from GlobalEffect payloads, and a curse table entry is only
-                    // constructed from buffList — a skill with **no** curse payload at
-                    // all in the statMap data doesn't register as a curse: it doesn't
-                    // take a slot and doesn't count toward `Multiplier:CurseOnEnemy`.
-                    // Without a catalog (old data pack), keeps the existing behavior
-                    // (always registers).
+                    // Registration precondition: a skill with no enemy curse/mark
+                    // payload (such as Repulsion) does not register as a curse,
+                    // occupy a curse slot, or count toward `Multiplier:CurseOnEnemy`.
+                    // All active curse/mark payloads are owned natively in
+                    // `skill_stats::has_curse_payload`, with catalog lookup kept
+                    // as fallback for synthetic test catalogs.
                     let merged_curse = es.merged();
-                    if let Some(catalog) = ctx.catalog
-                        && !merged_curse.iter().any(|ds| {
-                            skill_stats::curse_modifiers(&ds.stat, ds.value, &merged_curse)
-                                .is_some_and(|mods| !mods.is_empty())
-                                || stat_map_engine::has_curse_payload(
+                    if !merged_curse.iter().any(|ds| {
+                        skill_stats::has_curse_payload(&ds.stat)
+                            || ctx.catalog.is_some_and(|catalog| {
+                                stat_map_engine::has_curse_payload(
                                     catalog,
                                     skill_id,
                                     set_key.as_deref(),
                                     &ds.stat,
                                 )
-                        })
-                    {
+                            })
+                    }) {
                         continue;
                     }
                     let mut mods = curse_stat_modifiers(ctx, &es, skill_id, set_key.as_deref());

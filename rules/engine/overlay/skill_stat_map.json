@@ -21,18 +21,6 @@
   "per_stat_set": {
     "AcidicConcoctionPlayer": {
       "2": {
-        "active_skill_base_secondary_area_of_effect_radius": {
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "radius"
-              }
-            }
-          ]
-        },
         "poisonous_concoction_area_of_effect_+%_final_per_active_poison_consumed": {
           "mods": [
             {
@@ -443,25 +431,6 @@
         }
       }
     },
-    "BloodhoundsMarkPlayer": {
-      "1": {
-        "hunters_mark_%_of_max_threshold_to_trigger_explosion_on_death": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "ExplosionThreshold",
-              "mod_type": "BASE",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
     "BoneshatterPlayer": {
       "2": {
         "boneshatter_damage_+%_final_if_created_from_unique": {
@@ -501,25 +470,6 @@
               "kind": "mod",
               "name": "Multiplier:BonestormMaxStages",
               "mod_type": "BASE"
-            }
-          ]
-        },
-        "bone_spear_power_charged_aoe_+": {
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "radiusExtra"
-              },
-              "tags": [
-                {
-                  "threshold": 1.0,
-                  "type": "MultiplierThreshold",
-                  "var": "RemovablePowerCharge"
-                }
-              ]
             }
           ]
         },
@@ -768,14 +718,6 @@
         }
       }
     },
-    "CometPlayer": {
-      "1": {
-        "base_skill_show_average_damage_instead_of_dps": {}
-      },
-      "2": {
-        "base_skill_show_average_damage_instead_of_dps": {}
-      }
-    },
     "CompressedDurationSupportPlayer": {
       "1": {
         "support_reduced_duration_skill_effect_duration_+%_final": {
@@ -940,25 +882,6 @@
         }
       }
     },
-    "DespairPlayer": {
-      "1": {
-        "base_skill_buff_chaos_damage_resistance_%_to_apply": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "ChaosResist",
-              "mod_type": "BASE",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
     "DisciplinePlayer": {
       "1": {
         "base_skill_buff_total_maximum_energy_shield_+_to_apply": {
@@ -1004,18 +927,6 @@
     },
     "EarthquakePlayer": {
       "1": {
-        "active_skill_base_area_of_effect_radius": {
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "radius"
-              }
-            }
-          ]
-        },
         "gem_quality_earthquake_damaging_ailment_effect_+%_final": {
           "mods": [
             {
@@ -1027,20 +938,6 @@
                 "Bleed",
                 "Ignite"
               ]
-            }
-          ]
-        }
-      },
-      "2": {
-        "active_skill_base_tertiary_area_of_effect_radius": {
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "radius"
-              }
             }
           ]
         }
@@ -1057,21 +954,6 @@
               "tags": [
                 {
                   "effectType": "Buff",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        },
-        "electrocuting_arrow_damage_taken_+%": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "DamageTaken",
-              "mod_type": "INC",
-              "tags": [
-                {
-                  "effectType": "Debuff",
                   "type": "GlobalEffect"
                 }
               ]
@@ -1139,111 +1021,6 @@
         }
       }
     },
-    "ElementalStormPlayer": {
-      "1": {
-        "tornado_base_damage_interval_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "hitTimeOverride"
-              }
-            }
-          ]
-        }
-      },
-      "2": {
-        "tornado_base_damage_interval_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "hitTimeOverride"
-              }
-            }
-          ]
-        }
-      },
-      "3": {
-        "tornado_base_damage_interval_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "hitTimeOverride"
-              }
-            }
-          ]
-        }
-      },
-      "4": {
-        "tornado_base_damage_interval_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "hitTimeOverride"
-              }
-            }
-          ]
-        }
-      }
-    },
-    "ElementalWeaknessPlayer": {
-      "1": {
-        "base_skill_buff_all_elements_resistance_%_to_apply": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "ElementalResist",
-              "mod_type": "BASE",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
-    "EnfeeblePlayer": {
-      "1": {
-        "base_skill_buff_damage_+%_final_to_apply": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "Damage",
-              "mod_type": "MORE",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                },
-                {
-                  "neg": true,
-                  "type": "Condition",
-                  "var": "Unique"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
     "EternalRagePlayer": {
       "1": {
         "ceaseless_rage_base_rage_regeneration_per_minute": {
@@ -1276,11 +1053,6 @@
             }
           ]
         }
-      }
-    },
-    "ExplosiveGrenadePlayer": {
-      "1": {
-        "base_skill_show_average_damage_instead_of_dps": {}
       }
     },
     "EyeOfWinterPlayer": {
@@ -1468,49 +1240,11 @@
               ]
             }
           ]
-        },
-        "vaal_flameblast_radius_+_per_stage": {
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "radiusExtra"
-              },
-              "tags": [
-                {
-                  "type": "Multiplier",
-                  "var": "FlameblastStage"
-                }
-              ]
-            }
-          ]
         }
-      }
-    },
-    "FlickerStrikePlayer": {
-      "1": {
-        "base_skill_show_average_damage_instead_of_dps": {}
       }
     },
     "FreezingMarkPlayer": {
       "1": {
-        "active_skill_show_freeze_range_from_freezing_mark": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "Dummy",
-              "mod_type": "INC",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        },
         "freezing_mark_damage_buff_damage_%_to_gain_as_cold": {
           "mods": [
             {
@@ -1520,21 +1254,6 @@
               "tags": [
                 {
                   "effectType": "Buff",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        },
-        "freezing_mark_hit_damage_freeze_multiplier_+%_final": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "FreezeBuildup",
-              "mod_type": "MORE",
-              "tags": [
-                {
-                  "effectType": "Curse",
                   "type": "GlobalEffect"
                 }
               ]
@@ -1586,21 +1305,6 @@
                   "type": "GlobalEffect"
                 }
               ]
-            }
-          ]
-        }
-      },
-      "2": {
-        "base_galvanic_field_beam_delay_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "hitTimeOverride"
-              }
             }
           ]
         }
@@ -1791,20 +1495,6 @@
         }
       }
     },
-    "HisFoulEmergencePlayer": {
-      "1": {
-        "active_skill_withered_base_duration_ms": {
-          "mods": [
-            {
-              "kind": "flag",
-              "name": "Condition:CanWither",
-              "mod_type": "FLAG",
-              "value": true
-            }
-          ]
-        }
-      }
-    },
     "ImpurityPlayer": {
       "1": {
         "base_skill_buff_chaos_damage_resistance_%_to_apply": {
@@ -1838,19 +1528,6 @@
                   "var": "IncinerateStage"
                 }
               ]
-            }
-          ]
-        },
-        "incinerate_gain_stage_every_x_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "channelTimeOverride"
-              }
             }
           ]
         },
@@ -1982,20 +1659,6 @@
         }
       }
     },
-    "MalicePlayer": {
-      "1": {
-        "critical_chance_against_aura_apply_brittle_every_x_ms": {
-          "mods": [
-            {
-              "kind": "flag",
-              "name": "ApplyCriticalWeakness",
-              "mod_type": "FLAG",
-              "value": true
-            }
-          ]
-        }
-      }
-    },
     "ManaRemnantsPlayer": {
       "1": {
         "mana_remnants_global_mana_regeneration_rate_granted_+%": {
@@ -2010,36 +1673,6 @@
                   "type": "GlobalEffect"
                 }
               ]
-            }
-          ]
-        }
-      }
-    },
-    "ParryPlayer": {
-      "1": {
-        "base_maximum_active_block_distance_for_non_projectiles": {
-          "div": 10.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "parryRangeNonProj"
-              }
-            }
-          ]
-        },
-        "base_maximum_active_block_distance_for_projectiles": {
-          "div": 10.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "parryRangeProj"
-              }
             }
           ]
         }
@@ -2570,7 +2203,6 @@
     },
     "ShieldChargePlayer": {
       "1": {
-        "base_skill_show_average_damage_instead_of_dps": {},
         "shield_charge_hit_damage_stun_multiplier_when_fully_charged_+%_final": {
           "mods": [
             {
@@ -2582,7 +2214,6 @@
         }
       },
       "2": {
-        "base_skill_show_average_damage_instead_of_dps": {},
         "shield_charge_hit_damage_stun_multiplier_when_fully_charged_+%_final": {
           "mods": [
             {
@@ -2637,40 +2268,6 @@
         }
       }
     },
-    "SnipersMarkPlayer": {
-      "1": {
-        "enemy_additional_critical_strike_multiplier_against_self": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "SelfCritMultiplier",
-              "mod_type": "BASE",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        },
-        "gem_quality_marked_enemy_damage_dealt_+%_final": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "Damage",
-              "mod_type": "MORE",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
     "SoulOfferingPlayer": {
       "1": {
         "power_offering_buff_spell_damage_+%": {
@@ -2688,60 +2285,6 @@
                   "type": "GlobalEffect"
                 }
               ]
-            }
-          ]
-        }
-      }
-    },
-    "SpearOfSolarisPlayer": {
-      "2": {
-        "solaris_spear_pulse_delay_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "hitTimeOverride"
-              }
-            }
-          ]
-        }
-      }
-    },
-    "SpearfieldPlayer": {
-      "2": {
-        "base_skill_show_average_damage_instead_of_dps": {}
-      }
-    },
-    "StormLancePlayer": {
-      "2": {
-        "overcharged_spear_base_frequency_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "hitTimeOverride"
-              }
-            }
-          ]
-        }
-      },
-      "3": {
-        "overcharged_spear_base_frequency_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "hitTimeOverride"
-              }
             }
           ]
         }
@@ -2810,34 +2353,6 @@
             }
           ]
         }
-      }
-    },
-    "SuperchargedSlamPlayer": {
-      "1": {
-        "base_skill_show_average_damage_instead_of_dps": {}
-      },
-      "2": {
-        "aftershock_radius_+_per_previous_aftershock": {
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "radiusExtra"
-              },
-              "tags": [
-                {
-                  "limit": 30.0,
-                  "limitTotal": true,
-                  "type": "Multiplier",
-                  "var": "SuperchargedSlamStage"
-                }
-              ]
-            }
-          ]
-        },
-        "base_skill_show_average_damage_instead_of_dps": {}
       }
     },
     "SupportAddedColdDamagePlayer": {
@@ -3135,31 +2650,6 @@
                   "var": "Frozen"
                 }
               ]
-            }
-          ]
-        }
-      }
-    },
-    "SupportBlasphemyPlayer": {
-      "1": {
-        "active_skill_base_area_of_effect_radius": {
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "radiusExtra"
-              }
-            }
-          ]
-        },
-        "support_blasphemy_curse_effect_+%_final": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "CurseEffect",
-              "mod_type": "MORE"
             }
           ]
         }
@@ -4360,21 +3850,6 @@
     },
     "SupportEscalatingPoisonPlayer": {
       "1": {
-        "number_of_additional_poison_stacks": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "PoisonStacks",
-              "mod_type": "BASE"
-            },
-            {
-              "kind": "flag",
-              "name": "PoisonCanStack",
-              "mod_type": "FLAG",
-              "value": true
-            }
-          ]
-        },
         "support_multi_poison_poison_duration_+%_final": {
           "mods": [
             {
@@ -5258,26 +4733,6 @@
         }
       }
     },
-    "SupportLoyaltyPlayer": {
-      "1": {
-        "support_trusty_companion_minion_life_+%_final": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "MinionModifier",
-              "mod_type": "LIST",
-              "value": {
-                "mod": {
-                  "kind": "mod",
-                  "mod_type": "MORE",
-                  "name": "Life"
-                }
-              }
-            }
-          ]
-        }
-      }
-    },
     "SupportMeleePhysicalDamagePlayer": {
       "1": {
         "support_melee_physical_damage_+%_final": {
@@ -5551,26 +5006,6 @@
               "kind": "mod",
               "name": "Damage",
               "mod_type": "MORE"
-            }
-          ]
-        }
-      }
-    },
-    "SupportOisinsOathPlayer": {
-      "1": {
-        "mana_leech_from_elemental_instead": {
-          "mods": [
-            {
-              "kind": "flag",
-              "name": "ManaLeechBasedOnElementalDamage",
-              "mod_type": "FLAG",
-              "value": true
-            },
-            {
-              "kind": "flag",
-              "name": "Condition:NoManaLeechFromPhysicalDamage",
-              "mod_type": "FLAG",
-              "value": true
             }
           ]
         }
@@ -6303,26 +5738,6 @@
         }
       }
     },
-    "SupportRomirasRequitalPlayer": {
-      "1": {
-        "support_trusty_companion_minion_life_+%_final": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "MinionModifier",
-              "mod_type": "LIST",
-              "value": {
-                "mod": {
-                  "kind": "mod",
-                  "mod_type": "MORE",
-                  "name": "Life"
-                }
-              }
-            }
-          ]
-        }
-      }
-    },
     "SupportRunicInfusionPlayer": {
       "1": {
         "added_physical_damage_%_ward_cost": {
@@ -6598,45 +6013,6 @@
               "kind": "mod",
               "name": "EnemyHeavyStunBuildup",
               "mod_type": "MORE"
-            }
-          ]
-        }
-      }
-    },
-    "SupportStyrnsFerocity": {
-      "1": {
-        "support_knights_ferocity_crush_on_hit_ms": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "MinionModifier",
-              "mod_type": "LIST",
-              "value": {
-                "mod": {
-                  "kind": "mod",
-                  "mod_type": "INC",
-                  "name": "Damage",
-                  "tags": [
-                    {
-                      "actor": "parent",
-                      "stat": "Str",
-                      "type": "PerStat"
-                    }
-                  ]
-                }
-              }
-            },
-            {
-              "kind": "flag",
-              "name": "Condition:Crushed",
-              "mod_type": "FLAG",
-              "value": true,
-              "tags": [
-                {
-                  "effectType": "Debuff",
-                  "type": "GlobalEffect"
-                }
-              ]
             }
           ]
         }
@@ -7206,40 +6582,6 @@
         }
       }
     },
-    "TemporalChainsPlayer": {
-      "1": {
-        "base_skill_debuff_action_speed_+%_final_to_inflict": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "TemporalChainsActionSpeed",
-              "mod_type": "INC",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        },
-        "base_temporal_chains_other_buff_time_passed_+%_to_apply": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "BuffExpireFaster",
-              "mod_type": "MORE",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
     "ThunderstormPlayer": {
       "1": {
         "thunderstorm_wet_debuff_hit_damage_freeze_multiplier_+%_final": {
@@ -7323,43 +6665,6 @@
               "kind": "mod",
               "name": "Multiplier:DamagePerArmour",
               "mod_type": "BASE"
-            }
-          ]
-        }
-      }
-    },
-    "TriggeredElementalDischargePlayer": {
-      "1": {
-        "elemental_discharge_no_physical_chaos_damage": {
-          "mods": [
-            {
-              "kind": "flag",
-              "name": "DealNoPhysical",
-              "mod_type": "FLAG",
-              "value": true
-            },
-            {
-              "kind": "flag",
-              "name": "DealNoChaos",
-              "mod_type": "FLAG",
-              "value": true
-            }
-          ]
-        }
-      }
-    },
-    "TriggeredLightningDetonateDeadPlayer": {
-      "1": {
-        "skill_specific_stat_description_mode": {
-          "div": 100.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "corpseExplosionLifeMultiplier"
-              }
             }
           ]
         }
@@ -7647,26 +6952,6 @@
         }
       }
     },
-    "VineArrowPlayer": {
-      "2": {
-        "active_skill_base_slow_debuff_movement_speed_+%_final": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "MovementSpeed",
-              "mod_type": "INC",
-              "tags": [
-                {
-                  "effectName": "Vine Arrow",
-                  "effectType": "Debuff",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
     "VirtuousBarrierPlayer": {
       "1": {
         "gem_barrier_blue_grants_life_regeneration_rate_+%": {
@@ -7785,23 +7070,6 @@
         }
       }
     },
-    "VolcanoPlayer": {
-      "2": {
-        "volcano_fires_projectiles_every_x_ms": {
-          "div": 1000.0,
-          "mods": [
-            {
-              "kind": "skill_data",
-              "name": "SkillData",
-              "mod_type": "LIST",
-              "value": {
-                "key": "hitTimeOverride"
-              }
-            }
-          ]
-        }
-      }
-    },
     "VoltaicMarkPlayer": {
       "1": {
         "thaumaturgist_mark_damage_buff_damage_%_to_gain_as_lightning": {
@@ -7813,40 +7081,6 @@
               "tags": [
                 {
                   "effectType": "Buff",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        },
-        "thaumaturgist_mark_hit_damage_electrocute_multiplier_+%": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "ElectrocuteBuildup",
-              "mod_type": "INC",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
-    "VulnerabilityPlayer": {
-      "1": {
-        "base_skill_buff_total_armour_-_to_grant": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "IgnoreArmour",
-              "mod_type": "BASE",
-              "tags": [
-                {
-                  "effectType": "Curse",
                   "type": "GlobalEffect"
                 }
               ]
@@ -7893,29 +7127,6 @@
                 {
                   "effectType": "Aura",
                   "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
-    "WaveOfFrostPlayer": {
-      "1": {
-        "frozen_monsters_take_increased_damage": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "DamageTaken",
-              "mod_type": "INC",
-              "tags": [
-                {
-                  "effectType": "Debuff",
-                  "type": "GlobalEffect"
-                },
-                {
-                  "type": "Condition",
-                  "var": "Frozen"
                 }
               ]
             }
@@ -8028,61 +7239,6 @@
                 {
                   "effectName": "Wind Dancer",
                   "effectType": "Buff",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
-    "WitheringPresencePlayer": {
-      "1": {
-        "skill_withering_presence_frequency_ms": {
-          "mods": [
-            {
-              "kind": "flag",
-              "name": "Condition:CanWither",
-              "mod_type": "FLAG",
-              "value": true
-            }
-          ]
-        }
-      }
-    },
-    "WolfPounceMarkPlayer": {
-      "1": {
-        "skill_wolf_mark_damage_taken_+%_cap": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "Multiplier:PredatorsMarkLimit",
-              "mod_type": "BASE",
-              "tags": [
-                {
-                  "effectType": "Curse",
-                  "type": "GlobalEffect"
-                }
-              ]
-            }
-          ]
-        },
-        "skill_wolf_mark_damage_taken_+%_per_nearby_enemy": {
-          "mods": [
-            {
-              "kind": "mod",
-              "name": "DamageTaken",
-              "mod_type": "INC",
-              "tags": [
-                {
-                  "actor": "player",
-                  "limitTotal": true,
-                  "limitVar": "PredatorsMarkLimit",
-                  "type": "Multiplier",
-                  "var": "MinionPresenceCount"
-                },
-                {
-                  "effectType": "Curse",
                   "type": "GlobalEffect"
                 }
               ]

@@ -2627,7 +2627,7 @@ fn native_global_skill_stats_match_extracted_stat_map_and_keep_boundaries() {
     );
     assert_eq!(
         mapped_stat_modifiers(
-            &mut ctx,
+            &mut StatMapCtx::data(None),
             &[stat("active_skill_base_area_of_effect_radius", 20.0)],
             SourceKind::SupportGem,
             "support",
@@ -2638,7 +2638,73 @@ fn native_global_skill_stats_match_extracted_stat_map_and_keep_boundaries() {
         .map(|m| m.name.as_str())
         .collect::<Vec<_>>(),
         vec!["SkillAreaRadiusExtra"],
-        "SupportBlasphemyPlayer[1] must keep per_stat_set radiusExtra delegation"
+        "SupportBlasphemyPlayer[1] must map radiusExtra natively without catalog"
+    );
+    assert_eq!(
+        mapped_stat_modifiers(
+            &mut StatMapCtx::data(None),
+            &[stat(
+                "active_skill_base_secondary_area_of_effect_radius",
+                15.0
+            )],
+            SourceKind::SkillGem,
+            "skill",
+            "AcidicConcoctionPlayer",
+            Some("2"),
+        )
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect::<Vec<_>>(),
+        vec!["SkillAreaRadiusBase"],
+        "AcidicConcoctionPlayer[2] must map secondary radius natively without catalog"
+    );
+    assert!(
+        mapped_stat_modifiers(
+            &mut StatMapCtx::data(None),
+            &[stat(
+                "active_skill_base_secondary_area_of_effect_radius",
+                15.0
+            )],
+            SourceKind::SkillGem,
+            "skill",
+            "AcidicConcoctionPlayer",
+            Some("1"),
+        )
+        .is_empty(),
+        "AcidicConcoctionPlayer[1] must not map secondary radius as primary radius"
+    );
+    assert_eq!(
+        mapped_stat_modifiers(
+            &mut StatMapCtx::data(None),
+            &[stat(
+                "active_skill_base_tertiary_area_of_effect_radius",
+                18.0
+            )],
+            SourceKind::SkillGem,
+            "skill",
+            "EarthquakePlayer",
+            Some("2"),
+        )
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect::<Vec<_>>(),
+        vec!["SkillAreaRadiusBase"],
+        "EarthquakePlayer[2] must map tertiary radius natively without catalog"
+    );
+    assert!(
+        mapped_stat_modifiers(
+            &mut StatMapCtx::data(None),
+            &[stat(
+                "active_skill_base_tertiary_area_of_effect_radius",
+                18.0
+            )],
+            SourceKind::SkillGem,
+            "skill",
+            "EarthquakePlayer",
+            Some("1"),
+        )
+        .is_empty(),
+        "EarthquakePlayer[1] must not map tertiary radius as primary radius"
     );
     assert_eq!(
         mapped_stat_modifiers(

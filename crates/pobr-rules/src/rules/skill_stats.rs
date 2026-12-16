@@ -226,8 +226,12 @@ fn minion_modifiers_impl(
         | "support_meat_shield_minion_damage_+%_final" => {
             Modifier::number("Damage", ModType::More, value)
         }
-        // "Minions have {0}% more Maximum Life", of the summoning skill itself.
-        "active_skill_minion_life_+%_final" => Modifier::number("MaximumLife", ModType::More, value),
+        // "Minions have {0}% more Maximum Life", of the summoning skill itself,
+        // and Loyalty / Romira's Requital companion life penalty.
+        "active_skill_minion_life_+%_final"
+        | "support_trusty_companion_minion_life_+%_final" => {
+            Modifier::number("MaximumLife", ModType::More, value)
+        }
         // Feeding Frenzy: "Minions from Supported Skills take {0}% more
         // Damage".
         "feeding_frenzy_minion_damage_taken_+%_final"
@@ -383,12 +387,37 @@ pub fn inflicts_exposure(stat: &str, element: Option<&str>) -> bool {
 }
 
 /// Skill-local curse effect scaling `(inc, more_factor)` from a stat on a
-/// curse gem or its compatible supports (`curse_effect_+%`).
+/// curse gem or its compatible supports (`curse_effect_+%`, Blasphemy).
 pub fn curse_local_effect(stat: &str, value: f64) -> Option<(f64, f64)> {
     match stat {
         "curse_effect_+%" => Some((value, 1.0)),
+        "support_blasphemy_curse_effect_+%_final" => Some((0.0, 1.0 + value / 100.0)),
         _ => None,
     }
+}
+
+/// Unmodeled enemy-side curse/mark payload name for a known curse/mark stat
+/// that occupies a curse/mark slot but has no enemy calculation consumer yet.
+/// Kept explicit so Compare-mode visibility (`unsupported:unknown_mod_name`)
+/// and slot registration (`has_curse_payload`) do not depend on
+/// `overlay/skill_stat_map.json`.
+pub fn unmodeled_curse_payload_name(stat: &str) -> Option<&'static str> {
+    Some(match stat {
+        "hunters_mark_%_of_max_threshold_to_trigger_explosion_on_death" => "ExplosionThreshold",
+        "active_skill_show_freeze_range_from_freezing_mark" => "Dummy",
+        "base_skill_debuff_action_speed_+%_final_to_inflict" => "TemporalChainsActionSpeed",
+        "thaumaturgist_mark_hit_damage_electrocute_multiplier_+%" => "ElectrocuteBuildup",
+        "base_skill_buff_total_armour_-_to_grant" => "IgnoreArmour",
+        _ => return None,
+    })
+}
+
+/// Whether a curse or mark stat carries an enemy curse/mark payload so the
+/// skill registers as a curse and occupies a curse/mark slot (even when its
+/// specific enemy-side effect is not yet numerically modeled).
+pub fn has_curse_payload(stat: &str) -> bool {
+    curse_modifiers(stat, 0.0, &[]).is_some_and(|mods| !mods.is_empty())
+        || unmodeled_curse_payload_name(stat).is_some()
 }
 
 /// Whether `stat` is a client tooltip/display switch or non-calculating
@@ -397,9 +426,8 @@ pub fn curse_local_effect(stat: &str, value: f64) -> Option<(f64, f64)> {
 ///
 /// Checked only after both native rules and the stat-map catalog return
 /// `Unknown`, so skill-specific overrides that reuse a display stat ID (such
-/// as `TriggeredLightningDetonateDeadPlayer`'s
-/// `skill_specific_stat_description_mode` or `ScavengedPlatingPlayer`'s
-/// `scavenged_plating_maximum_stacks_display`) still take full effect.
+/// as `ScavengedPlatingPlayer`'s `scavenged_plating_maximum_stacks_display`)
+/// still take full effect.
 pub fn is_ignored_display_or_control_stat(stat: &str) -> bool {
     stat.starts_with("quality_display_")
         || stat.starts_with("quality_hide_display_")
@@ -1600,6 +1628,17 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "extract_up_to_X_additional_impale_stacks_on_hit" => {
             ("AdditionalImpalesExtracted", ModType::Base, value)
         }
+        // Blasphemy's curse effect penalty is already folded into the
+        // supported curse's `BuffSpec.local_effect_more` via `curse_local_effect`.
+        // The primary channel must emit `SelectedCurseEffect` (for sidebar/detail
+        // display only), never global `CurseEffect` (which would double-scale
+        // the Blasphemy curse and leak onto other curses/marks).
+        "support_blasphemy_curse_effect_+%_final" => ("SelectedCurseEffect", ModType::More, value),
+        "incinerate_gain_stage_every_x_ms" => (
+            "SkillChannelStageTimeOverride",
+            ModType::Base,
+            value / 1000.0,
+        ),
         _ => return global_skill_flag_or_compound_modifiers(stat, value),
     };
     Some(vec![Modifier::number(single.0, single.1, single.2)])
@@ -1656,7 +1695,12 @@ fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec
             "CannotElectrocute",
         ],
         "base_deal_no_chaos_damage" => &["DealNoChaos"],
+        "elemental_discharge_no_physical_chaos_damage" => &["DealNoPhysical", "DealNoChaos"],
         "deal_no_elemental_damage" => &["DealNoFire", "DealNoCold", "DealNoLightning"],
+        "mana_leech_from_elemental_instead" => &[
+            "ManaLeechBasedOnElementalDamage",
+            "Condition:NoManaLeechFromPhysicalDamage",
+        ],
         "base_chaos_damage_can_ignite" => &["ChaosCanIgnite"],
         "chaos_damage_can_freeze" => &["ChaosCanFreeze"],
         "chaos_damage_can_shock" => &["ChaosCanShock"],
@@ -1715,6 +1759,37 @@ fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec
         "projectiles_fork" => Some(vec![
             Modifier::flag("ForkOnce"),
             Modifier::number("ForkCountMax", ModType::Base, value),
+        ]),
+        "number_of_additional_poison_stacks" => Some(vec![
+            Modifier::number("PoisonStacks", ModType::Base, value),
+            Modifier::flag("PoisonCanStack"),
+        ]),
+        "bone_spear_power_charged_aoe_+" => Some(vec![
+            Modifier::number("SkillAreaRadiusExtra", ModType::Base, value).with_tag(
+                ModTag::MultiplierThreshold {
+                    var: "RemovablePowerCharge".into(),
+                    threshold: 1.0,
+                    upper: false,
+                },
+            ),
+        ]),
+        "vaal_flameblast_radius_+_per_stage" => Some(vec![
+            Modifier::number("SkillAreaRadiusExtra", ModType::Base, value)
+                .with_tag(ModTag::multiplier("FlameblastStage", 1.0, None)),
+        ]),
+        "aftershock_radius_+_per_previous_aftershock" => Some(vec![
+            Modifier::number("SkillAreaRadiusExtra", ModType::Base, value).with_tag(
+                ModTag::Multiplier {
+                    var: "SuperchargedSlamStage".into(),
+                    div: 1.0,
+                    limit: Some(30.0),
+                    actor: None,
+                    limit_var: None,
+                    limit_actor: None,
+                    invert: false,
+                    limit_total: true,
+                },
+            ),
         ]),
         "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final" => {
             Some(vec![
@@ -2023,11 +2098,6 @@ fn minion_curse_modifiers_impl(
             Modifier::number("Damage", ModType::More, value)
                 .with_tag(ModTag::condition("Unique", false)),
         ]),
-        "base_temporal_chains_other_buff_time_passed_+%_to_apply" => Some(vec![Modifier::number(
-            "BuffExpireFaster",
-            ModType::More,
-            value,
-        )]),
 
         _ => curse_modifiers(stat, value, stats),
     }
@@ -2048,6 +2118,49 @@ fn curse_modifiers_impl(
 ) -> Option<Vec<Modifier>> {
     let sibling = |id: &str| stats.iter().find(|ds| ds.stat == id).map(|ds| ds.value);
     match stat {
+        // Despair: lowers target Chaos Resistance.
+        "base_skill_buff_chaos_damage_resistance_%_to_apply" => {
+            Some(vec![Modifier::number("ChaosResist", ModType::Base, value)])
+        }
+        // Elemental Weakness: lowers target Fire, Cold and Lightning Resistance.
+        "base_skill_buff_all_elements_resistance_%_to_apply" => Some(
+            ["FireResist", "ColdResist", "LightningResist"]
+                .into_iter()
+                .map(|name| {
+                    let mut modifier = Modifier::number(name, ModType::Base, value);
+                    modifier.expanded_from =
+                        Some(pobr_calc::model::modifier::ModExpansion::AllElementalResistance);
+                    modifier
+                })
+                .collect(),
+        ),
+        // Enfeeble: cursed non-Unique enemies deal less Damage.
+        "base_skill_buff_damage_+%_final_to_apply" => Some(vec![
+            Modifier::number("Damage", ModType::More, value)
+                .with_tag(ModTag::condition("Unique", true)),
+        ]),
+        // Freezing Mark: marked enemy suffers more Freeze buildup from hits.
+        "freezing_mark_hit_damage_freeze_multiplier_+%_final" => Some(vec![Modifier::number(
+            "FreezeBuildup",
+            ModType::More,
+            value,
+        )]),
+        // Sniper's Mark: hits against marked enemy gain Critical Damage Bonus,
+        // and alt-quality Sniper's Mark reduces marked enemy outgoing damage.
+        "enemy_additional_critical_strike_multiplier_against_self" => Some(vec![Modifier::number(
+            "SelfCritMultiplier",
+            ModType::Base,
+            value,
+        )]),
+        "gem_quality_marked_enemy_damage_dealt_+%_final" => {
+            Some(vec![Modifier::number("Damage", ModType::More, value)])
+        }
+        // Temporal Chains: debuffs on cursed enemies expire slower.
+        "base_temporal_chains_other_buff_time_passed_+%_to_apply" => Some(vec![Modifier::number(
+            "BuffExpireFaster",
+            ModType::More,
+            value,
+        )]),
         // Predator's Mark: the enemies of the marked target near it are the
         // character's minions in its Presence. The wolves Pounce summons
         // when the marked target dies come after it, so they are not among
@@ -3977,6 +4090,215 @@ mod tests {
             Some(vec![
                 Modifier::number("SelectedCurseEffect", ModType::Inc, 15.0)
                     .with_tag(ModTag::SkillTypes(SkillTypes::MARK))
+            ])
+        );
+    }
+
+    #[test]
+    fn adopted_w9_3a_curses_minions_skill_data_and_flags_work_without_catalog() {
+        // Player curses & marks (including AllElementalResistance expansion).
+        assert_eq!(
+            curse_modifiers(
+                "base_skill_buff_chaos_damage_resistance_%_to_apply",
+                -35.0,
+                &[]
+            ),
+            Some(vec![Modifier::number("ChaosResist", ModType::Base, -35.0)])
+        );
+        let ew = curse_modifiers(
+            "base_skill_buff_all_elements_resistance_%_to_apply",
+            -40.0,
+            &[],
+        )
+        .expect("Elemental Weakness");
+        assert_eq!(ew.len(), 3);
+        for (modifier, expected) in ew
+            .iter()
+            .zip(["FireResist", "ColdResist", "LightningResist"])
+        {
+            assert_eq!(modifier.name.as_str(), expected);
+            assert_eq!(modifier.mod_type, ModType::Base);
+            assert_eq!(modifier.value.as_number(), Some(-40.0));
+            assert_eq!(
+                modifier.expanded_from,
+                Some(pobr_calc::model::modifier::ModExpansion::AllElementalResistance)
+            );
+        }
+        assert_eq!(
+            curse_modifiers("base_skill_buff_damage_+%_final_to_apply", -20.0, &[]),
+            Some(vec![
+                Modifier::number("Damage", ModType::More, -20.0)
+                    .with_tag(ModTag::condition("Unique", true))
+            ])
+        );
+        assert_eq!(
+            curse_modifiers(
+                "freezing_mark_hit_damage_freeze_multiplier_+%_final",
+                25.0,
+                &[],
+            ),
+            Some(vec![Modifier::number("FreezeBuildup", ModType::More, 25.0)])
+        );
+        assert_eq!(
+            curse_modifiers(
+                "enemy_additional_critical_strike_multiplier_against_self",
+                20.0,
+                &[],
+            ),
+            Some(vec![Modifier::number(
+                "SelfCritMultiplier",
+                ModType::Base,
+                20.0,
+            )])
+        );
+        assert_eq!(
+            curse_modifiers("gem_quality_marked_enemy_damage_dealt_+%_final", -10.0, &[]),
+            Some(vec![Modifier::number("Damage", ModType::More, -10.0)])
+        );
+        assert_eq!(
+            curse_modifiers(
+                "base_temporal_chains_other_buff_time_passed_+%_to_apply",
+                -25.0,
+                &[],
+            ),
+            Some(vec![Modifier::number(
+                "BuffExpireFaster",
+                ModType::More,
+                -25.0,
+            )])
+        );
+        assert_eq!(
+            minion_curse_modifiers(
+                "base_temporal_chains_other_buff_time_passed_+%_to_apply",
+                -25.0,
+                &[],
+            ),
+            Some(vec![Modifier::number(
+                "BuffExpireFaster",
+                ModType::More,
+                -25.0,
+            )])
+        );
+
+        // Native curse-slot registration preserves both modeled and unmodeled curse/mark payloads.
+        for stat in [
+            "base_skill_buff_chaos_damage_resistance_%_to_apply",
+            "base_skill_buff_all_elements_resistance_%_to_apply",
+            "base_skill_buff_damage_+%_final_to_apply",
+            "freezing_mark_hit_damage_freeze_multiplier_+%_final",
+            "enemy_additional_critical_strike_multiplier_against_self",
+            "gem_quality_marked_enemy_damage_dealt_+%_final",
+            "base_temporal_chains_other_buff_time_passed_+%_to_apply",
+            "skill_wolf_mark_damage_taken_+%_per_nearby_enemy",
+            "hunters_mark_%_of_max_threshold_to_trigger_explosion_on_death",
+            "active_skill_show_freeze_range_from_freezing_mark",
+            "base_skill_debuff_action_speed_+%_final_to_inflict",
+            "thaumaturgist_mark_hit_damage_electrocute_multiplier_+%",
+            "base_skill_buff_total_armour_-_to_grant",
+        ] {
+            assert!(
+                has_curse_payload(stat),
+                "{stat} must register curse payload"
+            );
+        }
+        assert!(!has_curse_payload("curse_repulsion_applies_X_fragility"));
+        assert!(!has_curse_payload(PREDATORS_MARK_MAXIMUM));
+
+        // Blasphemy local curse effect scaling and display-only SelectedCurseEffect MORE.
+        let (inc, more) = curse_local_effect("support_blasphemy_curse_effect_+%_final", -41.0)
+            .expect("Blasphemy curse local effect");
+        assert_eq!(inc, 0.0);
+        assert!((more - 0.59).abs() < 1e-12, "more={more}");
+        assert_eq!(
+            skill_modifiers("support_blasphemy_curse_effect_+%_final", -41.0),
+            Some(vec![Modifier::number(
+                "SelectedCurseEffect",
+                ModType::More,
+                -41.0,
+            )])
+        );
+
+        // Loyalty / Romira companion life penalty.
+        assert!(is_minion_stat(
+            "support_trusty_companion_minion_life_+%_final"
+        ));
+        assert_eq!(
+            minion_modifiers(
+                "support_trusty_companion_minion_life_+%_final",
+                -30.0,
+                SummonedMinions::default(),
+            ),
+            Some(vec![Modifier::number("MaximumLife", ModType::More, -30.0)])
+        );
+        assert_eq!(
+            skill_modifiers("support_trusty_companion_minion_life_+%_final", -30.0),
+            Some(Vec::new())
+        );
+
+        // Flat skill_data and consumable flags.
+        assert_eq!(
+            skill_modifiers("incinerate_gain_stage_every_x_ms", 250.0),
+            Some(vec![Modifier::number(
+                "SkillChannelStageTimeOverride",
+                ModType::Base,
+                0.25,
+            )])
+        );
+        assert_eq!(
+            skill_modifiers("bone_spear_power_charged_aoe_+", 7.0),
+            Some(vec![
+                Modifier::number("SkillAreaRadiusExtra", ModType::Base, 7.0).with_tag(
+                    ModTag::MultiplierThreshold {
+                        var: "RemovablePowerCharge".into(),
+                        threshold: 1.0,
+                        upper: false,
+                    }
+                )
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("vaal_flameblast_radius_+_per_stage", 6.0),
+            Some(vec![
+                Modifier::number("SkillAreaRadiusExtra", ModType::Base, 6.0)
+                    .with_tag(ModTag::multiplier("FlameblastStage", 1.0, None))
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("aftershock_radius_+_per_previous_aftershock", 4.0),
+            Some(vec![
+                Modifier::number("SkillAreaRadiusExtra", ModType::Base, 4.0).with_tag(
+                    ModTag::Multiplier {
+                        var: "SuperchargedSlamStage".into(),
+                        div: 1.0,
+                        limit: Some(30.0),
+                        actor: None,
+                        limit_var: None,
+                        limit_actor: None,
+                        invert: false,
+                        limit_total: true,
+                    }
+                )
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("number_of_additional_poison_stacks", 1.0),
+            Some(vec![
+                Modifier::number("PoisonStacks", ModType::Base, 1.0),
+                Modifier::flag("PoisonCanStack"),
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("mana_leech_from_elemental_instead", 1.0),
+            Some(vec![
+                Modifier::flag("ManaLeechBasedOnElementalDamage"),
+                Modifier::flag("Condition:NoManaLeechFromPhysicalDamage"),
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("elemental_discharge_no_physical_chaos_damage", 1.0),
+            Some(vec![
+                Modifier::flag("DealNoPhysical"),
+                Modifier::flag("DealNoChaos"),
             ])
         );
     }

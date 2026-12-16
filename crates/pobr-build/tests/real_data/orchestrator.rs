@@ -1126,6 +1126,26 @@ pub fn buff_skill_specs_skips_curse_without_payload() {
         .find(|s| s.skill_id == "TemporalChainsPlayer")
         .expect("Temporal Chains has a payload (counts even outside the allow-list) → registered");
     assert_eq!(hex.kind, BuffKind::Curse);
+
+    // Native `has_curse_payload` enforces the same gate even without a catalog.
+    let mut no_catalog = data.clone();
+    no_catalog.stat_map_catalog = None;
+    let specs_no_catalog = buff_skill_specs(
+        &mut test_context(&no_catalog),
+        SelectionMemo::new(&no_catalog).scoped_to(&build),
+    );
+    assert!(
+        !specs_no_catalog
+            .iter()
+            .any(|s| s.skill_id == "CurseOfRepulsionPlayer"),
+        "Repulsion must still be skipped when catalog is None"
+    );
+    assert!(
+        specs_no_catalog
+            .iter()
+            .any(|s| s.skill_id == "TemporalChainsPlayer" && s.kind == BuffKind::Curse),
+        "Temporal Chains must still register natively when catalog is None"
+    );
 }
 
 /// Debuff classification: Frost Bomb (an active skill that's neither
