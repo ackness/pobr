@@ -1,0 +1,27 @@
+{
+  "name": "pobb-2026-12-16-witch-infernalist-summon-infernal-hound-8ede6d463ce4",
+  "source": {
+    "site": "pobb.in",
+    "url": "https://pobb.in/lY6FSOAfAVzx",
+    "game_version": "1.0",
+    "fetched_at": "2026-12-16T03:45:04+00:00",
+    "selection": "public-share-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    },
+    "import_last_league": "Conquerors of Wraeclast"
+  },
+  "character": {
+    "class": "Witch",
+    "ascendancy": "Infernalist",
+    "level": 87,
+    "main_skill": "Summon Infernal Hound"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 1,
+    "code_sha256": "8ede6d463ce4b9907a0361663d25e2d2bc7af358a37507de94361646fce6c04d",
+    "code_chars": 10996,
+    "decoded_bytes": 40716
+  }
+}

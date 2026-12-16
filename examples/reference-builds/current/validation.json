@@ -1,23 +1,41 @@
 {
-  "validated_at": "2026-12-14T06:13:57+00:00",
+  "validated_at": "2026-12-16T04:03:27+00:00",
   "valid": true,
-  "ascendancies": 6,
-  "build_codes": 21,
-  "distinct_code_hashes": 21,
+  "classes": 7,
+  "ascendancies": 13,
+  "build_codes": 28,
+  "distinct_code_hashes": 28,
+  "per_class": {
+    "Duelist": 9,
+    "Huntress": 2,
+    "Mercenary": 1,
+    "Monk": 6,
+    "Shadow": 6,
+    "Sorceress": 2,
+    "Witch": 2
+  },
   "per_ascendancy": {
     "Acolyte of Chayula": 5,
     "Assassin": 2,
     "Chronomancer": 1,
+    "Gemling Legionnaire": 1,
+    "Infernalist": 1,
     "Infiltrator": 4,
     "Knight": 4,
-    "Master at Arms": 5
+    "Lich": 1,
+    "Martial Artist": 1,
+    "Master at Arms": 5,
+    "Ritualist": 1,
+    "Spirit Walker": 1,
+    "Stormweaver": 1
   },
   "checks": [
-    "user-collected Conquerors of Wraeclast season 1.0 builds",
+    "user-collected Conquerors of Wraeclast season 1.0 builds plus publicly shared pobb.in/maxroll.gg 1_0 PoB2 codes",
     "unique code hashes",
     "base64/zlib and PathOfBuilding2 XML",
-    "XML class, ascendancy, level, treeVersion 1_0 and selected main skill",
-    "equipment, tree and skill sections",
+    "XML class, ascendancy, level, treeVersion 1_0 (all Specs) and selected main skill",
+    "equipment, tree, skill and PlayerStat reference sections",
+    "account/character identifiers redacted (Import@importLink stripped where present)",
     "SHA-256 and byte lengths recorded per fixture"
   ]
 }

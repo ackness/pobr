@@ -1,0 +1,27 @@
+{
+  "name": "pobb-2026-12-16-mercenary-gemling-legionnaire-incendiary-shot-57b9c1a32a86",
+  "source": {
+    "site": "pobb.in",
+    "url": "https://pobb.in/dy8Duw2uJ7gL",
+    "game_version": "1.0",
+    "fetched_at": "2026-12-16T03:48:02+00:00",
+    "selection": "public-share-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    },
+    "import_last_league": "Conquerors of Wraeclast"
+  },
+  "character": {
+    "class": "Mercenary",
+    "ascendancy": "Gemling Legionnaire",
+    "level": 85,
+    "main_skill": "Incendiary Shot"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 1,
+    "code_sha256": "57b9c1a32a8637b2b01de05ca7a7af145f4070590cde8d76feebc6647bffe9cb",
+    "code_chars": 11076,
+    "decoded_bytes": 41417
+  }
+}
