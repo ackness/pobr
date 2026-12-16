@@ -20,7 +20,7 @@ function FormulaSummary({ breakdown, stat, lang }: { breakdown: Breakdown; stat?
     const value = formulaResult(formula.steps, index, stat, lang);
     if (index === 0) return value;
     if (['flat', 'gained', 'flat_after', 'enemy_flat', 'off_hand_added', 'dot_dps', 'poison_dps', 'ignite_dps', 'bleed_dps'].includes(step.op)) return `(${expression} ${formulaOperand(step, stat, lang, formula.steps)})`;
-    if (['increased', 'more', 'action_speed', 'uses_per_second', 'enemy_mitigation', 'chance_to_hit', 'dps_multiplier', 'energy_trigger', 'reload'].includes(step.op)) return `(${expression} ${formulaOperand(step, stat, lang, formula.steps).replace(/ \(.*\)$/, '')})`;
+    if (['increased', 'more', 'action_speed', 'uses_per_second', 'enemy_mitigation', 'chance_to_hit', 'dps_multiplier', 'culling_strike', 'enemy_life_reservation', 'energy_trigger', 'reload'].includes(step.op)) return `(${expression} ${formulaOperand(step, stat, lang, formula.steps).replace(/ \(.*\)$/, '')})`;
     if (step.op === 'converted') return `(${expression} ×${formatNumber(1 - step.operand / 100)})`;
     return `${expression} → ${tt(`calcs.step.${step.op}`)} ${value}`;
   }, '');

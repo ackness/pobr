@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { GemCatalogEntry, SkillMetricsEntry, SocketGroupInput } from '../api/types';
-import { activeSkillEffects, highestDpsSkill, preserveSkillSelection, removeSkillGem, withGemCorrupted } from './skillSelection';
+import { activeSkillEffects, gemStatSetIndex, highestDpsSkill, preserveSkillSelection, removeSkillGem, withGemCorrupted, withGemStatSetIndex } from './skillSelection';
 
 const gemDefaults = {
   name: 'Fixture', name_zh_tw: null, name_zh_cn: null, colour: null,
@@ -100,4 +100,29 @@ test('disabled gems contribute no effects, and toggling a preceding gem retains 
   expect(disabled.main_active_skill).toBe(1);
   expect(disabled.gems[1].stat_set_index).toBe(2);
   expect(withGemEnabled(disabled, 0, true, new Map()).main_active_skill).toBe(2);
+});
+
+test('per-effect stat_set_indexes resolve and update independently of primary stat_set_index', () => {
+  const ammo: SocketGroupInput['gems'][number] = {
+    skill_id: 'FragmentationRoundsAmmoPlayer', level: 19, quality: 20,
+    stat_set_indexes: { FragmentationRoundsPlayer: 2 },
+  };
+  expect(gemStatSetIndex(ammo, 'FragmentationRoundsPlayer')).toBe(2);
+  expect(gemStatSetIndex(ammo, 'FragmentationRoundsAmmoPlayer')).toBeUndefined();
+  const backToOne = withGemStatSetIndex(ammo, 'FragmentationRoundsPlayer', 1);
+  expect(backToOne.stat_set_indexes).toEqual({ FragmentationRoundsPlayer: 1 });
+  expect(backToOne.stat_set_index).toBeUndefined();
+  expect(gemStatSetIndex(backToOne, 'FragmentationRoundsPlayer')).toBe(1);
+
+  const single: SocketGroupInput['gems'][number] = { skill_id: 'IceNovaPlayer', level: 20, quality: 0 };
+  expect(withGemStatSetIndex(single, 'IceNovaPlayer', 2)).toEqual({ ...single, stat_set_index: 2 });
+
+  const importedSingle: SocketGroupInput['gems'][number] = {
+    skill_id: 'PoisonBurstArrowPlayer', level: 20, quality: 0,
+    stat_set_index: 2, stat_set_indexes: { PoisonBurstArrowPlayer: 2 },
+  };
+  const resetSingle = withGemStatSetIndex(importedSingle, 'PoisonBurstArrowPlayer', 1);
+  expect(resetSingle.stat_set_index).toBe(1);
+  expect(resetSingle.stat_set_indexes).toEqual({ PoisonBurstArrowPlayer: 1 });
+  expect(gemStatSetIndex(resetSingle, 'PoisonBurstArrowPlayer')).toBe(1);
 });

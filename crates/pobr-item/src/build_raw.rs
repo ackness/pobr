@@ -49,6 +49,7 @@ impl ItemDraft {
         if self.crafted {
             lines.push("Crafted: true".to_string());
         }
+        lines.extend(self.crafted_affixes.iter().cloned());
         if let Some(name) = &self.catalyst.name {
             lines.push(format!("Catalyst: {name}"));
         }
@@ -67,12 +68,27 @@ impl ItemDraft {
         }
 
         // The variant block.
+        for version in &self.variant.versions {
+            lines.push(format!("Version: {version}"));
+        }
+        if let Some(sel) = self.variant.selected_version {
+            lines.push(format!("Selected Version: {sel}"));
+        }
+        for base_variant in &self.variant.base_variants {
+            lines.push(format!("Base Variant: {base_variant}"));
+        }
+        if let Some(sel) = self.variant.selected_base_variant {
+            lines.push(format!("Selected Base Variant: {sel}"));
+        }
         if !self.variant.names.is_empty() {
             for name in &self.variant.names {
                 lines.push(format!("Variant: {name}"));
             }
             if let Some(sel) = self.variant.selected {
                 lines.push(format!("Selected Variant: {sel}"));
+            }
+            for group in &self.variant.variant_groups {
+                lines.push(format!("Selected Variant Group: {group}"));
             }
             // The alt-variant block.
             const ALT_LABELS: [(&str, &str); 5] = [
@@ -88,7 +104,12 @@ impl ItemDraft {
                     lines.push(format!("{}: {sel}", ALT_LABELS[i].1));
                 }
             }
+        } else {
+            for group in &self.variant.variant_groups {
+                lines.push(format!("Selected Variant Group: {group}"));
+            }
         }
+        lines.extend(self.variant.base_lines.iter().cloned());
 
         if let Some(q) = h.quality {
             lines.push(format!("Quality: {q}"));

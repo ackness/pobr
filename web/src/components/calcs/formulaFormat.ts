@@ -16,6 +16,7 @@ export function formulaOperand(step: FormulaStep, stat?: string, lang: Lang = 'e
     case 'base':
     case 'bonus_to_multiplier':
     case 'round':
+    case 'truncate':
     case 'accuracy_rating':
     case 'always_hits':
     case 'non_crit_hit':
@@ -48,6 +49,8 @@ export function formulaOperand(step: FormulaStep, stat?: string, lang: Lang = 'e
     case 'enemy_mitigation':
     case 'uses_per_second':
     case 'dps_multiplier':
+    case 'culling_strike':
+    case 'enemy_life_reservation':
     case 'energy_trigger':
     case 'reload':
       return `×${n}`;

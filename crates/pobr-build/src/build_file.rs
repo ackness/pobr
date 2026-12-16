@@ -165,6 +165,10 @@ pub struct DecodedGem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub stat_set_index: Option<u32>,
+    /// Per-granted-effect stat-set selections (`<StatSetIndex grantedEffect="X" index="N"/>`, 1-based).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BTreeMap<String, u32>>", optional))]
+    pub stat_set_indexes: BTreeMap<String, u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub name_spec: Option<String>,
@@ -362,6 +366,7 @@ fn planner_build<E>(
                 quality: 0,
                 enabled: true,
                 stat_set_index: None,
+                stat_set_indexes: BTreeMap::new(),
                 name_spec: None,
                 corrupted: false,
                 minion: None,
@@ -378,6 +383,7 @@ fn planner_build<E>(
                         quality: 0,
                         enabled: true,
                         stat_set_index: None,
+                        stat_set_indexes: BTreeMap::new(),
                         name_spec: None,
                         corrupted: false,
                         minion: None,

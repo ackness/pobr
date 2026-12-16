@@ -1665,6 +1665,11 @@ impl CalculationSession {
         let cfg = self.stat_cfg(stat, pass);
         let db = &self.env.player.mod_db;
         let mut rows = db.evaluate_names_by_name(&*cfg, &names);
+        if let Some(element) = shared_fire_element(stat) {
+            rows.extend(super::offence::shared_fire_resistance_rows(
+                db, &cfg, element,
+            ));
+        }
         if matches!(stat, "StunThreshold" | "AilmentThreshold")
             && db.flag(&cfg, "StunAndAilmentThresholdESAddedUsesMana")
         {
@@ -1692,7 +1697,7 @@ impl CalculationSession {
         let names = self.stat_mod_names_cow(stat);
         let cfg = self.stat_cfg(stat, pass);
         let db = &self.env.player.mod_db;
-        let base = if matches!(stat, "StunThreshold" | "AilmentThreshold") {
+        let mut base = if matches!(stat, "StunThreshold" | "AilmentThreshold") {
             super::stun::sum_threshold_base_inner(
                 db,
                 &cfg,
@@ -1703,11 +1708,13 @@ impl CalculationSession {
         } else {
             db.sum_by_name(ModType::Base, &*cfg, &names)
         };
-        (
-            base,
-            db.sum_by_name(ModType::Inc, &*cfg, &names),
-            db.more_by_name(&*cfg, &names),
-        )
+        let mut inc = db.sum_by_name(ModType::Inc, &*cfg, &names);
+        if let Some(element) = shared_fire_element(stat) {
+            let shared = super::offence::shared_fire_resistance(db, &cfg, element);
+            base += shared.flat;
+            inc += shared.inc;
+        }
+        (base, inc, db.more_by_name(&*cfg, &names))
     }
 
     /// Registers a buff of the minion most recently created by the skill assembler.
@@ -1817,9 +1824,17 @@ impl CalculationSession {
             return Vec::new();
         };
         let cfg = self.minion_detail_cfg(minion);
-        minion
+        let mut rows = minion
             .mod_db
-            .evaluate_names_by_name(&cfg, &self.minion_stat_names(&cfg, stat))
+            .evaluate_names_by_name(&cfg, &self.minion_stat_names(&cfg, stat));
+        if let Some(element) = shared_fire_element(stat) {
+            rows.extend(super::offence::shared_fire_resistance_rows(
+                &minion.mod_db,
+                &cfg,
+                element,
+            ));
+        }
+        rows
     }
 
     /// `(BASE sum, INC sum, MORE product)` of [`Self::minion_stat_mods`].
@@ -1830,11 +1845,14 @@ impl CalculationSession {
         let cfg = self.minion_detail_cfg(minion);
         let names = self.minion_stat_names(&cfg, stat);
         let db = &minion.mod_db;
-        (
-            db.sum_by_name(ModType::Base, &cfg, &names),
-            db.sum_by_name(ModType::Inc, &cfg, &names),
-            db.more_by_name(&cfg, &names),
-        )
+        let mut base = db.sum_by_name(ModType::Base, &cfg, &names);
+        let mut inc = db.sum_by_name(ModType::Inc, &cfg, &names);
+        if let Some(element) = shared_fire_element(stat) {
+            let shared = super::offence::shared_fire_resistance(db, &cfg, element);
+            base += shared.flat;
+            inc += shared.inc;
+        }
+        (base, inc, db.more_by_name(&cfg, &names))
     }
 
     /// The steps from minion `index`'s base Life to its maximum Life.
@@ -1875,6 +1893,16 @@ fn ailment_of(stat: &str) -> Option<AilmentType> {
         "BleedDPS" => Some(AilmentType::Bleed),
         "IgniteDPS" => Some(AilmentType::Ignite),
         "PoisonDPS" => Some(AilmentType::Poison),
+        _ => None,
+    }
+}
+
+/// The resistance element that can receive shared Fire Resistance modifiers
+/// (`ColdResist` -> `"Cold"`, `LightningResist` -> `"Lightning"`).
+fn shared_fire_element(stat: &str) -> Option<&'static str> {
+    match stat {
+        "ColdResist" => Some("Cold"),
+        "LightningResist" => Some("Lightning"),
         _ => None,
     }
 }

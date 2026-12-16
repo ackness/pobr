@@ -51,7 +51,11 @@ third_items?: Array<SlotItemJson>, exclusive_nodes: [Array<number>, Array<number
  */
 third_exclusive_nodes?: Array<number>, };
 
-export type GemJson = { enabled?: boolean, count?: number, enable_global_1?: boolean, enable_global_2?: boolean, skill_id: string, level: number, quality: number, stat_set_index?: number, name_spec?: string,
+export type GemJson = { enabled?: boolean, count?: number, enable_global_1?: boolean, enable_global_2?: boolean, skill_id: string, level: number, quality: number, stat_set_index?: number,
+/**
+ * Per-granted-effect stat-set selections (`<StatSetIndex grantedEffect="X" index="N"/>`, 1-based).
+ */
+stat_set_indexes?: { [key in string]: number }, name_spec?: string,
 /**
  * Written only for a corrupted gem.
  */

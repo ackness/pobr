@@ -232,3 +232,104 @@ fn fire_resistance_sharing_uses_item_scope_without_display_text() {
         );
     }
 }
+
+/// Smith of Kitava's Coal Stoker ("Modifiers to Fire Resistance also grant Cold
+/// and Lightning Resistance at 50% of their value") must surface the scaled
+/// Fire Resistance rows and totals in ColdResist / LightningResist breakdowns
+/// so the listed rows, totals and formula steps all agree.
+#[test]
+fn fire_resistance_sharing_appears_in_cold_and_lightning_breakdowns() {
+    use pobr_calc::calc::FormulaOp;
+
+    let mut session = crate::support::session(MinimalInput::default());
+    for line in [
+        "Modifiers to Fire Resistance also grant Cold and Lightning Resistance at 50% of their value",
+        "+200% to Fire Resistance",
+        "+93% to Fire Resistance",
+        "+10% to Fire Resistance while Stationary",
+        "20% reduced Fire Resistance",
+        "+3% to all Elemental Resistances",
+        "+15% to Cold Resistance",
+        "+34% to Lightning Resistance",
+    ] {
+        let parsed = parse_mod(line).unwrap();
+        assert!(!parsed.mods.is_empty(), "{line}");
+        session.add_modifiers(parsed.mods);
+    }
+    session.add_modifiers(pobr_rules::ingest::campaign::CampaignProgress::Endgame.modifiers());
+    session.perform_minimal().unwrap();
+
+    // Eligible Fire BASE: 200 + 93 = 293 -> 50% share = 146.5.
+    // Eligible Fire INC: -20 -> 50% share = -10.
+    // Cold direct BASE: -60 + 3 + 15 = -42 -> total flat = 104.5.
+    // Lightning direct BASE: -60 + 3 + 34 = -23 -> total flat = 123.5.
+    for (stat, expected_flat) in [("ColdResist", 104.5), ("LightningResist", 123.5)] {
+        let (base_total, inc_total, more_total) = session.stat_totals(stat);
+        assert!(
+            (base_total - expected_flat).abs() < 1e-9,
+            "{stat}: base_total {base_total} != {expected_flat}"
+        );
+        assert!(
+            (inc_total - -10.0).abs() < 1e-9,
+            "{stat}: inc_total {inc_total} != -10"
+        );
+        assert_eq!(more_total, 1.0);
+
+        let rows = session.evaluated_stat_mods(stat);
+        let active_base: f64 = rows
+            .iter()
+            .filter(|r| r.active && r.modifier.mod_type == ModType::Base)
+            .filter_map(|r| r.value)
+            .sum();
+        let active_inc: f64 = rows
+            .iter()
+            .filter(|r| r.active && r.modifier.mod_type == ModType::Inc)
+            .filter_map(|r| r.value)
+            .sum();
+        assert!(
+            (active_base - base_total).abs() < 1e-9,
+            "{stat}: active BASE rows {active_base} != base_total {base_total}"
+        );
+        assert!(
+            (active_inc - inc_total).abs() < 1e-9,
+            "{stat}: active INC rows {active_inc} != inc_total {inc_total}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| !r.active && r.modifier.name.as_str() == "FireResistance"),
+            "{stat}: inactive conditional Fire Resistance row should remain visible"
+        );
+
+        let formula = session.stat_formula(stat).expect("resistance formula");
+        let flat_step = formula
+            .steps
+            .iter()
+            .find(|s| s.op == FormulaOp::Flat)
+            .expect("flat step");
+        assert!(
+            (flat_step.operand - base_total).abs() < 1e-9,
+            "{stat}: formula flat {} != base_total {base_total}",
+            flat_step.operand
+        );
+        let inc_step = formula
+            .steps
+            .iter()
+            .find(|s| s.op == FormulaOp::Increased)
+            .expect("increased step");
+        assert!(
+            (inc_step.operand - inc_total).abs() < 1e-9,
+            "{stat}: formula inc {} != inc_total {inc_total}",
+            inc_step.operand
+        );
+        assert!(
+            formula.steps.iter().any(|s| s.op == FormulaOp::Truncate),
+            "{stat}: fractional resistance must record a Truncate step: {:?}",
+            formula.steps
+        );
+    }
+
+    // FireResist itself must not double-count shared rows.
+    let (fire_base, fire_inc, _) = session.stat_totals("FireResist");
+    assert!((fire_base - (293.0 + 3.0 - 60.0)).abs() < 1e-9);
+    assert!((fire_inc - -20.0).abs() < 1e-9);
+}

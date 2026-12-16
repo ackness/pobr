@@ -258,6 +258,12 @@ pub fn draft_unique_item(
     let mut draft = parsed.draft().map_err(|_| ItemEditError::InvalidItem)?;
     // New catalogue items freeze the chosen version and roll values. Other versions
     // remain in the catalogue, not as inactive effects in the saved item's display.
+    draft.variant.versions.clear();
+    draft.variant.selected_version = None;
+    draft.variant.base_variants.clear();
+    draft.variant.selected_base_variant = None;
+    draft.variant.variant_groups.clear();
+    draft.variant.base_lines.clear();
     draft.lines = [
         (LineBucket::Implicit, item.implicit_texts),
         (LineBucket::Enchant, item.enchant_texts),

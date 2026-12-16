@@ -1,4 +1,4 @@
-import type { GemCatalogEntry, SkillMetricsEntry, SocketGroupInput } from '../api/types';
+import type { GemCatalogEntry, GemInput, SkillMetricsEntry, SocketGroupInput } from '../api/types';
 
 /** PoB ordinals count all active effects, not gems or display/stat-set aliases. */
 export function activeSkillEffects(group: SocketGroupInput, catalog: ReadonlyMap<string, Pick<GemCatalogEntry, 'active_effect_ids'>>) {
@@ -99,4 +99,38 @@ export function isSummonerSkill(entry: SkillMetricsEntry, catalog: ReadonlyMap<s
   const gem = catalog.get(entry.skill_id);
   return !!gem && !gem.is_support && gem.tags.includes('CreatesMinion') && entry.status === 'calculated'
     && !!entry.metrics && entry.metrics.combined_dps === 0 && entry.metrics.average_hit === 0;
+}
+
+/**
+ * Resolves the active 1-based stat-set form for an effect granted by `gem`.
+ * Matches Rust `resolve_gem_stat_set_index`: explicit per-effect entries win;
+ * otherwise legacy `stat_set_index` applies to the primary effect (and to
+ * additional effects when no per-effect map is present).
+ */
+export function gemStatSetIndex(
+  gem: Pick<GemInput, 'skill_id' | 'stat_set_index' | 'stat_set_indexes'>,
+  effectId: string = gem.skill_id,
+): number | undefined {
+  const explicit = gem.stat_set_indexes?.[effectId];
+  if (explicit != null) return explicit;
+  const hasMap = gem.stat_set_indexes != null && Object.keys(gem.stat_set_indexes).length > 0;
+  if (effectId === gem.skill_id || !hasMap) return gem.stat_set_index ?? undefined;
+  return undefined;
+}
+
+/** Updates the selected 1-based stat-set form for `effectId` on `gem`. */
+export function withGemStatSetIndex<Gem extends Pick<GemInput, 'skill_id' | 'stat_set_index' | 'stat_set_indexes'>>(
+  gem: Gem,
+  effectId: string,
+  index: number,
+): Gem {
+  const hasMap = gem.stat_set_indexes != null && Object.keys(gem.stat_set_indexes).length > 0;
+  if (effectId === gem.skill_id && !hasMap) {
+    return { ...gem, stat_set_index: index };
+  }
+  return {
+    ...gem,
+    ...(effectId === gem.skill_id ? { stat_set_index: index } : {}),
+    stat_set_indexes: { ...gem.stat_set_indexes, [effectId]: index },
+  };
 }
