@@ -3765,6 +3765,7 @@
     "DelayedEnemyHitDamageDelay": "再次承受伤害的延迟（秒）",
     "SelfBlindChanceOnHit": "每次击中使自己致盲的几率",
     "OpeningBlowFreezeChance": "起手重击命中时直接冻结的几率",
+    "SunderArmourChance": "击中完全破甲的敌人时撕裂护甲的几率",
     "BannerManaRecovery": "每次放置旗帜回复魔力",
     "PresenceDeathLifeRecovery": "每名身边敌人死亡时回复生命",
     "PresenceDeathManaRecovery": "在场范围内每有一名敌人死亡回复的魔力",

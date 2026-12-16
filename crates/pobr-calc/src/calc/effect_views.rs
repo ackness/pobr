@@ -188,6 +188,8 @@ pub struct EffectTerms {
     /// Percent of landed hits that directly Freeze the configured full-life
     /// target through Opening Blows, weighted by each hand's chance to land.
     pub opening_blow_freeze_chance: f64,
+    /// Chance per landed weapon hit to Sunder the target's Fully Broken Armour.
+    pub sunder_armour_chance: f64,
     /// Daze, Maim and Blind, in [`DEBUFFS`] order.
     pub uptime: [DebuffUptimeTerms; 3],
     /// Sand in the Eyes reflects a successful hit's Blind, without a second roll.
@@ -481,32 +483,42 @@ fn landed_hand_weights(out: &OutputTable) -> [f64; 2] {
     }
 }
 
-fn opening_blow_freeze_chance(env: &Env, hit_rate: f64) -> f64 {
+fn weapon_hit_chances(env: &Env, hit_rate: f64) -> (f64, f64) {
     let player = &env.player.mod_db;
     let enemy = &env.enemy.mod_db;
-    if hit_rate <= 0.0 || player.named("FreezeOnOpeningBlow").next().is_none() {
-        return 0.0;
+    if hit_rate <= 0.0
+        || (player.named("FreezeOnOpeningBlow").next().is_none()
+            && player.named("SunderArmourChance").next().is_none())
+    {
+        return (0.0, 0.0);
     }
 
     let [main, off] = landed_hand_weights(&env.player.output);
-    let mut chance = 0.0;
+    let mut freeze = 0.0;
+    let mut sunder = 0.0;
     for (hand, cfg, _) in super::perform::pass_scopes(env) {
         let weight = match hand {
             crate::HandTag::Single | crate::HandTag::MainHand => main,
             crate::HandTag::OffHand => off,
         };
         let cfg = hit_cfg(&cfg);
-        if weight > 0.0
-            && player.flag(&cfg, "FreezeOnOpeningBlow")
+        if weight <= 0.0 || player.flag(&cfg, "DealNoDamage") {
+            continue;
+        }
+        if player.flag(&cfg, "FreezeOnOpeningBlow")
             && !player.flag(&cfg, "CannotFreeze")
-            && !player.flag(&cfg, "DealNoDamage")
             && !enemy.flag(&cfg, "FreezeImmune")
             && !enemy.flag(&cfg, "ElementalAilmentImmune")
         {
-            chance += weight;
+            freeze += weight;
+        }
+        // local_chance_%_to_inflict_sundered_armour_on_hit rolls for the
+        // hitting hand. The rule requires an already Fully Broken target.
+        if cfg.mode_effective && !enemy.flag(&cfg, "ArmourBreakImmune") {
+            sunder += weight * base(player, &cfg, "SunderArmourChance").clamp(0.0, 100.0);
         }
     }
-    (100.0 * chance).clamp(0.0, 100.0)
+    ((100.0 * freeze).clamp(0.0, 100.0), sunder.clamp(0.0, 100.0))
 }
 
 /// Average damage per landed hit by type, using mitigated averages in effective
@@ -812,11 +824,13 @@ pub(super) fn fill(
     } else {
         0.0
     };
+    let (opening_blow_freeze_chance, sunder_armour_chance) = weapon_hit_chances(env, hit_rate);
     let terms = EffectTerms {
         armour_break: armour_break_terms(env, combined, crit_avg, hit_rate),
         pin: pin_application_terms(env, hit_rate),
         impale: impale_terms(env, pre_mitigation, hit_rate),
-        opening_blow_freeze_chance: opening_blow_freeze_chance(env, hit_rate),
+        opening_blow_freeze_chance,
+        sunder_armour_chance,
         uptime,
         self_blind_chance_on_hit,
         infusions: INFUSIONS.map(|(_, name)| {

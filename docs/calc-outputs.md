@@ -148,6 +148,7 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `TrapLimit` | 陷阱技能或持有上限加成时显示全角色可同时放置的陷阱数。基础为 5 个，叠加 `+N to Trap Limit`。 |
 | `OrbLimit`、`AdditionalOrbLimit` | 所选技能有基础法球上限时显示可同时存在的法球个数，例如风暴漩涡和日曜球。所选 Orb 技能缺基础值时，仅在存在上限修正时显示增减的个数。 |
 | `DifferentCompanionAllowance` | 词条提供不同类型的同伴名额时显示其名额数。Trusted Kinship 和提供同样词条的装备均给 2 个名额，重复来源取最大值。同类名额、精魂和当前召唤数分别由各自机制决定。 |
+| `SunderArmourChance` | 目标已完全破甲时，每次命中撕裂护甲的几率。双持按各手的命中率加权。它不改变本次命中的承伤倍率，也不推算后续覆盖率。 |
 | `MaximumImpales` | 玩家在同一目标上的穿刺层数上限，基础 20 层。配置中的目标现有层数按此上限截断。过去 8 秒内已提取的层数是单独的历史输入。 |
 | `ImpaleDamagePerStack`、`SpectralImpaleExplosionDamagePerStack` | 单层穿刺在减伤前储存的伤害和幽魂穿刺每层爆炸的基础混沌伤害。前者按可用击中伤害的 30% 计算再应用穿刺幅度，后者取对应存伤的 60%。双持按各手贡献加权。 |
 | `ElectrifiedImpaleExplosionDamagePerStack` | 提取带电穿刺时，每层爆炸的基础闪电伤害为该层储伤的 40%。只计用对应武器施加的穿刺。此项不增加原击中伤害，也不推算提取频率或感电累积。 |

@@ -34,6 +34,24 @@
       "examples": ["Grants up to your maximum Rage on use"]
     },
     {
+      "id": "weapon_sunder_fully_broken_armour",
+      "pattern": "^(\\d+)% chance to sunder fully broken armour on hit$",
+      "mods": [{
+        "name": "SunderArmourChance", "type": "BASE", "value": "$1", "flags": ["Attack"],
+        "tags": [
+          {"type": "Condition", "var": "{Hand}Attack"},
+          {"type": "SkillType", "skillType": "NonWeaponAttack", "neg": true},
+          {"type": "Condition", "var": "EnemyArmourFullyBroken"}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Brutus' Lead Sprinkler, local_chance_%_to_inflict_sundered_armour_on_hit",
+      "source_note": "Chance per landed weapon hit on an already Fully Broken target. No Sundered Armour uptime or benefit to the applying hit is assumed.",
+      "examples": ["15% chance to Sunder Fully Broken Armour on hit", "20% chance to Sunder Fully Broken Armour on hit"]
+    },
+    {
       "id": "shattering_blow_armour_break",
       "pattern": "^break (\\d+)% of armour on heavy stunning an enemy$",
       "mods": [{"name": "ArmourBreakOnHeavyStunPercent", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "AlwaysHeavyStunning"}]}],
