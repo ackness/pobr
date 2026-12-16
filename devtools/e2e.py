@@ -125,10 +125,11 @@ def spec_stems(e2e):
 
 
 def spec_inputs(e2e):
-    """Repository files the specs read (`'../../examples/…'` literals) → the spec stems reading them."""
+    """Repository files the specs read (`'../../examples/…'` or `"../../examples/…"` literals) → spec stems."""
     inputs = {}
     for path in sorted(e2e.glob(f"*{SPEC}")):
-        for literal in re.findall(r"'(\.\./[^'\s]+)'", path.read_text(encoding="utf-8")):
+        for match in re.finditer(r"'(\.\./[^'\s]+)'|\"(\.\./[^\"\s]+)\"", path.read_text(encoding="utf-8")):
+            literal = match.group(1) or match.group(2)
             # Specs resolve these from their own directory or from web/ (the working directory).
             for base in (e2e, e2e.parent):
                 target = (base / literal).resolve()
@@ -202,6 +203,19 @@ def port_free(port):
         except OSError:
             return False
     return True
+
+
+def parse_port(env):
+    raw = env.get("POBR_E2E_PORT")
+    if not raw:
+        return None
+    try:
+        port = int(raw)
+    except ValueError as error:
+        raise Stop(f"POBR_E2E_PORT must be an integer in 1-65535, got {raw!r}") from error
+    if not (1 <= port <= 65535):
+        raise Stop(f"POBR_E2E_PORT must be in 1-65535, got {port}")
+    return port
 
 
 def free_port(root, is_free=port_free):
@@ -301,13 +315,15 @@ class Inputs:
 
     def data(self):
         key = self.data_key()
-        if key and key == self.state.get("data") and (self.web / "public/data").is_dir():
+        manifest = self.web / "public/data/manifest.json"
+        if (key and key == self.state.get("data") and manifest.is_file()
+                and sha256(manifest.read_bytes()) == self.state.get("data_manifest")):
             return key
         self.install_locked_data()
         key = self.data_key()
-        if not key or not self.call(["pnpm", "sync-data"], cwd=self.web, quiet=True):
+        if not key or not self.call(["pnpm", "sync-data"], cwd=self.web, quiet=True) or not manifest.is_file():
             raise Stop("syncing browser data failed: run `pnpm --dir web sync-data` for details")
-        self.save(data=key)
+        self.save(data=key, data_manifest=sha256(manifest.read_bytes()), dist=None)
         return key
 
     def wasm(self):
@@ -440,10 +456,11 @@ def main(argv=None):
         if args.plan_only or not selection.suites:
             return 0
         Inputs(env=env).prepare()
-        port = int(env["POBR_E2E_PORT"]) if env.get("POBR_E2E_PORT") else None
+        port = parse_port(env)
         if port is not None and not port_free(port):
             raise Stop(f"POBR_E2E_PORT={port} is already in use")
-        results = [run_suite(suite, port or free_port(ROOT), args.workers, extra, env) for suite in selection.suites]
+        results = [run_suite(suite, port if port is not None else free_port(ROOT), args.workers, extra, env)
+                   for suite in selection.suites]
         summary(results, env)
         return int(not all(result.ok for result in results))
     except (Stop, ValueError) as error:

@@ -64,7 +64,7 @@ def existing_ci(ref):
                 and pr["head"]["sha"] == sha for pr in run.get("pull_requests", [])
             ):
                 raise ValueError(f"PR validation is still running; check the base at {run['html_url']}")
-            if any(j["name"].startswith(prefix) and j["conclusion"] not in ("skipped", "failure", "cancelled")
+            if any(j["name"].startswith(prefix) and j.get("conclusion") in (None, "success")
                    for j in jobs):
                 return run["html_url"]
             # The runner can publish plan success before the called workflow's

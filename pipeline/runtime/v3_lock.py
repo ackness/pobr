@@ -1,7 +1,8 @@
-"""Candidate `pobr-data-lock/v3` schema, validation, and verified input staging.
+"""`pobr-data-lock/v3` schema, validation, and verified input staging.
 
-This module implements the candidate v3 lock without altering the active v2 lock
-(`pipeline/data.lock.json`) or removing legacy v2/handoff readers.
+This module implements the `pobr-data-lock/v3` lock used by both the active lock
+(`pipeline/data.lock.json`) and the review lock (`pipeline/data.lock.v3.json`),
+while leaving historical v2/handoff replay readers intact.
 
 A v3 lock separates:
 - Per-patch owner inputs (`inputs.facts` and `inputs.locale`): GitHub Release
@@ -61,6 +62,7 @@ DEFAULT_COMPAT_SEED = {
 PATCH_RE = re.compile(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?")
 HEX40_RE = re.compile(r"[a-f0-9]{40}")
 HEX64_RE = re.compile(r"[a-f0-9]{64}")
+DEFAULT_RELEASE_BASE = "https://github.com"
 MAX_PACKAGE = 1024 * 1024 * 1024
 SUMS = "SHA256SUMS"
 RELEASE_PAGE_SIZE = 50
@@ -113,8 +115,8 @@ def safe_cache_path(root, path, *, must_not_exist=True):
     return target
 
 
-def canonical_release_url(repository, tag, asset, base="https://github.com"):
-    base = base.rstrip("/")
+def canonical_release_url(repository, tag, asset, base=None):
+    base = (base or DEFAULT_RELEASE_BASE).rstrip("/")
     return f"{base}/{repository}/releases/download/{quote(tag, safe='/')}/{quote(asset)}"
 
 
@@ -143,7 +145,7 @@ def validate_owner_tag(kind, tag, patch=None):
     return tag
 
 
-def validate_owner_entry(kind, spec, *, allow_candidate=False, patch=None, release_base="https://github.com"):
+def validate_owner_entry(kind, spec, *, allow_candidate=False, patch=None, release_base=None):
     require(kind in OWNERS, f"Unknown v3 owner input: {kind!r}")
     require(isinstance(spec, dict), f"v3 input '{kind}' must be an object")
     if "candidate" in spec:
@@ -187,7 +189,7 @@ def validate_compat_seed(spec):
     require(spec["bytes"] > 0, "compat_seed cannot be empty")
 
 
-def validate_test_fixtures(spec, *, release_base="https://github.com"):
+def validate_test_fixtures(spec, *, release_base=None):
     require(isinstance(spec, dict), "test_fixtures must be an object")
     require("candidate" not in spec, "test_fixtures does not accept local candidate entries")
     if "revision" in spec:
@@ -238,7 +240,7 @@ def is_candidate_lock(lock):
     )
 
 
-def validate(lock, *, allow_candidate=False, release_base="https://github.com"):
+def validate(lock, *, allow_candidate=False, release_base=None):
     """Validate a `pobr-data-lock/v3` document and return its `game_patch`."""
     require(isinstance(lock, dict), "v3 lock must be a JSON object")
     keys = set(lock)
@@ -385,10 +387,12 @@ def compiler_command(binary, staged, rules, options, data, web_pack, locale, rel
     return cmd
 
 
-def inspect_zip_safe(archive_bytes):
+def inspect_zip_safe(archive_bytes, *, max_expanded_bytes=imports.MAX_EXPANDED_BYTES):
     """Verify a ZIP archive contains only safe regular files with unique canonical paths."""
     require(isinstance(archive_bytes, (bytes, bytearray)) and len(archive_bytes) > 0,
             "Archive bytes must be non-empty")
+    require(type(max_expanded_bytes) is int and max_expanded_bytes > 0,
+            "Invalid maximum expanded ZIP size")
     try:
         with zipfile.ZipFile(io.BytesIO(archive_bytes)) as package:
             entries = package.infolist()
@@ -404,25 +408,32 @@ def inspect_zip_safe(archive_bytes):
                 require(not entry.is_dir(), f"Directory entry not allowed in ZIP: {name!r}")
                 require(not stat.S_ISLNK(mode) and stat.S_IFMT(mode) in (0, stat.S_IFREG),
                         f"Non-regular ZIP member: {name!r}")
+                require(entry.file_size >= 0, f"Invalid ZIP member size: {name!r}")
                 expanded_bytes += entry.file_size
+                require(expanded_bytes <= max_expanded_bytes,
+                        f"ZIP expanded size exceeds limit ({max_expanded_bytes} bytes)")
     except zipfile.BadZipFile as error:
         raise ValueError(f"Invalid ZIP archive: {error}") from error
     return {"entries": len(entries), "expanded_bytes": expanded_bytes}
 
 
-def safe_unpack_zip(archive_bytes, destination):
+def safe_unpack_zip(archive_bytes, destination, *, max_expanded_bytes=imports.MAX_EXPANDED_BYTES):
     """Unpack a verified ZIP into a fresh empty directory after safety checks."""
     dest = safe_path(destination)
     require(not dest.exists() and not dest.is_symlink(), f"Fresh unpack directory required: {dest}")
-    summary = inspect_zip_safe(archive_bytes)
+    summary = inspect_zip_safe(archive_bytes, max_expanded_bytes=max_expanded_bytes)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".v3-unpack-", dir=dest.parent) as temp:
         stage = Path(temp) / "unpacked"
         stage.mkdir()
+        remaining = max_expanded_bytes
         with zipfile.ZipFile(io.BytesIO(archive_bytes)) as package:
             for entry in package.infolist():
                 rel = bundle.relative_path(entry.filename)
-                write(stage / rel, package.read(entry.filename))
+                member_limit = min(entry.file_size, remaining)
+                data = imports.read_zip_member_limited(package, entry, member_limit)
+                remaining -= len(data)
+                write(stage / rel, data)
         stage.rename(dest)
     return summary
 
@@ -497,7 +508,7 @@ def discover_release(kind, patch, page_reader=github_release_page):
 def acquire_locked_owner(spec, cache, *, offline, fetcher=None):
     """Replay an already validated formal owner pin, not a Release discovery."""
     if not offline and fetcher is None:
-        fetcher = ReleaseInputs(base="https://github.com", transport="https")
+        fetcher = ReleaseInputs()
     raw = imports.acquire(spec, spec["asset"], spec, cache, offline, fetcher)
     inspect_zip_safe(raw)
     return raw
@@ -506,12 +517,14 @@ def acquire_locked_owner(spec, cache, *, offline, fetcher=None):
 def require_owner_targets(lock, facts_raw, locale_raw):
     """Check owner target declarations before compiling and bind direct locale to these facts."""
     def manifest(raw):
-        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            entries = archive.namelist()
-            require("manifest.json" in entries, "Missing owner archive manifest.json")
-            info = archive.getinfo("manifest.json")
-            require(info.file_size <= imports.MAX_METADATA, "Oversized owner archive manifest")
-            document = bundle.decode(archive.read(info))
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                entries = archive.namelist()
+                require("manifest.json" in entries, "Missing owner archive manifest.json")
+                info = archive.getinfo("manifest.json")
+                document = bundle.decode(imports.read_zip_member_limited(archive, info, imports.MAX_METADATA))
+        except zipfile.BadZipFile as error:
+            raise ValueError(f"Invalid owner archive ZIP: {error}") from error
         require(isinstance(document, dict) and document.get("target") == lock["target"],
                 "Owner archive target differs from the requested patch/realm")
         return document
@@ -584,7 +597,7 @@ def _load_verified_release_binding(cache_dir, owner, tag, asset=None):
 
 def resolve_release_input(kind, tag, cache, *, patch=None, asset=None, repository=None, offline=False,
                           expected_sha256=None, expected_bytes=None, trusted_lock=None, fetcher=None,
-                          release_base="https://github.com"):
+                          release_base=None):
     """Resolve and verify one GitHub Release input via SHA256SUMS and verified cache bindings."""
     require(kind in OWNERS, f"Unknown v3 owner input: {kind!r}")
     owner = repository or OWNERS[kind]
@@ -602,7 +615,7 @@ def resolve_release_input(kind, tag, cache, *, patch=None, asset=None, repositor
 
     cache_dir = safe_path(cache)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    release_fetcher = fetcher or ReleaseInputs(base=release_base, transport="https")
+    url_base = release_base or DEFAULT_RELEASE_BASE
 
     if offline:
         # Offline resolution ONLY trusts an exact previously verified (repository, tag, asset)
@@ -610,7 +623,7 @@ def resolve_release_input(kind, tag, cache, *, patch=None, asset=None, repositor
         # an unrelated cached blob digest.
         bound = None
         if trusted_lock is not None:
-            validate(trusted_lock, allow_candidate=False, release_base=release_base)
+            validate(trusted_lock, allow_candidate=False, release_base=url_base)
             candidate_entry = trusted_lock["inputs"][kind]
             if (candidate_entry["repository"] == owner and candidate_entry["tag"] == tag
                     and (asset is None or candidate_entry["asset"] == asset)):
@@ -641,12 +654,13 @@ def resolve_release_input(kind, tag, cache, *, patch=None, asset=None, repositor
             "repository": owner,
             "tag": tag,
             "asset": chosen,
-            "url": canonical_release_url(owner, tag, chosen, base=release_base),
+            "url": canonical_release_url(owner, tag, chosen, base=url_base),
             "bytes": len(raw),
             "sha256": digest,
         }
         return entry, raw
 
+    release_fetcher = fetcher or ReleaseInputs(base=release_base)
     sums_raw = release_fetcher(ReleaseAsset(owner, tag, SUMS), max_bytes=imports.MAX_METADATA)
     sums = parse_sums(sums_raw)
     chosen = _choose_zip_asset(sums, asset)
@@ -675,7 +689,7 @@ def resolve_release_input(kind, tag, cache, *, patch=None, asset=None, repositor
         "repository": owner,
         "tag": tag,
         "asset": chosen,
-        "url": canonical_release_url(owner, tag, chosen, base=release_base),
+        "url": canonical_release_url(owner, tag, chosen, base=url_base),
         "bytes": len(raw),
         "sha256": digest,
     }
@@ -757,7 +771,7 @@ def stage_verified_archives(stage_dir, named_archives):
 
 def build_lock(patch, facts_entry, locale_entry, *, realm="international",
                locale="zh-CN", compat_seed=None, test_fixtures=None,
-               allow_candidate=False, release_base="https://github.com"):
+               allow_candidate=False, release_base=None):
     """Construct and validate a `pobr-data-lock/v3` document."""
     lock = {
         "schema": SCHEMA,
@@ -779,14 +793,14 @@ def build_lock(patch, facts_entry, locale_entry, *, realm="international",
     return lock
 
 
-def read_lock(path, *, allow_candidate=False, release_base="https://github.com"):
+def read_lock(path, *, allow_candidate=False, release_base=None):
     raw = regular(safe_path(path))
     lock = bundle.decode(raw)
     validate(lock, allow_candidate=allow_candidate, release_base=release_base)
     return lock
 
 
-def write_lock(path, lock, *, allow_candidate=False, release_base="https://github.com"):
+def write_lock(path, lock, *, allow_candidate=False, release_base=None):
     validate(lock, allow_candidate=allow_candidate, release_base=release_base)
     target = safe_path(path)
     require(not target.exists() and not target.is_symlink(), f"Refusing to overwrite existing lock: {target}")

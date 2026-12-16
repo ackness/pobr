@@ -512,12 +512,18 @@ def sync_pr(
     lock_raw = regular(out_dir / "data.lock.v3.json")
     lock_doc = bundle.decode(lock_raw)
     v3_lock.validate(lock_doc, allow_candidate=False)
-    require(
-        lock_doc["target"]["game_patch"] == patch
-        and lock_doc["inputs"]["facts"]["tag"] == verified_facts["tag"]
-        and lock_doc["inputs"]["locale"]["tag"] == verified_locale["tag"],
-        "Generated v3 lock does not match verified owner Releases",
-    )
+    require(lock_doc["target"]["game_patch"] == patch, "Generated v3 lock target patch differs from requested patch")
+    for kind, verified in (("facts", verified_facts), ("locale", verified_locale)):
+        entry = lock_doc["inputs"][kind]
+        require(
+            entry["repository"] == verified["repository"]
+            and entry["tag"] == verified["tag"]
+            and entry["asset"] == verified["asset"]
+            and entry["bytes"] == verified["bytes"]
+            and entry["sha256"] == verified["sha256"],
+            f"Generated v3 lock '{kind}' pin does not match verified owner Release "
+            f"({verified['repository']}@{verified['tag']} {verified['asset']})",
+        )
 
     pr_info = receipt.get("pr") or {}
     body_path = Path(pr_info["body"])
@@ -584,7 +590,7 @@ def sync_pr(
             )
             require(
                 ACTIVE_LOCK not in touched,
-                f"Refusing to modify production v2 lock {ACTIVE_LOCK}",
+                f"Refusing to modify active production lock {ACTIVE_LOCK}",
             )
             applied_raw = regular(wt_dir / REVIEW_LOCK)
             require(applied_raw == lock_raw, f"Applied {REVIEW_LOCK} bytes differ from candidate v3 lock")

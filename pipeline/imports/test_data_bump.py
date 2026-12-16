@@ -13,7 +13,7 @@ from pipeline.imports import data_imports as imports
 from pipeline.runtime import build_data as build
 from pipeline.runtime import data_bundle as bundle
 from pipeline.runtime import runtime_pack as pack
-from pipeline.imports.test_data_imports import ReleaseServer
+from pipeline.imports.test_data_imports import ReleaseServer, spoof_zip_file_sizes
 from pipeline.runtime.test_build_data import BuildDataTests
 
 TAG = "game/9.1-1"
@@ -328,6 +328,36 @@ class DataBumpTests(BuildDataTests):
         with self.assertRaisesRegex(ValueError, "declares no contract_version.*RELEASING.md"):
             self.run_bump()
         self.assertEqual(self.lock_path.read_bytes(), original)
+
+    def test_resolve_rejects_spoofed_manifest_bomb_and_over_1gib_expanded_archive(self):
+        import io
+        import zipfile
+
+        # 1. Oversized manifest.json (> MAX_METADATA) and spoofed-file_size manifest bomb are both rejected.
+        huge_manifest = b" " * (imports.MAX_METADATA + 1024)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", huge_manifest)
+        self.server.publish("ackness/repoe", TAG, {ASSET: buf.getvalue(), "receipt.json": receipt()})
+        with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+            bump.resolve("ackness/repoe", TAG, self.cache, self.owner_inputs())
+
+        spoofed_manifest_zip = spoof_zip_file_sizes(buf.getvalue(), {"manifest.json": 16})
+        self.server.publish("ackness/repoe", "game/9.1-8", {ASSET: spoofed_manifest_zip, "receipt.json": receipt()})
+        with self.assertRaisesRegex(ValueError, "exceeds size limit|Invalid ZIP member"):
+            bump.resolve("ackness/repoe", "game/9.1-8", self.cache, self.owner_inputs())
+
+        # 2. Declared expanded_bytes exceeding the 1 GiB hard cap (two spoofed 600 MiB members).
+        buf2 = io.BytesIO()
+        with zipfile.ZipFile(buf2, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", b'{"files":{"a.json":{"bytes":1,"sha256":"' + b"a" * 64 + b'"}}}')
+            archive.writestr("a.json", b"{}")
+            archive.writestr("b.json", b"{}")
+        six_hundred_mib = 600 * 1024 * 1024
+        oversized_total_zip = spoof_zip_file_sizes(buf2.getvalue(), {"a.json": six_hundred_mib, "b.json": six_hundred_mib})
+        self.server.publish("ackness/repoe", "game/9.1-9", {ASSET: oversized_total_zip, "receipt.json": receipt()})
+        with self.assertRaisesRegex(ValueError, "Expanded archive size exceeds limit"):
+            bump.resolve("ackness/repoe", "game/9.1-9", self.cache, self.owner_inputs())
 
 
 # BuildDataTests' own cases already run in test_build_data.
