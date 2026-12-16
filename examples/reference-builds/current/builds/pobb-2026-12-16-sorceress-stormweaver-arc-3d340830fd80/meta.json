@@ -1,0 +1,27 @@
+{
+  "name": "pobb-2026-12-16-sorceress-stormweaver-arc-3d340830fd80",
+  "source": {
+    "site": "pobb.in",
+    "url": "https://pobb.in/nGug7atu4q4r",
+    "game_version": "1.0",
+    "fetched_at": "2026-12-16T03:44:28+00:00",
+    "selection": "public-share-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    },
+    "import_last_league": "Conquerors of Wraeclast"
+  },
+  "character": {
+    "class": "Sorceress",
+    "ascendancy": "Stormweaver",
+    "level": 82,
+    "main_skill": "Arc"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 2,
+    "code_sha256": "3d340830fd80cd8c46481c2f10de5894868d69e6c9a09efb2de89ebfce385e33",
+    "code_chars": 10052,
+    "decoded_bytes": 36833
+  }
+}

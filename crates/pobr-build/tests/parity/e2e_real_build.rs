@@ -265,7 +265,7 @@ fn season_1_0_batch_imports_calculates_and_diagnoses_cleanly() {
     let data = load_game_data();
     let options = DataOrchestratorOptions::against_reference_enemy();
     let paths = code_paths();
-    assert_eq!(paths.len(), 21, "expected 21 current season builds");
+    assert_eq!(paths.len(), 28, "expected 28 current season builds");
     let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
     let tree_version = game.tree_version().expect("current tree version");
     for (name, path) in paths {
