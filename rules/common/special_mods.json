@@ -2385,14 +2385,14 @@
     },
     {
       "id": "unlucky_incoming_lightning_during_charm",
-      "pattern": "^lightning damage of enemies hitting you is unlucky during effect$",
+      "pattern": "^lightning damage of enemies hitting you is unlucky(?: during effect)?$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
       "exporter": "absent",
-      "game_source": "The Black Cat, charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect",
+      "game_source": "The Black Cat, charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect and enemies_extra_damage_rolls_with_lightning_damage",
       "source_note": "Even with the charm active, the incoming Lightning hit lacks a minimum and maximum damage roll. A fixed hit cannot quantify the reroll.",
-      "examples": ["Lightning Damage of Enemies Hitting you is Unlucky during effect"]
+      "examples": ["Lightning Damage of Enemies Hitting you is Unlucky during effect", "Lightning Damage of Enemies Hitting you is Unlucky"]
     },
     {
       "id": "maligaro_workshop_heading",

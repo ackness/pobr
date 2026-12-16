@@ -1867,6 +1867,40 @@ Grants Greater Glacial Affinity
 }
 
 #[test]
+fn unlucky_lightning_keeps_the_charm_suffix_in_the_unmodelled_ledger_entry() {
+    // The Black Cat, charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect.
+    // Utility ingestion strips the suffix, but the ledger parses the full line.
+    let text = "Lightning Damage of Enemies Hitting you is Unlucky during effect";
+    let build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Witch"/>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+The Black Cat
+Grounding Charm
+Implicits: 0
+{text}
+</Item><Item id="2">Rarity: NORMAL
+Heavy Belt
+Implicits: 1
+Has 1 Charm Slot
+</Item><ItemSet id="1"><Slot name="Charm 1" itemId="1" active="true"/><Slot name="Belt" itemId="2"/></ItemSet></Items>
+</PathOfBuilding2>"#)).unwrap();
+    let data = data();
+    let result = diagnose(&build, data, &DataOrchestratorOptions::default()).unwrap();
+    assert!(
+        !result
+            .session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|s| s == text)
+    );
+    let usage = pobr_build::usage::line_usage(&result, &build, data);
+    assert_eq!(
+        line(&usage, "flask.charm1", text).status,
+        LineStatus::Unmodelled
+    );
+}
+
+#[test]
 fn weapon_ignite_spread_preserves_the_full_unmodelled_line() {
     // The Flame of Hope wraps local_ignite_proliferation_radius across two
     // lines. Its faster-spread transfer is a separate effect.
