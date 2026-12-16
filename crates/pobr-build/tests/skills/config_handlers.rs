@@ -104,24 +104,28 @@ fn frostfire_uses_explicit_freezes_for_one_ignite_only() {
     assert!(modern_options.iter().any(|r| r["var"] == INPUT));
     assert!(!old_options.iter().any(|r| r["var"] == INPUT));
 
-    let snapshot = modern.skill_stat_sets.get_mut(SUPPORT).unwrap();
-    // Pin the historical compatibility layout independently of future data packs.
-    snapshot.sets.truncate(1);
-    let set = &mut snapshot.sets[0];
-    set.levels.clear();
-    set.constant_stats = [
-        ("ignite_effect_+%_final_against_frozen_enemies", 50.0),
-        (
-            "support_frostfire_ignite_effect_+%_final_vs_frozen_unique_enemies",
-            25.0,
-        ),
-    ]
-    .map(|(stat, value)| SkillDamageStat {
-        stat: stat.into(),
-        value,
-    })
-    .into();
-    set.implicit_stats = vec!["never_freeze".into(), "remove_freeze_on_ignite".into()];
+    let snapshot = modern.skill_stat_sets.get(SUPPORT).unwrap();
+    let set = &snapshot.sets[0];
+    assert!(
+        set.constant_stats.iter().any(|row| {
+            row.stat == "ignite_effect_+%_final_against_frozen_enemies"
+                && (row.value - 25.0).abs() < 1e-9
+        }),
+        "expected native 1.0 base frozen ignite stat on {SUPPORT}"
+    );
+    assert!(
+        set.constant_stats.iter().any(|row| {
+            row.stat == "support_frostfire_ignite_effect_+%_final_per_freeze_consumption"
+                && (row.value - 25.0).abs() < 1e-9
+        }),
+        "expected native 1.0 per-freeze-consumption stat on {SUPPORT}"
+    );
+    assert!(set.implicit_stats.iter().any(|s| s == "never_freeze"));
+    assert!(
+        set.implicit_stats
+            .iter()
+            .any(|s| s == "consume_all_freeze_on_ignite")
+    );
 
     let run = |data: &BuildData, skill: &str, supported, frozen, effective, enemy, count: &str| {
         let count = if count.is_empty() {
@@ -159,7 +163,13 @@ Implicits: 0
     let armor_breaker = "ArmourBreakerPlayer";
     let compare = |base: &OutputTable, changed: &OutputTable, factor: f64| {
         assert!(base.ignite_dps > 0.0);
-        assert!((changed.ignite_dps / base.ignite_dps - factor).abs() < 1e-6);
+        assert!(
+            (changed.ignite_dps / base.ignite_dps - factor).abs() < 1e-6,
+            "expected ignite factor {factor}, got {} (base={}, changed={})",
+            changed.ignite_dps / base.ignite_dps,
+            base.ignite_dps,
+            changed.ignite_dps
+        );
         assert_eq!(changed.total_hit_avg, base.total_hit_avg);
         assert_eq!(changed.poison_dps, base.poison_dps);
         assert_eq!(changed.bleed_dps, base.bleed_dps);
@@ -213,21 +223,75 @@ Implicits: 0
     let ignored = run(&old, armor_breaker, true, true, true, "None", six);
     compare(legacy.output(), ignored.output(), 1.0);
 
-    // A changed layout follows mapped data alone; the previous bonuses cannot stack.
+    // Native 1.0 layout reports zero unsupported limits, applies CannotFreeze,
+    // and exposes `frostfireFreezesConsumed` via `FrostfireIgniteBonusUnits`.
+    let active_build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{armor_breaker}" level="20" enabled="true"/><Gem skillId="{SUPPORT}" level="1" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wooden Club
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config><Input name="enemyIsBoss" string="None"/><Input name="conditionEnemyFrozen" boolean="true"/><Input name="{INPUT}" number="1"/></Config>
+</PathOfBuilding2>"#)).unwrap();
+    let diag = pobr_build::diagnose(
+        &active_build,
+        &modern,
+        &DataOrchestratorOptions {
+            mode_effective: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        diag.session.unsupported_modifier_texts().is_empty(),
+        "native 1.0 Frostfire must not emit unsupported limits: {:?}",
+        diag.session.unsupported_modifier_texts()
+    );
+    assert!(diag.session.has_flag("CannotFreeze"));
+    let ctx = pobr_build::api::config_context::collect(&active_build, &modern, &diag.session);
+    assert_eq!(
+        ctx.predicates["if_mult"]["FrostfireIgniteBonusUnits"],
+        Some(true)
+    );
+
+    // Native rules follow the actual game-data values rather than hardcoded 25%,
+    // and compose cleanly with additional mapped Ignite modifiers.
+    for row in &mut modern.skill_stat_sets.get_mut(SUPPORT).unwrap().sets[0].constant_stats {
+        if matches!(
+            row.stat.as_str(),
+            "ignite_effect_+%_final_against_frozen_enemies"
+                | "support_frostfire_ignite_effect_+%_final_per_freeze_consumption"
+        ) {
+            row.value = 30.0;
+        }
+    }
+    let scaled_one = run(
+        &modern,
+        armor_breaker,
+        true,
+        true,
+        true,
+        "None",
+        r#"number="1""#,
+    );
+    compare(baseline.output(), scaled_one.output(), 1.60);
     modern.skill_stat_sets.get_mut(SUPPORT).unwrap().sets[0]
         .constant_stats
         .push(SkillDamageStat {
             stat: "active_skill_ignite_effect_+%_final".into(),
             value: 40.0,
         });
-    let changed = run(&modern, armor_breaker, true, true, true, "None", six);
-    compare(baseline.output(), changed.output(), 1.40);
-    assert!(
-        changed
-            .unsupported_modifier_texts()
-            .iter()
-            .any(|line| line.contains("unrecognized Frostfire stat layout"))
+    let composed = run(
+        &modern,
+        armor_breaker,
+        true,
+        true,
+        true,
+        "None",
+        r#"number="1""#,
     );
+    compare(baseline.output(), composed.output(), 1.60 * 1.40);
 }
 
 #[test]

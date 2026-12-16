@@ -321,6 +321,9 @@ pub(crate) fn dual_hand_scopes(
         cfg.hand_cadence = Some(cadence.clone());
         cfg.conditions
             .insert(PassCondition::ScheduledDualWieldHits.as_str().into(), true);
+        if let Some(channel) = shared_rate.and_then(|rate| rate.channel) {
+            super::flameblast::set_burgeon_channel_time(db, cfg, channel.channel_time);
+        }
     }
     scopes
 }
@@ -385,6 +388,9 @@ pub(crate) fn hand_scope(
     // Rules state "per N <stat>" as a multiplier of that name.
     hand_cfg.stats.insert(HAND_ACCURACY.into(), accuracy);
     hand_cfg.multipliers.insert(HAND_ACCURACY.into(), accuracy);
+    // Re-resolve Burgeon channel duration using this hand's weapon rate, flags,
+    // and accuracy (all ChannelCycle and continuous channelled attacks run here).
+    super::flameblast::configure_burgeon(db, &mut hand_cfg, &hand_input);
     (hand_cfg, hand_input)
 }
 

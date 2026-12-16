@@ -574,24 +574,6 @@ fn support_modifiers_observed(
                 }
             }
         } else {
-            if ctx.poe_1_0_enemy_rules && sup.effect_id == "SupportFrostfirePlayer" {
-                let (replacement, discarded_legacy) = frostfire_1_0(&mut stats);
-                mods.extend(replacement);
-                if discarded_legacy {
-                    let detail = format!(
-                        "Support:SupportFrostfirePlayer:host={active_skill_id}: unrecognized Frostfire stat layout; obsolete frozen-enemy bonuses were not applied"
-                    );
-                    ctx.record(
-                        "ignite_effect_+%_final_against_frozen_enemies",
-                        sup.effect_id.clone(),
-                        "unsupported",
-                        detail.clone(),
-                    );
-                    if let Some(limits) = limits.as_deref_mut() {
-                        limits.push(detail);
-                    }
-                }
-            }
             if let Some((long_fuse_value, quality_value)) =
                 take_long_fuse_detonation_damage(&mut stats)
                 && long_fuse_value != 0.0
@@ -814,61 +796,6 @@ fn long_fuse_modifier(
         .with_raw_text(format!("{effect_id} {stat} ({total_value})"))
     };
     Modifier::number("Damage", ModType::More, total_value).with_origin(origin)
-}
-
-fn frostfire_1_0(stats: &mut crate::skill_env::EffectStats) -> (Option<Modifier>, bool) {
-    use pobr_data::modifier::KeywordFlags;
-
-    const FROZEN: &str = "ignite_effect_+%_final_against_frozen_enemies";
-    const UNIQUE: &str = "support_frostfire_ignite_effect_+%_final_vs_frozen_unique_enemies";
-    const UNITS: &str = "FrostfireIgniteBonusUnits";
-    let mut frozen = false;
-    let mut unique = false;
-    // shortcut: the 1.0 patch notes replace the pinned pre-1.0 layout. Once the
-    // native rows are available, map their semantics instead of guessing new IDs.
-    let known = stats.all().all(|row| match (row.stat.as_str(), row.value) {
-        (FROZEN, 50.0) if !frozen => {
-            frozen = true;
-            true
-        }
-        (UNIQUE, 25.0) if !unique => {
-            unique = true;
-            true
-        }
-        ("never_freeze" | "remove_freeze_on_ignite", 1.0) => true,
-        _ => false,
-    }) && frozen
-        && unique;
-    let mut removed = false;
-    for segment in [&mut stats.base, &mut stats.quality] {
-        segment.retain(|row| {
-            let legacy = matches!(row.stat.as_str(), FROZEN | UNIQUE);
-            removed |= legacy;
-            !legacy
-        });
-    }
-    let modifier = known.then(|| {
-        Modifier::number("AilmentMagnitude", ModType::More, 25.0)
-            .with_keyword_flags(KeywordFlags::IGNITE)
-            .with_tag(crate::ModTag::condition("Effective", false))
-            .with_tag(crate::ModTag::condition("EnemyFrozen", false))
-            .with_tag(crate::ModTag::MultiplierThreshold {
-                var: UNITS.into(),
-                threshold: 2.0,
-                upper: false,
-            })
-            .with_tag(crate::ModTag::multiplier(UNITS, 1.0, None))
-            .with_origin(
-                ModifierSource::new(SourceId::new(
-                    SourceKind::SupportGem,
-                    format!("SupportFrostfirePlayer.{FROZEN}"),
-                ))
-                .with_raw_text(
-                    "Frostfire (1.0.0): 25% more Ignite Damage plus 25% per Freeze consumed",
-                ),
-            )
-    });
-    (modifier, removed && !known)
 }
 
 /// A shared set can describe a support-granted active effect. Classify only
