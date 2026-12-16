@@ -112,3 +112,24 @@ fn ehp_iteration_limits_are_positive_integers() {
         assert!(value.is_finite() && value > 0.0, "positive bound {value}");
     }
 }
+
+#[test]
+fn non_damaging_ailment_bounds_match_game_constants_and_ailment_types() {
+    use pobr_data::constants::{AilmentType, DamageType, SHOCK_MIN_EFFECT};
+    use pobr_data::monster::{
+        BASE_SHOCK_MAGNITUDE, CHILL_MAX_EFFECT, CHILL_MIN_EFFECT, SHOCK_MAX_EFFECT,
+    };
+
+    let c = load();
+    assert_eq!(CHILL_MIN_EFFECT, 30.0);
+    assert_eq!(c.game.chill_max_effect, CHILL_MAX_EFFECT);
+    assert_eq!(c.game.shock_min_effect, BASE_SHOCK_MAGNITUDE);
+    assert_eq!(BASE_SHOCK_MAGNITUDE, SHOCK_MIN_EFFECT);
+    assert_eq!(SHOCK_MAX_EFFECT, 100.0);
+
+    assert_eq!(AilmentType::Bleed.damage_type(), Some(DamageType::Physical));
+    assert_eq!(AilmentType::Poison.damage_type(), Some(DamageType::Chaos));
+    assert_eq!(AilmentType::Ignite.damage_type(), Some(DamageType::Fire));
+    assert_eq!(AilmentType::Shock.damage_type(), None);
+    assert_eq!(AilmentType::Chill.damage_type(), None);
+}

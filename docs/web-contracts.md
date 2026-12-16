@@ -70,8 +70,7 @@ stat 是游戏属性标识，stat set 是技能效果的一组数值，ModDb 是
 
 ### 目录与特殊来源
 
-`trade_catalog.json` 提供类别／基底生成权重、词缀组、原始范围、宝石族与逐级需求。
-它（来自固定 `compat_seed`）与 `trade_stat_map.json`（`rules/engine/overlay/trade_stat_map.json`）都是从钉定 PoB2 转换的兼容数据。
+`trade_catalog.json` 提供类别／基底生成权重、词缀组、原始范围、宝石族与逐级需求，目前来自固定 `compat_seed`（从钉定 PoB2 转换的兼容数据）。
 手动词缀模拟用完整阶级池，检查等级与前后缀容量；无法拆解的合并 stat 保留未解析状态，不能猜空位。
 中值只是数值估计，不是打造概率。
 

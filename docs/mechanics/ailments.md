@@ -86,7 +86,7 @@ INC 合计攻击者的 `Enemy<X>Duration`、`EnemyAilmentDuration`、`EnemyEleme
 
 poise 计算读取 `GameConstants.HeavyStunDamageScale = 58 / 100 = 0.58`、对应等级的 `DefaultMonsterStats.PoiseThreshold`、角色的 `EnemyHeavyStunBuildup` / `EnemyImmobilisationBuildup`，以及敌人的累积和门槛修正。独特稀有度的 500% MORE（`Mods.MonsterUnique2`，即 6 倍）再乘 `MonsterVarieties.PoiseThreshold / 100`，均受 `Condition:Effective` 限制。
 
-活动版本的首领表由版本层 `overlay/boss_poise_thresholds.json` 提供（v3 由 `tools/pobr-pack` 的 `ordinary_facts/boss_poise.rs` 生成），并保留 `rules/common/boss_poise_thresholds.json`（`data:prepare` 安装至 `data/overlay-common/boss_poise_thresholds.json`）作为旧快照回退（保留 0.5.5.4.2 的行 ID 与导出 SHA-256）：普通 Boss 用 313（带 `BossHealthBar` 的 MAP 行众数）；Pinnacle/Uber 用 Xesht 行 1946 的 1700，即 17 倍。导出中没有独立 Uber variety。这是代表性默认值，不表示所有首领门槛一样。`base/enemy_presets.json` 中的 vendor Map Boss/Xesht poise 不用于此计算。
+活动版本的首领表由版本层 `overlay/boss_poise_thresholds.json` 提供（v3 由 `tools/pobr-pack` 的 `ordinary_facts/boss_poise.rs` 生成）：普通 Boss 用 313（带 `BossHealthBar` 的 MAP 行众数）；Pinnacle/Uber 用 Xesht 行 1946 的 1700，即 17 倍。导出中没有独立 Uber variety。这是代表性默认值，不表示所有首领门槛一样。`base/enemy_presets.json` 中的 vendor Map Boss/Xesht poise 不用于此计算。
 
 `CannotStun` / `CannotHeavyStun` 禁止累积。Mauling Stuns 与 Focused Thrust 共用距离处理，要求 `enemyDistance <= 米数 × 10`；未提供距离时沿用该处理器的零距离约定。
 

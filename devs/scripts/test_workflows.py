@@ -1692,7 +1692,7 @@ class TriageTests(unittest.TestCase):
                 self.assertEqual(self.triage.skill_names()["MetaCastOnCritPlayer"], "Second Cast")
                 self.assertEqual(len(self.triage._SKILL_NAMES), 2)
 
-    def test_reservation_free_skills_prefers_version_overlay_over_common(self):
+    def test_reservation_free_skills_reads_version_overlay_only(self):
         xml = ("<PathOfBuilding2><Items>"
                "<Item id=\"1\">Rarity: UNIQUE\nCommon\nCommon Amulet\nGrants Skill: Level 20 First Skill\n</Item>"
                "<Item id=\"2\">Rarity: UNIQUE\nVersion\nVersion Amulet\nGrants Skill: Level 20 Second Skill\n</Item>"
@@ -1706,8 +1706,8 @@ class TriageTests(unittest.TestCase):
             (root / "v1/overlay").mkdir(parents=True)
             with patch.dict(os.environ, {"POBR_DATA_ROOT": str(root)}):
                 os.environ.pop("POBR_DATA_VERSION", None)
-                self.assertEqual(self.triage.reservation_free_skills(xml), {"firstskill"})
-                # Version overlay overrides overlay-common (matching GameData::load_overlay_or_common).
+                # overlay-common is ignored (matching GameData::item_granted_skills).
+                self.assertEqual(self.triage.reservation_free_skills(xml), set())
                 (root / "v1/overlay/item_granted_skills.json").write_text(
                     json.dumps({"reservation_free_bases": ["Version Amulet"]}), encoding="utf-8")
                 self.assertEqual(self.triage.reservation_free_skills(xml), {"secondskill"})

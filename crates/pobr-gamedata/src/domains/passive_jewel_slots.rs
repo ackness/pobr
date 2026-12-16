@@ -1,12 +1,12 @@
-//! Game-sourced jewel socket slots, from a shared curated file.
+//! Game-sourced jewel socket slots (`overlay/passive_jewel_slots.json`).
 
 use pobr_data::catalog::passive_jewel_slots::PassiveJewelSlotsDef;
 
 use crate::{GameData, LoadError};
 
 impl GameData {
-    /// Loads the version's overlay first, then `overlay-common/`.
+    /// Loads passive jewel slot mappings from the version's `overlay/` layer only.
     pub fn passive_jewel_slots(&self) -> Result<PassiveJewelSlotsDef, LoadError> {
-        self.load_overlay_or_common("passive_jewel_slots.json")
+        self.load_json_at(self.overlay_path("passive_jewel_slots.json"))
     }
 }
