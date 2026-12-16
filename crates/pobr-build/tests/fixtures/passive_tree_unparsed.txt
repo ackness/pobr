@@ -15,7 +15,6 @@ node.11428	[Archon] Buffs also grant 30% increased [CriticalDamageBonus|Critical
 node.11578	[Shock|Shocking] [Hit|Hits] have a 50% chance to also Shock enemies in a 1.5 metre radius
 node.11641	Grants Skill: <underline>{Virtuous Barrier}
 node.11645	[Fragment] Skills have 10% increased Area of Effect per second of [DetonationTime|Detonation Time]
-node.11774	20% chance for Damage of Enemies [Hit|Hitting] you to be [Unlucky]
 node.1226	Grants Skill: <underline>{Scapegoat}
 node.12799	Gain 1 [ReapersTouch|Reaper's Touch] per [Power] of slain [MonsterRarity|Rare] or [MonsterRarity|Unique] Enemies
 node.12822	[Projectile|Projectiles] have 25% chance to [Fork] if you've dealt a [Melee] [Hit] in the past eight seconds
@@ -25,9 +24,6 @@ node.12882	Trigger Elemental Storm on [Critical|Critical Hit] with [Spell|Spells
 node.12906	Enemies are [Maim|Maimed] for 4 seconds after becoming [Pinned|Unpinned]
 node.13174	Grants Skill: <underline>{Demon Magus}
 node.13289	Grants Skill: <underline>{Kelari, the Tainted Sands}
-node.13437	20% of [BloodLoss|Blood Loss] on enemies [LifeLeech|Leeched] as Life on [KillingBlow|Killing Blow]
-node.13482	Enemies you [ArmourBreak|Fully Armour Break] are [Maim|Maimed]
-node.13482	Enemies you [ArmourBreak|Fully Armour Break] cannot Regenerate Life
 node.13524	Skills have a 15% chance to not consume [Glory]
 node.13693	5% [Surpassing] chance per monster [Power] for [Freeze] you inflict to be [Consume|Consumable] +1 time before being removed
 node.1403	10% increased Life Regeneration rate per [Hazard] [Trigger|Triggered] in the past 8 seconds, up to 30%
@@ -66,7 +62,6 @@ node.18826	Grants Skill: <underline>{Keeper of the Flame}
 node.18849	[DamageTypes|All Damage] from [Hit|Hits] [Contributes|Contributes] to [Chill] Magnitude
 node.19183	25% increased [BuffMagnitude|Magnitude] of [Bleeding] you inflict if you have consumed Bleeding [Recently]
 node.19195	Remove [Shock] on you when you use a Mana [Flask]
-node.19206	25% chance for Damage of Enemies [Hit|Hitting] you to be [Unlucky]
 node.19249	50% reduced duration of [Shock] inflicted on you while you have a [Totem]
 node.19370	Grants Skill: <underline>{Hollow Focus}
 node.19530	Grants Skill: <underline>{Bloodstalker}
@@ -135,8 +130,6 @@ node.28745	Grants Skill: <underline>{Apocalypse}
 node.29066	[Ignite|Ignites] you inflict [AilmentSpread|spread] to other Enemies that
 node.29066	stay within 1.5 metres for 0.5 seconds
 node.29307	Gain 1 [Killstreak] per [Power] of slain enemies
-node.29322	You discovered Maligaro's Workshop and stole the Black Venom, granting:
-node.29322	• [Chaos] area damage dealt when Extracting [Impale|Impales] inflicts [Neurotoxin]
 node.29453	20% reduced additional [LifeLoss|Life Loss] from [CorruptedBlood|Corrupted Blood]
 node.29530	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Fire] Damage
 node.2967	Enemies [Pinned] by you deal 25% reduced Damage
@@ -153,7 +146,6 @@ node.31129	[Minion|Minions] [Reviving|Revive] 35% faster if all your [Minion|Min
 node.326	8% increased [Attack] Area of Effect while wielding a [Quarterstaff]
 node.32655	[CullingStrike|Culling Strike] against Beasts while your [Companion] is in your [Presence]
 node.32705	Grants Skill: <underline>{Navira, the Last Mirage}
-node.32805	[Strike|Strikes] deal [MeleeSplash|Splash Damage]
 node.32905	Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree
 node.33093	4% increased Cast Speed for each different [Spell] you've Cast in the last eight seconds
 node.33229	Lose 1 [Defiler] when you take [Physical] Damage from a [Hit]
@@ -289,8 +281,6 @@ node.51546	Lose a [MountainsTeachings|Mountain's Teaching] when you are [Hit], o
 node.51602	Enemies near Enemies you [Mark] are [Blind|Blinded]
 node.51820	50% reduced [Slow|Slowing] Potency of [Debuff|Debuffs] on You while you have a [Totem|Totem]
 node.51820	Totems' Action Speed cannot be modified to below base value
-node.52001	Non-[Persistent] Area [Fire] Skills are [Detonator|Detonators]
-node.52001	Skills detonated by [Detonator|Detonators] deal 20% more Damage
 node.52006	Grants Skill: <underline>{Summon Squire}
 node.52308	25% reduced Movement Speed Penalty while [ReadyStance|Readied]
 node.52348	Gain 3 [Rage] when you summon a [Totem]
@@ -304,7 +294,6 @@ node.52703	Grants Skill: <underline>{Blood Reservoir}
 node.5284	10% increased [CriticalDamageBonus|Critical Damage Bonus] for each Enemy you've [Pinned] in the past 8 seconds, up to 50%
 node.52880	Remove [CorruptedBlood|Corrupted Blood] equal to 2% of your maximum Life per second
 node.52977	[Impale|Impales] inflicted on targets [Pinned] by you have 50% increased [BuffMagnitude|Magnitude]
-node.53527	[ArmourBreak|Break] 50% of [Armour] on [HeavyStun|Heavy Stunning] an Enemy
 node.53835	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Cold] Damage
 node.54425	Increases and Reductions to Mana Regeneration Rate also
 node.54425	apply to amount of Mana Recovered by [Flask|Flasks]
@@ -334,7 +323,6 @@ node.58747	Grants Skill: <underline>{Time Freeze}
 node.58932	[Sacrifice] 5% of maximum [EnergyShield|Energy Shield] when you Cast a [Spell]
 node.58932	[Sacrifice|Sacrificing] [EnergyShield|Energy Shield] does not interrupt [ESRecharge|Recharge]
 node.59214	Enemies you [Curse] cannot Recharge [EnergyShield|Energy Shield]
-node.59372	Your [Hit|Hits] are [CrushingBlow|Crushing Blows]
 node.59781	Immune to [Bleeding] while affected by an [Archon] [Buff]
 node.59913	Grants Skill: <underline>{Called Shots}
 node.60034	Gain 3 [Rage] when you kill a [Bleeding] Enemy
@@ -358,7 +346,6 @@ node.62743	Grants Skill: <underline>{Wild Protector}
 node.62804	10% increased Life Recovery rate per 5% missing Unreserved Life
 node.63086	5% increased [BuffMagnitude|Magnitude] of [Bleeding] for each time you have [Hit] an Enemy [Recently], up to 50%
 node.63282	[Darkness] [Remnant|Remnants] you create also grant 5 [Shadowcloak]
-node.63365	20% reduced Life Regeneration Rate of targets per [Impale|Impale] you have Extracted from them in the past 8 seconds
 node.63451	Gain an [Charges|Endurance Charge] when you [HeavyStun|Heavy Stun] a [Rarity|Rare or Unique] Enemy
 node.63541	Prevent +15% of Damage from [Deflect|Deflected] [Critical] [Hit|Hits]
 node.64031	Grants Skill: <underline>{Unbound Avatar}
@@ -372,14 +359,12 @@ node.6655	[Attack] [Hit|Hits] [Aggravate] any [Bleeding] on targets which is old
 node.6681	[Totem|Totems] Regenerate 2% of maximum Life per second
 node.7040	Grants Skill: <underline>{Liberator's Chariot}
 node.7302	Echoed [Spell|Spells] have 25% increased Area of Effect
-node.750	[Strike|Strikes] deal [MeleeSplash|Splash Damage]
 node.7979	Grants Skill: <underline>{Elemental Surge}
 node.7979	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Cold Surge]
 node.7979	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Fire Surge]
 node.7979	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Lightning Surge]
 node.8273	25% chance on [Consume|Consuming] a [Shock] on an Enemy to reapply it
 node.8415	Grants Skill: <underline>{Life Remnants}
-node.8478	[Ambushing] [Hit|Hits] inflict [CorruptedBlood|Corrupted Blood] equal to 30% of Damage
 node.8827	Skills used while [ReadyStance|Readied] have 30% increased amount [Leech|Leeched]
 node.8916	Enemies you [HeavyStun|Heavy Stun] while [Shapeshift|Shapeshifted] are [Intimidate|Intimidated] for 6 seconds
 node.9009	20% increased Skill Effect Duration for [Plant|Plant] Skills
@@ -387,8 +372,6 @@ node.9029	Targets you [Electrocute] are [Shock|Shocked]
 node.9029	[Lightning] damage from [Hit|Hits] [Contributes] to [Electrocute|Electrocution] Buildup
 node.9029	[Lightning] damage from [Hit|Hits] does not [Contributes|Contribute] to [Shock|Shock] Chance
 node.9187	20% increased Damage for each different [Warcry|Warcry] you've used [Recently|Recently]
-node.9290	20% more Area of Effect of Ground Surfaces you create
-node.9290	Increases and reductions to [BuffMagnitude|Magnitude] of [Bleeding|Bleeding] also apply to [BloodGround|Blood Ground] damage over time
 node.9652	20% of Damage taken from [Deflect|Deflected] [Hit|Hits] [Recoup|Recouped] as Life
 node.9706	10% reduced additional [LifeLoss|Life Loss] from [CorruptedBlood|Corrupted Blood]
 node.9988	Can only use a [ItemRarity|Normal] Body Armour
