@@ -447,7 +447,7 @@ def classify(expected, pobr, pob2, case=None):
     if pobr["main_skill"] != expected:
         return "error", [], f'PoBR selected {pobr["main_skill"]!r}, expected {expected}'
     left, right = dict(pobr["metrics"]), dict(pob2["metrics"])
-    # These are the same exclusions/bases as pobr-build's reference_check.rs.
+    # These are the same exclusions/bases as tools/pobr-parity/src/reference_check.rs.
     del left["AverageHit"], right["AverageHit"]
     right["Speed"] = pob2.get("comparison_rate", right["Speed"])
     if pobr["minion"] or pob2["minion"]:
@@ -673,7 +673,7 @@ def main(argv=None, *, prepare=None):
     args.text.write_text(rendered, encoding="utf-8")
     print(rendered.split("\nPer-skill metrics:")[0])
     print(f"Full JSON: {args.json.resolve()}\nFull text: {args.text.resolve()}")
-    return 0
+    return 1 if report["summary"]["counts"].get("error", 0) > 0 else 0
 
 
 if __name__ == "__main__":

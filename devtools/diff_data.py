@@ -17,14 +17,28 @@ shows which overlays or tests need follow-up when adopting a new patch.
 import argparse
 import json
 from pathlib import Path
+import sys
 
 
 def load(p):
     try:
         with open(p, encoding="utf-8") as f:
             return json.load(f)
-    except Exception as e:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
         return {"__error__": str(e)}
+
+
+def is_load_error(obj):
+    return isinstance(obj, dict) and "__error__" in obj
+
+
+def validate_roots(old_root, new_root):
+    ok = True
+    for label, root in (("old_root", old_root), ("new_root", new_root)):
+        if not Path(root).is_dir():
+            print(f"diff_data: missing {label} directory: {root}", file=sys.stderr)
+            ok = False
+    return ok
 
 
 def count_entries(obj):
@@ -46,11 +60,14 @@ def rel_files(root):
 
 # -- File summary (default backwards-compatible mode) --------------------------
 def file_summary(old_root, new_root):
+    if not validate_roots(old_root, new_root):
+        return 1
     old_files = rel_files(old_root)
     new_files = rel_files(new_root)
     added = sorted(new_files - old_files)
     removed = sorted(old_files - new_files)
     common = sorted(new_files & old_files)
+    errors = 0
 
     print(f"# Data diff: {old_root} -> {new_root}\n")
     print(f"- Old files: {len(old_files)}  New files: {len(new_files)}")
@@ -59,7 +76,14 @@ def file_summary(old_root, new_root):
     if added:
         print("## Added files")
         for f in added:
-            print(f"  + {f}  ({count_entries(load(Path(new_root)/f))} entries)")
+            path = Path(new_root) / f
+            loaded = load(path)
+            if is_load_error(loaded):
+                errors += 1
+                print(f"diff_data: failed to parse {path}: {loaded['__error__']}", file=sys.stderr)
+                print(f"  + {f}  (ERROR)")
+            else:
+                print(f"  + {f}  ({count_entries(loaded)} entries)")
         print()
     if removed:
         print("## Removed files")
@@ -72,16 +96,32 @@ def file_summary(old_root, new_root):
     for f in common:
         op = Path(old_root) / f
         npth = Path(new_root) / f
-        rows.append(
-            (f, count_entries(load(op)), count_entries(load(npth)),
-             op.stat().st_size, npth.stat().st_size)
-        )
-    rows.sort(key=lambda r: abs(r[2] - r[1]), reverse=True)
+        old_loaded = load(op)
+        new_loaded = load(npth)
+        row_err = False
+        if is_load_error(old_loaded):
+            errors += 1
+            row_err = True
+            print(f"diff_data: failed to parse {op}: {old_loaded['__error__']}", file=sys.stderr)
+        if is_load_error(new_loaded):
+            errors += 1
+            row_err = True
+            print(f"diff_data: failed to parse {npth}: {new_loaded['__error__']}", file=sys.stderr)
+        oc = None if is_load_error(old_loaded) else count_entries(old_loaded)
+        nc = None if is_load_error(new_loaded) else count_entries(new_loaded)
+        rows.append((f, oc, nc, op.stat().st_size, npth.stat().st_size, row_err))
+    rows.sort(key=lambda r: (r[5], abs((r[2] or 0) - (r[1] or 0))), reverse=True)
     print(f"{'File':<48} {'Old':>8} {'New':>8} {'Delta':>7} {'Old KB':>8} {'New KB':>8}")
-    for f, oc, nc, ob, nb in rows:
-        d = nc - oc
-        mark = "" if d == 0 and ob == nb else "  *"
-        print(f"{f:<48} {oc:>8} {nc:>8} {d:>+7} {ob/1024:>8.0f} {nb/1024:>8.0f}{mark}")
+    for f, oc, nc, ob, nb, row_err in rows:
+        if row_err:
+            oc_s = "ERR" if oc is None else str(oc)
+            nc_s = "ERR" if nc is None else str(nc)
+            print(f"{f:<48} {oc_s:>8} {nc_s:>8} {'ERR':>7} {ob/1024:>8.0f} {nb/1024:>8.0f}  !")
+        else:
+            d = nc - oc
+            mark = "" if d == 0 and ob == nb else "  *"
+            print(f"{f:<48} {oc:>8} {nc:>8} {d:>+7} {ob/1024:>8.0f} {nb/1024:>8.0f}{mark}")
+    return 1 if errors else 0
 
 
 # -- Semantic keyed diff -----------------------------------------------------
@@ -92,7 +132,7 @@ def file_summary(old_root, new_root):
 # compare_fields=None compares the whole entry (used for topdict).
 DOMAINS = {
     "tree": ("base/passive_tree.json", "list", None, "id",
-             ["name", "kind", "stats"]),
+             ["name", "kind", "stats", "native_stats", "variants"]),
     "mods": ("base/mods.json", "list", None, "id",
              ["mod_type", "domain", "generation_type", "level", "stats"]),
     "bases": ("base/base_items.json", "list", None, "id",
@@ -100,8 +140,6 @@ DOMAINS = {
     "skill_levels": ("base/granted_effect_levels.json", "topdict", None, None, None),
     "skill_stats": ("base/granted_effect_stat_sets.json", "list", None, "effect_id",
                     ["sets"]),
-    "special_mods": ("overlay/special_mods.json", "container", "entries", "id",
-                     ["pattern", "mods", "vendor_pattern", "handler_id", "source_note"]),
     "uniques": ("overlay/uniques.json", "container", "uniques", "name",
                 ["base", "item_type", "raw", "variants"]),
 }
@@ -159,17 +197,31 @@ def render_change(name, old_e, new_e, fields):
 
 
 def semantic_diff(old_root, new_root, only_domain, limit, json_out):
+    if not validate_roots(old_root, new_root):
+        return 1
     report = {}
+    errors = 0
     print(f"# Semantic diff: {old_root} -> {new_root}\n")
     for dom, (rel, mode, container, key_field, fields) in DOMAINS.items():
         if only_domain and dom != only_domain:
             continue
         op, npth = Path(old_root) / rel, Path(new_root) / rel
         if not op.exists() or not npth.exists():
+            if only_domain:
+                missing = [str(p) for p in (op, npth) if not p.exists()]
+                print(f"diff_data: domain {dom} missing file(s): {', '.join(missing)}", file=sys.stderr)
+                errors += 1
             continue
-        old = extract(load(op), mode, container, key_field)
-        new = extract(load(npth), mode, container, key_field)
+        old_raw = load(op)
+        new_raw = load(npth)
+        old = extract(old_raw, mode, container, key_field)
+        new = extract(new_raw, mode, container, key_field)
         if old is None or new is None:
+            if is_load_error(old_raw):
+                print(f"diff_data: failed to parse {op}: {old_raw['__error__']}", file=sys.stderr)
+            if is_load_error(new_raw):
+                print(f"diff_data: failed to parse {npth}: {new_raw['__error__']}", file=sys.stderr)
+            errors += 1
             print(f"## {dom}  ({rel}) -- skipped (failed to parse file)\n")
             continue
         added, removed, changed = keyed_diff(old, new, fields)
@@ -202,11 +254,12 @@ def semantic_diff(old_root, new_root, only_domain, limit, json_out):
                 print(f"      ... {len(changed) - limit} more")
         print()
 
-    if json_out:
+    if json_out and not errors:
         Path(json_out).write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         print(f"(machine-readable diff written to {json_out})")
+    return 1 if errors else 0
 
 
 def main(argv=None):
@@ -223,15 +276,15 @@ def main(argv=None):
                     help="Also write the semantic diff as JSON")
     if argv == ["--help"]:
         # The report adapter documents this module through `mise run data:diff`.
-        print("usage: mise run data:diff <verA> <verB> [--domain tree|mods|bases|skill_levels|skill_stats|special_mods|uniques] [--limit N]")
+        domains = "|".join(DOMAINS)
+        print(f"usage: mise run data:diff <verA> <verB> [--domain {domains}] [--limit N]")
         return 0
     args = ap.parse_args(argv)
 
     if args.semantic:
-        semantic_diff(args.old_root, args.new_root, args.domain, args.limit, args.json_out)
-    else:
-        file_summary(args.old_root, args.new_root)
+        return semantic_diff(args.old_root, args.new_root, args.domain, args.limit, args.json_out)
+    return file_summary(args.old_root, args.new_root)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
