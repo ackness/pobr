@@ -30,6 +30,7 @@ use crate::facts::trust::read_regular;
 use crate::raw_source::sha256_hex;
 use coverage::{AdapterMode, Coverage};
 
+pub(crate) use convert::column as check_column;
 pub(crate) use passive_tree::RefreshArgs as PassiveTreeRefreshArgs;
 pub(crate) use stat_descriptions::{
     VerifiedDescriptions, load_descriptions as load_item_descriptions,

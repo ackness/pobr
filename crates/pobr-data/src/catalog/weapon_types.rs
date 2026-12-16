@@ -1,5 +1,9 @@
 //! Weapon type domain schema (`base/weapon_types.json`).
 //!
+//! Projected by `tools/pobr-pack` from target `WeaponClasses`,
+//! `WieldableClasses`, and `ItemClasses` paired with the evergreen keyspace
+//! and flag mapping policy in `rules/policies/weapon-types.json`.
+//!
 //! Rows supply weapon classification and the vocabulary used by conditions and
 //! modifier text. New flags work without a new engine bit; unknown type bits
 //! retain generic classification and are reported by the build orchestrator.

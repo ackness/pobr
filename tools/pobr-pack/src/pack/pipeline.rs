@@ -521,7 +521,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     }
 
     // 6. Derived & projected members (special-derived, crafting-catalog,
-    // gem-descriptions, item-class-names, unarmed-data).
+    // gem-descriptions, item-class-names, unarmed-data, weapon-types).
     let derived_bytes = special_derived::project(
         snapshot
             .get("base/passive_tree.json")
@@ -590,6 +590,14 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         &mut snapshot,
         "base/unarmed_data.json".into(),
         unarmed_bytes,
+    )?;
+
+    let weapon_types_bytes =
+        projections::weapon_types::project(&mut facts, &policies.join("weapon-types.json"))?;
+    insert_unique(
+        &mut snapshot,
+        "base/weapon_types.json".into(),
+        weapon_types_bytes,
     )?;
 
     // 7. Optional locale overlay (`i18n/<lang>/*.json`).

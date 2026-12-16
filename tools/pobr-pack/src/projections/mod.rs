@@ -1,7 +1,7 @@
 //! Direct neutral-fact projections for runtime overlays and base catalogs
 //! (`catalysts`, `crafting_catalog`, `gem_descriptions`, `item_class_names`,
 //! `item_granted_skills`, `jewel_radii`, `mod_scalability`,
-//! `passive_jewel_slots`, `unarmed_data`).
+//! `passive_jewel_slots`, `unarmed_data`, `weapon_types`).
 
 pub(crate) mod catalysts;
 pub(crate) mod crafting_catalog;
@@ -12,3 +12,4 @@ pub(crate) mod jewel_radii;
 pub(crate) mod mod_scalability;
 pub(crate) mod passive_jewel_slots;
 pub(crate) mod unarmed_data;
+pub(crate) mod weapon_types;

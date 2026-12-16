@@ -1,5 +1,6 @@
 //! `base/weapon_types.json` loader (weapon type → one_hand/melee/flag/label,
-//! sourced from PoB2's `data.weaponTypeInfo`, `Modules/Data.lua:532-551`).
+//! projected by `tools/pobr-pack` from `WeaponClasses`, `WieldableClasses`,
+//! `ItemClasses`, and `rules/policies/weapon-types.json`).
 //!
 //! Located via the `base/`-first, version-root-fallback domain location
 //! (see [`crate::paths`]); no i18n sidecar (`label` is PoB's English

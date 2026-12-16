@@ -1,0 +1,114 @@
+{
+  "schema": "pobr-weapon-types-policy/v1",
+  "statement": "Evergreen weapon-type projection policy: derive one_hand (!WieldableClasses.TwoWeaponSlots) and melee (WeaponClasses.RangeMax < ranged_min_range_max) from target WeaponClasses, WieldableClasses, and ItemClasses; retain only PoB2 keyspace aliases, ModFlags weapon group flags, display labels, TrapTool exclusion (handled via WeaponTypeTable::get_by_item_class without injecting Trap into mod_parser), wieldable-only ranged/unarmed melee flags, and the historical Thrusting One Hand Sword import entry.",
+  "ranged_min_range_max": 120,
+  "weapon_class_mappings": [
+    {
+      "item_class_id": "Bow",
+      "id": "Bow",
+      "flag": "Bow"
+    },
+    {
+      "item_class_id": "Claw",
+      "id": "Claw",
+      "flag": "Claw"
+    },
+    {
+      "item_class_id": "Crossbow",
+      "id": "Crossbow",
+      "flag": "Crossbow"
+    },
+    {
+      "item_class_id": "Dagger",
+      "id": "Dagger",
+      "flag": "Dagger"
+    },
+    {
+      "item_class_id": "FishingRod",
+      "id": "Fishing Rod",
+      "flag": "Fishing"
+    },
+    {
+      "item_class_id": "Flail",
+      "id": "Flail",
+      "flag": "Flail"
+    },
+    {
+      "item_class_id": "One Hand Axe",
+      "id": "One Hand Axe",
+      "flag": "Axe"
+    },
+    {
+      "item_class_id": "One Hand Mace",
+      "id": "One Hand Mace",
+      "flag": "Mace"
+    },
+    {
+      "item_class_id": "One Hand Sword",
+      "id": "One Hand Sword",
+      "flag": "Sword"
+    },
+    {
+      "item_class_id": "Spear",
+      "id": "Spear",
+      "flag": "Spear"
+    },
+    {
+      "item_class_id": "Talisman",
+      "id": "Talisman",
+      "flag": "Talisman"
+    },
+    {
+      "item_class_id": "Two Hand Axe",
+      "id": "Two Hand Axe",
+      "flag": "Axe"
+    },
+    {
+      "item_class_id": "Two Hand Mace",
+      "id": "Two Hand Mace",
+      "flag": "Mace"
+    },
+    {
+      "item_class_id": "Two Hand Sword",
+      "id": "Two Hand Sword",
+      "flag": "Sword"
+    },
+    {
+      "item_class_id": "Warstaff",
+      "id": "Staff",
+      "flag": "Staff",
+      "label": "Quarterstaff"
+    },
+    {
+      "item_class_id": "Warstaff",
+      "id": "Warstaff",
+      "flag": "Warstaff"
+    }
+  ],
+  "excluded_weapon_classes": [
+    "TrapTool"
+  ],
+  "wieldable_only": [
+    {
+      "item_class_id": "Unarmed",
+      "id": "None",
+      "flag": "Unarmed",
+      "melee": true
+    },
+    {
+      "item_class_id": "Wand",
+      "id": "Wand",
+      "flag": "Wand",
+      "melee": false
+    }
+  ],
+  "legacy_only": [
+    {
+      "id": "Thrusting One Hand Sword",
+      "one_hand": true,
+      "melee": true,
+      "flag": "Sword",
+      "label": "One Hand Sword"
+    }
+  ]
+}
