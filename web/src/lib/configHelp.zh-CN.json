@@ -156,9 +156,11 @@
   "This overrides the default damage amount used to estimate your damage reduction from armour.\nThe default is 1.5 times the enemy's base damage, which is the same value\nused in-game to calculate the estimate shown on the character sheet.": "覆盖估算护甲减伤所用的默认敌人伤害。默认取敌人基础伤害的 1.5 倍，与游戏角色面板估算时采用的值相同。",
   "Configure the radius of an enemy hitbox to calculate some area overlapping (shotgunning) effects.": "设置敌人碰撞范围的半径，用于某些范围重叠、多次命中效果的计算。",
   "Configure the radius of an enemy hitbox which is used in calculating some area multi-hitting (shotgunning) effects.\n\nSmall sets the radius to 2.\n\tMost monsters and the players' character are this size.\nMedium sets the radius to 3.\n\tThis is the size of most humanoid bosses (i.e. The Maven; The Shaper; Izaro)\nLarge sets the radius to 5.\n\tThis is the size of some larger bosses (i.e. King Kaom; Vaal Oversoul)\nHuge sets the radius to 11.\n\tThis is the size of some of the largest bosses (i.e. Nucleus of the Maven; Tsoagoth, The Brine King)": "设置敌人碰撞范围半径，用于某些范围重叠命中效果。\n小型：半径 2，大多数怪物与玩家角色。\n中型：半径 3，多数人形首领，例如贤主、塑界者、伊泽洛。\n大型：半径 5，较大首领，例如冈姆、瓦尔超灵。\n巨型：半径 11，部分最大首领，例如贤主之核、海水王索亚格斯。",
-  "Incoming blockable hits reaching the block check. If absent, uses an explicitly configured enemy attack / cast time; with neither input, keeps the spell’s own rate. Set 0 for zero events.": "进入格挡判定的可格挡击中速率。留空时采用明确设置的敌人攻击／施法时间；两者均未设置时保留法术本身的速率。填 0 表示没有事件。",
+  "Incoming blockable hits reaching the block check. If absent, uses an explicitly configured enemy attack / cast time; with neither input, keeps the spell’s own rate. Set 0 for zero events.": "进入格挡判定的可格挡击中速率。留空时采用明确设置的敌人攻击／施法时间；两者均未设置时触发频率为 0。填 0 表示没有事件。",
+  "Incoming blockable hits reaching the block check. If absent, uses an explicitly configured enemy attack / cast time; with neither input, trigger rate is 0. Set 0 for zero events.": "进入格挡判定的可格挡击中速率。留空时采用明确设置的敌人攻击／施法时间；两者均未设置时触发频率为 0。填 0 表示没有事件。",
   "Leave empty to estimate immediate use whenever enough Energy is available, limited by the Invocation cooldown. Set 0 to disable manual activations.": "留空时估算能量足够便立即使用，但受祈求冷却限制。填 0 可停用手动激活。",
-  "Rate of minions killed, not minions expiring. If absent, keeps the spell’s own rate. Set 0 for zero events.": "召唤生物被击败的速率，不包含自然到期。留空时保留法术本身的速率；填 0 表示没有事件。",
+  "Rate of minions killed, not minions expiring. If absent, keeps the spell’s own rate. Set 0 for zero events.": "召唤生物被击败的速率，不包含自然到期。留空时触发频率为 0；填 0 表示没有事件。",
+  "Rate of minions killed, not minions expiring. If absent, trigger rate is 0. Set 0 for zero events.": "召唤生物被击败的速率，不包含自然到期。留空时触发频率为 0；填 0 表示没有事件。",
   "Power of the minions counted in Minions killed per second. Defaults to 1.": "“每秒被击败的召唤生物”对应的召唤生物威力，默认为 1。",
   "Eye of Winter has passed over Cold Ground Effect or Orb.": "凛冬之眼已穿过冰霜地面效果或冰霜法球。",
   "Eye of Winter has passed over Fire Ground Effect or Orb.": "凛冬之眼已穿过火焰地面效果或火焰法球。",
@@ -257,5 +259,5 @@
   "Assume an Archon Buff is currently active. Default off: gaining a buff does not establish its uptime. Enables bonuses granted by your Archon modifiers; the intrinsic effects of individual Archon types are not included.": "假设当前已有执政官增益生效。默认关闭：获得增益并不代表持续覆盖。启用执政官词缀授予的加成；不计入各类执政官本身的固有效果。",
   "Declares the enemy's type for passives that act against it. The calculation has no monster type of its own; this is the type you choose to evaluate against.": "声明敌人的类型，供针对该类型的天赋使用。计算本身没有怪物类型，这是你选择用来评估的类型。",
   "How many Endurance Charges you have consumed recently. Charge consumption is not simulated, so the number is the state you choose to evaluate.": "你近期消耗的耐力球数量。不模拟耐力球的消耗，该数值是你选择评估的状态。",
-  "Dodge rolls completed per second for Cast on Dodge. Uses Dodge Roll's base travel distance plus any bonus distance. If absent, keeps the spell’s own rate. Set 0 for zero events.": "闪避施法每秒完成的闪避翻滚次数。按闪避翻滚的基础移动距离加上额外距离计算。留空时保留法术本身的速率。填 0 表示没有事件。"
+  "Dodge rolls completed per second for Cast on Dodge. Uses Dodge Roll's base travel distance plus any bonus distance. If absent, trigger rate is 0. Set 0 for zero events.": "闪避施法每秒完成的闪避翻滚次数。按闪避翻滚的基础移动距离加上额外距离计算。留空时触发频率为 0。填 0 表示没有事件。"
 }

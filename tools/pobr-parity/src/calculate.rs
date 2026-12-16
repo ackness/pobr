@@ -1228,12 +1228,12 @@ pub fn render_breakdowns(report: &CalculateBuildReport) -> String {
     if let Some(trigger) = &report.output.energy_trigger
         && let Some(terms) = &trigger.terms
     {
-        if terms.at_own_rate {
+        if let Some(missing) = terms.missing_source {
             let _ = writeln!(
                 s,
-                "energy trigger: using skill's own rate (max energy {}; missing source: {})",
+                "energy trigger: 0 triggers/s (max energy {}; missing source: {})",
                 num(trigger.maximum_energy),
-                terms.missing_source.unwrap_or("unknown")
+                missing
             );
         } else {
             let _ = writeln!(

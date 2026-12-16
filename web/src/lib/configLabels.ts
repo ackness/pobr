@@ -298,7 +298,9 @@ const CONFIG_HELP_TW_OVERRIDES: Record<string, string> = {
   'Leave empty to estimate immediate use whenever enough Energy is available, limited by the Invocation cooldown. Set 0 to disable manual activations.':
     '留空時估算能量足夠便立即使用，但受祈願冷卻限制。填 0 可停用手動觸發。',
   'Rate of minions killed, not minions expiring. If absent, keeps the spell’s own rate. Set 0 for zero events.':
-    '召喚物被擊殺的速率，不包含自然到期。留空時保留法術本身的速率；填 0 表示沒有事件。',
+    '召喚物被擊殺的速率，不包含自然到期。留空時觸發頻率為 0；填 0 表示沒有事件。',
+  'Rate of minions killed, not minions expiring. If absent, trigger rate is 0. Set 0 for zero events.':
+    '召喚物被擊殺的速率，不包含自然到期。留空時觸發頻率為 0；填 0 表示沒有事件。',
   'Power of the minions counted in Minions killed per second. Defaults to 1.':
     '「每秒被擊殺的召喚物」對應的召喚物威力，預設為 1。',
   'Eye of Winter has passed over Cold Ground Effect or Orb.':

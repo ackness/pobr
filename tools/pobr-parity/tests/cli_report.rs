@@ -189,6 +189,45 @@ fn calculate_build_compares_unmodelled_meta_triggers_at_their_own_rate() {
     assert_eq!(json(&report)["reference"]["at_own_rate_of_use"], true);
 }
 
+#[test]
+fn calculate_build_reports_zero_dps_for_missing_energy_source_and_compares_at_own_rate() {
+    let xml = r#"<PathOfBuilding2>
+<Build level="90" className="Sorceress" ascendClassName="None" mainSocketGroup="1">
+  <PlayerStat stat="TotalDPS" value="231.65"/>
+  <PlayerStat stat="Speed" value="0.416666667"/>
+</Build>
+<Skills><Skill enabled="true" mainActiveSkill="2">
+  <Gem skillId="MetaCastOnDodgePlayer" level="20" quality="0" enabled="true"/>
+  <Gem skillId="CometPlayer" level="20" quality="0" enabled="true"/>
+</Skill></Skills>
+</PathOfBuilding2>"#;
+    let report = calculate_build(&CalculateBuildRequest {
+        code: encode_code(xml).unwrap(),
+        data_dir: repo_data_dir(),
+        enemy_level: 0,
+        enemy_tier: EnemyTier::Pinnacle,
+        mode_effective: true,
+    })
+    .unwrap();
+    assert_eq!(report.output.dps, 0.0);
+    assert_eq!(report.output.action_rate, 0.0);
+    assert!(report.output.total_hit_avg > 0.0);
+    let trigger = report
+        .output
+        .energy_trigger
+        .as_ref()
+        .expect("missing-source energy trigger");
+    assert_eq!(trigger.triggers_per_second, 0.0);
+    assert_eq!(
+        trigger.terms.as_ref().and_then(|t| t.missing_source),
+        Some("EnergyNeedsDodgeRolls")
+    );
+    let reference = report.reference.as_ref().expect("exported reference rows");
+    assert!(reference.at_own_rate_of_use);
+    assert_eq!(reference.compared, 2);
+    assert_eq!(reference.agreeing, 2, "{:?}", reference.differing);
+}
+
 /// A rain is reported at the hits its landing arrows give, and compared with
 /// the code's reference by the exporter's count: a hit whenever the enemy can
 /// be hit again.

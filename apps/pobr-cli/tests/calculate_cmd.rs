@@ -754,7 +754,7 @@ Makeshift Crossbow
 }
 
 #[test]
-fn render_breakdowns_surfaces_cast_on_dodge_own_rate_and_configured_rate() {
+fn render_breakdowns_surfaces_cast_on_dodge_missing_source_and_configured_rate() {
     let xml = r#"<PathOfBuilding2><Build level="90" className="Mercenary"/>
         <Skills mainSocketGroup="1">
             <Skill enabled="true" mainActiveSkill="2">
@@ -778,12 +778,10 @@ fn render_breakdowns_surfaces_cast_on_dodge_own_rate_and_configured_rate() {
         },
     )
     .unwrap();
-    assert!(unconfigured.output.dps > 0.0);
+    assert_eq!(unconfigured.output.dps, 0.0);
+    assert!(unconfigured.output.total_hit_avg > 0.0);
     let text = render_breakdowns(&unconfigured);
-    assert!(
-        text.contains("energy trigger: using skill's own rate"),
-        "{text}"
-    );
+    assert!(text.contains("energy trigger: 0 triggers/s"), "{text}");
     assert!(
         text.contains("missing source: EnergyNeedsDodgeRolls"),
         "{text}"

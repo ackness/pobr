@@ -716,8 +716,12 @@ pub fn stat_breakdown(session: &CalculationSession, stat: &str) -> Option<StatBr
     let rows = session.evaluated_stat_mods(stat);
     let formula = session.stat_formula(stat).map(formula_steps);
     // A stat without modifier lines is still explained by its starting value
-    // (a weapon's base crit chance, a skill's base rate).
-    if rows.is_empty() && formula.as_ref().is_none_or(|formula| formula.value == 0.0) {
+    // (a weapon's base crit chance, a skill's base rate) or by a non-zero
+    // intermediate step scaled to zero (such as a 0x Energy trigger).
+    let has_nonzero_step = formula.as_ref().is_some_and(|formula| {
+        formula.value != 0.0 || formula.steps.iter().any(|step| step.result != 0.0)
+    });
+    if rows.is_empty() && !has_nonzero_step {
         return None;
     }
     let output = session.output();

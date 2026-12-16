@@ -59,13 +59,13 @@
 //! freeze repeats after whole hits fill buildup, without a refractory period.
 //! Invocations assume immediate spending unless a manual-use rate is supplied,
 //! with unspent Energy retained and a cooldown/storage cap on throughput.
-//! Missing event sources retain the spell's own rate, with an explicit fallback
-//! explanation. Ritual Cadence gives an activation opportunity every two
-//! seconds with no own-use fallback. An activation can spend multiple cycles
-//! when the Invocation supports it. The estimate uses average Energy gain
-//! and does not model the time during which triggering blocks Energy gain.
-//! Configured zero event rates still stop triggers. Killed-minion Power defaults
-//! to one.
+//! Missing event sources produce 0 trigger rate and 0 DPS while retaining
+//! single-hit damage and reporting the missing source via `missing_source`.
+//! Ritual Cadence gives an activation opportunity every two seconds. An
+//! activation can spend multiple cycles when the Invocation supports it. The
+//! estimate uses average Energy gain and does not model the time during which
+//! triggering blocks Energy gain. Configured zero event rates also stop
+//! triggers. Killed-minion Power defaults to one.
 
 use pobr_data::prelude::*;
 
@@ -121,7 +121,8 @@ pub struct EnergyTriggerTerms {
     pub maximum_energy: f64,
     pub energy_per_trigger: f64,
     pub source: Option<String>,
-    /// No event source is available, so the payload retains its own use rate.
+    /// Legacy compatibility flag, always `false`: missing sources report 0
+    /// trigger rate and 0 DPS rather than fabricating the spell's own rate.
     pub at_own_rate: bool,
     /// Stable explanation id identifying the missing input or mechanic.
     pub missing_source: Option<&'static str>,
@@ -523,19 +524,17 @@ pub fn apply_energy_trigger(env: &mut Env) {
     }
     let out = &mut env.player.output;
     out.energy_trigger_maximum = round(maximum);
-    // A missing source is unknown, not a configured zero. Explicitly disabling
-    // manual activations still stops an Invocation even without a source skill.
+    // A missing source is unknown, not a configured zero. Explicitly pausing
+    // Energy gain or disabling manual activations still stops an Invocation
+    // even without a source skill. Either way, do not fabricate the spell's own
+    // self-cast rate: report 0 trigger rate and 0 DPS while preserving per-hit
+    // damage and missing_source.
     let stopped = paused == 1.0
         || (invocation
             && !auto_invocation
             && cfg.multiplier_if_set("EnergyInvocationUsesPerSecond") == Some(0.0));
     if best.source.is_none() && !stopped {
         best.missing_source = Some(missing_source);
-        if !auto_invocation {
-            best.at_own_rate = true;
-            out.energy_trigger = Some(best);
-            return;
-        }
     }
     out.energy_per_trigger_event = round(best.energy_per_event);
     out.energy_trigger_source = best.source.clone();
@@ -569,6 +568,8 @@ pub fn apply_energy_trigger(env: &mut Env) {
         best.rate_multiplier = factor;
         out.dps = round(out.dps * factor);
         out.action_rate = round(out.action_rate * factor);
+    } else if rate == 0.0 {
+        best.rate_multiplier = 0.0;
     }
     out.effective_action_rate = round(rate);
     if let Some(use_time) = &mut out.skill_use_time {
@@ -798,5 +799,42 @@ mod tests {
         apply_energy_trigger(&mut ignite_env);
         assert!(ignite_env.player.output.skill_trigger_rate.is_finite());
         assert_eq!(ignite_env.player.output.skill_trigger_rate, 0.0);
+    }
+
+    #[test]
+    fn missing_energy_source_zeroes_rate_and_dps_without_zeroing_hit_damage() {
+        use crate::Modifier;
+        use crate::calc::{Actor, ActorBaseStats};
+
+        let mut env = Env::new(Actor::new(90, ActorBaseStats::default()));
+        env.player
+            .mod_db
+            .add_mod(Modifier::number(MAXIMUM_ENERGY, ModType::Base, 240.0));
+        env.player.mod_db.add_mod(Modifier::number(
+            ENERGY_PER_POWER_ON_CRIT,
+            ModType::Base,
+            1.0,
+        ));
+        env.player.output.average_damage = 1000.0;
+        env.player.output.total_hit_avg = 1000.0;
+        env.player.output.action_rate = 1.5;
+        env.player.output.effective_action_rate = 1.5;
+        env.player.output.dps = 1500.0;
+
+        apply_energy_trigger(&mut env);
+
+        let out = &env.player.output;
+        assert_eq!(out.skill_trigger_rate, 0.0);
+        assert_eq!(out.trigger_rate_cap, 0.0);
+        assert_eq!(out.action_rate, 0.0);
+        assert_eq!(out.effective_action_rate, 0.0);
+        assert_eq!(out.dps, 0.0);
+        assert_eq!(out.average_damage, 1000.0);
+        assert_eq!(out.total_hit_avg, 1000.0);
+        let terms = out.energy_trigger.as_ref().expect("energy trigger terms");
+        assert!(!terms.at_own_rate);
+        assert_eq!(terms.source, None);
+        assert_eq!(terms.missing_source, Some("EnergyNeedsCriticalHits"));
+        assert_eq!(terms.rate_multiplier, 0.0);
     }
 }

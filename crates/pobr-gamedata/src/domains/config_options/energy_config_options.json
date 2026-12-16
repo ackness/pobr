@@ -5,7 +5,7 @@
       "input_type": "count_allow_zero",
       "section": "Skill Options",
       "label": "Incoming blockable hits per second:",
-      "tooltip": "Incoming blockable hits reaching the block check. If absent, uses an explicitly configured enemy attack / cast time; with neither input, keeps the spell’s own rate. Set 0 for zero events.",
+      "tooltip": "Incoming blockable hits reaching the block check. If absent, uses an explicitly configured enemy attack / cast time; with neither input, trigger rate is 0. Set 0 for zero events.",
       "visibility": {
         "if_skill": [
           "MetaCastOnBlockPlayer"
@@ -52,7 +52,7 @@
       "input_type": "count_allow_zero",
       "section": "Skill Options",
       "label": "Minions killed per second:",
-      "tooltip": "Rate of minions killed, not minions expiring. If absent, keeps the spell’s own rate. Set 0 for zero events.",
+      "tooltip": "Rate of minions killed, not minions expiring. If absent, trigger rate is 0. Set 0 for zero events.",
       "visibility": {
         "if_skill": [
           "MetaCastOnMinionDeathPlayer"
@@ -98,7 +98,7 @@
       "input_type": "count_allow_zero",
       "section": "Skill Options",
       "label": "Dodge rolls per second:",
-      "tooltip": "Dodge rolls completed per second for Cast on Dodge. Uses Dodge Roll's base travel distance plus any bonus distance. If absent, keeps the spell’s own rate. Set 0 for zero events.",
+      "tooltip": "Dodge rolls completed per second for Cast on Dodge. Uses Dodge Roll's base travel distance plus any bonus distance. If absent, trigger rate is 0. Set 0 for zero events.",
       "visibility": {
         "if_skill": [
           "MetaCastOnDodgePlayer"

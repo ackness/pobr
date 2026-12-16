@@ -566,7 +566,7 @@ fn energy_trigger_details_config_and_full_dps_share_the_calculated_rate() {
 }
 
 #[test]
-fn missing_energy_sources_explain_the_own_rate_fallback_and_explicit_zero_stops() {
+fn missing_energy_sources_report_zero_rate_and_dps_and_explicit_zero_stops() {
     init();
     for (meta, missing, zero_input) in [
         ("MetaCastOnCritPlayer", "EnergyNeedsCriticalHits", None),
@@ -610,19 +610,38 @@ fn missing_energy_sources_explain_the_own_rate_fallback_and_explicit_zero_stops(
         });
         let result = calculate(request.clone());
         let terms = &result["energy_trigger"];
-        assert_eq!(terms["at_own_rate"], true, "{meta}");
+        assert_eq!(terms["at_own_rate"], false, "{meta}");
         assert!(terms["source"].is_null(), "{meta}");
         assert_eq!(terms["missing_source"], missing, "{meta}");
-        assert_eq!(terms["rate_multiplier"], 1.0, "{meta}");
+        assert_eq!(terms["rate_multiplier"], 0.0, "{meta}");
         let dps = result["breakdowns"]["TotalDPS"]["formula"]["value"]
             .as_f64()
             .unwrap();
-        assert!(dps > 0.0, "{meta}");
-        for id in ["SkillTriggerRate", "TriggerRateCap"] {
+        assert_eq!(dps, 0.0, "{meta}");
+        let avg_damage = result["stats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|stat| stat["id"] == "AverageDamage")
+            .unwrap()["value"]
+            .as_f64()
+            .unwrap();
+        assert!(avg_damage > 0.0, "{meta}");
+        for (id, expected_formula) in [
+            ("SkillTriggerRate", "0 * EnergyEventRate"),
+            ("TriggerRateCap", "EnergyTriggerRateCap"),
+        ] {
             let derived = &result["breakdowns"][id]["derived"];
-            assert_eq!(derived["formula"], "0 * EnergyAtOwnRate", "{meta}: {id}");
-            assert!(derived["inputs"][0]["value"].as_f64().unwrap() > 0.0);
-            assert_eq!(derived["context"][0]["id"], missing, "{meta}: {id}");
+            assert_eq!(derived["formula"], expected_formula, "{meta}: {id}");
+            assert!(
+                derived["context"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == missing && item["value"] == 1.0),
+                "{meta}: {id} context={:?}",
+                derived["context"]
+            );
         }
         let payload_dps = |response: &Value| {
             response["full_dps"]["skills"]
@@ -634,11 +653,12 @@ fn missing_energy_sources_explain_the_own_rate_fallback_and_explicit_zero_stops(
                 .as_f64()
                 .unwrap()
         };
-        close(payload_dps(&result), dps, meta);
+        assert_eq!(payload_dps(&result), 0.0, "{meta}");
         if let Some(input) = zero_input {
             request["config_inputs"][input] = json!(0);
             let zero = calculate(request);
             assert_eq!(zero["energy_trigger"]["at_own_rate"], false, "{meta}");
+            assert!(zero["energy_trigger"]["missing_source"].is_null(), "{meta}");
             let total = zero["stats"]
                 .as_array()
                 .unwrap()
