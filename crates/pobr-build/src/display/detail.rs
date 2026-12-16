@@ -58,6 +58,12 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "ChargesGainedByAllies".into(),
         ];
     }
+    if let Some((_, names)) = pobr_calc::calc::resource_generation::STATS
+        .iter()
+        .find(|(id, _)| *id == stat)
+    {
+        return names.iter().map(|name| (*name).to_string()).collect();
+    }
     if let Some(names) = hit_source_taken_names(stat) {
         return names;
     }
@@ -81,6 +87,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "MinimumRage",
             "RageRegen",
             "RageOnLifeFlaskExpiry",
+            "RageOnLifeFlaskUse",
+            "RageOnIgniteHit",
+            "MaxRageOnHitChance",
+            "Condition:RageOnHitFilledRage",
+            "Condition:UsedGlorySkillPast20Seconds",
             "Condition:CanGainRage",
             "Multiplier:RageStack",
         ],
@@ -132,6 +143,8 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "EnergyPerShockPower",
             "EnergyPerFreezePower",
             "EnergyInvocationCooldown",
+            "InvocationPausesEnergy",
+            "Multiplier:InvocationEnergyPausedPercent",
             "Multiplier:EnergyIncomingHitRate",
             "Multiplier:EnergyMinionDeathsPerSecond",
             "Multiplier:EnergyMinionPower",
@@ -390,6 +403,13 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "PowerChargesDuration" => &["ChargeDuration", "PowerChargesDuration"],
         "FrenzyChargesDuration" => &["ChargeDuration", "FrenzyChargesDuration"],
         "EnduranceChargesDuration" => &["ChargeDuration", "EnduranceChargesDuration"],
+        "ChargePowerCurrent" => &[
+            "PowerCharges",
+            "PowerChargesMin",
+            "PowerChargesMax",
+            "LosePowerChargesAtMaximum",
+            "Multiplier:PowerChargeMaximumElapsedSeconds",
+        ],
         "ChargePowerMaximum" => &["PowerChargesMax"],
         "ChargeFrenzyMaximum" => &["FrenzyChargesMax"],
         "ChargeEnduranceMaximum" => &["EnduranceChargesMax"],
@@ -559,6 +579,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "BannerLinger" => &["BannerLinger"],
         "BannerExpiryGlory" => &["BannerGloryRefundPercent", "SkillGloryRequired"],
         "ValourPerGloryUse" => &["ValourPerTenGlory", "SkillGloryRequired"],
+        "GloryPerTwoSeconds" => &["GloryPerTwoSeconds", "GloryGeneration"],
         "GloryPerWarcry" => &["GloryPerWarcry", "GloryGeneration"],
         "GloryPerKill" => &["GloryPerKill", "GloryGeneration"],
         "GloryPerRareOrUniqueInterval" => &["GloryPerRareOrUniqueInterval", "GloryGeneration"],

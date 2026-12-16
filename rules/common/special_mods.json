@@ -2462,14 +2462,30 @@
     },
     {
       "id": "glory_generation",
-      "pattern": "^skills which require glory generate (\\d+(?:\\.\\d+)?) glory every (\\d+(?:\\.\\d+)?) seconds$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^skills which require glory generate (\\d+(?:\\.\\d+)?) glory every 2 seconds$",
+      "mods": [
+        {
+          "name": "GloryPerTwoSeconds",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "CanGainGlory"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
       "verified": false,
-      "game_source": "Periodic Glory generation",
+      "game_source": "Stats skill_glory_gain_per_2_seconds",
       "exporter": "absent",
-      "source_note": "This periodic grant needs its own interval. Per-use and expiry fields do not assume periodic gains.",
-      "examples": ["Skills which require Glory generate 1 Glory every 2 seconds"]
+      "source_note": "The selected skill must require Glory. Read the amount per two-second interval, independent of skill use.",
+      "examples": [
+        "Skills which require Glory generate 1 Glory every 2 seconds",
+        "Skills which require Glory generate 3 Glory every 2 seconds",
+        "Skills which require Glory generate 5 Glory every 2 seconds"
+      ]
     },
     {
       "id": "elemental_infusion_events",
@@ -2591,19 +2607,26 @@
     {
       "id": "rage_on_ignite",
       "pattern": "^gain (\\d+) rage when your hit ignites a target$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "RageOnIgniteHit",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {"name": "Condition:CanGainRage", "type": "FLAG", "value": true}
+      ],
+      "batch": "S2",
       "verified": false,
-      "game_source": "Rage from igniting (passive)",
+      "game_source": "Stats gain_X_rage_on_ignite_hit",
       "exporter": "absent",
-      "source_note": "Rage gained from an event is not simulated; the Rage count is a configured input.",
+      "source_note": "One successful hit that ignites a target. Use the configured eligible event rate for gross Rage gain.",
       "examples": [
         "Gain 1 Rage when your Hit Ignites a target"
       ]
     },
     {
       "id": "charge_gain_and_consume_events",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% chance that if you would gain (?:endurance|frenzy|power) charges, you instead gain up to (?:your )?maximum (?:number of )?(?:endurance|frenzy|power) charges|(\\d+(?:\\.\\d+)?)% chance when you gain an? (?:endurance|frenzy|power) charge to gain an additional (?:endurance|frenzy|power) charge|(\\d+(?:\\.\\d+)?)% chance that if you would gain rage on hit, you instead gain up to your maximum rage|recover (\\d+(?:\\.\\d+)?)% of maximum mana when you consume a power charge|recover (\\d+(?:\\.\\d+)?)% of maximum life for each endurance charge consumed)$",
+      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% chance that if you would gain (?:endurance|frenzy|power) charges, you instead gain up to (?:your )?maximum (?:number of )?(?:endurance|frenzy|power) charges|recover (\\d+(?:\\.\\d+)?)% of maximum mana when you consume a power charge|recover (\\d+(?:\\.\\d+)?)% of maximum life for each endurance charge consumed)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
@@ -2614,12 +2637,86 @@
         "2% chance that if you would gain Endurance Charges, you instead gain up to maximum Endurance Charges",
         "2% chance that if you would gain Frenzy Charges, you instead gain up to your maximum number of Frenzy Charges",
         "2% chance that if you would gain Power Charges, you instead gain up to your maximum number of Power Charges",
-        "4% chance that if you would gain Rage on Hit, you instead gain up to your maximum Rage",
-        "10% chance when you gain a Power Charge to gain an additional Power Charge",
-        "10% chance when you gain an Endurance Charge to gain an additional Endurance Charge",
-        "50% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge",
         "Recover 2% of maximum Mana when you consume a Power Charge",
         "Recover 2% of maximum Life for each Endurance Charge consumed"
+      ]
+    },
+    {
+      "id": "extra_power_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance when you gain an? power charge to gain an additional power charge$",
+      "mods": [
+        {
+          "name": "ExtraPowerChargeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats chance_to_gain_1_more_power_charge_%",
+      "source_note": "One additional charge roll per eligible gain. Use the configured incoming rate, before additional gains.",
+      "examples": [
+        "10% chance when you gain a Power Charge to gain an additional Power Charge"
+      ]
+    },
+    {
+      "id": "extra_frenzy_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance when you gain an? frenzy charge to gain an additional frenzy charge$",
+      "mods": [
+        {
+          "name": "ExtraFrenzyChargeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats chance_to_gain_1_more_frenzy_charge_%",
+      "source_note": "One additional charge roll per eligible gain. Use the configured incoming rate, before additional gains.",
+      "examples": [
+        "50% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge",
+        "15% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge",
+        "50% chance when you gain a [Charges|Frenzy Charge] to gain an additional [Charges|Frenzy Charge]"
+      ]
+    },
+    {
+      "id": "extra_endurance_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance when you gain an? endurance charge to gain an additional endurance charge$",
+      "mods": [
+        {
+          "name": "ExtraEnduranceChargeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats chance_to_gain_1_more_endurance_charge_%",
+      "source_note": "One additional charge roll per eligible gain. Use the configured incoming rate, before additional gains.",
+      "examples": [
+        "10% chance when you gain an Endurance Charge to gain an additional Endurance Charge"
+      ]
+    },
+    {
+      "id": "maximum_rage_on_hit_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance that if you would gain rage on hit, you instead gain up to your maximum rage$",
+      "mods": [
+        {
+          "name": "MaxRageOnHitChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats gain_max_rage_on_rage_gain_from_hit_%_chance",
+      "source_note": "Show the chance per eligible gain. An explicitly successful roll sets the current Rage to its maximum.",
+      "examples": [
+        "4% chance that if you would gain Rage on Hit, you instead gain up to your maximum Rage"
       ]
     },
     {
@@ -2965,7 +3062,7 @@
     },
     {
       "id": "rage_events_and_rage_scaled_bonuses",
-      "pattern": "^(?:consume all rage when shapeshifting to human form to recover (\\d+(?:\\.\\d+)?)% of maximum life per rage consumed|gain (\\d+) rage when you use a life flask|every rage also grants you (\\d+(?:\\.\\d+)?)% increased minion damage|every five rage also grants you (\\d+(?:\\.\\d+)?)% increased minion attack speed|allies in your presence regenerate (\\d+) rage per second if you have gained rage recently|\\+(\\d+) maximum rage if you've used a skill that requires glory in the past (\\d+) seconds|(\\d+)% faster start of inherent rage loss)$",
+      "pattern": "^(?:consume all rage when shapeshifting to human form to recover (\\d+(?:\\.\\d+)?)% of maximum life per rage consumed|every rage also grants you (\\d+(?:\\.\\d+)?)% increased minion damage|every five rage also grants you (\\d+(?:\\.\\d+)?)% increased minion attack speed|(\\d+)% faster start of inherent rage loss)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
@@ -2974,12 +3071,79 @@
       "source_note": "Rage gained, consumed and lost over time is not simulated: the Rage count is a configured input, so gains and losses have no rate to apply. A bonus a Rage count gives to Minions would need the minion calculation to read the player's Rage, which is not built.",
       "examples": [
         "Consume all Rage when Shapeshifting to Human form to recover 1% of maximum life per Rage Consumed",
-        "Gain 8 Rage when you use a Life Flask",
         "Every Rage also grants you 1% increased Minion Damage",
         "Every five Rage also grants you 2% increased Minion Attack Speed",
-        "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently",
-        "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds",
         "200% faster start of inherent Rage loss"
+      ]
+    },
+    {
+      "id": "rage_on_life_flask_use",
+      "pattern": "^gain (\\d+) rage when you use a life flask$",
+      "mods": [
+        {
+          "name": "RageOnLifeFlaskUse",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {"name": "Condition:CanGainRage", "type": "FLAG", "value": true}
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats rage_gained_on_life_flask_use",
+      "source_note": "Use the configured life flask uses per second. Merely having a flask active does not generate Rage.",
+      "examples": [
+        "Gain 8 Rage when you use a Life Flask"
+      ]
+    },
+    {
+      "id": "rage_regeneration_to_allies",
+      "pattern": "^allies in your presence regenerate (\\d+(?:\\.\\d+)?) rage per second if you have gained rage recently$",
+      "mods": [
+        {
+          "name": "AllyRageRegen",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "GainedRageRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats allies_in_presence_regenerate_X_rage_per_minute_if_you_gained_rage_recently",
+      "source_note": "Grants flat Rage regeneration to allies in Presence, using the explicit recent Rage gain state.",
+      "examples": [
+        "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently"
+      ]
+    },
+    {
+      "id": "maximum_rage_after_glory_skill",
+      "pattern": "^\\+(\\d+) maximum rage if you've used a skill that requires glory in the past 20 seconds$",
+      "mods": [
+        {
+          "name": "MaximumRage",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedGlorySkillPast20Seconds"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats max_rage_+_if_glory_skill_used_in_last_20_seconds",
+      "source_note": "Use the explicitly configured 20-second history.",
+      "examples": [
+        "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds"
       ]
     },
     {
@@ -2994,6 +3158,25 @@
       "examples": [
         "Damage taken is Reserved from Darkness before being taken from Life or Energy Shield",
         "Darkness Reservation lasts for 5 seconds"
+      ]
+    },
+    {
+      "id": "dark_fortune_darkness_regen",
+      "pattern": "^regenerate (\\d+(?:\\.\\d+)?) darkness per second$",
+      "mods": [
+        {
+          "name": "DarknessRegen",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 63282 (Dark Fortune), base_darkness_regeneration_per_minute; StatDescriptions renders the value divided by 60",
+      "source_note": "Flat regeneration of the Darkness resource, independent of Nightguard reservation.",
+      "examples": [
+        "Regenerate 3 [Darkness] per second"
       ]
     },
     {
@@ -10838,79 +11021,160 @@
     {
       "id": "additional_charge_on_gain",
       "pattern": "^gain an additional charge when you gain a charge$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "ExtraChargeChance",
+          "type": "BASE",
+          "value": 100
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "chance_to_gain_1_more_charge_% (UniqueAdditionalChargeGeneration1)",
-      "source_note": "Configured counts are the charges held. No incoming event count is available to grant another charge of the same type.",
-      "examples": ["Gain an additional Charge when you gain a Charge"]
+      "source_note": "One extra charge of the same type per eligible gain, before enforcing the holding limit.",
+      "examples": [
+        "Gain an additional Charge when you gain a Charge"
+      ]
+    },
+    {
+      "id": "extra_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance when you gain a charge to gain an additional charge$",
+      "mods": [
+        {
+          "name": "ExtraChargeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats chance_to_gain_1_more_charge_% (1..99% branch)",
+      "source_note": "Chance for one extra charge of the same type per eligible gain, before enforcing the holding limit.",
+      "examples": [
+        "25% chance when you gain a Charge to gain an additional Charge"
+      ]
     },
     {
       "id": "power_charge_gain_on_hit",
-      "pattern": "^\\d+(?:\\.\\d+)?% chance to gain a power charge on hit$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to gain a power charge on hit$",
+      "mods": [
+        {
+          "name": "PowerChargeOnHitChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "add_power_charge_on_skill_hit_% (UniquePowerChargeOnHit1)",
-      "source_note": "The snapshot specifies charges held, without the history of eligible hits and successful gains.",
-      "examples": ["20% chance to gain a Power Charge on Hit"]
+      "source_note": "Show the per-hit chance; use the configured rate of eligible hits to calculate gross generation.",
+      "examples": [
+        "20% chance to gain a Power Charge on Hit"
+      ]
     },
     {
       "id": "power_charge_loss_at_maximum",
       "pattern": "^lose all power charges on reaching maximum power charges$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "LosePowerChargesAtMaximum",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "lose_all_power_charges_on_reaching_maximum_power_charges",
-      "source_note": "There is no transition from a previous count to the maximum. Do not clear the user's chosen charge count.",
-      "examples": ["Lose all Power Charges on reaching maximum Power Charges"]
+      "source_note": "On an explicitly specified transition to maximum, remove Power Charges down to the always-held minimum.",
+      "examples": [
+        "Lose all Power Charges on reaching maximum Power Charges"
+      ]
     },
     {
       "id": "self_shock_at_maximum_power_charges",
       "pattern": "^shocks you when you reach maximum power charges$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "ShockAtMaximumPowerChargesDuration",
+          "type": "BASE",
+          "value": 4
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "shocked_for_4_seconds_on_reaching_maximum_power_charges",
-      "source_note": "The current count does not establish when the maximum was reached or whether the four-second self-Shock is active.",
-      "examples": ["Shocks you when you reach maximum Power Charges"]
+      "source_note": "Apply self-Shock during the reported interval after the transition, using the game's default magnitude.",
+      "examples": [
+        "Shocks you when you reach maximum Power Charges"
+      ]
     },
     {
       "id": "power_charge_gain_without_recent_loss",
       "pattern": "^gain a power charge every second if you haven't lost power charges recently$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "PowerChargesPerSecondWithoutRecentLoss",
+          "type": "BASE",
+          "value": 1,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "NoPowerChargeLossRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "gain_power_charge_per_second_if_have_not_lost_power_charge_recently",
-      "source_note": "No elapsed intervals or Power Charge loss history are known. A recently gained charge does not imply no recent loss.",
-      "examples": ["Gain a Power Charge every Second if you haven't lost Power Charges Recently"]
+      "source_note": "The stated recent loss history gates one base Power Charge per second.",
+      "examples": [
+        "Gain a Power Charge every Second if you haven't lost Power Charges Recently"
+      ]
     },
     {
       "id": "killstreak_by_slain_power",
-      "pattern": "^gain 1 killstreak per power of slain enemies$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^gain (\\d+) killstreak per power of slain enemies$",
+      "mods": [
+        {
+          "name": "KillstreakPerSlainPower",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills 29307, gain_X_killstreak_per_monster_power_on_kill",
-      "source_note": "Missing milestone rewards, including thresholds, stat values, triggering conditions and per-area retention. A kill count does not supply monster Power.",
-      "examples": ["Gain 1 Killstreak per Power of slain enemies"]
+      "source_note": "Allow a configured current Killstreak when the character has this source. Milestone rewards require the unpublished runtime threshold table.",
+      "examples": [
+        "Gain 1 Killstreak per Power of slain enemies"
+      ]
     },
     {
       "id": "reapers_touch_by_slain_power",
-      "pattern": "^gain 1 reaper's touch per power of slain rare or unique enemies$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^gain (\\d+) reaper's touch per power of slain rare or unique enemies$",
+      "mods": [
+        {
+          "name": "ReapersTouchPerSlainPower",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills 12799, gain_X_reapers_touch_per_monster_power_of_slain_rare_or_unique_enemies",
-      "source_note": "No stock of unspent stacks or single-hit execution model for Normal and Magic targets. A finite boss Culling Strike threshold cannot represent this effect.",
-      "examples": ["Gain 1 Reaper's Touch per Power of slain Rare or Unique Enemies"]
+      "source_note": "Allow a configured current Reaper's Touch when the character has this source. The input describes already retained stacks from eligible monsters.",
+      "examples": [
+        "Gain 1 Reaper's Touch per Power of slain Rare or Unique Enemies"
+      ]
     },
     {
       "id": "revive_with_only_companions",
@@ -13627,13 +13891,30 @@
     {
       "id": "ritual_cadence_no_energy_while_triggering",
       "pattern": "^invocation skills cannot gain energy while triggering spells$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "InvocationPausesEnergy",
+          "type": "FLAG",
+          "value": true,
+          "flags": [
+            "Spell"
+          ],
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Invocation"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
-      "source_note": "The Energy model does not resolve how long an Invocation spends triggering spells.",
-      "examples": ["Invocation Skills cannot gain Energy while Triggering Spells"]
+      "source_note": "Scale Invocation energy event opportunities by the explicitly configured share of time outside the trigger pause.",
+      "examples": [
+        "Invocation Skills cannot gain Energy while Triggering Spells"
+      ]
     },
     {
       "id": "ritual_cadence_energy_cost",

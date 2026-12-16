@@ -44,6 +44,10 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
         include_str!("config_options/energy_config_options.json"),
     ),
     (
+        "resource_config_options.json",
+        include_str!("config_options/resource_config_options.json"),
+    ),
+    (
         "remnant_pickup_config_options.json",
         include_str!("config_options/remnant_pickup_config_options.json"),
     ),

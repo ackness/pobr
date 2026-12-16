@@ -47,6 +47,20 @@ export function configListOptionLabel(lang: Lang, text: string): string | undefi
   return label ? configCopy(label, locale) : undefined;
 }
 const CONFIG_LABEL_TW_OVERRIDES: Record<string, string> = {
+  rageIgnitingHitsPerSecond: '每秒成功點燃的擊中次數',
+  lifeFlaskUsesPerSecond: '每秒使用生命藥劑的次數',
+  conditionRageOnHitFilledRage: '剛剛因擊中獲得滿盛怒？',
+  conditionGainedRageRecently: '過去 4 秒內獲得過盛怒？',
+  conditionUsedGlorySkillPast20Seconds: '過去 20 秒內使用過需要榮耀的技能？',
+  powerChargeHitsPerSecond: '每秒可獲得暴擊球的擊中次數',
+  powerChargeGainsPerSecond: '每秒基礎暴擊球獲得量（其他來源）',
+  frenzyChargeGainsPerSecond: '每秒基礎狂怒球獲得量（其他來源）',
+  enduranceChargeGainsPerSecond: '每秒基礎耐力球獲得量（其他來源）',
+  conditionNoPowerChargeLossRecently: '過去 4 秒內未失去過暴擊球？',
+  powerChargeMaximumElapsedSeconds: '距離上次達到暴擊球上限的秒數',
+  killstreakStacks: '目前連殺層數',
+  reapersTouchStacks: '目前死神之觸層數',
+  invocationEnergyPausedPercent: '祈咒無法獲得能量的時間比例（%）',
   conditionReachedLowLifePast20Seconds: '過去 20 秒內曾達到低血狀態？',
   conditionUsedLifeFlaskRecently: '近期使用過生命藥劑？',
   conditionAffectedByArchon: '正受到統治者增益影響？',
@@ -341,6 +355,20 @@ export function configTooltip(lang: Lang, variable: string, fallback?: string): 
 }
 
 export const CONFIG_LABEL_ZH: Record<string, string> = {
+  rageIgnitingHitsPerSecond: '每秒成功点燃的击中次数',
+  lifeFlaskUsesPerSecond: '每秒使用生命药剂的次数',
+  conditionRageOnHitFilledRage: '刚刚因击中获得满怒火？',
+  conditionGainedRageRecently: '过去 4 秒内获得过怒火？',
+  conditionUsedGlorySkillPast20Seconds: '过去 20 秒内使用过需要荣耀的技能？',
+  powerChargeHitsPerSecond: '每秒可获得暴击球的击中次数',
+  powerChargeGainsPerSecond: '每秒基础暴击球获得量（其他来源）',
+  frenzyChargeGainsPerSecond: '每秒基础狂怒球获得量（其他来源）',
+  enduranceChargeGainsPerSecond: '每秒基础耐力球获得量（其他来源）',
+  conditionNoPowerChargeLossRecently: '过去 4 秒内未失去过暴击球？',
+  powerChargeMaximumElapsedSeconds: '距离上次达到暴击球上限的秒数',
+  killstreakStacks: '当前连杀层数',
+  reapersTouchStacks: '当前死神之触层数',
+  invocationEnergyPausedPercent: '唤灵无法获得能量的时间比例（%）',
   conditionAffectedByArchon: '正受到执政官增益影响？',
   conditionAmbushingSkill: '当前技能为伏击技能？',
   conditionUsedFromReadyStance: '从备战姿态使用主技能？',

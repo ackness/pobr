@@ -1358,6 +1358,29 @@ fn ritual_cadence_caps_invoked_spells_without_assuming_energy() {
     assert_eq!(automatic.total_hit_avg, plain.total_hit_avg);
     assert!((automatic.dps / plain.dps - 2.0).abs() < 1e-8);
 
+    // keystone_auto_invocation pauses only gain. At 75% paused time,
+    // a quarter of qualified events still grant the same Energy per event.
+    for pause in [75.0, 100.0] {
+        let paused_xml = meta_xml(
+            meta,
+            &[spark()],
+            &[("invocationEnergyPausedPercent", pause)],
+        );
+        let paused = calculate(data, &allocate(&paused_xml), &low);
+        let paused_terms = paused.energy_trigger.as_ref().unwrap();
+        assert_eq!(paused_terms.energy_per_event, terms.energy_per_event);
+        assert_eq!(paused_terms.trigger_rate_cap, terms.trigger_rate_cap);
+        assert!(
+            (paused_terms.events_per_second / terms.events_per_second - (1.0 - pause / 100.0))
+                .abs()
+                < 1e-8
+        );
+        assert!((paused.dps / automatic.dps - (1.0 - pause / 100.0)).abs() < 1e-8);
+
+        let without_keystone = calculate(data, &paused_xml, &low);
+        assert_eq!(without_keystone.energy_trigger, plain.energy_trigger);
+    }
+
     let high = options(
         BOSS.0,
         &[
@@ -1408,7 +1431,7 @@ fn ritual_cadence_caps_invoked_spells_without_assuming_energy() {
                         .text
                         .as_deref()
                         .is_some_and(|text| text.contains("cannot gain"))
-                    && line.status == LineStatus::Unmodelled
+                    && line.status == LineStatus::Applied
             })
     );
 

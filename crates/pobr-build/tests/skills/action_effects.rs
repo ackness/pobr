@@ -991,3 +991,299 @@ fn season_events_guard_amounts_do_not_inflate_permanent_hit_pools() {
         12.0
     );
 }
+
+#[test]
+fn resource_generation_glory_is_awarded_on_each_two_second_interval() {
+    // Stats skill_glory_gain_per_2_seconds, e.g. the 3-Glory passive in
+    // PassiveSkills. A banner's plant skill uses Glory; its aura does not.
+    let mut banner = fixture("WarBannerReservationPlayer", "", 1);
+    let no_glory = fixture("FireballPlayer", "", 1);
+    for amount in [1, 3, 5] {
+        let line =
+            format!("Skills which require [Glory] generate {amount} [Glory] every 2 seconds");
+        assert_eq!(
+            run(&banner, &[&line])
+                .output()
+                .action_effects
+                .glory_per_two_seconds,
+            f64::from(amount)
+        );
+        assert_eq!(
+            run(&no_glory, &[&line])
+                .output()
+                .action_effects
+                .glory_per_two_seconds,
+            0.0
+        );
+    }
+    let lines = [
+        "Skills which require Glory generate 1 Glory every 2 seconds",
+        "Skills which require Glory generate 5 Glory every 2 seconds",
+        "20% increased Glory generation for Banner Skills",
+    ];
+    assert_eq!(
+        pobr_build::display_value(run(&banner, &lines).output(), "GloryPerTwoSeconds"),
+        7.2
+    );
+    banner.socket_groups[0].main_active_skill = Some(2);
+    assert_eq!(
+        pobr_build::display_value(run(&banner, &lines).output(), "GloryPerTwoSeconds"),
+        0.0
+    );
+}
+
+#[test]
+fn resource_generation_rage_sources_follow_the_selected_history() {
+    let mut build = fixture("Melee2HMacePlayer", "", 1);
+    // Stats gain_X_rage_on_ignite_hit, rage_gained_on_life_flask_use,
+    // gain_max_rage_on_rage_gain_from_hit_%_chance, and
+    // max_rage_+_if_glory_skill_used_in_last_20_seconds.
+    let lines = [
+        "Gain 1 [Rage] when your [Hit] [Ignite|Ignites] a target",
+        "Gain 8 [Rage] when you use a Life [Flask]",
+        "4% chance that if you would gain [Rage] on [Hit], you instead gain up to your maximum Rage",
+        "+15 maximum [Rage] if you've used a Skill that Requires [Glory] in the past 20 seconds",
+        "[Allies] in your [Presence] Regenerate 5 [Rage] per second if you have gained [Rage] [Recently]",
+    ];
+    let raw = &mut build.config.raw_inputs.values;
+    raw.insert("multiplierRage".into(), ConfigInputValue::Number(12.0));
+    let baseline = run(&build, &lines);
+    let out = baseline.output();
+    assert_eq!(out.rage, 12.0);
+    assert_eq!(out.resource_generation.rage_on_ignite_hit, 1.0);
+    assert_eq!(out.resource_generation.rage_on_life_flask_use, 8.0);
+    assert_eq!(out.resource_generation.max_rage_on_hit_chance, 4.0);
+    assert_eq!(out.resource_generation.rage_per_second, 0.0);
+    assert_eq!(out.resource_generation.ally_rage_regen, 0.0);
+
+    let raw = &mut build.config.raw_inputs.values;
+    raw.insert(
+        "rageIgnitingHitsPerSecond".into(),
+        ConfigInputValue::Number(2.0),
+    );
+    raw.insert(
+        "lifeFlaskUsesPerSecond".into(),
+        ConfigInputValue::Number(0.5),
+    );
+    raw.insert(
+        "conditionGainedRageRecently".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let configured = run(&build, &lines);
+    let out = configured.output();
+    assert_eq!(out.resource_generation.rage_per_second, 6.0);
+    assert_eq!(out.resource_generation.ally_rage_regen, 5.0);
+    assert_eq!(out.rage, 12.0);
+    assert_eq!(
+        out.rage_regen_recovery,
+        baseline.output().rage_regen_recovery
+    );
+
+    build.config.raw_inputs.values.insert(
+        "conditionRageOnHitFilledRage".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let full = run(&build, &lines);
+    assert_eq!(full.output().rage, 30.0);
+    build.config.raw_inputs.values.insert(
+        "conditionUsedGlorySkillPast20Seconds".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let raised = run(&build, &lines);
+    assert_eq!(raised.output().rage, 45.0);
+    assert!(raised.config().condition("HaveMaximumRage"));
+    assert!(
+        (raised.output().average_damage / full.output().average_damage - 1.45 / 1.30).abs() < 1e-6
+    );
+}
+
+#[test]
+fn resource_generation_power_charge_transition_and_expected_rates() {
+    // Redflare Conduit, UniquePowerChargeOnHit1 and
+    // shocked_for_4_seconds_on_reaching_maximum_power_charges.
+    // The periodic gain is independent of the hit source.
+    let lines = [
+        "20% chance to gain a Power Charge on Hit",
+        "Lose all Power Charges on reaching maximum Power Charges",
+        "Shocks you when you reach maximum Power Charges",
+        "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
+        "Gain an additional Charge when you gain a Charge",
+        "+1 to Minimum Power Charges",
+    ];
+    let mut build = fixture("FireballPlayer", "", 1);
+    build
+        .config
+        .raw_inputs
+        .values
+        .insert("usePowerCharges".into(), ConfigInputValue::Bool(true));
+    build.config.raw_inputs.values.insert(
+        "powerChargeHitsPerSecond".into(),
+        ConfigInputValue::Number(5.0),
+    );
+    build.config.raw_inputs.values.insert(
+        "conditionNoPowerChargeLossRecently".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let steady = run(&build, &lines);
+    assert_eq!(steady.output().charge_power_current, 3.0);
+    assert_eq!(
+        steady
+            .output()
+            .resource_generation
+            .power_charge_on_hit_chance,
+        20.0
+    );
+    assert_eq!(
+        steady.output().resource_generation.charge_per_second[0],
+        4.0
+    );
+    assert!(!steady.config().condition("Shocked"));
+
+    for (seconds, count, rate, shocked) in [
+        (0.0, 1.0, 2.0, true),
+        (2.0, 3.0, 2.0, true),
+        (4.0, 3.0, 4.0, false),
+    ] {
+        build.config.raw_inputs.values.insert(
+            "powerChargeMaximumElapsedSeconds".into(),
+            ConfigInputValue::Number(seconds),
+        );
+        let session = run(&build, &lines);
+        assert_eq!(session.output().charge_power_current, count, "{seconds}");
+        assert_eq!(
+            session.output().resource_generation.charge_per_second[0],
+            rate,
+            "{seconds}"
+        );
+        assert_eq!(session.config().condition("Shocked"), shocked, "{seconds}");
+        let damage_taken = pobr_build::display_value(session.output(), "PhysicalTakenHitMult");
+        let normal = pobr_build::display_value(steady.output(), "PhysicalTakenHitMult");
+        assert!((damage_taken / normal - if shocked { 1.20 } else { 1.0 }).abs() < 1e-8);
+    }
+
+    // Self-Shock duration and magnitude modifiers scale Redflare Conduit's
+    // 4-second window (2 seconds with 50% reduced duration, +12% taken with
+    // 40% reduced Shock effect). Immunity prevents the Shock altogether.
+    let mut scaled_lines = lines.to_vec();
+    scaled_lines.push("50% reduced Shock Duration on you");
+    scaled_lines.push("40% reduced effect of Shock on you");
+    for (seconds, shocked, mult) in [(1.5, true, 1.12), (2.0, false, 1.0)] {
+        build.config.raw_inputs.values.insert(
+            "powerChargeMaximumElapsedSeconds".into(),
+            ConfigInputValue::Number(seconds),
+        );
+        let session = run(&build, &scaled_lines);
+        assert_eq!(session.config().condition("Shocked"), shocked, "{seconds}");
+        let damage_taken = pobr_build::display_value(session.output(), "PhysicalTakenHitMult");
+        let normal = pobr_build::display_value(steady.output(), "PhysicalTakenHitMult");
+        assert!((damage_taken / normal - mult).abs() < 1e-8);
+    }
+    build.config.raw_inputs.values.insert(
+        "powerChargeMaximumElapsedSeconds".into(),
+        ConfigInputValue::Number(0.0),
+    );
+    let mut immune_lines = lines.to_vec();
+    immune_lines.push("Immune to Shock");
+    let immune = run(&build, &immune_lines);
+    assert!(!immune.config().condition("Shocked"));
+
+    // Stats chance_to_gain_1_more_frenzy_charge_% and
+    // chance_to_gain_1_more_charge_% (1..99% and 100% branches).
+    build.config.raw_inputs.values.insert(
+        "frenzyChargeGainsPerSecond".into(),
+        ConfigInputValue::Number(2.0),
+    );
+    for (line, rate) in [
+        (
+            "15% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge",
+            2.3,
+        ),
+        (
+            "25% chance when you gain a Charge to gain an additional Charge",
+            2.5,
+        ),
+        (
+            "50% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge",
+            3.0,
+        ),
+        (
+            "50% chance when you gain a [Charges|Frenzy Charge] to gain an additional [Charges|Frenzy Charge]",
+            3.0,
+        ),
+    ] {
+        assert_eq!(
+            run(&build, &[line])
+                .output()
+                .resource_generation
+                .charge_per_second[1],
+            rate
+        );
+    }
+}
+
+#[test]
+fn resource_generation_darkness_and_retained_stacks_from_game_passives() {
+    // Dark Fortune (63282) renders base_darkness_regeneration_per_minute / 60.
+    // Soul Collector (29307) and Reaper's Touch (12799) specify Power-based gains.
+    let mut build = fixture("FireballPlayer", "63282,29307,12799", 1);
+    build
+        .config
+        .raw_inputs
+        .values
+        .insert("killstreakStacks".into(), ConfigInputValue::Number(60.0));
+    build
+        .config
+        .raw_inputs
+        .values
+        .insert("reapersTouchStacks".into(), ConfigInputValue::Number(4.0));
+    let session = run(&build, &[]);
+    let stats = &session.output().resource_generation;
+    assert_eq!(stats.darkness_regen, 3.0);
+    assert_eq!(session.output().maximum_nightguard, None);
+    assert_eq!(stats.killstreak, 60);
+    assert_eq!(stats.reapers_touch, 4);
+    // Synthetic thresholds exercise the KillstreakThresholds contract without
+    // copying milestone rewards from the unpublished owner package.
+    assert_eq!(
+        stats
+            .reached_killstreak_rewards(&[(20, "stat"), (60, "buff"), (61, "later")])
+            .copied()
+            .collect::<Vec<_>>(),
+        ["stat", "buff"]
+    );
+    build.tree.allocated_nodes.clear();
+    let no_source = run(&build, &[]);
+    assert_eq!(no_source.output().resource_generation.darkness_regen, 0.0);
+    assert_eq!(no_source.output().resource_generation.killstreak, 0);
+    assert_eq!(no_source.output().resource_generation.reapers_touch, 0);
+}
+
+#[test]
+fn resource_generation_recent_rage_supports_only_allies_in_presence() {
+    // PassiveSkills ally Rage regeneration uses the owner's recent gain,
+    // but the recipient's own stated Rage (1% more attack damage per Rage).
+    let mut build = fixture("RaiseZombiePlayer", "", 1);
+    let lines =
+        ["Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently"];
+    build.config.raw_inputs.values.insert(
+        "multiplierMinionRage".into(),
+        ConfigInputValue::Number(12.0),
+    );
+    let inactive = run(&build, &lines);
+    let baseline = inactive.output().minions[0].dps;
+    assert!(baseline > 0.0);
+
+    build.config.raw_inputs.values.insert(
+        "conditionGainedRageRecently".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let active = run(&build, &lines);
+    assert!((active.output().minions[0].dps / baseline - 1.12).abs() < 1e-8);
+    assert_eq!(active.output().rage, 0.0);
+
+    build
+        .config
+        .multipliers
+        .insert("MinionPresenceCount".into(), 0.0);
+    assert_eq!(run(&build, &lines).output().minions[0].dps, baseline);
+}

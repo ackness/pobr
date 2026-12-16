@@ -551,6 +551,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("BannerLinger", Cat::SkillMechanics, Vt::TimeSeconds),
         computed("BannerExpiryGlory", Cat::SkillMechanics, Vt::Number),
         computed("ValourPerGloryUse", Cat::SkillMechanics, Vt::Number),
+        computed("GloryPerTwoSeconds", Cat::SkillMechanics, Vt::Number),
         computed("GloryPerWarcry", Cat::SkillMechanics, Vt::Number),
         computed(
             "GloryPerSecondAfterLifeFlask",
@@ -938,6 +939,14 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
             },
         ));
     }
+    for (id, _) in pobr_calc::calc::resource_generation::STATS {
+        let value_type = if id.ends_with("Chance") {
+            Vt::Percent
+        } else {
+            Vt::Number
+        };
+        catalog.push(computed(id, Cat::Resource, value_type));
+    }
     for (id, _) in pobr_calc::calc::utility::GLOBAL_STATS {
         catalog.push(computed(
             id,
@@ -1066,6 +1075,9 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         return value;
     }
     if let Some(value) = output.charge_generation.value(id) {
+        return value;
+    }
+    if let Some(value) = output.resource_generation.value(id) {
         return value;
     }
     if let Some(value) = output.utility_stats.get(id) {
@@ -1411,6 +1423,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "BannerLinger" => output.action_effects.banner_linger,
         "BannerExpiryGlory" => output.action_effects.banner_expiry_glory,
         "ValourPerGloryUse" => output.action_effects.valour_per_glory_use,
+        "GloryPerTwoSeconds" => output.action_effects.glory_per_two_seconds,
         "GloryPerWarcry" => output.action_effects.glory_per_warcry,
         "GloryPerSecondAfterLifeFlask" => output.action_effects.glory_per_second_after_life_flask,
         "GloryPerBoostedSkill" => output.action_effects.glory_per_boosted_skill,

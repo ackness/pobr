@@ -52,6 +52,7 @@ pub mod rage;
 pub mod rain;
 pub mod recovery;
 pub mod remnant_pickup;
+pub mod resource_generation;
 pub mod scaled_damage;
 pub mod session;
 pub mod setup_env;

@@ -972,6 +972,15 @@ Implicits: 1
             "UtilityManaFromLifeFlaskPercent" => {
                 "Recover Mana equal to 16% of Life Flask's Recovery Amount when used"
             }
+            "LosePowerChargesAtMaximum" => {
+                "Lose all Power Charges on reaching maximum Power Charges"
+            }
+            "ShockAtMaximumPowerChargesDuration" => {
+                "Shocks you when you reach maximum Power Charges"
+            }
+            "InvocationPausesEnergy" => {
+                "Invocation Skills cannot gain Energy while Triggering Spells"
+            }
             _ => panic!("new registered reader {name} needs an off/on fixture"),
         };
         for active in [false, true] {
@@ -1053,6 +1062,13 @@ Implicits: 0
                         } else {
                             String::new()
                         }
+                    } else if option == "powerChargeMaximumElapsedSeconds" {
+                        // Float elapsed seconds: absent when off, 0s when on.
+                        if active {
+                            r#"<Config><Input name="powerChargeMaximumElapsedSeconds" number="0"/></Config>"#.to_string()
+                        } else {
+                            String::new()
+                        }
                     } else if option == "multiplierMinionsInPresence" {
                         String::new()
                     } else {
@@ -1114,6 +1130,17 @@ Implicits: 0
 </Item><ItemSet id="1"><Slot name="Flask 1" itemId="1" active="true"/></ItemSet></Items>
 {config}</PathOfBuilding2>"#
                 ))
+                .unwrap()
+            } else if name == "InvocationPausesEnergy" && active {
+                parse_build(
+                    r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true" mainActiveSkill="2">
+<Gem skillId="MetaElementalInvocationPlayer" level="20" enabled="true"/>
+<Gem skillId="FireballPlayer" level="20" enabled="true"/>
+</Skill></Skills>
+</PathOfBuilding2>"#,
+                )
                 .unwrap()
             } else {
                 parse_build(&format!(
@@ -2598,14 +2625,9 @@ fn partially_parsed_extra_text_is_unparsed_and_applies_nothing() {
 
 #[test]
 fn unobserved_events_keep_their_text_and_are_never_no_effect() {
-    // Stats for charge gains, monster modifier theft and Shrine buffs
-    // describe an event, not the contents of the current snapshot.
+    // Stats for monster modifier theft, Shrine buffs and unmodelled triggers
+    // describe an event without a static model, not zero-effect text.
     let events = [
-        "Gain an additional Charge when you gain a Charge",
-        "20% chance to gain a Power Charge on Hit",
-        "Lose all Power Charges on reaching maximum Power Charges",
-        "Shocks you when you reach maximum Power Charges",
-        "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
         "On Killing a Rare monster, a random Linked Minion gains its Modifiers for 60 seconds",
         "When you kill a Rare monster, you gain its Modifiers for 60 seconds",
         "Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds",
@@ -2623,13 +2645,13 @@ fn unobserved_events_keep_their_text_and_are_never_no_effect() {
     }
     let build = parse_build(
         r#"<PathOfBuilding2><Build level="95" className="Shadow"/>
-<Tree activeSpec="1"><Spec nodes="12799,29307,31129,38263,5660" treeVersion="1_0"/></Tree>
+<Tree activeSpec="1"><Spec nodes="31129,38263,5660" treeVersion="1_0"/></Tree>
 </PathOfBuilding2>"#,
     )
     .unwrap();
     let d = diagnose(&build, data(), &DataOrchestratorOptions::default()).unwrap();
     let usage = pobr_build::usage::line_usage(&d, &build, data());
-    for (node, index) in [(12799, 0), (29307, 0), (31129, 0), (38263, 1), (5660, 0)] {
+    for (node, index) in [(31129, 0), (38263, 1), (5660, 0)] {
         let raw = &data().passive_nodes[&node].stats[index];
         let row = line(&usage, &format!("node.{node}"), raw);
         assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
@@ -2639,4 +2661,119 @@ fn unobserved_events_keep_their_text_and_are_never_no_effect() {
         line(&usage, "node.38263", heading).status,
         LineStatus::NoEffect
     );
+}
+
+#[test]
+fn resource_generation_lines_report_state_gates_and_conditions() {
+    let lines = [
+        "Gain an additional Charge when you gain a Charge",
+        "20% chance to gain a Power Charge on Hit",
+        "Lose all Power Charges on reaching maximum Power Charges",
+        "Shocks you when you reach maximum Power Charges",
+        "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
+        "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently",
+        "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds",
+        "Skills which require Glory generate 3 Glory every 2 seconds",
+        "Regenerate 3 Darkness per second",
+    ];
+    let off = ledger(data(), &[], &lines);
+    for text in [
+        "Gain an additional Charge when you gain a Charge",
+        "20% chance to gain a Power Charge on Hit",
+        "Regenerate 3 Darkness per second",
+    ] {
+        assert_eq!(
+            line(&off, "item.amulet.explicit", text).status,
+            LineStatus::Applied,
+            "{text}"
+        );
+    }
+    for (text, expected_config) in [
+        (
+            "Lose all Power Charges on reaching maximum Power Charges",
+            Some("powerChargeMaximumElapsedSeconds"),
+        ),
+        (
+            "Shocks you when you reach maximum Power Charges",
+            Some("powerChargeMaximumElapsedSeconds"),
+        ),
+        (
+            "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
+            None,
+        ),
+        (
+            "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently",
+            None,
+        ),
+        (
+            "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds",
+            None,
+        ),
+        (
+            "Skills which require Glory generate 3 Glory every 2 seconds",
+            None,
+        ),
+    ] {
+        let row = line(&off, "item.amulet.explicit", text);
+        assert_eq!(row.status, LineStatus::Inactive, "{text}: {row:?}");
+        if let Some(option) = expected_config {
+            assert_eq!(
+                row.modifiers[0]
+                    .read_gate
+                    .as_ref()
+                    .and_then(|gate| gate.config_option.as_deref()),
+                Some(option),
+                "{text}: {row:?}"
+            );
+        }
+    }
+    let configured_xml = format!(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec nodes="20686"/></Tree>
+<Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1"><Gem skillId="WarBannerReservationPlayer" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Test Beads
+Gold Amulet
+Implicits: 0
+{}
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+<Config>
+<Input name="powerChargeMaximumElapsedSeconds" number="0"/>
+<Input name="conditionNoPowerChargeLossRecently" boolean="true"/>
+<Input name="conditionGainedRageRecently" boolean="true"/>
+<Input name="conditionUsedGlorySkillPast20Seconds" boolean="true"/>
+</Config>
+</PathOfBuilding2>"#,
+        lines.join("\n")
+    );
+    let configured = parse_build(&configured_xml).expect("parse configured build");
+    let configured_diag =
+        diagnose(&configured, data(), &DataOrchestratorOptions::default()).expect("diagnose");
+    let on = pobr_build::usage::line_usage(&configured_diag, &configured, data());
+    for text in [
+        "Lose all Power Charges on reaching maximum Power Charges",
+        "Shocks you when you reach maximum Power Charges",
+        "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
+        "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently",
+        "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds",
+        "Skills which require Glory generate 3 Glory every 2 seconds",
+    ] {
+        let row = line(&on, "item.amulet.explicit", text);
+        assert_eq!(row.status, LineStatus::Applied, "{text}: {row:?}");
+    }
+    // Reaper's Touch (12799) and Soul Collector (29307) are now applied stack sources.
+    let shadow = parse_build(
+        r#"<PathOfBuilding2><Build level="95" className="Shadow"/>
+<Tree activeSpec="1"><Spec nodes="12799,29307" treeVersion="1_0"/></Tree>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let d = diagnose(&shadow, data(), &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &shadow, data());
+    for node in [12799, 29307] {
+        let raw = &data().passive_nodes[&node].stats[0];
+        let row = line(&usage, &format!("node.{node}"), raw);
+        assert_eq!(row.status, LineStatus::Applied, "{node}: {row:?}");
+    }
 }

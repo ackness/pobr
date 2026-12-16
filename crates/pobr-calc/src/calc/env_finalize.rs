@@ -81,6 +81,7 @@ pub fn env_finalize(env: &mut Env) {
     // modifiers to its effect have reached that side.
     super::blind::apply_blind(env);
     super::consecrated_ground::apply(&mut env.player.mod_db, &mut env.cfg);
+    super::resource_generation::apply_power_charge_shock(env);
     super::player_debuffs::apply(env);
     super::armour_break::apply_armour_break(env);
     super::armour_break::apply_fully_broken_effect(env);

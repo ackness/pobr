@@ -563,6 +563,30 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: None,
         },
     ),
+    // `calc::resource_generation`: maximum-Power-Charge transition effects need
+    // the configured time since reaching maximum.
+    (
+        "LosePowerChargesAtMaximum",
+        ReadGate {
+            state: Cow::Borrowed("the time since reaching maximum Power Charges is configured"),
+            config_option: Some(Cow::Borrowed("powerChargeMaximumElapsedSeconds")),
+        },
+    ),
+    (
+        "ShockAtMaximumPowerChargesDuration",
+        ReadGate {
+            state: Cow::Borrowed("the time since reaching maximum Power Charges is configured"),
+            config_option: Some(Cow::Borrowed("powerChargeMaximumElapsedSeconds")),
+        },
+    ),
+    // `calc::energy::apply_energy_trigger`: Ritual Cadence pause applies only to Invocations.
+    (
+        "InvocationPausesEnergy",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill is triggered by an Invocation"),
+            config_option: None,
+        },
+    ),
 ];
 
 pub(crate) fn read_under_a_state(name: &str) -> Option<ReadGate> {

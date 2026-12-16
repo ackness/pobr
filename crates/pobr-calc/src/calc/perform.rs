@@ -395,6 +395,7 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     env.player.output = OutputTable::from(&output);
     super::utility::calculate(env);
     super::charge_generation::calculate(env);
+    super::resource_generation::calculate(env);
     super::combo::calculate(env);
     super::player_debuffs::calculate_views(env);
     super::totem::calculate(env);
@@ -1099,6 +1100,7 @@ fn perform_minions(env: &mut Env) {
         }
         apply_extra_auras(minion, &mut minion_cfg, env, in_presence);
         if in_presence && env.cfg.mode_buffs {
+            super::resource_generation::apply_ally_rage_regen(env, &mut minion.mod_db);
             // This Presence modifier grants flat Armour from the item, with
             // the recipient's own Armour modifiers applied in its defence pass.
             let grants = env

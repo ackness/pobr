@@ -32,6 +32,7 @@ pub struct ActionEffects {
     pub valour_per_glory_use: f64,
     pub glory_per_warcry: f64,
     pub glory_per_second_after_life_flask: f64,
+    pub glory_per_two_seconds: f64,
     pub glory_per_boosted_skill: f64,
     pub glory_per_kill: f64,
     pub glory_per_rare_or_unique_interval: f64,
@@ -120,9 +121,12 @@ pub(super) fn calculate(env: &mut Env) {
     // Let the skill and history tags account for an inactive belt even
     // when the selected skill does not use Glory.
     let after_life_flask = base("GloryPerSecondAfterLifeFlask");
+    let periodic_glory = base("GloryPerTwoSeconds");
     if glory > 0.0 {
         let generation = factor("GloryGeneration");
         effects.glory_generation_modifier = super::round((generation - 1.0) * 100.0);
+        // skill_glory_gain_per_2_seconds is a fixed interval for Glory skills.
+        effects.glory_per_two_seconds = super::round(periodic_glory * generation);
         effects.glory_per_warcry = super::round(base("GloryPerWarcry") * generation);
         effects.glory_per_kill = super::round(base("GloryPerKill") * generation);
         effects.glory_per_rare_or_unique_interval =

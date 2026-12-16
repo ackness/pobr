@@ -2486,6 +2486,12 @@
   {
     "category": "SkillMechanics",
     "higher_is_better": true,
+    "id": "GloryPerTwoSeconds",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
     "id": "GloryPerWarcry",
     "value_type": "Number"
   },
@@ -3789,6 +3795,78 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "DynamismAllyChargeEventRate",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "RageOnIgniteHit",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "RageOnLifeFlaskUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "EventRagePerSecond",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "MaxRageOnHitChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "AllyRageRegen",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "PowerChargeOnHitChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "PowerChargesGeneratedPerSecond",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "FrenzyChargesGeneratedPerSecond",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "EnduranceChargesGeneratedPerSecond",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "DarknessRegen",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "Killstreak",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "ReapersTouch",
     "value_type": "Number"
   },
   {

@@ -78,6 +78,8 @@ define_pass_registry! {
         // `calc::ailment_apply`: Chill and Shock on the enemy.
         EnemyChilled => "EnemyChilled",
         EnemyShocked => "EnemyShocked",
+        // Redflare Conduit after an explicitly timed maximum-charge transition.
+        Shocked => "Shocked",
         // `calc::buff_pass`: curses and marks on the enemy.
         EnemyCursed => "EnemyCursed",
         EnemyMarked => "EnemyMarked",

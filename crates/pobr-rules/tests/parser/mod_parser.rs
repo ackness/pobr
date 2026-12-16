@@ -3472,8 +3472,23 @@ fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
         vec![ModTag::condition("UsingMartialWeapon", false)]
     );
 
+    let periodic_glory =
+        parse_mod("Skills which require Glory generate 1 Glory every 2 seconds").unwrap();
+    assert!(periodic_glory.is_complete());
+    assert_eq!(periodic_glory.mods.len(), 1);
+    assert_eq!(periodic_glory.mods[0].name.as_str(), "GloryPerTwoSeconds");
+    assert_eq!(periodic_glory.mods[0].mod_type, ModType::Base);
+    assert_eq!(periodic_glory.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(
+        periodic_glory.mods[0].tags,
+        vec![ModTag::SkillTypes(
+            crate::support::test_skill_type_table()
+                .from_name("CanGainGlory")
+                .unwrap()
+        )]
+    );
+
     for no_op_line in [
-        "Skills which require Glory generate 1 Glory every 2 seconds",
         "5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
         "Gain an additional Weapon Set",
         "Enables a set of passives associated with the selected Skill",
