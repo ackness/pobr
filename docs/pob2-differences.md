@@ -22,7 +22,7 @@
 - 技能类型名表来自 `base/active_skill_types.json`（`ActiveSkillType` 行序，PoB2 `SkillType.<Id>` = 行号 + 1），引擎不再内嵌副本；基础最大怒气来自 `base/game_constants.json` 的 `base_maximum_rage`。珠宝范围读数据包的 `base/jewel_radii.json`，由 `tools/pobr-pack` 直接从 `PassiveJewelRadii` 与 `GameConstants.PassiveTreeJewelDistanceMultiplier` 投影生成（仅在 `rules/policies/jewel-radii.json` 保留显示颜色与圆环选择），已退出 `compat_seed` 重放；珠宝槽位 `overlay/passive_jewel_slots.json` 由 `tools/pobr-pack` 直接从 `PassiveJewelSlots` 与 `PassiveSkills` 投影生成，已退出 `rules/engine/` 0.5.5.5 冻结快照。引擎仍保留的表及理由见 `crates/pobr-data/tests/no_embedded_data.rs`。
 - `base/monster_resistances.json` 连接 `MonsterVarieties → MonsterTypes → MonsterResistances`，取普通稀有度的 `Fire1/Cold1/Lightning1/Chaos1`，合并链接并保留负弱点，供召唤生物基础抗性使用。
 - `overlay/catalysts.json` 与 `base/unarmed_data.json` 由 `tools/pobr-pack` 直接从客户端事实生成：前者连接 `AlternateQualityTypes`、`ModEffectStats`、`BaseItemTypes` 与 `Tags`（仅在 `rules/policies/catalysts.json` 保留历史 PoB XML 序号 1..13，并交叉校验 `ItemClass=Jewel` 的 Refined 催化剂），后者连接 `Characters` 与 `Metadata/Characters/Character.ot` 的 `unarmed_base_critical_strike_chance`（仅在 `rules/policies/unarmed-data.json` 保留历史 `Scion` 导入回退），已退出 `rules/engine/` 0.5.5.5 冻结快照。
-- `item_granted_skills.json`、`boss_poise_thresholds.json` 和 `totem_varieties.json` 的版本 overlay 已有目标事实 producer；PoBR 保留筛选和解释责任。授予技能只迁可证字段，`ItemInherentSkills.IsWeapon` 按固定社区政策解释为 NoReservation，字段命名与官方语义未独立认证；Boss 选择仍是显式模型（[授予技能契约](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/docs/ordinary-item-grants.md)）。
+- `overlay/item_granted_skills.json`、`boss_poise_thresholds.json` 和 `totem_varieties.json` 均由 `tools/pobr-pack` 直接从目标事实生成：其中 `overlay/item_granted_skills.json` 从 `ItemInherentSkills.NoReservation` 生成免保留基底，并经 `ModGrantedSkills` → `SkillGems` → `GemEffects` → `GrantedEffects` 解析策展传奇变体（仅在 `rules/policies/item-granted-skills.json` 保留客户端无表可查的传奇名/基底与旧导出别名），已退出 `rules/engine/` 0.5.5.5 冻结快照；Boss 选择仍是显式模型（[授予技能契约](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/docs/ordinary-item-grants.md)）。
 - `overlay/mod_scalability.json` 由 `tools/pobr-pack` 直接从 `Stats.IsScalable` 与 `stat_descriptions.csd` 投影生成（用于催化剂词条反推与 tier 展示），已退出 `compat_seed` 冻结透传。
 
 ### 冻结输入与退出顺序
@@ -51,8 +51,7 @@
 | 9 | `overlay/minions.json`、`overlay/spectres.json` 的目录成员、effect→variety aliases、限制与装备关系（重放） | 召唤生物与灵体的选择 | RePoE：需要独立依据；目录身份不能仅由 monster hash 反推，actor 数值已迁源 |
 | 10 | `overlay/uniques.json`（冻结） | 传奇的词缀归属、roll 与变体；导入的物品原文不经它 | RePoE：保留兼容模板，实际刷新时按[已登记兼容来源](data-architecture.md#已登记兼容来源)处理；客户端只验证可证连接，完整 `unique_relations.json` 采用另议 |
 | 11 | `overlay/passive_jewels.json`（冻结；原 `base/jewel_radii.json` 已由 `tools/pobr-pack` 改从客户端 `PassiveJewelRadii` 与 `GameConstants.PassiveTreeJewelDistanceMultiplier` 生成并退出 `compat_seed` 重放） | 永恒珠宝与范围珠宝效果 | RePoE／`pobr-pack`：从客户端天赋与永恒珠宝表生成 |
-| 12 | 版本 overlay 的 `overlay/item_granted_skills.json`（冻结：0.5.5.5 快照，待迁入 `pobr-pack` 原生投影；原 `base/unarmed_data.json`、`overlay/catalysts.json` 与 `overlay/passive_jewel_slots.json` 已由 `tools/pobr-pack` 改从客户端事实生成并退出冻结） | 无：已迁出三项在当前 L2 回归下 0 数值变化（`passive_jewel_slots` 同时补齐 1.0 新增的 37 个珠宝槽位） | `pobr-pack`：将 `item_granted_skills`（`ItemInherentSkills` + `ModGrantedSkills`）接入原生投影 |
-| 13 | `overlay/trade_catalog.json`（冻结） | 无：只用于交易与打造界面 | RePoE／`pobr-pack`：从客户端 Mods／BaseItemTypes 与 crafting 事实生成（原 `overlay/trade_stat_map.json` 无生产消费者已移除） |
+| 12 | `overlay/trade_catalog.json`（冻结） | 无：只用于交易与打造界面 | RePoE／`pobr-pack`：从客户端 Mods／BaseItemTypes 与 crafting 事实生成（原 `overlay/trade_stat_map.json` 无生产消费者已移除） |
 
 不在清单里的输入：`data/overlay-common/local_mods.json` 与 `special_mods.json` 是 PoBR 入库的自有规则（v3 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，并与 `rules/common/` 同名文件保持逐字节一致），
 包含项目维护的兼容规则及独立游戏规则，不能统称为 PoB2 语义；`overlay/stat_id_map.json` 是从描述与现有 parser 派生的本地维护资料，
@@ -122,7 +121,7 @@ Bonestorm（“Channel to conjure a swarm of bone spikes in the air, then releas
 
 ### 不保留精魂的物品授予
 
-Lament / Portent / Absent Amulet 授予的技能不保留精魂（`ItemInherentSkills.IsWeapon` 按固定[社区解释政策](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/policies/item-grants/0.5.5.5-community-semantics-policy.json)映射为 `NoReservation`，官方字段语义未独立认证；三个基底列在 `overlay/item_granted_skills.json`）。PoB2 导入角色时把这个技能再列成一个普通宝石组并按宝石保留 30 / 60 / 100 精魂，所以这类构筑码自带的 `SpiritUnreserved` 常为负数，而游戏里保留量不可能超过精魂总量。
+Lament / Portent / Absent Amulet 授予的技能不保留精魂（`ItemInherentSkills.NoReservation`，在 0.5.5 社区 schema 中对应 `IsWeapon`；由 `tools/pobr-pack` 投影至 `overlay/item_granted_skills.json`）。PoB2 导入角色时把这个技能再列成一个普通宝石组并按宝石保留 30 / 60 / 100 精魂，所以这类构筑码自带的 `SpiritUnreserved` 常为负数，而游戏里保留量不可能超过精魂总量。
 
 PoBR 把“排在组首、等级与授予等级相同、无品质、未腐化”的那个普通组认作被授予的技能本身，不计保留，也按授予技能的需求降级（见[授予技能](mechanics/items.md#宝石等级品质与授予技能)）；其余同名宝石照常保留（`calc_orchestrator/granted_skills.rs`）。其他物品授予、需要保留精魂的技能也是这样认出的同一个技能，只保留一次；PoB2 的物品组和宝石组各保留一次（tuned 组 Gemling Legionnaire Frostbolt 与 Oracle Grim Pillars 胸甲授予的 Blink：PoB2 120，PoBR 60）。
 
