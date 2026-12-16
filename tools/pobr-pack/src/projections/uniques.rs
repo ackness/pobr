@@ -782,6 +782,7 @@ fn validate_policy(policy: &UniquesPolicy) -> Result<(), String> {
                 entry.name
             ),
         )?;
+        let mut seen_groups = BTreeSet::new();
         for pool in &entry.mod_pools {
             require(
                 !pool.groups.is_empty(),
@@ -790,6 +791,22 @@ fn validate_policy(policy: &UniquesPolicy) -> Result<(), String> {
                     entry.name
                 ),
             )?;
+            for &group in &pool.groups {
+                require(
+                    group > 0,
+                    &format!(
+                        "uniques: policy entry {:?} has non-positive pool group {group}",
+                        entry.name
+                    ),
+                )?;
+                require(
+                    seen_groups.insert(group),
+                    &format!(
+                        "uniques: policy entry {:?} has duplicate pool group {group}",
+                        entry.name
+                    ),
+                )?;
+            }
             match &pool.selector {
                 ModPoolSelector::SpawnWeightTag { tag } => {
                     require(
@@ -883,18 +900,40 @@ fn build_facts_catalog(tables: &Tables<'_>, supp: &Tables<'_>) -> Result<FactsCa
             stats.push((stat_id.clone(), min, max));
         }
         let mut spawn_weights = Vec::new();
-        if let (Some(sw_tags), Some(sw_vals)) = (
-            row.get("SpawnWeight_Tags").and_then(Value::as_array),
-            row.get("SpawnWeight_Values").and_then(Value::as_array),
-        ) {
-            for (tag_val, weight_val) in sw_tags.iter().zip(sw_vals.iter()) {
-                if let (Some(ti), Some(w)) = (
-                    tag_val.as_u64().and_then(|v| usize::try_from(v).ok()),
-                    weight_val.as_i64(),
-                ) && let Some(tid) = tag_ids.get(ti).filter(|s| !s.is_empty())
-                {
+        match (row.get("SpawnWeight_Tags"), row.get("SpawnWeight_Values")) {
+            (None, None) => {}
+            (Some(tags_val), Some(vals_val)) => {
+                let sw_tags = tags_val.as_array().ok_or_else(|| {
+                    format!("uniques: Mods/{row_idx}.SpawnWeight_Tags must be array")
+                })?;
+                let sw_vals = vals_val.as_array().ok_or_else(|| {
+                    format!("uniques: Mods/{row_idx}.SpawnWeight_Values must be array")
+                })?;
+                require(
+                    sw_tags.len() == sw_vals.len(),
+                    &format!(
+                        "uniques: Mods/{row_idx} SpawnWeight_Tags ({}) vs SpawnWeight_Values ({}) length mismatch",
+                        sw_tags.len(),
+                        sw_vals.len()
+                    ),
+                )?;
+                for (k, (tag_val, weight_val)) in sw_tags.iter().zip(sw_vals.iter()).enumerate() {
+                    let ti = req_usize(tag_val, &format!("Mods/{row_idx}.SpawnWeight_Tags[{k}]"))?;
+                    let tid = tag_ids.get(ti).filter(|s| !s.is_empty()).ok_or_else(|| {
+                        format!(
+                            "uniques: Mods/{row_idx}.SpawnWeight_Tags[{k}] -> invalid Tags/{ti}"
+                        )
+                    })?;
+                    let w = weight_val.as_i64().ok_or_else(|| {
+                        format!("uniques: Mods/{row_idx}.SpawnWeight_Values[{k}] must be i64")
+                    })?;
                     spawn_weights.push((tid.clone(), w));
                 }
+            }
+            _ => {
+                return Err(format!(
+                    "uniques: Mods/{row_idx} missing paired SpawnWeight_Tags / SpawnWeight_Values"
+                ));
             }
         }
         let idx = mods.len();
@@ -1988,6 +2027,75 @@ mod tests {
         )
         .expect_err("must reject Lesser count 1 != mod max 2");
         assert!(err.contains("count mismatch"), "{err}");
+        let _ = std::fs::remove_dir_all(legacy_path.parent().unwrap());
+    }
+
+    #[test]
+    fn rejects_invalid_pool_groups_and_malformed_spawn_weights() {
+        for (bad_groups, expected) in [
+            (json!([0, 1]), "non-positive pool group"),
+            (json!([1, 1]), "duplicate pool group"),
+        ] {
+            let policy = json!({
+                "schema": POLICY_SCHEMA,
+                "statement": "test",
+                "item_class_to_type": {"Jewel": "jewel"},
+                "entries": [{
+                    "name": "Heart of the Well",
+                    "base_item_id": DIAMOND_BASE_ID,
+                    "mod_pools": [{
+                        "selector": {"kind": "spawn_weight_tag", "tag": "heart_unique_jewel_prefix"},
+                        "groups": bad_groups,
+                        "desecrated": true
+                    }]
+                }]
+            });
+            let (legacy_path, policy_path, mut facts, supp, descriptions, radii_bytes, jt_bytes) =
+                synthetic_inputs(policy);
+            let err = project(
+                &legacy_path,
+                &policy_path,
+                &mut facts,
+                &supp,
+                &descriptions,
+                &radii_bytes,
+                Some(&jt_bytes),
+            )
+            .expect_err("must reject invalid pool.groups");
+            assert!(err.contains(expected), "{err}");
+            let _ = std::fs::remove_dir_all(legacy_path.parent().unwrap());
+        }
+
+        let valid_policy = json!({
+            "schema": POLICY_SCHEMA,
+            "statement": "test",
+            "item_class_to_type": {"Jewel": "jewel"},
+            "entries": [{
+                "name": "Heart of the Well",
+                "base_item_id": DIAMOND_BASE_ID,
+                "mod_pools": [{
+                    "selector": {"kind": "spawn_weight_tag", "tag": "heart_unique_jewel_prefix"},
+                    "groups": [1, 2],
+                    "desecrated": true
+                }]
+            }]
+        });
+        let (legacy_path, policy_path, mut facts, supp, descriptions, radii_bytes, jt_bytes) =
+            synthetic_inputs(valid_policy);
+        // Corrupt SpawnWeight_Tags vs SpawnWeight_Values length on a Mod row.
+        facts.documents.get_mut("tables/Mods.json").unwrap()["rows"][9]["values"]["SpawnWeight_Values"] =
+            json!([100, 200]);
+        let err = project(
+            &legacy_path,
+            &policy_path,
+            &mut facts,
+            &supp,
+            &descriptions,
+            &radii_bytes,
+            Some(&jt_bytes),
+        )
+        .expect_err("must reject SpawnWeight length mismatch");
+        assert!(err.contains("length mismatch"), "{err}");
         let _ = std::fs::remove_dir_all(legacy_path.parent().unwrap());
     }
 }

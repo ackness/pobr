@@ -465,38 +465,62 @@ impl<'a> Renderer<'a> {
                 return Err("ambiguous default CSD language".into());
             };
             let branches = group["branches"].as_array().ok_or("missing CSD branches")?;
-            let mut selected = None;
-            for branch in branches {
-                let restrictions = branch["restrictions_raw"]
-                    .as_array()
-                    .ok_or("missing CSD restrictions")?;
-                if restrictions
-                    .iter()
-                    .all(|r| r == "gem_quality" || r == "table_only")
-                    && !restrictions.is_empty()
-                {
-                    continue;
+            let select_branch = |vals: &[i64]| -> Result<Option<(usize, &Value)>, String> {
+                for (branch_idx, branch) in branches.iter().enumerate() {
+                    let restrictions = branch["restrictions_raw"]
+                        .as_array()
+                        .ok_or("missing CSD restrictions")?;
+                    if restrictions
+                        .iter()
+                        .all(|r| r == "gem_quality" || r == "table_only")
+                        && !restrictions.is_empty()
+                    {
+                        continue;
+                    }
+                    if !restrictions.is_empty() {
+                        return Err(format!("unsupported CSD restrictions for {id}"));
+                    }
+                    let conditions = branch["condition_tokens_raw"]
+                        .as_array()
+                        .ok_or("missing CSD conditions")?;
+                    if conditions.len() != vals.len() {
+                        return Err("CSD condition cardinality mismatch".into());
+                    }
+                    let matches = conditions
+                        .iter()
+                        .zip(vals)
+                        .map(|(c, v)| condition(c.as_str().ok_or("invalid CSD condition")?, *v))
+                        .collect::<Result<Vec<_>, String>>()?;
+                    if matches.iter().all(|x| *x) {
+                        return Ok(Some((branch_idx, branch)));
+                    }
                 }
-                if !restrictions.is_empty() {
-                    return Err(format!("unsupported CSD restrictions for {id}"));
-                }
-                let conditions = branch["condition_tokens_raw"]
-                    .as_array()
-                    .ok_or("missing CSD conditions")?;
-                if conditions.len() != raw_mins.len() {
-                    return Err("CSD condition cardinality mismatch".into());
-                }
-                let matches = conditions
-                    .iter()
-                    .zip(&raw_mins)
-                    .map(|(c, v)| condition(c.as_str().ok_or("invalid CSD condition")?, *v))
-                    .collect::<Result<Vec<_>, String>>()?;
-                if matches.iter().all(|x| *x) {
-                    selected = Some(branch);
-                    break;
+                Ok(None)
+            };
+            let (min_idx, branch) =
+                select_branch(&raw_mins)?.ok_or_else(|| format!("no CSD branch for {id}"))?;
+            if raw_mins != raw_maxs {
+                let (max_idx, max_branch) = select_branch(&raw_maxs)?
+                    .ok_or_else(|| format!("no CSD branch for {id} max endpoint"))?;
+                if min_idx != max_idx {
+                    let min_tmpl = branch["template_raw"]
+                        .as_str()
+                        .ok_or("missing CSD template")?;
+                    let max_tmpl = max_branch["template_raw"]
+                        .as_str()
+                        .ok_or("missing CSD template")?;
+                    let min_slots = placeholder_indices(min_tmpl)?;
+                    let max_slots = placeholder_indices(max_tmpl)?;
+                    if branch["quantifiers_lexical"] != max_branch["quantifiers_lexical"]
+                        || min_slots.is_empty()
+                        || min_slots != max_slots
+                    {
+                        return Err(format!(
+                            "CSD range spans incompatible branches for {id} ({min_idx} vs {max_idx})"
+                        ));
+                    }
                 }
             }
-            let branch = selected.ok_or_else(|| format!("no CSD branch for {id}"))?;
             if branch["restrictions_raw"]
                 .as_array()
                 .is_none_or(|a| !a.is_empty())
@@ -509,6 +533,20 @@ impl<'a> Renderer<'a> {
             let handlers = branch["quantifiers_lexical"]
                 .as_array()
                 .ok_or("missing CSD handlers")?;
+            let mut handler_tokens = Vec::new();
+            for q in handlers {
+                handler_tokens.push(q["name_raw"].clone());
+                handler_tokens.extend(
+                    q["argument_tokens_raw"]
+                        .as_array()
+                        .ok_or("invalid CSD handler args")?
+                        .iter()
+                        .cloned(),
+                );
+            }
+            if branch["quantifier_tokens_raw"] != json!(handler_tokens) {
+                return Err("unaccounted CSD handler tokens".into());
+            }
             let (numeric, lookups) = split_handlers(handlers, raw_mins.len(), &self.lookups)?;
             if lookups.iter().any(Option::is_some) {
                 return Err(format!(
@@ -551,6 +589,15 @@ impl<'a> Renderer<'a> {
         }
         Ok(lines)
     }
+}
+
+fn placeholder_indices(text: &str) -> Result<Vec<usize>, String> {
+    let mut indices = Vec::new();
+    placeholders(text, |index, _| {
+        indices.push(index);
+        Ok(String::new())
+    })?;
+    Ok(indices)
 }
 
 fn format_range_slot(lo: &Number, hi: &Number, format: &str) -> Result<String, String> {
@@ -875,5 +922,86 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn render_ranges_checks_quantifier_tokens_and_rejects_incompatible_cross_branch_ranges() {
+        let scope = SCOPES[1];
+        let bad_tokens = json!({"files": {scope: {"path": scope, "records": [{
+            "kind": "description",
+            "ids": ["s_bad"],
+            "raw_slice_sha256": "00",
+            "groups": [{"language_origin": "implicit-default", "declared_language": null, "branches": [{
+                "condition_tokens_raw": ["#"],
+                "restrictions_raw": [],
+                "template_syntax_diagnostics": [],
+                "quantifiers_lexical": [{"name_raw": "negate", "argument_tokens_raw": ["1"]}],
+                "quantifier_tokens_raw": ["negate", "1", "extra"],
+                "template_raw": "{0}% reduced Light Radius"
+            }]}]
+        }]}}});
+        let err = Renderer::global(&bad_tokens)
+            .unwrap()
+            .render_ranges(&[("s_bad".into(), -30, -20)], false)
+            .expect_err("must reject unaccounted quantifier tokens");
+        assert!(err.contains("unaccounted CSD handler tokens"), "{err}");
+
+        let cross_branch = json!({"files": {scope: {"path": scope, "records": [
+            {
+                "kind": "description",
+                "ids": ["s_zero_incompat"],
+                "raw_slice_sha256": "01",
+                "groups": [{"language_origin": "implicit-default", "declared_language": null, "branches": [
+                    {
+                        "condition_tokens_raw": ["0"],
+                        "restrictions_raw": [],
+                        "template_syntax_diagnostics": [],
+                        "quantifiers_lexical": [],
+                        "quantifier_tokens_raw": [],
+                        "template_raw": "No Effect"
+                    },
+                    {
+                        "condition_tokens_raw": ["1|#"],
+                        "restrictions_raw": [],
+                        "template_syntax_diagnostics": [],
+                        "quantifiers_lexical": [],
+                        "quantifier_tokens_raw": [],
+                        "template_raw": "+{0} Effect"
+                    }
+                ]}]
+            },
+            {
+                "kind": "description",
+                "ids": ["local_charm_slots"],
+                "raw_slice_sha256": "02",
+                "groups": [{"language_origin": "implicit-default", "declared_language": null, "branches": [
+                    {
+                        "condition_tokens_raw": ["1"],
+                        "restrictions_raw": [],
+                        "template_syntax_diagnostics": [],
+                        "quantifiers_lexical": [],
+                        "quantifier_tokens_raw": [],
+                        "template_raw": "Has {0} [Charm] Slot"
+                    },
+                    {
+                        "condition_tokens_raw": ["2|#"],
+                        "restrictions_raw": [],
+                        "template_syntax_diagnostics": [],
+                        "quantifiers_lexical": [],
+                        "quantifier_tokens_raw": [],
+                        "template_raw": "Has {0} [Charm] Slots"
+                    }
+                ]}]
+            }
+        ]}}});
+        let r = Renderer::global(&cross_branch).unwrap();
+        let err = r
+            .render_ranges(&[("s_zero_incompat".into(), 0, 5)], false)
+            .expect_err("must reject 0..5 spanning placeholder-less branch and numeric branch");
+        assert!(err.contains("incompatible branches"), "{err}");
+        let lines = r
+            .render_ranges(&[("local_charm_slots".into(), 1, 3)], false)
+            .expect("singular/plural same-placeholder range stays allowed");
+        assert_eq!(lines, ["Has (1-3) Charm Slot"]);
     }
 }
