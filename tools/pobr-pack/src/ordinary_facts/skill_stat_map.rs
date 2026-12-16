@@ -32,14 +32,14 @@ pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
     pub policy_bytes: Vec<u8>,
     pub branch_bytes: Vec<u8>,
-    pub protected_parents: [PathBuf; 3],
+    pub protected_parents: [PathBuf; 2],
     pub receipt: Value,
 }
 
 pub(super) fn convert(
     input: &VerifiedFacts,
     args: &super::CodecArgs,
-    branch: &super::BranchCodecArgs,
+    branch_labels_bytes: &[u8],
     coverage: &mut Coverage,
 ) -> Result<Converted, String> {
     let pinned_policy = read_json(&args.policy, "skill-stat-map policy")?;
@@ -47,23 +47,20 @@ pub(super) fn convert(
         .map_err(|e| format!("skill-stat-map policy: {e}"))?;
     policy.validate()?;
     let source = read_json(&args.source, "skill-stat-map source")?;
-    let codec = read_json(&branch.path, "branch codec")?;
-    for (document, expected, name) in [
-        (&source.document, &policy.source, "map"),
-        (&codec.document, &policy.branch_codec, "branch codec"),
-    ] {
-        if document["_meta"] != expected.metadata {
-            return Err(format!(
-                "{name} metadata differs from policy legacy identity"
-            ));
-        }
+    if source.document["_meta"] != policy.source.metadata {
+        return Err("map metadata differs from policy legacy identity".into());
+    }
+    let codec_document = super::reader::strict_json(branch_labels_bytes)
+        .map_err(|e| format!("branch codec: {e}"))?;
+    if codec_document["_meta"]["schema"] != crate::schema_id::STAT_SET_LABELS {
+        return Err("branch codec schema differs from expected stat_set_labels/v1".into());
     }
     // Deserialize for original consumer shape compatibility only. Output always uses
     // the untouched bytes, including fields serde does not understand.
     let map: SkillStatMapDef = serde_json::from_value(source.document.clone())
         .map_err(|e| format!("skill-stat-map source: {e}"))?;
     let labels: StatSetLabelsDef =
-        serde_json::from_value(codec.document.clone()).map_err(|e| format!("branch codec: {e}"))?;
+        serde_json::from_value(codec_document.clone()).map_err(|e| format!("branch codec: {e}"))?;
     let mut index_keys = BTreeMap::new();
     let mut set_keys = BTreeSet::new();
     for (source_row, row) in labels.labels.iter().enumerate() {
@@ -149,12 +146,12 @@ pub(super) fn convert(
                                     label.set_id
                                 ),
                             )
-                            .observed("codec_record", codec.document["labels"][*codec_row].clone())
+                            .observed("codec_record", codec_document["labels"][*codec_row].clone())
                             .observed("target_owner", json!(owner)),
                         )?;
                     }
                     bound_count += usize::from(raw_owned);
-                    json!({"status":if raw_owned {"raw-owned"} else {"unresolved"},"codec_source_row":codec_row,"codec_record":codec.document["labels"][*codec_row],
+                    json!({"status":if raw_owned {"raw-owned"} else {"unresolved"},"codec_source_row":codec_row,"codec_record":codec_document["labels"][*codec_row],
                         "target_owner":owner,"target_effect_id":skill})
                 }
                 (None, None) => {
@@ -204,7 +201,7 @@ pub(super) fn convert(
                         .map(|&row| stat_set_codec::read_owner(&tables, row))
                         .transpose()?;
                     json!({"status":"unresolved","codec_present":codec_row.is_some(),"target_effect_present":effect_row.is_some(),
-                        "target_owner":owner,"codec_record":codec_row.map(|(row,_)|&codec.document["labels"][*row])})
+                        "target_owner":owner,"codec_record":codec_row.map(|(row,_)|&codec_document["labels"][*row])})
                 }
             };
             scopes.push(json!({"skill":skill,"set_index":set_index,"source_index_key":index,"binding":binding,"stats":records}));
@@ -315,23 +312,23 @@ pub(super) fn convert(
         "legacy_source":{"file":"overlay/skill_stat_map.json","bytes":source.bytes.len(),"sha256":sha256_hex(&source.bytes),
             "snapshot_version":policy.source.snapshot_version,"reference_path":policy.source.path,"metadata":policy.source.metadata,
             "status":"fixed community interpretation; not target game-number acquisition or gameplay-law certification"},
-        "branch_codec":{"file":"branch-codec.json","bytes":codec.bytes.len(),"sha256":sha256_hex(&codec.bytes),
-            "snapshot_version":policy.branch_codec.snapshot_version,"reference_path":policy.branch_codec.path,"metadata":policy.branch_codec.metadata,
-            "records":labels.labels.len(),"scope":"all codec keys validated; only map-used scope ownership certified; remaining archival records preserved without new membership claims"},
+        "branch_codec":{"file":"overlay/stat_set_labels.json","bytes":branch_labels_bytes.len(),"sha256":sha256_hex(branch_labels_bytes),
+            "metadata":codec_document["_meta"],
+            "records":labels.labels.len(),"scope":"all codec keys validated; projected from target facts + thin vendor index overrides"},
         "codec_policy":{"file":"codec-policy.json","bytes":pinned_policy.bytes.len(),"sha256":sha256_hex(&pinned_policy.bytes)},
         "target_identity":{"source_identity":input.manifest["source_identity"],"facts_manifest_sha256":sha256_hex(&input.manifest_bytes),
             "scope":"stat presence/absence and stable branch raw ownership only; no mechanic correctness or full runtime applicability"},
         "reference_occurrences":"target_owner.primary and additional are physical refs resolved to stable set IDs; additional array positions are zero-based ordered occurrences, including duplicates; export index comes only from codec_record",
         "compatibility_statement":policy.statement,
         "unconsumed_source":unmapped(input,&tables)?,
-        "preservation":"All map and branch codec bytes/meta/order/unknown/unsupported contents copied verbatim; no constructor evaluation, index inference, fallback, normalization, filtering, retargeting or diagnostic clearing",
+        "preservation":"All map bytes/meta/order/unknown/unsupported contents copied verbatim; no constructor evaluation, index inference, fallback, normalization, filtering, retargeting or diagnostic clearing",
         "pending":"source remains draft; target rule correctness, minion/tree/config/other prepared assets, complete package and ordinary BD/Web/accuracy/adoption remain separate"
     });
     Ok(Converted {
         overlay: BTreeMap::from([("skill_stat_map.json".into(), source.bytes)]),
         policy_bytes: pinned_policy.bytes,
-        branch_bytes: codec.bytes,
-        protected_parents: [source.parent, codec.parent, pinned_policy.parent],
+        branch_bytes: branch_labels_bytes.to_vec(),
+        protected_parents: [source.parent, pinned_policy.parent],
         receipt,
     })
 }

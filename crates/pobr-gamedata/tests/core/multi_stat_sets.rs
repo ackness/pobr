@@ -89,3 +89,64 @@ fn granted_effect_additional_stat_set_ids_align() {
         "AdditionalStatSets foreign key resolves to stable ids (column order preserved)"
     );
 }
+
+#[test]
+fn primal_strikes_keeps_thin_codec_index_and_acidic_concoction_uses_native_sets() {
+    let sets = game_data().skill_stat_sets().expect("load stat sets");
+
+    let primal = sets
+        .iter()
+        .find(|s| s.effect_id == "PrimalStrikesPlayer")
+        .expect("PrimalStrikesPlayer present");
+    let primal_by_id = |id: &str| {
+        primal
+            .sets
+            .iter()
+            .find(|s| s.set_id == id)
+            .unwrap_or_else(|| panic!("missing PrimalStrikes stat set {id}"))
+    };
+    assert_eq!(
+        primal_by_id("PrimalStrikesPlayer").vendor_set_index,
+        Some(1)
+    );
+    assert_eq!(
+        primal_by_id("PrimalStrikesPlayer").label.as_deref(),
+        Some("Normal Strikes")
+    );
+    assert_eq!(
+        primal_by_id("PrimalStrikesSecondPlayer").vendor_set_index,
+        None
+    );
+    assert_eq!(
+        primal_by_id("PrimalStrikesStagWavePlayer").vendor_set_index,
+        Some(2),
+        "thin PoB2 build-code index override preserves Spirits at index 2"
+    );
+    assert_eq!(
+        primal_by_id("PrimalStrikesFinalPlayer").vendor_set_index,
+        Some(3),
+        "thin PoB2 build-code index override preserves Final Strike at index 3"
+    );
+
+    let acidic = sets
+        .iter()
+        .find(|s| s.effect_id == "AcidicConcoctionPlayer")
+        .expect("AcidicConcoctionPlayer present");
+    let indexed: Vec<(u32, &str, Option<&str>)> = acidic
+        .sets
+        .iter()
+        .filter_map(|s| {
+            s.vendor_set_index
+                .map(|idx| (idx, s.set_id.as_str(), s.label.as_deref()))
+        })
+        .collect();
+    assert_eq!(
+        indexed,
+        vec![
+            (1, "AcidicConcoctionPlayer", Some("Flask")),
+            (2, "AcidicConcoctionCloudPlayer", Some("Gas Cloud")),
+            (3, "AcidicConcoctionCloudExplosionPlayer", Some("Explosion")),
+        ],
+        "1.0 multi-set skills are indexed natively from non-Hidden GrantedEffectLabels"
+    );
+}

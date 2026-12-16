@@ -1,7 +1,6 @@
-//! Explicit legacy codec provenance and target raw-membership exception decisions.
+//! Evergreen thin `vendor_set_index` override policy and shared legacy helpers.
 
-use crate::schema_id;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,84 +8,37 @@ use serde_json::Value;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Policy {
-    schema: String,
-    pub source: Source,
+    pub schema: String,
+    #[serde(default)]
+    pub index_overrides: BTreeMap<String, Vec<String>>,
     pub statement: String,
-    pub raw_ownership_exceptions: Vec<Exception>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Source {
-    pub snapshot_version: String,
-    pub path: String,
-    pub metadata: Value,
-}
-
-#[derive(Deserialize, Serialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Key {
-    pub skill: String,
-    pub set_id: String,
-    pub set_index: u32,
-}
-
-impl Key {
-    pub fn checked(&self) -> Result<(), String> {
-        if self.skill.is_empty() || self.set_id.is_empty() || self.set_index == 0 {
-            return Err(
-                "codec identity needs nonempty skill/set IDs and positive u32 index".into(),
-            );
-        }
-        Ok(())
-    }
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Exception {
-    pub key: Key,
-    pub reason: String,
 }
 
 impl Policy {
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != "pobr-ordinary-stat-set-codec-policy/v1" {
+        if self.schema != "pobr-ordinary-stat-set-codec-policy/v2" {
             return Err("unsupported stat-set codec policy schema".into());
         }
-        if self.source.snapshot_version.trim().is_empty()
-            || self.source.path.trim().is_empty()
-            || self.statement.trim().is_empty()
-        {
-            return Err("codec policy needs legacy version, source and statement".into());
+        if self.statement.trim().is_empty() {
+            return Err("codec policy needs non-empty statement".into());
         }
-        validate_metadata(&self.source.metadata)?;
-        if self.source.path
-            != format!(
-                "data/{}/overlay/stat_set_labels.json",
-                self.source.snapshot_version
-            )
-            || !self.source.metadata["regen_command"]
-                .as_str()
-                .is_some_and(|cmd| cmd.ends_with(&format!("--out {}", self.source.path)))
-        {
-            return Err(
-                "codec legacy version/path differs from original extraction metadata".into(),
-            );
-        }
-        let mut exceptions = BTreeSet::new();
-        for exception in &self.raw_ownership_exceptions {
-            exception.key.checked()?;
-            if exception.reason.trim().is_empty() || !exceptions.insert(&exception.key) {
-                return Err("duplicate codec exception or empty reason".into());
+        for (skill, set_ids) in &self.index_overrides {
+            if skill.trim().is_empty() || set_ids.is_empty() {
+                return Err(format!(
+                    "codec policy index_overrides entry for {skill:?} must be non-empty"
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            for set_id in set_ids {
+                if set_id.trim().is_empty() || !seen.insert(set_id.as_str()) {
+                    return Err(format!(
+                        "codec policy index_overrides for {skill:?} has empty or duplicate set_id {set_id:?}"
+                    ));
+                }
             }
         }
         Ok(())
     }
-}
-
-pub(super) fn validate_metadata(meta: &Value) -> Result<(), String> {
-    validate_extraction_metadata(meta, schema_id::STAT_SET_LABELS)
 }
 
 pub(in crate::ordinary_facts) fn validate_extraction_metadata(

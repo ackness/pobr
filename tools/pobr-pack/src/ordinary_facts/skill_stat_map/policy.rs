@@ -13,7 +13,6 @@ use super::super::stat_set_codec::policy::{hex, validate_extraction_metadata};
 pub(super) struct Policy {
     schema: String,
     pub source: Source,
-    pub branch_codec: Source,
     pub absent_target_stat_ids: Vec<String>,
     pub unbound_scopes: Vec<Unbound>,
     pub statement: String,
@@ -41,13 +40,11 @@ pub(super) struct Unbound {
 
 impl Policy {
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != "pobr-ordinary-skill-stat-map-policy/v1" {
+        if self.schema != "pobr-ordinary-skill-stat-map-policy/v2" {
             return Err("unsupported skill-stat-map policy schema".into());
         }
         self.source
             .validate("skill_stat_map.json", schema_id::SKILL_STAT_MAP)?;
-        self.branch_codec
-            .validate("stat_set_labels.json", schema_id::STAT_SET_LABELS)?;
         if self.statement.trim().is_empty() {
             return Err("empty compatibility statement".into());
         }

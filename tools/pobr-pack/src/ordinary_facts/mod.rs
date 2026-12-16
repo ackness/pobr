@@ -219,13 +219,10 @@ pub(crate) fn run_gem_quality(
 
 pub(crate) fn run_stat_set_codec(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
-    mode: AdapterMode,
+    policy_path: &Path,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&stat_set_codec::TABLES)?;
-    let mut coverage = Coverage::new(mode, "stat-set-codec");
-    let mut converted = stat_set_codec::convert(facts, codec, &mut coverage)?;
-    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
+    let converted = stat_set_codec::convert(facts, policy_path)?;
     let files = converted
         .overlay
         .into_iter()
@@ -233,8 +230,8 @@ pub(crate) fn run_stat_set_codec(
         .collect();
     Ok(DomainOutput {
         files,
-        issue_count,
-        issue_kinds,
+        issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 
@@ -307,12 +304,12 @@ pub(crate) fn run_monster_scaling(facts: &mut VerifiedFacts) -> Result<DomainOut
 pub(crate) fn run_skill_stat_map(
     facts: &mut VerifiedFacts,
     codec: &CodecArgs,
-    branch: &BranchCodecArgs,
+    branch_labels_bytes: &[u8],
     mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&skill_stat_map::TABLES)?;
     let mut coverage = Coverage::new(mode, "skill-stat-map");
-    let mut converted = skill_stat_map::convert(facts, codec, branch, &mut coverage)?;
+    let mut converted = skill_stat_map::convert(facts, codec, branch_labels_bytes, &mut coverage)?;
     let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay

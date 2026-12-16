@@ -414,13 +414,12 @@ pub struct StatSetDef {
     /// as a fallback during loading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// 1-based index in PoB2's exported statSets list (vendor template's
-    /// `#set` ordering, the same index semantics as `<Gem statSetIndex>`).
-    /// The vendor template curates and skips some sets (e.g.
-    /// IceNovaPlayerOnFrostbolt), so this doesn't necessarily line up with
-    /// the `sets` array's index. Sourced from the compatibility overlay;
-    /// `None` means vendor didn't export this set (it can't be
-    /// selected by statSetIndex).
+    /// 1-based selectable stat-set index (same semantics as `<Gem statSetIndex>`).
+    /// Projected from target client facts (`StatSet` + non-`Hidden` labeled
+    /// `AdditionalStatSets`, skipping `Hidden` auxiliary sets like
+    /// `IceNovaPlayerOnFrostbolt`) with thin historical PoB2 index overrides in
+    /// `rules/policies/stat-set-codec.json`. `None` means the set is hidden/not
+    /// selectable via `statSetIndex`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vendor_set_index: Option<u32>,
     /// The stat-set's base effectiveness (`BaseEffectiveness`, kept for
@@ -735,26 +734,27 @@ pub struct GemEffectsDef {
 
 // statSet label sidecar (`overlay/stat_set_labels.json`)
 
-/// A single statSet's vendor export index plus label text (a single entry of
+/// A single statSet's 1-based selection index plus label text (a single entry of
 /// `overlay/stat_set_labels.json`).
 ///
-/// Sourced by joining the vendor `Export/Skills/*.txt` templates
-/// (`#skill`/`#set` lines → export order and set id) with vendor
-/// `Data/Skills/*.lua` (`statSets[i].label` text); PoB2-derived compatibility
-/// data shipped in the RePoE owner package. Native labels
-/// from `GrantedEffectLabels` take precedence during loading.
+/// Projected by `tools/pobr-pack` from target client facts (`GrantedEffects`,
+/// `GrantedEffectStatSets`, `GrantedEffectLabels`, `ActiveSkills`, `GemEffects`,
+/// `SkillGems`, `BaseItemTypes`) plus the thin `index_overrides` map in
+/// `rules/policies/stat-set-codec.json` for PoB2 build-code `statSetIndex`
+/// compatibility. Native labels from `GrantedEffectLabels` take precedence
+/// during loading.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatSetLabelDef {
-    /// Owning granted-effect id (the template's `#skill` line).
+    /// Owning granted-effect id (`GrantedEffects.Id`).
     pub skill: String,
-    /// Stable statSet id (the template's `#set` line).
+    /// Stable statSet id (`GrantedEffectStatSets.Id`).
     pub set_id: String,
-    /// 1-based index in PoB2's exported statSets list (the same index
-    /// semantics as `<Gem statSetIndex>`).
+    /// 1-based selectable stat-set index (the same index semantics as
+    /// `<Gem statSetIndex>`).
     pub set_index: u32,
-    /// Label text (vendor `LabelType.Label`, falls back to the skill's
-    /// display name by default — see `Export/Scripts/skills.lua:478`;
-    /// extraction is a faithful transcription of the export artifact).
+    /// Label text (`GrantedEffectLabels.Text`, falling back on the primary set
+    /// to `ActiveSkills.DisplayedName`, `GemEffects.SupportName`, or
+    /// `BaseItemTypes.Name`).
     pub label: String,
 }
 
