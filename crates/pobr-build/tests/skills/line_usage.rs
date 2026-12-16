@@ -817,6 +817,43 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
     use pobr_build::calc_orchestrator::READ_UNDER_A_STATE;
     let data = data();
     for &(name, ref gate) in READ_UNDER_A_STATE {
+        if name == "ElectrifiedImpales" {
+            let text = "Impales inflicted with this Weapon are Electrified";
+            for active in [false, true] {
+                let build = parse_build(&format!(
+                    r#"<PathOfBuilding2>
+<Build level="80" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="MeleeDaggerPlayer" level="20" enabled="true"/>
+<Gem skillId="SupportImpalePlayer" level="1" enabled="{active}"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Storm Dagger
+Implicits: 1
+{text}
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+                ))
+                .unwrap();
+                let result = diagnose(&build, data, &DataOrchestratorOptions::default()).unwrap();
+                let ledger = pobr_build::usage::line_usage(&result, &build, data);
+                let row = line(&ledger, "item.weapon1.implicit", text);
+                let damage = pobr_build::display_value(
+                    result.session.output(),
+                    "ElectrifiedImpaleExplosionDamagePerStack",
+                );
+                if active {
+                    assert_eq!(row.status, LineStatus::Applied, "{row:?}");
+                    assert!(damage > 0.0);
+                } else {
+                    assert_eq!(row.status, LineStatus::Inactive, "{row:?}");
+                    assert_eq!(
+                        row.modifiers[0].read_gate.as_ref().unwrap().state,
+                        gate.state
+                    );
+                    assert_eq!(damage, 0.0);
+                }
+            }
+            continue;
+        }
         if matches!(
             name,
             pobr_calc::calc::withered::WITHERED_FIRE_HITS

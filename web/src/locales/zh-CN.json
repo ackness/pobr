@@ -1865,6 +1865,7 @@
     "ImpaleDamagePerStack": "每层穿刺储存的伤害",
     "ImpalesExtractedPerHit": "每次击中提取的穿刺层数",
     "SpectralImpaleExplosionDamagePerStack": "每层幽魂穿刺的爆炸伤害",
+    "ElectrifiedImpaleExplosionDamagePerStack": "每层穿刺的闪电爆炸伤害",
     "TotemArmour": "图腾护甲",
     "TotemEnergyShield": "图腾能量护盾",
     "TotemEvasion": "图腾闪避",

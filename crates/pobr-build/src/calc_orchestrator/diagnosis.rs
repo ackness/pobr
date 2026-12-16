@@ -322,6 +322,14 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: None,
         },
     ),
+    // `calc::effect_views::impale_terms` evaluates each weapon separately.
+    (
+        "ElectrifiedImpales",
+        ReadGate {
+            state: Cow::Borrowed("the selected attack can inflict Impale with this weapon"),
+            config_option: None,
+        },
+    ),
     // `calc::effect_views`: the curse activation delay view reads its
     // modifiers only when the selected skill applies a Curse.
     (

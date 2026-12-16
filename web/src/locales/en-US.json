@@ -1865,6 +1865,7 @@
     "ImpaleDamagePerStack": "Damage stored per Impale",
     "ImpalesExtractedPerHit": "Impales extracted per hit",
     "SpectralImpaleExplosionDamagePerStack": "Spectral Impale explosion damage per stack",
+    "ElectrifiedImpaleExplosionDamagePerStack": "Electrified Impale explosion damage per stack",
     "TotemArmour": "Totem Armour",
     "TotemEnergyShield": "Totem Energy Shield",
     "TotemEvasion": "Totem Evasion",

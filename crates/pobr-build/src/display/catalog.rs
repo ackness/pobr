@@ -478,6 +478,11 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
             Cat::Ailment,
             Vt::Number,
         ),
+        computed(
+            "ElectrifiedImpaleExplosionDamagePerStack",
+            Cat::Ailment,
+            Vt::Number,
+        ),
         computed("ImpalesExtractedPerHit", Cat::Ailment, Vt::Number),
         computed("HitsToFullyBreakArmour", Cat::Ailment, Vt::Number)
             .with_higher_is_better(Some(false)),
@@ -1344,6 +1349,9 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "ImpaleDamagePerStack" => output.effect_terms.impale.stored_per_stack,
         "SpectralImpaleExplosionDamagePerStack" => {
             output.effect_terms.impale.spectral_explosion_per_stack
+        }
+        "ElectrifiedImpaleExplosionDamagePerStack" => {
+            output.effect_terms.impale.electrified_explosion_per_stack
         }
         "ImpalesExtractedPerHit" => output.effect_terms.impale.extracted_per_hit,
         "HitsToFullyBreakArmour" => output.effect_terms.armour_break.hits_to_fully_break(),

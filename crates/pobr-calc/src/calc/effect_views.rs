@@ -42,6 +42,8 @@ pub const BASE_MAXIMUM_IMPALES: f64 = 20.0;
 /// 1.0 GameConstants `ImpalePercentage` and `SpectralImpaleAoEDamagePercentage`.
 const IMPALE_STORED_FRACTION: f64 = 0.30;
 const SPECTRAL_IMPALE_EXPLOSION_FRACTION: f64 = 0.60;
+/// 1.0 GameConstants.ElectrifiedImpaleAoEDamagePercentage (40 / 100).
+const ELECTRIFIED_IMPALE_EXPLOSION_FRACTION: f64 = 0.40;
 /// KeywordPopups Surrounded: 3 metres, in the engine's tenths of a metre.
 pub const SURROUNDED_BASE_RADIUS: f64 = 30.0;
 
@@ -205,6 +207,8 @@ pub struct ImpaleTerms {
     pub stored_per_stack: f64,
     /// Pre-mitigation Chaos area damage when one such stack is extracted.
     pub spectral_explosion_per_stack: f64,
+    /// Base Lightning area damage per extracted Electrified Impale.
+    pub electrified_explosion_per_stack: f64,
     /// Expected number of pre-existing stacks extracted by a landed hit.
     pub extracted_per_hit: f64,
 }
@@ -247,6 +251,7 @@ fn impale_terms(env: &Env, pre_mitigation: &[(DamageType, f64)], hit_rate: f64) 
     let mut landed = 0.0;
     let mut inflicted = 0.0;
     let mut spectral = 0.0;
+    let mut electrified = 0.0;
     let output = &env.player.output;
     for (hand, cfg, _) in super::perform::pass_scopes(env) {
         let hand = match hand {
@@ -283,6 +288,12 @@ fn impale_terms(env: &Env, pre_mitigation: &[(DamageType, f64)], hit_rate: f64) 
                     weight * stored * SPECTRAL_IMPALE_EXPLOSION_FRACTION;
                 spectral += weight;
             }
+            // local_impales_are_electrified applies only to stacks from this hand.
+            if db.flag(&cfg, "ElectrifiedImpales") {
+                terms.electrified_explosion_per_stack +=
+                    weight * stored * ELECTRIFIED_IMPALE_EXPLOSION_FRACTION;
+                electrified += weight;
+            }
             // 1.0 Impale tooltip: a hit capable of inflicting Impale cannot extract.
             continue;
         }
@@ -300,6 +311,9 @@ fn impale_terms(env: &Env, pre_mitigation: &[(DamageType, f64)], hit_rate: f64) 
     }
     if spectral > 0.0 {
         terms.spectral_explosion_per_stack /= spectral;
+    }
+    if electrified > 0.0 {
+        terms.electrified_explosion_per_stack /= electrified;
     }
     if landed > 0.0 {
         terms.extracted_per_hit /= landed;

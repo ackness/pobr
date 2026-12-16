@@ -1794,6 +1794,24 @@
       "examples": ["• [Impale|Impales] inflicted are [SpectralImpale|Spectral]"]
     },
     {
+      "id": "weapon_electrified_impales",
+      "pattern": "^impales inflicted with this weapon are electrified$",
+      "mods": [{
+        "name": "ElectrifiedImpales", "type": "FLAG", "value": true,
+        "flags": ["Attack"],
+        "tags": [
+          {"type": "Condition", "var": "{Hand}Attack"},
+          {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Storm Dagger, DaggerImplicitLightningDamageAndElectricImpales1 (local_impales_are_electrified)",
+      "source_note": "GameConstants.ElectrifiedImpaleAoEDamagePercentage gives the Lightning explosion per extracted stack from this weapon. It does not grant Impale or establish extraction frequency or Electrocute buildup.",
+      "examples": ["Impales inflicted with this Weapon are Electrified"]
+    },
+    {
       "id": "weapon_impales_frozen_enemies",
       "pattern": "^hits with this weapon impale frozen enemies (\\d+) times$",
       "mods": [{

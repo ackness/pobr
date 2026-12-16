@@ -191,11 +191,14 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "DazeChance" => &["DazeChance"],
         "FullyBrokenArmourEffect" => &["FullyBrokenArmourEffect"],
         "MaximumImpales" => &["AdditionalMaximumImpales"],
-        "ImpaleDamagePerStack" | "SpectralImpaleExplosionDamagePerStack" => &[
+        "ImpaleDamagePerStack"
+        | "SpectralImpaleExplosionDamagePerStack"
+        | "ElectrifiedImpaleExplosionDamagePerStack" => &[
             "ImpaleEffect",
             "ImpalesOnHit",
             "ImpalesOnHitPerMonsterPower",
             "SpectralImpales",
+            "ElectrifiedImpales",
             "ColdCanImpale",
             "CannotImpale",
         ],

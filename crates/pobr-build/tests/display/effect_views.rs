@@ -142,12 +142,23 @@ fn impale_weapon_lines_affect_only_their_own_hand() {
         socketed: vec![],
         parsed_stats: vec![],
     };
-    for (frozen, stored, extracted) in [(false, 0.0, 1.5), (true, 45.0, 0.5)] {
+    for (frozen, hand, stored, extracted, lightning) in [
+        (false, EquipmentSlot::Weapon1, 0.0, 1.5, 0.0),
+        (true, EquipmentSlot::Weapon1, 45.0, 0.5, 45.0 * 0.4),
+        (true, EquipmentSlot::Weapon2, 45.0, 0.5, 0.0),
+    ] {
         let mut s = session(
             CalcConfig::attack().with_condition("EnemyFrozen", frozen),
             &[],
         );
         s.add_weapon_item(EquipmentSlot::Weapon1, &weapon).unwrap();
+        let dagger = Item {
+            base: "Storm Dagger".into(),
+            implicit_texts: vec!["Impales inflicted with this Weapon are Electrified".into()],
+            modifier_texts: vec![],
+            ..weapon.clone()
+        };
+        s.add_weapon_item(hand, &dagger).unwrap();
         assert!(
             s.unsupported_modifier_texts().is_empty(),
             "{:?}",
@@ -171,6 +182,16 @@ fn impale_weapon_lines_affect_only_their_own_hand() {
         )]);
         s.perform_minimal().unwrap();
         close(display_value(s.output(), "ImpaleDamagePerStack"), stored);
+        // Storm Dagger's local_impales_are_electrified confers no Impale by
+        // itself. GameConstants.ElectrifiedImpaleAoEDamagePercentage = 40.
+        close(
+            display_value(s.output(), "ElectrifiedImpaleExplosionDamagePerStack"),
+            lightning,
+        );
+        close(
+            display_value(s.output(), "SpectralImpaleExplosionDamagePerStack"),
+            0.0,
+        );
         close(
             display_value(s.output(), "ImpalesExtractedPerHit"),
             extracted,

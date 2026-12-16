@@ -150,6 +150,7 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `DifferentCompanionAllowance` | 词条提供不同类型的同伴名额时显示其名额数。Trusted Kinship 和提供同样词条的装备均给 2 个名额，重复来源取最大值。同类名额、精魂和当前召唤数分别由各自机制决定。 |
 | `MaximumImpales` | 玩家在同一目标上的穿刺层数上限，基础 20 层。配置中的目标现有层数按此上限截断。过去 8 秒内已提取的层数是单独的历史输入。 |
 | `ImpaleDamagePerStack`、`SpectralImpaleExplosionDamagePerStack` | 单层穿刺在减伤前储存的伤害和幽魂穿刺每层爆炸的基础混沌伤害。前者按可用击中伤害的 30% 计算再应用穿刺幅度，后者取对应存伤的 60%。双持按各手贡献加权。 |
+| `ElectrifiedImpaleExplosionDamagePerStack` | 提取带电穿刺时，每层爆炸的基础闪电伤害为该层储伤的 40%。只计用对应武器施加的穿刺。此项不增加原击中伤害，也不推算提取频率或感电累积。 |
 | `ImpalesExtractedPerHit` | 本次命中可从目标已有穿刺中提取的期望层数。能施加穿刺的击中不提取。没有配置层数时按零计算，不推算其他技能产生的层数或额外 DPS。 |
 | 毒爆箭的毒爆效果 | `display_fake_attack_hit_poison` 只提供中毒的伤害范围。毒爆效果保留中毒伤害，直接击中伤害、击中偷取和击中引发的流血、点燃均为零。选择箭矢本身时仍计算击中。 |
 | `LifeRecoverable` | 显式勾选低血量时，取未保留生命与最大生命乘以低血量阈值的较小值，最低为 1。该设置不改变生命保留量。单纯“视为低血量”的词缀不限制生命池。 |
