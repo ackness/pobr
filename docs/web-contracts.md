@@ -604,7 +604,9 @@ Full DPS 假设计数来源同时生效，不模拟轮转；叠层规则见[输�
 
 PoB 导出更新角色、主技能、配置、笔记，保留其他方案及所选组 id。
 `decodeBuildLoadoutJson` 返回新选择的 `code`，须作为后续导出底稿保存。
-物品池重编号同时更新装备栏与珠宝引用。
+带 `base_code` 导出时，原码解码失败会返回 `decode_error` 并停止导出，避免丢失其他方案。
+合并时按物品原文逐件复用池中的 ID，只为缺少的副本追加条目，同时更新装备栏与珠宝引用。
+多件同文物品各用独立 ID，其他方案和物品池原有条目保持不变。
 敌人档位写 `enemyIsBoss`，自定义词条写原生 `CustomModifierBlock`。
 只活动 ConfigSet 参与计算，非活动组保留。旧 `customMods` 仍可导入；合并启用块时不重复应用。
 版本 7 起 `custom_modifier_blocks` 保留顺序、标题、enabled、原文；空数组明确清空。
