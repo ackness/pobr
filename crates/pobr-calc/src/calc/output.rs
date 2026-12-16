@@ -463,6 +463,9 @@ pub struct OutputTable {
     /// Final AoE radius (internal coordinate units) and the area multiplier.
     pub aoe_radius: f64,
     pub aoe_area_mod: f64,
+    /// Area multiplier and radius of the first Aftershock, independent of the impact.
+    pub aftershock_area_mod: f64,
+    pub aftershock_radius: f64,
     /// Projectile count (0 without a projectile mod).
     pub projectile_count: f64,
     /// Chance for the selected attack to fire double its usual projectile count.
@@ -1016,6 +1019,8 @@ impl Default for OutputTable {
             // Unknown skill mechanics default to 0; an area multiplier is neutral at 1.
             aoe_radius: 0.0,
             aoe_area_mod: 1.0,
+            aftershock_area_mod: 0.0,
+            aftershock_radius: 0.0,
             projectile_count: 0.0,
             double_projectile_chance: 0.0,
             additional_fissure_branch_chance: 0.0,

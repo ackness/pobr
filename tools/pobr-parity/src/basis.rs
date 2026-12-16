@@ -17,6 +17,7 @@ use pobr_build::DataOrchestratorOptions;
 ///   continuous exposure.
 /// - Explicit Ancestral Boost snapshots (`ancestral_boost_snapshots = false`):
 ///   retain the exporter's always-boosted support state.
+/// - Slam Aftershock chance: the exporter maps the stat without counting hits.
 /// - Flammability: compare repeated hits on one target across its full window.
 ///
 /// Exporter-absent parser/stat rules are pruned separately at the `BuildData`
@@ -28,6 +29,7 @@ pub fn on_reference_basis(options: DataOrchestratorOptions) -> DataOrchestratorO
         rain_landings: false,
         periodic_uptime: false,
         ancestral_boost_snapshots: false,
+        slam_aftershocks: false,
         sustained_flammability: true,
         ..options
     }

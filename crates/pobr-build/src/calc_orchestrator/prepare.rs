@@ -335,9 +335,26 @@ pub(super) fn stage_build_cfg(
     if disabled {
         cfg = cfg.with_condition("ComboReceiverDisabled", true);
     }
+    cfg.skip_slam_aftershocks = !options.slam_aftershocks;
     if let Some((_, _, id)) = &main.main_skill
         && let Some(set) = data.select_stat_set(id, main.main_stat_set_index)
     {
+        // GrantedEffectStatSets: the skill carries Slam across all forms,
+        // including separate projectiles, secondary explosions and shockwaves.
+        cfg.skip_slam_aftershocks |= matches!(
+            set.set_id.as_str(),
+            "FallingThunderProjectilePlayer"
+                | "EarthshatterSpikePlayer"
+                | "SunderShockwavePlayer"
+                | "BearLandslideShockwavePlayer"
+                | "StampedePlayer"
+                | "StampedeEruptionPlayer"
+                | "ShockwaveTotemJaggedQuakePlayer"
+                | "ForgeHammerRecallPlayer"
+                | "StarbornOnslaughtExplosions"
+                | "FangsOfAgnarCrystalPlayer"
+                | "FangsOfAgnarSlashPlayer"
+        );
         // Game descriptions for the gas clouds and Rapid Assault name a
         // Detonator as the cause of these explosions. A fuse, a projectile
         // impact or an explosion with multiple possible causes is insufficient.

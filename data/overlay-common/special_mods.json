@@ -2817,21 +2817,81 @@
     },
     {
       "id": "slam_aftershock_chance",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% (?:surpassing )?chance for (?:mace |shapeshift )?slam skills(?: you use yourself)? to cause an (?:additional )?aftershock|slam skills you use yourself have (\\d+(?:\\.\\d+)?)% increased aftershock area of effect|every third slam skill that doesn't create fissures which you use yourself causes 3 additional aftershocks ahead and to each side of the initial area)$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance for slam skills you use yourself to cause an aftershock$",
+      "mods": [{"name": "AftershockChance", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "SelfUsedSlam"}]}],
+      "batch": "S2",
       "verified": false,
-      "game_source": "Slam Aftershock passives",
+      "game_source": "your_slam_aftershock_chance_%",
       "exporter": "absent",
-      "source_note": "A Slam's Aftershocks are not part of its reported damage (only Supercharged Slam's are, in calc::channel), so a chance for another one, its area or an extra wave has no damage to scale.",
+      "source_note": "Earthbreaker (42275), Groundbreaking (56959) and small passives. Each full 100% grants another Aftershock.",
       "examples": [
-        "8% chance for Mace Slam Skills you use yourself to cause an additional Aftershock",
-        "15% chance for Shapeshift Slam Skills you use yourself to cause an additional Aftershock",
-        "5% chance for Slam Skills to cause an additional Aftershock",
         "5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
-        "Slam Skills you use yourself have 30% increased Aftershock Area of Effect",
-        "Every Third Slam skill that doesn't create Fissures which you use yourself causes 3 additional Aftershocks ahead and to each side of the initial area"
+        "8% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
+        "10% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
+        "15% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
+        "35% Surpassing chance for Slam Skills you use yourself to cause an Aftershock"
       ]
+    },
+    {
+      "id": "mace_slam_aftershock_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance for mace slam skills you use yourself to cause an aftershock$",
+      "mods": [{"name": "AftershockChance", "type": "BASE", "value": "$1", "flags": ["Attack", "Mace"], "tags": [{"type": "Condition", "var": "SelfUsedSlam"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "your_mace_slam_aftershock_chance_%",
+      "exporter": "absent",
+      "source_note": "Split the Earth (13980) and Mace Aftershock Chance (12276) check the attacking hand.",
+      "examples": [
+        "8% Surpassing chance for Mace Slam Skills you use yourself to cause an Aftershock",
+        "20% Surpassing chance for Mace Slam Skills you use yourself to cause an Aftershock"
+      ]
+    },
+    {
+      "id": "shapeshift_slam_aftershock_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance for shapeshift slam skills you use yourself to cause an aftershock$",
+      "mods": [{"name": "AftershockChance", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "SelfUsedSlam"}, {"type": "SkillType", "skillType": "SkillType:Shapeshift"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "shapeshift_slam_skill_aftershock_chance_%",
+      "exporter": "absent",
+      "source_note": "Echoes of Ferocity (18972) and Shapeshifted Aftershock Chance (34490) require the Shapeshift skill type.",
+      "examples": [
+        "10% Surpassing chance for Shapeshift Slam Skills you use yourself to cause an Aftershock",
+        "15% Surpassing chance for Shapeshift Slam Skills you use yourself to cause an Aftershock"
+      ]
+    },
+    {
+      "id": "all_slam_aftershock_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance for slam skills to cause an aftershock$",
+      "mods": [{"name": "AftershockChance", "type": "BASE", "value": "$1", "tags": [{"type": "SkillType", "skillType": "SkillType:Slam"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "slam_aftershock_chance_%",
+      "exporter": "absent",
+      "source_note": "Rhythm of Fire (37619) also applies to Slams used by proxies.",
+      "examples": ["5% Surpassing chance for Slam Skills to cause an Aftershock"]
+    },
+    {
+      "id": "slam_aftershock_area",
+      "pattern": "^slam skills you use yourself have (\\d+(?:\\.\\d+)?)% increased aftershock area of effect$",
+      "mods": [{"name": "AftershockAreaOfEffect", "type": "INC", "value": "$1", "tags": [{"type": "Condition", "var": "SelfUsedSlam"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "your_aftershock_area_of_effect_+%",
+      "exporter": "absent",
+      "source_note": "Aftershocks (50253) adds to increased area for the Aftershock alone.",
+      "examples": ["Slam Skills you use yourself have 30% increased Aftershock Area of Effect"]
+    },
+    {
+      "id": "third_slam_aftershocks",
+      "pattern": "^every third slam skill that doesn't create fissures which you use yourself causes 3 additional aftershocks ahead and to each side of the initial area$",
+      "mods": [{"name": "ThirdSlamAftershocks", "type": "BASE", "value": 3, "tags": [{"type": "Condition", "var": "SelfUsedSlam"}, {"type": "SkillType", "skillType": "SkillType:CreatesFissure", "neg": true}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "num_cascade_aftershocks_every_third_slam",
+      "exporter": "absent",
+      "source_note": "Mountain Splitter (59540) adds three displaced Aftershocks once per three eligible uses.",
+      "examples": ["Every Third Slam skill that doesn't create Fissures which you use yourself causes 3 additional Aftershocks ahead and to each side of the initial area"]
     },
     {
       "id": "fork_additional_projectile",

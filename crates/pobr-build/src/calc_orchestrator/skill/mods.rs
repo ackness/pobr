@@ -387,6 +387,40 @@ pub(crate) fn main_skill_modifiers(
         quality_stats,
         double_chance,
     );
+    // Supercharged Slam has a distinct first Aftershock radius. Secondary
+    // sets append their own constants to the impact's, so the last one wins.
+    if skill_id == "SuperchargedSlamPlayer"
+        && let Some(radius) = data
+            .skill_stat_sets
+            .get(skill_id)
+            .and_then(|sets| {
+                sets.sets
+                    .iter()
+                    .find(|set| set.set_id == "SuperchargedSlamAftershockPlayer")
+            })
+            .and_then(|set| {
+                set.constant_stats
+                    .iter()
+                    .rfind(|s| s.stat == "active_skill_base_area_of_effect_radius")
+            })
+    {
+        mods.push(
+            Modifier::number("AftershockRadiusBase", ModType::Base, radius.value).with_source(
+                "skill.SuperchargedSlamAftershockPlayer.active_skill_base_area_of_effect_radius",
+            ),
+        );
+    }
+    if skill_id == "EarthquakePlayer"
+        && data
+            .select_stat_set(skill_id, set_index)
+            .is_some_and(|set| set.set_id == "EarthquakeAftershockPlayer")
+    {
+        // The delayed ground eruption is already an Aftershock. Only the
+        // initial impact can roll additional copies of itself.
+        mods.push(
+            Modifier::flag("EarthquakeAftershock").with_source("skill.EarthquakeAftershockPlayer"),
+        );
+    }
     if skill_id == "MountedChargePlayer" {
         // The DAT attack time and startup lock are both 500 ms. Movement
         // speed changes travel, whose distance and collision time are unknown.

@@ -116,6 +116,7 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     apply_projectile_speed_to_damage(env);
 
     super::channel::resolve_stages(&env.player.mod_db, &mut env.cfg);
+    super::aftershock::prepare(&env.player.mod_db, &mut env.cfg);
     super::flameblast::configure(&env.player.mod_db, &mut env.cfg);
 
     // Resolve charge overrides/defaults before per-charge modifiers expand.
@@ -2398,6 +2399,12 @@ fn fill_skill_mechanics(env: &mut Env) {
     if base_radius > 0.0 {
         env.player.output.aoe_radius = aoe.radius;
     }
+    if !cfg.skip_slam_aftershocks && cfg.skill_types_contain(SkillTypes::ATTACK | SkillTypes::SLAM)
+    {
+        let shock = super::skill_mechanics::calc_aftershock_aoe(db, cfg, base_radius, extra);
+        env.player.output.aftershock_area_mod = shock.area_mod;
+        env.player.output.aftershock_radius = shock.radius;
+    }
 
     // Cooldown: needs the skill's base cooldown (SkillCooldownBase or CooldownRecovery BASE, seconds). Skipped if absent.
     let base_cd = db.sum_by_name(ModType::Base, cfg, &["SkillCooldownBase"]);
@@ -2884,58 +2891,10 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
     let hit_speed = env.player.output.effective_action_rate.max(0.0);
     // vendor :3878 folds the `DPS` factor into `skillData.dpsMultiplier` before the ailment
     // section, so :5046's `ailmentStacks` picks it up too (e.g. Payload's second detonation
-    // ×1.5). PoBR uses the same source as TotalDPS, taking `dps_end_factors().dps_multiplier`
+    // ×1.5). PoBR uses the same source as TotalDPS, taking `dps_end_factors().hit_rate_multiplier`
     // (the root cause of deadeye's ignite-dot 0.69x underestimate — stacks were missing the
     // ×1.5). quantity_multiplier doesn't participate (vendor only multiplies it in at the very
     // end of TotalDPS).
-    let ailment_dps_mult = super::scaled_damage::dps_end_factors(&env.player.mod_db, cfg, None)
-        .dps_multiplier
-        .max(0.0);
-
-    // The pass contexts (cloned up front to avoid a borrow conflict with the output writes below).
-    let passes: Vec<AilmentPassCtx> = {
-        let out = &env.player.output;
-        let hands: Vec<_> = out.main_hand.iter().chain(out.off_hand.iter()).collect();
-        match hands.len() {
-            // speed is uniformly folded into ailment_dps_mult (vendor :3880
-            // `hitRate = HitChance × Speed × dpsMultiplier`; ctx.speed only feeds the stacking
-            // estimate).
-            0 => vec![AilmentPassCtx {
-                hand: crate::HandTag::Single,
-                ranges: fallback_ranges.to_vec(),
-                crit_chance,
-                hit_chance: hit_chance_frac,
-                speed: hit_speed * ailment_dps_mult,
-            }],
-            // Single hand (passes straight through via OR): rate/hit use the top-level effective
-            // values (includes the tick cap / reload conversion).
-            1 => vec![AilmentPassCtx {
-                hand: if out.main_hand.is_some() {
-                    crate::HandTag::MainHand
-                } else {
-                    crate::HandTag::OffHand
-                },
-                ranges: hands[0].stored_ranges.clone(),
-                crit_chance: hands[0].crit_chance,
-                hit_chance: hit_chance_frac,
-                speed: hit_speed * ailment_dps_mult,
-            }],
-            _ => hands
-                .iter()
-                .zip([crate::HandTag::MainHand, crate::HandTag::OffHand])
-                .map(|(hand, tag)| AilmentPassCtx {
-                    hand: tag,
-                    ranges: hand.stored_ranges.clone(),
-                    crit_chance: hand.crit_chance,
-                    hit_chance: hand.hit_chance.clamp(0.0, 1.0),
-                    speed: hand.speed.max(0.0) * ailment_dps_mult,
-                })
-                .collect(),
-        }
-    };
-
-    let player = &env.player.mod_db;
-    let enemy = &env.enemy.mod_db;
     // Reuse the offence scopes, including each hand's weapon flags. Explicitly
     // clear the opposite hand (and both for spells) before querying local mods.
     let scopes: Vec<_> = pass_scopes(env)
@@ -2952,6 +2911,63 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
             (hand, scope)
         })
         .collect();
+    let hand_hit_rate_mult = |hand: crate::HandTag| -> f64 {
+        let pass_cfg = scopes
+            .iter()
+            .find(|(h, _)| *h == hand)
+            .map_or(cfg, |(_, scope)| scope);
+        super::scaled_damage::dps_end_factors(&env.player.mod_db, pass_cfg, None)
+            .hit_rate_multiplier
+            .max(0.0)
+    };
+
+    // The pass contexts (cloned up front to avoid a borrow conflict with the output writes below).
+    let passes: Vec<AilmentPassCtx> = {
+        let out = &env.player.output;
+        let hands: Vec<_> = out.main_hand.iter().chain(out.off_hand.iter()).collect();
+        match hands.len() {
+            // speed is uniformly folded into ailment_dps_mult (vendor :3880
+            // `hitRate = HitChance × Speed × dpsMultiplier`; ctx.speed only feeds the stacking
+            // estimate).
+            0 => vec![AilmentPassCtx {
+                hand: crate::HandTag::Single,
+                ranges: fallback_ranges.to_vec(),
+                crit_chance,
+                hit_chance: hit_chance_frac,
+                speed: hit_speed * hand_hit_rate_mult(crate::HandTag::Single),
+            }],
+            // Single hand (passes straight through via OR): rate/hit use the top-level effective
+            // values (includes the tick cap / reload conversion).
+            1 => {
+                let hand = if out.main_hand.is_some() {
+                    crate::HandTag::MainHand
+                } else {
+                    crate::HandTag::OffHand
+                };
+                vec![AilmentPassCtx {
+                    hand,
+                    ranges: hands[0].stored_ranges.clone(),
+                    crit_chance: hands[0].crit_chance,
+                    hit_chance: hit_chance_frac,
+                    speed: hit_speed * hand_hit_rate_mult(hand),
+                }]
+            }
+            _ => hands
+                .iter()
+                .zip([crate::HandTag::MainHand, crate::HandTag::OffHand])
+                .map(|(hand, tag)| AilmentPassCtx {
+                    hand: tag,
+                    ranges: hand.stored_ranges.clone(),
+                    crit_chance: hand.crit_chance,
+                    hit_chance: hand.hit_chance.clamp(0.0, 1.0),
+                    speed: hand.speed.max(0.0) * hand_hit_rate_mult(tag),
+                })
+                .collect(),
+        }
+    };
+
+    let player = &env.player.mod_db;
+    let enemy = &env.enemy.mod_db;
     let has_unlimited_poison = scopes
         .iter()
         .any(|(_, scope)| player.flag(scope, "PoisonStacksUnlimited"));
@@ -2978,7 +2994,7 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
             let cadence_rate = pass_cfg.hand_cadence.as_deref().map(|cadence| {
                 cadence.dps_rate.max(0.0)
                     * super::scaled_damage::dps_end_factors(player, pass_cfg, None)
-                        .dps_multiplier
+                        .hit_rate_multiplier
                         .max(0.0)
             });
             Some((ctx, pass_cfg, cadence_rate))
@@ -2996,8 +3012,7 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
         {
             let simultaneous = env.double_hits_when_dual_wielding
                 || player.flag(cfg, super::hand_pass::SIMULTANEOUS_DUAL_WIELD_ATTACK);
-            let fallback_hand_rate =
-                hit_speed * ailment_dps_mult * if simultaneous { 1.0 } else { 0.5 };
+            let hand_share = if simultaneous { 1.0 } else { 0.5 };
             scoped_passes
                 .iter()
                 .map(|&(ctx, scope, cadence_rate)| {
@@ -3009,7 +3024,9 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
                         return None;
                     }
                     let speed = if passes.len() == 2 {
-                        cadence_rate.unwrap_or(fallback_hand_rate)
+                        cadence_rate.unwrap_or_else(|| {
+                            hit_speed * hand_hit_rate_mult(ctx.hand) * hand_share
+                        })
                     } else {
                         ctx.speed
                     };
@@ -3067,7 +3084,7 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
                     // simultaneous dual hits use both each action. Summing
                     // uncapped instances must not double the application rate.
                     hit_speed
-                        * ailment_dps_mult
+                        * hand_hit_rate_mult(ctx.hand)
                         * if env.double_hits_when_dual_wielding {
                             1.0
                         } else {

@@ -862,6 +862,36 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "spectral_spiral_weapon_base_number_of_bounces" => {
             Some(vec![Modifier::number("BounceCount", ModType::Base, value)])
         }
+        // Aftershock I/II and Stampede/Volcanic Fissure quality grant the
+        // same Surpassing chance as Rhythm of Fire. Fissures and Tectonic
+        // Slams can override the default equal-damage rule.
+        "slam_aftershock_chance_%" => Some(vec![Modifier::number(
+            "AftershockChance",
+            ModType::Base,
+            value,
+        )]),
+        "active_skill_aftershock_damage_+%_final"
+        | "aftershock_damage_+%_final_from_support_dual_cascade_aftershocks" => {
+            Some(vec![Modifier::number(
+                "AftershockDamage",
+                ModType::More,
+                value,
+            )])
+        }
+        // Tectonic Slams (SupportSlamAftershocksPlayer): displaced cascade
+        // Aftershock(s) and separate Aftershock area multiplier.
+        "number_of_dual_cascade_aftershocks" => Some(vec![Modifier::number(
+            "CascadeAftershocks",
+            ModType::Base,
+            value,
+        )]),
+        "aftershock_area_of_effect_+%_final_from_support_dual_cascade_aftershocks" => {
+            Some(vec![Modifier::number(
+                "AftershockAreaOfEffect",
+                ModType::More,
+                value,
+            )])
+        }
         "channel_start_lock_cancelling_of_attack_time_%" => Some(vec![Modifier::number(
             "ChannelStartLock",
             ModType::Base,
@@ -1335,7 +1365,8 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "total_cast_time_+_ms" => ("TotalCastTime", ModType::Base, value / 1000.0),
         "attack_speed_+%" => ("AttackSpeed", ModType::Inc, value),
         "active_skill_attack_speed_+%_final"
-        | "supplementary_stat_container_attack_speed_+%_final" => {
+        | "supplementary_stat_container_attack_speed_+%_final"
+        | "support_dual_cascade_aftershocks_attack_speed_+%_final" => {
             ("AttackSpeed", ModType::More, value)
         }
         "active_skill_cast_speed_+%_final" => ("CastSpeed", ModType::More, value),

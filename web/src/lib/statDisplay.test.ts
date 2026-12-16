@@ -137,6 +137,8 @@ describe('STAT_SECTIONS', () => {
   });
 
   test('sidebar extensions have rows with display units', () => {
+    expect(statFormat('AftershockChance')).toBe('percent');
+    expect(statFormat('AftershockHits')).toBe('float2');
     expect(statFormat('SunderArmourChance')).toBe('percent');
     expect(statFormat('CorruptedBloodPerHit')).toBe('float2');
     const rows = new Map(STAT_SECTIONS.flatMap((section) => section.rows.map((row) => [row.id, row] as const)));
@@ -144,6 +146,7 @@ describe('STAT_SECTIONS', () => {
       'DecayInflictedPerSecond', 'MaximumNightguard', 'NightguardReservationDuration',
       'BaseEnergyShieldRecoveryPerBlock', 'ManaCostSelfDamage', 'TrapLimit', 'OrbLimit',
       'AdditionalOrbLimit', 'DifferentCompanionAllowance', 'ShadeLife', 'ShadeLimit',
+      'AftershockChance', 'AftershockHits', 'AftershockAreaMod', 'AftershockRadiusMetres',
       'ShadeDuration', 'DoubleProjectileChance', 'AdditionalFissureChance', 'AdditionalFissureBranchChance',
       'Str', 'Dex', 'Int', 'Rage', 'FireResistOverCap', 'ColdResistOverCap',
       'LightningResistOverCap', 'ChaosResistOverCap', 'LifeUnreservedPercent',

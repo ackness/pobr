@@ -1,5 +1,6 @@
 pub mod action_effects;
 pub mod actor;
+pub mod aftershock;
 pub mod ailment;
 pub mod ailment_apply;
 pub mod archon;

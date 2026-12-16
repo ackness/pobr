@@ -102,6 +102,7 @@ define_pass_registry! {
         CanBeElusive => "CanBeElusive",
         BallistaSkill => "BallistaSkill",
         SandDiskStatSet => "SandDiskStatSet",
+        SelfUsedSlam => "SelfUsedSlam",
         SorceryWard => crate::calc::constants::SORCERY_WARD,
         CeremonialAblution => crate::calc::constants::CEREMONIAL_ABLUTION,
         // Set while the character is prepared (`session/preparation.rs`).

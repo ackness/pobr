@@ -684,6 +684,26 @@ pub fn source_names(stat: &str) -> Vec<String> {
         ],
         "OfferingLife" => &["OfferingBaseLife", "OfferingLife", "MinionModifier"],
         "DoubleProjectileChance" => &["DoubleProjectileChance"],
+        "AftershockChance" => &["AftershockChance"],
+        "AftershockHits" => &[
+            "AftershockChance",
+            "CascadeAftershocks",
+            "ThirdSlamAftershocks",
+            "Multiplier:AftershockOverlap",
+            "Multiplier:CascadeAftershockHits",
+            "Multiplier:ThirdSlamAftershockHits",
+            "ChannelMaxStages",
+            "EarthquakeAftershock",
+        ],
+        "AftershockAreaMod" | "AftershockRadiusMetres" => &[
+            "AftershockRadiusBase",
+            "SkillAreaRadiusBase",
+            "SkillAreaRadiusExtra",
+            "AreaOfEffect",
+            "AreaOfEffectPrimary",
+            "AftershockAreaOfEffect",
+            "AreaOfEffectRadius",
+        ],
         "AdditionalFissureBranchChance" => &["AdditionalFissureBranchChance"],
         "AdditionalFissureChance" => {
             &["AdditionalFissureChance", "OrdinaryAdditionalFissureChance"]
@@ -945,8 +965,10 @@ impl SessionDetailExt for CalculationSession {
                     query_cfg.conditions.insert("Combat".into(), true);
                     query_cfg.conditions.insert("CanGainRage".into(), true);
                 }
-                if matches!(stat, "FiringRate" | "DoubleProjectileChance")
-                    && let Some((hand, _)) = pobr_calc::calc::perform::main_hand_scope(self.env())
+                if matches!(
+                    stat,
+                    "FiringRate" | "DoubleProjectileChance" | "AftershockChance" | "AftershockHits"
+                ) && let Some((hand, _)) = pobr_calc::calc::perform::main_hand_scope(self.env())
                 {
                     query_cfg = hand;
                 }

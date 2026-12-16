@@ -467,7 +467,7 @@ pub(crate) fn landed_hit_rate(env: &Env) -> f64 {
     }
     let out = &env.player.output;
     let multiplier = super::scaled_damage::dps_end_factors(&env.player.mod_db, cfg, None)
-        .dps_multiplier
+        .hit_rate_multiplier
         .max(0.0);
     out.effective_action_rate.max(0.0) * multiplier * out.hit_chance.clamp(0.0, 1.0)
 }

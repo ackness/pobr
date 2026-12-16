@@ -2780,6 +2780,30 @@
   {
     "category": "SkillMechanics",
     "higher_is_better": true,
+    "id": "AftershockChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AftershockHits",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AftershockAreaMod",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AftershockRadiusMetres",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
     "id": "AdditionalFissureChance",
     "value_type": "Percent"
   },

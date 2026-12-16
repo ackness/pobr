@@ -3488,8 +3488,19 @@ fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
         )]
     );
 
+    // PassiveSkills.aftershock7 (your_slam_aftershock_chance_%).
+    let aftershock =
+        parse_mod("5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock")
+            .unwrap();
+    assert!(aftershock.is_complete());
+    assert_eq!(aftershock.mods.len(), 1);
+    let chance = &aftershock.mods[0];
+    assert_eq!(chance.name.as_str(), "AftershockChance");
+    assert_eq!(chance.mod_type, ModType::Base);
+    assert_eq!(chance.value, ModValue::Number(5.0));
+    assert_eq!(chance.tags, vec![ModTag::condition("SelfUsedSlam", false)]);
+
     for no_op_line in [
-        "5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
         "Gain an additional Weapon Set",
         "Enables a set of passives associated with the selected Skill",
         "Select a Skill learned from your time with a Warband",

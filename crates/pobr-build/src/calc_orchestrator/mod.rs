@@ -151,6 +151,8 @@ pub struct DataOrchestratorOptions {
     /// Resolve Ancestral Boost for an explicitly selected attack snapshot.
     /// Defaults to `true`; `false` retains the always-boosted support state.
     pub ancestral_boost_snapshots: bool,
+    /// Include additional Slam Aftershocks in expected hits on the target.
+    pub slam_aftershocks: bool,
     /// Model continued hits on a single target for the full Flammability window.
     pub sustained_flammability: bool,
     /// Assume selected flasks just granted Guard. No uptime is implied by default.
@@ -175,6 +177,7 @@ impl Default for DataOrchestratorOptions {
             rain_landings: true,
             periodic_uptime: true,
             ancestral_boost_snapshots: true,
+            slam_aftershocks: true,
             sustained_flammability: false,
             fresh_flask_guard: false,
             full_dps: false,

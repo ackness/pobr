@@ -178,6 +178,9 @@ pub struct DpsEndFactors {
     pub more: f64,
     pub grenade: f64,
     pub barrage: f64,
+    pub aftershocks: super::aftershock::Aftershocks,
+    /// Repeated hits for on-hit effects, before Aftershock-only damage scaling.
+    pub hit_rate_multiplier: f64,
     /// `skillData.dpsMultiplier × calcLib.mod(skillModList, cfg, "DPS")` (`:3863`).
     pub dps_multiplier: f64,
     /// `max(Sum(BASE, cfg, "QuantityMultiplier"), 1)` (`:3128`, floors at 1.0).
@@ -247,7 +250,9 @@ pub fn dps_end_factors(
     let increased = db.sum_by_name(ModType::Inc, cfg, &dps_names);
     let more = db.more_by_name(cfg, &dps_names);
     let grenade = 1.0 + activate_twice / 100.0;
-    let dps_multiplier = skill * (1.0 + increased / 100.0) * more * grenade * barrage_repeats_more;
+    let factor = skill * (1.0 + increased / 100.0) * more * grenade * barrage_repeats_more;
+    let aftershocks = super::aftershock::resolve(db, cfg);
+    let dps_multiplier = factor * aftershocks.damage_factor();
     let quantity_multiplier = db
         .sum_by_name(ModType::Base, cfg, &["QuantityMultiplier"])
         .max(1.0);
@@ -257,6 +262,8 @@ pub fn dps_end_factors(
         more,
         grenade,
         barrage: barrage_repeats_more,
+        aftershocks,
+        hit_rate_multiplier: factor * (aftershocks.impact + aftershocks.hits),
         dps_multiplier,
         quantity_multiplier,
     }
