@@ -1,7 +1,7 @@
 //! `overlay/granted_effect_minions.json` loader — the granted-effect →
-//! minion foreign-key sidecar (owned per decision §4-10; vendor
-//! `Data/Skills/*.lua`'s `minionList`/`minionUses`/`minionHasItemSet`,
-//! PoB2-derived compatibility data imported from the RePoE owner package).
+//! minion foreign-key sidecar projected by `tools/pobr-pack` from target
+//! `GrantedEffects.IgnoreMinionTypes` plus curated links in
+//! `rules/policies/actors-minion-links.json`.
 //!
 //! Merging this into `GrantedEffectDef` (filling in `minion_list` and
 //! other fields in the in-memory shape) is an A3 wiring concern; this

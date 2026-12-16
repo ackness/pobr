@@ -1,6 +1,7 @@
-//! `overlay/minions.json` loader — minion entries (PoB2-derived
-//! compatibility data from vendor `Data/Minions.lua`, imported from the
-//! RePoE owner package; schema in [`pobr_data::catalog::actors`], /A5).
+//! `overlay/minions.json` loader — minion entries projected by
+//! `tools/pobr-pack` from target client facts plus PoBR-owned curated
+//! membership in `rules/policies/actors-minions.json` (schema in
+//! [`pobr_data::catalog::actors`]).
 //!
 //! Consumer (zero wiring): once the orchestrator recognizes a summon gem,
 //! it looks up the `MinionEntryDef` by id and builds the input for

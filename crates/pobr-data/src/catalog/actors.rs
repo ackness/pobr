@@ -1,15 +1,11 @@
 //! Minion / spectre overlay domain schema (`overlay/minions.json` /
 //! `overlay/spectres.json` / `overlay/granted_effect_minions.json`).
 //!
-//! Data source: vendor PoB2 `Data/Minions.lua` (32 entries) /
-//! `Data/Spectres.lua` (593 entries) — both files are headed
-//! "automatically generated" and are themselves a deterministic projection
-//! of the `.dat` files, the actual input to PoB2's calc engine. The
-//! field-by-field projection (schema id `minions/v1` / `spectres/v1`) is
-//! PoB2-derived compatibility data shipped as fixed bytes in the RePoE
-//! owner package and imported by `mise run data:prepare`; its
-//! `_meta.generator` still names the historical extractor. It lives under
-//! `overlay/`; changing it is the owner repository's job.
+//! Data source: projected by `tools/pobr-pack` from verified target client
+//! facts (`MonsterVarieties`, `MonsterTypes`, `MonsterResistances`, `Tags`,
+//! `GrantedEffects`, `ItemClasses`, `MonsterCategories`) plus PoBR-owned
+//! curated membership/link policies in `rules/policies/actors-*.json` (no
+//! `compat_seed` replay).
 //!
 //! Relationship to the existing `pobr_data::minion::MinionDef`
 //! (hand-transcribed constants + calc-consumption shape): this module is
@@ -21,10 +17,10 @@
 //! logic, zero I/O.
 //!
 //! `overlay/granted_effect_minions.json` is the gem → minion foreign-key
-//! **sidecar** (owned per decision §4-10): `minionList` isn't in the
-//! `.dat`s — it comes from PoB2's Export template's hand-written
-//! `#minionList` directive, shipped in the same owner package alongside the
-//! skill data; merging it into
+//! **sidecar** (`ignore_minion_types` projected from target
+//! `GrantedEffects.IgnoreMinionTypes`, plus curated `minion_list` /
+//! `minion_uses` / `minion_has_item_set` bindings validated against the
+//! generated `overlay/minions.json` catalog); merging it into
 //! `GrantedEffectDef` is a wiring concern — this module only defines the
 //! sidecar's shape.
 

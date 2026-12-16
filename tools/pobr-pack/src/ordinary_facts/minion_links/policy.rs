@@ -1,24 +1,18 @@
-//! Fixed relationship/alias curation, with explicitly unprovided authoring evidence.
+//! Evergreen curated granted-effect → minion link policy (no `compat_seed` dependency).
 
-use crate::schema_id;
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize;
 
-use super::super::skill_stat_map::policy::Source;
+const SCHEMA: &str = "pobr-ordinary-minion-links-policy/v2";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Policy {
     schema: String,
     catalog: Catalog,
-    pub source: Source,
-    projection_schema: String,
     owned_fields: Vec<String>,
-    pub alias_catalog: AliasCatalog,
-    #[serde(default)]
-    pub curated_additions: Vec<CuratedLink>,
+    pub entries: Vec<CuratedLink>,
     pub statement: String,
 }
 
@@ -44,87 +38,43 @@ struct Catalog {
     output_schema: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct AliasCatalog {
-    pub aliases: Vec<Alias>,
-    pub source_declaration: Declaration,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Alias {
-    pub id: String,
-    pub monster_variety_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_catalog_row: Option<usize>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Declaration {
-    snapshot_version: String,
-    path: String,
-    metadata: Value,
-    role: String,
-}
-
 impl Policy {
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != "pobr-ordinary-minion-links-policy/v1"
-            || self.projection_schema != "pobr-minion-links/target-boolean-fixed-curation-v1"
+        if self.schema != SCHEMA
             || self.catalog.domain != "granted-effect-minions"
             || self.catalog.output_file != super::FILE
             || self.catalog.output_schema != super::SCHEMA
             || self.owned_fields != ["ignore_minion_types"]
         {
-            return Err(
-                "unsupported minion-links policy schema/domain/projection/owned fields".into(),
-            );
+            return Err("unsupported minion-links policy schema/domain/owned fields".into());
         }
-        self.source.validate(super::FILE, super::SCHEMA)?;
-        let declaration = &self.alias_catalog.source_declaration;
-        // Validate declaration shape only: never read the unprovided authoring catalog.
-        Source {
-            snapshot_version: declaration.snapshot_version.clone(),
-            path: declaration.path.clone(),
-            sha256: None,
-            metadata: declaration.metadata.clone(),
+        if self.entries.is_empty() {
+            return Err("minion-links policy requires at least one curated entry".into());
         }
-        .validate("minions.json", schema_id::MINIONS)?;
-        if declaration.role
-            != "parent-verified policy authoring only; not a future producer-read input"
-        {
-            return Err("unsupported alias authoring declaration role".into());
-        }
-        let mut ids = BTreeSet::new();
-        for alias in &self.alias_catalog.aliases {
-            if alias.id.is_empty() || alias.monster_variety_id.is_empty() || !ids.insert(&alias.id)
-            {
-                return Err("empty/duplicate policy alias or empty variety identity".into());
-            }
-        }
-        let mut curated_effects = BTreeSet::new();
-        for addition in &self.curated_additions {
-            if addition.effect_id.is_empty() || !curated_effects.insert(addition.effect_id.as_str())
-            {
-                return Err("empty/duplicate curated minion-links effect_id".into());
-            }
-            if addition.minion_list.is_empty() && addition.add_minion_list.is_empty() {
+        let mut seen_effects = BTreeSet::new();
+        for entry in &self.entries {
+            if entry.effect_id.is_empty() || !seen_effects.insert(entry.effect_id.as_str()) {
                 return Err(format!(
-                    "curated minion-links {}: requires non-empty minion_list or add_minion_list",
-                    addition.effect_id
+                    "empty or duplicate curated minion-links effect_id {:?}",
+                    entry.effect_id
                 ));
             }
-            for alias_id in addition
+            if entry.minion_list.is_empty() && entry.add_minion_list.is_empty() {
+                return Err(format!(
+                    "curated minion-links {}: requires non-empty minion_list or add_minion_list",
+                    entry.effect_id
+                ));
+            }
+            for id in entry
                 .minion_list
                 .iter()
-                .chain(addition.add_minion_list.iter())
+                .chain(entry.add_minion_list.iter())
+                .chain(entry.minion_uses.iter())
             {
-                if !ids.contains(alias_id) {
+                if id.is_empty() {
                     return Err(format!(
-                        "curated minion-links {}: unknown policy alias {alias_id}",
-                        addition.effect_id
+                        "curated minion-links {}: empty list element",
+                        entry.effect_id
                     ));
                 }
             }
@@ -140,38 +90,49 @@ impl Policy {
 mod tests {
     use super::*;
 
-    fn repo_minion_links_policy() -> serde_json::Value {
+    fn read_policy(name: &str) -> serde_json::Value {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../rules/policies/actors-minion-links.json");
-        serde_json::from_slice(&std::fs::read(path).expect("read actors-minion-links.json"))
-            .expect("parse actors-minion-links.json")
+            .join("../../rules/policies")
+            .join(name);
+        serde_json::from_slice(&std::fs::read(&path).expect("read policy")).expect("parse policy")
     }
 
     #[test]
-    fn curated_minion_links_validate_aliases_and_reject_unknown() {
-        let mut doc = repo_minion_links_policy();
-        doc["alias_catalog"]["aliases"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({
-                "id": "TestCuratedMinion",
-                "monster_variety_id": "Metadata/Monsters/Test/TestCuratedMinion"
-            }));
-        doc["curated_additions"] = serde_json::json!([
-            {"effect_id": "TestSummonPlayer", "minion_list": ["TestCuratedMinion"]}
-        ]);
-        let policy: Policy = serde_json::from_value(doc.clone()).expect("deserialize");
-        policy.validate().expect("valid curated link");
+    fn repo_policy_validates_and_matches_minions_catalog_without_compat_seed() {
+        let policy: Policy =
+            serde_json::from_value(read_policy("actors-minion-links.json")).expect("parse");
+        policy.validate().expect("valid minion-links policy");
+        assert_eq!(policy.entries.len(), 40);
 
-        // Unknown alias rejected.
-        doc["curated_additions"] = serde_json::json!([
-            {"effect_id": "TestSummonPlayer", "minion_list": ["NoSuchAlias"]}
-        ]);
-        let unknown: Policy = serde_json::from_value(doc.clone()).expect("deserialize");
-        assert!(unknown.validate().is_err());
+        let minions_doc = read_policy("actors-minions.json");
+        let known: BTreeSet<&str> = minions_doc["entries"]
+            .as_array()
+            .expect("minions entries")
+            .iter()
+            .map(|e| e["id"].as_str().expect("minion id"))
+            .collect();
+        for entry in &policy.entries {
+            for minion_id in entry.minion_list.iter().chain(entry.add_minion_list.iter()) {
+                assert!(
+                    known.contains(minion_id.as_str()),
+                    "effect {} references unknown minion {minion_id}",
+                    entry.effect_id
+                );
+            }
+        }
+    }
 
-        // Empty minion lists rejected.
-        doc["curated_additions"] = serde_json::json!([
+    #[test]
+    fn curated_minion_links_reject_empty_or_duplicate() {
+        let mut doc = read_policy("actors-minion-links.json");
+        doc["entries"] = serde_json::json!([
+            {"effect_id": "TestSummonPlayer", "minion_list": ["TestMinion"]},
+            {"effect_id": "TestSummonPlayer", "minion_list": ["TestMinion"]}
+        ]);
+        let dup: Policy = serde_json::from_value(doc.clone()).expect("deserialize");
+        assert!(dup.validate().is_err());
+
+        doc["entries"] = serde_json::json!([
             {"effect_id": "TestSummonPlayer", "minion_list": []}
         ]);
         let empty: Policy = serde_json::from_value(doc).expect("deserialize");
