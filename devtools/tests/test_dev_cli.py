@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from devtools import check_pr, cli, common, dev, diagnostics, diff_data
+from devtools import check_pr, cli, common, dev, diagnostics, diff_data, web_preview
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -373,6 +373,61 @@ class CliAndDiagnosticsRoutingTests(unittest.TestCase):
                     rc = diagnostics.main("diag", "accuracy", ["--no-impact"])
                 self.assertEqual(rc, 0)
                 self.assertEqual(captured, [(root.resolve(), ("accuracy", "--no-impact"))])
+            finally:
+                os.chdir(prev_cwd)
+
+
+class WebPreviewTests(unittest.TestCase):
+    def test_main_uses_absolute_preview_script_path_from_subdirectory(self):
+        class FakeInputs:
+            def __init__(self, env):
+                self.env = env
+
+            def node_modules(self):
+                pass
+
+            def data(self):
+                return "data-key"
+
+            def wasm(self):
+                pass
+
+            def dist(self, data):
+                pass
+
+            def install_locked_data(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as temp:
+            sub = Path(temp) / "nested"
+            sub.mkdir()
+            captured = []
+
+            def fake_execvpe(file, args, env):
+                captured.append((file, list(args), dict(env)))
+
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(sub)
+                with patch.object(web_preview, "Inputs", FakeInputs), \
+                        patch.object(web_preview.os, "execvpe", side_effect=fake_execvpe):
+                    web_preview.main(["--port", "4321"])
+                self.assertEqual(len(captured), 1)
+                expected_script = str(web_preview.ROOT / "web/scripts/preview.mjs")
+                self.assertTrue(Path(expected_script).is_absolute())
+                self.assertEqual(captured[0][0], "node")
+                self.assertEqual(captured[0][1], ["node", expected_script, "4321"])
+
+                captured.clear()
+                with patch.object(web_preview, "Inputs", FakeInputs), \
+                        patch.object(web_preview.shutil, "which", return_value="/usr/bin/cloudflared"), \
+                        patch.object(web_preview, "stage_tunnel_inputs"), \
+                        patch.object(web_preview.os, "execvpe", side_effect=fake_execvpe):
+                    web_preview.main(["--port", "4322", "--tunnel", "--allow-wegame"])
+                self.assertEqual(len(captured), 1)
+                cmd = captured[0][1]
+                self.assertEqual(cmd[:4], ["node", expected_script, "4322", "--tunnel"])
+                self.assertEqual(cmd[-1], "--allow-wegame")
             finally:
                 os.chdir(prev_cwd)
 

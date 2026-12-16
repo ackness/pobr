@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import stat
 import subprocess
@@ -654,6 +655,48 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
         self.assertIn("--owned-config-options", full)
         self.assertIn("--config-relevance-out", full)
         self.assertNotIn("--strict", full)
+
+    def test_github_release_page_reads_gh_token_and_github_token(self):
+        captured = []
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, _limit):
+                return b'[{"tag_name": "facts/1.0-1"}]'
+
+        def fake_urlopen(request, timeout=None):
+            captured.append(dict(request.header_items()))
+            return FakeResponse()
+
+        base_env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        with mock_patch.object(v3_lock, "urlopen", side_effect=fake_urlopen):
+            with mock_patch.dict(os.environ, base_env, clear=True):
+                result = v3_lock.github_release_page("ackness/repoe", 1)
+                self.assertEqual(result, [{"tag_name": "facts/1.0-1"}])
+            with mock_patch.dict(os.environ, {**base_env, "GITHUB_TOKEN": "ghs_fallback"}, clear=True):
+                v3_lock.github_release_page("ackness/repoe", 1)
+            with mock_patch.dict(
+                os.environ,
+                {**base_env, "GH_TOKEN": "ghp_primary", "GITHUB_TOKEN": "ghs_fallback"},
+                clear=True,
+            ):
+                v3_lock.github_release_page("ackness/repoe", 1)
+            with mock_patch.dict(
+                os.environ,
+                {**base_env, "GH_TOKEN": "   ", "GITHUB_TOKEN": "  ghs_trimmed  "},
+                clear=True,
+            ):
+                v3_lock.github_release_page("ackness/repoe", 1)
+
+        self.assertNotIn("Authorization", captured[0])
+        self.assertEqual(captured[1].get("Authorization"), "Bearer ghs_fallback")
+        self.assertEqual(captured[2].get("Authorization"), "Bearer ghp_primary")
+        self.assertEqual(captured[3].get("Authorization"), "Bearer ghs_trimmed")
 
 
 if __name__ == "__main__":

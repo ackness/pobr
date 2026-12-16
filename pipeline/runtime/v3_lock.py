@@ -447,7 +447,11 @@ def resolve_local_candidate(kind, local_path, *, expected_sha256, expected_bytes
 def github_release_page(owner, page):
     require(owner in OWNERS.values() and 1 <= page <= MAX_RELEASE_PAGES, "Invalid Release query")
     url = f"https://api.github.com/repos/{owner}/releases?per_page={RELEASE_PAGE_SIZE}&page={page}"
-    request = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "pobr-data-import"})
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "pobr-data-import"}
+    token = (os.environ.get("GH_TOKEN") or "").strip() or (os.environ.get("GITHUB_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = Request(url, headers=headers)
     try:
         with urlopen(request, timeout=30) as response:
             raw = response.read(imports.MAX_METADATA + 1)

@@ -183,9 +183,7 @@ def changelog_section(version):
     while not lines[end - 1].strip() or LINK.fullmatch(lines[end - 1]):
         end -= 1
     section = lines[start + 1:end]
-    if "### Breaking changes" not in (line.rstrip() for line in section):
-        raise PolicyError(f"{CHANGELOG} section {version} needs a '### Breaking changes' "
-                          "subsection (write '- None.' when there are none)")
+    has_breaking = False
     last_order = -1
     in_bullet = False
     fenced_section = False
@@ -199,6 +197,8 @@ def changelog_section(version):
             continue
         if stripped.startswith("### "):
             in_bullet = False
+            if stripped == "### Breaking changes":
+                has_breaking = True
             if stripped not in CHANGELOG_SUBSECTIONS:
                 raise PolicyError(
                     f"{CHANGELOG} section {version} has non-canonical subsection {stripped!r}; "
@@ -220,6 +220,9 @@ def changelog_section(version):
                 f"{CHANGELOG} section {version} has a hard-wrapped bullet line ({stripped!r}); "
                 "keep each bullet on one line"
             )
+    if not has_breaking:
+        raise PolicyError(f"{CHANGELOG} section {version} needs a '### Breaking changes' "
+                          "subsection (write '- None.' when there are none)")
     links = [match[2] for line in lines
              if (match := LINK.fullmatch(line)) and match[1] == version]
     if len(links) != 1:

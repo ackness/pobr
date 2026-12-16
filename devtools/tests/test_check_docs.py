@@ -101,6 +101,18 @@ class CheckDocsTests(unittest.TestCase):
         errors = docs.check_links(root)
         self.assertTrue(any("missing target (missing.md)" in err for err in errors))
 
+    def test_external_schemes_are_case_insensitive(self):
+        root = self.make_repo({
+            "README.md": "\n".join([
+                "[upper-https](HTTPS://example.invalid/path)",
+                "[mixed-http](Http://example.invalid)",
+                "[upper-mailto](MAILTO:user@example.invalid)",
+                "[mixed-tel](Tel:+123456)",
+                "[upper-data](DATA:text/plain,hello)",
+            ]),
+        })
+        self.assertEqual(docs.check_links(root), [])
+
     def test_live_repository_passes(self):
         self.assertEqual(docs.check_links(docs.ROOT), [])
 
