@@ -229,6 +229,14 @@ DoT 类型标记只来自当前武器组可用的来源。猛扑的掠食者印�
 
 容量展示也不等于击中次数：`PierceCount` 将穿透几率按 `PierceChance / 100` 并入，全部穿透用 100 作为展示约定；Fork/Chain/Split/Bounce 各遵守禁止标志和对应容量。引擎不会据此假设同一敌人被额外命中，也不会把“分叉时几率多一个投射物”当成 DPS 倍率，该事件仍为 `unmodelled`。
 
+### 重击余震与破釜一击
+
+重击余震与超越几率依据游戏关键字 [Aftershocks](https://www.poe2wiki.net/wiki/Aftershocks) 与 [Surpassing Chance](https://www.poe2wiki.net/wiki/Surpassing_chance)，由 `calc::aftershock` 结算。`your_slam_aftershock_chance_%`、`your_mace_slam_aftershock_chance_%`（按攻击手检查 `Mace`）、`shapeshift_slam_skill_aftershock_chance_%`（要求 `SkillType:Shapeshift`）与 `slam_aftershock_chance_%`（含辅助与品质，也作用于图腾／代理与触发重击）均计入 `AftershockChance`；每满 100% 为必然产生一次余震，超出部分继续掷骰，因此期望余震数为 `AftershockChance / 100`。`SelfUsedSlam` 条件排除 `Triggered`、`UsedByProxy`、`UsedByTotem`、`SummonsTotem`、`Trapped`、`RemoteMined`、`Persistent`、`Minion` 与 `SkillIsTriggered`；投射物、尖刺爆炸、冲击波等非重击主体 stat set 经 `prepare.rs` 的 `skip_slam_aftershocks` 排除。`EarthquakeAftershockPlayer` 本身已是余震形态，不再递归掷额外余震；`SuperchargedSlamPlayer` 的引导层数余震与额外余震相加，不互相乘算。
+
+`your_aftershock_area_of_effect_+%`（天赋 `Aftershocks` 50253）与 `aftershock_area_of_effect_+%_final_from_support_dual_cascade_aftershocks`（辅助 `Tectonic Slams` / `SupportSlamAftershocksPlayer`，`-30%`）经 `AftershockAreaOfEffect` 在 `calc::skill_mechanics::calc_aftershock_aoe` 中与通用范围合并计算，单独输出 `AftershockAreaMod` 与 `AftershockRadiusMetres`，不增大或缩小初始重击范围（`SuperchargedSlamPlayer` 读取 `SuperchargedSlamAftershockPlayer` 的首次余震基础半径 12）。`active_skill_aftershock_damage_+%_final`（如 `VolcanicFissurePlayer` 的 `-70%`）与 `aftershock_damage_+%_final_from_support_dual_cascade_aftershocks`（`-35%`）只经 `AftershockDamage` 缩放余震部分，DPS 系数为 `impact + hits × AftershockDamage`，而击中频率（异常叠层与命中效果视图）继续按 `impact + hits` 计算。
+
+位移余震来源包括泰坦升华 `Mountain Splitter`（59540，`num_cascade_aftershocks_every_third_slam = 3`，排除 `CreatesFissure`，每 3 次重击均摊）与辅助 `Tectonic Slams`（`SupportSlamAftershocksPlayer`，同时自带 `number_of_dual_cascade_aftershocks = 1`、`-35%` 余震伤害、`-30%` 余震范围与 `support_dual_cascade_aftershocks_attack_speed_+%_final = -15%` 攻速，由游戏 `exclude_skill_types` 自动排除 `CreatesFissure`／代理／触发／持续技能）。两者共用“前方及两侧（ahead and to each side）”的游戏文案，PoBR 直接使用各自的游戏 stat 原值（3 与 1），不擅自乘以未经实测的分支倍数。默认假设全部余震与位移余震均覆盖主目标；用户可通过配置 `multiplierAftershockOverlap`（0–100%，默认 100%）、`multiplierThirdSlamAftershockHits`（0–3，默认 3）与 `multiplierCascadeAftershockHits`（0–1，默认 1）调整主目标覆盖情况。以上单目标重叠与位移余震计数均**没有游戏内实测**。钉定 PoB2 未将余震计入 DPS，也未映射上述余震伤害／范围／破釜一击技能 stat，因此对应词条标为 `exporter: absent`，5 条技能 stat 列入 `ABSENT_SKILL_STATS`，参考口径关闭 `slam_aftershocks`。
+
 ## 静态上限与暗影持续时间
 
 天赋 36776（`your_shades_are_spectral`）按 [Spectral Shade](https://poe2db.tw/us/Spectral_Shade) 将幽影的物理伤害全部转为混沌伤害。与幽影伤害加成共用 `apply_modifiers_to_damage_with_shades` 标记，只计算标记所在的技能形态。创建幽影的角色攻击不继承转换。规则为 `absent`，没有游戏内实测。

@@ -159,6 +159,8 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `EffectiveSpellBlockChance` | 1.0 数据规则下（`poe_1_0_enemy_rules`）可格挡击中共用基础格挡几率。独立法术格挡来源、上限和幸运判定仍分别生效；非 1.0 数据包沿用旧版分开计算的口径。 |
 | `GrenadesPerSecondFromCooldown` | 1.0 [弩发射榴弹](mechanics/offence.md#弩发射榴弹)时显示：自然回充每秒可供给的榴弹数，即有效冷却秒数的倒数，不是实际发射、命中或动作频率。明细单列每颗的消耗；发射需求确定时还列出满储存能供给的发数。 |
 | `DoubleProjectileChance` | 所选匕首攻击发射双倍投射物的几率，最高 100%。 |
+| `AftershockChance`、`AftershockHits` | 重击攻击的余震超越几率（可超过 100%）以及计入位移余震与配置重叠比例后、每次重击预计命中主目标的余震次数。 |
+| `AftershockAreaMod`、`AftershockRadiusMetres` | 重击首次余震的范围面积倍率与半径（米），独立于初始重击范围，合入 `AftershockAreaOfEffect` 的增加与总增／总降。 |
 | `AdditionalFissureChance`、`AdditionalFissureBranchChance` | 所选攻击额外生成裂隙、已有裂隙额外分叉的超越几率。两者分别计数，可超过 100%。 |
 | `MaximumNightguard`、`NightguardReservationDuration` | Embrace the Night 的总容量和单次保留秒数。未模拟当前已用容量，不额外增加常驻有效生命。 |
 | `BaseEnergyShieldRecoveryPerBlock` | 每次格挡后 4 秒内的基础能量护盾回复总量，按最终护甲计算，不计入瞬时格挡回复或每秒再生。 |
@@ -262,7 +264,7 @@ Calcs 的 Physical／Fire／Cold／Lightning／Chaos + Min／Max 及 TotalMin／
 是非暴击经敌人减伤后的区间。直接用已有分量乘保留的 EffMult，明细列减伤前界限／倍率，不再求减伤。
 保留小数，PoB2 取整可能让小命中相对误差较大，见[精度差异](pob2-differences.md#已知的有意差异)。
 攻击区间、EffMult、CritEffect 放 MainHand…／OffHand…，顶层同名为 0；法术用顶层。
-DpsMultiplier 含技能、INC、MORE、手榴弹重复与弹幕因子，双持交替取平均、同时取和，不含 QuantityMultiplier。
+DpsMultiplier 含技能、INC、MORE、手榴弹重复、弹幕与重击余震因子（`AftershockDpsFactor`），双持交替取平均、同时取和，不含 QuantityMultiplier。
 Repeats 沿用重复数，TotalNumberOfHits 是死亡前承受敌人攻击次数（含避免命中），不是技能命中数。
 StrikeTargets 不乘单目标伤害。
 
