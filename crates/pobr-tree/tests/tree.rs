@@ -329,6 +329,7 @@ fn from_nodes_round_trips_with_positions() {
             ascendancy_id: None,
             unlock_constraint: None,
             variants: vec![],
+            variant_effects: vec![],
         },
         PassiveNodeDef {
             native_stats: None,
@@ -347,6 +348,7 @@ fn from_nodes_round_trips_with_positions() {
             ascendancy_id: None,
             unlock_constraint: None,
             variants: vec![],
+            variant_effects: vec![],
         },
     ];
     let mut positions = HashMap::new();
