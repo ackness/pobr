@@ -476,12 +476,18 @@ fn support_coverage_resource_receipts_stop_when_the_stat_is_recognized() {
                 pobr_data::catalog::stat_map::StatMapEntry::default(),
             ),
             (
-                "active_skill_base_all_damage_%_to_gain_as_chaos",
-                base_mapping.global["active_skill_base_all_damage_%_to_gain_as_chaos"].clone(),
+                "numerical_gain_as_chaos",
+                serde_json::from_str(
+                    r#"{"mods":[{"kind":"mod","name":"DamageGainAsChaos","mod_type":"BASE"}]}"#,
+                )
+                .unwrap(),
             ),
             (
-                "supported_fire_skill_gem_level_+",
-                base_mapping.global["supported_fire_skill_gem_level_+"].clone(),
+                "supported_gem_level_list",
+                serde_json::from_str(
+                    r#"{"mods":[{"kind":"mod","name":"SupportedGemProperty","mod_type":"LIST","value":{"key":"level","keyword":"grants_active_skill"},"tags":[{"gemTag":"Fire","type":"GemTag"}]}]}"#,
+                )
+                .unwrap(),
             ),
         ];
         for (source, entry) in samples {
@@ -1039,9 +1045,7 @@ fn support_coverage_multiple_groups_do_not_leak_another_hosts_payload() {
 
 #[test]
 fn support_coverage_mapped_distance_ramp_and_separately_handled_levels_are_not_limits() {
-    use pobr_rules::rules::stat_map_engine::{
-        MappedItem, MappedOutcome, UnsupportedReason, map_stat,
-    };
+    use pobr_rules::rules::stat_map_engine::{MappedItem, MappedOutcome, map_stat};
 
     let data = load_build_data();
     let catalog = data.stat_map_catalog.as_deref().unwrap();
@@ -1080,6 +1084,8 @@ fn support_coverage_mapped_distance_ramp_and_separately_handled_levels_are_not_l
         .unwrap()
         .value;
     assert_eq!(level, 1.0);
+    // Global LIST entries for SupportedGemProperty were retired in W9-2;
+    // gem-level bonuses are consumed natively without emitting a support limit.
     assert_eq!(
         map_stat(
             catalog,
@@ -1088,7 +1094,7 @@ fn support_coverage_mapped_distance_ramp_and_separately_handled_levels_are_not_l
             level_stat,
             level
         ),
-        MappedOutcome::Unsupported(UnsupportedReason::UnsupportedModType("LIST".into()))
+        MappedOutcome::Unknown
     );
     let mastery = coverage_session(
         &coverage_build("FireballPlayer", Some("SupportFireMasteryPlayer")),
@@ -2537,170 +2543,118 @@ fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
 
 #[test]
 fn native_global_skill_stats_match_extracted_stat_map_and_keep_boundaries() {
-    use pobr_data::modifier::ModType;
-    use pobr_rules::Modifier;
+    use pobr_data::catalog::SkillDamageStat;
+    use pobr_data::source::SourceKind;
     use pobr_rules::rules::skill_stats::skill_modifiers;
-    use pobr_rules::rules::stat_map_engine::{
-        MappedItem, MappedOutcome, StatMapCatalog, is_global_effect, map_stat,
-    };
-    use std::collections::HashSet;
+    use pobr_rules::rules::stat_map_engine::StatMapCatalog;
+    use pobr_rules::skill_env::{StatMapCtx, mapped_stat_modifiers};
 
     let mapping = coverage_mapping();
-    let per_set_stats: HashSet<&str> = mapping
-        .per_stat_set
-        .values()
-        .flat_map(|sets| sets.values())
-        .flat_map(|stats| stats.keys().map(String::as_str))
-        .collect();
-    let catalog = StatMapCatalog::new(mapping.clone());
-
-    // Pre-existing PoBR-specific overrides in `skill_modifiers` that intentionally
-    // diverge from `overlay/skill_stat_map.json` or handle GlobalEffect / custom SkillData.
-    const PREEXISTING_GLOBAL_EFFECT: &[&str] = &[
-        "apply_X_incision_on_hit",
-        "armour_break_fire_damage_%_dealt_as_armour_break",
-        "armour_break_physical_damage_%_dealt_as_armour_break",
-        "chaos_damage_%_dealt_as_armour_break",
-        "skill_base_oil_exposure_-_to_total_elemental_resistance",
-    ];
-    const INTENTIONAL_DIVERGENCES: &[&str] = &[
-        "aura_effect_+%",
-        "base_number_of_projectiles",
-        "corpse_explosion_monster_life_%",
-        "corpse_explosion_monster_life_permillage_physical",
-        "skill_maximum_number_of_combo_stacks",
-        "totem_skill_cast_speed_+%",
-        // `skill_env::weapon::per_shield_defence_scale` computes shield-defence added damage
-        // natively; claiming them as empty prevents legacy `skill_stat_map` from emitting
-        // unpopulated `Multiplier:ArmourOnWeapon 2` / `EvasionOnWeapon 2` modifiers.
-        "off_hand_maximum_added_cold_damage_per_15_shield_evasion",
-        "off_hand_maximum_added_fire_damage_per_15_shield_armour",
-        "off_hand_maximum_added_fire_damage_per_15_shield_evasion",
-        "off_hand_maximum_added_physical_damage_per_15_shield_armour",
-        "off_hand_maximum_added_physical_damage_per_5_shield_armour",
-        "off_hand_maximum_added_physical_damage_per_5_shield_evasion_rating",
-        "off_hand_minimum_added_cold_damage_per_15_shield_evasion",
-        "off_hand_minimum_added_fire_damage_per_15_shield_armour",
-        "off_hand_minimum_added_fire_damage_per_15_shield_evasion",
-        "off_hand_minimum_added_physical_damage_per_15_shield_armour",
-        "off_hand_minimum_added_physical_damage_per_5_shield_armour",
-        "off_hand_minimum_added_physical_damage_per_5_shield_evasion_rating",
-    ];
-
-    let mut matched = 0usize;
-    let mut mismatches = Vec::new();
-    for (stat, entry) in &mapping.global {
-        if skill_modifiers(stat, 25.0).is_none() {
-            continue;
-        }
-        if per_set_stats.contains(stat.as_str()) {
-            mismatches.push(format!("{stat}: has per_stat_set override"));
-            continue;
-        }
-        if entry.mods.iter().any(is_global_effect) {
-            if !PREEXISTING_GLOBAL_EFFECT.contains(&stat.as_str()) {
-                mismatches.push(format!("{stat}: carries GlobalEffect"));
-            }
-            continue;
-        }
-        if INTENTIONAL_DIVERGENCES.contains(&stat.as_str()) {
-            continue;
-        }
-        // Skip stats that legacy stat_map_engine cannot map (e.g. Unsupported minion/wither/flag
-        // entries) — native skill_modifiers is strictly more capable on those.
-        if !matches!(
-            map_stat(&catalog, "AnySkill", None, stat, 25.0),
-            MappedOutcome::Mapped(_)
-        ) {
-            continue;
-        }
-        let mut ok = true;
-        for probe in [25.0, -10.0, 1.0, 37.0] {
-            let Some(native) = skill_modifiers(stat, probe) else {
-                mismatches.push(format!("{stat}: returned None at {probe}"));
-                ok = false;
-                break;
-            };
-            let MappedOutcome::Mapped(items) = map_stat(&catalog, "AnySkill", None, stat, probe)
-            else {
-                mismatches.push(format!("{stat}: non-Mapped legacy outcome at {probe}"));
-                ok = false;
-                break;
-            };
-            let mut unexpected_key = None;
-            let legacy: Vec<Modifier> = items
-                .into_iter()
-                .filter_map(|item| match item {
-                    MappedItem::Modifier(modifier) => Some(*modifier),
-                    MappedItem::SkillData { key, value } => {
-                        let name = match key.as_str() {
-                            "duration" => "SkillDurationBase",
-                            "durationSecondary" => "SkillDurationSecondaryBase",
-                            "auraDuration" => "SkillAuraDurationBase",
-                            "reserveDuration" => "SkillReserveDurationBase",
-                            other => {
-                                unexpected_key = Some(other.to_owned());
-                                return None;
-                            }
-                        };
-                        Some(Modifier::number(name, ModType::Base, value))
-                    }
-                })
-                .collect();
-            if let Some(other) = unexpected_key {
-                mismatches.push(format!("{stat}: unexpected SkillData key {other}"));
-                ok = false;
-                break;
-            }
-            if native != legacy {
-                mismatches.push(format!(
-                    "{stat} @ {probe}: native={native:?} != legacy={legacy:?}"
-                ));
-                ok = false;
-                break;
-            }
-        }
-        if ok {
-            matched += 1;
-        }
-    }
     assert!(
-        mismatches.is_empty(),
-        "unexpected native vs extracted skill_stat_map mismatches:\n{}",
-        mismatches.join("\n")
+        mapping.global.is_empty(),
+        "W9-2 retired overlay/skill_stat_map.json global section, found {} entries",
+        mapping.global.len()
     );
-    // Pure-primary stats already owned by native `skill_modifiers` are pruned from
-    // `overlay/skill_stat_map.json` in W9-1 instead of being duplicated there.
-    for pruned_native in [
+    let catalog = StatMapCatalog::new(mapping);
+
+    for native_global in [
         "damage_+%",
         "base_cast_speed_+%",
         "global_cannot_crit",
         "never_ignite",
-    ] {
-        assert!(
-            !mapping.global.contains_key(pruned_native),
-            "{pruned_native} should stay owned by skill_stats without a catalog duplicate"
-        );
-        assert!(skill_modifiers(pruned_native, 10.0).is_some());
-    }
-    let _ = matched;
-
-    // Preserve Unsupported diagnostics for unconsumed flags and keep per-set overridden stats out.
-    assert!(skill_modifiers("cannot_break_armour", 1.0).is_none());
-    std::assert_matches!(
-        map_stat(&catalog, "AnySkill", None, "cannot_break_armour", 1.0),
-        MappedOutcome::Unsupported(_)
-    );
-    for overridden in [
+        "active_skill_base_all_damage_%_to_gain_as_chaos",
+        "active_skill_base_area_of_effect_radius",
         "base_skill_area_of_effect_+%",
         "base_skill_show_average_damage_instead_of_dps",
         "faster_burn_%",
+        "mark_effect_+%",
+        "shield_charge_damage_+%_maximum",
+        "skill_speed_+%",
+        "support_rapid_decay_damage_over_time_+%_final",
     ] {
         assert!(
-            skill_modifiers(overridden, 10.0).is_none(),
-            "{overridden} must remain under per-set stat-map lookup"
+            skill_modifiers(native_global, 10.0).is_some(),
+            "{native_global} must be natively owned by skill_stats"
         );
     }
+
+    // Unconsumed flags remain None rather than being silently swallowed.
+    assert!(skill_modifiers("cannot_break_armour", 1.0).is_none());
+
+    // Scoped per_stat_set delegations and showAverage suppressions keep their exact behavior.
+    let mut ctx = StatMapCtx::data(Some(&catalog));
+    let stat = |id: &str, value: f64| SkillDamageStat {
+        stat: id.into(),
+        value,
+    };
+    assert!(
+        mapped_stat_modifiers(
+            &mut ctx,
+            &[stat("base_skill_show_average_damage_instead_of_dps", 1.0)],
+            SourceKind::SkillGem,
+            "skill",
+            "CometPlayer",
+            Some("1"),
+        )
+        .is_empty(),
+        "CometPlayer[1] must suppress ShowAverageDamage"
+    );
+    assert_eq!(
+        mapped_stat_modifiers(
+            &mut ctx,
+            &[stat("base_skill_show_average_damage_instead_of_dps", 1.0)],
+            SourceKind::SkillGem,
+            "skill",
+            "FireballPlayer",
+            Some("1"),
+        )
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect::<Vec<_>>(),
+        vec!["ShowAverageDamage"]
+    );
+    assert!(
+        mapped_stat_modifiers(
+            &mut ctx,
+            &[stat("base_skill_area_of_effect_+%", 20.0)],
+            SourceKind::SkillGem,
+            "skill",
+            "SummonSpiralingConspiracyPlayer",
+            Some("1"),
+        )
+        .is_empty(),
+        "SummonSpiralingConspiracyPlayer[1] must keep per_stat_set delegation"
+    );
+    assert_eq!(
+        mapped_stat_modifiers(
+            &mut ctx,
+            &[stat("active_skill_base_area_of_effect_radius", 20.0)],
+            SourceKind::SupportGem,
+            "support",
+            "SupportBlasphemyPlayer",
+            Some("1"),
+        )
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect::<Vec<_>>(),
+        vec!["SkillAreaRadiusExtra"],
+        "SupportBlasphemyPlayer[1] must keep per_stat_set radiusExtra delegation"
+    );
+    assert_eq!(
+        mapped_stat_modifiers(
+            &mut ctx,
+            &[stat("active_skill_base_area_of_effect_radius", 20.0)],
+            SourceKind::SkillGem,
+            "skill",
+            "FireballPlayer",
+            Some("1"),
+        )
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect::<Vec<_>>(),
+        vec!["SkillAreaRadiusBase"],
+        "non-Blasphemy skills must map active_skill_base_area_of_effect_radius natively"
+    );
 }
 
 #[test]

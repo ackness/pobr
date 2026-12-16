@@ -323,6 +323,32 @@ pub(super) fn mapped_stat_modifiers_observed(
                     .with_tag(crate::ModTag::condition("Effective", false))
                     .with_tag(crate::ModTag::condition("EnemyFrozen", false)),
             ]),
+            // Skills that suppress `base_skill_show_average_damage_instead_of_dps`
+            // so the panel reports DPS rather than average hit.
+            (
+                "CometPlayer" | "ShieldChargePlayer" | "SuperchargedSlamPlayer",
+                None | Some("1" | "2"),
+                "base_skill_show_average_damage_instead_of_dps",
+            )
+            | (
+                "ExplosiveGrenadePlayer" | "FlickerStrikePlayer",
+                None | Some("1"),
+                "base_skill_show_average_damage_instead_of_dps",
+            )
+            | ("SpearfieldPlayer", Some("2"), "base_skill_show_average_damage_instead_of_dps") => {
+                Some(Vec::new())
+            }
+            // Preserve per-stat-set overrides until W9-3 adopts them natively.
+            (
+                "SummonSpiralingConspiracyPlayer",
+                None | Some("1"),
+                "base_skill_area_of_effect_+%",
+            )
+            | (
+                "SupportBlasphemyPlayer",
+                None | Some("1"),
+                "active_skill_base_area_of_effect_radius",
+            ) => None,
             _ => crate::rules::spell_hits::modifiers(effect_id, set_key, &ds.stat, ds.value)
                 .or_else(|| {
                     skill_stats::skill_modifiers_with_charge_benefit(
@@ -732,9 +758,10 @@ pub fn has_exposure_inflict_stats(
 ) -> bool {
     stats.all().any(|ds| {
         ds.value != 0.0
-            && stat_map_engine::has_exposure_inflict_payload(
-                catalog, skill_id, set_key, &ds.stat, element,
-            )
+            && (skill_stats::inflicts_exposure(&ds.stat, element)
+                || stat_map_engine::has_exposure_inflict_payload(
+                    catalog, skill_id, set_key, &ds.stat, element,
+                ))
     })
 }
 

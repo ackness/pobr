@@ -39,31 +39,39 @@ pub(in crate::skill_env) fn minion_curse_specs(
                 }
             }
             let (mut local_effect_inc, mut local_effect_more) = (0.0, 1.0);
-            if let Some(catalog) = ctx.catalog {
-                let mut absorb =
-                    |effect_id: &str, key: Option<&str>, stats: &crate::skill_env::EffectStats| {
-                        for stat in stats.merged() {
-                            let (inc, more) = stat_map_engine::curse_local_effect(
-                                catalog, effect_id, key, &stat.stat, stat.value,
-                            );
-                            local_effect_inc += inc;
-                            local_effect_more *= more;
+            let mut absorb =
+                |effect_id: &str, key: Option<&str>, stats: &crate::skill_env::EffectStats| {
+                    for stat in stats.merged() {
+                        if stat.value == 0.0 {
+                            continue;
                         }
-                    };
-                absorb(id, key.as_deref(), &stats);
-                for support in group_judgement_from(group, data, id, false).compatible {
-                    let gem = &group.gems[support.gem_index];
-                    let set = support_stat_set_index(&support, group.gems);
-                    let stats = data.effect_stats_with_quality(
-                        &support.effect_id,
-                        gem.gem_level,
-                        gem.quality,
-                        set,
-                        use_alt_quality,
-                    );
-                    let key = data.selected_set_key(&support.effect_id, set);
-                    absorb(&support.effect_id, key.as_deref(), &stats);
-                }
+                        let (inc, more) = skill_stats::curse_local_effect(&stat.stat, stat.value)
+                            .unwrap_or_else(|| {
+                                ctx.catalog
+                                    .map(|catalog| {
+                                        stat_map_engine::curse_local_effect(
+                                            catalog, effect_id, key, &stat.stat, stat.value,
+                                        )
+                                    })
+                                    .unwrap_or((0.0, 1.0))
+                            });
+                        local_effect_inc += inc;
+                        local_effect_more *= more;
+                    }
+                };
+            absorb(id, key.as_deref(), &stats);
+            for support in group_judgement_from(group, data, id, false).compatible {
+                let gem = &group.gems[support.gem_index];
+                let set = support_stat_set_index(&support, group.gems);
+                let stats = data.effect_stats_with_quality(
+                    &support.effect_id,
+                    gem.gem_level,
+                    gem.quality,
+                    set,
+                    use_alt_quality,
+                );
+                let key = data.selected_set_key(&support.effect_id, set);
+                absorb(&support.effect_id, key.as_deref(), &stats);
             }
             Some(BuffSpec {
                 name: buff_skill_name(data, id),
