@@ -100,11 +100,20 @@ merge and release mechanics: [development workflow](docs/development-workflow.md
   worktrees share it. Workers commit locally; the coordinator integrates,
   regenerates generated files instead of merging them, and owns any authorized
   push or PR ([details](docs/maintainer-guide.md#并行-agent提交与-pr)).
-- **Calculation.** Stable IDs inside the engine, translation at display
-  boundaries; deterministic output; preserve raw imported text and JSON
-  compatibility. Implement mechanics from game data; PoB2 is a cross-check.
-  Before implementing a modifier feature, confirm it changes a supported output
-  of the static simulation. Never let an input disappear without a diagnostic.
+- **Calculation.** Use stable IDs inside the engine and translate at display
+  boundaries. Keep output deterministic, preserve raw imported text and JSON
+  compatibility, and report any input the calculation cannot use. Implement
+  mechanics from game data and use PoB2 as a cross-check. Do not add
+  compatibility layers for older game versions.
+- **[Modifier coverage](docs/maintainer-guide.md#静态模拟的范围与取舍).** PoBR aims
+  to be a build calculator like PoB2 with more complete modifier coverage.
+  Calculate static effects directly. For effects that depend on events, timing
+  or secondary targets, let users set stack counts, event rates, nearby enemy
+  counts or recent events. Support equivalent PoB2 options and add others as
+  needed. Never invent missing rates, event history or uptime. Reserve
+  `unmodelled` for missing game data or purely random outcomes that no user
+  setting can determine. Explain why and calculate any part that is known.
+  Use S0 only for text that cannot affect any output under any conditions.
 - **Accuracy work is batched.** Start with `mise run triage`; never triage or
   diagnose the holdout set ([diagnosis loop](docs/maintainer-guide.md#排查数值差异诊断闭环)).
 - **Style.** Rust edition 2024 with rustfmt; two-space TypeScript; `snake_case`
