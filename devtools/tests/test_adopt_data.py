@@ -153,8 +153,8 @@ class AdoptDataTests(unittest.TestCase):
     def test_adoption_lock_promotes_v2_and_preserves_test_fixtures(self):
         doc = adopt_data.adoption_lock(self.previous_v2, self.reviewed, self.receipt)
         self.assertEqual(v3_lock.validate_active(doc), self.new_patch)
-        self.assertEqual(doc["runtime_identity"], self.runtime_identity)
-        self.assertEqual(doc["release_id"], self.receipt["outputs"]["web_pack"]["release_id"])
+        for key in v3_lock.FORBIDDEN_ACTIVE_OUTPUT_PINS:
+            self.assertNotIn(key, doc)
         self.assertEqual(doc["test_fixtures"], self.fixtures_spec)
 
     def test_adoption_lock_rejects_downgrades_and_incomplete_verifications(self):

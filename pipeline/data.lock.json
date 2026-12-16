@@ -32,12 +32,6 @@
     "bytes": 3699436,
     "sha256": "c93d17a4bb5f55a531712489a81d3800bf74c43350b6154ee226a0f5b5da4c64"
   },
-  "snapshot_manifest": {
-    "bytes": 6911,
-    "sha256": "435430f3ea6e6c8dbff625efe3e6dfefc20473f14be1ed0c38456f8b1ad988f8"
-  },
-  "runtime_identity": "b48f06fe309c84300bd0afca7db22f7ac272274126e36e72e8e60b5602b12354",
-  "release_id": "93d45bc3b70f72f3245f9d907dafb65b16805b4d7fd60761821982fef84d8be7",
   "test_fixtures": {
     "repository": "ackness/repoe",
     "revision": "dbd35717c0807e42e398093d72554ea91b149809",

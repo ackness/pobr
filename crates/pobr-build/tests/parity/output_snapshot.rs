@@ -168,13 +168,12 @@ fn write_migration_snapshot(mode: &str, path: &Path, snapshot: &Snapshot) -> std
 fn lock_identity() -> String {
     let path = std::env::var_os("POBR_SNAPSHOT_LOCK")
         .map_or_else(|| root().join("pipeline/data.lock.json"), PathBuf::from);
-    let lock: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(path).expect("read data lock"))
-            .expect("parse data lock");
-    lock["runtime_identity"]
-        .as_str()
-        .expect("lock runtime_identity")
-        .to_owned()
+    pobr_gamedata::lock_receipt::resolve_lock_identity(
+        &path,
+        &pobr_gamedata::current_data_dir(),
+        &root(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn number(value: f64) -> String {
@@ -1076,6 +1075,91 @@ fn root_cause_grouping_links_fact_changes_and_preserves_unattributed_rows() {
     let no_facts = group_root_causes(&changed, &build_refs, &[]);
     assert!(no_facts.groups.is_empty());
     assert_eq!(no_facts.unattributed.len(), 4);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v3_input_only_lock_verifies_prepared_receipt_and_rejects_staleness() {
+    use pobr_gamedata::lock_receipt::{
+        PREPARED_RECEIPT_SCHEMA, compiler_inputs_sha256, resolve_lock_identity,
+    };
+
+    let dir = std::env::temp_dir().join(format!("pobr-v3-prepared-receipt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let write = |rel: &str, body: &str| {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, body).unwrap();
+        path
+    };
+    write("Cargo.toml", "[workspace]\n");
+    write("Cargo.lock", "version = 4\n");
+    write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.93.0\"\n");
+    write(
+        "tools/pobr-pack/Cargo.toml",
+        "[package]\nname = 'pobr-pack'\n",
+    );
+    write("tools/pobr-pack/src/lib.rs", "pub fn pack() {}\n");
+    write(
+        "crates/pobr-data/Cargo.toml",
+        "[package]\nname = 'pobr-data'\n",
+    );
+    write(
+        "crates/pobr-data/src/lib.rs",
+        "pub const CONTRACT_VERSION: u32 = 1;\n",
+    );
+    write("data/overlay-common/local_mods.json", "{}\n");
+    write("data/overlay-common/special_mods.json", "{}\n");
+    write("rules/common/local_mods.json", "{}\n");
+    write("rules/common/special_mods.json", "{}\n");
+
+    let lock_body = r#"{"schema":"pobr-data-lock/v3","target":{"game":"poe2","game_patch":"1.0.0.4.3","realm":"international"}}"#;
+    let lock_path = write("pipeline/data.lock.json", lock_body);
+    let manifest_body = r#"{"schema_version":3,"poe_version":"1.0.0.4.3","files":{}}"#;
+    write("data/1.0.0.4.3/manifest.json", manifest_body);
+    let data_dir = dir.join("data/1.0.0.4.3");
+    let inputs_sha = compiler_inputs_sha256(&dir).expect("compiler inputs sha");
+    let lock_sha = pobr_gamedata::sha256_hex(lock_body.as_bytes());
+    let expected_identity = "a".repeat(64);
+    let receipt = serde_json::json!({
+        "schema": PREPARED_RECEIPT_SCHEMA,
+        "data_version": "1.0.0.4.3",
+        "lock_sha256": lock_sha,
+        "compiler_inputs_sha256": inputs_sha,
+        "snapshot_manifest": {
+            "bytes": manifest_body.len(),
+            "sha256": pobr_gamedata::sha256_hex(manifest_body.as_bytes()),
+        },
+        "runtime_identity": expected_identity,
+        "release_id": "c".repeat(64),
+    });
+    write(
+        "data/1.0.0.4.3/generated/prepared-receipt.json",
+        &serde_json::to_string(&receipt).unwrap(),
+    );
+
+    assert_eq!(
+        resolve_lock_identity(&lock_path, &data_dir, &dir).unwrap(),
+        expected_identity
+    );
+
+    // Mutating rules/ invalidates the receipt.
+    write("rules/common/special_mods.json", "{\"changed\":true}\n");
+    let err = resolve_lock_identity(&lock_path, &data_dir, &dir).unwrap_err();
+    assert!(
+        err.contains("stale relative to rules/ or pobr-pack"),
+        "{err}"
+    );
+    write("rules/common/special_mods.json", "{}\n");
+
+    // Mutating the lock invalidates the receipt.
+    write("pipeline/data.lock.json", &format!("{lock_body}\n"));
+    let err = resolve_lock_identity(&lock_path, &data_dir, &dir).unwrap_err();
+    assert!(
+        err.contains("stale relative to pipeline/data.lock.json"),
+        "{err}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

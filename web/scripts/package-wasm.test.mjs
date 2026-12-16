@@ -7,7 +7,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { packageWasm } from './package-wasm.mjs';
+import { compilerInputsSha256, packageWasm } from './package-wasm.mjs';
 import { bindingHashes, compiledSchema, sourceFingerprint } from './wasm-build-inputs.mjs';
 import { syncData } from './sync-data.mjs';
 
@@ -85,6 +85,20 @@ test('archive preserves complete data, bindings and skill; hashes and size arith
     '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022', 'api-types.ts'],
   { cwd: packageRoot, stdio: 'pipe' });
   assert.equal(report.totals.wasmJsCompressedDataBytes, report.files.reduce((sum, file) => sum + file.bytes, 0));
+  const expectedRuntimeHashes = Object.fromEntries(
+    Object.entries(data.files)
+      .filter(([name]) => name !== 'manifest.json')
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, text]) => [name, createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')]),
+  );
+  const expectedIdentity = createHash('sha256')
+    .update(Buffer.from(JSON.stringify(['pobr-data-pack-v1', 2, '1.2.3', expectedRuntimeHashes]), 'utf8'))
+    .digest('hex');
+  assert.equal(report.dataRuntimeIdentity, expectedIdentity);
+  assert.equal(
+    report.dataManifestSha256,
+    createHash('sha256').update(Buffer.from(data.files['manifest.json'], 'utf8')).digest('hex'),
+  );
   for (const line of readFileSync(join(root, '.cache/wasm-release/SHA256SUMS'), 'utf8').trim().split('\n')) {
     const [expected, name] = line.split('  ');
     assert.equal(createHash('sha256').update(readFileSync(join(root, '.cache/wasm-release', name))).digest('hex'), expected);
@@ -283,4 +297,61 @@ test('size ratios use separate measured runtime and gzip totals, including alrea
     files: [{ name: 'invalid', bytes: 100, gzipBytes: null }],
   });
   assert.throws(() => packageWasm({ root }), /Invalid measured reference sizes/);
+});
+
+test('excludes orphan patches from dataRuntimeIdentity and enforces v3 prepared-receipt freshness', t => {
+  const { root, write } = fixture(t);
+  const { report: baselineReport } = packageWasm({ root });
+  // Orphan patch file (no matching base file) must not alter dataRuntimeIdentity.
+  write('data/1.2.3/patch/base/orphan.json', [{ orphan: true }]);
+  syncData({ dataRoot: join(root, 'data'), destRoot: join(root, 'web/public/data') });
+  const { report: withOrphan } = packageWasm({ root });
+  assert.equal(withOrphan.dataRuntimeIdentity, baselineReport.dataRuntimeIdentity);
+
+  // With an active v3 lock present, packaging verifies prepared-receipt.json and compiler inputs.
+  for (const [rel, body] of [
+    ['Cargo.lock', 'version = 4\n'],
+    ['rust-toolchain.toml', '[toolchain]\nchannel = "1.93.0"\n'],
+    ['tools/pobr-pack/Cargo.toml', '[package]\n'],
+    ['tools/pobr-pack/src/lib.rs', 'pub fn pack() {}\n'],
+    ['crates/pobr-data/Cargo.toml', '[package]\n'],
+    ['crates/pobr-data/src/lib.rs', 'pub const CONTRACT_VERSION: u32 = 1;\n'],
+    ['data/overlay-common/local_mods.json', '{}\n'],
+    ['rules/common/local_mods.json', '{}\n'],
+    ['rules/common/special_mods.json', '{}\n'],
+  ]) write(rel, body);
+  // Refresh WASM build-receipt sourceFingerprint after adding Cargo.lock/crates/rust-toolchain.toml.
+  const pkgRoot = join(root, 'web/src/wasm/pkg');
+  const buildReceipt = JSON.parse(readFileSync(join(pkgRoot, 'build-receipt.json'), 'utf8'));
+  write('web/src/wasm/pkg/build-receipt.json', { ...buildReceipt, sourceFingerprint: sourceFingerprint(root) });
+  syncData({ dataRoot: join(root, 'data'), destRoot: join(root, 'web/public/data') });
+  const { report: v3Baseline } = packageWasm({ root });
+  const lockBody = JSON.stringify({
+    schema: 'pobr-data-lock/v3',
+    target: { game: 'poe2', game_patch: '1.2.3', realm: 'international' },
+  });
+  write('pipeline/data.lock.json', lockBody);
+  // Missing prepared receipt fails closed.
+  assert.throws(() => packageWasm({ root }), /Missing v3 prepared data receipt/);
+
+  const manifestRaw = readFileSync(join(root, 'data/1.2.3/manifest.json'));
+  const receipt = {
+    schema: 'pobr-prepared-data/v1',
+    data_version: '1.2.3',
+    lock_sha256: createHash('sha256').update(Buffer.from(lockBody, 'utf8')).digest('hex'),
+    compiler_inputs_sha256: compilerInputsSha256(root),
+    snapshot_manifest: {
+      bytes: manifestRaw.length,
+      sha256: createHash('sha256').update(manifestRaw).digest('hex'),
+    },
+    runtime_identity: v3Baseline.dataRuntimeIdentity,
+    release_id: 'b'.repeat(64),
+  };
+  write('data/1.2.3/generated/prepared-receipt.json', receipt);
+  const { report: verified } = packageWasm({ root });
+  assert.equal(verified.dataRuntimeIdentity, v3Baseline.dataRuntimeIdentity);
+
+  // Mutating rules/ invalidates packaging until data:prepare reruns.
+  write('rules/common/special_mods.json', '{"changed":true}\n');
+  assert.throws(() => packageWasm({ root }), /stale relative to rules\/ or pobr-pack/);
 });

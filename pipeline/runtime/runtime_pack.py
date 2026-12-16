@@ -275,30 +275,37 @@ def materialize(source, output, expected_id=None):
     return receipt
 
 
-def build_release(lock_path, data, output, expected_id=None):
+def build_release(lock_path, data, output, expected_id=None, *, root=ROOT):
     """Assemble the compact release from a prepared owner snapshot.
 
     The owner game and language publications already contain every runtime file,
     including the selected locale's display texts; nothing is reproduced here.
-    The data lock fixes target, locale, the snapshot runtime identity and, once
-    adopted, the release identity.
+    Active v3 locks pin only external inputs and verify the installed snapshot
+    against its prepared-data receipt and current compiler inputs; historical
+    v2 locks carry runtime/release identities directly.
     """
-    lock = bundle.decode(regular(lock_path))
-    from pipeline.runtime import v3_lock
-    if lock.get("schema") == v3_lock.SCHEMA:
-        v3_lock.validate_active(lock)
-        require(expected_id in (None, lock["release_id"]), "Explicit identity differs from active lock")
-    else:
-        require(lock.get("schema") == "pobr-data-lock/v2", "Release build requires the data lock")
+    lock_raw = regular(lock_path)
+    lock = bundle.decode(lock_raw)
+    from pipeline.runtime import active_data, v3_lock
     target, locale = lock["target"], lock["locale"]
     version = target["game_patch"]
-    files, runtime_identity = bundle.data_inputs(data, version)
-    require(runtime_identity == lock["runtime_identity"], "Prepared data differs from the data lock")
+    if lock.get("schema") == v3_lock.SCHEMA:
+        v3_lock.validate_active(lock)
+        files, runtime_identity, locked_release_id = active_data.verify_installed_data(
+            data, lock_path, root=root,
+        )
+        require(expected_id in (None, locked_release_id),
+                "Explicit identity differs from prepared v3 release")
+    else:
+        require(lock.get("schema") == "pobr-data-lock/v2", "Release build requires the data lock")
+        files, runtime_identity = bundle.data_inputs(data, version)
+        require(runtime_identity == lock["runtime_identity"], "Prepared data differs from the data lock")
+        locked_release_id = lock.get("release_id")
     display_name = f"data/{version}/i18n/{locale}/display_texts.json"
     require(display_name in files, "Prepared snapshot lacks the selected locale display texts")
     release, payloads = assemble(files, version, target, locale, files[display_name])
     inspect_release(payloads)
-    expected_id = expected_id or lock.get("release_id")
+    expected_id = expected_id or locked_release_id
     require(expected_id is None or release["release_id"] == expected_id, "Unexpected release identity")
     output = fresh_output(output)
     output.parent.mkdir(parents=True, exist_ok=True)

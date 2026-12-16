@@ -261,20 +261,114 @@ def validate(lock, *, allow_candidate=False, release_base="https://github.com"):
     return patch
 
 
-# Review locks select immutable inputs. An adopted lock additionally seals the
-# outputs independently of the compiler being run during installation.
-ADOPTION_PINS = frozenset({"snapshot_manifest", "runtime_identity", "release_id"})
+# Active v3 locks pin only immutable external inputs; compiled outputs are derived
+# deterministically from those inputs plus tracked `rules/` and `tools/pobr-pack/`.
+FORBIDDEN_ACTIVE_OUTPUT_PINS = frozenset({"snapshot_manifest", "runtime_identity", "release_id"})
 OWNED_SHARED = frozenset({"local_mods.json", "special_mods.json"})
+PREPARED_RECEIPT_SCHEMA = "pobr-prepared-data/v1"
+PREPARED_RECEIPT_REL = "generated/prepared-receipt.json"
+COMPILER_INPUTS_TAG = "pobr-v3-inputs-v1"
 
 
 def validate_active(lock):
-    require(isinstance(lock, dict) and ADOPTION_PINS <= lock.keys(), "Missing active v3 output pins")
-    version = validate({key: value for key, value in lock.items() if key not in ADOPTION_PINS})
+    require(isinstance(lock, dict), "Active v3 lock must be a JSON object")
+    present = sorted(FORBIDDEN_ACTIVE_OUTPUT_PINS & lock.keys())
+    require(not present,
+            f"Active v3 lock must not pin derived outputs ({', '.join(present)})")
+    version = validate(lock)
     require(lock["compat_seed"] == DEFAULT_COMPAT_SEED, "Unknown compatibility seed")
-    validate_pin(lock["snapshot_manifest"])
-    for key in ("runtime_identity", "release_id"):
-        require(isinstance(lock[key], str) and HEX64_RE.fullmatch(lock[key]), f"Invalid active v3 {key}")
     return version
+
+
+def _walk_matching_files(root, rel_dir, suffix, hashes):
+    directory = safe_path(root / rel_dir)
+    require(directory.is_dir(), f"Missing v3 compiler input directory: {rel_dir}")
+    matched = 0
+    for current, dirs, files in os.walk(directory, followlinks=False):
+        dirs.sort()
+        files.sort()
+        cur = Path(current)
+        for name in dirs + files:
+            item = cur / name
+            require(not item.is_symlink(), f"Symlink in v3 compiler inputs: {item}")
+        for name in files:
+            if not name.endswith(suffix):
+                continue
+            item = cur / name
+            rel = item.relative_to(root).as_posix()
+            hashes[rel] = sha(regular(item))
+            matched += 1
+    require(matched > 0, f"Empty v3 compiler input directory: {rel_dir}")
+
+
+def compiler_inputs_sha256(root=ROOT):
+    """Deterministic SHA-256 of tracked PoBR sources and rules that compile a v3 snapshot.
+
+    Matches `pobr_gamedata::lock_receipt::compiler_inputs_sha256` and
+    `web/scripts/package-wasm.mjs`:
+    `sha256(compact_json(["pobr-v3-inputs-v1", sorted_rel_path_to_sha256]))`.
+    """
+    root = safe_path(root)
+    hashes = {}
+    required_files = (
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "tools/pobr-pack/Cargo.toml",
+        "crates/pobr-data/Cargo.toml",
+        *(f"data/overlay-common/{name}" for name in sorted(OWNED_SHARED)),
+    )
+    for rel in required_files:
+        path = safe_path(root / rel)
+        require(path.is_file(), f"Missing v3 compiler input file: {rel}")
+        hashes[rel] = sha(regular(path))
+    _walk_matching_files(root, "rules", ".json", hashes)
+    _walk_matching_files(root, "tools/pobr-pack/src", ".rs", hashes)
+    _walk_matching_files(root, "crates/pobr-data/src", ".rs", hashes)
+    return bundle.sha256(bundle.encoded([COMPILER_INPUTS_TAG, dict(sorted(hashes.items()))]))
+
+
+def prepared_receipt_doc(lock_raw, version, compiler_inputs, snapshot_manifest, runtime_identity, release_id):
+    validate_pin(snapshot_manifest)
+    require(isinstance(compiler_inputs, str) and HEX64_RE.fullmatch(compiler_inputs),
+            "Invalid v3 compiler inputs digest")
+    for key, value in (("runtime_identity", runtime_identity), ("release_id", release_id)):
+        require(isinstance(value, str) and HEX64_RE.fullmatch(value), f"Invalid prepared receipt {key}")
+    return {
+        "schema": PREPARED_RECEIPT_SCHEMA,
+        "data_version": version,
+        "lock_sha256": bundle.sha256(lock_raw),
+        "compiler_inputs_sha256": compiler_inputs,
+        "snapshot_manifest": {"bytes": snapshot_manifest["bytes"], "sha256": snapshot_manifest["sha256"]},
+        "runtime_identity": runtime_identity,
+        "release_id": release_id,
+    }
+
+
+def verify_prepared_receipt(receipt_path, lock_raw, version, root, actual_runtime_identity,
+                            actual_manifest_raw=None):
+    path = safe_path(receipt_path)
+    require(path.is_file(),
+            f"Missing v3 prepared data receipt ({path}); run `mise run data:prepare`")
+    doc = bundle.decode(regular(path))
+    require(isinstance(doc, dict) and doc.get("schema") == PREPARED_RECEIPT_SCHEMA,
+            "Invalid v3 prepared data receipt schema; run `mise run data:prepare`")
+    require(doc.get("data_version") == version,
+            "Prepared data receipt version differs from active lock; run `mise run data:prepare`")
+    require(doc.get("lock_sha256") == bundle.sha256(lock_raw),
+            "Prepared data is stale relative to pipeline/data.lock.json; run `mise run data:prepare`")
+    expected_inputs = compiler_inputs_sha256(root)
+    require(doc.get("compiler_inputs_sha256") == expected_inputs,
+            "Prepared data is stale relative to rules/ or pobr-pack; run `mise run data:prepare`")
+    validate_pin(doc.get("snapshot_manifest"))
+    for key in ("runtime_identity", "release_id"):
+        require(isinstance(doc.get(key), str) and HEX64_RE.fullmatch(doc[key]),
+                f"Invalid prepared data receipt {key}")
+    if actual_manifest_raw is not None:
+        pinned(actual_manifest_raw, doc["snapshot_manifest"])
+    require(doc["runtime_identity"] == actual_runtime_identity,
+            "Prepared data differs from its prepared receipt (local edits or patches?); run `mise run data:prepare`")
+    return doc
 
 
 def compiler_command(binary, staged, rules, options, data, web_pack, locale, relevance, strict):

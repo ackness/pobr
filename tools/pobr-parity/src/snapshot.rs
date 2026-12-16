@@ -194,15 +194,8 @@ fn write_migration_snapshot(
     write_new_json(path, snapshot)
 }
 
-fn lock_identity(lock_path: &Path) -> Result<String, String> {
-    let bytes =
-        std::fs::read(lock_path).map_err(|e| format!("read {}: {e}", lock_path.display()))?;
-    let lock: Value = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("parse {}: {e}", lock_path.display()))?;
-    lock["runtime_identity"]
-        .as_str()
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| format!("missing runtime_identity in {}", lock_path.display()))
+fn lock_identity(lock_path: &Path, data_dir: &Path, repo_root: &Path) -> Result<String, String> {
+    pobr_gamedata::lock_receipt::resolve_lock_identity(lock_path, data_dir, repo_root)
 }
 
 fn number(value: f64) -> String {
@@ -836,7 +829,7 @@ pub fn run_snapshot(
         return Err("missing snapshot; record the old lock before bumping".into());
     }
 
-    let identity = lock_identity(&lock_path)?;
+    let identity = lock_identity(&lock_path, &pobr_gamedata::current_data_dir(), &repo)?;
     let (after, build_refs) = capture_with_refs(&repo, identity)?;
     let empty = Snapshot {
         builds: BTreeMap::new(),
@@ -890,4 +883,87 @@ pub fn run_snapshot(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_identity_verifies_input_only_v3_receipt_and_rejects_drift() {
+        use pobr_gamedata::lock_receipt::{PREPARED_RECEIPT_SCHEMA, compiler_inputs_sha256};
+
+        let dir =
+            std::env::temp_dir().join(format!("pobr-parity-snapshot-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |rel: &str, body: &str| {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, body).unwrap();
+            path
+        };
+        for (rel, body) in [
+            ("Cargo.toml", "[workspace]\n"),
+            ("Cargo.lock", "version = 4\n"),
+            ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.93.0\"\n"),
+            ("tools/pobr-pack/Cargo.toml", "[package]\n"),
+            ("tools/pobr-pack/src/lib.rs", "pub fn pack() {}\n"),
+            ("crates/pobr-data/Cargo.toml", "[package]\n"),
+            (
+                "crates/pobr-data/src/lib.rs",
+                "pub const CONTRACT_VERSION: u32 = 1;\n",
+            ),
+            ("data/overlay-common/local_mods.json", "{}\n"),
+            ("data/overlay-common/special_mods.json", "{}\n"),
+            ("rules/common/local_mods.json", "{}\n"),
+            ("rules/common/special_mods.json", "{}\n"),
+        ] {
+            write(rel, body);
+        }
+        let lock_body = r#"{"schema":"pobr-data-lock/v3","target":{"game":"poe2","game_patch":"1.0.0.4.3","realm":"international"}}"#;
+        let lock_path = write("pipeline/data.lock.json", lock_body);
+        let manifest_body = r#"{"schema_version":3,"poe_version":"1.0.0.4.3","files":{}}"#;
+        write("data/1.0.0.4.3/manifest.json", manifest_body);
+        let data_dir = dir.join("data/1.0.0.4.3");
+        let expected_identity = "d".repeat(64);
+        let receipt = serde_json::json!({
+            "schema": PREPARED_RECEIPT_SCHEMA,
+            "data_version": "1.0.0.4.3",
+            "lock_sha256": pobr_gamedata::sha256_hex(lock_body.as_bytes()),
+            "compiler_inputs_sha256": compiler_inputs_sha256(&dir).unwrap(),
+            "snapshot_manifest": {
+                "bytes": manifest_body.len(),
+                "sha256": pobr_gamedata::sha256_hex(manifest_body.as_bytes()),
+            },
+            "runtime_identity": expected_identity,
+            "release_id": "e".repeat(64),
+        });
+        write(
+            "data/1.0.0.4.3/generated/prepared-receipt.json",
+            &serde_json::to_string(&receipt).unwrap(),
+        );
+
+        assert_eq!(
+            lock_identity(&lock_path, &data_dir, &dir).unwrap(),
+            expected_identity
+        );
+        // Temporary POBR_SNAPSHOT_LOCK override file still works.
+        let temp_lock = write(
+            "temp-lock.json",
+            &format!(r#"{{"runtime_identity":"{}"}}"#, "f".repeat(64)),
+        );
+        assert_eq!(
+            lock_identity(&temp_lock, &data_dir, &dir).unwrap(),
+            "f".repeat(64)
+        );
+        // Stale rules fail closed.
+        write("rules/common/special_mods.json", "{\"changed\":true}\n");
+        assert!(
+            lock_identity(&lock_path, &data_dir, &dir)
+                .unwrap_err()
+                .contains("stale relative to rules/ or pobr-pack")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

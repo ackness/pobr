@@ -11,6 +11,15 @@ outputs:
   bundle_id:
     description: Verified content identity independent of the downloadable artifact
     value: ${{ steps.compile.outputs.bundle_id }}
+  release_id:
+    description: Verified compact Web pack release identity compiled in this run
+    value: ${{ steps.compile.outputs.release_id }}
+  runtime_identity:
+    description: Verified runtime identity compiled in this run
+    value: ${{ steps.compile.outputs.runtime_identity }}
+  snapshot_manifest_sha256:
+    description: Verified snapshot manifest SHA-256 compiled in this run
+    value: ${{ steps.compile.outputs.snapshot_manifest_sha256 }}
 runs:
   using: composite
   steps:
@@ -31,7 +40,9 @@ runs:
         MODE: ${{ inputs.mode }}
       run: |
         args=()
-        if [[ "$MODE" == share ]]; then args=(--out .cache/ci-prepared/bundle); fi
+        if [[ "$MODE" == share ]]; then
+          args=(--out .cache/ci-prepared/bundle --prepared-receipt .cache/ci-prepared/prepared-receipt.json)
+        fi
         python3 -m pipeline.runtime.build_data --install data "${args[@]}"
         python3 -c 'import json; from pathlib import Path; assert Path("data/CURRENT").read_text().strip() == json.loads(Path("pipeline/data.lock.json").read_bytes())["target"]["game_patch"]'
         bash devs/scripts/check-data.sh

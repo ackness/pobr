@@ -154,13 +154,18 @@ RePoE 发布 ───┐
   已锁定的旧 `handoff/*` 产物继续按 40 位 commit SHA + 路径浅拉取；这些 tag 保活被钉住的 commit，不得删除或移动，
   owner 合并包含被下游钉住 commit 的 PR 时用 merge commit。锁中不写分支名。
 - **唯一数据锁。** [`pipeline/data.lock.json`](../pipeline/data.lock.json)（当前为 `pobr-data-lock/v3`）是 PoBR 唯一的数据输入声明：
-  目标游戏／补丁／服别、语言、`inputs.facts` 与 `inputs.locale` 的 Release 附件 pin、固定不可变的 `compat_seed`、
-  可选的 `test_fixtures`，以及采用时封存的 `snapshot_manifest`、`runtime_identity` 与 `release_id`。
+  目标游戏／补丁／服别、语言、`inputs.facts` 与 `inputs.locale` 的 Release 附件 pin、固定不可变的 `compat_seed`，
+  以及可选的 `test_fixtures`。v3 活动锁不再把由 `tools/pobr-pack` 与 `rules/` 派生的 `snapshot_manifest`、
+  `runtime_identity`、`release_id` 写入 Git（活动 v3 锁拒绝携带派生输出 pin；历史 `pobr-data-lock/v2` 锁仍支持回放，历史不可变发版 tag 仅在 `patch:status` 局部读取），
+  避免规则与编译器 PR 在锁文件上串行冲突。
   待采用的新输入先写入审阅锁 [`pipeline/data.lock.v3.json`](../pipeline/data.lock.v3.json)，严格回放后由 `mise run data:adopt` 晋升至活动锁
   （历史 `pobr-data-lock/v2` 锁仍由 `mise run data:bump` 与 `build_data.py` 支持回放）。
-- **快照 manifest。** v3 下由 `tools/pobr-pack` 根据 `facts`、`locale`、`compat_seed` 与 `rules/` 编译出完整 schema-3 `data/<patch>/manifest.json`
-  （含 `contract_version`、`languages` 与全部游戏及 `i18n/**` 成员的 SHA-256），`data:prepare` 核对锁中封存的 `snapshot_manifest`、
-  `runtime_identity` 与 `release_id`。历史 v2 路径仍按 owner 组合 manifest：游戏快照只列游戏成员，由 `build_data.prepare` 并入语言包的 `i18n/**`
+- **快照 manifest 与准备回执。** v3 下由 `tools/pobr-pack` 根据锁定的外部输入与受控 `rules/` 编译出完整 schema-3 `data/<patch>/manifest.json`
+  （含 `contract_version`、`languages` 与全部游戏及 `i18n/**` 成员的 SHA-256）和精简 Web 包，
+  `data:prepare` 逐项校验输出完整性并写入忽略的 `data/<patch>/generated/prepared-receipt.json`
+  （记录 `lock_sha256`、`compiler_inputs_sha256`、`snapshot_manifest`、`runtime_identity`、`release_id`）；
+  下游测试、L2、打包与 CI 恢复据此核对本地快照与当前锁、规则及编译器源码是否一致。
+  历史 v2 路径仍按 owner 组合 manifest：游戏快照只列游戏成员，由 `build_data.prepare` 并入语言包的 `i18n/**`
   并推出 `languages`，拒绝仍列 `i18n/` 或写 `languages` 的旧快照（`game/0.5.5.5-1` 及更早）。锁的 `locale` 可以是任何语言标签（`zh-CN`、`ja`、`pt-BR` 形状），
   只要语言包提供该语言；加语言不需要改 PoBR 代码。
 - **身份。** schema-3 `manifest.json` 列出全部运行文件及 SHA-256，未列出的文件视为不存在；
@@ -251,14 +256,15 @@ RePoE 发布 ───┐
 1. **owner 生产。** RePoE 发布 `facts/<patch>-<n>`，翻译库发布 `locale/<patch>-<m>`，各自运行完整检查后发布不可变的 GitHub Release。PoBR 不直接解码游戏客户端。
 2. **审阅锁与改锁。** 新发布先由 `patch:sync:pr` / `patch-sync-pr.yml` 更新单文件审阅锁 [`pipeline/data.lock.v3.json`](../pipeline/data.lock.v3.json)
    并经 `candidate` 作业验证；合入后再用 `patch:sync --lock pipeline/data.lock.v3.json --fetch --strict --verify-display --verify-l2` 严格回放，
-   运行 `mise run data:adopt <replay-dir>` 将输入与三个输出 pin（`snapshot_manifest`、`runtime_identity`、`release_id`）原子写入
+   运行 `mise run data:adopt <replay-dir>` 核验回放收据与全部输出后，将纯输入 v3 锁原子写入
    `pipeline/data.lock.json`、`data/CURRENT` 与受影响的 `web/src/lib/configGameRelevance.json`（历史 v2 锁仍用 `mise run data:bump`）。
    当前发布情况与阻塞项见[数据现状](data-status.md#发布与采用)，执行前提见 [RELEASING.md](../RELEASING.md)。
    PoBR 不自动采用 owner 发布；owner 尚无完整新发布时保留现有默认。
 3. **验证。** 候选在精确 head 上通过 PR gate 和 Full gate：完整快照按锁编译并校验摘要、
-   同次生成的紧凑发行包，以及同次构建的 WASM 消费该包。生产锁 PR 自动运行完整 CI，
+   同次生成的紧凑发行包由 `runtime` 作业与 Rust 编译器产出的 `release_id` 交叉核验，以及同次构建的 WASM 消费该包。生产锁 PR 自动运行完整 CI，
    包含普通 Web 流程的冒烟 E2E（[开发工作流](development-workflow.md)）。
-4. **采用。** 采用就是合并第 2 步的采用 PR：数据锁只经受保护的 PR 改变；`data:adopt` 写入精确的 `release_id`，Full CI 重建后必须一致。
+4. **采用。** 采用就是合并第 2 步的采用 PR：数据锁只经受保护的 PR 改变；编译得到的 `snapshot_manifest`、`runtime_identity` 与 `release_id`
+   由 `prepare` 写入运行摘要、由 `runtime` 交叉核验，并在发版 tag 的 `wasm-size.json`（含于 `SHA256SUMS`）中随不可变 Release 留痕。
    `data:update` 不是采用路径：它只在本地按另一份锁准备候选或显式选择（回退演练、多版本实测），并携带期望的旧身份做 CAS，
    见[锁驱动的本地选择](../pipeline/runtime/locked-update.md)。
 5. **发版与部署。** 数据采用与发版分开：bump PR 不升版本，锁变化合并到 master 只运行完整 CI，不部署网站。

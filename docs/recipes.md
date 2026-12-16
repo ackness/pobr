@@ -93,7 +93,8 @@ PoB2（`vendor/`）只用于交叉核对，不引用其行号来解释游戏规�
 ## 批量改动与门禁
 
 同一领域的多个条目放在一个分支，依次实现；每项按实际风险选择审阅、编译或测试。
-最后一次规则修改后统一运行 `pobr-parity mod-audit --check`、`cargo test -p pobr-parity --test real_data` 并同步刷新生产锁输出 pin，再提交。
+最后一次规则修改后统一运行 `mise run data:prepare`（刷新本地忽略的 `generated/prepared-receipt.json`）、`pobr-parity mod-audit --check` 与 `cargo test -p pobr-parity --test real_data` 再提交，无需改动 `pipeline/data.lock.json`。
+若对 `tools/pobr-pack/` 或 `crates/pobr-data/` 做**纯重构**且预期输出快照逐字节不变，因活动 v3 锁不再固定派生输出 pin，请在本地额外运行 `mise exec -- python3 -B -m devtools patch:sync --lock pipeline/data.lock.json --baseline-data data` 核对 `snapshot_byte_identical`（确认零字节漂移）。
 
 协调者汇总多个分支后核对 PR 自动运行结果。
 需要本地批次诊断时，在 warm checkout 选择一次门禁：

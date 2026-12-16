@@ -247,6 +247,24 @@ class LockedUpdateTests(unittest.TestCase):
         self.assertEqual((self.data / 'CURRENT').read_bytes(), b'7.1\n')
         self.assertEqual(update.fingerprint(self.data / '9.1'), target)
 
+    def test_activate_installs_prepared_receipt_from_sidecar_and_verifies_validator_integrity(self):
+        receipt_bytes = b'{"schema":"pobr-prepared-data/v1","data_version":"9.1"}\n'
+        sidecar = update.prepared_receipt_sidecar(self.f.out)
+        sidecar.write_bytes(receipt_bytes)
+        self.assertEqual(bundle.verify(self.f.out), self.receipt)
+        update.activate(self.f.out, self.data, '8.1', self.validate)
+        installed = self.data / '9.1/generated/prepared-receipt.json'
+        self.assertTrue(installed.is_file())
+        self.assertEqual(installed.read_bytes(), receipt_bytes)
+        # If a validator tampers with the staged receipt, activation must fail closed.
+        (self.data / 'CURRENT').write_bytes(b'8.1\n')
+        self.before_validation_marker = b'8.1\n'
+        def tamper(stage, version):
+            self.validate(stage, version)
+            (stage / version / 'generated/prepared-receipt.json').write_bytes(b'{"tampered":true}\n')
+        with self.assertRaisesRegex(ValueError, 'Validator changed the staged prepared receipt'):
+            update.activate(self.f.out, self.data, '8.1', tamper)
+
 
 if __name__ == '__main__':
     unittest.main()

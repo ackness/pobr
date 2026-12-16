@@ -228,6 +228,45 @@ class MigrationTests(unittest.TestCase):
             self.assertNotEqual(kwargs["env"]["POBR_DATA_ROOT"], "/other/data")
             self.assertNotEqual(kwargs["env"].get("POBR_SNAPSHOT_MODE"), "record")
 
+    def test_input_only_v3_lock_verifies_prepared_receipt_and_rejects_staleness(self):
+        for rel, content in {
+            "Cargo.toml": "[workspace]\n",
+            "Cargo.lock": "version = 4\n",
+            "rust-toolchain.toml": "[toolchain]\nchannel = '1.93.0'\n",
+            "tools/pobr-pack/Cargo.toml": "[package]\n",
+            "tools/pobr-pack/src/lib.rs": "pub fn pack() {}\n",
+            "crates/pobr-data/Cargo.toml": "[package]\n",
+            "crates/pobr-data/src/lib.rs": "pub const CONTRACT_VERSION: u32 = 1;\n",
+            "data/overlay-common/local_mods.json": "{}\n",
+            "data/overlay-common/special_mods.json": "{}\n",
+            "rules/common/local_mods.json": "{}\n",
+            "rules/common/special_mods.json": "{}\n",
+        }.items():
+            self.put(rel, content)
+        _, identity = migrate.data_bundle.data_inputs(self.root / "data", self.version)
+        self.candidate["runtime_identity"] = identity
+        lock_doc = {"schema": migrate.v3_lock.SCHEMA, "target": {"game_patch": self.version}}
+        lock_path = self.put("pipeline/data.lock.json", lock_doc)
+        lock_raw = lock_path.read_bytes()
+        manifest_raw = (self.data / "manifest.json").read_bytes()
+        inputs_sha = migrate.v3_lock.compiler_inputs_sha256(self.root)
+        receipt = migrate.v3_lock.prepared_receipt_doc(
+            lock_raw, self.version, inputs_sha,
+            {"bytes": len(manifest_raw), "sha256": migrate.data_bundle.sha256(manifest_raw)},
+            identity, "e" * 64,
+        )
+        self.put(f"data/{self.version}/{migrate.v3_lock.PREPARED_RECEIPT_REL}", receipt)
+        result, report = self.collect()
+        self.assertEqual(result, 0)
+        self.assertEqual(report["status"], "READY_FOR_REVIEW")
+        # Mutating rules/ invalidates the receipt and refuses collection.
+        self.put("rules/common/special_mods.json", '{"changed":true}\n')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                patch.object(migrate.config_relevance, "web_manifest", return_value=self.config):
+            result2 = migrate.main(["--out", ".cache/data-migrate/run2"], self.root, self.runner)
+        self.assertEqual(result2, 1)
+        self.assertFalse((self.root / ".cache/data-migrate/run2/report.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

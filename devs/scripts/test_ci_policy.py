@@ -152,6 +152,18 @@ class ExternalDataShardTests(unittest.TestCase):
         self.assertIn("--expected-runtime", runtime)
         self.assertLess(runtime.index("materialize --pack"), runtime.index("smoke-runtime-candidate.mjs"))
         self.assertNotIn("cargo ", runtime)
+        # B3: runtime job must fail closed when EXPECTED_RELEASE_ID is empty and always pass --expected-id.
+        self.assertIn('EXPECTED_RELEASE_ID: ${{ needs.prepare.outputs.release_id }}', runtime)
+        self.assertIn('if [ -z "$EXPECTED_RELEASE_ID" ]; then', runtime)
+        self.assertIn('--expected-id "$EXPECTED_RELEASE_ID"', runtime)
+        # S2: prepare exposes runtime_identity/snapshot_manifest_sha256 and web cross-checks wasm-size.json.
+        prepare_job = workflow.split("\n  prepare:\n", 1)[1].split("\n  ci:\n", 1)[0]
+        self.assertIn("runtime_identity: ${{ steps.snapshot.outputs.runtime_identity }}", prepare_job)
+        self.assertIn("snapshot_manifest_sha256: ${{ steps.snapshot.outputs.snapshot_manifest_sha256 }}", prepare_job)
+        web_job = workflow.split("\n  web:\n", 1)[1].split("\n  runtime:\n", 1)[0]
+        self.assertIn("EXPECTED_RUNTIME_IDENTITY: ${{ needs.prepare.outputs.runtime_identity }}", web_job)
+        self.assertIn("EXPECTED_MANIFEST_SHA256: ${{ needs.prepare.outputs.snapshot_manifest_sha256 }}", web_job)
+        self.assertIn(".dataRuntimeIdentity == $runtime and .dataManifestSha256 == $manifest", web_job)
 
     def test_web_data_imports_use_the_pinned_python(self):
         action = (HERE.parents[1] / ".github/actions/prepare-data/action.yml").read_text()

@@ -44,14 +44,13 @@ patch 合并类型冲突或快照摘要错误会拒绝 WASM 初始化，保留�
 
 正式 Web（不带 `POBR_RUNTIME_PACK` 的 `pnpm sync-data`）与独立 WASM 包
 （`web/scripts/package-wasm.mjs`）目前仍发布逐文件的 schema-3 快照；三块发行包只在
-Full CI `runtime` 任务中由同次 WASM 消费，数据锁的 `release_id` 固定该候选格式。
+Full CI `runtime` 任务中由同次 WASM 消费，由 `pobr-pack` 与 `runtime_pack.py` 从同一输入确定性推导并经 `prepared-receipt.json` 与 CI `--expected-id` 强制核对 `release_id`。
 切换正式加载路径前须先在目标设备测量冷加载与数据更新时的重下载：逐文件按文件内容寻址、
 可并发加载；三块顺序加载，任一文件变化都会重下整块。
 
 `runtime_pack.py` 在已封存的完整 schema-3 组合上做传输投影，复用原有
 `GameData` 文件路径、覆盖顺序与 DTO。它不读取原始客户端表，不实现另一套计算加载器。
-[`data.lock.json`](../data.lock.json) 固定目标、locale、RePoE 游戏数据、翻译库语言、PoBR 本地规则
-以及期望的发行身份 `release_id`；发行格式与块选择由 `runtime_pack.py` 固定。
+[`data.lock.json`](../data.lock.json) 固定目标、locale 与不可变外部输入（RePoE `facts`、翻译库 `locale`、`compat_seed`）；PoBR 规则与编译源码计入 `compiler_inputs_sha256`，发行格式、块选择与紧凑 `release_id` 由 `pobr-pack` 与 `runtime_pack.py` 确定性生成并交叉校验。
 选定 locale 的 `display_texts` 随翻译库的语言发布进入完整快照，组包时直接读取。
 
 玩家目录恰有四个文件：`manifest.json` 与 `blocks/{core,rules,locale}.json`。
@@ -119,8 +118,8 @@ mise run data:pack build --out .cache/runtime-pack     # 从已准备的 owner �
 mise run data:pack verify --pack .cache/runtime-pack/player
 ```
 
-`build` 逐项校验已安装快照的 schema-3 清单摘要，确认其运行身份等于数据锁，再投影成三块；
-锁中记录了 `release_id` 时结果必须一致（`--expected-id` 可另行指定）。
+`build` 逐项校验已安装快照的 schema-3 清单摘要，确认其运行身份匹配活动 v3 `prepared-receipt.json`（含 `lock_sha256`、`compiler_inputs_sha256` 与 `snapshot_manifest`；历史 v2 锁直接比对锁内身份），再投影成三块；
+结果必须与编译回执的 `release_id`（及 CI `runtime` 强制传入的非空 `--expected-id`）一致。
 它不重跑任何领域生产或显示生成：这些字节已在 owner 发布中，PoBR 只负责打包。
 数据锁固定 game 与 language 两个 owner 的 Release 附件（仓库、tag、附件名）及其字节数与 SHA-256。
 

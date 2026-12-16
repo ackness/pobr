@@ -20,6 +20,8 @@
 
 pub mod domains;
 mod identity;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod lock_receipt;
 pub mod manifest;
 pub mod overlay;
 pub mod paths;

@@ -17,7 +17,7 @@ import uuid
 from . import CURRENT_BUILDS, ROOT, config_relevance
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from pipeline.runtime import data_bundle
+from pipeline.runtime import data_bundle, v3_lock
 from pipeline.runtime.data_snapshot import workspace_lock
 
 
@@ -127,13 +127,26 @@ def validate_l2(root, raw, candidate, identity):
 
 
 def collect(root, out, skip, run=subprocess.run):
-    lock = read_json(root / "pipeline/data.lock.json")
+    lock_path = root / "pipeline/data.lock.json"
+    lock_raw = lock_path.read_bytes()
+    lock = data_bundle.decode(lock_raw)
     version = lock["target"]["game_patch"]
     if (root / "data/CURRENT").read_text().strip() != version:
         raise ValueError("data/CURRENT differs from the data lock; run data:prepare")
     files, identity = data_bundle.data_inputs(root / "data", version)
-    if identity != lock["runtime_identity"]:
-        raise ValueError("prepared runtime identity differs from the lock; run data:prepare")
+    if lock.get("schema") == v3_lock.SCHEMA:
+        if v3_lock.FORBIDDEN_ACTIVE_OUTPUT_PINS & lock.keys():
+            raise ValueError("active v3 lock must not pin derived outputs")
+        v3_lock.verify_prepared_receipt(
+            root / "data" / version / v3_lock.PREPARED_RECEIPT_REL,
+            lock_raw, version, root, identity,
+            actual_manifest_raw=files[f"data/{version}/manifest.json"],
+        )
+    elif "runtime_identity" in lock:
+        if identity != lock["runtime_identity"]:
+            raise ValueError("prepared runtime identity differs from the lock; run data:prepare")
+    else:
+        raise ValueError("missing runtime_identity in data lock")
     manifest = data_bundle.decode(files[f"data/{version}/manifest.json"])
     digest = game_digest(manifest)
     fingerprints = source_fingerprints(root)
@@ -193,10 +206,12 @@ def collect(root, out, skip, run=subprocess.run):
         def l2():
             path = out / "measurements/l2.json"
             candidate_path = work / "output-snapshot.json"
+            snapshot_lock = work / "snapshot-lock.json"
+            write_json(snapshot_lock, {"runtime_identity": identity})
             command("l2", ["cargo", "run", "--locked", "-q", "-p", "pobr-parity", "--",
                            "snapshot", "report"],
                     {**env, "POBR_SNAPSHOT_MODE": "report", "POBR_SNAPSHOT_REPORT": str(path),
-                     "POBR_SNAPSHOT_LOCK": str(root / "pipeline/data.lock.json"),
+                     "POBR_SNAPSHOT_LOCK": str(snapshot_lock),
                      "POBR_OUTPUT_SNAPSHOT": str(root / SNAPSHOT),
                      "POBR_MIGRATION_SNAPSHOT": str(candidate_path)})
             raw, candidate = read_json(path), read_json(candidate_path)

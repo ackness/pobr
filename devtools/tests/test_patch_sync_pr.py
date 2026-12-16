@@ -459,12 +459,7 @@ class SyncPrIntegrationTests(unittest.TestCase):
         self.assertFalse(result["changed"])
 
     def test_downgrade_against_active_v3_lock_on_base_branch_is_skipped(self):
-        active_newer = {
-            **make_lock_doc(PATCH, f"facts/{PATCH}-9", f"locale/{PATCH}-9"),
-            "snapshot_manifest": {"bytes": 123, "sha256": "c" * 64},
-            "runtime_identity": "d" * 64,
-            "release_id": "e" * 64,
-        }
+        active_newer = make_lock_doc(PATCH, f"facts/{PATCH}-9", f"locale/{PATCH}-9")
         active_lock = self.root / "pipeline/data.lock.json"
         active_lock.write_bytes(v3_lock.encoded(active_newer))
         self._git("add", "-A")

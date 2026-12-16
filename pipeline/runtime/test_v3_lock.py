@@ -493,28 +493,86 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
             self.assertEqual(got4, raw)
             self.assertEqual(source4, "remote_git")
 
-    def test_validate_active_requires_output_pins_and_default_seed(self):
+    def test_validate_active_requires_input_only_v3_lock_and_rejects_output_pins(self):
         base = sample_formal_lock()
-        active = {
-            **base,
+        self.assertEqual(v3_lock.validate_active(base), "0.5.5.8")
+        # Any derived output pin (single or full set) must be rejected on active v3 locks.
+        output_pins = {
             "snapshot_manifest": {"bytes": 7885, "sha256": "c" * 64},
             "runtime_identity": "d" * 64,
             "release_id": "e" * 64,
         }
-        self.assertEqual(v3_lock.validate_active(active), "0.5.5.8")
-        # Review lock without adoption pins must be rejected.
-        with self.assertRaisesRegex(ValueError, "Missing active v3 output pins"):
-            v3_lock.validate_active(base)
-        for key in ("snapshot_manifest", "runtime_identity", "release_id"):
-            missing = {k: v for k, v in active.items() if k != key}
-            with self.assertRaisesRegex(ValueError, "Missing active v3 output pins"):
-                v3_lock.validate_active(missing)
-        for key in ("runtime_identity", "release_id"):
-            with self.assertRaisesRegex(ValueError, f"Invalid active v3 {key}"):
-                v3_lock.validate_active({**active, key: "not-hex"})
-        wrong_seed = {**active, "compat_seed": {**active["compat_seed"], "sha256": "f" * 64}}
+        with self.assertRaisesRegex(ValueError, "must not pin derived outputs"):
+            v3_lock.validate_active({**base, **output_pins})
+        for key, value in output_pins.items():
+            with self.assertRaisesRegex(ValueError, "must not pin derived outputs"):
+                v3_lock.validate_active({**base, key: value})
+        wrong_seed = {**base, "compat_seed": {**base["compat_seed"], "sha256": "f" * 64}}
         with self.assertRaisesRegex(ValueError, "Unknown compatibility seed"):
             v3_lock.validate_active(wrong_seed)
+
+    def test_compiler_inputs_sha256_and_prepared_receipt_detect_staleness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            files = {
+                "Cargo.toml": b"[workspace]\n",
+                "Cargo.lock": b"version = 4\n",
+                "rust-toolchain.toml": b"[toolchain]\nchannel = '1.93.0'\n",
+                "tools/pobr-pack/Cargo.toml": b"[package]\nname = 'pobr-pack'\n",
+                "tools/pobr-pack/src/lib.rs": b"pub fn pack() {}\n",
+                "crates/pobr-data/Cargo.toml": b"[package]\nname = 'pobr-data'\n",
+                "crates/pobr-data/src/lib.rs": b"pub const CONTRACT_VERSION: u32 = 1;\n",
+                "data/overlay-common/local_mods.json": b"{\"entries\":[]}\n",
+                "data/overlay-common/special_mods.json": b"{\"entries\":[]}\n",
+                "rules/common/local_mods.json": b"{\"entries\":[]}\n",
+                "rules/common/special_mods.json": b"{\"entries\":[]}\n",
+                "rules/README.md": b"docs do not affect hash\n",
+            }
+            for rel, content in files.items():
+                dest = root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(content)
+            digest1 = v3_lock.compiler_inputs_sha256(root)
+            # Editing docs under rules/ does not change compiler_inputs_sha256.
+            (root / "rules/README.md").write_bytes(b"updated docs\n")
+            self.assertEqual(v3_lock.compiler_inputs_sha256(root), digest1)
+
+            lock_raw = v3_lock.encoded(sample_formal_lock())
+            manifest_raw = b'{"schema_version":3}\n'
+            manifest_pin = {"bytes": len(manifest_raw), "sha256": v3_lock.sha(manifest_raw)}
+            receipt_path = root / "data/0.5.5.8/generated/prepared-receipt.json"
+            receipt_path.parent.mkdir(parents=True)
+            doc = v3_lock.prepared_receipt_doc(lock_raw, "0.5.5.8", digest1, manifest_pin, "a" * 64, "b" * 64)
+            receipt_path.write_bytes(v3_lock.encoded(doc))
+
+            verified = v3_lock.verify_prepared_receipt(receipt_path, lock_raw, "0.5.5.8", root, "a" * 64, manifest_raw)
+            self.assertEqual(verified["release_id"], "b" * 64)
+
+            # Changing lock bytes fails closed.
+            with self.assertRaisesRegex(ValueError, "stale relative to pipeline/data.lock.json"):
+                v3_lock.verify_prepared_receipt(receipt_path, lock_raw + b" ", "0.5.5.8", root, "a" * 64, manifest_raw)
+
+            # Changing rules/ fails closed.
+            (root / "rules/common/special_mods.json").write_bytes(b"{\"entries\":[1]}\n")
+            with self.assertRaisesRegex(ValueError, "stale relative to rules/ or pobr-pack"):
+                v3_lock.verify_prepared_receipt(receipt_path, lock_raw, "0.5.5.8", root, "a" * 64, manifest_raw)
+            (root / "rules/common/special_mods.json").write_bytes(files["rules/common/special_mods.json"])
+
+            # Changing tools/pobr-pack/src/ fails closed.
+            (root / "tools/pobr-pack/src/lib.rs").write_bytes(b"pub fn pack() { let _ = 1; }\n")
+            with self.assertRaisesRegex(ValueError, "stale relative to rules/ or pobr-pack"):
+                v3_lock.verify_prepared_receipt(receipt_path, lock_raw, "0.5.5.8", root, "a" * 64, manifest_raw)
+            (root / "tools/pobr-pack/src/lib.rs").write_bytes(files["tools/pobr-pack/src/lib.rs"])
+
+            # Changing rust-toolchain.toml fails closed.
+            (root / "rust-toolchain.toml").write_bytes(b"[toolchain]\nchannel = '1.94.0'\n")
+            with self.assertRaisesRegex(ValueError, "stale relative to rules/ or pobr-pack"):
+                v3_lock.verify_prepared_receipt(receipt_path, lock_raw, "0.5.5.8", root, "a" * 64, manifest_raw)
+            (root / "rust-toolchain.toml").write_bytes(files["rust-toolchain.toml"])
+
+            # Runtime identity drift (e.g. local user patch/) fails closed.
+            with self.assertRaisesRegex(ValueError, "differs from its prepared receipt"):
+                v3_lock.verify_prepared_receipt(receipt_path, lock_raw, "0.5.5.8", root, "c" * 64, manifest_raw)
 
     def test_compiler_command_handles_optional_relevance_outputs(self):
         staged = {"facts.zip": Path("/a/f.zip"), "compat-seed.zip": Path("/a/s.zip"), "locale.zip": Path("/a/l.zip")}

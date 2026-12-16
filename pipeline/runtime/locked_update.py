@@ -11,9 +11,9 @@ import tempfile
 
 from pipeline.runtime import build_data
 from pipeline.runtime import data_bundle as bundle
-from pipeline.runtime import data_snapshot
+from pipeline.runtime import data_snapshot, v3_lock
 from pipeline.imports import data_imports
-from pipeline.imports.data_imports import encoded, regular, require
+from pipeline.imports.data_imports import encoded, regular, require, write
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +45,13 @@ def validate_candidate(data_root, version):
         subprocess.run(command, cwd=ROOT, env=env, stdout=sys.stderr, check=True)
 
 
-def activate(prepared, data_root, expected_current, validator=None, *, expected_runtime_identity=None):
+def prepared_receipt_sidecar(bundle_dir):
+    bundle_dir = Path(bundle_dir)
+    return bundle_dir.with_name(bundle_dir.name + ".prepared-receipt.json")
+
+
+def activate(prepared, data_root, expected_current, validator=None, *,
+             expected_runtime_identity=None, prepared_receipt=None):
     """Select a verified bundle without downloading or changing shared rules.
 
     Cross-version patch migration is separate; only a patch already belonging
@@ -55,6 +61,10 @@ def activate(prepared, data_root, expected_current, validator=None, *, expected_
     data_root = build_data.safe_directory(data_root)
     require(not prepared.is_relative_to(data_root) and not data_root.is_relative_to(prepared),
             "Candidate and installed data overlap")
+    if prepared_receipt is None:
+        sidecar = prepared_receipt_sidecar(prepared)
+        if sidecar.exists() or sidecar.is_symlink():
+            prepared_receipt = regular(sidecar)
     expected_current = data_snapshot.patch_version(expected_current)
     expected_marker = (expected_current + "\n").encode()
     with data_snapshot.workspace_lock(data_root.parent):
@@ -91,6 +101,8 @@ def activate(prepared, data_root, expected_current, validator=None, *, expected_
             stage = Path(temporary) / "data"
             shutil.copytree(prepared / "data" / version, stage / version)
             require(fingerprint(stage / version) == wanted, "Candidate changed while copying")
+            if prepared_receipt is not None:
+                write(stage / version / v3_lock.PREPARED_RECEIPT_REL, prepared_receipt)
             patch = data_root / version / "patch"
             if patch.exists():
                 shutil.copytree(patch, stage / version / "patch")
@@ -112,6 +124,9 @@ def activate(prepared, data_root, expected_current, validator=None, *, expected_
                                             and name not in data_snapshot.MAINTENANCE_FILES)}
             require(staged == wanted and fingerprint(stage / version / "patch") == target_patch,
                     "Validator changed the target patch or added unlisted runtime files")
+            if prepared_receipt is not None:
+                require(regular(stage / version / v3_lock.PREPARED_RECEIPT_REL) == prepared_receipt,
+                        "Validator changed the staged prepared receipt")
             check_installed()
             bundle.verify(prepared, receipt["bundle_id"])
             data_snapshot.promote(stage, data_root, version, activate=True)
@@ -154,12 +169,16 @@ def main():
             require(bundle.data_inputs(data_root, args.expected_current)[1] == args.expected_runtime,
                     "Expected runtime changed")
     local = {kind: value for kind in build_data.OWNERS if (value := getattr(args, kind)) is not None}
+    receipt_out = prepared_receipt_sidecar(output) if lock.get("schema") == v3_lock.SCHEMA else None
     receipt = build_data.prepare(args.lock, output, args.cache, args.shared or data_root / "overlay-common",
-                                 args.offline, local)
+                                 args.offline, local, prepared_receipt_out=receipt_out)
     result = {"candidate": receipt, "selection": None}
     if args.activate:
-        result["selection"] = activate(output, data_root, args.expected_current,
-                                       expected_runtime_identity=args.expected_runtime)
+        result["selection"] = activate(
+            output, data_root, args.expected_current,
+            expected_runtime_identity=args.expected_runtime,
+            prepared_receipt=regular(receipt_out) if receipt_out is not None else None,
+        )
     print(encoded(result).decode(), end="")
 
 

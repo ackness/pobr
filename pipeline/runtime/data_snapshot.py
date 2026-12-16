@@ -23,6 +23,7 @@ MAINTENANCE_FILES = {
     "generated/parse-coverage.json", "generated/test_pins.json",
     "overlay/stat_id_map.json",
     "generated/translation-audit.json", "generated/locale-generation-receipt.json",
+    "generated/prepared-receipt.json",
 }
 
 

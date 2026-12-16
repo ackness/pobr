@@ -144,7 +144,8 @@ def validate(lock):
 
 
 def prepare(lock_path, output, cache, shared_root=ROOT / "data/overlay-common",
-            offline=False, local_parts=None, fetcher=None, expect_identity=True):
+            offline=False, local_parts=None, fetcher=None, expect_identity=True,
+            prepared_receipt_out=None):
     """Verify both owners before publishing a complete, exact schema-3 bundle.
 
     Explicit local parts replace a download and must still match every pin. No
@@ -166,9 +167,12 @@ def prepare(lock_path, output, cache, shared_root=ROOT / "data/overlay-common",
         temp = Path(temporary)
         if lock.get("schema") == v3_lock.SCHEMA:
             from pipeline.runtime import active_data
-            require(not local_parts and expect_identity, "Active v3 data requires formal inputs and output pins")
+            require(not local_parts and expect_identity, "Active v3 data requires formal inputs")
             stage = temp / "result"
-            receipt = active_data.compile_bundle(lock, stage, temp, cache, shared_root, offline)
+            receipt = active_data.compile_bundle(
+                lock, stage, temp, cache, shared_root, offline,
+                lock_raw=lock_raw, prepared_receipt_out=prepared_receipt_out,
+            )
             require(regular(lock_path) == lock_raw, "Build data lock changed during prepare")
             stage.rename(output)
             return receipt
@@ -275,7 +279,7 @@ def compose_manifest(snapshot, files, version, locale):
     return bundle.encoded(composed) + b"\n"
 
 
-def install(prepared, data_root, owned_shared=frozenset()):
+def install(prepared, data_root, owned_shared=frozenset(), *, prepared_receipt=None):
     """Install only the ignored version directory; never rewrite CURRENT/rules.
 
     An intact stale same-version snapshot — every runtime file listed in and
@@ -369,6 +373,10 @@ def install(prepared, data_root, owned_shared=frozenset()):
                             require(bundle.sha256(regular(stage / name.removeprefix(prefix))) == expected,
                                     "Prepared data changed during install")
                     stage.rename(destination)
+    if prepared_receipt is not None:
+        receipt_dest = destination / v3_lock.PREPARED_RECEIPT_REL
+        with data_snapshot.workspace_lock(data_root.parent):
+            replace_atomically(receipt_dest, prepared_receipt)
     require(regular(data_root / "CURRENT") == current, "CURRENT changed during install")
     return receipt
 
@@ -382,28 +390,45 @@ def main():
     parser.add_argument("--shared", type=Path, default=ROOT / "data/overlay-common")
     parser.add_argument("--game", type=Path, help="Explicit local game ZIP for an unpublished handoff")
     parser.add_argument("--language", type=Path, help="Explicit local language ZIP for an unpublished handoff")
+    parser.add_argument("--prepared-receipt", type=Path,
+                        help="Optional path to write the v3 prepared-data receipt beside --out")
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
     require(args.out is not None or args.install is not None, "Use --out or --install")
     local = {kind: path for kind in OWNERS if (path := getattr(args, kind)) is not None}
-    def run(output):
-        result = prepare(args.lock, output, args.cache, args.shared, args.offline, local)
+    def run(output, receipt_path):
+        result = prepare(args.lock, output, args.cache, args.shared, args.offline, local,
+                         prepared_receipt_out=receipt_path)
         from pipeline.imports import api_fixtures
         fixtures = api_fixtures.prepare(args.lock, args.cache, args.offline)
         if args.install:
             selected = bundle.decode(regular(args.lock))
             owned = v3_lock.OWNED_SHARED if selected["schema"] == v3_lock.SCHEMA else set(selected["shared_files"])
-            install(output, args.install, owned)
+            prepared_bytes = regular(receipt_path) if receipt_path is not None and receipt_path.is_file() else None
+            install(output, args.install, owned, prepared_receipt=prepared_bytes)
             if args.install.resolve() == (ROOT / "data").resolve():
                 api_fixtures.install(fixtures)
         return result
     if args.out:
-        result = run(args.out)
+        selected_schema = bundle.decode(regular(args.lock)).get("schema")
+        if args.prepared_receipt is not None:
+            result = run(args.out, args.prepared_receipt)
+        elif args.install is not None and selected_schema == v3_lock.SCHEMA:
+            args.cache.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".prepared-receipt-", dir=args.cache.parent) as temporary:
+                result = run(args.out, Path(temporary) / "prepared-receipt.json")
+        else:
+            result = run(args.out, None)
     else:
         # Expanded game/language parts are deleted on success and failure.
         args.cache.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".prepared-data-", dir=args.cache.parent) as temporary:
-            result = run(Path(temporary) / "bundle")
+            temp = Path(temporary)
+            selected_schema = bundle.decode(regular(args.lock)).get("schema")
+            receipt_path = args.prepared_receipt or (
+                temp / "prepared-receipt.json" if selected_schema == v3_lock.SCHEMA else None
+            )
+            result = run(temp / "bundle", receipt_path)
     print(json.dumps(result, ensure_ascii=False))
 
 
