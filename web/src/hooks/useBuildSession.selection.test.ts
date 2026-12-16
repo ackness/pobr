@@ -260,6 +260,34 @@ it.each(['session', 'workspace', 'build'])('refuses an older tree in a %s backup
   cleanups.forEach(cleanup => cleanup?.());
 });
 
+it.each(['0_4', '0_5', undefined])('opens a clean build when the last tree is unsupported (%s)', async treeVersion => {
+  const saved = defaultStarterSession('Witch');
+  if (treeVersion) saved.state.treeVersion = treeVersion;
+  saved.state.pobCode = 'unsupported-source';
+  saved.state.character.level = 88;
+  saved.notes = 'Old notes';
+  const workspace = addWorkspaceBuild(createWorkspace(defaultStarterSession('Ranger')), 'Old', saved);
+  activeWorkspaceStage(workspace).drafts = { ring: 'Unfinished edit' };
+  harness.decode.mockRejectedValue(new Error(JSON.stringify({ code: 'unknown_tree_version', message: 'Unsupported tree 0_5' })));
+  const { cleanups } = await bootStoredSession(saved, workspace);
+  const session = renderSession();
+  expect(session.bootError).toBeNull();
+  expect(session.unsupportedTreeBackup).toBe(workspaceEnvelope(workspace));
+  expect(session.character).toEqual(defaultStarterSession('Wayfarer').state.character);
+  expect(session.notes).toBe('');
+  expect(session.editorDrafts).toEqual({});
+  expect(harness.calculate).toHaveBeenCalledTimes(1);
+  expect(harness.calculate.mock.calls[0][0].tree_version).toBeUndefined();
+  session.setNotes('New notes');
+  const stored = JSON.parse(localStorage.getItem(STORAGE.workspace)!);
+  expect(stored.notes).toBe('New notes');
+  expect(stored.workspace.builds).toHaveLength(3);
+  expect(stored.workspace.builds[1]).toMatchObject(workspace.builds[1]);
+  renderSession().selectStage(workspace.builds[0].id);
+  expect(renderSession().character?.class_name).toBe('Ranger');
+  cleanups.forEach(cleanup => cleanup?.());
+});
+
 it.each(['event', 'write'])('preserves the current stage if another tab supplies an incompatible tree through a storage %s', async discovery => {
   const { cleanups, onStorage } = await bootStoredSession(defaultStarterSession('Wayfarer'));
   const incoming = structuredClone(renderSession().workspace!);
@@ -660,6 +688,36 @@ it('falls back to starter session when localStorage.getItem throws at boot, whil
   const badCleanups = hooks.runEffects();
   await vi.waitFor(() => expect(renderSession('en-US').bootError).toBeTruthy());
   badCleanups.forEach(cleanup => cleanup?.());
+});
+
+it('keeps unsaved items and templates through workspace saves and retries the whole library', async () => {
+  const { cleanups, onStorage } = await bootStoredSession(defaultStarterSession('Witch'));
+  const write = localStorage.setItem.bind(localStorage);
+  const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (key === STORAGE.library) throw new DOMException('Full', 'QuotaExceededError');
+    write(key, value);
+  });
+  renderSession().saveLibraryItem('item', 'Ring', 'ring1');
+  renderSession().saveSkillSet('Skills');
+  renderSession().setNotes('Workspace still writable');
+  const failed = renderSession();
+  expect(failed.storageFailed).toBe(false);
+  expect(failed.libraryStorageFailed).toBe(true);
+  expect(failed.library.items[0].text).toBe('Ring');
+  expect(failed.library.skillSets[0].name).toBe('Skills');
+  expect(localStorage.getItem(STORAGE.library)).toBeNull();
+  // Two updates from another tab must not make an unsaved entry look deleted.
+  for (const name of ['First', 'Second']) {
+    write(STORAGE.library, JSON.stringify({ items: [], skillSets: [{ id: 'remote', name, groups: [] }] }));
+    onStorage({ storageArea: localStorage, key: STORAGE.library });
+  }
+  expect(renderSession().library.items[0].text).toBe('Ring');
+  expect(renderSession().library.skillSets.map(set => set.name)).toEqual(['Second', 'Skills']);
+  blocked.mockRestore();
+  failed.retryLibrarySave();
+  expect(renderSession().libraryStorageFailed).toBe(false);
+  expect(JSON.parse(localStorage.getItem(STORAGE.library)!)).toEqual(renderSession().library);
+  cleanups.forEach(cleanup => cleanup?.());
 });
 
 it('consecutive setter calls on the same snapshot read stateRef.current and keep both edits', async () => {

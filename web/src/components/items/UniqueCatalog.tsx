@@ -248,6 +248,6 @@ function UniqueItem({ entry, catalog, session, lang, onJewelDraft }: {
     {draft && base && previewCatalog && <ItemDraftWorkbench key={draft.revision} initialText={draft.value.text} base={base} catalog={previewCatalog} session={session} lang={lang} editable={false} />}
     {draft && !base && <div><p>{t('unavailable')}</p><AppButton disabled={saved} onClick={() => {
       session.saveLibraryItem(entry.item_type === 'jewel' ? 'jewel' : 'item', draft.value.text); setSaved(true);
-    }}>{craftT(lang, saved ? 'saved' : 'save')}</AppButton></div>}
+    }}>{saved && session.libraryStorageFailed ? bindT(lang)('lib.inMemory') : craftT(lang, saved ? 'saved' : 'save')}</AppButton></div>}
   </div>;
 }

@@ -152,41 +152,56 @@ where
             .map_err(|e| ApiError::bad_request(e).with_slot(limb.slot.as_str()))?;
         items.push((slot.pob_name().into(), localize(&limb.text)));
     }
-    let mut flasks =
-        match &req.flasks {
-            Some(flasks) => flasks.clone(),
-            None => {
-                // Only omission inherits source utilities. An explicit empty list
-                // must never resurrect an item removed in the editor.
-                let baseline = req
-                    .base_code
-                    .as_deref()
-                    .filter(|code| !code.trim().is_empty())
-                    .unwrap_or(&req.pob_code);
-                if baseline.trim().is_empty() {
-                    Vec::new()
-                } else {
-                    let xml = decode_pob_code(baseline)
-                        .map_err(|e| ApiError::decode_error(e.to_string()))?;
-                    let raw = crate::parse_raw_items_view(&xml).map_err(ApiError::build_xml)?;
-                    raw.flasks
+    // A supplied base owns all inactive sets. Never silently replace it with a single set.
+    let base_xml = req
+        .base_code
+        .as_deref()
+        .map(|code| decode_pob_code(code.trim()))
+        .transpose()
+        .map_err(|e| {
+            ApiError::decode_error(format!("Cannot decode the original build (base_code): {e}"))
+        })?;
+    if let Some(base) = &base_xml {
+        crate::xml_build::check_build_trees(base).map_err(ApiError::build_xml)?;
+    }
+    let source_xml = if base_xml.is_none()
+        && (req.flasks.is_none() || req.variant_overrides.is_none())
+        && !req.pob_code.trim().is_empty()
+    {
+        Some(
+            decode_pob_code(req.pob_code.trim())
+                .map_err(|e| ApiError::decode_error(e.to_string()))?,
+        )
+    } else {
+        None
+    };
+    let baseline = base_xml.as_deref().or(source_xml.as_deref());
+    // Only omission inherits source utilities. An explicit empty list
+    // must never resurrect an item removed in the editor.
+    let mut flasks = match (&req.flasks, baseline) {
+        (Some(flasks), _) => flasks.clone(),
+        (None, None) => Vec::new(),
+        (None, Some(xml)) => {
+            let raw = crate::parse_raw_items_view(xml).map_err(ApiError::build_xml)?;
+            raw.flasks
+                .into_iter()
+                .map(|(slot, text)| UtilitySlotInput {
+                    slot,
+                    text,
+                    active: true,
+                })
+                .chain(
+                    raw.inactive_flasks
                         .into_iter()
                         .map(|(slot, text)| UtilitySlotInput {
                             slot,
                             text,
-                            active: true,
-                        })
-                        .chain(raw.inactive_flasks.into_iter().map(|(slot, text)| {
-                            UtilitySlotInput {
-                                slot,
-                                text,
-                                active: false,
-                            }
-                        }))
-                        .collect()
-                }
-            }
-        };
+                            active: false,
+                        }),
+                )
+                .collect()
+        }
+    };
     validate_utilities(&flasks)?;
     for utility in &mut flasks {
         utility.text = localize(&utility.text);
@@ -338,35 +353,15 @@ where
             .map_err(ApiError::from)?
             .to_string(),
     };
-    // A corrupted base draft falls back to the single-set export.
-    let base_xml = req
-        .base_code
-        .as_deref()
-        .and_then(|code| decode_pob_code(code.trim()).ok());
-    if let Some(base) = &base_xml {
-        crate::xml_build::check_build_trees(base).map_err(ApiError::build_xml)?;
-    }
-    let variant_overrides = match req.variant_overrides {
-        Some(choices) => choices,
-        None => {
-            let source_xml = if base_xml.is_none() && !req.pob_code.trim().is_empty() {
-                Some(
-                    decode_pob_code(req.pob_code.trim())
-                        .map_err(|e| ApiError::decode_error(e.to_string()))?,
-                )
-            } else {
-                None
-            };
-            match base_xml.as_deref().or(source_xml.as_deref()) {
-                Some(source) => crate::xml_build::parse_passive_overrides(source)
-                    .map_err(ApiError::build_xml)?
-                    .variants
-                    .into_iter()
-                    .map(|(node, effect)| (node.0, effect))
-                    .collect(),
-                None => BTreeMap::new(),
-            }
-        }
+    let variant_overrides = match (req.variant_overrides, baseline) {
+        (Some(choices), _) => choices,
+        (None, None) => BTreeMap::new(),
+        (None, Some(source)) => crate::xml_build::parse_passive_overrides(source)
+            .map_err(ApiError::build_xml)?
+            .variants
+            .into_iter()
+            .map(|(node, effect)| (node.0, effect))
+            .collect(),
     };
     let ascendancy_name = ch.ascendancy_name.as_deref().unwrap_or("");
     // Both a standalone code and a merged active Spec need the game's

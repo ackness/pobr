@@ -3,6 +3,8 @@ import { deflateSync } from 'node:zlib';
 import { goTo } from './buildLibrary';
 import { importBuild } from './skillsAndCalcs';
 import { setLanguage } from './treePage';
+import { answerConfirm } from './confirmDialog';
+import { STORAGE } from '../src/lib/sessionStorage';
 
 const code = deflateSync(`<PathOfBuilding2><Build level="85" className="Duelist"/>
   <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
@@ -28,6 +30,42 @@ Implicits: 0
     <ItemSet id="2" title="Spare"><Slot name="Amulet" itemId="2"/></ItemSet>
   </Items>
 </PathOfBuilding2>`).toString('base64url');
+
+test('library writes can be retried after quota failure and deletion requires confirmation', async ({ page }) => {
+  await importBuild(page, code);
+  await goTo(page, 'Items');
+  await page.locator('.doll-cell[data-slot="amulet"] .doll-slot').click();
+  const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).items, STORAGE.library);
+  const before = await stored();
+  await page.evaluate(key => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) {
+        Storage.prototype.setItem = write;
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      write.call(this, name, value);
+    };
+  }, STORAGE.library);
+  await page.locator('.item-detail').getByRole('button', { name: 'Save to item library' }).click();
+  const error = page.getByRole('alert').filter({ hasText: 'only in this tab' });
+  await expect(error).toBeVisible();
+  await expect(page.locator('.shell-save-state.is-error')).toBeVisible();
+  expect(await stored()).toEqual(before);
+  await error.getByRole('button', { name: 'Retry' }).click();
+  await expect(error).toHaveCount(0);
+  await expect(page.locator('.shell-save-state.is-error')).toHaveCount(0);
+  const withCopy = await stored();
+  expect(withCopy).toHaveLength(before.length + 1);
+  const remove = page.locator('.items-library .library-row').last().getByRole('button', { name: 'Delete', exact: true });
+  await remove.click();
+  await expect(page.getByRole('alertdialog')).toContainText('Synthetic Amulet');
+  await answerConfirm(page, false);
+  expect(await stored()).toEqual(withCopy);
+  await remove.click();
+  await answerConfirm(page, true);
+  await expect.poll(stored).toEqual(before);
+});
 
 test('imported equipment has native bases, slot candidates and editable rune sockets', async ({ page }) => {
   await importBuild(page, code);

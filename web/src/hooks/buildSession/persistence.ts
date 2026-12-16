@@ -143,6 +143,7 @@ export function useSessionPersistence({ dataVersionRef, currentTreeVersionRef }:
     return { raw, library: parseLibrary(raw) };
   });
   const [library, setLibrary] = useState<Library>(initialLibrary.library);
+  const [libraryStorageFailed, setLibraryStorageFailed] = useState(false);
   const libraryRef = useRef(library);
   const librarySyncedRef = useRef(initialLibrary);
 
@@ -162,11 +163,13 @@ export function useSessionPersistence({ dataVersionRef, currentTreeVersionRef }:
       const raw = JSON.stringify(write);
       localStorage.setItem(STORAGE.library, raw);
       librarySyncedRef.current = { raw, library: write };
+      setLibraryStorageFailed(false);
     } catch {
-      // Ignore storage quota errors silently.
+      setLibraryStorageFailed(true);
     }
     return write;
   }, []);
+  const retryLibrarySave = useCallback(() => { persistLibrary(libraryRef.current); }, [persistLibrary]);
 
   return {
     workspace, setWorkspace, workspaceRef, storageFailed, setStorageFailed,
@@ -176,6 +179,7 @@ export function useSessionPersistence({ dataVersionRef, currentTreeVersionRef }:
     stateRef,
     editorDrafts, setEditorDrafts, draftsRef, setEditorDraft, hasDrafts,
     library, setLibrary, libraryRef, librarySyncedRef, persistLibrary,
+    libraryStorageFailed, setLibraryStorageFailed, retryLibrarySave,
     syncedRef, refreshViewRef,
     syncNotice, dismissSyncNotice, announce,
     persistWorkspace, saveToStorage,
@@ -192,7 +196,7 @@ export function useSessionPersistence({ dataVersionRef, currentTreeVersionRef }:
  * the session hook) so this listener never re-binds for it. */
 export function useFollowStoredSession(persistence: ReturnType<typeof useSessionPersistence>) {
   const { announce, canFollowWorkspace, persistLibrary, persistWorkspace, retainWorkspaceRecovery,
-    workspaceRef, syncedRef, libraryRef, librarySyncedRef, setLibrary, setWorkspace, refreshViewRef } = persistence;
+    workspaceRef, syncedRef, libraryRef, librarySyncedRef, setLibrary, setLibraryStorageFailed, setWorkspace, refreshViewRef } = persistence;
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       try { if (event.storageArea !== localStorage) return; } catch { return; }
@@ -203,12 +207,15 @@ export function useFollowStoredSession(persistence: ReturnType<typeof useSession
         const theirLibrary = storedLibrary === null || storedLibrary === synced.raw ? null : readStoredLibrary(storedLibrary);
         if (storedLibrary === null || !theirLibrary) return;
         const mergedLibrary = mergeLibraries(synced.library, libraryRef.current, theirLibrary);
-        librarySyncedRef.current = { raw: storedLibrary, library: mergedLibrary };
-        if (sameValue(mergedLibrary, libraryRef.current)) return;
-        libraryRef.current = mergedLibrary;
-        setLibrary(mergedLibrary);
+        // Unsaved local additions must not look like remote deletions if the write below fails.
+        librarySyncedRef.current = { raw: storedLibrary, library: theirLibrary };
+        if (!sameValue(mergedLibrary, libraryRef.current)) {
+          libraryRef.current = mergedLibrary;
+          setLibrary(mergedLibrary);
+        }
         // Only what this tab alone holds needs writing back.
         if (!sameValue(mergedLibrary, theirLibrary)) persistLibrary(mergedLibrary);
+        else setLibraryStorageFailed(false);
         return;
       }
       if (event.key !== STORAGE.workspace) return;
@@ -242,5 +249,5 @@ export function useFollowStoredSession(persistence: ReturnType<typeof useSession
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [announce, canFollowWorkspace, persistLibrary, persistWorkspace, retainWorkspaceRecovery,
-    workspaceRef, syncedRef, libraryRef, librarySyncedRef, setLibrary, setWorkspace, refreshViewRef]);
+    workspaceRef, syncedRef, libraryRef, librarySyncedRef, setLibrary, setLibraryStorageFailed, setWorkspace, refreshViewRef]);
 }
