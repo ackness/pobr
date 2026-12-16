@@ -70,12 +70,6 @@ pub(super) struct Owner {
     additional: Vec<SetRef>,
 }
 
-impl Owner {
-    pub(super) fn contains(&self, set_id: &str) -> bool {
-        self.primary.set_id == set_id || self.additional.iter().any(|s| s.set_id == set_id)
-    }
-}
-
 pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Converted, String> {
     let policy_input = read_json(policy_path, "stat-set codec policy")?;
     let policy_sha256 = sha256_hex(&policy_input.bytes);

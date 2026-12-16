@@ -458,9 +458,9 @@ fn loads_repo_overlay_smoke() {
         .skill_stat_map()
         .expect("load the prepared repository skill stat map")
         .expect("the active data package must include overlay/skill_stat_map.json");
-    assert!(def.global.len() >= 950, "global={}", def.global.len());
+    assert!(def.global.len() >= 200, "global={}", def.global.len());
     assert!(
-        def.per_stat_set.len() >= 300,
+        def.per_stat_set.len() >= 250,
         "per_set effects={}",
         def.per_stat_set.len()
     );

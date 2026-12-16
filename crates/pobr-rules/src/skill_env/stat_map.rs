@@ -344,6 +344,12 @@ pub(super) fn mapped_stat_modifiers_observed(
             }
             (None, None) => MappedOutcome::Unknown,
         };
+        let outcome = match outcome {
+            MappedOutcome::Unknown if skill_stats::is_ignored_display_or_control_stat(&ds.stat) => {
+                MappedOutcome::Mapped(Vec::new())
+            }
+            other => other,
+        };
         if ctx.mode == StatMapMode::Compare && ctx.records.is_some() {
             let (classification, detail) = match &outcome {
                 MappedOutcome::Mapped(items) if items.is_empty() => {
@@ -989,5 +995,108 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn ignored_display_and_control_stats_classify_as_mapped_only_after_catalog_miss() {
+        let catalog = StatMapCatalog::new(
+            serde_json::from_str(
+                r#"{
+              "global": {},
+              "per_stat_set": {
+                "TriggeredLightningDetonateDeadPlayer": {
+                  "1": {
+                    "skill_specific_stat_description_mode": {
+                      "div": 100.0,
+                      "mods": [
+                        {
+                          "kind": "skill_data",
+                          "name": "SkillData",
+                          "mod_type": "LIST",
+                          "value": { "key": "duration" }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }"#,
+            )
+            .expect("parse StatMapCatalog"),
+        );
+
+        let mut records = Vec::new();
+        let mut ctx = StatMapCtx {
+            catalog: Some(&catalog),
+            mode: StatMapMode::Compare,
+            poe_1_0_enemy_rules: true,
+            consumed_charge_benefit_double_chance: 0.0,
+            records: Some(&mut records),
+        };
+        let stats = [
+            stat("quality_display_supercharged_slam_is_gem", 1.0),
+            stat("cannot_gain_power_charges_during_skill", 1.0),
+            stat("cast_speed_modifiers_apply_to_over_time_cost", 1.0),
+            stat("skill_specific_stat_description_mode", 2.0),
+            stat("support_hourglass_display_cooldown_time_ms", 10000.0),
+            stat("lightning_burst_display", 1.0),
+            stat("display_skill_poisons_without_hit", 1.0),
+            stat("terrain_arrow_attachment_chance_reduction_+%", 50.0),
+        ];
+        let mods = mapped_stat_modifiers(
+            &mut ctx,
+            &stats,
+            SourceKind::SkillGem,
+            "skill",
+            "FlameblastPlayer",
+            Some("1"),
+        );
+        assert!(mods.is_empty());
+        let status = |id: &str| {
+            records
+                .iter()
+                .find(|r| r.stat == id)
+                .map(|r| (r.classification, r.detail.as_str()))
+        };
+        for ignored in [
+            "quality_display_supercharged_slam_is_gem",
+            "cannot_gain_power_charges_during_skill",
+            "cast_speed_modifiers_apply_to_over_time_cost",
+            "skill_specific_stat_description_mode",
+            "support_hourglass_display_cooldown_time_ms",
+            "lightning_burst_display",
+        ] {
+            assert_eq!(status(ignored), Some(("mapped", "data=[]")), "{ignored}");
+        }
+        // Mechanical/unmodelled stats remain visible as unknown.
+        assert_eq!(
+            status("display_skill_poisons_without_hit"),
+            Some(("unknown", ""))
+        );
+        assert_eq!(
+            status("terrain_arrow_attachment_chance_reduction_+%"),
+            Some(("unknown", ""))
+        );
+
+        // A skill-specific catalog override still wins over the ignored fallback.
+        let mut override_records = Vec::new();
+        let mut override_ctx = StatMapCtx {
+            catalog: Some(&catalog),
+            mode: StatMapMode::Compare,
+            poe_1_0_enemy_rules: true,
+            consumed_charge_benefit_double_chance: 0.0,
+            records: Some(&mut override_records),
+        };
+        let override_mods = mapped_stat_modifiers(
+            &mut override_ctx,
+            &[stat("skill_specific_stat_description_mode", 250.0)],
+            SourceKind::SkillGem,
+            "skill",
+            "TriggeredLightningDetonateDeadPlayer",
+            Some("1"),
+        );
+        assert_eq!(override_mods.len(), 1);
+        assert_eq!(override_mods[0].name.as_str(), "SkillDurationBase");
+        assert_eq!(override_mods[0].value.as_number(), Some(2.5));
     }
 }
