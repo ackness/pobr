@@ -31,6 +31,20 @@ use super::skill::resolve::{clean_grant_text, group_active_effects, selected_gro
 /// `Item + slot` is equivalent to vendor's `Item:<id>:<name> + slot`.
 const ITEM_SKILL_SOURCE: &str = "Item";
 
+/// BaseItems calls the granted gem "Moonbeams", but GrantedEffects and the
+/// item's grant use "Moonbeam". Other skills also display that singular
+/// name, so verify the primary gem link instead of indexing display names.
+fn item_grant_name<'a>(name: &'a str, by_name: &HashMap<String, String>) -> &'a str {
+    if name == "moonbeam"
+        && by_name.get("moonbeams").map(String::as_str)
+            == Some("TriggeredMoonbeamFromPowerChargePlayer")
+    {
+        "moonbeams"
+    } else {
+        name
+    }
+}
+
 /// The fallback level when there's no `Level N` segment: far beyond any per-level
 /// table's row count, so `resolve_skill_level`'s `rfind(row.level <= gem_level)` clamps
 /// to the highest row — matching vendor `Item.lua:2157`'s `#skillDef.levels`
@@ -193,10 +207,12 @@ fn grant_identity<'a>(
             }
         }
     }
-    by_name.get(name).map(|skill_id| GrantIdentity {
-        skill_id: skill_id.as_str(),
-        exported_alias: None,
-    })
+    by_name
+        .get(item_grant_name(name, by_name))
+        .map(|skill_id| GrantIdentity {
+            skill_id: skill_id.as_str(),
+            exported_alias: None,
+        })
 }
 
 /// Spear Throw is an inherent default attack, whose level follows the
@@ -266,7 +282,7 @@ pub(crate) fn resolved_granted_skill_texts(build: &Build, data: &BuildData) -> V
     let by_name = data.skill_id_by_gem_name();
     grants
         .into_iter()
-        .filter(|(_, name)| by_name.contains_key(name))
+        .filter(|(_, name)| by_name.contains_key(item_grant_name(name, by_name)))
         .map(|(text, _)| text.clone())
         .collect()
 }

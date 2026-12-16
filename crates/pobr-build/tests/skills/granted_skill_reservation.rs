@@ -592,3 +592,49 @@ fn armour_grant_listings_keep_their_activation_set_independent_of_item_copies() 
         }
     }
 }
+
+#[test]
+fn moonbeam_grant_uses_the_power_charge_skill_without_duplicating_an_exported_group() {
+    // SkillGems/SkillGemTriggeredMoonbeamFromPowerCharge has a plural
+    // BaseItems name and the singular GrantedEffects name on the talisman.
+    let id = "TriggeredMoonbeamFromPowerChargePlayer";
+    let item = skill_group(
+        r#"source="Item:1:Rift Fist, Thunder Talisman" slot="Weapon 1""#,
+        &skill_gem(id, 18, 0, false),
+    );
+    for (name, groups) in [
+        ("Moonbeam", ""),
+        ("Moonbeam", item.as_str()),
+        ("Moonbeams", ""),
+    ] {
+        let line = format!("Grants Skill: Level 18 {name}");
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="96" className="Warrior" mainSocketGroup="1"/>
+<Skills>{groups}</Skills>
+<Items><Item id="1">Rarity: RARE
+Rift Fist
+Thunder Talisman
+Implicits: 1
+{line}
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let d = pobr_build::diagnose(&build, data(), &DataOrchestratorOptions::default()).unwrap();
+        let selected = d.main_skill.as_ref().unwrap();
+        assert_eq!(selected.skill_id, id);
+        assert_eq!(selected.gem_level, 18);
+        assert_eq!(d.skills.iter().filter(|s| s.skill_id == id).count(), 1);
+        assert!(d.session.output().average_damage > 0.0);
+        assert_eq!(d.session.output().dps, 0.0);
+        let usage = pobr_build::usage::line_usage(&d, &build, data());
+        assert!(
+            usage
+                .lines
+                .iter()
+                .any(|row| row.text.as_deref() == Some(&line)
+                    && row.status == pobr_build::usage::LineStatus::Outside)
+        );
+    }
+}
