@@ -1899,6 +1899,88 @@ fn every_charge_multiplier_input_has_an_off_on_ledger_fixture() {
 }
 
 #[test]
+fn aldur_runes_leave_the_finished_weapon_and_its_crafts_intact() {
+    // dummy_display_stat_rune_fire_convert and _cold_convert describe
+    // socketing. Fractured modifiers retain their element (0.5.1 Hotfix 8).
+    let fire =
+        "Transforms all Cold and Lightning modifiers on the item into equivalent Fire modifiers";
+    let cold =
+        "When socketed, transforms all Fire and Lightning modifiers to equivalent Cold modifiers";
+    let craft = "Can have 1 additional Crafted Modifier";
+    let data = data();
+    let build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Mercenary" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="RapidShotPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items><Item id="1">Rarity: RARE
+Test Core
+Infernal Crossbow
+Sockets: S S
+Rune: Passion of Aldur
+Rune: Astrid's Creativity
+Implicits: 2
+{{enchant}}{{rune}}{fire}
+{{enchant}}{{rune}}{craft}
+{{fractured}}Adds 12 to 194 Lightning Damage
+Adds 129 to 202 Fire Damage
+{{crafted}}+3 to Level of all Attack Skills
+{{crafted}}25% increased Magnitude of Ailments you inflict
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#)).unwrap();
+    let diagnosis = diagnose(&build, data, &Default::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&diagnosis, &build, data);
+    for text in [fire, craft] {
+        assert_eq!(
+            line(&usage, "item.weapon1.enchant", text).status,
+            LineStatus::NoEffect
+        );
+    }
+    for (section, text, name, value) in [
+        (
+            "item.weapon1.explicit",
+            "Adds 12 to 194 Lightning Damage",
+            "LightningDamageMax",
+            194.0,
+        ),
+        (
+            "item.weapon1.explicit",
+            "Adds 129 to 202 Fire Damage",
+            "FireDamageMax",
+            202.0,
+        ),
+        (
+            "item.weapon1.enchant",
+            "25% increased Magnitude of Ailments you inflict",
+            "AilmentMagnitude",
+            25.0,
+        ),
+    ] {
+        let row = line(&usage, section, text);
+        assert!(
+            row.modifiers
+                .iter()
+                .any(|m| m.name == name && m.value == pobr_build::usage::UsageValue::Number(value))
+        );
+    }
+    assert_eq!(
+        line(
+            &usage,
+            "item.weapon1.enchant",
+            "+3 to Level of all Attack Skills"
+        )
+        .status,
+        LineStatus::Outside
+    );
+    let instability = "Desecration makes this item unstable";
+    let usage = ledger(data, &[], &[cold, instability]);
+    for text in [cold, instability] {
+        assert_eq!(
+            line(&usage, "item.amulet.explicit", text).status,
+            LineStatus::NoEffect
+        );
+    }
+}
+
+#[test]
 fn utility_followups_model_totem_limits_and_keep_crafting_no_effect() {
     let data = data();
     let ledger = ledger(

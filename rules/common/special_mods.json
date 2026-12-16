@@ -6658,8 +6658,21 @@
       "source_note": "Game text of local_socketed_items_effect_+%, local_rune_effect_+% and local_soul_core_effect_+%: they scale the lines the item's runes and soul cores add, and the item text lists those lines with the effect applied. Runeseeker's Call (200% increased effect of Socketed Runes) reads Bonded: Archon recovery period expires 90% faster for Hedgewitch Assandra's Rune of Wisdom, whose line is 30% (runes.json); the line is recognised and adds no modifier: applying it again would count it twice."
     },
     {
+      "id": "aldur_conversion_in_item_text",
+      "pattern": "(?:transforms all cold and lightning modifiers on the item into equivalent fire modifiers|when socketed, transforms all fire and lightning modifiers to equivalent cold modifiers)",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "dummy_display_stat_rune_fire_convert, dummy_display_stat_rune_cold_convert (Passion of Aldur and Breath of Aldur), https://www.pathofexile.com/forum/view-thread/3956720",
+      "source_note": "These describe the crafting operation on socketing. The imported item already lists the resulting modifiers. An Infernal Crossbow can show 273 to 379 Fire Damage, above the single LocalAddedFireDamageTwoHand10 roll. Fractured modifiers retain their element (0.5.1 Hotfix 8). Rewriting the finished item's lines would incorrectly convert them too.",
+      "examples": [
+        "Transforms all Cold and Lightning modifiers on the item into equivalent Fire modifiers",
+        "When socketed, transforms all Fire and Lightning modifiers to equivalent Cold modifiers"
+      ]
+    },
+    {
       "id": "item_crafting_properties",
-      "pattern": "(?:raven-touched|[+-]\\d+ (?:prefix|suffix) modifiers? allowed|\\+\\d+% to maximum quality|only (?:runes|soul cores) can be socketed in this item)",
+      "pattern": "(?:raven-touched|[+-]\\d+ (?:prefix|suffix) modifiers? allowed|\\+\\d+% to maximum quality|only (?:runes|soul cores) can be socketed in this item|can have 1 additional crafted modifier)",
       "mods": [],
       "verified": false,
       "batch": "S0",
@@ -6668,21 +6681,25 @@
         "+1 Suffix Modifier allowed",
         "-1 Prefix Modifier allowed",
         "+20% to Maximum Quality",
-        "Only Runes can be Socketed in this item"
+        "Only Runes can be Socketed in this item",
+        "Can have 1 additional Crafted Modifier"
       ],
-      "source_note": "Game text of local_item_can_be_instilled, local_maximum_prefixes_allowed_+ / local_maximum_suffixes_allowed_+, local_maximum_quality_+, local_can_only_socket_runes and local_can_only_socket_soul_cores. They decide how the item can be crafted, how much quality it can take and what can be socketed in it; the item's lines, quality and socketed items are part of the imported item, and the lines change nothing a calculation reports."
+      "game_source": "local_item_can_be_instilled, local_maximum_prefixes_allowed_+, local_maximum_suffixes_allowed_+, local_maximum_quality_+, local_can_only_socket_runes, local_can_only_socket_soul_cores, local_can_have_additional_crafted_mods",
+      "source_note": "Crafting and socket restrictions affect which lines can be added. The imported item already lists its quality, socketed items and all crafted modifiers, including the additional craft allowed by Astrid's Creativity."
     },
     {
       "id": "timeless_jewel_description",
-      "pattern": "(?:historic|passives in radius are conquered by the [a-z ]+)",
+      "pattern": "(?:historic|passives in radius are conquered by the [a-z ]+|desecration makes this item unstable)",
       "mods": [],
       "verified": false,
       "batch": "S0",
       "examples": [
         "Historic",
-        "Passives in radius are Conquered by the Kalguur"
+        "Passives in radius are Conquered by the Kalguur",
+        "Desecration makes this item unstable"
       ],
-      "source_note": "Game text of local_is_alternate_tree_jewel and the conqueror line of a timeless jewel. Which passives the jewel conquers, and how, is read from its Remembrancing line (pobr-build jewel_tree); these lines describe the jewel and change nothing a calculation reports."
+      "game_source": "local_is_alternate_tree_jewel, UniqueJewelAlternateTreeInRadiusAbyssal and UniqueJewelAlternateTreeInRadiusKalguur",
+      "source_note": "The Remembrancing or Glorifying line supplies the conqueror to jewel_tree. Instability concerns further desecration of Undying Hate. Any resulting bonuses have their own lines on the finished jewel."
     },
     {
       "id": "titan_inventory_chest",
