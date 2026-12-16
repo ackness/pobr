@@ -63,6 +63,8 @@ const PHYSICAL_CRIT_DAMAGE_BREAK: &str = "PhysicalCritDamageAsArmourBreak";
 pub struct ArmourBreakTerms {
     /// Flat Armour Break per landed hit, including each weapon's share.
     pub flat: f64,
+    /// Share of the unbroken target's Armour removed on a Heavy Stunning hit.
+    pub heavy_stun_percent: f64,
     /// Expected pre-scaling break contributed by critical hits only.
     pub critical_base: f64,
     pub critical_increased: f64,
@@ -84,7 +86,8 @@ impl ArmourBreakTerms {
             .iter()
             .map(|(_, damage, percent)| damage * percent / 100.0)
             .sum();
-        (((self.flat + damage) * (1.0 + self.increased / 100.0)
+        let stun = self.enemy_armour * self.heavy_stun_percent / 100.0;
+        (((self.flat + stun + damage) * (1.0 + self.increased / 100.0)
             + self.critical_base * self.critical_increased / 100.0)
             * self.more
             * self.rarity_multiplier)
@@ -541,7 +544,7 @@ fn dealt_damage(
     totals
 }
 
-fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> (f64, f64) {
+fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2], stun: f64) -> (f64, f64) {
     let db = &env.player.mod_db;
     let name = "ArmourBreakPerHit";
     let has_weapon_break = !env.hand_sources.is_empty()
@@ -562,7 +565,7 @@ fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> (f64
             (Some(a), Some(b)) => main * a.crit_chance + off * b.crit_chance,
             _ => out.crit_chance,
         };
-        return (flat, flat * crit);
+        return (flat, (flat + stun) * crit);
     }
 
     let mut broken = 0.0;
@@ -581,7 +584,7 @@ fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> (f64
                 }
                 crate::HandTag::OffHand => env.player.output.off_hand.as_ref(),
             };
-            critical += amount * source.map_or(0.0, |hand| hand.crit_chance);
+            critical += (amount + weight * stun) * source.map_or(0.0, |hand| hand.crit_chance);
         }
     }
     (broken, critical)
@@ -609,7 +612,22 @@ fn armour_break_terms(
     let out = &env.player.output;
     let weights = landed_hand_weights(out);
     let damage = dealt_damage(out, combined, weights, false);
-    let (flat, mut critical_base) = flat_armour_break(env, &cfg, weights);
+    let enemy_armour = env
+        .unbroken_enemy_armour
+        .unwrap_or_else(|| super::armour_break::enemy_armour(enemy, &env.cfg));
+    // Shattering Blow (armour_break_%_of_armour_on_heavy_stunning).
+    // Use the explicit per-hit assumption, never the enemy's current stun.
+    let heavy_stun_percent = if env.heavy_stun_terms.as_ref().is_some_and(|t| t.enabled) {
+        base(db, &cfg, "ArmourBreakOnHeavyStunPercent")
+    } else {
+        0.0
+    };
+    let (flat, mut critical_base) = flat_armour_break(
+        env,
+        &cfg,
+        weights,
+        enemy_armour * heavy_stun_percent / 100.0,
+    );
     let critical_increased = db.sum_by_name(ModType::Inc, &cfg, &["CriticalArmourBreak"]);
     let spell_crit_percent = base(db, &cfg, PHYSICAL_CRIT_DAMAGE_BREAK);
     // crit_avg already includes the chance to crit and the mitigation of
@@ -664,15 +682,14 @@ fn armour_break_terms(
     };
     ArmourBreakTerms {
         flat,
+        heavy_stun_percent,
         critical_base,
         critical_increased,
         from_damage,
         increased: db.sum_by_name(ModType::Inc, &cfg, &names),
         more: db.more_by_name(&cfg, &names),
         rarity_multiplier,
-        enemy_armour: env
-            .unbroken_enemy_armour
-            .unwrap_or_else(|| super::armour_break::enemy_armour(enemy, &env.cfg)),
+        enemy_armour,
         hit_rate,
     }
 }
@@ -852,6 +869,7 @@ mod tests {
     fn hits_to_fully_break_round_up() {
         let t = ArmourBreakTerms {
             flat: 100.0,
+            heavy_stun_percent: 0.0,
             critical_base: 0.0,
             critical_increased: 0.0,
             from_damage: vec![("PhysicalDamageAsArmourBreak".into(), 1000.0, 10.0)],

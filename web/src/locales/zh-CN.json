@@ -2168,6 +2168,7 @@
     "GrenadesRequestedPerAction": "每次动作计划发射的榴弹数",
     "GrenadesFundedByFullStock": "仅靠满储存次数可供一次动作发射的榴弹数",
     "ArmourBreakFlat": "每次击中的固定护甲破损",
+    "ArmourBreakOnHeavyStunPercent": "造成重度晕眩时破坏的护甲比例（%）",
     "UnboundedCurseDuration": "无限期诅咒的持续时间",
     "CriticalArmourBreakBase": "暴击贡献的平均基础护甲破损",
     "CriticalArmourBreak": "暴击时护甲破损提高（%）",

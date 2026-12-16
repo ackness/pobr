@@ -2168,6 +2168,7 @@
     "GrenadesRequestedPerAction": "Grenades requested per action",
     "GrenadesFundedByFullStock": "Grenades funded by full storage alone per action",
     "ArmourBreakFlat": "Flat Armour Break per hit",
+    "ArmourBreakOnHeavyStunPercent": "Armour broken on Heavy Stun (%)",
     "UnboundedCurseDuration": "Curse duration without expiration",
     "CriticalArmourBreakBase": "Average base Armour Break contributed by critical hits",
     "CriticalArmourBreak": "Increased Armour Break on critical hits (%)",

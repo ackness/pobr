@@ -501,6 +501,44 @@ fn armour_session(tier: EnemyTier, cfg: CalcConfig, lines: &[&str]) -> Calculati
 }
 
 #[test]
+fn shattering_blow_breaks_a_share_of_armour_only_on_a_heavy_stunning_hit() {
+    // Shattering Blow (53527), armour_break_%_of_armour_on_heavy_stunning.
+    let text = "Break 50% of Armour on Heavy Stunning an Enemy";
+    let lines = [text, "Hits Break 50 Armour", "Break 20% increased Armour"];
+    let already = armour_session(
+        EnemyTier::Boss,
+        CalcConfig::attack().with_condition("EnemyHeavyStunned", true),
+        &lines,
+    );
+    close(display_value(already.output(), "ArmourBreakPerHit"), 60.0);
+    let cfg = CalcConfig::attack().with_condition("AlwaysHeavyStunning", true);
+    let active = armour_session(EnemyTier::Boss, cfg.clone(), &lines);
+    close(
+        display_value(active.output(), "ArmourBreakPerHit"),
+        (50.0 + 500.0) * 1.2,
+    );
+    close(
+        input(
+            &active,
+            "ArmourBreakPerHit",
+            "ArmourBreakOnHeavyStunPercent",
+        ),
+        50.0,
+    );
+    close(input(&active, "ArmourBreakPerHit", "EnemyArmour"), 1000.0);
+    close(
+        display_value(active.output(), "HitsToFullyBreakArmour"),
+        2.0,
+    );
+    assert!(!active.config().condition("EnemyArmourFullyBroken"));
+    let mut blocked = session(cfg, &[text]);
+    blocked.add_modifiers([Modifier::flag("CannotHeavyStun")]);
+    blocked.add_enemy_modifiers([Modifier::number("Armour", ModType::Override, 1000.0)]);
+    blocked.perform_minimal().unwrap();
+    close(display_value(blocked.output(), "ArmourBreakPerHit"), 0.0);
+}
+
+#[test]
 fn armour_break_per_hit_counts_flat_damage_increase_and_rarity() {
     let lines = [
         "Hits Break 50 Armour",

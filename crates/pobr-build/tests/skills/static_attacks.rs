@@ -157,6 +157,49 @@ fn coagulation_applies_to_ground_forms_and_transfers_only_bleeding_increases() {
 }
 
 #[test]
+fn shattering_blow_exposes_both_armour_and_hit_controls_without_enabling_them() {
+    // Shattering Blow (53527) with Hammer of the Gods. The selected hit
+    // can Heavy Stun independently of the enemy's configured Armour Break.
+    let mut b = with_nodes(build("HammerOfTheGodsPlayer", "Wooden Club", 1), "53527");
+    let data = crate::test_data();
+    let options = DataOrchestratorOptions::against_reference_enemy();
+    let before = diagnose(&b, data, &options).unwrap();
+    let context = pobr_build::api::config_context::collect(&b, data, &before.session);
+    assert_eq!(
+        context.predicates["if_cond"]["AlwaysHeavyStunning"],
+        Some(true)
+    );
+    assert_eq!(
+        context.predicates["if_flag"]["Condition:CanArmourBreak"],
+        Some(true)
+    );
+    assert!(!before.session.config().condition("EnemyArmourFullyBroken"));
+    let initial = &before.session.output().effect_terms.armour_break;
+    assert_eq!(initial.heavy_stun_percent, 0.0);
+    assert!(initial.enemy_armour > 0.0);
+    b.config
+        .conditions
+        .insert("AlwaysHeavyStunning".into(), true);
+    for (enabled, expected) in [(true, 50.0), (false, 0.0)] {
+        b.config.raw_inputs.values.insert(
+            "conditionHitsAlwaysHeavyStun".into(),
+            ConfigInputValue::Bool(enabled),
+        );
+        let current = calculate_with_data_session(&b, data, &options).unwrap();
+        let terms = &current.output().effect_terms.armour_break;
+        assert_eq!(terms.heavy_stun_percent, expected);
+        assert_eq!(
+            terms.per_hit(),
+            initial.per_hit() + expected * initial.enemy_armour / 100.0
+        );
+        assert_eq!(
+            current.output().average_damage,
+            before.session.output().average_damage
+        );
+    }
+}
+
+#[test]
 fn consumed_heat_applies_native_bonuses_and_danger_close_to_the_selected_use() {
     use pobr_data::source::SourceKind;
 

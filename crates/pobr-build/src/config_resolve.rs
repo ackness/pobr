@@ -94,6 +94,7 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionEnemyColdExposure", "EnemyColdExposure"),
     ("conditionEnemyLightningExposure", "EnemyLightningExposure"),
     ("conditionEnemyArmourBroken", "EnemyArmourBroken"),
+    ("conditionHitsAlwaysHeavyStun", "AlwaysHeavyStunning"),
     ("conditionEnemyIgnited", "EnemyIgnited"),
     ("conditionEnemyHasOpenWeakness", "EnemyHasOpenWeakness"),
     ("conditionEnemyBurning", "EnemyBurning"),

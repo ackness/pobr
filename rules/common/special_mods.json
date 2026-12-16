@@ -34,6 +34,17 @@
       "examples": ["Grants up to your maximum Rage on use"]
     },
     {
+      "id": "shattering_blow_armour_break",
+      "pattern": "^break (\\d+)% of armour on heavy stunning an enemy$",
+      "mods": [{"name": "ArmourBreakOnHeavyStunPercent", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "AlwaysHeavyStunning"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "differs",
+      "game_source": "Shattering Blow (53527), armour_break_%_of_armour_on_heavy_stunning",
+      "source_note": "The exporter enables Armour Break configuration. The per-hit view additionally counts the stated share of unbroken Armour when the user declares that hits always Heavy Stun. An already stunned target is insufficient.",
+      "examples": ["[ArmourBreak|Break] 50% of [Armour] on [HeavyStun|Heavy Stunning] an Enemy"]
+    },
+    {
       "id": "critical_armour_break",
       "pattern": "^critical hits break (\\d+)% increased armour$",
       "mods": [{"name": "CriticalArmourBreak", "type": "INC", "value": "$1"}],
