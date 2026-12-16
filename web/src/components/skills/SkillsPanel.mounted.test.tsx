@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useBuildSession, type BuildSession } from '../../hooks/useBuildSession';
 import type { CalculateBuildResponse, GemCatalogEntry, SkillMetricsEntry } from '../../api/types';
 import type { SupportMetadata } from '../../lib/supportOptimizer';
-import { SkillsPanel } from './SkillsPanel';
+import { SkillsPanel, SkillSets } from './SkillsPanel';
 import { useConsumedRequest } from '../../hooks/useConsumedRequest';
 import { useSkillMetrics as useSharedSkillMetrics } from '../../app/pages/skills/useSkillMetrics';
 import { Overview } from '../../app/Overview';
@@ -16,6 +16,7 @@ import { defaultStarterSession } from '../../lib/buildWorkspace';
 
 const ui = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[], inputs: [] as ComponentProps<'input'>[],
   gems: [] as GemCatalogEntry[], trade: [] as SupportMetadata[], optimize: vi.fn(), metrics: vi.fn(), calculate: vi.fn(),
+  confirm: vi.fn(async () => false), actionValid: true,
   pickers: [] as { placeholder: string; entries: GemCatalogEntry[] }[], ranks: [] as ComponentProps<'button'>[],
   selects: [] as { value?: string | null; open?: boolean; onOpenChange?: (open: boolean) => void }[],
   mainOptions: [] as AppSelectOption[] }));
@@ -60,8 +61,8 @@ vi.mock('react/jsx-dev-runtime', async original => {
   } };
 });
 vi.mock('../shared/NoteEditor', () => ({ NoteEditor: () => null }));
-vi.mock('../shared/AppDialogs', () => ({ useAppDialogs: () => ({ confirm: async () => false }) }));
-vi.mock('../shared/useSessionAction', () => ({ useSessionAction: () => () => () => true }));
+vi.mock('../shared/AppDialogs', () => ({ useAppDialogs: () => ({ confirm: ui.confirm }) }));
+vi.mock('../shared/useSessionAction', () => ({ useSessionAction: () => () => () => ui.actionValid }));
 vi.mock('../shared/OptimizerControls', async original => ({ ...await original<typeof import('../shared/OptimizerControls')>(), ObjectiveEditor: () => null, OptimizerProgress: () => null }));
 vi.mock('./MinionSelection', () => ({ MinionSelection: () => null }));
 vi.mock('./SkillFormControls', () => ({ SkillFormControls: () => null }));
@@ -81,6 +82,8 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
   ui.buttons = []; ui.inputs = []; ui.pickers = []; ui.selects = []; ui.ranks = []; ui.gems = []; ui.trade = []; ui.mainOptions = [];
+  ui.confirm.mockReset().mockResolvedValue(false);
+  ui.actionValid = true;
   ui.metrics.mockReset().mockResolvedValue({ skills: [] });
   ui.calculate.mockReset().mockResolvedValue({ stats: [], main_skill: null, unsupported_modifiers: [], item_errors: [],
     minions: [], breakdowns: {}, breakdown_descriptors: {} });
@@ -474,4 +477,47 @@ it.each([false, true])('shares metrics across annotation edits and navigation wi
   await debounceMetrics();
   expect(ui.metrics).toHaveBeenCalledTimes(2);
   expect(ui.metrics.mock.calls[1][0]).toMatchObject({ character: { level: 99 } });
+});
+
+it('guards skill template removal with localized data-agent-confirm, confirmation dialog, and session-action checks', async () => {
+  const removeSkillSet = vi.fn();
+  const session = {
+    busy: false,
+    socketGroups: [],
+    classNames: { classes: { Witch: '女巫' }, ascendancies: {} },
+    library: {
+      items: [],
+      skillSets: [{ id: 'tpl-1', name: 'Witch', groups: [{ enabled: true, gems: [] }] }],
+    },
+    removeSkillSet,
+    applySkillSet: vi.fn(),
+    saveSkillSet: vi.fn(),
+  } as unknown as BuildSession;
+  await act(async () => root.render(<SkillSets session={session} lang="zh-CN" catalog={new Map()} />));
+
+  const remove = ui.buttons.find(btn => btn.className === 'skill-remove') as (ComponentProps<'button'> & { 'data-agent-confirm'?: string }) | undefined;
+  expect(remove).toBeDefined();
+  const expectedMessage = '移除技能模板“女巫”吗？移除后无法撤销。';
+  expect(remove!['aria-label']).toBe('移除技能模板: 女巫');
+  expect(remove!['data-agent-confirm']).toBe(expectedMessage);
+
+  const trigger = {} as HTMLButtonElement;
+  ui.confirm.mockResolvedValueOnce(false);
+  await act(async () => { await remove!.onClick!({ currentTarget: trigger } as never); });
+  expect(ui.confirm).toHaveBeenCalledWith(expectedMessage, '移除技能模板', trigger);
+  expect(removeSkillSet).not.toHaveBeenCalled();
+
+  let resolveConfirm!: (value: boolean) => void;
+  ui.confirm.mockReturnValueOnce(new Promise(resolve => { resolveConfirm = resolve; }));
+  const pending = remove!.onClick!({ currentTarget: trigger } as never);
+  ui.actionValid = false;
+  resolveConfirm(true);
+  await act(async () => { await pending; });
+  expect(removeSkillSet).not.toHaveBeenCalled();
+
+  ui.actionValid = true;
+  ui.confirm.mockResolvedValueOnce(true);
+  await act(async () => { await remove!.onClick!({ currentTarget: trigger } as never); });
+  expect(removeSkillSet).toHaveBeenCalledTimes(1);
+  expect(removeSkillSet).toHaveBeenCalledWith('tpl-1');
 });

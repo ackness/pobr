@@ -720,6 +720,77 @@ it('keeps unsaved items and templates through workspace saves and retries the wh
   cleanups.forEach(cleanup => cleanup?.());
 });
 
+it('tracks merged remote revisions across failed library writes so deleted entries do not resurrect', async () => {
+  const { cleanups, onStorage } = await bootStoredSession(defaultStarterSession('Witch'));
+  const write = localStorage.setItem.bind(localStorage);
+  const item = (id: string) => ({ id, kind: 'item' as const, name: id.toUpperCase(), text: id.toUpperCase() });
+  write(STORAGE.library, JSON.stringify({ items: [item('a')], skillSets: [] }));
+  onStorage({ storageArea: localStorage, key: STORAGE.library });
+  expect(renderSession().library.items.map(entry => entry.id)).toEqual(['a']);
+
+  // Another tab adds `b` before this tab writes `c` and hits storage quota.
+  write(STORAGE.library, JSON.stringify({ items: [item('a'), item('b')], skillSets: [] }));
+  let blocked = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (key === STORAGE.library) throw new DOMException('Full', 'QuotaExceededError');
+    write(key, value);
+  });
+  renderSession().saveLibraryItem('item', 'C');
+  expect(renderSession().libraryStorageFailed).toBe(true);
+  expect(renderSession().library.items.map(entry => entry.text)).toEqual(['A', 'B', 'C']);
+
+  // Deleting the merged remote entry locally (e.g. to free space) must not resurrect it from storage.
+  renderSession().removeLibraryItem('b');
+  expect(renderSession().library.items.map(entry => entry.text)).toEqual(['A', 'C']);
+  blocked.mockRestore();
+  renderSession().retryLibrarySave();
+  expect(renderSession().libraryStorageFailed).toBe(false);
+  expect(JSON.parse(localStorage.getItem(STORAGE.library)!).items.map((entry: { text: string }) => entry.text)).toEqual(['A', 'C']);
+
+  // Same when another tab adds `d`, this tab merges `d` during a failed write of `e`, and the other tab then deletes `d`.
+  const persisted = JSON.parse(localStorage.getItem(STORAGE.library)!);
+  write(STORAGE.library, JSON.stringify({ ...persisted, items: [...persisted.items, item('d')] }));
+  blocked = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (key === STORAGE.library) throw new DOMException('Full', 'QuotaExceededError');
+    write(key, value);
+  });
+  renderSession().saveLibraryItem('item', 'E');
+  expect(renderSession().library.items.map(entry => entry.text)).toEqual(['A', 'C', 'D', 'E']);
+  write(STORAGE.library, JSON.stringify(persisted));
+  onStorage({ storageArea: localStorage, key: STORAGE.library });
+  expect(renderSession().library.items.map(entry => entry.text)).toEqual(['A', 'C', 'E']);
+  blocked.mockRestore();
+  renderSession().retryLibrarySave();
+  expect(renderSession().libraryStorageFailed).toBe(false);
+  expect(JSON.parse(localStorage.getItem(STORAGE.library)!).items.map((entry: { text: string }) => entry.text)).toEqual(['A', 'C', 'E']);
+  cleanups.forEach(cleanup => cleanup?.());
+});
+
+it('reports library storage failure when removing an item or skill template cannot persist and recovers on retry', async () => {
+  const { cleanups } = await bootStoredSession(defaultStarterSession('Witch'));
+  const write = localStorage.setItem.bind(localStorage);
+  renderSession().saveLibraryItem('item', 'Ring', 'ring1');
+  renderSession().saveSkillSet('Skills');
+  const itemId = renderSession().library.items[0].id;
+  const setId = renderSession().library.skillSets[0].id;
+  const storedBefore = localStorage.getItem(STORAGE.library);
+  const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (key === STORAGE.library) throw new DOMException('Full', 'QuotaExceededError');
+    write(key, value);
+  });
+  renderSession().removeLibraryItem(itemId);
+  renderSession().removeSkillSet(setId);
+  const failed = renderSession();
+  expect(failed.storageFailed).toBe(false);
+  expect(failed.libraryStorageFailed).toBe(true);
+  expect(failed.library).toEqual({ items: [], skillSets: [] });
+  expect(localStorage.getItem(STORAGE.library)).toBe(storedBefore);
+  blocked.mockRestore();
+  failed.retryLibrarySave();
+  expect(renderSession().libraryStorageFailed).toBe(false);
+  expect(JSON.parse(localStorage.getItem(STORAGE.library)!)).toEqual({ items: [], skillSets: [] });
+  cleanups.forEach(cleanup => cleanup?.());
+});
+
 it('consecutive setter calls on the same snapshot read stateRef.current and keep both edits', async () => {
   harness.calculate.mockResolvedValue(initial);
   const { cleanups } = await bootStoredSession(defaultStarterSession('Witch'));

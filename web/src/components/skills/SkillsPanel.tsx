@@ -594,28 +594,32 @@ export function SkillSets({ session, lang, catalog }: { session: BuildSession; l
   return (
     <div className="skill-sets" role="group" aria-label={tt('sets.title')}>
       <span className="skill-sets-title">{tt('sets.title')}</span>
-      {session.library.skillSets.map((set) => (
-        <span key={set.id} className="skill-set-chip">
-          {classDisplayName(session.classNames, set.name, lang)}（{set.groups.length}）
-          <AppButton disabled={session.busy} onClick={async () => {
-            const valid = captureAction();
-            const replaced = session.socketGroups.map((group, index) => {
-              const effect = activeSkillEffects(group, catalog)[(group.main_active_skill ?? 1) - 1];
-              const names = group.gems.map(gem => gem.skill_id ? skillDisplayName(gem.skill_id, lang, catalog) : gem.name_spec || tt('skills.unresolved'));
-              return `${index + 1}. ${effect ? skillDisplayName(effect.skillId, lang, catalog) : tt(group.gems.length ? 'skills.unrecognisedActive' : 'skills.emptyGroup')}（${names.join(' · ')}）`;
-            }).join('\n');
-            if (await dialogs.confirm(tt('sets.confirmApply').replace('{name}', set.name).replace('{groups}', replaced || tt('skills.emptyGroup'))) && valid() && !session.busy) session.applySkillSet(set.id);
-          }}>
-            {tt('sets.apply')}
-          </AppButton>
-          <AppButton className="skill-remove" title={tt('sets.remove')} aria-label={`${tt('sets.remove')}: ${set.name}`} onClick={async () => {
-            const valid = captureAction();
-            if (await dialogs.confirm(tt('sets.confirmRemove', { name: set.name }), tt('sets.remove')) && valid()) session.removeSkillSet(set.id);
-          }}>
-            ×
-          </AppButton>
-        </span>
-      ))}
+      {session.library.skillSets.map((set) => {
+        const displayName = classDisplayName(session.classNames, set.name, lang);
+        const confirmRemove = tt('sets.confirmRemove', { name: displayName });
+        return (
+          <span key={set.id} className="skill-set-chip">
+            {displayName}（{set.groups.length}）
+            <AppButton disabled={session.busy} onClick={async () => {
+              const valid = captureAction();
+              const replaced = session.socketGroups.map((group, index) => {
+                const effect = activeSkillEffects(group, catalog)[(group.main_active_skill ?? 1) - 1];
+                const names = group.gems.map(gem => gem.skill_id ? skillDisplayName(gem.skill_id, lang, catalog) : gem.name_spec || tt('skills.unresolved'));
+                return `${index + 1}. ${effect ? skillDisplayName(effect.skillId, lang, catalog) : tt(group.gems.length ? 'skills.unrecognisedActive' : 'skills.emptyGroup')}（${names.join(' · ')}）`;
+              }).join('\n');
+              if (await dialogs.confirm(tt('sets.confirmApply').replace('{name}', displayName).replace('{groups}', replaced || tt('skills.emptyGroup'))) && valid() && !session.busy) session.applySkillSet(set.id);
+            }}>
+              {tt('sets.apply')}
+            </AppButton>
+            <AppButton className="skill-remove" title={tt('sets.remove')} aria-label={`${tt('sets.remove')}: ${displayName}`} data-agent-confirm={confirmRemove} onClick={async event => {
+              const valid = captureAction();
+              if (await dialogs.confirm(confirmRemove, tt('sets.remove'), event.currentTarget) && valid()) session.removeSkillSet(set.id);
+            }}>
+              ×
+            </AppButton>
+          </span>
+        );
+      })}
       <AppInput
         placeholder={tt('sets.namePlaceholder')}
         value={name}
