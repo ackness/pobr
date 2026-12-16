@@ -179,9 +179,13 @@ pub struct DpsEndFactors {
     pub grenade: f64,
     pub barrage: f64,
     pub aftershocks: super::aftershock::Aftershocks,
+    /// Expected-hit multiplier from `ExtraSpellRepeatChance` and
+    /// `CascadableSpellEchoChance` (`1 + (repeat + echo) / 100`).
+    pub spell_repeat_echo: f64,
     /// Repeated hits for on-hit effects, before Aftershock-only damage scaling.
     pub hit_rate_multiplier: f64,
-    /// `skillData.dpsMultiplier × calcLib.mod(skillModList, cfg, "DPS")` (`:3863`).
+    /// `skillData.dpsMultiplier × calcLib.mod(skillModList, cfg, "DPS")` (`:3863`),
+    /// folded with grenade, barrage, spell repeat/echo, and aftershock factors.
     pub dps_multiplier: f64,
     /// `max(Sum(BASE, cfg, "QuantityMultiplier"), 1)` (`:3128`, floors at 1.0).
     pub quantity_multiplier: f64,
@@ -250,7 +254,19 @@ pub fn dps_end_factors(
     let increased = db.sum_by_name(ModType::Inc, cfg, &dps_names);
     let more = db.more_by_name(cfg, &dps_names);
     let grenade = 1.0 + activate_twice / 100.0;
-    let factor = skill * (1.0 + increased / 100.0) * more * grenade * barrage_repeats_more;
+    let (repeat_chance, echo_chance) = spell_repeat_echo_chances(db, cfg);
+    // Additive expected extra hits: PoE2 glossary ("Cascadable") states that a
+    // Cascadable Spell that Repeats will not Cascade or Echo while Repeating,
+    // so an extra Repeat does not generate an extra Echo. Repeat's 5% cast-time
+    // slowdown per repeat is not published in GameConstants.json and is not
+    // modelled here.
+    let spell_repeat_echo = 1.0 + (repeat_chance + echo_chance) / 100.0;
+    let factor = skill
+        * (1.0 + increased / 100.0)
+        * more
+        * grenade
+        * barrage_repeats_more
+        * spell_repeat_echo;
     let aftershocks = super::aftershock::resolve(db, cfg);
     let dps_multiplier = factor * aftershocks.damage_factor();
     let quantity_multiplier = db
@@ -263,10 +279,49 @@ pub fn dps_end_factors(
         grenade,
         barrage: barrage_repeats_more,
         aftershocks,
+        spell_repeat_echo,
         hit_rate_multiplier: factor * (aftershocks.impact + aftershocks.hits),
         dps_multiplier,
         quantity_multiplier,
     }
+}
+
+/// Effective `(ExtraSpellRepeatChance, CascadableSpellEchoChance)` percentages
+/// in `0..=100` for the active skill.
+///
+/// Game sources:
+/// - `ascendancy_spell_deja_vu_spell_%_chance_to_reoccur_an_additional_time`
+///   (PassiveSkills `10987` *Now and Again*, `AssassinCoinNowandAgainRepeat1`).
+/// - `ascendancy_spell_deja_vu_skill_echo_chance_%`
+///   (PassiveSkills `10987` *Now and Again*, `AssassinCoinNowandAgainEcho1`).
+///
+/// PoE2 glossary ("Repeat"): Triggered skills, Instant skills, and Channelling
+/// skills cannot Repeat; `CannotRepeat` also suppresses Repeats.
+/// PoE2 glossary ("Cascadable"): Non-Channelling area/targeted Spells can Echo
+/// after `SpellEchoCascadeDelayMs` (500 ms, no extra player cast time).
+pub(super) fn spell_repeat_echo_chances(db: &ModDb, cfg: &CalcConfig) -> (f64, f64) {
+    let is_channel = cfg.skill_types_intersect(SkillTypes::CHANNEL);
+    let is_instant = cfg
+        .skill_type_table
+        .from_name("Instant")
+        .is_some_and(|instant| cfg.skill_types_intersect(instant));
+    let can_repeat = !db.flag(cfg, "CannotRepeat")
+        && !is_channel
+        && !is_instant
+        && !cfg.skill_types_intersect(SkillTypes::TRIGGERED);
+    let repeat = if can_repeat {
+        db.sum_by_name(ModType::Base, cfg, &["ExtraSpellRepeatChance"])
+            .clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let echo = if !is_channel {
+        db.sum_by_name(ModType::Base, cfg, &["CascadableSpellEchoChance"])
+            .clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    (repeat, echo)
 }
 
 /// Repeats granted to the selected skill by the active Barrage buff.

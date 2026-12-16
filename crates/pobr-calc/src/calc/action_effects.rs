@@ -160,8 +160,9 @@ pub(super) fn calculate(env: &mut Env) {
     }
     effects.charge_preservation_chance = chance("ChargePreservationChance");
     effects.extra_random_charge_chance = chance("ExtraRandomChargeChance");
-    effects.extra_spell_repeat_chance = chance("ExtraSpellRepeatChance");
-    effects.cascadable_spell_echo_chance = chance("CascadableSpellEchoChance");
+    let (repeat_chance, echo_chance) = super::scaled_damage::spell_repeat_echo_chances(db, cfg);
+    effects.extra_spell_repeat_chance = repeat_chance;
+    effects.cascadable_spell_echo_chance = echo_chance;
     effects.ready_stance_sword_echo_chance = chance("ReadyStanceSwordEchoChance");
 
     // A trap placement can be both ThrowsTrap and Hazard. Each position

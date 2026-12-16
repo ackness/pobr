@@ -14,7 +14,7 @@ function missingEnergySourceNote(calc: CalculateBuildResponse | null | undefined
     return bindT(lang)(id === 'TriggeredMountainsWakePlayer' ? 'config.missingWakeRate' : 'config.missingEventRate');
   }
   const trigger = calc?.energy_trigger;
-  if (!trigger || !trigger.at_own_rate || !trigger.missing_source || calc?.main_minion_index != null) return null;
+  if (!trigger || !trigger.missing_source || calc?.main_minion_index != null) return null;
   return lookup(lang, 'detail', trigger.missing_source) ?? null;
 }
 

@@ -356,7 +356,7 @@ fn the_source_is_the_skill_that_fills_the_gem_most_often() {
 }
 
 #[test]
-fn a_spell_with_nothing_to_fill_its_gem_keeps_its_own_rate() {
+fn a_spell_with_nothing_to_fill_its_gem_reports_zero_dps_and_keeps_hit_damage() {
     let data = data();
     let options = options(BOSS.0, &[]);
     let xml = build_xml(&[], &[], COMET);
@@ -372,9 +372,13 @@ fn a_spell_with_nothing_to_fill_its_gem_keeps_its_own_rate() {
     assert_eq!(alone.energy_trigger_maximum, 240.0);
     assert_eq!(alone.skill_trigger_rate, 0.0);
     assert_eq!(alone.energy_trigger_source, None);
-    assert!(alone.dps > 0.0);
-    assert_eq!(alone.dps, own.dps);
-    assert_eq!(alone.effective_action_rate, own.effective_action_rate);
+    assert_eq!(alone.dps, 0.0);
+    assert_eq!(alone.effective_action_rate, 0.0);
+    assert_eq!(alone.total_hit_avg, own.total_hit_avg);
+    assert!(alone.total_hit_avg > 0.0);
+    let terms = alone.energy_trigger.as_ref().unwrap();
+    assert!(!terms.at_own_rate);
+    assert_eq!(terms.missing_source, Some("EnergyNeedsCriticalHits"));
 }
 
 /// "Energy cannot be gained from direct effects of Triggered Skills."
@@ -682,7 +686,10 @@ fn cast_on_block_uses_25_energy_per_block_and_configured_incoming_hits() {
             ..options
         },
     );
-    assert!(no_block.energy_trigger.as_ref().unwrap().at_own_rate);
+    assert!(!no_block.energy_trigger.as_ref().unwrap().at_own_rate);
+    assert_eq!(no_block.skill_trigger_rate, 0.0);
+    assert_eq!(no_block.dps, 0.0);
+    assert!(no_block.total_hit_avg > 0.0);
     assert_eq!(
         no_block.energy_trigger.as_ref().unwrap().missing_source,
         Some("EnergyNeedsBlockChance")
@@ -719,8 +726,13 @@ fn cast_on_minion_death_uses_50_energy_times_killed_minion_power() {
         &meta_xml("MetaCastOnMinionDeathPlayer", &[], &[]),
         &options(BOSS.0, &[]),
     );
-    assert!(unset.dps > 0.0);
-    assert!(unset.energy_trigger.as_ref().unwrap().at_own_rate);
+    assert_eq!(unset.dps, 0.0);
+    assert!(unset.total_hit_avg > 0.0);
+    assert!(!unset.energy_trigger.as_ref().unwrap().at_own_rate);
+    assert_eq!(
+        unset.energy_trigger.as_ref().unwrap().missing_source,
+        Some("EnergyNeedsMinionDeaths")
+    );
     let stopped = meta_xml(
         "MetaCastOnMinionDeathPlayer",
         &[],
@@ -821,7 +833,11 @@ fn energy_triggered_periodic_payloads_keep_their_hit_cadence() {
             .extend(duration_modifier.map(str::to_string));
         let xml = meta_xml("MetaCastOnBlockPlayer", &[], &[]).replace("CometPlayer", skill);
         let unknown = calculate(&data, &xml, &opts);
-        assert!(unknown.energy_trigger.as_ref().unwrap().at_own_rate);
+        assert!(!unknown.energy_trigger.as_ref().unwrap().at_own_rate);
+        assert_eq!(
+            unknown.energy_trigger.as_ref().unwrap().missing_source,
+            Some("EnergyNeedsIncomingHits")
+        );
         let own = calculate(
             &data,
             &xml,
@@ -830,8 +846,10 @@ fn energy_triggered_periodic_payloads_keep_their_hit_cadence() {
                 ..opts.clone()
             },
         );
-        assert_eq!(unknown.action_rate, own.action_rate);
-        assert_eq!(unknown.dps, own.dps);
+        assert_eq!(unknown.action_rate, 0.0);
+        assert_eq!(unknown.dps, 0.0);
+        assert_eq!(unknown.total_hit_avg, own.total_hit_avg);
+        assert!(unknown.total_hit_avg > 0.0);
         // With energy_triggers disabled, the Energy cadence is skipped even with an explicit zero.
         let reference = calculate(
             &data,
@@ -880,7 +898,7 @@ fn energy_triggered_periodic_payloads_keep_their_hit_cadence() {
                 out.skill_use_time.as_ref().unwrap().effective_rate,
                 out.action_rate
             );
-            assert!((out.dps - unknown.dps * expected / unknown.action_rate).abs() < 1e-6);
+            assert!((out.dps - own.dps * expected / own.action_rate).abs() < 1e-6);
             for (stat, value) in [("ActionRate", out.action_rate), ("TotalDPS", out.dps)] {
                 assert_eq!(
                     session.stat_formula(stat).unwrap().value,
@@ -1059,8 +1077,13 @@ fn ailment_energy_counts_ignite_damage_and_freeze_buildup_but_not_chill() {
         },
     );
     assert_eq!(chilled.skill_trigger_rate, 0.0);
-    assert!(chilled.dps > 0.0);
-    assert!(chilled.energy_trigger.as_ref().unwrap().at_own_rate);
+    assert_eq!(chilled.dps, 0.0);
+    assert!(chilled.total_hit_avg > 0.0);
+    assert!(!chilled.energy_trigger.as_ref().unwrap().at_own_rate);
+    assert_eq!(
+        chilled.energy_trigger.as_ref().unwrap().missing_source,
+        Some("EnergyNeedsAilments")
+    );
     assert_eq!(chilled.energy_trigger_source, None);
 }
 
@@ -1142,9 +1165,22 @@ fn energy_meta_rates_and_dps_formulas_use_the_trigger_source() {
                 build.config.raw_inputs.values.remove(key);
             }
             let unset = calculate_with_data(&build, data, &options).unwrap();
-            assert!(unset.energy_trigger.as_ref().unwrap().at_own_rate, "{meta}");
+            assert!(
+                !unset.energy_trigger.as_ref().unwrap().at_own_rate,
+                "{meta}"
+            );
+            assert!(
+                unset
+                    .energy_trigger
+                    .as_ref()
+                    .unwrap()
+                    .missing_source
+                    .is_some(),
+                "{meta}"
+            );
             assert_eq!(unset.energy_trigger_source, None, "{meta}");
-            assert_eq!(unset.dps, own.dps, "{meta}");
+            assert_eq!(unset.dps, 0.0, "{meta}");
+            assert_eq!(unset.total_hit_avg, own.total_hit_avg, "{meta}");
         }
         assert!(session.derived_detail("SkillTriggerRate").is_some());
         let steps = session.stat_formula("TotalDPS").expect("trigger DPS steps");
@@ -1167,7 +1203,7 @@ fn energy_meta_rates_and_dps_formulas_use_the_trigger_source() {
 }
 
 #[test]
-fn meta_gems_keep_their_own_rate_and_explain_missing_energy_sources() {
+fn meta_gems_zero_rate_and_dps_and_explain_missing_energy_sources() {
     let data = data();
     for meta in [
         "MetaCastOnCritPlayer",
@@ -1193,31 +1229,41 @@ fn meta_gems_keep_their_own_rate_and_explain_missing_energy_sources() {
         );
         assert!(own.dps > 0.0, "{meta}");
         assert_eq!(own.energy_trigger, None, "{meta}");
-        assert_eq!(game.dps, own.dps, "{meta}");
-        assert_eq!(game.ignite_dps, own.ignite_dps, "{meta}");
-        assert_eq!(game.combined_dps, own.combined_dps, "{meta}");
-        assert_eq!(
-            game.effective_action_rate, own.effective_action_rate,
-            "{meta}"
-        );
+        assert_eq!(game.dps, 0.0, "{meta}");
+        assert_eq!(game.ignite_dps, 0.0, "{meta}");
+        assert_eq!(game.combined_dps, 0.0, "{meta}");
+        assert_eq!(game.action_rate, 0.0, "{meta}");
+        assert_eq!(game.effective_action_rate, 0.0, "{meta}");
+        assert_eq!(game.total_hit_avg, own.total_hit_avg, "{meta}");
+        assert!(game.total_hit_avg > 0.0, "{meta}");
         let terms = game.energy_trigger.as_ref().unwrap();
-        assert!(terms.at_own_rate, "{meta}");
+        assert!(!terms.at_own_rate, "{meta}");
         assert_eq!(terms.source, None, "{meta}");
-        assert_eq!(terms.rate_multiplier, 1.0, "{meta}");
-        for stat in ["SkillTriggerRate", "TriggerRateCap"] {
-            let detail = session.derived_detail(stat).unwrap();
-            assert_eq!(detail.formula, "0 * EnergyAtOwnRate", "{meta}: {stat}");
-            assert!(
-                detail
-                    .context
-                    .iter()
-                    .any(|(id, value)| Some(id.as_str()) == terms.missing_source && *value == 1.0)
-            );
-        }
+        assert_eq!(terms.rate_multiplier, 0.0, "{meta}");
+        let rate_detail = session.derived_detail("SkillTriggerRate").unwrap();
+        assert_eq!(rate_detail.formula, "0 * EnergyEventRate", "{meta}");
+        assert!(
+            rate_detail
+                .context
+                .iter()
+                .any(|(id, value)| Some(id.as_str()) == terms.missing_source && *value == 1.0),
+            "{meta}: {:?}",
+            rate_detail.context
+        );
+        let cap_detail = session.derived_detail("TriggerRateCap").unwrap();
+        assert_eq!(cap_detail.formula, "EnergyTriggerRateCap", "{meta}");
+        assert!(
+            cap_detail
+                .context
+                .iter()
+                .any(|(id, value)| Some(id.as_str()) == terms.missing_source && *value == 1.0),
+            "{meta}: {:?}",
+            cap_detail.context
+        );
         let detail = session.derived_detail("EffectiveActionRate").unwrap();
         assert_eq!(
             detail.inputs,
-            vec![("ActionRate".into(), own.action_rate)],
+            vec![("SkillTriggerRate".into(), 0.0)],
             "{meta}"
         );
     }
@@ -1280,16 +1326,17 @@ fn cast_on_dodge_uses_dodge_roll_distance_and_supports_zero_and_cannot_dodge() {
     assert_eq!(zero.dps, 0.0);
     assert_eq!(zero.skill_trigger_rate, 0.0);
 
-    // Cannot Dodge Roll (Unwavering Stance) falls back to own rate with EnergyNeedsDodgeRoll.
+    // Cannot Dodge Roll (Unwavering Stance) reports 0 trigger rate / 0 DPS with EnergyNeedsDodgeRoll.
     let no_dodge = calculate(
         &data,
         &base_xml,
         &options(BOSS.0, &["Cannot Dodge Roll or Sprint"]),
     );
     let no_dodge_terms = no_dodge.energy_trigger.as_ref().unwrap();
-    assert!(no_dodge_terms.at_own_rate);
+    assert!(!no_dodge_terms.at_own_rate);
     assert_eq!(no_dodge_terms.missing_source, Some("EnergyNeedsDodgeRoll"));
-    assert!(no_dodge.dps > 0.0);
+    assert_eq!(no_dodge.dps, 0.0);
+    assert!(no_dodge.total_hit_avg > 0.0);
 }
 
 #[test]

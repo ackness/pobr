@@ -280,3 +280,61 @@ fn oracle_identity_dps_end_factors_default_to_one() {
     let total = 196176.1253_f64 * 6.13375 * out.dps_multiplier * out.quantity_multiplier;
     assert!((total - 1203295.309).abs() < 0.5);
 }
+
+#[test]
+fn spell_repeat_and_echo_chances_fold_additively_into_dps_multiplier() {
+    use pobr_data::catalog::skill_types::ActiveSkillTypeDef;
+    use pobr_data::skill::{SkillTypeTable, SkillTypes};
+
+    let mut db = ModDb::new();
+    db.add_mod(base("ExtraSpellRepeatChance", 20.0));
+    db.add_mod(base("CascadableSpellEchoChance", 20.0));
+
+    // Self-cast spell with both chances: additive 1 + (20 + 20) / 100 = 1.40.
+    let spell = CalcConfig::spell();
+    let both = dps_end_factors(&db, &spell, None);
+    assert!((both.spell_repeat_echo - 1.4).abs() < EPS);
+    assert!((both.dps_multiplier - 1.4).abs() < EPS);
+
+    // Each chance caps at 100%, giving at most 1 + (100 + 100) / 100 = 3.0.
+    let mut capped_db = db.clone();
+    capped_db.add_mod(base("ExtraSpellRepeatChance", 150.0));
+    capped_db.add_mod(base("CascadableSpellEchoChance", 150.0));
+    let capped = dps_end_factors(&capped_db, &spell, None);
+    assert!((capped.spell_repeat_echo - 3.0).abs() < EPS);
+
+    // Triggered spells cannot Repeat, but Cascadable Echo still applies (1.20).
+    let triggered = CalcConfig::spell().with_skill_types(SkillTypes::SPELL | SkillTypes::TRIGGERED);
+    let trig_out = dps_end_factors(&db, &triggered, None);
+    assert!((trig_out.spell_repeat_echo - 1.2).abs() < EPS);
+
+    // Channelling spells neither Repeat nor Echo (1.0).
+    let channel = CalcConfig::spell().with_skill_types(SkillTypes::SPELL | SkillTypes::CHANNEL);
+    let chan_out = dps_end_factors(&db, &channel, None);
+    assert!((chan_out.spell_repeat_echo - 1.0).abs() < EPS);
+
+    // Instant spells cannot Repeat (PoE2 Repeat glossary), while Echo remains unaffected.
+    let table = SkillTypeTable::new(&[
+        ActiveSkillTypeDef {
+            index: 1,
+            id: "Spell".into(),
+        },
+        ActiveSkillTypeDef {
+            index: 2,
+            id: "Instant".into(),
+        },
+    ])
+    .unwrap();
+    let instant_bit = table.from_name("Instant").unwrap();
+    let instant = CalcConfig::spell()
+        .with_skill_type_table(table)
+        .with_skill_types(SkillTypes::SPELL | instant_bit);
+    let instant_out = dps_end_factors(&db, &instant, None);
+    assert!((instant_out.spell_repeat_echo - 1.2).abs() < EPS);
+
+    // CannotRepeat suppresses ExtraSpellRepeatChance while preserving Echo.
+    let mut no_repeat_db = db.clone();
+    no_repeat_db.add_mod(Modifier::flag("CannotRepeat"));
+    let no_repeat = dps_end_factors(&no_repeat_db, &spell, None);
+    assert!((no_repeat.spell_repeat_echo - 1.2).abs() < EPS);
+}

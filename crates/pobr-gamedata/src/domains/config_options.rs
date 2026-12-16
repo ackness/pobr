@@ -281,10 +281,10 @@ impl GameData {
                 row["tooltip"] = json!(tooltip);
             }
             #[derive(serde::Deserialize)]
-            struct DefenceOptions {
+            struct BundledOptions {
                 options: Vec<serde_json::Value>,
             }
-            let defence: DefenceOptions =
+            let defence: BundledOptions =
                 serde_json::from_str(include_str!("config_options/defence_config_options.json"))
                     .expect("bundled defence_config_options.json is valid");
             for option in defence.options {
@@ -293,6 +293,20 @@ impl GameData {
                 } else {
                     rows.push(option);
                 }
+            }
+        }
+        #[derive(serde::Deserialize)]
+        struct EnergyOptions {
+            options: Vec<serde_json::Value>,
+        }
+        let energy: EnergyOptions =
+            serde_json::from_str(include_str!("config_options/energy_config_options.json"))
+                .expect("bundled energy_config_options.json is valid");
+        for option in energy.options {
+            if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"]) {
+                *existing = option;
+            } else {
+                rows.push(option);
             }
         }
         Ok(rows)
@@ -423,5 +437,33 @@ mod tests {
         fire.section.clone_from(&expected.section);
         fire.visibility = Default::default();
         assert_eq!(&fire, expected);
+    }
+
+    #[test]
+    fn effective_config_rows_overlay_energy_options() {
+        let catalog = r#"{"options":[
+            {"var":"energyIncomingHitRate","input_type":"count_allow_zero","section":"Skill Options","label":"Incoming blockable hits per second:","tooltip":"stale own-rate tooltip","effects":[]},
+            {"var":"energyMinionDeathsPerSecond","input_type":"count_allow_zero","section":"Skill Options","label":"Minions killed per second:","tooltip":"stale own-rate tooltip","effects":[]}
+        ]}"#;
+        let data = GameData::from_memory(std::collections::BTreeMap::from([(
+            "overlay/config_options.json".to_owned(),
+            catalog.as_bytes().to_vec(),
+        )]));
+        let rows = data.effective_config_rows().unwrap();
+        for var in [
+            "energyIncomingHitRate",
+            "energyMinionDeathsPerSecond",
+            "energyDodgeRollsPerSecond",
+        ] {
+            let row = rows
+                .iter()
+                .find(|row| row["var"] == var)
+                .unwrap_or_else(|| panic!("missing {var}"));
+            let tooltip = row["tooltip"].as_str().unwrap_or("");
+            assert!(
+                tooltip.contains("trigger rate is 0"),
+                "{var} tooltip should reflect zero trigger rate: {tooltip}"
+            );
+        }
     }
 }

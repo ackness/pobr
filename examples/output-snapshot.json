@@ -1658,7 +1658,7 @@
       "ColdMaxHit": "16617.000000",
       "ColdResist": "65.000000",
       "ColdResistMax": "75.000000",
-      "CombinedDPS": "108993.672841",
+      "CombinedDPS": "152591.141978",
       "CritChance": "24.600000",
       "CritMultiplier": "2.360000",
       "DeflectChance": "0.000000",
@@ -1694,7 +1694,7 @@
       "Spirit": "59.000000",
       "SpiritUnreserved": "-87.000000",
       "Str": "80.000000",
-      "TotalDPS": "108993.672841",
+      "TotalDPS": "152591.141978",
       "TotalDotDPS": "0.000000",
       "TotalEHP": "12394.245054",
       "WithDotDPS": "0.000000"
