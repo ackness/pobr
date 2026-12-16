@@ -20,7 +20,7 @@ fn compare_config_context_tracking() {
     let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
     let data = BuildData::load(&game).expect("data");
     let paths = current_builds::directories();
-    assert_eq!(paths.len(), 21);
+    assert_eq!(paths.len(), 28);
     // Same options as a web { pob_code } request, with no Full DPS roll-up.
     let options = DataOrchestratorOptions {
         mode_effective: true,

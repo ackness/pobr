@@ -1,0 +1,29 @@
+{
+  "name": "pobb-2026-12-16-huntress-spirit-walker-companion-mighty-silverfist-cafc2687d1fb",
+  "source": {
+    "site": "pobb.in",
+    "url": "https://pobb.in/XXw5OjPKrlEU",
+    "game_version": "1.0",
+    "fetched_at": "2026-12-16T03:44:36+00:00",
+    "selection": "public-share-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    },
+    "sanitized": [
+      "stripped Import@importLink containing account/character name"
+    ]
+  },
+  "character": {
+    "class": "Huntress",
+    "ascendancy": "Spirit Walker",
+    "level": 42,
+    "main_skill": "Companion: Mighty Silverfist"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 3,
+    "code_sha256": "cafc2687d1fbf5b70468ccf974954fdcd9c94cdd9979664c9a8d120778f5a7c5",
+    "code_chars": 8376,
+    "decoded_bytes": 31494
+  }
+}
