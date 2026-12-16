@@ -3500,8 +3500,15 @@ fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
     assert_eq!(chance.value, ModValue::Number(5.0));
     assert_eq!(chance.tags, vec![ModTag::condition("SelfUsedSlam", false)]);
 
+    // PassiveSkills.AscendancyDuelist1ThreeWeaponSetsNode_ (enable_third_weapon_set).
+    let weapon_set = parse_mod("Gain an additional Weapon Set").unwrap();
+    assert!(weapon_set.is_complete());
+    assert_eq!(weapon_set.mods.len(), 1);
+    assert_eq!(weapon_set.mods[0].name.as_str(), "AdditionalWeaponSet");
+    assert_eq!(weapon_set.mods[0].mod_type, ModType::Flag);
+    assert_eq!(weapon_set.mods[0].value, ModValue::Bool(true));
+
     for no_op_line in [
-        "Gain an additional Weapon Set",
         "Enables a set of passives associated with the selected Skill",
         "Select a Skill learned from your time with a Warband",
         "Select a Warband to reveal new Passive Skills",

@@ -1275,7 +1275,8 @@ fn timeless_notables_use_socket_family_and_final_tribute_before_attributes() {
 // AlternatePassiveSkills abyss notables whose base clauses live in whole-line special rules
 // (`per N Tribute` scaling): Hollow Bones (abyss_notable_24), Creature of Death (abyss_notable_2),
 // Domineering Commands (abyss_notable_20), Worthy Tithes (abyss_notable_21),
-// Resilient Wards (abyss_notable_28), and Boneshedder (abyss_notable_6, known unmodelled fork).
+// Resilient Wards (abyss_notable_28), Unreal Potential (abyss_notable_18),
+// and Boneshedder (abyss_notable_6, known unmodelled fork).
 #[test]
 fn abyss_notables_with_special_rule_per_tribute_scaling_calculate_and_classify() {
     let mut data = data().clone();
@@ -1390,6 +1391,64 @@ fn abyss_notables_with_special_rule_per_tribute_scaling_calculate_and_classify()
             s.unsupported_modifier_texts()
         );
     }
+
+    // Unreal Potential (abyss_notable_18): "1% chance when you gain a Charge to gain an
+    // additional Charge per 10 Tribute" reuses ExtraChargeChance from resource_generation.
+    let mut unreal = base_build();
+    unreal.radius_jewels[0]
+        .timeless_choices
+        .insert(2, "abyss_notable_18".into());
+    unreal.radius_jewels[0]
+        .timeless_choices
+        .insert(3, "abyss_notable_1".into());
+    for (var, rate) in [
+        ("powerChargeGainsPerSecond", 4.0),
+        ("frenzyChargeGainsPerSecond", 2.0),
+        ("enduranceChargeGainsPerSecond", 1.0),
+    ] {
+        unreal.config.raw_inputs.values.insert(
+            var.into(),
+            pobr_rules::rules::config_interpreter::ConfigInputValue::Number(rate),
+        );
+    }
+    let unreal_calc = run(&unreal);
+    // 50 base Tribute * 1.2 (Disciple of Darkness) = 60 -> floor(60 / 10) * 1% = 6%.
+    assert_eq!(unreal_calc.config().multiplier("Tribute"), 60.0);
+    assert!(
+        (unreal_calc.base_sum("ExtraChargeChance") - 6.0).abs() < 1e-9,
+        "ExtraChargeChance={}",
+        unreal_calc.base_sum("ExtraChargeChance")
+    );
+    let resources = &unreal_calc.output().resource_generation;
+    assert!(
+        (resources.charge_per_second[0] - 4.24).abs() < 1e-9,
+        "{resources:?}"
+    );
+    assert!(
+        (resources.charge_per_second[1] - 2.12).abs() < 1e-9,
+        "{resources:?}"
+    );
+    assert!(
+        (resources.charge_per_second[2] - 1.06).abs() < 1e-9,
+        "{resources:?}"
+    );
+    assert!(
+        unreal_calc.unsupported_modifier_texts().is_empty(),
+        "Unreal Potential unexpected unsupported: {:?}",
+        unreal_calc.unsupported_modifier_texts()
+    );
+    let unreal_diag = diagnose(&unreal, &data, &options).unwrap();
+    let unreal_usage = line_usage(&unreal_diag, &unreal, &data);
+    let unreal_line = &data.passive_jewels.nodes["abyss_notable_18"].stats[0];
+    let unreal_row = unreal_usage
+        .lines
+        .iter()
+        .find(|row| {
+            row.source_id.as_deref() == Some("node.2")
+                && row.text.as_deref() == Some(unreal_line.as_str())
+        })
+        .expect("abyss_notable_18 line in usage ledger");
+    assert_eq!(unreal_row.status, LineStatus::Applied, "{unreal_row:?}");
 
     // Boneshedder (abyss_notable_6) must not leak a partial ProjectileCount modifier.
     let mut fork = base_build();
