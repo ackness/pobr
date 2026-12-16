@@ -417,27 +417,6 @@ def inspect_zip_safe(archive_bytes, *, max_expanded_bytes=imports.MAX_EXPANDED_B
     return {"entries": len(entries), "expanded_bytes": expanded_bytes}
 
 
-def safe_unpack_zip(archive_bytes, destination, *, max_expanded_bytes=imports.MAX_EXPANDED_BYTES):
-    """Unpack a verified ZIP into a fresh empty directory after safety checks."""
-    dest = safe_path(destination)
-    require(not dest.exists() and not dest.is_symlink(), f"Fresh unpack directory required: {dest}")
-    summary = inspect_zip_safe(archive_bytes, max_expanded_bytes=max_expanded_bytes)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".v3-unpack-", dir=dest.parent) as temp:
-        stage = Path(temp) / "unpacked"
-        stage.mkdir()
-        remaining = max_expanded_bytes
-        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as package:
-            for entry in package.infolist():
-                rel = bundle.relative_path(entry.filename)
-                member_limit = min(entry.file_size, remaining)
-                data = imports.read_zip_member_limited(package, entry, member_limit)
-                remaining -= len(data)
-                write(stage / rel, data)
-        stage.rename(dest)
-    return summary
-
-
 def resolve_local_candidate(kind, local_path, *, expected_sha256, expected_bytes=None):
     """Verify an explicit local candidate ZIP against an independently supplied digest."""
     require(kind in OWNERS, f"Unknown v3 owner input: {kind!r}")

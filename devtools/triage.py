@@ -50,9 +50,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 
-from . import CURRENT_BUILDS, compare_build as compare, lookup
+from . import CURRENT_BUILDS, common, compare_build as compare, lookup
 from .worktree import checkout
 
 REPO = checkout() or Path.cwd()
@@ -96,8 +95,6 @@ POOL_WORDS = {"Life", "Mana", "Energy", "Shield", "Ward", "Armour", "Evasion", "
               "Deflect", "Deflection", "Resist", "Taken", "Avoid", "Guard", "Aegis", "Suppress"}
 RELATED_UNREAD = 6
 POOL_STAT = re.compile(r"(MaxHit|EHP)$")
-# The enemy's mitigation PoB2 records per damage type.
-ENEMY_FIELDS = ("resistBase", "pen", "takenInc", "takenMore")
 
 
 def short(name: str) -> str:
@@ -148,24 +145,9 @@ def skill_key(name: str) -> str:
 _SKILL_NAMES = {}
 
 
-def _data_root() -> Path:
-    given = os.environ.get("POBR_DATA_ROOT")
-    return Path(given) if given else REPO / "data"
-
-
 def _active_data_dir():
-    root = _data_root()
-    version = os.environ.get("POBR_DATA_VERSION")
-    if not version:
-        current = root / "CURRENT"
-        try:
-            lines = current.read_text(encoding="utf-8").split()
-        except OSError:
-            return None
-        if not lines:
-            return None
-        version = lines[0]
-    return root / version
+    root, version = common.resolve_data_version(REPO)
+    return root / version if version else None
 
 
 def _item_granted_skills_path():
@@ -352,21 +334,6 @@ def enemy_leads(entries: dict, oracle: dict) -> list:
                 if mod.get("name") in names
             ]
             found.append(entry)
-    for row in compare.as_list(breakdown.get("enemy")):
-        damage_type = row.get("damage_type")
-        other = compare.as_dict(theirs.get(damage_type))
-        if not other:
-            continue
-        ours = {
-            "resistBase": compare.number(row.get("resist")),
-            "pen": compare.number(row.get("penetration")),
-            "takenInc": compare.number(row.get("taken_inc")),
-            "takenMore": compare.number(row.get("taken_more")),
-        }
-        for field in ENEMY_FIELDS:
-            mine, pob2 = ours.get(field), compare.number(other.get(field))
-            if mine is not None and pob2 is not None and not compare.close(mine, pob2):
-                found.append(lead("enemy", "enemy", field, damage_type, pobr=mine, pob2=pob2))
     return found
 
 
@@ -550,7 +517,6 @@ def related_unread(rows: list, unread: list) -> list:
 def analyse(name: str, corpus: str, report: dict, oracle: dict, xml: str, known: list) -> dict:
     """One build's differing rows, their classes and what explains them."""
     entries = {entry.get("stat"): entry for entry in report.get("breakdowns") or []}
-    main_output = compare.as_dict(oracle.get("mainOutput"))
     reference = report.get("reference") or {}
     info = compare.as_dict(oracle.get("skillInfo"))
     skill = (report.get("main_skill") or {}).get("skill_id")
@@ -614,8 +580,7 @@ def analyse(name: str, corpus: str, report: dict, oracle: dict, xml: str, known:
 
 def cache_root() -> Path:
     """`.cache/` of this checkout, or `POBR_CACHE_DIR` to share another worktree's caches."""
-    given = os.environ.get("POBR_CACHE_DIR")
-    return Path(given).resolve() if given else REPO / ".cache"
+    return common.cache_root(REPO)
 
 
 def engine_binary() -> Path:
@@ -625,17 +590,7 @@ def engine_binary() -> Path:
     the main checkout's `target/debug/pobr-parity`), so a new worktree does not
     compile one.
     """
-    given = os.environ.get("POBR_BIN")
-    if given:
-        path = Path(given).resolve()
-        if not path.is_file():
-            raise SystemExit(f"triage: POBR_BIN={given} is not a file")
-        return path
-    result = subprocess.run(["cargo", "build", "-q", "-p", "pobr-parity"], cwd=REPO)
-    if result.returncode != 0:
-        raise SystemExit(f"triage: building pobr-parity failed ({result.returncode})")
-    target = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
-    return (target if target.is_absolute() else REPO / target) / "debug" / "pobr-parity"
+    return common.ensure_parity_binary(REPO, caller="triage")
 
 
 def build_dirs(paths) -> list:
@@ -648,8 +603,7 @@ def build_dirs(paths) -> list:
             parent = path.parent
             found.append((str(parent.relative_to(REPO) if parent.is_relative_to(REPO) else parent), path))
         elif path.is_dir():
-            found += [(str(raw), folder) for folder in sorted(path.iterdir())
-                      if (folder / "code.txt").is_file()]
+            found += [(str(raw), folder) for folder in common.corpus_build_dirs(path)]
         else:
             raise SystemExit(f"triage: {raw}: no such set or build directory")
     return found
@@ -690,19 +644,10 @@ def usage_cache_path(folder: Path, token: str) -> Path:
 
 def cache_usage(folder: Path, report: dict, token: str):
     path = usage_cache_path(folder, token)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {key: report.get(key) for key in ("usage", "unsupported_modifiers")}
     if not isinstance(payload["usage"], dict):
         raise ValueError("the engine returned no usage ledger; rebuild pobr-parity")
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                     suffix=".tmp", delete=False) as handle:
-        temporary = Path(handle.name)
-        try:
-            handle.write(json.dumps(payload))
-            handle.close()
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+    common.atomic_write_json(path, payload, indent=None, trailing_newline=False)
 
 
 def build_usage(binary: Path, folder: Path, token: str, refresh=False) -> dict:

@@ -31,7 +31,6 @@ excluding unavailable effects from the former denominator.
 """
 
 import argparse
-import base64
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
@@ -42,16 +41,16 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 import time
 import xml.etree.ElementTree as ET
-import zlib
 
+from . import common
+from .pobcode import encode_pob_code
 from .worktree import checkout
 
 REPO = checkout() or Path.cwd()
 VENDOR = REPO / "vendor/PathOfBuilding-PoE2"
-CACHE = Path(os.environ.get("POBR_CACHE_DIR") or REPO / ".cache").resolve() / "skill-sweep"
+CACHE = common.cache_root(REPO) / "skill-sweep"
 CLASSES = ("agree", "known", "differs", "pobr_zero", "pob2_zero", "both_zero", "error", "pob2_other_skill")
 METRICS = ("TotalDPS", "CombinedDPS", "Speed", "AverageHit", "CritChance", "FiringRate", "ReloadTime")
 DIFFERENT = {"differs", "pobr_zero", "pob2_zero"}
@@ -340,7 +339,7 @@ def synthetic_xml(case, bases, tree_version):
 
 
 def encode_code(xml):
-    return base64.urlsafe_b64encode(zlib.compress(xml.encode("utf-8"))).decode("ascii")
+    return encode_pob_code(xml)
 
 
 def cache_key(xml, commit, wrapper):
@@ -348,16 +347,7 @@ def cache_key(xml, commit, wrapper):
 
 
 def atomic_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
-        temporary = Path(out.name)
-        try:
-            json.dump(value, out, indent=2, allow_nan=False)
-            out.write("\n")
-            out.close()
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+    common.atomic_write_json(path, value, indent=2, allow_nan=False)
 
 
 def run(command, timeout=120):
@@ -618,17 +608,18 @@ def main(argv=None, *, prepare=None):
     args.text = args.text or CACHE / f"{report_name}.txt"
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    root = Path(os.environ.get("POBR_DATA_ROOT") or REPO / "data").resolve()
-    version = os.environ.get("POBR_DATA_VERSION") or (root / "CURRENT").read_text().strip()
+    root, version = common.resolve_data_version(REPO)
+    root = root.resolve()
+    if not version:
+        parser.error(f"{root / 'CURRENT'} names no version; set POBR_DATA_VERSION")
     directory = root / version
     tree_version = active_tree_version(directory)
     if not (VENDOR / "src/HeadlessWrapper.lua").is_file():
         parser.error("missing pinned PoB2 checkout; run mise run vendor")
     commit = run(["git", "-C", str(VENDOR), "rev-parse", "HEAD"]).strip()
-    reference = read_json(REPO / "devs/reference-sources.json")
-    pinned = reference["pob2"]["commit"]
-    if (reference.get("schema_version") != 1 or not re.fullmatch(r"[0-9a-f]{40}", pinned)
-            or reference["pob2"].get("protocol") != "pob2-oracle/v1"):
+    try:
+        pinned = common.load_reference_pob2(REPO, require_repository=False)["commit"]
+    except (OSError, ValueError, KeyError, TypeError):
         parser.error("invalid independent PoB2 reference pin")
     if commit != pinned:
         parser.error(f"vendor commit {commit} differs from the independent reference pin {pinned}")
@@ -641,10 +632,13 @@ def main(argv=None, *, prepare=None):
             parser.error("unknown active effect IDs: " + ", ".join(sorted(unknown)))
         cases = [c for c in cases if c["skill_id"] in args.skill or case_label(c) in args.skill]
         skipped = [c for c in skipped if c["skill_id"] in args.skill or case_label(c) in args.skill]
-    binary = Path(os.environ["POBR_BIN"]).resolve() if os.environ.get("POBR_BIN") else REPO / "target/debug/pobr-parity"
-    if not args.no_build and not os.environ.get("POBR_BIN"):
-        env = {**os.environ, "CARGO_BUILD_JOBS": "2", "RUST_TEST_THREADS": "2", "CARGO_TARGET_DIR": str(REPO / "target")}
-        subprocess.run(["cargo", "build", "-q", "-p", "pobr-parity"], cwd=REPO, env=env, check=True)
+    build_env = {
+        **os.environ, "CARGO_BUILD_JOBS": "2", "RUST_TEST_THREADS": "2",
+        "CARGO_TARGET_DIR": str(REPO / "target"),
+    }
+    binary = common.ensure_parity_binary(
+        REPO, build=not args.no_build, env=build_env, caller="skill-sweep",
+    )
     if not binary.is_file():
         parser.error("missing target/debug/pobr-parity; omit --no-build")
     wrapper = b"".join(p.read_bytes() for p in sorted((REPO / "tools/pob2-oracle").rglob("*")) if p.is_file())

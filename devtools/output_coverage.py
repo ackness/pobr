@@ -9,13 +9,12 @@ Standard library only.
 import argparse
 import json
 import math
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-from . import CURRENT_BUILDS, ROOT as REPO, compare_build as compare
+from . import CURRENT_BUILDS, ROOT as REPO, common, compare_build as compare
 EXCLUDED = re.compile(
     r"dodge|suppression|brand|darkness|seal|pvp|loot|impale|corruptingblood|"
     r"devotion|tribute|soulcost|soulgainprevention|^Spec:",
@@ -155,7 +154,7 @@ def measure(binary, code_file, catalog, cache_dirs, commit, refresh):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", help="worked set/build directory or code.txt")
-    parser.add_argument("--binary", type=Path, default=Path(os.environ.get("POBR_BIN") or REPO / "target/debug/pobr-parity"))
+    parser.add_argument("--binary", type=Path, default=common.parity_binary_path(REPO))
     parser.add_argument("--oracle-cache", action="append", type=Path, default=[])
     parser.add_argument("--refresh-missing", action="store_true")
     parser.add_argument("--json", type=Path)
@@ -169,7 +168,7 @@ def main(argv=None):
         return 1
     sidebar = sidebar_stats(display_stats.read_text(encoding="utf-8"))
     files = build_files(args.paths or [REPO / CURRENT_BUILDS])
-    caches = [Path(os.environ.get("POBR_CACHE_DIR") or REPO / ".cache").resolve() / "pob2-oracle", *[p.resolve() for p in args.oracle_cache]]
+    caches = [common.cache_root(REPO) / "pob2-oracle", *[p.resolve() for p in args.oracle_cache]]
     commit = compare.vendor_commit()
     builds, failures = [], []
     for index, code in enumerate(files, 1):

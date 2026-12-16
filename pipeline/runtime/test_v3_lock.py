@@ -290,18 +290,10 @@ class ReleaseDiscoveryTests(unittest.TestCase):
 
 
 class V3LockZipAndAcquisitionTests(unittest.TestCase):
-    def test_zip_safety_and_fresh_unpack(self):
+    def test_zip_safety(self):
         good = make_zip_bytes({"a/b.json": b'{"ok":true}\n'})
         info = v3_lock.inspect_zip_safe(good)
         self.assertEqual(info["entries"], 1)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp) / "unpacked"
-            v3_lock.safe_unpack_zip(good, dest)
-            self.assertEqual((dest / "a/b.json").read_bytes(), b'{"ok":true}\n')
-            # Refuses existing directory
-            with self.assertRaisesRegex(ValueError, "Fresh unpack directory"):
-                v3_lock.safe_unpack_zip(good, dest)
 
         # Duplicate ZIP entry rejected
         buf = io.BytesIO()
@@ -337,14 +329,7 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ZIP expanded size exceeds limit"):
             v3_lock.inspect_zip_safe(oversized)
 
-        # 2. safe_unpack_zip rejects a spoofed small file_size deflate bomb without exhausting memory.
-        bomb = make_zip_bytes({"bomb.json": b"Z" * (256 * 1024)})
-        spoofed_bomb = spoof_zip_file_sizes(bomb, {"bomb.json": 16})
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(ValueError, "exceeds size limit|Invalid ZIP member"):
-                v3_lock.safe_unpack_zip(spoofed_bomb, Path(tmp) / "out")
-
-        # 3. require_owner_targets rejects oversized and spoofed-file_size manifest.json archives.
+        # 2. require_owner_targets rejects oversized and spoofed-file_size manifest.json archives.
         lock = sample_formal_lock()
         huge_manifest = make_zip_bytes({"manifest.json": b" " * (v3_lock.imports.MAX_METADATA + 1024)})
         valid_locale = make_zip_bytes({"manifest.json": b"{}"})

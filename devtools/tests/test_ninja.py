@@ -355,6 +355,20 @@ class PobCodeHardeningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pobcode.decode_pob_code(truncated)
 
+        # Raw deflate fallback also honors max_bytes and roundtrips cleanly.
+        raw_comp = zlib.compressobj(level=9, wbits=-zlib.MAX_WBITS)
+        raw_payload = raw_comp.compress(b"<PathOfBuilding2/>") + raw_comp.flush()
+        raw_code = base64.urlsafe_b64encode(raw_payload).decode().rstrip("=")
+        self.assertEqual(pobcode.decode_pob_xml(raw_code), "<PathOfBuilding2/>")
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            pobcode.decode_pob_code(raw_code, max_bytes=4)
+
+        # encode_pob_code roundtrips with whitespace and standard Base64 variants.
+        xml = "<PathOfBuilding2><Build/></PathOfBuilding2>"
+        encoded = pobcode.encode_pob_code(xml)
+        standard_ws = encoded[:8] + "\n " + encoded[8:].replace("-", "+").replace("_", "/")
+        self.assertEqual(pobcode.decode_pob_xml(standard_ws), xml)
+
     def test_extract_meta_clamps_non_positive_main_active_skill(self):
         for mas in ("0", "-1", "-5"):
             xml = (

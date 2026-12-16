@@ -12,11 +12,8 @@ import zlib
 MAX_DECODED_BYTES = 16 * 1024 * 1024
 
 
-def decode_pob_code(code: str, *, max_bytes: int = MAX_DECODED_BYTES) -> bytes:
-    code = code.strip()
-    pad = "=" * (-len(code) % 4)
-    compressed = base64.urlsafe_b64decode(code + pad)
-    decompressor = zlib.decompressobj()
+def _decompress_limited(compressed: bytes, max_bytes: int, wbits: int) -> bytes:
+    decompressor = zlib.decompressobj(wbits)
     data = decompressor.decompress(compressed, max_bytes + 1)
     if len(data) > max_bytes:
         raise ValueError(f"decoded PoB build exceeds {max_bytes} bytes")
@@ -26,6 +23,27 @@ def decode_pob_code(code: str, *, max_bytes: int = MAX_DECODED_BYTES) -> bytes:
     if not decompressor.eof or decompressor.unconsumed_tail:
         raise ValueError("decoded PoB build is truncated or exceeds maximum size")
     return data + tail
+
+
+def decode_pob_code(code: str, *, max_bytes: int = MAX_DECODED_BYTES) -> bytes:
+    """Decode a PoB build code (URL-safe or standard Base64 of zlib/raw-deflate XML)."""
+    cleaned = "".join(code.split()).replace("+", "-").replace("/", "_").rstrip("=")
+    compressed = base64.urlsafe_b64decode(cleaned + "=" * (-len(cleaned) % 4))
+    try:
+        return _decompress_limited(compressed, max_bytes, zlib.MAX_WBITS)
+    except zlib.error:
+        return _decompress_limited(compressed, max_bytes, -zlib.MAX_WBITS)
+
+
+def decode_pob_xml(code: str, *, max_bytes: int = MAX_DECODED_BYTES) -> str:
+    """Decode a PoB build code directly to UTF-8 XML text."""
+    return decode_pob_code(code, max_bytes=max_bytes).decode("utf-8")
+
+
+def encode_pob_code(xml: str | bytes) -> str:
+    """Encode PoB XML to a URL-safe Base64(zlib(XML)) build code."""
+    raw = xml.encode("utf-8") if isinstance(xml, str) else xml
+    return base64.urlsafe_b64encode(zlib.compress(raw)).decode("ascii")
 
 
 def export_tree_version(root):

@@ -9,14 +9,12 @@ working directory; relative user paths resolve against the caller's directory fi
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 import time
 
-from . import ROOT
-from . import diagnostics
+from . import ROOT, common, diagnostics
 
 
 def say(title):
@@ -34,27 +32,13 @@ def run(command, **kwargs):
 
 
 def data_version(root):
-    data_root = Path(os.environ.get("POBR_DATA_ROOT") or root / "data")
-    version = os.environ.get("POBR_DATA_VERSION", "").strip()
-    if not version and (data_root / "CURRENT").is_file():
-        lines = (data_root / "CURRENT").read_text(encoding="utf-8").splitlines()
-        version = lines[0].strip() if lines else ""
-    return data_root, version
+    return common.resolve_data_version(root)
 
 
 # -- reference sources --------------------------------------------------------
 
 def reference_field(root, field):
-    document = json.loads((root / "devs/reference-sources.json").read_text(encoding="utf-8"))
-    reference = document["pob2"]
-    if document["schema_version"] != 1 or not re.fullmatch(r"[0-9a-f]{40}", reference["commit"]):
-        raise ValueError("expected schema 1 and a full commit SHA")
-    if not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git",
-                        reference["repository"]):
-        raise ValueError("expected an HTTPS GitHub repository URL")
-    if reference["protocol"] != "pob2-oracle/v1":
-        raise ValueError("unsupported oracle protocol")
-    return reference[field]
+    return common.load_reference_pob2(root)[field]
 
 
 def reference(root, field):

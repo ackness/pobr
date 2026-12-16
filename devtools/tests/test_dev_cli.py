@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from devtools import check_pr, cli, dev, diagnostics, diff_data
+from devtools import check_pr, cli, common, dev, diagnostics, diff_data
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -375,6 +375,38 @@ class CliAndDiagnosticsRoutingTests(unittest.TestCase):
                 self.assertEqual(captured, [(root.resolve(), ("accuracy", "--no-impact"))])
             finally:
                 os.chdir(prev_cwd)
+
+
+class CommonHelpersTests(unittest.TestCase):
+    def test_common_data_version_corpus_binary_and_atomic_json(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            (root / "data").mkdir()
+            (root / "data/CURRENT").write_text("1.0.0.4.3\n", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("POBR_DATA_ROOT", None)
+                os.environ.pop("POBR_DATA_VERSION", None)
+                os.environ.pop("POBR_BIN", None)
+                os.environ.pop("CARGO_TARGET_DIR", None)
+                self.assertEqual(common.resolve_data_version(root), (root / "data", "1.0.0.4.3"))
+                self.assertEqual(common.parity_binary_path(root), root / "target/debug/pobr-parity")
+
+            corpus = root / "builds"
+            (corpus / "b-second").mkdir(parents=True)
+            (corpus / "b-second/code.txt").write_text("x", encoding="utf-8")
+            (corpus / "a-first").mkdir()
+            (corpus / "a-first/code.txt").write_text("y", encoding="utf-8")
+            (corpus / "ignored").mkdir()
+            self.assertEqual(
+                common.corpus_build_dirs(corpus),
+                [corpus / "a-first", corpus / "b-second"],
+            )
+            self.assertEqual(common.corpus_build_dirs(root / "missing"), [])
+
+            out = root / "nested/state.json"
+            common.atomic_write_json(out, {"ok": True})
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8")), {"ok": True})
+            self.assertEqual([p.name for p in out.parent.iterdir()], ["state.json"])
 
 
 if __name__ == "__main__":
