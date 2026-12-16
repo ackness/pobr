@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use pobr_data::{catalog::UtilityBaseStats, prelude::*};
 
 use super::{DerivedDetail, Env};
-use crate::{CalcConfig, ModDb};
+use crate::{CalcConfig, ModDb, Modifier};
 
 #[derive(Debug, Clone)]
 pub struct UtilityItemSpec {
@@ -90,6 +90,9 @@ pub const FLASK_STATS: &[&str] = &[
     "CompanionLifeRecoveryOnLowLife",
     "CompanionLifeFlaskChargesOnLowLife",
     "LifeRecoveryCanOverflow",
+    "EffectNotRemovedAtFullLife",
+    "BowAttackLifeFlaskChargesConsumed",
+    "BowAttackAddedPhysicalDamage",
     "EnergyShieldRecovery",
     "EnergyShieldInstantRecovery",
     "EnergyShieldRecoveryPerSecond",
@@ -349,6 +352,69 @@ pub(crate) fn snapshot_flask_charges_consumed(env: &mut Env) {
     }
     for (mult_key, consumed) in updates {
         env.cfg.multipliers.insert(mult_key.into(), consumed);
+    }
+}
+
+/// The Lethal Draw (`BowAttackLifeFlaskAddedPhysPercent`): when the user opts
+/// in (`Condition:LethalDrawActive`) on a Bow Attack and an eligible Life Flask
+/// can supply recovery, adds flat Physical attack damage equal to the configured
+/// percentage of the strongest usable Life Flask's item recovery amount.
+pub(crate) fn apply_lethal_draw_bow_damage(env: &mut Env) {
+    let cfg = &env.cfg;
+    let db = &env.player.mod_db;
+    if !cfg.is_attack()
+        || !cfg.flags.intersects(ModFlags::BOW)
+        || !(cfg.condition("LethalDrawActive") || db.flag(cfg, "Condition:LethalDrawActive"))
+    {
+        return;
+    }
+    let query_cfg = query_config(cfg);
+    let lethal_draw_pct = db
+        .sum_by_name(
+            ModType::Base,
+            &query_cfg,
+            &["BowAttackLifeFlaskAddedPhysPercent"],
+        )
+        .max(0.0);
+    if lethal_draw_pct <= 0.0 || db.flag(&query_cfg, "FlasksDoNotRecoverLife") {
+        return;
+    }
+    let consume_pct = db
+        .sum_by_name(
+            ModType::Base,
+            &query_cfg,
+            &["BowAttackLifeFlaskConsumePercent"],
+        )
+        .max(0.0);
+    let best_item_recovery = env
+        .utility_items
+        .iter()
+        .filter(|item| !item.is_charm && item.base.life > 0.0)
+        .filter_map(|item| {
+            let slot = item.slot.replace(' ', "");
+            let local_recovery = factor(db, &query_cfg, &[local_name(&slot, "FlaskRecovery")]);
+            let (_, _, charges_max) = item.capacity(db, &query_cfg);
+            let charges_needed = charges_max * consume_pct / 100.0;
+            let can_use =
+                item.can_use(db, &query_cfg) && charges_max > 0.0 && charges_max >= charges_needed;
+            if !can_use {
+                return None;
+            }
+            let quality = 1.0 + item.quality / 100.0;
+            Some(item.base.life * quality * local_recovery)
+        })
+        .fold(0.0_f64, f64::max);
+    let added = best_item_recovery * lethal_draw_pct / 100.0;
+    if added > 0.0 {
+        let flags = ModFlags::ATTACK | ModFlags::BOW;
+        env.player.mod_db.add_list([
+            Modifier::number("PhysicalDamageMin", ModType::Base, added)
+                .with_flags(flags)
+                .with_source("The Lethal Draw"),
+            Modifier::number("PhysicalDamageMax", ModType::Base, added)
+                .with_flags(flags)
+                .with_source("The Lethal Draw"),
+        ]);
     }
 }
 
@@ -640,11 +706,37 @@ pub fn calculate(env: &mut Env) {
             continue;
         }
         let base_recovery = item.base.life + item.base.mana;
+        let is_life = item.base.life > 0.0;
+        let flasks_no_life = is_life && db.flag(cfg, "FlasksDoNotRecoverLife");
         let local_recovery = factor(db, cfg, &local("FlaskRecovery"));
-        let recovery_mod = factor(db, cfg, &global(&format!("Flask{resource}Recovery")));
+        let recovery_mod_names = global(&format!("Flask{resource}Recovery"));
+        let recovery_mod = if !is_life && db.flag(cfg, "ManaRegenAppliesToManaFlaskRecovery") {
+            let direct: Vec<&crate::Modifier> = db
+                .evaluate_names_by_name(cfg, &recovery_mod_names)
+                .into_iter()
+                .filter(|row| row.active && row.modifier.mod_type == ModType::Inc)
+                .map(|row| row.modifier)
+                .collect();
+            let mut shared_names = recovery_mod_names.clone();
+            shared_names.push("ManaRegen".to_string());
+            shared_names.push("ManaRegenRate".to_string());
+            let inc = db.sum_where(ModType::Inc, cfg, &shared_names, |modifier| {
+                !matches!(modifier.name.as_str(), "ManaRegen" | "ManaRegenRate")
+                    || !direct.iter().any(|existing| {
+                        super::survivability::same_regen_modifier_source(modifier, existing, None)
+                    })
+            });
+            ((1.0 + inc / 100.0) * db.more_by_name(cfg, &recovery_mod_names)).max(0.0)
+        } else {
+            factor(db, cfg, &recovery_mod_names)
+        };
         let effect_mod = factor(db, cfg, &global("FlaskEffect"));
         let item_recovery = base_recovery * quality * local_recovery;
-        let recovery = item_recovery * recovery_mod * effect_mod;
+        let recovery = if flasks_no_life {
+            0.0
+        } else {
+            item_recovery * recovery_mod * effect_mod
+        };
         let mut instant_names = vec![
             "FlaskInstantRecovery".to_string(),
             format!("{resource}FlaskInstantRecovery"),
@@ -652,7 +744,7 @@ pub fn calculate(env: &mut Env) {
         instant_names.extend(local("FlaskInstantRecovery"));
         // The restriction follows the Life flask, including its Mana/ES copies.
         // Mana flasks that also restore Life keep their own instant fraction.
-        let instant_fraction = if item.base.life > 0.0 && db.flag(cfg, "LifeFlaskCannotBeInstant") {
+        let instant_fraction = if is_life && db.flag(cfg, "LifeFlaskCannotBeInstant") {
             0.0
         } else {
             (sum(db, cfg, ModType::Base, &instant_names) / 100.0).clamp(0.0, 1.0)
@@ -667,9 +759,9 @@ pub fn calculate(env: &mut Env) {
             flask_recovery
                 .entry(resource)
                 .and_modify(|amount| *amount = None)
-                .or_insert(Some(item_recovery));
+                .or_insert(Some(if flasks_no_life { 0.0 } else { item_recovery }));
         }
-        if item.base.life > 0.0 {
+        if is_life {
             let can_overflow = f64::from(db.flag(cfg, "LifeFlaskRecoveryCanOverflow"));
             write(
                 "LifeRecoveryCanOverflow",
@@ -677,8 +769,52 @@ pub fn calculate(env: &mut Env) {
                 "LifeFlaskRecoveryCanOverflow",
                 &[("LifeFlaskRecoveryCanOverflow", can_overflow)],
             );
+            let not_removed = f64::from(
+                db.flag(cfg, "LifeFlaskEffectNotRemoved")
+                    || local("LifeFlaskEffectNotRemoved")
+                        .iter()
+                        .any(|name| db.flag(cfg, name)),
+            );
+            write(
+                "EffectNotRemovedAtFullLife",
+                not_removed,
+                "LifeFlaskEffectNotRemoved",
+                &[("LifeFlaskEffectNotRemoved", not_removed)],
+            );
+            let lethal_draw_pct = db
+                .sum_by_name(ModType::Base, cfg, &["BowAttackLifeFlaskAddedPhysPercent"])
+                .max(0.0);
+            if lethal_draw_pct > 0.0 {
+                let consume_pct = db
+                    .sum_by_name(ModType::Base, cfg, &["BowAttackLifeFlaskConsumePercent"])
+                    .max(0.0);
+                let charges_consumed = charges_max * consume_pct / 100.0;
+                let effective_item_recovery = if flasks_no_life { 0.0 } else { item_recovery };
+                let added_phys = if can_use && charges_max > 0.0 {
+                    effective_item_recovery * lethal_draw_pct / 100.0
+                } else {
+                    0.0
+                };
+                write(
+                    "BowAttackLifeFlaskChargesConsumed",
+                    charges_consumed,
+                    "UtilityChargesMax * BowAttackLifeFlaskConsumePercent / 100",
+                    &[
+                        ("UtilityChargesMax", charges_max),
+                        ("BowAttackLifeFlaskConsumePercent", consume_pct),
+                    ],
+                );
+                write(
+                    "BowAttackAddedPhysicalDamage",
+                    added_phys,
+                    "UtilityItemRecovery * BowAttackLifeFlaskAddedPhysPercent / 100",
+                    &[
+                        ("UtilityItemRecovery", effective_item_recovery),
+                        ("BowAttackLifeFlaskAddedPhysPercent", lethal_draw_pct),
+                    ],
+                );
+            }
         }
-        let is_life = item.base.life > 0.0;
         if is_life
             && (db.flag(cfg, "Condition:CompanionReachedLowLife")
                 || cfg.condition("CompanionReachedLowLife"))
@@ -697,7 +833,8 @@ pub fn calculate(env: &mut Env) {
                 .clamp(0.0, charges_max);
             let triggered = can_use && available >= charges_used;
             let recovery_from_use = instant + recovery * (1.0 - instant_fraction) * duration_global;
-            let eligible = triggered && !db.flag(cfg, "LifeFlaskRecoveryOnlyToPlayer");
+            let eligible =
+                triggered && !flasks_no_life && !db.flag(cfg, "LifeFlaskRecoveryOnlyToPlayer");
             write(
                 "CompanionLifeRecoveryOnLowLife",
                 f64::from(eligible) * recovery_from_use,
@@ -717,7 +854,9 @@ pub fn calculate(env: &mut Env) {
                 ],
             );
         }
-        let mana_recovers_life = item.base.mana > 0.0 && db.flag(cfg, "ManaFlaskAppliesToLife");
+        let mana_recovers_life = item.base.mana > 0.0
+            && db.flag(cfg, "ManaFlaskAppliesToLife")
+            && !db.flag(cfg, "FlasksDoNotRecoverLife");
         if (is_life || mana_recovers_life)
             && env
                 .minions
@@ -726,7 +865,7 @@ pub fn calculate(env: &mut Env) {
             && db.flag(cfg, "FlaskLifeRecoveryAppliesToCompanions")
         {
             let eligible = f64::from(
-                (!is_life || !db.flag(cfg, "LifeFlaskRecoveryOnlyToPlayer"))
+                (!is_life || (!flasks_no_life && !db.flag(cfg, "LifeFlaskRecoveryOnlyToPlayer")))
                     && can_use
                     && charges_max >= charges_used,
             );
@@ -759,7 +898,9 @@ pub fn calculate(env: &mut Env) {
             // Heavy Drinker uses Life recovery applied to the player. The
             // Mana Flask grant references the item's recovery amount on use.
             let applies = !is_life
-                || (!db.flag(cfg, "FlasksDoNotApplyToPlayer") && can_recover(db, cfg, "Life"));
+                || (!flasks_no_life
+                    && !db.flag(cfg, "FlasksDoNotApplyToPlayer")
+                    && can_recover(db, cfg, "Life"));
             let eligible = f64::from(can_use && charges_max >= charges_used && applies);
             let (cap_name, cap) = guard_cap(db, cfg, env.player.output.life);
             let (amount, amount_name) = if is_life {

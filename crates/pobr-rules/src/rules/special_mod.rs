@@ -181,7 +181,15 @@ struct CompiledModTemplate {
 #[derive(Debug)]
 enum CompiledTag {
     Literal(ModTag),
-    PercentStatCapture { stat: String, capture: String },
+    PercentStatCapture {
+        stat: String,
+        capture: String,
+    },
+    MultiplierLimitCapture {
+        var: String,
+        div: f64,
+        capture: String,
+    },
 }
 
 impl CompiledTag {
@@ -192,6 +200,9 @@ impl CompiledTag {
                 stat: stat.clone(),
                 percent: Some(capture_number(capture, captures)?),
             },
+            Self::MultiplierLimitCapture { var, div, capture } => {
+                ModTag::multiplier(var, *div, Some(capture_number(capture, captures)?))
+            }
         })
     }
 }
@@ -700,6 +711,7 @@ fn flag_bit(name: &str) -> Option<ModFlags> {
         "Projectile" => ModFlags::PROJECTILE,
         "Ailment" => ModFlags::AILMENT,
         "Weapon" => ModFlags::WEAPON,
+        "Thorns" => ModFlags::THORNS,
         other => return ModFlags::weapon_type_bit(other),
     })
 }
@@ -772,6 +784,24 @@ fn compile_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) -> Optio
         // into BASE changes ScaleAddMod truncation for Adorned/item effects.
         return Some(CompiledTag::PercentStatCapture {
             stat: normalize_stat_name(&stat),
+            capture: capture.clone(),
+        });
+    }
+    if tag.tag_type == "Multiplier"
+        && let Some(TemplateScalarDef::Text(capture)) = tag.fields.get("limit")
+        && capture_index(capture).is_some_and(|index| index > 0)
+    {
+        let var = scalar_text(tag.fields.get("var")?)?;
+        if var.starts_with('$') {
+            return None;
+        }
+        let div = match tag.fields.get("div") {
+            None => 1.0,
+            Some(v) => scalar_number(v)?,
+        };
+        return Some(CompiledTag::MultiplierLimitCapture {
+            var,
+            div,
             capture: capture.clone(),
         });
     }

@@ -189,6 +189,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
             Cat::SkillMechanics,
             Vt::Number,
         ),
+        computed("UniqueTamedBeastLimit", Cat::SkillMechanics, Vt::Number),
         computed("ActionSpeedMod", Cat::Defence, Vt::Number),
         computed("MovementSpeedMod", Cat::Defence, Vt::Number),
         computed("LightRadiusMod", Cat::Misc, Vt::Number),
@@ -650,6 +651,37 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
             Cat::SkillMechanics,
             Vt::Number,
         ),
+        computed("HasShrineEffect", Cat::Misc, Vt::Bool),
+        computed(
+            "EnduranceChargeConsumeLifeRecovery",
+            Cat::Recovery,
+            Vt::Number,
+        ),
+        computed("PowerChargeConsumeManaRecovery", Cat::Recovery, Vt::Number),
+        computed("AvoidDeathFromHitsChance", Cat::Avoidance, Vt::Percent),
+        computed(
+            "CrossbowNotConsumeAmmoChance",
+            Cat::SkillMechanics,
+            Vt::Percent,
+        ),
+        computed(
+            "WarcryExplodeCorpsePercent",
+            Cat::SkillMechanics,
+            Vt::Percent,
+        ),
+        computed("CritKillExplodeLifePercent", Cat::Offence, Vt::Percent),
+        computed("IntimidateOnHitChance", Cat::Ailment, Vt::Percent),
+        computed("IntimidateOnHitMagnitude", Cat::Ailment, Vt::Percent),
+        computed("BlockCorruptedBloodDPS", Cat::DotDamage, Vt::Number),
+        computed(
+            "BlockCorruptedBloodDuration",
+            Cat::DotDamage,
+            Vt::TimeSeconds,
+        ),
+        computed("LifeLeechCanOverflow", Cat::Recovery, Vt::Bool),
+        computed("PeriodicRegenBurstLifeRecovery", Cat::Recovery, Vt::Number),
+        computed("PeriodicRegenBurstInterval", Cat::Recovery, Vt::TimeSeconds)
+            .with_higher_is_better(None),
         computed("SprintHitHeavyStunBuildup", Cat::Defence, Vt::Percent)
             .with_higher_is_better(Some(false)),
         computed("ArmourBreakDuration", Cat::Ailment, Vt::TimeSeconds),
@@ -697,6 +729,9 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("DecayTransferredOnKill", Cat::SkillMechanics, Vt::Number),
         computed("OfferingLife", Cat::Resource, Vt::Number),
         computed("OfferingCannotBeDamaged", Cat::Defence, Vt::Bool),
+        computed("HitThornsChance", Cat::Offence, Vt::Percent),
+        computed("HitThornsAverageDamage", Cat::Offence, Vt::Number),
+        computed("DecimatingStrikeActive", Cat::Offence, Vt::Bool),
         computed("AllySharedLifeLeechGainRate", Cat::Recovery, Vt::Number),
         computed("DoubleProjectileChance", Cat::SkillMechanics, Vt::Percent),
         computed("AftershockChance", Cat::SkillMechanics, Vt::Percent),
@@ -1084,13 +1119,18 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
                         | "IgnitedGroundIgniteDuration"
                 ) {
                     Vt::TimeSeconds
-                } else if *field == "LifeRecoveryCanOverflow" {
+                } else if matches!(
+                    *field,
+                    "LifeRecoveryCanOverflow" | "EffectNotRemovedAtFullLife"
+                ) {
                     Vt::Bool
                 } else {
                     Vt::Number
                 };
                 let category = if field.starts_with("IgnitedGround") {
                     Cat::DotDamage
+                } else if *field == "BowAttackAddedPhysicalDamage" {
+                    Cat::Offence
                 } else {
                     Cat::Recovery
                 };
@@ -1101,6 +1141,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
                         | "ManaRemovedOnUse"
                         | "LifeRemovedOnUse"
                         | "CompanionLifeFlaskChargesOnLowLife"
+                        | "BowAttackLifeFlaskChargesConsumed"
                 ) {
                     definition.with_higher_is_better(Some(false))
                 } else if kind == "Flask" && *field == "Duration" {
@@ -1145,6 +1186,7 @@ pub fn extract_display_values(output: &OutputTable) -> Vec<DisplayStatValue> {
                 "ShadeLimit" => views.shade_limit.is_some(),
                 "ShadeDuration" => views.shade_duration.is_some(),
                 "DifferentCompanionAllowance" => views.different_companion_allowance.is_some(),
+                "UniqueTamedBeastLimit" => views.unique_tamed_beast_limit.is_some(),
                 _ => true,
             }
         })
@@ -1233,6 +1275,10 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "DifferentCompanionAllowance" => output
             .limit_views
             .different_companion_allowance
+            .unwrap_or_default(),
+        "UniqueTamedBeastLimit" => output
+            .limit_views
+            .unique_tamed_beast_limit
             .unwrap_or_default(),
         "ExplodeChance" => output.explode_chance,
         "CombinedAvgToMonsterLife" => output.combined_avg_to_monster_life,
@@ -1572,6 +1618,26 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "AdditionalHazardElectrocuteUses" => {
             output.action_effects.additional_hazard_electrocute_uses
         }
+        "HasShrineEffect" => f64::from(output.action_effects.has_shrine_effect),
+        "EnduranceChargeConsumeLifeRecovery" => {
+            output.action_effects.endurance_charge_consume_life_recovery
+        }
+        "PowerChargeConsumeManaRecovery" => {
+            output.action_effects.power_charge_consume_mana_recovery
+        }
+        "AvoidDeathFromHitsChance" => output.action_effects.avoid_death_from_hits_chance,
+        "CrossbowNotConsumeAmmoChance" => output.action_effects.crossbow_not_consume_ammo_chance,
+        "WarcryExplodeCorpsePercent" => output.action_effects.warcry_explode_corpse_percent,
+        "CritKillExplodeLifePercent" => output.action_effects.crit_kill_explode_life_percent,
+        "IntimidateOnHitChance" => output.action_effects.intimidate_on_hit_chance,
+        "IntimidateOnHitMagnitude" => output.action_effects.intimidate_on_hit_magnitude,
+        "BlockCorruptedBloodDPS" => output.action_effects.block_corrupted_blood_dps,
+        "BlockCorruptedBloodDuration" => output.action_effects.block_corrupted_blood_duration,
+        "LifeLeechCanOverflow" => f64::from(output.action_effects.life_leech_can_overflow),
+        "PeriodicRegenBurstLifeRecovery" => {
+            output.action_effects.periodic_regen_burst_life_recovery
+        }
+        "PeriodicRegenBurstInterval" => output.action_effects.periodic_regen_burst_interval,
         "SprintHitHeavyStunBuildup" => output.combat_effects.sprint_hit_heavy_stun_buildup,
         "ArmourBreakDuration" => output.combat_effects.armour_break_duration,
         "ArmourBreakTaken" => output.combat_effects.armour_break_taken,
@@ -1604,6 +1670,9 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "DecayTransferredOnKill" => output.combat_effects.decay_transferred_on_kill,
         "OfferingLife" => output.combat_effects.offering_life,
         "OfferingCannotBeDamaged" => f64::from(output.combat_effects.offering_cannot_be_damaged),
+        "HitThornsChance" => output.combat_effects.hit_thorns_chance,
+        "HitThornsAverageDamage" => output.combat_effects.hit_thorns_average_damage,
+        "DecimatingStrikeActive" => f64::from(output.combat_effects.decimating_strike_active),
         "AllySharedLifeLeechGainRate" => output.combat_effects.ally_shared_life_leech_rate,
         "DoubleProjectileChance" => output.double_projectile_chance,
         "AftershockChance" => output.hit_calcs.dps.aftershocks.chance,

@@ -209,6 +209,15 @@ impl CalculationSession {
             ("Condition:TwisterFire", "TwisterFire"),
             ("Condition:TwisterLightning", "TwisterLightning"),
             ("Condition:TwisterCold", "TwisterCold"),
+            // Guiding Palm shrines and Quicksand Hourglass Sands of Time.
+            (
+                "Condition:HasShrineEffect",
+                crate::calc::PassCondition::HasShrineEffect.as_str(),
+            ),
+            (
+                "Condition:HasSandsOfTime",
+                crate::calc::PassCondition::HasSandsOfTime.as_str(),
+            ),
         ] {
             if self.has_flag(flag) {
                 self.set_condition(condition, true);

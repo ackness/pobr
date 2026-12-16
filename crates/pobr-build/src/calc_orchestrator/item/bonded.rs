@@ -71,7 +71,7 @@ pub(crate) fn resolve_bonded_modifiers(build: &Build, data: &BuildData) -> Optio
     if !build.items.values().any(has_bonded_line) {
         return None;
     }
-    let all = gains_all_bonded(build, data);
+    let all = gains_all_bonded(build, data, &[]);
     let mut resolved = build.clone();
     for item in resolved.items.values_mut() {
         if let Some(settled) = resolve_item(item, all, &data.augments) {
@@ -82,9 +82,9 @@ pub(crate) fn resolve_bonded_modifiers(build: &Build, data: &BuildData) -> Optio
 }
 
 /// Whether the character has the passive that gives every Bonded modifier:
-/// allocated on the tree, or allocated by an item.
-fn gains_all_bonded(build: &Build, data: &BuildData) -> bool {
-    let states = |stat: &String| clean_grant_text(stat).trim() == ALL_BONDED;
+/// allocated on the tree, allocated by an item, or supplied in extra texts.
+fn gains_all_bonded(build: &Build, data: &BuildData, extra_texts: &[String]) -> bool {
+    let states = |stat: &str| clean_grant_text(stat).trim() == ALL_BONDED;
     let nodes = &data.passive_nodes;
     build
         .tree
@@ -92,7 +92,141 @@ fn gains_all_bonded(build: &Build, data: &BuildData) -> bool {
         .iter()
         .filter_map(|id| nodes.get(&id.0))
         .chain(granted_passive_defs(build, data))
-        .any(|node| node.stats.iter().any(states))
+        .flat_map(|node| node.stats.iter().map(String::as_str))
+        .chain(extra_texts.iter().map(String::as_str))
+        .any(states)
+}
+
+const CAN_TATTOO_RUNES: &str = "can tattoo runes onto your body, gaining";
+
+fn tattoo_slot_class(slot_name: &str) -> Option<&'static str> {
+    let lower = slot_name.trim().to_ascii_lowercase();
+    if lower.starts_with("helmet rune") {
+        Some("helmet")
+    } else if lower.starts_with("body armour rune") {
+        Some("body armour")
+    } else if lower.starts_with("gloves rune") {
+        Some("gloves")
+    } else if lower.starts_with("boots rune") {
+        Some("boots")
+    } else {
+        None
+    }
+}
+
+fn parse_tattoo_socket_grant(text: &str) -> Option<(&'static str, usize)> {
+    let cleaned = clean_grant_text(text);
+    let body = cleaned.trim().trim_start_matches('•').trim();
+    let (count_str, rest) = body.split_once(' ')?;
+    let count: usize = count_str.parse().ok()?;
+    let slot = rest
+        .trim()
+        .strip_suffix("sockets")
+        .or_else(|| rest.trim().strip_suffix("socket"))?
+        .trim();
+    match slot {
+        "helmet" => Some(("helmet", count)),
+        "body armour" => Some(("body armour", count)),
+        "gloves" => Some(("gloves", count)),
+        "boots" => Some(("boots", count)),
+        _ => None,
+    }
+}
+
+/// Resolves active Runic Meridians body-tattoo Rune lines from `build.tattoo_runes`.
+///
+/// Only activates when the character has the `enable_chakras` passive line
+/// ("Can tattoo Runes onto your body, gaining") and enforces per-slot socket
+/// capacities, Rune-only filtering, per-rune `limit`, and `Bonded:` gating.
+pub(crate) fn tattoo_rune_lines_for_build(
+    build: &Build,
+    data: &BuildData,
+    extra_texts: &[String],
+) -> Vec<(String, String, Vec<String>)> {
+    if build.tattoo_runes.is_empty() {
+        return Vec::new();
+    }
+    let nodes = &data.passive_nodes;
+    let passive_lines = build
+        .tree
+        .allocated_nodes
+        .iter()
+        .filter_map(|id| nodes.get(&id.0))
+        .chain(granted_passive_defs(build, data))
+        .flat_map(|node| node.stats.iter().map(String::as_str))
+        .chain(extra_texts.iter().map(String::as_str));
+
+    let mut enabled = false;
+    let mut capacities: HashMap<&'static str, usize> = HashMap::new();
+    for line in passive_lines {
+        if clean_grant_text(line).trim() == CAN_TATTOO_RUNES {
+            enabled = true;
+        }
+        if let Some((slot, count)) = parse_tattoo_socket_grant(line) {
+            *capacities.entry(slot).or_default() += count;
+        }
+    }
+    if !enabled {
+        return Vec::new();
+    }
+
+    let all_bonded = gains_all_bonded(build, data, extra_texts);
+    let mut used_per_slot: HashMap<&'static str, usize> = HashMap::new();
+    let mut used_per_limit: HashMap<String, u32> = HashMap::new();
+    // Pre-count limited runes already socketed in equipped items so body-tattoo
+    // runes share per-build `limit` / `limit_id` caps with equipped gear.
+    for (_, item) in build.equipped_items() {
+        for socketed_name in &item.socketed {
+            let Some(rune) = data.augments.get(socketed_name) else {
+                continue;
+            };
+            let limit_key = rune
+                .slots
+                .values()
+                .find_map(|entry| entry.limit_id.as_deref().filter(|id| !id.is_empty()))
+                .unwrap_or(socketed_name.as_str());
+            *used_per_limit.entry(limit_key.to_string()).or_default() += 1;
+        }
+    }
+    let mut out = Vec::new();
+
+    for (slot_name, rune_name) in &build.tattoo_runes {
+        let Some(armour_slot) = tattoo_slot_class(slot_name) else {
+            continue;
+        };
+        let cap = capacities.get(armour_slot).copied().unwrap_or(0);
+        let used = used_per_slot.entry(armour_slot).or_default();
+        if *used >= cap {
+            continue;
+        }
+        let Some(rune) = data.augments.get(rune_name) else {
+            continue;
+        };
+        let Some((raw_lines, limit, limit_id)) =
+            pobr_item::augments::tattoo_rune_slot(rune, armour_slot)
+        else {
+            continue;
+        };
+        let limit_key = limit_id.as_deref().unwrap_or(rune_name.as_str());
+        let rune_count = used_per_limit.entry(limit_key.to_string()).or_default();
+        if limit.is_some_and(|max| *rune_count >= max) {
+            continue;
+        }
+        *used += 1;
+        *rune_count += 1;
+        let resolved: Vec<String> = raw_lines
+            .into_iter()
+            .filter_map(|line| match bonded_body(&line) {
+                None => Some(line),
+                Some(body) if all_bonded => Some(body.to_string()),
+                Some(_) => None,
+            })
+            .collect();
+        if !resolved.is_empty() {
+            out.push((slot_name.clone(), rune_name.clone(), resolved));
+        }
+    }
+    out
 }
 
 /// The body of a Bonded modifier line; `None` for any other line.

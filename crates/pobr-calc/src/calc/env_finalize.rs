@@ -108,6 +108,7 @@ pub fn env_finalize(env: &mut Env) {
     apply_tailwind(env);
     apply_druidic_prowess(env);
     apply_unravelling(env);
+    apply_sands_of_time(env);
     // Stage 5 keystones granted by flasks/buffs and Stage 6 misc buffs can add
     // or activate EnemyModifier entries; forward newly eligible ones idempotently.
     forward_enemy_modifiers(env);
@@ -775,6 +776,59 @@ pub(super) fn resolve_unholy_might_magnitude(env: &mut Env) {
         // Add magnitude points before the definition's multiplier tag rounds
         // them: 100 + 16 must not become 115.999... through 100 * 1.16.
         *magnitude += *magnitude * inc / 100.0;
+    }
+}
+
+/// Quicksand Hourglass (`AscendancySorceress2Notable8`): grants the oscillating
+/// Sands of Time buffs (`BuffDefinitions.chronomancer_cast_speed` ->
+/// `skill_speed_+%` and `BuffDefinitions.chronomancer_area_of_effect` ->
+/// `base_skill_area_of_effect_+%`). Because peak values and oscillation phase
+/// are absent from exported game data, apply only the user-configured values.
+fn apply_sands_of_time(env: &mut Env) {
+    let has_sands = env.cfg.condition("HasSandsOfTime")
+        || env.player.mod_db.flag(&env.cfg, "Condition:HasSandsOfTime");
+    if !has_sands {
+        return;
+    }
+    let already_applied = env
+        .player
+        .mod_db
+        .iter_mods()
+        .any(|m| m.source.as_deref() == Some("Sands of Time"));
+    if already_applied {
+        return;
+    }
+    let origin = env
+        .player
+        .mod_db
+        .flag_source(&env.cfg, "Condition:HasSandsOfTime")
+        .cloned();
+    let mut added = Vec::new();
+    let speed = env.cfg.multiplier("SandsOfTimeSkillSpeed");
+    if speed.is_finite() && speed != 0.0 {
+        for name in ["SkillSpeed", "WarcrySpeed", "TotemPlacementSpeed"] {
+            let mut m = Modifier::number(name, ModType::Inc, speed).with_source("Sands of Time");
+            if let Some(ref src) = origin {
+                m = m.with_origin(src.clone().with_stat(name).with_mod_type(ModType::Inc));
+            }
+            added.push(m);
+        }
+    }
+    let aoe = env.cfg.multiplier("SandsOfTimeAreaOfEffect");
+    if aoe.is_finite() && aoe != 0.0 {
+        let mut m =
+            Modifier::number("AreaOfEffect", ModType::Inc, aoe).with_source("Sands of Time");
+        if let Some(ref src) = origin {
+            m = m.with_origin(
+                src.clone()
+                    .with_stat("AreaOfEffect")
+                    .with_mod_type(ModType::Inc),
+            );
+        }
+        added.push(m);
+    }
+    if !added.is_empty() {
+        env.player.mod_db.add_list(added);
     }
 }
 

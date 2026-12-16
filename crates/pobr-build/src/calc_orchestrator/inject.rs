@@ -1287,6 +1287,57 @@ pub(super) fn inject_limbs(
     Ok(())
 }
 
+/// Stage 2a': Runic Meridians body-tattoo Runes (`<RuneSlot>`).
+pub(super) fn inject_tattoo_runes(
+    session: &mut SourceWriter,
+    build: &Build,
+    data: &BuildData,
+    extra_texts: &[String],
+) -> Result<(), BuildError> {
+    let resolved = super::item::bonded::tattoo_rune_lines_for_build(build, data, extra_texts);
+    if resolved.is_empty() {
+        return Ok(());
+    }
+    let parse_ctx = engine_ctx(data);
+    let mut mods = Vec::new();
+    for (slot_name, rune_name, lines) in resolved {
+        let slug: String = slot_name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let source = SourceId::new(SourceKind::ItemEnchant, format!("tattoo.{slug}"));
+        for line in lines {
+            let outcome = parse_ctx
+                .parse(&line)
+                .map_err(|e| BuildError::Parse(e.to_string()))?;
+            let Ok(parsed_mods) = outcome.into_applicable(&line) else {
+                session
+                    .record_unsupported_modifier_text(format!("{slot_name} ({rune_name}): {line}"));
+                session.note_line(&source, &line, LineFate::Unparsed);
+                continue;
+            };
+            session.note_line(&source, &line, LineFate::Parsed);
+            let provenance = format!("{slot_name} ({rune_name}): {line}");
+            for mut m in parsed_mods {
+                let origin = ModifierSource::new(source.clone()).with_raw_text(line.clone());
+                m = m.with_origin(origin);
+                m.source = Some(provenance.clone());
+                mods.push(m);
+            }
+        }
+    }
+    if !mods.is_empty() {
+        session.add_modifiers(mods);
+    }
+    Ok(())
+}
+
 /// Enemy conditions and debuffs inflicted by skills anywhere in the build.
 pub(super) fn inject_skill_debuffs(
     context: &mut CalculationContext,

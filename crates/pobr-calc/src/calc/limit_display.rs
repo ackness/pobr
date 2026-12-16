@@ -35,6 +35,8 @@ pub struct LimitViews {
     pub shade_duration: Option<f64>,
     /// Explicit allowance granted by the two-different-Companions modifier.
     pub different_companion_allowance: Option<f64>,
+    /// Explicit allowance for Unique Tamed Beasts (`The Natural Order`).
+    pub unique_tamed_beast_limit: Option<f64>,
     pub action_speed_mod: f64,
     /// Movement speed before action speed is applied.
     pub movement_speed_mod: f64,
@@ -94,6 +96,12 @@ pub(super) fn fill(env: &mut Env) {
     views.charm_limit = super::env_finalize::charm_slots(db, cfg);
     views.enemy_curse_limit = super::buff_pass::player_curse_limit(db, cfg);
     views.enemy_mark_limit = super::buff_pass::player_mark_limit(db, cfg);
+    let can_capture_unique = db.flag(cfg, "CanCaptureUniqueBeasts");
+    let unique_beast_limit = db
+        .sum_by_name(ModType::Base, cfg, &["UniqueTamedBeastLimit"])
+        .max(0.0);
+    views.unique_tamed_beast_limit =
+        (can_capture_unique || unique_beast_limit > 0.0).then_some(unique_beast_limit);
     views.hazard_rune_limit = db
         .sum_by_name(ModType::Base, cfg, &["HazardRuneLimit"])
         .max(0.0);

@@ -61,6 +61,20 @@ pub struct ActionEffects {
     pub third_stealth_trap_rearm_chance: f64,
     pub additional_hazard_freeze_uses: f64,
     pub additional_hazard_electrocute_uses: f64,
+    pub has_shrine_effect: bool,
+    pub endurance_charge_consume_life_recovery: f64,
+    pub power_charge_consume_mana_recovery: f64,
+    pub avoid_death_from_hits_chance: f64,
+    pub crossbow_not_consume_ammo_chance: f64,
+    pub warcry_explode_corpse_percent: f64,
+    pub crit_kill_explode_life_percent: f64,
+    pub intimidate_on_hit_chance: f64,
+    pub intimidate_on_hit_magnitude: f64,
+    pub block_corrupted_blood_dps: f64,
+    pub block_corrupted_blood_duration: f64,
+    pub life_leech_can_overflow: bool,
+    pub periodic_regen_burst_life_recovery: f64,
+    pub periodic_regen_burst_interval: f64,
 }
 
 pub(super) fn calculate(env: &mut Env) {
@@ -207,4 +221,39 @@ pub(super) fn calculate(env: &mut Env) {
     effects.third_stealth_trap_rearm_chance = ordered("ThirdStealthTrapRearmBonus");
     effects.additional_hazard_freeze_uses = base("AdditionalHazardFreezeUses");
     effects.additional_hazard_electrocute_uses = base("AdditionalHazardElectrocuteUses");
+
+    effects.has_shrine_effect =
+        cfg.condition("HasShrineEffect") || db.flag(cfg, "Condition:HasShrineEffect");
+    effects.endurance_charge_consume_life_recovery =
+        recovered(life, base("EnduranceChargeConsumeLifeRecoveryPercent"));
+    effects.power_charge_consume_mana_recovery =
+        recovered(mana, base("PowerChargeConsumeManaRecoveryPercent"));
+    effects.avoid_death_from_hits_chance = chance("AvoidDeathFromHitsChance");
+    effects.crossbow_not_consume_ammo_chance = chance("CrossbowNotConsumeAmmoChance");
+    effects.warcry_explode_corpse_percent = base("WarcryExplodeCorpsePercent");
+    effects.crit_kill_explode_life_percent = base("EnemyExplodeOnCritKillPercent");
+    effects.intimidate_on_hit_chance = chance("IntimidateOnHitChance");
+    if effects.intimidate_on_hit_chance > 0.0 {
+        effects.intimidate_on_hit_magnitude =
+            super::setup_env::intimidate_magnitude(db, cfg, &["IntimidateEffect"]);
+    }
+    let block_cb_percent = base("BlockCorruptedBloodLifePercent");
+    let block_cb_stacks = db
+        .max_of_by_name(ModType::Base, cfg, &["BlockCorruptedBloodStacks"])
+        .max(1.0);
+    let block_cb_duration = db.max_of_by_name(ModType::Base, cfg, &["BlockCorruptedBloodDuration"]);
+    if block_cb_percent > 0.0 {
+        effects.block_corrupted_blood_dps =
+            super::round(out.life * block_cb_percent / 100.0 * block_cb_stacks);
+        effects.block_corrupted_blood_duration = block_cb_duration;
+    }
+    effects.life_leech_can_overflow = db.flag(cfg, "LifeLeechCanOverflow");
+    let burst_interval = db.max_of_by_name(ModType::Base, cfg, &["PeriodicRegenBurstInterval"]);
+    let burst_amount = base("PeriodicRegenBurstAmount");
+    let burst_per_regen = db.max_of_by_name(ModType::Base, cfg, &["PeriodicRegenBurstPerRegen"]);
+    if can_recover_life && burst_interval > 0.0 && burst_amount > 0.0 && burst_per_regen > 0.0 {
+        effects.periodic_regen_burst_interval = burst_interval;
+        effects.periodic_regen_burst_life_recovery =
+            super::round((out.life_regen.max(0.0) / burst_per_regen) * burst_amount);
+    }
 }

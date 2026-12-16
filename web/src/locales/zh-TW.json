@@ -3208,7 +3208,11 @@
     "SecondaryIncreasedCritBonus": "次要計算分支：暴擊傷害加成增加（%）",
     "SecondaryMoreCritBonus": "次要計算分支：暴擊傷害加成更多倍率",
     "SecondaryCritBonusOverride": "次要計算分支：暴擊傷害加成覆寫（%）",
-    "MainMinionDPS": "召喚物擊中 DPS（單隻）"
+    "MainMinionDPS": "召喚物擊中 DPS（單隻）",
+    "UniqueTamedBeastLimit": "傳奇馴服野獸上限",
+    "UtilityFieldEffectNotRemovedAtFullLife": "未保留生命全滿時不移除效果",
+    "UtilityFieldBowAttackLifeFlaskChargesConsumed": "每次弓類攻擊消耗的生命藥劑充能",
+    "UtilityFieldBowAttackAddedPhysicalDamage": "每次弓類攻擊附加物理傷害"
   },
   "support": {
     "title": "自動推薦輔助",
@@ -4052,7 +4056,27 @@
     "StoredUses": "儲存使用次數",
     "FiringRate": "射擊速率",
     "ReloadTime": "裝填時間（秒）",
-    "ProjectileSpeedMod": "投射物速度倍率"
+    "ProjectileSpeedMod": "投射物速度倍率",
+    "UniqueTamedBeastLimit": "傳奇馴服野獸上限",
+    "HasShrineEffect": "神龕效果生效",
+    "EnduranceChargeConsumeLifeRecovery": "每消耗耐力球回復的生命",
+    "PowerChargeConsumeManaRecovery": "每消耗暴擊球回復的魔力",
+    "AvoidDeathFromHitsChance": "避免被擊中擊敗機率",
+    "CrossbowNotConsumeAmmoChance": "戰弩不消耗彈藥機率",
+    "WarcryExplodeCorpsePercent": "戰吼引爆靈柩生命比例",
+    "CritKillExplodeLifePercent": "暴擊擊殺爆炸生命比例",
+    "IntimidateOnHitChance": "擊中威嚇機率",
+    "IntimidateOnHitMagnitude": "擊中威嚇幅度",
+    "BlockCorruptedBloodDPS": "格擋腐化之血每秒傷害",
+    "BlockCorruptedBloodDuration": "格擋腐化之血持續時間",
+    "LifeLeechCanOverflow": "生命偷取可溢出最大生命",
+    "PeriodicRegenBurstLifeRecovery": "週期再生爆發生命回復",
+    "PeriodicRegenBurstInterval": "週期再生爆發間隔",
+    "HitThornsChance": "擊中造成荊棘傷害機率",
+    "HitThornsAverageDamage": "每次擊中期望荊棘傷害",
+    "DecimatingStrikeActive": "破滅打擊生效",
+    "PowerChargeOnCritChance": "暴擊獲得暴擊球的機率",
+    "FragileRegrowthPerSecond": "每秒獲得的脆弱重生"
   },
   "statSection": {
     "includedSkills": "納入的技能",
@@ -4289,7 +4313,13 @@
     "remnantPickupMissingMana": "收集頻率須明確填寫，未填或 0 不產生每秒速率。你的收集次數用於魔力回復；你製造的痕跡被收集次數只用於其固有效果次數。重複賦予效果不增加收集者的魔力回復或增益幅度。回復值為潛在上限，可指定每次收集前缺少的魔力；0 或滿魔力時不回復。未模擬魔力消耗、持續覆蓋或收集時機。",
     "remnantPickupsPerSecond": "收集頻率須明確填寫，未填或 0 不產生每秒速率。你的收集次數用於魔力回復；你製造的痕跡被收集次數只用於其固有效果次數。重複賦予效果不增加收集者的魔力回復或增益幅度。回復值為潛在上限，可指定每次收集前缺少的魔力；0 或滿魔力時不回復。未模擬魔力消耗、持續覆蓋或收集時機。",
     "volatilityExplosionQuantity": "明確指定你身上單次爆炸的易爆整數層數；未設定或 0 表示停用。受遊戲層數上限限制（預設 200，Controlled Chaos 為 30）。預期重新獲得層數為爆炸層數乘以機率。此快照不賦予層數、不套用易爆增益或計算傷害。",
-    "volatilityExplosionsPerSecond": "可選填與指定層數相符、每秒符合條件的爆炸次數；未設定或 0 不估算每秒重新獲得量。重設的四秒計時器與攻擊速度無法確定此頻率。重新獲得的層數不排定後續爆炸，亦不推算循環連鎖或平均覆蓋率。"
+    "volatilityExplosionsPerSecond": "可選填與指定層數相符、每秒符合條件的爆炸次數；未設定或 0 不估算每秒重新獲得量。重設的四秒計時器與攻擊速度無法確定此頻率。重新獲得的層數不排定後續爆炸，亦不推算循環連鎖或平均覆蓋率。",
+    "multiplierSandsOfTimeSkillSpeed": "輸入目前時光沙塵提供的技能速度提高百分比（BuffDefinitions.chronomancer_cast_speed）。週期振盪峰值與相位未匯出至遊戲資料。",
+    "multiplierSandsOfTimeAreaOfEffect": "輸入目前時光沙塵提供的效果範圍提高百分比（BuffDefinitions.chronomancer_area_of_effect）。週期振盪峰值與相位未匯出至遊戲資料。",
+    "multiplierRunicPlates": "目前啟用的符文護板層數（來自符文淬煉，上限 4，取自 RunicTemperingPlayer.runic_tempering_max_runes）。",
+    "configAlternatingDamageTakenPhase": "選擇目前生效的 5 秒交替相位（Keeper of the Arc）：預設不生效，或二選一承受擊中傷害 / 承受持續傷害相位。",
+    "multiplierEnemiesHitPowerPast20Seconds": "過去 20 秒內擊中敵人的怪物威力總和，上限受武器詞綴自身最大附加閃電傷害截斷（如 Olrovasara 為 500）。",
+    "conditionLethalDrawActive": "為弓箭攻擊套用已裝備可用生命藥劑回復量轉化的附加物理傷害（The Lethal Draw）。因藥劑充能續航依賴實戰，預設關閉。"
   },
   "language": {
     "name": "繁體中文",

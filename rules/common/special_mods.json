@@ -6697,19 +6697,17 @@
     },
     {
       "id": "charge_gain_and_consume_events",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% chance that if you would gain (?:endurance|frenzy|power) charges, you instead gain up to (?:your )?maximum (?:number of )?(?:endurance|frenzy|power) charges|recover (\\d+(?:\\.\\d+)?)% of maximum mana when you consume a power charge|recover (\\d+(?:\\.\\d+)?)% of maximum life for each endurance charge consumed)$",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance that if you would gain (?:endurance|frenzy|power) charges, you instead gain up to (?:your )?maximum (?:number of )?(?:endurance|frenzy|power) charges$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
-      "game_source": "Charge gain and consume passives",
+      "game_source": "Charge gain passives (chance to gain up to maximum charges)",
       "exporter": "absent",
-      "source_note": "Gaining and consuming charges are events and no gain or consumption rate is simulated: the configured charge counts (usePowerCharges and the like) stand for the charges held. Charges the character would gain beyond those counts are not added, and nothing is recovered for a charge consumed.",
+      "source_note": "Random chance to jump to maximum charges on a charge-gain event does not determine the static held charge count configured by the user.",
       "examples": [
         "2% chance that if you would gain Endurance Charges, you instead gain up to maximum Endurance Charges",
         "2% chance that if you would gain Frenzy Charges, you instead gain up to your maximum number of Frenzy Charges",
-        "2% chance that if you would gain Power Charges, you instead gain up to your maximum number of Power Charges",
-        "Recover 2% of maximum Mana when you consume a Power Charge",
-        "Recover 2% of maximum Life for each Endurance Charge consumed"
+        "2% chance that if you would gain Power Charges, you instead gain up to your maximum number of Power Charges"
       ]
     },
     {
@@ -20203,12 +20201,18 @@
     {
       "id": "guided_shrine_effect",
       "pattern": "^grants effect of guided (?:freezing|meteoric|tempest) shrine$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "mods": [
+        {
+          "name": "Condition:HasShrineEffect",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
       "exporter": "absent",
-      "game_source": "Stats.has_unique_cold_shrine_effect; Stats.has_unique_fire_shrine_effect; Stats.has_unique_lightning_shrine_effect",
-      "source_note": "Unmodelled: base/ lacks the stat-to-skill/level mapping for has_unique_{cold,fire,lightning}_shrine_effect, and GTShrineColdPlayer/GTShrineLightningPlayer have no trigger interval in base/granted_effect_levels.json (only GTShrineFirePlayer has cooldown_ms: 2500).",
+      "game_source": "BuffTemplates.unqiue_guiding_palm_shrine_{cold,fire,lightning}; Stats.has_unique_{cold,fire,lightning}_shrine_effect",
+      "source_note": "BuffTemplates rows 473-475 grant has_shrine_effect=1 and 0% extra elemental damage (the 25% extra elemental damage is already on the item's explicit line). Periodic GTShrine{Cold,Fire,Lightning}Player projectile pulse DPS is omitted because base/granted_effect_levels.json has empty levels for GTShrine*Player.",
       "examples": [
         "Grants effect of Guided Freezing Shrine",
         "Grants effect of Guided Meteoric Shrine",
@@ -20255,13 +20259,29 @@
     },
     {
       "id": "runic_meridians_tattoo_sockets",
-      "pattern": "^(?:•\\s*)?\\d+\\s+(?:helmet|body armour|gloves|boots)\\s+sockets?$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "pattern": "^(?:•\\s*)?(\\d+)\\s+(helmet|body armour|gloves|boots)\\s+sockets?$",
+      "mods": [
+        {
+          "name": {
+            "enum": 2
+          },
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "enums": {
+        "2": {
+          "helmet": "TattooRuneSocketsHelmet",
+          "body armour": "TattooRuneSocketsBodyArmour",
+          "gloves": "TattooRuneSocketsGloves",
+          "boots": "TattooRuneSocketsBoots"
+        }
+      },
+      "batch": "S2",
+      "verified": true,
       "exporter": "absent",
       "game_source": "PassiveSkills.AscendancyMonk1Notable5; Stats.enable_chakras",
-      "source_note": "Unmodelled: Runic Meridians grants additional character-body Rune-only tattoo sockets whose runes affect outputs, but tattoo-socket modelling is not implemented yet.",
+      "source_note": "Runic Meridians per-slot Rune-only tattoo socket capacity, consumed by calc_orchestrator::item::bonded::tattoo_rune_lines_for_build when resolving <RuneSlot> entries.",
       "examples": [
         "• 1 Helmet socket",
         "• 2 Body Armour sockets",
@@ -20547,12 +20567,18 @@
     {
       "id": "decimating_strike",
       "pattern": "^decimating strike$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "mods": [
+        {
+          "name": "DecimatingStrike",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
       "exporter": "absent",
-      "game_source": "PassiveSkills.AscendancyMercenary2Notable2; Stats.decimating_strike",
-      "source_note": "Randomly removes 5%-30% of an enemy's maximum Life on the opening hit against a Full Life target; purely random opening-blow damage is not modelled in static DPS.",
+      "game_source": "PassiveSkills.AscendancyMercenary2Notable2; Mods.UniqueDecimatingStrike1; Stats.decimating_strike",
+      "source_note": "Deterministic Decimating Strike eligibility on Hits against Full Life enemies (CombatEffects::decimating_strike_active); the random 5%-30% Life removal band is absent from GameConstants and is not hardcoded.",
       "examples": [
         "Decimating Strike"
       ]
@@ -20653,15 +20679,27 @@
     },
     {
       "id": "prized_pain_melee_thorns_chance",
-      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to deal your thorns damage to enemies you hit(?: with (?:melee attacks|parry))?$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to deal your thorns damage to enemies you hit with melee attacks$",
+      "mods": [
+        {
+          "name": "HitThornsChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack",
+            "Melee",
+            "Hit"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
       "exporter": "absent",
       "game_source": "Stats.melee_attack_deal_thorns_damage_chance_%_on_hit; Prized Pain",
-      "source_note": "BuildEventKind::Thorns computes defensive Thorns hit damage, but offensive melee-hit Thorns triggers are not yet integrated into the attack hit pipeline.",
+      "source_note": "Chance and expected pre-mitigation Thorns damage per Melee Attack hit (CombatEffects::hit_thorns_chance, hit_thorns_average_damage).",
       "examples": [
-        "15% chance to deal your Thorns Damage to Enemies you Hit with Melee Attacks"
+        "15% chance to deal your Thorns Damage to Enemies you Hit with Melee Attacks",
+        "25% chance to deal your Thorns Damage to Enemies you Hit with Melee Attacks"
       ]
     },
     {
@@ -20679,12 +20717,18 @@
     {
       "id": "grants_sands_of_time",
       "pattern": "^grants sands of time$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "mods": [
+        {
+          "name": "Condition:HasSandsOfTime",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
       "exporter": "absent",
-      "game_source": "PassiveSkills.AscendancySorceress2Notable8 (Quicksand Hourglass)",
-      "source_note": "Sands of Time alternating Cast Speed / Area of Effect peak values and cycle duration are absent from exported game data.",
+      "game_source": "PassiveSkills.AscendancySorceress2Notable8; BuffDefinitions.{chronomancer_cast_speed,chronomancer_area_of_effect}",
+      "source_note": "Unlocks user-configurable Sands of Time Skill Speed and Area of Effect percentages in mechanics_config_options.json because oscillating peak values and period are absent from exported game data.",
       "examples": [
         "Grants Sands of Time"
       ]
@@ -20706,11 +20750,11 @@
       "id": "runic_meridians_additional_sockets_heading",
       "pattern": "^additional rune-only sockets:$",
       "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "batch": "S0",
+      "verified": true,
       "exporter": "absent",
       "game_source": "PassiveSkills.AscendancyMonk1Notable5; Stats.enable_chakras",
-      "source_note": "Character body-tattoo rune sockets are not represented in the Build model. Overrides special_vendor empty entry.",
+      "source_note": "Introductory heading for Runic Meridians' per-slot tattoo socket bullet list; the enable flag and per-slot capacities are carried on the adjacent lines.",
       "examples": [
         "additional Rune-only sockets:"
       ]
@@ -20718,12 +20762,18 @@
     {
       "id": "way_of_the_stonefist_transform_first",
       "pattern": "^gloves you equip have their base type transformed to fists of stone while equipped, and$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "mods": [
+        {
+          "name": "GlovesBaseTransformedToFistsOfStone",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
       "exporter": "absent",
-      "game_source": "PassiveSkills.AscendancyMonk1Notable8; Stats.ascendancy_hand_wraps",
-      "source_note": "Imported builds already carry transformed Fists of Stone item text; live transformation of arbitrary gloves lacks a transformation table in game data.",
+      "game_source": "PassiveSkills.AscendancyMonk1Notable8; BaseItemTypes.FourGlovesDexIntAscendancy; Mods.HandWrapsImplicitLocalBaseEvasionAndEnergyShieldPerLevel",
+      "source_note": "Transforms non-Fists-of-Stone equipped Gloves to Fists of Stone base (0 base defences + Mod[17408] +3 Evasion / +1 ES per 2 player levels) in calc_orchestrator::stage_build_view; already-transformed Fists of Stone items stay untouched.",
       "examples": [
         "Gloves you equip have their Base Type transformed to Fists of Stone while equipped, and"
       ]
@@ -20736,7 +20786,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills.AscendancyMonk1Notable8; Stats.ascendancy_hand_wraps",
-      "source_note": "Imported builds already carry transformed Fists of Stone item text; live transformation of arbitrary gloves lacks a transformation table in game data.",
+      "source_note": "Exported game data has no affix-to-HandWraps rewrite mapping table for arbitrary explicit glove modifiers; imported Fists of Stone builds already carry the transformed explicit modifiers.",
       "examples": [
         "their Explicit Modifiers are transformed into more powerful related Modifiers"
       ]
@@ -20744,12 +20794,18 @@
     {
       "id": "the_natural_order_capture_unique_beasts",
       "pattern": "^tame beast can capture unique beasts$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "mods": [
+        {
+          "name": "CanCaptureUniqueBeasts",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
       "exporter": "absent",
       "game_source": "PassiveSkills.AscendancyHuntress2Notable7; Stats.tame_beast_can_target_unique_beasts",
-      "source_note": "Unique Tamed Beast monster definitions are not catalogued in game data.",
+      "source_note": "Enables Unique Tamed Beast limit reporting and <BeastCompanion> fallback resolution for SummonBeastPlayer.",
       "examples": [
         "Tame Beast can capture Unique Beasts"
       ]
@@ -20757,25 +20813,51 @@
     {
       "id": "the_natural_order_unique_tamed_beast_limit",
       "pattern": "^can have up to one unique tamed beast summoned$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "mods": [
+        {
+          "name": "UniqueTamedBeastLimit",
+          "type": "BASE",
+          "value": 1
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
       "exporter": "absent",
       "game_source": "PassiveSkills.AscendancyHuntress2Notable7; Stats.tame_beast_can_target_unique_beasts",
-      "source_note": "Unique Tamed Beast monster definitions are not catalogued in game data.",
+      "source_note": "Reports the Unique Tamed Beast summoned limit (1) in LimitViews::unique_tamed_beast_limit.",
       "examples": [
         "Can have up to one Unique Tamed Beast summoned"
       ]
     },
     {
       "id": "the_natural_order_unique_tamed_beast_movement_speed",
-      "pattern": "^unique tamed beasts have (\\d+(?:\\.\\d+)?)% (?:increased|reduced) movement speed$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
+      "pattern": "^unique tamed beasts have (\\d+(?:\\.\\d+)?)% increased movement speed$",
+      "mods": [
+        {
+          "name": "MinionModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "MovementSpeed",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "CreatesCompanion"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
       "exporter": "absent",
-      "game_source": "PassiveSkills.AscendancyHuntress2Notable7 (The Natural Order)",
-      "source_note": "Unique Tamed Beast monster definitions are not catalogued and minion movement speed is not an output.",
+      "game_source": "PassiveSkills.AscendancyHuntress2Notable7; Stats.tame_beasts_unique_movement_velocity_+%",
+      "source_note": "Applies Movement Speed increase via MinionModifier gated on SkillType:CreatesCompanion. Approximation: affects all Companion skills until the engine distinguishes Unique vs Rare tamed beasts.",
       "examples": [
         "Unique Tamed Beasts have 30% increased movement speed"
       ]
@@ -20788,7 +20870,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills.AscendancyHuntress2Notable7; Stats.tamed_beasts_randomly_possessed_every_x_ms",
-      "source_note": "Randomly rotating Azmeri Spirit possession on Unique Tamed Beasts cannot be statically determined and Unique Tamed Beast definitions are absent.",
+      "source_note": "Purely random Azmeri Spirit possession rotating every 20 seconds cannot be statically determined.",
       "examples": [
         "Unique Tamed Beasts are Possessed by random Azmeri Spirits, changing every 20 seconds"
       ]
@@ -20996,6 +21078,1194 @@
       "source_note": "Scales extra Fire damage gained from all damage types by the configured SacrificialFlame stack count.",
       "examples": [
         "Gain 10% of Damage as Extra Fire Damage per Sacrificial Flame"
+      ]
+    },
+    {
+      "id": "runic_meridians_enable_chakras",
+      "pattern": "^can tattoo runes onto your body, gaining$",
+      "mods": [
+        {
+          "name": "SocketRunesOnCharacter",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyMonk1Notable5; Stats.enable_chakras",
+      "source_note": "Enables Runic Meridians body-tattoo Rune sockets (<RuneSlot>) in calc_orchestrator::inject_tattoo_runes.",
+      "examples": [
+        "Can tattoo Runes onto your body, gaining"
+      ]
+    },
+    {
+      "id": "life_recovery_per_endurance_charge_consumed",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum life for each endurance charge consumed$",
+      "mods": [
+        {
+          "name": "EnduranceChargeConsumeLifeRecoveryPercent",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Kingsguard; life_recovery_%_per_endurance_charge_consumed",
+      "source_note": "Single-event Life recovered per Endurance Charge consumed (ActionEffects::endurance_charge_consume_life_recovery); no charge consumption rate is invented.",
+      "examples": [
+        "Recover 5% of maximum Life for each Endurance Charge consumed",
+        "Recover 2% of maximum Life for each Endurance Charge consumed"
+      ]
+    },
+    {
+      "id": "mana_recovery_per_power_charge_consumed",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum mana when you consume a power charge$",
+      "mods": [
+        {
+          "name": "PowerChargeConsumeManaRecoveryPercent",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Power Charge consume passives; mana_recovery_%_on_power_charge_consumed",
+      "source_note": "Single-event Mana recovered when consuming a Power Charge (ActionEffects::power_charge_consume_mana_recovery); no charge consumption rate is invented.",
+      "examples": [
+        "Recover 2% of maximum Mana when you consume a Power Charge"
+      ]
+    },
+    {
+      "id": "hit_thorns_chance_generic",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to deal your thorns damage to enemies you hit$",
+      "mods": [
+        {
+          "name": "HitThornsChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Hit"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Stats.deal_thorns_damage_chance_%_on_hit",
+      "source_note": "Chance and expected pre-mitigation Thorns damage per Hit (CombatEffects::hit_thorns_chance, hit_thorns_average_damage).",
+      "examples": [
+        "20% chance to deal your Thorns Damage to Enemies you Hit"
+      ]
+    },
+    {
+      "id": "parry_hit_thorns_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to deal your thorns damage to enemies you hit with parry$",
+      "mods": [
+        {
+          "name": "HitThornsChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Hit"
+          ],
+          "tags": [
+            {
+              "type": "SkillName",
+              "skillName": "Parry"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Stats.parry_deal_thorns_damage_chance_%_on_hit",
+      "source_note": "Chance and expected pre-mitigation Thorns damage per Parry hit (CombatEffects::hit_thorns_chance, hit_thorns_average_damage).",
+      "examples": [
+        "50% chance to deal your Thorns Damage to Enemies you Hit with Parry"
+      ]
+    },
+    {
+      "id": "the_natural_order_unique_tamed_beast_movement_speed_reduced",
+      "pattern": "^unique tamed beasts have (\\d+(?:\\.\\d+)?)% reduced movement speed$",
+      "mods": [
+        {
+          "name": "MinionModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "MovementSpeed",
+                "type": "INC",
+                "value": {
+                  "ref": "$1",
+                  "ops": [
+                    {
+                      "negate": {}
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "CreatesCompanion"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Stats.tame_beasts_unique_movement_velocity_+%",
+      "source_note": "Negative sign form of Unique Tamed Beast Movement Speed modifier (approximated across CreatesCompanion skills until Unique vs Rare tamed beasts are distinguished).",
+      "examples": [
+        "Unique Tamed Beasts have 15% reduced movement speed"
+      ]
+    },
+    {
+      "id": "crossbow_not_consume_ammo_if_reloaded_recently",
+      "pattern": "^bolts fired by crossbow attacks have (\\d+(?:\\.\\d+)?)% chance to not\\s+expend ammunition if you've reloaded recently$",
+      "mods": [
+        {
+          "name": "CrossbowNotConsumeAmmoChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack",
+            "Crossbow"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ReloadedRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Rampart Raptor; PassiveSkills.7062 (Reusable Ammunition); Stats.crossbow_attack_%_chance_to_not_consume_ammo_if_reloaded_recently",
+      "source_note": "Per-shot chance not to expend Crossbow Ammunition when Reloaded Recently (ActionEffects::crossbow_not_consume_ammo_chance).",
+      "examples": [
+        "Bolts fired by Crossbow Attacks have 100% chance to not expend Ammunition if you've Reloaded Recently",
+        "Bolts fired by Crossbow Attacks have 30% chance to not expend Ammunition if you've Reloaded Recently"
+      ]
+    },
+    {
+      "id": "mana_regen_applies_to_es_recharge",
+      "pattern": "^increases and reductions to mana regeneration rate also\\s+apply to energy shield recharge rate$",
+      "mods": [
+        {
+          "name": "ManaRegenAppliesToEnergyShieldRecharge",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "same",
+      "game_source": "Waveshaper; Stats.additive_modifiers_to_mana_regeneration_also_apply_to_energy_shield_recharge_rate",
+      "source_note": "Shares ManaRegen/ManaRegenRate INC with EnergyShieldRecharge in calc::defence::calc_es_recharge with combined-source deduplication.",
+      "examples": [
+        "Increases and Reductions to Mana Regeneration Rate also apply to Energy Shield Recharge Rate"
+      ]
+    },
+    {
+      "id": "mana_regen_applies_to_mana_flask_recovery",
+      "pattern": "^increases and reductions to mana regeneration rate also\\s+apply to amount of mana recovered by flasks$",
+      "mods": [
+        {
+          "name": "ManaRegenAppliesToManaFlaskRecovery",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.54425 (Celestial Concoction); Stats.additive_modifiers_to_mana_regeneration_also_apply_to_mana_flask_recovery_amount",
+      "source_note": "Shares ManaRegen/ManaRegenRate INC with Mana Flask recovery amount in calc::utility::calculate with combined-source deduplication.",
+      "examples": [
+        "Increases and Reductions to Mana Regeneration Rate also apply to amount of Mana Recovered by Flasks"
+      ]
+    },
+    {
+      "id": "avoid_death_from_hits_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to avoid death from hits$",
+      "mods": [
+        {
+          "name": "AvoidDeathFromHitsChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "The Barrow Dweller; PassiveSkills.49769 (Corruption Endures); Stats.chance_to_avoid_death_%",
+      "source_note": "Deterministic chance to avoid lethal Hit damage (ActionEffects::avoid_death_from_hits_chance).",
+      "examples": [
+        "50% chance to Avoid Death from Hits",
+        "7% chance to Avoid Death from Hits"
+      ]
+    },
+    {
+      "id": "lightning_damage_can_electrocute",
+      "pattern": "^lightning damage from hits contributes to electrocution buildup$",
+      "mods": [
+        {
+          "name": "LightningCanElectrocute",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Kitoko's Current; PassiveSkills.9029 (The Storm Lord); Stats.base_lightning_damage_can_electrocute",
+      "source_note": "Enables Lightning hit damage contribution to Electrocution buildup (calc::ailment::electrocute_buildup).",
+      "examples": [
+        "Lightning damage from Hits Contributes to Electrocution Buildup"
+      ]
+    },
+    {
+      "id": "warcry_explode_corpse_life_percent",
+      "pattern": "^warcries explode corpses dealing (\\d+(?:\\.\\d+)?)% of their life as physical damage$",
+      "mods": [
+        {
+          "name": "WarcryExplodeCorpsePercent",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Deidbell; PassiveSkills.47097 (Warcaller's Bellow); Stats.corpses_in_your_area_of_effect_explode_dealing_%_maximum_life_physical_damage_on_warcry",
+      "source_note": "Single-event corpse explosion Life percentage on Warcry use (ActionEffects::warcry_explode_corpse_percent); does not invent corpse Life or explosion rate.",
+      "examples": [
+        "Warcries Explode Corpses dealing 10% of their Life as Physical Damage",
+        "Warcries Explode Corpses dealing 25% of their Life as Physical Damage"
+      ]
+    },
+    {
+      "id": "yoke_of_suffering_damage_taken_per_elemental_ailment",
+      "pattern": "^enemies take (\\d+(?:\\.\\d+)?)% increased damage for each elemental ailment type among\\s+your ailments on them$",
+      "mods": [
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Frozen"
+            }
+          ]
+        },
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Chilled"
+            }
+          ]
+        },
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Ignited"
+            }
+          ]
+        },
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Shocked"
+            }
+          ]
+        },
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Scorched"
+            }
+          ]
+        },
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Brittle"
+            }
+          ]
+        },
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Sapped"
+            }
+          ]
+        },
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Electrocuted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "same",
+      "game_source": "Yoke of Suffering; Stats.elemental_ailment_types_apply_damage_taken_+%",
+      "source_note": "Applies DamageTaken INC to the enemy per active Elemental Ailment type on them.",
+      "examples": [
+        "Enemies take 10% increased Damage for each Elemental Ailment type among your Ailments on them",
+        "Enemies take 20% increased Damage for each Elemental Ailment type among your Ailments on them"
+      ]
+    },
+    {
+      "id": "enemies_killed_explode_quarter_life_chaos",
+      "pattern": "^enemies you kill have a (\\d+(?:\\.\\d+)?)% chance to explode, dealing a quarter of their maximum life as chaos damage$",
+      "mods": [
+        {
+          "name": "EnemyExplodeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "The Unborn Lich; Stats.explode_enemies_for_25%_life_as_chaos_on_kill_chance_%",
+      "source_note": "Feeds EnemyExplodeChance into ExplodeChance sidebar and EnemyExplode event preview without emitting unread CanExplode/EnemyExplodeAmount flags.",
+      "examples": [
+        "Enemies you kill have a 10% chance to explode, dealing a quarter of their maximum Life as Chaos damage"
+      ]
+    },
+    {
+      "id": "power_charge_on_crit_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to gain a power charge on critical hit$",
+      "mods": [
+        {
+          "name": "PowerChargeOnCritChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Voll's Protector; Stats.add_power_charge_on_critical_strike_%",
+      "source_note": "Chance to gain a Power Charge on Critical Hit (ResourceGeneration::power_charge_on_crit_chance, also folded into PowerChargesGeneratedPerSecond when PowerChargeHitsPerSecond is set).",
+      "examples": [
+        "25% chance to gain a Power Charge on Critical Hit"
+      ]
+    },
+    {
+      "id": "life_leech_can_overflow",
+      "pattern": "^life leech can overflow maximum life$",
+      "mods": [
+        {
+          "name": "LifeLeechCanOverflow",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Couture of Crimson; HandWrapsAbyssModGlovesAmanamuSuffixPercentOfLifeLeechInstant",
+      "source_note": "Reports that Life Leech can overflow maximum Life (ActionEffects::life_leech_can_overflow).",
+      "examples": [
+        "Life Leech can Overflow Maximum Life"
+      ]
+    },
+    {
+      "id": "corrupted_blood_on_block",
+      "pattern": "^inflict corrupted blood for (\\d+(?:\\.\\d+)?) seconds? on block, dealing (\\d+(?:\\.\\d+)?)% of\\s+your maximum life as physical damage per second$",
+      "mods": [
+        {
+          "name": "BlockCorruptedBloodDuration",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "BlockCorruptedBloodLifePercent",
+          "type": "BASE",
+          "value": "$2"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Bloodbarrier; Stats.unique_blood_barrier_applies_x_stacks_of_corrupted_blood_on_block",
+      "source_note": "Single-event Corrupted Blood Physical DPS and duration on Block (ActionEffects::block_corrupted_blood_dps, block_corrupted_blood_duration).",
+      "examples": [
+        "Inflict Corrupted Blood for 5 seconds on Block, dealing 50% of your maximum Life as Physical damage per second"
+      ]
+    },
+    {
+      "id": "corrupted_blood_stacks_on_block",
+      "pattern": "^inflict (\\d+) (?:stacks? of )?corrupted blood for (\\d+(?:\\.\\d+)?) seconds? on block, dealing (\\d+(?:\\.\\d+)?)% of\\s+your maximum life as physical damage per second$",
+      "mods": [
+        {
+          "name": "BlockCorruptedBloodStacks",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "BlockCorruptedBloodDuration",
+          "type": "BASE",
+          "value": "$2"
+        },
+        {
+          "name": "BlockCorruptedBloodLifePercent",
+          "type": "BASE",
+          "value": "$3"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Bloodbarrier; Stats.unique_blood_barrier_applies_x_stacks_of_corrupted_blood_on_block",
+      "source_note": "Multi-stack form of Corrupted Blood on Block.",
+      "examples": [
+        "Inflict 2 stacks of Corrupted Blood for 5 seconds on Block, dealing 50% of your maximum Life as Physical damage per second",
+        "Inflict 2 Corrupted Blood for 5 seconds on Block, dealing 50% of your maximum Life as Physical damage per second"
+      ]
+    },
+    {
+      "id": "serles_grit_thorns_per_runic_plate",
+      "pattern": "^(\\d+) to (\\d+) added physical thorns damage per runic plate$",
+      "mods": [
+        {
+          "name": "PhysicalDamageMin",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Thorns"
+          ],
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "RunicPlate"
+            }
+          ]
+        },
+        {
+          "name": "PhysicalDamageMax",
+          "type": "BASE",
+          "value": "$2",
+          "flags": [
+            "Thorns"
+          ],
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "RunicPlate"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Serle's Grit; RunicTemperingPlayer (runic_tempering_max_runes = 4); Stats.gain_min_physical_thorns_damage_equal_to_x_times_your_runic_tempering_stacks",
+      "source_note": "Adds Physical Thorns damage per configured Runic Plate stack (mechanics_config_options.json multiplierRunicPlates, clamped to runic_tempering_max_runes = 4).",
+      "examples": [
+        "40 to 80 added Physical Thorns damage per Runic Plate",
+        "50 to 100 added Physical Thorns damage per Runic Plate"
+      ]
+    },
+    {
+      "id": "lethal_draw_bow_life_flask_damage",
+      "pattern": "^bow attacks consume (\\d+(?:\\.\\d+)?)% of your maximum life flask charges if possible to deal added physical damage equal to (\\d+(?:\\.\\d+)?)% of flask's life recovery amount$",
+      "mods": [
+        {
+          "name": "BowAttackLifeFlaskConsumePercent",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "BowAttackLifeFlaskAddedPhysPercent",
+          "type": "BASE",
+          "value": "$2"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "The Lethal Draw; Stats.consume_%_of_maximum_life_flask_charges_on_bow_attack",
+      "source_note": "Reports per-attack Life Flask charges consumed and added Physical damage derived from the equipped Life Flask's item recovery in calc::utility::calculate without inventing charge uptime.",
+      "examples": [
+        "Bow Attacks consume 10% of your maximum Life Flask Charges if possible to deal added Physical damage equal to 10% of Flask's Life Recovery amount"
+      ]
+    },
+    {
+      "id": "physical_thorns_from_max_life",
+      "pattern": "^gain physical thorns damage equal to (\\d+(?:\\.\\d+)?)% - (\\d+(?:\\.\\d+)?)% of maximum life$",
+      "mods": [
+        {
+          "name": "PhysicalDamageMin",
+          "type": "BASE",
+          "value": 1,
+          "flags": [
+            "Thorns"
+          ],
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "Life",
+              "percent": "$1"
+            }
+          ]
+        },
+        {
+          "name": "PhysicalDamageMax",
+          "type": "BASE",
+          "value": 1,
+          "flags": [
+            "Thorns"
+          ],
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "Life",
+              "percent": "$2"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Cat O' Nine Tails; Stats.gain_minimum_physical_thorns_damage_equal_to_x%_of_maximum_life",
+      "source_note": "Adds Physical Thorns damage scaled by maximum Life via PercentStat(Life).",
+      "examples": [
+        "Gain Physical Thorns damage equal to 8% - 12% of maximum Life"
+      ]
+    },
+    {
+      "id": "facebreaker_physical_unarmed_base_damage",
+      "pattern": "^has (\\d+) to (\\d+) physical damage, \\+(\\d+) to \\+(\\d+) per boss's face broken$",
+      "mods": [
+        {
+          "name": "FacebreakerPhysicalMin",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "FacebreakerPhysicalMax",
+          "type": "BASE",
+          "value": "$2"
+        },
+        {
+          "name": "FacebreakerPhysicalMin",
+          "type": "BASE",
+          "value": "$3",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "BossFaceBroken"
+            }
+          ]
+        },
+        {
+          "name": "FacebreakerPhysicalMax",
+          "type": "BASE",
+          "value": "$4",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "BossFaceBroken"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Facebreaker; Stats.local_unique_facebreaker_minimum_base_damage; configBossFaceBroken",
+      "source_note": "Provides Facebreaker unarmed base Physical damage plus per-Boss's-Face-Broken scaling (consumed by calc::perform::apply_facebreaker_unarmed_damage when UseFacebreakerItemDamage is active).",
+      "examples": [
+        "Has 8 to 12 Physical damage, +3 to +4 per Boss's Face Broken"
+      ]
+    },
+    {
+      "id": "facebreaker_fire_unarmed_base_damage",
+      "pattern": "^has (\\d+) to (\\d+) fire damage, \\+(\\d+) to \\+(\\d+) per boss's face broken$",
+      "mods": [
+        {
+          "name": "FacebreakerFireMin",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "FacebreakerFireMax",
+          "type": "BASE",
+          "value": "$2"
+        },
+        {
+          "name": "FacebreakerFireMin",
+          "type": "BASE",
+          "value": "$3",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "BossFaceBroken"
+            }
+          ]
+        },
+        {
+          "name": "FacebreakerFireMax",
+          "type": "BASE",
+          "value": "$4",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "BossFaceBroken"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Facebreaker (Fire variant); Mods[17208] (HandWrapsUniqueBaseDamageOverrideForMaceAttacks1); Stats.{local_unique_facebreaker_minimum_base_damage,local_unique_facebreaker_maximum_base_damage,local_unique_facebreaker_damage_per_broken_face,local_unique_facebreaker_damage_is_fire}; configBossFaceBroken",
+      "source_note": "Provides Fire Facebreaker unarmed base Fire damage plus per-Boss's-Face-Broken scaling (zeroes default unarmed Physical base damage in calc::perform::apply_facebreaker_unarmed_damage).",
+      "examples": [
+        "Has 9 to 14 Fire damage, +3 to +5 per Boss's Face Broken"
+      ]
+    },
+    {
+      "id": "maim_on_hit_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to maim on hit$",
+      "mods": [
+        {
+          "name": "MaimChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Chainsting; Hunting/Stalking Spear bases; Stats.local_maim_on_hit_%",
+      "source_note": "Feeds MaimChance into MaimUptime (calc::effect_views::DEBUFFS).",
+      "examples": [
+        "15% chance to Maim on Hit",
+        "25% chance to Maim on Hit"
+      ]
+    },
+    {
+      "id": "explode_on_critical_kill_physical",
+      "pattern": "^causes enemies to explode on critical kill, for (\\d+(?:\\.\\d+)?)% of their life as physical damage$",
+      "mods": [
+        {
+          "name": "EnemyExplodeOnCritKillPercent",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Quecholli; Crumbling/Disintegrating/Ruination Maul bases; Stats.local_explode_on_kill_with_crit_%_physical_damage_to_deal",
+      "source_note": "Reports critical-kill explosion Life percentage in ActionEffects::crit_kill_explode_life_percent without emitting unread CanExplode or conflating it with unconditional on-kill explosion chance.",
+      "examples": [
+        "Causes Enemies to Explode on Critical kill, for 10% of their Life as Physical Damage"
+      ]
+    },
+    {
+      "id": "projectile_range_modifier",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% (?:increased|reduced) projectile range$",
+      "mods": [],
+      "batch": "S0",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Fairgraves' Curse; Artillery/Obliterator Bow bases; Stats.projectile_range_+%",
+      "source_note": "No offence, defence, or utility calculation output reads projectile range.",
+      "examples": [
+        "50% reduced Projectile Range"
+      ]
+    },
+    {
+      "id": "split_personality_starting_point",
+      "pattern": "^can allocate passive skills from the (?:warrior|ranger|witch|sorceress|monk|mercenary|huntress|druid|shadow|templar)'s starting point$",
+      "mods": [],
+      "batch": "S0",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Split Personality; Stats.local_jewel_can_allocate_passives_from_*_start",
+      "source_note": "Passive tree allocation-path constraint already satisfied by the build's imported allocated node IDs; changes no calculated stat.",
+      "examples": [
+        "Can Allocate Passive Skills from the Warrior's starting point",
+        "Can Allocate Passive Skills from the Ranger's starting point"
+      ]
+    },
+    {
+      "id": "intimidate_on_hit_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to intimidate enemies for (?:\\d+(?:\\.\\d+)?) seconds? on hit$",
+      "mods": [
+        {
+          "name": "IntimidateOnHitChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Blackheart; Stats.chance_to_intimidate_on_hit_%",
+      "source_note": "Reports on-hit Intimidate chance and magnitude in ActionEffects::intimidate_on_hit_{chance,magnitude} without forcing EnemyIntimidated uptime.",
+      "examples": [
+        "25% chance to Intimidate Enemies for 4 seconds on Hit"
+      ]
+    },
+    {
+      "id": "fragile_regrowth_per_second",
+      "pattern": "^gain (\\d+(?:\\.\\d+)?) fragile regrowth each second$",
+      "mods": [
+        {
+          "name": "FragileRegrowthPerSecond",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Dustbloom; Stats.gain_x_fragile_regrowth_per_second",
+      "source_note": "Reports passive Fragile Regrowth generation rate per second in ResourceGeneration::fragile_regrowth_per_second; held stacks remain controlled by multiplierFragileRegrowth.",
+      "examples": [
+        "Gain 1 Fragile Regrowth each second"
+      ]
+    },
+    {
+      "id": "critical_hits_cannot_extract_impale",
+      "pattern": "^critical hits cannot extract impale$",
+      "mods": [
+        {
+          "name": "CritCannotExtractImpale",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Dreadfist; Stats.critical_hits_cannot_extract_impale",
+      "source_note": "Restricts Impale extraction to non-critical hits (scales extracted_per_hit by 1 - crit_chance in calc::effect_views).",
+      "examples": [
+        "Critical Hits cannot Extract Impale"
+      ]
+    },
+    {
+      "id": "life_flask_effect_not_removed",
+      "pattern": "^effect is not removed when unreserved life is filled$",
+      "mods": [
+        {
+          "name": "LifeFlaskEffectNotRemoved",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Blood of the Warrior; Opportunity; Stats.local_flask_effect_not_removed_at_full_life",
+      "source_note": "Reports EffectNotRemovedAtFullLife on Life Flasks in calc::utility::calculate.",
+      "examples": [
+        "Effect is not removed when Unreserved Life is Filled"
+      ]
+    },
+    {
+      "id": "periodic_regen_burst_life_recovery",
+      "pattern": "^every (\\d+(?:\\.\\d+)?) seconds?, recover (\\d+(?:\\.\\d+)?) life for every (\\d+(?:\\.\\d+)?) life recovery per second from regeneration$",
+      "mods": [
+        {
+          "name": "PeriodicRegenBurstInterval",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "PeriodicRegenBurstAmount",
+          "type": "BASE",
+          "value": "$2"
+        },
+        {
+          "name": "PeriodicRegenBurstPerRegen",
+          "type": "BASE",
+          "value": "$3"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Igniferis; Stats.recover_1_life_per_x_life_regeneration_per_minute_every_4_seconds",
+      "source_note": "Computes periodic Life recovery burst from pre-suppression Life Regeneration rate in ActionEffects::periodic_regen_burst_{life_recovery,interval}.",
+      "examples": [
+        "Every 4 seconds, Recover 1 Life for every 0.2 Life Recovery per second from Regeneration",
+        "Every 4 seconds, Recover 4 Life for every 1 Life Recovery per second from Regeneration"
+      ]
+    },
+    {
+      "id": "flasks_do_not_recover_life",
+      "pattern": "^flasks do not recover life$",
+      "mods": [
+        {
+          "name": "FlasksDoNotRecoverLife",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Killjoy; Stats.life_flasks_do_not_recover_life",
+      "source_note": "Zeroes Life Flask recovery (and Mana Flasks applying to Life) in calc::utility::calculate.",
+      "examples": [
+        "Flasks do not Recover Life",
+        "Flasks do not recover Life"
+      ]
+    },
+    {
+      "id": "projectiles_split_towards_targets",
+      "pattern": "^projectiles split towards \\+?(\\d+) targets?$",
+      "mods": [
+        {
+          "name": "SplitCount",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "same",
+      "game_source": "Splinterheart; Stats.projectile_number_to_split",
+      "source_note": "Supports multi-digit and sign-optional Split target counts (vendor V0 regex only matched single-digit \\+\\d).",
+      "examples": [
+        "Projectiles Split towards +2 targets",
+        "Projectiles Split towards +17 targets",
+        "Projectiles Split towards 17 targets"
+      ]
+    },
+    {
+      "id": "double_vision_gemini_surge",
+      "pattern": "^when you reload, triggers gemini surge to alternately\\s+gain \\d+ cold surges? or \\d+ fire surges?$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Double Vision; Stats.gain_X_instilling_cold_on_reload; GrantedEffectStatSets[616,617] (GeminiSurgeColdPlayer, GeminiSurgeFirePlayer)",
+      "source_note": "GrantedEffectStatSets[616/617] export Gemini Surge scaling, AoE, 15s duration, and max 10 stacks, but PoBR lacks a reload-alternating trigger phase and Surge stack consumption model.",
+      "examples": [
+        "When you reload, triggers Gemini Surge to alternately gain 2 Cold Surges or 2 Fire Surges",
+        "When you Reload, triggers Gemini Surge to alternately gain 2 Cold Surge or 2 Fire Surge"
+      ]
+    },
+    {
+      "id": "keeper_of_the_arc_alternating_less_damage_taken",
+      "pattern": "^alternating every \\d+(?:\\.\\d+)? seconds?:\\s+take (\\d+(?:\\.\\d+)?)% less damage from hits\\s+take (\\d+(?:\\.\\d+)?)% less damage over time$",
+      "mods": [
+        {
+          "name": "DamageTakenWhenHit",
+          "type": "MORE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AlternatingHitDamagePhase"
+            }
+          ]
+        },
+        {
+          "name": "DamageTakenOverTime",
+          "type": "MORE",
+          "value": {
+            "ref": "$2",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AlternatingDotDamagePhase"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Keeper of the Arc; Mods[4792] (has_trickster_alternating_damage_taken_+%_final = -40); Stats[28500..28502]; configAlternatingDamageTakenPhase",
+      "source_note": "Mutually exclusive 5-second alternating phases gated by user-selected configAlternatingDamageTakenPhase (default None; Hits sets Condition:AlternatingHitDamagePhase, DoT sets Condition:AlternatingDotDamagePhase) so both phases never apply simultaneously.",
+      "examples": [
+        "Alternating every 5 seconds: Take 40% less Damage from Hits Take 40% less Damage over time",
+        "Alternating every 5 seconds: Take 30% less Damage from Hits Take 30% less Damage over time"
+      ]
+    },
+    {
+      "id": "alternating_more_damage_taken",
+      "pattern": "^alternating every \\d+(?:\\.\\d+)? seconds?:\\s+take (\\d+(?:\\.\\d+)?)% more damage from hits\\s+take (\\d+(?:\\.\\d+)?)% more damage over time$",
+      "mods": [
+        {
+          "name": "DamageTakenWhenHit",
+          "type": "MORE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AlternatingHitDamagePhase"
+            }
+          ]
+        },
+        {
+          "name": "DamageTakenOverTime",
+          "type": "MORE",
+          "value": "$2",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AlternatingDotDamagePhase"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Stats[28500..28502]; stat_descriptions alternating damage taken more variant; configAlternatingDamageTakenPhase",
+      "source_note": "Positive-sign companion to keeper_of_the_arc_alternating_less_damage_taken gated on the same mutually exclusive configAlternatingDamageTakenPhase selector.",
+      "examples": [
+        "Alternating every 5 seconds: Take 40% more Damage from Hits Take 40% more Damage over time"
+      ]
+    },
+    {
+      "id": "olrovasara_enemy_power_lightning_damage",
+      "pattern": "^on hitting an enemy, gains maximum added lightning damage equal to\\s+the enemy's power for (\\d+(?:\\.\\d+)?) seconds?, up to a total of (\\d+(?:\\.\\d+)?)$",
+      "mods": [
+        {
+          "name": "LightningMax",
+          "type": "BASE",
+          "value": 1,
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            },
+            {
+              "type": "SkillType",
+              "skillType": "NonWeaponAttack",
+              "neg": true
+            },
+            {
+              "type": "Multiplier",
+              "var": "EnemiesHitPowerPast20Seconds",
+              "limit": "$2"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "Olrovasara; Stats[20002] (local_maximum_added_lightning_damage_equal_to_total_monster_power_of_enemies_hit_in_past_20_seconds_up_to_X); multiplierEnemiesHitPowerPast20Seconds",
+      "source_note": "Weapon-scoped maximum added Lightning Attack damage driven by user-configured multiplierEnemiesHitPowerPast20Seconds (default 0) and capped at the item's captured limit ($2).",
+      "examples": [
+        "On Hitting an enemy, gains maximum added Lightning damage equal to the enemy's Power for 20 seconds, up to a total of 500"
+      ]
+    },
+    {
+      "id": "wind_ground_ignited_chilled",
+      "pattern": "^wind skills which can be boosted by elemental ground surfaces count\\s+as being boosted by (?:ignited and chilled|chilled and ignited) ground$",
+      "mods": [
+        {
+          "name": "Condition:TwisterFire",
+          "type": "FLAG",
+          "value": true
+        },
+        {
+          "name": "Condition:TwisterCold",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "overlay/stat_descriptions.json: wind_skills_count_as_empowered_by_chilled_ground",
+      "source_note": "Dual elemental ground boost (Ignited + Chilled) for Wind Skills.",
+      "examples": [
+        "Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Ignited and Chilled Ground"
+      ]
+    },
+    {
+      "id": "wind_ground_ignited_shocked",
+      "pattern": "^wind skills which can be boosted by elemental ground surfaces count\\s+as being boosted by (?:ignited and shocked|shocked and ignited) ground$",
+      "mods": [
+        {
+          "name": "Condition:TwisterFire",
+          "type": "FLAG",
+          "value": true
+        },
+        {
+          "name": "Condition:TwisterLightning",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "overlay/stat_descriptions.json: wind_skills_count_as_empowered_by_shocked_ground",
+      "source_note": "Dual elemental ground boost (Ignited + Shocked) for Wind Skills.",
+      "examples": [
+        "Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Ignited and Shocked Ground"
+      ]
+    },
+    {
+      "id": "wind_ground_shocked_chilled",
+      "pattern": "^wind skills which can be boosted by elemental ground surfaces count\\s+as being boosted by (?:shocked and chilled|chilled and shocked) ground$",
+      "mods": [
+        {
+          "name": "Condition:TwisterLightning",
+          "type": "FLAG",
+          "value": true
+        },
+        {
+          "name": "Condition:TwisterCold",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": true,
+      "exporter": "absent",
+      "game_source": "overlay/stat_descriptions.json: wind_skills_count_as_empowered_by_chilled_ground",
+      "source_note": "Dual elemental ground boost (Shocked + Chilled) for Wind Skills.",
+      "examples": [
+        "Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Shocked and Chilled Ground"
       ]
     }
   ]

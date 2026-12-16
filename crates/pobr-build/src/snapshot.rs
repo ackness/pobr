@@ -125,6 +125,8 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
         utility_slots,
         inactive_utility_slots,
         limbs,
+        tattoo_runes,
+        beast_companion,
         weapon_set,
         inactive_weapons,
         inactive_weapon_set_nodes,
@@ -140,6 +142,8 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
         variant_overrides,
     } = tree;
     party == &b.party
+        && tattoo_runes == &b.tattoo_runes
+        && beast_companion == &b.beast_companion
         && character == &b.character
         && view_mode == &b.view_mode
         && allocated_nodes == &b.tree.allocated_nodes

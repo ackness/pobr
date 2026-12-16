@@ -388,6 +388,7 @@ fn is_xml_metadata_line(line: &str) -> bool {
         "Suffix:",
         "Catalyst:",
         "CatalystQuality:",
+        "Source:",
     ];
     is_metadata_line(line) || XML_PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
@@ -725,11 +726,13 @@ fn is_ignite_spread_on_stay(first: &str, second: &str) -> bool {
         && STAY_TAIL.is_match(second)
 }
 
-/// Join known two-line affixes within one item modifier section. Keep the
+/// Join known multi-line affixes within one item modifier section. Keep the
 /// original line break so the diagnostic still shows the whole description.
 pub fn join_known_wrapped_modifiers(
     texts: &[String],
 ) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    use pobr_data::text::strip_display_markup;
+
     static GLORY_START: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^skills which require glory generate \d+(?:\.\d+)? glory every$")
             .expect("Life Flask Glory first line")
@@ -742,7 +745,47 @@ pub fn join_known_wrapped_modifiers(
         Regex::new(r"(?i)^gain \d+(?:\.\d+)?% of damage as extra damage of a random element per$")
             .expect("Emergent Possibility first line")
     });
-    join_adjacent_modifiers(texts, |first, second| {
+    static CROSSBOW_AMMO_START: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^bolts fired by crossbow attacks have \d+(?:\.\d+)?% chance to not$")
+            .expect("Rampart Raptor / Reusable Ammunition first line")
+    });
+    static YOKE_START: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^enemies take \d+(?:\.\d+)?% (?:increased|reduced) damage for each elemental ailment type among$",
+        )
+        .expect("Yoke of Suffering first line")
+    });
+    static BLOODBARRIER_START: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^inflict (?:\d+ (?:stacks? of )?)?corrupted blood for \d+(?:\.\d+)? seconds? on block, dealing \d+(?:\.\d+)?% of$",
+        )
+        .expect("Bloodbarrier first line")
+    });
+    static DOUBLE_VISION_END: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^gain \d+ cold surges? or \d+ fire surges?$")
+            .expect("Double Vision second line")
+    });
+    static OLROVASARA_END: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^the enemy's power for \d+ seconds?, up to a total of \d+$")
+            .expect("Olrovasara second line")
+    });
+    static WIND_GROUND_END: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^as being boosted by .+ ground$").expect("Berek's Wind Skills second line")
+    });
+    static ALTERNATING_HEAD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^alternating every \d+(?:\.\d+)? seconds?:$")
+            .expect("Keeper of the Arc alternating heading")
+    });
+    static ALTERNATING_HITS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^take \d+(?:\.\d+)?% (?:less|more) damage from hits$")
+            .expect("Keeper of the Arc hits phase line")
+    });
+    static ALTERNATING_DOT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^take \d+(?:\.\d+)?% (?:less|more) damage over time$")
+            .expect("Keeper of the Arc DoT phase line")
+    });
+
+    let matches_pair = |first: &str, second: &str| {
         is_loreweave_rarity(first, second)
             || is_exclusive_movement_speed(first, second)
             || is_ignite_spread_on_stay(first, second)
@@ -757,6 +800,57 @@ pub fn join_known_wrapped_modifiers(
             || (first == "若你近期使用过生命药剂，" && GLORY_END_ZH.is_match(second))
             || (second.eq_ignore_ascii_case("Rune Socketed in Equipped Items")
                 && RUNE_GAIN_START.is_match(first))
+            // Rampart Raptor / Reusable Ammunition.
+            || (second.eq_ignore_ascii_case("expend Ammunition if you've Reloaded Recently")
+                && CROSSBOW_AMMO_START.is_match(first))
+            // Waveshaper / Celestial Concoction / Movement Speed -> ES Recharge Rate.
+            || (first.eq_ignore_ascii_case("Increases and Reductions to Mana Regeneration Rate also")
+                && (second.eq_ignore_ascii_case("apply to Energy Shield Recharge Rate")
+                    || second.eq_ignore_ascii_case("apply to amount of Mana Recovered by Flasks")))
+            || (first.eq_ignore_ascii_case("Increases and Reductions to Movement Speed also")
+                && second.eq_ignore_ascii_case("apply to Energy Shield Recharge Rate"))
+            // Yoke of Suffering.
+            || (second.eq_ignore_ascii_case("your Ailments on them") && YOKE_START.is_match(first))
+            // Berek's Grip / Pass / Respite.
+            || (first.eq_ignore_ascii_case(
+                "Wind Skills which can be boosted by Elemental Ground Surfaces count",
+            ) && WIND_GROUND_END.is_match(second))
+            // Bloodbarrier.
+            || (second.eq_ignore_ascii_case("your maximum Life as Physical damage per second")
+                && BLOODBARRIER_START.is_match(first))
+            // Double Vision.
+            || (first.eq_ignore_ascii_case(
+                "When you reload, triggers Gemini Surge to alternately",
+            ) && DOUBLE_VISION_END.is_match(second))
+            // Olrovasara.
+            || (first.eq_ignore_ascii_case(
+                "On Hitting an enemy, gains maximum added Lightning damage equal to",
+            ) && OLROVASARA_END.is_match(second))
+    };
+
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        let first_raw = texts.get(i)?;
+        let first = strip_display_markup(first_raw.trim());
+        if i + 2 < texts.len() && ALTERNATING_HEAD.is_match(&first) {
+            let second = strip_display_markup(texts[i + 1].trim());
+            let third = strip_display_markup(texts[i + 2].trim());
+            if ALTERNATING_HITS.is_match(&second) && ALTERNATING_DOT.is_match(&third) {
+                let joined = format!("{first_raw}\n{}\n{}", texts[i + 1], texts[i + 2]);
+                i += 3;
+                return Some(std::borrow::Cow::Owned(joined));
+            }
+        }
+        if i + 1 < texts.len() {
+            let second = strip_display_markup(texts[i + 1].trim());
+            if matches_pair(&first, &second) {
+                let joined = format!("{first_raw}\n{}", texts[i + 1]);
+                i += 2;
+                return Some(std::borrow::Cow::Owned(joined));
+            }
+        }
+        i += 1;
+        Some(std::borrow::Cow::Borrowed(first_raw.as_str()))
     })
 }
 

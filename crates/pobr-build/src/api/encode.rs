@@ -404,6 +404,16 @@ where
                 .and_then(|xml| crate::party::parse_party(xml).ok())
         })
         .unwrap_or_default();
+    let tattoo_runes = baseline
+        .map(crate::xml_build::parse_active_tattoo_runes)
+        .transpose()
+        .map_err(ApiError::build_xml)?
+        .unwrap_or_default();
+    let beast_companion = baseline
+        .map(crate::xml_build::parse_beast_companion)
+        .transpose()
+        .map_err(ApiError::build_xml)?
+        .flatten();
     let input = XmlInput {
         active_weapon_set,
         weapon_set_nodes: &weapon_set_nodes,
@@ -424,6 +434,8 @@ where
             })
             .collect(),
         jewels,
+        tattoo_runes: &tattoo_runes,
+        beast_companion: beast_companion.as_deref(),
         socket_groups,
         main_socket_group: req.main_socket_group,
         config_inputs: config_inputs

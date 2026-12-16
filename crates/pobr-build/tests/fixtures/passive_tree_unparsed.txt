@@ -214,7 +214,6 @@ node.46454	Attribute Passive Skills can instead grant 5% increased Cost [Efficie
 node.46454	Attribute Passive Skills can instead grant 5% increased Damage
 node.46454	Attribute Passive Skills can instead grant 5% increased [Armour], [Evasion] and [EnergyShield|Energy Shield]
 node.46535	Deal up to 40% more Damage to Enemies based on their missing [Concentration]
-node.47097	[Warcry|Warcries] Explode [Corpse|Corpses] dealing 25% of their Life as [Physical] Damage
 node.47184	Grants Skill: <underline>{Manifest Weapon}
 node.47418	Remove a [Curse] on you when you use a Mana [Flask]
 node.47441	Recover 3% of maximum Life when you create an [Offering]
@@ -227,7 +226,6 @@ node.48549	[Exposure] you inflict does not expire on Enemies affected by an [Ele
 node.48925	8% increased Skill Effect Duration per Enemy you've [Freeze|Frozen] in the past 8 seconds, up to 40%
 node.4914	Remove [Chill] on you when you use a Mana [Flask]
 node.49467	You have [Onslaught] while at maximum [Satiated]
-node.49769	7% chance to Avoid Death from [Hit|Hits]
 node.49819	1% Increased [Blind|Blind] Effect per [Darkness|Darkness] spent in the last 8 seconds up to 30%
 node.49819	1% Increased [Chaos|Chaos] Damage per [Darkness|Darkness] spent in the last 8 seconds up to 30%
 node.4985	Recover 50% of maximum Life when you [HeavyStun|Heavy Stun] a [Rarity|Rare or Unique] Enemy
@@ -253,8 +251,6 @@ node.5284	10% increased [CriticalDamageBonus|Critical Damage Bonus] for each Ene
 node.52880	Remove [CorruptedBlood|Corrupted Blood] equal to 2% of your maximum Life per second
 node.52977	[Impale|Impales] inflicted on targets [Pinned] by you have 50% increased [BuffMagnitude|Magnitude]
 node.53835	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Cold] Damage
-node.54425	Increases and Reductions to Mana Regeneration Rate also
-node.54425	apply to amount of Mana Recovered by [Flask|Flasks]
 node.54603	Your [MoltenFissure|Molten Fissures] [Aftershock] every 4 seconds
 node.54838	[Pinned] enemies cannot perform actions
 node.54987	[Freeze] you inflict can be [Consume|Consumed] +1 times before being removed
@@ -321,7 +317,6 @@ node.8415	Grants Skill: <underline>{Life Remnants}
 node.8827	Skills used while [ReadyStance|Readied] have 30% increased amount [Leech|Leeched]
 node.8916	Enemies you [HeavyStun|Heavy Stun] while [Shapeshift|Shapeshifted] are [Intimidate|Intimidated] for 6 seconds
 node.9029	Targets you [Electrocute] are [Shock|Shocked]
-node.9029	[Lightning] damage from [Hit|Hits] [Contributes] to [Electrocute|Electrocution] Buildup
 node.9029	[Lightning] damage from [Hit|Hits] does not [Contributes|Contribute] to [Shock|Shock] Chance
 node.9187	20% increased Damage for each different [Warcry|Warcry] you've used [Recently|Recently]
 node.9652	20% of Damage taken from [Deflect|Deflected] [Hit|Hits] [Recoup|Recouped] as Life

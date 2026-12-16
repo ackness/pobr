@@ -853,6 +853,9 @@ fn calculate_prepared_in_scope(
     // 2a. Transcendent limbs: their lines are global modifiers.
     inject_limbs(&mut session, build, data)?;
 
+    // 2a'. Runic Meridians body-tattoo Runes (`<RuneSlot>`): global modifiers.
+    inject_tattoo_runes(&mut session, build, data, &options.extra_modifier_texts)?;
+
     // 2b. Jewels (passive tree/abyss sockets): mods injected globally.
     stage_inject_jewels(&mut session, &ctx)?;
 
@@ -1094,6 +1097,37 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
             || offhand.rarity == pobr_data::item::ItemRarity::Unique)
     {
         build.to_mut().items.remove(&EquipmentSlot::Weapon2);
+    }
+
+    // Way of the Stonefist (`ascendancy_hand_wraps`, node 39595): transforms
+    // equipped Gloves' Base Type to `Fists of Stone` (`ArmourTypes` 0/0/0 plus
+    // `Mod[17408] HandWrapsImplicitLocalBaseEvasionAndEnergyShieldPerLevel`:
+    // +3 Evasion Rating and +1 maximum Energy Shield per 2 player levels).
+    // Imported builds whose Gloves are already `Fists of Stone` or
+    // `Runeforged Fists of Stone` stay untouched.
+    if way_of_the_stonefist_unlocked(&build, data)
+        && let Some(gloves) = build.items.get(&EquipmentSlot::Gloves)
+        && !is_fists_of_stone_base(gloves, data)
+    {
+        let gloves = build
+            .to_mut()
+            .items
+            .get_mut(&EquipmentSlot::Gloves)
+            .expect("checked above");
+        gloves.base = pobr_data::item::ItemBaseId::from("Fists of Stone");
+        gloves.rolled_defence = pobr_data::item::RolledDefence::default();
+        if !gloves
+            .implicit_texts
+            .iter()
+            .any(|line| line.to_ascii_lowercase().contains("per 2 player levels"))
+        {
+            gloves
+                .implicit_texts
+                .push("Has +3 to Evasion Rating per 2 player levels".to_string());
+            gloves
+                .implicit_texts
+                .push("Has +1 to maximum Energy Shield per 2 player levels".to_string());
+        }
     }
 
     for slot in [
@@ -1637,6 +1671,39 @@ pub(crate) fn lord_of_the_wilds_unlocked(build: &Build, data: &BuildData) -> boo
                     )
             })
         })
+    })
+}
+
+/// Way of the Stonefist (`ascendancy_hand_wraps`, node 39595).
+pub(crate) fn way_of_the_stonefist_unlocked(build: &Build, data: &BuildData) -> bool {
+    let nodes = &data.passive_nodes;
+    build
+        .tree
+        .allocated_nodes
+        .iter()
+        .filter_map(|id| nodes.get(&id.0))
+        .chain(collect::granted_passive_defs(build, data))
+        .any(|node| {
+            node.stats.iter().any(|s| {
+                skill::resolve::clean_grant_text(s)
+                    .trim()
+                    .eq_ignore_ascii_case(
+                        "gloves you equip have their base type transformed to fists of stone while equipped, and",
+                    )
+            })
+        })
+}
+
+fn is_fists_of_stone_base(item: &pobr_data::item::Item, data: &BuildData) -> bool {
+    let raw = item.base.to_string();
+    if raw.to_ascii_lowercase().contains("fists of stone") {
+        return true;
+    }
+    data.base_item(&raw).is_some_and(|base| {
+        matches!(
+            base.name.as_str(),
+            "Fists of Stone" | "Runeforged Fists of Stone"
+        )
     })
 }
 
