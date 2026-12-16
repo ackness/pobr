@@ -6154,6 +6154,359 @@
       ]
     },
     {
+      "id": "abyssal_wasting_elemental_resistance",
+      "pattern": "^abyssal wasting also applies ([+-]?\\d+(?:\\.\\d+)?)% to (fire|cold|lightning) resistance$",
+      "mods": [
+        {
+          "name": {
+            "enum": 2
+          },
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "enums": {
+        "2": {
+          "fire": "AbyssalWastingFireResistance",
+          "cold": "AbyssalWastingColdResistance",
+          "lightning": "AbyssalWastingLightningResistance"
+        }
+      },
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, BuffDefinitions.abyssal_wasting: abyssal_wasting_fire_resistance_%, abyssal_wasting_cold_resistance_%, abyssal_wasting_lightning_resistance_%",
+      "source_note": "Applied to enemy elemental resistance scaled by AbyssalWastingEffect while Abyssal Wasting is active in effective mode (calc::combat_effects::apply_abyssal_wasting).",
+      "examples": [
+        "Abyssal Wasting also applies -15% to Fire Resistance",
+        "Abyssal Wasting also applies -10% to Cold Resistance",
+        "Abyssal Wasting also applies -12% to Lightning Resistance"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_prevents_crits",
+      "pattern": "^abyssal wasting you inflict also prevents targets from dealing critical hits$",
+      "mods": [
+        {
+          "name": "AbyssalWastingPreventsCrits",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, BuffDefinitions.abyssal_wasting: abyssal_wasting_also_prevents_enemies_from_dealing_critical_strikes",
+      "source_note": "Sets enemy NeverCrit while Abyssal Wasting is active in effective mode (calc::combat_effects::apply_abyssal_wasting).",
+      "examples": [
+        "Abyssal Wasting you inflict also prevents targets from dealing Critical Hits"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_implies_enemy_condition",
+      "pattern": "^targets affected by abyssal wasting you inflict are (hindered|blinded|debilitated)$",
+      "mods": [
+        {
+          "name": {
+            "enum": 1
+          },
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "enums": {
+        "1": {
+          "hindered": "AbyssalWastingHinders",
+          "blinded": "AbyssalWastingBlinds",
+          "debilitated": "AbyssalWastingDebilitates"
+        }
+      },
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak: abyssal_wasting_also_hinders, abyssal_wasting_also_blinds, abyssal_wasting_also_debilitates",
+      "source_note": "Applies Condition:Hindered, Condition:Blinded, or Condition:Debilitated to the enemy while Abyssal Wasting is active in effective mode (calc::combat_effects::apply_abyssal_wasting). Supersedes vendor's unused AbyssalWastingImpliesCondition marker.",
+      "examples": [
+        "Targets affected by Abyssal Wasting you inflict are Hindered",
+        "Targets affected by Abyssal Wasting you inflict are Blinded",
+        "Targets affected by Abyssal Wasting you inflict are Debilitated"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_double_enemy_power",
+      "pattern": "^targets affected by abyssal wasting in your presence have double power$",
+      "mods": [
+        {
+          "name": "AbyssalWastingDoubleEnemyPower",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_in_your_presence_with_abyssal_wasting_have_doubled_power",
+      "source_note": "Doubles Multiplier:EnemyPower and base WarcryPower while Abyssal Wasting is active on an enemy in your Presence in effective mode (calc::combat_effects::apply_abyssal_wasting).",
+      "examples": [
+        "Targets affected by Abyssal Wasting in your Presence have double Power"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_instant_leech",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of (life|mana) leeched from targets affected by abyssal wasting is instant$",
+      "mods": [
+        {
+          "name": {
+            "enum": 2
+          },
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "enums": {
+        "2": {
+          "life": "InstantLifeLeech",
+          "mana": "InstantManaLeech"
+        }
+      },
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak: abyssal_wasting_instant_life_leech_%, abyssal_wasting_instant_mana_leech_%",
+      "source_note": "Grants InstantLifeLeech or InstantManaLeech while Abyssal Wasting is active on the target.",
+      "examples": [
+        "20% of Life Leeched from targets affected by Abyssal Wasting is Instant",
+        "30% of Mana Leeched from targets affected by Abyssal Wasting is Instant"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_ailment_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased chance to inflict ailments against enemies affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "AilmentChance",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, ailment_chance_+%_vs_abyssal_wasting_afflicted",
+      "source_note": "Increases AilmentChance while Abyssal Wasting is active on the target.",
+      "examples": [
+        "40% increased chance to inflict Ailments against Enemies affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_immobilisation_buildup",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased immobilisation buildup against targets affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "EnemyImmobilisationBuildup",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, immobilisation_buildup_+%_against_enemies_with_abyssal_wasting",
+      "source_note": "Increases EnemyImmobilisationBuildup while Abyssal Wasting is active on the target.",
+      "examples": [
+        "30% increased Immobilisation buildup against targets affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_wither_on_hit",
+      "pattern": "^(?:\\d+(?:\\.\\d+)?)% chance to inflict withered with hits against targets affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "Condition:CanWither",
+          "type": "FLAG",
+          "value": true,
+          "flags": [
+            "Hit"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, chance_to_inflict_wither_%_against_enemies_with_abyssal_wasting",
+      "source_note": "Enables Withered stack calculation for Hit skills while Abyssal Wasting is active on the target.",
+      "examples": [
+        "10% chance to inflict Withered with Hits against targets affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_explode_on_death",
+      "pattern": "^abyssal wasting you inflict also gives targets (\\d+(?:\\.\\d+)?)% chance to explode on death, dealing a tenth of their life as physical damage$",
+      "mods": [
+        {
+          "name": "EnemyExplodeChance",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, BuffDefinitions.abyssal_wasting: enemies_dying_while_afflicted_by_abyssal_wasting_have_x%_chance_to_explode_on_death_for_10%_of_maximum_life",
+      "source_note": "Matches explosive_impact_burning_kill: adds EnemyExplodeChance BASE while Abyssal Wasting is active on the target.",
+      "examples": [
+        "Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_flask_charges_on_kill",
+      "pattern": "^enemies you kill while they are affected by abyssal wasting\\s+grant (\\d+(?:\\.\\d+)?)% increased flask charges$",
+      "mods": [
+        {
+          "name": "FlaskChargesGained",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_grant_+%_flask_charges",
+      "source_note": "Increases FlaskChargesGained while Abyssal Wasting is active on the target.",
+      "examples": [
+        "Enemies you kill while they are affected by Abyssal Wasting grant 100% increased Flask Charges"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_onslaught_on_kill",
+      "pattern": "^(?:\\d+(?:\\.\\d+)?)% chance to gain onslaught for 3 seconds when you kill an\\s+enemy affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "Condition:Onslaught",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "KilledRecently"
+            },
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_have_%_chance_to_grant_you_onslaught_for_3_seconds",
+      "source_note": "Grants Onslaught when the player has KilledRecently and Abyssal Wasting is active on the target.",
+      "examples": [
+        "10% chance to gain Onslaught for 3 seconds when you kill an enemy affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_rage_on_kill",
+      "pattern": "^gain \\d+ rage when you kill an enemy affected by abyssal wasting$",
+      "mods": [
+        {
+          "name": "Condition:CanGainRage",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAbyssalWasted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_grant_x_rage",
+      "source_note": "Unlocks Rage (Condition:CanGainRage) while Abyssal Wasting is active on the target, matching gain_rage_on_melee_hit.",
+      "examples": [
+        "Gain 1 Rage when you kill an enemy affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_prevents_elemental_ailments",
+      "pattern": "^abyssal wasting you inflict also prevents targets from inflicting elemental ailments$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, BuffDefinitions.abyssal_wasting: abyssal_wasting_also_prevents_enemies_from_applying_elemental_ailments",
+      "source_note": "Enemy elemental ailment infliction on the player is not simulated in PoBR's defence or EHP pipeline.",
+      "examples": [
+        "Abyssal Wasting you inflict also prevents targets from inflicting Elemental Ailments"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_volatility_on_kill",
+      "pattern": "^gain \\d+ volatility when you kill an enemy affected by abyssal wasting$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_grant_x_volatility",
+      "source_note": "Gaining Volatility on kill has no simulated kill frequency; consistent with volatility_gain_events, calc::volatility_events takes an explicit explosion snapshot instead.",
+      "examples": [
+        "Gain 1 Volatility when you kill an enemy affected by Abyssal Wasting"
+      ]
+    },
+    {
+      "id": "abyssal_wasting_revive_minion_on_kill",
+      "pattern": "^(?:\\d+(?:\\.\\d+)?)% chance to revive one of your persistent minions when you kill an\\s+enemy affected by abyssal wasting$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, enemies_killed_while_afflicted_by_abyssal_wasting_have_%_chance_to_revive_a_minion",
+      "source_note": "Persistent minion death and kill-triggered instant revival timelines are not simulated.",
+      "examples": [
+        "10% chance to revive one of your Persistent Minions when you kill an enemy affected by Abyssal Wasting"
+      ]
+    },
+    {
       "id": "weapon_ignite_spread",
       "pattern": "^ignites inflicted with this weapon spread to other\\s+enemies that stay within 2 metres for 0\\.5 seconds$",
       "mods": [

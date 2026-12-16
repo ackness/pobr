@@ -734,9 +734,18 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "WitheredPreservedByIgnite",
             "Condition:EnemyIgnitedByYou",
         ],
-        "AbyssalWastingActive" | "AbyssalWastingPersists" => {
-            &["AbyssalWastingInfiniteDuration", "AbyssalWastingEffect"]
-        }
+        "AbyssalWastingActive" | "AbyssalWastingPersists" => &[
+            "AbyssalWastingInfiniteDuration",
+            "AbyssalWastingEffect",
+            "AbyssalWastingFireResistance",
+            "AbyssalWastingColdResistance",
+            "AbyssalWastingLightningResistance",
+            "AbyssalWastingPreventsCrits",
+            "AbyssalWastingHinders",
+            "AbyssalWastingBlinds",
+            "AbyssalWastingDebilitates",
+            "AbyssalWastingDoubleEnemyPower",
+        ],
         "MeleeSplashTargets" | "MeleeSplashSecondaryDPS" => &[
             "StrikeHasMeleeSplash",
             "NearbySecondaryEnemyCount",

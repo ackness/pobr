@@ -784,6 +784,16 @@ pub fn join_known_wrapped_modifiers(
         Regex::new(r"(?i)^take \d+(?:\.\d+)?% (?:less|more) damage over time$")
             .expect("Keeper of the Arc DoT phase line")
     });
+    static ABYSSAL_WASTING_KILL_START: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^\d+(?:\.\d+)?% chance to (?:revive one of your persistent minions|gain onslaught for 3 seconds) when you kill an$",
+        )
+        .expect("Grip of Kulemak wrapped kill-trigger first line")
+    });
+    static ABYSSAL_WASTING_FLASK_END: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^grant \d+(?:\.\d+)?% increased flask charges$")
+            .expect("Grip of Kulemak wrapped flask-charges second line")
+    });
 
     let matches_pair = |first: &str, second: &str| {
         is_loreweave_rarity(first, second)
@@ -795,6 +805,11 @@ pub fn join_known_wrapped_modifiers(
             // Corona of the Red Sun, life_leeched_from_hits_also_leeches_same_amount_to_allies_in_presence.
             || (first.eq_ignore_ascii_case("Leeching Life from your Hits causes Allies in your Presence to")
                 && second.eq_ignore_ascii_case("also Leech the same amount of Life"))
+            // Grip of Kulemak wrapped Abyssal Wasting kill-trigger lines.
+            || (second.eq_ignore_ascii_case("enemy affected by Abyssal Wasting")
+                && ABYSSAL_WASTING_KILL_START.is_match(first))
+            || (first.eq_ignore_ascii_case("Enemies you kill while they are affected by Abyssal Wasting")
+                && ABYSSAL_WASTING_FLASK_END.is_match(second))
             || (second.eq_ignore_ascii_case("second if you have used a Life Flask Recently")
                 && GLORY_START.is_match(first))
             || (first == "若你近期使用过生命药剂，" && GLORY_END_ZH.is_match(second))
@@ -1052,6 +1067,29 @@ mod tests {
             joined,
             [
                 "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 0.5 seconds"
+            ]
+        );
+    }
+
+    #[test]
+    fn grip_of_kulemak_wrapped_abyssal_wasting_lines_join() {
+        let lines = vec![
+            "10% chance to gain Onslaught for 3 seconds when you kill an".to_string(),
+            "enemy affected by Abyssal Wasting".to_string(),
+            "Enemies you kill while they are affected by Abyssal Wasting".to_string(),
+            "grant 100% increased Flask Charges".to_string(),
+            "10% chance to revive one of your Persistent Minions when you kill an".to_string(),
+            "enemy affected by Abyssal Wasting".to_string(),
+        ];
+        let joined: Vec<_> = super::join_known_wrapped_modifiers(&lines)
+            .map(|c| c.into_owned())
+            .collect();
+        assert_eq!(
+            joined,
+            [
+                "10% chance to gain Onslaught for 3 seconds when you kill an\nenemy affected by Abyssal Wasting",
+                "Enemies you kill while they are affected by Abyssal Wasting\ngrant 100% increased Flask Charges",
+                "10% chance to revive one of your Persistent Minions when you kill an\nenemy affected by Abyssal Wasting",
             ]
         );
     }

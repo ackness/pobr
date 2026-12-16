@@ -296,6 +296,163 @@ pub(super) fn apply_crushing_blow(env: &mut Env) {
     }
 }
 
+/// Evaluates whether Abyssal Wasting is currently active and whether it has
+/// infinite duration (`BuffDefinitions.abyssal_wasting`: 6s base duration,
+/// source from `AbyssalWasted` on enemy).
+pub(super) fn abyssal_wasting_state(env: &Env) -> (bool, bool) {
+    if !env.cfg.mode_effective {
+        return (false, false);
+    }
+    let can_waste = env.enemy.mod_db.flag(&env.cfg, "AbyssalWasted");
+    let persists = can_waste
+        && env
+            .player
+            .mod_db
+            .flag(&env.cfg, "AbyssalWastingInfiniteDuration");
+    let active = can_waste
+        && env
+            .enemy
+            .mod_db
+            .override_(&env.cfg, "AbyssalWastingTime")
+            .is_some_and(|age| age.is_finite() && age >= 0.0 && (age < 6.0 || persists));
+    (active, persists)
+}
+
+/// Applies active Abyssal Wasting state and Grip of Kulemak's Abyssal Wasting
+/// modifier riders (`BuffDefinitions.abyssal_wasting` resistance reductions,
+/// crit prevention, implied Hinder/Blind/Debilitate debuffs, and doubled enemy
+/// Power in Presence). Idempotent across repeated `env_finalize` calls.
+pub(super) fn apply_abyssal_wasting(env: &mut Env) {
+    const DOUBLE_POWER_SOURCE: &str = "Abyssal Wasting (Double Power)";
+    let (active, _) = abyssal_wasting_state(env);
+    if !active {
+        return;
+    }
+    env.cfg
+        .set_pass_condition(PassCondition::EnemyAbyssalWasted, true);
+
+    let effect = factor(&env.player.mod_db, &env.cfg, &["AbyssalWastingEffect"]);
+    for (player_stat, enemy_stat, id) in [
+        (
+            "AbyssalWastingFireResistance",
+            "FireResistance",
+            "abyssal_wasting.fire_res",
+        ),
+        (
+            "AbyssalWastingColdResistance",
+            "ColdResistance",
+            "abyssal_wasting.cold_res",
+        ),
+        (
+            "AbyssalWastingLightningResistance",
+            "LightningResistance",
+            "abyssal_wasting.lightning_res",
+        ),
+    ] {
+        let base = env
+            .player
+            .mod_db
+            .sum_by_name(ModType::Base, &env.cfg, &[player_stat]);
+        if base != 0.0 {
+            env.enemy.mod_db.replace_mod(
+                Modifier::number(enemy_stat, ModType::Base, base * effect)
+                    .with_source("Abyssal Wasting")
+                    .with_origin(ModifierSource::new(SourceId::new(SourceKind::Buff, id))),
+            );
+        }
+    }
+
+    if env
+        .player
+        .mod_db
+        .flag(&env.cfg, "AbyssalWastingPreventsCrits")
+    {
+        env.enemy.mod_db.replace_mod(
+            Modifier::flag("NeverCrit")
+                .with_source("Abyssal Wasting")
+                .with_origin(ModifierSource::new(SourceId::new(
+                    SourceKind::Buff,
+                    "abyssal_wasting.never_crit",
+                ))),
+        );
+    }
+
+    for (flag_name, enemy_cond, id) in [
+        (
+            "AbyssalWastingHinders",
+            "Condition:Hindered",
+            "abyssal_wasting.hindered",
+        ),
+        (
+            "AbyssalWastingBlinds",
+            "Condition:Blinded",
+            "abyssal_wasting.blinded",
+        ),
+        (
+            "AbyssalWastingDebilitates",
+            "Condition:Debilitated",
+            "abyssal_wasting.debilitated",
+        ),
+    ] {
+        if env.player.mod_db.flag(&env.cfg, flag_name) {
+            env.enemy.mod_db.replace_mod(
+                Modifier::flag(enemy_cond)
+                    .with_source("Abyssal Wasting")
+                    .with_origin(ModifierSource::new(SourceId::new(SourceKind::Buff, id))),
+            );
+        }
+    }
+
+    if env.cfg.condition("EnemyInPresence")
+        && env
+            .player
+            .mod_db
+            .flag(&env.cfg, "AbyssalWastingDoubleEnemyPower")
+    {
+        let already_applied = env
+            .player
+            .mod_db
+            .named("Multiplier:EnemyPower")
+            .any(|m| m.source.as_deref() == Some(DOUBLE_POWER_SOURCE));
+        if !already_applied {
+            let current_power =
+                env.player
+                    .mod_db
+                    .sum_by_name(ModType::Base, &env.cfg, &["Multiplier:EnemyPower"]);
+            // Ordinary enemies have an implicit base Power of 1 when no tier
+            // preset injects `Multiplier:EnemyPower`; adding 2 doubles 1 -> 2,
+            // while adding `current_power` doubles Boss/Pinnacle 20 -> 40.
+            let added_power = if current_power > 0.0 {
+                current_power
+            } else {
+                2.0
+            };
+            env.player.mod_db.add_mod(
+                Modifier::number("Multiplier:EnemyPower", ModType::Base, added_power)
+                    .with_source(DOUBLE_POWER_SOURCE)
+                    .with_origin(ModifierSource::new(SourceId::new(
+                        SourceKind::Buff,
+                        "abyssal_wasting.double_enemy_power",
+                    ))),
+            );
+            let current_warcry =
+                env.player
+                    .mod_db
+                    .sum_by_name(ModType::Base, &env.cfg, &["WarcryPower"]);
+            if current_warcry > 0.0 {
+                env.player.mod_db.add_mod(
+                    Modifier::number("WarcryPower", ModType::Base, current_warcry)
+                        .with_source(DOUBLE_POWER_SOURCE)
+                        .with_origin(ModifierSource::new(SourceId::new(
+                            SourceKind::Buff,
+                            "abyssal_wasting.double_warcry_power",
+                        ))),
+                );
+            }
+        }
+    }
+}
+
 fn enemy_recovery(env: &Env, effects: &mut CombatEffects) {
     if !env.cfg.mode_effective {
         return;
@@ -311,15 +468,9 @@ fn enemy_recovery(env: &Env, effects: &mut CombatEffects) {
     // Grip of Kulemak. BuffDefinitions.abyssal_wasting and the in-game
     // keyword describe 50% reduced Life regeneration rate for six seconds.
     // Source comes from vnd_inflict_abyssal_wasting_on_hit (`AbyssalWasted` on enemy).
-    let can_waste = enemy.flag(cfg, "AbyssalWasted");
-    effects.abyssal_wasting_persists =
-        can_waste && player.flag(cfg, "AbyssalWastingInfiniteDuration");
-    effects.abyssal_wasting_active = can_waste
-        && enemy
-            .override_(cfg, "AbyssalWastingTime")
-            .is_some_and(|age| {
-                age.is_finite() && age >= 0.0 && (age < 6.0 || effects.abyssal_wasting_persists)
-            });
+    let (active, persists) = abyssal_wasting_state(env);
+    effects.abyssal_wasting_active = active;
+    effects.abyssal_wasting_persists = persists;
 
     effects.enemy_life_regeneration_blocked =
         player_broke_armour(env) && player.flag(cfg, "DisableEnemyRegenerationOnFullArmourBreak");
@@ -716,5 +867,47 @@ mod tests {
             assert_eq!(effects.overkill_nearby_damage, 0.0);
             assert_eq!(effects.decay_transferred_on_kill, 0.0);
         }
+    }
+
+    #[test]
+    fn apply_abyssal_wasting_doubles_enemy_power_idempotently_in_presence() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg.mode_effective = true;
+        env.cfg
+            .set_pass_condition(PassCondition::EnemyInPresence, true);
+        env.enemy.mod_db.add_mod(Modifier::flag("AbyssalWasted"));
+        env.enemy.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingTime",
+            ModType::Override,
+            2.0,
+        ));
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("AbyssalWastingDoubleEnemyPower"));
+        env.player.mod_db.add_mod(Modifier::number(
+            "Multiplier:EnemyPower",
+            ModType::Base,
+            20.0,
+        ));
+        env.player
+            .mod_db
+            .add_mod(Modifier::number("WarcryPower", ModType::Base, 20.0));
+
+        apply_abyssal_wasting(&mut env);
+        apply_abyssal_wasting(&mut env);
+
+        assert!(env.cfg.condition("EnemyAbyssalWasted"));
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["Multiplier:EnemyPower"]),
+            40.0
+        );
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["WarcryPower"]),
+            40.0
+        );
     }
 }

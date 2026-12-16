@@ -500,6 +500,167 @@ fn abyssal_wasting_infinite_duration_extends_regeneration_penalty() {
     );
 }
 
+#[test]
+fn abyssal_wasting_riders_apply_only_when_active() {
+    // Game source: Grip of Kulemak (PassageUnique*AbyssalWasting*),
+    // BuffDefinitions.abyssal_wasting, BuffDefinitions.debilitate.
+    let xml = |extra_config: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Evasion Coat
+Simple Robe
+Implicits: 0
++1000 to Evasion Rating
++200 to maximum Life
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet></Items>
+<Config>{extra_config}</Config>
+</PathOfBuilding2>"#
+        )
+    };
+    let active_cfg = r#"<Input name="timeSinceAbyssalWasting" number="2"/>"#;
+    let expired_cfg = r#"<Input name="timeSinceAbyssalWasting" number="8"/>"#;
+
+    // 1. Fire resistance reduction scaled by AbyssalWastingEffect raises Fireball DPS.
+    let base = run_xml(&xml(active_cfg), true, &["Inflict Abyssal Wasting on Hit"]);
+    let res_only = run_xml(
+        &xml(active_cfg),
+        true,
+        &[
+            "Inflict Abyssal Wasting on Hit",
+            "Abyssal Wasting also applies -15% to Fire Resistance",
+        ],
+    );
+    let res_scaled = run_xml(
+        &xml(active_cfg),
+        true,
+        &[
+            "Inflict Abyssal Wasting on Hit",
+            "Abyssal Wasting also applies -15% to Fire Resistance",
+            "100% increased Magnitude of Abyssal Wasting you inflict",
+        ],
+    );
+    let res_expired = run_xml(
+        &xml(expired_cfg),
+        true,
+        &[
+            "Inflict Abyssal Wasting on Hit",
+            "Abyssal Wasting also applies -15% to Fire Resistance",
+        ],
+    );
+    assert!(
+        res_only.output().dps > base.output().dps,
+        "Abyssal Wasting -15% Fire Res should raise Fireball DPS: {} vs {}",
+        res_only.output().dps,
+        base.output().dps
+    );
+    assert!(
+        res_scaled.output().dps > res_only.output().dps,
+        "100% increased Abyssal Wasting Effect should double the Fire Res penalty: {} vs {}",
+        res_scaled.output().dps,
+        res_only.output().dps
+    );
+    close(
+        res_expired.output().dps,
+        base.output().dps,
+        "expired Abyssal Wasting must not lower enemy Fire Resistance",
+    );
+
+    // 2. Prevents Crits, Debilitate (-10% enemy damage), and Blind all raise EHP.
+    let crit_cfg = r#"<Input name="timeSinceAbyssalWasting" number="2"/><Input name="enemyCritChance" number="50"/>"#;
+    let base_def = run_xml(&xml(crit_cfg), true, &["Inflict Abyssal Wasting on Hit"]);
+    let no_crit = run_xml(
+        &xml(crit_cfg),
+        true,
+        &[
+            "Inflict Abyssal Wasting on Hit",
+            "Abyssal Wasting you inflict also prevents targets from dealing Critical Hits",
+        ],
+    );
+    let debilitated = run_xml(
+        &xml(crit_cfg),
+        true,
+        &[
+            "Inflict Abyssal Wasting on Hit",
+            "Targets affected by Abyssal Wasting you inflict are Debilitated",
+        ],
+    );
+    let blinded = run_xml(
+        &xml(crit_cfg),
+        true,
+        &[
+            "Inflict Abyssal Wasting on Hit",
+            "Targets affected by Abyssal Wasting you inflict are Blinded",
+        ],
+    );
+    assert!(
+        no_crit.output().total_ehp > base_def.output().total_ehp,
+        "Abyssal Wasting NeverCrit should raise EHP: {} vs {}",
+        no_crit.output().total_ehp,
+        base_def.output().total_ehp
+    );
+    assert!(
+        debilitated.output().physical_max_hit > base_def.output().physical_max_hit,
+        "Abyssal Wasting Debilitated (-10% enemy damage) should raise max hit: {} vs {}",
+        debilitated.output().physical_max_hit,
+        base_def.output().physical_max_hit
+    );
+    assert!(
+        blinded.output().evade_chance > base_def.output().evade_chance,
+        "Abyssal Wasting Blinded should raise evade chance: {} vs {}",
+        blinded.output().evade_chance,
+        base_def.output().evade_chance
+    );
+
+    // 3. Player-side riders gated on EnemyAbyssalWasted: Explode, Onslaught, Withered, Rage.
+    let riders_cfg = r#"<Input name="timeSinceAbyssalWasting" number="2"/><Input name="conditionKilledRecently" boolean="true"/><Input name="multiplierWitheredStackCount" number="5"/><Input name="multiplierRage" number="20"/>"#;
+    let base_riders = run_xml(&xml(riders_cfg), true, &["Inflict Abyssal Wasting on Hit"]);
+    let with_riders = run_xml(
+        &xml(riders_cfg),
+        true,
+        &[
+            "Inflict Abyssal Wasting on Hit",
+            "Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage",
+            "10% chance to gain Onslaught for 3 seconds when you kill an enemy affected by Abyssal Wasting",
+            "10% chance to inflict Withered with Hits against targets affected by Abyssal Wasting",
+            "40% increased chance to inflict Ailments against Enemies affected by Abyssal Wasting",
+            "30% increased Immobilisation buildup against targets affected by Abyssal Wasting",
+            "Gain 1 Rage when you kill an enemy affected by Abyssal Wasting",
+        ],
+    );
+    close(
+        display_value(with_riders.output(), "ExplodeChance"),
+        10.0,
+        "Abyssal Wasting explode chance",
+    );
+    assert!(
+        with_riders.output().hit_speed > base_riders.output().hit_speed,
+        "Onslaught on kill while Abyssal Wasting is active should raise cast speed: {} vs {}",
+        with_riders.output().hit_speed,
+        base_riders.output().hit_speed
+    );
+    assert_eq!(
+        display_value(with_riders.output(), "WitheredStacksEffective"),
+        5.0
+    );
+    assert!(
+        display_value(with_riders.output(), "IgniteChancePerHit")
+            > display_value(base_riders.output(), "IgniteChancePerHit"),
+        "Abyssal Wasting AilmentChance should raise ignite chance: {} vs {}",
+        display_value(with_riders.output(), "IgniteChancePerHit"),
+        display_value(base_riders.output(), "IgniteChancePerHit")
+    );
+    assert!(
+        display_value(with_riders.output(), "HeavyStunBuildupAvg")
+            > display_value(base_riders.output(), "HeavyStunBuildupAvg"),
+        "Abyssal Wasting Immobilisation buildup should raise Heavy Stun buildup: {} vs {}",
+        display_value(with_riders.output(), "HeavyStunBuildupAvg"),
+        display_value(base_riders.output(), "HeavyStunBuildupAvg")
+    );
+}
+
 // ---------------------------------------------------------------------------
 // 5. Strikes Splash, Ignite Spread, and Curse Spread (nearbySecondaryEnemyCount)
 // ---------------------------------------------------------------------------

@@ -103,6 +103,9 @@ pub fn env_finalize(env: &mut Env) {
     // Stage 5 (T5): a second keystone merge pass (for keystones granted by buffs/flasks).
     merge_keystones(env);
     enforce_cannot_sprint(env);
+    // Evaluate Abyssal Wasting before Stage 6 misc buffs so Onslaught/Rage/Wither
+    // riders gated on `EnemyAbyssalWasted` are active in Stage 6 & 6.5.
+    super::combat_effects::apply_abyssal_wasting(env);
     // Stage 6 (T2): equivalent to doActorMisc (flag → buff_definitions → mods).
     expand_misc_buffs(env);
     apply_tailwind(env);
@@ -112,6 +115,7 @@ pub fn env_finalize(env: &mut Env) {
     // Stage 5 keystones granted by flasks/buffs and Stage 6 misc buffs can add
     // or activate EnemyModifier entries; forward newly eligible ones idempotently.
     forward_enemy_modifiers(env);
+    super::combat_effects::apply_abyssal_wasting(env);
     // Stage 6.5: Rage, after the buffs that change its maximum and effect.
     super::rage::apply_rage(env);
     // Stage 6.6: modifiers to something else that also apply to the player.
@@ -858,6 +862,7 @@ fn bridge_enemy_condition_flags(env: &mut Env) {
         ("Condition:Crushed", "EnemyCrushed"),
         ("Condition:Dazed", "EnemyDazed"),
         ("Condition:Hindered", "EnemyHindered"),
+        ("Condition:Debilitated", "EnemyDebilitated"),
         ("Condition:BleedAggravated", "EnemyBleedAggravated"),
         ("Condition:Moving", "EnemyMoving"),
         ("Condition:Immobilised", "EnemyImmobilised"),

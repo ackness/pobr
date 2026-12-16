@@ -144,7 +144,15 @@
       "visibility": {
         "if_mod": [
           "AbyssalWastingInfiniteDuration",
-          "AbyssalWasted"
+          "AbyssalWasted",
+          "AbyssalWastingFireResistance",
+          "AbyssalWastingColdResistance",
+          "AbyssalWastingLightningResistance",
+          "AbyssalWastingPreventsCrits",
+          "AbyssalWastingHinders",
+          "AbyssalWastingBlinds",
+          "AbyssalWastingDebilitates",
+          "AbyssalWastingDoubleEnemyPower"
         ]
       }
     },
