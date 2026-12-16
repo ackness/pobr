@@ -110,6 +110,7 @@ Full DPS 用消费式 `with_full_dps` 附加汇总，不再开放输入修改。
 
 `Build.jewels` 的每颗珠宝带 `JewelSocket`，可表示树上插槽、导入记录的节点
 （`JewelSocket::Node`，PoB `<Socket nodeId>`）、被授予插槽或装备插槽。
+永恒珠宝的手动显著天赋选择绑定在对应 `RadiusJewel.timeless_choices`（原显著节点 ID → 候选 `AlternatePassiveSkills` ID），PoB 构筑码导出时以 `<Socket … pobrTimeless="…"/>` 扩展属性保留，不改动物品原文与 PoB 既有节点属性；增量编辑会话（`EditSession`）在树节点变更重分区时保持该映射。
 Sinister、带孔核心，以及珠宝的 `Allocates <插槽>` 都可授予孔，
 例如 Megalomaniac 的 `Allocates Zarokh's Gift`。
 “珠宝插槽天赋效果”只缩放树上真正的珠宝插槽天赋。
