@@ -3,7 +3,7 @@
 //! | Table | Path | Source |
 //! |---|---|---|
 //! | `mod_scalability.json` | overlay/ | Projected by `pobr-pack` from `Stats.IsScalable` and `stat_descriptions.csd` |
-//! | `catalysts.json`       | overlay/ | `rules/engine/overlay/catalysts.json` (0.5.5.5 snapshot pending `AlternateQualityTypes` facts) |
+//! | `catalysts.json`       | overlay/ | Projected by `pobr-pack` from `AlternateQualityTypes` + `ModEffectStats` + `BaseItemTypes` + `Tags` |
 //! | `runes.json`           | overlay/ | `pobr-pack` socketables (`SoulCores*` + CSD, with bounded compatibility fallback) |
 //! | `uniques.json`         | overlay/ | Frozen `compat_seed` catalog |
 //!
@@ -56,28 +56,25 @@ pub struct ModScalabilityDef {
 
 // catalysts — catalyst quality-tag matching table
 
-/// A single catalyst (vendor `Classes/Item.lua:14-29`'s three parallel
-/// arrays merged by index).
+/// A single jewellery catalyst (projected from `AlternateQualityTypes`,
+/// `BaseItemTypes`, `ModEffectStats`, and `Tags`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalystDef {
-    /// 1-based index (= the XML `Catalyst` attribute value; vendor
-    /// `catalystList`'s index).
+    /// 1-based PoB XML `Catalyst` attribute ordinal (from `rules/policies/catalysts.json`).
     pub id: u8,
-    /// Name prefix (`catalystList`, e.g. `Carapace`).
+    /// Name prefix (from `BaseItemTypes.Name` without trailing ` Catalyst`, e.g. `Carapace`).
     pub name: String,
-    /// Descriptor word (`catalystDescriptorList`, e.g. `Defence`; used to
-    /// reverse-look-up the id from an item's `Quality (<descriptor> Modifiers)` text).
+    /// Descriptor word (from `AlternateQualityTypes.Description`, e.g. `Defence`;
+    /// used to match an item's `Quality (<descriptor> Modifiers)` text).
     pub descriptor: String,
-    /// The set of mod tags it matches (`catalystTags`; `getCatalystScalar`
-    /// grants `(100+quality)/100` when
-    /// `catalystTags[id] ∩ mod.modTags ≠ ∅`).
+    /// Mod tags scaled by this catalyst (from `ModEffectStats.Tags` -> `Tags.Id`).
     pub tags: Vec<String>,
 }
 
 /// Top level of `overlay/catalysts.json` (the consumer ignores `_meta`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CatalystsDef {
-    /// Catalyst list, ascending by `id` (12 entries).
+    /// Catalyst list, ascending by `id` (1..=N).
     pub catalysts: Vec<CatalystDef>,
 }
 

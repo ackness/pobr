@@ -1,21 +1,13 @@
 //! Unarmed base domain schema (`base/unarmed_data.json`, per-class unarmed
 //! physical/attack-speed/crit bases).
 //!
-//! Corresponds to PoB2's `data.unarmedWeaponData`:
-//! `vendor/PathOfBuilding-PoE2/src/Modules/Data.lua:626-635` (indexed by
-//! PoE2 classId, 9 class entries); the crit constant is sourced from
-//! `src/Data/Misc.lua:159`
-//! (`characterConstants["unarmed_base_critical_strike_chance"] = 500`,
-//! divided by 100 on vendor's side to get the percentage `5`). Committed
-//! snapshots retain the legacy 0.05 fraction; the calc boundary converts to
-//! percentage points once without changing serialized data.
-//!
-//! Migration invariant: values are migrated verbatim from pobr's existing
-//! Rust source of truth,
-//! `pobr-build::calc_orchestrator::unarmed_contribution`
-//! (`phys_min` / `phys_max` / `attack_rate` / `crit_chance`); `class_id` /
-//! `weapon_type` are vendor-only fields (pobr currently matches by
-//! `class_name` instead).
+//! Runtime snapshots are projected by `tools/pobr-pack` from target
+//! `Characters` (`IntegerId`, `Name`, `MinDamage`, `MaxDamage`, `WeaponSpeed`
+//! -> `1000 / WeaponSpeed`) and `Metadata/Characters/Character.ot` plain Stats
+//! `unarmed_base_critical_strike_chance` (basis points divided by `10000` into
+//! the serialized fraction `0.05`), plus the explicit legacy `Scion` fallback
+//! in `rules/policies/unarmed-data.json`. The calculation boundary converts
+//! `crit_chance` to percentage points without changing serialized data.
 
 use serde::{Deserialize, Serialize};
 

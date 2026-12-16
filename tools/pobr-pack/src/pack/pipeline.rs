@@ -25,9 +25,11 @@ const COMPAT_SEED_FROZEN: [&str; 4] = [
     "overlay/uniques.json",
 ];
 
-const STAT_DESC_SUPPLEMENT_TABLES: [&str; 9] = [
+const STAT_DESC_SUPPLEMENT_TABLES: [&str; 11] = [
+    "AlternateQualityTypes",
     "BaseItemTypes",
     "ItemClasses",
+    "ModEffectStats",
     "PassiveKeystoneList",
     "PassiveSkills",
     "PassiveTreeExpansionJewelSizes",
@@ -431,7 +433,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
     }
 
-    // Stat descriptions and mod scalability both use item-descriptions/descriptions.json.
+    // Stat descriptions, mod scalability, and catalysts share item-descriptions / sd_supp.
     {
         let item_descriptions = resolve_required_path(
             args.item_descriptions.as_deref(),
@@ -473,6 +475,16 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             "overlay/mod_scalability.json".into(),
             mod_scalability_bytes,
         )?;
+        let catalysts_bytes = projections::catalysts::project(
+            &mut facts,
+            &sd_supp,
+            &policies.join("catalysts.json"),
+        )?;
+        insert_unique(
+            &mut snapshot,
+            "overlay/catalysts.json".into(),
+            catalysts_bytes,
+        )?;
         jewel_tables::collect(sd_supp, jewel_tables::AFFINITY_TABLES, &mut jewel_tables);
     }
     if let Some(bytes) = jewel_tables::encode(&jewel_tables)? {
@@ -480,7 +492,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     }
 
     // 6. Derived & projected members (special-derived, crafting-catalog,
-    // gem-descriptions, item-class-names).
+    // gem-descriptions, item-class-names, unarmed-data).
     let derived_bytes = special_derived::project(
         snapshot
             .get("base/passive_tree.json")
@@ -529,6 +541,26 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         &mut snapshot,
         "overlay/item_class_names.json".into(),
         item_class_bytes,
+    )?;
+
+    let character_metadata = resolve_required_path(
+        None,
+        facts_root.path(),
+        &[
+            "characters/metadata/metadata.json",
+            "facts/characters/metadata/metadata.json",
+        ],
+        "characters/metadata/metadata.json",
+    )?;
+    let unarmed_bytes = projections::unarmed_data::project(
+        &mut facts,
+        &character_metadata,
+        &policies.join("unarmed-data.json"),
+    )?;
+    insert_unique(
+        &mut snapshot,
+        "base/unarmed_data.json".into(),
+        unarmed_bytes,
     )?;
 
     // 7. Optional locale overlay (`i18n/<lang>/*.json`).

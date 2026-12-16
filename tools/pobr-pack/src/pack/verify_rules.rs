@@ -15,12 +15,13 @@ use serde_json::Value;
 
 use crate::facts::trust::{read_regular, require, strict_json};
 
-pub(crate) const EXPECTED_POLICIES: [&str; 14] = [
+pub(crate) const EXPECTED_POLICIES: [&str; 16] = [
     "actors-minion-links.json",
     "actors-minions.json",
     "actors-spectres.json",
     "base-items-inherited-tags.json",
     "boss-poise.json",
+    "catalysts.json",
     "gem-effects.json",
     "gem-quality.json",
     "passive-tree.json",
@@ -30,16 +31,12 @@ pub(crate) const EXPECTED_POLICIES: [&str; 14] = [
     "socketables.json",
     "stat-descriptions.json",
     "stat-set-codec.json",
+    "unarmed-data.json",
 ];
 
-pub(crate) const EXPECTED_ENGINE_BASE: [&str; 3] = [
-    "enemy_presets.json",
-    "unarmed_data.json",
-    "weapon_types.json",
-];
+pub(crate) const EXPECTED_ENGINE_BASE: [&str; 2] = ["enemy_presets.json", "weapon_types.json"];
 
-pub(crate) const EXPECTED_ENGINE_OVERLAY: [&str; 7] = [
-    "catalysts.json",
+pub(crate) const EXPECTED_ENGINE_OVERLAY: [&str; 6] = [
     "config_options.json",
     "curse_priority.json",
     "item_granted_skills.json",
@@ -180,8 +177,8 @@ mod tests {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let rules_dir = repo_root.join("rules");
         let summary = verify_rules_dir(&rules_dir).expect("rules/ must pass verify-rules");
-        assert!(summary.contains("14 policies"));
-        assert!(summary.contains("10 engine files"));
+        assert!(summary.contains("16 policies"));
+        assert!(summary.contains("8 engine files"));
         assert!(summary.contains("4 common overlays"));
         for shared in ["local_mods.json", "special_mods.json"] {
             let a = fs::read(rules_dir.join("common").join(shared)).expect(shared);
