@@ -1,0 +1,27 @@
+{
+  "name": "pobb-2026-12-16-mercenary-witchhunter-lightning-warp-012f18b957ba",
+  "source": {
+    "site": "pobb.in",
+    "url": "https://pobb.in/B3_SpxxwGsOJ",
+    "game_version": "1.0",
+    "fetched_at": "2026-12-16T03:40:47+00:00",
+    "selection": "public-share-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    },
+    "import_last_league": "Standard"
+  },
+  "character": {
+    "class": "Mercenary",
+    "ascendancy": "Witchhunter",
+    "level": 96,
+    "main_skill": "Lightning Warp"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 1,
+    "code_sha256": "012f18b957ba749b7c1113d5d77ca3838e2d7719ec5bd870733f2f2dcb514b0b",
+    "code_chars": 13352,
+    "decoded_bytes": 60125
+  }
+}
