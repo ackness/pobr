@@ -13,7 +13,7 @@
 //!   `class_sub_types` from policy (omitted if same-name bases disagree).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pobr_data::catalog::{
     ArmourBaseStats, BaseItemDef, BaseItemOverrideEntry, BaseItemOverridesDef,
@@ -57,15 +57,8 @@ struct TagOwnership {
     interpretation_policy_id: String,
 }
 
-#[expect(
-    dead_code,
-    reason = "domain receipt and sidecar provenance retained from adapter converter"
-)]
 pub(in crate::ordinary_facts) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
-    pub policy_bytes: Vec<u8>,
-    pub protected_parents: Vec<PathBuf>,
-    pub receipt: Value,
 }
 
 fn parse_and_validate_policy(doc: Value) -> Result<Policy, String> {
@@ -100,8 +93,7 @@ pub(in crate::ordinary_facts) fn convert(
     }
     check_columns(input)?;
     let tables = Tables::selected(input, &OVERRIDE_TABLES)?;
-    let (overrides, charm_records) =
-        project_overrides(&tables, bases, descriptions.csd_document(), &policy)?;
+    let overrides = project_overrides(&tables, bases, descriptions.csd_document(), &policy)?;
 
     let document = json!({
         "_meta": {
@@ -119,15 +111,6 @@ pub(in crate::ordinary_facts) fn convert(
     let bytes = reader::json_bytes(&document)?;
     Ok(Converted {
         overlay: BTreeMap::from([("base_item_overrides.json".into(), bytes)]),
-        policy_bytes: pinned.bytes,
-        protected_parents: vec![pinned.parent],
-        receipt: json!({
-            "policy_sha256": policy_sha256,
-            "descriptions_sha256": descriptions.descriptions_sha256(),
-            "override_count": overrides.len(),
-            "charm_buffs": charm_records,
-            "statement": policy.statement,
-        }),
     })
 }
 
@@ -136,8 +119,8 @@ fn project_overrides(
     bases: &[BaseItemDef],
     csd_document: &Value,
     policy: &Policy,
-) -> Result<(Vec<BaseItemOverrideEntry>, Vec<Value>), String> {
-    let (charm_buffs, charm_records) = project_charm_buffs(tables, csd_document)?;
+) -> Result<Vec<BaseItemOverrideEntry>, String> {
+    let charm_buffs = project_charm_buffs(tables, csd_document)?;
 
     let mut by_name: BTreeMap<&str, Vec<&BaseItemDef>> = BTreeMap::new();
     for base in bases {
@@ -176,16 +159,15 @@ fn project_overrides(
             req_int: None,
         });
     }
-    Ok((overrides, charm_records))
+    Ok(overrides)
 }
 
 fn project_charm_buffs(
     tables: &Tables<'_>,
     csd_document: &Value,
-) -> Result<(CharmBuffsById, Vec<Value>), String> {
+) -> Result<CharmBuffsById, String> {
     let renderer = Renderer::global(csd_document)?;
     let mut buffs = BTreeMap::new();
-    let mut records = Vec::new();
 
     for row_idx in 0..tables.len("Flasks") {
         let flask = tables.row("Flasks", row_idx)?;
@@ -207,7 +189,6 @@ fn project_charm_buffs(
         }
 
         let mut lines = Vec::new();
-        let mut buff_ids = Vec::new();
         for (pos, ub_ref) in utility_buffs.iter().enumerate() {
             let ub_idx = req_index(ub_ref, &format!("Flasks/{row_idx}.UtilityBuff[{pos}]"))?;
             let ub = tables.row("UtilityFlaskBuffs", ub_idx)?;
@@ -269,24 +250,16 @@ fn project_charm_buffs(
                 ));
             }
             lines.extend(cleaned);
-            buff_ids.push(buff_id.to_owned());
         }
 
-        if buffs.insert(base_id.to_owned(), lines.clone()).is_some() {
+        if buffs.insert(base_id.to_owned(), lines).is_some() {
             return Err(format!(
                 "base_item_overrides: duplicate Flasks charm entry for {base_id}"
             ));
         }
-        records.push(json!({
-            "id": base_id,
-            "name": base_name,
-            "flask_row": row_idx,
-            "buff_ids": buff_ids,
-            "charm_buff": lines,
-        }));
     }
 
-    Ok((buffs, records))
+    Ok(buffs)
 }
 
 fn resolve_group_charm_buff(
@@ -437,10 +410,9 @@ mod tests {
 
     fn synthetic_facts(docs: BTreeMap<String, Value>) -> VerifiedFacts {
         VerifiedFacts {
-            root: PathBuf::new(),
+            root: std::path::PathBuf::new(),
             manifest: json!({}),
             manifest_bytes: Vec::new(),
-            bytes: BTreeMap::new(),
             documents: docs,
         }
     }
@@ -639,7 +611,7 @@ mod tests {
             sample_base("Metadata/Items/Rings/RubyRing", "Ruby Ring", "Ring", None),
         ];
 
-        let (overrides, _) =
+        let overrides =
             project_overrides(&tables, &bases, &sample_csd(), &sample_policy()).unwrap();
         let by_name: BTreeMap<_, _> = overrides.iter().map(|e| (e.name.as_str(), e)).collect();
 

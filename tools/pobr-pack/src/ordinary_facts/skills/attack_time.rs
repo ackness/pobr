@@ -19,11 +19,6 @@ const NAMED_FIELDS: [&str; 3] = [
 ];
 const ANONYMOUS_FIELD: &str = "Unknown6";
 
-pub(super) struct AddedAttackTimes<'a> {
-    pub field: &'static str,
-    pub values: BTreeMap<&'a str, i32>,
-}
-
 fn parse_major_version(patch: &str) -> Result<u32, String> {
     let mut parts = patch.split('.');
     let major = parts
@@ -155,7 +150,7 @@ fn resolve_column(input: &VerifiedFacts) -> Result<Option<&'static str>, String>
 pub(super) fn read<'a>(
     input: &VerifiedFacts,
     tables: &Tables<'a>,
-) -> Result<Option<AddedAttackTimes<'a>>, String> {
+) -> Result<Option<BTreeMap<&'a str, i32>>, String> {
     let Some(field) = resolve_column(input)? else {
         return Ok(None);
     };
@@ -204,10 +199,7 @@ pub(super) fn read<'a>(
         }
     }
     times.retain(|_, value| *value > 0);
-    Ok(Some(AddedAttackTimes {
-        field,
-        values: times,
-    }))
+    Ok(Some(times))
 }
 
 #[cfg(test)]
@@ -311,7 +303,6 @@ mod tests {
                 .into_iter()
                 .map(|(name, doc)| (format!("tables/{name}.json"), doc))
                 .collect(),
-            bytes: BTreeMap::new(),
         }
     }
 
@@ -388,9 +379,9 @@ mod tests {
             &[TABLE, "GrantedEffects", "ActiveSkills", "ActiveSkillType"],
         )
         .unwrap();
+        assert_eq!(resolve_column(&named), Ok(Some("AddedAttackTime")));
         let parsed = read(&named, &tables).unwrap().expect("named column");
-        assert_eq!(parsed.field, "AddedAttackTime");
-        assert_eq!(parsed.values.get("ExampleAttack"), Some(&650));
+        assert_eq!(parsed.get("ExampleAttack"), Some(&650));
     }
 
     #[test]
@@ -427,7 +418,7 @@ mod tests {
             )
             .unwrap();
             read(input, &tables)
-                .map(|times| times.map(|times| times.values.values().copied().collect::<Vec<_>>()))
+                .map(|times| times.map(|times| times.values().copied().collect::<Vec<_>>()))
         };
         assert_eq!(run(&facts([700, 700])), Ok(Some(vec![700])));
         assert_eq!(run(&facts([0, 0])), Ok(Some(vec![])));

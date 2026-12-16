@@ -20,7 +20,7 @@ pub(super) struct Policy {
     skill_list: SkillList,
     pub prepared_fields: prepared::Policy,
     pub entries: Vec<CuratedActor>,
-    pub statement: String,
+    statement: String,
 }
 
 #[derive(Deserialize)]
@@ -115,7 +115,7 @@ struct CatalogSpec {
 }
 
 impl Policy {
-    pub fn owned_fields(&self) -> Vec<&'static str> {
+    fn owned_fields(&self) -> Vec<&'static str> {
         let mut fields = OWNED_FIELDS.to_vec();
         fields.push("skill_list");
         fields.extend(prepared::FIELDS);

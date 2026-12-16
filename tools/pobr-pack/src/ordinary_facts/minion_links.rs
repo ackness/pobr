@@ -6,7 +6,7 @@
 mod policy;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pobr_data::catalog::actors::{GrantedEffectMinionsDef, MinionsDef};
 use serde_json::{Value, json};
@@ -22,15 +22,8 @@ const SCHEMA: &str = schema_id::GRANTED_EFFECT_MINIONS;
 const GENERATOR: &str = "pobr-pack granted-effect-minions";
 const OWNED: &str = "ignore_minion_types";
 
-#[expect(
-    dead_code,
-    reason = "domain receipt and sidecar provenance retained from adapter converter"
-)]
 pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
-    pub policy_bytes: Vec<u8>,
-    pub protected_parents: [PathBuf; 1],
-    pub receipt: Value,
 }
 
 pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
@@ -71,7 +64,7 @@ pub(super) fn convert(
         )?;
     }
 
-    let mut effects: BTreeMap<String, (usize, bool)> = BTreeMap::new();
+    let mut effects: BTreeMap<String, bool> = BTreeMap::new();
     for row in 0..tables.len("GrantedEffects") {
         let values = tables.row("GrantedEffects", row)?;
         let id = values["Id"]
@@ -80,15 +73,14 @@ pub(super) fn convert(
         let ignore = values["IgnoreMinionTypes"]
             .as_bool()
             .ok_or_else(|| format!("GrantedEffects/{row}.IgnoreMinionTypes: bool required"))?;
-        effects.insert(id.to_owned(), (row, ignore));
+        effects.insert(id.to_owned(), ignore);
     }
 
     let mut entries = Vec::new();
     let mut emitted_ids = BTreeSet::new();
-    let mut reference_count = 0_usize;
 
     for link in &policy.entries {
-        let &(_, ignore) = effects.get(&link.effect_id).ok_or_else(|| {
+        let &ignore = effects.get(&link.effect_id).ok_or_else(|| {
             format!(
                 "minion-links: curated effect_id {:?} missing from target GrantedEffects",
                 link.effect_id
@@ -105,7 +97,6 @@ pub(super) fn convert(
                         link.effect_id
                     ));
                 }
-                reference_count += 1;
             }
         }
         let mut object = serde_json::Map::new();
@@ -129,14 +120,12 @@ pub(super) fn convert(
         entries.push(Value::Object(object));
     }
 
-    let mut target_ignore_only_count = 0_usize;
-    for (id, &(_, ignore)) in &effects {
+    for (id, &ignore) in &effects {
         if ignore && !emitted_ids.contains(id) {
             entries.push(json!({
                 "effect_id": id,
                 OWNED: true,
             }));
-            target_ignore_only_count += 1;
         }
     }
 
@@ -156,23 +145,8 @@ pub(super) fn convert(
     let _: GrantedEffectMinionsDef = serde_json::from_value(document.clone())
         .map_err(|e| format!("converted minion-links DTO: {e}"))?;
 
-    let receipt = json!({
-        "entries": entries.len(),
-        "curated_links": policy.entries.len(),
-        "target_ignore_only_entries": target_ignore_only_count,
-        "reference_occurrences": reference_count,
-        "policy_sha256": policy_sha256,
-        "minions_sha256": sha256_hex(minions_bytes),
-        "facts_manifest_sha256": sha256_hex(&input.manifest_bytes),
-        "source_identity": input.manifest["source_identity"],
-        "statement": policy.statement,
-    });
-
     Ok(Converted {
         overlay: BTreeMap::from([(FILE.into(), super::pretty_bytes(&document)?)]),
-        policy_bytes: pinned_policy.bytes,
-        protected_parents: [pinned_policy.parent],
-        receipt,
     })
 }
 
@@ -206,10 +180,9 @@ mod tests {
             "validation": {"rows": 3, "warnings": [], "schema_row_bytes": 1, "actual_row_bytes": 1}
         });
         VerifiedFacts {
-            root: PathBuf::new(),
+            root: std::path::PathBuf::new(),
             manifest: json!({"source_identity": {"game": "poe2"}}),
             manifest_bytes: b"{}".to_vec(),
-            bytes: BTreeMap::new(),
             documents: BTreeMap::from([("tables/GrantedEffects.json".into(), doc)]),
         }
     }

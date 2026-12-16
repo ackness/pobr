@@ -1,7 +1,7 @@
 //! Target socketable membership, restrictions and complete stat packets.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pobr_data::catalog::item_overlay::{RuneDef, RuneSlotDef};
 use serde::Deserialize;
@@ -65,15 +65,8 @@ struct CompoundZero {
     member: String,
     descriptor_sha256: String,
 }
-#[expect(
-    dead_code,
-    reason = "domain receipt and sidecar provenance retained from adapter converter"
-)]
 pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
-    pub policy_bytes: Vec<u8>,
-    pub protected_parents: Vec<PathBuf>,
-    pub receipt: Value,
 }
 
 fn parse_and_validate_policy(doc: Value) -> Result<Policy, String> {
@@ -100,41 +93,19 @@ pub(super) fn convert_with_descriptions(
     let policy_input = read_json(policy_path, "socketable policy")?;
     let policy_sha256 = sha256_hex(&policy_input.bytes);
     let policy = parse_and_validate_policy(policy_input.document)?;
-    let csd = &loaded.csd;
-    let manifest = &loaded.manifest;
-    let descriptions_sha256 = &loaded.descriptions_sha256;
-    let descriptions_manifest_sha256 = &loaded.descriptions_manifest_sha256;
-    if csd.document["format"] != "repoe-native-description-branches/v1" {
+    let csd_doc = loaded.csd_document();
+    if csd_doc["format"] != "repoe-native-description-branches/v1" {
         return Err("socketable description format mismatch".into());
     }
     let tables = Tables::selected(input, &TABLES)?;
     check_columns(input)?;
-    let renderer = Renderer::global(&csd.document)?;
-    let Projected {
-        runes,
-        records,
-        excluded,
-        aliases,
-    } = project(&tables, &policy, &renderer, coverage)?;
-    let receipt = json!({"records":records,"excluded":excluded,"import_aliases":aliases,
-        "target_fields":"membership, name, type, level, flags, limit, full ordered stat packets; global CSD rendered as a whole socketable without compat_seed",
-        "policy_sha256":policy_sha256,
-        "statement":policy.statement,
-        "descriptions":{"sha256":descriptions_sha256,"manifest_sha256":descriptions_manifest_sha256,
-            "source_identity":manifest.document["source_identity"]},
-        "unconsumed":"SoulCores TierHigher/Description/ExtraDescription/Flag0/CanSocketInMartialArtistSlots; category Unknown0 and limit Text/Flag0 are retained in source, not new runtime laws. Display rank/stat_order are absent for target-rendered text; source packet order is retained."});
+    let renderer = Renderer::global(csd_doc)?;
+    let runes = project(&tables, &policy, &renderer, coverage)?;
     let document = json!({"_meta":{"generator":"pobr-pack ordinary socketables",
         "facts_manifest_sha256":sha256_hex(&input.manifest_bytes),"source_identity":input.manifest["source_identity"],
         "policy_sha256":policy_sha256},"runes":runes});
     Ok(Converted {
         overlay: BTreeMap::from([("runes.json".into(), super::pretty_bytes(&document)?)]),
-        policy_bytes: policy_input.bytes,
-        protected_parents: vec![
-            policy_input.parent,
-            csd.parent.clone(),
-            manifest.parent.clone(),
-        ],
-        receipt,
     })
 }
 
@@ -272,19 +243,12 @@ fn check_columns(input: &VerifiedFacts) -> Result<(), String> {
     Ok(())
 }
 
-struct Projected {
-    runes: Vec<RuneDef>,
-    records: Vec<Value>,
-    excluded: Vec<Value>,
-    aliases: Vec<Value>,
-}
-
 fn project(
     tables: &Tables<'_>,
     policy: &Policy,
     renderer: &Renderer<'_>,
     coverage: &mut Coverage,
-) -> Result<Projected, String> {
+) -> Result<Vec<RuneDef>, String> {
     let mut effects = BTreeMap::<usize, Vec<(usize, Value)>>::new();
     for row in 0..tables.len("SoulCoreStats") {
         let raw = tables.row("SoulCoreStats", row)?;
@@ -324,9 +288,6 @@ fn project(
             .push((row, json!({"category":id,"normal":normal,"bonded":bonded})));
     }
     let mut result = Vec::new();
-    let mut records = Vec::new();
-    let mut excluded = Vec::new();
-    let mut aliases = Vec::new();
     let mut alias_runes = Vec::new();
     let mut alias_ids = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -347,12 +308,10 @@ fn project(
         }
         let packets = effects.get(&source_row).cloned().unwrap_or_default();
         let fact_packets: Vec<_> = packets.iter().map(|(_, p)| p.clone()).collect();
-        let effects_hash = hash(&json!(fact_packets))?;
         if let Some(expected) = policy.excluded.get(&id) {
             let actual = hash(&json!({"core":raw,"effects":fact_packets,"name":name}))?;
             if actual == *expected {
                 exclusions_used.insert(id.clone());
-                excluded.push(json!({"id":id,"source_row":source_row,"name":name,"reason":"explicit unused source entry","sha256":expected}));
                 continue;
             }
             coverage.decide(
@@ -364,7 +323,6 @@ fn project(
                 )
                 .observed("sha256", actual),
             )?;
-            excluded.push(json!({"id":id,"source_row":source_row,"name":name,"reason":"excluded socketable changed","sha256":expected}));
             continue;
         }
         if packets.is_empty() {
@@ -413,7 +371,6 @@ fn project(
             stat_order: vec![],
         };
         let mut slots = BTreeMap::<String, RuneSlotDef>::new();
-        let mut selected = Vec::new();
         let mut failed = Vec::new();
         let compound_zero = policy.normal_compound_zeroes.get(&id);
         let unrendered_rules = policy.unrendered_stats.get(&id).map(Vec::as_slice);
@@ -442,7 +399,6 @@ fn project(
                 let raw_values: Vec<(String, i64)> =
                     serde_json::from_value(p[key].clone()).map_err(|e| e.to_string())?;
                 let mut values = Vec::with_capacity(raw_values.len());
-                let mut omitted = Vec::new();
                 for (stat, val) in raw_values {
                     let matched_rule = unrendered_rules.and_then(|rules| {
                         rules.iter().enumerate().find(|(_, r)| {
@@ -459,20 +415,11 @@ fn project(
                             ));
                         }
                         unused_unrendered.remove(&(id.clone(), rule_idx));
-                        omitted.push(json!({"stat": stat, "value": val}));
                     } else {
                         values.push((stat, val));
                     }
                 }
                 if values.is_empty() {
-                    if !omitted.is_empty() {
-                        selected.push(json!({
-                            "source_row": row,
-                            "packet": key,
-                            "prefix": prefix,
-                            "omitted_unrendered_stats": omitted,
-                        }));
-                    }
                     continue;
                 }
                 let completion =
@@ -492,19 +439,10 @@ fn project(
                     renderer.render(&values)
                 };
                 match rendered {
-                    Ok((text, evidence)) => {
+                    Ok((text, _)) => {
                         lines.extend(text.into_iter().map(|line| {
                             format!("{prefix}{}", pobr_data::text::strip_display_markup(&line))
                         }));
-                        let mut selection = json!({"source_row":row,"packet":key,"prefix":prefix,"evidence":evidence});
-                        if let Some(rule) = completion {
-                            selection["completed_compound_stat"] =
-                                json!({"id":rule.member,"value":0});
-                        }
-                        if !omitted.is_empty() {
-                            selection["omitted_unrendered_stats"] = json!(omitted);
-                        }
-                        selected.push(selection);
                     }
                     Err(error) => failed.push(json!({"source_row":row,"packet":key,"error":error})),
                 }
@@ -523,6 +461,7 @@ fn project(
                     "unrenderable socketable with compound binding {id}: {failed:?}"
                 ));
             }
+            let effects_hash = hash(&json!(fact_packets))?;
             coverage.decide(
                 Issue::new(
                     "unrenderable-socketable",
@@ -536,15 +475,12 @@ fn project(
             )?;
             continue;
         }
-        records.push(json!({"id":id,"source_row":source_row,"name":name,"mode":"target-csd",
-            "effects_sha256":effects_hash,"packets":packets,"selected_descriptions":selected,"unrenderable":failed}));
         if let Some(alias_names) = policy.import_aliases.get(&id) {
             alias_ids.insert(id.clone());
             if alias_names.is_empty() || alias_names.iter().any(|a| a.trim().is_empty()) {
                 return Err("empty socketable import aliases".into());
             }
             for alias in alias_names {
-                aliases.push(json!({"id":id,"canonical_name":name,"historical_name":alias}));
                 alias_runes.push(RuneDef {
                     name: alias.clone(),
                     slots: slots.clone(),
@@ -623,12 +559,7 @@ fn project(
         result.push(alias);
     }
     result.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(Projected {
-        runes: result,
-        records,
-        excluded,
-        aliases,
-    })
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -775,10 +706,9 @@ mod tests {
             ),
         ]);
         VerifiedFacts {
-            root: PathBuf::new(),
+            root: std::path::PathBuf::new(),
             manifest: json!({}),
             manifest_bytes: Vec::new(),
-            bytes: BTreeMap::new(),
             documents: docs,
         }
     }
@@ -896,12 +826,8 @@ mod tests {
         let csd = sample_csd(false);
         let renderer = Renderer::global(&csd).unwrap();
         let mut coverage = Coverage::new(AdapterMode::Strict, "socketables");
-        let projected = project(&tables, &sample_policy(), &renderer, &mut coverage).unwrap();
-        let by_name: BTreeMap<_, _> = projected
-            .runes
-            .iter()
-            .map(|r| (r.name.as_str(), r))
-            .collect();
+        let runes = project(&tables, &sample_policy(), &renderer, &mut coverage).unwrap();
+        let by_name: BTreeMap<_, _> = runes.iter().map(|r| (r.name.as_str(), r)).collect();
 
         assert_eq!(
             by_name["Fox Idol"].slots["body armour"].lines,
@@ -925,8 +851,7 @@ mod tests {
         let renderer = Renderer::global(&csd).unwrap();
         let mut coverage = Coverage::new(AdapterMode::Strict, "socketables");
         let err = project(&tables, &sample_policy(), &renderer, &mut coverage)
-            .err()
-            .expect("must reject when CSD now renders stat");
+            .expect_err("must reject when CSD now renders stat");
         assert!(
             err.contains("now has a CSD description"),
             "unexpected error: {err}"
@@ -976,8 +901,7 @@ mod tests {
         // Strict mode must fail closed instead of silently graduating the changed entry.
         let mut strict = Coverage::new(AdapterMode::Strict, "socketables");
         let err = project(&tables, &policy, &renderer, &mut strict)
-            .err()
-            .expect("strict mode must reject changed excluded socketable");
+            .expect_err("strict mode must reject changed excluded socketable");
         assert!(
             err.contains("excluded socketable changed"),
             "unexpected error: {err}"
@@ -985,17 +909,13 @@ mod tests {
 
         // Forward mode quarantines the socketable and makes unused-socketable-exclusion reachable.
         let mut forward = Coverage::new(AdapterMode::Forward, "socketables");
-        let projected = project(&tables, &policy, &renderer, &mut forward).unwrap();
+        let runes = project(&tables, &policy, &renderer, &mut forward).unwrap();
         assert!(
-            !projected
-                .runes
-                .iter()
-                .any(|r| r.name == "Legacy of Mjölner"),
+            !runes.iter().any(|r| r.name == "Legacy of Mjölner"),
             "changed excluded socketable must not be emitted into runes.json"
         );
-        let mut receipt = json!({});
-        forward.finish(&mut receipt).unwrap();
-        let kinds: Vec<&str> = receipt["coverage"]["issues"]
+        let summary = forward.summary();
+        let kinds: Vec<&str> = summary["issues"]
             .as_array()
             .unwrap()
             .iter()
@@ -1036,14 +956,9 @@ mod tests {
             .insert("Metadata/Items/SoulCores/RuneMjolner".into(), expected);
 
         let mut strict = Coverage::new(AdapterMode::Strict, "socketables");
-        let projected = project(&tables, &policy, &renderer, &mut strict).unwrap();
-        assert!(
-            !projected
-                .runes
-                .iter()
-                .any(|r| r.name == "Legacy of Mjölner")
-        );
-        assert_eq!(projected.excluded.len(), 1);
+        let runes = project(&tables, &policy, &renderer, &mut strict).unwrap();
+        assert!(!runes.iter().any(|r| r.name == "Legacy of Mjölner"));
+        assert_eq!(strict.issue_count(), 0);
     }
 
     #[test]

@@ -16,12 +16,7 @@ const TABLES: [&str; 9] = [
     "UniqueMagesLegacy",
 ];
 
-pub(super) struct Lookups {
-    pub values: LookupValues,
-    pub receipt: Value,
-}
-
-pub(super) fn read(input: &selected::Input) -> Result<Lookups, String> {
+pub(super) fn read(input: &selected::Input) -> Result<LookupValues, String> {
     let tables = input.tables(&TABLES)?;
     for (table, field, kind, array, reference) in [
         ("BaseItemTypes", "Name", "string", false, None),
@@ -63,7 +58,6 @@ pub(super) fn read(input: &selected::Input) -> Result<Lookups, String> {
         )?;
     }
     let mut values = LookupValues::new();
-    let mut records = Vec::new();
     for (handler, table, field, start, key_field) in [
         ("mod_value_to_item_class", "ItemClasses", "Name", 0, None),
         (
@@ -115,20 +109,14 @@ pub(super) fn read(input: &selected::Input) -> Result<Lookups, String> {
             if mapping.insert(key, label.clone()).is_some() {
                 return Err(format!("duplicate {handler} lookup key {key}"));
             }
-            let mut keys = vec![key];
             if handler == "passive_hash" && key >= 32768 {
                 let signed = key
                     .checked_sub(65536)
                     .ok_or("signed passive hash overflow")?;
-                if mapping.insert(signed, label.clone()).is_some() {
+                if mapping.insert(signed, label).is_some() {
                     return Err("duplicate signed passive hash".into());
                 }
-                keys.push(signed);
             }
-            records.push(
-                json!({"handler":handler,"table":table,"row":row,"keys":keys,"raw_literal":raw_label,"literal":label,
-                "source_row_sha256":sha256_hex(&reader::json_bytes(raw)?)}),
-            );
         }
         values.insert(handler.into(), mapping);
     }
@@ -139,7 +127,6 @@ pub(super) fn read(input: &selected::Input) -> Result<Lookups, String> {
             .as_i64()
             .ok_or("invalid specific-skill Index")?;
         let mut labels = Vec::new();
-        let mut joins = Vec::new();
         for reference in raw["SkillGems"]
             .as_array()
             .ok_or("invalid specific-skill array")?
@@ -151,23 +138,15 @@ pub(super) fn read(input: &selected::Input) -> Result<Lookups, String> {
             let skill = tables.row("SkillGems", skill_row)?;
             let label = resolve(&tables, "BaseItemTypes", &skill["BaseItemType"], "Name")?;
             labels.push(label);
-            joins.push(json!({"skill_row":skill_row,"base_item_row":skill["BaseItemType"]}));
         }
         let raw_label = labels.join(" and ");
         let label = pobr_data::text::strip_display_markup(&raw_label);
-        if skills.insert(key, label.clone()).is_some() {
+        if skills.insert(key, label).is_some() {
             return Err("duplicate specific-skill Index".into());
         }
-        records.push(json!({"handler":"specific_skill","table":"SkillGemsForUniqueStat","row":row,
-            "keys":[key],"raw_literal":raw_label,"literal":label,"joins":joins,"source_row_sha256":sha256_hex(&reader::json_bytes(raw)?)}));
     }
     values.insert("specific_skill".into(), skills);
-    Ok(Lookups {
-        receipt: json!({"manifest_sha256":sha256_hex(&input.manifest_bytes),"manifest":input.manifest,
-        "records":records,"values_sha256":sha256_hex(&reader::json_bytes(&serde_json::to_value(&values).map_err(|e|e.to_string())?)?),
-        "policy":"Pinned PyPoE66d1 PoE2 relational formatter keys/fields; complete source key-to-literal maps. Empty/unknown literals reject rendering; no PoE1-only handler is inferred."}),
-        values,
-    })
+    Ok(values)
 }
 
 #[cfg(test)]
@@ -242,12 +221,12 @@ mod tests {
             manifest_bytes,
             documents,
         };
-        let lookups = read(&input).unwrap();
-        assert_eq!(lookups.values["passive_hash"][&-32768], "Signed passive");
-        assert_eq!(lookups.values["passive_hash"][&32768], "Signed passive");
-        assert_eq!(lookups.values["specific_skill"][&7], "Flame and Frost");
-        assert_eq!(lookups.values["passive_keystone_index"][&1], "Bond");
-        assert!(!lookups.values["passive_keystone_index"].contains_key(&0));
+        let values = read(&input).unwrap();
+        assert_eq!(values["passive_hash"][&-32768], "Signed passive");
+        assert_eq!(values["passive_hash"][&32768], "Signed passive");
+        assert_eq!(values["specific_skill"][&7], "Flame and Frost");
+        assert_eq!(values["passive_keystone_index"][&1], "Bond");
+        assert!(!values["passive_keystone_index"].contains_key(&0));
         source["BaseItemTypes"]["rows"][0]["values"]["Name"] = json!("Changed");
         let mut changed = input;
         changed.documents.insert(
@@ -255,11 +234,8 @@ mod tests {
             source["BaseItemTypes"].clone(),
         );
         let after = read(&changed).unwrap();
-        assert_eq!(after.values["specific_skill"][&7], "Changed and Frost");
-        assert_ne!(
-            lookups.receipt["values_sha256"],
-            after.receipt["values_sha256"]
-        );
+        assert_eq!(after["specific_skill"][&7], "Changed and Frost");
+        assert_ne!(values, after);
         changed.documents.get_mut("tables/SkillGems.json").unwrap()["rows"][0]["values"]["BaseItemType"] =
             json!(99);
         assert!(

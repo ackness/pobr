@@ -1,7 +1,6 @@
 //! Authenticated physical skill facts through the existing ordinary converters.
 
 mod attack_time;
-mod receipt;
 mod validation;
 
 use std::collections::BTreeMap;
@@ -35,20 +34,13 @@ pub(super) const TABLES: [&str; 18] = [
 
 pub(super) struct Converted {
     pub base: BTreeMap<String, Vec<u8>>,
-    pub receipt: Value,
 }
 
-pub(super) fn convert(
-    input: &VerifiedFacts,
-    _coverage: &mut Coverage,
-) -> Result<Converted, String> {
-    let source = validation::PhysicalSkills::checked_with_coverage(input, _coverage)?;
+pub(super) fn convert(input: &VerifiedFacts, coverage: &mut Coverage) -> Result<Converted, String> {
+    let source = validation::PhysicalSkills::checked_with_coverage(input, coverage)?;
     let mut bundle = skills::adapt_skills_from(&source)?;
     let added_attack_times = attack_time::read(input, &source.tables)?;
-    let sets = skills::adapt_stat_sets_from(
-        &source,
-        added_attack_times.as_ref().map(|added| &added.values),
-    )?;
+    let sets = skills::adapt_stat_sets_from(&source, added_attack_times.as_ref())?;
     let costs = skills::adapt_cost_types_from(&source)?;
 
     let mut item_class_ids = Vec::with_capacity(source.tables.len("ItemClasses"));
@@ -137,13 +129,6 @@ pub(super) fn convert(
             })?;
     }
     let types = active_skill_types(&source.tables)?;
-    let receipt = receipt::build(
-        input,
-        &source,
-        &bundle,
-        &sets.sets,
-        added_attack_times.as_ref().map(|added| added.field),
-    )?;
     let base = BTreeMap::from([
         ("skill_gems.json".into(), super::pretty_bytes(&bundle.gems)?),
         (
@@ -164,7 +149,7 @@ pub(super) fn convert(
             super::pretty_bytes(&types)?,
         ),
     ]);
-    Ok(Converted { base, receipt })
+    Ok(Converted { base })
 }
 
 /// Every `ActiveSkillType` row in row order: its `Id` and 1-based index

@@ -65,8 +65,7 @@ struct RawGrantedEffectPerLevel {
     stored_uses: Option<i64>,
 }
 
-/// Adapts `GrantedEffectsPerLevel` into `granted_effect_id -> ascending level
-/// array` (returns `(lookup, raw row total)`).
+/// Adapts `GrantedEffectsPerLevel` into `granted_effect_id -> ascending level array`.
 ///
 /// `crit_by_effect`: a crit-chance lookup read directly from the stat-set
 /// table (effect id -> gem level -> crit percentage points), produced by
@@ -76,9 +75,8 @@ pub(super) fn adapt_levels(
     en: &(impl super::SkillTables + ?Sized),
     effect_id_by_index: &[String],
     crit_by_effect: &BTreeMap<String, BTreeMap<u32, f64>>,
-) -> Result<(BTreeMap<String, Vec<SkillLevelDef>>, usize), String> {
+) -> Result<BTreeMap<String, Vec<SkillLevelDef>>, String> {
     let raw_levels = en.read_table::<RawGrantedEffectPerLevel>("GrantedEffectsPerLevel")?;
-    let level_rows_total = raw_levels.len();
     let mut levels: BTreeMap<String, Vec<SkillLevelDef>> = BTreeMap::new();
     for raw in raw_levels {
         let Some(level) = raw.level.filter(|&l| l > 0).map(|l| l as u32) else {
@@ -129,7 +127,7 @@ pub(super) fn adapt_levels(
     for rows in levels.values_mut() {
         rows.sort_by_key(|r| r.level);
     }
-    Ok((levels, level_rows_total))
+    Ok(levels)
 }
 
 #[cfg(test)]
