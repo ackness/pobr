@@ -40,6 +40,10 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
         include_str!("config_options/combo_config_options.json"),
     ),
     (
+        "event_trigger_config_options.json",
+        include_str!("config_options/event_trigger_config_options.json"),
+    ),
+    (
         "energy_config_options.json",
         include_str!("config_options/energy_config_options.json"),
     ),

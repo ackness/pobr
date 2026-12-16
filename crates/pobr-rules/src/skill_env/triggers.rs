@@ -106,6 +106,8 @@ pub struct TriggerCtx<'a, S: TriggerSubCalc> {
     pub energy_triggers: bool,
     /// Externally triggered grants have no rate without an event source.
     pub require_trigger_events: bool,
+    /// Optional per-skill frequencies from the resolved configuration catalog.
+    pub event_input: &'a dyn Fn(&str) -> Option<f64>,
     /// Recognized trigger mechanics that cannot supply a rate for this skill.
     pub limits: &'a mut Vec<String>,
 }
@@ -156,22 +158,47 @@ pub fn trigger_modifiers<S: TriggerSubCalc>(
     // Keep the cooldown ceiling and the individual hit (or Shade).
     if ctx.require_trigger_events {
         let event = match main_skill_id {
-            "TriggeredMoltenShowerPlayer" => Some("hits with the granting weapon"),
-            "TriggeredMoonbeamFromPowerChargePlayer" => Some("Power Charges spent on hit"),
-            "TriggeredBloodNovaFromLifeFlaskPlayer" => Some("Life Flask uses"),
-            "CurtainCallPlayer" => Some("Mark activations"),
-            "TriggeredMountainsWakePlayer" => Some("Crushing Pressure spent while moving"),
-            "ReleaseDartsPlayer" => Some("Hazard detonations"),
+            "TriggeredMoltenShowerPlayer" => Some((
+                "MoltenShowerRate",
+                "successful triggers from hits with the granting weapon",
+            )),
+            "TriggeredMoonbeamFromPowerChargePlayer" => {
+                Some(("MoonbeamsRate", "Power Charges spent on hit"))
+            }
+            "TriggeredBloodNovaFromLifeFlaskPlayer" => Some(("BloodNovaRate", "Life Flask uses")),
+            "CurtainCallPlayer" => Some(("CurtainCallRate", "Mark activations")),
+            "TriggeredMountainsWakePlayer" => {
+                Some(("MountainsWakeRate", "Crushing Pressure spent while moving"))
+            }
+            "ReleaseDartsPlayer" => Some(("DartTrapsRate", "Hazard detonations")),
             _ => None,
         };
-        if let Some(event) = event {
-            let reason = format!("{main_skill_id}: frequency of {event} is not modelled");
+        if let Some((input, event)) = event {
             let mut mods = trigger_cooldown_modifiers(main_skill);
             mods.push(mk_trigger_flag(
-                pobr_calc::calc::trigger::EVENT_RATE_UNMODELLED,
-                &reason,
+                pobr_calc::calc::trigger::EXTERNAL_EVENT,
+                event,
             ));
-            ctx.limits.push(reason);
+            if let Some(rate) = (ctx.event_input)(input) {
+                mods.push(mk_trigger_mod("TriggerSourceRate", rate, event));
+            } else if main_skill_id == "TriggeredMountainsWakePlayer"
+                && let Some(percent) = (ctx.event_input)("MountainsWakeMovingPercent")
+            {
+                mods.push(mk_trigger_mod(
+                    "PressureMovingFraction",
+                    percent.min(100.0) / 100.0,
+                    event,
+                ));
+            } else {
+                let hint = if main_skill_id == "TriggeredMountainsWakePlayer" {
+                    "set moving time (%) or triggers per second in Configuration"
+                } else {
+                    "set triggers per second in Configuration"
+                };
+                ctx.limits.push(format!(
+                    "{main_skill_id}: missing frequency of {event}, {hint}"
+                ));
+            }
             return mods;
         }
     }

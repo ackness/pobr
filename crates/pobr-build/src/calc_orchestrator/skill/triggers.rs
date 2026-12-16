@@ -177,6 +177,7 @@ pub(in crate::calc_orchestrator) fn trigger_modifiers(
     context: &mut CalculationContext,
     scope: SelectionScope<'_>,
     options: &DataOrchestratorOptions,
+    config: &crate::build_config::BuildConfig,
     main_skill: &ResolvedSkillLevel,
     group: &SocketGroup,
     main_skill_id: &str,
@@ -209,6 +210,13 @@ pub(in crate::calc_orchestrator) fn trigger_modifiers(
         class_name: &build.character.class_name,
         energy_triggers: options.energy_triggers,
         require_trigger_events: options.require_trigger_events,
+        event_input: &|key| {
+            config
+                .multipliers
+                .get(key)
+                .copied()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+        },
         limits: &mut limits,
     };
     let mods = pobr_rules::skill_env::trigger_modifiers(

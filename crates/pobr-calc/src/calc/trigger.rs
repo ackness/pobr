@@ -36,6 +36,9 @@ use super::round;
 /// A hit exists, but the external events required to trigger it have no rate model.
 pub const EVENT_RATE_UNMODELLED: &str = "EventTriggerRateUnmodelled";
 
+/// A granted skill whose use rate comes exclusively from external events.
+pub const EXTERNAL_EVENT: &str = "ExternalEventTrigger";
+
 // §1  Server-tick utilities & cooldown-gated basics
 
 /// Server tick rate (actions/s), `1 / tick_seconds ≈ 30.3`.

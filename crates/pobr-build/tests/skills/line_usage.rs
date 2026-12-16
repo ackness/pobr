@@ -2749,12 +2749,22 @@ fn unobserved_events_keep_their_text_and_are_never_no_effect() {
         "When you kill a Rare monster, you gain its Modifiers for 60 seconds",
         "Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds",
         "When stealing Siphons Flask Charges, instead gain a random Abyss Modifier for 20 seconds",
+    ];
+    let configurable = [
         "Trigger Blood Nova when you use a Life Flask",
         "Trigger Curtain Call when your Marks Activate",
         "Spend a Power Charge if able when you Hit an enemy to Trigger Moonbeams",
         "Hits with this Weapon have 6% chance to Trigger Molten Shower per 25 Strength",
         "Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15",
     ];
+    let usage = ledger(data(), &[], &configurable);
+    for text in configurable {
+        let row = line(&usage, "item.amulet.explicit", text);
+        assert!(
+            matches!(row.status, LineStatus::Inactive | LineStatus::Applied),
+            "{row:?}"
+        );
+    }
     let usage = ledger(data(), &[], &events);
     for text in events {
         let row = line(&usage, "item.amulet.explicit", text);
@@ -2770,7 +2780,7 @@ fn unobserved_events_keep_their_text_and_are_never_no_effect() {
     let usage = pobr_build::usage::line_usage(&d, &build, data());
     for (node, index, expected) in [
         (31129, 0, LineStatus::Inactive),
-        (38263, 1, LineStatus::Unmodelled),
+        (38263, 1, LineStatus::Inactive),
         (5660, 0, LineStatus::Inactive),
     ] {
         let raw = &data().passive_nodes[&node].stats[index];

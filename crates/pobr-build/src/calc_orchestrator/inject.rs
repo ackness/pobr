@@ -874,7 +874,13 @@ pub(super) fn inject_main_skill_mods(
         // skill_trigger_rate. Returns empty with no trigger relation, keeping the panel
         // at 0 (backward compatible).
         session.add_modifiers(trigger_modifiers(
-            context, ctx.scope, options, skill, group, skill_id,
+            context,
+            ctx.scope,
+            options,
+            &ctx.resolved_config.config,
+            skill,
+            group,
+            skill_id,
         ));
     }
 

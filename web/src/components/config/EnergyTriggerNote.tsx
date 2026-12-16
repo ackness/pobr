@@ -9,6 +9,10 @@ type Props = { lang: Lang; className?: string } & (
 );
 
 function missingEnergySourceNote(calc: CalculateBuildResponse | null | undefined, lang: Lang): string | null {
+  const id = calc?.main_skill?.skill_id;
+  if (id && calc?.main_minion_index == null && calc?.unsupported_modifiers?.some(text => text.startsWith(`${id}: missing frequency of `))) {
+    return bindT(lang)(id === 'TriggeredMountainsWakePlayer' ? 'config.missingWakeRate' : 'config.missingEventRate');
+  }
   const trigger = calc?.energy_trigger;
   if (!trigger || !trigger.at_own_rate || !trigger.missing_source || calc?.main_minion_index != null) return null;
   return lookup(lang, 'detail', trigger.missing_source) ?? null;

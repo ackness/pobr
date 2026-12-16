@@ -1861,6 +1861,7 @@ pub fn trigger_subcalc_recursion_guards() {
                 &mut child,
                 SelectionMemo::new(&data).scoped_to(&build),
                 &opts,
+                &build.config,
                 &resolved,
                 group,
                 "ElementalStormPlayer"

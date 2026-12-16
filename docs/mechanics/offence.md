@@ -184,9 +184,9 @@ Ice Bite 的 `support_ice_bite_buff_grant_%_added_cold_attack_damage` 虽有历�
 
 ### 需要外部事件的触发技能
 
-`GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。[Blood Nova](https://poe2db.tw/us/Blood_Nova) 的新星形态将消耗的当前生命作为基础物理攻击伤害。按满未保留生命取 `support_blood_nova_%_of_current_life_consumed`，沿用百分比取整规则向上取整，再应用技能伤害倍率。血地面不重复计入击中，未模拟腐化之血、地面伤害或后续生命变化。
+`GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。在配置中按技能填写每秒满足条件的触发次数，受技能冷却和服务器帧限制。熔岩骤雨使用已计入各武器本地触发几率的成功次数，双持时不相加两条几率。月华碎影按每次一道光束击中目标计算。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。[Blood Nova](https://poe2db.tw/us/Blood_Nova) 的新星形态将消耗的当前生命作为基础物理攻击伤害。按满未保留生命取 `support_blood_nova_%_of_current_life_consumed`，沿用百分比取整规则向上取整，再应用技能伤害倍率。血地面不重复计入击中，未模拟腐化之血、地面伤害或后续生命变化。
 
-Mountain's Wake 的 `UniqueMountainsWake1` 在静止时每 250 毫秒获得一层 Crushing Pressure，移动时每 200 毫秒消耗一层。移动且有层数可消耗时每秒最多触发 5 次。构筑没有给出当前层数和移动时长，不能据此计算持续 DPS。间隔规则为 `absent`，导出对照关闭 `require_trigger_events`，沿用技能自身速率。以上没有游戏内实测。
+Mountain's Wake 的 `UniqueMountainsWake1` 在静止时每 250 毫秒获得一层 Crushing Pressure，移动时每 200 毫秒消耗一层。移动且有层数可消耗时每秒最多触发 5 次。设置移动时间占比 $m$ 后，按 $\min(4(1-m), 5m)$ 次/秒估算，假定短时间交替移动与静止，蓄力未因 15 层上限而浪费。长时间静止、爆发或已有实测值时可以直接填写每秒触发次数，此值优先，填 0 也生效。间隔规则为 `absent`，导出对照关闭 `require_trigger_events`，沿用技能自身速率。以上没有游戏内实测。
 
 ### 弩发射榴弹
 

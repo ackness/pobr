@@ -1303,7 +1303,10 @@ fn fill_mechanics(env: &mut Env) {
     // (offence.rs:264-274), matching vendor's Speed convention exactly (bow-shot 1.342 = vendor
     // Speed 1.342 bit-for-bit). When action_rate=0 (a rate-less build), the local fallback chain
     // is kept (backward compatible with pure-single-hit entry points).
-    if env.player.output.action_rate > 0.0 || db.flag(cfg, super::trigger::EVENT_RATE_UNMODELLED) {
+    if env.player.output.action_rate > 0.0
+        || db.flag(cfg, super::trigger::EVENT_RATE_UNMODELLED)
+        || db.flag(cfg, super::trigger::EXTERNAL_EVENT)
+    {
         skill_use_time.effective_rate = env.player.output.action_rate;
     }
     env.player.output.effective_action_rate = skill_use_time.effective_rate;
@@ -2116,6 +2119,12 @@ pub fn skill_dot_terms(env: &Env) -> super::skill_dot::SkillDotTerms {
 fn fill_trigger(env: &mut Env) {
     let db = &env.player.mod_db;
     let cfg = &env.cfg;
+    if db.flag(cfg, super::trigger::EXTERNAL_EVENT) {
+        let rate = external_event_rate(db, cfg);
+        env.player.output.trigger_rate_cap = rate.trigger_rate_cap;
+        env.player.output.skill_trigger_rate = rate.skill_trigger_rate;
+        return;
+    }
 
     let trigger_cd = db.sum_by_name(ModType::Base, cfg, &["TriggerCooldownBase"]);
     let triggered_cd = db.sum_by_name(ModType::Base, cfg, &["TriggeredSkillCooldown"]);
@@ -2239,6 +2248,39 @@ fn fill_trigger(env: &mut Env) {
     if db.flag(cfg, super::trigger::EVENT_RATE_UNMODELLED) {
         env.player.output.skill_trigger_rate = 0.0;
     }
+}
+
+/// GrantedEffectLevels sets the cooldown. The configured frequency counts
+/// successful qualifying events, so the triggered hit's accuracy and weapon
+/// speed must never adjust it. Zero (including an absent rate) stays zero.
+pub(super) fn external_event_rate(db: &ModDb, cfg: &CalcConfig) -> super::trigger::TriggerRate {
+    let base = |name| db.sum_by_name(ModType::Base, cfg, &[name]);
+    let mut result = super::trigger::resolve_trigger_rate(
+        base("TriggerCooldownBase"),
+        base("TriggeredSkillCooldown"),
+        cooldown_recovery_multiplier(db, cfg),
+        0.0,
+        cfg.constants.game().server_tick_seconds,
+    );
+    let interval_cap = base("TriggerRateCapOverride");
+    if interval_cap > 0.0 {
+        result.trigger_rate_cap = interval_cap;
+    }
+    let moving = base("PressureMovingFraction");
+    let source = if moving > 0.0 {
+        // UniqueMountainsWake1: 250 ms stationary per stack, 200 ms moving
+        // per use. Assume short alternating phases with no waste at 15 stacks.
+        (moving * interval_cap).min((1.0 - moving) * base("CrushingPressurePerSecond"))
+    } else {
+        base("TriggerSourceRate")
+    };
+    result.skill_trigger_rate = if result.trigger_rate_cap > 0.0 {
+        source.min(result.trigger_rate_cap)
+    } else {
+        source
+    };
+    result.skill_trigger_rate = round(result.skill_trigger_rate);
+    result
 }
 
 /// The cooldown-recovery-rate multiplier (`CooldownRecovery` INC/MORE folded together):
@@ -2861,6 +2903,10 @@ fn no_trigger_events(env: &Env) -> bool {
     super::dark_effigy::has_no_target(env)
         || env.player.output.effective_action_rate == 0.0
             && (env.player.output.energy_trigger.is_some()
+                || env
+                    .player
+                    .mod_db
+                    .flag(&env.cfg, super::trigger::EXTERNAL_EVENT)
                 || env
                     .player
                     .mod_db

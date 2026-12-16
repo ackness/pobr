@@ -1,4 +1,4 @@
-//! Secondary hits retain damage independently of an unmodelled event rate.
+//! Secondary hits retain damage independently of the configured event rate.
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
 use pobr_calc::calc::OutputTable;
@@ -10,9 +10,24 @@ fn calculate(data: &BuildData, primary: &str, extra: &[&str]) -> OutputTable {
 }
 
 fn calculate_effect(data: &BuildData, primary: &str, index: usize, extra: &[&str]) -> OutputTable {
+    configured(data, primary, index, extra, &[])
+}
+
+fn configured(
+    data: &BuildData,
+    primary: &str,
+    index: usize,
+    extra: &[&str],
+    inputs: &[(&str, f64)],
+) -> OutputTable {
+    let inputs = inputs
+        .iter()
+        .map(|(key, value)| format!(r#"<Input name="{key}" number="{value}"/>"#))
+        .collect::<String>();
     let local_armour = 30 - data.armour_base("Splintered Tower Shield").unwrap().armour;
     let xml = format!(
         r#"<PathOfBuilding2>
+<Config>{inputs}</Config>
 <Build level="90" className="Witch" mainSocketGroup="1"/>
 <Skills><Skill enabled="true" mainActiveSkill="{index}"><Gem skillId="{primary}" level="20" quality="0" enabled="true"/></Skill></Skills>
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
@@ -244,4 +259,75 @@ fn blood_nova_uses_consumed_life_only_for_the_flask_hit() {
         .add_socket_group(pobr_build::SocketGroup::new().with_gem_skill_stat_set(skill, 20, 2));
     let ground = calculate_with_data(&build, data(), &DataOrchestratorOptions::default()).unwrap();
     assert_eq!(ground.average_damage, 0.0);
+}
+
+#[test]
+fn configured_grant_rates_are_fractional_capped_and_independent_of_attack_speed() {
+    // GrantedEffects/GrantedEffectLevels and the granting stats cited above.
+    // These are successful events per second. A second local chance on the
+    // other weapon does not double the rate, nor does the payload roll again.
+    for (skill, key) in [
+        ("TriggeredMoltenShowerPlayer", "moltenShowerRate"),
+        ("TriggeredBloodNovaFromLifeFlaskPlayer", "bloodNovaRate"),
+        ("TriggeredMoonbeamFromPowerChargePlayer", "moonbeamsRate"),
+        ("CurtainCallPlayer", "curtainCallRate"),
+        ("ReleaseDartsPlayer", "dartTrapsRate"),
+    ] {
+        let run = |rate| {
+            configured(
+                data(),
+                skill,
+                1,
+                &[
+                    "100% increased Attack Speed",
+                    "Hits with this Weapon have 5% chance to Trigger Molten Shower per 25 Strength",
+                    "Hits with this Weapon have 6% chance to Trigger Molten Shower per 25 Strength",
+                ],
+                &[(key, rate)],
+            )
+        };
+        for rate in [0.0, 0.125, 100.0] {
+            let out = run(rate);
+            let expected = rate.min(out.trigger_rate_cap);
+            assert!(out.trigger_rate_cap > 0.0);
+            assert_eq!(out.skill_trigger_rate, expected, "{skill}");
+            assert_eq!(out.action_rate, expected, "{skill}");
+            assert_eq!(out.effective_action_rate, expected, "{skill}");
+            if skill == "CurtainCallPlayer" {
+                assert_eq!(out.shade_life, Some(1747.0));
+            } else {
+                assert_eq!(out.dps > 0.0, rate > 0.0, "{skill}");
+            }
+        }
+        let other = configured(data(), "FireballPlayer", 1, &[], &[(key, 0.125)]);
+        assert_eq!(other.skill_trigger_rate, 0.0);
+    }
+}
+
+#[test]
+fn pressure_is_limited_by_both_gain_and_spend_and_explicit_rate_wins() {
+    // UniqueMountainsWake1: 1 / 0.25 stationary, 1 / 0.20 moving.
+    let skill = "TriggeredMountainsWakePlayer";
+    let lines = [
+        "Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15",
+        "Consume 1 Crushing Pressure to Trigger Mountain's Wake every 0.20 seconds while moving",
+    ];
+    for (percent, override_rate, expected) in [
+        (0.0, None, 0.0),
+        (25.0, None, 1.25),
+        (50.0, None, 2.0),
+        (100.0, None, 0.0),
+        (50.0, Some(0.0), 0.0),
+        (50.0, Some(1.5), 1.5),
+        (100.0, Some(9.0), 5.0),
+    ] {
+        let mut inputs = vec![("mountainsWakeMovingPercent", percent)];
+        if let Some(rate) = override_rate {
+            inputs.push(("mountainsWakeRate", rate));
+        }
+        let out = configured(data(), skill, 1, &lines, &inputs);
+        assert_eq!(out.action_rate, expected);
+        assert_eq!(out.skill_trigger_rate, expected);
+        assert_eq!(out.dps > 0.0, expected > 0.0);
+    }
 }

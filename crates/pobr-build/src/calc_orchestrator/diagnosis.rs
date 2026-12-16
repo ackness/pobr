@@ -207,6 +207,13 @@ impl ReadGate {
 /// Gated readers, alongside the consumers outside the database. Keep the
 /// actual consumer here so a registry entry can be checked against its code.
 pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
+    (
+        "CrushingPressurePerSecond",
+        ReadGate {
+            state: Cow::Borrowed("Mountain's Wake estimates triggers from moving time"),
+            config_option: Some(Cow::Borrowed("mountainsWakeMovingPercent")),
+        },
+    ),
     // `calc::armour_break::apply_fully_broken_effect` extends the inflicted debuff.
     (
         "ArmourBreakFireDamageTaken",
