@@ -481,6 +481,11 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
             Vt::Number,
         ),
         computed(
+            "NeurotoxinBuildupPerSpectralImpale",
+            Cat::Ailment,
+            Vt::Percent,
+        ),
+        computed(
             "ElectrifiedImpaleExplosionDamagePerStack",
             Cat::Ailment,
             Vt::Number,
@@ -498,6 +503,11 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("MaximumFireInfusions", Cat::SkillMechanics, Vt::Number),
         computed("MaximumColdInfusions", Cat::SkillMechanics, Vt::Number),
         computed("MaximumLightningInfusions", Cat::SkillMechanics, Vt::Number),
+        computed(
+            "ElementalInfusionDuration",
+            Cat::SkillMechanics,
+            Vt::TimeSeconds,
+        ),
         computed("SurroundedRadiusMetres", Cat::Defence, Vt::Number),
         computed("CurseActivationDelay", Cat::SkillMechanics, Vt::TimeSeconds)
             .with_higher_is_better(Some(false)),
@@ -580,6 +590,11 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("BoostedIntimidateMagnitude", Cat::Ailment, Vt::Percent),
         computed("AttackAggravateChance", Cat::Ailment, Vt::Percent),
         computed("ChargePreservationChance", Cat::SkillMechanics, Vt::Percent),
+        computed(
+            "InfusionPreservationChance",
+            Cat::SkillMechanics,
+            Vt::Percent,
+        ),
         computed("ExtraRandomChargeChance", Cat::SkillMechanics, Vt::Percent),
         computed("ExtraSpellRepeatChance", Cat::SkillMechanics, Vt::Percent),
         computed(
@@ -651,12 +666,19 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("CompanionReviveTime", Cat::SkillMechanics, Vt::TimeSeconds)
             .with_higher_is_better(Some(false)),
         computed(
+            "MinionRevivalSpeedModifier",
+            Cat::SkillMechanics,
+            Vt::Percent,
+        ),
+        computed(
             "PurifyOnKillingBlowChance",
             Cat::SkillMechanics,
             Vt::Percent,
         ),
         computed("PurifyExplosionBaseDamage", Cat::Offence, Vt::Number),
         computed("OfferingLife", Cat::Resource, Vt::Number),
+        computed("OfferingCannotBeDamaged", Cat::Defence, Vt::Bool),
+        computed("AllySharedLifeLeechGainRate", Cat::Recovery, Vt::Number),
         computed("DoubleProjectileChance", Cat::SkillMechanics, Vt::Percent),
         computed("AftershockChance", Cat::SkillMechanics, Vt::Percent),
         computed("AftershockHits", Cat::SkillMechanics, Vt::Number),
@@ -990,10 +1012,16 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
     for (id, _) in pobr_calc::calc::resource_generation::STATS {
         let value_type = if id.ends_with("Chance") {
             Vt::Percent
+        } else if *id == "InherentRageLossDelay" {
+            Vt::TimeSeconds
         } else {
             Vt::Number
         };
-        catalog.push(computed(id, Cat::Resource, value_type));
+        let mut definition = computed(id, Cat::Resource, value_type);
+        if *id == "InherentRageLossRate" {
+            definition = definition.with_higher_is_better(Some(false));
+        }
+        catalog.push(definition);
     }
     for (id, _) in pobr_calc::calc::utility::GLOBAL_STATS {
         catalog.push(computed(
@@ -1417,6 +1445,9 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "SpectralImpaleExplosionDamagePerStack" => {
             output.effect_terms.impale.spectral_explosion_per_stack
         }
+        "NeurotoxinBuildupPerSpectralImpale" => {
+            output.effect_terms.impale.neurotoxin_buildup_per_stack
+        }
         "ElectrifiedImpaleExplosionDamagePerStack" => {
             output.effect_terms.impale.electrified_explosion_per_stack
         }
@@ -1431,6 +1462,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "MaximumFireInfusions" => output.effect_terms.maximum_infusions(0),
         "MaximumColdInfusions" => output.effect_terms.maximum_infusions(1),
         "MaximumLightningInfusions" => output.effect_terms.maximum_infusions(2),
+        "ElementalInfusionDuration" => output.effect_terms.elemental_infusion_duration(),
         "SurroundedRadiusMetres" => output.effect_terms.surrounded_radius_metres(),
         "CurseActivationDelay" => output.effect_terms.curse_activation_delay(),
         "RemnantsPerUse" => output.effect_terms.remnants_per_use(),
@@ -1491,6 +1523,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "BoostedIntimidateMagnitude" => output.action_effects.boosted_intimidate_magnitude,
         "AttackAggravateChance" => output.action_effects.attack_aggravate_chance,
         "ChargePreservationChance" => output.action_effects.charge_preservation_chance,
+        "InfusionPreservationChance" => output.action_effects.infusion_preservation_chance,
         "ExtraRandomChargeChance" => output.action_effects.extra_random_charge_chance,
         "ExtraSpellRepeatChance" => output.action_effects.extra_spell_repeat_chance,
         "CascadableSpellEchoChance" => output.action_effects.cascadable_spell_echo_chance,
@@ -1528,9 +1561,12 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "BloodLossKillingBlowLifeLeech" => output.combat_effects.blood_loss_life_leech,
         "BloodLossKillingBlowLifeLeechRate" => output.combat_effects.blood_loss_life_leech_rate,
         "CompanionReviveTime" => output.combat_effects.companion_revive_time,
+        "MinionRevivalSpeedModifier" => output.combat_effects.minion_revival_speed_modifier,
         "PurifyOnKillingBlowChance" => output.combat_effects.purify_on_killing_blow_chance,
         "PurifyExplosionBaseDamage" => output.combat_effects.purify_explosion_base_damage,
         "OfferingLife" => output.combat_effects.offering_life,
+        "OfferingCannotBeDamaged" => f64::from(output.combat_effects.offering_cannot_be_damaged),
+        "AllySharedLifeLeechGainRate" => output.combat_effects.ally_shared_life_leech_rate,
         "DoubleProjectileChance" => output.double_projectile_chance,
         "AftershockChance" => output.hit_calcs.dps.aftershocks.chance,
         "AftershockHits" => output.hit_calcs.dps.aftershocks.hits,

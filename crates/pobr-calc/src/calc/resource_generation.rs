@@ -65,11 +65,17 @@ pub(super) fn apply_power_charge_shock(env: &mut Env) {
 pub struct ResourceGeneration {
     pub rage_on_ignite_hit: f64,
     pub rage_on_life_flask_use: f64,
+    pub rage_on_spell_hit: f64,
     pub rage_per_second: f64,
+    pub inherent_rage_loss_rate: f64,
+    pub inherent_rage_loss_delay: f64,
     pub max_rage_on_hit_chance: f64,
     pub ally_rage_regen: f64,
     pub power_charge_on_hit_chance: f64,
+    pub power_charge_on_infusion_consumption: f64,
     pub charge_per_second: [f64; 3],
+    pub ally_charge_on_hit_chance: [f64; 3],
+    pub maximum_darkness: f64,
     pub darkness_regen: f64,
     pub killstreak: u32,
     pub reapers_touch: u32,
@@ -80,13 +86,21 @@ impl ResourceGeneration {
         Some(match id {
             "RageOnIgniteHit" => self.rage_on_ignite_hit,
             "RageOnLifeFlaskUse" => self.rage_on_life_flask_use,
+            "RageOnSpellHit" => self.rage_on_spell_hit,
             "EventRagePerSecond" => self.rage_per_second,
+            "InherentRageLossRate" => self.inherent_rage_loss_rate,
+            "InherentRageLossDelay" => self.inherent_rage_loss_delay,
             "MaxRageOnHitChance" => self.max_rage_on_hit_chance,
             "AllyRageRegen" => self.ally_rage_regen,
             "PowerChargeOnHitChance" => self.power_charge_on_hit_chance,
+            "PowerChargeOnInfusionConsumption" => self.power_charge_on_infusion_consumption,
             "PowerChargesGeneratedPerSecond" => self.charge_per_second[0],
             "FrenzyChargesGeneratedPerSecond" => self.charge_per_second[1],
             "EnduranceChargesGeneratedPerSecond" => self.charge_per_second[2],
+            "AllyEnduranceChargeOnHitChance" => self.ally_charge_on_hit_chance[0],
+            "AllyFrenzyChargeOnHitChance" => self.ally_charge_on_hit_chance[1],
+            "AllyPowerChargeOnHitChance" => self.ally_charge_on_hit_chance[2],
+            "MaximumDarkness" => self.maximum_darkness,
             "DarknessRegen" => self.darkness_regen,
             "Killstreak" => f64::from(self.killstreak),
             "ReapersTouch" => f64::from(self.reapers_touch),
@@ -112,6 +126,7 @@ impl ResourceGeneration {
 pub const STATS: &[(&str, &[&str])] = &[
     ("RageOnIgniteHit", &["RageOnIgniteHit"]),
     ("RageOnLifeFlaskUse", &["RageOnLifeFlaskUse"]),
+    ("RageOnSpellHit", &["RageOnSpellHit"]),
     (
         "EventRagePerSecond",
         &[
@@ -121,6 +136,14 @@ pub const STATS: &[(&str, &[&str])] = &[
             "Multiplier:LifeFlaskUsesPerSecond",
         ],
     ),
+    (
+        "InherentRageLossRate",
+        &["InherentRageLoss", "InherentRageLossIsPrevented"],
+    ),
+    (
+        "InherentRageLossDelay",
+        &["InherentRageLossDelay", "InherentRageLossIsPrevented"],
+    ),
     ("MaxRageOnHitChance", &["MaxRageOnHitChance"]),
     (
         "AllyRageRegen",
@@ -128,16 +151,22 @@ pub const STATS: &[(&str, &[&str])] = &[
     ),
     ("PowerChargeOnHitChance", &["PowerChargeOnHitChance"]),
     (
+        "PowerChargeOnInfusionConsumption",
+        &["PowerChargeOnInfusionConsumption"],
+    ),
+    (
         "PowerChargesGeneratedPerSecond",
         &[
             "ExtraChargeChance",
             "ExtraPowerChargeChance",
             "PowerChargeOnHitChance",
+            "PowerChargeOnInfusionConsumption",
             "PowerChargesPerSecondWithoutRecentLoss",
             "Condition:NoPowerChargeLossRecently",
             "LosePowerChargesAtMaximum",
             "Multiplier:PowerChargeMaximumElapsedSeconds",
             "Multiplier:PowerChargeHitsPerSecond",
+            "Multiplier:InfusionsConsumedPerSecond",
             "Multiplier:PowerChargeGainsPerSecond",
             "GainEnduranceChargesInsteadOfPower",
             "GainPowerChargesInsteadOfFrenzy",
@@ -169,6 +198,19 @@ pub const STATS: &[(&str, &[&str])] = &[
             "ChargesGainedByAllies",
         ],
     ),
+    (
+        "AllyEnduranceChargeOnHitChance",
+        &["AllyEnduranceChargeOnHitChance"],
+    ),
+    (
+        "AllyFrenzyChargeOnHitChance",
+        &["AllyFrenzyChargeOnHitChance"],
+    ),
+    (
+        "AllyPowerChargeOnHitChance",
+        &["AllyPowerChargeOnHitChance"],
+    ),
+    ("MaximumDarkness", &["Darkness", "PlayerHasDarkness"]),
     ("DarknessRegen", &["DarknessRegen"]),
     (
         "Killstreak",
@@ -192,7 +234,69 @@ pub(super) fn calculate(env: &mut Env) {
     let chance = |name| base(name).min(100.0);
     let rage_on_ignite_hit = base("RageOnIgniteHit");
     let rage_on_life_flask_use = base("RageOnLifeFlaskUse");
+    let rage_on_spell_hit = base("RageOnSpellHit");
+    let max_rage_on_hit_chance = chance("MaxRageOnHitChance");
     let power_charge_on_hit_chance = chance("PowerChargeOnHitChance");
+    let power_charge_on_infusion_consumption = base("PowerChargeOnInfusionConsumption");
+
+    // Inherent Rage loss (rage_decay_speed_+%, rage_loss_delay_ms_+, no_inherent_rage_loss).
+    // Base values come from `GameConstants.BaseRageLossPerMinute` (300 / 60 = 5/s)
+    // and `GameConstants.BaseRageLossDelayMs` (4000 / 1000 = 4s).
+    let game_constants = cfg.constants.game();
+    let rage_loss_inc = db.sum_by_name(ModType::Inc, cfg, &["InherentRageLoss"]);
+    let rage_loss_more = db.more_by_name(cfg, &["InherentRageLoss"]);
+    let rage_loss_delay_added = db.sum_by_name(ModType::Base, cfg, &["InherentRageLossDelay"]);
+    let rage_loss_prevented = db.flag(cfg, "InherentRageLossIsPrevented");
+    let has_rage_context = db.flag(cfg, "Condition:CanGainRage")
+        || cfg.condition("CanGainRage")
+        || db.sum_by_name(ModType::Base, cfg, &["RageRegen"]) > 0.0
+        || db.sum_by_name(ModType::Base, cfg, &["RageOnLifeFlaskExpiry"]) > 0.0
+        || rage_on_ignite_hit > 0.0
+        || rage_on_life_flask_use > 0.0
+        || rage_on_spell_hit > 0.0
+        || max_rage_on_hit_chance > 0.0
+        || rage_loss_inc != 0.0
+        || rage_loss_more != 1.0
+        || rage_loss_delay_added != 0.0;
+    let (inherent_rage_loss_rate, inherent_rage_loss_delay) =
+        if !rage_loss_prevented && has_rage_context {
+            (
+                (game_constants.base_rage_loss_per_second
+                    * (1.0 + rage_loss_inc / 100.0).max(0.0)
+                    * rage_loss_more)
+                    .max(0.0),
+                (game_constants.base_rage_loss_delay_seconds + rage_loss_delay_added).max(0.0),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+
+    // Maximum Darkness (`maximum_darkness` / `maximum_darkness_+%`).
+    // Base Maximum Darkness comes from `GameConstants.BaseMaximumDarkness` (30);
+    // legacy Acolyte of Chayula sets `PlayerHasDarkness` alongside its explicit
+    // `Darkness` BASE (100).
+    let has_chayula_darkness = db.flag(cfg, "PlayerHasDarkness");
+    let darkness_added = db.sum_by_name(ModType::Base, cfg, &["Darkness"]);
+    let darkness_inc = db.sum_by_name(ModType::Inc, cfg, &["Darkness"]);
+    let darkness_more = db.more_by_name(cfg, &["Darkness"]);
+    let darkness_regen = base("DarknessRegen");
+    let maximum_darkness = if has_chayula_darkness
+        || darkness_added != 0.0
+        || darkness_inc != 0.0
+        || darkness_more != 1.0
+        || darkness_regen > 0.0
+    {
+        let base_pool = if has_chayula_darkness {
+            0.0
+        } else {
+            game_constants.base_maximum_darkness
+        };
+        ((base_pool + darkness_added) * (1.0 + darkness_inc / 100.0).max(0.0) * darkness_more)
+            .max(0.0)
+            .floor()
+    } else {
+        0.0
+    };
 
     // gain_power_charge_per_second_if_have_not_lost_power_charge_recently.
     // The modifier carries Condition:NoPowerChargeLossRecently; an explicitly
@@ -210,6 +314,7 @@ pub(super) fn calculate(env: &mut Env) {
     let raw_gains = [
         input("PowerChargeGainsPerSecond")
             + input("PowerChargeHitsPerSecond") * power_charge_on_hit_chance / 100.0
+            + input("InfusionsConsumedPerSecond") * power_charge_on_infusion_consumption
             + periodic_power,
         input("FrenzyChargeGainsPerSecond"),
         input("EnduranceChargeGainsPerSecond"),
@@ -247,13 +352,23 @@ pub(super) fn calculate(env: &mut Env) {
     env.player.output.resource_generation = ResourceGeneration {
         rage_on_ignite_hit,
         rage_on_life_flask_use,
+        rage_on_spell_hit,
         rage_per_second: rage_on_ignite_hit * input("RageIgnitingHitsPerSecond")
             + rage_on_life_flask_use * input("LifeFlaskUsesPerSecond"),
-        max_rage_on_hit_chance: chance("MaxRageOnHitChance"),
+        inherent_rage_loss_rate,
+        inherent_rage_loss_delay,
+        max_rage_on_hit_chance,
         ally_rage_regen: base("AllyRageRegen"),
         power_charge_on_hit_chance,
+        power_charge_on_infusion_consumption,
         charge_per_second: gains,
-        darkness_regen: base("DarknessRegen"),
+        ally_charge_on_hit_chance: [
+            chance("AllyEnduranceChargeOnHitChance"),
+            chance("AllyFrenzyChargeOnHitChance"),
+            chance("AllyPowerChargeOnHitChance"),
+        ],
+        maximum_darkness,
+        darkness_regen,
         killstreak: stacks("KillstreakPerSlainPower", "KillstreakStacks"),
         reapers_touch: stacks("ReapersTouchPerSlainPower", "ReapersTouchStacks"),
     };

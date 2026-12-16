@@ -245,6 +245,60 @@
       "target_pointer": "/game/base_maximum_rage"
     },
     {
+      "additional_divisors": [
+        60
+      ],
+      "file": "game_constants.json",
+      "source_id": "BaseRageLossPerMinute",
+      "target_pointer": "/game/base_rage_loss_per_second"
+    },
+    {
+      "additional_divisors": [
+        1000
+      ],
+      "file": "game_constants.json",
+      "source_id": "BaseRageLossDelayMs",
+      "target_pointer": "/game/base_rage_loss_delay_seconds"
+    },
+    {
+      "additional_divisors": [],
+      "file": "game_constants.json",
+      "source_id": "BaseMaximumDarkness",
+      "target_pointer": "/game/base_maximum_darkness"
+    },
+    {
+      "additional_divisors": [
+        1000
+      ],
+      "file": "game_constants.json",
+      "source_id": "BaseInfusionDurationMs",
+      "target_pointer": "/game/base_infusion_duration_seconds"
+    },
+    {
+      "additional_divisors": [],
+      "file": "game_constants.json",
+      "source_id": "NeurotoxinMultiplier",
+      "target_pointer": "/game/neurotoxin_multiplier"
+    },
+    {
+      "additional_divisors": [],
+      "file": "game_constants.json",
+      "source_id": "MinNeurotoxinPercentAppliedPerHit",
+      "target_pointer": "/game/neurotoxin_min_buildup_per_hit"
+    },
+    {
+      "additional_divisors": [],
+      "file": "game_constants.json",
+      "source_id": "MaxNeurotoxinPercentAppliedPerHitVsUnique",
+      "target_pointer": "/game/neurotoxin_max_buildup_per_hit_vs_unique"
+    },
+    {
+      "additional_divisors": [],
+      "file": "game_constants.json",
+      "source_id": "BaseParalysisIncreasedChaosDamageTaken",
+      "target_pointer": "/game/paralysis_chaos_damage_taken_pct"
+    },
+    {
       "additional_divisors": [],
       "file": "game_constants.json",
       "source_id": "BaseShockDuration",
@@ -371,5 +425,5 @@
       "target_pointer": "/intelligence_per_level"
     }
   ],
-  "statement": "Evergreen runtime-constants policy: assemble base/game_constants.json and base/character_constants.json from 36 target GameConstants bindings and 14 target Metadata/Characters/Character.ot plain-Stats bindings layered over 37 PoBR-owned engine, formula, and monster defaults, with no compat_seed snapshot dependency."
+  "statement": "Evergreen runtime-constants policy: assemble base/game_constants.json and base/character_constants.json from 44 target GameConstants bindings and 14 target Metadata/Characters/Character.ot plain-Stats bindings layered over 37 PoBR-owned engine, formula, and monster defaults, with no compat_seed snapshot dependency."
 }

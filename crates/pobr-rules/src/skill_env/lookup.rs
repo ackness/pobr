@@ -151,6 +151,12 @@ pub trait StatSetLookup {
         let _ = (effect_id, level, set_index);
         None
     }
+
+    /// Whether any stat set of `effect_id` carries `stat` in its `implicit_stats`
+    /// (e.g. `is_resummoning_minion` for reviving persistent minions).
+    fn effect_has_implicit_stat(&self, _effect_id: &str, _stat: &str) -> bool {
+        false
+    }
 }
 
 /// A quality fact that could not be assigned to a known runtime stat set.

@@ -536,6 +536,11 @@ pub fn spawn_minions(
                 effect.is_some_and(|e| e.skill_types.iter().any(|t| t == "Companion"));
             let is_undamageable =
                 effect.is_some_and(|e| e.skill_types.iter().any(|t| t == "MinionsAreUndamagable"));
+            // `granted_effect_stat_sets` marks reviving persistent minions via the
+            // `is_resummoning_minion` implicit stat, excluding persistent reservation
+            // buffs that spawn temporary non-reviving minions (e.g. Raging Spirits,
+            // Ravenous Swarm, Azmerian Swarm).
+            let is_reviving = data.effect_has_implicit_stat(&skill_id, "is_resummoning_minion");
             // (#12) The minion-side payload of a compatible support in the same group
             // (vendor: a support statmap's `MinionModifier LIST` is merged into the
             // supported skill's skillModList → `addMinionModifiers` injects it into
@@ -707,6 +712,7 @@ pub fn spawn_minions(
                         summoned_by: skill_id.clone(),
                         is_companion,
                         is_undamageable,
+                        is_reviving,
                         skill,
                         picked_monster: picks_a_monster(data, &skill_id),
                         has_native_inherent_damage,

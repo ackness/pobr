@@ -1106,3 +1106,487 @@ fn offering_maximum_life_uses_spike_variety_and_scales_with_offering_and_minion_
     );
     assert!(!bone_scaled.detail_sources("OfferingLife").is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// 14. Batch 23-C mechanics: Druidic Prowess, Infusions, Darkness, Neurotoxin,
+//     Lasting Anguish, Hunting Companion, Bone Offering, Utmost Offering,
+//     Minion Revive Time, Inherent Rage Loss, Ally Charges, Arcane Surge
+// ---------------------------------------------------------------------------
+
+#[test]
+fn druidic_prowess_scales_skill_speed_and_rage_on_spell_hit_capped_at_3() {
+    let run = |stacks: Option<u32>, with_source: bool| {
+        let cfg = stacks.map_or_else(String::new, |n| {
+            format!(r#"<Config><Input name="multiplierDruidicProwess" number="{n}"/></Config>"#)
+        });
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+{cfg}</PathOfBuilding2>"#
+        );
+        let extra: Vec<&str> = if with_source {
+            vec!["Gain 1 Druidic Prowess for every 20 total Rage spent"]
+        } else {
+            vec![]
+        };
+        run_xml(&xml, true, &extra)
+    };
+
+    let base = run(None, true);
+    let one = run(Some(1), true);
+    let three = run(Some(3), true);
+    let five = run(Some(5), true);
+    let no_source = run(Some(3), false);
+
+    close(
+        display_value(base.output(), "RageOnSpellHit"),
+        0.0,
+        "0 stacks",
+    );
+    close(
+        display_value(one.output(), "RageOnSpellHit"),
+        3.0,
+        "1 stack",
+    );
+    close(
+        display_value(three.output(), "RageOnSpellHit"),
+        9.0,
+        "3 stacks",
+    );
+    close(
+        display_value(five.output(), "RageOnSpellHit"),
+        9.0,
+        "capped at 3",
+    );
+    close(
+        display_value(no_source.output(), "RageOnSpellHit"),
+        0.0,
+        "requires source",
+    );
+    assert!(display_value(one.output(), "HitSpeed") > display_value(base.output(), "HitSpeed"));
+    assert!(display_value(three.output(), "HitSpeed") > display_value(one.output(), "HitSpeed"));
+    close(
+        display_value(three.output(), "HitSpeed"),
+        display_value(five.output(), "HitSpeed"),
+        "speed capped at 3",
+    );
+}
+
+#[test]
+fn elemental_infusion_duration_preservation_and_power_charge_generation() {
+    let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Config><Input name="infusionsConsumedPerSecond" number="2.5"/></Config>
+</PathOfBuilding2>"#;
+    let base = run_xml(xml, true, &[]);
+    let modded = run_xml(
+        xml,
+        true,
+        &[
+            "30% increased Elemental Infusion duration",
+            "10% reduced Elemental Infusion duration",
+            "Skills have 15% chance to not remove Elemental Infusions but still count as consuming them",
+            "Gain a Power Charge when you consume an Elemental Infusion",
+        ],
+    );
+    close(
+        display_value(base.output(), "ElementalInfusionDuration"),
+        20.0,
+        "base infusion duration",
+    );
+    close(
+        display_value(modded.output(), "ElementalInfusionDuration"),
+        24.0,
+        "20 * 1.20",
+    );
+    close(
+        display_value(modded.output(), "InfusionPreservationChance"),
+        15.0,
+        "preservation chance",
+    );
+    close(
+        display_value(modded.output(), "PowerChargeOnInfusionConsumption"),
+        1.0,
+        "1 power charge per consumption",
+    );
+    close(
+        display_value(modded.output(), "PowerChargesGeneratedPerSecond"),
+        2.5,
+        "2.5 infusions/s * 1",
+    );
+    assert!(modded.derived_detail("ElementalInfusionDuration").is_some());
+}
+
+#[test]
+fn maximum_darkness_handles_shadow_default_and_chayula_override() {
+    let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Shadow" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+</PathOfBuilding2>"#;
+    let none = run_xml(xml, true, &[]);
+    let shadow = run_xml(xml, true, &["+5 to Maximum Darkness"]);
+    let chayula = run_xml(
+        xml,
+        true,
+        &["Base Maximum Darkness is 100", "+5 to Maximum Darkness"],
+    );
+    close(
+        display_value(none.output(), "MaximumDarkness"),
+        0.0,
+        "no source",
+    );
+    close(
+        display_value(shadow.output(), "MaximumDarkness"),
+        35.0,
+        "30 + 5",
+    );
+    close(
+        display_value(chayula.output(), "MaximumDarkness"),
+        105.0,
+        "100 + 5",
+    );
+}
+
+#[test]
+fn neurotoxin_buildup_and_paralysis_chaos_damage_taken() {
+    let run = |paralysed: bool, boss: &str, flat_phys: u32, with_source: bool| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true">
+<Gem skillId="MeleeDaggerPlayer" level="20" enabled="true"/>
+<Gem skillId="SupportImpalePlayer" level="1" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Glass Shank
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config>
+<Input name="enemyIsBoss" string="{boss}"/>
+<Input name="conditionEnemyParalysedByNeurotoxin" boolean="{paralysed}"/>
+</Config>
+</PathOfBuilding2>"#
+        );
+        let added = format!("Adds {flat_phys} to {flat_phys} Physical Damage to Attacks");
+        let mut extra = vec![
+            added.as_str(),
+            "50% increased Attack Damage against Immobilised Enemies",
+            "• Impales inflicted are Spectral",
+        ];
+        if with_source {
+            extra.push("• Chaos area damage dealt when Extracting Impales inflicts Neurotoxin");
+        }
+        run_xml(&xml, true, &extra)
+    };
+    // Mid-range hit vs Unique (Pinnacle) enemy: strictly between 1% floor and 20% Unique cap.
+    let off = run(false, "Pinnacle", 10_000, true);
+    let on = run(true, "Pinnacle", 10_000, true);
+    let no_source = run(true, "Pinnacle", 10_000, false);
+    let explosion = display_value(off.output(), "SpectralImpaleExplosionDamagePerStack");
+    let buildup = display_value(off.output(), "NeurotoxinBuildupPerSpectralImpale");
+    let threshold = display_value(off.output(), "EnemyAilmentThreshold");
+    assert!(explosion > 0.0 && threshold > 0.0);
+    let expected = (explosion / threshold) * 80.0;
+    assert!(
+        expected > 1.0 && expected < 20.0,
+        "test fixture should land in mid-range (1%..20%), got {expected}"
+    );
+    close(buildup, expected, "GameConstants.NeurotoxinMultiplier = 80");
+
+    // Below MinNeurotoxinPercentAppliedPerHit (1%) -> 0%.
+    let tiny = run(false, "Pinnacle", 1, true);
+    close(
+        display_value(tiny.output(), "NeurotoxinBuildupPerSpectralImpale"),
+        0.0,
+        "below 1% minimum floor",
+    );
+
+    // High damage: capped at MaxNeurotoxinPercentAppliedPerHitVsUnique (20%) for Unique,
+    // uncapped above 20% (up to 100%) for non-Unique.
+    let huge_unique = run(false, "Pinnacle", 500_000, true);
+    let huge_normal = run(false, "None", 500_000, true);
+    close(
+        display_value(huge_unique.output(), "NeurotoxinBuildupPerSpectralImpale"),
+        20.0,
+        "capped at 20% vs Unique",
+    );
+    close(
+        display_value(huge_normal.output(), "NeurotoxinBuildupPerSpectralImpale"),
+        100.0,
+        "capped at 100% vs non-Unique",
+    );
+
+    // Paralysed by Neurotoxin sets EnemyImmobilised (boosting the physical-only Attack
+    // Damage against Immobilised Enemies mod) and stays inactive without the source or toggle.
+    assert!(!off.config().condition("EnemyImmobilised"));
+    assert!(!no_source.config().condition("EnemyImmobilised"));
+    assert!(on.config().condition("EnemyImmobilised"));
+    assert!(
+        on.output().dps > off.output().dps,
+        "Neurotoxin paralysis should activate EnemyImmobilised: on={} off={}",
+        on.output().dps,
+        off.output().dps
+    );
+    close(
+        no_source.output().dps,
+        off.output().dps,
+        "checkbox without Neurotoxin source must not activate Paralysis or EnemyImmobilised",
+    );
+
+    // Chaos damage taken also increases (+20% via GameConstants.BaseParalysisIncreasedChaosDamageTaken).
+    let chaos_run = |paralysed: bool| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true">
+<Gem skillId="MeleeDaggerPlayer" level="20" enabled="true"/>
+<Gem skillId="SupportImpalePlayer" level="1" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Glass Shank
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config><Input name="conditionEnemyParalysedByNeurotoxin" boolean="{paralysed}"/></Config>
+</PathOfBuilding2>"#
+        );
+        run_xml(
+            &xml,
+            true,
+            &[
+                "Adds 200 to 200 Chaos Damage to Attacks",
+                "• Impales inflicted are Spectral",
+                "• Chaos area damage dealt when Extracting Impales inflicts Neurotoxin",
+            ],
+        )
+    };
+    let chaos_off = chaos_run(false);
+    let chaos_on = chaos_run(true);
+    assert!(
+        chaos_on.output().dps > chaos_off.output().dps,
+        "Neurotoxin paralysis should increase Chaos hit damage taken: on={} off={}",
+        chaos_on.output().dps,
+        chaos_off.output().dps
+    );
+}
+
+#[test]
+fn lasting_anguish_reduces_enemy_life_regeneration_per_extracted_impale() {
+    let run = |extracted: u32| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Config>
+<Input name="enemyLifeRegeneration" number="100"/>
+<Input name="multiplierImpalesExtractedFromEnemyPast8Seconds" number="{extracted}"/>
+</Config>
+</PathOfBuilding2>"#
+        );
+        run_xml(
+            &xml,
+            true,
+            &[
+                "20% reduced Life Regeneration Rate of targets per Impale you have Extracted from them in the past 8 seconds",
+            ],
+        )
+    };
+    close(
+        display_value(run(0).output(), "EnemyLifeRegeneration"),
+        100.0,
+        "0 extractions",
+    );
+    close(
+        display_value(run(3).output(), "EnemyLifeRegeneration"),
+        40.0,
+        "3 * 20% reduced -> 40",
+    );
+    close(
+        display_value(run(6).output(), "EnemyLifeRegeneration"),
+        0.0,
+        "clamped at 0",
+    );
+}
+
+#[test]
+fn hunting_companion_grants_culling_strike_against_beasts_only() {
+    let run = |beast: bool, with_companion: bool| {
+        let companion = if with_companion {
+            r#"<Skill enabled="true"><Gem skillId="WolfPackPlayer" level="19" enabled="true"/></Skill>"#
+        } else {
+            ""
+        };
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill>{companion}</Skills>
+<Config><Input name="conditionEnemyBeast" boolean="{beast}"/></Config>
+</PathOfBuilding2>"#
+        );
+        run_xml(
+            &xml,
+            true,
+            &["Culling Strike against Beasts while your Companion is in your Presence"],
+        )
+    };
+    let no_beast = run(false, true);
+    let no_comp = run(true, false);
+    let both = run(true, true);
+    close(
+        display_value(no_beast.output(), "CullMultiplier"),
+        1.0,
+        "not beast",
+    );
+    close(
+        display_value(no_comp.output(), "CullMultiplier"),
+        1.0,
+        "no companion",
+    );
+    assert!(
+        display_value(both.output(), "CullMultiplier") > 1.0,
+        "Beast + Companion should enable Culling Strike"
+    );
+}
+
+#[test]
+fn bone_offering_reduces_minion_hit_damage_taken_and_utmost_offering_protects_recent_offerings() {
+    let xml = |recent: bool| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills>
+<Skill enabled="true"><Gem skillId="BoneOfferingPlayer" level="20" enabled="true"/></Skill>
+<Skill enabled="true"><Gem skillId="SummonSkeletalWarriorsPlayer" level="20" enabled="true"/></Skill>
+</Skills>
+<Config><Input name="conditionSelectedOfferingCreatedRecently" boolean="{recent}"/></Config>
+</PathOfBuilding2>"#
+        )
+    };
+    let base = run_xml(&xml(false), true, &[]);
+    let boosted = run_xml(
+        &xml(true),
+        true,
+        &[
+            "Offering Skills have 30% increased Buff effect",
+            "Offerings cannot be damaged if they have been created Recently",
+            "Minions Revive 50% faster",
+        ],
+    );
+    // Bone Offering lv20 grants less Damage taken from Hits to minions; +30% Buff effect scales it further.
+    let base_taken_more = base.minion_stat_totals(0, "DamageTakenWhenHit").2;
+    let boosted_taken_more = boosted.minion_stat_totals(0, "DamageTakenWhenHit").2;
+    assert!(
+        base_taken_more < 1.0,
+        "expected Bone Offering DamageTakenWhenHit MORE < 1, got {base_taken_more}"
+    );
+    assert!(
+        boosted_taken_more < base_taken_more,
+        "expected Offering Buff effect to strengthen Bone Offering: {boosted_taken_more} vs {base_taken_more}"
+    );
+    close(
+        display_value(base.output(), "OfferingCannotBeDamaged"),
+        0.0,
+        "not recent",
+    );
+    close(
+        display_value(boosted.output(), "OfferingCannotBeDamaged"),
+        1.0,
+        "recent offering cannot be damaged",
+    );
+    close(
+        display_value(base.output(), "MinionRevivalSpeedModifier"),
+        0.0,
+        "baseline 0% revival speed modifier",
+    );
+    close(
+        display_value(boosted.output(), "MinionRevivalSpeedModifier"),
+        50.0,
+        "+50% minion revival speed modifier",
+    );
+
+    // Persistent reservation buffs that spawn temporary non-reviving minions (no
+    // `is_resummoning_minion` implicit stat, e.g. Raging Spirits) must not report
+    // MinionRevivalSpeedModifier.
+    let srs_xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills>
+<Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill>
+<Skill enabled="true"><Gem skillId="RagingSpiritsPlayer" level="20" enabled="true"/></Skill>
+</Skills>
+</PathOfBuilding2>"#;
+    let srs = run_xml(srs_xml, true, &["Minions Revive 50% faster"]);
+    close(
+        display_value(srs.output(), "MinionRevivalSpeedModifier"),
+        0.0,
+        "Raging Spirits is not a reviving minion",
+    );
+}
+
+#[test]
+fn inherent_rage_loss_ally_charges_and_arcane_surge_on_minion_death() {
+    let run = |minions_died: bool, extra: &[&str]| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Config><Input name="conditionMinionsDiedRecently" boolean="{minions_died}"/></Config>
+</PathOfBuilding2>"#
+        );
+        run_xml(&xml, true, extra)
+    };
+    let slower = run(
+        false,
+        &[
+            "Inherent loss of Rage is 20% slower",
+            "Inherent Rage loss starts 2 seconds later",
+            "10% chance to grant a Endurance Charge to Allies in your Presence on Hit",
+            "15% chance to grant a Frenzy Charge to Allies in your Presence on Hit",
+            "25% chance to grant a Power Charge to Allies in your Presence on Hit",
+            "Gain Arcane Surge when a Minion Dies",
+        ],
+    );
+    let prevented = run(
+        true,
+        &[
+            "Inherent loss of Rage is 20% slower",
+            "No inherent loss of Rage",
+            "Gain Arcane Surge when a Minion Dies",
+        ],
+    );
+    close(
+        display_value(slower.output(), "InherentRageLossRate"),
+        4.0,
+        "5 * (1 - 0.20) = 4.0",
+    );
+    close(
+        display_value(slower.output(), "InherentRageLossDelay"),
+        6.0,
+        "4 + 2 = 6.0",
+    );
+    close(
+        display_value(prevented.output(), "InherentRageLossRate"),
+        0.0,
+        "prevented",
+    );
+    close(
+        display_value(slower.output(), "AllyEnduranceChargeOnHitChance"),
+        10.0,
+        "endurance",
+    );
+    close(
+        display_value(slower.output(), "AllyFrenzyChargeOnHitChance"),
+        15.0,
+        "frenzy",
+    );
+    close(
+        display_value(slower.output(), "AllyPowerChargeOnHitChance"),
+        25.0,
+        "power",
+    );
+    // Arcane Surge grants cast speed & mana regen when Condition:MinionsDiedRecently is true.
+    assert!(
+        display_value(prevented.output(), "HitSpeed") > display_value(slower.output(), "HitSpeed"),
+        "Arcane Surge on Minion Death should raise cast speed when MinionsDiedRecently is on"
+    );
+}

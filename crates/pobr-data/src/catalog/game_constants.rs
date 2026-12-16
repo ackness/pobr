@@ -339,6 +339,42 @@ pub struct GameMechanicsConstantsDef {
     /// omit the field and get the same value.
     #[serde(default = "default_base_maximum_rage")]
     pub base_maximum_rage: f64,
+    /// Inherent Rage loss rate before modifiers (Rage per second):
+    /// `GameConstants.BaseRageLossPerMinute` = 300 / 60 = 5.
+    #[serde(default = "default_base_rage_loss_per_second")]
+    pub base_rage_loss_per_second: f64,
+    /// Delay before inherent Rage loss begins (seconds):
+    /// `GameConstants.BaseRageLossDelayMs` = 4000 / 1000 = 4.
+    #[serde(default = "default_base_rage_loss_delay_seconds")]
+    pub base_rage_loss_delay_seconds: f64,
+
+    //  Darkness, Elemental Infusions, and Neurotoxin (`GameConstants`).
+    /// Default Maximum Darkness before modifiers:
+    /// `GameConstants.BaseMaximumDarkness` = 30 (`Divisor` 1).
+    #[serde(default = "default_base_maximum_darkness")]
+    pub base_maximum_darkness: f64,
+    /// Collected Elemental Infusion base duration (seconds):
+    /// `GameConstants.BaseInfusionDurationMs` = 20000 / 1000 = 20
+    /// (distinct from ground remnant `InfusionRemnantBaseDuration` = 12000).
+    #[serde(default = "default_base_infusion_duration_seconds")]
+    pub base_infusion_duration_seconds: f64,
+    /// Neurotoxin buildup multiplier per hit against target Ailment Threshold:
+    /// `GameConstants.NeurotoxinMultiplier` = 80 (`Divisor` 1; same family as
+    /// `IgniteChanceMultiplier` = 20 and `ShockChanceMultiplier` = 25).
+    #[serde(default = "default_neurotoxin_multiplier")]
+    pub neurotoxin_multiplier: f64,
+    /// Minimum Neurotoxin buildup percentage required for a hit to apply:
+    /// `GameConstants.MinNeurotoxinPercentAppliedPerHit` = 1 (`Divisor` 1).
+    #[serde(default = "default_neurotoxin_min_buildup_per_hit")]
+    pub neurotoxin_min_buildup_per_hit: f64,
+    /// Maximum Neurotoxin buildup percentage applied per hit against Unique targets:
+    /// `GameConstants.MaxNeurotoxinPercentAppliedPerHitVsUnique` = 20 (`Divisor` 1).
+    #[serde(default = "default_neurotoxin_max_buildup_per_hit_vs_unique")]
+    pub neurotoxin_max_buildup_per_hit_vs_unique: f64,
+    /// Increased Chaos Damage taken by a Paralysed target (%):
+    /// `GameConstants.BaseParalysisIncreasedChaosDamageTaken` = 20 (`Divisor` 1).
+    #[serde(default = "default_paralysis_chaos_damage_taken_pct")]
+    pub paralysis_chaos_damage_taken_pct: f64,
 }
 
 // serde default functions (same source as the `Default` impl's values, a
@@ -375,6 +411,30 @@ fn default_pin_base_duration() -> f64 {
 }
 fn default_base_maximum_rage() -> f64 {
     30.0
+}
+fn default_base_rage_loss_per_second() -> f64 {
+    5.0
+}
+fn default_base_rage_loss_delay_seconds() -> f64 {
+    4.0
+}
+fn default_base_maximum_darkness() -> f64 {
+    30.0
+}
+fn default_base_infusion_duration_seconds() -> f64 {
+    20.0
+}
+fn default_neurotoxin_multiplier() -> f64 {
+    80.0
+}
+fn default_neurotoxin_min_buildup_per_hit() -> f64 {
+    1.0
+}
+fn default_neurotoxin_max_buildup_per_hit_vs_unique() -> f64 {
+    20.0
+}
+fn default_paralysis_chaos_damage_taken_pct() -> f64 {
+    20.0
 }
 fn default_ehp_calc_max_iterations() -> f64 {
     50.0
@@ -509,6 +569,15 @@ impl Default for GameMechanicsConstantsDef {
             freeze_base_duration: default_freeze_base_duration(),
             electrocute_base_duration: default_electrocute_base_duration(),
             base_maximum_rage: default_base_maximum_rage(),
+            base_rage_loss_per_second: default_base_rage_loss_per_second(),
+            base_rage_loss_delay_seconds: default_base_rage_loss_delay_seconds(),
+            base_maximum_darkness: default_base_maximum_darkness(),
+            base_infusion_duration_seconds: default_base_infusion_duration_seconds(),
+            neurotoxin_multiplier: default_neurotoxin_multiplier(),
+            neurotoxin_min_buildup_per_hit: default_neurotoxin_min_buildup_per_hit(),
+            neurotoxin_max_buildup_per_hit_vs_unique:
+                default_neurotoxin_max_buildup_per_hit_vs_unique(),
+            paralysis_chaos_damage_taken_pct: default_paralysis_chaos_damage_taken_pct(),
         }
     }
 }

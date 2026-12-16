@@ -719,6 +719,9 @@ pub fn join_known_wrapped_modifiers(
             // The Flame of Hope, local_ignite_proliferation_radius.
             || (first.eq_ignore_ascii_case("Ignites inflicted with this Weapon Spread to other")
                 && second.eq_ignore_ascii_case("Enemies that stay within 2 metres for 0.5 seconds"))
+            // Corona of the Red Sun, life_leeched_from_hits_also_leeches_same_amount_to_allies_in_presence.
+            || (first.eq_ignore_ascii_case("Leeching Life from your Hits causes Allies in your Presence to")
+                && second.eq_ignore_ascii_case("also Leech the same amount of Life"))
             || (second.eq_ignore_ascii_case("second if you have used a Life Flask Recently")
                 && GLORY_START.is_match(first))
             || (first == "若你近期使用过生命药剂，" && GLORY_END_ZH.is_match(second))
@@ -834,5 +837,22 @@ mod tests {
             .expect("fractured metadata");
         assert_eq!(fractured.section, ItemModSectionKind::Explicit);
         assert!(fractured.fractured);
+    }
+
+    #[test]
+    fn wrapped_ally_life_leech_modifier_joins_adjacent_lines() {
+        let texts = vec![
+            "Leeching Life from your Hits causes Allies in your Presence to".to_string(),
+            "also Leech the same amount of Life".to_string(),
+        ];
+        let joined: Vec<String> = super::join_known_wrapped_modifiers(&texts)
+            .map(std::borrow::Cow::into_owned)
+            .collect();
+        assert_eq!(
+            joined,
+            vec![
+                "Leeching Life from your Hits causes Allies in your Presence to\nalso Leech the same amount of Life"
+            ]
+        );
     }
 }

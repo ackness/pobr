@@ -1,0 +1,129 @@
+{
+  "options": [
+    {
+      "var": "multiplierDruidicProwess",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Druidic Prowess stacks:",
+      "tooltip": "Each active stack grants 10% increased Skill Speed and causes Hits with Spell Damage to grant 3 Rage, up to 3 stacks. Does not infer stacks from Rage spent.",
+      "visibility": {
+        "if_cond": [
+          "CanHaveDruidicProwess"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Multiplier:DruidicProwess",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "input"
+          }
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "conditionEnemyParalysedByNeurotoxin",
+      "input_type": "check",
+      "section": "For Effective DPS",
+      "label": "Is the enemy Paralysed by Neurotoxin?",
+      "tooltip": "At 100% Neurotoxin accumulation, the enemy is Immobilised for 5 seconds and takes 20% increased Chaos Damage. Requires a source of Neurotoxin such as Target: Maligaro's Workshop.",
+      "visibility": {
+        "if_mod": [
+          "ImpaleExplosionsInflictNeurotoxin"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Condition:EnemyParalysedByNeurotoxin",
+          "mod_type": "FLAG",
+          "value_bool": true
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "multiplierImpalesExtractedFromEnemyPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "For Effective DPS",
+      "label": "Impales extracted from this enemy in the past 8 seconds:",
+      "tooltip": "Count Impales you extracted from this target in the past 8 seconds. Used for target-specific debuffs such as Lasting Anguish.",
+      "visibility": {
+        "if_mult": [
+          "ImpalesExtractedFromEnemyPast8Seconds"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Multiplier:ImpalesExtractedFromEnemyPast8Seconds",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "input"
+          }
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "conditionSelectedOfferingCreatedRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Was the selected Offering created Recently?",
+      "tooltip": "Declares that the selected Offering Spike was created within the past 4 seconds.",
+      "visibility": {
+        "if_mod": [
+          "RecentlyCreatedOfferingsCannotBeDamaged"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Condition:SelectedOfferingCreatedRecently",
+          "mod_type": "FLAG",
+          "value_bool": true
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "infusionsConsumedPerSecond",
+      "input_type": "float",
+      "section": "When In Combat",
+      "label": "Elemental Infusions consumed per second:",
+      "tooltip": "Enter the rate at which your skills consume Elemental Infusions. Used for gross Power Charge generation from modifiers such as Infusion of Power.",
+      "visibility": {
+        "if_mod": [
+          "PowerChargeOnInfusionConsumption"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Multiplier:InfusionsConsumedPerSecond",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "input"
+          }
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "conditionAncestrallyBoosted",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Is the selected attack Ancestrally Boosted?",
+      "tooltip": "Evaluates one Ancestrally Boosted use when an eligible source is available (such as Ancestral Call, Fist of War, Ancestral Cry, or periodic Strike boost). Does not estimate average rotation uptime.",
+      "visibility": {
+        "if_cond": [
+          "AncestrallyBoosted"
+        ]
+      },
+      "effects": [],
+      "verified": true
+    }
+  ]
+}

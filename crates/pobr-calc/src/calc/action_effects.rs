@@ -46,6 +46,7 @@ pub struct ActionEffects {
     pub boosted_intimidate_magnitude: f64,
     pub attack_aggravate_chance: f64,
     pub charge_preservation_chance: f64,
+    pub infusion_preservation_chance: f64,
     pub extra_random_charge_chance: f64,
     pub extra_spell_repeat_chance: f64,
     pub cascadable_spell_echo_chance: f64,
@@ -173,6 +174,7 @@ pub(super) fn calculate(env: &mut Env) {
         effects.attack_aggravate_chance = chance("AttackAggravateChance");
     }
     effects.charge_preservation_chance = chance("ChargePreservationChance");
+    effects.infusion_preservation_chance = chance("InfusionPreservationChance");
     effects.extra_random_charge_chance = chance("ExtraRandomChargeChance");
     let (repeat_chance, echo_chance) = super::scaled_damage::spell_repeat_echo_chances(db, cfg);
     effects.extra_spell_repeat_chance = repeat_chance;

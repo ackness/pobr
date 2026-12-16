@@ -199,6 +199,8 @@ pub struct EffectTerms {
     pub self_blind_chance_on_hit: f64,
     /// Fire, Cold and Lightning maximum Infusions (base + added).
     pub infusions: [ScaledTerms; 3],
+    /// Duration of a collected Elemental Infusion in seconds.
+    pub infusion_duration: ScaledTerms,
     /// Surrounded radius (tenths of a metre before the area factor).
     pub surrounded: ScaledTerms,
     /// Curse activation delay (seconds before modifiers).
@@ -215,6 +217,14 @@ pub struct ImpaleTerms {
     pub stored_per_stack: f64,
     /// Pre-mitigation Chaos area damage when one such stack is extracted.
     pub spectral_explosion_per_stack: f64,
+    /// Estimated Neurotoxin accumulation (%) from one extracted Spectral Impale
+    /// explosion using `GameConstants.NeurotoxinMultiplier` (80), gated by
+    /// `MinNeurotoxinPercentAppliedPerHit` (1%) and capped at
+    /// `MaxNeurotoxinPercentAppliedPerHitVsUnique` (20%) against Unique targets
+    /// (100% otherwise). Client `KeywordPopups.Neurotoxin` prose says "1% per 5%"
+    /// (`* 20`); we prefer the runtime `GameConstants` numeric table over tooltip
+    /// text (unverified in-game).
+    pub neurotoxin_buildup_per_stack: f64,
     /// Base Lightning area damage per extracted Electrified Impale.
     pub electrified_explosion_per_stack: f64,
     /// Expected number of pre-existing stacks extracted by a landed hit.
@@ -319,6 +329,34 @@ fn impale_terms(env: &Env, pre_mitigation: &[(DamageType, f64)], hit_rate: f64) 
     }
     if spectral > 0.0 {
         terms.spectral_explosion_per_stack /= spectral;
+        if db.flag(&env.cfg, "ImpaleExplosionsInflictNeurotoxin") {
+            let threshold = super::perform::enemy_ailment_threshold_effective(
+                &env.enemy.mod_db,
+                &env.cfg,
+                env.enemy.level,
+            );
+            if threshold > 0.0 {
+                // `GameConstants.NeurotoxinMultiplier` (80, Divisor 1) sits in the same
+                // family/units as `IgniteChanceMultiplier` (20) and `ShockChanceMultiplier`
+                // (25): `(damage / threshold) * multiplier`. Client `KeywordPopups.Neurotoxin`
+                // prose still states "1% for every 5% of the target's Ailment Threshold"
+                // (`* 20`, 4x lower); we follow the numeric `GameConstants` table rather
+                // than tooltip text and apply both `MinNeurotoxinPercentAppliedPerHit` (1%)
+                // and `MaxNeurotoxinPercentAppliedPerHitVsUnique` (20% vs Unique, 100%
+                // otherwise). Unverified in-game.
+                let game = env.cfg.constants.game();
+                let raw =
+                    (terms.spectral_explosion_per_stack / threshold) * game.neurotoxin_multiplier;
+                if raw >= game.neurotoxin_min_buildup_per_hit {
+                    let cap = if env.enemy.mod_db.flag(&env.cfg, "Condition:Unique") {
+                        game.neurotoxin_max_buildup_per_hit_vs_unique
+                    } else {
+                        100.0
+                    };
+                    terms.neurotoxin_buildup_per_stack = raw.min(cap);
+                }
+            }
+        }
     }
     if electrified > 0.0 {
         terms.electrified_explosion_per_stack /= electrified;
@@ -436,6 +474,10 @@ impl EffectTerms {
     pub fn maximum_infusions(&self, index: usize) -> f64 {
         let t = &self.infusions[index];
         (t.base + t.added).max(0.0)
+    }
+
+    pub fn elemental_infusion_duration(&self) -> f64 {
+        (self.infusion_duration.base * self.infusion_duration.factor()).max(0.0)
     }
 
     pub fn remnants_per_use(&self) -> f64 {
@@ -875,6 +917,15 @@ pub(super) fn fill(
                 &[],
             )
         }),
+        // Collected Elemental Infusion duration from `GameConstants.BaseInfusionDurationMs`
+        // (20000 ms = 20s; distinct from ground remnant `InfusionRemnantBaseDuration` = 12000 ms).
+        infusion_duration: scaled(
+            db,
+            &global,
+            env.cfg.constants.game().base_infusion_duration_seconds,
+            &[],
+            &["ElementalInfusionDuration"],
+        ),
         surrounded: scaled(
             db,
             &global,

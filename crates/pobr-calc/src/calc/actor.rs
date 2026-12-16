@@ -46,6 +46,8 @@ pub struct Actor {
     pub breakdown: BreakdownTable,
     /// Whether the summoning skill has `SkillType.Companion`.
     pub is_companion: bool,
+    /// Whether the summoning skill is a persistent reviving minion (`Minion` + `Persistent`).
+    pub is_reviving: bool,
     /// The summoning skill's `MinionsAreUndamagable` flag. These minions
     /// cannot contribute to the life pool provided by Loyalty.
     pub is_undamageable: bool,
@@ -76,6 +78,7 @@ impl Actor {
             output: OutputTable::default(),
             breakdown: BreakdownTable::default(),
             is_companion: false,
+            is_reviving: false,
             is_undamageable: false,
             minion: None,
         }

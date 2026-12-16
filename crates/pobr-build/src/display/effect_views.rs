@@ -4,7 +4,7 @@ use pobr_calc::calc::effect_views::{ArmourBreakTerms, DEBUFFS, INFUSIONS};
 use pobr_calc::calc::{DerivedDetail, Env};
 
 /// The views with a derived detail; each detail's inputs reconstruct the value.
-pub const DETAIL_STATS: [&str; 15] = [
+pub const DETAIL_STATS: [&str; 16] = [
     "PinBuildupRequired",
     "PinDuration",
     "ArmourBreakPerHit",
@@ -17,6 +17,7 @@ pub const DETAIL_STATS: [&str; 15] = [
     "MaximumFireInfusions",
     "MaximumColdInfusions",
     "MaximumLightningInfusions",
+    "ElementalInfusionDuration",
     "SurroundedRadiusMetres",
     "CurseActivationDelay",
     "RemnantsPerUse",
@@ -142,6 +143,17 @@ pub(crate) fn detail(env: &Env, stat: &str) -> Option<DerivedDetail> {
                 vec![
                     ("BaseMaximumInfusions".into(), t.base),
                     ("AddedMaximumInfusions".into(), t.added),
+                ],
+            )
+        }
+        "ElementalInfusionDuration" => {
+            let t = &terms.infusion_duration;
+            (
+                "max(BaseInfusionDuration * (1 + InfusionDurationIncreased / 100) * InfusionDurationMore, 0)".into(),
+                vec![
+                    ("BaseInfusionDuration".into(), t.base + t.added),
+                    ("InfusionDurationIncreased".into(), t.increased),
+                    ("InfusionDurationMore".into(), t.more),
                 ],
             )
         }

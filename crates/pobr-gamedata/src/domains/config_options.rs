@@ -67,6 +67,10 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
         "defence_config_options.json",
         include_str!("config_options/defence_config_options.json"),
     ),
+    (
+        "mechanics_config_options.json",
+        include_str!("config_options/mechanics_config_options.json"),
+    ),
 ];
 
 /// Quest reward variables retired in 1.0 and excluded from UI and calculation.
@@ -284,14 +288,19 @@ impl GameData {
             struct BundledOptions {
                 options: Vec<serde_json::Value>,
             }
-            let defence: BundledOptions =
-                serde_json::from_str(include_str!("config_options/defence_config_options.json"))
-                    .expect("bundled defence_config_options.json is valid");
-            for option in defence.options {
-                if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"]) {
-                    *existing = option;
-                } else {
-                    rows.push(option);
+            for text in [
+                include_str!("config_options/defence_config_options.json"),
+                include_str!("config_options/mechanics_config_options.json"),
+            ] {
+                let bundled: BundledOptions =
+                    serde_json::from_str(text).expect("bundled 1.0 config options JSON is valid");
+                for option in bundled.options {
+                    if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"])
+                    {
+                        *existing = option;
+                    } else {
+                        rows.push(option);
+                    }
                 }
             }
         }

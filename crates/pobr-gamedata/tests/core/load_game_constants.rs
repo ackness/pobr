@@ -44,6 +44,9 @@ fn caps_and_fractions_have_their_documented_units() {
         c.game.suppression_chance_cap,
         c.game.suppression_effect,
         c.game.max_accuracy_range_penalty,
+        c.game.neurotoxin_min_buildup_per_hit,
+        c.game.neurotoxin_max_buildup_per_hit_vs_unique,
+        c.game.paralysis_chaos_damage_taken_pct,
     ] {
         assert!((0.0..=100.0).contains(&cap), "percentage {cap}");
     }
@@ -81,6 +84,14 @@ fn ailment_and_recharge_parameters_are_usable() {
         c.game.stun_base_duration_seconds,
         c.character.energy_shield_recharge_delay_seconds,
         c.character.energy_shield_recharge_rate_per_minute_pct,
+        c.game.base_rage_loss_per_second,
+        c.game.base_rage_loss_delay_seconds,
+        c.game.base_maximum_darkness,
+        c.game.base_infusion_duration_seconds,
+        c.game.neurotoxin_multiplier,
+        c.game.neurotoxin_min_buildup_per_hit,
+        c.game.neurotoxin_max_buildup_per_hit_vs_unique,
+        c.game.paralysis_chaos_damage_taken_pct,
     ] {
         assert!(
             value.is_finite() && value > 0.0,
@@ -89,6 +100,9 @@ fn ailment_and_recharge_parameters_are_usable() {
     }
     assert!(c.game.shock_min_effect >= 0.0);
     assert_eq!(c.game.shock_default_effect, c.game.shock_min_effect / 100.0);
+    assert!(
+        c.game.neurotoxin_min_buildup_per_hit <= c.game.neurotoxin_max_buildup_per_hit_vs_unique
+    );
 }
 
 #[test]

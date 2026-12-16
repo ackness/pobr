@@ -1016,6 +1016,43 @@ Implicits: 1
             }
             "PurifyOnKillingBlowChance" => "Purifies on Killing Blow",
             "OfferingLife" => "Offerings have 22% increased Maximum Life",
+            "RecentlyCreatedOfferingsCannotBeDamaged" => {
+                "Offerings cannot be damaged if they have been created Recently"
+            }
+            "MinionRevivalSpeed" => "Minions Revive 20% faster",
+            "BuffEffect" => "Offering Skills have 30% increased Buff effect",
+            "GloryGeneration" => "20% increased Glory generation",
+            "GloryPerBoostedSkill" => "Skills gain 2 Glory when you use a Boosted Skill",
+            "GloryPerWarcry" => "Skills generate 3 Glory when you Warcry",
+            "ValourPerTenGlory" => "Gain 1 Valour per 10 Glory consumed",
+            "BannerLinger" => "Banner Buffs linger on you for 2 seconds after you leave the Area",
+            "BannerLifeRecoveryPercent" => "Recover 10% of maximum Life when you place a Banner",
+            "BannerManaRecoveryPercent" => "Recover 10% of maximum Mana when you place a Banner",
+            "BannerRemovesDamagingAilments" => {
+                "Remove all Damaging Ailments on you when you place a Banner"
+            }
+            "BannerGloryRefundPercent" => {
+                "When a Banner expires, recover 25% of the Glory required for that Banner"
+            }
+            "ShadeLife" => "Shades have 25% increased maximum Life",
+            "ShadeDuration" => "20% increased Shade duration",
+            "AdditionalShadeLimit" => "+1 to Shade Limit",
+            "ImpalesOnHit" => "Hits with this Weapon Impale Frozen Enemies 2 times",
+            "ImpaleEffect" => "25% increased Impale Magnitude",
+            "SpectralImpales" => "• Impales inflicted are Spectral",
+            "ColdCanImpale" => {
+                "Treat Cold Damage as though it was Physical for determining Impale Magnitude"
+            }
+            "AdditionalImpalesExtracted" => "Extracts an additional Impale on Hit",
+            "SurpassingAdditionalImpaleExtractionChance" => {
+                "30% Surpassing chance to extract an additional Impale"
+            }
+            "ImpaleExplosionsInflictNeurotoxin" => {
+                "• Chaos area damage dealt when Extracting Impales inflicts Neurotoxin"
+            }
+            "PeriodicStrikeBoostCooldown" => {
+                "Strikes are Ancestrally Boosted, no more than once every 6 seconds"
+            }
             _ => panic!("new registered reader {name} needs an off/on fixture"),
         };
         for active in [false, true] {
@@ -1024,6 +1061,8 @@ Implicits: 1
                 "WeaponIgniteSpreadDelay"
                     | "IgniteFasterAffectsSpread"
                     | "PurifyOnKillingBlowChance"
+                    | "ImpalesOnHit"
+                    | "AdditionalImpalesExtracted"
             );
             let damage_reader = matches!(
                 name,
@@ -1035,14 +1074,44 @@ Implicits: 1
                     | "PoisonFaster"
                     | "CrushingBlows"
             );
-            let skill = if (damage_reader || weapon_reader) && !active {
+            let glory_reader = matches!(
+                name,
+                "GloryGeneration"
+                    | "GloryPerBoostedSkill"
+                    | "GloryPerWarcry"
+                    | "ValourPerTenGlory"
+                    | "BannerLinger"
+                    | "BannerLifeRecoveryPercent"
+                    | "BannerManaRecoveryPercent"
+                    | "BannerRemovesDamagingAilments"
+                    | "BannerGloryRefundPercent"
+            );
+            let shade_reader =
+                matches!(name, "ShadeLife" | "ShadeDuration" | "AdditionalShadeLimit");
+            let impale_inflict_reader =
+                matches!(name, "ImpaleEffect" | "SpectralImpales" | "ColdCanImpale");
+            let impale_extract_reader = matches!(
+                name,
+                "AdditionalImpalesExtracted" | "SurpassingAdditionalImpaleExtractionChance"
+            );
+            let skill = if (damage_reader || (weapon_reader && !impale_extract_reader)) && !active {
                 "ManaRemnantsPlayer"
-            } else if weapon_reader && active {
+            } else if impale_inflict_reader || impale_extract_reader {
+                "MeleeDaggerPlayer"
+            } else if weapon_reader || (name == "PeriodicStrikeBoostCooldown" && active) {
                 "MeleePlayer"
             } else if name == "RecentlySummonedTotemsCannotDie" {
                 "ShockwaveTotemPlayer"
-            } else if name == "OfferingLife" && active {
+            } else if matches!(
+                name,
+                "OfferingLife" | "RecentlyCreatedOfferingsCannotBeDamaged"
+            ) && (active || name == "RecentlyCreatedOfferingsCannotBeDamaged")
+            {
                 "BoneOfferingPlayer"
+            } else if glory_reader && active {
+                "WarBannerPlayer"
+            } else if shade_reader && active {
+                "ShroudPlayer"
             } else if matches!(name, "LightningDamage" | "ArmourBreakLightningDamageTaken") {
                 "ArcPlayer"
             } else if name == "ArmourBreakColdDamageTaken" {
@@ -1140,6 +1209,11 @@ Implicits: 0
                         }
                     } else if option == "multiplierMinionsInPresence" {
                         String::new()
+                    } else if option == "multiplierImpalesOnEnemy" {
+                        let count = if active { 5 } else { 0 };
+                        format!(
+                            r#"<Config><Input name="multiplierImpalesOnEnemy" number="{count}"/></Config>"#
+                        )
                     } else {
                         // An explicit 50% Chill with 40% reduced effect slows
                         // actions by 30%; the state alone supplies no magnitude.
@@ -1156,6 +1230,10 @@ Implicits: 0
                 .unwrap_or_default();
             let extra_skill = if name == "BannerElementalResistance" {
                 r#"<Skill enabled="true"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill>"#
+            } else if name == "MinionRevivalSpeed" && active {
+                r#"<Skill enabled="true"><Gem skillId="SummonSkeletalWarriorsPlayer" level="20"/></Skill>"#
+            } else if name == "BuffEffect" && active {
+                r#"<Skill enabled="true"><Gem skillId="PainOfferingPlayer" level="20"/></Skill>"#
             } else if name.starts_with("AllyLifeRegenFrom")
                 || (matches!(name, "Packleader" | "CompanionOnlyReviveSpeed") && active)
                 || matches!(
@@ -1169,23 +1247,38 @@ Implicits: 0
             } else {
                 ""
             };
+            let support_gem = if impale_inflict_reader && active {
+                r#"<Gem skillId="SupportImpalePlayer" level="1" enabled="true"/>"#
+            } else {
+                ""
+            };
             let mut build = if weapon_reader {
                 let extra_line = if name == "IgniteFasterAffectsSpread" {
                     "Ignites inflicted with this Weapon Spread to other\nEnemies that stay within 2 metres for 0.5 seconds\n"
                 } else {
                     ""
                 };
+                let extra_cfg = if name == "ImpalesOnHit" && active {
+                    r#"<Config><Input name="conditionEnemyFrozen" boolean="true"/></Config>"#
+                } else {
+                    ""
+                };
+                let weapon_base = if name == "AdditionalImpalesExtracted" {
+                    "Glass Shank"
+                } else {
+                    "Shortsword"
+                };
                 parse_build(&format!(
                     r#"<PathOfBuilding2>
 <Build level="80" className="Witch" mainSocketGroup="1"/>
 <Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/></Skill></Skills>
 <Items activeItemSet="1"><Item id="1">Rarity: RARE
-Test Sword
-Shortsword
+Test Weapon
+{weapon_base}
 Implicits: 0
 {extra_line}{text}
 </Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
-{config}</PathOfBuilding2>"#
+{config}{extra_cfg}</PathOfBuilding2>"#
                 ))
                 .unwrap()
             } else if charm {
@@ -1232,11 +1325,23 @@ Implicits: 0
 </PathOfBuilding2>"#,
                 )
                 .unwrap()
+            } else if impale_inflict_reader || impale_extract_reader {
+                parse_build(&format!(
+                    r#"<PathOfBuilding2>
+<Build level="80" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/>{support_gem}</Skill>{extra_skill}</Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Glass Shank
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+{config}{flask}</PathOfBuilding2>"#
+                ))
+                .unwrap()
             } else {
                 parse_build(&format!(
                     r#"<PathOfBuilding2>
 <Build level="80" className="Witch" mainSocketGroup="1"/>
-<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/></Skill>{extra_skill}</Skills>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/>{support_gem}</Skill>{extra_skill}</Skills>
 {config}{flask}</PathOfBuilding2>"#
                 ))
                 .unwrap()
@@ -1262,6 +1367,7 @@ Implicits: 0
                             | "MaimAfterUnpinned"
                             | "DisableEnemyRegenerationOnFullArmourBreak"
                             | "PurifyOnKillingBlowChance"
+                            | "ImpaleExplosionsInflictNeurotoxin"
                     ),
                 extra_modifier_texts: if is_local_flask_reader || weapon_reader {
                     Vec::new()
@@ -2128,7 +2234,7 @@ fn miscellaneous_lines_distinguish_unmodelled_no_effect_and_external_readers() {
         ),
         (
             "• Chaos area damage dealt when Extracting Impales inflicts Neurotoxin",
-            LineStatus::Unmodelled,
+            LineStatus::Inactive,
         ),
         (
             "Withered does not expire on Enemies Ignited by you",
@@ -2961,4 +3067,206 @@ Implicits: 0
         let row = line(&usage, &format!("node.{node}"), raw);
         assert_eq!(row.status, LineStatus::Applied, "{node}: {row:?}");
     }
+}
+
+#[test]
+fn batch_23_c_ledger_gates_and_recognised_lines() {
+    let data = data();
+    // 1. Active EnergyShield OVERRIDE gates INC EnergyShield (e.g. Geofri's Sanctuary / Revered Vestments).
+    let override_build = parse_build(
+        r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill>
+<Skill enabled="true"><Gem skillId="WolfPackPlayer" level="19" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Geofri's Sanctuary
+Revered Vestments
+Implicits: 0
+Your maximum Energy Shield is equal to 200% of your Strength
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let d = diagnose(
+        &override_build,
+        data,
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec![
+                "10% increased Armour, Evasion and Energy Shield while your Companion is in your Presence"
+                    .into(),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &override_build, data);
+    let es_mod = usage
+        .lines
+        .iter()
+        .flat_map(|l| &l.modifiers)
+        .find(|m| m.name == "EnergyShield" && m.mod_type == "INC")
+        .expect("EnergyShield INC mod");
+    assert_eq!(es_mod.status, ModifierStatus::Inactive);
+    assert!(
+        es_mod
+            .read_gate
+            .as_ref()
+            .is_some_and(|g| g.state.contains("OVERRIDE")),
+        "expected OVERRIDE state gate, got {es_mod:?}"
+    );
+
+    // 2. Empty Body Armour -> EvasionOnbodyarmour == 0 gets equipment state gate.
+    let no_body_build = parse_build(
+        r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let d = diagnose(
+        &no_body_build,
+        data,
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec![
+                "+1 to Maximum Energy Shield per 12 Item Evasion on Equipped Body Armour".into(),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &no_body_build, data);
+    let ward_mod = usage
+        .lines
+        .iter()
+        .flat_map(|l| &l.modifiers)
+        .find(|m| m.name == "EnergyShield" && m.mod_type == "BASE")
+        .expect("Spectral Ward mod");
+    assert_eq!(ward_mod.status, ModifierStatus::Inactive);
+    assert!(
+        ward_mod
+            .read_gate
+            .as_ref()
+            .is_some_and(|g| g.config_option.is_none() && g.state.contains("EvasionOnbodyarmour")),
+        "expected equipment state gate, got {ward_mod:?}"
+    );
+
+    // 3. FireDamage per Rage with 0 Rage on a Fire skill is config-gated on multiplierRage.
+    let d = diagnose(
+        &no_body_build,
+        data,
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec!["Every Rage also grants 1% increased Fire Damage".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &no_body_build, data);
+    let fire_mod = usage
+        .lines
+        .iter()
+        .flat_map(|l| &l.modifiers)
+        .find(|m| m.name == "FireDamage" && m.mod_type == "INC")
+        .expect("FireDamage per Rage mod");
+    assert_eq!(fire_mod.status, ModifierStatus::Inactive);
+    assert_eq!(
+        fire_mod
+            .read_gate
+            .as_ref()
+            .and_then(|g| g.config_option.as_deref()),
+        Some("multiplierRage"),
+        "expected multiplierRage config gate, got {fire_mod:?}"
+    );
+
+    // 4. Skeletal Warrior Minion item grant resolves cleanly to Outside (synthesizes SummonSkeletalWarriorsPlayer).
+    let sceptre_build = parse_build(
+        r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Rattling Sceptre
+Implicits: 1
+Grants Skill: Level 13 Skeletal Warrior Minion
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let d = diagnose(&sceptre_build, data, &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &sceptre_build, data);
+    let grant = line(
+        &usage,
+        "item.weapon1.implicit",
+        "Grants Skill: Level 13 Skeletal Warrior Minion",
+    );
+    assert_eq!(grant.status, LineStatus::Outside, "{grant:?}");
+    assert!(
+        d.session
+            .output()
+            .minions
+            .iter()
+            .any(|m| m.summoned_by == "SummonSkeletalWarriorsPlayer"),
+        "expected synthesized Skeletal Warrior minion"
+    );
+
+    // 5. Vestige of Darkness Bodach line is honestly classified as Unmodelled.
+    let bodach_build = parse_build(
+        r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Vestige of Darkness
+Gold Amulet
+Implicits: 0
+The Bodach haunts your Presence
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let d = diagnose(&bodach_build, data, &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &bodach_build, data);
+    let bodach = line(
+        &usage,
+        "item.amulet.explicit",
+        "The Bodach haunts your Presence",
+    );
+    assert_eq!(bodach.status, LineStatus::Unmodelled, "{bodach:?}");
+
+    // 6. Corona of the Red Sun wrapped ally life leech joins into one Applied line.
+    let corona_build = parse_build(
+        r#"<PathOfBuilding2><Build level="80" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="MeleePlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Corona of the Red Sun
+Test Helmet
+Implicits: 0
+Leeching Life from your Hits causes Allies in your Presence to
+also Leech the same amount of Life
+</Item><Item id="2">Rarity: NORMAL
+Shortsword
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="1"/><Slot name="Weapon 1" itemId="2"/></ItemSet></Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let d = diagnose(
+        &corona_build,
+        data,
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec!["Leech 10% of Physical Attack Damage as Life".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &corona_build, data);
+    let joined = usage
+        .lines
+        .iter()
+        .find(|l| {
+            l.text
+                .as_deref()
+                .is_some_and(|t| t.contains("causes Allies in your Presence to"))
+        })
+        .expect("joined Corona line");
+    assert_eq!(joined.status, LineStatus::Applied, "{joined:?}");
+    let shared = pobr_build::display_value(d.session.output(), "AllySharedLifeLeechGainRate");
+    let own = pobr_build::display_value(d.session.output(), "LifeLeechGainRate");
+    assert!(
+        own > 0.0 && (shared - own).abs() < 1e-6,
+        "{shared} vs {own}"
+    );
 }

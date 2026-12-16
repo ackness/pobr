@@ -1881,6 +1881,14 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
             Modifier::number("AttackSpeed", ModType::Inc, value),
             Modifier::number("CastSpeed", ModType::Inc, value),
         ])]),
+        // Bone Offering: "Aura grants Minions {0}% less Damage taken from Hits"
+        // (stored as a negative final percent in game data). The bone spike's
+        // shield affects minions, not the character (`ExtraAura`).
+        "bone_offering_damage_taken_+%_final" => Some(vec![allies_aura(vec![Modifier::number(
+            "DamageTakenWhenHit",
+            ModType::More,
+            value,
+        )])]),
         // Cast on Critical, from its quality on a character whose gem quality
         // grants the additional effect: "Buff grants {0}% increased Critical
         // Hit chance".

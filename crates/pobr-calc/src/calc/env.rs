@@ -298,6 +298,7 @@ impl Env {
             );
         }
         actor.is_companion = origin.is_companion;
+        actor.is_reviving = origin.is_reviving;
         actor.is_undamageable = origin.is_undamageable;
         actor.minion = Some(MinionIdentity {
             summoner: origin.summoner,

@@ -81,6 +81,16 @@ impl BuildData {
             .unwrap_or(false)
     }
 
+    /// Whether any stat set of `skill_id` declares `stat` in its `implicit_stats`
+    /// (e.g. `is_resummoning_minion` in `granted_effect_stat_sets.json`).
+    pub fn effect_has_implicit_stat(&self, skill_id: &str, stat: &str) -> bool {
+        self.skill_stat_sets.get(skill_id).is_some_and(|def| {
+            def.sets
+                .iter()
+                .any(|set| set.implicit_stats.iter().any(|s| s == stat))
+        })
+    }
+
     /// Resolves an active skill's parameters at a given level: cast/attack time
     /// (seconds), each resource cost, cooldown (seconds). Uses the default primary
     /// statSet form; use [`Self::resolve_skill_level_with_set`] for a form selection.
@@ -514,6 +524,10 @@ impl pobr_rules::skill_env::StatSetLookup for BuildData {
             damage_multiplier: row.damage_multiplier,
             skill_attack_speed_more: set.skill_attack_speed_more,
         })
+    }
+
+    fn effect_has_implicit_stat(&self, effect_id: &str, stat: &str) -> bool {
+        self.effect_has_implicit_stat(effect_id, stat)
     }
 }
 

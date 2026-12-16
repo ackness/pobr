@@ -56,6 +56,11 @@
 - `gain_X_tailwind_stacks_when_entering_stealth` 启用已有的 `multiplierTailwind`。按 [Tailwind](https://poe2db.tw/us/Tailwind) 每层提高 1% 移动速度、2% 技能速度、10% 闪避值，偏转击中抵御的伤害比例提高 1 个百分点。最多 10 层，多个来源共用同一份加成。
 - `grant_fear_incarnate_stack_on_culling_enemies` 启用 `multiplierFearIncarnate`。按 [Fear Incarnate](https://poe2db.tw/us/Fear_Incarnate) 每层提高 10% 终结阈值，最多 20 层。技能仍需另有终结效果。
 - `curse_effect_+%_per_dark_whispers_stack` 读取 `multiplierDarkWhispers`。按 [Dark Whispers](https://poe2db.tw/us/Dark_Whispers) 每层提高 4% 诅咒效果，最多 10 层。未计算增益消失时损失的生命、魔力与能量护盾。
+- `gain_druidic_prowess_per_X_rage_spent`（Amor Mandragora）启用 `multiplierDruidicProwess`。按 `BuffTemplates.DruidicProwess`（`Buff_StatValues: [3, 10]`、时长 `10.0`）与 `BuffDefinitions.druidic_prowess`（`BuffLimit: 3`、`Stats: ["gain_x_rage_on_spell_hit", "skill_speed_+%"]`），每层提高 10% 技能速度并在法术击中时获得 3 点怒火，最多 3 层，同时允许角色获得怒火。
+- `your_impale_explosions_apply_paralysis`（Target: Maligaro's Workshop）从 `GameConstants` 读取 `NeurotoxinMultiplier = 80`、`MinNeurotoxinPercentAppliedPerHit = 1` 与 `MaxNeurotoxinPercentAppliedPerHitVsUnique = 20` 计算每次幽魂穿刺混沌爆炸的神经毒素单次累积比例（低于 1% 按 0 计，对传奇目标封顶 20%，其余封顶 100%）。客户端 `KeywordPopups.Neurotoxin` 文本写作每 5% 异常阈值 1%（`* 20`），存在 4 倍分歧，此处优先采用 `GameConstants` 数值表，没有游戏内实测。启用 `conditionEnemyParalysedByNeurotoxin` 后按 `BuffDefinitions.paralysed` 与 `GameConstants.BaseParalysisIncreasedChaosDamageTaken = 20`（`BaseParalysisDuration = 5`）置敌方 `Condition:Immobilised` / `EnemyImmobilised` 并使敌人承受的混沌伤害提高 20%。
+- `enemies_from_which_you_extract_impale_life_regeneration_rate_+%_for_8_seconds_per_impale_extracted`（Lasting Anguish）读取 `multiplierImpalesExtractedFromEnemyPast8Seconds`，按层数降低敌人有效生命再生速率。
+- `offerings_cannot_be_damaged_if_created_recently`（Utmost Offering）读取 `conditionSelectedOfferingCreatedRecently`，在选中奉献技能时输出 `OfferingCannotBeDamaged`。
+- `gain_a_power_charge_when_you_consume_an_elemental_infusion` 读取 `infusionsConsumedPerSecond`，将消耗元素灌注获得的暴击球计入 `PowerChargesGeneratedPerSecond`。已收集的元素灌注持续时间取自 `GameConstants.BaseInfusionDurationMs = 20000`（20 秒，与地面残片 `InfusionRemnantBaseDuration = 12000` 区分）并按 `ElementalInfusionDuration` 缩放，保留几率独立输出；拾取额外灌注与异色灌注事件仍标为 `unmodelled`。
 
 ### 伙伴和幽影
 
@@ -71,7 +76,7 @@ Perfect Crime（1226）令最近一只幽影分担 20% 的击中伤害。`neares
 
 ### 识别但没有事件模型的词条
 
-当前 `special_mods.json` 已识别多类事件词条，并标为 `batch: "unmodelled"`：Glory 生成、元素灌注持续／拾取、Seal 获得、Puppet Master、Volatility 获得／爆炸延迟、破甲时长／承受破甲、Offering 生命、尸体消耗、咒符使用、点燃获怒、充能球获得／消耗、怒气保留／流失时序、法术命中 Hinder 几率／时长、招架时状态、普通 Slam 余震附加及分叉额外投射物等。
+当前 `special_mods.json` 已识别多类事件词条，并标为 `batch: "unmodelled"`：元素灌注拾取衍生、Seal 获得、Puppet Master、Volatility 获得／爆炸延迟、尸体消耗、咒符使用、充能球随机直满与消耗回复、怒气保留／流失时序、法术命中 Hinder 几率／时长、招架时状态、普通 Slam 余震附加、分叉额外投射物、连接召唤物继承稀有怪词缀以及 Vestige of Darkness 的 Bodach 显形（缺少运行时技能与区域伤害数据且间隔随机）等。
 
 识别后它们可离开“无法解析”列表，但仍留在逐行台账和缺口队列。下文某个显式事件视图已支持，不代表整个事件家族都已实现；例如 Volatility 恢复视图不模拟获层过程。也不能因为静态计算暂时不需要，就把它们改成 `no_effect` / S0。
 

@@ -103,6 +103,14 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionEnemyFrozen", "EnemyFrozen"),
     ("conditionEnemyShocked", "EnemyShocked"),
     ("conditionEnemyElectrocuted", "EnemyElectrocuted"),
+    (
+        "conditionEnemyParalysedByNeurotoxin",
+        "EnemyParalysedByNeurotoxin",
+    ),
+    (
+        "conditionSelectedOfferingCreatedRecently",
+        "SelectedOfferingCreatedRecently",
+    ),
     ("parryActive", "ParryActive"),
     ("conditionSkillIsBoosted", "Boosted"),
     ("conditionAmbushingSkill", "AmbushingSkill"),

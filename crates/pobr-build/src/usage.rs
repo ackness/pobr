@@ -430,11 +430,37 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
             .iter()
             .copied()
             .map(|modifier| {
-                let context = if modifier.keyword_flags.intersects(KeywordFlags::HIT) {
+                let base_context = if modifier.keyword_flags.intersects(KeywordFlags::HIT) {
                     hit.as_ref().unwrap_or(&main)
                 } else {
                     &main
                 };
+                // Damage-typed queries (e.g. `FireDamage` in `offence::aggregate_inc_more`)
+                // run with `cfg.damage_type = Some(dt)`. When that stat was actually queried,
+                // evaluate its modifier under the matching damage type so a real unmet tag
+                // (such as `Multiplier RageEffect is 0`) is not masked by `damage_type: None`.
+                let typed_cfg = base_context
+                    .cfg
+                    .damage_type
+                    .is_none()
+                    .then(|| {
+                        diagnosis
+                            .reads
+                            .sites
+                            .contains_key(modifier.name.as_str())
+                            .then(|| damage_type_for_read_name(modifier.name.as_str()))
+                            .flatten()
+                            .filter(|dt| {
+                                modifier
+                                    .tags
+                                    .iter()
+                                    .any(|tag| matches!(tag, pobr_calc::ModTag::DamageType(t) if t == dt))
+                            })
+                            .map(|dt| base_context.cfg.clone().with_damage_type(dt))
+                    })
+                    .flatten();
+                let typed_context = typed_cfg.as_ref().map(EvalContext::new);
+                let context = typed_context.as_ref().unwrap_or(base_context);
                 let (status, reason) =
                     if let Some(reader) = read_from_build_structure(modifier, build, data) {
                         (ModifierStatus::Outside, Some(reader.into()))
@@ -482,7 +508,14 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
                                         .reads
                                         .sites
                                         .get(modifier.name.as_str())
-                                        .and_then(|sites| outranked_gate(modifier, sites))
+                                        .and_then(|sites| {
+                                            outranked_gate(
+                                                modifier,
+                                                sites,
+                                                session,
+                                                &diagnosis.reads,
+                                            )
+                                        })
                                 })
                                 .or_else(|| {
                                     (!diagnosis.reads.sites.contains_key(modifier.name.as_str()))
@@ -932,12 +965,16 @@ fn utility_carrier_gate(modifier: &Modifier) -> Option<ReadGate> {
 }
 
 /// A modifier the calculation read and correctly discarded: a `MAX` query's
-/// loser or a beaten `OVERRIDE`. The stronger value won, so the ledger files
-/// it as state-gated rather than dropped. Mirrors two of [`uncounted_reason`]'s
-/// outcomes; any other reason keeps the existing classification. The states
-/// stay name-free (`Cow::Borrowed`): the reason names the modifier already,
-/// and the ledger runs on every Web request, so no per-loser allocation.
-fn outranked_gate(modifier: &Modifier, sites: &[String]) -> Option<ReadGate> {
+/// loser, a beaten `OVERRIDE`, or a `BASE`/`INC`/`MORE` bypassed because an
+/// active counted `OVERRIDE` of the same name replaced scaling (e.g.
+/// `EnergyShield OVERRIDE 0` on Revered Vestments). The stronger value won, so
+/// the ledger files it as state-gated rather than dropped.
+fn outranked_gate(
+    modifier: &Modifier,
+    sites: &[String],
+    session: &CalculationSession,
+    reads: &ReadSnapshot,
+) -> Option<ReadGate> {
     match modifier.value {
         ModValue::Number(0.0) | ModValue::Bool(false) => return None,
         _ => {}
@@ -947,6 +984,20 @@ fn outranked_gate(modifier: &Modifier, sites: &[String]) -> Option<ReadGate> {
     kinds.sort_unstable();
     kinds.dedup();
     if !kinds.contains(&kind) {
+        if matches!(
+            modifier.mod_type,
+            ModType::Base | ModType::Inc | ModType::More
+        ) && kinds.contains(&"OVERRIDE")
+            && session
+                .mod_db()
+                .named(modifier.name.as_str())
+                .any(|other| other.mod_type == ModType::Override && reads.counted(other))
+        {
+            return Some(ReadGate {
+                state: Cow::Borrowed("an active OVERRIDE of the same name replaces scaling"),
+                config_option: None,
+            });
+        }
         return None;
     }
     // Static states: the reason names the modifier already.
@@ -963,13 +1014,50 @@ fn outranked_gate(modifier: &Modifier, sites: &[String]) -> Option<ReadGate> {
     })
 }
 
+fn damage_type_for_read_name(name: &str) -> Option<pobr_data::prelude::DamageType> {
+    use pobr_data::prelude::DamageType;
+    match name {
+        "PhysicalDamage" | "PhysicalMin" | "PhysicalMax" | "PhysicalDamageMin"
+        | "PhysicalDamageMax" => Some(DamageType::Physical),
+        "FireDamage" | "FireMin" | "FireMax" | "FireDamageMin" | "FireDamageMax" => {
+            Some(DamageType::Fire)
+        }
+        "ColdDamage" | "ColdMin" | "ColdMax" | "ColdDamageMin" | "ColdDamageMax" => {
+            Some(DamageType::Cold)
+        }
+        "LightningDamage" | "LightningMin" | "LightningMax" | "LightningDamageMin"
+        | "LightningDamageMax" => Some(DamageType::Lightning),
+        "ChaosDamage" | "ChaosMin" | "ChaosMax" | "ChaosDamageMin" | "ChaosDamageMax" => {
+            Some(DamageType::Chaos)
+        }
+        _ => None,
+    }
+}
+
+/// Equipment-derived stats and multipliers populated by `item::defence` when the
+/// relevant slot holds a defence or filled socket. When zero (empty slot or zero
+/// local defence), scaling modifiers are state-gated by equipment rather than dropped.
+fn is_equipment_derived_stat(name: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "ArmourOn",
+        "EvasionOn",
+        "EnergyShieldOn",
+        "LowestOfArmourAndEvasionOn",
+        "RunesSocketedIn",
+    ];
+    name == "WardOnAllArmourItems"
+        || PREFIXES.iter().any(|prefix| {
+            name.strip_prefix(prefix)
+                .is_some_and(|rest| !rest.is_empty())
+        })
+}
+
 /// An inactive line scaled to 0 by a multiplier with a config input writing
-/// it: gated on that count so the gap queue files it as config-gated, not
-/// dropped. The option comes from the config catalog (the same source as
-/// `condition_configs`), including the inputs of derived charge counts.
+/// it (config-gated) or by a build-derived equipment defence/socket multiplier
+/// whose equipped slot supplies 0 (state-gated).
 /// The zero-scaling tags are read off the modifier itself (mirroring
 /// `zero_scaling`'s count), never parsed back out of the reason text.
-/// Player-scoped multipliers only: cross-actor tags keep the existing classification.
+/// Player-scoped multipliers/stats only: cross-actor tags keep the existing classification.
 fn multiplier_zero_gate(
     modifier: &Modifier,
     ctx: &EvalContext<'_>,
@@ -977,7 +1065,6 @@ fn multiplier_zero_gate(
 ) -> Option<ReadGate> {
     use pobr_calc::ModTag;
 
-    let catalog = data.config_catalog.as_deref()?;
     // A missing condition, skill mismatch or stored zero is not a zero count
     // gate, even if this modifier also carries a multiplier tag.
     if !modifier.matches(ctx.cfg)
@@ -986,35 +1073,66 @@ fn multiplier_zero_gate(
     {
         return None;
     }
+    let catalog = data.config_catalog.as_deref();
     let cfg = ctx.cfg;
+    let format_zero = |name: &str, base: f64, div: f64| {
+        if div == 1.0 {
+            format!("{name} is {base}")
+        } else {
+            format!("{name} is {base}, per {div}")
+        }
+    };
+    let mut equipment_fallback: Option<ReadGate> = None;
     for tag in &modifier.tags {
-        let (var, div) = match tag {
+        match tag {
             ModTag::Multiplier {
                 var,
                 div,
                 actor: None,
                 ..
-            } => (var, *div),
-            _ => continue,
-        };
-        let base: f64 = var.split('|').map(|part| cfg.multiplier(part)).sum();
-        if (base / div.max(f64::EPSILON) + 0.0001).floor() != 0.0 {
-            continue;
-        }
-        for part in var.split('|') {
-            if let Some(option) = multiplier_option_setting(catalog, part) {
-                return Some(ReadGate {
-                    state: Cow::Owned(if div == 1.0 {
-                        format!("{var} is {base}")
-                    } else {
-                        format!("{var} is {base}, per {div}")
-                    }),
-                    config_option: Some(Cow::Owned(option)),
-                });
+            } => {
+                let base: f64 = var.split('|').map(|part| cfg.multiplier(part)).sum();
+                if (base / div.max(f64::EPSILON) + 0.0001).floor() != 0.0 {
+                    continue;
+                }
+                if let Some(catalog) = catalog {
+                    for part in var.split('|') {
+                        if let Some(option) = multiplier_option_setting(catalog, part) {
+                            return Some(ReadGate {
+                                state: Cow::Owned(format_zero(var, base, *div)),
+                                config_option: Some(Cow::Owned(option)),
+                            });
+                        }
+                    }
+                }
+                if equipment_fallback.is_none() && var.split('|').all(is_equipment_derived_stat) {
+                    equipment_fallback = Some(ReadGate {
+                        state: Cow::Owned(format_zero(var, base, *div)),
+                        config_option: None,
+                    });
+                }
             }
+            ModTag::PerStat {
+                stat,
+                div,
+                actor: None,
+                ..
+            } => {
+                let base = ctx.stat(stat);
+                if (base / div.max(f64::EPSILON) + 0.0001).floor() != 0.0 {
+                    continue;
+                }
+                if equipment_fallback.is_none() && is_equipment_derived_stat(stat) {
+                    equipment_fallback = Some(ReadGate {
+                        state: Cow::Owned(format_zero(stat, base, *div)),
+                        config_option: None,
+                    });
+                }
+            }
+            _ => continue,
         }
     }
-    None
+    equipment_fallback
 }
 
 /// A real reader waiting only for a threshold whose variable has a catalog

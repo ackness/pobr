@@ -745,6 +745,178 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: None,
         },
     ),
+    // `calc::combat_effects::calculate`: recently created Offerings cannot be damaged.
+    (
+        "RecentlyCreatedOfferingsCannotBeDamaged",
+        ReadGate {
+            state: Cow::Borrowed("an Offering skill is selected and was created recently"),
+            config_option: Some(Cow::Borrowed("conditionSelectedOfferingCreatedRecently")),
+        },
+    ),
+    // `calc::combat_effects::calculate`: persistent reviving minion revival time.
+    (
+        "MinionRevivalSpeed",
+        ReadGate {
+            state: Cow::Borrowed(
+                "a damageable Companion or persistent reviving minion is modelled",
+            ),
+            config_option: None,
+        },
+    ),
+    // `calc::buff_pass`: scales enabled Buff/Aura skills.
+    (
+        "BuffEffect",
+        ReadGate {
+            state: Cow::Borrowed("an enabled Buff or Aura skill is active"),
+            config_option: None,
+        },
+    ),
+    // `calc::action_effects::calculate`: Glory and Banner action views require a Glory skill.
+    (
+        "GloryGeneration",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill requires Glory"),
+            config_option: None,
+        },
+    ),
+    (
+        "GloryPerBoostedSkill",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill requires Glory"),
+            config_option: None,
+        },
+    ),
+    (
+        "GloryPerWarcry",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill requires Glory"),
+            config_option: None,
+        },
+    ),
+    (
+        "ValourPerTenGlory",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill requires Glory"),
+            config_option: None,
+        },
+    ),
+    (
+        "BannerLinger",
+        ReadGate {
+            state: Cow::Borrowed("a Banner skill that requires Glory is selected"),
+            config_option: None,
+        },
+    ),
+    (
+        "BannerLifeRecoveryPercent",
+        ReadGate {
+            state: Cow::Borrowed("a Banner skill that requires Glory is selected"),
+            config_option: None,
+        },
+    ),
+    (
+        "BannerManaRecoveryPercent",
+        ReadGate {
+            state: Cow::Borrowed("a Banner skill that requires Glory is selected"),
+            config_option: None,
+        },
+    ),
+    (
+        "BannerRemovesDamagingAilments",
+        ReadGate {
+            state: Cow::Borrowed("a Banner skill that requires Glory is selected"),
+            config_option: None,
+        },
+    ),
+    (
+        "BannerGloryRefundPercent",
+        ReadGate {
+            state: Cow::Borrowed("a Banner skill that requires Glory is selected"),
+            config_option: None,
+        },
+    ),
+    // `calc::pool_setup` & `calc::sidebar`: Shade views require a Shade-creating source.
+    (
+        "ShadeLife",
+        ReadGate {
+            state: Cow::Borrowed("a Shade-creating skill supplies base Shade Life"),
+            config_option: None,
+        },
+    ),
+    (
+        "ShadeDuration",
+        ReadGate {
+            state: Cow::Borrowed("the build has a Shade-creating skill or source"),
+            config_option: None,
+        },
+    ),
+    (
+        "AdditionalShadeLimit",
+        ReadGate {
+            state: Cow::Borrowed("the build has a Shade-creating skill or source"),
+            config_option: None,
+        },
+    ),
+    // `calc::effect_views::impale_terms` & `calc::combat_effects::apply_neurotoxin`.
+    (
+        "ImpalesOnHit",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill hits"),
+            config_option: None,
+        },
+    ),
+    (
+        "ImpaleEffect",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill can inflict Impale"),
+            config_option: None,
+        },
+    ),
+    (
+        "SpectralImpales",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill can inflict Impale"),
+            config_option: None,
+        },
+    ),
+    (
+        "ColdCanImpale",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill can inflict Impale"),
+            config_option: None,
+        },
+    ),
+    (
+        "AdditionalImpalesExtracted",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill hits and can extract Impales"),
+            config_option: Some(Cow::Borrowed("multiplierImpalesOnEnemy")),
+        },
+    ),
+    (
+        "SurpassingAdditionalImpaleExtractionChance",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill hits and can extract Impales"),
+            config_option: Some(Cow::Borrowed("multiplierImpalesOnEnemy")),
+        },
+    ),
+    (
+        "ImpaleExplosionsInflictNeurotoxin",
+        ReadGate {
+            state: Cow::Borrowed(
+                "the selected skill inflicts Spectral Impales or the enemy is paralysed by Neurotoxin",
+            ),
+            config_option: Some(Cow::Borrowed("conditionEnemyParalysedByNeurotoxin")),
+        },
+    ),
+    // `calc::session::preparation`: periodic Ancestral Boost cooldown applies to self-used Strikes.
+    (
+        "PeriodicStrikeBoostCooldown",
+        ReadGate {
+            state: Cow::Borrowed("a self-used Strike attack is Ancestrally Boosted"),
+            config_option: Some(Cow::Borrowed("conditionAncestrallyBoosted")),
+        },
+    ),
 ];
 
 pub(crate) fn read_under_a_state(name: &str) -> Option<ReadGate> {
@@ -983,6 +1155,10 @@ pub(crate) fn multiplier_option_setting(
     catalog: &ConfigCatalog,
     multiplier: &str,
 ) -> Option<String> {
+    if matches!(multiplier, "Rage" | "RageEffect") && catalog.by_var.contains_key("multiplierRage")
+    {
+        return Some("multiplierRage".to_string());
+    }
     let wanted = format!("Multiplier:{multiplier}");
     catalog
         .options
