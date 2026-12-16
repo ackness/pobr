@@ -486,6 +486,24 @@
     "value_type": "Bool"
   },
   {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "CurseImmunity",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "ExposureImmunity",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "BlindImmunity",
+    "value_type": "Bool"
+  },
+  {
     "category": "Ailment",
     "higher_is_better": true,
     "id": "IgniteChancePerHit",
@@ -2214,6 +2232,12 @@
     "value_type": "Percent"
   },
   {
+    "category": "Ailment",
+    "higher_is_better": null,
+    "id": "SelfIgniteChanceOnHit",
+    "value_type": "Percent"
+  },
+  {
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "MaximumFireInfusions",
@@ -2445,6 +2469,30 @@
     "category": "Defence",
     "higher_is_better": true,
     "id": "DeflectedHitLightStunImmunity",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "DeflectedHitBleedingImmunity",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "DeflectedHitMaimImmunity",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": false,
+    "id": "SpellCastEnergyShieldSacrifice",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "EnergyShieldSacrificeDoesNotInterruptRecharge",
     "value_type": "Bool"
   },
   {
@@ -2967,6 +3015,12 @@
     "category": "Mitigation",
     "higher_is_better": true,
     "id": "BlockEffect",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "BlockRecovery",
     "value_type": "Percent"
   },
   {

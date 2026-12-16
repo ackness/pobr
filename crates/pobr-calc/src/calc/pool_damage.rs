@@ -105,6 +105,8 @@ pub struct PoolState {
     /// Per-type Guard pool and absorption rate (%; :557-562 / set up at :2838-2845).
     pub guard_by_type: [f64; 5],
     pub guard_rate_by_type: [f64; 5],
+    /// Configured available Nightguard (Embrace the Night), reserved in place of ES/Life loss.
+    pub nightguard: f64,
     /// Ward (absorbs `×(1−WardBypass/100)`, returned when `WardNotBreak`, :569-573).
     pub ward: f64,
     /// Energy shield pool (the EHP view = EnergyShieldRecoveryCap).
@@ -256,6 +258,7 @@ pub fn reduce_pools(pools: &PoolState, hit: &TypedDamage, ctx: &PoolCtx) -> Pool
     let mut aegis_shared = pools.aegis_shared;
     let mut guard_by_type = pools.guard_by_type;
     let mut guard_shared = pools.guard_shared;
+    let mut nightguard = pools.nightguard;
     let mut ward = pools.ward;
     let mut energy_shield = pools.energy_shield;
     let mut mana = pools.mana;
@@ -346,6 +349,12 @@ pub fn reduce_pools(pools: &PoolState, hit: &TypedDamage, ctx: &PoolCtx) -> Pool
             guard_shared -= temp;
             rem -= temp;
             lose(&mut resources_lost, dtype, "shared_guard", temp);
+        }
+        if nightguard > 0.0 {
+            let temp = rem.min(nightguard);
+            nightguard -= temp;
+            rem -= temp;
+            lose(&mut resources_lost, dtype, "nightguard", temp);
         }
         remainder_before_es[idx] = rem;
     }
@@ -557,8 +566,9 @@ pub fn reduce_pools(pools: &PoolState, hit: &TypedDamage, ctx: &PoolCtx) -> Pool
         } else {
             0.0
         }
-        + if ward_applies { ward } else { 0.0 })
-    .floor();
+        + if ward_applies { ward } else { 0.0 }
+        + nightguard)
+        .floor();
 
     // Only damage that reached Life becomes reservation: ES, MoM, guards,
     // Ward and overkill do not. Preserve the effective damage pool deduction
@@ -586,6 +596,7 @@ pub fn reduce_pools(pools: &PoolState, hit: &TypedDamage, ctx: &PoolCtx) -> Pool
             guard_shared_rate: pools.guard_shared_rate,
             guard_by_type,
             guard_rate_by_type: pools.guard_rate_by_type,
+            nightguard,
             ward,
             energy_shield,
             mana,
@@ -739,6 +750,9 @@ pub fn extend_total_hit_pool(
     if ctx.ward_bypass == 0.0 {
         pool += pools.ward;
     }
+    // Configured available Nightguard sits right before ES/Life and behind
+    // Aegis/Guard in `reduce_pools`, so expand it before those outer layers.
+    pool += pools.nightguard;
     // aegis (:3555): added flat as max(per-type, shared, and for elemental
     // types, per-type+sharedElemental) (AegisDisplay = perType + sharedElemental, :2879).
     let aegis_display = if DamageType::ELEMENTAL.contains(&dtype) {
@@ -992,5 +1006,48 @@ mod tests {
         assert_eq!(after.pools.energy_shield, 500.0);
         assert_eq!(after.pools.life, 1000.0);
         assert_eq!(after.overkill, 0.0);
+    }
+
+    #[test]
+    fn nightguard_expands_inside_partial_guard_matching_reduce_pools() {
+        // Life = 200, Nightguard = 500, shared Guard = 500 at 50% absorb rate.
+        // A 1200 hit loses min(600, 500) = 500 to Guard, 500 to Nightguard, 200 to Life
+        // (0 overkill), while 1201 overkills by 1. `extend_total_hit_pool` must agree at 1200.
+        let pools = PoolState {
+            life: 200.0,
+            nightguard: 500.0,
+            guard_shared: 500.0,
+            guard_shared_rate: 50.0,
+            ..PoolState::default()
+        };
+        let ctx = PoolCtx {
+            max_life: 200.0,
+            ..PoolCtx::default()
+        };
+        let max_hit = extend_total_hit_pool(200.0, DamageType::Physical, &pools, &ctx);
+        assert!((max_hit - 1200.0).abs() < 1e-9, "got {max_hit}");
+
+        let exact = reduce_pools(
+            &pools,
+            &TypedDamage {
+                physical: 1200.0,
+                ..TypedDamage::default()
+            },
+            &ctx,
+        );
+        assert_eq!(exact.pools.guard_shared, 0.0);
+        assert_eq!(exact.pools.nightguard, 0.0);
+        assert_eq!(exact.pools.life, 0.0);
+        assert_eq!(exact.overkill, 0.0);
+
+        let over = reduce_pools(
+            &pools,
+            &TypedDamage {
+                physical: 1201.0,
+                ..TypedDamage::default()
+            },
+            &ctx,
+        );
+        assert_eq!(over.overkill, 1.0);
     }
 }

@@ -183,6 +183,28 @@ pub(crate) fn apply_fully_broken_effect(env: &mut Env) {
                 ))),
         );
     }
+    if env
+        .player
+        .mod_db
+        .flag(&env.cfg, "FullArmourBreakCountsAsFullLife")
+        && !env.cfg.condition("EnemyFullLife")
+    {
+        env.cfg.conditions.insert("EnemyFullLife".into(), true);
+        let origin = env
+            .player
+            .mod_db
+            .flag_source(&env.cfg, "FullArmourBreakCountsAsFullLife")
+            .cloned();
+        let flag = Modifier::flag("Condition:FullLife").with_source("FullyBrokenArmour");
+        env.enemy.mod_db.add_mod(match origin {
+            Some(origin) => flag.with_origin(
+                origin
+                    .with_stat("Condition:FullLife")
+                    .with_mod_type(ModType::Flag),
+            ),
+            None => flag,
+        });
+    }
 }
 
 #[cfg(test)]

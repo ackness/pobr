@@ -379,6 +379,16 @@
       "effects": [{ "target": "player", "name": "Condition:UsedLifeFlaskRecently", "mod_type": "FLAG", "value_bool": true }]
     },
     {
+      "var": "conditionUsedCharmRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Used a Charm Recently?",
+      "tooltip": "Set this if you used a Charm in the last 4 seconds. An enabled Charm alone does not establish recent use.",
+      "visibility": { "if_cond": ["UsedCharmRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:UsedCharmRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
       "var": "conditionReachedLowLifePast20Seconds",
       "input_type": "check",
       "section": "When In Combat",

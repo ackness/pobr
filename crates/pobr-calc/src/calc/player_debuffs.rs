@@ -52,6 +52,10 @@ pub fn view_names(stat: &str) -> &'static [&'static str] {
         "MaimImmunity" => &["MaimImmune"],
         "FlammabilityImmunity" => &["FlammabilityImmune"],
         "HinderImmunity" => &["HinderImmune"],
+        "CurseImmunity" => &["CurseImmune"],
+        "ExposureImmunity" => &["ExposureImmune"],
+        "BlindImmunity" => &["BlindImmune", "Condition:CannotBeBlinded"],
+        "BlockRecovery" => &["BlockRecovery"],
         _ => &[],
     }
 }
@@ -96,6 +100,13 @@ pub(super) fn calculate_views(env: &mut Env) {
     out.maim_immunity = db.flag(cfg, "MaimImmune");
     out.flammability_immunity = db.flag(cfg, "FlammabilityImmune");
     out.hinder_immunity = db.flag(cfg, "HinderImmune");
+    out.curse_immunity = db.flag(cfg, "CurseImmune");
+    out.exposure_immunity = db.flag(cfg, "ExposureImmune");
+    // Query both names without short-circuiting so the ledger records reads of
+    // both `BlindImmune` and `Condition:CannotBeBlinded` (from "Cannot be Blinded").
+    let blind_immune = db.flag(cfg, "BlindImmune");
+    let cannot_be_blinded = db.flag(cfg, "Condition:CannotBeBlinded");
+    out.blind_immunity = blind_immune || cannot_be_blinded;
 }
 
 fn expiration_factor(db: &ModDb, cfg: &CalcConfig) -> f64 {

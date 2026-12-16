@@ -166,6 +166,10 @@ define_pass_registry! {
         BurgeonDamageCap => "BurgeonDamageCap",
         // `session::preparation`: total increased Culling Strike Threshold (CullPercent INC).
         IncreasedCullingStrikeThreshold => "IncreasedCullingStrikeThreshold",
+        // `calc::ailment_apply`: applied enemy Chill/Shock effect projected for
+        // player modifiers scaling by enemy ailment magnitude (e.g. Heatshiver).
+        ChillEffect => "ChillEffect",
+        ShockEffect => "ShockEffect",
     }
 }
 

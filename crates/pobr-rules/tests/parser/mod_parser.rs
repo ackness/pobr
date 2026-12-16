@@ -3784,3 +3784,142 @@ fn season_1_0_boosted_ambushing_and_stealth_rules_parse_cleanly() {
         );
     }
 }
+
+#[test]
+fn mods23_b_rules_and_thorns_base_parse_cleanly() {
+    // DMGTHORNSBASE emits canonical PhysicalDamageMin/Max (same names as DMGTHORNS).
+    let thorns = parse_mod(
+        "Gain Physical Thorns damage equal to 45% of Item Armour on Equipped Body Armour",
+    )
+    .unwrap();
+    assert!(thorns.is_complete(), "{thorns:?}");
+    assert_eq!(thorns.mods.len(), 2, "{thorns:?}");
+    assert_eq!(thorns.mods[0].name.as_str(), "PhysicalDamageMin");
+    assert_eq!(thorns.mods[1].name.as_str(), "PhysicalDamageMax");
+    assert_eq!(thorns.mods[0].mod_type, ModType::Base);
+    assert!(
+        thorns.mods[0].flags.intersects(ModFlags::THORNS),
+        "{:?}",
+        thorns.mods[0].flags
+    );
+    assert!(
+        thorns.mods[0].tags.iter().any(
+            |tag| matches!(tag, ModTag::Multiplier { var, .. } if var == "ArmourOnbodyarmour")
+        ),
+        "{:?}",
+        thorns.mods[0].tags
+    );
+
+    // Special rules added in mods23-B.
+    for (line, expected_name, expected_type, expected_val) in [
+        (
+            "If you would lose Energy Shield or Life from taking Damage, Reserve that much Nightguard instead if able",
+            "NightguardProtectsLifeAndES",
+            ModType::Flag,
+            ModValue::Bool(true),
+        ),
+        (
+            "Sacrifice 3% of maximum Energy Shield when you Cast a Spell",
+            "SpellCastSacrificeESPercent",
+            ModType::Base,
+            ModValue::Number(3.0),
+        ),
+        (
+            "Sacrificing Energy Shield does not interrupt Recharge",
+            "EnergyShieldSacrificeDoesNotInterruptRecharge",
+            ModType::Flag,
+            ModValue::Bool(true),
+        ),
+        (
+            "Deflected Hits cannot inflict Bleeding on you",
+            "DeflectedHitBleedingImmunity",
+            ModType::Flag,
+            ModValue::Bool(true),
+        ),
+        (
+            "Deflected Hits cannot inflict Maim on you",
+            "DeflectedHitMaimImmunity",
+            ModType::Flag,
+            ModValue::Bool(true),
+        ),
+        (
+            "Enemies near Enemies you Mark are Blinded",
+            "EnemiesNearMarkedAreBlinded",
+            ModType::Flag,
+            ModValue::Bool(true),
+        ),
+        (
+            "Ignites you cause are reflected back to you",
+            "ReflectIgniteToSelf",
+            ModType::Flag,
+            ModValue::Bool(true),
+        ),
+        (
+            "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 1 second",
+            "IgniteSpreadDelay",
+            ModType::Base,
+            ModValue::Number(1.0),
+        ),
+        (
+            "20% reduced Slowing Potency of Debuffs on You if you've used a Charm Recently",
+            "SlowEffectOnSelf",
+            ModType::Inc,
+            ModValue::Number(-20.0),
+        ),
+        (
+            "Critical Hits Break 500 Armour",
+            "ArmourBreakOnCrit",
+            ModType::Base,
+            ModValue::Number(500.0),
+        ),
+        (
+            "Hits with this Weapon always Ignite targets that are on Full Life",
+            "AlwaysIgnite",
+            ModType::Flag,
+            ModValue::Bool(true),
+        ),
+        (
+            "Leech 14.91% of Physical Attack Damage as Life against Ignited Enemies",
+            "PhysicalDamageLifeLeech",
+            ModType::Base,
+            ModValue::Number(14.91),
+        ),
+        (
+            "Targets you Fully Armour Break count as on Full Life",
+            "FullArmourBreakCountsAsFullLife",
+            ModType::Flag,
+            ModValue::Bool(true),
+        ),
+        (
+            "Has +3 to Evasion Rating per 2 player levels",
+            "EvasionPerLevel",
+            ModType::Base,
+            ModValue::Number(3.0),
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert!(
+            out.mods.iter().any(|m| m.name.as_str() == expected_name
+                && m.mod_type == expected_type
+                && m.value == expected_val),
+            "{line}: got {:?}",
+            out.mods
+        );
+    }
+
+    // Guided Freezing Shrine and Runic Meridians tattoo sockets are recognized as unmodelled.
+    let shrine = parse_mod("Grants effect of Guided Freezing Shrine").unwrap();
+    assert_eq!(shrine.status, ParseStatus::Parsed);
+    assert!(shrine.mods.is_empty());
+    let shrine_meta = shrine.special_meta.as_ref().expect("shrine special_meta");
+    assert_eq!(shrine_meta.entry_id, "guided_shrine_effect");
+    assert!(!shrine_meta.no_effect);
+
+    let sockets = parse_mod("• 2 Body Armour sockets").unwrap();
+    assert_eq!(sockets.status, ParseStatus::Parsed);
+    assert!(sockets.mods.is_empty());
+    let sockets_meta = sockets.special_meta.as_ref().expect("sockets special_meta");
+    assert_eq!(sockets_meta.entry_id, "runic_meridians_tattoo_sockets");
+    assert!(!sockets_meta.no_effect);
+}

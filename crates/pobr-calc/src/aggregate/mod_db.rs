@@ -357,6 +357,8 @@ struct ReadLog(std::sync::Arc<std::sync::Mutex<ReadState>>);
 struct ReadState {
     /// Per stored name asked for, its queries by [`Query::key`], labelled.
     sites: HashMap<ModName, HashMap<u64, String>>,
+    /// Names asked for by a query even when no top-level modifier was stored under them.
+    queried: HashSet<ModName>,
     /// The modifiers a query counted with an effect, by [`counted_key`].
     counted: HashSet<u64>,
 }
@@ -376,6 +378,13 @@ impl ReadLog {
         }
         if let Some(queries) = state.sites.get_mut(name) {
             queries.entry(key).or_insert_with(|| query.label(name));
+        }
+    }
+
+    fn note_queried(&self, name: &str) {
+        let mut state = self.state();
+        if !state.queried.contains(name) {
+            state.queried.insert(ModName::new(name));
         }
     }
 
@@ -401,6 +410,7 @@ pub struct ReadSnapshot {
     /// slot]`. `NAMED X` is a consumer that inspects the modifiers itself and
     /// `EVAL …` a listing of how a query would treat them, which counts nothing.
     pub sites: BTreeMap<ModName, Vec<String>>,
+    queried: HashSet<ModName>,
     counted: HashSet<u64>,
 }
 
@@ -411,6 +421,13 @@ impl ReadSnapshot {
     /// did with the modifiers it inspected is not known here.
     pub fn counted(&self, modifier: &Modifier) -> bool {
         self.counted.contains(&counted_key(modifier))
+    }
+
+    /// Whether any calculation query asked for `name`, even if no top-level
+    /// modifier was stored under it (e.g. a modifier sitting inside an
+    /// unadmitted flask/charm carrier).
+    pub fn was_queried(&self, name: &str) -> bool {
+        self.sites.contains_key(name) || self.queried.contains(name)
     }
 }
 
@@ -479,6 +496,7 @@ impl ModDb {
             .collect();
         ReadSnapshot {
             sites,
+            queried: state.queried.clone(),
             counted: state.counted.clone(),
         }
     }
@@ -560,10 +578,12 @@ impl ModDb {
         #[cfg(test)]
         crate::calc::hit_read_probe::query(name);
         let bucket = self.mods.get(name);
-        if bucket.is_some()
-            && let Some(reads) = &self.reads
-        {
-            reads.note(name, query);
+        if let Some(reads) = &self.reads {
+            if bucket.is_some() {
+                reads.note(name, query);
+            } else {
+                reads.note_queried(name);
+            }
         }
         bucket
     }

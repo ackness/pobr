@@ -1053,6 +1053,31 @@ Implicits: 1
             "PeriodicStrikeBoostCooldown" => {
                 "Strikes are Ancestrally Boosted, no more than once every 6 seconds"
             }
+            "StolenKalguuranSkillNoReservation" => {
+                "• Chosen Skill has 100% increased Runic Ward Cost Efficiency and no Reservation"
+            }
+            "ChaosCanShock" => "Chaos Damage from Hits also Contributes to Shock Chance",
+            "FireCanBleed" | "ColdCanBleed" | "LightningCanBleed" => {
+                "Elemental Damage also Contributes to Bleeding Magnitude"
+            }
+            "IgnoreNonNegativeEleRes" => {
+                "Hits ignore non-negative Elemental Resistances of Frozen Enemies"
+            }
+            "FreezeOnOpeningBlow" => "Freezes targets with Opening Blows",
+            "NightguardProtectsLifeAndES" => {
+                "If you would lose Energy Shield or Life from taking Damage, Reserve that much Nightguard instead if able"
+            }
+            "EnemiesNearMarkedAreBlinded" => "Enemies near Enemies you Mark are Blinded",
+            "IgniteSpreadDelay" => {
+                "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 0.5 seconds"
+            }
+            "ShockCanStack" | "ShockStacksMax" => {
+                "Targets can be affected by two of your Shocks at the same time"
+            }
+            "AlwaysIgnite" => "Hits with this Weapon always Ignite targets that are on Full Life",
+            "FullArmourBreakCountsAsFullLife" => {
+                "Targets you Fully Armour Break count as on Full Life"
+            }
             _ => panic!("new registered reader {name} needs an off/on fixture"),
         };
         for active in [false, true] {
@@ -1063,6 +1088,8 @@ Implicits: 1
                     | "PurifyOnKillingBlowChance"
                     | "ImpalesOnHit"
                     | "AdditionalImpalesExtracted"
+                    | "FreezeOnOpeningBlow"
+                    | "AlwaysIgnite"
             );
             let damage_reader = matches!(
                 name,
@@ -1073,6 +1100,12 @@ Implicits: 1
                     | "IgniteFaster"
                     | "PoisonFaster"
                     | "CrushingBlows"
+                    | "ChaosCanShock"
+                    | "FireCanBleed"
+                    | "ColdCanBleed"
+                    | "LightningCanBleed"
+                    | "IgnoreNonNegativeEleRes"
+                    | "IgniteSpreadDelay"
             );
             let glory_reader = matches!(
                 name,
@@ -1112,9 +1145,12 @@ Implicits: 1
                 "WarBannerPlayer"
             } else if shade_reader && active {
                 "ShroudPlayer"
-            } else if matches!(name, "LightningDamage" | "ArmourBreakLightningDamageTaken") {
+            } else if matches!(
+                name,
+                "LightningDamage" | "ArmourBreakLightningDamageTaken" | "LightningCanBleed"
+            ) {
                 "ArcPlayer"
-            } else if name == "ArmourBreakColdDamageTaken" {
+            } else if matches!(name, "ArmourBreakColdDamageTaken" | "ColdCanBleed") {
                 "IceNovaPlayer"
             } else if name == "CrushingPressurePerSecond" {
                 "TriggeredMountainsWakePlayer"
@@ -1201,6 +1237,12 @@ Implicits: 0
                         } else {
                             String::new()
                         }
+                    } else if option == "availableNightguard" {
+                        if active {
+                            r#"<Config><Input name="availableNightguard" number="200"/></Config>"#.to_string()
+                        } else {
+                            String::new()
+                        }
                     } else if option == "timeSinceEnemyArmourBreak" {
                         if active {
                             r#"<Config><Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="timeSinceEnemyArmourBreak" number="1"/></Config>"#.to_string()
@@ -1228,12 +1270,29 @@ Implicits: 0
                     }
                 })
                 .unwrap_or_default();
+            let config = if config.is_empty() && active {
+                match name {
+                    "FreezeOnOpeningBlow" | "AlwaysIgnite" => {
+                        r#"<Config><Input name="conditionEnemyFullLife" boolean="true"/></Config>"#
+                            .to_string()
+                    }
+                    "IgnoreNonNegativeEleRes" => {
+                        r#"<Config><Input name="conditionEnemyFrozen" boolean="true"/></Config>"#
+                            .to_string()
+                    }
+                    _ => config,
+                }
+            } else {
+                config
+            };
             let extra_skill = if name == "BannerElementalResistance" {
                 r#"<Skill enabled="true"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill>"#
             } else if name == "MinionRevivalSpeed" && active {
                 r#"<Skill enabled="true"><Gem skillId="SummonSkeletalWarriorsPlayer" level="20"/></Skill>"#
             } else if name == "BuffEffect" && active {
                 r#"<Skill enabled="true"><Gem skillId="PainOfferingPlayer" level="20"/></Skill>"#
+            } else if name == "StolenKalguuranSkillNoReservation" && active {
+                r#"<Skill enabled="true"><Gem skillId="AscendancyMetaRemnantsOfKalguurPlayer" level="20" enabled="true"/></Skill>"#
             } else if name.starts_with("AllyLifeRegenFrom")
                 || (matches!(name, "Packleader" | "CompanionOnlyReviveSpeed") && active)
                 || matches!(
@@ -1361,6 +1420,7 @@ Implicits: 0
                             | "WitheredPreservedByIgnite"
                             | "AbyssalWastingInfiniteDuration"
                             | "WeaponIgniteSpreadDelay"
+                            | "IgniteSpreadDelay"
                             | "IgniteFasterAffectsSpread"
                             | "MaimOnFullArmourBreak"
                             | "BlindOnShock"
@@ -1368,6 +1428,11 @@ Implicits: 0
                             | "DisableEnemyRegenerationOnFullArmourBreak"
                             | "PurifyOnKillingBlowChance"
                             | "ImpaleExplosionsInflictNeurotoxin"
+                            | "IgnoreNonNegativeEleRes"
+                            | "EnemiesNearMarkedAreBlinded"
+                            | "ShockCanStack"
+                            | "ShockStacksMax"
+                            | "FullArmourBreakCountsAsFullLife"
                     ),
                 extra_modifier_texts: if is_local_flask_reader || weapon_reader {
                     Vec::new()
@@ -1393,13 +1458,28 @@ Implicits: 0
             if active
                 && matches!(
                     name,
-                    "WeaponIgniteSpreadDelay" | "IgniteFasterAffectsSpread"
+                    "WeaponIgniteSpreadDelay" | "IgniteFasterAffectsSpread" | "AlwaysIgnite"
                 )
             {
                 options.extra_modifier_texts.extend([
                     "Adds 100 to 100 Fire Damage to Attacks".into(),
                     "100% chance to Ignite on Hit".into(),
                 ]);
+            }
+            if active && name == "IgniteSpreadDelay" {
+                options
+                    .extra_modifier_texts
+                    .push("100% chance to Ignite on Hit".into());
+            }
+            if active && name == "ChaosCanShock" {
+                options
+                    .extra_modifier_texts
+                    .push("Adds 100 to 100 Chaos Damage to Spells".into());
+            }
+            if active && name == "NightguardProtectsLifeAndES" {
+                options
+                    .extra_modifier_texts
+                    .push("Base Maximum Nightguard is 100".into());
             }
             if name == "FlaskInstantRecovery" && !active {
                 options
@@ -3268,5 +3348,144 @@ Implicits: 0
     assert!(
         own > 0.0 && (shared - own).abs() < 1e-6,
         "{shared} vs {own}"
+    );
+}
+
+#[test]
+fn mods23_b_ledger_gates_unpacked_charms_no_effect_and_unmodelled() {
+    let data = data();
+    // 1. Over-limit charm carrier: nested known modifiers report Inactive + read_gate
+    //    (not NoModifier), while an unimplemented modifier name stays Unread.
+    let charm_xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1">
+<Item id="1">Rarity: MAGIC
+Thawing Charm
+Implicits: 1
+Used when you become Frozen
+Immune to Freeze
+</Item>
+<Item id="2">Rarity: MAGIC
+Thawing Charm
+Implicits: 1
+Used when you become Frozen
+Cannot be Stunned
+Cannot be Knocked Back
+</Item>
+<ItemSet id="1">
+  <Slot name="Charm 1" itemId="1" active="true"/>
+  <Slot name="Charm 2" itemId="2" active="true"/>
+</ItemSet>
+</Items>
+</PathOfBuilding2>"#;
+    let charm_build = parse_build(charm_xml).unwrap();
+    let charm_diag = diagnose(&charm_build, data, &DataOrchestratorOptions::default()).unwrap();
+    let charm_ledger = pobr_build::usage::line_usage(&charm_diag, &charm_build, data);
+    let over_limit_row = line(&charm_ledger, "flask.charm2", "Cannot be Stunned");
+    assert_eq!(
+        over_limit_row.status,
+        LineStatus::Inactive,
+        "{over_limit_row:?}"
+    );
+    assert!(
+        over_limit_row.modifiers[0].read_gate.is_some(),
+        "over-limit charm line with consumed modifier should carry utility read_gate: {over_limit_row:?}"
+    );
+    let over_limit_no_effect = line(&charm_ledger, "flask.charm2", "Cannot be Knocked Back");
+    assert_eq!(
+        over_limit_no_effect.status,
+        LineStatus::NoEffect,
+        "NO_OUTPUT_NAMES inside an unadmitted charm must stay NoEffect, not Inactive: {over_limit_no_effect:?}"
+    );
+
+    // 2. Build-derived MultiplierThreshold / PerStat / PercentStat gates, Heatshiver ChillEffect
+    //    config gate, KnockbackImmune NoEffect, Runic Meridians & Guided Freezing Shrine Unmodelled.
+    let lines = [
+        "12% increased Maximum Mana if you have at least 4 Blue Support Gems Socketed",
+        "Attacks gain added Physical damage equal to 15% of their Life Cost",
+        "Gain 1% of Cold damage as Extra Fire damage per 1% Chill Magnitude on enemy",
+        "Cannot be Knocked Back",
+        "• 2 Body Armour sockets",
+        "Grants effect of Guided Freezing Shrine",
+    ];
+    let off = ledger(data, &["Adds 1 to 1 Cold Damage to Spells"], &lines);
+
+    let blue_row = line(&off, "item.amulet.explicit", lines[0]);
+    assert_eq!(blue_row.status, LineStatus::Inactive, "{blue_row:?}");
+    assert!(blue_row.modifiers[0].read_gate.is_some(), "{blue_row:?}");
+    assert_eq!(
+        blue_row.modifiers[0]
+            .read_gate
+            .as_ref()
+            .and_then(|g| g.config_option.as_deref()),
+        None
+    );
+
+    let life_cost_row = line(&off, "item.amulet.explicit", lines[1]);
+    assert_eq!(
+        life_cost_row.status,
+        LineStatus::Inactive,
+        "{life_cost_row:?}"
+    );
+    // Fireball is a Spell, so Attack flag mismatch or LifeCost == 0 gates it out of dropped.
+
+    let heat_row = line(&off, "item.amulet.explicit", lines[2]);
+    assert_eq!(heat_row.status, LineStatus::Inactive, "{heat_row:?}");
+    assert_eq!(
+        heat_row.modifiers[0]
+            .read_gate
+            .as_ref()
+            .and_then(|g| g.config_option.as_deref()),
+        Some("conditionEnemyChilledEffect"),
+        "{heat_row:?}"
+    );
+    assert!(
+        !off.multipliers
+            .iter()
+            .any(|entry| entry.multiplier == "ChillEffect"),
+        "ChillEffect is a PassMultiplier and must not be reported as unprovided: {:?}",
+        off.multipliers
+    );
+
+    let kb_row = line(&off, "item.amulet.explicit", lines[3]);
+    assert_eq!(kb_row.status, LineStatus::NoEffect, "{kb_row:?}");
+
+    let sockets_row = line(&off, "item.amulet.explicit", lines[4]);
+    assert_eq!(
+        sockets_row.status,
+        LineStatus::Unmodelled,
+        "{sockets_row:?}"
+    );
+
+    let shrine_row = line(&off, "item.amulet.explicit", lines[5]);
+    assert_eq!(shrine_row.status, LineStatus::Unmodelled, "{shrine_row:?}");
+
+    // 3. PercentStat LifeCost on an Attack with 0 LifeCost gets a build-derived state read_gate.
+    let attack_xml = r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="IceShotPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Test Bow
+Heavy Bow
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#;
+    let attack_build = parse_build(attack_xml).unwrap();
+    let attack_opts = DataOrchestratorOptions {
+        extra_modifier_texts: vec![lines[1].into()],
+        ..Default::default()
+    };
+    let attack_diag = diagnose(&attack_build, data, &attack_opts).unwrap();
+    let attack_ledger = pobr_build::usage::line_usage(&attack_diag, &attack_build, data);
+    let karui_row = attack_ledger
+        .lines
+        .iter()
+        .find(|row| row.text.as_deref() == Some(lines[1]))
+        .unwrap();
+    assert_eq!(karui_row.status, LineStatus::Inactive, "{karui_row:?}");
+    assert!(
+        karui_row.modifiers.iter().all(|m| m.read_gate.is_some()),
+        "zero LifeCost PercentStat should carry build-derived state read_gate: {karui_row:?}"
     );
 }

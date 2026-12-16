@@ -654,3 +654,72 @@ fn enemy_chill_isolates_enemy_chilled_from_player_chilled_bidirectionally() {
         0.0
     );
 }
+
+#[test]
+fn strike_twice_stacks_shock_and_heatshiver_reads_enemy_chill_effect() {
+    use pobr_calc::ModTag;
+
+    // 1. Strike Twice: ShockCanStack + ShockStacksMax = 2.
+    //    Unset ShockStacks defaults to 1; ShockStacks = 2 doubles applied Shock;
+    //    ShockStacks = 5 clamps to ShockStacksMax = 2.
+    let run_shock = |stacks: Option<f64>| {
+        let mut env = effective_env();
+        enemy_condition(&mut env, "Shocked");
+        env.enemy
+            .mod_db
+            .add_mod(Modifier::number("ShockVal", ModType::Base, 20.0));
+        env.player.mod_db.add_list([
+            Modifier::flag("ShockCanStack"),
+            Modifier::number("ShockStacksMax", ModType::Base, 1.0),
+        ]);
+        if let Some(n) = stacks {
+            env.enemy
+                .mod_db
+                .add_mod(Modifier::number("Multiplier:ShockStacks", ModType::Base, n));
+        }
+        perform(&mut env).expect("strike twice shock");
+        (
+            enemy_inc(&env, "DamageTaken"),
+            pobr_build::display_catalog::display_value(&env.player.output, "CurrentShock"),
+            env.player.output.dps,
+            env.applied_ailments.shock.stacks,
+        )
+    };
+    assert_eq!(run_shock(None), (20.0, 20.0, 180.0, 1.0));
+    assert_eq!(run_shock(Some(2.0)), (40.0, 40.0, 210.0, 2.0));
+    assert_eq!(run_shock(Some(5.0)), (40.0, 40.0, 210.0, 2.0));
+
+    // 2. Heatshiver: ChillEffect projected into cfg.multipliers scales ColdGainAsFire.
+    let mut heat = effective_env();
+    heat.player
+        .mod_db
+        .add_mod(Modifier::number("ColdDamageMin", ModType::Base, 100.0));
+    heat.player
+        .mod_db
+        .add_mod(Modifier::number("ColdDamageMax", ModType::Base, 100.0));
+    heat.player.mod_db.add_mod(
+        Modifier::number("ColdDamageGainAsFire", ModType::Base, 1.0).with_tag(ModTag::multiplier(
+            "ChillEffect",
+            1.0,
+            None,
+        )),
+    );
+    let mut chilled = heat.clone();
+    enemy_condition(&mut chilled, "Chilled");
+    chilled
+        .enemy
+        .mod_db
+        .add_mod(Modifier::number("ChillVal", ModType::Base, 30.0));
+    perform(&mut heat).expect("unchilled heatshiver");
+    perform(&mut chilled).expect("chilled heatshiver");
+    assert_eq!(heat.cfg.multiplier("ChillEffect"), 0.0);
+    assert_eq!(chilled.cfg.multiplier("ChillEffect"), 30.0);
+    // +100 Cold base -> +30 Fire gained on chilled target.
+    assert!(
+        (chilled.player.output.average_damage - (heat.player.output.average_damage + 30.0)).abs()
+            < 1e-6,
+        "unchilled={}, chilled={}",
+        heat.player.output.average_damage,
+        chilled.player.output.average_damage
+    );
+}

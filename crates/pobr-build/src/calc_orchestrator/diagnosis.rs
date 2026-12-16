@@ -917,6 +917,114 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: Some(Cow::Borrowed("conditionAncestrallyBoosted")),
         },
     ),
+    // `rules::skill_env::buffs::spirit_reservation_modifiers`: read only for stolen Kalguuran skills.
+    (
+        "StolenKalguuranSkillNoReservation",
+        ReadGate {
+            state: Cow::Borrowed("an enabled reserving skill is a stolen Kalguuran skill"),
+            config_option: None,
+        },
+    ),
+    // `calc::ailment::cross_type_source_hit` / `stored_source_ranges`: read per present hit damage type.
+    (
+        "ChaosCanShock",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill deals Chaos hit damage"),
+            config_option: None,
+        },
+    ),
+    (
+        "FireCanBleed",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill deals Fire hit damage"),
+            config_option: None,
+        },
+    ),
+    (
+        "ColdCanBleed",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill deals Cold hit damage"),
+            config_option: None,
+        },
+    ),
+    (
+        "LightningCanBleed",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill deals Lightning hit damage"),
+            config_option: None,
+        },
+    ),
+    // `calc::offence::enemy_mitigation`: read when the selected skill hits with Elemental damage.
+    (
+        "IgnoreNonNegativeEleRes",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill hits with Elemental damage"),
+            config_option: None,
+        },
+    ),
+    // `calc::effect_views::weapon_hit_chances`: read only when the selected skill lands hits.
+    (
+        "FreezeOnOpeningBlow",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill lands hits"),
+            config_option: None,
+        },
+    ),
+    // `calc::pool_setup::build_pool_state`: Embrace the Night reserves configured available Nightguard.
+    (
+        "NightguardProtectsLifeAndES",
+        ReadGate {
+            state: Cow::Borrowed("available Nightguard is configured"),
+            config_option: Some(Cow::Borrowed("availableNightguard")),
+        },
+    ),
+    // `calc::blind::apply_unsight_nearby_blind`: Unsight blinds targets declared near a Marked enemy.
+    (
+        "EnemiesNearMarkedAreBlinded",
+        ReadGate {
+            state: Cow::Borrowed("the enemy is declared near another enemy you Marked"),
+            config_option: Some(Cow::Borrowed("conditionEnemyNearMarkedEnemy")),
+        },
+    ),
+    // `calc::combat_effects::secondary_targets`: global Ignite spread requires an igniting skill.
+    (
+        "IgniteSpreadDelay",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill can inflict Ignite in effective mode"),
+            config_option: None,
+        },
+    ),
+    // `calc::ailment_apply::apply_ailment`: Shock stacking applies when the enemy is Shocked.
+    (
+        "ShockCanStack",
+        ReadGate {
+            state: Cow::Borrowed("an effective enemy is Shocked"),
+            config_option: Some(Cow::Borrowed("conditionEnemyShocked")),
+        },
+    ),
+    (
+        "ShockStacksMax",
+        ReadGate {
+            state: Cow::Borrowed("an effective enemy is Shocked and Shock can stack"),
+            config_option: Some(Cow::Borrowed("conditionEnemyShocked")),
+        },
+    ),
+    // `calc::ailment::threshold_application_traced`: read when the selected skill can Ignite.
+    (
+        "AlwaysIgnite",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill has Ignite source damage"),
+            config_option: None,
+        },
+    ),
+    // `calc::armour_break::apply_fully_broken_effect`: requires Fully Broken Armour on an effective enemy.
+    (
+        "FullArmourBreakCountsAsFullLife",
+        ReadGate {
+            state: Cow::Borrowed("an effective, nonimmune enemy has Fully Broken Armour"),
+            config_option: Some(Cow::Borrowed("conditionEnemyArmourBroken")),
+        },
+    ),
 ];
 
 pub(crate) fn read_under_a_state(name: &str) -> Option<ReadGate> {

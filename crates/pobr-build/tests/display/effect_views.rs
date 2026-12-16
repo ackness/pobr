@@ -846,3 +846,65 @@ fn stat_threshold_mods_evaluate_attributes_and_reservations_in_session() {
     close(base_damage(150.0, 0.0, 10.0), 100.0);
     close(base_damage(150.0, 10.0, 10.0), 125.0);
 }
+
+#[test]
+fn self_ignite_on_hit_and_armour_break_on_crit_compute_expected_values() {
+    // 1. Self Immolation: ReflectIgniteToSelf reports reflected self-ignite chance
+    //    respecting player Ignite immunity and avoidance.
+    let base_fire = |extra: &[&str]| {
+        let mut s = session(CalcConfig::spell().with_mode_effective(true), extra);
+        s.add_modifiers([
+            Modifier::number("FireDamageMin", ModType::Base, 500.0),
+            Modifier::number("FireDamageMax", ModType::Base, 500.0),
+            Modifier::number("EnemyIgniteChance", ModType::Base, 80.0),
+        ]);
+        s.setup_enemy(70, EnemyTier::None);
+        s.perform_minimal().unwrap();
+        s
+    };
+    let plain = base_fire(&[]);
+    assert_eq!(display_value(plain.output(), "SelfIgniteChanceOnHit"), 0.0);
+
+    let reflected = base_fire(&["Ignites you cause are reflected back to you"]);
+    let ignite_chance = display_value(reflected.output(), "IgniteChancePerHit");
+    assert!(ignite_chance > 0.0);
+    close(
+        display_value(reflected.output(), "SelfIgniteChanceOnHit"),
+        ignite_chance,
+    );
+    assert!(!reflected.detail_sources("SelfIgniteChanceOnHit").is_empty());
+
+    let avoided = base_fire(&[
+        "Ignites you cause are reflected back to you",
+        "50% chance to Avoid being Ignited",
+    ]);
+    close(
+        display_value(avoided.output(), "SelfIgniteChanceOnHit"),
+        ignite_chance * 0.5,
+    );
+
+    let immune = base_fire(&[
+        "Ignites you cause are reflected back to you",
+        "Immune to Ignite",
+    ]);
+    assert_eq!(display_value(immune.output(), "SelfIgniteChanceOnHit"), 0.0);
+
+    // 2. Critical Hits Break # Armour: contributes flat Armour Break scaled by crit chance.
+    let mut crit_break = session(
+        CalcConfig::attack().with_mode_effective(true),
+        &[
+            "Critical Hits Break 400 Armour",
+            "+50% to Critical Hit Chance",
+        ],
+    );
+    crit_break.add_modifiers([Modifier::flag("AlwaysHit")]);
+    crit_break.setup_enemy(70, EnemyTier::Boss);
+    crit_break.perform_minimal().unwrap();
+    // Base crit (0% in MinimalInput default + 50% flat = 50%): 400 * crit_chance average break.
+    let c = crit_break.output().crit_chance;
+    assert!(c > 0.0);
+    close(
+        display_value(crit_break.output(), "ArmourBreakPerHit"),
+        400.0 * c,
+    );
+}

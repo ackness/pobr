@@ -1590,3 +1590,235 @@ fn inherent_rage_loss_ally_charges_and_arcane_surge_on_minion_death() {
         "Arcane Surge on Minion Death should raise cast speed when MinionsDiedRecently is on"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 15. mods23-B: Nightguard, Eldritch Empowerment, Staunch Deflection,
+//     From the Ashes, Always Ignite on Full Life, Leech vs Ignited,
+//     Fully Armour Broken -> Full Life, Charm Slow Potency, Fists of Stone
+// ---------------------------------------------------------------------------
+
+#[test]
+fn embrace_the_night_nightguard_absorbs_hit_pool_only_when_available_is_configured() {
+    let xml = |config: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Monk" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="12799"/></Tree>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Config>{config}</Config>
+</PathOfBuilding2>"#
+        )
+    };
+    let line = "If you would lose Energy Shield or Life from taking Damage, Reserve that much Nightguard instead if able";
+    // Without availableNightguard, Embrace the Night does not invent a pool.
+    let base = run_xml(&xml(""), true, &["Base Maximum Nightguard is 500"]);
+    let unset = run_xml(&xml(""), true, &["Base Maximum Nightguard is 500", line]);
+    close(
+        unset.output().physical_max_hit,
+        base.output().physical_max_hit,
+        "unset availableNightguard adds 0",
+    );
+
+    // With availableNightguard=300 (<= 500 max), max hit rises by 300.
+    let partial = run_xml(
+        &xml(r#"<Input name="availableNightguard" number="300"/>"#),
+        true,
+        &["Base Maximum Nightguard is 500", line],
+    );
+    close(
+        partial.output().physical_max_hit - base.output().physical_max_hit,
+        300.0,
+        "300 available Nightguard extends physical max hit",
+    );
+
+    // Over-cap availableNightguard=900 clamps to MaximumNightguard=500.
+    let clamped = run_xml(
+        &xml(r#"<Input name="availableNightguard" number="900"/>"#),
+        true,
+        &["Base Maximum Nightguard is 500", line],
+    );
+    close(
+        clamped.output().physical_max_hit - base.output().physical_max_hit,
+        500.0,
+        "clamped to MaximumNightguard",
+    );
+}
+
+#[test]
+fn eldritch_staunch_from_the_ashes_charm_slow_and_full_break_full_life_work_end_to_end() {
+    let xml = |config: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Config>{config}</Config>
+</PathOfBuilding2>"#
+        )
+    };
+
+    // Eldritch Empowerment + Staunch Deflection + From the Ashes + Charm Slow Potency
+    let res = run_xml(
+        &xml(r#"<Input name="conditionUsedCharmRecently" boolean="true"/>
+<Input name="nearbySecondaryEnemyCount" number="2"/>
+<Input name="nearbyIgniteStayTime" number="1"/>"#),
+        true,
+        &[
+            "+1000 to maximum Energy Shield",
+            "50% reduced Action Speed",
+            "Sacrifice 3% of maximum Energy Shield when you Cast a Spell",
+            "Sacrificing Energy Shield does not interrupt Recharge",
+            "Deflected Hits cannot inflict Bleeding on you",
+            "Deflected Hits cannot inflict Maim on you",
+            "20% reduced Slowing Potency of Debuffs on You if you've used a Charm Recently",
+            "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 1 second",
+        ],
+    );
+    let out = res.output();
+    close(
+        display_value(out, "SpellCastEnergyShieldSacrifice"),
+        (out.energy_shield * 0.03).floor(),
+        "3% ES sacrifice on spell cast",
+    );
+    assert_eq!(
+        display_value(out, "EnergyShieldSacrificeDoesNotInterruptRecharge"),
+        1.0
+    );
+    assert_eq!(display_value(out, "DeflectedHitBleedingImmunity"), 1.0);
+    assert_eq!(display_value(out, "DeflectedHitMaimImmunity"), 1.0);
+    close(
+        display_value(out, "IgniteSpreadDelay"),
+        1.0,
+        "From the Ashes global Ignite spread delay",
+    );
+    assert_eq!(display_value(out, "IgniteSpreadTargets"), 2.0);
+    assert!(
+        display_value(out, "IgniteSpreadTotalDamage") > 0.0,
+        "From the Ashes global Ignite spread active on Spell"
+    );
+
+    // Multiple coexisting global Ignite spread sources take the shortest positive delay
+    // (0.5 s vs 1.0 s -> 0.5 s, and 0.5 s + 0.5 s -> 0.5 s, never summed).
+    for spread_lines in [
+        vec![
+            "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 0.5 seconds",
+            "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 1 second",
+        ],
+        vec![
+            "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 0.5 seconds",
+            "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 0.5 seconds",
+        ],
+    ] {
+        let multi = run_xml(
+            &xml(r#"<Input name="nearbySecondaryEnemyCount" number="2"/>
+<Input name="nearbyIgniteStayTime" number="0.6"/>"#),
+            true,
+            &spread_lines,
+        );
+        close(
+            display_value(multi.output(), "IgniteSpreadDelay"),
+            0.5,
+            "multiple IgniteSpreadDelay sources take minimum positive delay",
+        );
+        assert_eq!(display_value(multi.output(), "IgniteSpreadTargets"), 2.0);
+    }
+
+    // Without conditionUsedCharmRecently, 50% slow stays full (0.50 action speed vs 0.60).
+    let no_charm = run_xml(
+        &xml(""),
+        true,
+        &[
+            "50% reduced Action Speed",
+            "20% reduced Slowing Potency of Debuffs on You if you've used a Charm Recently",
+        ],
+    );
+    assert!(
+        out.action_rate > no_charm.output().action_rate,
+        "20% reduced slow potency should raise slowed action rate: {} vs {}",
+        out.action_rate,
+        no_charm.output().action_rate
+    );
+
+    // Targets you Fully Armour Break count as on Full Life activates EnemyFullLife.
+    let break_full_life = run_xml(
+        &xml(r#"<Input name="conditionEnemyArmourBroken" boolean="true"/>"#),
+        true,
+        &[
+            "Targets you Fully Armour Break count as on Full Life",
+            "50% increased Damage with Hits against Enemies that are on Full Life",
+        ],
+    );
+    let break_plain = run_xml(
+        &xml(r#"<Input name="conditionEnemyArmourBroken" boolean="true"/>"#),
+        true,
+        &["50% increased Damage with Hits against Enemies that are on Full Life"],
+    );
+    assert!(break_full_life.config().condition("EnemyFullLife"));
+    assert!(break_full_life.output().average_damage > break_plain.output().average_damage);
+}
+
+#[test]
+fn weapon_always_ignite_on_full_life_and_leech_vs_ignited_and_fists_of_stone_apply() {
+    // 1. Weapon always Ignite on Full Life + Leech Physical Attack vs Ignited + Fists of Stone.
+    let xml = |config: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="97" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="IceShotPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1">
+<Item id="1">Rarity: UNIQUE
+Test Bow
+Heavy Bow
+Implicits: 0
+Adds 100 to 100 Physical Damage
+Adds 10 to 10 Fire Damage
+Hits with this Weapon always Ignite targets that are on Full Life
+</Item>
+<Item id="2">Rarity: UNIQUE
+Lochtonial Caress
+Fists of Stone
+Implicits: 2
+Has +3 to Evasion Rating per 2 player levels
+Has +1 to maximum Energy Shield per 2 player levels
+Has +1 to Evasion Rating per 2 player levels
+Has +1 to maximum Energy Shield per 2 player levels
+</Item>
+<ItemSet id="1">
+  <Slot name="Weapon 1" itemId="1"/>
+  <Slot name="Gloves" itemId="2"/>
+</ItemSet>
+</Items>
+<Config>{config}</Config>
+</PathOfBuilding2>"#
+        )
+    };
+    let off = run_xml(
+        &xml(""),
+        true,
+        &["Leech 10% of Physical Attack Damage as Life against Ignited Enemies"],
+    );
+    let on = run_xml(
+        &xml(r#"<Input name="conditionEnemyFullLife" boolean="true"/>
+<Input name="conditionEnemyIgnited" boolean="true"/>"#),
+        true,
+        &["Leech 10% of Physical Attack Damage as Life against Ignited Enemies"],
+    );
+    assert!(display_value(off.output(), "IgniteChancePerHit") < 100.0);
+    close(
+        display_value(on.output(), "IgniteChancePerHit"),
+        100.0,
+        "AlwaysIgnite on Full Life",
+    );
+    assert_eq!(off.output().life_leech_gain_rate, 0.0);
+    assert!(on.output().life_leech_gain_rate > 0.0);
+    // Fists of Stone at level 97: floor(97/2) = 48 -> +192 Evasion, +96 ES local.
+    assert!(
+        on.output().evasion >= 192.0,
+        "evasion {}",
+        on.output().evasion
+    );
+    assert!(
+        on.output().energy_shield >= 96.0,
+        "es {}",
+        on.output().energy_shield
+    );
+}

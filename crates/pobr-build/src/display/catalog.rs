@@ -122,6 +122,9 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("MaimImmunity", Cat::Defence, Vt::Bool),
         computed("FlammabilityImmunity", Cat::Defence, Vt::Bool),
         computed("HinderImmunity", Cat::Defence, Vt::Bool),
+        computed("CurseImmunity", Cat::Defence, Vt::Bool),
+        computed("ExposureImmunity", Cat::Defence, Vt::Bool),
+        computed("BlindImmunity", Cat::Defence, Vt::Bool),
         computed("IgniteChancePerHit", Cat::Ailment, Vt::Percent),
         computed("IgniteDuration", Cat::Ailment, Vt::TimeSeconds),
         computed("IgniteEffMult", Cat::Ailment, Vt::Number),
@@ -500,6 +503,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("BlindUptime", Cat::Ailment, Vt::Percent),
         computed("CoveredInAshUptime", Cat::Ailment, Vt::Percent),
         computed("SelfBlindChanceOnHit", Cat::Ailment, Vt::Percent).with_higher_is_better(None),
+        computed("SelfIgniteChanceOnHit", Cat::Ailment, Vt::Percent).with_higher_is_better(None),
         computed("MaximumFireInfusions", Cat::SkillMechanics, Vt::Number),
         computed("MaximumColdInfusions", Cat::SkillMechanics, Vt::Number),
         computed("MaximumLightningInfusions", Cat::SkillMechanics, Vt::Number),
@@ -546,6 +550,15 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("DodgeRollGuardFromMissingES", Cat::Defence, Vt::Number),
         computed("GuardOnBlockDuration", Cat::Defence, Vt::TimeSeconds),
         computed("DeflectedHitLightStunImmunity", Cat::Defence, Vt::Bool),
+        computed("DeflectedHitBleedingImmunity", Cat::Defence, Vt::Bool),
+        computed("DeflectedHitMaimImmunity", Cat::Defence, Vt::Bool),
+        computed("SpellCastEnergyShieldSacrifice", Cat::Defence, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed(
+            "EnergyShieldSacrificeDoesNotInterruptRecharge",
+            Cat::Defence,
+            Vt::Bool,
+        ),
         computed(
             "EnemyStealthDetectionRangeModifier",
             Cat::Avoidance,
@@ -717,6 +730,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("EffectiveSpellBlockChance", Cat::Avoidance, Vt::Percent),
         // The percentage of incoming hit damage prevented by a block.
         computed("BlockEffect", Cat::Mitigation, Vt::Percent),
+        computed("BlockRecovery", Cat::Defence, Vt::Percent),
         // Deflection (Track D; CalcDefence.lua:48-54, :1487-1506).
         computed("DeflectionRating", Cat::Avoidance, Vt::Number),
         computed("DeflectChance", Cat::Avoidance, Vt::Percent),
@@ -1459,6 +1473,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "BlindUptime" => output.effect_terms.uptime[2].uptime(),
         "CoveredInAshUptime" => output.effect_terms.uptime[3].uptime(),
         "SelfBlindChanceOnHit" => output.effect_terms.self_blind_chance_on_hit,
+        "SelfIgniteChanceOnHit" => output.effect_terms.self_ignite_chance_on_hit,
         "MaximumFireInfusions" => output.effect_terms.maximum_infusions(0),
         "MaximumColdInfusions" => output.effect_terms.maximum_infusions(1),
         "MaximumLightningInfusions" => output.effect_terms.maximum_infusions(2),
@@ -1496,6 +1511,18 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "DeflectedHitLightStunImmunity" => {
             f64::from(output.action_effects.deflected_hit_light_stun_immunity)
         }
+        "DeflectedHitBleedingImmunity" => {
+            f64::from(output.action_effects.deflected_hit_bleeding_immunity)
+        }
+        "DeflectedHitMaimImmunity" => f64::from(output.action_effects.deflected_hit_maim_immunity),
+        "SpellCastEnergyShieldSacrifice" => {
+            output.action_effects.spell_cast_energy_shield_sacrifice
+        }
+        "EnergyShieldSacrificeDoesNotInterruptRecharge" => f64::from(
+            output
+                .action_effects
+                .energy_shield_sacrifice_does_not_interrupt_recharge,
+        ),
         "EnemyStealthDetectionRangeModifier" => {
             output.action_effects.enemy_stealth_detection_range_modifier
         }
@@ -1593,6 +1620,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "EffectiveBlockChance" => output.effective_block_chance,
         "EffectiveSpellBlockChance" => output.effective_spell_block_chance,
         "BlockEffect" => 100.0 - output.block_effect,
+        "BlockRecovery" => output.block_recovery_modifier,
         "DeflectionRating" => output.deflection_rating,
         "DeflectChance" => output.deflect_chance,
         "DeflectEffect" => output.deflect_effect,
@@ -1621,6 +1649,9 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "MaimImmunity" => f64::from(output.maim_immunity),
         "FlammabilityImmunity" => f64::from(output.flammability_immunity),
         "HinderImmunity" => f64::from(output.hinder_immunity),
+        "CurseImmunity" => f64::from(output.curse_immunity),
+        "ExposureImmunity" => f64::from(output.exposure_immunity),
+        "BlindImmunity" => f64::from(output.blind_immunity),
         "StunThreshold" => output.stun_threshold,
         "SelfStunChance" => output.self_stun_chance,
         "StunDuration" => output.stun_duration,

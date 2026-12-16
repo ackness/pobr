@@ -595,6 +595,9 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
             modifiers,
         });
     }
+    lines.extend(unpacked_utility_carrier_lines(
+        diagnosis, session, &variables, build, data, &lines,
+    ));
     lines.extend(lines_without_modifiers(diagnosis, build, data, &lines));
     lines.sort_by(|a, b| {
         (&a.source_kind, &a.source_id, &a.text).cmp(&(&b.source_kind, &b.source_id, &b.text))
@@ -1034,30 +1037,119 @@ fn damage_type_for_read_name(name: &str) -> Option<pobr_data::prelude::DamageTyp
     }
 }
 
-/// Equipment-derived stats and multipliers populated by `item::defence` when the
-/// relevant slot holds a defence or filled socket. When zero (empty slot or zero
-/// local defence), scaling modifiers are state-gated by equipment rather than dropped.
-fn is_equipment_derived_stat(name: &str) -> bool {
-    const PREFIXES: &[&str] = &[
+fn is_equipment_slot_id(id: &str) -> bool {
+    pobr_data::item::EquipmentSlot::ALL
+        .iter()
+        .any(|slot| slot.id() == id)
+}
+
+/// Keys populated into both `cfg.multipliers` and `cfg.stats` by
+/// `calc_orchestrator::item::defence::per_slot_defence_multipliers`.
+fn is_per_slot_defence_key(name: &str) -> bool {
+    if matches!(
+        name,
+        "ArmourOnAllArmourItems"
+            | "EvasionOnAllArmourItems"
+            | "EnergyShieldOnAllArmourItems"
+            | "WardOnAllArmourItems"
+    ) {
+        return true;
+    }
+    for prefix in [
         "ArmourOn",
         "EvasionOn",
         "EnergyShieldOn",
         "LowestOfArmourAndEvasionOn",
-        "RunesSocketedIn",
-    ];
-    name == "WardOnAllArmourItems"
-        || PREFIXES.iter().any(|prefix| {
-            name.strip_prefix(prefix)
-                .is_some_and(|rest| !rest.is_empty())
-        })
+    ] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            return is_equipment_slot_id(rest);
+        }
+    }
+    false
 }
 
-/// An inactive line scaled to 0 by a multiplier with a config input writing
-/// it (config-gated) or by a build-derived equipment defence/socket multiplier
-/// whose equipped slot supplies 0 (state-gated).
+/// Whether `name` is a known multiplier actually populated into `cfg.multipliers`
+/// by the build/engine itself (not a user config input, and not an unprovided
+/// missing variable).
+fn is_build_derived_multiplier(name: &str) -> bool {
+    if matches!(
+        name,
+        "RedSupportGems"
+            | "GreenSupportGems"
+            | "BlueSupportGems"
+            | "LifeCost"
+            | "Life"
+            | "Mana"
+            | "Spirit"
+            | "LifeUnreserved"
+            | "ManaUnreserved"
+            | "LifeReserved"
+            | "ManaReserved"
+            | "BlockChance"
+            | "SpellBlockChance"
+            | "Strength"
+            | "Dexterity"
+            | "Intelligence"
+            | "LowestAttribute"
+            | "Tribute"
+            | "EmptyCharms"
+            | "Level"
+            | "IncreasedCullingStrikeThreshold"
+    ) {
+        return true;
+    }
+    if let Some(rest) = name.strip_prefix("RunesSocketedIn") {
+        return is_equipment_slot_id(rest);
+    }
+    is_per_slot_defence_key(name)
+}
+
+/// Whether `name` is a known calculated stat actually populated into `cfg.stats`
+/// by the build/engine itself (separate namespace from `cfg.multipliers`).
+fn is_build_derived_stat(name: &str) -> bool {
+    if matches!(
+        name,
+        "LifeCost"
+            | "Armour"
+            | "Evasion"
+            | "EnergyShield"
+            | "MaximumEnergyShield"
+            | "LowestOfArmourAndEvasion"
+            | "BlockChance"
+            | "SpellBlockChance"
+            | "Life"
+            | "Mana"
+            | "Spirit"
+            | "LifeUnreserved"
+            | "ManaUnreserved"
+            | "LifeReserved"
+            | "ManaReserved"
+            | "Strength"
+            | "Dexterity"
+            | "Intelligence"
+            | "LowestAttribute"
+            | "Tribute"
+            | "EmptyCharms"
+    ) {
+        return true;
+    }
+    is_per_slot_defence_key(name)
+}
+
+/// Config option supplying an enemy-actor ailment effect multiplier.
+fn enemy_multiplier_option_setting(var: &str) -> Option<&'static str> {
+    match var {
+        "ChillEffect" => Some("conditionEnemyChilledEffect"),
+        "ShockEffect" => Some("conditionShockEffect"),
+        _ => None,
+    }
+}
+
+/// An inactive line scaled to 0 by a multiplier or stat with a config input or
+/// known build/engine producer: gated on that count/stat so the gap queue files
+/// it as config-gated or state-gated rather than dropped.
 /// The zero-scaling tags are read off the modifier itself (mirroring
 /// `zero_scaling`'s count), never parsed back out of the reason text.
-/// Player-scoped multipliers/stats only: cross-actor tags keep the existing classification.
 fn multiplier_zero_gate(
     modifier: &Modifier,
     ctx: &EvalContext<'_>,
@@ -1082,7 +1174,7 @@ fn multiplier_zero_gate(
             format!("{name} is {base}, per {div}")
         }
     };
-    let mut equipment_fallback: Option<ReadGate> = None;
+    let mut build_fallback: Option<ReadGate> = None;
     for tag in &modifier.tags {
         match tag {
             ModTag::Multiplier {
@@ -1105,8 +1197,16 @@ fn multiplier_zero_gate(
                         }
                     }
                 }
-                if equipment_fallback.is_none() && var.split('|').all(is_equipment_derived_stat) {
-                    equipment_fallback = Some(ReadGate {
+                for part in var.split('|') {
+                    if let Some(option) = enemy_multiplier_option_setting(part) {
+                        return Some(ReadGate {
+                            state: Cow::Owned(format_zero(var, base, *div)),
+                            config_option: Some(Cow::Borrowed(option)),
+                        });
+                    }
+                }
+                if build_fallback.is_none() && var.split('|').all(is_build_derived_multiplier) {
+                    build_fallback = Some(ReadGate {
                         state: Cow::Owned(format_zero(var, base, *div)),
                         config_option: None,
                     });
@@ -1118,13 +1218,29 @@ fn multiplier_zero_gate(
                 actor: None,
                 ..
             } => {
-                let base = ctx.stat(stat);
+                let base: f64 = stat.split('|').map(|part| ctx.stat(part)).sum();
                 if (base / div.max(f64::EPSILON) + 0.0001).floor() != 0.0 {
                     continue;
                 }
-                if equipment_fallback.is_none() && is_equipment_derived_stat(stat) {
-                    equipment_fallback = Some(ReadGate {
-                        state: Cow::Owned(format_zero(stat, base, *div)),
+                if build_fallback.is_none() && stat.split('|').all(is_build_derived_stat) {
+                    build_fallback = Some(ReadGate {
+                        state: Cow::Owned(if *div == 1.0 {
+                            format!("Stat {stat} is {base}")
+                        } else {
+                            format!("Stat {stat} is {base}, per {div}")
+                        }),
+                        config_option: None,
+                    });
+                }
+            }
+            ModTag::PercentStat { stat, .. } => {
+                let base: f64 = stat.split('|').map(|part| ctx.stat(part)).sum();
+                if base != 0.0 {
+                    continue;
+                }
+                if build_fallback.is_none() && stat.split('|').all(is_build_derived_stat) {
+                    build_fallback = Some(ReadGate {
+                        state: Cow::Owned(format!("Stat {stat} is {base}")),
                         config_option: None,
                     });
                 }
@@ -1132,13 +1248,14 @@ fn multiplier_zero_gate(
             _ => continue,
         }
     }
-    equipment_fallback
+    build_fallback
 }
 
 /// A real reader waiting only for a threshold whose variable has a catalog
-/// config setter. Probe one boundary without changing the calculation: all
-/// other conditions, flags and thresholds must also match there. Unknown or
-/// conflicting requirements therefore keep their original classification.
+/// config setter or a known build-derived producer. Probe one boundary without
+/// changing the calculation: all other conditions, flags and thresholds must
+/// also match there. Unknown or conflicting requirements therefore keep their
+/// original classification.
 fn multiplier_threshold_gate(
     modifier: &Modifier,
     cfg: &pobr_calc::CalcConfig,
@@ -1153,7 +1270,7 @@ fn multiplier_threshold_gate(
     {
         return None;
     }
-    let catalog = data.config_catalog.as_deref()?;
+    let catalog = data.config_catalog.as_deref();
     for tag in &modifier.tags {
         let ModTag::MultiplierThreshold {
             var,
@@ -1174,9 +1291,10 @@ fn multiplier_threshold_gate(
         {
             continue;
         }
-        let Some(option) = multiplier_option_setting(catalog, var) else {
+        let option = catalog.and_then(|c| multiplier_option_setting(c, var));
+        if option.is_none() && !is_build_derived_multiplier(var) {
             continue;
-        };
+        }
         let probe = cfg.clone().with_multiplier(var, *threshold);
         if modifier.matches(&probe) {
             return Some(ReadGate {
@@ -1184,7 +1302,7 @@ fn multiplier_threshold_gate(
                     "{var} is {current}, needs {} {threshold}",
                     if *upper { "at most" } else { "at least" }
                 )),
-                config_option: Some(Cow::Owned(option)),
+                config_option: option.map(Cow::Owned),
             });
         }
     }
@@ -1298,12 +1416,18 @@ fn is_unasked_variable(stored: &Modifier, modifier: &UsageModifier) -> bool {
 }
 
 /// Stored modifiers that change nothing a calculation reports, with the
-/// reason their line is registered under: drop-side effects, which change the
-/// loot the game gives, not a stat the calculation reports.
-const NO_OUTPUT_NAMES: &[(&str, &str)] = &[(
-    "LootQuantity",
-    "item quantity changes drops, not a calculated stat",
-)];
+/// reason their line is registered under: drop-side or positional effects that
+/// change no stat the calculation reports.
+const NO_OUTPUT_NAMES: &[(&str, &str)] = &[
+    (
+        "LootQuantity",
+        "item quantity changes drops, not a calculated stat",
+    ),
+    (
+        "KnockbackImmune",
+        "knockback displacement is not a reported output",
+    ),
+];
 
 /// The reason a line whose every modifier is [`NO_OUTPUT_NAMES`] shows when no
 /// query read any of them ([`LineStatus::NoEffect`]); `None` when the line
@@ -1462,6 +1586,133 @@ fn gem_bonus_reach(text: &str, build: &Build, data: &BuildData) -> Option<(LineS
             format!("raises the {what} of {}", raised.join(", ")),
         )
     })
+}
+
+/// Surfaces parsed lines carried inside a flask/charm utility carrier that
+/// never entered the top-level modifier database (over-budget charm, inactive
+/// or blocked flask, or a duplicate base-type modifier outranked by
+/// `merge_buff_max`). Only inner modifiers whose names have a real consumer are
+/// marked `Inactive` with a `read_gate`; unknown names stay `Unread`.
+fn unpacked_utility_carrier_lines(
+    diagnosis: &Diagnosis,
+    session: &CalculationSession,
+    variables: &Variables<'_>,
+    build: &Build,
+    data: &BuildData,
+    stored: &[UsageLine],
+) -> Vec<UsageLine> {
+    use pobr_rules::ingest::item::LOCAL_UTILITY_EFFECT_NAME;
+
+    let nodes = &data.passive_nodes;
+    let existing: BTreeSet<(String, &str, &str)> = stored
+        .iter()
+        .filter_map(|line| {
+            Some((
+                line.source_kind.clone()?,
+                line.source_id.as_deref()?,
+                line.text.as_deref()?,
+            ))
+        })
+        .collect();
+
+    type CarrierKey = (String, String, String);
+    type CarrierGroup<'a> = (Option<String>, ReadGate, Vec<&'a Modifier>);
+    let mut groups: BTreeMap<CarrierKey, CarrierGroup<'_>> = BTreeMap::new();
+    for carrier in session.mod_db().iter_mods() {
+        let Some(carrier_gate) = utility_carrier_gate(carrier) else {
+            continue;
+        };
+        let admitted = diagnosis.reads.counted(carrier);
+        let gate = if admitted {
+            ReadGate {
+                state: Cow::Borrowed(
+                    "a stronger or earlier modifier from the same flask or charm base applies",
+                ),
+                config_option: None,
+            }
+        } else {
+            carrier_gate
+        };
+        let Some(nested) = carrier.value.as_nested_mods() else {
+            continue;
+        };
+        for inner in nested {
+            let Some(origin) = inner.origin.as_ref() else {
+                continue;
+            };
+            let Some(text) = origin.raw_text.as_deref() else {
+                continue;
+            };
+            let kind = format!("{:?}", origin.source_id.kind);
+            let id = origin.source_id.id.as_str();
+            if existing.contains(&(kind.clone(), id, text)) {
+                continue;
+            }
+            groups
+                .entry((kind, id.to_string(), text.to_string()))
+                .or_insert_with(|| (origin.slot.clone(), gate.clone(), Vec::new()))
+                .2
+                .push(inner);
+        }
+    }
+
+    let mut lines = Vec::new();
+    for ((kind, id, text), (slot, gate, inners)) in groups {
+        let mut modifiers: Vec<UsageModifier> = inners
+            .into_iter()
+            .map(|inner| {
+                let inner_name = inner.name.as_str();
+                // Leave NO_OUTPUT_NAMES as Unread so `no_output_reason(&modifiers)`
+                // classifies lines whose modifiers have no calculated output as
+                // `LineStatus::NoEffect` rather than `Inactive`.
+                let is_no_output = NO_OUTPUT_NAMES.iter().any(|(name, _)| *name == inner_name);
+                let has_consumer = !is_no_output
+                    && (inner_name == LOCAL_UTILITY_EFFECT_NAME
+                        || diagnosis.reads.was_queried(inner_name)
+                        || read_under_a_state(inner_name).is_some()
+                        || read_outside_the_database(inner_name).is_some()
+                        || variables.judge(inner_name).is_some());
+                let (status, reason, read_gate) = if has_consumer {
+                    (
+                        ModifierStatus::Inactive,
+                        Some(gate.clone().reason()),
+                        Some(gate.clone()),
+                    )
+                } else {
+                    (ModifierStatus::Unread, None, None)
+                };
+                UsageModifier {
+                    name: inner_name.to_string(),
+                    mod_type: inner.mod_type.as_trace_label(),
+                    value: stored_value(&inner.value),
+                    applied: None,
+                    status,
+                    reason,
+                    read_gate,
+                    used_in: Vec::new(),
+                }
+            })
+            .collect();
+        modifiers.sort_by(|a, b| (&a.name, a.mod_type).cmp(&(&b.name, b.mod_type)));
+        let (status, reason) = if let Some(reason) = no_output_reason(&modifiers) {
+            (LineStatus::NoEffect, Some(reason))
+        } else {
+            (line_status(&modifiers), None)
+        };
+        let holder = holder_name(&id, slot.as_deref(), build, nodes);
+        lines.push(UsageLine {
+            source_kind: Some(kind),
+            source_id: Some(id),
+            slot,
+            holder,
+            text: Some(text),
+            status,
+            reason,
+            used_in: Vec::new(),
+            modifiers,
+        });
+    }
+    lines
 }
 
 /// The lines the calculation received ([`Diagnosis::received_lines`]) that
@@ -2192,5 +2443,77 @@ mod tests {
                 quality: 20,
             }]
         );
+    }
+
+    #[test]
+    fn build_derived_multiplier_and_stat_namespaces_exclude_unpopulated_keys() {
+        // Unpopulated variables must never be whitelisted in either namespace.
+        for unpopulated in [
+            "WhiteSupportGems",
+            "SupportGems",
+            "ManaCost",
+            "Ward",
+            "WardOnboots",
+            "WardOnbodyarmour",
+            "LowestOfArmourAndEvasionOnAllArmourItems",
+            "RunesSocketedInNotASlot",
+            "ArmourOnNotASlot",
+        ] {
+            assert!(
+                !is_build_derived_multiplier(unpopulated),
+                "multiplier must reject {unpopulated}"
+            );
+            assert!(
+                !is_build_derived_stat(unpopulated),
+                "stat must reject {unpopulated}"
+            );
+        }
+
+        // Populated only in cfg.stats (never cfg.multipliers).
+        for stat_only in [
+            "Armour",
+            "Evasion",
+            "EnergyShield",
+            "MaximumEnergyShield",
+            "LowestOfArmourAndEvasion",
+        ] {
+            assert!(
+                is_build_derived_stat(stat_only),
+                "stat should allow {stat_only}"
+            );
+            assert!(
+                !is_build_derived_multiplier(stat_only),
+                "multiplier must not allow stat-only {stat_only}"
+            );
+        }
+
+        // Populated only in cfg.multipliers (never cfg.stats).
+        for mult_only in [
+            "Level",
+            "RedSupportGems",
+            "GreenSupportGems",
+            "BlueSupportGems",
+            "RunesSocketedInbodyarmour",
+        ] {
+            assert!(
+                is_build_derived_multiplier(mult_only),
+                "multiplier should allow {mult_only}"
+            );
+            assert!(
+                !is_build_derived_stat(mult_only),
+                "stat must not allow multiplier-only {mult_only}"
+            );
+        }
+
+        // Populated in both namespaces.
+        for both in [
+            "LifeCost",
+            "EnergyShieldOnbodyarmour",
+            "LowestOfArmourAndEvasionOnboots",
+            "WardOnAllArmourItems",
+        ] {
+            assert!(is_build_derived_multiplier(both), "{both}");
+            assert!(is_build_derived_stat(both), "{both}");
+        }
     }
 }

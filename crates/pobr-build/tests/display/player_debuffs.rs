@@ -225,3 +225,43 @@ fn self_chill_effect_is_a_modifier_view() {
     let groups = session.detail_sources("SelfChillEffect");
     assert_eq!(groups.len(), 1);
 }
+
+#[test]
+fn block_recovery_and_curse_exposure_blind_immunities_report_and_trace_both_blind_flags() {
+    use pobr_build::display_value;
+    use pobr_calc::calc::MinimalInput;
+
+    let mut neutral = crate::support::session(MinimalInput::default());
+    neutral.perform_minimal().unwrap();
+    assert_eq!(display_value(neutral.output(), "BlockRecovery"), 100.0);
+    for id in ["CurseImmunity", "ExposureImmunity", "BlindImmunity"] {
+        assert_eq!(display_value(neutral.output(), id), 0.0, "{id}");
+    }
+
+    let mut active = crate::support::session(MinimalInput::default());
+    active
+        .add_modifier_texts(&[
+            "35% increased Block Recovery",
+            "Immune to Curses",
+            "Immune to Exposure",
+            "Cannot be Blinded",
+        ])
+        .unwrap();
+    active.perform_minimal().unwrap();
+    assert_eq!(display_value(active.output(), "BlockRecovery"), 135.0);
+    for id in ["CurseImmunity", "ExposureImmunity", "BlindImmunity"] {
+        assert_eq!(display_value(active.output(), id), 1.0, "{id}");
+        let groups = active.detail_sources(id);
+        assert_eq!(groups.len(), 1, "{id}");
+        assert!(!groups[0].rows.is_empty(), "{id}");
+    }
+    let block_groups = active.detail_sources("BlockRecovery");
+    assert_eq!(block_groups.len(), 1);
+    assert_eq!(block_groups[0].totals.1, 35.0);
+
+    // BlindImmune (separate from Condition:CannotBeBlinded) also drives BlindImmunity.
+    let mut blind_flag = crate::support::session(MinimalInput::default());
+    blind_flag.add_modifiers([Modifier::flag("BlindImmune")]);
+    blind_flag.perform_minimal().unwrap();
+    assert_eq!(display_value(blind_flag.output(), "BlindImmunity"), 1.0);
+}

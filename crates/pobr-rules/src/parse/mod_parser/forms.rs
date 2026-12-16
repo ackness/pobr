@@ -201,17 +201,14 @@ pub fn eval_form(
             dmg_form(&mut result, form, caps, rules)?;
         }
         "DMGTHORNSBASE" => {
-            // dmgTypes[cap1], value {1,1}, flags Thorns
+            // dmgTypes[cap1], value {1,1}, flags Thorns.
+            // Use the canonical `{Type}DamageMin/Max` names (matching DMGTHORNS)
+            // so offence damage queries recognize them and Thorns events read them.
             let dt = caps
                 .first()
                 .and_then(|c| lookup_dmg_type(c, rules))
                 .ok_or(FormReject::EmptyTable)?;
-            result.names.push(format!("{dt}Min"));
-            result.names.push(format!("{dt}Max"));
-            result.types.push(ModType::Base);
-            result.types.push(ModType::Base);
-            result.values.push(1.0);
-            result.values.push(1.0);
+            push_added_damage(&mut result, &dt, 1.0, 1.0);
             result.extra_flags |= ModFlags::THORNS;
         }
         "FLAG" => {

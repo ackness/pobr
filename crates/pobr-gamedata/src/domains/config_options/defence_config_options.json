@@ -232,6 +232,7 @@
         "if_mod": [
           "StrikeHasMeleeSplash",
           "WeaponIgniteSpreadDelay",
+          "IgniteSpreadDelay",
           "CurseSpreadOnDeath"
         ]
       }
@@ -261,7 +262,8 @@
       "verified": true,
       "visibility": {
         "if_mod": [
-          "WeaponIgniteSpreadDelay"
+          "WeaponIgniteSpreadDelay",
+          "IgniteSpreadDelay"
         ]
       }
     },
@@ -468,6 +470,56 @@
       "visibility": {
         "if_mod": [
           "PurifyOnKillingBlowChance"
+        ]
+      }
+    },
+    {
+      "var": "availableNightguard",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Available Nightguard",
+      "tooltip": "Unreserved Nightguard available to absorb incoming Energy Shield or Life loss from damage (Embrace the Night). Clamped to Maximum Nightguard. Leave at zero to avoid assuming full Nightguard uptime.",
+      "effects": [
+        {
+          "target": "player",
+          "name": "AvailableNightguard",
+          "mod_type": "OVERRIDE",
+          "value": {
+            "kind": "input"
+          }
+        }
+      ],
+      "verified": true,
+      "visibility": {
+        "if_flag": [
+          "NightguardProtectsLifeAndES"
+        ]
+      }
+    },
+    {
+      "var": "conditionEnemyNearMarkedEnemy",
+      "input_type": "check",
+      "section": "For Effective DPS",
+      "label": "Is the enemy near another enemy you Marked?",
+      "tooltip": "Declares that this target is near another enemy you Marked so Unsight Blinds it.",
+      "effects": [
+        {
+          "target": "player",
+          "name": "Condition:EnemyNearMarkedEnemy",
+          "mod_type": "FLAG",
+          "value_bool": true,
+          "tags": [
+            {
+              "type": "condition",
+              "var": "Effective"
+            }
+          ]
+        }
+      ],
+      "verified": true,
+      "visibility": {
+        "if_flag": [
+          "EnemiesNearMarkedAreBlinded"
         ]
       }
     }

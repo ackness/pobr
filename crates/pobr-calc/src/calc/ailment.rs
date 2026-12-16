@@ -1318,6 +1318,18 @@ fn threshold_application_traced(
     // Keyword scope: chance mods with the corresponding KeywordFlag apply only to this ailment
     // (non-damaging ailments like shock have no dedicated KeywordFlag → the cfg passes through unchanged).
     let cfg = &ailment_scoped_cfg(cfg, ailment_type_of(ailment));
+    if ailment == "Ignite" && player.flag(cfg, "AlwaysIgnite") {
+        let source = super::crit::flag_source(player, cfg, "AlwaysIgnite");
+        let always = trace.add_source_node("AlwaysIgnite", 100.0, source);
+        let enemy_base =
+            trace.add_node("enemy SelfIgniteChance BASE", 0.0, TraceOperation::QuerySum);
+        return ThresholdApplication {
+            hit: 100.0,
+            crit: 100.0,
+            base: always,
+            enemy_base,
+        };
+    }
     let chance_names = chance_mod_names(ailment, true);
     let self_chance = [self_chance_mod_name(ailment)];
 
