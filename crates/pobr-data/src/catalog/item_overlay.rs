@@ -1,22 +1,19 @@
 //! Schema for the four item-editing-state overlay tables:
 //!
-//! | Table | Path | Vendor source |
+//! | Table | Path | Source |
 //! |---|---|---|
-//! | `mod_scalability.json` | overlay/ | `Data/ModScalability.lua` (15037 lines, a bare `return {...}`) |
-//! | `catalysts.json`       | overlay/ | three local table literals at `Classes/Item.lua:14-29` |
-//! | `runes.json`           | overlay/ | `Data/ModRunes.lua` (a bare `return {...}`) |
-//! | `uniques.json`         | overlay/ | `Data/Uniques/*.lua` (arrays of raw text blocks) + `Special/race` |
+//! | `mod_scalability.json` | overlay/ | Projected by `pobr-pack` from `Stats.IsScalable` and `stat_descriptions.csd` |
+//! | `catalysts.json`       | overlay/ | `rules/engine/overlay/catalysts.json` (0.5.5.5 snapshot pending `AlternateQualityTypes` facts) |
+//! | `runes.json`           | overlay/ | `pobr-pack` socketables (`SoulCores*` + CSD, with bounded compatibility fallback) |
+//! | `uniques.json`         | overlay/ | Frozen `compat_seed` catalog |
 //!
-//! All four are PoB2-derived compatibility data shipped as fixed bytes in the
-//! RePoE owner package and imported by `mise run data:prepare` (`_meta`
-//! records the vendor commit; changes belong to the owner repository). This
-//! module only defines the serde shape, zero logic, zero I/O.
+//! This module only defines the serde shape, zero logic, zero I/O.
 //!
 //! Consumers:
-//! - `mod_scalability` / `catalysts` → injected via RuleSet `ItemRules`
-//!   into `pobr-core::apply_range`'s value-resolution engine;
+//! - `mod_scalability` / `catalysts` → catalyst tier unscaling (`pobr-item::tier`)
+//!   and item range metadata;
 //! - `runes` / `uniques` → pobr-item's editing state, loaded separately on
-//!   demand, not part of ItemRules.
+//!   demand.
 
 use std::collections::BTreeMap;
 

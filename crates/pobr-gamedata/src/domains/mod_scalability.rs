@@ -1,11 +1,9 @@
 //! `overlay/mod_scalability.json` loader — the scalability + format
-//! conversion table for `{range:x}` mod values (PoB2-derived compatibility
-//! data from vendor `Data/ModScalability.lua`, imported from the RePoE
-//! owner package; schema in [`pobr_data::catalog::item_overlay`]).
+//! conversion table for item mod lines, projected by `tools/pobr-pack`
+//! from `Stats.IsScalable` and `Data/StatDescriptions/stat_descriptions.csd`
+//! (schema in [`pobr_data::catalog::item_overlay`]).
 //!
-//! Size note: on the order of ~4MB, a lazily-loaded domain; consumer
-//! (`pobr-core::apply_range`) injects it via RuleSet `ItemRules`, zero
-//! wiring here.
+//! Lazily-loaded domain consumed by `pobr-item::tier::unscale_catalyst_line`.
 
 use pobr_data::catalog::item_overlay::ModScalabilityDef;
 

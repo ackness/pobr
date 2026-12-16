@@ -31,6 +31,9 @@ use crate::raw_source::sha256_hex;
 use coverage::{AdapterMode, Coverage};
 
 pub(crate) use passive_tree::RefreshArgs as PassiveTreeRefreshArgs;
+pub(crate) use stat_descriptions::{
+    VerifiedDescriptions, load_descriptions as load_item_descriptions,
+};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CodecArgs {
@@ -496,7 +499,7 @@ pub(crate) fn run_socketables(
 pub(crate) fn run_stat_descriptions(
     facts: &mut VerifiedFacts,
     codec: &CodecArgs,
-    descriptions: &Path,
+    descriptions: &VerifiedDescriptions,
     supplement: Option<&reader::selected::Input>,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&stat_descriptions::TABLES)?;

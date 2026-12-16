@@ -22,6 +22,7 @@
 - 技能类型名表来自 `base/active_skill_types.json`（`ActiveSkillType` 行序，PoB2 `SkillType.<Id>` = 行号 + 1），引擎不再内嵌副本；基础最大怒气来自 `base/game_constants.json` 的 `base_maximum_rage`。珠宝范围读数据包的 `base/jewel_radii.json`，但数值仍转录自 PoB2（见下表）。引擎仍保留的表及理由见 `crates/pobr-data/tests/no_embedded_data.rs`。
 - `base/monster_resistances.json` 连接 `MonsterVarieties → MonsterTypes → MonsterResistances`，取普通稀有度的 `Fire1/Cold1/Lightning1/Chaos1`，合并链接并保留负弱点，供召唤生物基础抗性使用。
 - `item_granted_skills.json`、`boss_poise_thresholds.json` 和 `totem_varieties.json` 的版本 overlay 已有目标事实 producer；PoBR 保留筛选和解释责任。授予技能只迁可证字段，`ItemInherentSkills.IsWeapon` 按固定社区政策解释为 NoReservation，字段命名与官方语义未独立认证；Boss 选择仍是显式模型（[授予技能契约](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/docs/ordinary-item-grants.md)）。
+- `overlay/mod_scalability.json` 由 `tools/pobr-pack` 直接从 `Stats.IsScalable` 与 `stat_descriptions.csd` 投影生成（用于催化剂词条反推与 tier 展示），已退出 `compat_seed` 冻结透传。
 
 ### 冻结输入与退出顺序
 
@@ -43,7 +44,7 @@
 | 3 | `overlay/config_options.json`（冻结） | 配置项对应的条件与数值；`if*`／`tooltip` 只决定界面可见性 | PoBR：改为自有 config 语义；项目自有的十份配置选项（`crates/pobr-gamedata/src/domains/config_options/`，含 `poe_1_0.json`）已编译进 `pobr-gamedata` |
 | 4 | `base/enemy_presets.json`（冻结，由 PoB2 常量迁移） | 敌人预设 | PoBR：移入自有模拟预设；数值部分可由 RePoE 从客户端常量生成（原 `base/base_player_mods.json` 无生产消费者已移除） |
 | 5 | `overlay-common/buff_definitions.json`、`overlay/curse_priority.json`（冻结） | 光环、buff 与诅咒的生效和选择 | PoBR：自有 Rust buff 规则，或由 RePoE 生成客户端 `BuffDefinitions` 事实；诅咒优先级同理 |
-| 6 | `overlay/mod_scalability.json`、`overlay-common/high_precision_mods.json`（冻结） | 词条随效果倍率缩放与数值精度 | 缩放：RePoE 从客户端 Mods／Stats 生成；精度：PoBR 自有规则 |
+| 6 | `overlay-common/high_precision_mods.json`（冻结） | 词条汇总数值精度 | PoBR 自有规则（原 `overlay/mod_scalability.json` 已由 `tools/pobr-pack` 改从客户端 `Stats.IsScalable` 与 `stat_descriptions.csd` 生成并退出 `compat_seed`） |
 | 7 | `base/weapon_types.json`（冻结，逐行迁自 PoB2） | 攻击技能的武器类型参数 | RePoE：从客户端 `WeaponTypes`／`ItemClasses` 生成 |
 | 8 | `overlay/trigger_configs.json`（冻结）；`overlay/stat_set_labels.json` 与分支 codec、`overlay/skill_overrides.json` 未迁移的 prepared 解释、`overlay/gem_effects.json` 的历史显示顺序与 owner 兼容（重放） | 触发与分支选择相关的技能 | 触发：PoBR 自有规则（原 `overlay/mirage_configs.json` 无生产消费者已移除）。构筑码兼容需要的 PoB 编号保留为历史 codec；其余解释改由 RePoE 原生事实 |
 | 9 | `overlay/minions.json`、`overlay/spectres.json` 的目录成员、effect→variety aliases、限制与装备关系（重放） | 召唤生物与灵体的选择 | RePoE：需要独立依据；目录身份不能仅由 monster hash 反推，actor 数值已迁源 |

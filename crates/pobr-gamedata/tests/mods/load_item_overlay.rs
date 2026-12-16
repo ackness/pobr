@@ -12,9 +12,9 @@ fn game_data() -> GameData {
     GameData::new(repo_data_root().join(version()))
 }
 
-/// mod_scalability: entry-count order of magnitude + templates ascending +
-/// spot checks on `"# Armour per 2 Strength"` (ModScalability.lua:10) and
-/// `"#"` (:9, formats=passive_keystone_index).
+/// mod_scalability: entry-count order of magnitude, strictly ascending
+/// templates, and spot checks against `Stats.IsScalable` +
+/// `stat_descriptions.csd` projections.
 #[test]
 fn mod_scalability_samples() {
     let def = game_data()
@@ -23,7 +23,7 @@ fn mod_scalability_samples() {
         .expect("mod_scalability.json should be present");
     assert!(
         def.entries.len() >= 15000,
-        "ModScalability.lua has ~15037 line entries (got {})",
+        "stat_descriptions.csd yields ~15800 templates (got {})",
         def.entries.len()
     );
     assert!(
@@ -44,9 +44,14 @@ fn mod_scalability_samples() {
     assert!(armour.slots[0].formats.is_empty());
     let keystone = find("#");
     assert_eq!(keystone.slots[0].formats, ["passive_keystone_index"]);
-    // The isScalable=false path (ModScalability.lua:14's Avatar of Fire row)
+    // `armour_while_you_do_not_have_avatar_of_fire` has Stats.IsScalable = false.
     let unscalable = find("# Armour while you do not have Avatar of Fire");
     assert!(!unscalable.slots[0].is_scalable);
+    // In 1.0 facts, `local_soul_core_effect_+%` has Stats.IsScalable = false
+    // (confirming this overlay comes from current facts rather than the frozen 0.5 seed).
+    let soul_core_effect = find("#% increased effect of Socketed Soul Cores");
+    assert_eq!(soul_core_effect.slots.len(), 1);
+    assert!(!soul_core_effect.slots[0].is_scalable);
 }
 
 /// Target catalyst facts retain the thirteen historical codec identities;
