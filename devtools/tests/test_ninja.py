@@ -9,7 +9,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-from devtools import ninja_api as collector
+from devtools import ascendancy, ninja_api as collector, pobcode
 
 XML = b'''<PathOfBuilding2>
 <Build className="Warrior" ascendClassName="Titan" level="100" mainSocketGroup="1" targetVersion="0_1"/>
@@ -169,15 +169,15 @@ class CliTests(unittest.TestCase):
         meta = folder / "builds" / result["fixtures"][0]["fixture"] / "meta.json"
         self.assertEqual(json.loads(meta.read_text())["source"]["selection"], "ascendancy-last-v1")
 
-    def test_benchmark_replay_writes_eight_fixtures_from_pinned_snapshot(self):
+    def test_benchmark_replay_writes_all_representative_fixtures_from_pinned_snapshot(self):
         candidates = []
         responses = {}
-        for base, ascendancy in collector.REPRESENTATIVES:
+        for base, ascendancy_name in collector.REPRESENTATIVES:
             candidate = {**CANDIDATE, "character": base, "base_class": base,
-                         "index_ascendancy": ascendancy}
+                         "index_ascendancy": ascendancy_name}
             candidates.append(candidate)
             xml = XML.replace(b'"Warrior"', f'"{base}"'.encode()).replace(
-                b'"Titan"', f'"{ascendancy}"'.encode())
+                b'"Titan"', f'"{ascendancy_name}"'.encode())
             responses[base] = {**DATA, "name": base, "pathOfBuildingExport":
                                base64.urlsafe_b64encode(zlib.compress(xml)).decode()}
         selection = self.work / "pinned selection.json"
@@ -195,14 +195,179 @@ class CliTests(unittest.TestCase):
         manifest = json.loads((self.work / "manifest.json").read_text())
         self.assertEqual(manifest["candidates"], candidates)
         self.assertEqual(manifest["failures"], [])
-        self.assertEqual(len(manifest["fixtures"]), 8)
+        self.assertEqual(manifest["fallbacks"], [])
+        self.assertEqual(len(manifest["fixtures"]), len(collector.REPRESENTATIVES))
+        self.assertEqual(len(collector.REPRESENTATIVES), 10)
         for fixture in manifest["fixtures"]:
             self.assertTrue((self.work / "fixtures" / fixture["fixture"] / "meta.json").is_file())
+
+    def test_benchmark_fallback_success_exits_zero_and_fatal_failure_exits_one(self):
+        candidates = []
+        responses = {}
+        for base, ascendancy_name in collector.REPRESENTATIVES:
+            candidate = {**CANDIDATE, "character": base, "base_class": base,
+                         "index_ascendancy": ascendancy_name}
+            candidates.append(candidate)
+            xml = XML.replace(b'"Warrior"', f'"{base}"'.encode()).replace(
+                b'"Titan"', f'"{ascendancy_name}"'.encode())
+            responses[base] = {**DATA, "name": base, "pathOfBuildingExport":
+                               base64.urlsafe_b64encode(zlib.compress(xml)).decode()}
+        selection = self.work / "fallback selection.json"
+        selection.write_text(json.dumps({**MANIFEST, "selection": collector.SELECTION,
+                                         "candidates": candidates}))
+        cases = []
+        for name, response in responses.items():
+            if name == "Duelist":
+                fallback_url = "https://poe.ninja/poe2/api/profile/characters/public-1234/Duelist/model/0"
+                cases.append(f"'{fallback_url}') printf '%s' '{json.dumps({'charModel': response})}';;")
+            else:
+                url = f"https://poe.ninja/poe2/api/builds/pinned/character?account=public-1234&name={name}&overview=forbidden-rites"
+                cases.append(f"'{url}') printf '%s' '{json.dumps(response)}';;")
+        self.curl.write_text('#!/bin/sh\nfor arg do url=$arg; done\ncase "$url" in\n'
+                             + "\n".join(cases) + "\n*) exit 22;;\nesac\n")
+        result = self.run_cli("benchmarks", "--selection-file", selection.name, "--manifest", "fallback-ok.json",
+                              "--output", "fixtures-ok", "--cache", "cache-ok")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.work / "fallback-ok.json").read_text())
+        self.assertEqual(len(manifest["fixtures"]), len(collector.REPRESENTATIVES))
+        self.assertEqual(manifest["failures"], [])
+        self.assertEqual(len(manifest["fallbacks"]), 1)
+        self.assertEqual(manifest["fallbacks"][0]["candidate"]["base_class"], "Duelist")
+
+        # When fallback also fails, exit code is non-zero and failures record the fatal gap.
+        cases_fail = [c for c in cases if "profile/characters" not in c]
+        self.curl.write_text('#!/bin/sh\nfor arg do url=$arg; done\ncase "$url" in\n'
+                             + "\n".join(cases_fail) + "\n*) exit 22;;\nesac\n")
+        result = self.run_cli("benchmarks", "--selection-file", selection.name, "--manifest", "fallback-fail.json",
+                              "--output", "fixtures-fail", "--cache", "cache-fail")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        manifest = json.loads((self.work / "fallback-fail.json").read_text())
+        self.assertEqual(len(manifest["fixtures"]), len(collector.REPRESENTATIVES) - 1)
+        self.assertTrue(manifest["failures"])
+
+    def test_ingest_handles_none_dps_and_dot_dps(self):
+        source = self.work / "none-dps.json"
+        output = self.work / "none-dps-out"
+        source.write_text(json.dumps({
+            "account": "public-1234", "name": "Example",
+            "league": "Forbidden Rites", "leagueUrl": "forbiddenrites",
+            "passiveTreeName": "PassiveTree-1.0", "pob": CODE,
+            "skills": [
+                {"dps": [{"name": "Resonating Shield", "dps": None, "dotDps": None},
+                         {"name": "Spark", "dps": 1234, "dotDps": None}]},
+                {"dps": None},
+            ],
+        }))
+        result = self.run_cli("ingest", source, "--output", output, cwd=self.repo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notes = (output / "warrior-titan-resonating-shield/notes.md").read_text(encoding="utf-8")
+        self.assertIn("Resonating Shield: DPS n/a (DoT n/a)", notes)
+        self.assertIn("Spark: DPS 1,234 (DoT n/a)", notes)
 
     def test_benchmark_validates_timeout_bounds(self):
         result = self.run_cli("benchmarks", "--timeout", 0)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("--timeout must be between 1 and 120 seconds", result.stderr)
+
+
+class SecurityAndPoE10Tests(unittest.TestCase):
+    def test_poe10_base_classes_include_duelist_and_shadow(self):
+        bases = dict(collector.REPRESENTATIVES)
+        self.assertEqual(bases["Duelist"], "Master at Arms")
+        self.assertEqual(bases["Shadow"], "Assassin")
+        self.assertIn("Duelist", ascendancy.BASE_CLASSES)
+        self.assertIn("Shadow", ascendancy.BASE_CLASSES)
+        filtered = ascendancy.ascendancies(
+            ["Duelist", "Knight", "Master at Arms", "Shadow", "Assassin", "Infiltrator", "Warrior", "Titan"]
+        )
+        self.assertEqual(filtered, ["Assassin", "Infiltrator", "Knight", "Master at Arms", "Titan"])
+
+    def test_fetch_enforces_https_protocol_flags_and_separator(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            args_file = work / "curl-args.json"
+            curl = work / "curl"
+            curl.write_text(
+                f"#!{sys.executable}\nimport json, pathlib, sys\n"
+                f"pathlib.Path({str(args_file)!r}).write_text(json.dumps(sys.argv[1:]))\n"
+                f"sys.stdout.write('ok')\n",
+                encoding="utf-8",
+            )
+            curl.chmod(0o755)
+            old_path = os.environ["PATH"]
+            try:
+                os.environ["PATH"] = f"{work}{os.pathsep}{old_path}"
+                data = collector.fetch("https://poe.ninja/test", 5)
+            finally:
+                os.environ["PATH"] = old_path
+            self.assertEqual(data, b"ok")
+            argv = json.loads(args_file.read_text(encoding="utf-8"))
+            self.assertIn("--proto", argv)
+            self.assertEqual(argv[argv.index("--proto") + 1], "=https")
+            self.assertIn("--proto-redir", argv)
+            self.assertEqual(argv[argv.index("--proto-redir") + 1], "=https")
+            self.assertEqual(argv[-2:], ["--", "https://poe.ninja/test"])
+            for bad in ("http://poe.ninja/x", "file:///etc/passwd", "-o/tmp/pwn"):
+                with self.subTest(url=bad), self.assertRaises(ValueError):
+                    collector.fetch(bad, 5)
+
+    def test_path_segment_rejects_traversal_and_unsafe_characters(self):
+        for good in ("pinned", "1.0.0", "abc_123-xyz"):
+            self.assertEqual(collector.path_segment(good, "segment"), good)
+        for bad in ("", ".", "..", "../evil", "a/b", "a\\b", "-flag", "id?x=1", "id#frag", "a b", None, 123):
+            with self.subTest(segment=bad), self.assertRaises(ValueError):
+                collector.path_segment(bad, "segment")
+
+    def test_discover_index_rejects_unsafe_snapshot_version_and_dictionary_id(self):
+        state_bad_ver = {
+            "buildLeagues": [{"name": "League", "url": "league", "hardcore": False}],
+            "snapshotVersions": [{"url": "league", "version": "../../evil", "snapshotName": "s"}],
+        }
+        with self.assertRaisesRegex(ValueError, "snapshot version"):
+            collector.discover_index(state_bad_ver, 5)
+
+        # Valid snapshot version, unsafe dictionary id in protobuf response.
+        state_ok = {
+            "buildLeagues": [{"name": "League", "url": "league", "hardcore": False}],
+            "snapshotVersions": [{"url": "league", "version": "v1", "snapshotName": "s"}],
+        }
+        bad_dict_ref = field(1, b"class") + field(2, b"../secret")
+        search_pb = field(1, field(6, bad_dict_ref))
+        from unittest.mock import patch
+        with patch.object(collector, "fetch", return_value=search_pb):
+            with self.assertRaisesRegex(ValueError, "dictionary id"):
+                collector.discover_index(state_ok, 5)
+
+
+class PobCodeHardeningTests(unittest.TestCase):
+    def test_decode_pob_code_rejects_oversized_bomb_and_truncated_stream(self):
+        # 17 MiB of zeros compresses to ~17 KiB; default 16 MiB cap must reject it.
+        bomb = base64.urlsafe_b64encode(zlib.compress(b"\x00" * (17 * 1024 * 1024))).decode()
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            pobcode.decode_pob_code(bomb)
+
+        small = base64.urlsafe_b64encode(zlib.compress(b"x" * 100)).decode()
+        self.assertEqual(pobcode.decode_pob_code(small, max_bytes=100), b"x" * 100)
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            pobcode.decode_pob_code(small, max_bytes=99)
+
+        truncated = base64.urlsafe_b64encode(zlib.compress(b"<PathOfBuilding2/>")[:-6]).decode()
+        with self.assertRaises(ValueError):
+            pobcode.decode_pob_code(truncated)
+
+    def test_extract_meta_clamps_non_positive_main_active_skill(self):
+        for mas in ("0", "-1", "-5"):
+            xml = (
+                f'<PathOfBuilding2>'
+                f'<Build className="Warrior" ascendClassName="Titan" level="90" mainSocketGroup="1"/>'
+                f'<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="{mas}">'
+                f'<Gem nameSpec="First Skill" skillId="FirstSkillPlayer" level="20" enabled="true"/>'
+                f'<Gem nameSpec="Second Skill" skillId="SecondSkillPlayer" level="20" enabled="true"/>'
+                f'</Skill></SkillSet></Skills></PathOfBuilding2>'
+            ).encode("utf-8")
+            with self.subTest(mas=mas):
+                meta = pobcode.extract_meta(xml)
+                self.assertEqual(meta["character"]["main_skill"], "First Skill")
 
 
 if __name__ == "__main__":

@@ -340,7 +340,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "ShadeLife" => &["ShadeLifeBase", "ShadeLife"],
         "ShadeLimit" => &["AdditionalShadeLimit"],
         "ShadeDuration" => &["ShadeDuration"],
-        "ExplodeChance" => &["EnemyExplodeChance"],
+        "ExplodeChance" => &[
+            "EnemyExplodeChance",
+            "AbyssalWastingExplodeChance",
+            "AbyssalWastingEffect",
+        ],
         "QuantityMultiplier" => &["QuantityMultiplier"],
         "PierceCount" => &[
             "PierceCount",
@@ -734,9 +738,19 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "WitheredPreservedByIgnite",
             "Condition:EnemyIgnitedByYou",
         ],
-        "AbyssalWastingActive" | "AbyssalWastingPersists" => {
-            &["AbyssalWastingInfiniteDuration", "AbyssalWastingEffect"]
-        }
+        "AbyssalWastingActive" | "AbyssalWastingPersists" => &[
+            "AbyssalWastingInfiniteDuration",
+            "AbyssalWastingEffect",
+            "AbyssalWastingFireResistance",
+            "AbyssalWastingColdResistance",
+            "AbyssalWastingLightningResistance",
+            "AbyssalWastingExplodeChance",
+            "AbyssalWastingPreventsCrits",
+            "AbyssalWastingHinders",
+            "AbyssalWastingBlinds",
+            "AbyssalWastingDebilitates",
+            "AbyssalWastingDoubleEnemyPower",
+        ],
         "MeleeSplashTargets" | "MeleeSplashSecondaryDPS" => &[
             "StrikeHasMeleeSplash",
             "NearbySecondaryEnemyCount",

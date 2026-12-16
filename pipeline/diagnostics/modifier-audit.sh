@@ -5,15 +5,33 @@
 # of the prepared (ignored) data directory.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "$ROOT"
-DATA="data/$(cat data/CURRENT)"
+CALLER_PWD="$PWD"
+DATA=""
 BASELINE=""
 ORACLE=1
+
+resolve_path() {
+    local target="$1"
+    if [[ "$target" == /* ]]; then
+        printf '%s\n' "$target"
+    elif [[ -e "$CALLER_PWD/$target" ]]; then
+        printf '%s\n' "$CALLER_PWD/$target"
+    elif [[ -e "$ROOT/$target" ]]; then
+        printf '%s\n' "$ROOT/$target"
+    else
+        printf '%s\n' "$CALLER_PWD/$target"
+    fi
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --data|--baseline)
             [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 2; }
-            if [[ "$1" == --data ]]; then DATA="$2"; else BASELINE="$2"; fi
+            if [[ "$1" == --data ]]; then
+                DATA="$(resolve_path "$2")"
+            else
+                BASELINE="$(resolve_path "$2")"
+            fi
             shift 2 ;;
         --offline) ORACLE=0; shift ;;
         --help)
@@ -22,22 +40,61 @@ while [[ $# -gt 0 ]]; do
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+
+PARITY_BIN=""
+if [[ -n "${POBR_BIN:-}" ]]; then
+    PARITY_BIN="$(resolve_path "$POBR_BIN")"
+fi
+
+cd "$ROOT"
+
+if [[ -z "$DATA" ]]; then
+    if [[ ! -f "$ROOT/data/CURRENT" ]]; then
+        echo "Missing data/CURRENT (run mise run data:prepare or pass --data)" >&2
+        exit 2
+    fi
+    IFS= read -r CURRENT_VERSION < "$ROOT/data/CURRENT" || true
+    CURRENT_VERSION="${CURRENT_VERSION//$'\r'/}"
+    CURRENT_VERSION="${CURRENT_VERSION#"${CURRENT_VERSION%%[![:space:]]*}"}"
+    CURRENT_VERSION="${CURRENT_VERSION%"${CURRENT_VERSION##*[![:space:]]}"}"
+    if [[ -z "$CURRENT_VERSION" ]]; then
+        echo "Empty data/CURRENT (run mise run data:prepare or pass --data)" >&2
+        exit 2
+    fi
+    DATA="$ROOT/data/$CURRENT_VERSION"
+fi
 [[ -d "$DATA" ]] || { echo "Missing data directory: $DATA (run mise run data:prepare)" >&2; exit 2; }
 DATA="$(cd "$DATA" && pwd)"
+if [[ -n "$BASELINE" ]]; then
+    [[ -f "$BASELINE" ]] || { echo "Missing baseline file: $BASELINE" >&2; exit 2; }
+fi
 VERSION="$(basename "$DATA")"
 VENDOR="$ROOT/vendor/PathOfBuilding-PoE2/src"
 REPORT_DIR="$ROOT/.cache/modifier-audit/$VERSION"
 mkdir -p "$REPORT_DIR" "$DATA/generated"
-PRECOMPILE=(cargo run --quiet -p pobr-parity -- mod-audit --data "$DATA")
 
 if [[ "$ORACLE" -eq 1 ]]; then
+    [[ -d "$VENDOR" ]] || {
+        echo "Missing vendor checkout: $VENDOR (run mise run vendor)" >&2
+        exit 2
+    }
     PIN="$(python3 -m devtools dev reference commit)"
-    ACTUAL="$(git -C "$VENDOR" rev-parse HEAD)"
+    ACTUAL="$(git -C "$VENDOR" rev-parse HEAD 2>/dev/null || true)"
     [[ "$PIN" == "$ACTUAL" ]] || {
         echo "Vendor differs from reference pin ($PIN); run mise run vendor." >&2
         exit 2
     }
 fi
+
+if [[ -n "$PARITY_BIN" ]]; then
+    [[ -x "$PARITY_BIN" ]] || { echo "POBR_BIN is not executable: $PARITY_BIN" >&2; exit 2; }
+else
+    cargo build --quiet -p pobr-parity
+    TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+    PARITY_BIN="$TARGET_DIR/debug/pobr-parity"
+    [[ -x "$PARITY_BIN" ]] || { echo "Built pobr-parity binary missing: $PARITY_BIN" >&2; exit 2; }
+fi
+PRECOMPILE=("$PARITY_BIN" mod-audit --data "$DATA")
 
 # Keep the previous report separate: a failed audit must not bless its own regression.
 PREVIOUS="$(mktemp "${TMPDIR:-/tmp}/pobr-modifier-baseline.XXXXXX")"

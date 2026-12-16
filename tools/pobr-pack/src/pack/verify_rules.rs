@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::facts::trust::{read_regular, require, strict_json};
 
-pub(crate) const EXPECTED_POLICIES: [&str; 20] = [
+pub(crate) const EXPECTED_POLICIES: [&str; 21] = [
     "actors-minion-links.json",
     "actors-minions.json",
     "actors-spectres.json",
@@ -35,6 +35,7 @@ pub(crate) const EXPECTED_POLICIES: [&str; 20] = [
     "stat-descriptions.json",
     "stat-set-codec.json",
     "unarmed-data.json",
+    "uniques.json",
     "weapon-types.json",
 ];
 
@@ -178,7 +179,7 @@ mod tests {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let rules_dir = repo_root.join("rules");
         let summary = verify_rules_dir(&rules_dir).expect("rules/ must pass verify-rules");
-        assert!(summary.contains("20 policies"));
+        assert!(summary.contains("21 policies"));
         assert!(summary.contains("4 engine files"));
         assert!(summary.contains("4 common overlays"));
         for shared in ["local_mods.json", "special_mods.json"] {
