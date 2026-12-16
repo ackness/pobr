@@ -722,6 +722,48 @@ impl DisplayLocalizer {
         (entry.name.clone(), false)
     }
 
+    fn gem_base_ids(&self, title: &str) -> Option<Vec<&str>> {
+        Some(
+            self.base_ids
+                .get(title)?
+                .iter()
+                .map(String::as_str)
+                .filter(|id| {
+                    id.starts_with("Metadata/Items/Gem/") || id.starts_with("Metadata/Items/Gems/")
+                })
+                .collect(),
+        )
+    }
+
+    // The generic level template can resolve a skill through a stale word
+    // (e.g. Perforate). An exact jewel line may disambiguate it only when
+    // the current gem scope agrees and the signed roll is unchanged.
+    fn corrects_gem_level(
+        &self,
+        line: &str,
+        text: &str,
+        rendered: &str,
+        catalog: &NativeDisplayTexts,
+    ) -> bool {
+        let Some((roll, title)) = line
+            .strip_suffix(" Skills")
+            .and_then(|line| line.split_once(" to Level of all "))
+        else {
+            return false;
+        };
+        if !roll.starts_with('+') || !text.ends_with(roll) || !rendered.ends_with(roll) {
+            return false;
+        }
+        let (Some(ids), Some(scope)) = (
+            self.gem_base_ids(title),
+            catalog.scopes.get(BASE_ITEMS_SCOPE),
+        ) else {
+            return false;
+        };
+        matches!(linked_name(scope, &ids, title), LinkedName::Resolved(name)
+            if name != title && text.contains(name) && !rendered.contains(name))
+    }
+
     // Item grants can include a level. Passive grants can carry an underlined
     // name. Resolve the complete title before formatting a translated grant.
     fn skill_grant(&self, line: &str, lang: &str, chain: &[String]) -> Option<LocalizedText> {
@@ -757,15 +799,7 @@ impl DisplayLocalizer {
                 catalog.entry_origins.get(title).copied().flatten(),
             ));
         }
-        let ids: Vec<_> = self
-            .base_ids
-            .get(title)?
-            .iter()
-            .map(String::as_str)
-            .filter(|id| {
-                id.starts_with("Metadata/Items/Gem/") || id.starts_with("Metadata/Items/Gems/")
-            })
-            .collect();
+        let ids = self.gem_base_ids(title)?;
         // A grant can have a gem base but no scoped translation (Blood Nova).
         // Use an attributed, exact display label only for a single known gem.
         // An existing scoped translation or explicit block always takes priority.
@@ -834,6 +868,7 @@ impl DisplayLocalizer {
             if origin.is_none()
                 || rendered_origin.is_some()
                 || rendered_text == line
+                || catalog.is_some_and(|c| self.corrects_gem_level(line, text, &rendered_text, c))
                 || rendered_text.split_whitespace().any(|word| {
                     word.len() > 2
                         && word.bytes().all(|b| b.is_ascii_alphabetic())

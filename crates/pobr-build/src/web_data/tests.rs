@@ -324,6 +324,67 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
 }
 
 #[test]
+fn specific_skill_levels_prefer_the_verified_gem_over_a_generic_word() {
+    let gem = "Metadata/Items/Gems/SkillGemPerforate";
+    let lines = [
+        "+1 to Level of all Perforate Skills",
+        "+(1-3) to Level of all Perforate Skills",
+        "+2 to Level of all Perforate Skills",
+        "+3 to Level of all Perforate Skills",
+        "+1 to Level of all Attack Skills",
+        "Perforate",
+        "+(1-2) to Level of all Perforate Skills",
+    ];
+    let mut cn = valid_display_texts(
+        "test",
+        "zh-CN",
+        json!({
+            (lines[0]): "所有连环突刺技能等级 +1",
+            (lines[1]): "所有连环突刺技能等级 +(1-3)",
+            (lines[2]): "所有其他技能等级 +2",
+            (lines[3]): "所有连环突刺技能等级 +1",
+            (lines[4]): "所有攻击技能等级 +1",
+            (lines[5]): "连环突刺",
+            (lines[6]): "所有连环突刺技能等级 +(1-2)"
+        }),
+        json!({"BaseItemTypes.Name":{(gem):["Perforate","连环突刺"]}}),
+    );
+    cn["origins"] =
+        json!({"entries":lines.iter().map(|line| (*line, "agent")).collect::<BTreeMap<_,_>>()});
+    let localizer = DisplayLocalizer::from_parts(
+        vec![validate_native_display_texts(&cn, "test", "zh-CN").unwrap()],
+        vec![
+            (gem.into(), "Perforate".into()),
+            ("Metadata/Items/Rings/A".into(), "Attack".into()),
+        ],
+        None,
+        vec![],
+    )
+    .unwrap();
+    let rendered = [
+        "所有凿击技能等级 +1",
+        "所有凿击技能等级 +(1-3)",
+        "所有凿击技能等级 +2",
+        "所有凿击技能等级 +3",
+        "已有攻击等级译文",
+        "凿击",
+        "连环突刺技能等级 +(1-2)",
+    ];
+    let result = localizer.localize_prerendered_lines(
+        &lines.map(str::to_owned),
+        rendered.map(|text| (text.to_owned(), None)).to_vec(),
+        "zh-CN",
+        &["zh-CN".into()],
+    );
+    assert_eq!(result[0].text, "所有连环突刺技能等级 +1");
+    assert_eq!(result[1].text, "所有连环突刺技能等级 +(1-3)");
+    assert_eq!(result[0].origin, Some(TextOrigin::Agent));
+    for (row, old) in result[2..].iter().zip(&rendered[2..]) {
+        assert_eq!(&row.text, old);
+    }
+}
+
+#[test]
 fn grant_lines_preserve_the_level_and_use_only_verified_gem_names() {
     let mut cn = valid_display_texts(
         "test",
