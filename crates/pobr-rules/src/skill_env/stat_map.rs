@@ -276,6 +276,13 @@ pub(super) fn mapped_stat_modifiers_observed(
         // The engine's own definition of a stat comes first; the extracted
         // stat map is consulted only for the stats it does not define.
         let native = match (effect_id, set_key, ds.stat.as_str()) {
+            // The Life Flask skill repeats this stat on Blood Ground. Only
+            // the first set consumes Life as the base of a physical hit.
+            (
+                "TriggeredBloodNovaFromLifeFlaskPlayer",
+                None | Some("1"),
+                "support_blood_nova_%_of_current_life_consumed",
+            ) => Some(skill_stats::blood_nova_damage(ds.value)),
             (
                 _,
                 _,

@@ -104,6 +104,8 @@ pub struct TriggerCtx<'a, S: TriggerSubCalc> {
     /// Whether a spell in an Energy meta gem is used at the rate the gem
     /// triggers it. Off, it keeps its own rate of use.
     pub energy_triggers: bool,
+    /// Externally triggered grants have no rate without an event source.
+    pub require_trigger_events: bool,
     /// Recognized trigger mechanics that cannot supply a rate for this skill.
     pub limits: &'a mut Vec<String>,
 }
@@ -149,6 +151,30 @@ pub fn trigger_modifiers<S: TriggerSubCalc>(
     group_index: Option<usize>,
     main_skill_id: &str,
 ) -> Vec<Modifier> {
+    // GrantedEffectStatSets and the granting mods require a specific event.
+    // Even an attack in the same socket group cannot supply that history.
+    // Keep the cooldown ceiling and the individual hit (or Shade).
+    if ctx.require_trigger_events {
+        let event = match main_skill_id {
+            "TriggeredMoltenShowerPlayer" => Some("hits with the granting weapon"),
+            "TriggeredMoonbeamFromPowerChargePlayer" => Some("Power Charges spent on hit"),
+            "TriggeredBloodNovaFromLifeFlaskPlayer" => Some("Life Flask uses"),
+            "CurtainCallPlayer" => Some("Mark activations"),
+            "TriggeredMountainsWakePlayer" => Some("Crushing Pressure spent while moving"),
+            "ReleaseDartsPlayer" => Some("Hazard detonations"),
+            _ => None,
+        };
+        if let Some(event) = event {
+            let reason = format!("{main_skill_id}: frequency of {event} is not modelled");
+            let mut mods = trigger_cooldown_modifiers(main_skill);
+            mods.push(mk_trigger_flag(
+                pobr_calc::calc::trigger::EVENT_RATE_UNMODELLED,
+                &reason,
+            ));
+            ctx.limits.push(reason);
+            return mods;
+        }
+    }
     // ActiveSkills.Description: Repulsion needs a hit on the cursed enemy,
     // Shield Wave/Combust need empowered shield/weapon hits, and Caltrops
     // need an enemy to trigger a hazard laid during a dodge. No build input
@@ -236,25 +262,7 @@ fn trigger_rate_modifiers<S: TriggerSubCalc>(
         return Vec::new();
     }
 
-    let mut mods = Vec::new();
-
-    // Triggered skill's cooldown → trigger cooldown + triggered cooldown BASE (same
-    // value; without separate trigger-gem cooldown data, PoB2's
-    // `actionCooldown = max(triggerCD, triggeredCD)` degenerates to this single cooldown).
-    if let Some(cd) = main_skill.cooldown_s
-        && cd > 0.0
-    {
-        mods.push(mk_trigger_mod(
-            "TriggeredSkillCooldown",
-            cd,
-            "triggered skill base cooldown",
-        ));
-        mods.push(mk_trigger_mod(
-            "TriggerCooldownBase",
-            cd,
-            "trigger base cooldown",
-        ));
-    }
+    let mut mods = trigger_cooldown_modifiers(main_skill);
 
     // The in-group trigger source skill → sub-calculation statistics →
     // TriggerSourceRate + source hit folded in.
@@ -270,6 +278,21 @@ fn trigger_rate_modifiers<S: TriggerSubCalc>(
     }
 
     mods
+}
+
+/// An inbuilt trigger and its skill share one base cooldown.
+fn trigger_cooldown_modifiers(skill: &ResolvedSkillLevel) -> Vec<Modifier> {
+    let Some(cd) = skill.cooldown_s.filter(|&seconds| seconds > 0.0) else {
+        return Vec::new();
+    };
+    vec![
+        mk_trigger_mod(
+            "TriggeredSkillCooldown",
+            cd,
+            "triggered skill base cooldown",
+        ),
+        mk_trigger_mod("TriggerCooldownBase", cd, "trigger base cooldown"),
+    ]
 }
 
 /// The game's stat for the Energy a meta gem gains from a critical hit, in

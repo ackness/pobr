@@ -5,7 +5,7 @@ use pobr_data::catalog::{PassiveNodeDef, PassiveNodeKind};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct PassiveJewelState {
     pub class_starts: BTreeMap<String, u32>,
@@ -20,7 +20,13 @@ pub struct PassiveJewelState {
     pub handled_modifiers: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+impl PassiveJewelState {
+    pub(crate) fn replaces(&self, skill: u32) -> bool {
+        self.nodes.get(&skill).is_some_and(|change| change.replace)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(rename = "PassiveAllocationGrant"))]
 pub struct AllocationGrant {
@@ -31,7 +37,7 @@ pub struct AllocationGrant {
     pub roots: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct JewelNodeOverride {
     pub name: String,
@@ -39,7 +45,7 @@ pub struct JewelNodeOverride {
     pub replace: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct JewelRing {
     pub source: u32,
@@ -183,9 +189,10 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
         } else {
             nodes.get(&jewel.socket_node).into_iter().collect()
         };
-        let conquest = lines
-            .iter()
-            .find_map(|line| conqueror(line).and_then(|name| catalog.conquerors.get(name)));
+        let conquest = jewel.tree_texts.iter().zip(&lines).find_map(|(raw, line)| {
+            let leader = catalog.conquerors.get(conqueror(line)?)?;
+            Some((raw, leader))
+        });
         // Explicit conquered-passive additions do not depend on the jewel seed.
         // Keep unknown payloads diagnostic instead of treating every directive
         // as handled merely because its prefix is recognized.
@@ -258,7 +265,14 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
                             }
                         }
                     }
-                    if let Some(conquest) = conquest {
+                    if let Some((raw, conquest)) = conquest {
+                        // UniqueJewelAlternateTreeInRadiusAbyssal supplies a keystone
+                        // choice independently of the seed. Only claim this directive
+                        // once the socket and its radius have actually been resolved.
+                        let abyss = conquest.family == "abyss";
+                        if abyss {
+                            result.handled_modifiers.push(raw.clone());
+                        }
                         for node in affected {
                             result.conquered.insert(node.skill);
                             result.nodes.remove(&node.skill);
@@ -301,6 +315,20 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
                                 );
                             } else {
                                 result.unresolved.insert(node.skill);
+                                // Undying Hate replaces the notable's entire bonus.
+                                // Keep its location and the missing-seed diagnostic,
+                                // but do not grant the original stats as a fallback.
+                                // https://www.poe2wiki.net/wiki/Undying_Hate
+                                if abyss && node.kind == PassiveNodeKind::Notable {
+                                    result.nodes.insert(
+                                        node.skill,
+                                        JewelNodeOverride {
+                                            name: node.name.clone().unwrap_or_default(),
+                                            stats: Vec::new(),
+                                            replace: true,
+                                        },
+                                    );
+                                }
                             }
                             // In the conquest catalogue, attribute passives are
                             // a distinct category from the replaced small nodes.

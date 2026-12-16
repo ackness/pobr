@@ -66,6 +66,8 @@ Berek's Grip/Pass/Respite 和 The Taming 的 `wind_skills_count_as_empowered_by_
 
 天赋节点 11335 / 47190 / 12183 / 36676 的额外天赋点由 `AllocationTree::edit` 计入候选预算；移除已花掉的额外点会被拒绝，`ExtraPoints` 在 ModDb 外读取。Heroic Tragedy 的 `local_unique_jewel_alternate_tree_seed` / `_version` Remembrancing 行由 `jewel_tree` 作为 `JewelData` 读取；缺种子节点数据仍报告未支持。
 
+[Undying Hate](https://www.poe2wiki.net/wiki/Undying_Hate) 的 Glorifying 行由 `jewel_tree` 在确认插槽和半径后读取。`UniqueJewelAlternateTreeInRadiusAbyssal` 的征服者决定基石，显著天赋则由种子决定。缺少种子对应表时，已分配的深渊显著天赋仍逐点报告未支持，原天赋的加成也不再参与计算，包括提前读取的宝石等级和箭袋加成。
+
 `spell_damage_+%_while_wielding_melee_weapon` 看当前武器类别的 `UsingMeleeWeapon`。旧的 `critical_hit_damage_bonus_+%_if_consumed_power_charge_recently` 按至少一个可移除暴击球近似，由 `usePowerCharges` / `overridePowerCharges` 控制，最小球不能激活。它不是实际近期消耗模拟；新增的耐力球消耗计数另见[配置快照](snapshots.md#敌人类型近期消耗与计数)。
 
 `local_item_additional_skill_slots` / `num_additional_skill_slots` 和 `knockback_distance_+%` 不改变现有输出；Whispers of Doom 的 `keystone_hex_master` 则被 `CurseActivationDelay` 读取。
@@ -77,6 +79,8 @@ Undying Hate 的明确“小型天赋额外获得”与种子特定显著天赋�
 珠宝／天赋效果缩放也进入 `MinionModifier` 数值子项，不只顶层词条。The Adorned 仍检查腐化、稀有度、插槽资格，Hulking Form 仍检查已分配小型天赋；来源、作用对象不变，只加一次效果差量。Flag 和 MORE 不获得数值型天赋效果差量。
 
 ## 宝石等级、品质与授予技能
+
+Moonbeam 的装备授予行使用 `GrantedEffects` 的单数名，`BaseItems` 的宝石名为 Moonbeams。两者只在授予技能查找时对应 `TriggeredMoonbeamFromPowerChargePlayer`。XML 仅有普通技能组时，用原始宝石 ID、技能 ID、等级、零品质和未腐化状态识别。未绑定武器组且只有一件武器授予该等级时，按该武器选择装备与天赋。保留用户指定的武器组，不合并其他同名效果。
 
 导入宝石时优先保留明确的 `skillId`。缺少时按 `gemId` 查该版本授予的主效果，最后才按 `nameSpec` 查找。改名和同名变体可能无法单凭名称区分。效果序号仍按宝石的显示顺序选择。
 

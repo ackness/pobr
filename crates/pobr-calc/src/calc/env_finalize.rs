@@ -65,6 +65,7 @@ pub fn env_finalize(env: &mut Env) {
     merge_keystones(env);
     // Stage 6 (T2): equivalent to doActorMisc (flag → buff_definitions → mods).
     expand_misc_buffs(env);
+    apply_tailwind(env);
     // Stage 5 keystones granted by flasks/buffs and Stage 6 misc buffs can add
     // or activate EnemyModifier entries; forward newly eligible ones idempotently.
     forward_enemy_modifiers(env);
@@ -578,6 +579,33 @@ pub fn expand_misc_buffs(env: &mut Env) {
         env.buff_expander.as_deref(),
     );
     env.enemy.mod_db.add_list(enemy_mods);
+}
+
+/// The Tailwind keyword (https://poe2db.tw/us/Tailwind) gives one shared
+/// buff, even with multiple gain sources. The input describes active stacks,
+/// independently of entering Stealth or being hit.
+fn apply_tailwind(env: &mut Env) {
+    let db = &mut env.player.mod_db;
+    let cfg = &mut env.cfg;
+    if !cfg.mode_combat || !db.flag(cfg, "Condition:CanHaveTailwind") {
+        return;
+    }
+    let stacks = cfg.multiplier("Tailwind").clamp(0.0, 10.0);
+    if stacks <= 0.0 {
+        return;
+    }
+    cfg.multipliers.insert("Tailwind".into(), stacks);
+    let origin = ModifierSource::new(SourceId::new(SourceKind::Buff, "buff.Tailwind"));
+    for (name, kind, per_stack) in [
+        ("MovementSpeed", ModType::Inc, 1.0),
+        ("SkillSpeed", ModType::Inc, 2.0),
+        ("WarcrySpeed", ModType::Inc, 2.0),
+        ("TotemPlacementSpeed", ModType::Inc, 2.0),
+        ("Evasion", ModType::Inc, 10.0),
+        ("DeflectEffect", ModType::Base, 1.0),
+    ] {
+        db.add_mod(Modifier::number(name, kind, per_stack * stacks).with_origin(origin.clone()));
+    }
 }
 
 /// Expands the built-in buffs one actor (the character or a minion) has,

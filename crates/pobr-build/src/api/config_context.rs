@@ -154,6 +154,11 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
                         };
                         if session.has_flag(value)
                             || (value == "CanCull" && has_culling_grant)
+                            // Shattering Blow grants a way to break Armour.
+                            // Sunder needs the state but does not grant it.
+                            || (value == "Condition:CanArmourBreak"
+                                && (!session.mods_named("ArmourBreakOnHeavyStunPercent").is_empty()
+                                    || !session.mods_named("SunderArmourChance").is_empty()))
                             || (family == "if_flag"
                                 && value == CAN_WITHER
                                 && session.has_flag(MINION_SKILLS_CAN_WITHER))

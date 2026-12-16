@@ -4,6 +4,8 @@
 
 ## 命中、技能类型与无伤害效果
 
+Leave No Trace（52001）有两项独立效果。非持续性火焰范围技能获得 Detonator 类型，适用 Detonator Area 等词缀。只有选中由 Detonator 引爆的伤害形态，才有 20% 更多伤害。按 1.0 技能说明，毒气箭等技能的气云爆炸和 Rapid Assault 的矛头爆炸满足这个条件。箭矢、毒云本身和定时爆炸均不算。若同一形态也可由其他方式引爆，现有输入不能区分来源，暂不计入。这里不推算引爆频率。
+
 Wildsurge Incantation（49363，`keystone_wildsurge_incantation`）的标题和三个项目合为一条完整词条，只作用于 `Spell AND (Storm OR Plant)`：50% more Damage、50% less Cost、75% less Duration。沿用天赋换行合并与现有三条数值通道；单独的项目不解析成全局加成，同时具备 Storm 与 Plant 也只应用一次。它不假设植物过度生长、风暴覆盖率或额外命中。
 
 技能的无值 stat `global_always_hit`（“Your Hits can't be Evaded”，掌套的隐式 stat 也是它）让命中不检查闪避（`CannotBeEvaded`），暴击也不再按命中率折算。Mace Strike 的 `skill_double_hits_when_dual_wielding` 在双持时两把武器各命中一次：DPS 按两次命中计，每次命中的伤害与暴击率不变。所选 stat set 带 `base_deal_no_damage` 时该效果不造成伤害（`DealNoDamage`），武器与附加伤害也不能把 buff、放置动作或技能容器变成命中：Conductive Runes 的放置、Rolling Slam、Spearfield、Tempest Bell 的主 stat set 与 Hollow Focus 的 Bells 为 0，伤害分别在同一技能另选的 Explosion、Slam、Hazard、Shockwave、Nova stat set。
@@ -180,6 +182,12 @@ Focused Thrust（9227，`projectile_damage_+%_with_spears_while_there_no_enemies
 
 Ice Bite 的 `support_ice_bite_buff_grant_%_added_cold_attack_damage` 虽有历史 `attack_damage` 后缀，游戏效果是全局获得冰霜伤害，法术与攻击都受益。兼容的辅助来源在 `FrozenEnemyRecently` 明确选中时提供同名 Ice Bite buff，多份只取最强；不会由配置推断具体冻结来源或六秒覆盖率。
 
+### 需要外部事件的触发技能
+
+`GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。[Blood Nova](https://poe2db.tw/us/Blood_Nova) 的新星形态将消耗的当前生命作为基础物理攻击伤害。按满未保留生命取 `support_blood_nova_%_of_current_life_consumed`，沿用百分比取整规则向上取整，再应用技能伤害倍率。血地面不重复计入击中，未模拟腐化之血、地面伤害或后续生命变化。
+
+Mountain's Wake 的 `UniqueMountainsWake1` 在静止时每 250 毫秒获得一层 Crushing Pressure，移动时每 200 毫秒消耗一层。移动且有层数可消耗时每秒最多触发 5 次。构筑没有给出当前层数和移动时长，不能据此计算持续 DPS。间隔规则为 `absent`，导出对照关闭 `require_trigger_events`，沿用技能自身速率。以上没有游戏内实测。
+
 ### 弩发射榴弹
 
 [1.0 补丁说明](https://poe2db.tw/us/Version_1.0.0)规定弩每发射一颗榴弹消耗 1 次冷却，额外榴弹改为依次发射。[爆炸榴弹](https://poe2db.tw/us/Explosive_Grenade)的技能说明也注明按颗消耗。PoBR 在 1.0 数据规则下、角色用弩直接施放带冷却的 `Grenade` 技能时显示此明细，不套用到图腾、代理、触发技能、其他技能或普通弩弹。
@@ -222,6 +230,8 @@ DoT 类型标记只来自当前武器组可用的来源。猛扑的掠食者印�
 容量展示也不等于击中次数：`PierceCount` 将穿透几率按 `PierceChance / 100` 并入，全部穿透用 100 作为展示约定；Fork/Chain/Split/Bounce 各遵守禁止标志和对应容量。引擎不会据此假设同一敌人被额外命中，也不会把“分叉时几率多一个投射物”当成 DPS 倍率，该事件仍为 `unmodelled`。
 
 ## 静态上限与暗影持续时间
+
+天赋 36776（`your_shades_are_spectral`）按 [Spectral Shade](https://poe2db.tw/us/Spectral_Shade) 将幽影的物理伤害全部转为混沌伤害。与幽影伤害加成共用 `apply_modifiers_to_damage_with_shades` 标记，只计算标记所在的技能形态。创建幽影的角色攻击不继承转换。规则为 `absent`，没有游戏内实测。
 
 1.0.0.2.5 的 `GameConstants.datc64` 给出 `TrapBaseLimit = 5`、`BaseMaximumNumberOfShadesLimit = 3` 和 `BaseShadeLifetimeMs = 6000`。`base_number_of_traps_allowed` 和 `base_number_of_shades_limit_+` 分别增加全角色共享的陷阱和暗影上限。`shade_duration_+%` 缩放暗影本身的持续时间。暗影持续时间和上限随创建暗影的技能显示，暗影生命继续取所选技能形态的 `skill_shade_base_maximum_life`。
 

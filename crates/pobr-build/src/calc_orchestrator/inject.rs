@@ -1395,9 +1395,8 @@ pub(super) fn stage_inject_jewels(
     // Exempt only validated directives with available socket geometry; unknown
     // nested grants must remain visible to the trade optimizer's safety gate.
     let nodes = &ctx.scope.data.passive_nodes;
-    let mut radius_texts = Vec::new();
-    let tree_state = crate::jewel_tree::passive_jewel_state(ctx.scope.build, ctx.scope.data);
-    radius_texts.extend(tree_state.handled_modifiers);
+    let tree_state = ctx.scope.jewel_state();
+    let mut radius_texts = tree_state.handled_modifiers.clone();
     // A transformed node's own lines are reported with every other allocated
     // node's, in `stage_inject_passives`.
     for node in &ctx.scope.build.tree.allocated_nodes {
@@ -1406,6 +1405,18 @@ pub(super) fn stage_inject_jewels(
                 "Tree:{}: missing timeless jewel seed data",
                 node.0
             ));
+            if tree_state.replaces(node.0)
+                && let Some(original) = nodes.get(&node.0)
+            {
+                let source = pobr_rules::ingest::passive::node_source(node.0, false);
+                for text in &original.stats {
+                    session.note_line(
+                        &source,
+                        text,
+                        LineFate::LeftOut("replaced by a timeless jewel with unknown seed results"),
+                    );
+                }
+            }
         }
     }
     for radius in &ctx.scope.build.radius_jewels {
@@ -1604,7 +1615,7 @@ pub(super) fn stage_inject_passives(
     let mut unsupported = Vec::new();
     let mut native_diagnostics = Vec::new();
     let mut passive_nodes =
-        resolve_passive_nodes(build, data, &mut unsupported, &mut native_diagnostics);
+        resolve_passive_nodes(ctx.scope, &mut unsupported, &mut native_diagnostics);
     for issue in native_diagnostics {
         session.record_native_passive_diagnostic(issue);
     }

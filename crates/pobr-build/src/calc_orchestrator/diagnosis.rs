@@ -18,7 +18,7 @@ use pobr_calc::calc::survivability::charge_multiplier_use_condition;
 use pobr_calc::{Modifier, ReadSnapshot, ReadVariables};
 use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
-use super::sources::ReceivedLine;
+use super::sources::{LineFate, ReceivedLine};
 use pobr_data::catalog::value_expr::EffectTarget;
 use pobr_data::modifier::ModType;
 use pobr_gamedata::ruleset::ConfigCatalog;
@@ -322,6 +322,14 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: None,
         },
     ),
+    // `calc::effect_views::impale_terms` evaluates each weapon separately.
+    (
+        "ElectrifiedImpales",
+        ReadGate {
+            state: Cow::Borrowed("the selected attack can inflict Impale with this weapon"),
+            config_option: None,
+        },
+    ),
     // `calc::effect_views`: the curse activation delay view reads its
     // modifiers only when the selected skill applies a Curse.
     (
@@ -620,6 +628,10 @@ pub(crate) fn read_from_build_structure(
             "+1 ring slot",
             "third ring slot availability (skill::resolve::additional_ring_slot_allocated)",
         ),
+        "EnableProsperosCoins" => (
+            "you can equip up to 2 prospero's coins",
+            "Prospero's Coin slots (prospero_coins_unlocked)",
+        ),
         "GemlingQuality" => (
             "gem quality grants socketed skills an additional effect",
             "alternate gem quality effects (skill::resolve::gemling_quality_flag)",
@@ -643,6 +655,7 @@ pub(crate) fn read_from_build_structure(
     }
     let active = match modifier.name.as_str() {
         "AdditionalRingSlot" => super::skill::resolve::additional_ring_slot_allocated(build, data),
+        "EnableProsperosCoins" => super::prospero_coins_unlocked(build, data),
         "GemlingQuality" => super::skill::resolve::gemling_quality_flag(build, data),
         _ => unreachable!(),
     };
@@ -670,6 +683,9 @@ pobr_calc::define_pass_registry! {
         HelmetArmourHigherThanEvasion => "HelmetArmourHigherThanEvasion",
         HelmetEvasionHigherThanArmour => "HelmetEvasionHigherThanArmour",
         CrossbowGrenadeSpendsCooldownPerProjectile => "CrossbowGrenadeSpendsCooldownPerProjectile",
+        DetonatedByDetonator => "DetonatedByDetonator",
+        GroundSurface => "GroundSurface",
+        BloodGroundDamage => "BloodGroundDamage",
         // The build config's Heat snapshot is scoped to an eligible selected use.
         ConsumedHeat => "ConsumedHeat",
         // `conditions::combat_conditions`: what using the main skill means.
@@ -844,6 +860,25 @@ pub fn diagnose(
     context.track_reads = true;
     let session = calculate_with_context(build, data, &options, &mut context)?;
     let view = super::prepared_build_view(build, data, &options);
+    // Locked coin slots are removed before source injection. Preserve their
+    // imported lines in the ledger even though no modifier reached the parser.
+    for slot in [super::EquipmentSlot::Coin1, super::EquipmentSlot::Coin2] {
+        if let Some(item) = build.items.get(&slot)
+            && !view.items.contains_key(&slot)
+        {
+            let reason = if super::prospero_coins_unlocked(build, data) {
+                "slot requires a Prospero's Coin"
+            } else {
+                "requires Prospero's Blade"
+            };
+            ReceivedLine::note_item(
+                &mut context.received_lines,
+                slot.id(),
+                item,
+                LineFate::LeftOut(reason),
+            );
+        }
+    }
     let main_event = super::main_event_in_view(&view, data, &session);
     let reads = session.modifier_reads();
     let variables = session.read_variables();
@@ -878,7 +913,7 @@ pub fn diagnose(
         unmapped_stats.push(UnmappedStat {
             stat: "skill_werewolf_pack_size".into(),
             owner: "skill.WerewolfPackPlayer".into(),
-            reason: "Werewolf Pack has a defined pack size but no linked minion combat data".into(),
+            reason: "Werewolf Pack provides a count but has no linked minion combat data".into(),
         });
     }
     unmapped_stats.sort_by(|a, b| (&a.owner, &a.stat).cmp(&(&b.owner, &b.stat)));

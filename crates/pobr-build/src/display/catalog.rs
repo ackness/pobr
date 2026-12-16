@@ -468,6 +468,8 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         DisplayStatDefinition::computed("PinDuration", Cat::Ailment, Vt::TimeSeconds),
         computed("DazeChance", Cat::Ailment, Vt::Percent),
         computed("FullyBrokenArmourEffect", Cat::Ailment, Vt::Percent),
+        computed("SunderArmourChance", Cat::Ailment, Vt::Percent),
+        computed("CorruptedBloodPerHit", Cat::Ailment, Vt::Number),
         // On-hit effect views (`calc::effect_views`): reported only; the
         // configured enemy state still decides each effect.
         computed("ArmourBreakPerHit", Cat::Ailment, Vt::Number),
@@ -475,6 +477,11 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("ImpaleDamagePerStack", Cat::Ailment, Vt::Number),
         computed(
             "SpectralImpaleExplosionDamagePerStack",
+            Cat::Ailment,
+            Vt::Number,
+        ),
+        computed(
+            "ElectrifiedImpaleExplosionDamagePerStack",
             Cat::Ailment,
             Vt::Number,
         ),
@@ -1339,11 +1346,16 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "PinBuildupRequired" => output.effect_terms.pin.required_buildup(),
         "PinDuration" => output.effect_terms.pin.duration(),
         "FullyBrokenArmourEffect" => output.fully_broken_armour_effect,
+        "SunderArmourChance" => output.effect_terms.sunder_armour_chance,
+        "CorruptedBloodPerHit" => output.effect_terms.corrupted_blood_per_hit,
         "ArmourBreakPerHit" => output.effect_terms.armour_break.per_hit(),
         "MaximumImpales" => output.effect_terms.impale.maximum,
         "ImpaleDamagePerStack" => output.effect_terms.impale.stored_per_stack,
         "SpectralImpaleExplosionDamagePerStack" => {
             output.effect_terms.impale.spectral_explosion_per_stack
+        }
+        "ElectrifiedImpaleExplosionDamagePerStack" => {
+            output.effect_terms.impale.electrified_explosion_per_stack
         }
         "ImpalesExtractedPerHit" => output.effect_terms.impale.extracted_per_hit,
         "HitsToFullyBreakArmour" => output.effect_terms.armour_break.hits_to_fully_break(),

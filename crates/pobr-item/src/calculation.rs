@@ -619,6 +619,9 @@ pub fn join_known_wrapped_modifiers(
     });
     join_adjacent_modifiers(texts, |first, second| {
         is_loreweave_rarity(first, second)
+            // The Flame of Hope, local_ignite_proliferation_radius.
+            || (first.eq_ignore_ascii_case("Ignites inflicted with this Weapon Spread to other")
+                && second.eq_ignore_ascii_case("Enemies that stay within 2 metres for 0.5 seconds"))
             || (second.eq_ignore_ascii_case("second if you have used a Life Flask Recently")
                 && GLORY_START.is_match(first))
             || (first == "若你近期使用过生命药剂，" && GLORY_END_ZH.is_match(second))

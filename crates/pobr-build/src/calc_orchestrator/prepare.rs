@@ -335,6 +335,54 @@ pub(super) fn stage_build_cfg(
     if disabled {
         cfg = cfg.with_condition("ComboReceiverDisabled", true);
     }
+    if let Some((_, _, id)) = &main.main_skill
+        && let Some(set) = data.select_stat_set(id, main.main_stat_set_index)
+    {
+        // Game descriptions for the gas clouds and Rapid Assault name a
+        // Detonator as the cause of these explosions. A fuse, a projectile
+        // impact or an explosion with multiple possible causes is insufficient.
+        if matches!(
+            set.set_id.as_str(),
+            "GasArrowGasExplosionPlayer"
+                | "AcidicConcoctionCloudExplosionPlayer"
+                | "CorpseCloudExplosionPlayer"
+                | "CorpsewadeCorpseCloudExplosionPlayer"
+                | "PestilentVolleyGasExplosionPlayer"
+                | "PoisonTrapGasExplosionPlayer"
+                | "ReleaseToxinsGasExplosionPlayer"
+                | "ToxicGrenadeCloudExplosionPlayer"
+                | "RapidAssaultDetonation"
+        ) {
+            cfg = cfg.with_condition("DetonatedByDetonator", true);
+        }
+        // Coagulation (9290). CreatesGroundEffect also covers the parent hit
+        // and gas clouds. Only the surface's own form supplies its area.
+        let surface = set.set_id.as_str();
+        let blood = matches!(
+            surface,
+            "BladePlungeBloodGroundPlayer"
+                | "CulturalBannerVaalBloodPoolPlayer"
+                | "TriggeredBloodNovaGroundFromLifeFlaskPlayer"
+                | "TriggeredBloodNovaGroundPlayer"
+                | "TriggeredSandDiskBloodGroundPlayer"
+        );
+        if blood || surface == "WorldcutterBloodPlayer" {
+            // Worldcutter's Blood-enhanced form also contains the Strike.
+            cfg = cfg.with_condition("BloodGroundDamage", true);
+        }
+        if blood
+            || matches!(
+                surface,
+                "BallLightningIgnitedGround"
+                    | "IncinerateGroundPlayer"
+                    | "OilBarrageOilPlayer"
+                    | "OilGrenadeOilGroundPlayer"
+                    | "SpearOfSolarisGroundPlayer"
+            )
+        {
+            cfg = cfg.with_condition("GroundSurface", true);
+        }
+    }
     // The DAT marks skills that can be used from Ready Stance as ReadiedSkill.
     // A triggered or delegated action is not the player's configured use.
     if cfg.condition("UsedFromReadyStance")
@@ -358,6 +406,9 @@ pub(super) fn stage_build_cfg(
     for (input, var) in [
         ("multiplierKilledRecently", "EnemyKilledRecently"),
         ("multiplierBuriedBladesInPresence", "BuriedBladesInPresence"),
+        ("multiplierTailwind", "Tailwind"),
+        ("multiplierFearIncarnate", "FearIncarnate"),
+        ("multiplierDarkWhispers", "DarkWhispers"),
         ("multiplierPackleaderMeleeAttacks", "PackleaderMeleeAttacks"),
         (
             "multiplierEnemyIgnitedByYouSeconds",

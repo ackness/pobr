@@ -1,5 +1,6 @@
 {
   "tooltips": {
+    "multiplierTailwind": "Each stack increases movement speed by 1%, Skill Speed by 2% and Evasion Rating by 10%, and prevents 1% more of the damage from Deflected Hits. Maximum 10 stacks.",
     "conditionEnemyColdExposure": "This applies -30% Cold Resistance to the enemy.",
     "conditionEnemyFireExposure": "This applies -30% Fire Resistance to the enemy.",
     "conditionEnemyLightningExposure": "This applies -30% Lightning Resistance to the enemy.",
@@ -9,6 +10,26 @@
     "multiplierWitheredStackCountSelf": "Withered increases damage over time taken. PoBR does not calculate the damage taken from Withered on you."
   },
   "options": [
+    {
+      "var": "multiplierDarkWhispers",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Dark Whisper stacks",
+      "tooltip": "Each active stack increases the magnitude of curses you inflict by 4%, up to 10 stacks. Resource loss on expiry is not modelled.",
+      "visibility": {"if_mult": ["DarkWhispers"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:DarkWhispers", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "multiplierFearIncarnate",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Fear Incarnate stacks",
+      "tooltip": "Each stack increases your Culling Strike Threshold by 10%, up to 20 stacks. Requires a separate source of Culling Strike.",
+      "visibility": {"if_mult": ["FearIncarnate"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:FearIncarnate", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
     {
       "var": "multiplierPackleaderMeleeAttacks",
       "input_type": "count_allow_zero",

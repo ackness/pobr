@@ -59,6 +59,166 @@ fn run(build: &Build, lines: &[&str]) -> CompletedCalculationSession {
 }
 
 #[test]
+fn leave_no_trace_distinguishes_detonator_area_from_detonated_damage() {
+    // Leave No Trace (52001) and Detonator Area (30803). The Gas Arrow
+    // description assigns only the cloud explosion to a Detonator.
+    for (skill, weapon, set, gains_type, detonated) in [
+        ("GasArrowPlayer", "Crude Bow", 1, true, false),
+        ("GasArrowPlayer", "Crude Bow", 2, true, false),
+        ("GasArrowPlayer", "Crude Bow", 3, true, true),
+        // A timed explosion that already has the Detonator type.
+        (
+            "ExplosiveGrenadePlayer",
+            "Makeshift Crossbow",
+            1,
+            false,
+            false,
+        ),
+        ("IceShotPlayer", "Crude Bow", 1, false, false),
+        ("FlamewalkerPlayer", "Crude Bow", 1, false, false),
+        ("RapidAssaultPlayer", "Hardwood Spear", 3, false, true),
+    ] {
+        let b = build(skill, weapon, set).with_main_socket_group(1);
+        let base = run(&with_nodes(b.clone(), "30803"), &[]);
+        let active = run(&with_nodes(b, "30803,52001"), &[]);
+        assert!(
+            active.unsupported_modifier_texts().is_empty(),
+            "{skill}: {:?}",
+            active.unsupported_modifier_texts()
+        );
+        let area = active.output().aoe_area_mod - base.output().aoe_area_mod;
+        let expected = if gains_type { 0.1 } else { 0.0 };
+        assert!((area - expected).abs() < 1e-9, "{skill} {set}: {area}");
+        let old = base.output().average_damage;
+        if detonated {
+            assert!(old > 0.0, "{skill}");
+            assert!(
+                (active.output().average_damage / old - 1.2).abs() < 1e-6,
+                "{skill}"
+            );
+        } else {
+            assert_eq!(active.output().average_damage, old, "{skill} {set}");
+        }
+    }
+}
+
+#[test]
+fn coagulation_applies_to_ground_forms_and_transfers_only_bleeding_increases() {
+    // Coagulation (9290), ground_surface_area_of_effect_+%_final. The
+    // grenade impact and Gas Arrow's cloud are not ground surfaces.
+    for (skill, weapon, set, surface) in [
+        ("OilGrenadePlayer", "Makeshift Crossbow", 1, false),
+        ("OilGrenadePlayer", "Makeshift Crossbow", 2, true),
+        ("GasArrowPlayer", "Crude Bow", 2, false),
+        ("BladePlungePlayer", "Shortsword", 1, false),
+        ("BladePlungePlayer", "Shortsword", 4, true),
+    ] {
+        let b = build(skill, weapon, set).with_main_socket_group(1);
+        let base = run(&b, &[]);
+        let b = with_nodes(b, "9290");
+        let data = crate::test_data();
+        let result = diagnose(&b, data, &DataOrchestratorOptions::default()).unwrap();
+        let ledger = line_usage(&result, &b, data);
+        let transfer = ledger
+            .lines
+            .iter()
+            .find(|line| {
+                line.modifiers
+                    .iter()
+                    .any(|m| m.name == "BleedMagnitudeAppliesToBloodGround")
+            })
+            .unwrap();
+        let expected = if skill == "BladePlungePlayer" && set == 4 {
+            LineStatus::Applied
+        } else {
+            LineStatus::Inactive
+        };
+        assert_eq!(transfer.status, expected, "{skill} {set}: {transfer:?}");
+        let on = &result.session;
+        assert!(on.unsupported_modifier_texts().is_empty(), "{skill}");
+        let area = on.output().aoe_area_mod / base.output().aoe_area_mod;
+        assert!(
+            (area - if surface { 1.2 } else { 1.0 }).abs() < 1e-9,
+            "{skill} {set}: {area}"
+        );
+        assert_eq!(on.output().average_damage, base.output().average_damage);
+    }
+
+    // BladePlungeBloodGroundPlayer level 1 has 550 physical damage per
+    // minute. Bleeding magnitude shares the same additive bucket as damage.
+    let b = build("BladePlungePlayer", "Shortsword", 4).with_main_socket_group(1);
+    let lines = [
+        "20% increased Damage",
+        "50% increased Magnitude of Bleeding",
+        "10% reduced Magnitude of Bleeding",
+        "100% more Magnitude of Bleeding",
+        "30% increased Magnitude of Poison",
+    ];
+    let off = run(&b, &lines);
+    let on = run(&with_nodes(b, "9290"), &lines);
+    assert!(
+        on.unsupported_modifier_texts().is_empty(),
+        "{:?}",
+        on.unsupported_modifier_texts()
+    );
+    assert!((off.output().skill_total_dot - 550.0 / 60.0 * 1.2).abs() < 1e-6);
+    assert!((on.output().skill_total_dot - 550.0 / 60.0 * 1.6).abs() < 1e-6);
+    assert_eq!(off.output().average_damage, on.output().average_damage);
+    let tornado = build("TornadoPlayer", "Shortsword", 1).with_main_socket_group(1);
+    let other = run(&tornado, &lines);
+    assert!(other.output().skill_total_dot > 0.0);
+    assert_eq!(
+        other.output().skill_total_dot,
+        run(&with_nodes(tornado, "9290"), &lines)
+            .output()
+            .skill_total_dot
+    );
+}
+
+#[test]
+fn shattering_blow_exposes_both_armour_and_hit_controls_without_enabling_them() {
+    // Shattering Blow (53527) with Hammer of the Gods. The selected hit
+    // can Heavy Stun independently of the enemy's configured Armour Break.
+    let mut b = with_nodes(build("HammerOfTheGodsPlayer", "Wooden Club", 1), "53527");
+    let data = crate::test_data();
+    let options = DataOrchestratorOptions::against_reference_enemy();
+    let before = diagnose(&b, data, &options).unwrap();
+    let context = pobr_build::api::config_context::collect(&b, data, &before.session);
+    assert_eq!(
+        context.predicates["if_cond"]["AlwaysHeavyStunning"],
+        Some(true)
+    );
+    assert_eq!(
+        context.predicates["if_flag"]["Condition:CanArmourBreak"],
+        Some(true)
+    );
+    assert!(!before.session.config().condition("EnemyArmourFullyBroken"));
+    let initial = &before.session.output().effect_terms.armour_break;
+    assert_eq!(initial.heavy_stun_percent, 0.0);
+    assert!(initial.enemy_armour > 0.0);
+    b.config
+        .conditions
+        .insert("AlwaysHeavyStunning".into(), true);
+    for (enabled, expected) in [(true, 50.0), (false, 0.0)] {
+        b.config.raw_inputs.values.insert(
+            "conditionHitsAlwaysHeavyStun".into(),
+            ConfigInputValue::Bool(enabled),
+        );
+        let current = calculate_with_data_session(&b, data, &options).unwrap();
+        let terms = &current.output().effect_terms.armour_break;
+        assert_eq!(terms.heavy_stun_percent, expected);
+        assert_eq!(
+            terms.per_hit(),
+            initial.per_hit() + expected * initial.enemy_armour / 100.0
+        );
+        assert_eq!(
+            current.output().average_damage,
+            before.session.output().average_damage
+        );
+    }
+}
+
+#[test]
 fn consumed_heat_applies_native_bonuses_and_danger_close_to_the_selected_use() {
     use pobr_data::source::SourceKind;
 
@@ -458,6 +618,40 @@ fn static_attack_sand_disk_area_uses_the_selected_dat_stat_set() {
             }
         }
     }
+}
+
+#[test]
+fn malice_applies_corrupted_blood_only_to_eligible_ambushing_hits() {
+    // Weapon Mastery: Malice (8478), ambushing_strikes_inflict_corrupted_blood_%_damage_dealt.
+    let calculate = |skill, ambush| {
+        let mut b = with_nodes(build(skill, "Wooden Club", 1), "8478");
+        b.config.raw_inputs.values.insert(
+            "conditionAmbushingSkill".into(),
+            ConfigInputValue::Bool(ambush),
+        );
+        calculate_with_data_session(
+            &b,
+            crate::test_data(),
+            &DataOrchestratorOptions {
+                extra_modifier_texts: vec!["Adds 100 to 100 Fire Damage".into()],
+                ..DataOrchestratorOptions::against_reference_enemy()
+            },
+        )
+        .unwrap()
+    };
+    let plain = calculate("EarthshatterPlayer", false);
+    let active = calculate("EarthshatterPlayer", true);
+    let out = active.output();
+    assert!(active.unsupported_modifier_texts().is_empty());
+    assert_eq!(plain.output().effect_terms.corrupted_blood_per_hit, 0.0);
+    assert_eq!(out.dps, plain.output().dps);
+    assert_eq!(out.bleed_dps, plain.output().bleed_dps);
+    let hand = out.main_hand.as_ref().unwrap();
+    let dealt: f64 = hand.mitigated_avg.iter().map(|(_, damage)| damage).sum();
+    assert!(dealt > 0.0);
+    assert!((pobr_build::display_value(out, "CorruptedBloodPerHit") - dealt * 0.3).abs() < 1e-9);
+    let excluded = calculate("EtherealKnivesPlayer", true);
+    assert_eq!(excluded.output().effect_terms.corrupted_blood_per_hit, 0.0);
 }
 
 #[test]

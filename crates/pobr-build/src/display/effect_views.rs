@@ -28,6 +28,11 @@ pub(crate) fn has_derived_detail(stat: &str) -> bool {
 fn armour_break_inputs(t: &ArmourBreakTerms) -> (String, Vec<(String, f64)>) {
     let mut inputs = vec![("ArmourBreakFlat".to_string(), t.flat)];
     let mut damage = String::new();
+    if t.heavy_stun_percent != 0.0 {
+        inputs.push(("EnemyArmour".into(), t.enemy_armour));
+        inputs.push(("ArmourBreakOnHeavyStunPercent".into(), t.heavy_stun_percent));
+        damage.push_str(" + EnemyArmour * ArmourBreakOnHeavyStunPercent / 100");
+    }
     for (name, dealt, percent) in &t.from_damage {
         let dealt_id = format!("{name}Damage");
         damage.push_str(&format!(" + {dealt_id} * {name} / 100"));

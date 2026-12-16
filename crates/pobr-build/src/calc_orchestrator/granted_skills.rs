@@ -30,6 +30,33 @@ use super::skill::resolve::{clean_grant_text, group_active_effects, selected_gro
 /// used instead; a single equipment slot in one Build only ever holds one item, so
 /// `Item + slot` is equivalent to vendor's `Item:<id>:<name> + slot`.
 const ITEM_SKILL_SOURCE: &str = "Item";
+const MOONBEAM: &str = "TriggeredMoonbeamFromPowerChargePlayer";
+
+/// An imported listing of the item-only Moonbeam may have no companion
+/// Item: group. Require the exact SkillGems link and original level.
+pub(crate) fn listed_moonbeam_level(group: &SocketGroup) -> Option<u32> {
+    let gem = group.gem_skills.first()?;
+    (group.from_gem()
+        && group.slot.is_none()
+        && group.gem_ids.first().map(String::as_str)
+            == Some("Metadata/Items/Gems/SkillGemTriggeredMoonbeamFromPowerCharge")
+        && gem.skill_id == MOONBEAM
+        && group.gem_requirement_levels.first() == Some(&gem.gem_level)
+        && gem.quality == 0
+        && !gem.corrupted)
+        .then_some(gem.gem_level)
+}
+
+/// BaseItems calls the granted gem "Moonbeams", but GrantedEffects and the
+/// item's grant use "Moonbeam". Other skills also display that singular
+/// name, so verify the primary gem link instead of indexing display names.
+fn item_grant_name<'a>(name: &'a str, by_name: &HashMap<String, String>) -> &'a str {
+    if name == "moonbeam" && by_name.get("moonbeams").map(String::as_str) == Some(MOONBEAM) {
+        "moonbeams"
+    } else {
+        name
+    }
+}
 
 /// The fallback level when there's no `Level N` segment: far beyond any per-level
 /// table's row count, so `resolve_skill_level`'s `rfind(row.level <= gem_level)` clamps
@@ -193,10 +220,12 @@ fn grant_identity<'a>(
             }
         }
     }
-    by_name.get(name).map(|skill_id| GrantIdentity {
-        skill_id: skill_id.as_str(),
-        exported_alias: None,
-    })
+    by_name
+        .get(item_grant_name(name, by_name))
+        .map(|skill_id| GrantIdentity {
+            skill_id: skill_id.as_str(),
+            exported_alias: None,
+        })
 }
 
 /// Spear Throw is an inherent default attack, whose level follows the
@@ -266,7 +295,7 @@ pub(crate) fn resolved_granted_skill_texts(build: &Build, data: &BuildData) -> V
     let by_name = data.skill_id_by_gem_name();
     grants
         .into_iter()
-        .filter(|(_, name)| by_name.contains_key(name))
+        .filter(|(_, name)| by_name.contains_key(item_grant_name(name, by_name)))
         .map(|(text, _)| text.clone())
         .collect()
 }
@@ -487,8 +516,8 @@ pub(crate) fn mark_item_granted_skills(build: &Build, data: &BuildData) -> Optio
                 })
         };
         // A synthesized source alone says nothing about a user's ordinary
-        // gem. Only an existing exported item group establishes the duplicate
-        // listing convention; API-created manual groups remain independent.
+        // gem. Moonbeam has its own import evidence even without an Item:
+        // group. API-created manual groups remain independent.
         let exported = marked.socket_groups.iter().any(|group| {
             own(group)
                 && group
@@ -497,12 +526,16 @@ pub(crate) fn mark_item_granted_skills(build: &Build, data: &BuildData) -> Optio
                     .is_some_and(|source| source.starts_with("Item:"))
         });
         let groups = &mut marked.socket_groups;
-        let listed_at = exported
+        let listed_at = (exported || skill_id == MOONBEAM)
             .then(|| {
                 groups
                     .iter()
                     .enumerate()
-                    .filter(|(index, group)| !claimed.contains(index) && listed(group))
+                    .filter(|(index, group)| {
+                        !claimed.contains(index)
+                            && listed(group)
+                            && (exported || listed_moonbeam_level(group).is_some())
+                    })
                     // Prefer an explicit matching set over an unbound listing.
                     .min_by_key(|(_, group)| set.is_some() && group.weapon_set != set)
                     .map(|(index, _)| index)

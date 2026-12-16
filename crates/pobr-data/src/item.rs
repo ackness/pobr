@@ -102,11 +102,14 @@ pub enum EquipmentSlot {
     /// orchestrator enforces that (CalcSetup.lua:821).
     Ring3,
     Belt,
+    /// Prospero's Blade grants two AssassinCoin slots (has_ascendancy_assassin_contracts).
+    Coin1,
+    Coin2,
 }
 
 impl EquipmentSlot {
     /// Every slot, in declaration order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Weapon1,
         Self::Weapon2,
         Self::Helmet,
@@ -118,6 +121,8 @@ impl EquipmentSlot {
         Self::Ring2,
         Self::Ring3,
         Self::Belt,
+        Self::Coin1,
+        Self::Coin2,
     ];
 
     /// Stable id used inside the engine. Display text is resolved by the Web UI.
@@ -134,6 +139,8 @@ impl EquipmentSlot {
             Self::Ring2 => "ring2",
             Self::Ring3 => "ring3",
             Self::Belt => "belt",
+            Self::Coin1 => "coin1",
+            Self::Coin2 => "coin2",
         }
     }
 }

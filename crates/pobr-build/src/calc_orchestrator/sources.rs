@@ -46,6 +46,27 @@ pub(crate) const GEM_PROPERTY_READER: &str = "gem levels and quality, settled be
 pub(crate) const GRANTED_SKILL_READER: &str =
     "the skill group of the granted skill (granted_skills::build_lists_granted_skill)";
 
+impl ReceivedLine {
+    /// An equipped item's lines, including items left out before source injection.
+    pub(super) fn note_item(received: &mut Vec<Self>, slot: &str, item: &Item, fate: LineFate) {
+        let holder = LineHolder::Slot(slot);
+        for (section, texts) in [
+            (ItemModSection::Implicit, &item.implicit_texts),
+            (ItemModSection::Explicit, &item.modifier_texts),
+            (ItemModSection::Enchant, &item.enchant_texts),
+        ] {
+            let source = holder.source(section);
+            for text in pobr_rules::ingest::item::join_known_wrapped_modifiers(texts) {
+                received.push(Self {
+                    source: source.clone(),
+                    text: text.into_owned(),
+                    fate,
+                });
+            }
+        }
+    }
+}
+
 /// Whose lines arrive: an equipped item or limb, by its slot id, each of
 /// whose sections is a source of its own; or a jewel, all of whose lines are
 /// attributed to it.
@@ -120,19 +141,8 @@ impl SourceWriter {
 
     /// Notes each line of `item` in `slot` as handed to the parser.
     fn note_item_lines(&mut self, slot: &str, item: &Item) {
-        if self.received.is_none() {
-            return;
-        }
-        let holder = LineHolder::Slot(slot);
-        for (section, texts) in [
-            (ItemModSection::Implicit, &item.implicit_texts),
-            (ItemModSection::Explicit, &item.modifier_texts),
-            (ItemModSection::Enchant, &item.enchant_texts),
-        ] {
-            let source = holder.source(section);
-            for text in pobr_rules::ingest::item::join_known_wrapped_modifiers(texts) {
-                self.note_line(&source, &text, LineFate::Parsed);
-            }
+        if let Some(received) = &mut self.received {
+            ReceivedLine::note_item(received, slot, item, LineFate::Parsed);
         }
     }
 

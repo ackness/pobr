@@ -623,3 +623,74 @@ Wrapped Quarterstaff
         flicker_plain.total_hit_avg
     );
 }
+
+fn active_stacks(skill: &str, variable: &str, count: Option<f64>, lines: &[&str]) -> OutputTable {
+    let input = count
+        .map(|n| format!(r#"<Input name="{variable}" number="{n}"/>"#))
+        .unwrap_or_default();
+    let build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="90" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill><Gem skillId="{skill}" level="20"/></Skill></Skills>
+<Config><Input name="enemyIsBoss" string="Pinnacle"/><Input name="conditionInStealth" boolean="true"/>{input}</Config>
+</PathOfBuilding2>"#)).unwrap();
+    let mut options = DataOrchestratorOptions::against_reference_enemy();
+    options.extra_modifier_texts = lines.iter().map(|s| s.to_string()).collect();
+    calculate_with_data(&build, crate::test_data(), &options).unwrap()
+}
+
+#[test]
+fn stealth_tailwind_uses_one_configured_stack_count_even_with_two_sources() {
+    // BodyArmourImplictTailwindOnStealth1 and AssassinCoinGatheringWinds1.
+    // The Tailwind keyword caps movement / skill speed / evasion / prevention at 10 stacks.
+    let line = "Gain 1 Tailwind when you enter Stealth";
+    let evasion = "+1000 to Evasion Rating";
+    let run = |n, lines: &[&str]| active_stacks("FireballPlayer", "multiplierTailwind", n, lines);
+    let base = run(None, &[line, evasion]);
+    assert_eq!(base.evasion, run(Some(10.0), &[evasion]).evasion);
+    assert!(base.action_rate > 0.0 && base.evasion > 0.0);
+    for (n, stacks) in [
+        (-1.0, 0.0),
+        (1.5, 0.0),
+        (0.0, 0.0),
+        (3.0, 3.0),
+        (12.0, 10.0),
+    ] {
+        let out = run(Some(n), &[line, line, evasion]);
+        assert!(
+            (out.effective_movement_speed_mod - base.effective_movement_speed_mod - stacks * 0.01)
+                .abs()
+                < 1e-8
+        );
+        assert!((out.action_rate / base.action_rate - 1.0 - stacks * 0.02).abs() < 1e-7);
+        assert!((out.evasion / base.evasion - 1.0 - stacks * 0.10).abs() < 0.001);
+        assert_eq!(out.deflect_effect, base.deflect_effect + stacks);
+    }
+}
+
+#[test]
+fn fear_incarnate_scales_an_existing_cull_and_dark_whispers_scale_curses() {
+    // grant_fear_incarnate_stack_on_culling_enemies and
+    // curse_effect_+%_per_dark_whispers_stack, see the Fear Incarnate and
+    // Dark Whispers keywords for the bonuses and caps.
+    let fear = "Gain 1 Fear Incarnate when you Cull a target";
+    let whisper = "Gain 1 Dark Whisper every second there is a Cursed Enemy in your Presence";
+    let cull = |count, lines: &[&str]| {
+        active_stacks("FireballPlayer", "multiplierFearIncarnate", count, lines).cull_multiplier
+    };
+    let curse = |count, lines: &[&str]| {
+        active_stacks("DespairPlayer", "multiplierDarkWhispers", count, lines).curse_effect_mod
+    };
+    assert_eq!(cull(Some(20.0), &[fear]), 1.0);
+    assert_eq!(curse(Some(10.0), &[]), 1.0);
+    for (n, stacks) in [
+        (None, 0.0),
+        (Some(-1.0), 0.0),
+        (Some(1.5), 0.0),
+        (Some(3.0), 3.0),
+        (Some(25.0), 25.0_f64),
+    ] {
+        let threshold = 5.0 * (1.0 + stacks.min(20.0) * 0.1);
+        assert!((cull(n, &[fear, "Culling Strike"]) - 100.0 / (100.0 - threshold)).abs() < 1e-8);
+        assert!((curse(n, &[whisper]) - (1.0 + stacks.min(10.0) * 0.04)).abs() < 1e-8);
+    }
+}

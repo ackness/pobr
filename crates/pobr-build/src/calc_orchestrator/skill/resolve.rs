@@ -623,7 +623,16 @@ pub(in crate::calc_orchestrator) fn gem_property_bonuses(
     if let Some(text) = super::super::ascendancy_choices::implant(build, data) {
         granted_stats.push(text.to_owned());
     }
-    let allocated_ids: Vec<u32> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
+    // This text scan precedes passive injection. A conquered node that lost
+    // its original stats must also lose any gem bonus they granted.
+    let changes = scope.jewel_state();
+    let allocated_ids: Vec<u32> = build
+        .tree
+        .allocated_nodes
+        .iter()
+        .map(|id| id.0)
+        .filter(|id| !changes.replaces(*id))
+        .collect();
     let mut bonuses = pobr_rules::skill_env::gem_property_bonuses(
         build,
         &allocated_ids,

@@ -34,6 +34,35 @@
       "examples": ["Grants up to your maximum Rage on use"]
     },
     {
+      "id": "weapon_sunder_fully_broken_armour",
+      "pattern": "^(\\d+)% chance to sunder fully broken armour on hit$",
+      "mods": [{
+        "name": "SunderArmourChance", "type": "BASE", "value": "$1", "flags": ["Attack"],
+        "tags": [
+          {"type": "Condition", "var": "{Hand}Attack"},
+          {"type": "SkillType", "skillType": "NonWeaponAttack", "neg": true},
+          {"type": "Condition", "var": "EnemyArmourFullyBroken"}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Brutus' Lead Sprinkler, local_chance_%_to_inflict_sundered_armour_on_hit",
+      "source_note": "Chance per landed weapon hit on an already Fully Broken target. No Sundered Armour uptime or benefit to the applying hit is assumed.",
+      "examples": ["15% chance to Sunder Fully Broken Armour on hit", "20% chance to Sunder Fully Broken Armour on hit"]
+    },
+    {
+      "id": "shattering_blow_armour_break",
+      "pattern": "^break (\\d+)% of armour on heavy stunning an enemy$",
+      "mods": [{"name": "ArmourBreakOnHeavyStunPercent", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "AlwaysHeavyStunning"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "differs",
+      "game_source": "Shattering Blow (53527), armour_break_%_of_armour_on_heavy_stunning",
+      "source_note": "The exporter enables Armour Break configuration. The per-hit view additionally counts the stated share of unbroken Armour when the user declares that hits always Heavy Stun. An already stunned target is insufficient.",
+      "examples": ["[ArmourBreak|Break] 50% of [Armour] on [HeavyStun|Heavy Stunning] an Enemy"]
+    },
+    {
       "id": "critical_armour_break",
       "pattern": "^critical hits break (\\d+)% increased armour$",
       "mods": [{"name": "CriticalArmourBreak", "type": "INC", "value": "$1"}],
@@ -76,6 +105,68 @@
       "game_source": "defend_with_%_armour_against_hits_from_distance_greater_than_6m",
       "source_note": "Impenetrable Shell (65023). Apply the strongest eligible defence percentage strictly beyond 60 distance units.",
       "examples": ["Defend with 150% of Armour against Hits from Enemies that are further than 6m away"]
+    },
+    {
+      "id": "non_persistent_area_fire_skills_are_detonators",
+      "pattern": "^non-persistent area fire skills are detonators$",
+      "mods": [{
+        "name": "SkillIsDetonator", "type": "FLAG", "value": true,
+        "tags": [
+          {"type": "SkillType", "skillType": "Area"},
+          {"type": "SkillType", "skillType": "Fire"},
+          {"type": "SkillType", "skillType": "Persistent", "neg": true}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Leave No Trace (52001), non_persistent_area_fire_skills_are_detonators",
+      "source_note": "Adds the Detonator skill type for scoped modifiers such as Detonator Area (30803).",
+      "examples": ["Non-[Persistent] Area [Fire] Skills are [Detonator|Detonators]"]
+    },
+    {
+      "id": "damage_if_detonated_by_detonator",
+      "pattern": "^skills detonated by detonators deal (\\d+)% more damage$",
+      "mods": [{"name": "Damage", "type": "MORE", "value": "$1", "tags": [{"type": "Condition", "var": "DetonatedByDetonator"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Leave No Trace (52001), ascendancy_infiltrator_damage_+%_final_if_detonated_by_detonator",
+      "source_note": "Only applies to selected forms whose skill description specifies Detonator-triggered damage. No explosion rate is inferred.",
+      "examples": ["Skills detonated by [Detonator|Detonators] deal 20% more Damage"]
+    },
+    {
+      "id": "bleeding_magnitude_applies_to_blood_ground",
+      "pattern": "^increases and reductions to magnitude of bleeding also apply to blood ground damage over time$",
+      "mods": [{"name": "BleedMagnitudeAppliesToBloodGround", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "BloodGroundDamage"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Coagulation (9290), bleeding_effect_+%_also_applies_to_blood_ground_physical_damage_over_time",
+      "source_note": "Only the selected Blood Ground's physical damage over time receives additive Bleeding magnitude modifiers.",
+      "examples": ["Increases and reductions to [BuffMagnitude|Magnitude] of [Bleeding|Bleeding] also apply to [BloodGround|Blood Ground] damage over time"]
+    },
+    {
+      "id": "ground_surface_area",
+      "pattern": "^(\\d+)% more area of effect of ground surfaces you create$",
+      "mods": [{"name": "AreaOfEffect", "type": "MORE", "value": "$1", "tags": [{"type": "Condition", "var": "GroundSurface"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Coagulation (9290), ground_surface_area_of_effect_+%_final",
+      "source_note": "Scales the selected ground surface area independently of the hit that creates it. Mixed forms without a separate ground radius are excluded.",
+      "examples": ["20% more Area of Effect of Ground Surfaces you create"]
+    },
+    {
+      "id": "ambushing_hits_corrupted_blood",
+      "pattern": "^ambushing hits inflict corrupted blood equal to (\\d+)% of damage$",
+      "mods": [{"name": "HitDamageAsCorruptedBlood", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "AmbushingSkill"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Weapon Mastery: Malice (8478), ambushing_strikes_inflict_corrupted_blood_%_damage_dealt",
+      "source_note": "Reports the amount from a landed Ambushing hit before the target's storage limit. A later consuming hit and additional Life loss are not assumed.",
+      "examples": ["[Ambushing] [Hit|Hits] inflict [CorruptedBlood|Corrupted Blood] equal to 30% of Damage"]
     },
     {
       "id": "empowered_attacks_impale",
@@ -1743,6 +1834,24 @@
       "examples": ["• [Impale|Impales] inflicted are [SpectralImpale|Spectral]"]
     },
     {
+      "id": "weapon_electrified_impales",
+      "pattern": "^impales inflicted with this weapon are electrified$",
+      "mods": [{
+        "name": "ElectrifiedImpales", "type": "FLAG", "value": true,
+        "flags": ["Attack"],
+        "tags": [
+          {"type": "Condition", "var": "{Hand}Attack"},
+          {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Storm Dagger, DaggerImplicitLightningDamageAndElectricImpales1 (local_impales_are_electrified)",
+      "source_note": "GameConstants.ElectrifiedImpaleAoEDamagePercentage gives the Lightning explosion per extracted stack from this weapon. It does not grant Impale or establish extraction frequency or Electrocute buildup.",
+      "examples": ["Impales inflicted with this Weapon are Electrified"]
+    },
+    {
       "id": "weapon_impales_frozen_enemies",
       "pattern": "^hits with this weapon impale frozen enemies (\\d+) times$",
       "mods": [{
@@ -2152,6 +2261,204 @@
       "game_source": "electrocute_applied_by_hazards_can_be_consumed_an_additional_time",
       "source_note": "Additional permitted consumption on ailments applied by a Hazard. Does not grant the ailment itself.",
       "examples": ["Electrocute you inflict with Hazards can be Consumed an additional time"]
+    },
+    {
+      "id": "withered_no_expiry_on_ignited",
+      "pattern": "^withered does not expire on enemies ignited by you$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Blackflame, enemies_you_ignite_wither_does_not_expire",
+      "source_note": "Withered expiry and maintenance by the player's Ignites are not simulated. Only the stated Withered stack count affects the target.",
+      "examples": ["Withered does not expire on Enemies Ignited by you"]
+    },
+    {
+      "id": "withered_infinite_duration",
+      "pattern": "^withered you inflict has infinite duration$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Cospri's Will, wither_never_expires",
+      "source_note": "No Withered application or expiry timeline. Infinite duration does not establish a source or a stack count.",
+      "examples": ["Withered you inflict has infinite Duration"]
+    },
+    {
+      "id": "abyssal_wasting_infinite_duration",
+      "pattern": "^abyssal wasting you inflict has infinite duration$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Grip of Kulemak, abyssal_wasting_infinite_duration",
+      "source_note": "The duration and renewal of Abyssal Wasting on the target are not simulated.",
+      "examples": ["Abyssal Wasting you inflict has Infinite Duration"]
+    },
+    {
+      "id": "weapon_ignite_spread",
+      "pattern": "^ignites inflicted with this weapon spread to other\\s+enemies that stay within 2 metres for 0\\.5 seconds$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "The Flame of Hope, local_ignite_proliferation_radius",
+      "source_note": "Ignite propagation requires another enemy and time spent in range. The primary target receives no additional Ignite.",
+      "examples": ["Ignites inflicted with this Weapon Spread to other\nEnemies that stay within 2 metres for 0.5 seconds"]
+    },
+    {
+      "id": "faster_ignite_spread",
+      "pattern": "^modifiers which make ignite deal damage faster also affect how quickly it spreads$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "The Flame of Hope, ignite_faster_burn_%_applies_to_ignite_proliferation_delay_ms",
+      "source_note": "No propagation delay model for nearby enemies. This transfer grants no extra Ignite damage rate on the primary target.",
+      "examples": ["Modifiers which make Ignite deal damage faster also affect how quickly it Spreads"]
+    },
+    {
+      "id": "blood_loss_killing_blow_leech",
+      "pattern": "^\\d+% of blood loss on enemies leeched as life on killing blow$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Weapon Mastery: Conviction (13437), leech_%_blood_loss_of_target_on_kill",
+      "source_note": "Blood Loss on the killed target is unknown. A Killing Blow leech instance is separate from ongoing hit leech and instant Life on Kill.",
+      "examples": ["20% of [BloodLoss|Blood Loss] on enemies [LifeLeech|Leeched] as Life on [KillingBlow|Killing Blow]"]
+    },
+    {
+      "id": "strike_melee_splash",
+      "pattern": "^strikes deal splash damage$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Weapon Mastery: Ruin (32805), melee_splash",
+      "source_note": "Splash damage to secondary targets needs a separate hit area and nearby enemies. It does not repeat the primary Strike.",
+      "examples": ["[Strike|Strikes] deal [MeleeSplash|Splash Damage]"]
+    },
+    {
+      "id": "crushing_blows_on_hit",
+      "pattern": "^your hits are crushing blows$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Crushing Impacts (59372), crushing_blow",
+      "source_note": "The model reports Heavy Stun buildup but has no Primed for Stun state or threshold crossing. Crushing Blows do not guarantee every hit Heavy Stuns.",
+      "examples": ["Your [Hit|Hits] are [CrushingBlow|Crushing Blows]"]
+    },
+    {
+      "id": "maim_on_full_armour_break",
+      "pattern": "^enemies you fully armour break are maimed$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Punctured Lung (13482), maim_enemy_on_full_armour_break",
+      "source_note": "The transition to Fully Broken Armour and the remaining Maim duration are unknown. The enemy Armour and Maim states are independent snapshots.",
+      "examples": ["Enemies you [ArmourBreak|Fully Armour Break] are [Maim|Maimed]"]
+    },
+    {
+      "id": "disable_regeneration_on_full_armour_break",
+      "pattern": "^enemies you fully armour break cannot regenerate life$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Punctured Lung (13482), broken_armour_enemies_cannot_regenerate_life",
+      "source_note": "Enemy Life regeneration is not simulated. This restriction does not modify player regeneration or damage taken.",
+      "examples": ["Enemies you [ArmourBreak|Fully Armour Break] cannot Regenerate Life"]
+    },
+    {
+      "id": "unlucky_incoming_hit_damage_chance",
+      "pattern": "^\\d+% chance for damage of enemies hitting you to be unlucky$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "The Spring Hare (11774) and Deceptive Coin (19206), enemy_extra_damage_rolls_chance_%",
+      "source_note": "The incoming hit has fixed amounts by type, with no damage roll ranges for choosing the lower of two rolls. This does not reroll critical chance or avoidance.",
+      "examples": ["20% chance for Damage of Enemies [Hit|Hitting] you to be [Unlucky]", "25% chance for Damage of Enemies Hitting you to be Unlucky"]
+    },
+    {
+      "id": "unlucky_incoming_lightning_during_charm",
+      "pattern": "^lightning damage of enemies hitting you is unlucky(?: during effect)?$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "The Black Cat, charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect and enemies_extra_damage_rolls_with_lightning_damage",
+      "source_note": "Even with the charm active, the incoming Lightning hit lacks a minimum and maximum damage roll. A fixed hit cannot quantify the reroll.",
+      "examples": ["Lightning Damage of Enemies Hitting you is Unlucky during effect", "Lightning Damage of Enemies Hitting you is Unlucky"]
+    },
+    {
+      "id": "maligaro_workshop_heading",
+      "pattern": "^you discovered maligaro's workshop and stole the black venom, granting:$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Target: Maligaro's Workshop (29322)",
+      "source_note": "Heading only. The separate bullet lines describe Spectral Impales and Neurotoxin.",
+      "examples": ["You discovered Maligaro's Workshop and stole the Black Venom, granting:"]
+    },
+    {
+      "id": "neurotoxin_from_impale_explosion",
+      "pattern": "^•?\\s*chaos area damage dealt when extracting impales inflicts neurotoxin$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Target: Maligaro's Workshop (29322), your_impale_explosions_apply_paralysis",
+      "source_note": "Spectral Impale shows base Chaos damage per stack. Neurotoxin needs the extracted explosion hit against a target and a separate paralysis buildup model.",
+      "examples": ["• [Chaos] area damage dealt when Extracting [Impale|Impales] inflicts [Neurotoxin]"]
+    },
+    {
+      "id": "impale_extraction_enemy_regeneration",
+      "pattern": "^\\d+% reduced life regeneration rate of targets per impale you have extracted from them in the past 8 seconds$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Lasting Anguish (63365), enemies_from_which_you_extract_impale_life_regeneration_rate_+%_for_8_seconds_per_impale_extracted",
+      "source_note": "No enemy Life regeneration model. The configured total of recent extractions does not identify those from this particular target.",
+      "examples": ["20% reduced Life Regeneration Rate of targets per [Impale|Impale] you have Extracted from them in the past 8 seconds"]
+    },
+    {
+      "id": "curse_spread_on_death",
+      "pattern": "^curses you inflict spread to enemies within 3 metres when cursed enemy dies$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Veilpiercer, transfer_hexes_to_X_nearby_enemies_on_kill",
+      "source_note": "No model of a dying cursed target and surviving nearby enemies that inherit its curses.",
+      "examples": ["Curses you inflict spread to enemies within 3 metres when Cursed enemy dies"]
+    },
+    {
+      "id": "blood_price_extra_blood",
+      "pattern": "^extra blood$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Blood Price, ExtraBlood (blood_price_extra_blood)",
+      "source_note": "The flag supplies no quantified effect. Its interaction with blood effects is unknown. Enemy Life reservation has its own stat.",
+      "examples": ["Extra blood"]
+    },
+    {
+      "id": "weapon_purify_on_killing_blow",
+      "pattern": "^purifies on killing blow$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Holy Longsword and Regalia Longsword, local_weapon_purifies_corpse_on_killing_blow_chance_%",
+      "source_note": "No corpse purification state or follow-up corpse interactions are modelled on a Killing Blow.",
+      "examples": ["Purifies on Killing Blow"]
     },
     {
       "id": "glory_generation",
@@ -6658,8 +6965,21 @@
       "source_note": "Game text of local_socketed_items_effect_+%, local_rune_effect_+% and local_soul_core_effect_+%: they scale the lines the item's runes and soul cores add, and the item text lists those lines with the effect applied. Runeseeker's Call (200% increased effect of Socketed Runes) reads Bonded: Archon recovery period expires 90% faster for Hedgewitch Assandra's Rune of Wisdom, whose line is 30% (runes.json); the line is recognised and adds no modifier: applying it again would count it twice."
     },
     {
+      "id": "aldur_conversion_in_item_text",
+      "pattern": "(?:transforms all cold and lightning modifiers on the item into equivalent fire modifiers|when socketed, transforms all fire and lightning modifiers to equivalent cold modifiers)",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "dummy_display_stat_rune_fire_convert, dummy_display_stat_rune_cold_convert (Passion of Aldur and Breath of Aldur), https://www.pathofexile.com/forum/view-thread/3956720",
+      "source_note": "These describe the crafting operation on socketing. The imported item already lists the resulting modifiers. An Infernal Crossbow can show 273 to 379 Fire Damage, above the single LocalAddedFireDamageTwoHand10 roll. Fractured modifiers retain their element (0.5.1 Hotfix 8). Rewriting the finished item's lines would incorrectly convert them too.",
+      "examples": [
+        "Transforms all Cold and Lightning modifiers on the item into equivalent Fire modifiers",
+        "When socketed, transforms all Fire and Lightning modifiers to equivalent Cold modifiers"
+      ]
+    },
+    {
       "id": "item_crafting_properties",
-      "pattern": "(?:raven-touched|[+-]\\d+ (?:prefix|suffix) modifiers? allowed|\\+\\d+% to maximum quality|only (?:runes|soul cores) can be socketed in this item)",
+      "pattern": "(?:raven-touched|[+-]\\d+ (?:prefix|suffix) modifiers? allowed|\\+\\d+% to maximum quality|only (?:runes|soul cores) can be socketed in this item|can have 1 additional crafted modifier)",
       "mods": [],
       "verified": false,
       "batch": "S0",
@@ -6668,21 +6988,25 @@
         "+1 Suffix Modifier allowed",
         "-1 Prefix Modifier allowed",
         "+20% to Maximum Quality",
-        "Only Runes can be Socketed in this item"
+        "Only Runes can be Socketed in this item",
+        "Can have 1 additional Crafted Modifier"
       ],
-      "source_note": "Game text of local_item_can_be_instilled, local_maximum_prefixes_allowed_+ / local_maximum_suffixes_allowed_+, local_maximum_quality_+, local_can_only_socket_runes and local_can_only_socket_soul_cores. They decide how the item can be crafted, how much quality it can take and what can be socketed in it; the item's lines, quality and socketed items are part of the imported item, and the lines change nothing a calculation reports."
+      "game_source": "local_item_can_be_instilled, local_maximum_prefixes_allowed_+, local_maximum_suffixes_allowed_+, local_maximum_quality_+, local_can_only_socket_runes, local_can_only_socket_soul_cores, local_can_have_additional_crafted_mods",
+      "source_note": "Crafting and socket restrictions affect which lines can be added. The imported item already lists its quality, socketed items and all crafted modifiers, including the additional craft allowed by Astrid's Creativity."
     },
     {
       "id": "timeless_jewel_description",
-      "pattern": "(?:historic|passives in radius are conquered by the [a-z ]+)",
+      "pattern": "(?:historic|passives in radius are conquered by the [a-z ]+|desecration makes this item unstable)",
       "mods": [],
       "verified": false,
       "batch": "S0",
       "examples": [
         "Historic",
-        "Passives in radius are Conquered by the Kalguur"
+        "Passives in radius are Conquered by the Kalguur",
+        "Desecration makes this item unstable"
       ],
-      "source_note": "Game text of local_is_alternate_tree_jewel and the conqueror line of a timeless jewel. Which passives the jewel conquers, and how, is read from its Remembrancing line (pobr-build jewel_tree); these lines describe the jewel and change nothing a calculation reports."
+      "game_source": "local_is_alternate_tree_jewel, UniqueJewelAlternateTreeInRadiusAbyssal and UniqueJewelAlternateTreeInRadiusKalguur",
+      "source_note": "The Remembrancing or Glorifying line supplies the conqueror to jewel_tree. Instability concerns further desecration of Undying Hate. Any resulting bonuses have their own lines on the finished jewel."
     },
     {
       "id": "titan_inventory_chest",
@@ -10380,6 +10704,281 @@
       ]
     },
     {
+      "id": "mountains_wake_moving_interval",
+      "pattern": "^consume 1 crushing pressure to trigger mountain's wake every 0\\.20? seconds while moving$",
+      "mods": [{"name": "TriggerRateCapOverride", "type": "BASE", "value": 5, "tags": [{"type": "SkillName", "skillName": "Triggered Mountains Wake"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "UniqueMountainsWake1: unique_kaoms_roots_trigger_mountains_wake_every_X_ms_while_moving = 200",
+      "exporter": "absent",
+      "source_note": "The 200 ms interval permits at most five activations per second of movement with Crushing Pressure available. It supplies neither a stack count nor a sustained rate.",
+      "examples": ["Consume 1 Crushing Pressure to Trigger Mountain's Wake every 0.20 seconds while moving"]
+    },
+    {
+      "id": "spectral_shade_physical_to_chaos",
+      "pattern": "^your shades are spectral$",
+      "mods": [{"name": "PhysicalDamageConvertToChaos", "type": "BASE", "value": 100, "tags": [{"type": "Condition", "var": "DamageWithShades"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 36776, your_shades_are_spectral and apply_modifiers_to_damage_with_shades. Spectral Shade keyword: https://poe2db.tw/us/Spectral_Shade",
+      "source_note": "Convert Physical to Chaos on the Shade damage stat set only. Creating a Shade does not change the damage of the player attack.",
+      "examples": ["Your [Shade|Shades] are [SpectralShade|Spectral]", "Your Shades are Spectral"]
+    },
+    {
+      "id": "tailwind_on_entering_stealth",
+      "pattern": "^gain 1 tailwind when you enter stealth$",
+      "mods": [{"name": "Condition:CanHaveTailwind", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_tailwind_stacks_when_entering_stealth (BodyArmourImplictTailwindOnStealth1, AssassinCoinGatheringWinds1). https://poe2db.tw/us/Tailwind",
+      "source_note": "Enables the shared Tailwind stack input. Neither current Stealth nor a recent hit determines the selected count.",
+      "examples": ["Gain 1 Tailwind when you enter Stealth"]
+    },
+    {
+      "id": "fear_incarnate_on_cull",
+      "pattern": "^gain 1 fear incarnate when you cull a target$",
+      "mods": [{"name": "CullPercent", "type": "INC", "value": 10, "tags": [{"type": "MultiplierThreshold", "var": "FearIncarnate", "threshold": 1}, {"type": "Multiplier", "var": "FearIncarnate", "limit": 20}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "grant_fear_incarnate_stack_on_culling_enemies (UniqueGainFearIncarnateOnCulling1). https://poe2db.tw/us/Fear_Incarnate",
+      "source_note": "Each active stack increases the existing Culling Strike threshold by 10%, up to 20 stacks. Does not grant Culling Strike.",
+      "examples": ["Gain 1 Fear Incarnate when you Cull a target"]
+    },
+    {
+      "id": "dark_whisper_from_cursed_enemy",
+      "pattern": "^gain 1 dark whisper every second there is a cursed enemy in your presence$",
+      "mods": [{"name": "CurseEffect", "type": "INC", "value": 4, "tags": [{"type": "MultiplierThreshold", "var": "DarkWhispers", "threshold": 1}, {"type": "Multiplier", "var": "DarkWhispers", "limit": 10}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_dark_whispers_every_second_there_is_a_cursed_enemy_in_presence, curse_effect_+%_per_dark_whispers_stack. https://poe2db.tw/us/Dark_Whispers",
+      "source_note": "Each active stack grants 4% increased Curse Magnitudes, up to 10 stacks. No elapsed time or resource loss on expiry is assumed.",
+      "examples": ["Gain 1 Dark Whisper every second there is a Cursed Enemy in your Presence"]
+    },
+    {
+      "id": "molten_shower_hit_trigger",
+      "pattern": "^hits with this weapon have \\d+(?:\\.\\d+)?% chance to trigger molten shower per 25 strength$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_%_chance_to_trigger_molten_shower_on_hit_with_this_weapon_per_25_strength",
+      "source_note": "The hit rate of each granting weapon is missing. Strength alone cannot turn the local chance into a sustained rate.",
+      "examples": ["Hits with this Weapon have 6% chance to Trigger Molten Shower per 25 Strength"]
+    },
+    {
+      "id": "moonbeam_charge_trigger",
+      "pattern": "^spend a power charge if able when you hit an enemy to trigger moonbeams$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "spend_power_charge_to_trigger_moonbeam_on_hit",
+      "source_note": "No sequence of eligible hits and expendable Power Charges is available. The count held does not determine the spending rate.",
+      "examples": ["Spend a Power Charge if able when you Hit an enemy to Trigger Moonbeams"]
+    },
+    {
+      "id": "blood_nova_flask_trigger",
+      "pattern": "^trigger blood nova when you use a life flask$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "display_trigger_blood_nova_on_using_life_flask",
+      "source_note": "A flask's available uses do not specify a use frequency. The selected Nova has a separate per-hit calculation.",
+      "examples": ["Trigger Blood Nova when you use a Life Flask"]
+    },
+    {
+      "id": "curtain_call_mark_trigger",
+      "pattern": "^trigger curtain call when your marks activate$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "unique_trigger_hold_your_applause_when_mark_activates",
+      "source_note": "The selected Shade has a Life value, but no Mark activation rate, resulting Stealth or Blind uptime is modelled.",
+      "examples": ["Trigger Curtain Call when your Marks Activate"]
+    },
+    {
+      "id": "stationary_crushing_pressure",
+      "pattern": "^gain 1 crushing pressure every \\d+(?:\\.\\d+)? seconds while stationary, up to a maximum of 15$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "unique_kaoms_roots_gain_unyielding_stance_every_X_ms_while_not_moving",
+      "source_note": "Stationary time does not give the stack count carried into movement. Remaining stacks and time spent consuming them are unknown.",
+      "examples": ["Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15"]
+    },
+    {
+      "id": "dart_traps_intro",
+      "pattern": "^you secretly entered the lord's labyrinth, taking its defences for your own:$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 38263, dummy_display_dart_traps",
+      "source_note": "The introductory sentence alone states no effect. The Hazard trigger and skill grant are separate lines.",
+      "examples": ["You secretly entered the Lord's Labyrinth, taking its defences for your own:"]
+    },
+    {
+      "id": "dart_traps_hazard_trigger",
+      "pattern": "^(?:you secretly entered the lord's labyrinth, taking its defences for your own:\\s*)?(?:•\\s*)?trigger dart traps when one of your hazards detonate$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 38263, dummy_display_dart_traps, skill_is_triggered_when_your_hazard_triggers",
+      "source_note": "The number of detonations per second is unknown. Throwing a trap does not establish a detonation.",
+      "examples": ["• Trigger Dart Traps when one of your Hazards detonate", "You secretly entered the Lord's Labyrinth, taking its defences for your own: • Trigger Dart Traps when one of your Hazards detonate"]
+    },
+    {
+      "id": "additional_charge_on_gain",
+      "pattern": "^gain an additional charge when you gain a charge$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "chance_to_gain_1_more_charge_% (UniqueAdditionalChargeGeneration1)",
+      "source_note": "Configured counts are the charges held. No incoming event count is available to grant another charge of the same type.",
+      "examples": ["Gain an additional Charge when you gain a Charge"]
+    },
+    {
+      "id": "power_charge_gain_on_hit",
+      "pattern": "^\\d+(?:\\.\\d+)?% chance to gain a power charge on hit$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "add_power_charge_on_skill_hit_% (UniquePowerChargeOnHit1)",
+      "source_note": "The snapshot specifies charges held, without the history of eligible hits and successful gains.",
+      "examples": ["20% chance to gain a Power Charge on Hit"]
+    },
+    {
+      "id": "power_charge_loss_at_maximum",
+      "pattern": "^lose all power charges on reaching maximum power charges$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "lose_all_power_charges_on_reaching_maximum_power_charges",
+      "source_note": "There is no transition from a previous count to the maximum. Do not clear the user's chosen charge count.",
+      "examples": ["Lose all Power Charges on reaching maximum Power Charges"]
+    },
+    {
+      "id": "self_shock_at_maximum_power_charges",
+      "pattern": "^shocks you when you reach maximum power charges$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "shocked_for_4_seconds_on_reaching_maximum_power_charges",
+      "source_note": "The current count does not establish when the maximum was reached or whether the four-second self-Shock is active.",
+      "examples": ["Shocks you when you reach maximum Power Charges"]
+    },
+    {
+      "id": "power_charge_gain_without_recent_loss",
+      "pattern": "^gain a power charge every second if you haven't lost power charges recently$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_power_charge_per_second_if_have_not_lost_power_charge_recently",
+      "source_note": "No elapsed intervals or Power Charge loss history are known. A recently gained charge does not imply no recent loss.",
+      "examples": ["Gain a Power Charge every Second if you haven't lost Power Charges Recently"]
+    },
+    {
+      "id": "killstreak_by_slain_power",
+      "pattern": "^gain 1 killstreak per power of slain enemies$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 29307, gain_X_killstreak_per_monster_power_on_kill",
+      "source_note": "Missing milestone rewards, including thresholds, stat values, triggering conditions and per-area retention. A kill count does not supply monster Power.",
+      "examples": ["Gain 1 Killstreak per Power of slain enemies"]
+    },
+    {
+      "id": "reapers_touch_by_slain_power",
+      "pattern": "^gain 1 reaper's touch per power of slain rare or unique enemies$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 12799, gain_X_reapers_touch_per_monster_power_of_slain_rare_or_unique_enemies",
+      "source_note": "No stock of unspent stacks or single-hit execution model for Normal and Magic targets. A finite boss Culling Strike threshold cannot represent this effect.",
+      "examples": ["Gain 1 Reaper's Touch per Power of slain Rare or Unique Enemies"]
+    },
+    {
+      "id": "revive_with_only_companions",
+      "pattern": "^minions revive \\d+% faster if all your minions are companions$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 31129, minion_resummon_speed_+%_if_all_active_minions_are_companions",
+      "source_note": "No minion death or revival delay model. Revival speed cannot be applied to Life recovered per revival or to attack speed.",
+      "examples": ["Minions Revive 35% faster if all your Minions are Companions"]
+    },
+    {
+      "id": "recently_summoned_totems_cannot_die",
+      "pattern": "^your totems cannot die if they have been summoned recently$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 5660, totems_cannot_die_if_summoned_recently",
+      "source_note": "No per-totem age and lethal-hit history. Temporary death prevention changes neither maximum Life nor the totem limit.",
+      "examples": ["Your Totems cannot die if they have been Summoned Recently"]
+    },
+    {
+      "id": "rare_monster_modifiers_on_kill",
+      "pattern": "^when you kill a rare monster, you gain its modifiers for \\d+ seconds$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_rare_monster_mods_on_kill_ms",
+      "source_note": "No identified slain monster, stolen modifier set or acquisition time is present.",
+      "examples": ["When you kill a Rare monster, you gain its Modifiers for 60 seconds"]
+    },
+    {
+      "id": "linked_minion_rare_monster_modifiers",
+      "pattern": "^on killing a rare monster, a random linked minion gains its modifiers for \\d+ seconds$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "link_skills_grant_random_linked_minion_rare_monster_mods_on_kill_centiseconds",
+      "source_note": "The random linked recipient, stolen modifier set and acquisition time are unknown.",
+      "examples": ["On Killing a Rare monster, a random Linked Minion gains its Modifiers for 60 seconds"]
+    },
+    {
+      "id": "random_shrine_interval",
+      "pattern": "^every 10 seconds, gain a random non-damaging shrine buff for 20 seconds$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_gain_shrine_buff_every_10_seconds",
+      "source_note": "Neither the identity nor the combination of random Shrine buffs in force is known.",
+      "examples": ["Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds"]
+    },
+    {
+      "id": "random_abyss_modifier_instead_of_siphons",
+      "pattern": "^when stealing siphons flask charges, instead gain a random abyss modifier for 20 seconds$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "headhunter_corruption_mod_index_X_into_random_abyss_mod",
+      "source_note": "The stolen monster modifier, replacement Abyss modifier and time of acquisition are unknown.",
+      "examples": ["When stealing Siphons Flask Charges, instead gain a random Abyss Modifier for 20 seconds"]
+    },
+    {
       "id": "lose_all_tailwind_when_hit",
       "pattern": "^lose all tailwind when hit$",
       "mods": [],
@@ -11615,6 +12214,29 @@
         "15% increased Spell Damage while wielding a Martial Weapon",
         "40% increased Spell Damage while wielding a Martial Weapon"
       ]
+    },
+    {
+      "id": "soul_contracts_heading_and_drops",
+      "pattern": "(?:unlocks: soul contracts|unique bosses drop prospero's coins when slain)",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "has_ascendancy_assassin_contracts (Prospero's Blade, node 1053)",
+      "source_note": "The heading and the item drop rule grant no stats. The separate equipment line unlocks two slots whose actual items supply their own modifiers.",
+      "examples": [
+        "Unlocks: Soul Contracts",
+        "Unique Bosses drop Prospero's Coins when slain"
+      ]
+    },
+    {
+      "id": "prosperos_coin_slots",
+      "pattern": "you can equip up to 2 prospero's coins",
+      "mods": [{"name": "EnableProsperosCoins", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "has_ascendancy_assassin_contracts (Prospero's Blade, node 1053), base_items.json AssassinCoin1 and AssassinCoin2",
+      "source_note": "The allocated passive unlocks both coin slots in the calculation view before equipment effects are read. Empty slots contribute nothing.",
+      "examples": ["You can equip up to 2 Prospero's Coins"]
     },
     {
       "id": "additional_weapon_set",
@@ -13086,6 +13708,21 @@
       "game_source": "Mods.UniqueLocalFreezeOnFullLife1; Stats.local_always_freeze_on_opening_strike and its hand aliases",
       "source_note": "The weapon directly Freezes with an Opening Blow. The full-life target condition models an eligible hit for the current static calculation.",
       "examples": ["Freezes targets with Opening Blows"]
+    },
+    {
+      "id": "pale_sovereigns_demand_affinity",
+      "pattern": "^grants (?:lesser|moderate|greater) [a-z]+ affinity$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Pale Sovereign's Demand: Mods.UniqueConquerorJewel{Lesser,Moderate,Greater}Affinity1 and ClientStrings.AffinityTypedInstructionText",
+      "source_note": "Each selection needs its tier's rewards and a count of equipped items with a matching modifier tag. The runtime lacks the reward table and a reliable mapping from imported affixes to Mods.ImplicitTags.",
+      "examples": [
+        "Grants Lesser Agility Affinity",
+        "Grants Moderate Glacial Affinity",
+        "Grants Greater Glacial Affinity"
+      ]
     },
     {
       "id": "packleader",
