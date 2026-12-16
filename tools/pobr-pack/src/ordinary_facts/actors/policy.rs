@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use pobr_data::catalog::actors::MinionModDef;
 use serde::Deserialize;
 
 use super::{Catalog, prepared, projection::OWNED_FIELDS};
@@ -22,7 +23,26 @@ pub(super) struct Policy {
     skill_list: Option<SkillList>,
     #[serde(default)]
     pub prepared_fields: Option<prepared::Policy>,
+    #[serde(default)]
+    pub curated_additions: Vec<CuratedAddition>,
     pub statement: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CuratedAddition {
+    pub id: String,
+    pub monster_variety_id: String,
+    #[serde(default = "default_accuracy")]
+    pub accuracy: f64,
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub mod_list: Vec<MinionModDef>,
+}
+
+fn default_accuracy() -> f64 {
+    1.0
 }
 
 #[derive(Deserialize)]
@@ -106,6 +126,88 @@ impl Policy {
         if self.statement.trim().is_empty() {
             return Err("empty compatibility statement".into());
         }
+        let mut curated_ids = BTreeSet::new();
+        for addition in &self.curated_additions {
+            if addition.id.is_empty()
+                || addition.monster_variety_id.is_empty()
+                || !curated_ids.insert(addition.id.as_str())
+            {
+                return Err(
+                    "empty/duplicate curated actor addition or empty variety identity".into(),
+                );
+            }
+            if !addition.accuracy.is_finite() || addition.accuracy <= 0.0 {
+                return Err(format!(
+                    "curated actor {}: accuracy must be finite and positive",
+                    addition.id
+                ));
+            }
+            if let Some(limit) = &addition.limit
+                && limit.is_empty()
+            {
+                return Err(format!(
+                    "curated actor {}: limit must be omitted rather than empty",
+                    addition.id
+                ));
+            }
+            if catalog == Catalog::Spectres && addition.id != addition.monster_variety_id {
+                return Err(format!(
+                    "curated spectre {}: id must match monster_variety_id",
+                    addition.id
+                ));
+            }
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_minions_policy() -> serde_json::Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rules/policies/actors-minions.json");
+        serde_json::from_slice(&std::fs::read(path).expect("read actors-minions.json"))
+            .expect("parse actors-minions.json")
+    }
+
+    #[test]
+    fn curated_additions_validate_and_reject_bad_entries() {
+        let mut doc = repo_minions_policy();
+        doc["curated_additions"] = serde_json::json!([
+            {
+                "id": "TestMinion",
+                "monster_variety_id": "Metadata/Monsters/Test/TestMinion",
+                "accuracy": 1.0,
+                "limit": "ActiveTestLimit"
+            }
+        ]);
+        let policy: Policy = serde_json::from_value(doc.clone()).expect("deserialize");
+        policy
+            .validate(Catalog::Minions)
+            .expect("valid curated addition");
+
+        // Duplicate id rejected.
+        doc["curated_additions"] = serde_json::json!([
+            {"id": "TestMinion", "monster_variety_id": "Metadata/Monsters/Test/A"},
+            {"id": "TestMinion", "monster_variety_id": "Metadata/Monsters/Test/B"}
+        ]);
+        let dup: Policy = serde_json::from_value(doc.clone()).expect("deserialize");
+        assert!(dup.validate(Catalog::Minions).is_err());
+
+        // Non-positive accuracy rejected.
+        doc["curated_additions"] = serde_json::json!([
+            {"id": "TestMinion", "monster_variety_id": "Metadata/Monsters/Test/A", "accuracy": 0.0}
+        ]);
+        let bad_acc: Policy = serde_json::from_value(doc.clone()).expect("deserialize");
+        assert!(bad_acc.validate(Catalog::Minions).is_err());
+
+        // Empty limit string rejected (must omit instead).
+        doc["curated_additions"] = serde_json::json!([
+            {"id": "TestMinion", "monster_variety_id": "Metadata/Monsters/Test/A", "limit": ""}
+        ]);
+        let empty_limit: Policy = serde_json::from_value(doc).expect("deserialize");
+        assert!(empty_limit.validate(Catalog::Minions).is_err());
     }
 }

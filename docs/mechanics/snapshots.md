@@ -66,7 +66,7 @@
 
 60992 把药剂的生命恢复分享给每名符合条件的伙伴。配合 47312 时，魔力药剂转出的生命恢复也能分享。数值按一次使用和一名伙伴显示，尚未套用伙伴自身的恢复修正和缺血上限。33255 需要伙伴跨入低血的事件和当时的药剂状态，保留未模拟提示。
 
-Packleader 读取 `multiplierPackleaderMeleeAttacks`。手动填写当前仍有加成的近战攻击次数，每次令兽群伙伴造成的伤害总增 6%，最多 30%。只对有 `CreatesPackCompanion` 标记的技能生效，加成本身不改变召唤数量。[Packleader](https://poe2db.tw/us/Packleader) 允许不同兽群共存。引擎按已启用的种类各计一次，未校验伙伴共享名额、非兽群伙伴限制和攻击指令。Werewolf Pack 按 `skill_werewolf_pack_size` 和品质计算当前武器组中的数量及在场计数，整群计一种伙伴。缺少战斗实体关联时，不生成伤害、生命或死亡爆炸，诊断保留该限制。没有游戏内实测。
+Packleader 读取 `multiplierPackleaderMeleeAttacks`。手动填写当前仍有加成的近战攻击次数，每次令兽群伙伴造成的伤害总增 6%，最多 30%。只对有 `CreatesPackCompanion` 标记的技能生效，加成本身不改变召唤数量。[Packleader](https://poe2db.tw/us/Packleader) 允许不同兽群共存。引擎按已启用的种类各计一次，未校验伙伴共享名额、非兽群伙伴限制和攻击指令。Werewolf Pack 现已关联 `WerewolfMinion`（`WerewolfCompanionPlayerSummoned`），按 `skill_werewolf_pack_size` 和品质计算当前武器组中的数量、在场计数及战斗属性，整群计一种伙伴。没有游戏内实测。
 
 Perfect Crime（1226）令最近一只幽影分担 20% 的击中伤害。`nearestShadeLife` 填该幽影当前剩余生命，留空或零表示没有可分担的生命。若有多个可用来源，分别算上各自的辅助，以单只幽影可达到的最高生命限制输入。当前技能的幽影生命仍单独展示。如果还有伙伴分担，引擎先扣伙伴生命，这一顺序有待游戏内确认。
 

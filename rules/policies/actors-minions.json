@@ -5,6 +5,54 @@
     "output_schema": "minions/v1",
     "variety_identity_field": "monster_variety_id"
   },
+  "curated_additions": [
+    {
+      "accuracy": 1.0,
+      "id": "BeetleSwarmMinion",
+      "monster_variety_id": "Metadata/Monsters/Monsters/BeetleSwarmBeetlePlayerSummoned"
+    },
+    {
+      "accuracy": 1.0,
+      "id": "BloatflyMinion",
+      "monster_variety_id": "Metadata/Monsters/Monsters/BloatflyPlayerSummoned_"
+    },
+    {
+      "accuracy": 1.0,
+      "id": "FoulEye",
+      "monster_variety_id": "Metadata/Monsters/LeagueAbyss/Soulwrest/PhantasmalEye"
+    },
+    {
+      "accuracy": 1.0,
+      "id": "LightlessStalker",
+      "monster_variety_id": "Metadata/Monsters/LeagueAbyss/Soulwrest/LightlessStalker"
+    },
+    {
+      "accuracy": 1.0,
+      "id": "MistRavenCompanion",
+      "monster_variety_id": "Metadata/Monsters/UniqueItemMonsters/MistRavenCompanion/MistRavenCompanion"
+    },
+    {
+      "accuracy": 1.0,
+      "id": "SkitteringStone",
+      "limit": "ActiveSkitteringStoneLimit",
+      "monster_variety_id": "Metadata/Monsters/Bugbot/BugbotRockyNoEmergePlayerSummoned"
+    },
+    {
+      "accuracy": 1.0,
+      "id": "VerisiumCometSpawn",
+      "monster_variety_id": "Metadata/Monsters/LeagueExpeditionNew/PlayerSummoned/OctopusParasitePlayerSummoned"
+    },
+    {
+      "accuracy": 1.0,
+      "id": "VerisiumManifestation",
+      "monster_variety_id": "Metadata/Monsters/LeagueExpeditionNew/PlayerSummoned/KalguurManifestationWispPlayerSummoned_"
+    },
+    {
+      "accuracy": 1.0,
+      "id": "WerewolfMinion",
+      "monster_variety_id": "Metadata/Monsters/Werewolves/WerewolfCompanionPlayerSummoned"
+    }
+  ],
   "owned_fields": [
     "name",
     "monster_tags",

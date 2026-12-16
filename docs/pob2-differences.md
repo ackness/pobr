@@ -48,7 +48,7 @@
 | 5 | `overlay-common/buff_definitions.json`、`overlay/curse_priority.json`（冻结） | 光环、buff 与诅咒的生效和选择 | PoBR：自有 Rust buff 规则，或由 RePoE 生成客户端 `BuffDefinitions` 事实；诅咒优先级同理 |
 | 6 | `overlay-common/high_precision_mods.json`（冻结） | 词条汇总数值精度 | PoBR 自有规则（原 `overlay/mod_scalability.json` 已由 `tools/pobr-pack` 改从客户端 `Stats.IsScalable` 与 `stat_descriptions.csd` 生成并退出 `compat_seed`） |
 | 7 | `overlay/trigger_configs.json`（冻结）；`overlay/stat_set_labels.json` 与分支 codec、`overlay/skill_overrides.json` 未迁移的 prepared 解释、`overlay/gem_effects.json` 的历史显示顺序与 owner 兼容（重放） | 触发与分支选择相关的技能 | 触发：PoBR 自有规则（原 `overlay/mirage_configs.json` 无生产消费者已移除）。构筑码兼容需要的 PoB 编号保留为历史 codec；其余解释改由 RePoE 原生事实 |
-| 8 | `overlay/minions.json`、`overlay/spectres.json` 的目录成员、effect→variety aliases、限制与装备关系（重放） | 召唤生物与灵体的选择 | RePoE：需要独立依据；目录身份不能仅由 monster hash 反推，actor 数值已迁源 |
+| 8 | `overlay/minions.json`、`overlay/spectres.json` 的目录成员、effect→variety aliases、限制与装备关系（重放 + 自有 1.0 策展增补） | 召唤生物与灵体的选择 | PoBR／RePoE：actor 数值与技能列表已按 `facts` 投影；`rules/policies/actors-minions.json` 与 `actors-minion-links.json` 支持按 `curated_additions` 增补 1.0 新增召唤物与技能链接（如 Werewolf Pack、Skittering Stone 等 9 个召唤物）；灵体目录与旧版兼容成员仍待独立依据 |
 | 9 | `overlay/uniques.json`（冻结） | 传奇的词缀归属、roll 与变体；导入的物品原文不经它 | RePoE：保留兼容模板，实际刷新时按[已登记兼容来源](data-architecture.md#已登记兼容来源)处理；客户端只验证可证连接，完整 `unique_relations.json` 采用另议 |
 | 10 | `overlay/trade_catalog.json`（冻结） | 无：只用于交易与打造界面 | RePoE／`pobr-pack`：从客户端 Mods／BaseItemTypes 与 crafting 事实生成（原 `overlay/trade_stat_map.json` 无生产消费者已移除） |
 

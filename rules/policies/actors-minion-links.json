@@ -160,6 +160,42 @@
         "id": "WolfMinion",
         "monster_variety_id": "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned",
         "source_catalog_row": 31
+      },
+      {
+        "id": "BeetleSwarmMinion",
+        "monster_variety_id": "Metadata/Monsters/Monsters/BeetleSwarmBeetlePlayerSummoned"
+      },
+      {
+        "id": "BloatflyMinion",
+        "monster_variety_id": "Metadata/Monsters/Monsters/BloatflyPlayerSummoned_"
+      },
+      {
+        "id": "FoulEye",
+        "monster_variety_id": "Metadata/Monsters/LeagueAbyss/Soulwrest/PhantasmalEye"
+      },
+      {
+        "id": "LightlessStalker",
+        "monster_variety_id": "Metadata/Monsters/LeagueAbyss/Soulwrest/LightlessStalker"
+      },
+      {
+        "id": "MistRavenCompanion",
+        "monster_variety_id": "Metadata/Monsters/UniqueItemMonsters/MistRavenCompanion/MistRavenCompanion"
+      },
+      {
+        "id": "SkitteringStone",
+        "monster_variety_id": "Metadata/Monsters/Bugbot/BugbotRockyNoEmergePlayerSummoned"
+      },
+      {
+        "id": "VerisiumCometSpawn",
+        "monster_variety_id": "Metadata/Monsters/LeagueExpeditionNew/PlayerSummoned/OctopusParasitePlayerSummoned"
+      },
+      {
+        "id": "VerisiumManifestation",
+        "monster_variety_id": "Metadata/Monsters/LeagueExpeditionNew/PlayerSummoned/KalguurManifestationWispPlayerSummoned_"
+      },
+      {
+        "id": "WerewolfMinion",
+        "monster_variety_id": "Metadata/Monsters/Werewolves/WerewolfCompanionPlayerSummoned"
       }
     ],
     "source_declaration": {
@@ -185,6 +221,74 @@
     "output_file": "granted_effect_minions.json",
     "output_schema": "granted_effect_minions/v1"
   },
+  "curated_additions": [
+    {
+      "effect_id": "BeetleSwarmPlayer",
+      "minion_list": [
+        "BeetleSwarmMinion"
+      ]
+    },
+    {
+      "effect_id": "CovenantOfGhorrPlayer",
+      "minion_list": [
+        "BloatflyMinion"
+      ]
+    },
+    {
+      "effect_id": "LightlessStalkerEyeSummonPlayer",
+      "minion_list": [
+        "FoulEye"
+      ]
+    },
+    {
+      "effect_id": "LightlessStalkerPlayer",
+      "minion_list": [
+        "LightlessStalker"
+      ]
+    },
+    {
+      "effect_id": "SkyfallPlayer",
+      "minion_list": [
+        "VerisiumCometSpawn"
+      ]
+    },
+    {
+      "effect_id": "SummonMistRavenPlayer",
+      "minion_list": [
+        "MistRavenCompanion"
+      ]
+    },
+    {
+      "effect_id": "TriggeredManifestRunePlayer",
+      "minion_list": [
+        "VerisiumManifestation"
+      ]
+    },
+    {
+      "effect_id": "TriggeredSkitteringStoneOnSlamPlayer",
+      "minion_list": [
+        "SkitteringStone"
+      ]
+    },
+    {
+      "effect_id": "TriggeredSkitteringStonePlayer",
+      "minion_list": [
+        "SkitteringStone"
+      ]
+    },
+    {
+      "effect_id": "TriggeredSkitteringStonePlayerTwo",
+      "minion_list": [
+        "SkitteringStone"
+      ]
+    },
+    {
+      "effect_id": "WerewolfPackPlayer",
+      "minion_list": [
+        "WerewolfMinion"
+      ]
+    }
+  ],
   "owned_fields": [
     "ignore_minion_types"
   ],

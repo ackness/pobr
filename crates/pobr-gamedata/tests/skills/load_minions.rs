@@ -110,18 +110,56 @@ fn assert_matches_handwritten(entry: &MinionEntryDef, hand: &MinionDef) {
     assert_eq!(entry.skill_list, hand.skill_list, "{}: skill_list", hand.id);
 }
 
-/// minions.json: 32 entries (vendor Data/Minions.lua in full), ascending by id.
+/// minions.json: 32 legacy entries plus 9 curated 1.0 additions (41 total), ascending by id.
 #[test]
 fn minions_count_and_order() {
     let def = game_data()
         .minions()
         .unwrap()
         .expect("minions.json should be present");
-    assert_eq!(def.minions.len(), 32, "Minions.lua entry count");
+    assert_eq!(def.minions.len(), 41, "minions catalog entry count");
     let ids: Vec<&str> = def.minions.iter().map(|m| m.id.as_str()).collect();
     let mut sorted = ids.clone();
     sorted.sort();
     assert_eq!(ids, sorted, "ascending by id");
+    // Spot-check curated 1.0 player minions projected from facts.
+    let werewolf = find(&def, "WerewolfMinion");
+    assert_eq!(werewolf.name, "Werewolf Companion");
+    assert_eq!(werewolf.life, 1.05);
+    assert_eq!(werewolf.damage, 1.05);
+    assert_eq!(werewolf.attack_time, 1.17);
+    assert_eq!(werewolf.evasion, Some(0.45));
+    assert!(werewolf.base_damage_ignores_attack_speed);
+    assert_eq!(
+        werewolf.skill_list,
+        [
+            "MeleeAtAnimationSpeed",
+            "GSBaronWolfSummonDeathExplodeMinion",
+            "MAASBaronEndgameBasic"
+        ]
+    );
+    let stone = find(&def, "SkitteringStone");
+    assert_eq!(stone.name, "Skittering Stone");
+    assert_eq!(stone.life, 1.5);
+    assert_eq!(stone.armour, Some(0.6));
+    assert_eq!(stone.limit.as_deref(), Some("ActiveSkitteringStoneLimit"));
+    assert_eq!(stone.skill_list, ["MeleeAtAnimationSpeed"]);
+    for id in [
+        "BeetleSwarmMinion",
+        "BloatflyMinion",
+        "FoulEye",
+        "LightlessStalker",
+        "MistRavenCompanion",
+        "VerisiumCometSpawn",
+        "VerisiumManifestation",
+    ] {
+        let entry = find(&def, id);
+        assert!(!entry.name.is_empty(), "{id} should have a display name");
+        assert!(
+            !entry.skill_list.is_empty(),
+            "{id} should project combat skills from facts"
+        );
+    }
 }
 
 /// Value-for-value check of the 4 hand-transcribed constants (a migration invariant).
@@ -247,6 +285,42 @@ fn granted_effect_minions_samples() {
     assert_eq!(manifest.minion_list, ["ManifestWeapon"]);
     assert_eq!(manifest.minion_uses, ["Weapon 1"]);
     assert!(manifest.minion_has_item_set);
+    // Curated 1.0 minion links
+    assert_eq!(find("WerewolfPackPlayer").minion_list, ["WerewolfMinion"]);
+    assert_eq!(
+        find("SummonMistRavenPlayer").minion_list,
+        ["MistRavenCompanion"]
+    );
+    assert_eq!(find("BeetleSwarmPlayer").minion_list, ["BeetleSwarmMinion"]);
+    assert_eq!(
+        find("TriggeredManifestRunePlayer").minion_list,
+        ["VerisiumManifestation"]
+    );
+    assert_eq!(find("SkyfallPlayer").minion_list, ["VerisiumCometSpawn"]);
+    assert_eq!(
+        find("TriggeredSkitteringStonePlayer").minion_list,
+        ["SkitteringStone"]
+    );
+    assert_eq!(
+        find("TriggeredSkitteringStonePlayerTwo").minion_list,
+        ["SkitteringStone"]
+    );
+    assert_eq!(
+        find("TriggeredSkitteringStoneOnSlamPlayer").minion_list,
+        ["SkitteringStone"]
+    );
+    assert_eq!(
+        find("LightlessStalkerPlayer").minion_list,
+        ["LightlessStalker"]
+    );
+    assert_eq!(
+        find("LightlessStalkerEyeSummonPlayer").minion_list,
+        ["FoulEye"]
+    );
+    assert_eq!(
+        find("CovenantOfGhorrPlayer").minion_list,
+        ["BloatflyMinion"]
+    );
     // Summon-family active skills include at least the skeleton/zombie kinds
     assert!(
         def.entries
@@ -290,6 +364,14 @@ fn granted_effects_merge_minion_list() {
         .expect("ManifestWeaponPlayer should be present");
     assert_eq!(manifest.minion_uses, ["Weapon 1"]);
     assert!(manifest.minion_has_item_set);
+    // WerewolfPackPlayer → [WerewolfMinion]
+    assert_eq!(
+        by_id
+            .get("WerewolfPackPlayer")
+            .expect("WerewolfPackPlayer should be present")
+            .minion_list,
+        ["WerewolfMinion"]
+    );
     // A non-summon skill's (e.g. Fireball) minion_list should be empty
     // (backward compatible)
     if let Some(fb) = by_id.get("FireballPlayer") {
