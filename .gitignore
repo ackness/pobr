@@ -62,13 +62,8 @@ __pycache__/
 # `mise run data:check` 确认导入后工作树仍然干净。
 # data/ 只跟踪 CURRENT 与 overlay-common/ 中 PoBR 自有规则（check_data_ownership 守卫）。
 /data/[0-9]*/
-/data/overlay-common/boss_poise_thresholds.json
 /data/overlay-common/buff_definitions.json
 /data/overlay-common/high_precision_mods.json
-/data/overlay-common/item_granted_skills.json
-/data/overlay-common/passive_jewel_slots.json
-/data/overlay-common/totem_varieties.json
-/data/overlay-common/vendor_name_aliases.json
 /web/public/data/
 /web/src/fixtures/*.json
 /web/src/lib/supportDescriptions.zh-CN.json

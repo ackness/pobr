@@ -107,17 +107,16 @@ test.each([
   ['EnergyNeedsAilments', 'Ignite, Shock or Freeze'],
   ['EnergyNeedsCriticalHits', 'critically hit'],
   ['EnergyNeedsBlockChance', 'chance to block'],
-])('Calcs explains the own-rate fallback for %s', (id, hint) => {
+])('Calcs explains the missing energy source for %s', (id, hint) => {
   const breakdown: Breakdown = { ...empty, kind: 'derived', derived: {
-    formula: '0 * EnergyAtOwnRate',
-    inputs: [{ id: 'EnergyAtOwnRate', value: 2 }],
+    formula: '0 * EnergyEventRate',
+    inputs: [{ id: 'EnergyEventRate', value: 0 }],
     context: [{ id, value: 1 }],
   } };
   const html = renderToStaticMarkup(<BreakdownTable breakdown={breakdown} lang="en-US" />);
   expect(html).toContain('class="breakdown-note"');
-  expect(html).toContain('own rate.');
+  expect(html).toContain('Trigger rate is 0');
   expect(html).toContain(hint);
-  expect(html).toContain('Energy source unavailable');
   expect(html).not.toContain(id);
 });
 

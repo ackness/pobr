@@ -476,7 +476,6 @@ version = "0.0.29"
 dependencies = [
  "pobr-calc",
  "pobr-data",
- "pobr-rules",
  "pobr-tree",
  "serde",
  "serde_json",

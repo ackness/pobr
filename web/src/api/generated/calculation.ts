@@ -337,7 +337,8 @@ value: number | null, category: DisplayStatCategory, };
 
 export type EnergyTriggerTerms = { maximum_energy: number, energy_per_trigger: number, source: string | null,
 /**
- * No event source is available, so the payload retains its own use rate.
+ * Legacy compatibility flag, always `false`: missing sources report 0
+ * trigger rate and 0 DPS rather than fabricating the spell's own rate.
  */
 at_own_rate: boolean,
 /**

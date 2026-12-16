@@ -38,20 +38,19 @@
 
 | 顺序 | 输入（现状） | 对计算的影响 | 归属与退出 |
 | --- | --- | --- | --- |
-| 1 | `overlay/mod_parser_rules.json`、`generated/special_vendor.json`、`overlay/special_mods.json`（冻结） | 所有构筑的每一行词条 | PoBR：改为自有 Rust parser／special 规则；新的解析能力已只写进 Rust 规则 |
+| 1 | `overlay/mod_parser_rules.json`、`generated/special_vendor.json`（冻结） | 所有构筑的每一行词条 | PoBR：改为自有 Rust parser／special 规则；原版本层 15 条 `overlay/special_mods.json` 已并入 `rules/common/special_mods.json`，新的解析能力已只写进 Rust 规则 |
 | 2 | `overlay/skill_stat_map.json`（重放） | 所有技能的 stat→modifier 解释 | PoBR：并入 `crates/pobr-rules/src/rules/skill_stats.rs`（以游戏 stat id 为键，先于抽取映射查询） |
 | 3 | `overlay/config_options.json`（冻结） | 配置项对应的条件与数值；`if*`／`tooltip` 只决定界面可见性 | PoBR：改为自有 config 语义；项目自有的十份配置选项（`crates/pobr-gamedata/src/domains/config_options/`，含 `poe_1_0.json`）已编译进 `pobr-gamedata` |
-| 4 | `base/base_player_mods.json`、`base/enemy_presets.json`（冻结，由 PoB2 常量迁移） | 每个构筑的玩家基线与敌人预设 | PoBR：移入自有规则与模拟预设；数值部分可由 RePoE 从客户端常量生成 |
+| 4 | `base/enemy_presets.json`（冻结，由 PoB2 常量迁移） | 敌人预设 | PoBR：移入自有模拟预设；数值部分可由 RePoE 从客户端常量生成（原 `base/base_player_mods.json` 无生产消费者已移除） |
 | 5 | `overlay-common/buff_definitions.json`、`overlay/curse_priority.json`（冻结） | 光环、buff 与诅咒的生效和选择 | PoBR：自有 Rust buff 规则，或由 RePoE 生成客户端 `BuffDefinitions` 事实；诅咒优先级同理 |
 | 6 | `overlay/mod_scalability.json`、`overlay-common/high_precision_mods.json`（冻结） | 词条随效果倍率缩放与数值精度 | 缩放：RePoE 从客户端 Mods／Stats 生成；精度：PoBR 自有规则 |
 | 7 | `base/weapon_types.json`（冻结，逐行迁自 PoB2） | 攻击技能的武器类型参数 | RePoE：从客户端 `WeaponTypes`／`ItemClasses` 生成 |
-| 8 | `overlay/trigger_configs.json`、`overlay/mirage_configs.json`（冻结）；`overlay/stat_set_labels.json` 与分支 codec、`overlay/skill_overrides.json` 未迁移的 prepared 解释、`overlay/gem_effects.json` 的历史显示顺序与 owner 兼容（重放） | 触发、幻影与分支选择相关的技能 | 触发与幻影：PoBR 自有规则。构筑码兼容需要的 PoB 编号保留为历史 codec；其余解释改由 RePoE 原生事实 |
+| 8 | `overlay/trigger_configs.json`（冻结）；`overlay/stat_set_labels.json` 与分支 codec、`overlay/skill_overrides.json` 未迁移的 prepared 解释、`overlay/gem_effects.json` 的历史显示顺序与 owner 兼容（重放） | 触发与分支选择相关的技能 | 触发：PoBR 自有规则（原 `overlay/mirage_configs.json` 无生产消费者已移除）。构筑码兼容需要的 PoB 编号保留为历史 codec；其余解释改由 RePoE 原生事实 |
 | 9 | `overlay/minions.json`、`overlay/spectres.json` 的目录成员、effect→variety aliases、限制与装备关系（重放） | 召唤生物与灵体的选择 | RePoE：需要独立依据；目录身份不能仅由 monster hash 反推，actor 数值已迁源 |
 | 10 | `overlay/uniques.json`（冻结） | 传奇的词缀归属、roll 与变体；导入的物品原文不经它 | RePoE：保留兼容模板，实际刷新时按[已登记兼容来源](data-architecture.md#已登记兼容来源)处理；客户端只验证可证连接，完整 `unique_relations.json` 采用另议 |
 | 11 | `overlay/passive_jewels.json`（冻结）；`base/jewel_radii.json` 的数值（重放） | 珠宝与范围珠宝 | RePoE：从客户端天赋与珠宝事实生成 |
 | 12 | 版本 overlay 的 `base/unarmed_data.json`、`overlay/catalysts.json`、`overlay/item_granted_skills.json`、`overlay/passive_jewel_slots.json`（冻结：已有 producer，缺固定输入） | 无：producer 重放的值与当前文件一致 | RePoE：把所需输入（player-context 归档或选表补充）发布为输入包 Release（`inputs/<patch>-<n>`）并声明对应 job |
-| 13 | `overlay/trade_catalog.json`、`overlay/trade_stat_map.json`（冻结） | 无：只用于交易与打造界面 | RePoE：从客户端 Mods／BaseItemTypes 与固定的交易站 stats 来源生成 |
-| 14 | `overlay-common/` 的 `boss_poise_thresholds.json`、`item_granted_skills.json`、`passive_jewel_slots.json`、`totem_varieties.json`、`vendor_name_aliases.json`（冻结） | 无：版本 overlay 优先；别名表没有读取方 | PoBR 不再为这些域读取 `overlay-common/` 后，由 RePoE 从包中移除 |
+| 13 | `overlay/trade_catalog.json`（冻结） | 无：只用于交易与打造界面 | RePoE／`pobr-pack`：从客户端 Mods／BaseItemTypes 与 crafting 事实生成（原 `overlay/trade_stat_map.json` 无生产消费者已移除） |
 
 不在清单里的输入：`data/overlay-common/local_mods.json` 与 `special_mods.json` 是 PoBR 入库的自有规则（v3 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，并与 `rules/common/` 同名文件保持逐字节一致），
 包含项目维护的兼容规则及独立游戏规则，不能统称为 PoB2 语义；`overlay/stat_id_map.json` 是从描述与现有 parser 派生的本地维护资料，
@@ -71,7 +70,7 @@ PoBR 不从 vendor 生成或刷新上述文件，修改属于 owner 仓库；缺
 
 ### 首领累积门槛
 
-首领 poise 使用当前游戏表，不用 vendor 预设。0.5.5.4.2 的 Xesht（`MonsterVarieties` 行 1946）`PoiseThreshold = 1700`，即 17 倍；钉定 PoB2 的 838% MORE 是 9.38 倍。`overlay-common/boss_poise_thresholds.json` 保留行与导出 hash。地图首领众数 313 与旧 213% MORE 一致。worked Shaman Spark `5dcf9ecdd375` 的 `HeavyStunBuildupAvg` 为 3.627930% 对 6.578395%，主比例为 `17/9.38 = 1.812367`，余下命中／取整差约 0.05%。Pinnacle/Uber 都用代表性的 Xesht，当前导出无独立 Uber variety；不能说所有首领都相同。该门槛也影响 Freeze/Electrocute，且与独特稀有度 6 倍分开。
+首领 poise 使用当前游戏表，不用 vendor 预设。0.5.5.4.2 的 Xesht（`MonsterVarieties` 行 1946）`PoiseThreshold = 1700`，即 17 倍；钉定 PoB2 的 838% MORE 是 9.38 倍。版本层 `overlay/boss_poise_thresholds.json` 保留行与导出 hash。地图首领众数 313 与旧 213% MORE 一致。worked Shaman Spark `5dcf9ecdd375` 的 `HeavyStunBuildupAvg` 为 3.627930% 对 6.578395%，主比例为 `17/9.38 = 1.812367`，余下命中／取整差约 0.05%。Pinnacle/Uber 都用代表性的 Xesht，当前导出无独立 Uber variety；不能说所有首领都相同。该门槛也影响 Freeze/Electrocute，且与独特稀有度 6 倍分开。
 
 ### 偷取
 
@@ -121,7 +120,7 @@ Bonestorm（“Channel to conjure a swarm of bone spikes in the air, then releas
 
 ### 不保留精魂的物品授予
 
-Lament / Portent / Absent Amulet 授予的技能不保留精魂（`ItemInherentSkills.IsWeapon` 按固定[社区解释政策](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/policies/item-grants/0.5.5.5-community-semantics-policy.json)映射为 `NoReservation`，官方字段语义未独立认证；三个基底列在 `overlay/item_granted_skills.json`／`overlay-common/item_granted_skills.json`）。PoB2 导入角色时把这个技能再列成一个普通宝石组并按宝石保留 30 / 60 / 100 精魂，所以这类构筑码自带的 `SpiritUnreserved` 常为负数，而游戏里保留量不可能超过精魂总量。
+Lament / Portent / Absent Amulet 授予的技能不保留精魂（`ItemInherentSkills.IsWeapon` 按固定[社区解释政策](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/policies/item-grants/0.5.5.5-community-semantics-policy.json)映射为 `NoReservation`，官方字段语义未独立认证；三个基底列在 `overlay/item_granted_skills.json`）。PoB2 导入角色时把这个技能再列成一个普通宝石组并按宝石保留 30 / 60 / 100 精魂，所以这类构筑码自带的 `SpiritUnreserved` 常为负数，而游戏里保留量不可能超过精魂总量。
 
 PoBR 把“排在组首、等级与授予等级相同、无品质、未腐化”的那个普通组认作被授予的技能本身，不计保留，也按授予技能的需求降级（见[授予技能](mechanics/items.md#宝石等级品质与授予技能)）；其余同名宝石照常保留（`calc_orchestrator/granted_skills.rs`）。其他物品授予、需要保留精魂的技能也是这样认出的同一个技能，只保留一次；PoB2 的物品组和宝石组各保留一次（tuned 组 Gemling Legionnaire Frostbolt 与 Oracle Grim Pillars 胸甲授予的 Blink：PoB2 120，PoBR 60）。
 

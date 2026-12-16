@@ -67,7 +67,7 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
   例如 Coming Calamity 授予的版本不会挤掉普通 Herald of Ice。同名仍有歧义时
   （如各武器的默认攻击），导入器报告 `Unknown or ambiguous gem`。
 - `PassiveJewel_<n>` 的 `n` 是游戏 `PassiveJewelSlots` 表的行号，不是插槽顺序或节点号。
-  该行经 `Slot` 指向天赋节点；映射优先读取活动版本 `overlay/passive_jewel_slots.json`（缺失时回退 `rules/common/passive_jewel_slots.json` 经 `data:prepare` 安装的 `data/overlay-common/passive_jewel_slots.json`）。
+  该行经 `Slot` 指向天赋节点；映射读取活动版本 `overlay/passive_jewel_slots.json`。
   找不到有效插槽时报告问题，不放入该珠宝。
 - 单件装备、备用武器或珠宝缺少基底类型或生成的物品文本无法解析时，导入器跳过该件并在 `import_warnings`
   （`kind: "skipped_item"`）与 `[import]` 笔记中记录栏位和原因，其余可导入装备、天赋、技能与提示继续保留。

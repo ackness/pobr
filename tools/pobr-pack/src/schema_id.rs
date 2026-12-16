@@ -67,9 +67,6 @@ pub(crate) const CHARACTER_CONSTANTS: SchemaId = SchemaId {
 pub(crate) const JEWEL_RADII: SchemaId = SchemaId {
     id: "jewel_radii/v1",
 };
-pub(crate) const NON_DAMAGING_AILMENTS: SchemaId = SchemaId {
-    id: "non_damaging_ailments/v1",
-};
 /// The member `base/passive_tree.json` (a `PassiveNodeDef` array). The
 /// passive-tree domain reuses its ID ([`PASSIVE_TREE_DOMAIN`]).
 pub(crate) const PASSIVE_TREE: SchemaId = SchemaId {

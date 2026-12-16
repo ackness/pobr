@@ -1118,25 +1118,21 @@ impl SessionDetailExt for CalculationSession {
             return Some(pobr_calc::calc::utility::derived(terms));
         }
         if let Some(terms) = &self.output().energy_trigger {
-            if terms.at_own_rate && matches!(stat, "SkillTriggerRate" | "TriggerRateCap") {
-                return Some(DerivedDetail {
-                    // No trigger rate was resolved; DPS uses the payload's own rate.
-                    formula: "0 * EnergyAtOwnRate".into(),
-                    inputs: vec![(
-                        "EnergyAtOwnRate".into(),
-                        self.output().effective_action_rate,
-                    )],
-                    context: terms
-                        .missing_source
-                        .map_or_default(|reason| vec![(reason.into(), 1.0)]),
-                });
-            }
             if stat == "SkillTriggerRate" {
                 let formula = if terms.events_per_trigger > 0.0 {
                     "round(min(EnergyEventRate / EventsPerTrigger, TriggerRateCap), 9)"
                 } else {
                     "0 * EnergyEventRate"
                 };
+                let mut context = vec![
+                    ("MaximumEnergy".into(), terms.maximum_energy),
+                    ("EnergyPerTrigger".into(), terms.energy_per_trigger),
+                    ("EnergyPerEvent".into(), terms.energy_per_event),
+                    ("EnergyRefundHalfChance".into(), terms.refund_half_chance),
+                ];
+                if let Some(reason) = terms.missing_source {
+                    context.push((reason.into(), 1.0));
+                }
                 return Some(DerivedDetail {
                     formula: formula.into(),
                     inputs: vec![
@@ -1144,19 +1140,16 @@ impl SessionDetailExt for CalculationSession {
                         ("EventsPerTrigger".into(), terms.events_per_trigger),
                         ("TriggerRateCap".into(), terms.trigger_rate_cap),
                     ],
-                    context: vec![
-                        ("MaximumEnergy".into(), terms.maximum_energy),
-                        ("EnergyPerTrigger".into(), terms.energy_per_trigger),
-                        ("EnergyPerEvent".into(), terms.energy_per_event),
-                        ("EnergyRefundHalfChance".into(), terms.refund_half_chance),
-                    ],
+                    context,
                 });
             }
             if stat == "TriggerRateCap" {
                 return Some(DerivedDetail {
                     formula: "EnergyTriggerRateCap".into(),
                     inputs: vec![("EnergyTriggerRateCap".into(), terms.trigger_rate_cap)],
-                    context: vec![],
+                    context: terms
+                        .missing_source
+                        .map_or_default(|reason| vec![(reason.into(), 1.0)]),
                 });
             }
         }
