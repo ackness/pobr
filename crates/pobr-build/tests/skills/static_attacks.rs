@@ -59,6 +59,50 @@ fn run(build: &Build, lines: &[&str]) -> CompletedCalculationSession {
 }
 
 #[test]
+fn leave_no_trace_distinguishes_detonator_area_from_detonated_damage() {
+    // Leave No Trace (52001) and Detonator Area (30803). The Gas Arrow
+    // description assigns only the cloud explosion to a Detonator.
+    for (skill, weapon, set, gains_type, detonated) in [
+        ("GasArrowPlayer", "Crude Bow", 1, true, false),
+        ("GasArrowPlayer", "Crude Bow", 2, true, false),
+        ("GasArrowPlayer", "Crude Bow", 3, true, true),
+        // A timed explosion that already has the Detonator type.
+        (
+            "ExplosiveGrenadePlayer",
+            "Makeshift Crossbow",
+            1,
+            false,
+            false,
+        ),
+        ("IceShotPlayer", "Crude Bow", 1, false, false),
+        ("FlamewalkerPlayer", "Crude Bow", 1, false, false),
+        ("RapidAssaultPlayer", "Hardwood Spear", 3, false, true),
+    ] {
+        let b = build(skill, weapon, set).with_main_socket_group(1);
+        let base = run(&with_nodes(b.clone(), "30803"), &[]);
+        let active = run(&with_nodes(b, "30803,52001"), &[]);
+        assert!(
+            active.unsupported_modifier_texts().is_empty(),
+            "{skill}: {:?}",
+            active.unsupported_modifier_texts()
+        );
+        let area = active.output().aoe_area_mod - base.output().aoe_area_mod;
+        let expected = if gains_type { 0.1 } else { 0.0 };
+        assert!((area - expected).abs() < 1e-9, "{skill} {set}: {area}");
+        let old = base.output().average_damage;
+        if detonated {
+            assert!(old > 0.0, "{skill}");
+            assert!(
+                (active.output().average_damage / old - 1.2).abs() < 1e-6,
+                "{skill}"
+            );
+        } else {
+            assert_eq!(active.output().average_damage, old, "{skill} {set}");
+        }
+    }
+}
+
+#[test]
 fn consumed_heat_applies_native_bonuses_and_danger_close_to_the_selected_use() {
     use pobr_data::source::SourceKind;
 

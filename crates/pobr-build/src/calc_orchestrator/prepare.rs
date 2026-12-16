@@ -335,6 +335,27 @@ pub(super) fn stage_build_cfg(
     if disabled {
         cfg = cfg.with_condition("ComboReceiverDisabled", true);
     }
+    if let Some((_, _, id)) = &main.main_skill
+        && let Some(set) = data.select_stat_set(id, main.main_stat_set_index)
+    {
+        // Game descriptions for the gas clouds and Rapid Assault name a
+        // Detonator as the cause of these explosions. A fuse, a projectile
+        // impact or an explosion with multiple possible causes is insufficient.
+        if matches!(
+            set.set_id.as_str(),
+            "GasArrowGasExplosionPlayer"
+                | "AcidicConcoctionCloudExplosionPlayer"
+                | "CorpseCloudExplosionPlayer"
+                | "CorpsewadeCorpseCloudExplosionPlayer"
+                | "PestilentVolleyGasExplosionPlayer"
+                | "PoisonTrapGasExplosionPlayer"
+                | "ReleaseToxinsGasExplosionPlayer"
+                | "ToxicGrenadeCloudExplosionPlayer"
+                | "RapidAssaultDetonation"
+        ) {
+            cfg = cfg.with_condition("DetonatedByDetonator", true);
+        }
+    }
     // The DAT marks skills that can be used from Ready Stance as ReadiedSkill.
     // A triggered or delegated action is not the player's configured use.
     if cfg.condition("UsedFromReadyStance")

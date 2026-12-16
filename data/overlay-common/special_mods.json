@@ -78,6 +78,35 @@
       "examples": ["Defend with 150% of Armour against Hits from Enemies that are further than 6m away"]
     },
     {
+      "id": "non_persistent_area_fire_skills_are_detonators",
+      "pattern": "^non-persistent area fire skills are detonators$",
+      "mods": [{
+        "name": "SkillIsDetonator", "type": "FLAG", "value": true,
+        "tags": [
+          {"type": "SkillType", "skillType": "Area"},
+          {"type": "SkillType", "skillType": "Fire"},
+          {"type": "SkillType", "skillType": "Persistent", "neg": true}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Leave No Trace (52001), non_persistent_area_fire_skills_are_detonators",
+      "source_note": "Adds the Detonator skill type for scoped modifiers such as Detonator Area (30803).",
+      "examples": ["Non-[Persistent] Area [Fire] Skills are [Detonator|Detonators]"]
+    },
+    {
+      "id": "damage_if_detonated_by_detonator",
+      "pattern": "^skills detonated by detonators deal (\\d+)% more damage$",
+      "mods": [{"name": "Damage", "type": "MORE", "value": "$1", "tags": [{"type": "Condition", "var": "DetonatedByDetonator"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Leave No Trace (52001), ascendancy_infiltrator_damage_+%_final_if_detonated_by_detonator",
+      "source_note": "Only applies to selected forms whose skill description specifies Detonator-triggered damage. No explosion rate is inferred.",
+      "examples": ["Skills detonated by [Detonator|Detonators] deal 20% more Damage"]
+    },
+    {
       "id": "empowered_attacks_impale",
       "pattern": "^hits with empowered attacks impale$",
       "mods": [{"name": "ImpalesOnHit", "type": "BASE", "value": 1, "flags": ["Attack", "Hit"], "tags": [{"type": "Condition", "var": "Empowered"}]}],
