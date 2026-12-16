@@ -54,13 +54,6 @@ impl LosslessValue {
         }
     }
 
-    pub(crate) fn as_array(&self) -> Option<&[LosslessValue]> {
-        match self {
-            Self::Array(items) => Some(items),
-            _ => None,
-        }
-    }
-
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(s) => Some(s.as_str()),

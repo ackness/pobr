@@ -2578,12 +2578,17 @@ class ConfigCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             (directory / "base").mkdir()
+            (directory / "overlay").mkdir()
             (directory / "base/granted_effects.json").write_text(json.dumps([
                 {"id": "ArcPlayer", "displayed_name": "Arc"}]))
             (directory / "base/base_items.json").write_text(json.dumps([
                 {"name": "Fresh Clip I", "item_class": "Support Skill Gem"}]))
             (directory / "base/stats.json").write_text(json.dumps([
                 {"id": "legacy_trauma_damage_per_stack"}, {"id": "shock_effect_+%"}]))
+            (directory / "base/mods.json").write_text("[]")
+            (directory / "base/passive_tree.json").write_text("[]")
+            (directory / "overlay/uniques.json").write_text("{}")
+            (directory / "overlay/stat_descriptions.json").write_text("{}")
             game = self.coverage.config_relevance.GameEvidence(directory)
             def option(var, visibility):
                 return {"var": var, "section": "Test", "visibility": visibility,
