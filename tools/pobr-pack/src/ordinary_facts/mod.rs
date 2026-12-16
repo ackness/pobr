@@ -40,21 +40,14 @@ pub(crate) use stat_descriptions::{
 #[derive(Debug, Clone)]
 pub(crate) struct CodecArgs {
     pub source: PathBuf,
-    pub source_sha256: String,
     pub policy: PathBuf,
-    pub policy_sha256: String,
 }
 
 impl CodecArgs {
     pub(crate) fn from_paths(source: PathBuf, policy: PathBuf) -> Result<Self, String> {
-        let source_sha256 = sha256_hex(&read_regular(&source)?);
-        let policy_sha256 = sha256_hex(&read_regular(&policy)?);
-        Ok(Self {
-            source,
-            source_sha256,
-            policy,
-            policy_sha256,
-        })
+        let _ = read_regular(&source)?;
+        let _ = read_regular(&policy)?;
+        Ok(Self { source, policy })
     }
 }
 
@@ -131,27 +124,48 @@ pub(crate) fn run_stats_mods(facts: &mut VerifiedFacts) -> Result<DomainOutput, 
 
 pub(crate) fn run_base_items(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
     inheritance: Option<&BranchCodecArgs>,
-) -> Result<DomainOutput, String> {
+) -> Result<(DomainOutput, Vec<pobr_data::catalog::BaseItemDef>, bool), String> {
     facts.ensure_tables(&base_items::TABLES)?;
     let mut converted = base_items::convert(facts)?;
     let inherited = inheritance
         .map(|args| base_items::inheritance::convert(facts, &mut converted.bases, args))
         .transpose()?;
-    let compat = base_items::compatibility::convert_with_inheritance(
-        facts,
-        &converted.bases,
-        codec,
-        inherited.as_ref(),
-    )?;
-    let mut files = BTreeMap::from([(
+    let files = BTreeMap::from([(
         "base/base_items.json".into(),
         pretty_bytes(&converted.bases)?,
     )]);
-    for (name, bytes) in compat.overlay {
-        files.insert(format!("overlay/{name}"), bytes);
-    }
+    Ok((
+        DomainOutput {
+            files,
+            issue_count: 0,
+            issue_kinds: BTreeSet::new(),
+        },
+        converted.bases,
+        inherited.is_some(),
+    ))
+}
+
+pub(crate) fn run_base_item_overrides(
+    facts: &mut VerifiedFacts,
+    bases: &[pobr_data::catalog::BaseItemDef],
+    has_inheritance: bool,
+    descriptions: &VerifiedDescriptions,
+    policy_path: &Path,
+) -> Result<DomainOutput, String> {
+    facts.ensure_tables(&base_items::compatibility::OVERRIDE_TABLES)?;
+    let compat = base_items::compatibility::convert(
+        facts,
+        bases,
+        has_inheritance,
+        descriptions,
+        policy_path,
+    )?;
+    let files = compat
+        .overlay
+        .into_iter()
+        .map(|(name, bytes)| (format!("overlay/{name}"), bytes))
+        .collect();
     Ok(DomainOutput {
         files,
         issue_count: 0,
@@ -475,13 +489,13 @@ pub(crate) fn run_passive_tree(
 
 pub(crate) fn run_socketables(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
+    policy_path: &Path,
     descriptions: &Path,
     mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&socketables::TABLES)?;
     let mut coverage = Coverage::new(mode, "socketables");
-    let mut converted = socketables::convert(facts, codec, descriptions, &mut coverage)?;
+    let mut converted = socketables::convert(facts, policy_path, descriptions, &mut coverage)?;
     let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
@@ -497,12 +511,12 @@ pub(crate) fn run_socketables(
 
 pub(crate) fn run_stat_descriptions(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
+    policy_path: &Path,
     descriptions: &VerifiedDescriptions,
     supplement: Option<&reader::selected::Input>,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&stat_descriptions::TABLES)?;
-    let converted = stat_descriptions::convert(facts, codec, descriptions, supplement)?;
+    let converted = stat_descriptions::convert(facts, policy_path, descriptions, supplement)?;
     let files = BTreeMap::from([("overlay/stat_descriptions.json".into(), converted.bytes)]);
     Ok(DomainOutput {
         files,

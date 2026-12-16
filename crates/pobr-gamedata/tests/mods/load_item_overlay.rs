@@ -77,6 +77,59 @@ fn catalysts_thirteen_entries() {
     assert_eq!(def.catalysts[12].descriptor, "Minion");
 }
 
+/// Facts-projected `overlay/base_item_overrides.json` carries all 13 PoE2 charm
+/// buffs (including 1.0 Cleansing Charm) plus class-derived socket limits and
+/// subtypes without legacy numeric/tag overrides.
+#[test]
+fn base_item_overrides_project_charms_and_sockets() {
+    let def = game_data()
+        .base_item_overrides()
+        .unwrap()
+        .expect("base_item_overrides.json should be present");
+    let find = |name: &str| {
+        def.overrides
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("base_item_override {name:?} missing"))
+    };
+    let charm_count = def
+        .overrides
+        .iter()
+        .filter(|e| e.charm_buff.is_some())
+        .count();
+    assert_eq!(charm_count, 13, "expected all 13 UtilityFlask charms");
+    assert_eq!(
+        find("Ruby Charm").charm_buff.as_deref(),
+        Some(&["+25% to Fire Resistance".to_string()][..])
+    );
+    assert_eq!(
+        find("Amethyst Charm").charm_buff.as_deref(),
+        Some(&["+18% to Chaos Resistance".to_string()][..])
+    );
+    assert_eq!(
+        find("Thawing Charm").charm_buff.as_deref(),
+        Some(&["Immune to Freeze".to_string()][..])
+    );
+    assert_eq!(
+        find("Silver Charm").charm_buff.as_deref(),
+        Some(&["Your speed is unaffected by Slows".to_string()][..])
+    );
+    assert_eq!(
+        find("Cleansing Charm").charm_buff.as_deref(),
+        Some(&["Immune to Curses".to_string()][..])
+    );
+    // Legacy numeric/tag overrides are owned by base/base_items.json.
+    assert!(def.overrides.iter().all(|e| {
+        e.block_chance.is_none()
+            && e.spirit.is_none()
+            && e.reload_time_ms.is_none()
+            && e.tags.is_none()
+            && e.req_str.is_none()
+            && e.req_dex.is_none()
+            && e.req_int.is_none()
+    }));
+}
+
 /// Rune spot checks against PoB2 ce566eac (0.5.5): the rank field was
 /// removed, and nested bonded bonuses retain their conditional raw syntax.
 #[test]
@@ -111,8 +164,31 @@ fn runes_samples() {
         ]
     );
     // Target-rendered CSD keeps packet/line order, not vendor display ordinals.
-    // Whole-entry compatibility may still retain its separately pinned order.
     assert!(weapon.stat_order.is_empty());
+    // All socketables (including Fox Idol, Idol of Silk, Serle's Triumph, and
+    // the ASCII import alias) are projected directly from facts + CSD.
+    let fox = find("Fox Idol");
+    assert_eq!(
+        fox.slots["body armour"].lines,
+        [
+            "Other Idols socketed in this item gain the benefits of their Bonded modifiers",
+            "Bonded: +5% to Quality of all Skills",
+        ]
+    );
+    assert!(fox.slots["body armour"].rank.is_empty());
+    assert!(fox.slots["body armour"].stat_order.is_empty());
+    let silk = find("Idol of Silk");
+    assert_eq!(
+        silk.slots["buckler"].lines,
+        ["Bonded: 30% increased Parry Range"]
+    );
+    assert!(silk.slots["buckler"].rank.is_empty());
+    let serle = find("Serle's Triumph");
+    assert_eq!(serle.slots["armour"].lines, ["+1 Suffix Modifier allowed"]);
+    assert!(serle.slots["armour"].rank.is_empty());
+    let alias = find("Legacy of Mjolner");
+    let canonical = find("Legacy of Mjölner");
+    assert_eq!(alias.slots, canonical.slots);
 }
 
 /// uniques: two layers — The Anvil's (Data/Uniques/amulet.lua:5-15) raw
