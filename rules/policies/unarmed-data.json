@@ -1,0 +1,15 @@
+{
+  "legacy_only": [
+    {
+      "attack_rate": 1.65,
+      "class_id": 0,
+      "class_name": "Scion",
+      "crit_chance": 0.05,
+      "physical_max": 6.0,
+      "physical_min": 2.0,
+      "weapon_type": "None"
+    }
+  ],
+  "schema": "pobr-ordinary-unarmed-policy/v1",
+  "statement": "Target Characters rows supply class_id, class_name, physical damage bounds, and attack_rate (1000 / WeaponSpeed), paired with Metadata/Characters/Character.ot plain Stats unarmed_base_critical_strike_chance divided by 10000. Legacy-only Scion remains an explicit historical PoB import fallback appended after target classes."
+}

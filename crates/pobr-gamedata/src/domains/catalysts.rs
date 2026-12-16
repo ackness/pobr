@@ -1,11 +1,10 @@
 //! `overlay/catalysts.json` loader — the catalyst quality-tag matching
-//! table (PoB2-derived compatibility data from vendor `Classes/Item.lua`'s
-//! three local table literals, imported from the RePoE owner package;
-//! schema in [`pobr_data::catalog::item_overlay`]).
+//! table, projected by `tools/pobr-pack` from target `AlternateQualityTypes`,
+//! `ModEffectStats`, `BaseItemTypes`, and `Tags` with the PoB XML ordinal
+//! policy in `rules/policies/catalysts.json` (schema in
+//! [`pobr_data::catalog::item_overlay`]).
 //!
-//! Consumer (equivalent to `getCatalystScalar`: a catalystTags ∩ mod tags
-//! match grants `(100+quality)/100`) injects it via RuleSet `ItemRules`,
-//! zero wiring here.
+//! Consumed by item/catalyst tier display (`pobr-build::api::catalog`).
 
 use pobr_data::catalog::item_overlay::CatalystsDef;
 

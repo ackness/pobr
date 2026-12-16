@@ -21,6 +21,7 @@
 - `base/skill_gems.json` 的效果链接、宝石标签来自 `GemEffects` / `GemTags`；各宝石等级所需角色等级来自 `ItemExperiencePerLevel`。品质另由 `overlay/gem_quality_stats.json` 提供。
 - 技能类型名表来自 `base/active_skill_types.json`（`ActiveSkillType` 行序，PoB2 `SkillType.<Id>` = 行号 + 1），引擎不再内嵌副本；基础最大怒气来自 `base/game_constants.json` 的 `base_maximum_rage`。珠宝范围读数据包的 `base/jewel_radii.json`，但数值仍转录自 PoB2（见下表）。引擎仍保留的表及理由见 `crates/pobr-data/tests/no_embedded_data.rs`。
 - `base/monster_resistances.json` 连接 `MonsterVarieties → MonsterTypes → MonsterResistances`，取普通稀有度的 `Fire1/Cold1/Lightning1/Chaos1`，合并链接并保留负弱点，供召唤生物基础抗性使用。
+- `overlay/catalysts.json` 与 `base/unarmed_data.json` 由 `tools/pobr-pack` 直接从客户端事实生成：前者连接 `AlternateQualityTypes`、`ModEffectStats`、`BaseItemTypes` 与 `Tags`（仅在 `rules/policies/catalysts.json` 保留历史 PoB XML 序号 1..13，并交叉校验 `ItemClass=Jewel` 的 Refined 催化剂），后者连接 `Characters` 与 `Metadata/Characters/Character.ot` 的 `unarmed_base_critical_strike_chance`（仅在 `rules/policies/unarmed-data.json` 保留历史 `Scion` 导入回退），已退出 `rules/engine/` 0.5.5.5 冻结快照。
 - `item_granted_skills.json`、`boss_poise_thresholds.json` 和 `totem_varieties.json` 的版本 overlay 已有目标事实 producer；PoBR 保留筛选和解释责任。授予技能只迁可证字段，`ItemInherentSkills.IsWeapon` 按固定社区政策解释为 NoReservation，字段命名与官方语义未独立认证；Boss 选择仍是显式模型（[授予技能契约](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/docs/ordinary-item-grants.md)）。
 - `overlay/mod_scalability.json` 由 `tools/pobr-pack` 直接从 `Stats.IsScalable` 与 `stat_descriptions.csd` 投影生成（用于催化剂词条反推与 tier 展示），已退出 `compat_seed` 冻结透传。
 
@@ -50,7 +51,7 @@
 | 9 | `overlay/minions.json`、`overlay/spectres.json` 的目录成员、effect→variety aliases、限制与装备关系（重放） | 召唤生物与灵体的选择 | RePoE：需要独立依据；目录身份不能仅由 monster hash 反推，actor 数值已迁源 |
 | 10 | `overlay/uniques.json`（冻结） | 传奇的词缀归属、roll 与变体；导入的物品原文不经它 | RePoE：保留兼容模板，实际刷新时按[已登记兼容来源](data-architecture.md#已登记兼容来源)处理；客户端只验证可证连接，完整 `unique_relations.json` 采用另议 |
 | 11 | `overlay/passive_jewels.json`（冻结）；`base/jewel_radii.json` 的数值（重放） | 珠宝与范围珠宝 | RePoE：从客户端天赋与珠宝事实生成 |
-| 12 | 版本 overlay 的 `base/unarmed_data.json`、`overlay/catalysts.json`、`overlay/item_granted_skills.json`、`overlay/passive_jewel_slots.json`（冻结：已有 producer，缺固定输入） | 无：producer 重放的值与当前文件一致 | RePoE：把所需输入（player-context 归档或选表补充）发布为输入包 Release（`inputs/<patch>-<n>`）并声明对应 job |
+| 12 | 版本 overlay 的 `overlay/item_granted_skills.json`、`overlay/passive_jewel_slots.json`（冻结：0.5.5.5 快照，待迁入 `pobr-pack` 原生投影；原 `base/unarmed_data.json` 与 `overlay/catalysts.json` 已由 `tools/pobr-pack` 改从客户端 `Characters`/`Character.ot` 与 `AlternateQualityTypes`/`ModEffectStats` 生成并退出冻结） | 无：已迁出两项与原 0.5.5.5 输出数值一致 | `pobr-pack`：将 `item_granted_skills`（`ItemInherentSkills` + `ModGrantedSkills` + `Mods.GrantedEffectsPerLevel`）与 `passive_jewel_slots`（`PassiveJewelSlots`）接入原生投影 |
 | 13 | `overlay/trade_catalog.json`（冻结） | 无：只用于交易与打造界面 | RePoE／`pobr-pack`：从客户端 Mods／BaseItemTypes 与 crafting 事实生成（原 `overlay/trade_stat_map.json` 无生产消费者已移除） |
 
 不在清单里的输入：`data/overlay-common/local_mods.json` 与 `special_mods.json` 是 PoBR 入库的自有规则（v3 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，并与 `rules/common/` 同名文件保持逐字节一致），
