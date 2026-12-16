@@ -248,6 +248,15 @@ pub fn damage_shift_table(db: &ModDb, cfg: &CalcConfig) -> [[f64; 5]; 5] {
 /// - Elemental types additionally add `ArmourAppliesToElementalDamageTaken`
 ///   (independently gated by the `ArmourDoesNotApplyToElementalDamageTaken` flag).
 pub fn armour_applies_pct(db: &ModDb, cfg: &CalcConfig, dtype: DamageType) -> f64 {
+    armour_applies_pct_for_inputs(db, cfg, None, dtype)
+}
+
+fn armour_applies_pct_for_inputs(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    inputs: Option<&MitigationInputs>,
+    dtype: DamageType,
+) -> f64 {
     let names = &TAKEN_TYPE_NAMES[dtype as usize];
     let mut pct = if db.flag(cfg, names.armour_does_not_apply) {
         0.0
@@ -262,6 +271,20 @@ pub fn armour_applies_pct(db: &ModDb, cfg: &CalcConfig, dtype: DamageType) -> f6
     };
     if dtype.is_elemental() && !db.flag(cfg, "ArmourDoesNotApplyToElementalDamageTaken") {
         pct += db.sum_by_name(ModType::Base, cfg, &["ArmourAppliesToElementalDamageTaken"]);
+        if let Some(inputs) = inputs {
+            let below_50 = [DamageType::Fire, DamageType::Cold, DamageType::Lightning]
+                .into_iter()
+                .filter(|&elem| inputs.resist_pct[elem as usize] < 50.0)
+                .count() as f64;
+            let per_res = db.sum_by_name(
+                ModType::Base,
+                cfg,
+                &["ArmourAppliesToElementalDamageTakenPerResBelow50"],
+            );
+            if below_50 > 0.0 && per_res != 0.0 {
+                pct += below_50 * per_res;
+            }
+        }
     }
     pct
 }
@@ -327,7 +350,7 @@ fn effective_applied_armour_with_defence(
     armour_defence: f64,
 ) -> f64 {
     let names = &TAKEN_TYPE_NAMES[dtype as usize];
-    let armour_pct = armour_applies_pct(db, cfg, dtype);
+    let armour_pct = armour_applies_pct_for_inputs(db, cfg, Some(inputs), dtype);
     let other_pct = |does_not_apply: &str, applies: &str| -> f64 {
         if db.flag(cfg, does_not_apply) {
             0.0
@@ -594,7 +617,7 @@ pub(crate) fn build_mitigation_ctx_for_category(
         ctx.hit_taken_multi[i] = taken_mult;
         ctx.after_reduction_multi[i] = taken_mult * deflect_multi;
         // Armour-applies percentage and effective applied armour (13-G7 percentage model).
-        ctx.armour_applies_pct[i] = armour_applies_pct(db, cfg, dt);
+        ctx.armour_applies_pct[i] = armour_applies_pct_for_inputs(db, cfg, Some(inputs), dt);
         ctx.effective_applied_armour[i] =
             effective_applied_armour_with_defence(db, cfg, inputs, dt, armour_defence);
     }

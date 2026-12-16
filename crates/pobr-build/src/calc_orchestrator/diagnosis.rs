@@ -677,6 +677,22 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: Some(Cow::Borrowed("timeSinceEnemyArmourBreak")),
         },
     ),
+    // `calc::blind::apply_blind`: requires a Shocked enemy in effective mode.
+    (
+        "BlindOnShock",
+        ReadGate {
+            state: Cow::Borrowed("the enemy is Shocked in effective mode"),
+            config_option: Some(Cow::Borrowed("conditionEnemyShocked")),
+        },
+    ),
+    // `calc::combat_effects::apply_maim_after_unpinned`: requires enemy recently Unpinned in effective mode.
+    (
+        "MaimAfterUnpinned",
+        ReadGate {
+            state: Cow::Borrowed("the enemy recently became Unpinned in effective mode"),
+            config_option: Some(Cow::Borrowed("conditionEnemyBecameUnpinnedRecently")),
+        },
+    ),
     // `calc::combat_effects::enemy_recovery`: requires player-inflicted full break within duration.
     (
         "DisableEnemyRegenerationOnFullArmourBreak",
@@ -853,6 +869,8 @@ pobr_calc::define_pass_registry! {
         UsingOneHandedWeapon => "UsingOneHandedWeapon",
         HelmetArmourHigherThanEvasion => "HelmetArmourHigherThanEvasion",
         HelmetEvasionHigherThanArmour => "HelmetEvasionHigherThanArmour",
+        AllEquippedArmourGrantEnergyShield => "AllEquippedArmourGrantEnergyShield",
+        AllEquippedArmourGrantEvasion => "AllEquippedArmourGrantEvasion",
         CrossbowGrenadeSpendsCooldownPerProjectile => "CrossbowGrenadeSpendsCooldownPerProjectile",
         DetonatedByDetonator => "DetonatedByDetonator",
         GroundSurface => "GroundSurface",
@@ -1067,7 +1085,7 @@ pub fn diagnose(
     let main_event = super::main_event_in_view(&view, data, &session);
     let reads = session.modifier_reads();
     let variables = session.read_variables();
-    let memo = super::SelectionMemo::new(data);
+    let memo = super::SelectionMemo::with_affinities(data, options.affinities);
     let scope = memo.scoped_to(&view);
     scope.resolve_grip(&options)?;
     let skills = super::skill::resolve::skill_summaries(scope);

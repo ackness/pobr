@@ -24,6 +24,7 @@ fn helmet(texts: &[&str]) -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: Vec::new(),
+        mod_line_meta: Vec::new(),
     }
 }
 
@@ -129,6 +130,7 @@ fn ingest_item_distinguishes_implicit_explicit_enchant_sections() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: Vec::new(),
+        mod_line_meta: Vec::new(),
     };
 
     let ingest = ingest_item(EquipmentSlot::Helmet, &item).unwrap();
@@ -174,6 +176,7 @@ fn ingest_item_collects_unsupported_texts_across_sections() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: Vec::new(),
+        mod_line_meta: Vec::new(),
     };
 
     let ingest = ingest_item(EquipmentSlot::Helmet, &item).unwrap();
@@ -198,6 +201,7 @@ fn ingested_item_modifiers_attribute_back_to_slot() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: Vec::new(),
+        mod_line_meta: Vec::new(),
     };
 
     let ingest = ingest_item(EquipmentSlot::Ring1, &ring).unwrap();
@@ -230,6 +234,7 @@ fn ingested_implicit_attributes_to_item_implicit_source() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: Vec::new(),
+        mod_line_meta: Vec::new(),
     };
 
     let ingest = ingest_item(EquipmentSlot::Amulet, &amulet).unwrap();
@@ -269,6 +274,7 @@ fn session_add_item_feeds_minimal_calc() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: Vec::new(),
+        mod_line_meta: Vec::new(),
     };
 
     session.add_item(EquipmentSlot::BodyArmour, &body).unwrap();
@@ -312,6 +318,7 @@ fn bare_item(base: &str, slot_quality: u8) -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: Vec::new(),
+        mod_line_meta: Vec::new(),
     }
 }
 
@@ -395,6 +402,7 @@ fn utility_item(base: &str, implicits: &[&str], explicits: &[&str]) -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: Vec::new(),
+        mod_line_meta: Vec::new(),
     }
 }
 

@@ -25,6 +25,7 @@ fn talisman() -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     }
 }
 

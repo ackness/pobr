@@ -306,6 +306,7 @@ pub const DERIVED_STATS: &[&str] = &[
     "DazeUptime",
     "MaimUptime",
     "BlindUptime",
+    "CoveredInAshUptime",
     "MaximumFireInfusions",
     "MaximumColdInfusions",
     "MaximumLightningInfusions",
@@ -1481,7 +1482,12 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
         }
         "CullMultiplier" => {
             let enemy = &env.enemy.mod_db;
-            match skill_dot::cull_threshold_percent(db, enemy, cfg) {
+            match skill_dot::cull_threshold_percent_with_crit(
+                db,
+                enemy,
+                cfg,
+                env.player.output.crit_chance,
+            ) {
                 Some(percent) => (
                     "100 / (100 - CullThreshold)".into(),
                     vec![("CullThreshold".into(), percent)],

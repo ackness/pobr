@@ -450,6 +450,7 @@ fn mod_def(id: &str, generation_type: Option<u32>, group: Option<&str>) -> ModDe
         level: 1,
         stats: Vec::<ModStat>::new(),
         tags: vec![],
+        implicit_tags: vec![],
         group: group.map(str::to_string),
         families: None,
         spawn_weights: vec![SpawnWeight {

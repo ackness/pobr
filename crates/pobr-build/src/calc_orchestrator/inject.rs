@@ -1491,12 +1491,36 @@ pub(super) fn stage_inject_jewels(
         }
     }
     let parse_ctx = engine_ctx(ctx.scope.data);
+    let affinity_resolution = ctx.scope.affinity_resolution();
     for (index, (socket, jewel)) in ctx.scope.build.jewels.iter().enumerate() {
         // A jewel's lines are attributed to it, `jewel.<n>` by its place among
         // the build's jewels.
         let source = SourceId::new(SourceKind::Jewel, format!("jewel.{}", index + 1));
+        let mut affinity_raw_lines: Vec<String> = Vec::new();
+        let has_affinity_line = jewel
+            .implicit_texts
+            .iter()
+            .chain(&jewel.modifier_texts)
+            .chain(&jewel.enchant_texts)
+            .any(|line| super::affinity::parse_affinity_line(line, ctx.scope.data).is_some());
+        let jewel_for_filter = if has_affinity_line {
+            let mut stripped = jewel.clone();
+            for (_, texts) in item_sections_mut(&mut stripped) {
+                texts.retain(|line| {
+                    if super::affinity::parse_affinity_line(line, ctx.scope.data).is_some() {
+                        affinity_raw_lines.push(line.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            std::borrow::Cow::Owned(stripped)
+        } else {
+            std::borrow::Cow::Borrowed(jewel)
+        };
         let filtered = filter_item_parseable(
-            jewel,
+            &jewel_for_filter,
             parse_ctx,
             session,
             LineHolder::Jewel(&source),
@@ -1542,6 +1566,159 @@ pub(super) fn stage_inject_jewels(
                     );
                 }
                 mods.push(m);
+            }
+        }
+        if !affinity_raw_lines.is_empty() {
+            if !ctx.options.affinities {
+                for raw_line in &affinity_raw_lines {
+                    session.note_line(
+                        &source,
+                        raw_line,
+                        LineFate::LeftOut("affinities disabled for reference basis"),
+                    );
+                }
+            } else {
+                for grant in affinity_resolution
+                    .grants
+                    .iter()
+                    .filter(|grant| grant.jewel_index == index)
+                {
+                    if grant.ambiguous {
+                        session.record_unsupported_modifier_text(format!(
+                            "{}: ambiguous {} modifier tag on {}; unlocked {} of up to {} bonuses",
+                            grant.affinity_id,
+                            grant.tag,
+                            grant.ambiguous_slots.join(", "),
+                            grant.active_bonuses.len(),
+                            grant.possible_count.min(grant.total_bonuses),
+                        ));
+                    }
+                    if grant.active_bonuses.is_empty() {
+                        session.note_line(
+                            &source,
+                            &grant.raw_line,
+                            LineFate::LeftOut(
+                                "no equipped item has a matching modifier tag for this affinity",
+                            ),
+                        );
+                        continue;
+                    }
+                    session.note_line(
+                        &source,
+                        &grant.raw_line,
+                        LineFate::ReadBy(
+                            "affinity jewel bonus resolver (calc_orchestrator::affinity)",
+                        ),
+                    );
+                    for bonus in &grant.active_bonuses {
+                        let ordinal = bonus.ordinal;
+                        if let Some(bonus_text) = bonus.text.as_deref() {
+                            if parse_gem_property_bonus(bonus_text).is_some() {
+                                session.note_line(
+                                    &source,
+                                    bonus_text,
+                                    LineFate::ReadBy(GEM_PROPERTY_READER),
+                                );
+                                continue;
+                            }
+                            let outcome = parse_ctx
+                                .parse(bonus_text)
+                                .map_err(|e| BuildError::Parse(e.to_string()))?;
+                            let Ok(parsed_mods) = outcome.into_applicable(bonus_text) else {
+                                session.record_unsupported_modifier_text(format!(
+                                    "{}: {}",
+                                    grant.affinity_id, bonus_text
+                                ));
+                                session.note_line(&source, bonus_text, LineFate::Unparsed);
+                                continue;
+                            };
+                            session.note_line(&source, bonus_text, LineFate::Parsed);
+                            let provenance = format!(
+                                "{} ({} {} -> #{}/{}): {}",
+                                grant.affinity_id,
+                                grant.tag,
+                                grant.certain_count,
+                                ordinal,
+                                grant.total_bonuses,
+                                bonus_text
+                            );
+                            for mut m in parsed_mods {
+                                let origin = ModifierSource::new(source.clone())
+                                    .with_raw_text(bonus_text.to_string());
+                                m = m.with_origin(origin);
+                                m.source = Some(provenance.clone());
+                                mods.push(m);
+                            }
+                        } else {
+                            // Some game stats referenced by `Affinities` (such as
+                            // `hits_ignore_enemy_fire_resistance` on Greater Molten
+                            // Affinity in 1.0.0.4.3) are absent from item/passive
+                            // CSD files; fall back to `skill_stats` first, then
+                            // `options.stat_map_catalog` / `data.stat_map_catalog`.
+                            let fallback_label = format!("{} = {}", bonus.stat_id, bonus.value);
+                            let mapped = pobr_rules::rules::skill_stats::skill_modifiers(
+                                &bonus.stat_id,
+                                f64::from(bonus.value),
+                            )
+                            .filter(|mods| !mods.is_empty())
+                            .or_else(|| {
+                                let catalog = ctx
+                                    .options
+                                    .stat_map_catalog
+                                    .as_deref()
+                                    .or(ctx.scope.data.stat_map_catalog.as_deref());
+                                catalog.and_then(|cat| {
+                                    match pobr_rules::rules::stat_map_engine::map_stat(
+                                        cat,
+                                        "",
+                                        None,
+                                        &bonus.stat_id,
+                                        f64::from(bonus.value),
+                                    ) {
+                                        pobr_rules::rules::stat_map_engine::MappedOutcome::Mapped(
+                                            items,
+                                        ) => {
+                                            let mods: Vec<Modifier> = items
+                                                .into_iter()
+                                                .filter_map(|item| match item {
+                                                    pobr_rules::rules::stat_map_engine::MappedItem::Modifier(m) => Some(*m),
+                                                    _ => None,
+                                                })
+                                                .collect();
+                                            (!mods.is_empty()).then_some(mods)
+                                        }
+                                        _ => None,
+                                    }
+                                })
+                            });
+                            let Some(mapped_mods) = mapped else {
+                                session.record_unsupported_modifier_text(format!(
+                                    "{}: {}",
+                                    grant.affinity_id, fallback_label
+                                ));
+                                session.note_line(&source, &fallback_label, LineFate::Unparsed);
+                                continue;
+                            };
+                            session.note_line(&source, &fallback_label, LineFate::Parsed);
+                            let provenance = format!(
+                                "{} ({} {} -> #{}/{}): {}",
+                                grant.affinity_id,
+                                grant.tag,
+                                grant.certain_count,
+                                ordinal,
+                                grant.total_bonuses,
+                                fallback_label
+                            );
+                            for mut m in mapped_mods {
+                                let origin = ModifierSource::new(source.clone())
+                                    .with_raw_text(fallback_label.clone());
+                                m = m.with_origin(origin);
+                                m.source = Some(provenance.clone());
+                                mods.push(m);
+                            }
+                        }
+                    }
+                }
             }
         }
         session.add_modifiers(mods);
@@ -1892,6 +2069,7 @@ mod tests {
             rolled_defence: RolledDefence::default(),
             socketed: vec![],
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         };
         let belt = Item {
             base: ItemBaseId::from("Rawhide Belt"),
@@ -1904,6 +2082,7 @@ mod tests {
             rolled_defence: RolledDefence::default(),
             socketed: vec![],
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         };
         let build = Build::new()
             .set_item(EquipmentSlot::Ring1, ring)

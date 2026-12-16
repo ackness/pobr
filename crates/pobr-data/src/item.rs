@@ -53,6 +53,39 @@ pub struct RolledDefence {
     pub ward: Option<f64>,
 }
 
+/// Which section of an [`Item`] holds a parsed modifier line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemModSectionKind {
+    Implicit,
+    Explicit,
+    Enchant,
+}
+
+/// Origin annotations captured when parsing raw item text (`{crafted}`,
+/// `{enchant}`, `{rune}`, `{desecrated}`, `{fractured}`, `{tags:...}`).
+///
+/// Keyed by `(section, text)` so downstream section filtering (e.g. removing
+/// inactive `Bonded:` lines from `enchant_texts`) never invalidates positions.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemModLineMeta {
+    pub section: ItemModSectionKind,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub crafted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enchant: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rune: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub desecrated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fractured: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
@@ -81,6 +114,11 @@ pub struct Item {
     /// which of the item's `Bonded:` modifiers belong to an Idol.
     pub socketed: Vec<String>,
     pub parsed_stats: Vec<StatId>,
+    /// Origin annotations preserved from raw item text for modifier lines that
+    /// carried markers (`{crafted}`, `{enchant}`, `{rune}`, `{desecrated}`,
+    /// `{fractured}`, or `{tags:...}`). Empty for programmatically built items.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mod_line_meta: Vec<ItemModLineMeta>,
 }
 
 /// An equipment slot. [`Self::id`] gives the stable string used when attributing

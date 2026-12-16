@@ -30,6 +30,7 @@ fn ultimate_flask_local_properties_and_global_bonuses_are_separate() {
         rolled_defence: RolledDefence::default(),
         socketed: vec![],
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     session.add_utility_base("Flask 1", &item, &base);
     session.add_flask_charm("Flask 1", &item);
@@ -161,6 +162,7 @@ fn charm(lines: &[&str]) -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: vec![],
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     }
 }
 

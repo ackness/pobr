@@ -337,6 +337,7 @@ mod tests {
             rolled_defence: RolledDefence::default(),
             socketed: socketed.iter().map(|name| (*name).to_string()).collect(),
             parsed_stats: Vec::new(),
+            mod_line_meta: Vec::new(),
         }
     }
 

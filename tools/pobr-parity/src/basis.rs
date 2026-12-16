@@ -19,6 +19,7 @@ use pobr_build::DataOrchestratorOptions;
 ///   retain the exporter's always-boosted support state.
 /// - Slam Aftershock chance: the exporter maps the stat without counting hits.
 /// - Flammability: compare repeated hits on one target across its full window.
+/// - Affinities (`affinities = false`): PoB2 does not resolve Affinity jewel bonuses.
 ///
 /// Exporter-absent parser/stat rules are pruned separately at the `BuildData`
 /// layer via [`crate::exporter_rules::ParityData`].
@@ -31,6 +32,7 @@ pub fn on_reference_basis(options: DataOrchestratorOptions) -> DataOrchestratorO
         ancestral_boost_snapshots: false,
         slam_aftershocks: false,
         sustained_flammability: true,
+        affinities: false,
         ..options
     }
 }

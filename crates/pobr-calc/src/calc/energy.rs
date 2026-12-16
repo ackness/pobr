@@ -298,7 +298,9 @@ pub fn apply_energy_trigger(env: &mut Env) {
     let db = &env.player.mod_db;
     let cfg = &env.cfg;
     let sum = |name: &str| db.sum_by_name(ModType::Base, cfg, &[name]);
-    let maximum = sum(MAXIMUM_ENERGY);
+    let maximum = sum(MAXIMUM_ENERGY)
+        * (1.0 + db.sum_by_name(ModType::Inc, cfg, &[MAXIMUM_ENERGY]) / 100.0).max(0.0)
+        * db.more_by_name(cfg, &[MAXIMUM_ENERGY]);
     if maximum <= 0.0 {
         return;
     }

@@ -139,6 +139,8 @@ fn convert_mod(
     };
     let tags =
         resolve_list(tables, "Tags", &row["Tags"]).map_err(|error| format!("Tags: {error}"))?;
+    let implicit_tags = resolve_list(tables, "Tags", &row["ImplicitTags"])
+        .map_err(|error| format!("ImplicitTags: {error}"))?;
     let weight_tags = array(&row["SpawnWeight_Tags"])?;
     let weights = array(&row["SpawnWeight_Values"])?;
     if weight_tags.len() != weights.len() {
@@ -171,6 +173,7 @@ fn convert_mod(
         level: u32_value(&row["Level"]).map_err(|error| format!("Level: {error}"))?,
         stats,
         tags,
+        implicit_tags,
         group,
         families,
         spawn_weights,
@@ -277,6 +280,7 @@ fn check_columns(input: &VerifiedFacts) -> Result<(), String> {
     for (name, kind, target) in [
         ("Families", "foreignrow", Some("ModFamily")),
         ("Tags", "foreignrow", Some("Tags")),
+        ("ImplicitTags", "foreignrow", Some("Tags")),
         ("SpawnWeight_Tags", "foreignrow", Some("Tags")),
         ("SpawnWeight_Values", "i32", None),
     ] {

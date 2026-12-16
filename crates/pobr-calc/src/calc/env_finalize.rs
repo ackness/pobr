@@ -96,6 +96,8 @@ pub fn env_finalize(env: &mut Env) {
     super::armour_break::apply_armour_break(env);
     super::armour_break::apply_fully_broken_effect(env);
     super::combat_effects::apply_maim_on_armour_break(env);
+    super::combat_effects::apply_maim_after_unpinned(env);
+    super::combat_effects::apply_covered_in_ash(env);
     super::combat_effects::apply_crushing_blow(env);
     super::crit::apply_inexorable_critical(env);
     super::configured_damage::apply(env);
@@ -563,6 +565,10 @@ pub fn apply_past_8s_condition_implications(cfg: &mut crate::CalcConfig) {
         cfg.conditions
             .insert("UsedFlaskPast8Seconds".to_string(), true);
     }
+    if cfg.condition("FrozenEnemyRecently") {
+        cfg.conditions
+            .insert("FrozenEnemyPast8Seconds".to_string(), true);
+    }
 }
 
 /// Stage 4 (T3 implementation): the nine-way dispatch for `Env::buff_skills`
@@ -733,6 +739,12 @@ fn bridge_enemy_condition_flags(env: &mut Env) {
         if env.enemy.mod_db.flag(&env.cfg, flag) {
             env.cfg.conditions.insert(enemy_cond.to_string(), true);
         }
+    }
+    if env.enemy.mod_db.flag(&env.cfg, super::blind::BLINDED)
+        && !env.enemy.mod_db.flag(&env.cfg, "BlindImmune")
+        && !env.enemy.mod_db.flag(&env.cfg, "Condition:CannotBeBlinded")
+    {
+        env.cfg.conditions.insert("EnemyBlinded".to_string(), true);
     }
 }
 

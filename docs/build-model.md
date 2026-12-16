@@ -301,7 +301,7 @@ Rust 只本地化并解码变更槽的装备原文，重新计算时复用其他
 
 `init_staged_data*` 用 `GameData::from_memory_releasing`。
 BuildData 解析完仅自身读取的 passive_tree、skill_gems、granted_effects、
-granted_effect_levels、granted_effect_stat_sets 后 release_domain，减少原文与解析结果同时驻留。
+granted_effect_levels、granted_effect_stat_sets、jewel_tables 后 release_domain，减少原文与解析结果同时驻留。
 键仍保留供身份和枚举；再读已释放文件时 debug panic、release 报错，不能假装缺文件降级。
 base_items、mods、stat_descriptions、i18n、overlay 等后续仍读，不能释放。
 新增释放项前用 `POBR_DBG_RELEASE_BACKEND=1 mise exec -- cargo test -p pobr-wasm --no-fail-fast`

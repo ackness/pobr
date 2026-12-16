@@ -1980,6 +1980,7 @@ pub fn fill_ehp_pob2(
             "ChaosDamagePreventedManaRecoup",
             "ManaRecoup",
             "EnergyShieldRecoup",
+            "PhysicalEnergyShieldRecoup",
             "FireEnergyShieldRecoup",
             "ColdEnergyShieldRecoup",
             "LightningEnergyShieldRecoup",

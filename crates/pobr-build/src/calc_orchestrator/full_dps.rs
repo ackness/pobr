@@ -77,7 +77,7 @@ pub(super) fn calculate_prepared(
         primary_group_index.map(|idx| super::extract_primary_skill_snapshot(prepared, idx));
     let mut primary = prepared.clone();
     // Every primary-set effect is calculated from this one build, whose selection alone changes.
-    let primary_memo = SelectionMemo::new(data);
+    let primary_memo = SelectionMemo::with_affinities(data, options.affinities);
     let mut result = FullDpsOutput::default();
     let mut cooldown_rows: BTreeMap<&str, Vec<(usize, bool)>> = BTreeMap::new();
     let mut ailments: [Vec<StackSource>; 3] = std::array::from_fn(|_| Vec::new());
@@ -101,7 +101,7 @@ pub(super) fn calculate_prepared(
         let other_memo;
         let (scoped, memo) = if other_view.is_some() {
             other_scoped = view.clone();
-            other_memo = SelectionMemo::new(data);
+            other_memo = SelectionMemo::with_affinities(data, options.affinities);
             (&mut other_scoped, &other_memo)
         } else {
             (&mut primary, &primary_memo)

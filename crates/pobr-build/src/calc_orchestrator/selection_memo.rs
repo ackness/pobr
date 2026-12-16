@@ -18,11 +18,13 @@ use pobr_rules::skill_env::{EnabledGroup, GemInput, GemPropertyBonus, SocketGrou
 /// A different build or equipment view needs a fresh memo, even with the same data.
 pub(super) struct SelectionMemo<'data> {
     data: &'data BuildData,
+    affinities_enabled: bool,
     gem_bonuses: OnceCell<Vec<GemPropertyBonus>>,
     jewel_state: OnceCell<PassiveJewelState>,
     radius_grants: OnceCell<Vec<Modifier>>,
     slot_scales: OnceCell<Vec<(EquipmentSlot, f64)>>,
     weapons: OnceCell<Vec<String>>,
+    affinities: OnceCell<super::affinity::AffinityResolution>,
 }
 
 /// The selected build and the memo it explicitly borrows for this calculation.
@@ -35,13 +37,19 @@ pub(super) struct SelectionScope<'a> {
 
 impl<'data> SelectionMemo<'data> {
     pub fn new(data: &'data BuildData) -> Self {
+        Self::with_affinities(data, true)
+    }
+
+    pub fn with_affinities(data: &'data BuildData, affinities_enabled: bool) -> Self {
         Self {
             data,
+            affinities_enabled,
             gem_bonuses: OnceCell::new(),
             jewel_state: OnceCell::new(),
             radius_grants: OnceCell::new(),
             slot_scales: OnceCell::new(),
             weapons: OnceCell::new(),
+            affinities: OnceCell::new(),
         }
     }
 
@@ -143,6 +151,21 @@ impl<'a> SelectionScope<'a> {
             &self.memo.slot_scales,
             || super::item::mirror::slot_bonus_effect_scales(self),
             "slot bonus scales",
+        )
+    }
+
+    /// Reads equipped items, socketed jewels and game data, not socket groups.
+    pub fn affinity_resolution(self) -> &'a super::affinity::AffinityResolution {
+        memoized(
+            &self.memo.affinities,
+            || {
+                if self.memo.affinities_enabled {
+                    super::affinity::resolve_build_affinities(self.build, self.data)
+                } else {
+                    Default::default()
+                }
+            },
+            "affinity resolution",
         )
     }
 }

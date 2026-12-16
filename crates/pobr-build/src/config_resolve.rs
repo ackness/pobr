@@ -163,6 +163,31 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
         "conditionNoPowerChargeLossRecently",
         "NoPowerChargeLossRecently",
     ),
+    ("conditionCursedEnemyRecently", "CursedEnemyRecently"),
+    ("conditionOnCursedGround", "OnCursedGround"),
+    (
+        "conditionFrozenEnemyPast8Seconds",
+        "FrozenEnemyPast8Seconds",
+    ),
+    ("conditionDeflectedHitRecently", "DeflectedHitRecently"),
+    ("conditionCulledEnemyRecently", "CulledEnemyRecently"),
+    (
+        "conditionSpentFullManaPast8Seconds",
+        "SpentFullManaPast8Seconds",
+    ),
+    (
+        "conditionStoppedSprintingAfter4SecondsRecently",
+        "StoppedSprintingAfter4SecondsRecently",
+    ),
+    ("conditionAttacking", "Attacking"),
+    (
+        "conditionNextSpellIgnoresUpfrontCosts",
+        "NextSpellIgnoresUpfrontCosts",
+    ),
+    (
+        "conditionEnemyBecameUnpinnedRecently",
+        "EnemyBecameUnpinnedRecently",
+    ),
 ];
 
 /// The enemy conditions for the five PoE2 elemental ailment types.

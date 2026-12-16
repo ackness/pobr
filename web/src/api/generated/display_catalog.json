@@ -2197,6 +2197,12 @@
   },
   {
     "category": "Ailment",
+    "higher_is_better": true,
+    "id": "CoveredInAshUptime",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
     "higher_is_better": null,
     "id": "SelfBlindChanceOnHit",
     "value_type": "Percent"
@@ -2463,6 +2469,30 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "MinionRevivalLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "CompanionRevivalLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "LowLifeTriggerLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "ComboExpendedLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "DeflectEvasionLifeRecovery",
     "value_type": "Number"
   },
   {

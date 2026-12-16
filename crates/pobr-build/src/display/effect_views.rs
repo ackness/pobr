@@ -4,7 +4,7 @@ use pobr_calc::calc::effect_views::{ArmourBreakTerms, DEBUFFS, INFUSIONS};
 use pobr_calc::calc::{DerivedDetail, Env};
 
 /// The views with a derived detail; each detail's inputs reconstruct the value.
-pub const DETAIL_STATS: [&str; 14] = [
+pub const DETAIL_STATS: [&str; 15] = [
     "PinBuildupRequired",
     "PinDuration",
     "ArmourBreakPerHit",
@@ -13,6 +13,7 @@ pub const DETAIL_STATS: [&str; 14] = [
     "DazeUptime",
     "MaimUptime",
     "BlindUptime",
+    "CoveredInAshUptime",
     "MaximumFireInfusions",
     "MaximumColdInfusions",
     "MaximumLightningInfusions",
@@ -117,7 +118,7 @@ pub(crate) fn detail(env: &Env, stat: &str) -> Option<DerivedDetail> {
             }
             (formula, inputs)
         }
-        "DazeUptime" | "MaimUptime" | "BlindUptime" => {
+        "DazeUptime" | "MaimUptime" | "BlindUptime" | "CoveredInAshUptime" => {
             let index = DEBUFFS.iter().position(|d| d.0 == stat)?;
             let t = &terms.uptime[index];
             (

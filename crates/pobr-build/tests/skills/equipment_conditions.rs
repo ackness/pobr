@@ -315,6 +315,7 @@ fn item(base: &str, mods: &[&str]) -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: vec![],
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     }
 }
 
@@ -1453,6 +1454,7 @@ fn season_1_0_boosted_ambushing_and_stealth_conditions_gate_bonuses() {
                     rolled_defence: RolledDefence::default(),
                     socketed: Vec::new(),
                     parsed_stats: vec![],
+                    mod_line_meta: Vec::new(),
                 },
             )
             .add_socket_group(
@@ -1570,6 +1572,7 @@ fn season_1_0_boosted_ambushing_and_stealth_conditions_gate_bonuses() {
                     rolled_defence: RolledDefence::default(),
                     socketed: Vec::new(),
                     parsed_stats: vec![],
+                    mod_line_meta: Vec::new(),
                 },
             )
             .add_socket_group(

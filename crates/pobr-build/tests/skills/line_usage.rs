@@ -1000,6 +1000,8 @@ Implicits: 1
             }
             "CrushingBlows" => "Your Hits are Crushing Blows",
             "MaimOnFullArmourBreak" => "Enemies you Fully Armour Break are Maimed",
+            "BlindOnShock" => "Enemies you Shock are Blinded for 4 seconds",
+            "MaimAfterUnpinned" => "Enemies are Maimed for 4 seconds after becoming Unpinned",
             "DisableEnemyRegenerationOnFullArmourBreak" => {
                 "Enemies you Fully Armour Break cannot Regenerate Life"
             }
@@ -1256,6 +1258,8 @@ Implicits: 0
                             | "WeaponIgniteSpreadDelay"
                             | "IgniteFasterAffectsSpread"
                             | "MaimOnFullArmourBreak"
+                            | "BlindOnShock"
+                            | "MaimAfterUnpinned"
                             | "DisableEnemyRegenerationOnFullArmourBreak"
                             | "PurifyOnKillingBlowChance"
                     ),
@@ -1987,11 +1991,11 @@ Has 1 Charm Slot
 }
 
 #[test]
-fn pale_sovereigns_demand_keeps_each_affinity_tier_unmodelled() {
+fn pale_sovereigns_demand_resolves_each_affinity_tier_by_equipped_tags() {
     // UniqueConquerorJewel{Lesser,Moderate,Greater}Affinity1 select separate
     // rewards. AffinityTypedInstructionText counts equipped items by mod tag.
     let data = data();
-    let build = parse_build(
+    let empty_build = parse_build(
         r#"<PathOfBuilding2><Build level="97" className="Ranger"/>
 <Tree activeSpec="1"><Spec nodes="15438"><Sockets><Socket nodeId="15438" itemId="1"/></Sockets></Spec></Tree>
 <Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
@@ -2004,17 +2008,56 @@ Grants Greater Glacial Affinity
 </Item><ItemSet id="1"/></Items></PathOfBuilding2>"#,
     )
     .unwrap();
-    let diagnosis = diagnose(&build, &data, &DataOrchestratorOptions::default()).unwrap();
-    let usage = pobr_build::usage::line_usage(&diagnosis, &build, &data);
+    let diagnosis = diagnose(&empty_build, &data, &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&diagnosis, &empty_build, &data);
     for text in [
         "Grants Lesser Agility Affinity",
         "Grants Moderate Glacial Affinity",
         "Grants Greater Glacial Affinity",
     ] {
         let row = line(&usage, "jewel.1", text);
-        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+        assert_eq!(row.status, LineStatus::Inactive, "{row:?}");
         assert!(row.modifiers.is_empty(), "{row:?}");
     }
+
+    // Equipping one cold-tagged item unlocks #1 of both Moderate and Greater Glacial
+    // Affinity while leaving Lesser Agility Affinity (speed tag) inactive.
+    let cold_build = parse_build(
+        r#"<PathOfBuilding2><Build level="97" className="Ranger"/>
+<Tree activeSpec="1"><Spec nodes="15438"><Sockets><Socket nodeId="15438" itemId="1"/></Sockets></Spec></Tree>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Pale Sovereign's Demand
+Diamond
+Implicits: 0
+Grants Lesser Agility Affinity
+Grants Moderate Glacial Affinity
+Grants Greater Glacial Affinity
+</Item><Item id="2">Rarity: RARE
+Frost Band
+Sapphire Ring
+Implicits: 1
++25% to Cold Resistance
+</Item><ItemSet id="1"><Slot name="Ring 1" itemId="2"/></ItemSet></Items></PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let diagnosis = diagnose(&cold_build, &data, &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&diagnosis, &cold_build, &data);
+    assert_eq!(
+        line(&usage, "jewel.1", "Grants Lesser Agility Affinity").status,
+        LineStatus::Inactive
+    );
+    assert_eq!(
+        line(&usage, "jewel.1", "Grants Moderate Glacial Affinity").status,
+        LineStatus::Outside
+    );
+    assert_eq!(
+        line(&usage, "jewel.1", "Grants Greater Glacial Affinity").status,
+        LineStatus::Outside
+    );
+    assert_eq!(
+        line(&usage, "jewel.1", "+20% to Cold Resistance").status,
+        LineStatus::Applied
+    );
 }
 
 #[test]

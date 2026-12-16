@@ -210,6 +210,7 @@ fn same_item(a: &pobr_data::item::Item, b: &pobr_data::item::Item) -> bool {
         rolled_defence,
         socketed,
         parsed_stats,
+        mod_line_meta,
     } = a;
     let pobr_data::item::RolledDefence {
         armour,
@@ -232,6 +233,7 @@ fn same_item(a: &pobr_data::item::Item, b: &pobr_data::item::Item) -> bool {
         && bits(*ward, b.rolled_defence.ward)
         && socketed == &b.socketed
         && parsed_stats == &b.parsed_stats
+        && mod_line_meta == &b.mod_line_meta
 }
 
 fn same_config(a: &crate::build_config::BuildConfig, b: &crate::build_config::BuildConfig) -> bool {
@@ -497,6 +499,7 @@ mod tests {
                 rolled_defence: RolledDefence::default(),
                 socketed: Vec::new(),
                 parsed_stats: vec![],
+                mod_line_meta: Vec::new(),
             },
         );
         assert_ne!(
@@ -519,6 +522,7 @@ mod tests {
             rolled_defence: RolledDefence::default(),
             socketed: Vec::new(),
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         };
         let six = base
             .clone()

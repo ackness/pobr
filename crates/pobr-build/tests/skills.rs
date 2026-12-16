@@ -42,6 +42,8 @@ mod cadiro_arrows;
 
 #[path = "skills/action_effects.rs"]
 mod action_effects;
+#[path = "skills/affinity.rs"]
+mod affinity;
 #[path = "skills/defence_combat_effects.rs"]
 mod defence_combat_effects;
 #[path = "skills/static_resources.rs"]

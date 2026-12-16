@@ -24,6 +24,7 @@ fn modifier(id: &str, group: &str, stats: &[(&str, i64, i64)]) -> ModDef {
             })
             .collect(),
         tags: Vec::new(),
+        implicit_tags: Vec::new(),
         group: Some(group.into()),
         families: None,
         spawn_weights: vec![

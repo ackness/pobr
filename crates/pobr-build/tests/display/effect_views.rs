@@ -141,6 +141,7 @@ fn impale_weapon_lines_affect_only_their_own_hand() {
         rolled_defence: Default::default(),
         socketed: vec![],
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     for (frozen, hand, stored, extracted, lightning) in [
         (false, EquipmentSlot::Weapon1, 0.0, 1.5, 0.0),

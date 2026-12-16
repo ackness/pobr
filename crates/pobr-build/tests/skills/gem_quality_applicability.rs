@@ -597,6 +597,7 @@ fn ammo_quality_reaches_shot_reload_and_magazine_consumers() {
                         rolled_defence: RolledDefence::default(),
                         socketed: vec![],
                         parsed_stats: vec![],
+                        mod_line_meta: Vec::new(),
                     },
                 );
                 calculate_with_data_session(&build, data, &DataOrchestratorOptions::default())

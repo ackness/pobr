@@ -43,6 +43,7 @@ fn with_amulet(build: Build, line: &str) -> Build {
             rolled_defence: RolledDefence::default(),
             socketed: Vec::new(),
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         },
     )
 }
@@ -438,6 +439,7 @@ fn item_grant_keeps_an_api_created_manual_gem_independent() {
                 rolled_defence: RolledDefence::default(),
                 socketed: vec![],
                 parsed_stats: vec![],
+                mod_line_meta: Vec::new(),
             },
         );
     let rows =
