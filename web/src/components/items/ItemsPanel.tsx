@@ -755,53 +755,57 @@ function LibrarySection({
       </div>
       {items.length === 0 && <p className="items-hint">{tt('lib.noMatch')}</p>}
     <div className="library-list">
-      {items.map((entry) => (
-        <ItemRow
-          key={entry.id}
-          text={entry.text}
-          name={names[all.indexOf(entry)] ?? entry.name}
-          lang={lang}
-          source={entry.sourceBuild ? tt('lib.sourceBuild').replace('{name}', session.workspace?.builds.find(build => build.id === entry.sourceBuild?.id)?.name || entry.sourceBuild.name || tt('lib.unnamedBuild')) : tt('lib.sourceUnknown')}
-          slotTag={entry.slot ? slotLabel(lang, entry.slot) : undefined}
-          hover={!fitId && preview && selectedSlot && canUse(entry) ? {
-            onEnter: event => preview.show({ key: `${selectedSlot}:${entry.id}`, label: `${slotLabel(lang, selectedSlot)} ← ${names[all.indexOf(entry)] ?? entry.name}`, request: () => withEntry(entry) }, event.currentTarget),
-            onLeave: preview.clear,
-          } : undefined}
-          open={expandedId === entry.id}
-          onToggle={() => {
-            if (fitId && fitId !== 'slot') onCloseFit();
-            setExpandedId(expandedId === entry.id ? null : entry.id);
-          }}
-          actions={
-            <>
-              <CopyButton text={entry.text} lang={lang} />
-              <AppButton disabled={session.busy || !session.calc}
-                aria-expanded={fitId === entry.id} onClick={event => {
-                  if (fitId === entry.id) { onCloseFit(); return; }
-                  setExpandedId(entry.id);
-                  onTry(entry, event.currentTarget);
-                }}>{tt('items.tryOn')}</AppButton>
-              {canUse(entry) && fitId !== entry.id && <AppButton disabled={session.busy} onClick={() => equip(entry)}>
-                {tt('lib.equip')}
-              </AppButton>}
-              <AppButton
-                title={tt('lib.delete')}
-                onClick={async () => {
-                  const valid = captureAction();
-                  const name = names[all.indexOf(entry)] ?? entry.name;
-                  if (!await dialogs.confirm(tt('lib.confirmDelete', { name }), tt('lib.delete')) || !valid()) return;
-                  if (fitId === entry.id) onCloseFit();
-                  session.removeLibraryItem(entry.id);
-                }}
-              >
-                {tt('lib.delete')}
-              </AppButton>
-            </>
-          }
-        >
-          {fitId === entry.id && fitView}
-        </ItemRow>
-      ))}
+      {items.map((entry) => {
+        const displayName = names[all.indexOf(entry)] || entry.name;
+        const confirmDelete = tt('lib.confirmDelete', { name: displayName });
+        return (
+          <ItemRow
+            key={entry.id}
+            text={entry.text}
+            name={displayName}
+            lang={lang}
+            source={entry.sourceBuild ? tt('lib.sourceBuild').replace('{name}', session.workspace?.builds.find(build => build.id === entry.sourceBuild?.id)?.name || entry.sourceBuild.name || tt('lib.unnamedBuild')) : tt('lib.sourceUnknown')}
+            slotTag={entry.slot ? slotLabel(lang, entry.slot) : undefined}
+            hover={!fitId && preview && selectedSlot && canUse(entry) ? {
+              onEnter: event => preview.show({ key: `${selectedSlot}:${entry.id}`, label: `${slotLabel(lang, selectedSlot)} ← ${displayName}`, request: () => withEntry(entry) }, event.currentTarget),
+              onLeave: preview.clear,
+            } : undefined}
+            open={expandedId === entry.id}
+            onToggle={() => {
+              if (fitId && fitId !== 'slot') onCloseFit();
+              setExpandedId(expandedId === entry.id ? null : entry.id);
+            }}
+            actions={
+              <>
+                <CopyButton text={entry.text} lang={lang} />
+                <AppButton disabled={session.busy || !session.calc}
+                  aria-expanded={fitId === entry.id} onClick={event => {
+                    if (fitId === entry.id) { onCloseFit(); return; }
+                    setExpandedId(entry.id);
+                    onTry(entry, event.currentTarget);
+                  }}>{tt('items.tryOn')}</AppButton>
+                {canUse(entry) && fitId !== entry.id && <AppButton disabled={session.busy} onClick={() => equip(entry)}>
+                  {tt('lib.equip')}
+                </AppButton>}
+                <AppButton
+                  title={tt('lib.delete')}
+                  data-agent-confirm={confirmDelete}
+                  onClick={async event => {
+                    const valid = captureAction();
+                    if (!await dialogs.confirm(confirmDelete, tt('lib.delete'), event.currentTarget) || !valid()) return;
+                    if (fitId === entry.id) onCloseFit();
+                    session.removeLibraryItem(entry.id);
+                  }}
+                >
+                  {tt('lib.delete')}
+                </AppButton>
+              </>
+            }
+          >
+            {fitId === entry.id && fitView}
+          </ItemRow>
+        );
+      })}
     </div>
     </>
   );

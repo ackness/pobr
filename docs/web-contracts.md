@@ -845,7 +845,7 @@ Playwright 使用的 DOM 标记需保留，
 - 确认／输入框（带仍在页面上的触发按钮时）与行操作下拉菜单关闭后把焦点还给触发按钮，但只在焦点仍在 `body` 时这样做：
   关闭动画结束前用户已打开另一个菜单、对话框或移到其他控件时，焦点保持原位。重新点开同一行菜单不会被正在退出的菜单当作外部点击关掉。
 - VITE_POBR_BACKEND=mock 使用 fixture，DPS 随 enemy_tier 变化以便界面测试，不证明真实引擎行为。
-- WebMCP agent bridge：`web/src/main.tsx` 在应用启动时无条件调用 `initAgentBridge()`（`web/src/app/agentBridge.ts`），通过 `@ui-sdk/react/agent` 的 `createAgent`／`registerTools` 暴露页面交互工具，当前无运行时关闭开关。`allowAgentStep` 仅拦截带 `data-agent-confirm` 属性的控件（例如 `AppDialogs.tsx` 中的确认按钮），未标注该属性的控件仍可被调用。
+- WebMCP agent bridge：`web/src/main.tsx` 在应用启动时无条件调用 `initAgentBridge()`（`web/src/app/agentBridge.ts`），通过 `@ui-sdk/react/agent` 的 `createAgent`／`registerTools` 暴露页面交互工具，当前无运行时关闭开关。`allowAgentStep` 拦截带 `data-agent-confirm` 属性的控件（`AppDialogs.tsx` 中的确认按钮，以及物品库与技能模板库的删除控件），未标注该属性的控件仍可被调用。
 
 ### 各页面的布局
 

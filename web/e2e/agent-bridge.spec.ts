@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
+import { STORAGE } from '../src/lib/sessionStorage';
 
 interface RegisteredToolInfo {
   name: string;
@@ -196,4 +197,78 @@ test('exposes WebMCP tools, drives UI SDK controls via act(), and blocks data-ag
   expect(cancelConfirm.ok, cancelConfirm.error?.message).toBe(true);
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: /Class/ })).toContainText('Witch');
+});
+
+test('blocks WebMCP act() on item library and skill template delete controls via data-agent-confirm', async ({ page }) => {
+  const libraryBuildCode = deflateSync(
+    `<PathOfBuilding2><Build level="60" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true"><Gem skillId="FireballPlayer" level="12" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">Rarity: RARE
+Guard Ring
+Sapphire Ring
+Implicits: 0
++50 to maximum Life</Item>
+        <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+      </Items>
+      <Config><Input name="enemyLevel" number="82"/></Config>
+    </PathOfBuilding2>`,
+  ).toString('base64url');
+  await installWebMcpShim(page);
+  await page.goto('/build');
+  await expect(page.getByRole('textbox', { name: 'Build code', exact: true })).toBeVisible({ timeout: 90_000 });
+  await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(libraryBuildCode);
+  await page.locator('.import-submit').click();
+  await expect(page.locator('#ov-title')).toBeVisible();
+
+  const readLibrary = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), STORAGE.library) as Promise<{
+    items: Array<{ name: string }>;
+    skillSets: Array<{ name: string }>;
+  }>;
+  const initialLibrary = await readLibrary();
+  expect(initialLibrary.items.length).toBeGreaterThan(0);
+  expect(initialLibrary.skillSets.length).toBeGreaterThan(0);
+
+  // Item library Delete button exposes data-agent-confirm and refuses agent act() before opening a dialog.
+  const toItems = await callWebMcp<{ ok: boolean; error?: { message: string } }>(page, 'act', {
+    steps: [{ ref: 'Items', action: 'press' }],
+  });
+  expect(toItems.ok, toItems.error?.message).toBe(true);
+  await expect(page.locator('.items-library .library-row')).toHaveCount(initialLibrary.items.length);
+
+  const itemsSnapshot = await callWebMcp<SnapshotEntry[]>(page, 'snapshot');
+  const itemDelete = itemsSnapshot.find(entry => !entry.offPage && entry.label === 'Delete' && entry.confirm);
+  expect(itemDelete, 'Expected item library Delete button with confirm metadata').toBeDefined();
+  expect(itemDelete?.confirm).toContain('Guard Ring');
+
+  const blockedItemDelete = await callWebMcp<{ ok: boolean; error?: { message: string } }>(page, 'act', {
+    steps: [{ ref: itemDelete!.ref, action: 'press' }],
+  });
+  expect(blockedItemDelete.ok).toBe(false);
+  expect(blockedItemDelete.error?.message).toBeTruthy();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  expect((await readLibrary()).items).toHaveLength(initialLibrary.items.length);
+
+  // Skill template Remove button exposes data-agent-confirm and refuses agent act() before opening a dialog.
+  const toSkills = await callWebMcp<{ ok: boolean; error?: { message: string } }>(page, 'act', {
+    steps: [{ ref: 'Skills', action: 'press' }],
+  });
+  expect(toSkills.ok, toSkills.error?.message).toBe(true);
+  await expect(page.locator('.skill-sets .skill-set-chip')).toHaveCount(initialLibrary.skillSets.length);
+
+  const skillsSnapshot = await callWebMcp<SnapshotEntry[]>(page, 'snapshot');
+  const templateRemove = skillsSnapshot.find(
+    entry => !entry.offPage && entry.label?.startsWith('Remove skill template:') && entry.confirm,
+  );
+  expect(templateRemove, 'Expected skill template Remove button with confirm metadata').toBeDefined();
+  expect(templateRemove?.confirm).toContain('Witch');
+
+  const blockedTemplateRemove = await callWebMcp<{ ok: boolean; error?: { message: string } }>(page, 'act', {
+    steps: [{ ref: templateRemove!.ref, action: 'press' }],
+  });
+  expect(blockedTemplateRemove.ok).toBe(false);
+  expect(blockedTemplateRemove.error?.message).toBeTruthy();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  expect((await readLibrary()).skillSets).toHaveLength(initialLibrary.skillSets.length);
 });
