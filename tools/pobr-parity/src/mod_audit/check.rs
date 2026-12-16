@@ -65,19 +65,27 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
     let mut input_sha256 = BTreeMap::new();
     record_input(&rules_path, data_dir, &mut input_sha256)?;
     record_patch(&rules_path, data_dir, &mut input_sha256)?;
-    for (path, required) in [
-        (overlay_common.join("special_mods.json"), false),
-        (overlay.join("special_mods.json"), false),
-        (generated.join("special_derived.json"), false),
-        (generated.join("special_vendor.json"), true),
+    for (path, missing_hint) in [
+        (
+            overlay_common.join("special_mods.json"),
+            Some(
+                "required; pass a version directory under `data/` with sibling \
+                 `overlay-common/special_mods.json`",
+            ),
+        ),
+        (overlay.join("special_mods.json"), None),
+        (generated.join("special_derived.json"), None),
+        (
+            generated.join("special_vendor.json"),
+            Some(
+                "required; it is part of the RePoE owner package, \
+                 run `mise run data:prepare`",
+            ),
+        ),
     ] {
         if !path.is_file() {
-            if required {
-                errors.push(format!(
-                    "{}: missing (required; it is part of the RePoE owner package, \
-                     run `mise run data:prepare`)",
-                    path.display()
-                ));
+            if let Some(hint) = missing_hint {
+                errors.push(format!("{}: missing ({hint})", path.display()));
             }
             continue;
         }
@@ -234,6 +242,13 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
                 }
             }
         }
+    }
+
+    // Validate `entries.<n>.exporter` annotations across all merged layers
+    // (they are exempted from `serde_ignored` above because `SpecialModsDef`
+    // carries no parity metadata).
+    if let Err(e) = crate::exporter_rules::load_special_mod_exporter_rules(data_dir) {
+        errors.push(e.to_string());
     }
 
     if errors.is_empty() {
@@ -566,26 +581,34 @@ mod tests {
         std::fs::remove_dir_all(tmp).unwrap();
     }
 
-    /// A type error, an unknown field, and a bad Lua pattern are each reported;
-    /// a clean doc passes. Exercises all three failure classes on a temp copy.
+    /// A type error, an unknown field, missing required files, invalid exporter
+    /// annotations, and a bad Lua pattern are each reported; a clean doc passes.
     #[test]
     fn detects_type_unknown_and_pattern_errors() {
-        let tmp = std::env::temp_dir().join(format!("pobr-check-test-{}", std::process::id()));
-        let overlay = tmp.join("overlay");
-        let generated = tmp.join("generated");
+        let root = std::env::temp_dir().join(format!("pobr-check-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("version");
+        let overlay = data.join("overlay");
+        let generated = data.join("generated");
+        let common = root.join("overlay-common");
         std::fs::create_dir_all(&overlay).unwrap();
         std::fs::create_dir_all(&generated).unwrap();
         let rules = overlay.join("mod_parser_rules.json");
 
-        // Clean minimal doc, but no generated/special_vendor.json yet: the
-        // missing required file must be reported, not silently skipped.
+        // Clean minimal doc, but neither sibling overlay-common/special_mods.json
+        // nor generated/special_vendor.json exists yet: both missing required
+        // files must be reported, not silently skipped.
         std::fs::write(
             &rules,
             r#"{"_meta":{"schema":"x"},"forms":[{"pattern":"^(%d+)%% increased","form":"INC"}],
                "name_map":[],"flag_phrases":[],"pre_flags":[],"tag_phrases":[]}"#,
         )
         .unwrap();
-        let err = check(&tmp).unwrap_err();
+        let err = check(&data).unwrap_err();
+        assert!(
+            err.contains("special_mods.json") && err.contains("missing"),
+            "missing overlay-common/special_mods.json should be flagged: {err}"
+        );
         assert!(
             err.contains("special_vendor.json") && err.contains("missing"),
             "missing special_vendor.json should be flagged: {err}"
@@ -597,17 +620,83 @@ mod tests {
             r#"{"_meta":{"schema":"special_mods/v1"},"entries":[]}"#,
         )
         .unwrap();
-        let base = tmp.join("base");
+        let base = data.join("base");
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(
             base.join("active_skill_types.json"),
             include_bytes!("../../../../fixtures/synthetic-pack/base/active_skill_types.json"),
         )
         .unwrap();
-        std::fs::write(base.join("weapon_types.json"), "{}").unwrap();
-        assert!(check(&tmp).unwrap_err().contains("weapon_types.json"));
         std::fs::write(base.join("weapon_types.json"), "[]").unwrap();
-        assert!(check(&tmp).is_ok(), "clean doc should pass");
+
+        // Still fails closed while overlay-common/special_mods.json is missing.
+        let err = check(&data).unwrap_err();
+        assert!(
+            err.contains("special_mods.json") && err.contains("missing"),
+            "missing overlay-common/special_mods.json must remain fail-closed: {err}"
+        );
+
+        std::fs::create_dir_all(&common).unwrap();
+        std::fs::write(
+            common.join("special_mods.json"),
+            r#"{"_meta":{"schema":"special_mods/v1"},"entries":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(base.join("weapon_types.json"), "{}").unwrap();
+        assert!(check(&data).unwrap_err().contains("weapon_types.json"));
+        std::fs::write(base.join("weapon_types.json"), "[]").unwrap();
+        assert!(check(&data).is_ok(), "clean doc should pass");
+
+        // Invalid exporter annotations must be caught even though `entries.<n>.exporter`
+        // is exempted from `serde_ignored`.
+        std::fs::write(
+            common.join("special_mods.json"),
+            r#"{"entries":[{"id":"bad_exporter","pattern":"gain life","batch":"test","exporter":"absnet","game_source":"Stats.dat","examples":["Gain Life"],"mods":[{"name":"MaximumLife","type":"BASE","value":1}]}]}"#,
+        )
+        .unwrap();
+        let err = check(&data).unwrap_err();
+        assert!(
+            err.contains("absnet"),
+            "typo in exporter annotation must fail check: {err}"
+        );
+
+        std::fs::write(
+            common.join("special_mods.json"),
+            r#"{"entries":[{"id":"missing_source","pattern":"gain life","batch":"test","exporter":"absent","examples":["Gain Life"],"mods":[{"name":"MaximumLife","type":"BASE","value":1}]}]}"#,
+        )
+        .unwrap();
+        let err = check(&data).unwrap_err();
+        assert!(
+            err.contains("game_source"),
+            "absent rule without game_source must fail check: {err}"
+        );
+
+        std::fs::write(
+            common.join("special_mods.json"),
+            r#"{"entries":[{"id":"valid_absent","pattern":"gain life","batch":"test","exporter":"absent","game_source":"Stats.dat: life","examples":["Gain Life"],"mods":[{"name":"MaximumLife","type":"BASE","value":1}]}]}"#,
+        )
+        .unwrap();
+        assert!(
+            check(&data).is_ok(),
+            "valid absent annotation with game_source should pass"
+        );
+
+        // Vendor entry with non-same exporter must fail check.
+        std::fs::write(
+            generated.join("special_vendor.json"),
+            r#"{"entries":[{"id":"vnd_bad","pattern":"gain mana","batch":"test","exporter":"differs","game_source":"Stats.dat: mana","examples":["Gain Mana"],"mods":[{"name":"MaximumMana","type":"BASE","value":1}]}]}"#,
+        )
+        .unwrap();
+        let err = check(&data).unwrap_err();
+        assert!(
+            err.contains("vnd_bad"),
+            "vnd_* rule with non-same exporter must fail check: {err}"
+        );
+        std::fs::write(
+            generated.join("special_vendor.json"),
+            r#"{"_meta":{"schema":"special_mods/v1"},"entries":[]}"#,
+        )
+        .unwrap();
 
         // Unknown field: `forms[].from` (typo of `form`) is silently dropped by
         // serde — serde_ignored must flag it.
@@ -617,7 +706,7 @@ mod tests {
                "name_map":[],"flag_phrases":[],"pre_flags":[],"tag_phrases":[]}"#,
         )
         .unwrap();
-        let err = check(&tmp).unwrap_err();
+        let err = check(&data).unwrap_err();
         assert!(
             err.contains("unknown field"),
             "should flag unknown field: {err}"
@@ -625,7 +714,7 @@ mod tests {
 
         // Type error: `forms` must be an array.
         std::fs::write(&rules, r#"{"forms":"nope","name_map":[]}"#).unwrap();
-        assert!(check(&tmp).is_err(), "type error should fail");
+        assert!(check(&data).is_err(), "type error should fail");
 
         // Bad Lua pattern: unbalanced `%` class escape rejected by compile.
         std::fs::write(
@@ -634,8 +723,8 @@ mod tests {
                "name_map":[],"flag_phrases":[],"pre_flags":[],"tag_phrases":[]}"#,
         )
         .unwrap();
-        assert!(check(&tmp).is_err(), "bad pattern should fail compile");
+        assert!(check(&data).is_err(), "bad pattern should fail compile");
 
-        std::fs::remove_dir_all(&tmp).ok();
+        std::fs::remove_dir_all(&root).ok();
     }
 }
