@@ -31,10 +31,9 @@ pub(super) fn apply_power_charge_shock(env: &mut Env) {
         return;
     }
     let duration = duration * super::player_debuffs::duration_factor(db, cfg, "SelfShockDuration");
-    if !(0.0..duration).contains(&elapsed)
-        || db.flag(cfg, "ShockImmune")
-        || db.flag(cfg, "ElementalAilmentImmune")
-    {
+    let within_duration =
+        elapsed.is_finite() && elapsed >= 0.0 && (duration == f64::INFINITY || elapsed < duration);
+    if !within_duration || db.flag(cfg, "ShockImmune") || db.flag(cfg, "ElementalAilmentImmune") {
         return;
     }
     let magnitude = 100.0 * cfg.constants.game().shock_default_effect;
@@ -403,4 +402,158 @@ pub(super) fn apply_ally_rage_regen(env: &Env, recipient: &mut ModDb) {
             Some(grant)
         });
     recipient.add_list(grants);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calc::{Actor, ActorBaseStats};
+
+    #[test]
+    fn apply_power_charge_shock_handles_duration_bounds_infinite_expiration_and_idempotency() {
+        let run = |elapsed: f64, extra: Vec<Modifier>| {
+            let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+            env.cfg = CalcConfig::spell().with_mode_combat(true);
+            env.cfg
+                .multipliers
+                .insert(POWER_MAXIMUM_ELAPSED.into(), elapsed);
+            env.player.mod_db.add_mod(Modifier::number(
+                "ShockAtMaximumPowerChargesDuration",
+                ModType::Base,
+                4.0,
+            ));
+            env.player.mod_db.add_list(extra);
+            apply_power_charge_shock(&mut env);
+            env
+        };
+
+        // Within 4s: applies default 20% Shock and sets PassCondition::Shocked.
+        let mut active = run(0.0, vec![]);
+        assert!(active.cfg.condition("Shocked"));
+        assert_eq!(
+            active
+                .player
+                .mod_db
+                .sum_by_name(ModType::Inc, &active.cfg, &["DamageTaken"]),
+            20.0
+        );
+        // Repeated call is idempotent.
+        apply_power_charge_shock(&mut active);
+        assert_eq!(
+            active
+                .player
+                .mod_db
+                .sum_by_name(ModType::Inc, &active.cfg, &["DamageTaken"]),
+            20.0
+        );
+
+        // At/past duration boundary (elapsed == 4.0) or negative/non-finite elapsed: inactive.
+        for elapsed in [4.0, -0.1, f64::NAN, f64::INFINITY] {
+            let env = run(elapsed, vec![]);
+            assert!(!env.cfg.condition("Shocked"), "elapsed={elapsed:?}");
+        }
+
+        // SelfShockDuration INC <= -100% yields 0 duration -> never shocks even at elapsed = 0.
+        let zero_dur = run(
+            0.0,
+            vec![Modifier::number("SelfShockDuration", ModType::Inc, -120.0)],
+        );
+        assert!(!zero_dur.cfg.condition("Shocked"));
+
+        // SelfDebuffExpirationRate <= -100% yields infinite duration -> still shocked at large finite elapsed.
+        for rate in [-100.0, -150.0] {
+            let infinite = run(
+                1000.0,
+                vec![Modifier::number(
+                    "SelfDebuffExpirationRate",
+                    ModType::Base,
+                    rate,
+                )],
+            );
+            assert!(
+                infinite.cfg.condition("Shocked"),
+                "rate={rate}: infinite duration must keep self-shock active"
+            );
+            assert_eq!(
+                infinite
+                    .player
+                    .mod_db
+                    .sum_by_name(ModType::Inc, &infinite.cfg, &["DamageTaken"]),
+                20.0
+            );
+            // Non-finite or negative elapsed still excluded even with infinite duration.
+            for bad in [-1.0, f64::NAN, f64::INFINITY] {
+                let env = run(
+                    bad,
+                    vec![Modifier::number(
+                        "SelfDebuffExpirationRate",
+                        ModType::Base,
+                        rate,
+                    )],
+                );
+                assert!(
+                    !env.cfg.condition("Shocked"),
+                    "rate={rate}, elapsed={bad:?}"
+                );
+            }
+        }
+
+        // Shock immunity suppresses self-shock.
+        for immune in ["ShockImmune", "ElementalAilmentImmune"] {
+            let env = run(0.0, vec![Modifier::flag(immune)]);
+            assert!(!env.cfg.condition("Shocked"), "{immune}");
+        }
+    }
+
+    #[test]
+    fn calculate_resource_generation_covers_rage_darkness_charges_and_allies() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg = CalcConfig::attack().with_mode_combat(true);
+        env.player.output.crit_chance = 0.5;
+        env.cfg
+            .multipliers
+            .insert("PowerChargeHitsPerSecond".into(), 4.0);
+        env.cfg
+            .multipliers
+            .insert("PowerChargeMaximumElapsedSeconds".into(), 2.0);
+        env.cfg.multipliers.insert("KillstreakStacks".into(), 7.9);
+        env.player.mod_db.add_list([
+            Modifier::flag("Condition:CanGainRage"),
+            Modifier::number("InherentRageLoss", ModType::Inc, 20.0),
+            Modifier::number("InherentRageLossDelay", ModType::Base, 1.5),
+            Modifier::number("Darkness", ModType::Base, 20.0),
+            Modifier::number("Darkness", ModType::Inc, 50.0),
+            Modifier::number("PowerChargeOnHitChance", ModType::Base, 25.0),
+            Modifier::number("PowerChargeOnCritChance", ModType::Base, 50.0),
+            Modifier::number("PowerChargesPerSecondWithoutRecentLoss", ModType::Base, 1.0),
+            Modifier::flag("LosePowerChargesAtMaximum"),
+            Modifier::flag("GainEnduranceChargesInsteadOfPower"),
+            Modifier::number("ExtraEnduranceChargeChance", ModType::Base, 50.0),
+            Modifier::number("KillstreakPerSlainPower", ModType::Base, 1.0),
+        ]);
+
+        calculate(&mut env);
+        let rg = &env.player.output.resource_generation;
+        // Base rage loss 5/s * 1.2 = 6/s, base delay 4s + 1.5s = 5.5s.
+        assert!((rg.inherent_rage_loss_rate - 6.0).abs() < 1e-9);
+        assert!((rg.inherent_rage_loss_delay - 5.5).abs() < 1e-9);
+        // Base maximum darkness 30 + 20 = 50, * 1.5 = 75.
+        assert_eq!(rg.maximum_darkness, 75.0);
+        // Periodic power suppressed because elapsed=2 < 4 with LosePowerChargesAtMaximum.
+        // Hits: 4 * (25 + 0.5 * 50) / 100 = 2.0/s -> redirected to Endurance, * 1.5 extra = 3.0/s.
+        assert_eq!(rg.charge_per_second[0], 0.0);
+        assert!((rg.charge_per_second[2] - 3.0).abs() < 1e-9);
+        assert_eq!(rg.killstreak, 7);
+
+        // ChargesGainedByAllies zeroes player charge generation; InherentRageLossIsPrevented zeroes loss.
+        env.player.mod_db.add_list([
+            Modifier::flag("ChargesGainedByAllies"),
+            Modifier::flag("InherentRageLossIsPrevented"),
+        ]);
+        calculate(&mut env);
+        let rg = &env.player.output.resource_generation;
+        assert_eq!(rg.charge_per_second, [0.0; 3]);
+        assert_eq!(rg.inherent_rage_loss_rate, 0.0);
+        assert_eq!(rg.inherent_rage_loss_delay, 0.0);
+    }
 }
