@@ -42,6 +42,8 @@ pub const BASE_MAXIMUM_IMPALES: f64 = 20.0;
 /// 1.0 GameConstants `ImpalePercentage` and `SpectralImpaleAoEDamagePercentage`.
 const IMPALE_STORED_FRACTION: f64 = 0.30;
 const SPECTRAL_IMPALE_EXPLOSION_FRACTION: f64 = 0.60;
+/// 1.0 GameConstants.ElectrifiedImpaleAoEDamagePercentage (40 / 100).
+const ELECTRIFIED_IMPALE_EXPLOSION_FRACTION: f64 = 0.40;
 /// KeywordPopups Surrounded: 3 metres, in the engine's tenths of a metre.
 pub const SURROUNDED_BASE_RADIUS: f64 = 30.0;
 
@@ -61,6 +63,8 @@ const PHYSICAL_CRIT_DAMAGE_BREAK: &str = "PhysicalCritDamageAsArmourBreak";
 pub struct ArmourBreakTerms {
     /// Flat Armour Break per landed hit, including each weapon's share.
     pub flat: f64,
+    /// Share of the unbroken target's Armour removed on a Heavy Stunning hit.
+    pub heavy_stun_percent: f64,
     /// Expected pre-scaling break contributed by critical hits only.
     pub critical_base: f64,
     pub critical_increased: f64,
@@ -82,7 +86,8 @@ impl ArmourBreakTerms {
             .iter()
             .map(|(_, damage, percent)| damage * percent / 100.0)
             .sum();
-        (((self.flat + damage) * (1.0 + self.increased / 100.0)
+        let stun = self.enemy_armour * self.heavy_stun_percent / 100.0;
+        (((self.flat + stun + damage) * (1.0 + self.increased / 100.0)
             + self.critical_base * self.critical_increased / 100.0)
             * self.more
             * self.rarity_multiplier)
@@ -183,6 +188,10 @@ pub struct EffectTerms {
     /// Percent of landed hits that directly Freeze the configured full-life
     /// target through Opening Blows, weighted by each hand's chance to land.
     pub opening_blow_freeze_chance: f64,
+    /// Chance per landed weapon hit to Sunder the target's Fully Broken Armour.
+    pub sunder_armour_chance: f64,
+    /// Corrupted Blood from one landed hit before the enemy's storage limit.
+    pub corrupted_blood_per_hit: f64,
     /// Daze, Maim and Blind, in [`DEBUFFS`] order.
     pub uptime: [DebuffUptimeTerms; 3],
     /// Sand in the Eyes reflects a successful hit's Blind, without a second roll.
@@ -205,6 +214,8 @@ pub struct ImpaleTerms {
     pub stored_per_stack: f64,
     /// Pre-mitigation Chaos area damage when one such stack is extracted.
     pub spectral_explosion_per_stack: f64,
+    /// Base Lightning area damage per extracted Electrified Impale.
+    pub electrified_explosion_per_stack: f64,
     /// Expected number of pre-existing stacks extracted by a landed hit.
     pub extracted_per_hit: f64,
 }
@@ -247,6 +258,7 @@ fn impale_terms(env: &Env, pre_mitigation: &[(DamageType, f64)], hit_rate: f64) 
     let mut landed = 0.0;
     let mut inflicted = 0.0;
     let mut spectral = 0.0;
+    let mut electrified = 0.0;
     let output = &env.player.output;
     for (hand, cfg, _) in super::perform::pass_scopes(env) {
         let hand = match hand {
@@ -283,6 +295,12 @@ fn impale_terms(env: &Env, pre_mitigation: &[(DamageType, f64)], hit_rate: f64) 
                     weight * stored * SPECTRAL_IMPALE_EXPLOSION_FRACTION;
                 spectral += weight;
             }
+            // local_impales_are_electrified applies only to stacks from this hand.
+            if db.flag(&cfg, "ElectrifiedImpales") {
+                terms.electrified_explosion_per_stack +=
+                    weight * stored * ELECTRIFIED_IMPALE_EXPLOSION_FRACTION;
+                electrified += weight;
+            }
             // 1.0 Impale tooltip: a hit capable of inflicting Impale cannot extract.
             continue;
         }
@@ -300,6 +318,9 @@ fn impale_terms(env: &Env, pre_mitigation: &[(DamageType, f64)], hit_rate: f64) 
     }
     if spectral > 0.0 {
         terms.spectral_explosion_per_stack /= spectral;
+    }
+    if electrified > 0.0 {
+        terms.electrified_explosion_per_stack /= electrified;
     }
     if landed > 0.0 {
         terms.extracted_per_hit /= landed;
@@ -464,32 +485,42 @@ fn landed_hand_weights(out: &OutputTable) -> [f64; 2] {
     }
 }
 
-fn opening_blow_freeze_chance(env: &Env, hit_rate: f64) -> f64 {
+fn weapon_hit_chances(env: &Env, hit_rate: f64) -> (f64, f64) {
     let player = &env.player.mod_db;
     let enemy = &env.enemy.mod_db;
-    if hit_rate <= 0.0 || player.named("FreezeOnOpeningBlow").next().is_none() {
-        return 0.0;
+    if hit_rate <= 0.0
+        || (player.named("FreezeOnOpeningBlow").next().is_none()
+            && player.named("SunderArmourChance").next().is_none())
+    {
+        return (0.0, 0.0);
     }
 
     let [main, off] = landed_hand_weights(&env.player.output);
-    let mut chance = 0.0;
+    let mut freeze = 0.0;
+    let mut sunder = 0.0;
     for (hand, cfg, _) in super::perform::pass_scopes(env) {
         let weight = match hand {
             crate::HandTag::Single | crate::HandTag::MainHand => main,
             crate::HandTag::OffHand => off,
         };
         let cfg = hit_cfg(&cfg);
-        if weight > 0.0
-            && player.flag(&cfg, "FreezeOnOpeningBlow")
+        if weight <= 0.0 || player.flag(&cfg, "DealNoDamage") {
+            continue;
+        }
+        if player.flag(&cfg, "FreezeOnOpeningBlow")
             && !player.flag(&cfg, "CannotFreeze")
-            && !player.flag(&cfg, "DealNoDamage")
             && !enemy.flag(&cfg, "FreezeImmune")
             && !enemy.flag(&cfg, "ElementalAilmentImmune")
         {
-            chance += weight;
+            freeze += weight;
+        }
+        // local_chance_%_to_inflict_sundered_armour_on_hit rolls for the
+        // hitting hand. The rule requires an already Fully Broken target.
+        if cfg.mode_effective && !enemy.flag(&cfg, "ArmourBreakImmune") {
+            sunder += weight * base(player, &cfg, "SunderArmourChance").clamp(0.0, 100.0);
         }
     }
-    (100.0 * chance).clamp(0.0, 100.0)
+    ((100.0 * freeze).clamp(0.0, 100.0), sunder.clamp(0.0, 100.0))
 }
 
 /// Average damage per landed hit by type, using mitigated averages in effective
@@ -527,7 +558,7 @@ fn dealt_damage(
     totals
 }
 
-fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> (f64, f64) {
+fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2], stun: f64) -> (f64, f64) {
     let db = &env.player.mod_db;
     let name = "ArmourBreakPerHit";
     let has_weapon_break = !env.hand_sources.is_empty()
@@ -548,7 +579,7 @@ fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> (f64
             (Some(a), Some(b)) => main * a.crit_chance + off * b.crit_chance,
             _ => out.crit_chance,
         };
-        return (flat, flat * crit);
+        return (flat, (flat + stun) * crit);
     }
 
     let mut broken = 0.0;
@@ -567,7 +598,7 @@ fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> (f64
                 }
                 crate::HandTag::OffHand => env.player.output.off_hand.as_ref(),
             };
-            critical += amount * source.map_or(0.0, |hand| hand.crit_chance);
+            critical += (amount + weight * stun) * source.map_or(0.0, |hand| hand.crit_chance);
         }
     }
     (broken, critical)
@@ -595,7 +626,22 @@ fn armour_break_terms(
     let out = &env.player.output;
     let weights = landed_hand_weights(out);
     let damage = dealt_damage(out, combined, weights, false);
-    let (flat, mut critical_base) = flat_armour_break(env, &cfg, weights);
+    let enemy_armour = env
+        .unbroken_enemy_armour
+        .unwrap_or_else(|| super::armour_break::enemy_armour(enemy, &env.cfg));
+    // Shattering Blow (armour_break_%_of_armour_on_heavy_stunning).
+    // Use the explicit per-hit assumption, never the enemy's current stun.
+    let heavy_stun_percent = if env.heavy_stun_terms.as_ref().is_some_and(|t| t.enabled) {
+        base(db, &cfg, "ArmourBreakOnHeavyStunPercent")
+    } else {
+        0.0
+    };
+    let (flat, mut critical_base) = flat_armour_break(
+        env,
+        &cfg,
+        weights,
+        enemy_armour * heavy_stun_percent / 100.0,
+    );
     let critical_increased = db.sum_by_name(ModType::Inc, &cfg, &["CriticalArmourBreak"]);
     let spell_crit_percent = base(db, &cfg, PHYSICAL_CRIT_DAMAGE_BREAK);
     // crit_avg already includes the chance to crit and the mitigation of
@@ -650,15 +696,14 @@ fn armour_break_terms(
     };
     ArmourBreakTerms {
         flat,
+        heavy_stun_percent,
         critical_base,
         critical_increased,
         from_damage,
         increased: db.sum_by_name(ModType::Inc, &cfg, &names),
         more: db.more_by_name(&cfg, &names),
         rarity_multiplier,
-        enemy_armour: env
-            .unbroken_enemy_armour
-            .unwrap_or_else(|| super::armour_break::enemy_armour(enemy, &env.cfg)),
+        enemy_armour,
         hit_rate,
     }
 }
@@ -781,11 +826,26 @@ pub(super) fn fill(
     } else {
         0.0
     };
+    let (opening_blow_freeze_chance, sunder_armour_chance) = weapon_hit_chances(env, hit_rate);
+    // Malice (ambushing_strikes_inflict_corrupted_blood_%_damage_dealt)
+    // uses damage dealt by the hit, including non-Physical components. The
+    // debuff is consumed separately, so it adds nothing to this hit's DPS.
+    let percent = base(db, cfg, "HitDamageAsCorruptedBlood");
+    let corrupted_blood_per_hit =
+        if percent > 0.0 && hit_rate > 0.0 && !env.enemy.mod_db.flag(cfg, "CorruptedBloodImmune") {
+            let out = &env.player.output;
+            let dealt = dealt_damage(out, combined, landed_hand_weights(out), false);
+            dealt.iter().map(|(_, damage)| damage).sum::<f64>() * percent / 100.0
+        } else {
+            0.0
+        };
     let terms = EffectTerms {
         armour_break: armour_break_terms(env, combined, crit_avg, hit_rate),
         pin: pin_application_terms(env, hit_rate),
         impale: impale_terms(env, pre_mitigation, hit_rate),
-        opening_blow_freeze_chance: opening_blow_freeze_chance(env, hit_rate),
+        opening_blow_freeze_chance,
+        sunder_armour_chance,
+        corrupted_blood_per_hit,
         uptime,
         self_blind_chance_on_hit,
         infusions: INFUSIONS.map(|(_, name)| {
@@ -838,6 +898,7 @@ mod tests {
     fn hits_to_fully_break_round_up() {
         let t = ArmourBreakTerms {
             flat: 100.0,
+            heavy_stun_percent: 0.0,
             critical_base: 0.0,
             critical_increased: 0.0,
             from_damage: vec![("PhysicalDamageAsArmourBreak".into(), 1000.0, 10.0)],

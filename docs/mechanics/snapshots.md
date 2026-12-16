@@ -49,11 +49,19 @@
 - 8478 让强化攻击的命中施加穿刺。Righteous Descent 选中强化形态时会读取该形态自身的 `base_skill_exerted_itself`。本次施加的穿刺只记录储存伤害，不能在同一击中提取。
 - 受到残暴击中后获得的防卫不抵扣这次击中。翻滚时的防卫分别按翻滚前缺少的能量护盾或应献祭的生命计算。单次收益和代价单独显示，常驻防御池仍只读取明确剩余的防卫。`Charm<N>RageOnUse` 按本次使用前缺少的怒火计算，咒符无法使用或最大充能不足时为零。
 
+### 事件获得的增益层数
+
+以下三条来源规则均为 `absent`。输入当前有效层数，未填、负数或非整数按零计算，超出上限按上限计算。不根据潜行、击杀或诅咒推算层数、刷新或覆盖率。没有游戏内实测。
+
+- `gain_X_tailwind_stacks_when_entering_stealth` 启用已有的 `multiplierTailwind`。按 [Tailwind](https://poe2db.tw/us/Tailwind) 每层提高 1% 移动速度、2% 技能速度、10% 闪避值，偏转击中抵御的伤害比例提高 1 个百分点。最多 10 层，多个来源共用同一份加成。
+- `grant_fear_incarnate_stack_on_culling_enemies` 启用 `multiplierFearIncarnate`。按 [Fear Incarnate](https://poe2db.tw/us/Fear_Incarnate) 每层提高 10% 终结阈值，最多 20 层。技能仍需另有终结效果。
+- `curse_effect_+%_per_dark_whispers_stack` 读取 `multiplierDarkWhispers`。按 [Dark Whispers](https://poe2db.tw/us/Dark_Whispers) 每层提高 4% 诅咒效果，最多 10 层。未计算增益消失时损失的生命、魔力与能量护盾。
+
 ### 伙伴和幽影
 
 60992 把药剂的生命恢复分享给每名符合条件的伙伴。配合 47312 时，魔力药剂转出的生命恢复也能分享。数值按一次使用和一名伙伴显示，尚未套用伙伴自身的恢复修正和缺血上限。33255 需要伙伴跨入低血的事件和当时的药剂状态，保留未模拟提示。
 
-Packleader 读取 `multiplierPackleaderMeleeAttacks`。手动填写当前仍有加成的近战攻击次数，每次令兽群伙伴造成的伤害总增 6%，最多 30%。只对有 `CreatesPackCompanion` 标记的技能生效，召唤数量不变。Werewolf Pack 的战斗数据关联缺失，不能借用另一种狼的伤害。
+Packleader 读取 `multiplierPackleaderMeleeAttacks`。手动填写当前仍有加成的近战攻击次数，每次令兽群伙伴造成的伤害总增 6%，最多 30%。只对有 `CreatesPackCompanion` 标记的技能生效，加成本身不改变召唤数量。[Packleader](https://poe2db.tw/us/Packleader) 允许不同兽群共存。引擎按已启用的种类各计一次，未校验伙伴共享名额、非兽群伙伴限制和攻击指令。Werewolf Pack 按 `skill_werewolf_pack_size` 和品质计算当前武器组中的数量及在场计数，整群计一种伙伴。缺少战斗实体关联时，不生成伤害、生命或死亡爆炸，诊断保留该限制。没有游戏内实测。
 
 Perfect Crime（1226）令最近一只幽影分担 20% 的击中伤害。`nearestShadeLife` 填该幽影当前剩余生命，留空或零表示没有可分担的生命。若有多个可用来源，分别算上各自的辅助，以单只幽影可达到的最高生命限制输入。当前技能的幽影生命仍单独展示。如果还有伙伴分担，引擎先扣伙伴生命，这一顺序有待游戏内确认。
 

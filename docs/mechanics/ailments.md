@@ -125,6 +125,12 @@ poise 计算读取 `GameConstants.HeavyStunDamageScale = 58 / 100 = 0.58`、对�
 
 以一次固定 100 点物理命中、无暴击及其他修正为例，中毒每层每秒仍造成 20 点伤害，单次总伤害从 40 增至 80；怪物身上的流血每秒由 15 点增至 30 点，单次总伤害从 75 增至 240。持续施加时，较长的时长也会增加同时存在的实例数。例如每秒命中两次、每次保证施加可无限叠层的毒，预计同时生效的层数从 4 增至 8。
 
+## 血地与地面范围
+
+Coagulation（9290）让流血幅度的提高与降低加算到血地的物理持续伤害。只读取 `AilmentMagnitude` 的 INC，不继承流血的总增、总降、持续时间或伤害速度。血地本身不因此施加流血。技能数据中，Blade Plunge 的血地形态、瓦尔战旗的血池、Blood Nova 留下的血地、沙盘消失后的血池和 Worldcutter 的鲜血强化形态都有独立的物理持续伤害。
+
+该天赋的 20% 更多范围只用于单独选中的地面形态，例如油地。投射物、爆炸和气云不因技能带有 `CreatesGroundEffect` 类型而扩大。Worldcutter 的鲜血强化形态仍含打击，无法单独辨认地面半径，暂不扩大该形态的范围。
+
 ## 破甲与命中效果视图
 
 玩家 `AilmentThreshold` 从最大生命的一半起算，加固定值和最终最大 ES 的百分比，再应用门槛 INC/MORE。依据是[游戏关键词](https://poe2db.tw/us/Keywords)。结果保留小数：CI 的 1 生命给 0.5，PoB2 则向上取整为 1。游戏文字没有规定取整边界；这是精度约定，未实测。
@@ -139,7 +145,7 @@ poise 计算读取 `GameConstants.HeavyStunDamageScale = 58 / 100 = 0.58`、对�
 
 `calc::effect_views` 的下列字段只是展示估计，不自动开启 Fully Broken Armour、Dazed、Maimed、Blinded 等状态。**没有游戏内实测**。
 
-- `ArmourBreakPerHit = (固定破甲 BASE + Σ 减免后伤害 × <Type>DamageAsArmourBreak / 100) × (1 + INC / 100) × MORE × 稀有度倍率`。武器局部固定破甲只计入持有该武器的手。双持时，固定破甲与按伤害换算的破甲共用两手的成功命中权重。每手伤害先按暴击加权，再计入该手的成功命中权重。法术暴击破甲只用暴击份额 `c·m / (1 − c + c·m)`。关键词规定对普通怪 3 倍、魔法怪 2 倍；代码分别对 `Condition:Unique`／`Rare`／`RareOrUnique` 取 1 倍、`Condition:Magic` 取 2 倍、其余普通怪取 3 倍。`HitsToFullyBreakArmour = ceil(破甲前敌人护甲 / 每次破甲)`；`TimeToFullyBreakArmour = 次数 / 每秒成功命中数`，后者为动作速率 × 重复次数 × 命中率。来源包括 `armour_break_amount_+%`、`_vs_enemies_affected_by_ailments`、`apply_X_armour_break_on_hit`、`armour_break_{physical,fire}_damage_%_dealt_as_armour_break`、`support_increased_armour_break_armour_break_amount_+%_final`。
+- `ArmourBreakPerHit = (固定破甲 BASE + 重度晕眩破甲 + Σ 减免后伤害 × <Type>DamageAsArmourBreak / 100) × (1 + INC / 100) × MORE × 稀有度倍率`。Shattering Blow（53527，`armour_break_%_of_armour_on_heavy_stunning`）在勾选 `conditionHitsAlwaysHeavyStun` 且本次击中允许造成重度晕眩时，计入破甲前敌人护甲的 50%。仅勾选敌人已重度晕眩不会触发。按每击固定破甲的规则应用破甲修正和稀有度倍率，未在游戏内实测。武器局部固定破甲只计入持有该武器的手。双持时，固定破甲与按伤害换算的破甲共用两手的成功命中权重。每手伤害先按暴击加权，再计入该手的成功命中权重。法术暴击破甲只用暴击份额 `c·m / (1 − c + c·m)`。关键词规定对普通怪 3 倍、魔法怪 2 倍；代码分别对 `Condition:Unique`／`Rare`／`RareOrUnique` 取 1 倍、`Condition:Magic` 取 2 倍、其余普通怪取 3 倍。`HitsToFullyBreakArmour = ceil(破甲前敌人护甲 / 每次破甲)`；`TimeToFullyBreakArmour = 次数 / 每秒成功命中数`，后者为动作速率 × 重复次数 × 命中率。来源包括 `armour_break_amount_+%`、`_vs_enemies_affected_by_ailments`、`apply_X_armour_break_on_hit`、`armour_break_{physical,fire}_damage_%_dealt_as_armour_break`、`support_increased_armour_break_armour_break_amount_+%_final`。
 - `DazeChance` 最高 100%。`DazeUptime` / `MaimUptime` / `BlindUptime` 以 8／4／4 秒为基础，再计时长和过期速度。假设成功命中均匀到达，令 `n = rate × duration`、`k = floor(n)`、`f = n − k`、p 为每击概率，覆盖率为 `f·(1 − (1 − p)^(k+1)) + (1 − f)·(1 − (1 − p)^k)`；p=1 时即 `min(1, rate × duration)`。`maim_on_hit_%`、`attacks_chance_to_blind_on_hit_%` 只给攻击，禁止或免疫使其为零。即使估计接近 100%，也不会自动开启敌人状态。
 - `Maximum{Fire,Cold,Lightning}Infusions = 3 + 对应类型及通用追加值`，基础来自 `BaseMaximumInfusionCount`。`SurroundedRadiusMetres` 从 3 米起按面积加成缩放；`BaseRequiredEnemiesToBeConsideredSurrounded = 5`，不代表自动放置五个敌人。
 - `CurseActivationDelay` 只在选中诅咒时读取：`curse_delay_duration_ms × (1 + delay increase − activation-speed increase) × MORE`。Whispers of Doom 的 `keystone_hex_master` 给 MORE 100（双倍延迟）。

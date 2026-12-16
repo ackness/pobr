@@ -215,6 +215,66 @@ fn weapon_hand_flat_armour_break_uses_only_landed_hits_with_that_weapon() {
 }
 
 #[test]
+fn sunder_armour_requires_a_full_break_and_uses_the_landed_hands_roll() {
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    // Brutus' Lead Sprinkler: local_chance_%_to_inflict_sundered_armour_on_hit.
+    let mut dual = dual_build(Some(weapon(
+        "Morning Star",
+        &["20% chance to Sunder Fully Broken Armour on hit"],
+    )))
+    .set_item(
+        EquipmentSlot::Weapon1,
+        weapon(
+            "Morning Star",
+            &[
+                "+3000 to Accuracy Rating",
+                "15% chance to Sunder Fully Broken Armour on hit",
+            ],
+        ),
+    );
+    let run = |b: &Build| {
+        pobr_build::calculate_with_data_session(
+            b,
+            load_build_data(),
+            &DataOrchestratorOptions::against_reference_enemy(),
+        )
+        .unwrap()
+    };
+    let chance = |b: &Build| pobr_build::display_value(run(b).output(), "SunderArmourChance");
+    assert_eq!(chance(&dual), 0.0);
+    dual.config.raw_inputs.values.insert(
+        "conditionEnemyArmourBroken".into(),
+        ConfigInputValue::Bool(true),
+    );
+    dual.config.raw_inputs.values.insert(
+        "multiplierArmourBreak".into(),
+        ConfigInputValue::Number(1.0),
+    );
+    assert_eq!(chance(&dual), 0.0);
+    dual.config
+        .raw_inputs
+        .values
+        .remove("multiplierArmourBreak");
+    let result = run(&dual);
+    let out = result.output();
+    let main = out.main_hand.as_ref().unwrap().hit_chance;
+    let off = out.off_hand.as_ref().unwrap().hit_chance;
+    assert!(main > off && off > 0.0);
+    let expected = (main * 15.0 + off * 20.0) / (main + off);
+    assert!((chance(&dual) - expected).abs() < 1e-9);
+    dual.items
+        .get_mut(&EquipmentSlot::Weapon1)
+        .unwrap()
+        .modifier_texts
+        .pop();
+    assert!((chance(&dual) - off * 20.0 / (main + off)).abs() < 1e-9);
+    assert_eq!(run(&dual).output().average_damage, out.average_damage);
+    dual.socket_groups[0] = SocketGroup::new().with_active_skill("FireballPlayer", 1);
+    assert_eq!(chance(&dual), 0.0);
+}
+
+#[test]
 fn opening_blow_freeze_uses_only_landed_hits_with_the_affixed_weapon() {
     use pobr_build::calculate_with_data_session;
     use pobr_rules::rules::config_interpreter::ConfigInputValue;

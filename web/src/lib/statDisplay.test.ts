@@ -137,6 +137,8 @@ describe('STAT_SECTIONS', () => {
   });
 
   test('sidebar extensions have rows with display units', () => {
+    expect(statFormat('SunderArmourChance')).toBe('percent');
+    expect(statFormat('CorruptedBloodPerHit')).toBe('float2');
     const rows = new Map(STAT_SECTIONS.flatMap((section) => section.rows.map((row) => [row.id, row] as const)));
     for (const id of [
       'DecayInflictedPerSecond', 'MaximumNightguard', 'NightguardReservationDuration',

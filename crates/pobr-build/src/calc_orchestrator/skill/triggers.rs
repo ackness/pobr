@@ -208,6 +208,7 @@ pub(in crate::calc_orchestrator) fn trigger_modifiers(
         is_trigger_source,
         class_name: &build.character.class_name,
         energy_triggers: options.energy_triggers,
+        require_trigger_events: options.require_trigger_events,
         limits: &mut limits,
     };
     let mods = pobr_rules::skill_env::trigger_modifiers(

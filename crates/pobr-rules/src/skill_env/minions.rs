@@ -410,7 +410,7 @@ pub fn spawn_minions(
                 continue;
             }
             let minion_ids = summoned_minions(data, &skill_id, chosen.as_deref());
-            if minion_ids.is_empty() {
+            if minion_ids.is_empty() && skill_id != "WerewolfPackPlayer" {
                 continue;
             }
             // Manifest Weapon: "Manifest a copy of your main hand Melee
@@ -496,6 +496,39 @@ pub fn spawn_minions(
                 session,
                 use_alt_quality,
             );
+            // GrantedEffectStatSets gives Werewolf Pack a size independently
+            // of its missing actor link. Count this one pack once, without
+            // substituting a Spectre for its Life, damage or death explosion.
+            if minion_ids.is_empty() {
+                if group.active_in_weapon_set
+                    && let Some(size) = own_count.filter(|&n| n > 0)
+                    && seen.insert(skill_id.clone())
+                {
+                    companion_kinds.insert(skill_id.clone());
+                    let origin = stat_origin(
+                        &skill_id,
+                        SourceKind::SkillGem,
+                        "skill_werewolf_pack_size",
+                        size.into(),
+                    );
+                    let count = |name| {
+                        crate::Modifier::number(
+                            name,
+                            pobr_data::modifier::ModType::Base,
+                            size.into(),
+                        )
+                        .with_origin(origin.clone())
+                    };
+                    session.add_player_modifiers(vec![
+                        count("Multiplier:SummonedMinion"),
+                        count("Multiplier:MinionPresenceCount"),
+                        count("SelectedMinionLimit").with_tag(crate::ModTag::SkillName {
+                            names: vec![super::skill_name_from_id(&skill_id)],
+                        }),
+                    ]);
+                }
+                continue;
+            }
             // Manifest Weapon is a Companion despite being undamageable.
             // Only the companion life pool needs the damageability exclusion.
             let effect = data.effect(&skill_id);

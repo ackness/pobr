@@ -30,6 +30,8 @@ pub fn pob_slot_name(slot: EquipmentSlot) -> &'static str {
         EquipmentSlot::Ring2 => "Ring 2",
         EquipmentSlot::Ring3 => "Ring 3",
         EquipmentSlot::Belt => "Belt",
+        EquipmentSlot::Coin1 => "Prospero's Coin 1",
+        EquipmentSlot::Coin2 => "Prospero's Coin 2",
     }
 }
 

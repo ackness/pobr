@@ -2229,6 +2229,11 @@ fn fill_trigger(env: &mut Env) {
         let rotated = rotation.rates.first().copied().unwrap_or(0.0);
         env.player.output.skill_trigger_rate = round(rotated.min(cwc.trigger_rate_cap));
     }
+    // A missing event rate is distinct from an unlimited source. In
+    // particular, resolve_trigger_rate treats a zero source as cap-limited.
+    if db.flag(cfg, super::trigger::EVENT_RATE_UNMODELLED) {
+        env.player.output.skill_trigger_rate = 0.0;
+    }
 }
 
 /// The cooldown-recovery-rate multiplier (`CooldownRecovery` INC/MORE folded together):

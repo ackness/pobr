@@ -142,12 +142,23 @@ fn impale_weapon_lines_affect_only_their_own_hand() {
         socketed: vec![],
         parsed_stats: vec![],
     };
-    for (frozen, stored, extracted) in [(false, 0.0, 1.5), (true, 45.0, 0.5)] {
+    for (frozen, hand, stored, extracted, lightning) in [
+        (false, EquipmentSlot::Weapon1, 0.0, 1.5, 0.0),
+        (true, EquipmentSlot::Weapon1, 45.0, 0.5, 45.0 * 0.4),
+        (true, EquipmentSlot::Weapon2, 45.0, 0.5, 0.0),
+    ] {
         let mut s = session(
             CalcConfig::attack().with_condition("EnemyFrozen", frozen),
             &[],
         );
         s.add_weapon_item(EquipmentSlot::Weapon1, &weapon).unwrap();
+        let dagger = Item {
+            base: "Storm Dagger".into(),
+            implicit_texts: vec!["Impales inflicted with this Weapon are Electrified".into()],
+            modifier_texts: vec![],
+            ..weapon.clone()
+        };
+        s.add_weapon_item(hand, &dagger).unwrap();
         assert!(
             s.unsupported_modifier_texts().is_empty(),
             "{:?}",
@@ -171,6 +182,16 @@ fn impale_weapon_lines_affect_only_their_own_hand() {
         )]);
         s.perform_minimal().unwrap();
         close(display_value(s.output(), "ImpaleDamagePerStack"), stored);
+        // Storm Dagger's local_impales_are_electrified confers no Impale by
+        // itself. GameConstants.ElectrifiedImpaleAoEDamagePercentage = 40.
+        close(
+            display_value(s.output(), "ElectrifiedImpaleExplosionDamagePerStack"),
+            lightning,
+        );
+        close(
+            display_value(s.output(), "SpectralImpaleExplosionDamagePerStack"),
+            0.0,
+        );
         close(
             display_value(s.output(), "ImpalesExtractedPerHit"),
             extracted,
@@ -477,6 +498,44 @@ fn armour_session(tier: EnemyTier, cfg: CalcConfig, lines: &[&str]) -> Calculati
     session.add_enemy_modifiers([Modifier::number("Armour", ModType::Override, 1000.0)]);
     session.perform_minimal().unwrap();
     session
+}
+
+#[test]
+fn shattering_blow_breaks_a_share_of_armour_only_on_a_heavy_stunning_hit() {
+    // Shattering Blow (53527), armour_break_%_of_armour_on_heavy_stunning.
+    let text = "Break 50% of Armour on Heavy Stunning an Enemy";
+    let lines = [text, "Hits Break 50 Armour", "Break 20% increased Armour"];
+    let already = armour_session(
+        EnemyTier::Boss,
+        CalcConfig::attack().with_condition("EnemyHeavyStunned", true),
+        &lines,
+    );
+    close(display_value(already.output(), "ArmourBreakPerHit"), 60.0);
+    let cfg = CalcConfig::attack().with_condition("AlwaysHeavyStunning", true);
+    let active = armour_session(EnemyTier::Boss, cfg.clone(), &lines);
+    close(
+        display_value(active.output(), "ArmourBreakPerHit"),
+        (50.0 + 500.0) * 1.2,
+    );
+    close(
+        input(
+            &active,
+            "ArmourBreakPerHit",
+            "ArmourBreakOnHeavyStunPercent",
+        ),
+        50.0,
+    );
+    close(input(&active, "ArmourBreakPerHit", "EnemyArmour"), 1000.0);
+    close(
+        display_value(active.output(), "HitsToFullyBreakArmour"),
+        2.0,
+    );
+    assert!(!active.config().condition("EnemyArmourFullyBroken"));
+    let mut blocked = session(cfg, &[text]);
+    blocked.add_modifiers([Modifier::flag("CannotHeavyStun")]);
+    blocked.add_enemy_modifiers([Modifier::number("Armour", ModType::Override, 1000.0)]);
+    blocked.perform_minimal().unwrap();
+    close(display_value(blocked.output(), "ArmourBreakPerHit"), 0.0);
 }
 
 #[test]

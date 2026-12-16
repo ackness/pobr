@@ -114,6 +114,7 @@ fn shade_life_does_not_change_minion_life() {
 
 #[test]
 fn shade_damage_scales_only_stat_sets_with_the_game_marker() {
+    use pobr_data::prelude::DamageType;
     let run = |skill, nodes| {
         let build = parse_build(&format!(
             r#"<PathOfBuilding2>
@@ -132,8 +133,6 @@ Glass Shank
             &DataOrchestratorOptions::default(),
         )
         .unwrap()
-        .output()
-        .average_damage
     };
     // GrantedEffectStatSets gives apply_modifiers_to_damage_with_shades to
     // these explosions. Neither creating a Shade nor naming the attack Shade
@@ -145,8 +144,34 @@ Glass Shank
         ("ShadowAssaultPlayer", 1.0),
         ("ShadowAssaultShadeStabPlayer", 1.0),
     ] {
-        let base = run(skill, "");
-        let allocated = run(skill, "1022,17236,64705");
+        let plain = run(skill, "");
+        let base = plain.output().average_damage;
+        let allocated = run(skill, "1022,17236,64705").output().average_damage;
+        // PassiveSkills 36776 and https://poe2db.tw/us/Spectral_Shade:
+        // the Shade converts 100% of its physical damage to chaos.
+        let spectral = run(skill, "36776");
+        let hit = |out: &pobr_calc::calc::OutputTable, kind| {
+            out.damage_components
+                .iter()
+                .filter(|part| part.damage_type == kind)
+                .map(|part| part.avg())
+                .sum::<f64>()
+        };
+        let physical = hit(plain.output(), DamageType::Physical);
+        assert!(physical > 0.0, "{skill}");
+        if factor > 1.0 {
+            assert_eq!(hit(spectral.output(), DamageType::Physical), 0.0, "{skill}");
+            assert_eq!(
+                hit(spectral.output(), DamageType::Chaos),
+                physical,
+                "{skill}"
+            );
+        } else {
+            assert_eq!(
+                spectral.output().damage_components,
+                plain.output().damage_components
+            );
+        }
         assert!(base > 0.0, "{skill}");
         assert!(
             (allocated / base - factor).abs() < 1e-9,

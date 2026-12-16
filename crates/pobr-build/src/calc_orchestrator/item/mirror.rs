@@ -106,8 +106,11 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     let relevant = |text: &str| pobr_rules::skill_env::contains_ascii_ci(text, "gained from");
     let mut texts: Vec<String> = Vec::new();
     let nodes = &data.passive_nodes;
+    let changes = scope.jewel_state();
     for id in &build.tree.allocated_nodes {
-        if let Some(node) = nodes.get(&id.0) {
+        if !changes.replaces(id.0)
+            && let Some(node) = nodes.get(&id.0)
+        {
             texts.extend(
                 node.stats
                     .iter()

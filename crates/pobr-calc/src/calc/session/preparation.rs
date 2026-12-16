@@ -169,6 +169,14 @@ impl CalculationSession {
     /// all counters are present. Explicit LowLife or Surrounded configuration retains
     /// its existing precedence.
     pub fn bridge_player_conditions(&mut self) {
+        // Leave No Trace (non_persistent_area_fire_skills_are_detonators).
+        // The rule checks the final skill types, including those from supports.
+        // Being a Detonator does not mean this skill was detonated by one.
+        if self.has_flag("SkillIsDetonator")
+            && let Some(kind) = self.env.cfg.skill_type_table.from_name("Detonator")
+        {
+            self.env.cfg.skill_types |= kind;
+        }
         for (flag, condition) in [
             ("Condition:CanBeElusive", "CanBeElusive"),
             ("Condition:CanUseBondedModifiers", "CanUseBondedModifiers"),

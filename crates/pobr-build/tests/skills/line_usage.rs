@@ -148,6 +148,86 @@ Has 3 Charm Slots
 }
 
 #[test]
+fn prosperos_blade_gates_both_coins_and_retains_the_imported_items() {
+    use pobr_build::api::encode::encode_build_json;
+    use pobr_build::{decode_pob_code, import_build};
+    use serde_json::json;
+
+    // has_ascendancy_assassin_contracts (1053). AssassinCoinCoalStoker1
+    // grants 10-12% all resistances and AssassinCoinPrefixFireResistance1
+    // grants 6-10% Fire Resistance (base/mods.json).
+    let data = data();
+    let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
+    let all = "+10% to all Elemental Resistances";
+    let fire = "+6% to Fire Resistance";
+    let coin = |stat| format!("Rarity: MAGIC\nProspero's Coin\nImplicits: 0\n{stat}");
+    let code = encode_build_json(
+        &json!({
+            "character": {"level": 80, "class_name": "Shadow", "ascendancy_name": "Assassin"},
+            "tree_version": "1_0", "allocated_nodes": [1053],
+            "items": [{"slot":"coin1", "text":coin(all)}, {"slot":"coin2", "text":coin(fire)}]
+        })
+        .to_string(),
+        || Ok(data),
+        || Ok(&game),
+        str::to_owned,
+    )
+    .unwrap();
+    let xml = decode_pob_code(&code).unwrap();
+    let imported = import_build(&xml).unwrap();
+    assert!(imported.report.unmodelled_slots.is_empty());
+    assert!(imported.report.skipped_items.is_empty());
+    let raw = pobr_build::xml_build::parse_raw_items_view(&xml).unwrap();
+    assert_eq!(
+        raw.equipped
+            .iter()
+            .map(|(slot, text)| (slot.as_str(), text.trim()))
+            .collect::<Vec<_>>(),
+        [
+            ("coin1", coin(all).as_str()),
+            ("coin2", coin(fire).as_str())
+        ]
+    );
+    let mut build = imported.build;
+    let run = |build: &pobr_build::Build| {
+        let diagnosis = diagnose(build, data, &Default::default()).unwrap();
+        let usage = pobr_build::usage::line_usage(&diagnosis, build, data);
+        let out = diagnosis.session.output();
+        (out.fire_resistance, out.cold_resistance, usage)
+    };
+    let (active_fire, active_cold, usage) = run(&build);
+    for text in [
+        "Unlocks: Soul Contracts",
+        "[Rarity|Unique] Bosses drop Prospero's Coins when slain",
+    ] {
+        assert_eq!(line(&usage, "node.1053", text).status, LineStatus::NoEffect);
+    }
+    let unlock = line(
+        &usage,
+        "node.1053",
+        "You can equip up to 2 Prospero's Coins",
+    );
+    assert_eq!(unlock.modifiers[0].status, ModifierStatus::Outside);
+    build.tree.allocated_nodes.clear();
+    let (locked_fire, locked_cold, locked) = run(&build);
+    assert_eq!(active_fire - locked_fire, 16.0);
+    assert_eq!(active_cold - locked_cold, 10.0);
+    for (source, text) in [("item.coin1.explicit", all), ("item.coin2.explicit", fire)] {
+        assert_eq!(line(&usage, source, text).status, LineStatus::Applied);
+        assert_eq!(line(&locked, source, text).status, LineStatus::Inactive);
+    }
+    assert_eq!(build.items.len(), 2);
+
+    // The slot and the item class must both match. Neither an empty slot
+    // nor unrelated equipment in it should supply a bonus.
+    let mut invalid =
+        parse_build(&xml.replace("Prospero's Coin\nImplicits:", "Gold Ring\nImplicits:")).unwrap();
+    assert_eq!(run(&invalid).0, locked_fire);
+    invalid.items.clear();
+    assert_eq!(run(&invalid).0, locked_fire);
+}
+
+#[test]
 fn structure_flags_report_real_passive_consumers_without_hiding_other_sources() {
     let data = data();
     for (node, skill, weapon, name, text) in [
@@ -737,6 +817,43 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
     use pobr_build::calc_orchestrator::READ_UNDER_A_STATE;
     let data = data();
     for &(name, ref gate) in READ_UNDER_A_STATE {
+        if name == "ElectrifiedImpales" {
+            let text = "Impales inflicted with this Weapon are Electrified";
+            for active in [false, true] {
+                let build = parse_build(&format!(
+                    r#"<PathOfBuilding2>
+<Build level="80" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="MeleeDaggerPlayer" level="20" enabled="true"/>
+<Gem skillId="SupportImpalePlayer" level="1" enabled="{active}"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Storm Dagger
+Implicits: 1
+{text}
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+                ))
+                .unwrap();
+                let result = diagnose(&build, data, &DataOrchestratorOptions::default()).unwrap();
+                let ledger = pobr_build::usage::line_usage(&result, &build, data);
+                let row = line(&ledger, "item.weapon1.implicit", text);
+                let damage = pobr_build::display_value(
+                    result.session.output(),
+                    "ElectrifiedImpaleExplosionDamagePerStack",
+                );
+                if active {
+                    assert_eq!(row.status, LineStatus::Applied, "{row:?}");
+                    assert!(damage > 0.0);
+                } else {
+                    assert_eq!(row.status, LineStatus::Inactive, "{row:?}");
+                    assert_eq!(
+                        row.modifiers[0].read_gate.as_ref().unwrap().state,
+                        gate.state
+                    );
+                    assert_eq!(damage, 0.0);
+                }
+            }
+            continue;
+        }
         if matches!(
             name,
             pobr_calc::calc::withered::WITHERED_FIRE_HITS
@@ -1719,11 +1836,124 @@ Has 1 Charm Slot
 }
 
 #[test]
+fn pale_sovereigns_demand_keeps_each_affinity_tier_unmodelled() {
+    // UniqueConquerorJewel{Lesser,Moderate,Greater}Affinity1 select separate
+    // rewards. AffinityTypedInstructionText counts equipped items by mod tag.
+    let data = data();
+    let build = parse_build(
+        r#"<PathOfBuilding2><Build level="97" className="Ranger"/>
+<Tree activeSpec="1"><Spec nodes="15438"><Sockets><Socket nodeId="15438" itemId="1"/></Sockets></Spec></Tree>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Pale Sovereign's Demand
+Diamond
+Implicits: 0
+Grants Lesser Agility Affinity
+Grants Moderate Glacial Affinity
+Grants Greater Glacial Affinity
+</Item><ItemSet id="1"/></Items></PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let diagnosis = diagnose(&build, &data, &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&diagnosis, &build, &data);
+    for text in [
+        "Grants Lesser Agility Affinity",
+        "Grants Moderate Glacial Affinity",
+        "Grants Greater Glacial Affinity",
+    ] {
+        let row = line(&usage, "jewel.1", text);
+        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+        assert!(row.modifiers.is_empty(), "{row:?}");
+    }
+}
+
+#[test]
+fn unlucky_lightning_keeps_the_charm_suffix_in_the_unmodelled_ledger_entry() {
+    // The Black Cat, charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect.
+    // Utility ingestion strips the suffix, but the ledger parses the full line.
+    let text = "Lightning Damage of Enemies Hitting you is Unlucky during effect";
+    let build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Witch"/>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+The Black Cat
+Grounding Charm
+Implicits: 0
+{text}
+</Item><Item id="2">Rarity: NORMAL
+Heavy Belt
+Implicits: 1
+Has 1 Charm Slot
+</Item><ItemSet id="1"><Slot name="Charm 1" itemId="1" active="true"/><Slot name="Belt" itemId="2"/></ItemSet></Items>
+</PathOfBuilding2>"#)).unwrap();
+    let data = data();
+    let result = diagnose(&build, data, &DataOrchestratorOptions::default()).unwrap();
+    assert!(
+        !result
+            .session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|s| s == text)
+    );
+    let usage = pobr_build::usage::line_usage(&result, &build, data);
+    assert_eq!(
+        line(&usage, "flask.charm1", text).status,
+        LineStatus::Unmodelled
+    );
+}
+
+#[test]
+fn weapon_ignite_spread_preserves_the_full_unmodelled_line() {
+    // The Flame of Hope wraps local_ignite_proliferation_radius across two
+    // lines. Its faster-spread transfer is a separate effect.
+    let first = "Ignites inflicted with this Weapon Spread to other";
+    let second = "Enemies that stay within 2 metres for 0.5 seconds";
+    let faster =
+        "Modifiers which make Ignite deal damage faster also affect how quickly it Spreads";
+    let usage = ledger(data(), &[], &[first, second, faster]);
+    for text in [format!("{first}\n{second}"), faster.into()] {
+        let row = line(&usage, "item.amulet.explicit", &text);
+        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+    }
+    let broken = ledger(data(), &[], &[first, "+10 to maximum Life", second]);
+    for text in [first, second] {
+        assert_eq!(
+            line(&broken, "item.amulet.explicit", text).status,
+            LineStatus::Unparsed
+        );
+    }
+}
+
+#[test]
 fn miscellaneous_lines_distinguish_unmodelled_no_effect_and_external_readers() {
     let data = data();
     let cases = [
         ("Grants 3 additional Skill Slots", LineStatus::NoEffect),
         ("25% increased Knockback Distance", LineStatus::NoEffect),
+        (
+            "You discovered Maligaro's Workshop and stole the Black Venom, granting:",
+            LineStatus::NoEffect,
+        ),
+        (
+            "• Chaos area damage dealt when Extracting Impales inflicts Neurotoxin",
+            LineStatus::Unmodelled,
+        ),
+        (
+            "Withered does not expire on Enemies Ignited by you",
+            LineStatus::Unmodelled,
+        ),
+        (
+            "Withered you inflict has infinite Duration",
+            LineStatus::Unmodelled,
+        ),
+        (
+            "Abyssal Wasting you inflict has Infinite Duration",
+            LineStatus::Unmodelled,
+        ),
+        ("Extra blood", LineStatus::Unmodelled),
+        ("Purifies on Killing Blow", LineStatus::Unmodelled),
+        (
+            "20% chance for Damage of Enemies Hitting you to be Unlucky",
+            LineStatus::Unmodelled,
+        ),
         ("Grants 1 Passive Skill Point", LineStatus::Applied),
         (
             "Remembrancing 1234 songworthy deeds by the line of Vorana",
@@ -1864,6 +2094,88 @@ fn every_charge_multiplier_input_has_an_off_on_ledger_fixture() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn aldur_runes_leave_the_finished_weapon_and_its_crafts_intact() {
+    // dummy_display_stat_rune_fire_convert and _cold_convert describe
+    // socketing. Fractured modifiers retain their element (0.5.1 Hotfix 8).
+    let fire =
+        "Transforms all Cold and Lightning modifiers on the item into equivalent Fire modifiers";
+    let cold =
+        "When socketed, transforms all Fire and Lightning modifiers to equivalent Cold modifiers";
+    let craft = "Can have 1 additional Crafted Modifier";
+    let data = data();
+    let build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Mercenary" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="RapidShotPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items><Item id="1">Rarity: RARE
+Test Core
+Infernal Crossbow
+Sockets: S S
+Rune: Passion of Aldur
+Rune: Astrid's Creativity
+Implicits: 2
+{{enchant}}{{rune}}{fire}
+{{enchant}}{{rune}}{craft}
+{{fractured}}Adds 12 to 194 Lightning Damage
+Adds 129 to 202 Fire Damage
+{{crafted}}+3 to Level of all Attack Skills
+{{crafted}}25% increased Magnitude of Ailments you inflict
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#)).unwrap();
+    let diagnosis = diagnose(&build, data, &Default::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&diagnosis, &build, data);
+    for text in [fire, craft] {
+        assert_eq!(
+            line(&usage, "item.weapon1.enchant", text).status,
+            LineStatus::NoEffect
+        );
+    }
+    for (section, text, name, value) in [
+        (
+            "item.weapon1.explicit",
+            "Adds 12 to 194 Lightning Damage",
+            "LightningDamageMax",
+            194.0,
+        ),
+        (
+            "item.weapon1.explicit",
+            "Adds 129 to 202 Fire Damage",
+            "FireDamageMax",
+            202.0,
+        ),
+        (
+            "item.weapon1.enchant",
+            "25% increased Magnitude of Ailments you inflict",
+            "AilmentMagnitude",
+            25.0,
+        ),
+    ] {
+        let row = line(&usage, section, text);
+        assert!(
+            row.modifiers
+                .iter()
+                .any(|m| m.name == name && m.value == pobr_build::usage::UsageValue::Number(value))
+        );
+    }
+    assert_eq!(
+        line(
+            &usage,
+            "item.weapon1.enchant",
+            "+3 to Level of all Attack Skills"
+        )
+        .status,
+        LineStatus::Outside
+    );
+    let instability = "Desecration makes this item unstable";
+    let usage = ledger(data, &[], &[cold, instability]);
+    for text in [cold, instability] {
+        assert_eq!(
+            line(&usage, "item.amulet.explicit", text).status,
+            LineStatus::NoEffect
+        );
     }
 }
 
@@ -2281,5 +2593,50 @@ fn partially_parsed_extra_text_is_unparsed_and_applies_nothing() {
     assert!(
         (more_life / base_life - 1.01).abs() < 0.001,
         "{more_life} / {base_life}"
+    );
+}
+
+#[test]
+fn unobserved_events_keep_their_text_and_are_never_no_effect() {
+    // Stats for charge gains, monster modifier theft and Shrine buffs
+    // describe an event, not the contents of the current snapshot.
+    let events = [
+        "Gain an additional Charge when you gain a Charge",
+        "20% chance to gain a Power Charge on Hit",
+        "Lose all Power Charges on reaching maximum Power Charges",
+        "Shocks you when you reach maximum Power Charges",
+        "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
+        "On Killing a Rare monster, a random Linked Minion gains its Modifiers for 60 seconds",
+        "When you kill a Rare monster, you gain its Modifiers for 60 seconds",
+        "Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds",
+        "When stealing Siphons Flask Charges, instead gain a random Abyss Modifier for 20 seconds",
+        "Trigger Blood Nova when you use a Life Flask",
+        "Trigger Curtain Call when your Marks Activate",
+        "Spend a Power Charge if able when you Hit an enemy to Trigger Moonbeams",
+        "Hits with this Weapon have 6% chance to Trigger Molten Shower per 25 Strength",
+        "Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15",
+    ];
+    let usage = ledger(data(), &[], &events);
+    for text in events {
+        let row = line(&usage, "item.amulet.explicit", text);
+        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+    }
+    let build = parse_build(
+        r#"<PathOfBuilding2><Build level="95" className="Shadow"/>
+<Tree activeSpec="1"><Spec nodes="12799,29307,31129,38263,5660" treeVersion="1_0"/></Tree>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let d = diagnose(&build, data(), &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &build, data());
+    for (node, index) in [(12799, 0), (29307, 0), (31129, 0), (38263, 1), (5660, 0)] {
+        let raw = &data().passive_nodes[&node].stats[index];
+        let row = line(&usage, &format!("node.{node}"), raw);
+        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+    }
+    let heading = &data().passive_nodes[&38263].stats[0];
+    assert_eq!(
+        line(&usage, "node.38263", heading).status,
+        LineStatus::NoEffect
     );
 }
