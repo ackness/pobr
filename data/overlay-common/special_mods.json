@@ -10704,6 +10704,17 @@
       ]
     },
     {
+      "id": "mountains_wake_moving_interval",
+      "pattern": "^consume 1 crushing pressure to trigger mountain's wake every 0\\.20? seconds while moving$",
+      "mods": [{"name": "TriggerRateCapOverride", "type": "BASE", "value": 5, "tags": [{"type": "SkillName", "skillName": "Triggered Mountains Wake"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "UniqueMountainsWake1: unique_kaoms_roots_trigger_mountains_wake_every_X_ms_while_moving = 200",
+      "exporter": "absent",
+      "source_note": "The 200 ms interval permits at most five activations per second of movement with Crushing Pressure available. It supplies neither a stack count nor a sustained rate.",
+      "examples": ["Consume 1 Crushing Pressure to Trigger Mountain's Wake every 0.20 seconds while moving"]
+    },
+    {
       "id": "lose_all_tailwind_when_hit",
       "pattern": "^lose all tailwind when hit$",
       "mods": [],

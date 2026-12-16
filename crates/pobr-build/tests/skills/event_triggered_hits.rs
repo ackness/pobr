@@ -6,11 +6,15 @@ use pobr_calc::calc::OutputTable;
 use crate::test_data as data;
 
 fn calculate(data: &BuildData, primary: &str, extra: &[&str]) -> OutputTable {
+    calculate_effect(data, primary, 2, extra)
+}
+
+fn calculate_effect(data: &BuildData, primary: &str, index: usize, extra: &[&str]) -> OutputTable {
     let local_armour = 30 - data.armour_base("Splintered Tower Shield").unwrap().armour;
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="90" className="Witch" mainSocketGroup="1"/>
-<Skills><Skill enabled="true" mainActiveSkill="2"><Gem skillId="{primary}" level="20" quality="0" enabled="true"/></Skill></Skills>
+<Skills><Skill enabled="true" mainActiveSkill="{index}"><Gem skillId="{primary}" level="20" quality="0" enabled="true"/></Skill></Skills>
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
 Wooden Club
 Implicits: 0
@@ -114,4 +118,106 @@ fn combust_and_caltrops_do_not_use_weapon_speed_as_event_frequency() {
         assert_eq!(output.dps, 0.0, "{skill}");
         assert_eq!(output.combined_dps, 0.0, "{skill}");
     }
+}
+
+/// GrantedEffectStatSets and GrantedEffectLevels at level 20. The cooldown
+/// limits the trigger rate, but supplies no hits, Charges, Marks or flask uses.
+#[test]
+fn external_triggers_keep_the_skill_without_inventing_a_source_rate() {
+    let data = data();
+    for (skill, cooldown, expected_hit) in [
+        // UniqueMoltenShowerSkill1 requires hits with this weapon.
+        ("TriggeredMoltenShowerPlayer", 0.25, 8.0 * 1.32),
+        // triggered_moonbeam_on_hit_from_power_charge_spent
+        ("TriggeredMoonbeamFromPowerChargePlayer", 2.0, 8.0 * 3.89),
+        // skill_is_triggered_when_your_hazard_triggers
+        ("ReleaseDartsPlayer", 0.3, 8.0 * 1.16),
+        // triggered_on_using_life_flask, no weapon base
+        ("TriggeredBloodNovaFromLifeFlaskPlayer", 4.0, 0.0),
+        // triggered_by_fidelio_unique_mark_activation creates a Shade.
+        ("CurtainCallPlayer", 0.5, 0.0),
+    ] {
+        let out = calculate_effect(data, skill, 1, &["100% increased Attack Speed"]);
+        assert_eq!(out.action_rate, 0.0, "{skill}");
+        assert_eq!(out.effective_action_rate, 0.0, "{skill}");
+        assert_eq!(out.skill_trigger_rate, 0.0, "{skill}");
+        assert!(
+            out.trigger_rate_cap > 0.0 && out.trigger_rate_cap <= 1.0 / cooldown + 1e-8,
+            "{skill}"
+        );
+        assert_eq!(out.combined_dps, 0.0, "{skill}");
+        assert!(
+            (noncrit_hit(&out) - expected_hit).abs() < 1e-6,
+            "{skill}: {}",
+            noncrit_hit(&out)
+        );
+        if skill == "CurtainCallPlayer" {
+            assert_eq!(out.shade_life, Some(1747.0));
+        }
+    }
+}
+
+#[test]
+fn mountains_wake_has_a_moving_rate_cap_but_no_sustained_pressure_supply() {
+    // UniqueMountainsWake1 grants one stack every 250 ms stationary, then
+    // consumes one per 200 ms moving. Neither phase supplies the other's duration.
+    let lines = [
+        "Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15",
+        "Consume 1 Crushing Pressure to Trigger Mountain's Wake every 0.20 seconds while moving",
+        "100% increased Attack Speed",
+    ];
+    let data = data();
+    let skill = "TriggeredMountainsWakePlayer";
+    let out = calculate_effect(data, skill, 1, &lines);
+    // GrantedEffectStatSets main_hand_weapon_* physical, independent of the club.
+    assert!(
+        (noncrit_hit(&out) - (171.0 + 256.0) / 2.0 * 5.84).abs() < 1e-6,
+        "{}",
+        noncrit_hit(&out)
+    );
+    assert_eq!(out.trigger_rate_cap, 5.0);
+    assert_eq!(out.action_rate, 0.0);
+    assert_eq!(out.skill_trigger_rate, 0.0);
+    assert_eq!(out.combined_dps, 0.0);
+    assert_eq!(calculate_effect(data, skill, 1, &[]).trigger_rate_cap, 0.0);
+    let other = calculate_effect(data, "FireballPlayer", 1, &lines);
+    assert_eq!(other.trigger_rate_cap, 0.0);
+    assert!(other.dps > 0.0);
+}
+
+#[test]
+fn dual_wielded_molten_shower_retains_a_hit_and_reports_the_missing_weapon_events() {
+    // Both weapons in the sample grant Molten Shower. Each modifier is local
+    // (local_%_chance_to_trigger_molten_shower_on_hit_with_this_weapon_per_25_strength).
+    let build = parse_build(r#"<PathOfBuilding2>
+<Build level="90" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill><Gem skillId="TriggeredMoltenShowerPlayer" level="20"/></Skill></Skills>
+<Items><Item id="1">Rarity: NORMAL
+Wooden Club
+Implicits: 0
+</Item><Item id="2">Rarity: NORMAL
+Wooden Club
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 2" itemId="2"/></ItemSet></Items>
+</PathOfBuilding2>"#).unwrap();
+    let mut options = DataOrchestratorOptions::against_reference_enemy();
+    let run = |options: &DataOrchestratorOptions| {
+        pobr_build::calculate_with_data_session(&build, data(), options).unwrap()
+    };
+    let native = run(&options);
+    assert!(native.output().average_damage > 0.0);
+    assert_eq!(native.output().combined_dps, 0.0);
+    assert!(
+        native
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|text| text.contains("hits with the granting weapon"))
+    );
+    options.require_trigger_events = false;
+    let reference = run(&options);
+    assert!(reference.output().dps > 0.0);
+    assert_eq!(
+        reference.output().average_damage,
+        native.output().average_damage
+    );
 }

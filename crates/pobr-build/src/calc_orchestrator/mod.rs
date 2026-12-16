@@ -136,6 +136,9 @@ pub struct DataOrchestratorOptions {
     /// as the gem triggers it. Defaults to `true` (game behaviour); `false`
     /// evaluates the spell at its own rate of use.
     pub energy_triggers: bool,
+    /// Keep externally triggered grants at zero rate without a source event.
+    /// The reference exporter uses the skill's own speed instead.
+    pub require_trigger_events: bool,
     /// Whether a rain or storm hits an enemy with the first arrow or bolt to
     /// land once the enemy can be hit again, so that hits come in steps of the
     /// landing interval. Defaults to `true` (game behaviour); `false` counts a
@@ -167,6 +170,7 @@ impl Default for DataOrchestratorOptions {
             stat_map_mode: StatMapMode::default(),
             stat_map_catalog: None,
             energy_triggers: true,
+            require_trigger_events: true,
             rain_landings: true,
             periodic_uptime: true,
             ancestral_boost_snapshots: true,

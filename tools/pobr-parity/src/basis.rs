@@ -10,6 +10,7 @@ use pobr_build::DataOrchestratorOptions;
 /// Turns off the engine models that the reference exporter (PoB2) lacks:
 /// - Energy trigger rate (`energy_triggers = false`): evaluate triggered spells
 ///   at their own rate of use.
+/// - External trigger events: retain the exporter's skill speed fallback.
 /// - Rain landing cadence (`rain_landings = false`): count hits whenever the
 ///   enemy can be hit again.
 /// - Maintained orb/storm periodic uptime (`periodic_uptime = false`): assume
@@ -23,6 +24,7 @@ use pobr_build::DataOrchestratorOptions;
 pub fn on_reference_basis(options: DataOrchestratorOptions) -> DataOrchestratorOptions {
     DataOrchestratorOptions {
         energy_triggers: false,
+        require_trigger_events: false,
         rain_landings: false,
         periodic_uptime: false,
         ancestral_boost_snapshots: false,

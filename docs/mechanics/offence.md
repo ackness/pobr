@@ -182,6 +182,12 @@ Focused Thrust（9227，`projectile_damage_+%_with_spears_while_there_no_enemies
 
 Ice Bite 的 `support_ice_bite_buff_grant_%_added_cold_attack_damage` 虽有历史 `attack_damage` 后缀，游戏效果是全局获得冰霜伤害，法术与攻击都受益。兼容的辅助来源在 `FrozenEnemyRecently` 明确选中时提供同名 Ice Bite buff，多份只取最强；不会由配置推断具体冻结来源或六秒覆盖率。
 
+### 需要外部事件的触发技能
+
+`GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。Blood Nova 消耗当前生命的比例不用于推算基础物理伤害。
+
+Mountain's Wake 的 `UniqueMountainsWake1` 在静止时每 250 毫秒获得一层 Crushing Pressure，移动时每 200 毫秒消耗一层。移动且有层数可消耗时每秒最多触发 5 次。构筑没有给出当前层数和移动时长，不能据此计算持续 DPS。间隔规则为 `absent`，导出对照关闭 `require_trigger_events`，沿用技能自身速率。以上没有游戏内实测。
+
 ### 弩发射榴弹
 
 [1.0 补丁说明](https://poe2db.tw/us/Version_1.0.0)规定弩每发射一颗榴弹消耗 1 次冷却，额外榴弹改为依次发射。[爆炸榴弹](https://poe2db.tw/us/Explosive_Grenade)的技能说明也注明按颗消耗。PoBR 在 1.0 数据规则下、角色用弩直接施放带冷却的 `Grenade` 技能时显示此明细，不套用到图腾、代理、触发技能、其他技能或普通弩弹。
