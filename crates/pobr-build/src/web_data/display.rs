@@ -17,6 +17,7 @@ const ITEM_CLASS_META_SCHEMA: &str = "repoe-item-class-names/v1";
 const ITEM_CLASSES_SCOPE: &str = "ItemClasses.Name";
 const PASSIVE_SCOPE: &str = "PassiveSkills.Name";
 const BASE_ITEMS_SCOPE: &str = "BaseItemTypes.Name";
+const POBR_BASE_ITEMS_SCOPE: &str = "PoBR.BaseItemTypes.Name";
 const MONSTER_SCOPE: &str = "MonsterVarieties.Name";
 
 /// Validated projection of `i18n/<locale>/display_texts.json`.
@@ -422,6 +423,24 @@ fn normalize_item_class_key(text: &str) -> String {
         .collect()
 }
 
+fn is_positive_level_roll(roll: &str) -> bool {
+    let Some(rest) = roll.strip_prefix('+') else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits(rest)
+        || rest
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .and_then(|s| s.split_once('-'))
+            .is_some_and(|(low, high)| digits(low) && digits(high))
+}
+
+fn ends_with_roll(text: &str, roll: &str) -> bool {
+    text.strip_suffix(roll)
+        .is_some_and(|prefix| !prefix.ends_with(['+', '-']))
+}
+
 fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|s| !s.is_empty())
 }
@@ -736,8 +755,9 @@ impl DisplayLocalizer {
     }
 
     // The generic level template can resolve a skill through a stale word
-    // (e.g. Perforate). An exact jewel line may disambiguate it only when
-    // the current gem scope agrees and the signed roll is unchanged.
+    // (e.g. Perforate, Viper Strike, Eclipse). An exact jewel line may
+    // disambiguate it only when the current gem scope agrees and the signed
+    // roll is unchanged.
     fn corrects_gem_level(
         &self,
         line: &str,
@@ -751,16 +771,27 @@ impl DisplayLocalizer {
         else {
             return false;
         };
-        if !roll.starts_with('+') || !text.ends_with(roll) || !rendered.ends_with(roll) {
+        if !is_positive_level_roll(roll)
+            || !ends_with_roll(text, roll)
+            || !ends_with_roll(rendered, roll)
+        {
             return false;
         }
-        let (Some(ids), Some(scope)) = (
-            self.gem_base_ids(title),
-            catalog.scopes.get(BASE_ITEMS_SCOPE),
-        ) else {
+        let Some(ids) = self.gem_base_ids(title).filter(|ids| !ids.is_empty()) else {
             return false;
         };
-        matches!(linked_name(scope, &ids, title), LinkedName::Resolved(name)
+        let resolved = match catalog
+            .scopes
+            .get(BASE_ITEMS_SCOPE)
+            .map_or(LinkedName::Unowned, |scope| linked_name(scope, &ids, title))
+        {
+            LinkedName::Unowned => catalog
+                .scopes
+                .get(POBR_BASE_ITEMS_SCOPE)
+                .map_or(LinkedName::Unowned, |scope| linked_name(scope, &ids, title)),
+            other => other,
+        };
+        matches!(resolved, LinkedName::Resolved(name)
             if name != title && text.contains(name) && !rendered.contains(name))
     }
 
