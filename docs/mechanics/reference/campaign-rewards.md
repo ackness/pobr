@@ -1,5 +1,7 @@
 # 战役永久奖励与进度惩罚 (Campaign Rewards)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 本页记录 Path of Exile 2 0.5.0 中会影响角色计算的战役进度、永久奖励和可重选奖励。实现时这些内容应作为 Build/Config 输入进入 `ModDb` 或特殊机制公式，保留 `SourceId`，方便 PoB 兼容导入和 source-level attribution。
 
 ## 实现原则
@@ -75,6 +77,8 @@ PoB-PoE2 的 `CalcSetup.lua` 把 `env.configInput.resistancePenalty` 作为 `BAS
 
 ## Seven Pillars / Qimah 相关选择
 
+> **PoE2 1.0 退役说明**：Qimah Seven Pillars（`questInterlude 2QimahSeven Pillars`）已在 PoE2 1.0 中移除；PoBR 在 1.0 数据包下通过 `crates/pobr-gamedata/src/domains/config_options.rs`（`RETIRED_1_0_QUEST_VARS`）隐藏该配置项，并在 `crates/pobr-build/src/config_resolve.rs` 中忽略已导入构筑里的该项。下表仅保留为 0.5.0 历史参考。
+
 `Seven Pillars` 位于 Interlude 2 的 `Qimah` 区域，该区域连接 `Qimah Reservoir`。中文资料可能把该流程描述为奇玛 / 奇玛水源地 / 奇玛水库附近的柱子选择；实现中应使用稳定 ID `qimah.seven_pillars`，显示文本交给 i18n。
 
 Wiki 标注该选择可以重选。角色同时只能激活一个 pillar boon；实现时保存当前选择，不需要像永久奖励一样锁定历史选择。
@@ -102,7 +106,9 @@ PoB-PoE2 的 `src/Data/QuestRewards.lua` 使用的文本是 `15% increased Globa
 | `Gemrot Skull` | +30 to Maximum Spirit | `MaximumSpirit` `Base` |
 | `Gemcrust Skull` | +40 to Maximum Spirit | `MaximumSpirit` `Base` |
 
-## PoBR 数据模型建议
+## PoBR 数据模型建议（早期设计笔记）
+
+> **现行实现注记**：下方结构体为早期设计草稿。当前实际实现中，`crates/pobr-rules/src/ingest/campaign.rs` 实现了 `CampaignProgress`、`CampaignReward` 与 `CampaignState { progress, rewards }`（统一使用 `SourceKind::CampaignReward`），而 PoB2 导入配置中的动态 `quest*` 奖励项经 `crates/pobr-build/src/config_resolve.rs` 与 `calc_orchestrator/inject.rs` 注入。
 
 ```rust
 pub struct CampaignState {

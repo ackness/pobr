@@ -5,16 +5,18 @@ enter through [mise tasks](../mise.toml); game-facing commands live in `apps/`.
 
 | Directory | Responsibility |
 | --- | --- |
-| `pobr-pack/` | Offline fact/locale packer (`pobr-pack`) for v3 patch-sync workflows |
+| `pobr-pack/` | Offline fact/locale compiler (`pobr-pack build` / `verify-rules`) shared by production `data:prepare` and `patch:sync` workflows |
 | `pobr-parity/` | Offline PoB2 parity diagnostics, L2 snapshots, `pob-keys`, and modifier rule audit (`mod-audit`) |
 | [pob2-oracle/](pob2-oracle/README.md) | Run the pinned Lua reference through a headless bridge |
 
-Data acquisition, source publication and the domain adapter that turns RePoE facts
-into PoBR runtime JSON belong to the data owners (ackness/repoe
-`tools/pobr-data-adapter`). PoBR import does not certify a new source release. See the
+Client data acquisition and neutral `facts/*` publication belong to `ackness/repoe`
+(and `locale/*` language packages to `ackness/poe2-zh-cn-stats`). Here in PoBR,
+`tools/pobr-pack/` compiles those pinned inputs together with `rules/` and the four
+remaining frozen/seed files from `--compat-seed` into the runtime snapshot. PoBR import
+does not certify a new source release. See the
 [maintainer guide](../docs/maintainer-guide.md#workspace-结构) for tool boundaries
-and the [pipeline guide](../pipeline/README.md) for PoB2-derived compatibility inputs
-that arrive in the owner package.
+and the [pipeline guide](../pipeline/README.md) for the data lock and compatibility
+seed inputs.
 
 Put generated reports and temporary outputs in `.cache/`. Keep reproducible fixtures,
 source declarations and regression expectations alongside the program that reads them.

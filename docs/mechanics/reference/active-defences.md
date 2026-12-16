@@ -1,5 +1,7 @@
 # 进阶 / 主动防御 (Active & Advanced Defences)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 本文档收录 PoE2（0.5.0）防御面那些**未被既有文档覆盖**的进阶 / 主动概念：**翻滚闪避 (Dodge Roll)**、**守护吸收 (Guard / Molten Shell)**、**规避 (Avoidance)**、**减少受到的暴击额外伤害**、**防御向 Keystone**、以及一批 PoE1 有而 PoE2 **已移除**的机制（Spell Suppression / Acrobatics 等，逐一核实）。
 
 > 本文与既有文档**互补、不重复**，交叉引用：
@@ -221,9 +223,9 @@ MeleeNotHitChance = 100 - (1-Evade)*(1-EffectiveAttackDodge)*(1-AvoidAllDamageFr
 
 ---
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
-对照 `pobr-core`（`mod_db.rs` / `config.rs::CalcConfig` / `calc/defence.rs` / `trace.rs`）落地建议：
+早期设计对照（原 `pobr-core`，现已拆分为 `pobr-calc` / `pobr-rules` / `pobr-build`；现行防御实现见 [defence.md](../defence.md)）落地建议：
 
 1. **翻滚是「时间窗口型主动防御」，DPS / EHP 计算里应作为可配置开关而非常驻层。**
    - 翻滚的无敌帧不进入稳态 EHP；建议作为 `CalcConfig` 的一个**情景开关**（如 `Condition:DodgeRolling`），用于评估 `Bulwark`（注入 `DamageTakenWhenHit` MORE −30）/「Dodge Roll Avoids all Hits」等条件型词条。距离 / 速度只影响机动，不进伤害公式——但「翻滚距离词条 = 速度乘区」这一语义若做机动模拟需注意。

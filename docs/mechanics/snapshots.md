@@ -19,6 +19,8 @@
 
 敌人等级由 `skill::mods::resolved_enemy_level` 统一解析，尸体生命和减免共用。优先级为调用方显式值、构筑码 `enemyLevel` Input、Placeholder；均缺失时，普通怪／普通首领跟随角色等级，Pinnacle/Uber 默认 82。最后限制在该档最低等级与 85 之间。尸体生命表在 82／85 级为 32956／36012；Detonate Dead 的 `corpse_explosion_monster_life_permillage_physical = 107` 表示 10.7%。
 
+**1.0 配置目录与退役过滤**：`GameData::effective_config_rows()`（`crates/pobr-gamedata/src/domains/config_options.rs`）将全部 14 份 PoBR 自有 `config_options/*.json`（含 `poe_1_0.json` 与 `mechanics_config_options.json` 中恢复的 4 项 1.0 技能控件：`SecondsSinceInevitableCrit`、`multiplierBoltsReloadedPer8Seconds`、`multiplierBoltsReloadedPer4Seconds`、`configMistRavenCount`）统一暴露至 UI 与计算，并在 `poe_1_0` 规则下自动隐藏已退役的 `Volatility` 选项与 `Qimah Seven Pillars`（`questInterlude 2QimahSeven Pillars`）剧情奖励。
+
 ### 敌人类型、近期消耗与计数
 
 近期合并的敌人类型配置为 `conditionEnemyUndead`、`conditionEnemyDemon`、`conditionEnemyHumanoid`、`conditionEnemyConstruct`、`conditionEnemyBeast`。引擎不从首领档位猜类型；用户声明对应类型后，针对该类型的伤害、暴击率、定身累积或异常时长词条才生效。目录仅在构筑有相关词条时显示选项。
@@ -51,7 +53,7 @@
 
 ### 事件获得的增益层数
 
-以下三条来源规则均为 `absent`。输入当前有效层数，未填、负数或非整数按零计算，超出上限按上限计算。不根据潜行、击杀或诅咒推算层数、刷新或覆盖率。没有游戏内实测。
+以下多条来源规则均为 `absent`。输入当前有效层数，未填、负数或非整数按零计算，超出上限按上限计算。不根据潜行、击杀或诅咒推算层数、刷新或覆盖率。没有游戏内实测。
 
 - `gain_X_tailwind_stacks_when_entering_stealth` 启用已有的 `multiplierTailwind`。按 [Tailwind](https://poe2db.tw/us/Tailwind) 每层提高 1% 移动速度、2% 技能速度、10% 闪避值，偏转击中抵御的伤害比例提高 1 个百分点。最多 10 层，多个来源共用同一份加成。
 - `grant_fear_incarnate_stack_on_culling_enemies` 启用 `multiplierFearIncarnate`。按 [Fear Incarnate](https://poe2db.tw/us/Fear_Incarnate) 每层提高 10% 终结阈值，最多 20 层。技能仍需另有终结效果。
@@ -70,11 +72,11 @@
 
 ### 伙伴和幽影
 
-60992 把药剂的生命恢复分享给每名符合条件的伙伴。配合 47312 时，魔力药剂转出的生命恢复也能分享。数值按一次使用和一名伙伴显示，尚未套用伙伴自身的恢复修正和缺血上限。33255 需要伙伴跨入低血的事件和当时的药剂状态，保留未模拟提示。
+60992 把药剂的生命恢复分享给每名符合条件的伙伴。配合 47312 时，魔力药剂转出的生命恢复也能分享。数值按一次使用和一名伙伴显示，尚未套用伙伴自身的恢复修正和缺血上限。33255（Emergency Aid）现已实现（`calc/utility.rs`）：读取 `conditionCompanionReachedLowLife` 与 `companionLifeFlaskCharges`，在可受伤伙伴触发低血事件时输出 `Flask<N>CompanionLifeRecoveryOnLowLife` 与 `Flask<N>CompanionLifeFlaskChargesOnLowLife`；Reverie 的 `LifeFlaskRecoveryOnlyToPlayer` 会同时阻断 60992 与 33255 的伙伴生命药剂恢复。
 
 Packleader 读取 `multiplierPackleaderMeleeAttacks`。手动填写当前仍有加成的近战攻击次数，每次令兽群伙伴造成的伤害总增 6%，最多 30%。只对有 `CreatesPackCompanion` 标记的技能生效，加成本身不改变召唤数量。[Packleader](https://poe2db.tw/us/Packleader) 允许不同兽群共存。引擎按已启用的种类各计一次，未校验伙伴共享名额、非兽群伙伴限制和攻击指令。Werewolf Pack 现已关联 `WerewolfMinion`（`WerewolfCompanionPlayerSummoned`），按 `skill_werewolf_pack_size` 和品质计算当前武器组中的数量、在场计数及战斗属性，整群计一种伙伴。没有游戏内实测。
 
-Perfect Crime（1226）令最近一只幽影分担 20% 的击中伤害。`nearestShadeLife` 填该幽影当前剩余生命，留空或零表示没有可分担的生命。若有多个可用来源，分别算上各自的辅助，以单只幽影可达到的最高生命限制输入。当前技能的幽影生命仍单独展示。如果还有伙伴分担，引擎先扣伙伴生命，这一顺序有待游戏内确认。
+Perfect Crime（1226）令最近一只幽影分担 20% 的击中伤害。`nearestShadeLife` 填该幽影当前剩余生命，留空或零表示没有可分担的生命。构筑没有任何可用幽影来源时（来源扫描包含天赋直接授予的 `Grants Skill:`，`pool_setup.rs`、`skill/resolve.rs`），`nearestShadeLife` 上限强制归零、不产生分担；若有多个可用来源，分别算上各自的辅助，以单只幽影可达到的最高生命限制输入。当前技能的幽影生命仍单独展示。如果还有伙伴分担，引擎先扣伙伴生命，这一顺序有待游戏内确认。
 
 ### 自动祈唤
 
@@ -82,7 +84,7 @@ Perfect Crime（1226）令最近一只幽影分担 20% 的击中伤害。`neares
 
 ### 识别但没有事件模型的词条
 
-当前 `special_mods.json` 已识别多类事件与纯随机词条，并标为 `batch: "unmodelled"`：元素灌注拾取衍生、Seal 获得、Puppet Master、Volatility 获得／爆炸延迟、尸体消耗、咒符使用、充能球随机直满、怒气保留／流失时序、法术命中 Hinder 几率／时长、招架时状态、普通 Slam 余震附加、分叉额外投射物、连接召唤物继承稀有怪词缀、Headhunter 击杀稀有怪夺取词缀、The Hammer of Faith 随机非伤害神龛、The Natural Order 随机阿兹莫里之灵附身、Way of the Stonefist 显式词缀改写表缺失、Vestige of Darkness 的 Bodach 显形、Double Vision 交替装填触发、Keeper of the Arc 5 秒交替时序以及 Olrovasara 20 秒累计敌人威力值等。
+当前 `special_mods.json` 已识别多类事件与纯随机词条，并标为 `batch: "unmodelled"`：元素灌注拾取衍生、Seal 获得、Puppet Master、Volatility 获得／爆炸延迟、尸体消耗、咒符使用、充能球随机直满、怒气保留／流失时序、法术命中 Hinder 几率／时长、招架时状态、分叉额外投射物、连接召唤物继承稀有怪词缀、`Darkness` 伤害保留（`darkness_reservation`）、`Defiler`、Guided Shrine 脉冲伤害、Headhunter 击杀稀有怪夺取词缀、The Hammer of Faith 随机非伤害神龛、The Natural Order 随机阿兹莫里之灵附身、Way of the Stonefist 显式词缀改写表缺失、Vestige of Darkness 的 Bodach 显形、Double Vision 交替装填触发、Keeper of the Arc 5 秒交替时序以及 Olrovasara 20 秒累计敌人威力值等。
 
 识别后它们可离开“无法解析”列表，但仍留在逐行台账和缺口队列。下文某个显式事件视图已支持，不代表整个事件家族都已实现；例如 Volatility 恢复视图不模拟获层过程。也不能因为静态计算暂时不需要，就把它们改成 `no_effect` / S0。
 
@@ -118,7 +120,7 @@ Nature's Archon 仍有证据冲突：关键词称 25% more 伤害，而 `ArchonN
 
 默认只计本次击中。在配置页勾选“已连续击中同一敌人 8 秒？”后，计算会根据同一技能的命中频率、暴击几率和每击易燃幅度估算之前命中的贡献。双持时分别按每只手的实际命中频率估算，扣除当前一击后再汇总。其他技能和其他目标不计入。
 
-下面用 1.0.0.2.5 上的 95 级女巫对照。角色未分配天赋，也没有装备，只使用 20 级火球。两次计算的非暴击击中都是 332.5，持续命中的估算使施加几率从 0.1% 提高到 0.67%。平均层数由命中率、施加几率、持续时间和每秒击中次数相乘得到。小于 0.01 的正数显示为 `< 0.01`。
+下面用 `1.0.0.2.5` 数据包（历史截图样本，未随后续小补丁重拍）上的 95 级女巫对照。角色未分配天赋，也没有装备，只使用 20 级火球。两次计算的非暴击击中都是 332.5，持续命中的估算使施加几率从 0.1% 提高到 0.67%。平均层数由命中率、施加几率、持续时间和每秒击中次数相乘得到。小于 0.01 的正数显示为 `< 0.01`。
 
 | 仅本次击中 | 连续击中 8 秒 |
 |---|---|
@@ -196,11 +198,13 @@ Crescendo 用 `skillChainCount` / `Chain` 表示此前连锁次数，受容量�
 
 恢复以最大魔力百分比计算，但不超过显式缺魔量或未保留容量。满魔／显式零缺魔／`CannotGainMana` 给零，`NoManaRegen` 不阻止瞬间拾取。未填缺魔时明确展示“潜在恢复”，不加进再生、持续回复或 EHP。输入频率意味着每次事件前都有同样缺口，不模拟中间消耗；未填／零频率不从技能使用推算拾取。
 
-一次自创残骸被拾取，预期固有效果次数为 `1 + clamp(chance, 0, 100) / 100`。每次技能使用的潜在次数复用 `effect_terms.remnants_per_use()`，前提是产生的残骸全部被拾取；这不证明发生了拾取。次数不是 buff 幅度、时长、层数或 DPS，也不递归生成新拾取。数值溢出饱和到最大有限值并记入明细。
+一次自创残骸被拾取，预期固有效果次数为 `CreatedRemnantEffectGrantsPerPickup = 1 + clamp(chance, 0, 100) / 100`。每次技能使用的潜在次数为 `CreatedRemnantPotentialEffectGrantsPerUse = CreatedRemnantEffectGrantsPerPickup × RemnantsPerUse × (1 + CreatedRemnantReappearCount)`（`Storm's Recollection` 提供 `CreatedRemnantReappearCount`，无重现来源时乘数为 1），前提是产生的残骸全部被拾取；这不证明发生了拾取。次数不是 buff 幅度、时长、层数或 DPS，也不递归生成新拾取。数值溢出饱和到最大有限值并记入明细。
 
 XML、JSON 与原生输入一致；显式 false／零／无效原始输入清除旧值，配置读取即使缺失也记录。事件输出要求战斗，来源比例／几率仍可查看。两条规则为 `absent`，无时序或复制交互实测。TW 使用游戏「魔力痕跡／生命痕跡」中的「痕跡」，其余完整标签与 CN 说明为应用文案。
 
 ### Volatility 恢复
+
+> **1.0 已退役隐藏**：`crates/pobr-gamedata/src/domains/config_options.rs` 在 `poe_1_0` 规则下跳过 `volatility_config_options.json`，因此以下配置项与恢复视图仅适用于 1.0 之前的旧数据包，在当前 1.0 数据锁下不会出现在 UI 或计算目录中。
 
 `calc::volatility_events` 读取 Instability（43944）的 `volatility_refresh_%_chance = 25`，以及 Controlled Chaos 的 `maximum_volatility_allowed = 30`。[关键词](https://poe2db.tw/us/Volatility#VolatilityRef)默认上限 200、四秒爆炸计时、每得一层重置，最多每 0.1 秒得一次；爆炸消耗层数，刷新成功后恢复同量。关键词中的每层 100 物理自身伤害、十秒 Volatile Power 不由这个视图模拟。
 

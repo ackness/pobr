@@ -21,11 +21,11 @@
 
 `pobr_build::diagnose` 走普通计算管线，额外开启 ModDb／CalcConfig 读取跟踪和 Compare 映射记录，
 返回上述问题及实际主技能／等级。选错技能或等级不会丢输入，所以单列。
-`diagnosis_does_not_change_the_result` 对入库构筑核对结果逐位相同；跟踪更慢，只用于诊断。
+`season_1_0_batch_imports_calculates_and_diagnoses_cleanly`（`crates/pobr-build/tests/parity/e2e_real_build.rs`）对当前 32 套入库构筑核对结果逐位相同；跟踪更慢，只用于诊断。
 
 ### 每行词条的状态
 
-`pobr_build::usage::line_usage`（CLI `calculate-build --usage [--json]`，WASM `line_usage_json`）
+`pobr_build::usage::line_usage`（CLI `calculate-build --usage [--json]`，WASM `lineUsageJson` / Rust `line_usage_json`）
 回答每行输入用在哪里。它列物品各区段、肢体、药剂／咒符、珠宝、天赋、任务奖励、自定义块、配置、宝石 stat，
 带来源 id、持有者名、解析出的 modifier 和状态。
 
@@ -132,7 +132,7 @@ gaps 与 triage 共用所有 worked 构筑（可用于调查的 当前赛季 样
 同一行可同时进入多个桶，标题显示模板／构筑对数，排序只用 dropped 构筑数。
 默认隐藏只有条件限制、技能不匹配、未使用或已处理的行；未出现在构筑中的审计缺口仍以 0 构筑保留。
 --all 展示全部桶，--kind 按来源过滤，--limit 只限文本行数，--json 保存完整所选队列与变体／台账。
-命令默认构建一次 CLI，不运行 PoB2，可用 `--binary <pobr>` 复用程序。
+命令默认构建一次 `pobr-parity`，不运行 PoB2，可用 `--binary <pobr-parity>` 复用程序。
 usage 缓存为 `.cache/build-usage/`，按构筑码、程序内容、脚本及数据路径／大小／mtime 失效，--refresh 强制重算。
 
 
@@ -168,10 +168,10 @@ known 只适用于所选 stat set 的显示／无伤害规则、已写明的模�
 
 ### 前端显示审计
 
-`mise run audit:display [--release <tag> | --package <目录或 .tar.gz> | --data-root <目录>] [--strict] <构筑集 | 构筑目录 | code.txt ...>`（也可用 `POBR_DATA_ROOT`）
+`mise run audit:display [--release <tag> | --package <目录或 .tar.gz> | --data-root <目录>] [--skill-metrics] [--strict] <构筑集 | 构筑目录 | code.txt ...>`（也可用 `POBR_DATA_ROOT`）
 不开浏览器，检查网页对真实构筑会显示什么。
 它运行前端自己的路径：WASM 导出（`decodeBuildJson`、`calculateBuildJson`、`lineUsageJson`、`skillMetricsJson`、`gemCatalogJson`、`classNamesJson`、`passiveTreeJson`、`classifyItemLinesJson`、`localizeLinesDetailedJson`、`localizeNamesDetailedJson`；要求 schema >= 23）
-加上 `web/src/lib` 的纯 ESM 显示模块（`scriptFallback.mjs`、`itemLineLocalization.mjs`）与 `web/src/locales/*.json`，
+加上 `web/src/lib` 的纯 ESM 显示模块（`scriptFallback.mjs`、`itemLineLocalization.mjs`、`skillDisplayCore.mjs`）与 `web/src/locales/*.json`，
 所以报告里的名字、物品行与天赋行直接对应界面显示路径。
 
 - 引擎来源：
@@ -194,7 +194,7 @@ known 只适用于所选 stat set 的显示／无伤害规则、已写明的模�
   - 计算覆盖：未支持与未解析的行、未用上的宝石 stat；主技能、召唤生物与 Full DPS 合计为 0（主组是 buff／光环或未建模 meta 触发时属正常）。
   - 其他：未解析的宝石（技能页显示 “(unresolved)”）、目录里没有的技能。
 - `--strict`：当 `strictFailures > 0`（Errors 或 Raw ids，含 `leaked value`／`{0}` 占位泄漏）、请求语言缺失（`missingLanguages` 非空）或宝石目录（全部技能，不限于这些构筑）存在原始 ID 时，以 1 退出。
-  `--json` 写出逐构筑明细，每条问题附带 `strict` 布尔标记，顶层附带 `strictFailures`、`missingLanguages`、`catalogRaw` 字段；`--langs` 限定语言，`--samples N` 每项示例数，`--no-lines` 跳过逐行翻译检查。
+  `--json` 写出逐构筑明细，每条问题附带 `strict` 布尔标记，顶层附带 `strictFailures`、`missingLanguages`、`catalogRaw` 字段；`--skill-metrics` 启用完整的 `skillMetrics` 逐技能显示与命名审计（否则仅检查非有限值）；`--langs` 限定语言，`--samples N` 每项示例数，`--no-lines` 跳过逐行翻译检查。
 - 局限：
   - 计算请求只带 `pob_code`，不重建网页会话里的完整请求。
   - 数据从内存读取，不经过浏览器的摘要路径（`h/<digest>/`）和发行块加载。
@@ -254,7 +254,7 @@ non_s0_has_traceable_provenance 要求其他批次有 modifier 或 handler，unm
 `mise run config:coverage [--json <文件>]` 按分区报告 read、handler、implied、unread、no_effect。
 它复用当前赛季构筑的 usage 读取并集及 condition_reads、multiplier_reads、referenced_variables 和条件清单，
 列缺技能、无精确引用、未注册 handler、stub、上下文限制，以及空 effects 中的 scalar 读取／缺失机制。
---binary 复用 CLI，--refresh 重算。
+--binary 复用 `pobr-parity`，--refresh 重算。
 这只说明读取覆盖；静态引用、handler 注册、近似名字都不证明选项改变数值。
 已穿透／连锁次数不能当穿透／连锁上限别名。
 
@@ -277,8 +277,8 @@ detonateDeadCorpseLife 可给现有物理／混沌尸体伤害份额
 reference_report 和 golden_canary 位于 `tools/pobr-parity/tests/parity/`，使用 `pobr_parity::reference_conditions()`。
 `DataOrchestratorOptions::against_reference_enemy()` 选 EFFECTIVE、Pinnacle、全部引擎模型，
 `pobr_parity::on_reference_basis()` 再关闭导出工具没有的模型，并与离线裁剪后的 `ParityData::reference_data()` 配合运行。
-参考口径让 meta 内法术按自身速率，箭雨每到允许间隔就命中，球／风暴始终覆盖目标（periodic_uptime = false）。
-对 1.0 敌人，参考口径还按同一技能持续命中同一目标 8 秒估算易燃。
+参考口径通过 `on_reference_basis` 关闭导出工具未实现的引擎模型（`energy_triggers`、`require_trigger_events`、`rain_landings`、`periodic_uptime`、`ancestral_boost_snapshots`、`slam_aftershocks`、`affinities`）：让 meta 内法术按自身速率，箭雨每到允许间隔就命中，球／风暴始终覆盖目标，并跳过祖先强化快照、Slam 余震附加与亲和珠宝效果。
+对 1.0 敌人，参考口径还开启 `sustained_flammability = true`，按同一技能持续命中同一目标 8 秒估算易燃。
 原生计算需显式勾选 `conditionSustainedFlammability` 才使用这一估算。敌人已点燃不代表有持续命中历史。
 PoBR 明细的 `prior_flammability` 以百分点显示先前命中的贡献，上限为 100。它影响点燃几率及最强实例的选择，不能再乘到单层伤害上。
 

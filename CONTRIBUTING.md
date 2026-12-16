@@ -26,9 +26,9 @@ pull request where the fix belongs:
 
 | Problem | Repository |
 | --- | --- |
-| Wrong or missing game facts (bases, affixes, skills, passive tree, stat values), client decoding, or how facts are projected into PoBR's runtime JSON (`pobr-data-adapter`) | [ackness/repoe](https://github.com/ackness/repoe) |
+| Wrong or missing game facts (bases, affixes, skills, passive tree, stat values) or client decoding | [ackness/repoe](https://github.com/ackness/repoe) |
 | Wrong or missing Chinese game text: affix and stat wording, item and skill names, gem descriptions | [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats) |
-| Modifier rules, stat meaning, calculations, build import/export, CLI/WASM, the web app and its interface text | ackness/pobr (here) |
+| Runtime JSON projection (`tools/pobr-pack`, `rules/`), modifier rules, stat meaning, calculations, build import/export, CLI/WASM, the web app and its interface text | ackness/pobr (here) |
 
 A data fix reaches PoBR when its owner publishes a new Release and a maintainer
 moves the data lock to it ([RELEASING.md](RELEASING.md)). Do not add game or

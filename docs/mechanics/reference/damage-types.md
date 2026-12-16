@@ -1,5 +1,7 @@
 # 伤害类型 (Damage Types)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 Path of Exile 2 中有 5 种不同的伤害类型[^mobalytics-damage-types]。每种伤害类型与不同的防御层交互方式不同，并且与特定的属性有关联[^poe2db-damage-types]。
 
 ## 概述

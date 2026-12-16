@@ -49,6 +49,8 @@ mise exec -- bash tools/pob2-oracle/run.sh .cache/current-build.xml .cache/curre
   含 `AverageDamage` / `TotalDPS` / `CritChance` / `Speed` / 各 `<Type>StoredCombinedAvg`
   （分类型平均击中）/ 抗性 / 防御等。
 - `calcsOutput` — `calcsEnv.player.output` scalar（带 breakdown 的那份）。
+- `minionOutput` — 主环境存在召唤生物时 `mainEnv.minion.output` 的全部 scalar。
+- `fullDPSSkills` / `calcsFullDPSSkills` — `mainOutput.SkillDPS` 与 `calcsOutput.SkillDPS`（Full DPS 逐技能明细）。
 - `intermediates` — main skill 的 `skillModList` 聚合查询：分类型 increased / more /
   conversion（`Convert_<From>To<To>`）/ gain-as-extra（`DamageGainAs_<To>` 等）/ 暴击。
 - `components` — `mainOutput[<Type>Min/Max/HitAverage]`（按技能部件可能为空，看 StoredCombinedAvg）。
@@ -61,7 +63,7 @@ mise exec -- bash tools/pob2-oracle/run.sh .cache/current-build.xml .cache/curre
 ## 校验
 
 将输出与同一数据版本、同一 vendor pin 下的构筑参考值比较，核对主技能和计算口径。
-参考值随 `recapture_golden.py` 重采，不在本说明中重复固定数值。
+L2 原生输出快照随 `mise run snapshot:record` 重录，实时对照用 `mise run triage` / `mise run compare`，不在本说明中重复固定数值。
 PoB2 是回归参照，游戏数据和词条文本决定预期机制。
 
 ## 词条解析对照

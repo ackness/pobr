@@ -70,10 +70,10 @@ and non-PoB formats.
 ### 2. Batch Triage and Cluster Discrepancies
 
 Prepare local data/oracle if needed (`mise run data:prepare`, `mise run vendor`),
-build the CLI, and triage the batch:
+build the parity CLI, and triage the batch:
 
 ```bash
-mise exec -- cargo build -p pobr-cli
+mise exec -- cargo build -p pobr-parity
 python3 -m devtools diag triage --jobs 4 --json .cache/<batch>/triage-before.json .cache/<batch>/builds
 ```
 
@@ -93,7 +93,7 @@ For each cluster, inspect a representative build before touching code:
    ```bash
    mise run compare <build> [Stat ...]
    mise run diagnose <build>
-   ./target/debug/pobr calculate-build --file <code.txt> --reference-basis --breakdown <Stat,...> --usage
+   ./target/debug/pobr-parity calculate-build --file <code.txt> --reference-basis --breakdown <Stat,...> --usage
    mise run gap "<template or line>"
    mise run lookup <stat-or-skill-id>
    ```
@@ -107,8 +107,12 @@ For each cluster, inspect a representative build before touching code:
 ### 4. Implement Minimal Fixes and Regression Tests
 
 - Fix the shared rule, formula, or stat-mapping root cause cleanly.
-- If modifier/rule data changed, run `mise run regen` once for the batch.
-- Add L1 unit tests (`crates/pobr-core`) and/or real-data integration tests
+- If modifier/rule data changed, keep `rules/common/` and `data/overlay-common/`
+  byte-identical and run `mise run data:prepare`,
+  `mise exec -- cargo run -p pobr-parity -- mod-audit --check`, and
+  `mise exec -- cargo test -p pobr-parity --test real_data` once for the batch.
+- Add L1 unit tests (`crates/pobr-calc`, `crates/pobr-rules`, `crates/pobr-item`,
+  or `crates/pobr-tree`) and/or real-data integration tests
   (`crates/pobr-build/tests/`) reproducing the mechanic from game data.
 
 ### 5. Staged Verification (One Cargo Command at a Time)
@@ -124,10 +128,10 @@ For each cluster, inspect a representative build before touching code:
    mise run accuracy          # Confirm no regressions on the current build corpus
    ```
    An unexpected L2 diff is an immediate warning to re-check intentional designs.
-3. Rebuild `pobr-cli` and re-run triage to confirm the target cluster dropped
+3. Rebuild `pobr-parity` and re-run triage to confirm the target cluster dropped
    with zero newly introduced regressions:
    ```bash
-   mise exec -- cargo build -p pobr-cli
+   mise exec -- cargo build -p pobr-parity
    python3 -m devtools diag triage --jobs 4 --json .cache/<batch>/triage-after.json .cache/<batch>/builds
    ```
 4. Before pushing, run workspace checks:

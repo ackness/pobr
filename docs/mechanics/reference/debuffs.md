@@ -1,5 +1,7 @@
 # 减益 / 诅咒 / 控制机制 (Debuffs / Curses / Control)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 减益 (Debuff) 是施加在目标身上、持续一段时间的负面状态效果。本文聚焦**非异常状态**的减益：诅咒 (Curses)、曝光 (Exposure)、凋萎 (Wither)、破甲 (Armour Break)，以及位移/控制类 (Maim / Blind / Hinder / Pin / Daze 等) 和增伤型 debuff (Intimidate / Unnerve 等)。
 
 > **分工说明**：
@@ -17,7 +19,7 @@ PoB2 把"敌人受到的增益/减益"放进 `enemyModList`/`enemyDB`，在计�
 - **`<Element>Resist BASE -N`**：直接降低敌方抗性（曝光、Despair/Conductivity 等诅咒走这条）。
 - **`Condition:<Name>` FLAG**：开启某种条件，让玩家侧的"对 X 状态敌人 +伤害"词条生效（如 `Condition:Maimed` → 玩家 `against Maimed Enemies` 词条）。
 
-敌方减伤管线与玩家攻击聚合在 `CalcOffence.lua` 汇合。pobr 当前 `Env` 持有 player/enemy 两个 `Actor`（见 `CLAUDE.md` 计算引擎架构），方向一致。
+敌方减伤管线与玩家攻击聚合在 `CalcOffence.lua` 汇合。pobr 的 `Env` 持有 player/enemy 两个 `Actor`（见[维护者指南](../../maintainer-guide.md#计算引擎架构)），方向一致。
 
 ---
 
@@ -141,7 +143,7 @@ enemyDB:NewMod(element.."Resist", "BASE", -magnitude, source)
 - **Wither 技能**本身同时施加 **Hinder（移速降低）** 和 Withered 层；二者是不同减益。
 - 凋萎也可施加在**玩家自己**身上（PoB2 `Condition:CanBeWithered`，`Multiplier:WitheredStackCountSelf`）。
 
-> **与 PoB2 的对照**：PoB2 同样按 5% / 上限 10 层建模（`CalcPerform.lua`，`Multiplier:WitheredStack` limit 10），数值一致。差异在“谁能施加”：PoB2 把 “Minions have 10% chance to inflict Withered on Hit” 当成玩家自己的 `Condition:CanWither`；PoBR 把它交给召唤物（见 `crates/pobr-core/src/calc/withered.rs`）。
+> **与 PoB2 的对照与 1.0 变更**：0.5.0 口径下 PoB2 同样按 5% 混沌承伤 / 上限 10 层建模（`CalcPerform.lua`，`Multiplier:WitheredStack` limit 10），差异在“谁能施加”：PoB2 把 “Minions have 10% chance to inflict Withered on Hit” 当成玩家自己的 `Condition:CanWither`；PoBR 把它交给召唤物（见 `crates/pobr-calc/src/calc/withered.rs`）。**注意：1.0 起普通凋零已改为提高持续伤害承受**（另有 Blackflame／Withering Disintegration 与持久凋零规则），现行规则见 [ailments.md](../ailments.md#10-敌方减益与旧版兼容)。
 
 **PoB2 旗标**：`Multiplier:WitheredStack`（limit 10）、`Condition:CanWither` / `Condition:CanBeWithered`、`Multiplier:WitheredStackCount(Self)`、`ChaosDamageTaken`。
 
@@ -179,7 +181,7 @@ enemyDB:ReplaceMod("Armour", "OVERRIDE", -enemyDB:Sum("BASE", {source="Config"},
 | 减益 | 精确效果 (PoB2) | PoB2 落点 |
 |---|---|---|
 | **Maim（残废）** | 敌方 **-30% increased 移动速度** + **-15% increased 闪避**；解锁"对 Maimed 敌人"词条（如对 Maimed +近战伤害） | `MovementSpeed INC -30` / `Evasion INC -15`（cond `Maimed`）；`Condition:Maimed` |
-| **Blind（致盲）** | 被致盲一方 **20% less 命中 (Accuracy)** + **20% less 闪避 (Evasion)**（游戏关键词原文："Being Blinded causes 20% less Accuracy Rating and Evasion Rating, and lasts for 4 seconds unless otherwise specified"）；"Blind Effect" 缩放该数值，结果取整 | PoB2：`Blind` FLAG（cond `Blinded`）；`BlindEffect` OVERRIDE 可设效果。PoBR：`calc::blind`（env_finalize 阶段 6.8）给被致盲一方写入 `Accuracy` / `Evasion` MORE；敌方致盲由 `conditionEnemyBlinded` 声明，仅在 effective 视图生效 |
+| **Blind（致盲）** | 被致盲一方 **20% less 命中 (Accuracy)** + **20% less 闪避 (Evasion)**（游戏关键词原文："Being Blinded causes 20% less Accuracy Rating and Evasion Rating, and lasts for 4 seconds unless otherwise specified"）；"Blind Effect" 缩放该数值，结果取整 | PoB2：`Blind` FLAG（cond `Blinded`）；`BlindEffect` OVERRIDE 可设效果。PoBR：`calc::blind`（含 1.0 `BlindEffectReversed`／`Unsight`，见 [defence.md](../defence.md#自身减益减速与玩家一侧视图)） |
 | **Hinder（妨碍）** | 降低目标移动速度（Wither 技能附带）；不与多来源相加，刷新持续 | `Condition:Hindered` |
 | **Pin（钉刺）** | 目标无法移动且无法闪避 4 秒，钉刺瞬间附带 Light Stun；属 Poise 系（见 ailments.md） | `Condition:Pinned` + `Immobilised` + `CannotEvade` + `StunnedRecently` |
 | **Daze（眩目）** | 目标承受 **50% more 眩晕积累**，8 秒 | `Condition:Dazed` |
@@ -217,9 +219,9 @@ enemyDB:ReplaceMod("Armour", "OVERRIDE", -enemyDB:Sum("BASE", {source="Config"},
 
 ---
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
-pobr 当前 `Env` 已是 player/enemy 双 `Actor` 结构，减益天然落在 **enemy `ModList` / `ModDb`**。对齐 PoB2 需要：
+pobr 的 `Env` 是 player/enemy 双 `Actor` 结构，减益天然落在 **enemy `ModList` / `ModDb`**（以下为早期设计笔记，现行行为以 [ailments.md](../ailments.md) 与 [offence.md](../offence.md) 为准）：
 
 1. **统一"敌方受到伤害"乘区**：在 `calc/offence.rs` 计算玩家击中时，末端引入敌方 `DamageTaken`（`Inc`/`More`，可带 `ModFlag::Spell` / 元素 tag）。Intimidate(`+10 inc`)、Unnerve(`+10 inc spell`)、Debilitate(`-10 more`)、Covered in Ash/Frost、感电 都走这条。归一为一个 `ModName::DamageTaken` 家族 + tag。
 2. **敌方抗性 BASE 削减**：曝光 / 降抗诅咒 (Despair/Conductivity) → 敌方 `<Element>Resist` 的 `Base` 负值。**曝光多来源取最强一份**（非求和），需要在聚合层为 Exposure 做"按来源 max"特例（不同于普通 `sum`），可单列一个 reducer 或在入口预归并。穿透保持玩家侧、伤害公式末端单独减，不混入抗性 BASE。
@@ -227,7 +229,7 @@ pobr 当前 `Env` 已是 player/enemy 双 `Actor` 结构，减益天然落在 **
 4. **`Condition:` 标志驱动玩家词条**：`Maimed`/`Blinded`/`Cursed`/`ArmourFullyBroken` 等作为敌方 `CalcConfig` 条件，让玩家侧 "against X enemies" 修饰通过 `matches(cfg)` 生效（pobr 已有 condition/flags 机制，扩充 condition 名集即可）。
 5. **Boss 场景的 `MORE -50`**：实现 Boss 预设时，对 `CurseEffectOnSelf` / `ExposureEffectOnSelf` 注入 `More -50`，否则诅咒/曝光收益偏高 1 倍。
 6. **破甲**：建模为对敌方 `Armour` 的 `Override`（0 = 完全破甲；负值 = 破到负数上限），与 `armour.md` 的减伤公式衔接；条件 `ArmourFullyBroken` / `CanArmourBreakBelowZero`。
-7. **凋萎**：敌方 `ChaosDamageTaken Inc` = 每层数值 × 层数（上限 10），只在角色能施加凋萎时计入；实现见 `calc/withered.rs`。
+7. **凋萎**：0.5.0 为敌方 `ChaosDamageTaken Inc` = 每层数值 × 层数（上限 10），1.0 起已改为提高持续伤害承受（详见 [ailments.md](../ailments.md#10-敌方减益与旧版兼容)）；只在角色能施加凋萎时计入，实现见 `crates/pobr-calc/src/calc/withered.rs`。
 8. **归因 (TraceGraph)**：每个减益来源（诅咒宝石/曝光技能/破甲攻击/Maim 词条）都应回溯到 `SourceId`——这正是 pobr 相对 PoB 的增量价值（"这 12% 增伤来自 Despair + 曝光各贡献多少"）。
 
 **核对过的关键 PoB2 变量/旗标**：`EnemyCurseLimit`(BASE 1)、`EnemyMarkLimit`(BASE 1)、`CurseEffect`、`CurseEffectOnSelf`、`CurseEffectAgainstPlayers`、`MaxDoom`/`HexDoomStack`/`DoomEffect`、`Hexproof`/`CursesIgnoreHexproof`、`CursesIgnoreCurseLimit`、`<Element>Exposure`/`<Element>ExposureEffect`/`ExposureEffectOnSelf`/`ExposureMin`/`InflictExposure`、`Multiplier:WitheredStack`(limit 10)/`ChaosDamageTaken`、`ArmourBreak`/`Condition:ArmourFullyBroken`/`CanArmourBreakBelowZero`、`Condition:Maimed`+`MovementSpeed INC -30`+`Evasion INC -15`、`Blind`/`BlindEffect`、`Condition:Pinned`+`CannotEvade`+`Immobilised`、`Condition:Dazed`、`Condition:Intimidated`+`DamageTaken INC 10`+`Damage INC -10`、`Condition:Unnerved`+`DamageTaken INC 10`(Spell)、`PhysicalDamageReduction BASE -15`(Crushed)、`Damage MORE -10`(Debilitated)、`SelfCritChance`(Critical Weakness)。

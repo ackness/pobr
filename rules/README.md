@@ -4,11 +4,11 @@ This directory holds version-agnostic rules, engine presets, and domain policies
 
 ## Layout
 
-- `common/`: Shared overlay rules (`special_mods.json`, `local_mods.json`, `buff_definitions.json`, etc.) applied across all patches.
-- `engine/`: PoBR-owned engine presets, parser grammar, config option definitions, and static codec tables (`base/` and `overlay/`).
+- `common/`: Four shared overlay tables applied across all patches: `special_mods.json` and `local_mods.json` (kept byte-identical with `data/overlay-common/`, enforced by `data:check` and `data:prepare`), plus `buff_definitions.json` and `high_precision_mods.json` (installed into `data/overlay-common/` by `data:prepare`).
+- `engine/`: Four PoBR-owned engine presets and parser/rule tables: `base/enemy_presets.json`, `overlay/config_options.json`, `overlay/curse_priority.json`, and `overlay/mod_parser_rules.json`.
 - `policies/`: Evergreen domain projection policies (one file per domain).
 
 ## Invariants
 
-1. **No patch stamps, manifest hash pins, or local machine paths**: Files under `rules/policies/` must never embed `target.game_patch`, `facts_manifest_sha256`, or per-patch input `sha256`/`bytes` locks, and no file under `rules/` may embed local machine paths (`/Users/...`, `/home/...`, `C:\...`).
-2. **No bulk game data snapshots**: Historical compatibility baselines (`passive_trees/0_1..0_4`, legacy `0.5.5.4.2` codec seeds, `trade_catalog`, `special_vendor`, `uniques`) stay outside Git in the immutable `--compat-seed` archive, never committed here.
+1. **No patch stamps, manifest hash pins, or local machine paths**: Files under `rules/policies/` must never embed `game_patch`, `facts_manifest_sha256`, `source_audit`, or per-patch input `sha256`/`bytes` locks; `rules/policies/passive-tree.json` must retain a valid 64-hex `qualification.context_sha256` (verified by `pobr-pack verify-rules`); and no file under `rules/` may embed local machine paths (`/Users/...`, `/home/...`, `C:\...`).
+2. **No bulk game data snapshots**: The remaining four compatibility seed files (`generated/special_vendor.json` and `overlay/trade_catalog.json` copied verbatim via `COMPAT_SEED_FROZEN`, plus `overlay/skill_stat_map.json` and `overlay/uniques.json` as baseline seeds) stay outside Git in the immutable `--compat-seed` archive, never committed here.

@@ -1,6 +1,6 @@
 # devtools — 统一 Python 开发工具包
 
-PoBR 的开发辅助 Python 包（按 architecture-v2 04/05 方向收拢外围脚本）。
+PoBR 的开发辅助 Python 包，统一承载外围开发与自动化脚本。
 应用 CLI（`pobr`）与 WASM 只含游戏计算能力；本包承载开发采集、诊断与数据辅助命令。
 
 ## 使用
@@ -23,6 +23,7 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 
 | 命令 | 用途 |
 |------|------|
+| `devtools dev <子命令>` | 仓库开发包装：`targets`、`test`、`lint`、`verify`、`timings`、`build`、`smoke`、`full`、`gate`、`warm`、`vendor` 等（对应各 `mise run` 任务） |
 | `devtools data lookup <id 或名字>` | 游戏数据里的技能、stat、基底、天赋节点、传奇（`mise run lookup`） |
 | `devtools data diff <A> <B>` | 两个已准备数据版本的语义差异（`mise run data:diff`） |
 | `devtools diag diagnose <构筑>` | 一个构筑的导入损耗、参考差异与丢掉的输入（`mise run diagnose`） |
@@ -39,8 +40,8 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 | `devtools check-pr` | 推送前本地离线区域检查（`mise run check:pr`） |
 | `devtools e2e` | 本地分级 Playwright 运行器（`mise run e2e`） |
 | `devtools web-preview` | 本地 Web 预览与 Cloudflare Quick Tunnel 分享（`mise run web:preview`） |
-| `devtools data:accept` / `data:migrate` | 换数据后的离线迁移收集与组合验收（`mise run data:migrate` / `data:accept`） |
-| `devtools patch:status` / `patch:sync` | 跨仓补丁状态只读报告与 v3 候选锁同步/预览（`mise run patch:status` / `patch:sync`） |
+| `devtools data:accept` / `data:migrate` | 换数据后的离线迁移收集与组合验收（`mise run data:migrate` / `data:accept`）；`python3 -B -m devtools.adopt_data` 执行 v3 锁采用（`mise run data:adopt`） |
+| `devtools patch:status` / `patch:sync` / `patch:sync:pr` | 跨仓补丁状态只读报告、v3 候选锁隔离回放与单文件审阅 PR 准备（`mise run patch:status` / `patch:sync` / `patch:sync:pr`） |
 | `devtools check-docs` | 跟踪文档链接、锚点与过时引用检查（由 `mise run check:workflows` 调用） |
 | `devtools translation-coverage` | 游戏文本各语言缺译统计（`mise run i18n:coverage` 与 CI web job） |
 | `devtools config-coverage` / `config-relevance` | 配置控件覆盖统计与游戏相关性过滤表生成 |
@@ -55,12 +56,13 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 
 ## 布局与工作树绑定
 
-- `pobcode.py`：PoB2 构筑码解码与 XML 元数据提取（`make_fixture.py` 的共享层）。
+- `pobcode.py`：PoB2 构筑码解码与 XML 元数据提取（供 `ninja_api.py`、`ascendancy.py`、`ingest.py` 共用）。
 - `ninja_api.py`：poe.ninja PoE2 公开索引 wire format（protobuf 字段读取、索引行、类字典）与通用采集原语。
 - `benchmarks.py` / `ascendancy.py`：`benchmarks`（性能基准语料）与 `ascendancy`（按升华取样的参考构筑）两种采集流程。
 - `ingest.py` 将原始 character JSON 转换为本地构筑。默认写入 `.cache/ninja-ingest/builds`。
-- `ci_plan.py` / `check_pr.py` / `e2e.py` / `web_preview.py`：CI 选路、推送前检查、分级 E2E 与本地预览。
-- `accept_data.py` / `config_relevance.py` / `data_migrate.py` / `patch_status.py` / `patch_sync.py`：补丁状态、候选同步、迁移收集与验收。
+- `dev.py`：Cargo / shell 开发命令包装（`targets`、`test`、`lint`、`verify`、`gate`、`warm`、`vendor` 等）。
+- `ci_plan.py` / `ci_data.py` / `ci_reuse.py` / `check_pr.py` / `e2e.py` / `web_preview.py`：CI 选路、CI 数据准备/恢复、合并证据复用、推送前检查、分级 E2E 与本地预览。
+- `adopt_data.py` / `accept_data.py` / `config_relevance.py` / `data_migrate.py` / `patch_status.py` / `patch_sync.py` / `patch_sync_pr.py`：补丁状态、候选同步、单文件审阅 PR、v3 锁采用、迁移收集与验收。
 - `check_docs.py` / `translation_coverage.py` / `config_coverage.py` / `output_coverage.py` / `cache_report.py`：文档、翻译、配置、输出覆盖率与缓存统计。
 - `lookup.py` / `compare_build.py` / `triage.py` / `gaps.py` / `skill_sweep.py` / `diff_data.py`：
   诊断与数据差异实现；包内相互直接 import。

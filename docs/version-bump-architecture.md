@@ -9,9 +9,9 @@ PoBR 将应用版本、基础库版本和游戏数据版本分开。数据来自
 | `data/CURRENT` | 运行时默认使用的游戏数据版本 |
 | `data/<version>/base/` | 按锁编译或导入的该版本游戏基础数据 |
 | `data/<version>/overlay/` | 该版本的补充、修正与兼容数据（v3 由 `tools/pobr-pack` 结合 `rules/` 与 `compat_seed` 生成） |
-| `data/<version>/generated/` | 从固定输入生成的派生数据（`special_derived.json`、`special_vendor.json`；`overlay/stat_id_map.json` 亦属维护资料，不进 runtime manifest） |
+| `data/<version>/generated/` | 从固定输入生成的派生数据（`special_derived.json`、`special_vendor.json`；历史 v2 中的 `overlay/stat_id_map.json` 亦属维护资料，不进 runtime manifest） |
 | `data/<version>/i18n/` | 独立语言产物的临时运行投影，保留来源和精确身份 |
-| `data/overlay-common/` | 两份入 Git 的 PoBR 自有规则（`special_mods.json`、`local_mods.json`，与 `rules/common/` 逐字节同步），以及 `data:prepare` 安装的其余两份共享覆盖文件（`buff_definitions.json`、`high_precision_mods.json`，来自 `rules/common/`）；其余按 `pobr-gamedata` loader 各自读取。PoBR 的十份构筑配置选项（`crates/pobr-gamedata/src/domains/config_options/`，含 `poe_1_0.json`）编译进 `pobr-gamedata` |
+| `data/overlay-common/` | 两份入 Git 的 PoBR 自有规则（`special_mods.json`、`local_mods.json`，与 `rules/common/` 逐字节同步），以及 `data:prepare` 安装的其余两份共享覆盖文件（`buff_definitions.json`、`high_precision_mods.json`，来自 `rules/common/`）；其余按 `pobr-gamedata` loader 各自读取。PoBR 的十四份构筑配置选项（`crates/pobr-gamedata/src/domains/config_options/`，含 `poe_1_0.json`）与 PoE2 触发规则（`crates/pobr-gamedata/src/domains/trigger_configs.rs`）编译进 `pobr-gamedata` |
 | `data/<version>/patch/` | manifest 清单之外的补丁层，镜像版本目录的相对路径 |
 
 <a id="p1-3-version-independent-curated-overlay-dataoverlay-common"></a>

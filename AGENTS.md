@@ -12,24 +12,31 @@ PoBR is the consumer repository of a three-repository split. Put each fix in
 the repository that owns it ([routing](.agents/skills/workflow/SKILL.md),
 [contributor table](CONTRIBUTING.md#which-repository-owns-the-fix)):
 
-- `ackness/repoe`: client decoding, game facts and the `tools/pobr-data-adapter`
-  policies that project them into runtime JSON.
-- `ackness/poe2-zh-cn-stats`: term templates, translations and language packages.
-- `ackness/pobr` (here): data contracts, stat meaning, modifier rules, the
+- `ackness/repoe`: client decoding and neutral game facts (`facts/*`, plus
+  async `china-text/*`).
+- `ackness/poe2-zh-cn-stats`: term templates, translations and language
+  packages (`locale/*`).
+- `ackness/pobr` (here): data contracts, evergreen rules (`rules/`), runtime
+  JSON projection (`tools/pobr-pack`), stat meaning, modifier rules, the
   engine, CLI/WASM bindings and the Web app.
 
-PoBR does not produce data. `pipeline/data.lock.json` pins the owners' GitHub
-Release assets; `mise run data:prepare` imports them for real-data tests and
-builds; `mise run data:bump` moves the lock in a reviewed PR. Never commit game
-or language data, and never derive it from PoB2 vendor Lua: PoB2 is a test
-reference pinned in `devs/reference-sources.json`. Data design:
+PoBR does not produce raw game or language data. `pipeline/data.lock.json` pins
+the owners' GitHub Release assets; `mise run data:prepare` compiles and
+installs them for real-data tests and builds; `mise run patch:sync` +
+`mise run data:adopt` moves the active v3 lock from a reviewed
+`pipeline/data.lock.v3.json` PR (`mise run data:bump` is retained only for
+historical v2 locks). Never commit game or language data, and never derive it
+from PoB2 vendor Lua: PoB2 is a test reference pinned in
+`devs/reference-sources.json`. Data design:
 [data architecture](docs/data-architecture.md); data bumps and releases:
 [RELEASING.md](RELEASING.md).
 
-Layout: `crates/` (eight libraries), `apps/` (CLI, WASM/JSON API), `web/`
-(React/TypeScript app and Pages Worker), `pipeline/` (data lock and import),
-`devtools/` (unified Python dev CLI and workflow tools),
-`devs/` (shell/CI helper scripts, CI baselines), `examples/` (regression corpora).
+Layout: `crates/` (eight libraries), `apps/` (CLI, WASM/JSON API), `tools/`
+(`pobr-pack`, `pobr-parity`, `pob2-oracle`), `rules/` (evergreen policies,
+engine presets and shared overlays), `web/` (React/TypeScript app and Pages
+Worker), `pipeline/` (data lock and import), `devtools/` (unified Python dev
+CLI and workflow tools), `devs/` (shell/CI helper scripts, CI baselines),
+`examples/` (regression corpora).
 See [workspace structure](docs/maintainer-guide.md#workspace-结构).
 
 ## Commands
@@ -42,8 +49,10 @@ Run everything through mise from the repository root: `mise run <task>` or
 mise run check:pr                        # before pushing; optional pre-push hook
 mise run data:prepare                    # pinned owner data for real-data tests
 mise run patch:status                    # read-only cross-repo patch handoff status
-mise run data:migrate                    # collect migration config/L2 drafts after data:bump
-mise run data:accept                     # accept a bumped patch (smoke, L2, strict display, browser smoke)
+mise run patch:sync                      # isolated replay of reviewed v3 lock or candidate patch
+mise run data:adopt <replay-dir>         # promote a verified v3 replay into the active lock
+mise run data:migrate                    # collect migration config/L2 drafts after data:adopt
+mise run data:accept                     # accept an adopted patch (smoke, L2, strict display, browser smoke)
 mise run test rules parser mod_parser::  # one suite, one filter
 mise run verify build skills support_gating::
 mise run targets

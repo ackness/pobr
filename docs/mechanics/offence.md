@@ -42,7 +42,9 @@ Quench 在能实际消耗狂怒球的触发技能上计算单次额外冰冷伤�
 
 战吼、放置旗帜和身边敌人死亡的回复按一次符合条件的事件显示，以最大资源乘词缀比例并向下取整，保留禁止回复条件。消耗荣耀获得勇气只计完整的十点，旗帜到期返还按辅助修正后的荣耀需求计算。荣耀生成与返还显示理论小数值，游戏内的取整顺序尚未实测。保留分段没有放置消耗，也不产生放置回复或到期返还。
 
-威吓、加剧流血、重复施法、回响、保留球和额外随机球的几率按各自技能条件显示。破隐时前三个陷阱的超越重置几率分别加到基础值上，各顺位互不叠加，允许超过 100%。危害施加的冻结和触电额外消耗次数独立显示。以上结果不推断敌人已经受到减益、事件实际频率或常驻收益。
+威吓、加剧流血、保留球和额外随机球的几率按各自技能条件显示。破隐时前三个陷阱的超越重置几率分别加到基础值上，各顺位互不叠加，允许超过 100%。危害施加的冻结和触电额外消耗次数独立显示。以上结果不推断敌人已经受到减益、事件实际频率或常驻收益。
+
+法术的额外重复施法几率（`ExtraSpellRepeatChance`）与可连锁法术回响几率（`CascadableSpellEchoChance`）在 `calc::scaled_damage` 中按 `1 + (repeat + echo) / 100` 加算并入 `DpsEndFactors.spell_repeat_echo`（`SpellRepeatEchoDpsFactor`），直接乘算 `dps_multiplier` 与 `hit_rate_multiplier`；门控排除触发、瞬发、引导技能及 `CannotRepeat`（未计重复附带的 5% 施法时间惩罚，未做游戏内实测）。
 
 弓的基底词缀 `bow_rain_skills_number_of_arrows_+%` 改变带 `Rain` 类型的弓攻击发射数。箭雨沿用原有落点计算。游戏数据给出了增幅和整数基础数量，必定发射的部分乘算后暂按向下取整处理，小数情形尚未在游戏内实测。
 
@@ -110,7 +112,7 @@ Crushed 使目标的物理伤害减免降低 15，可以降到负数，目标随
 
 Styrn's Ferocity 的 “Supported Skills Crush targets they Hit for 8 seconds”（`support_knights_ferocity_crush_on_hit_ms`）不论辅助哪个会命中的技能，都让敌人处于 Crushed（`skill_env::skill_crushing_on_hit`）：Raise Shield 打出的命中让 Shield Wall 打的敌人被 Crush，假设 8 秒内用过它。
 
-Culling Strike（Reap 的 `kill_enemy_on_hit_if_under_10%_life`，游戏文本即 “Culling Strike”）在敌人生命降到按稀有度取的阈值时击杀（游戏常量 `culling_strike_<稀有度>_threshold`：普通 35%、魔法 20%、稀有 10%、独特 5%），“increased Culling Strike Threshold” 提高阈值。需要打掉的只是阈值以上的生命，所以 CombinedDPS 乘 100 ÷ (100 − 阈值)（`calc::skill_dot::cull_multiplier`），`TotalDPS` 不变，侧栏的 `CullingDPS` 是这一倍率额外贡献的 DPS。Detonate Living 的 `spells_have_culling_strike`（“Your Spells have Culling Strike”）只给法术。
+Culling Strike（Reap 的 `kill_enemy_on_hit_if_under_10%_life`，游戏文本即 “Culling Strike”）在敌人生命降到按稀有度取的阈值时击杀（游戏常量 `culling_strike_<稀有度>_threshold`：普通 35%、魔法 20%、稀有 10%、独特 5%），“increased Culling Strike Threshold” 提高阈值。需要打掉的只是阈值以上的生命，所以 CombinedDPS 乘 100 ÷ (100 − 阈值)（`calc::skill_dot::cull_multiplier_with_crit`），`TotalDPS` 不变，侧栏的 `CullingDPS` 是这一倍率额外贡献的 DPS。Detonate Living 的 `spells_have_culling_strike`（“Your Spells have Culling Strike”）只给法术。
 
 敌人的 `<Element>Resistance` 与 `<Element>Resist` 在减免及明细中是同义名字。因此 Xoph 的 Presence 减抗可与曝露合计；若有获胜的显式抗性覆盖，仍跳过这些基础修正。命中、DoT、召唤生物和 Sacred Flame 共用结果。
 
@@ -136,7 +138,7 @@ Daze 时长、攻击 Maim 几率见[命中效果视图](ailments.md#破甲与命
 
 `FireDamage`、`LightningDamage`、`AilmentMagnitude` 需所选技能有对应来源伤害才被读取；Mana Remnants 等无伤害效果会在台账说明不满足的条件，不应补成无条件收益。
 
-内置 buff（Arcane Surge、Onslaught 等，`overlay-common/buff_definitions.json`）都是战斗中的 buff：配置项 “Do you have Arcane Surge?” 写入的条件带 “Combat” 限定，计算在战斗口径下时成立（`rules::buff_expander::expand_misc_buffs`）。词条写明拥有该 buff 时同样触发：“You have Unholy Might” 写入同名条件 `Condition:UnholyMight`；只对某类伤害成立的条件不算，“30% chance to gain Onslaught for 4 seconds on Hit” 带命中标志，是否拥有由配置决定。buff 自己写入的 Multiplier（Unholy Might 的量级 100，“Gain 30% of Damage as extra Chaos Damage” 按它计）在展开后并入 multiplier 表。
+内置 buff（Arcane Surge、Onslaught 等，`rules/common/buff_definitions.json`，由 `data:prepare` 安装至 `data/overlay-common/`）都是战斗中的 buff：配置项 “Do you have Arcane Surge?” 写入的条件带 “Combat” 限定，计算在战斗口径下时成立（`rules::buff_expander::expand_misc_buffs`）。词条写明拥有该 buff 时同样触发：“You have Unholy Might” 写入同名条件 `Condition:UnholyMight`；只对某类伤害成立的条件不算，“30% chance to gain Onslaught for 4 seconds on Hit” 带命中标志，是否拥有由配置决定。buff 自己写入的 Multiplier（Unholy Might 的量级 100，“Gain 30% of Damage as extra Chaos Damage” 按它计）在展开后并入 multiplier 表。
 
 武器上的 “+N to Accuracy Rating” 是游戏的本地 stat `local_accuracy_rating`，只计入用这把武器的攻击（`ingest::item::apply_weapon_hand_conditions`）：Shield Wall 用盾攻击，主手武器的命中值不计入。写明 “this Weapon” 的词条（“Attacks with this Weapon Penetrate 15% Elemental Resistances”）解析时带待定的手别条件 `{Hand}Attack`，由武器所在的栏位定为主手或副手（同一函数）。“Damage with Maces” 这类武器类型伤害和主手武器的类型标志只作用于用武器攻击的技能：技能类型有 `Attack` 而没有 `NonWeaponAttack`（`conditions::attacks_with_weapon`）。
 
@@ -182,6 +184,14 @@ Focused Thrust（9227，`projectile_damage_+%_with_spears_while_there_no_enemies
 
 Ice Bite 的 `support_ice_bite_buff_grant_%_added_cold_attack_damage` 虽有历史 `attack_damage` 后缀，游戏效果是全局获得冰霜伤害，法术与攻击都受益。兼容的辅助来源在 `FrozenEnemyRecently` 明确选中时提供同名 Ice Bite buff，多份只取最强；不会由配置推断具体冻结来源或六秒覆盖率。
 
+### 能量驱动元宝石与祈唤（`calc::energy`）
+
+能量驱动元宝石与祈唤由 `crates/pobr-calc/src/calc/energy.rs` 与 `crates/pobr-gamedata/src/domains/trigger_configs.rs` 建模，覆盖全部 7 族触发类型：**Cast on Critical**、**Cast on Elemental Ailment**、**Cast on Block**、**Cast on Minion Death**、**Cast on Dodge**、**Spellslinger** 与 **Elemental Invocation**（Barrier Invocation 与 Cast While Channelling 的持续吞吐尚未建模，后者仅展示 `ChannelTimeToTrigger`）。
+
+- 容量读取 `MAXIMUM_ENERGY`（`EnergyTriggerMaximum`）；自动触发按同组受支持法术的总消耗决定上限，Spellslinger 与 Elemental Invocation 的 500 储能与每轮法术消耗分开；半额能量返还读取 `EnergyRefundHalfChance` 并按概率加权期望事件数。
+- 外部事件输入由 `crates/pobr-gamedata/src/domains/config_options/energy_config_options.json` 提供（5 项按稳定 meta id 的 `if_skill` 筛选：`energyIncomingHitRate`、`energyInvocationUsesPerSecond`、`energyMinionDeathsPerSecond`、`energyMinionPower`、`energyDodgeRollsPerSecond`）。
+- **缺来源归零规则**：当能量事件来源缺失，或缺少格挡／闪避翻滚等必要机制（如 `CannotDodgeRoll`）时，引擎**不再回退法术自身施放速率**，而是产出 **0 触发率与 0 DPS**（保留单次命中伤害），并报告 `at_own_rate: false`、`source: null` 与稳定的 `missing_source`；显式配置零事件同样停止触发。仅在 PoB2 参考口径（`on_reference_basis()`）下借 `reference.at_own_rate_of_use` 回退自身速率以对照旧导出值。各族能量来源近似、与 PoB2 的差异和未实测假设详见 [pob2-differences.md](../pob2-differences.md#energy-触发频率)。
+
 ### 需要外部事件的触发技能
 
 `GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。在配置中按技能填写每秒满足条件的触发次数，受技能冷却和服务器帧限制。熔岩骤雨使用已计入各武器本地触发几率的成功次数，双持时不相加两条几率。月华碎影按每次一道光束击中目标计算。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。[Blood Nova](https://poe2db.tw/us/Blood_Nova) 的新星形态将消耗的当前生命作为基础物理攻击伤害。按满未保留生命取 `support_blood_nova_%_of_current_life_consumed`，沿用百分比取整规则向上取整，再应用技能伤害倍率。血地面不重复计入击中，未模拟腐化之血、地面伤害或后续生命变化。
@@ -210,8 +220,15 @@ DoT 类型标记只来自当前武器组可用的来源。猛扑的掠食者印�
 
 沉重投射物 I、II 的减速和增伤分别取自 `support_slower_projectiles_projectile_speed_+%_final`
 和 `support_deceleration_projectile_damage_+%_final`。增伤只作用于投射物伤害，包括明确受投射物伤害加成影响的技能持续伤害。
-例如在 1.0.0.2.5 中，充能挥砍的投射物段分别获得 10%、15% 总增伤，普通斩击和预备姿态旋斩保持原伤害。
+例如在 1.0 数据包（如 `1.0.0.4.3`）中，充能挥砍的投射物段分别获得 10%、15% 总增伤，普通斩击和预备姿态旋斩保持原伤害。
 回归见 [skill_damage_dps.rs](../../crates/pobr-build/tests/skills/skill_damage_dps.rs)。
+
+### 1.0 进攻机制与次级伤害视图
+
+- **近战溅射、击杀溢出与衰败转移**（`calc/combat_effects.rs`）：配置 `nearbySecondaryEnemyCount` 时计算额外目标的 `MeleeSplashTargets`／`MeleeSplashSecondaryDPS`；配置 `killingBlowOverkillDamage`／`killingBlowEnemyDecay` 时分别计算 `OverkillNearbyDamage` 与 `DecayTransferredOnKill`。
+- **地形连锁、引爆时间与打击距离**（`calc/skill_mechanics.rs`）：`TerrainChainChance`（0–100%，受 `CannotChain`／`CannotTerrainChain` 门控）、`DetonationTime`（仅具基础引爆时间的技能，按 INC/MORE 缩放）与 `MeleeStrikeRange` 输出到 Calcs，不自动乘算单体命中数。
+- **Unravelling**（`calc/env_finalize.rs`）：Threads of Chaos（`Grants Unravelling`）在 `conditionUnravelling` 选定元素（`ColdUnravel`／`FireUnravel`／`LightningUnravel`）时授予对应元素异常施加标志。
+- **击中触发荆棘与 Decimating Strike**（`calc/combat_effects.rs`）：Prized Pain 等击中触发荆棘输出 `HitThornsChance` 与单次减伤前期望 `HitThornsAverageDamage`；满血目标击中输出确定性标志 `DecimatingStrikeActive`（客户端数值表不含 5%–30% 随机扣除区间，不硬编码随机值）。
 
 ### 基础投射物数量
 
@@ -241,13 +258,13 @@ DoT 类型标记只来自当前武器组可用的来源。猛扑的掠食者印�
 
 天赋 36776（`your_shades_are_spectral`）按 [Spectral Shade](https://poe2db.tw/us/Spectral_Shade) 将幽影的物理伤害全部转为混沌伤害。与幽影伤害加成共用 `apply_modifiers_to_damage_with_shades` 标记，只计算标记所在的技能形态。创建幽影的角色攻击不继承转换。规则为 `absent`，没有游戏内实测。
 
-1.0.0.2.5 的 `GameConstants.datc64` 给出 `TrapBaseLimit = 5`、`BaseMaximumNumberOfShadesLimit = 3` 和 `BaseShadeLifetimeMs = 6000`。`base_number_of_traps_allowed` 和 `base_number_of_shades_limit_+` 分别增加全角色共享的陷阱和暗影上限。`shade_duration_+%` 缩放暗影本身的持续时间。暗影持续时间和上限随创建暗影的技能显示，暗影生命继续取所选技能形态的 `skill_shade_base_maximum_life`。
+当前 1.0 数据包（`1.0.0.4.3`）的 `GameConstants.datc64` 给出 `TrapBaseLimit = 5`、`BaseMaximumNumberOfShadesLimit = 3` 和 `BaseShadeLifetimeMs = 6000`。`base_number_of_traps_allowed` 和 `base_number_of_shades_limit_+` 分别增加全角色共享的陷阱和暗影上限。`shade_duration_+%` 缩放暗影本身的持续时间。暗影持续时间和上限随创建暗影的技能显示，暗影生命继续取所选技能形态的 `skill_shade_base_maximum_life`。
 
 `orb_skill_limit_+` 增加所选 Orb 技能可以同时维持的法球个数。Orb of Storms 和 Solar Orb 的 `GrantedEffectStatSets` 各给出 1 个的基础上限。缺少基础上限的 Orb 技能只显示已知的增减个数。两类上限均独立于技能的冷却储存次数。
 
 ## 评估后不建模
 
-Thorns 是角色受击时的反击伤害，当前有意不建模。调查时游戏数据有其伤害、暴击、偷取和转换 stat（47 条 mods、38 个缺口模板），但没有独立 Thorns 技能。钉定 PoB2 在发现 Thorns 伤害时由 `CalcSetup.lua` 合成 `ThornsPlayer`，不是游戏技能定义。
+Thorns 受击反击路径（`ThornsPlayer`）当前有意不建模（注：Prized Pain／Serle's Grit 等由玩家主动击中触发的荆棘已见上文 `HitThornsChance`／`HitThornsAverageDamage`，此处仅指受击反击）。调查时游戏数据有其伤害、暴击、偷取和转换 stat（47 条 mods、38 个缺口模板），但没有独立 Thorns 技能。钉定 PoB2 在发现 Thorns 伤害时由 `CalcSetup.lua` 合成 `ThornsPlayer`，不是游戏技能定义。
 
 反击频率需要敌人成功命中的频率，现有输入没有给出；`enemySpeed` 也不是通用 EHP／反击倍率。此前 100 个 worked 构筑中只有两个带单条 Thorns 伤害增加附魔／珠宝，没有对应参考输出，台账报 `inactive`（needs Thorns）。这些是该次调查的样本数，不代表全部玩家构筑。
 

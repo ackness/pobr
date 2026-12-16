@@ -23,24 +23,30 @@ process redesign; using this adapter does not require it.
 
 PoBR is one of three owned repositories; data work crosses repo boundaries:
 
-- `ackness/pobr` (this repo): engine, data contracts, the single data lock
-  [`pipeline/data.lock.json`](../../../pipeline/data.lock.json) and the pinned
-  import/release pipeline. Game data does not live in Git.
-- `ackness/repoe`: client resource decoding, game facts and the
-  `tools/pobr-data-adapter` domain policies that project facts into PoBR's
-  runtime JSON. Publishes `game/<patch>-<n>` Releases and test fixtures.
+- `ackness/pobr` (this repo): engine, data contracts, runtime JSON projection
+  (`tools/pobr-pack/` and `rules/`), the single data lock
+  [`pipeline/data.lock.json`](../../../pipeline/data.lock.json) (plus review
+  lock `pipeline/data.lock.v3.json`) and the pinned import/release pipeline.
+  Game data does not live in Git.
+- `ackness/repoe`: client resource decoding and neutral game facts
+  (`facts/<patch>-<n>`, plus async `china-text/<patch>-<n>` and test fixtures;
+  legacy `game/<patch>-<n>` / `tools/pobr-data-adapter` is frozen for
+  historical v2 only).
 - `ackness/poe2-zh-cn-stats`: locale/term curation, translation sources and
   language artifacts. Publishes `locale/<patch>-<n>` Releases (the support-display
   attachments stopped with `locale/0.5.5.5-4`).
 
-PoBR adopts an owner Release only through a reviewed `mise run data:bump` PR that
-changes the lock; never through a branch-tracked pull or automatic sync. The
-PoB2-derived compatibility bytes in the RePoE package are frozen inputs, not a
-source PoBR regenerates.
+PoBR adopts an owner Release only through a reviewed `pipeline/data.lock.v3.json`
+PR (`mise run patch:sync:pr`), strict `patch:sync` replay, and
+`mise run data:adopt` (historical v2 locks used `mise run data:bump`); never
+through a branch-tracked pull or automatic sync. Remaining PoB2-derived
+compatibility bytes come from the immutable `compat_seed` or PoBR's
+`rules/engine/`, not regenerated from PoB2 vendor Lua.
 
-Put each fix in the owning repository: decoding, raw facts and adapter
-policies → RePoE; term templates and translations → poe2-zh-cn-stats; stat
-meaning, modifier rules, build semantics, engine and display wiring → PoBR. A
+Put each fix in the owning repository: decoding and raw facts → RePoE; term
+templates and translations → poe2-zh-cn-stats; runtime JSON projection
+(`tools/pobr-pack/`, `rules/`), stat meaning, modifier rules, build semantics,
+engine and display wiring → PoBR. A
 cross-repo handoff records producer commit, artifact digests, changed
 semantics and consumer impact.
 
