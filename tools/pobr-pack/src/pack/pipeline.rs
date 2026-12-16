@@ -125,15 +125,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         insert_unique(&mut snapshot, format!("base/{name}"), bytes)?;
     }
     for name in verify_rules::EXPECTED_ENGINE_OVERLAY {
-        let raw = read_regular(&args.rules.join("engine/overlay").join(name))?;
-        let bytes = if name == "passive_jewels.json"
-            && let Some(tree_ver) = target_tree_version
-            && tree_ver != "0_5"
-        {
-            retarget_passive_jewels(&raw, tree_ver)?
-        } else {
-            raw
-        };
+        let bytes = read_regular(&args.rules.join("engine/overlay").join(name))?;
         insert_unique(&mut snapshot, format!("overlay/{name}"), bytes)?;
     }
     // 2. Copy the 4 remaining frozen compatibility files from `--compat-seed`.
@@ -433,10 +425,27 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             &tree_supp,
             &policies.join("jewel-radii.json"),
         )?;
+        let loaded_tree_descriptions =
+            ordinary_facts::load_item_descriptions(&facts, &tree_descriptions)?;
+        let passive_jewels_bytes = projections::passive_jewels::project(
+            &mut facts,
+            &tree_supp,
+            &loaded_tree_descriptions,
+            &jewel_radii_bytes,
+            target_tree_version.ok_or_else(|| {
+                format!("passive_jewels: unsupported game_patch {version:?} for tree_version")
+            })?,
+            &policies.join("passive-jewels.json"),
+        )?;
         insert_unique(
             &mut snapshot,
             "base/jewel_radii.json".into(),
             jewel_radii_bytes,
+        )?;
+        insert_unique(
+            &mut snapshot,
+            "overlay/passive_jewels.json".into(),
+            passive_jewels_bytes,
         )?;
         jewel_tables::collect(tree_supp, jewel_tables::TIMELESS_TABLES, &mut jewel_tables);
     }
@@ -700,18 +709,6 @@ pub(crate) fn tree_version_for_patch(patch: &str) -> Option<&'static str> {
                     .is_some_and(|rest| rest.starts_with('.'))
         })
         .map(|(_, label)| *label)
-}
-
-fn retarget_passive_jewels(raw: &[u8], tree_version: &str) -> Result<Vec<u8>, String> {
-    let mut doc: Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
-    let obj = doc
-        .as_object_mut()
-        .ok_or("passive_jewels.json root must be an object")?;
-    obj.insert(
-        "tree_version".into(),
-        Value::String(tree_version.to_owned()),
-    );
-    serde_json::to_vec(&doc).map_err(|e| e.to_string())
 }
 
 fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
@@ -1188,15 +1185,10 @@ mod tests {
     }
 
     #[test]
-    fn tree_version_for_patch_and_passive_jewels_retargeting() {
+    fn tree_version_for_patch_maps_game_patches() {
         assert_eq!(super::tree_version_for_patch("0.5.5.10"), Some("0_5"));
         assert_eq!(super::tree_version_for_patch("1.0.0.1"), Some("1_0"));
         assert_eq!(super::tree_version_for_patch("1.0.0.1b"), Some("1_0"));
         assert_eq!(super::tree_version_for_patch("9.9.0"), None);
-        let updated =
-            super::retarget_passive_jewels(br#"{"tree_version":"0_5","ring_sizes":{}}"#, "1_0")
-                .unwrap();
-        let doc: serde_json::Value = serde_json::from_slice(&updated).unwrap();
-        assert_eq!(doc["tree_version"], "1_0");
     }
 }

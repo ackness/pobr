@@ -35,6 +35,8 @@ pub(crate) const SPECTRES: &str = "spectres/v1";
 pub(crate) const GRANTED_EFFECT_MINIONS: &str = "granted_effect_minions/v1";
 /// `overlay/passive_jewel_slots.json` declares this spelling.
 pub(crate) const PASSIVE_JEWEL_SLOTS: &str = "passive_jewel_slots/v1";
+/// `overlay/passive_jewels.json` declares this spelling.
+pub(crate) const PASSIVE_JEWELS: &str = "passive-jewels/v1";
 /// `overlay-common/boss_poise_thresholds.json` declares this spelling.
 #[cfg(test)]
 pub(crate) const BOSS_POISE_THRESHOLDS: &str = "boss_poise_thresholds/v1";
@@ -101,6 +103,7 @@ mod tests {
             (SPECTRES, "spectres/v1"),
             (GRANTED_EFFECT_MINIONS, "granted_effect_minions/v1"),
             (PASSIVE_JEWEL_SLOTS, "passive_jewel_slots/v1"),
+            (PASSIVE_JEWELS, "passive-jewels/v1"),
             (BOSS_POISE_THRESHOLDS, "boss_poise_thresholds/v1"),
         ] {
             assert_eq!(id, published);

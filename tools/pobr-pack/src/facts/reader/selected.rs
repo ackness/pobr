@@ -23,17 +23,27 @@ impl Input {
 
     /// Check a consumed physical column schema contract.
     pub fn column(&self, table: &str, field: &str, schema: &Value) -> Result<(), String> {
+        self.column_fields(table, &[field], schema)
+    }
+
+    /// Check a consumed physical column schema contract (including interval columns).
+    pub fn column_fields(
+        &self,
+        table: &str,
+        fields: &[&str],
+        schema: &Value,
+    ) -> Result<(), String> {
         let columns = self.documents[&format!("tables/{table}.json")]["columns"]
             .as_array()
             .ok_or("missing supplement columns")?;
         let column = columns
             .iter()
-            .find(|c| c["physical_fields"] == json!([field]))
-            .ok_or_else(|| format!("missing supplement column {table}.{field}"))?;
+            .find(|c| c["physical_fields"] == json!(fields))
+            .ok_or_else(|| format!("missing supplement column {table}.{fields:?}"))?;
         for (key, expected) in schema.as_object().ok_or("invalid column contract")? {
             trust::require(
                 column["schema"][key] == *expected,
-                &format!("supplement column schema mismatch: {table}/{field}/{key}"),
+                &format!("supplement column schema mismatch: {table}/{fields:?}/{key}"),
             )?;
         }
         Ok(())

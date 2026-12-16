@@ -1,4 +1,9 @@
-//! Data extracted from PoB2 for passive allocation and deterministic jewel transformations.
+//! Passive allocation and deterministic jewel transformation catalog (`overlay/passive_jewels.json`).
+//!
+//! Projected by `tools/pobr-pack` from `PassiveSkills`, `Characters`,
+//! `AlternateTreeVersions`, `AlternatePassiveSkills`, `AlternatePassiveAdditions`,
+//! `PassiveJewelRadii`, `Stats`, `base/jewel_radii.json`, and passive-tree CSD
+//! paired with the evergreen policy in `rules/policies/passive-jewels.json`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -23,6 +28,7 @@ pub struct JewelConqueror {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct JewelConquestFamily {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub small_replacement: Option<String>,
     #[serde(default)]
     pub attribute_additions: Vec<String>,

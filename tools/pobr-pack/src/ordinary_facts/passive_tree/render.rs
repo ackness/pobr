@@ -17,7 +17,7 @@ const SCOPES: [&str; 2] = [
 
 pub(in crate::ordinary_facts) type LookupValues = BTreeMap<String, BTreeMap<i64, String>>;
 
-pub(in crate::ordinary_facts) struct Renderer<'a> {
+pub(crate) struct Renderer<'a> {
     lookups: LookupValues,
     descriptions: BTreeMap<String, Vec<(&'a Value, String)>>,
     equivalents: BTreeMap<String, Vec<Value>>,

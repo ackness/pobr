@@ -51,7 +51,7 @@ Time-Lost（失落）范围词缀搜索不等于 Timeless 种子搜索，不能�
 恢复等小数词缀复用 `high_precision_mods.json`，伤害区间的两端都参与缩放。
 新机制仍需有实际读取它的计算逻辑与验证；能解析不代表有数值效果。
 
-`overlay/passive_jewels.json` 是从固定 PoB2 源代码转换的兼容数据（v3 源文件位于 `rules/engine/overlay/passive_jewels.json`，随 `tools/pobr-pack` 编译进运行快照）。职业起点以稳定 ID 匹配所选树，环带选择、
+`overlay/passive_jewels.json` 由 `tools/pobr-pack` 直接从目标客户端 `PassiveSkills`、`Characters`、`AlternateTreeVersions`、`AlternatePassiveSkills`、`AlternatePassiveAdditions`、`PassiveJewelRadii`、`Stats` 与天赋树 CSD 投影生成（常青策略位于 `rules/policies/passive-jewels.json`）。职业起点以稳定 ID 匹配所选树，环带选择、
 征服者、基石名称和词条都来自数据，不能在代码中沿用旧常数。
 旧包缺少此文件仍可加载；新增的独立分配和征服功能保持禁用，原有半径词条授予不受影响。
 没有环带选择数据时不会猜测有歧义的 Variable 半径。
