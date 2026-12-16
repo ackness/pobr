@@ -103,17 +103,16 @@ pub struct MainBuildEvent {
     pub event: BuildEvent,
 }
 
-pub(crate) fn main_event_in_view(
-    prepared: &Build,
-    data: &BuildData,
+pub(in crate::calc_orchestrator) fn main_event_in_scope(
+    scope: super::SelectionScope<'_>,
     session: &CompletedCalculationSession,
 ) -> Option<MainBuildEvent> {
-    let memo = SelectionMemo::new(data);
+    let prepared = scope.build;
     let MainSelection::Event {
         group_index,
         effect,
         kind,
-    } = resolve_main_selection(memo.scoped_to(prepared))?
+    } = resolve_main_selection(scope)?
     else {
         return None;
     };
@@ -123,6 +122,16 @@ pub(crate) fn main_event_in_view(
         skill_id: effect.skill_id.to_owned(),
         event: kind.measure(session, &prepared.socket_groups[group_index]),
     })
+}
+
+pub(crate) fn main_event_in_view(
+    prepared: &Build,
+    data: &BuildData,
+    session: &CompletedCalculationSession,
+    affinities: bool,
+) -> Option<MainBuildEvent> {
+    let memo = SelectionMemo::with_affinities(data, affinities);
+    main_event_in_scope(memo.scoped_to(prepared), session)
 }
 
 pub(super) const EVENT_RATE_LIMIT: &str = "Combat event rate is not modelled";

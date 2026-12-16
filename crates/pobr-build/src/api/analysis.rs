@@ -18,9 +18,7 @@ use super::request::{
 };
 use super::{ApiError, slot_from_id};
 use crate::build::GemSkillRef;
-use crate::{
-    Build, BuildData, DataOrchestratorOptions, decode_pob_code, parse_build_with_allocated_nodes,
-};
+use crate::{Build, BuildData, DataOrchestratorOptions, decode_pob_code};
 
 // node_power_json (the tree node power heatmap: a port of PoB2 CalcsTab:PowerBuilder)
 
@@ -413,8 +411,13 @@ pub fn apply_variant(
                 .map_err(|e| format!("decode: {e}"))?;
             imported_xml.insert(xml)
         };
-        let mut rebuilt = parse_build_with_allocated_nodes(xml, &final_nodes)
-            .map_err(|e| format!("parse build: {e}"))?;
+        let mut rebuilt = crate::xml_build::import_build_with_classes(
+            xml,
+            Some(&final_nodes),
+            &data.passive_classes,
+        )
+        .map_err(|e| format!("parse build: {e}"))?
+        .build;
         let mut final_request = baseline_request.clone();
         final_request.allocated_nodes = Some(final_nodes);
         apply_request_overrides_with(&mut rebuilt, &final_request, data, localize)

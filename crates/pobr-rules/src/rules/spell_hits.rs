@@ -66,30 +66,26 @@ pub fn modifiers(effect: &str, set: Option<&str>, stat: &str, value: f64) -> Opt
         };
         return Some(result);
     }
-    if matches!(effect, "SupportBurgeonPlayer" | "SupportBurgeonPlayerTwo") {
-        return match stat {
-            // "{0}% more Damage per second spent Channelling, up to {1}%".
-            "support_chanelling_damage_+%_final_per_second_channelling" => Some(vec![
-                Modifier::number("Damage", ModType::More, value / 1000.0).with_tag(
-                    ModTag::Multiplier {
-                        var: PassMultiplier::FlameblastChannelMilliseconds
-                            .as_str()
-                            .into(),
-                        div: 1.0,
-                        limit: None,
-                        actor: None,
-                        limit_var: Some(PassMultiplier::BurgeonDamageCap.as_str().into()),
-                        limit_actor: None,
-                        invert: false,
-                        limit_total: true,
-                    },
-                ),
-            ]),
-            "support_channelling_damage_cap" => Some(base(flameblast::BURGEON_CAP)),
-            _ => None,
-        };
+    match stat {
+        // Burgeon: "{0}% more Damage per second spent Channelling, up to {1}%".
+        // Matched by stat ID rather than effect tier so future tiers work too.
+        "support_chanelling_damage_+%_final_per_second_channelling" => Some(vec![
+            Modifier::number("Damage", ModType::More, value / 1000.0).with_tag(
+                ModTag::Multiplier {
+                    var: PassMultiplier::ChannelMilliseconds.as_str().into(),
+                    div: 1.0,
+                    limit: None,
+                    actor: None,
+                    limit_var: Some(PassMultiplier::BurgeonDamageCap.as_str().into()),
+                    limit_actor: None,
+                    invert: false,
+                    limit_total: true,
+                },
+            ),
+        ]),
+        "support_channelling_damage_cap" => Some(base(flameblast::BURGEON_CAP)),
+        _ => None,
     }
-    None
 }
 
 #[cfg(test)]
@@ -150,6 +146,37 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn burgeon_channel_stats_match_regardless_of_support_tier_name() {
+        for effect in [
+            "SupportBurgeonPlayer",
+            "SupportBurgeonPlayerTwo",
+            "SupportBurgeonPlayerThree",
+        ] {
+            let dmg = modifiers(
+                effect,
+                Some("1"),
+                "support_chanelling_damage_+%_final_per_second_channelling",
+                20.0,
+            )
+            .expect("burgeon per-second damage");
+            assert_eq!(dmg.len(), 1);
+            assert_eq!(dmg[0].name.as_str(), "Damage");
+            assert_eq!(dmg[0].value.as_number(), Some(0.02));
+            assert!(matches!(
+                &dmg[0].tags[..],
+                [ModTag::Multiplier { var, limit_var, limit_total: true, .. }]
+                    if var == PassMultiplier::ChannelMilliseconds.as_str()
+                        && limit_var.as_deref() == Some(PassMultiplier::BurgeonDamageCap.as_str())
+            ));
+            let cap = modifiers(effect, Some("1"), "support_channelling_damage_cap", 60.0)
+                .expect("burgeon cap");
+            assert_eq!(cap.len(), 1);
+            assert_eq!(cap[0].name.as_str(), flameblast::BURGEON_CAP);
+            assert_eq!(cap[0].value.as_number(), Some(60.0));
+        }
     }
 
     #[test]

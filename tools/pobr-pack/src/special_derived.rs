@@ -22,6 +22,8 @@
 //! **Downstream note**: when this step's output migrates into
 //! `tools/precompile-mods`, the keystone segment must stay byte-equivalent.
 
+use std::collections::BTreeMap;
+
 use pobr_data::catalog::{PassiveNodeDef, PassiveNodeKind};
 use serde::Serialize;
 
@@ -93,12 +95,31 @@ pub(crate) fn project(tree_bytes: &[u8]) -> Result<Vec<u8>, String> {
     let nodes: Vec<PassiveNodeDef> = serde_json::from_slice(tree_bytes)
         .map_err(|e| format!("invalid passive_tree.json: {e}"))?;
 
-    let mut entries: Vec<DerivedEntry> = nodes
-        .iter()
-        .filter(|n| n.kind == PassiveNodeKind::Keystone)
-        .filter_map(|n| n.name.as_deref())
-        .map(|name| DerivedEntry {
-            id: format!("keystone_{}", slug(name)),
+    let mut keystones: BTreeMap<String, &str> = BTreeMap::new();
+    for node in nodes.iter().filter(|n| n.kind == PassiveNodeKind::Keystone) {
+        let Some(name) = node.name.as_deref() else {
+            continue;
+        };
+        let node_slug = slug(name);
+        if node_slug.is_empty() {
+            return Err(format!("keystone {name:?} produced an empty slug"));
+        }
+        let id = format!("keystone_{node_slug}");
+        if let Some(&existing) = keystones.get(&id) {
+            if existing != name {
+                return Err(format!(
+                    "keystone slug collision for {id}: {existing:?} vs {name:?}"
+                ));
+            }
+            continue;
+        }
+        keystones.insert(id, name);
+    }
+
+    let entries: Vec<DerivedEntry> = keystones
+        .into_iter()
+        .map(|(id, name)| DerivedEntry {
+            id,
             // The whole line, lowercased and escaped; the interpreter wraps
             // it in ^...$ at compile time (cross-referenced against vendor :6155-6158).
             pattern: regex_escape_lower(name),
@@ -114,8 +135,7 @@ pub(crate) fn project(tree_bytes: &[u8]) -> Result<Vec<u8>, String> {
         })
         .collect();
 
-    // byte-stable: sorted lexicographically by id.
-    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    // BTreeMap keys are already sorted lexicographically by id.
     let count = entries.len();
 
     let doc = DerivedDoc {
@@ -148,5 +168,50 @@ mod tests {
     fn escape_lowers_and_escapes() {
         assert_eq!(regex_escape_lower("Zealot's Oath"), "zealot's oath");
         assert_eq!(regex_escape_lower("Eldritch Battery"), "eldritch battery");
+    }
+
+    #[test]
+    fn deduplicates_identical_keystones_and_rejects_slug_collisions() {
+        let make_tree = |names: &[&str]| {
+            let nodes: Vec<serde_json::Value> = names
+                .iter()
+                .enumerate()
+                .map(|(idx, name)| {
+                    serde_json::json!({
+                        "skill": idx + 1,
+                        "id": format!("ks_{idx}"),
+                        "name": name,
+                        "kind": "keystone",
+                        "stats": [],
+                    })
+                })
+                .collect();
+            serde_json::to_vec(&nodes).unwrap()
+        };
+
+        let deduped = project(&make_tree(&[
+            "Mind Over Matter",
+            "Mind Over Matter",
+            "Blood Magic",
+        ]))
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&deduped).unwrap();
+        let ids: Vec<&str> = parsed["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["keystone_blood_magic", "keystone_mind_over_matter"]
+        );
+
+        let err = project(&make_tree(&["Blood Magic", "Blood-Magic"]))
+            .expect_err("colliding keystone slugs must fail");
+        assert!(err.contains("keystone slug collision"), "unexpected: {err}");
+
+        let err = project(&make_tree(&["---"])).expect_err("empty keystone slug must fail");
+        assert!(err.contains("empty slug"), "unexpected: {err}");
     }
 }

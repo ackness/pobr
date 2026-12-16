@@ -13,7 +13,7 @@
         "gems": [{ "skill_id": "", "name_spec": "Unknown <\"slot\"> & 'name'", "level": 0,
                    "quality": 17, "stat_set_index": 2, "enable_global_2": false }]
     }],
-    "config_inputs": { "array": [1], "boolean": false, "large": 9007199254740993,
+    "config_inputs": { "boolean": false, "large": 9007199254740993,
                        "scaled": 1.0, "text": "<B> & \"C\"" },
     "custom_modifier_blocks": [{ "title": "A > B", "enabled": false, "text": "<test> & test" }],
     "notes": "<notes> & notes"

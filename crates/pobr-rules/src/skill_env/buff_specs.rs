@@ -574,24 +574,6 @@ fn support_modifiers_observed(
                 }
             }
         } else {
-            if ctx.poe_1_0_enemy_rules && sup.effect_id == "SupportFrostfirePlayer" {
-                let (replacement, discarded_legacy) = frostfire_1_0(&mut stats);
-                mods.extend(replacement);
-                if discarded_legacy {
-                    let detail = format!(
-                        "Support:SupportFrostfirePlayer:host={active_skill_id}: unrecognized Frostfire stat layout; obsolete frozen-enemy bonuses were not applied"
-                    );
-                    ctx.record(
-                        "ignite_effect_+%_final_against_frozen_enemies",
-                        sup.effect_id.clone(),
-                        "unsupported",
-                        detail.clone(),
-                    );
-                    if let Some(limits) = limits.as_deref_mut() {
-                        limits.push(detail);
-                    }
-                }
-            }
             if let Some((long_fuse_value, quality_value)) =
                 take_long_fuse_detonation_damage(&mut stats)
                 && long_fuse_value != 0.0
@@ -814,61 +796,6 @@ fn long_fuse_modifier(
         .with_raw_text(format!("{effect_id} {stat} ({total_value})"))
     };
     Modifier::number("Damage", ModType::More, total_value).with_origin(origin)
-}
-
-fn frostfire_1_0(stats: &mut crate::skill_env::EffectStats) -> (Option<Modifier>, bool) {
-    use pobr_data::modifier::KeywordFlags;
-
-    const FROZEN: &str = "ignite_effect_+%_final_against_frozen_enemies";
-    const UNIQUE: &str = "support_frostfire_ignite_effect_+%_final_vs_frozen_unique_enemies";
-    const UNITS: &str = "FrostfireIgniteBonusUnits";
-    let mut frozen = false;
-    let mut unique = false;
-    // shortcut: the 1.0 patch notes replace the pinned pre-1.0 layout. Once the
-    // native rows are available, map their semantics instead of guessing new IDs.
-    let known = stats.all().all(|row| match (row.stat.as_str(), row.value) {
-        (FROZEN, 50.0) if !frozen => {
-            frozen = true;
-            true
-        }
-        (UNIQUE, 25.0) if !unique => {
-            unique = true;
-            true
-        }
-        ("never_freeze" | "remove_freeze_on_ignite", 1.0) => true,
-        _ => false,
-    }) && frozen
-        && unique;
-    let mut removed = false;
-    for segment in [&mut stats.base, &mut stats.quality] {
-        segment.retain(|row| {
-            let legacy = matches!(row.stat.as_str(), FROZEN | UNIQUE);
-            removed |= legacy;
-            !legacy
-        });
-    }
-    let modifier = known.then(|| {
-        Modifier::number("AilmentMagnitude", ModType::More, 25.0)
-            .with_keyword_flags(KeywordFlags::IGNITE)
-            .with_tag(crate::ModTag::condition("Effective", false))
-            .with_tag(crate::ModTag::condition("EnemyFrozen", false))
-            .with_tag(crate::ModTag::MultiplierThreshold {
-                var: UNITS.into(),
-                threshold: 2.0,
-                upper: false,
-            })
-            .with_tag(crate::ModTag::multiplier(UNITS, 1.0, None))
-            .with_origin(
-                ModifierSource::new(SourceId::new(
-                    SourceKind::SupportGem,
-                    format!("SupportFrostfirePlayer.{FROZEN}"),
-                ))
-                .with_raw_text(
-                    "Frostfire (1.0.0): 25% more Ignite Damage plus 25% per Freeze consumed",
-                ),
-            )
-    });
-    (modifier, removed && !known)
 }
 
 /// A shared set can describe a support-granted active effect. Classify only
@@ -1250,23 +1177,24 @@ pub fn buff_skill_specs(
                             });
                         }
                     }
-                    // Vendor's registration precondition: buffList is built purely
-                    // from GlobalEffect payloads, and a curse table entry is only
-                    // constructed from buffList — a skill with **no** curse payload at
-                    // all in the statMap data doesn't register as a curse: it doesn't
-                    // take a slot and doesn't count toward `Multiplier:CurseOnEnemy`.
-                    // Without a catalog (old data pack), keeps the existing behavior
-                    // (always registers).
-                    if let Some(catalog) = ctx.catalog
-                        && !es.all().any(|ds| {
-                            stat_map_engine::has_curse_payload(
-                                catalog,
-                                skill_id,
-                                set_key.as_deref(),
-                                &ds.stat,
-                            )
-                        })
-                    {
+                    // Registration precondition: a skill with no enemy curse/mark
+                    // payload (such as Repulsion) does not register as a curse,
+                    // occupy a curse slot, or count toward `Multiplier:CurseOnEnemy`.
+                    // All active curse/mark payloads are owned natively in
+                    // `skill_stats::has_curse_payload`, with catalog lookup kept
+                    // as fallback for synthetic test catalogs.
+                    let merged_curse = es.merged();
+                    if !merged_curse.iter().any(|ds| {
+                        skill_stats::has_curse_payload(&ds.stat)
+                            || ctx.catalog.is_some_and(|catalog| {
+                                stat_map_engine::has_curse_payload(
+                                    catalog,
+                                    skill_id,
+                                    set_key.as_deref(),
+                                    &ds.stat,
+                                )
+                            })
+                    }) {
                         continue;
                     }
                     let mut mods = curse_stat_modifiers(ctx, &es, skill_id, set_key.as_deref());
@@ -1522,9 +1450,6 @@ fn curse_local_effect_scale(
                     }
                 }
             });
-    let Some(catalog) = ctx.catalog else {
-        return (0.0, 1.0, skill_types);
-    };
     let (mut inc, mut more) = (0.0, 1.0);
     let mut absorb = |effect_id: &str, level: u32, quality: u32, set_index: Option<u32>| {
         let es =
@@ -1534,13 +1459,20 @@ fn curse_local_effect_scale(
             if ds.value == 0.0 {
                 continue;
             }
-            let (di, dm) = stat_map_engine::curse_local_effect(
-                catalog,
-                effect_id,
-                set_key.as_deref(),
-                &ds.stat,
-                ds.value,
-            );
+            let (di, dm) =
+                skill_stats::curse_local_effect(&ds.stat, ds.value).unwrap_or_else(|| {
+                    ctx.catalog
+                        .map(|catalog| {
+                            stat_map_engine::curse_local_effect(
+                                catalog,
+                                effect_id,
+                                set_key.as_deref(),
+                                &ds.stat,
+                                ds.value,
+                            )
+                        })
+                        .unwrap_or((0.0, 1.0))
+                });
             inc += di;
             more *= dm;
         }

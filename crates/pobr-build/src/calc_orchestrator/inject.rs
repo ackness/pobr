@@ -25,6 +25,13 @@ use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use pobr_rules::rules::skill_stats::{CHAOS_DAMAGE_PER_DECAY_CONSUMED, HERALD_DECAY_CONSUMED};
 use pobr_rules::session::CalculationSession;
 
+pub(crate) const MULT_HERALD: &str = "Herald";
+pub(crate) const MULT_CORRUPTED_ITEM: &str = "CorruptedItem";
+pub(crate) const MULT_NON_CORRUPTED_ITEM: &str = "NonCorruptedItem";
+pub(crate) const MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE: &str =
+    "EquippedItemsWithLightningResistance";
+pub(crate) const MULT_GRAND_SPECTRUM: &str = "GrandSpectrum";
+
 use super::collect::{
     append_granted_passives, character_base, engine_ctx, filter_item_parseable, gate_parses,
     keystone_mod_map, parse_grant_line, passive_effect_copies, resolve_gems, resolve_passive_nodes,
@@ -272,7 +279,7 @@ pub(super) fn inject_buffs_and_heralds(
     //     herald condition suffix family (ModParser.lua:1826/:6326-6328).
     let heralds = herald_skill_names(build, data);
     if !heralds.is_empty() {
-        session.set_multiplier("Herald", heralds.len() as f64);
+        session.set_multiplier(MULT_HERALD, heralds.len() as f64);
         session.set_condition("AffectedByHerald", true);
         for name in &heralds {
             session.set_condition(format!("AffectedBy{}", name.replace(' ', "")), true);
@@ -470,8 +477,11 @@ pub(super) fn inject_build_multipliers(
     // "for each Corrupted Item Equipped": the gear in the equipment slots.
     // Flasks and charms are not counted, nor jewels, which are socketed.
     let corrupted = build.items.values().filter(|item| item.corrupted).count();
-    session.set_multiplier("CorruptedItem", corrupted as f64);
-    session.set_multiplier("NonCorruptedItem", (build.items.len() - corrupted) as f64);
+    session.set_multiplier(MULT_CORRUPTED_ITEM, corrupted as f64);
+    session.set_multiplier(
+        MULT_NON_CORRUPTED_ITEM,
+        (build.items.len() - corrupted) as f64,
+    );
     // "with a Lightning Resistance Modifier" tests modifier presence, not
     // the item's net resistance or whether its condition currently applies.
     // All-element and negative modifiers qualify; two cancelling modifiers
@@ -497,13 +507,13 @@ pub(super) fn inject_build_multipliers(
         .collect::<std::collections::BTreeSet<_>>()
         .len();
     session.set_multiplier(
-        "EquippedItemsWithLightningResistance",
+        MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE,
         lightning_resistance_items as f64,
     );
     // "… per socketed Grand Spectrum": the Grand Spectrums among the jewels
     // in the build's sockets, whatever their base.
     let grand_spectrums = build.jewel_items().filter(|jewel| is_grand_spectrum(jewel));
-    session.set_multiplier("GrandSpectrum", grand_spectrums.count() as f64);
+    session.set_multiplier(MULT_GRAND_SPECTRUM, grand_spectrums.count() as f64);
     // The equipment view holds the weapons of the set used for this calculation.
     let (idols, others, runes) = augments_in_equipment(build, data);
     session.set_multiplier("IdolsInEquipment", idols as f64);
@@ -1638,6 +1648,20 @@ pub(super) fn stage_inject_jewels(
                         LineFate::LeftOut("affinities disabled for reference basis"),
                     );
                 }
+            } else if affinity_resolution.duplicate_jewels.contains(&index) {
+                for raw_line in &affinity_raw_lines {
+                    session.record_unsupported_modifier_text(format!(
+                        "Pale Sovereign's Demand (Limited to: 1): duplicate Affinity jewel in jewel.{} ignored ({raw_line})",
+                        index + 1,
+                    ));
+                    session.note_line(
+                        &source,
+                        raw_line,
+                        LineFate::LeftOut(
+                            "Limited to: 1 (only the first Pale Sovereign's Demand applies)",
+                        ),
+                    );
+                }
             } else {
                 for grant in affinity_resolution
                     .grants
@@ -1921,18 +1945,27 @@ pub(super) fn stage_inject_passives(
         let source = pobr_rules::ingest::passive::node_source(node, ascendancy);
         // Thrilling Chase uses chance_%_to_double_effect_of_removing_frenzy_charges.
         // Add it to the gem and support chances before mapping Spiral Volley's stats.
-        if spiral_volley
-            && let Some(chance) = pobr_data::text::strip_display_markup(&line)
-                .strip_prefix("Benefits from consuming Frenzy Charges for your Skills have ")
-                .and_then(|text| text.strip_suffix("% chance to be doubled"))
-                .and_then(|text| text.parse::<u32>().ok())
+        if let Some(chance) = pobr_data::text::strip_display_markup(&line)
+            .strip_prefix("Benefits from consuming Frenzy Charges for your Skills have ")
+            .and_then(|text| text.strip_suffix("% chance to be doubled"))
+            .and_then(|text| text.parse::<u32>().ok())
         {
-            charge_double_chance += f64::from(chance);
-            session.note_line(
-                &source,
-                &line,
-                LineFate::ReadBy("Spiral Volley charge benefits"),
-            );
+            if spiral_volley {
+                charge_double_chance += f64::from(chance);
+                session.note_line(
+                    &source,
+                    &line,
+                    LineFate::ReadBy("Spiral Volley charge benefits"),
+                );
+            } else {
+                session.note_line(
+                    &source,
+                    &line,
+                    LineFate::LeftOut(
+                        "applies only to skills that consume Frenzy Charges (Spiral Volley)",
+                    ),
+                );
+            }
         } else if parse_gem_property_bonus(&line).is_some() {
             session.note_line(&source, &line, LineFate::ReadBy(GEM_PROPERTY_READER));
         } else if super::collect::is_socket_line(&line) {

@@ -25,7 +25,7 @@ use pobr_gamedata::ruleset::ConfigCatalog;
 
 use super::context::CalculationContext;
 pub use super::skill::resolve::MainSkillSummary;
-use super::{DataOrchestratorOptions, StatMapMode, calculate_with_context};
+use super::{DataOrchestratorOptions, StatMapMode};
 use crate::build::Build;
 use crate::build_data::BuildData;
 use crate::error::BuildError;
@@ -140,6 +140,9 @@ pub struct Diagnosis {
     /// with the source its modifiers are stored under and what became of it
     /// (handed to the parser, not parsed, or taken and read some other way).
     pub received_lines: Vec<ReceivedLine>,
+    /// Base item names of the prepared view's jewels in `jewel.<n>` order
+    /// (including activated `granted_socket_jewels`), for `usage::holder_name`.
+    pub(crate) jewel_holders: Vec<String>,
 }
 
 /// Names consumed outside the character's own calculation, so a missing
@@ -1559,6 +1562,9 @@ pobr_calc::define_pass_registry! {
         PluralityGreenSocketedSupports => "PluralityGreenSocketedSupports",
         PluralityBlueSocketedSupports => "PluralityBlueSocketedSupports",
         StolenKalguuranSkill => "StolenKalguuranSkill",
+        CreatesBuriedBlades => "CreatesBuriedBlades",
+        InvocationSkill => "InvocationSkill",
+        GemCorrupted => "GemCorrupted",
         // `inject::inject_skill_debuffs`: any enabled skill inflicts Incision.
         CanInflictIncision => "CanInflictIncision",
         // `inject::inject_enemy`: the config input of the same name.
@@ -1701,11 +1707,11 @@ pub fn diagnose(
     };
     let mut context = CalculationContext::new(data, &options);
     context.track_reads = true;
-    let session = calculate_with_context(build, data, &options, &mut context)?;
     let view = super::prepared_build_view(build, data, &options);
-    if build.weapon_set == crate::build::WeaponSet::Third
-        && !super::additional_weapon_set_unlocked(build, data)
-    {
+    let session = super::calculate_with_prepared_view(build, &view, data, &options, &mut context)?;
+    let third_locked = build.weapon_set == crate::build::WeaponSet::Third
+        && !super::additional_weapon_set_unlocked(build, data);
+    if third_locked {
         for slot in [super::EquipmentSlot::Weapon1, super::EquipmentSlot::Weapon2] {
             if let Some(item) = build.items.get(&slot) {
                 ReceivedLine::note_item(
@@ -1716,6 +1722,16 @@ pub fn diagnose(
                 );
             }
         }
+    }
+    if let Some(item) = build.items.get(&super::EquipmentSlot::Ring3)
+        && !view.items.contains_key(&super::EquipmentSlot::Ring3)
+    {
+        ReceivedLine::note_item(
+            &mut context.received_lines,
+            super::EquipmentSlot::Ring3.id(),
+            item,
+            LineFate::LeftOut("requires an additional ring slot (+1 Ring Slot)"),
+        );
     }
     // Locked coin slots are removed before source injection. Preserve their
     // imported lines in the ledger even though no modifier reached the parser.
@@ -1736,11 +1752,23 @@ pub fn diagnose(
             );
         }
     }
-    let main_event = super::main_event_in_view(&view, data, &session);
+    if !third_locked
+        && let Some(offhand) = build.items.get(&super::EquipmentSlot::Weapon2)
+        && !view.items.contains_key(&super::EquipmentSlot::Weapon2)
+        && let Some(reason) = super::weapon2_talisman_sceptre_gate(build, data)
+    {
+        ReceivedLine::note_item(
+            &mut context.received_lines,
+            super::EquipmentSlot::Weapon2.id(),
+            offhand,
+            LineFate::LeftOut(reason),
+        );
+    }
     let reads = session.modifier_reads();
     let variables = session.read_variables();
     let memo = super::SelectionMemo::with_affinities(data, options.affinities);
     let scope = memo.scoped_to(&view);
+    let main_event = super::events::main_event_in_scope(scope, &session);
     scope.resolve_grip(&options)?;
     let skills = super::skill::resolve::skill_summaries(scope);
 
@@ -1820,6 +1848,11 @@ pub fn diagnose(
         reads,
         variables,
         received_lines: std::mem::take(&mut context.received_lines),
+        jewel_holders: view
+            .jewels
+            .iter()
+            .map(|(_, item)| item.base.to_string())
+            .collect(),
         session,
     })
 }

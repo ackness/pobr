@@ -71,3 +71,8 @@ fn flask_active_toggles_repartition_in_input_order_without_reparsing() {
 fn failed_calc_options_render_rolls_back_request_inputs_and_revision() {
     pobr_wasm::build_api::real_data::edit_session::failed_calc_options_render_rolls_back_request_inputs_and_revision();
 }
+
+#[test]
+fn weapon_swap_compound_issues_retention_and_flask_pruning_stay_consistent() {
+    pobr_wasm::build_api::real_data::edit_session::weapon_swap_compound_issues_retention_and_flask_pruning_stay_consistent();
+}

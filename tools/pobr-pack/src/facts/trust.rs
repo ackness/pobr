@@ -30,7 +30,7 @@ impl VerifiedInput {
     /// Open and validate a `repoe-native-facts/v4` directory without eagerly
     /// parsing unused payload files.
     pub(crate) fn open(facts_dir: &Path) -> Result<Self, String> {
-        let manifest_bytes = read_regular(&facts_dir.join("manifest.json"))?;
+        let manifest_bytes = read_regular_under(facts_dir, "manifest.json")?;
         let manifest = strict_json(&manifest_bytes)?;
         require(
             manifest["format"] == "repoe-native-facts/v4",
@@ -95,7 +95,7 @@ impl VerifiedInput {
         let expected_sha = fp["sha256"]
             .as_str()
             .ok_or_else(|| format!("facts manifest missing sha256 for {rel}"))?;
-        let raw = read_regular(&self.root.join(rel))?;
+        let raw = read_regular_under(&self.root, rel)?;
         require(
             raw.len() as u64 == expected_bytes && sha256_hex(&raw) == expected_sha,
             &format!("facts payload fingerprint mismatch: {rel}"),
@@ -142,6 +142,34 @@ pub(crate) fn validate_relative_path(rel: &str) -> Result<(), String> {
                 .all(|seg| !seg.is_empty() && seg != "." && seg != ".."),
         &format!("invalid relative path: {rel}"),
     )
+}
+
+/// Read a bounded regular file under `root` at relative path `rel`, verifying
+/// that `root`, every intermediate directory component of `rel`, and the final
+/// file are non-symlink filesystem entries.
+pub(crate) fn read_regular_under(root: &Path, rel: &str) -> Result<Vec<u8>, String> {
+    validate_relative_path(rel)?;
+    let root_meta = fs::symlink_metadata(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    require(
+        !root_meta.file_type().is_symlink() && root_meta.is_dir(),
+        &format!("{}: regular non-symlink directory required", root.display()),
+    )?;
+    let mut current = root.to_path_buf();
+    let segments: Vec<&str> = rel.split('/').collect();
+    for segment in &segments[..segments.len() - 1] {
+        current.push(segment);
+        let meta =
+            fs::symlink_metadata(&current).map_err(|e| format!("{}: {e}", current.display()))?;
+        require(
+            !meta.file_type().is_symlink() && meta.is_dir(),
+            &format!(
+                "{}: regular non-symlink directory required",
+                current.display()
+            ),
+        )?;
+    }
+    current.push(segments[segments.len() - 1]);
+    read_regular(&current)
 }
 
 /// Read a bounded regular file, refusing symlinks at the target path.
@@ -251,5 +279,142 @@ impl<'de> Visitor<'de> for StrictValueVisitor {
             out.insert(key, value);
         }
         Ok(Value::Object(out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use serde_json::json;
+
+    use super::*;
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            let pid = std::process::id();
+            for _ in 0..1000 {
+                let seq = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir().join(format!("pobr-trust-{label}-{pid}-{seq}"));
+                if fs::create_dir(&path).is_ok() {
+                    return Self(path);
+                }
+            }
+            panic!("failed to allocate test temp dir");
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn read_regular_under_reads_nested_regular_file_and_rejects_bad_paths() {
+        let dir = TestDir::new("nested");
+        fs::create_dir(dir.path().join("tables")).unwrap();
+        fs::write(dir.path().join("tables/Stats.json"), b"{}").unwrap();
+
+        assert_eq!(
+            read_regular_under(dir.path(), "tables/Stats.json").unwrap(),
+            b"{}"
+        );
+        assert!(read_regular_under(dir.path(), "../outside.json").is_err());
+        assert!(read_regular_under(dir.path(), "/etc/passwd").is_err());
+        assert!(read_regular_under(dir.path(), "tables\\Stats.json").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_regular_under_rejects_root_intermediate_and_leaf_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TestDir::new("symlinks");
+        let outside = TestDir::new("outside");
+        fs::write(outside.path().join("Stats.json"), b"{}").unwrap();
+
+        // Intermediate directory symlink inside root.
+        symlink(outside.path(), dir.path().join("tables")).unwrap();
+        let err = read_regular_under(dir.path(), "tables/Stats.json")
+            .expect_err("must reject intermediate directory symlink");
+        assert!(
+            err.contains("non-symlink directory required"),
+            "unexpected error: {err}"
+        );
+
+        // Leaf file symlink inside a regular subdirectory.
+        fs::create_dir(dir.path().join("real")).unwrap();
+        symlink(
+            outside.path().join("Stats.json"),
+            dir.path().join("real/Stats.json"),
+        )
+        .unwrap();
+        let err = read_regular_under(dir.path(), "real/Stats.json")
+            .expect_err("must reject leaf file symlink");
+        assert!(
+            err.contains("non-symlink file required"),
+            "unexpected error: {err}"
+        );
+
+        // Symlink root directory itself.
+        let link_root = TestDir::new("link-holder");
+        let root_link = link_root.path().join("facts-link");
+        symlink(outside.path(), &root_link).unwrap();
+        let err = read_regular_under(&root_link, "Stats.json")
+            .expect_err("must reject symlink root directory");
+        assert!(
+            err.contains("non-symlink directory required"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verified_input_ensure_file_rejects_intermediate_dir_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let facts_dir = TestDir::new("facts");
+        let outside = TestDir::new("facts-outside");
+        let payload = br#"{"ok":true}"#;
+        fs::write(outside.path().join("Stats.json"), payload).unwrap();
+        symlink(outside.path(), facts_dir.path().join("tables")).unwrap();
+
+        let manifest = json!({
+            "format": "repoe-native-facts/v4",
+            "source_identity": {
+                "game": "poe2",
+                "game_patch": "1.0.0.4.3",
+                "realm": "international"
+            },
+            "files": {
+                "tables/Stats.json": {
+                    "bytes": payload.len(),
+                    "sha256": sha256_hex(payload)
+                }
+            }
+        });
+        fs::write(
+            facts_dir.path().join("manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+
+        let mut verified = VerifiedInput::open(facts_dir.path()).unwrap();
+        let err = verified
+            .ensure_file("tables/Stats.json")
+            .expect_err("must reject intermediate directory symlink in facts dir");
+        assert!(
+            err.contains("non-symlink directory required"),
+            "unexpected error: {err}"
+        );
     }
 }
