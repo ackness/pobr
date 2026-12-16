@@ -184,7 +184,7 @@ Ice Bite 的 `support_ice_bite_buff_grant_%_added_cold_attack_damage` 虽有历�
 
 ### 需要外部事件的触发技能
 
-`GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。Blood Nova 消耗当前生命的比例不用于推算基础物理伤害。
+`GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。[Blood Nova](https://poe2db.tw/us/Blood_Nova) 的新星形态将消耗的当前生命作为基础物理攻击伤害。按满未保留生命取 `support_blood_nova_%_of_current_life_consumed`，沿用百分比取整规则向上取整，再应用技能伤害倍率。血地面不重复计入击中，未模拟腐化之血、地面伤害或后续生命变化。
 
 Mountain's Wake 的 `UniqueMountainsWake1` 在静止时每 250 毫秒获得一层 Crushing Pressure，移动时每 200 毫秒消耗一层。移动且有层数可消耗时每秒最多触发 5 次。构筑没有给出当前层数和移动时长，不能据此计算持续 DPS。间隔规则为 `absent`，导出对照关闭 `require_trigger_events`，沿用技能自身速率。以上没有游戏内实测。
 

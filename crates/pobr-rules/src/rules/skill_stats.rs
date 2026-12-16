@@ -140,6 +140,21 @@ pub fn corpse_explosion_damage(stat: &str, value: f64) -> Option<(DamageType, f6
     }
 }
 
+/// Blood Nova (https://poe2db.tw/us/Blood_Nova) deals the consumed Life as
+/// base Physical Attack damage. Use the same full unreserved Life snapshot
+/// as other current-Life effects. AddedDamage scales the base once.
+pub(crate) fn blood_nova_damage(percent: f64) -> Vec<Modifier> {
+    ["PhysicalDamageMin", "PhysicalDamageMax"]
+        .into_iter()
+        .map(|name| {
+            Modifier::number(name, ModType::Base, 1.0).with_tag(ModTag::PercentStat {
+                stat: "LifeUnreserved".into(),
+                percent: Some(percent),
+            })
+        })
+        .collect()
+}
+
 /// The stats that set the count or limit used for a summoning skill's
 /// minion snapshot, for each kind of minion it summons.
 const SUMMONED_MINION_COUNTS: [&str; 4] = [

@@ -132,8 +132,6 @@ fn external_triggers_keep_the_skill_without_inventing_a_source_rate() {
         ("TriggeredMoonbeamFromPowerChargePlayer", 2.0, 8.0 * 3.89),
         // skill_is_triggered_when_your_hazard_triggers
         ("ReleaseDartsPlayer", 0.3, 8.0 * 1.16),
-        // triggered_on_using_life_flask, no weapon base
-        ("TriggeredBloodNovaFromLifeFlaskPlayer", 4.0, 0.0),
         // triggered_by_fidelio_unique_mark_activation creates a Shade.
         ("CurtainCallPlayer", 0.5, 0.0),
     ] {
@@ -220,4 +218,30 @@ Implicits: 0
         reference.output().average_damage,
         native.output().average_damage
     );
+}
+
+#[test]
+fn blood_nova_uses_consumed_life_only_for_the_flask_hit() {
+    // GrantedEffectStatSets, level 20: support_blood_nova_%_of_current_life_consumed
+    // is 25 on both sets. Only Nova deals the consumed Life as physical
+    // attack damage (https://poe2db.tw/us/Blood_Nova), at 312% of base.
+    let skill = "TriggeredBloodNovaFromLifeFlaskPlayer";
+    for extra in [0, 400] {
+        let out = calculate_effect(data(), skill, 1, &[&format!("+{extra} to maximum Life")]);
+        assert!(out.life_unreserved > extra as f64);
+        let expected = (out.life_unreserved * 0.25).ceil() * 3.12;
+        assert!(
+            (noncrit_hit(&out) - expected).abs() < 1e-6,
+            "{} vs {expected}",
+            noncrit_hit(&out)
+        );
+        assert_eq!(out.action_rate, 0.0);
+        assert_eq!(out.skill_trigger_rate, 0.0);
+        assert!(out.trigger_rate_cap > 0.0 && out.trigger_rate_cap <= 0.25);
+        assert_eq!(out.combined_dps, 0.0);
+    }
+    let build = pobr_build::Build::new()
+        .add_socket_group(pobr_build::SocketGroup::new().with_gem_skill_stat_set(skill, 20, 2));
+    let ground = calculate_with_data(&build, data(), &DataOrchestratorOptions::default()).unwrap();
+    assert_eq!(ground.average_damage, 0.0);
 }
