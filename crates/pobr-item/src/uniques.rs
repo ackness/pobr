@@ -273,7 +273,10 @@ pub fn draft_unique_item(
     .flat_map(|(bucket, lines)| {
         lines.into_iter().map(move |text| ModLineDraft {
             text,
-            annotations: Default::default(),
+            annotations: crate::annotations::ModLineAnnotations {
+                enchant: bucket == LineBucket::Enchant,
+                ..Default::default()
+            },
             bucket,
         })
     })
