@@ -11,16 +11,7 @@ pub(crate) mod schema_id;
 pub(crate) mod skills;
 pub(crate) mod special_derived;
 
-use std::fs;
 use std::path::Path;
-
-use serde::Deserialize;
-
-#[allow(dead_code)]
-pub(crate) fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
-    let bytes = fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    serde_json::from_slice(&bytes).map_err(|e| format!("failed to parse {}: {e}", path.display()))
-}
 
 pub(crate) fn resolve(lookup: &[String], idx: usize) -> Option<String> {
     lookup.get(idx).filter(|s| !s.is_empty()).cloned()

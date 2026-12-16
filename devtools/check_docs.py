@@ -178,7 +178,7 @@ def check_links(root, skip_dirs=SKIP_DIRS):
         rel_path = md_path.relative_to(root).as_posix()
         for lineno, raw in extract_links(md_path):
             token = _parse_target(raw)
-            if not token or token.startswith(EXTERNAL_SCHEMES):
+            if not token or token.lower().startswith(EXTERNAL_SCHEMES):
                 continue
             if token.startswith("/"):
                 errors.append(f"{rel_path}:{lineno}: root-relative link not allowed ({token})")

@@ -32,9 +32,6 @@ use std::path::Path;
 use pobr_data::catalog::{GrantedEffectDef, SkillGemDef, SkillLevelDef};
 use serde::{Deserialize, de::DeserializeOwned};
 
-#[cfg(test)]
-use crate::read_json;
-
 pub(crate) use effects::adapt_cost_types_from;
 pub(crate) use stat_sets::adapt_stat_sets_from;
 
@@ -47,7 +44,11 @@ pub(crate) trait SkillTables {
 #[cfg(test)]
 impl SkillTables for Path {
     fn read_table<T: DeserializeOwned>(&self, table: &str) -> Result<Vec<T>, String> {
-        read_json(&self.join(format!("{table}.json")))
+        let path = self.join(format!("{table}.json"));
+        let bytes =
+            std::fs::read(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        serde_json::from_slice(&bytes)
+            .map_err(|e| format!("failed to parse {}: {e}", path.display()))
     }
 }
 
@@ -111,12 +112,12 @@ pub(crate) fn adapt_skills_from(en: &(impl SkillTables + ?Sized)) -> Result<Skil
         .map(|r| r.id)
         .collect();
 
-    let (effects, _, effect_id_by_index) =
+    let (effects, effect_id_by_index) =
         effects::adapt_effects(en, &active_skills, &skill_type_names)?;
     let (gems, _) = gems::adapt_gems(en, &base_ids, &effect_id_by_index)?;
     // Crit chance lives at the stat-set level, so build the lookup first and then join by (effect, level).
     let crit_by_effect = stat_sets::crit_from_statset_levels(en)?;
-    let (levels, _) = levels::adapt_levels(en, &effect_id_by_index, &crit_by_effect)?;
+    let levels = levels::adapt_levels(en, &effect_id_by_index, &crit_by_effect)?;
 
     Ok(SkillsBundle {
         gems,

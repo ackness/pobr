@@ -2,12 +2,12 @@
 
 Two levels of detail:
   - Default (file summary): list added/removed files plus entry count and byte deltas.
-        python3 -m pipeline.diagnostics.diff_data data/0.5.5.5 data/0.5.5.8
+        python3 -m devtools data diff data/0.5.5.5 data/0.5.5.8
   - --semantic: keyed diff by domain (added, removed, and value-changed passives,
     skills, or modifiers).
-        python3 -m pipeline.diagnostics.diff_data data/0.5.5.5 data/0.5.5.8 --semantic
-        python3 -m pipeline.diagnostics.diff_data A B --semantic --domain tree --limit 40
-        python3 -m pipeline.diagnostics.diff_data A B --semantic --json /tmp/diff.json
+        python3 -m devtools data diff data/0.5.5.5 data/0.5.5.8 --semantic
+        python3 -m devtools data diff A B --semantic --domain tree --limit 40
+        python3 -m devtools data diff A B --semantic --json /tmp/diff.json
 
 Designed after PoB2: the calc engine is version-independent, and only the data
 pool and passive tree change across patches. Making semantic deltas explicit

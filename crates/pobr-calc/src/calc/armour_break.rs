@@ -195,15 +195,11 @@ pub(crate) fn apply_fully_broken_effect(env: &mut Env) {
             .mod_db
             .flag_source(&env.cfg, "FullArmourBreakCountsAsFullLife")
             .cloned();
-        let flag = Modifier::flag("Condition:FullLife").with_source("FullyBrokenArmour");
-        env.enemy.mod_db.add_mod(match origin {
-            Some(origin) => flag.with_origin(
-                origin
-                    .with_stat("Condition:FullLife")
-                    .with_mod_type(ModType::Flag),
-            ),
-            None => flag,
-        });
+        env.enemy.mod_db.add_mod(
+            Modifier::flag("Condition:FullLife")
+                .with_source("FullyBrokenArmour")
+                .with_optional_origin(origin),
+        );
     }
 }
 

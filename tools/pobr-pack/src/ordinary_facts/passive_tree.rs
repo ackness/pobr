@@ -27,7 +27,6 @@ use serde_json::{Value, json};
 use super::coverage::Coverage;
 use super::stat_set_codec::read_json;
 use crate::facts::reader::{self, VerifiedFacts};
-use crate::raw_source::sha256_hex;
 use render::Renderer;
 
 pub(super) const TABLES: [&str; 4] = [
@@ -52,14 +51,8 @@ pub(crate) struct RefreshArgs {
     pub descriptions: PathBuf,
 }
 
-#[expect(
-    dead_code,
-    reason = "sidecar provenance retained from adapter converter"
-)]
 pub(super) struct Converted {
     pub base: BTreeMap<String, Vec<u8>>,
-    pub policy_bytes: Vec<u8>,
-    pub receipt: Value,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,16 +60,6 @@ enum TextOwner {
     TargetCsd,
     TargetCsdAndClientStrings,
     OfficialReference,
-}
-
-impl TextOwner {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::TargetCsd => "target-csd",
-            Self::TargetCsdAndClientStrings => "target-csd-and-client-strings",
-            Self::OfficialReference => "official-reference",
-        }
-    }
 }
 
 pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
@@ -149,7 +132,7 @@ pub(super) fn convert_with_descriptions(
     let variant_effect_to_parent = build_variant_effect_parents(ref_nodes)?;
 
     let metadata = ascendancy.build_metadata(&facts)?;
-    let (_graph, instances) = reader::tree(input)?;
+    let instances = reader::tree(input)?;
 
     // Build class override lookup indexed by base PassiveSkills row.
     let mut class_overrides_by_base: BTreeMap<usize, Vec<(&str, usize)>> = BTreeMap::new();
@@ -162,7 +145,6 @@ pub(super) fn convert_with_descriptions(
 
     // Partition PSG default-graph instances into emitted vs natively excluded placeholders.
     let mut emitted_instances = Vec::new();
-    let mut excluded_counts = BTreeMap::<&str, usize>::new();
     for instance in &instances {
         let skill = u32::try_from(instance.graph_id)
             .map_err(|_| format!("passive graph_id {} out of u32 range", instance.graph_id))?;
@@ -183,7 +165,6 @@ pub(super) fn convert_with_descriptions(
         if let Some(asc_val) = raw.get("Ascendancy").filter(|v| !v.is_null()) {
             let asc_row = source::physical_index(asc_val)?;
             if ascendancy.excluded_rows.contains(&asc_row) {
-                *excluded_counts.entry("excluded-ascendancy").or_default() += 1;
                 continue;
             }
         }
@@ -191,14 +172,10 @@ pub(super) fn convert_with_descriptions(
             .as_str()
             .ok_or_else(|| format!("PassiveSkills/{row}: missing Name"))?;
         if ascendancy::is_placeholder_name(name) {
-            *excluded_counts.entry("placeholder-name").or_default() += 1;
             continue;
         }
         let anointment_only = bool_field(raw, "IsAnointmentOnly")?;
         if !anointment_only && !ref_nodes.contains_key(&skill.to_string()) {
-            *excluded_counts
-                .entry("absent-from-official-tree")
-                .or_default() += 1;
             continue;
         }
         emitted_instances.push((skill, instance));
@@ -212,13 +189,6 @@ pub(super) fn convert_with_descriptions(
     let tree_version = crate::pack::pipeline::tree_version_for_patch(patch).map(str::to_owned);
 
     let mut nodes = Vec::with_capacity(emitted_instances.len());
-    let mut owner_counts = BTreeMap::<&str, usize>::new();
-    let mut fallback_nodes = Vec::new();
-    let mut fallback_overrides = Vec::new();
-    let mut native_count = 0usize;
-    let mut armour_count = 0usize;
-    let mut variant_count = 0usize;
-    let mut variant_effect_nodes = 0usize;
 
     for (skill, instance) in emitted_instances {
         let row = instance.definition.row;
@@ -238,9 +208,6 @@ pub(super) fn convert_with_descriptions(
         let apply_to_armour = stat_pairs
             .iter()
             .any(|(stat_id, _)| stat_id == &policy.apply_to_armour_stat);
-        if apply_to_armour {
-            armour_count += 1;
-        }
 
         let ascendancy_id = if raw["Ascendancy"].is_null() {
             None
@@ -257,7 +224,7 @@ pub(super) fn convert_with_descriptions(
             constraint.nodes = remap_unlock_nodes(&constraint.nodes, &variant_effect_to_parent);
         }
 
-        let (stats, text_owner, fallback_reason) = render_text(
+        let (stats, text_owner) = render_text(
             raw,
             skill,
             &id,
@@ -267,10 +234,6 @@ pub(super) fn convert_with_descriptions(
             &reference.document,
             false,
         )?;
-        *owner_counts.entry(text_owner.as_str()).or_default() += 1;
-        if let Some(reason) = fallback_reason {
-            fallback_nodes.push(json!({"skill": skill, "id": id, "reason": reason}));
-        }
 
         let (x, y) = if anointment_only {
             (None, None)
@@ -319,7 +282,7 @@ pub(super) fn convert_with_descriptions(
                 .into_iter()
                 .map(|s| (s.id, s.value))
                 .collect();
-            let (v_stats, _v_owner, v_fallback) = render_text(
+            let (v_stats, _) = render_text(
                 target_raw,
                 target_skill,
                 target_id,
@@ -329,15 +292,6 @@ pub(super) fn convert_with_descriptions(
                 &reference.document,
                 true,
             )?;
-            if let Some(reason) = v_fallback {
-                fallback_overrides.push(json!({
-                    "base_skill": skill,
-                    "class": selector,
-                    "variant_skill": target_skill,
-                    "variant_id": target_id,
-                    "reason": reason,
-                }));
-            }
             variants.push(PassiveNodeVariant {
                 class: selector.to_owned(),
                 variant_skill: Some(target_skill),
@@ -346,13 +300,9 @@ pub(super) fn convert_with_descriptions(
             });
         }
         variants.sort_by(|a, b| a.class.cmp(&b.class));
-        variant_count += variants.len();
 
         let variant_effects =
             project_variant_effects(&reference.document, &facts, &facts.graph_id_to_row, skill)?;
-        if !variant_effects.is_empty() {
-            variant_effect_nodes += 1;
-        }
 
         let native_stats = if facts.reference_context_verified
             && kind == PassiveNodeKind::Normal
@@ -370,7 +320,6 @@ pub(super) fn convert_with_descriptions(
             && !facts.involved.contains_key(&row)
             && facts.differences(raw)?.is_empty()
         {
-            native_count += 1;
             Some(NativePassiveStats {
                 data_version: patch.to_owned(),
                 tree_version: tree_version.clone(),
@@ -414,25 +363,6 @@ pub(super) fn convert_with_descriptions(
 
     validate_output(&nodes, &metadata)?;
 
-    let receipt = json!({
-        "facts_manifest_sha256": sha256_hex(&input.manifest_bytes),
-        "policy_sha256": sha256_hex(&pinned_policy.bytes),
-        "reference_sha256": sha256_hex(&reference.bytes),
-        "descriptions_sha256": descriptions.descriptions_sha256(),
-        "emitted_nodes": nodes.len(),
-        "excluded_counts": excluded_counts,
-        "text_owners": owner_counts,
-        "official_reference_fallback_nodes": fallback_nodes,
-        "official_reference_fallback_overrides": fallback_overrides,
-        "native_packets": native_count,
-        "apply_to_armour_nodes": armour_count,
-        "variants": variant_count,
-        "variant_effect_nodes": variant_effect_nodes,
-        "ascendancy": ascendancy.receipt,
-        "nonstat": nonstat.receipt,
-        "statement": policy.statement,
-    });
-
     Ok(Converted {
         base: BTreeMap::from([
             ("passive_tree.json".into(), super::pretty_bytes(&nodes)?),
@@ -441,8 +371,6 @@ pub(super) fn convert_with_descriptions(
                 super::pretty_bytes(&metadata)?,
             ),
         ]),
-        policy_bytes: pinned_policy.bytes,
-        receipt,
     })
 }
 
@@ -481,14 +409,15 @@ fn render_text(
     nonstat: &nonstat::Source<'_>,
     reference: &Value,
     is_override: bool,
-) -> Result<(Vec<String>, TextOwner, Option<String>), String> {
+) -> Result<(Vec<String>, TextOwner), String> {
     Renderer::stat_values(stats)?;
     nonstat.validate_physical(raw)?;
 
-    let csd_result = nonstat.render(raw).and_then(|(extra_lines, extra_ev)| {
+    let csd_result = nonstat.render(raw).and_then(|extra_lines| {
         let (mut lines, _descriptions) = renderer.render(stats)?;
+        let has_nonstat = !extra_lines.is_empty();
         lines.extend(extra_lines);
-        Ok((lines, !extra_ev.is_empty()))
+        Ok((lines, has_nonstat))
     });
 
     match csd_result {
@@ -498,14 +427,14 @@ fn render_text(
             } else {
                 TextOwner::TargetCsd
             };
-            Ok((lines, owner, None))
+            Ok((lines, owner))
         }
         Err(reason) => {
             if is_override
                 && !has_nonstat_or_buff(raw)
-                && let Some((lines, _ev)) = zero_stat_override(reference, raw, stats, renderer)
+                && let Some(lines) = zero_stat_override(reference, raw, stats, renderer)
             {
-                return Ok((lines, TextOwner::TargetCsd, None));
+                return Ok((lines, TextOwner::TargetCsd));
             }
             let section = if is_override {
                 "skillOverrides"
@@ -515,7 +444,7 @@ fn render_text(
             let lines = reference_stats(reference, section, skill, id).map_err(|ref_err| {
                 format!("{id} (skill {skill}): CSD failed ({reason}); {ref_err}")
             })?;
-            Ok((lines, TextOwner::OfficialReference, Some(reason)))
+            Ok((lines, TextOwner::OfficialReference))
         }
     }
 }
@@ -537,7 +466,7 @@ fn zero_stat_override(
     raw: &Value,
     stats: &[(String, i64)],
     renderer: &Renderer<'_>,
-) -> Option<(Vec<String>, Vec<Value>)> {
+) -> Option<Vec<String>> {
     if !stats.iter().any(|(_, value)| *value == 0) {
         return None;
     }
@@ -547,8 +476,8 @@ fn zero_stat_override(
         return None;
     }
     let nonzero: Vec<_> = stats.iter().filter(|(_, v)| *v != 0).cloned().collect();
-    let (lines, evidence) = renderer.render(&nonzero).ok()?;
-    (!lines.is_empty() && entry["stats"] == json!(lines)).then_some((lines, evidence))
+    let (lines, _) = renderer.render(&nonzero).ok()?;
+    (!lines.is_empty() && entry["stats"] == json!(lines)).then_some(lines)
 }
 
 fn reference_entry<'a>(
@@ -967,7 +896,6 @@ mod tests {
             }),
             manifest_bytes: Vec::new(),
             documents: BTreeMap::new(),
-            bytes: BTreeMap::new(),
         };
         let supp = reader::selected::Input {
             manifest: Value::Null,

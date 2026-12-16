@@ -279,6 +279,7 @@ version.workspace = true
             ({"heading": "## [0.0.10] 2026-11-06"}, "heading must read"),
             ({"heading": "## [0.0.10] - 2026-13-01"}, "heading must read"),
             ({"body": "### Added\n\n- A feature.\n"}, "Breaking changes"),
+            ({"body": "### Added\n\n- A feature.\n\n```markdown\n### Breaking changes\n- None.\n```\n"}, "Breaking changes"),
             ({"link": False}, "link definition"),
             (None, "CHANGELOG.md is missing"),
         )

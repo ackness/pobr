@@ -23,7 +23,6 @@ pub(crate) struct VerifiedInput {
     pub manifest: Value,
     pub manifest_bytes: Vec<u8>,
     pub documents: BTreeMap<String, Value>,
-    pub bytes: BTreeMap<String, Vec<u8>>,
 }
 
 impl VerifiedInput {
@@ -57,7 +56,6 @@ impl VerifiedInput {
             manifest,
             manifest_bytes,
             documents: BTreeMap::new(),
-            bytes: BTreeMap::new(),
         })
     }
 
@@ -104,7 +102,6 @@ impl VerifiedInput {
         )?;
         let doc = strict_json(&raw).map_err(|e| format!("{rel}: {e}"))?;
         self.documents.insert(rel.to_owned(), doc);
-        self.bytes.insert(rel.to_owned(), raw);
         Ok(())
     }
 

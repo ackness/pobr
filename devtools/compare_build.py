@@ -22,7 +22,6 @@ Standard library only.
 """
 
 import argparse
-import base64
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -32,14 +31,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import zlib
 from xml.etree import ElementTree
 
-from . import CURRENT_BUILDS
+from . import CURRENT_BUILDS, common
+from .pobcode import decode_pob_xml
 from .worktree import checkout
 
 REPO = checkout() or Path.cwd()
-CACHE = Path(os.environ.get("POBR_CACHE_DIR") or REPO / ".cache").resolve() / "pob2-oracle"
+CACHE = common.cache_root(REPO) / "pob2-oracle"
 ORACLE = REPO / "tools/pob2-oracle"
 VENDOR = REPO / "vendor/PathOfBuilding-PoE2"
 # Relative difference above which two totals disagree (as the CLI's reference check).
@@ -149,11 +148,7 @@ def resolve_target(target: str) -> tuple[str, Path]:
         return path.resolve().name, path / "code.txt"
     if path.is_file():
         return (path.resolve().parent.name if path.name == "code.txt" else path.name), path
-    matches = sorted(
-        folder
-        for folder in (REPO / CURRENT_BUILDS).glob("*")
-        if target in folder.name and (folder / "code.txt").is_file()
-    )
+    matches = [folder for folder in common.corpus_build_dirs(REPO / CURRENT_BUILDS) if target in folder.name]
     if len(matches) == 1:
         return matches[0].name, matches[0] / "code.txt"
     if not matches:
@@ -165,13 +160,7 @@ def resolve_target(target: str) -> tuple[str, Path]:
 def decode_code(code: str) -> str:
     """The build XML a PoB build code holds: URL-safe Base64 of zlib data,
     whitespace ignored, padding optional, standard Base64 characters accepted."""
-    cleaned = "".join(code.split()).replace("+", "-").replace("/", "_").rstrip("=")
-    data = base64.urlsafe_b64decode(cleaned + "=" * (-len(cleaned) % 4))
-    try:
-        xml = zlib.decompress(data)
-    except zlib.error:
-        xml = zlib.decompress(data, -zlib.MAX_WBITS)
-    return xml.decode("utf-8")
+    return decode_pob_xml(code)
 
 
 class SourceKeys(dict):

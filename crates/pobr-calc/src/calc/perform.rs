@@ -1167,23 +1167,22 @@ fn perform_minions(env: &mut Env) {
         }
         apply_extra_auras(minion, &mut minion_cfg, env, in_presence);
         if in_presence && env.cfg.mode_buffs {
-            super::resource_generation::apply_ally_rage_regen(env, &mut minion.mod_db);
+            super::forward_base_grants(
+                &env.player.mod_db,
+                &env.cfg,
+                "AllyRageRegen",
+                "RageRegen",
+                &mut minion.mod_db,
+            );
             // This Presence modifier grants flat Armour from the item, with
             // the recipient's own Armour modifiers applied in its defence pass.
-            let grants = env
-                .player
-                .mod_db
-                .evaluate_by_name(&env.cfg, "ArmourGrantedToAllies")
-                .into_iter()
-                .filter(|row| row.active && row.modifier.mod_type == ModType::Base)
-                .filter_map(|row| {
-                    let mut grant = row.modifier.clone();
-                    grant.name = "Armour".into();
-                    grant.value = ModValue::Number(row.value?);
-                    grant.tags.clear();
-                    Some(grant)
-                });
-            minion.mod_db.add_list(grants);
+            super::forward_base_grants(
+                &env.player.mod_db,
+                &env.cfg,
+                "ArmourGrantedToAllies",
+                "Armour",
+                &mut minion.mod_db,
+            );
         }
         // The minion's own buffs and Rage, after the buffs and auras that
         // grant or change them, with the character's rules for both.
@@ -1228,8 +1227,10 @@ fn perform_minions(env: &mut Env) {
         calc_defence(minion, &minion_cfg, enemy_accuracy);
         minion.output.life_regen =
             calc_regen(&minion.mod_db, &minion_cfg, minion.output.life, "LifeRegen");
-        minion.output.curse_effect_on_self =
-            100.0 * super::player_debuffs::effect(&minion.mod_db, &minion_cfg, "CurseEffectOnSelf");
+        minion.output.curse_effect_on_self = 100.0
+            * minion
+                .mod_db
+                .factor_by_name(&minion_cfg, &["CurseEffectOnSelf"]);
         minion.output.limit_views.movement_speed_mod = minion
             .mod_db
             .override_(&minion_cfg, "MovementSpeed")
@@ -2629,6 +2630,8 @@ struct AilmentPassCtx {
     /// includes the server-tick cap and crossbow-reload conversion; dual-wield per-hand uses
     /// each hand's Speed).
     speed: f64,
+    /// Cached `dps_end_factors().hit_rate_multiplier.max(0.0)` for this pass's hand.
+    hit_rate_mult: f64,
 }
 
 impl AilmentPassCtx {
@@ -3068,13 +3071,17 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
             // speed is uniformly folded into ailment_dps_mult (vendor :3880
             // `hitRate = HitChance × Speed × dpsMultiplier`; ctx.speed only feeds the stacking
             // estimate).
-            0 => vec![AilmentPassCtx {
-                hand: crate::HandTag::Single,
-                ranges: fallback_ranges.to_vec(),
-                crit_chance,
-                hit_chance: hit_chance_frac,
-                speed: hit_speed * hand_hit_rate_mult(crate::HandTag::Single),
-            }],
+            0 => {
+                let hit_rate_mult = hand_hit_rate_mult(crate::HandTag::Single);
+                vec![AilmentPassCtx {
+                    hand: crate::HandTag::Single,
+                    ranges: fallback_ranges.to_vec(),
+                    crit_chance,
+                    hit_chance: hit_chance_frac,
+                    speed: hit_speed * hit_rate_mult,
+                    hit_rate_mult,
+                }]
+            }
             // Single hand (passes straight through via OR): rate/hit use the top-level effective
             // values (includes the tick cap / reload conversion).
             1 => {
@@ -3083,23 +3090,29 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
                 } else {
                     crate::HandTag::OffHand
                 };
+                let hit_rate_mult = hand_hit_rate_mult(hand);
                 vec![AilmentPassCtx {
                     hand,
                     ranges: hands[0].stored_ranges.clone(),
                     crit_chance: hands[0].crit_chance,
                     hit_chance: hit_chance_frac,
-                    speed: hit_speed * hand_hit_rate_mult(hand),
+                    speed: hit_speed * hit_rate_mult,
+                    hit_rate_mult,
                 }]
             }
             _ => hands
                 .iter()
                 .zip([crate::HandTag::MainHand, crate::HandTag::OffHand])
-                .map(|(hand, tag)| AilmentPassCtx {
-                    hand: tag,
-                    ranges: hand.stored_ranges.clone(),
-                    crit_chance: hand.crit_chance,
-                    hit_chance: hand.hit_chance.clamp(0.0, 1.0),
-                    speed: hand.speed.max(0.0) * hand_hit_rate_mult(tag),
+                .map(|(hand, tag)| {
+                    let hit_rate_mult = hand_hit_rate_mult(tag);
+                    AilmentPassCtx {
+                        hand: tag,
+                        ranges: hand.stored_ranges.clone(),
+                        crit_chance: hand.crit_chance,
+                        hit_chance: hand.hit_chance.clamp(0.0, 1.0),
+                        speed: hand.speed.max(0.0) * hit_rate_mult,
+                        hit_rate_mult,
+                    }
                 })
                 .collect(),
         }
@@ -3130,12 +3143,10 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
         .iter()
         .filter_map(|ctx| {
             let pass_cfg = &scopes.iter().find(|(hand, _)| *hand == ctx.hand)?.1;
-            let cadence_rate = pass_cfg.hand_cadence.as_deref().map(|cadence| {
-                cadence.dps_rate.max(0.0)
-                    * super::scaled_damage::dps_end_factors(player, pass_cfg, None)
-                        .hit_rate_multiplier
-                        .max(0.0)
-            });
+            let cadence_rate = pass_cfg
+                .hand_cadence
+                .as_deref()
+                .map(|cadence| cadence.dps_rate.max(0.0) * ctx.hit_rate_mult);
             Some((ctx, pass_cfg, cadence_rate))
         })
         .collect();
@@ -3163,9 +3174,7 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
                         return None;
                     }
                     let speed = if passes.len() == 2 {
-                        cadence_rate.unwrap_or_else(|| {
-                            hit_speed * hand_hit_rate_mult(ctx.hand) * hand_share
-                        })
+                        cadence_rate.unwrap_or(hit_speed * ctx.hit_rate_mult * hand_share)
                     } else {
                         ctx.speed
                     };
@@ -3223,7 +3232,7 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
                     // simultaneous dual hits use both each action. Summing
                     // uncapped instances must not double the application rate.
                     hit_speed
-                        * hand_hit_rate_mult(ctx.hand)
+                        * ctx.hit_rate_mult
                         * if env.double_hits_when_dual_wielding {
                             1.0
                         } else {

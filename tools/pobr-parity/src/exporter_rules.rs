@@ -314,19 +314,11 @@ fn validate_raw_entries(entries: &[RawSpecialModEntry]) -> Result<(), ExporterRu
     Ok(())
 }
 
-/// Validates a standalone `special_mods.json` file's exporter annotations.
-pub fn validate_special_mods_exporter_file(path: &Path) -> Result<usize, ExporterRuleError> {
-    let entries = read_raw_special_file(path, None)?.unwrap_or_default();
-    validate_raw_entries(&entries)?;
-    Ok(entries.iter().filter(|e| !e.exporter.is_same()).count())
-}
-
 /// Offline parity bundle for a data version directory: full `BuildData`,
 /// reference-basis pruned `BuildData` (all `absent` rules disabled), and a
 /// cache of single-rule re-enabled parser rule sets for `exporter_rule_impacts`.
 pub struct ParityData {
     fresh_guard: bool,
-    data_dir: PathBuf,
     full_data: BuildData,
     reference_data: BuildData,
     special_exporter_rules: BTreeMap<String, ExporterRule>,
@@ -423,7 +415,6 @@ impl ParityData {
 
         Ok(Self {
             fresh_guard,
-            data_dir: data_dir.to_path_buf(),
             full_data,
             reference_data,
             special_exporter_rules,
@@ -442,10 +433,6 @@ impl ParityData {
         self.fresh_guard
     }
 
-    pub fn data_dir(&self) -> &Path {
-        &self.data_dir
-    }
-
     /// Full native `BuildData` (all game rules enabled).
     pub fn full_data(&self) -> &BuildData {
         &self.full_data
@@ -454,11 +441,6 @@ impl ParityData {
     /// Reference-basis `BuildData` (all `absent` rules pruned offline).
     pub fn reference_data(&self) -> &BuildData {
         &self.reference_data
-    }
-
-    /// Non-`same` `special_mods` rules indexed by `id`.
-    pub fn special_exporter_rules(&self) -> &BTreeMap<String, ExporterRule> {
-        &self.special_exporter_rules
     }
 
     /// Builds a `BuildData` with every `absent` rule suppressed EXCEPT

@@ -319,6 +319,7 @@ pub(crate) fn resolve_config_with_rules(
     for (key, value) in &config.raw_inputs.values {
         if let Some(var) = key.strip_prefix("multiplier")
             && !var.is_empty()
+            && var != "CursesOnSelf"
             && let ConfigInputValue::Number(number) = value
         {
             config.multipliers.insert(var.to_string(), *number);

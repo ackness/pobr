@@ -51,11 +51,11 @@ fn apply_blind_on_shock(env: &mut Env) {
         .mod_db
         .flag_source(&env.cfg, "BlindOnShock")
         .cloned();
-    let mut flag = Modifier::flag(BLINDED).with_source("Blind on Shock");
-    if let Some(origin) = origin {
-        flag = flag.with_origin(origin);
-    }
-    env.enemy.mod_db.add_mod(flag);
+    env.enemy.mod_db.add_mod(
+        Modifier::flag(BLINDED)
+            .with_source("Blind on Shock")
+            .with_optional_origin(origin),
+    );
     env.cfg.conditions.insert("EnemyBlinded".into(), true);
 }
 
@@ -112,11 +112,11 @@ fn apply_unsight_nearby_blind(env: &mut Env) {
         .mod_db
         .flag_source(&env.cfg, "EnemiesNearMarkedAreBlinded")
         .cloned();
-    let flag = Modifier::flag(BLINDED).with_source("Unsight");
-    env.enemy.mod_db.add_mod(match origin {
-        Some(origin) => flag.with_origin(origin.with_stat(BLINDED).with_mod_type(ModType::Flag)),
-        None => flag,
-    });
+    env.enemy.mod_db.add_mod(
+        Modifier::flag(BLINDED)
+            .with_source("Unsight")
+            .with_optional_origin(origin),
+    );
     env.cfg.conditions.insert("EnemyBlinded".into(), true);
 }
 
@@ -136,7 +136,7 @@ fn apply_stolen_sight(env: &mut Env) {
     {
         return;
     }
-    let scale = super::player_debuffs::effect(enemy, cfg, "BlindEffect");
+    let scale = enemy.factor_by_name(cfg, &["BlindEffect"]);
     let origin = player
         .named("StolenSight")
         .find(|m| m.matches(cfg))

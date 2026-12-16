@@ -68,7 +68,7 @@ def main(argv=None):
     inputs = Inputs(env=env)
     try:
         inputs.node_modules()
-        command = ["node", "web/scripts/preview.mjs", str(args.port)]
+        command = ["node", str(ROOT / "web/scripts/preview.mjs"), str(args.port)]
         if args.tunnel:
             inputs.install_locked_data()
             inputs.wasm()

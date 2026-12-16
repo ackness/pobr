@@ -2,11 +2,13 @@
 
 use std::path::Path;
 
+use serde::Deserialize;
+
 use super::trust;
 
 pub(crate) mod selected;
 
-pub(crate) use super::model::{Graph, InstanceInput};
+pub(crate) use super::model::InstanceInput;
 pub(crate) use super::physical::Tables;
 pub(crate) use super::trust::VerifiedInput as VerifiedFacts;
 
@@ -18,16 +20,22 @@ pub(crate) fn read_tree(facts: &mut VerifiedFacts) -> Result<(), String> {
     Ok(())
 }
 
-/// Validate and normalize physical passive-tree identity and topology.
-pub(crate) fn tree(facts: &VerifiedFacts) -> Result<(Graph, Vec<InstanceInput>), String> {
-    let passives: super::model::PassiveInput =
-        serde_json::from_value(facts.documents["passives.json"].clone())
-            .map_err(|e| e.to_string())?;
-    let graph =
-        serde_json::from_value(facts.documents["graph.json"].clone()).map_err(|e| e.to_string())?;
+/// Validate physical passive-tree identity and topology, returning the default graph instances.
+pub(crate) fn tree(facts: &VerifiedFacts) -> Result<Vec<InstanceInput>, String> {
+    let passives_val = facts
+        .documents
+        .get("passives.json")
+        .ok_or("unverified physical document: passives.json")?;
+    let graph_val = facts
+        .documents
+        .get("graph.json")
+        .ok_or("unverified physical document: graph.json")?;
+    let passives =
+        super::model::PassiveInput::deserialize(passives_val).map_err(|e| e.to_string())?;
+    let graph = super::model::GraphInput::deserialize(graph_val).map_err(|e| e.to_string())?;
     let tables = Tables::selected(facts, &["PassiveSkills", "PassiveSkillTrees"])?;
-    let graph = super::physical::normalize_graph(graph, &passives, &tables, facts)?;
-    Ok((graph, passives.default_graph_instances))
+    super::physical::validate_graph(&graph, &passives, &tables, facts)?;
+    Ok(passives.default_graph_instances)
 }
 
 /// Open a `repoe-native-facts/v4` directory.

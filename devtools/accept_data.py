@@ -12,14 +12,14 @@ import os
 import subprocess
 import time
 
-from . import CURRENT_BUILDS, ROOT, e2e
+from . import CURRENT_BUILDS, ROOT, common, e2e
 
 
 STEPS = ("multi-version", "corpus", "display", "e2e")
 
 
 def corpus_codes(root):
-    codes = sorted(path for path in (root / CURRENT_BUILDS).glob("*/code.txt") if path.is_file())
+    codes = [folder / "code.txt" for folder in common.corpus_build_dirs(root / CURRENT_BUILDS)]
     if not codes:
         raise ValueError(f"no build codes in {CURRENT_BUILDS}")
     return codes

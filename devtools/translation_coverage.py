@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import sys
 
-from . import ROOT as REPO
+from . import ROOT as REPO, common
 
 
 def load(path):
@@ -190,7 +190,9 @@ def display_rows(directory, examples):
 def report(data_root, version=None, examples=5):
     """The coverage of every language; `unreadable` set when the snapshot itself cannot be read."""
     try:
-        version = version or (data_root / "CURRENT").read_text(encoding="utf-8").strip()
+        version = version or common.read_current_version(data_root)
+        if not version:
+            raise Unreadable(f"no prepared version in {data_root / 'CURRENT'}; run `mise run data:prepare` first")
         i18n = data_root / version / "i18n"
         if not i18n.is_dir():
             raise Unreadable(f"no prepared language data at {i18n}; run `mise run data:prepare` first")

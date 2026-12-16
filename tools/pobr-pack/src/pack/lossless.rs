@@ -33,14 +33,14 @@ impl LosslessValue {
         Ok(value)
     }
 
-    pub(crate) fn as_object_mut(&mut self) -> Option<&mut Vec<(String, LosslessValue)>> {
+    fn as_object_mut(&mut self) -> Option<&mut Vec<(String, LosslessValue)>> {
         match self {
             Self::Object(entries) => Some(entries),
             _ => None,
         }
     }
 
-    pub(crate) fn as_object(&self) -> Option<&[(String, LosslessValue)]> {
+    fn as_object(&self) -> Option<&[(String, LosslessValue)]> {
         match self {
             Self::Object(entries) => Some(entries),
             _ => None,
@@ -125,7 +125,7 @@ impl LosslessValue {
     }
 }
 
-pub(crate) fn write_json_string(s: &str, out: &mut String) {
+fn write_json_string(s: &str, out: &mut String) {
     let encoded = serde_json::to_string(s).expect("string serialization cannot fail");
     out.push_str(&encoded);
 }

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import uuid
 
-from . import CURRENT_BUILDS, ROOT, config_relevance
+from . import CURRENT_BUILDS, ROOT, common, config_relevance
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from pipeline.runtime import data_bundle, v3_lock
@@ -109,8 +109,8 @@ def validate_l2(root, raw, candidate, identity):
     before = read_json(root / SNAPSHOT)
     for snapshot in (before, candidate):
         validate_snapshot(snapshot)
-    expected_builds = {path.parent.relative_to(root).as_posix()
-                       for path in (root / CURRENT_BUILDS).glob("*/code.txt") if path.is_file()}
+    expected_builds = {folder.relative_to(root).as_posix()
+                       for folder in common.corpus_build_dirs(root / CURRENT_BUILDS)}
     if not expected_builds:
         raise ValueError("missing L2 corpus")
     if set(candidate["builds"]) != expected_builds:

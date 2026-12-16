@@ -26,11 +26,8 @@ pub(super) const TABLES: [&str; 5] = [
     "GrantedEffectsPerLevel",
 ];
 
-#[expect(dead_code, reason = "domain receipt retained from adapter converter")]
 pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
-    pub policy_bytes: Vec<u8>,
-    pub receipt: Value,
 }
 
 pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
@@ -67,24 +64,11 @@ pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Conve
     let _: SkillOverridesDef = serde_json::from_value(document.clone())
         .map_err(|e| format!("converted skill-overrides: {e}"))?;
 
-    let target_numeric = overrides
-        .iter()
-        .filter(|e| e.stat == OVERRIDE_STAT_BASE_MULTIPLIER)
-        .count();
-    let receipt = json!({
-        "entries": overrides.len(),
-        "target_numeric_entries": target_numeric,
-        "retained_interpretation_entries": policy.retained_entries.len(),
-        "policy": {"bytes": pinned_policy.bytes.len(), "sha256": policy_sha256},
-        "statement": policy.statement,
-    });
     Ok(Converted {
         overlay: BTreeMap::from([(
             "skill_overrides.json".into(),
             super::pretty_bytes(&document)?,
         )]),
-        policy_bytes: pinned_policy.bytes,
-        receipt,
     })
 }
 

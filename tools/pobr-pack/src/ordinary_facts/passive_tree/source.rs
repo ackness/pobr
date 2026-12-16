@@ -460,7 +460,6 @@ mod tests {
             manifest,
             manifest_bytes,
             documents,
-            bytes: BTreeMap::new(),
         }
     }
 
@@ -529,13 +528,9 @@ mod tests {
         let forward_facts = Facts::read_with_coverage(&mutated, &policy, &mut forward)
             .expect("forward mode should record reference context drift instead of aborting");
         assert!(!forward_facts.reference_context_verified);
-        let mut receipt = json!({});
-        forward.finish(&mut receipt).unwrap();
-        assert_eq!(receipt["coverage"]["issues"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            receipt["coverage"]["issues"][0]["kind"],
-            "reference-context-changed"
-        );
+        let summary = forward.summary();
+        assert_eq!(summary["issues"].as_array().unwrap().len(), 1);
+        assert_eq!(summary["issues"][0]["kind"], "reference-context-changed");
 
         // Corrupted PassiveSkillGraphId must fail instead of being silently dropped.
         let mut bad_gid_row = base_row;

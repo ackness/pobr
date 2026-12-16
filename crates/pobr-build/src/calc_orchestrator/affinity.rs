@@ -18,17 +18,22 @@
 //!   in slot order.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 
 use pobr_data::catalog::jewel_tables::{AffinityBonusDef, AffinityEntryDef, AffinityTablesDef};
 use pobr_data::catalog::stat_descriptions::{
-    ScopeDescriptions, StatCondition, StatDescriptionsDef, StatDescriptor, StatValueFormat,
+    ScopeDescriptions, StatDescriptionsDef, StatDescriptor,
 };
 use pobr_data::catalog::{BaseItemDef, ModDef, ModStat, SpawnWeight};
 use pobr_data::item::{EquipmentSlot, Item, ItemModLineMeta, ItemModSectionKind, ItemRarity};
 use pobr_gamedata::GameData;
+use pobr_item::tier::csd::{
+    Decimal, Slot, bind_decimal_captures, bind_float_str_captures, compound_template_slots,
+    condition_allows, condition_ranges, expand_branch_templates, image_range, intersect,
+    single_template_slots, spawn_weight_positive, survives_earlier_branches, tokenize,
+    valid_descriptor,
+};
 
 use crate::build::Build;
 use crate::build_data::BuildData;
@@ -43,16 +48,8 @@ const GEN_SUFFIX: u32 = 2;
 const GEN_UNIQUE: u32 = 3;
 const GEN_CORRUPTED: u32 = 5;
 
-const MAX_BOXES: usize = 4096;
-
 /// Bitmask over Affinity modifier tags (19 tags in PoE2 1.0, up to 64 supported).
 type TagMask = u64;
-
-#[derive(Debug, Clone, PartialEq)]
-enum Slot {
-    Value { index: usize, negated: bool },
-    Literal(f64),
-}
 
 #[derive(Debug, Clone)]
 struct TemplateEntry {
@@ -352,47 +349,19 @@ impl AffinityModIndex {
             }
             let mut descriptor_arc: Option<Arc<StatDescriptor>> = None;
             for (branch_idx, branch) in descriptor.branches.iter().enumerate() {
-                let lookup = branch
-                    .lookups
-                    .iter()
-                    .enumerate()
-                    .find_map(|(i, l)| l.as_ref().map(|name| (i, name)));
-                let templates = if let Some((member, handler)) = lookup {
-                    let Some(mapping) = scope.lookup_values.get(handler) else {
-                        continue;
-                    };
-                    let Some(pool) = self.mods_by_stat.get(&descriptor.member_stats[member]) else {
-                        continue;
-                    };
-                    let mut keys = BTreeSet::new();
-                    for &mod_index in pool {
-                        if let Some(stat) = self.mods[mod_index]
-                            .stats
-                            .iter()
-                            .find(|s| s.stat_id == descriptor.member_stats[member])
-                        {
-                            if stat.min > stat.max {
-                                continue;
-                            }
-                            for (&key, _) in mapping.range(stat.min..=stat.max) {
-                                if condition_allows(&branch.conditions[member], key) {
-                                    keys.insert(key);
-                                }
-                            }
-                        }
-                    }
-                    keys.into_iter()
-                        .filter_map(|key| {
-                            literal_template(&branch.template, member, &mapping[&key])
-                                .map(|text| (text, Some((member, key))))
-                        })
-                        .collect::<Vec<_>>()
-                } else {
-                    vec![(branch.template.clone(), None)]
-                };
+                let templates = expand_branch_templates(
+                    branch,
+                    &descriptor.member_stats,
+                    &scope.lookup_values,
+                    |member| {
+                        self.mods_by_stat
+                            .get(&descriptor.member_stats[member])
+                            .map(|pool| pool.iter().map(|&i| self.mods[i].stats.as_slice()))
+                    },
+                );
 
                 for (template, lookup_key) in templates {
-                    let Some((skeleton, slots)) = compound_template_slots(&template) else {
+                    let Some((skeleton, slots)) = compound_template_slots(&template, true) else {
                         continue;
                     };
                     if slots.iter().any(|s| {
@@ -469,7 +438,7 @@ impl AffinityModIndex {
             {
                 continue;
             }
-            if let Some((skeleton, slots)) = compound_template_slots(&compound.template) {
+            if let Some((skeleton, slots)) = compound_template_slots(&compound.template, true) {
                 let required_members: Vec<usize> = (0..compound.member_stats.len()).collect();
                 for s in &compound.member_stats {
                     self.renderable_stats.insert(s.clone());
@@ -667,14 +636,18 @@ impl AffinityModIndex {
                 continue;
             }
             if entry.descriptor.is_some() {
-                if let Some(decimals) = bind_decimal_captures(entry, &exact_captures) {
+                if let Some(decimals) =
+                    bind_decimal_captures(entry.stat_ids.len(), &entry.slots, &exact_captures)
+                {
                     out.push(ParsedTemplateMatch {
                         entry,
                         decimals: Some(decimals),
                         floats: None,
                     });
                 }
-            } else if let Some(floats) = bind_float_captures(entry, &exact_captures) {
+            } else if let Some(floats) =
+                bind_float_str_captures(entry.stat_ids.len(), &entry.slots, &exact_captures)
+            {
                 out.push(ParsedTemplateMatch {
                     entry,
                     decimals: None,
@@ -1217,19 +1190,6 @@ fn collect_section_lines<'a>(
     out
 }
 
-fn spawn_weight_positive(weights: &[SpawnWeight], base_tags: &BTreeSet<&str>) -> bool {
-    for w in weights {
-        if w.tag == "default" || base_tags.contains(w.tag.as_str()) {
-            return w.weight > 0;
-        }
-    }
-    false
-}
-
-fn condition_allows(c: &StatCondition, value: i64) -> bool {
-    c.min.is_none_or(|m| value >= m) && c.max.is_none_or(|m| value <= m) && c.not != Some(value)
-}
-
 fn required_branch_members(
     descriptor: &StatDescriptor,
     branch_idx: usize,
@@ -1263,178 +1223,6 @@ fn required_branch_members(
         req.push(0);
     }
     req
-}
-
-fn valid_descriptor(d: &StatDescriptor) -> bool {
-    !d.member_stats.is_empty()
-        && d.member_stats.iter().collect::<BTreeSet<_>>().len() == d.member_stats.len()
-        && !d.branches.is_empty()
-        && d.branches.iter().all(|b| {
-            b.conditions.len() == d.member_stats.len()
-                && b.formats.len() == d.member_stats.len()
-                && (b.lookups.is_empty() || b.lookups.len() == d.member_stats.len())
-                && b.lookups.iter().filter(|l| l.is_some()).count() <= 1
-                && b.lookups
-                    .iter()
-                    .zip(&b.formats)
-                    .all(|(l, f)| l.is_none() || *f == Default::default())
-                && b.conditions
-                    .iter()
-                    .all(|c| c.min.zip(c.max).is_none_or(|(a, b)| a <= b))
-                && b.formats.iter().all(|f| {
-                    f.multiplier != 0 && f.divisor > 0 && f.precision.is_none_or(|p| p <= 12)
-                })
-        })
-}
-
-// --- Exact decimal & CSD branch interval matching (mirroring `pobr-item/src/tier/branches.rs`) ---
-
-type Range = (i64, i64);
-type BoxRanges = Vec<Range>;
-
-#[derive(Clone, Copy, Debug)]
-struct Decimal(i128, i128);
-
-impl Decimal {
-    fn parse(text: &str) -> Option<Self> {
-        let (text, exp) = text
-            .split_once(['e', 'E'])
-            .map_or(Some((text, 0)), |(a, b)| Some((a, b.parse::<i32>().ok()?)))?;
-        let negative = text.starts_with('-');
-        let text = text.trim_start_matches(['+', '-']);
-        let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
-        if whole.is_empty()
-            || !whole
-                .bytes()
-                .chain(frac.bytes())
-                .all(|c| c.is_ascii_digit())
-        {
-            return None;
-        }
-        let digits = format!("{whole}{frac}").parse::<i128>().ok()?;
-        let power = i32::try_from(frac.len()).ok()?.checked_sub(exp)?;
-        let (num, den) = if power >= 0 {
-            (digits, 10i128.checked_pow(power as u32)?)
-        } else {
-            (
-                digits.checked_mul(10i128.checked_pow(power.unsigned_abs())?)?,
-                1,
-            )
-        };
-        Some(Self(if negative { num.checked_neg()? } else { num }, den))
-    }
-
-    fn cmp(self, other: Self) -> Option<Ordering> {
-        Some(
-            self.0
-                .checked_mul(other.1)?
-                .cmp(&other.0.checked_mul(self.1)?),
-        )
-    }
-}
-
-fn image_range(format: &StatValueFormat, capture: Decimal, range: Range) -> Option<Range> {
-    let compare = |raw: i64| -> Option<Ordering> {
-        let order = Decimal::parse(&format.display(raw, false)?)?.cmp(capture)?;
-        Some(if format.multiplier < 0 {
-            order.reverse()
-        } else {
-            order
-        })
-    };
-    let lower = |strict: bool| -> Option<i128> {
-        let mut lo = i128::from(range.0);
-        let mut hi = i128::from(range.1) + 1;
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            let order = compare(i64::try_from(mid).ok()?)?;
-            if order == Ordering::Less || (strict && order == Ordering::Equal) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        Some(lo)
-    };
-    let lo = lower(false)?;
-    let hi = lower(true)?.checked_sub(1)?;
-    if lo > hi || lo > i128::from(range.1) {
-        return None;
-    }
-    Some((i64::try_from(lo).ok()?, i64::try_from(hi).ok()?))
-}
-
-fn intersect(a: Range, b: Range) -> Option<Range> {
-    let out = (a.0.max(b.0), a.1.min(b.1));
-    (out.0 <= out.1).then_some(out)
-}
-
-fn condition_ranges(c: &StatCondition, range: Range) -> Vec<Range> {
-    let Some((lo, hi)) = intersect(
-        range,
-        (c.min.unwrap_or(i64::MIN), c.max.unwrap_or(i64::MAX)),
-    ) else {
-        return vec![];
-    };
-    match c.not {
-        Some(n) if lo <= n && n <= hi => {
-            let mut out = Vec::new();
-            if lo < n {
-                out.push((lo, n - 1));
-            }
-            if n < hi {
-                out.push((n + 1, hi));
-            }
-            out
-        }
-        _ => vec![(lo, hi)],
-    }
-}
-
-fn product(ranges: &[Vec<Range>]) -> Option<Vec<BoxRanges>> {
-    let mut boxes = vec![vec![]];
-    for choices in ranges {
-        let mut next = Vec::new();
-        for b in boxes {
-            for &r in choices {
-                let mut b = b.clone();
-                b.push(r);
-                next.push(b);
-                if next.len() > MAX_BOXES {
-                    return None;
-                }
-            }
-        }
-        boxes = next;
-    }
-    Some(boxes)
-}
-
-fn subtract(mut b: BoxRanges, cut: &[Range]) -> Vec<BoxRanges> {
-    let Some(overlap) = b
-        .iter()
-        .zip(cut)
-        .map(|(&a, &c)| intersect(a, c))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return vec![b];
-    };
-    let mut out = Vec::new();
-    for (i, &(lo, hi)) in overlap.iter().enumerate() {
-        if b[i].0 < lo {
-            let mut piece = b.clone();
-            piece[i].1 = lo - 1;
-            out.push(piece);
-            b[i].0 = lo;
-        }
-        if hi < b[i].1 {
-            let mut piece = b.clone();
-            piece[i].0 = hi + 1;
-            out.push(piece);
-            b[i].1 = hi;
-        }
-    }
-    out
 }
 
 fn matches_descriptor_branch(
@@ -1520,26 +1308,7 @@ fn matches_descriptor_branch_inner(
         return Some(true);
     }
 
-    let mut boxes = product(&ranges)?;
-    for earlier in d.branches.iter().take(branch) {
-        let cuts = product(
-            &earlier
-                .conditions
-                .iter()
-                .map(|c| condition_ranges(c, (i64::MIN, i64::MAX)))
-                .collect::<Vec<_>>(),
-        )?;
-        for cut in cuts {
-            boxes = boxes.into_iter().flat_map(|b| subtract(b, &cut)).collect();
-            if boxes.len() > MAX_BOXES {
-                return None;
-            }
-            if boxes.is_empty() {
-                return Some(false);
-            }
-        }
-    }
-    Some(!boxes.is_empty())
+    survives_earlier_branches(d, branch, &ranges)
 }
 
 fn matches_legacy_template(
@@ -1564,214 +1333,4 @@ fn matches_legacy_template(
         }
     }
     true
-}
-
-fn bind_decimal_captures(entry: &TemplateEntry, captures: &[&str]) -> Option<Vec<Option<Decimal>>> {
-    let mut values = vec![None; entry.stat_ids.len()];
-    for (capture, slot) in captures.iter().zip(&entry.slots) {
-        match slot {
-            Slot::Literal(v) => {
-                let capture = Decimal::parse(capture)?;
-                if capture.cmp(Decimal::parse(&v.to_string())?)? != Ordering::Equal {
-                    return None;
-                }
-            }
-            Slot::Value { index, negated } => {
-                let mut capture = Decimal::parse(capture)?;
-                if *negated {
-                    capture = Decimal(capture.0.checked_neg()?, capture.1);
-                }
-                let slot = values.get_mut(*index)?;
-                if slot.is_some_and(|prev: Decimal| prev.cmp(capture) != Some(Ordering::Equal)) {
-                    return None;
-                }
-                *slot = Some(capture);
-            }
-        }
-    }
-    Some(values)
-}
-
-fn bind_float_captures(entry: &TemplateEntry, captures: &[&str]) -> Option<Vec<Option<f64>>> {
-    let mut values: Vec<Option<f64>> = vec![None; entry.stat_ids.len()];
-    for (capture, slot) in captures.iter().zip(&entry.slots) {
-        let cap: f64 = capture.parse().ok()?;
-        match slot {
-            Slot::Literal(v) => {
-                if (cap - v).abs() > 1e-9 {
-                    return None;
-                }
-            }
-            Slot::Value { index, negated } => {
-                let cap = if *negated { -cap } else { cap };
-                match values.get(*index) {
-                    Some(None) => values[*index] = Some(cap),
-                    Some(Some(prev)) if (prev - cap).abs() < 1e-9 => {}
-                    _ => return None,
-                }
-            }
-        }
-    }
-    Some(values)
-}
-
-fn literal_template(template: &str, index: usize, literal: &str) -> Option<String> {
-    if literal.trim().is_empty() || literal.contains(['{', '}']) {
-        return None;
-    }
-    let mut rest = template;
-    let mut out = String::new();
-    while let Some((before, after)) = rest.split_once('{') {
-        let (token, tail) = after.split_once('}')?;
-        let (key, format) = token.split_once(':').unwrap_or((token, ""));
-        let key = key.parse::<usize>().ok()?;
-        out.push_str(before);
-        if key == index {
-            if !format.is_empty() {
-                return None;
-            }
-            out.push_str(literal);
-        } else {
-            out.push('{');
-            out.push_str(token);
-            out.push('}');
-        }
-        rest = tail;
-    }
-    out.push_str(rest);
-    Some(out)
-}
-
-fn skeletonize(text: &str) -> (String, Vec<f64>) {
-    let (skeleton, tokens) = tokenize(text);
-    (
-        skeleton,
-        tokens.into_iter().filter_map(|s| s.parse().ok()).collect(),
-    )
-}
-
-fn tokenize(text: &str) -> (String, Vec<&str>) {
-    let mut skeleton = String::with_capacity(text.len());
-    let mut captures = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i];
-        let signed = (c == b'+' || c == b'-') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
-        if c.is_ascii_digit() || signed {
-            let start = i;
-            if signed {
-                i += 1;
-            }
-            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-                i += 1;
-            }
-            if bytes.get(i) == Some(&b'.') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
-                i += 1;
-                while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-                    i += 1;
-                }
-            }
-            if text[start..i].parse::<f64>().is_ok() {
-                captures.push(&text[start..i]);
-                skeleton.push('#');
-                continue;
-            }
-            skeleton.push_str(&text[start..i]);
-            continue;
-        }
-        let ch_len = utf8_len(c);
-        skeleton.push_str(&text[i..i + ch_len]);
-        i += ch_len;
-    }
-    (skeleton, captures)
-}
-
-fn utf8_len(first_byte: u8) -> usize {
-    match first_byte {
-        b if b >= 0xF0 => 4,
-        b if b >= 0xE0 => 3,
-        b if b >= 0xC0 => 2,
-        _ => 1,
-    }
-}
-
-fn single_template_slots(template: &str) -> Option<(String, Vec<Slot>)> {
-    let (skeleton, values) = skeletonize(template);
-    let mut slots = Vec::with_capacity(values.len());
-    let mut has_value_slot = false;
-    for v in values {
-        if (v - 1.0).abs() < f64::EPSILON {
-            slots.push(Slot::Value {
-                index: 0,
-                negated: false,
-            });
-            has_value_slot = true;
-        } else {
-            slots.push(Slot::Literal(v));
-        }
-    }
-    if !slots.is_empty() && !has_value_slot {
-        return None;
-    }
-    Some((skeleton, slots))
-}
-
-fn compound_template_slots(template: &str) -> Option<(String, Vec<Slot>)> {
-    let mut rendered = String::with_capacity(template.len());
-    let mut placeholder_order: Vec<(usize, bool)> = Vec::new();
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        let close = rest[open..].find('}')? + open;
-        let inner = &rest[open + 1..close];
-        let key = inner.split(':').next().unwrap_or(inner);
-        let k: usize = key.parse().ok()?;
-        let text = &rest[..open];
-        let (prefix, negated) = if let Some(stripped) = text.strip_suffix('-') {
-            (stripped, true)
-        } else if let Some(stripped) = text.strip_suffix('+') {
-            (stripped, false)
-        } else {
-            (text, false)
-        };
-        rendered.push_str(prefix);
-        rendered.push('\u{1}');
-        placeholder_order.push((k, negated));
-        rest = &rest[close + 1..];
-    }
-    rendered.push_str(rest);
-
-    let mut slots = Vec::new();
-    let mut ph = placeholder_order.into_iter();
-    let mut skeleton = String::with_capacity(rendered.len());
-    for piece in split_keep_sentinel(&rendered) {
-        match piece {
-            Piece::Sentinel => {
-                let (index, negated) = ph.next()?;
-                slots.push(Slot::Value { index, negated });
-                skeleton.push('#');
-            }
-            Piece::Text(t) => {
-                let (skel, values) = skeletonize(t);
-                skeleton.push_str(&skel);
-                slots.extend(values.into_iter().map(Slot::Literal));
-            }
-        }
-    }
-    Some((skeleton, slots))
-}
-
-enum Piece<'a> {
-    Sentinel,
-    Text(&'a str),
-}
-
-fn split_keep_sentinel(s: &str) -> impl Iterator<Item = Piece<'_>> {
-    s.split_inclusive('\u{1}').flat_map(|chunk| {
-        if let Some(text) = chunk.strip_suffix('\u{1}') {
-            vec![Piece::Text(text), Piece::Sentinel]
-        } else {
-            vec![Piece::Text(chunk)]
-        }
-    })
 }
