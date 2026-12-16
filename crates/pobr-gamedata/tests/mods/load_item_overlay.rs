@@ -305,6 +305,98 @@ fn uniques_include_facts_projected_lookup_diamonds() {
     );
 }
 
+/// The 10 curated 1.0/Abyssal uniques (`rules/policies/uniques.json`) are
+/// projected from target `facts` (`BaseItemTypes`, `Mods`, `ModGrantedSkills`,
+/// `UniqueJewelLimits`, `Tags`) and global `stat_descriptions.csd`.
+#[test]
+fn uniques_include_curated_1_0_and_abyssal_uniques() {
+    let def = game_data()
+        .uniques()
+        .unwrap()
+        .expect("uniques.json should be present");
+    let find = |name: &str| {
+        def.uniques
+            .iter()
+            .find(|u| u.name == name)
+            .unwrap_or_else(|| panic!("unique {name:?} missing"))
+    };
+
+    for (name, base, item_type, snippet) in [
+        (
+            "Aegis Aurora",
+            "Deified Crest Shield",
+            "shield",
+            "Recover Energy Shield equal to 2% of Armour over 4 seconds when you Block",
+        ),
+        (
+            "The Hallowed Monarch",
+            "Lavish Crown",
+            "helmet",
+            "Grants Skill: Level (1-20) Holyflame Link",
+        ),
+        (
+            "Duskblight",
+            "Bold Sabatons",
+            "boots",
+            "Grants Skill: Level (1-20) Impurity",
+        ),
+        (
+            "Kaom's Roots",
+            "Monument Greaves",
+            "boots",
+            "Grants Skill: Level (1-20) Mountain's Wake",
+        ),
+        (
+            "Molten Tenet",
+            "Plate Belt",
+            "belt",
+            "10% of Fire Damage prevented Recouped as Life",
+        ),
+        (
+            "Riptide",
+            "Seaglass Spear",
+            "spear",
+            "Grants Skill: Level (1-20) Tasalio's Charge",
+        ),
+        (
+            "The Flame of Hope",
+            "Tribal Bow",
+            "bow",
+            "Grants Skill: Level (1-20) Blazing Vortex",
+        ),
+        (
+            "Winter's Bite",
+            "Glass Shank",
+            "dagger",
+            "No Physical Damage",
+        ),
+    ] {
+        let entry = find(name);
+        assert_eq!(entry.base, base, "{name}");
+        assert_eq!(entry.item_type, item_type, "{name}");
+        assert!(entry.raw.contains(snippet), "{name}: {}", entry.raw);
+    }
+
+    let heart = find("Heart of the Well");
+    assert_eq!(heart.base, "Diamond");
+    assert_eq!(heart.item_type, "jewel");
+    assert_eq!(heart.variants.len(), 68);
+    assert!(heart.raw.contains("Limited to: 1\n"));
+    assert!(heart.raw.contains("{group:1,2}{desecrated}"));
+    assert!(heart.raw.contains("{group:3,4}{desecrated}"));
+
+    let grip = find("Grip of Kulemak");
+    assert_eq!(grip.base, "Abyssal Signet");
+    assert_eq!(grip.item_type, "ring");
+    assert_eq!(grip.variants.len(), 92);
+    assert!(grip.raw.contains("Inflict Abyssal Wasting on Hit\n"));
+    assert!(
+        grip.raw
+            .contains("(20-30)% reduced Presence Area of Effect\n")
+    );
+    assert!(grip.raw.contains("{group:1,2,3,4}{desecrated}"));
+}
+
 /// Missing-table tolerance: in an empty directory, all four new domains
 /// return Ok(None), no panic.
 #[test]

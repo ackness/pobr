@@ -258,3 +258,147 @@ fn facts_projected_lookup_diamonds_draft_and_calculate_end_to_end() {
         s_bare.output().fire_resistance
     );
 }
+
+#[test]
+fn curated_1_0_and_abyssal_uniques_draft_and_calculate_from_catalog() {
+    use std::collections::BTreeMap;
+
+    use pobr_build::item_edit::{unique_catalog, unique_item_draft};
+    use pobr_build::{Build, CharacterIdentity, SocketGroup};
+    use pobr_data::item::EquipmentSlot;
+    use pobr_gamedata::GameData;
+    use pobr_item::calculation::parse_pob_xml_item;
+    use pobr_item::uniques::UniqueSelection;
+
+    let data = crate::test_data();
+    let game = GameData::new(pobr_gamedata::current_data_dir());
+    let catalog = unique_catalog(data, &game).expect("load unique catalog");
+    let find_entry = |name: &str| {
+        catalog
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("unique catalog missing {name:?}"))
+    };
+
+    // Every one of the 10 curated 1.0/Abyssal uniques drafts cleanly with its
+    // resolved base item and parses back through PoB XML item parsing.
+    for (name, expected_base) in [
+        ("Aegis Aurora", "Deified Crest Shield"),
+        ("The Hallowed Monarch", "Lavish Crown"),
+        ("Duskblight", "Bold Sabatons"),
+        ("Kaom's Roots", "Monument Greaves"),
+        ("Molten Tenet", "Plate Belt"),
+        ("Riptide", "Seaglass Spear"),
+        ("The Flame of Hope", "Tribal Bow"),
+        ("Winter's Bite", "Glass Shank"),
+        ("Heart of the Well", "Diamond"),
+        ("Grip of Kulemak", "Abyssal Signet"),
+    ] {
+        let entry = find_entry(name);
+        let drafted =
+            unique_item_draft(entry.id, &UniqueSelection::default(), data, &game).expect(name);
+        assert_eq!(drafted.base, expected_base, "{name}");
+        let raw = drafted.draft.build_raw();
+        let parsed = parse_pob_xml_item(&raw).expect(name);
+        assert_eq!(parsed.base.to_string(), expected_base, "{name}");
+    }
+
+    // Equip Aegis Aurora + Kaom's Roots + Molten Tenet and verify stats flow into calculation.
+    let base_build = Build::new()
+        .with_character(CharacterIdentity {
+            level: 85,
+            class_name: "Warrior".into(),
+            ..Default::default()
+        })
+        .add_socket_group(SocketGroup::new().with_gem_skill("FireballPlayer", 20));
+    let draft_item = |name: &str, sel: &UniqueSelection| {
+        let entry = find_entry(name);
+        let drafted = unique_item_draft(entry.id, sel, data, &game).expect(name);
+        parse_pob_xml_item(&drafted.draft.build_raw()).expect(name)
+    };
+    let equipped = base_build
+        .clone()
+        .set_item(
+            EquipmentSlot::Weapon2,
+            draft_item("Aegis Aurora", &UniqueSelection::default()),
+        )
+        .set_item(
+            EquipmentSlot::Boots,
+            draft_item("Kaom's Roots", &UniqueSelection::default()),
+        )
+        .set_item(
+            EquipmentSlot::Belt,
+            draft_item("Molten Tenet", &UniqueSelection::default()),
+        );
+    let s_base =
+        calculate_with_data_session(&base_build, data, &DataOrchestratorOptions::default())
+            .expect("calc bare");
+    let s_eq = calculate_with_data_session(&equipped, data, &DataOrchestratorOptions::default())
+        .expect("calc equipped");
+    assert!(
+        s_eq.output().life > s_base.output().life + 200.0,
+        "Kaom's Roots should raise maximum Life: {} vs {}",
+        s_eq.output().life,
+        s_base.output().life
+    );
+    assert!(
+        s_eq.output().cold_resistance > s_base.output().cold_resistance + 15.0
+            && s_eq.output().energy_shield > s_base.output().energy_shield,
+        "Aegis Aurora should add Elemental Resistance and Energy Shield: cold_res {} vs {}, es {} vs {}",
+        s_eq.output().cold_resistance,
+        s_base.output().cold_resistance,
+        s_eq.output().energy_shield,
+        s_base.output().energy_shield
+    );
+    assert!(
+        s_eq.output().fire_resistance > s_base.output().fire_resistance + 40.0,
+        "Aegis Aurora + Molten Tenet should raise Fire Resistance: {} vs {}",
+        s_eq.output().fire_resistance,
+        s_base.output().fire_resistance
+    );
+    assert!(
+        s_eq.output().armour > s_base.output().armour,
+        "Equipped 1.0 uniques should contribute Armour: {} vs {}",
+        s_eq.output().armour,
+        s_base.output().armour
+    );
+
+    // Heart of the Well: pick 2 prefixes (groups 1,2) and 2 suffixes (groups 3,4).
+    let heart_entry = find_entry("Heart of the Well");
+    let heart_item = draft_item(
+        "Heart of the Well",
+        &UniqueSelection {
+            groups: BTreeMap::from([(1, 1), (2, 2), (3, 35), (4, 36)]),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        heart_item.modifier_texts.len(),
+        4,
+        "Heart of the Well should freeze 2 prefixes + 2 suffixes: {:?}",
+        heart_item.modifier_texts
+    );
+    let _ = heart_entry;
+
+    // Grip of Kulemak: verify 1 implicit + 2 fixed mods + 4 chosen desecrated mods freeze cleanly.
+    let grip_item = draft_item(
+        "Grip of Kulemak",
+        &UniqueSelection {
+            groups: BTreeMap::from([(1, 1), (2, 2), (3, 3), (4, 4)]),
+            ..Default::default()
+        },
+    );
+    assert!(
+        grip_item
+            .implicit_texts
+            .iter()
+            .any(|l| l == "Inflict Abyssal Wasting on Hit"),
+        "Grip of Kulemak implicit: {:?}",
+        grip_item.implicit_texts
+    );
+    assert!(
+        grip_item.modifier_texts.len() >= 6,
+        "Grip of Kulemak should freeze 2 fixed + 4 desecrated mods: {:?}",
+        grip_item.modifier_texts
+    );
+}

@@ -385,6 +385,213 @@ impl<'a> Renderer<'a> {
         }
         Ok((lines, evidence))
     }
+
+    /// Renders `(stat_id, min, max)` ranges into single-line plain-display item
+    /// modifier text using PoB2 `(min-max)` roll notation.
+    ///
+    /// When `allow_compound_zero` is true, an absent member of a compound CSD
+    /// descriptor defaults to `0..=0` for branch matching provided the chosen
+    /// template never displays that absent member.
+    pub fn render_ranges(
+        &self,
+        stats: &[(String, i64, i64)],
+        allow_compound_zero: bool,
+    ) -> Result<Vec<String>, String> {
+        let mut ranges: BTreeMap<&str, (i64, i64)> = BTreeMap::new();
+        for (id, min, max) in stats {
+            if ranges.insert(id.as_str(), (*min, *max)).is_some() {
+                return Err(format!("duplicate source stat occurrence {id}"));
+            }
+        }
+        let mut consumed = BTreeSet::new();
+        let mut lines = Vec::new();
+        for (id, _, _) in stats {
+            if consumed.contains(id.as_str()) {
+                continue;
+            }
+            let records = self
+                .descriptions
+                .get(id)
+                .ok_or_else(|| format!("no CSD description for {id}"))?;
+            let [(record, pointer)] = records.as_slice() else {
+                return Err(format!("ambiguous CSD descriptor ownership for {id}"));
+            };
+            if record["kind"] != "description" {
+                return Err(format!("no_description for {id} is not an effectless law"));
+            }
+            let ids: Vec<_> = record["ids"]
+                .as_array()
+                .ok_or("missing descriptor ids")?
+                .iter()
+                .map(|v| v.as_str().ok_or("invalid descriptor id"))
+                .collect::<Result<_, _>>()?;
+            for member in &ids {
+                let owners = self
+                    .descriptions
+                    .get(*member)
+                    .ok_or_else(|| format!("no CSD description for {member}"))?;
+                if !matches!(owners.as_slice(), [(_, owner)] if owner == pointer) {
+                    return Err(format!("conflicting CSD compound ownership for {member}"));
+                }
+            }
+            let mut raw_mins = Vec::with_capacity(ids.len());
+            let mut raw_maxs = Vec::with_capacity(ids.len());
+            let mut absent = Vec::with_capacity(ids.len());
+            for member in &ids {
+                if let Some(&(min, max)) = ranges.get(member) {
+                    raw_mins.push(min);
+                    raw_maxs.push(max);
+                    absent.push(false);
+                } else if allow_compound_zero {
+                    raw_mins.push(0);
+                    raw_maxs.push(0);
+                    absent.push(true);
+                } else {
+                    return Err(format!("incomplete compound CSD member {member}"));
+                }
+            }
+            if ids.iter().any(|member| consumed.contains(member)) {
+                return Err("overlapping CSD compound coverage".into());
+            }
+            let groups: Vec<_> = record["groups"]
+                .as_array()
+                .ok_or("missing language groups")?
+                .iter()
+                .filter(|g| {
+                    g["language_origin"] == "implicit-default" && g["declared_language"].is_null()
+                })
+                .collect();
+            let [group] = groups.as_slice() else {
+                return Err("ambiguous default CSD language".into());
+            };
+            let branches = group["branches"].as_array().ok_or("missing CSD branches")?;
+            let mut selected = None;
+            for branch in branches {
+                let restrictions = branch["restrictions_raw"]
+                    .as_array()
+                    .ok_or("missing CSD restrictions")?;
+                if restrictions
+                    .iter()
+                    .all(|r| r == "gem_quality" || r == "table_only")
+                    && !restrictions.is_empty()
+                {
+                    continue;
+                }
+                if !restrictions.is_empty() {
+                    return Err(format!("unsupported CSD restrictions for {id}"));
+                }
+                let conditions = branch["condition_tokens_raw"]
+                    .as_array()
+                    .ok_or("missing CSD conditions")?;
+                if conditions.len() != raw_mins.len() {
+                    return Err("CSD condition cardinality mismatch".into());
+                }
+                let matches = conditions
+                    .iter()
+                    .zip(&raw_mins)
+                    .map(|(c, v)| condition(c.as_str().ok_or("invalid CSD condition")?, *v))
+                    .collect::<Result<Vec<_>, String>>()?;
+                if matches.iter().all(|x| *x) {
+                    selected = Some(branch);
+                    break;
+                }
+            }
+            let branch = selected.ok_or_else(|| format!("no CSD branch for {id}"))?;
+            if branch["restrictions_raw"]
+                .as_array()
+                .is_none_or(|a| !a.is_empty())
+                || branch["template_syntax_diagnostics"]
+                    .as_array()
+                    .is_none_or(|a| !a.is_empty())
+            {
+                return Err(format!("unsupported CSD restrictions/syntax for {id}"));
+            }
+            let handlers = branch["quantifiers_lexical"]
+                .as_array()
+                .ok_or("missing CSD handlers")?;
+            let (numeric, lookups) = split_handlers(handlers, raw_mins.len(), &self.lookups)?;
+            if lookups.iter().any(Option::is_some) {
+                return Err(format!(
+                    "relational lookup unsupported in range render for {id}"
+                ));
+            }
+            let mut min_values: Vec<_> = raw_mins.iter().copied().map(Number::new).collect();
+            let mut max_values: Vec<_> = raw_maxs.iter().copied().map(Number::new).collect();
+            number::apply(&mut min_values, &numeric)?;
+            number::apply(&mut max_values, &numeric)?;
+            let source_template = branch["template_raw"]
+                .as_str()
+                .ok_or("missing CSD template")?;
+            let rendered = placeholders(source_template, |index, format| {
+                if absent.get(index).copied().unwrap_or(false) {
+                    return Err(format!(
+                        "absent compound CSD member {} referenced in template for {id}",
+                        ids[index]
+                    ));
+                }
+                let lo = min_values
+                    .get(index)
+                    .ok_or("CSD placeholder out of bounds")?;
+                let hi = max_values
+                    .get(index)
+                    .ok_or("CSD placeholder out of bounds")?;
+                format_range_slot(lo, hi, format)
+            })?;
+            let plain = pobr_data::text::strip_display_markup(&rendered);
+            let single_line = plain
+                .replace("\\n", " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if single_line.is_empty() {
+                return Err("empty CSD effect description".into());
+            }
+            lines.push(single_line);
+            consumed.extend(ids.iter().copied());
+        }
+        Ok(lines)
+    }
+}
+
+fn format_range_slot(lo: &Number, hi: &Number, format: &str) -> Result<String, String> {
+    if !matches!(format, "" | "d" | "-d" | "+d") {
+        return Err(format!("unsupported CSD placeholder format {format}"));
+    }
+    let positive_sign = format == "+d";
+    let lo_num = lo.numerator()?;
+    let hi_num = hi.numerator()?;
+    if lo_num == hi_num {
+        return lo.display(positive_sign);
+    }
+    if lo_num < 0 && hi_num < 0 {
+        let lo_s = lo.display(false)?;
+        let hi_s = hi.display(false)?;
+        let lo_abs = lo_s
+            .strip_prefix('-')
+            .ok_or("negative CSD number missing sign")?;
+        let hi_abs = hi_s
+            .strip_prefix('-')
+            .ok_or("negative CSD number missing sign")?;
+        if lo_abs == hi_abs {
+            return Ok(lo_s);
+        }
+        return Ok(format!("-({lo_abs}-{hi_abs})"));
+    }
+    if lo_num >= 0 && hi_num >= 0 {
+        let (a, b) = if lo_num <= hi_num { (lo, hi) } else { (hi, lo) };
+        let a_s = a.display(false)?;
+        let b_s = b.display(false)?;
+        if a_s == b_s {
+            return a.display(positive_sign);
+        }
+        return Ok(if positive_sign {
+            format!("+({a_s}-{b_s})")
+        } else {
+            format!("({a_s}-{b_s})")
+        });
+    }
+    let (a, b) = if lo_num <= hi_num { (lo, hi) } else { (hi, lo) };
+    Ok(format!("({}-{})", a.display(false)?, b.display(false)?))
 }
 
 fn split_handlers(

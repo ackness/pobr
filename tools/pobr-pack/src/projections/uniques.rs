@@ -1,13 +1,18 @@
 //! Unique-item catalog assembly (`overlay/uniques.json`, schema `uniques/v1`).
 //!
-//! Preserves the legacy `compat_seed` unique catalog verbatim while projecting
-//! the three lookup-table Diamond jewels directly from target `facts` + CSD:
-//! - `From Nothing` (`PassiveKeystoneList` + `PassiveSkills` + `PassiveJewelRadii`
-//!   + `JewelUniqueAllocateDisconnectedPassivesAroundKeystone` + `UniqueJewelLimits`);
-//! - `Pale Sovereign's Demand` (`Affinities` / `AffinityTiers` / `AffinityStats`
-//!   + `UniqueConquerorJewel{Lesser,Moderate,Greater}Affinity1` + `UniqueJewelLimits`);
-//! - `Prism of Belief` (`SkillGemsForUniqueStat` + `SkillGems` + `BaseItemTypes`
-//!   + `UniqueJewelSpecificSkillLevelBonus1` + `UniqueJewelLimits`).
+//! Preserves the legacy `compat_seed` unique catalog verbatim while projecting:
+//! 1. The three lookup-table Diamond jewels directly from target `facts` + CSD:
+//!    - `From Nothing` (`PassiveKeystoneList` + `PassiveSkills` + `PassiveJewelRadii`
+//!      + `JewelUniqueAllocateDisconnectedPassivesAroundKeystone` + `UniqueJewelLimits`);
+//!    - `Pale Sovereign's Demand` (`Affinities` / `AffinityTiers` / `AffinityStats`
+//!      + `UniqueConquerorJewel{Lesser,Moderate,Greater}Affinity1` + `UniqueJewelLimits`);
+//!    - `Prism of Belief` (`SkillGemsForUniqueStat` + `SkillGems` + `BaseItemTypes`
+//!      + `UniqueJewelSpecificSkillLevelBonus1` + `UniqueJewelLimits`).
+//! 2. Curated 1.0/Abyssal uniques declared in `rules/policies/uniques.json`
+//!    (fixed and dynamic-pool entries), resolving base names, item classes,
+//!    base implicits, granted skills (`ModGrantedSkills` -> `SkillGems`),
+//!    jewel limits (`UniqueJewelLimits`), roll ranges (`Mods`), and prose
+//!    (`stat_descriptions.csd`) directly from target `facts`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -15,20 +20,30 @@ use std::path::Path;
 use pobr_data::catalog::item_overlay::{UniqueDef, UniquesDef};
 use pobr_data::catalog::jewel_radii::JewelRadiiDef;
 use pobr_data::catalog::jewel_tables::AffinityTablesDef;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts, selected};
 use crate::facts::trust::{read_regular, require, strict_json};
-use crate::ordinary_facts::{VerifiedDescriptions, pretty_bytes};
+use crate::ordinary_facts::{CsdRenderer, VerifiedDescriptions, pretty_bytes};
 use crate::raw_source::sha256_hex;
 use crate::schema_id;
 
 const GENERATOR: &str = "pobr-pack uniques";
+const POLICY_SCHEMA: &str = "pobr-uniques-policy/v1";
 const GLOBAL_CSD: &str = "Data/StatDescriptions/stat_descriptions.csd";
 
-const FACTS_TABLES: [&str; 3] = ["BaseItemTypes", "Mods", "Stats"];
-const SUPP_TABLES: [&str; 7] = [
+const FACTS_TABLES: [&str; 6] = [
     "BaseItemTypes",
+    "ItemClasses",
+    "Mods",
+    "SkillGems",
+    "Stats",
+    "Tags",
+];
+const SUPP_TABLES: [&str; 8] = [
+    "BaseItemTypes",
+    "ModGrantedSkills",
     "PassiveKeystoneList",
     "PassiveSkills",
     "SkillGems",
@@ -63,8 +78,85 @@ const STAT_AFFINITY_GREATER: &str = "unique_jewel_conquerors_demand_greater_affi
 type ModStatRanges = BTreeMap<String, (i32, i32)>;
 type ModStatsById = BTreeMap<String, ModStatRanges>;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UniquesPolicy {
+    schema: String,
+    statement: String,
+    #[serde(default)]
+    implicit_display_skills: BTreeMap<String, String>,
+    #[serde(default)]
+    unrendered_stats: BTreeSet<String>,
+    item_class_to_type: BTreeMap<String, String>,
+    entries: Vec<CuratedUniqueSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CuratedUniqueSpec {
+    name: String,
+    base_item_id: String,
+    #[serde(default)]
+    extra_implicit_mod_ids: Vec<String>,
+    #[serde(default)]
+    granted_skill_mod_ids: Vec<String>,
+    #[serde(default)]
+    explicit_mod_ids: Vec<String>,
+    #[serde(default)]
+    limited_to_from_table: bool,
+    #[serde(default)]
+    mod_pools: Vec<ModPoolSpec>,
+    #[serde(default)]
+    provenance: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModPoolSpec {
+    selector: ModPoolSelector,
+    groups: Vec<u32>,
+    #[serde(default)]
+    desecrated: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ModPoolSelector {
+    SpawnWeightTag {
+        tag: String,
+    },
+    IdPrefixes {
+        prefixes: Vec<String>,
+        domain: i32,
+        generation_type: i32,
+    },
+}
+
+struct BaseItemRecord {
+    name: String,
+    item_class: String,
+    implicit_mod_ids: Vec<String>,
+}
+
+struct ModRecord {
+    id: String,
+    domain: i32,
+    generation_type: i32,
+    stats: Vec<(String, i64, i64)>,
+    spawn_weights: Vec<(String, i64)>,
+}
+
+struct FactsCatalog {
+    bases: BTreeMap<String, BaseItemRecord>,
+    mods_by_id: BTreeMap<String, usize>,
+    mods: Vec<ModRecord>,
+    skill_gem_names_by_base_id: BTreeMap<String, String>,
+    mod_granted_skill_names: BTreeMap<String, String>,
+}
+
 pub(crate) fn project(
     legacy_uniques_path: &Path,
+    policy_path: &Path,
     facts: &mut VerifiedFacts,
     sd_supp: &selected::Input,
     descriptions: &VerifiedDescriptions,
@@ -77,6 +169,12 @@ pub(crate) fn project(
     let legacy_meta = legacy_doc.get("_meta").cloned().unwrap_or(Value::Null);
     let mut legacy_def: UniquesDef = serde_json::from_value(legacy_doc)
         .map_err(|e| format!("uniques: legacy uniques DTO: {e}"))?;
+
+    let policy_bytes = read_regular(policy_path)?;
+    let policy_sha256 = sha256_hex(&policy_bytes);
+    let policy: UniquesPolicy = serde_json::from_value(strict_json(&policy_bytes)?)
+        .map_err(|e| format!("uniques: invalid policy: {e}"))?;
+    validate_policy(&policy)?;
 
     facts.ensure_tables(&FACTS_TABLES)?;
     let tables = Tables::selected(facts, &FACTS_TABLES)?;
@@ -118,11 +216,28 @@ pub(crate) fn project(
         descriptions,
     )?);
 
+    let curated_names: Vec<String> = if !policy.entries.is_empty() {
+        let catalog = build_facts_catalog(&tables, &supp)?;
+        let renderer =
+            CsdRenderer::global(descriptions.csd_document())?.with_plain_display_equivalence()?;
+        let mut names = Vec::with_capacity(policy.entries.len());
+        for spec in &policy.entries {
+            names.push(spec.name.clone());
+            generated.push(build_curated_unique(
+                spec, &policy, &catalog, &limits, &renderer,
+            )?);
+        }
+        names
+    } else {
+        Vec::new()
+    };
+
     let existing_names: BTreeSet<String> = legacy_def
         .uniques
         .iter()
         .map(|entry| entry.name.clone())
         .collect();
+    let mut seen_generated = BTreeSet::new();
     let generated_names: Vec<String> = generated.iter().map(|entry| entry.name.clone()).collect();
     for entry in &generated {
         require(
@@ -131,6 +246,10 @@ pub(crate) fn project(
                 "uniques: generated entry {:?} collides with legacy compat_seed entry",
                 entry.name
             ),
+        )?;
+        require(
+            seen_generated.insert(entry.name.as_str()),
+            &format!("uniques: duplicate generated entry {:?}", entry.name),
         )?;
     }
 
@@ -147,7 +266,9 @@ pub(crate) fn project(
             "generator": GENERATOR,
             "facts_manifest_sha256": sha256_hex(&facts.manifest_bytes),
             "descriptions_sha256": descriptions.descriptions_sha256(),
+            "policy_sha256": policy_sha256,
             "facts_generated": generated_names,
+            "policy_curated": curated_names,
             "legacy_compatibility": {
                 "file": "overlay/uniques.json",
                 "bytes": legacy_bytes.len(),
@@ -639,6 +760,494 @@ fn csd_template(
     ))
 }
 
+fn validate_policy(policy: &UniquesPolicy) -> Result<(), String> {
+    require(
+        policy.schema == POLICY_SCHEMA && !policy.statement.trim().is_empty(),
+        "uniques: policy schema or statement mismatch",
+    )?;
+    let mut seen_names = BTreeSet::new();
+    for entry in &policy.entries {
+        require(
+            !entry.name.trim().is_empty() && !entry.base_item_id.trim().is_empty(),
+            "uniques: policy entry has empty name or base_item_id",
+        )?;
+        require(
+            seen_names.insert(entry.name.as_str()),
+            &format!("uniques: duplicate policy entry {:?}", entry.name),
+        )?;
+        require(
+            !entry.explicit_mod_ids.is_empty() || !entry.mod_pools.is_empty(),
+            &format!(
+                "uniques: policy entry {:?} must declare explicit_mod_ids or mod_pools",
+                entry.name
+            ),
+        )?;
+        for pool in &entry.mod_pools {
+            require(
+                !pool.groups.is_empty(),
+                &format!(
+                    "uniques: policy entry {:?} has pool with empty groups",
+                    entry.name
+                ),
+            )?;
+            match &pool.selector {
+                ModPoolSelector::SpawnWeightTag { tag } => {
+                    require(
+                        !tag.trim().is_empty(),
+                        &format!(
+                            "uniques: policy entry {:?} has empty spawn_weight_tag",
+                            entry.name
+                        ),
+                    )?;
+                }
+                ModPoolSelector::IdPrefixes { prefixes, .. } => {
+                    require(
+                        !prefixes.is_empty() && prefixes.iter().all(|p| !p.trim().is_empty()),
+                        &format!(
+                            "uniques: policy entry {:?} has empty id_prefixes",
+                            entry.name
+                        ),
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn build_facts_catalog(tables: &Tables<'_>, supp: &Tables<'_>) -> Result<FactsCatalog, String> {
+    let mut item_classes = Vec::with_capacity(tables.len("ItemClasses"));
+    for row_idx in 0..tables.len("ItemClasses") {
+        let id = tables.row("ItemClasses", row_idx)?["Id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        item_classes.push(id);
+    }
+
+    let mut stat_ids = Vec::with_capacity(tables.len("Stats"));
+    for row_idx in 0..tables.len("Stats") {
+        let id = tables.row("Stats", row_idx)?["Id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        stat_ids.push(id);
+    }
+
+    let mut tag_ids = Vec::with_capacity(tables.len("Tags"));
+    for row_idx in 0..tables.len("Tags") {
+        let id = tables.row("Tags", row_idx)?["Id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        tag_ids.push(id);
+    }
+
+    let mut mods = Vec::with_capacity(tables.len("Mods"));
+    let mut mods_by_id = BTreeMap::new();
+    let mut mod_id_by_row = Vec::with_capacity(tables.len("Mods"));
+    for row_idx in 0..tables.len("Mods") {
+        let row = tables.row("Mods", row_idx)?;
+        let id = row["Id"].as_str().unwrap_or_default().to_owned();
+        mod_id_by_row.push(id.clone());
+        if id.is_empty() {
+            continue;
+        }
+        let domain = row.get("Domain").and_then(Value::as_i64).unwrap_or(0) as i32;
+        let generation_type = row
+            .get("GenerationType")
+            .and_then(Value::as_i64)
+            .unwrap_or(0) as i32;
+        let mut stats = Vec::new();
+        for slot in 1..=6 {
+            let key = format!("Stat{slot}");
+            let Some(stat_val) = row.get(&key) else {
+                continue;
+            };
+            if stat_val.is_null() {
+                continue;
+            }
+            let stat_idx = req_usize(stat_val, &format!("Mods/{row_idx}.{key}"))?;
+            let stat_id = stat_ids
+                .get(stat_idx)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    format!("uniques: Mods/{row_idx}.{key} -> invalid Stats/{stat_idx}")
+                })?;
+            let min = row[format!("Stat{slot}Min")]
+                .as_i64()
+                .ok_or_else(|| format!("uniques: Mods/{row_idx}.Stat{slot}Min must be i64"))?;
+            let max = row[format!("Stat{slot}Max")]
+                .as_i64()
+                .ok_or_else(|| format!("uniques: Mods/{row_idx}.Stat{slot}Max must be i64"))?;
+            stats.push((stat_id.clone(), min, max));
+        }
+        let mut spawn_weights = Vec::new();
+        if let (Some(sw_tags), Some(sw_vals)) = (
+            row.get("SpawnWeight_Tags").and_then(Value::as_array),
+            row.get("SpawnWeight_Values").and_then(Value::as_array),
+        ) {
+            for (tag_val, weight_val) in sw_tags.iter().zip(sw_vals.iter()) {
+                if let (Some(ti), Some(w)) = (
+                    tag_val.as_u64().and_then(|v| usize::try_from(v).ok()),
+                    weight_val.as_i64(),
+                ) && let Some(tid) = tag_ids.get(ti).filter(|s| !s.is_empty())
+                {
+                    spawn_weights.push((tid.clone(), w));
+                }
+            }
+        }
+        let idx = mods.len();
+        mods_by_id.insert(id.clone(), idx);
+        mods.push(ModRecord {
+            id,
+            domain,
+            generation_type,
+            stats,
+            spawn_weights,
+        });
+    }
+
+    let mut bases = BTreeMap::new();
+    let mut base_id_name_by_row = Vec::with_capacity(tables.len("BaseItemTypes"));
+    for row_idx in 0..tables.len("BaseItemTypes") {
+        let row = tables.row("BaseItemTypes", row_idx)?;
+        let id = row["Id"].as_str().unwrap_or_default().to_owned();
+        let name = row["Name"].as_str().unwrap_or_default().to_owned();
+        base_id_name_by_row.push((id.clone(), name.clone()));
+        if id.is_empty() || name.is_empty() {
+            continue;
+        }
+        let item_class = row
+            .get("ItemClass")
+            .and_then(Value::as_u64)
+            .and_then(|v| usize::try_from(v).ok())
+            .and_then(|ci| item_classes.get(ci))
+            .cloned()
+            .unwrap_or_default();
+        let mut implicit_mod_ids = Vec::new();
+        if let Some(arr) = row.get("Implicit_Mods").and_then(Value::as_array) {
+            for val in arr {
+                let mi = req_usize(val, &format!("BaseItemTypes/{row_idx}.Implicit_Mods"))?;
+                let mid = mod_id_by_row
+                    .get(mi)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        format!(
+                            "uniques: BaseItemTypes/{row_idx}.Implicit_Mods -> invalid Mods/{mi}"
+                        )
+                    })?;
+                implicit_mod_ids.push(mid.clone());
+            }
+        }
+        bases.insert(
+            id,
+            BaseItemRecord {
+                name,
+                item_class,
+                implicit_mod_ids,
+            },
+        );
+    }
+
+    let mut skill_gem_names_by_base_id = BTreeMap::new();
+    let mut skill_gem_name_by_row = Vec::with_capacity(tables.len("SkillGems"));
+    for row_idx in 0..tables.len("SkillGems") {
+        let row = tables.row("SkillGems", row_idx)?;
+        let resolved = row
+            .get("BaseItemType")
+            .and_then(Value::as_u64)
+            .and_then(|v| usize::try_from(v).ok())
+            .and_then(|bi| base_id_name_by_row.get(bi))
+            .cloned();
+        if let Some((bit_id, bit_name)) = resolved {
+            if !bit_id.is_empty() && !bit_name.is_empty() {
+                skill_gem_names_by_base_id.insert(bit_id, bit_name.clone());
+            }
+            skill_gem_name_by_row.push(bit_name);
+        } else {
+            skill_gem_name_by_row.push(String::new());
+        }
+    }
+
+    let mut mod_granted_skill_names = BTreeMap::new();
+    for row_idx in 0..supp.len("ModGrantedSkills") {
+        let row = supp.row("ModGrantedSkills", row_idx)?;
+        let mod_row = req_usize(&row["Mod"], &format!("ModGrantedSkills/{row_idx}.Mod"))?;
+        let skill_row = req_usize(&row["Skill"], &format!("ModGrantedSkills/{row_idx}.Skill"))?;
+        if let (Some(mid), Some(skill_name)) = (
+            mod_id_by_row.get(mod_row).filter(|s| !s.is_empty()),
+            skill_gem_name_by_row
+                .get(skill_row)
+                .filter(|s| !s.is_empty()),
+        ) {
+            mod_granted_skill_names.insert(mid.clone(), skill_name.clone());
+        }
+    }
+
+    Ok(FactsCatalog {
+        bases,
+        mods_by_id,
+        mods,
+        skill_gem_names_by_base_id,
+        mod_granted_skill_names,
+    })
+}
+
+fn build_curated_unique(
+    spec: &CuratedUniqueSpec,
+    policy: &UniquesPolicy,
+    catalog: &FactsCatalog,
+    limits: &BTreeMap<String, u32>,
+    renderer: &CsdRenderer<'_>,
+) -> Result<UniqueDef, String> {
+    let _ = &spec.provenance;
+    let base = catalog.bases.get(&spec.base_item_id).ok_or_else(|| {
+        format!(
+            "uniques: {:?} references unknown BaseItemTypes.Id {:?}",
+            spec.name, spec.base_item_id
+        )
+    })?;
+    let item_type = policy
+        .item_class_to_type
+        .get(&base.item_class)
+        .ok_or_else(|| {
+            format!(
+                "uniques: {:?} base {:?} has unmapped ItemClass {:?}",
+                spec.name, base.name, base.item_class
+            )
+        })?;
+
+    let mut implicits = Vec::new();
+    for mod_id in &base.implicit_mod_ids {
+        if let Some(gem_base_id) = policy.implicit_display_skills.get(mod_id) {
+            let skill_name = catalog
+                .skill_gem_names_by_base_id
+                .get(gem_base_id)
+                .ok_or_else(|| {
+                    format!(
+                        "uniques: implicit_display_skills[{mod_id:?}] -> missing SkillGem {gem_base_id:?}"
+                    )
+                })?;
+            implicits.push(format!("Grants Skill: {skill_name}"));
+        } else {
+            implicits.extend(render_mod_by_id(
+                catalog,
+                mod_id,
+                renderer,
+                &policy.unrendered_stats,
+            )?);
+        }
+    }
+    for mod_id in &spec.extra_implicit_mod_ids {
+        implicits.extend(render_mod_by_id(
+            catalog,
+            mod_id,
+            renderer,
+            &policy.unrendered_stats,
+        )?);
+    }
+    for mod_id in &spec.granted_skill_mod_ids {
+        let skill_name = catalog.mod_granted_skill_names.get(mod_id).ok_or_else(|| {
+            format!(
+                "uniques: {:?} granted_skill_mod_id {mod_id:?} missing from ModGrantedSkills",
+                spec.name
+            )
+        })?;
+        implicits.push(format!("Grants Skill: Level (1-20) {skill_name}"));
+    }
+
+    let mut fixed_explicits = Vec::new();
+    for mod_id in &spec.explicit_mod_ids {
+        fixed_explicits.extend(render_mod_by_id(
+            catalog,
+            mod_id,
+            renderer,
+            &policy.unrendered_stats,
+        )?);
+    }
+
+    let mut variants = Vec::new();
+    let mut seen_variant_labels = BTreeSet::new();
+    let mut pool_lines = Vec::new();
+    let mut ordinal = 1usize;
+    for pool in &spec.mod_pools {
+        let matching: Vec<&ModRecord> = catalog
+            .mods
+            .iter()
+            .filter(|m| match &pool.selector {
+                ModPoolSelector::SpawnWeightTag { tag } => m
+                    .spawn_weights
+                    .iter()
+                    .any(|(t, weight)| t == tag && *weight > 0),
+                ModPoolSelector::IdPrefixes {
+                    prefixes,
+                    domain,
+                    generation_type,
+                } => {
+                    m.domain == *domain
+                        && m.generation_type == *generation_type
+                        && prefixes.iter().any(|p| m.id.starts_with(p))
+                }
+            })
+            .collect();
+        require(
+            !matching.is_empty(),
+            &format!("uniques: {:?} pool selector matched zero mods", spec.name),
+        )?;
+
+        let mut rendered_entries: Vec<(String, String, Vec<String>)> =
+            Vec::with_capacity(matching.len());
+        for mod_rec in matching {
+            let lines = render_mod_record(mod_rec, renderer, &policy.unrendered_stats)?;
+            let label = strip_range_parens(&lines.join(" / "));
+            rendered_entries.push((label, mod_rec.id.clone(), lines));
+        }
+        rendered_entries.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+
+        let groups_csv = pool
+            .groups
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let desecrated = if pool.desecrated { "{desecrated}" } else { "" };
+
+        for (label, mod_id, lines) in rendered_entries {
+            require(
+                seen_variant_labels.insert(label.clone()),
+                &format!(
+                    "uniques: {:?} duplicate variant label {:?} from mod {mod_id:?}",
+                    spec.name, label
+                ),
+            )?;
+            variants.push(label);
+            for line in lines {
+                pool_lines.push(format!(
+                    "{{variant:{ordinal}}}{{group:{groups_csv}}}{desecrated}{line}"
+                ));
+            }
+            ordinal += 1;
+        }
+    }
+
+    let mut lines = Vec::new();
+    lines.push(spec.name.clone());
+    lines.push(base.name.clone());
+    if !variants.is_empty() {
+        lines.push("Selected Variant: 1".to_owned());
+        for name in &variants {
+            lines.push(format!("Variant: {name}"));
+        }
+    }
+    if spec.limited_to_from_table {
+        let limit = required_limit(limits, &spec.name)?;
+        lines.push(format!("Limited to: {limit}"));
+    }
+    lines.push(format!("Implicits: {}", implicits.len()));
+    lines.extend(implicits);
+    lines.extend(fixed_explicits);
+    lines.extend(pool_lines);
+
+    Ok(UniqueDef {
+        name: spec.name.clone(),
+        base: base.name.clone(),
+        item_type: item_type.clone(),
+        raw: format!("{}\n", lines.join("\n")),
+        variants,
+        league: None,
+        source: None,
+        upgrade: None,
+    })
+}
+
+fn render_mod_by_id(
+    catalog: &FactsCatalog,
+    mod_id: &str,
+    renderer: &CsdRenderer<'_>,
+    unrendered_stats: &BTreeSet<String>,
+) -> Result<Vec<String>, String> {
+    let &idx = catalog
+        .mods_by_id
+        .get(mod_id)
+        .ok_or_else(|| format!("uniques: missing Mods.Id {mod_id:?}"))?;
+    render_mod_record(&catalog.mods[idx], renderer, unrendered_stats)
+}
+
+fn render_mod_record(
+    mod_rec: &ModRecord,
+    renderer: &CsdRenderer<'_>,
+    unrendered_stats: &BTreeSet<String>,
+) -> Result<Vec<String>, String> {
+    let stats: Vec<(String, i64, i64)> = mod_rec
+        .stats
+        .iter()
+        .filter(|(sid, _, _)| !unrendered_stats.contains(sid))
+        .cloned()
+        .collect();
+    require(
+        !stats.is_empty(),
+        &format!("uniques: mod {:?} has no renderable stats", mod_rec.id),
+    )?;
+    renderer
+        .render_ranges(&stats, true)
+        .map_err(|e| format!("uniques: rendering mod {:?}: {e}", mod_rec.id))
+}
+
+/// Removes parentheses around numeric ranges (`(5-15)` -> `5-15`) so `Variant:`
+/// header labels remain readable without matching item roll-range scanners.
+fn strip_range_parens(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'('
+            && let Some((end, inner)) = parse_numeric_range(&text[i..])
+        {
+            out.push_str(inner);
+            i += end;
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn parse_numeric_range(s: &str) -> Option<(usize, &str)> {
+    let rest = s.strip_prefix('(')?;
+    let close = rest.find(')')?;
+    let inner = &rest[..close];
+    let split = inner.char_indices().skip(1).find(|&(_, ch)| ch == '-')?.0;
+    let lhs = &inner[..split];
+    let rhs = &inner[split + 1..];
+    if is_signed_number(lhs) && is_signed_number(rhs) {
+        Some((close + 2, inner))
+    } else {
+        None
+    }
+}
+
+fn is_signed_number(s: &str) -> bool {
+    let s = s.strip_prefix('-').unwrap_or(s);
+    if s.is_empty() {
+        return false;
+    }
+    let mut dots = 0usize;
+    for ch in s.chars() {
+        if ch == '.' {
+            dots += 1;
+            if dots > 1 {
+                return false;
+            }
+        } else if !ch.is_ascii_digit() {
+            return false;
+        }
+    }
+    !s.starts_with('.') && !s.ends_with('.')
+}
+
 fn req_usize(value: &Value, label: &str) -> Result<usize, String> {
     value
         .as_u64()
@@ -699,7 +1308,10 @@ mod tests {
         })
     }
 
-    fn synthetic_inputs() -> (
+    fn synthetic_inputs(
+        policy_doc: Value,
+    ) -> (
+        PathBuf,
         PathBuf,
         VerifiedFacts,
         selected::Input,
@@ -713,6 +1325,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let legacy_path = dir.join("uniques.json");
+        let policy_path = dir.join("uniques-policy.json");
+        std::fs::write(&policy_path, serde_json::to_vec(&policy_doc).unwrap()).unwrap();
         std::fs::write(
             &legacy_path,
             serde_json::to_vec(&json!({
@@ -738,14 +1352,54 @@ mod tests {
 
         let mut facts_docs = BTreeMap::new();
         facts_docs.insert(
+            "tables/ItemClasses.json".into(),
+            table_doc(
+                "ItemClasses",
+                &["Id"],
+                vec![
+                    json!({"Id": "Jewel"}),
+                    json!({"Id": "CrestShield"}),
+                    json!({"Id": "Dagger"}),
+                    json!({"Id": "Ring"}),
+                ],
+            ),
+        );
+        facts_docs.insert(
+            "tables/Tags.json".into(),
+            table_doc(
+                "Tags",
+                &["Id"],
+                vec![
+                    json!({"Id": "heart_unique_jewel_prefix"}),
+                    json!({"Id": "heart_unique_jewel_suffix"}),
+                ],
+            ),
+        );
+        facts_docs.insert(
             "tables/BaseItemTypes.json".into(),
             table_doc(
                 "BaseItemTypes",
-                &["Id", "Name"],
+                &["Id", "Name", "ItemClass", "Implicit_Mods"],
                 vec![
-                    json!({"Id": DIAMOND_BASE_ID, "Name": "Diamond"}),
-                    json!({"Id": "Metadata/Items/Gems/SkillGemEarthshatter", "Name": "Earthshatter"}),
-                    json!({"Id": "Metadata/Items/Gems/SkillGemSummonBeast", "Name": "Companion: {0}"}),
+                    json!({"Id": DIAMOND_BASE_ID, "Name": "Diamond", "ItemClass": 0, "Implicit_Mods": []}),
+                    json!({"Id": "Metadata/Items/Gems/SkillGemEarthshatter", "Name": "Earthshatter", "ItemClass": 0, "Implicit_Mods": []}),
+                    json!({"Id": "Metadata/Items/Gems/SkillGemSummonBeast", "Name": "Companion: {0}", "ItemClass": 0, "Implicit_Mods": []}),
+                    json!({"Id": "Metadata/Items/Gem/SkillGemShieldBlock", "Name": "Raise Shield", "ItemClass": 0, "Implicit_Mods": []}),
+                    json!({"Id": "Metadata/Items/Armours/Shields/FourShieldStrInt11", "Name": "Deified Crest Shield", "ItemClass": 1, "Implicit_Mods": [5]}),
+                    json!({"Id": "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1", "Name": "Glass Shank", "ItemClass": 2, "Implicit_Mods": []}),
+                    json!({"Id": "Metadata/Items/Rings/FourRing12", "Name": "Abyssal Signet", "ItemClass": 3, "Implicit_Mods": []}),
+                ],
+            ),
+        );
+        facts_docs.insert(
+            "tables/SkillGems.json".into(),
+            table_doc(
+                "SkillGems",
+                &["BaseItemType"],
+                vec![
+                    json!({"BaseItemType": 1}),
+                    json!({"BaseItemType": 2}),
+                    json!({"BaseItemType": 3}),
                 ],
             ),
         );
@@ -762,6 +1416,13 @@ mod tests {
                     json!({"Id": STAT_AFFINITY_LESSER}),
                     json!({"Id": STAT_AFFINITY_MEDIUM}),
                     json!({"Id": STAT_AFFINITY_GREATER}),
+                    json!({"Id": "base_resist_all_elements_%"}),
+                    json!({"Id": "local_physical_damage_+%"}),
+                    json!({"Id": "local_weapon_no_physical_damage"}),
+                    json!({"Id": "unique_dagger_freeze_duration_+%_final"}),
+                    json!({"Id": "visual_flaming_arrows"}),
+                    json!({"Id": "abyssal_wasting_fire_resistance_%"}),
+                    json!({"Id": "critical_strike_chance_+%"}),
                 ],
             ),
         );
@@ -770,33 +1431,90 @@ mod tests {
             table_doc(
                 "Mods",
                 &[
-                    "Id", "Stat1", "Stat1Min", "Stat1Max", "Stat2", "Stat2Min", "Stat2Max",
+                    "Id",
+                    "Domain",
+                    "GenerationType",
+                    "Stat1",
+                    "Stat1Min",
+                    "Stat1Max",
+                    "Stat2",
+                    "Stat2Min",
+                    "Stat2Max",
+                    "SpawnWeight_Tags",
+                    "SpawnWeight_Values",
                 ],
                 vec![
                     json!({
-                        "Id": MOD_FROM_NOTHING,
+                        "Id": MOD_FROM_NOTHING, "Domain": 11, "GenerationType": 3,
                         "Stat1": 0, "Stat1Min": 0, "Stat1Max": 0,
-                        "Stat2": 1, "Stat2Min": 1000, "Stat2Max": 1000
+                        "Stat2": 1, "Stat2Min": 1000, "Stat2Max": 1000,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
                     }),
                     json!({
-                        "Id": MOD_PRISM_OF_BELIEF,
+                        "Id": MOD_PRISM_OF_BELIEF, "Domain": 11, "GenerationType": 3,
                         "Stat1": 2, "Stat1Min": 0, "Stat1Max": 0,
-                        "Stat2": 3, "Stat2Min": 1, "Stat2Max": 3
+                        "Stat2": 3, "Stat2Min": 1, "Stat2Max": 3,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
                     }),
                     json!({
-                        "Id": MOD_AFFINITY_LESSER,
+                        "Id": MOD_AFFINITY_LESSER, "Domain": 11, "GenerationType": 3,
                         "Stat1": 4, "Stat1Min": 1, "Stat1Max": 2,
-                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0
+                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
                     }),
                     json!({
-                        "Id": MOD_AFFINITY_MODERATE,
+                        "Id": MOD_AFFINITY_MODERATE, "Domain": 11, "GenerationType": 3,
                         "Stat1": 5, "Stat1Min": 1, "Stat1Max": 1,
-                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0
+                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
                     }),
                     json!({
-                        "Id": MOD_AFFINITY_GREATER,
+                        "Id": MOD_AFFINITY_GREATER, "Domain": 11, "GenerationType": 3,
                         "Stat1": 6, "Stat1Min": 1, "Stat1Max": 1,
-                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0
+                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
+                    }),
+                    json!({
+                        "Id": "ShieldImplicitDisplayRaiseShield1", "Domain": 1, "GenerationType": 3,
+                        "Stat1": null, "Stat1Min": 0, "Stat1Max": 0,
+                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
+                    }),
+                    json!({
+                        "Id": "UniqueAllResistances33", "Domain": 1, "GenerationType": 3,
+                        "Stat1": 7, "Stat1Min": 15, "Stat1Max": 25,
+                        "Stat2": 11, "Stat2Min": 1, "Stat2Max": 1,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
+                    }),
+                    json!({
+                        "Id": "UniqueLocalNoWeaponPhysicalDamage1", "Domain": 1, "GenerationType": 3,
+                        "Stat1": 9, "Stat1Min": 1, "Stat1Max": 1,
+                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
+                    }),
+                    json!({
+                        "Id": "UniqueWintersBiteFreezeDuration1", "Domain": 1, "GenerationType": 3,
+                        "Stat1": 10, "Stat1Min": -50, "Stat1Max": -40,
+                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
+                    }),
+                    json!({
+                        "Id": "UniqueHeartPrefixRes", "Domain": 11, "GenerationType": 1,
+                        "Stat1": 7, "Stat1Min": 10, "Stat1Max": 15,
+                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0,
+                        "SpawnWeight_Tags": [0], "SpawnWeight_Values": [100]
+                    }),
+                    json!({
+                        "Id": "UniqueHeartSuffixCrit", "Domain": 11, "GenerationType": 2,
+                        "Stat1": 13, "Stat1Min": 10, "Stat1Max": 20,
+                        "Stat2": null, "Stat2Min": 0, "Stat2Max": 0,
+                        "SpawnWeight_Tags": [1], "SpawnWeight_Values": [100]
+                    }),
+                    json!({
+                        "Id": "PassageUniqueAmanamuHybrid", "Domain": 1, "GenerationType": 3,
+                        "Stat1": 12, "Stat1Min": -15, "Stat1Max": -10,
+                        "Stat2": 13, "Stat2Min": 15, "Stat2Max": 15,
+                        "SpawnWeight_Tags": [], "SpawnWeight_Values": []
                     }),
                 ],
             ),
@@ -820,6 +1538,14 @@ mod tests {
                     json!({"Id": "Metadata/Items/Gems/SkillGemEarthshatter", "Name": "Earthshatter"}),
                     json!({"Id": "Metadata/Items/Gems/SkillGemSummonBeast", "Name": "Companion: {0}"}),
                 ],
+            ),
+        );
+        supp_docs.insert(
+            "tables/ModGrantedSkills.json".into(),
+            table_doc(
+                "ModGrantedSkills",
+                &["Mod", "Skill"],
+                vec![json!({"Mod": 6, "Skill": 0})],
             ),
         );
         supp_docs.insert(
@@ -873,6 +1599,7 @@ mod tests {
                     json!({"Text": FROM_NOTHING_NAME}),
                     json!({"Text": PALE_SOVEREIGN_NAME}),
                     json!({"Text": PRISM_OF_BELIEF_NAME}),
+                    json!({"Text": "Heart of the Well"}),
                 ],
             ),
         );
@@ -885,6 +1612,7 @@ mod tests {
                     json!({"JewelName": 0, "Limit": 1}),
                     json!({"JewelName": 1, "Limit": 1}),
                     json!({"JewelName": 2, "Limit": 1}),
+                    json!({"JewelName": 3, "Limit": 1}),
                 ],
             ),
         );
@@ -894,60 +1622,78 @@ mod tests {
             documents: supp_docs,
         };
 
+        let desc_record = |ids: Value, branches: Value| {
+            json!({
+                "kind": "description",
+                "ids": ids,
+                "raw_slice_sha256": "00",
+                "groups": [{
+                    "language_origin": "implicit-default",
+                    "declared_language": null,
+                    "branches": branches
+                }]
+            })
+        };
+        let branch = |cond: Value, tmpl: &str, quant_lex: Value, quant_tok: Value| {
+            json!({
+                "condition_tokens_raw": cond,
+                "template_raw": tmpl,
+                "restrictions_raw": [],
+                "template_syntax_diagnostics": [],
+                "quantifiers_lexical": quant_lex,
+                "quantifier_tokens_raw": quant_tok
+            })
+        };
         let csd_doc = json!({
             "files": {
                 GLOBAL_CSD: {
+                    "path": GLOBAL_CSD,
                     "records": [
-                        {
-                            "ids": [STAT_FROM_NOTHING_KEYSTONE],
-                            "groups": [{
-                                "declared_language": null,
-                                "branches": [{
-                                    "condition_tokens_raw": ["#"],
-                                    "template_raw": "Passives in Radius of {} can be Allocated\\nwithout being connected to your tree"
-                                }]
-                            }]
-                        },
-                        {
-                            "ids": [STAT_PRISM_LEVEL, STAT_PRISM_SKILL],
-                            "groups": [{
-                                "declared_language": null,
-                                "branches": [{
-                                    "condition_tokens_raw": ["1|#", "#"],
-                                    "template_raw": "+{0} to Level of all {1} Skills"
-                                }]
-                            }]
-                        },
-                        {
-                            "ids": [STAT_AFFINITY_LESSER],
-                            "groups": [{
-                                "declared_language": null,
-                                "branches": [{
-                                    "condition_tokens_raw": ["#"],
-                                    "template_raw": "Grants {0}"
-                                }]
-                            }]
-                        },
-                        {
-                            "ids": [STAT_AFFINITY_MEDIUM],
-                            "groups": [{
-                                "declared_language": null,
-                                "branches": [{
-                                    "condition_tokens_raw": ["#"],
-                                    "template_raw": "Grants {0}"
-                                }]
-                            }]
-                        },
-                        {
-                            "ids": [STAT_AFFINITY_GREATER],
-                            "groups": [{
-                                "declared_language": null,
-                                "branches": [{
-                                    "condition_tokens_raw": ["#"],
-                                    "template_raw": "Grants {0}"
-                                }]
-                            }]
-                        }
+                        desc_record(
+                            json!([STAT_FROM_NOTHING_KEYSTONE]),
+                            json!([branch(json!(["#"]), "Passives in Radius of {} can be Allocated\\nwithout being connected to your tree", json!([]), json!([]))])
+                        ),
+                        desc_record(
+                            json!([STAT_PRISM_LEVEL, STAT_PRISM_SKILL]),
+                            json!([branch(json!(["1|#", "#"]), "+{0} to Level of all {1} Skills", json!([]), json!([]))])
+                        ),
+                        desc_record(
+                            json!([STAT_AFFINITY_LESSER]),
+                            json!([branch(json!(["#"]), "Grants {0}", json!([]), json!([]))])
+                        ),
+                        desc_record(
+                            json!([STAT_AFFINITY_MEDIUM]),
+                            json!([branch(json!(["#"]), "Grants {0}", json!([]), json!([]))])
+                        ),
+                        desc_record(
+                            json!([STAT_AFFINITY_GREATER]),
+                            json!([branch(json!(["#"]), "Grants {0}", json!([]), json!([]))])
+                        ),
+                        desc_record(
+                            json!(["base_resist_all_elements_%"]),
+                            json!([branch(json!(["1|#"]), "{0:+d}% to all [Resistances|Elemental Resistances]", json!([]), json!([]))])
+                        ),
+                        desc_record(
+                            json!(["local_physical_damage_+%", "local_weapon_no_physical_damage"]),
+                            json!([branch(json!(["#", "1"]), "No Physical Damage", json!([]), json!([]))])
+                        ),
+                        desc_record(
+                            json!(["unique_dagger_freeze_duration_+%_final"]),
+                            json!([branch(
+                                json!(["#|-1"]),
+                                "{0}% less [Freeze] Duration on Enemies",
+                                json!([{"name_raw": "negate", "argument_tokens_raw": ["1"]}]),
+                                json!(["negate", "1"])
+                            )])
+                        ),
+                        desc_record(
+                            json!(["abyssal_wasting_fire_resistance_%"]),
+                            json!([branch(json!(["#|-1"]), "[AbyssalWasting|Abyssal Wasting] also applies {0:-d}% to\\n [Resistances|Fire Resistance]", json!([]), json!([]))])
+                        ),
+                        desc_record(
+                            json!(["critical_strike_chance_+%"]),
+                            json!([branch(json!(["1|#"]), "{0}% increased Critical Hit Chance", json!([]), json!([]))])
+                        ),
                     ]
                 }
             }
@@ -978,6 +1724,7 @@ mod tests {
 
         (
             legacy_path,
+            policy_path,
             facts,
             supp,
             descriptions,
@@ -986,12 +1733,22 @@ mod tests {
         )
     }
 
+    fn empty_policy() -> Value {
+        json!({
+            "schema": POLICY_SCHEMA,
+            "statement": "test policy",
+            "item_class_to_type": {},
+            "entries": []
+        })
+    }
+
     #[test]
     fn projects_three_lookup_diamonds_and_merges_sorted_with_legacy() {
-        let (legacy_path, mut facts, supp, descriptions, radii_bytes, jt_bytes) =
-            synthetic_inputs();
+        let (legacy_path, policy_path, mut facts, supp, descriptions, radii_bytes, jt_bytes) =
+            synthetic_inputs(empty_policy());
         let out = project(
             &legacy_path,
+            &policy_path,
             &mut facts,
             &supp,
             &descriptions,
@@ -1064,8 +1821,150 @@ mod tests {
     }
 
     #[test]
+    fn projects_curated_fixed_and_pool_uniques_from_policy_and_facts() {
+        let policy = json!({
+            "schema": POLICY_SCHEMA,
+            "statement": "synthetic curated test policy",
+            "implicit_display_skills": {
+                "ShieldImplicitDisplayRaiseShield1": "Metadata/Items/Gem/SkillGemShieldBlock"
+            },
+            "unrendered_stats": ["visual_flaming_arrows"],
+            "item_class_to_type": {
+                "CrestShield": "shield",
+                "Dagger": "dagger",
+                "Jewel": "jewel",
+                "Ring": "ring"
+            },
+            "entries": [
+                {
+                    "name": "Aegis Aurora",
+                    "base_item_id": "Metadata/Items/Armours/Shields/FourShieldStrInt11",
+                    "granted_skill_mod_ids": ["UniqueAllResistances33"],
+                    "explicit_mod_ids": ["UniqueAllResistances33"]
+                },
+                {
+                    "name": "Winter's Bite",
+                    "base_item_id": "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1",
+                    "explicit_mod_ids": [
+                        "UniqueLocalNoWeaponPhysicalDamage1",
+                        "UniqueWintersBiteFreezeDuration1"
+                    ]
+                },
+                {
+                    "name": "Heart of the Well",
+                    "base_item_id": DIAMOND_BASE_ID,
+                    "limited_to_from_table": true,
+                    "mod_pools": [
+                        {
+                            "selector": {"kind": "spawn_weight_tag", "tag": "heart_unique_jewel_prefix"},
+                            "groups": [1, 2],
+                            "desecrated": true
+                        },
+                        {
+                            "selector": {"kind": "spawn_weight_tag", "tag": "heart_unique_jewel_suffix"},
+                            "groups": [3, 4],
+                            "desecrated": true
+                        }
+                    ]
+                },
+                {
+                    "name": "Grip of Kulemak",
+                    "base_item_id": "Metadata/Items/Rings/FourRing12",
+                    "mod_pools": [
+                        {
+                            "selector": {
+                                "kind": "id_prefixes",
+                                "prefixes": ["PassageUniqueAmanamu"],
+                                "domain": 1,
+                                "generation_type": 3
+                            },
+                            "groups": [1, 2, 3, 4],
+                            "desecrated": true
+                        }
+                    ]
+                }
+            ]
+        });
+        let (legacy_path, policy_path, mut facts, supp, descriptions, radii_bytes, jt_bytes) =
+            synthetic_inputs(policy);
+        let out = project(
+            &legacy_path,
+            &policy_path,
+            &mut facts,
+            &supp,
+            &descriptions,
+            &radii_bytes,
+            Some(&jt_bytes),
+        )
+        .expect("project curated uniques");
+        let parsed: UniquesDef = serde_json::from_slice(&out).expect("parse UniquesDef");
+        let by_name = |name: &str| {
+            parsed
+                .uniques
+                .iter()
+                .find(|u| u.name == name)
+                .unwrap_or_else(|| panic!("missing {name}"))
+        };
+
+        let aegis = by_name("Aegis Aurora");
+        assert_eq!(aegis.base, "Deified Crest Shield");
+        assert_eq!(aegis.item_type, "shield");
+        assert!(aegis.raw.contains(
+            "Implicits: 2\nGrants Skill: Raise Shield\nGrants Skill: Level (1-20) Earthshatter\n"
+        ));
+        assert!(
+            aegis
+                .raw
+                .contains("+(15-25)% to all Elemental Resistances\n")
+        );
+
+        let bite = by_name("Winter's Bite");
+        assert_eq!(bite.base, "Glass Shank");
+        assert_eq!(bite.item_type, "dagger");
+        assert!(bite.raw.contains(
+            "Implicits: 0\nNo Physical Damage\n(40-50)% less Freeze Duration on Enemies\n"
+        ));
+
+        let heart = by_name("Heart of the Well");
+        assert_eq!(heart.base, "Diamond");
+        assert_eq!(heart.item_type, "jewel");
+        assert_eq!(
+            heart.variants,
+            [
+                "+10-15% to all Elemental Resistances",
+                "10-20% increased Critical Hit Chance",
+            ]
+        );
+        assert!(heart.raw.contains("Limited to: 1\n"));
+        assert!(heart.raw.contains(
+            "{variant:1}{group:1,2}{desecrated}+(10-15)% to all Elemental Resistances\n"
+        ));
+        assert!(heart.raw.contains(
+            "{variant:2}{group:3,4}{desecrated}(10-20)% increased Critical Hit Chance\n"
+        ));
+
+        let grip = by_name("Grip of Kulemak");
+        assert_eq!(grip.base, "Abyssal Signet");
+        assert_eq!(grip.item_type, "ring");
+        assert_eq!(
+            grip.variants,
+            [
+                "Abyssal Wasting also applies -15-10% to Fire Resistance / 15% increased Critical Hit Chance"
+            ]
+        );
+        assert!(grip.raw.contains("{variant:1}{group:1,2,3,4}{desecrated}Abyssal Wasting also applies -(15-10)% to Fire Resistance\n"));
+        assert!(
+            grip.raw.contains(
+                "{variant:1}{group:1,2,3,4}{desecrated}15% increased Critical Hit Chance\n"
+            )
+        );
+        let _ = std::fs::remove_dir_all(legacy_path.parent().unwrap());
+    }
+
+    #[test]
     fn rejects_affinity_count_mismatch_between_mods_and_table() {
-        let (legacy_path, mut facts, supp, descriptions, radii_bytes, _) = synthetic_inputs();
+        let (legacy_path, policy_path, mut facts, supp, descriptions, radii_bytes, _) =
+            synthetic_inputs(empty_policy());
         let bad_jt = serde_json::to_vec(&json!({
             "affinities": AffinityTablesDef {
                 tiers: vec![],
@@ -1080,6 +1979,7 @@ mod tests {
         .unwrap();
         let err = project(
             &legacy_path,
+            &policy_path,
             &mut facts,
             &supp,
             &descriptions,
