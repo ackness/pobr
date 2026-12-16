@@ -23,7 +23,7 @@ pub use exporter_impact::{ExporterRuleImpact, exporter_rule_impacts};
 pub use exporter_rules::{
     ABSENT_COMBO_STATS, ABSENT_SKILL_STATS, DODGE_ROLL_DISTANCE_RULE_ID, ExporterCoverage,
     ExporterRule, ExporterRuleError, ParityData, cached_parity_data,
-    load_special_mod_exporter_rules, validate_special_mods_exporter_file,
+    load_special_mod_exporter_rules,
 };
 pub use pob_keys::{all_pob_keys, pob_key, sidebar_catalog_pob_keys};
 pub use reference_check::{

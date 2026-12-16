@@ -417,27 +417,6 @@ def inspect_zip_safe(archive_bytes, *, max_expanded_bytes=imports.MAX_EXPANDED_B
     return {"entries": len(entries), "expanded_bytes": expanded_bytes}
 
 
-def safe_unpack_zip(archive_bytes, destination, *, max_expanded_bytes=imports.MAX_EXPANDED_BYTES):
-    """Unpack a verified ZIP into a fresh empty directory after safety checks."""
-    dest = safe_path(destination)
-    require(not dest.exists() and not dest.is_symlink(), f"Fresh unpack directory required: {dest}")
-    summary = inspect_zip_safe(archive_bytes, max_expanded_bytes=max_expanded_bytes)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".v3-unpack-", dir=dest.parent) as temp:
-        stage = Path(temp) / "unpacked"
-        stage.mkdir()
-        remaining = max_expanded_bytes
-        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as package:
-            for entry in package.infolist():
-                rel = bundle.relative_path(entry.filename)
-                member_limit = min(entry.file_size, remaining)
-                data = imports.read_zip_member_limited(package, entry, member_limit)
-                remaining -= len(data)
-                write(stage / rel, data)
-        stage.rename(dest)
-    return summary
-
-
 def resolve_local_candidate(kind, local_path, *, expected_sha256, expected_bytes=None):
     """Verify an explicit local candidate ZIP against an independently supplied digest."""
     require(kind in OWNERS, f"Unknown v3 owner input: {kind!r}")
@@ -468,7 +447,11 @@ def resolve_local_candidate(kind, local_path, *, expected_sha256, expected_bytes
 def github_release_page(owner, page):
     require(owner in OWNERS.values() and 1 <= page <= MAX_RELEASE_PAGES, "Invalid Release query")
     url = f"https://api.github.com/repos/{owner}/releases?per_page={RELEASE_PAGE_SIZE}&page={page}"
-    request = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "pobr-data-import"})
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "pobr-data-import"}
+    token = (os.environ.get("GH_TOKEN") or "").strip() or (os.environ.get("GITHUB_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = Request(url, headers=headers)
     try:
         with urlopen(request, timeout=30) as response:
             raw = response.read(imports.MAX_METADATA + 1)

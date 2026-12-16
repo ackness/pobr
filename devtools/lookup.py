@@ -26,11 +26,11 @@ Standard library only.
 
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import sys
 
+from . import common
 from .worktree import checkout
 
 REPO = checkout() or Path.cwd()
@@ -45,15 +45,10 @@ SEARCH_TAGS = re.compile(r"\{tags:[^}]*\}")
 def data_dir(version=None) -> Path:
     """The data directory the engine reads: `POBR_DATA_ROOT` (default the
     repository's `data/`), version `POBR_DATA_VERSION` or that root's `CURRENT`."""
-    root = Path(os.environ.get("POBR_DATA_ROOT") or REPO / "data")
-    version = version or os.environ.get("POBR_DATA_VERSION")
-    if not version:
-        current = root / "CURRENT"
-        lines = current.read_text(encoding="utf-8").split() if current.is_file() else []
-        if not lines:
-            raise SystemExit(f"lookup: {current} names no version; set POBR_DATA_VERSION")
-        version = lines[0]
-    directory = root / version
+    root, resolved = common.resolve_data_version(REPO, version=version)
+    if not resolved:
+        raise SystemExit(f"lookup: {root / 'CURRENT'} names no version; set POBR_DATA_VERSION")
+    directory = root / resolved
     if not directory.is_dir():
         raise SystemExit(f"lookup: no data directory {directory}")
     return directory

@@ -50,13 +50,13 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 
 `mise.toml` 与 GitHub Actions 中的 Python 开发任务直接调用 `python3 -m devtools ...`；
 旧的 `devs/scripts/` 重复入口与独立 poe.ninja 包装脚本已收拢移除。
-`pipeline/diagnostics/diff_data.py` 保留为薄兼容入口；
 `devtools/dev.py` 实现 Cargo/shell 包装子命令；`diagnose`/`accuracy`/`snapshot`/`mod-audit` 的
 实现位于独立的离线工具 crate `tools/pobr-parity`，本包只转发参数并透传退出码。
 
 ## 布局与工作树绑定
 
-- `pobcode.py`：PoB2 构筑码解码与 XML 元数据提取（供 `ninja_api.py`、`ascendancy.py`、`ingest.py` 共用）。
+- `common.py`：跨脚本公共工具（活动数据版本、缓存根目录、`pobr-parity` 路径与构建、语料构筑目录发现、原子 JSON 写入与 PoB2 参考配置读取）。
+- `pobcode.py`：PoB2 构筑码编解码与 XML 元数据提取（供 `ninja_api.py`、`ascendancy.py`、`ingest.py`、`compare_build.py`、`skill_sweep.py` 共用）。
 - `ninja_api.py`：poe.ninja PoE2 公开索引 wire format（protobuf 字段读取、索引行、类字典）与通用采集原语。
 - `benchmarks.py` / `ascendancy.py`：`benchmarks`（性能基准语料）与 `ascendancy`（按升华取样的参考构筑）两种采集流程。
 - `ingest.py` 将原始 character JSON 转换为本地构筑。默认写入 `.cache/ninja-ingest/builds`。

@@ -74,9 +74,6 @@ def classify(files):
         elif name.startswith(("devs/scripts/", "devs/ci/", "devtools/")) or name == "pyproject.toml":
             plan["scripts"] = True
         elif name.startswith("web/"):
-            # Only known documentation is inert; text/Markdown fixtures can be inputs.
-            if name in {"web/README.md", "web/README.zh-CN.md"}:
-                continue
             plan["web"] = True
             if wasm_schema_input(name):
                 plan["rust"] = True

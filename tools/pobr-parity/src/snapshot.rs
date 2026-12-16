@@ -19,6 +19,7 @@ use pobr_gamedata::GameData;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::accuracy::builds_in;
 use crate::corpus::CURRENT_BUILDS;
 use crate::diagnose::repo_root;
 
@@ -659,22 +660,7 @@ fn capture_with_refs(
     let mut builds = BTreeMap::new();
     let mut build_refs = BTreeMap::new();
     for corpus in CORPORA {
-        let mut dirs: Vec<_> = std::fs::read_dir(repo.join(corpus))
-            .map_err(|e| format!("read {corpus}: {e}"))?
-            .map(|entry| {
-                entry
-                    .map_err(|e| format!("read corpus entry: {e}"))
-                    .map(|e| e.path())
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|path| path.join("code.txt").is_file())
-            .collect();
-        dirs.sort();
-        if dirs.is_empty() {
-            return Err(format!("empty snapshot corpus {corpus}"));
-        }
-        for dir in dirs {
+        for dir in builds_in(&repo.join(corpus))? {
             let name = format!("{corpus}/{}", dir.file_name().unwrap().to_str().unwrap());
             let code = std::fs::read_to_string(dir.join("code.txt"))
                 .map_err(|e| format!("read {name}/code.txt: {e}"))?;

@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import stat
 import subprocess
@@ -290,18 +291,10 @@ class ReleaseDiscoveryTests(unittest.TestCase):
 
 
 class V3LockZipAndAcquisitionTests(unittest.TestCase):
-    def test_zip_safety_and_fresh_unpack(self):
+    def test_zip_safety(self):
         good = make_zip_bytes({"a/b.json": b'{"ok":true}\n'})
         info = v3_lock.inspect_zip_safe(good)
         self.assertEqual(info["entries"], 1)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp) / "unpacked"
-            v3_lock.safe_unpack_zip(good, dest)
-            self.assertEqual((dest / "a/b.json").read_bytes(), b'{"ok":true}\n')
-            # Refuses existing directory
-            with self.assertRaisesRegex(ValueError, "Fresh unpack directory"):
-                v3_lock.safe_unpack_zip(good, dest)
 
         # Duplicate ZIP entry rejected
         buf = io.BytesIO()
@@ -337,14 +330,7 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ZIP expanded size exceeds limit"):
             v3_lock.inspect_zip_safe(oversized)
 
-        # 2. safe_unpack_zip rejects a spoofed small file_size deflate bomb without exhausting memory.
-        bomb = make_zip_bytes({"bomb.json": b"Z" * (256 * 1024)})
-        spoofed_bomb = spoof_zip_file_sizes(bomb, {"bomb.json": 16})
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(ValueError, "exceeds size limit|Invalid ZIP member"):
-                v3_lock.safe_unpack_zip(spoofed_bomb, Path(tmp) / "out")
-
-        # 3. require_owner_targets rejects oversized and spoofed-file_size manifest.json archives.
+        # 2. require_owner_targets rejects oversized and spoofed-file_size manifest.json archives.
         lock = sample_formal_lock()
         huge_manifest = make_zip_bytes({"manifest.json": b" " * (v3_lock.imports.MAX_METADATA + 1024)})
         valid_locale = make_zip_bytes({"manifest.json": b"{}"})
@@ -669,6 +655,48 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
         self.assertIn("--owned-config-options", full)
         self.assertIn("--config-relevance-out", full)
         self.assertNotIn("--strict", full)
+
+    def test_github_release_page_reads_gh_token_and_github_token(self):
+        captured = []
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, _limit):
+                return b'[{"tag_name": "facts/1.0-1"}]'
+
+        def fake_urlopen(request, timeout=None):
+            captured.append(dict(request.header_items()))
+            return FakeResponse()
+
+        base_env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        with mock_patch.object(v3_lock, "urlopen", side_effect=fake_urlopen):
+            with mock_patch.dict(os.environ, base_env, clear=True):
+                result = v3_lock.github_release_page("ackness/repoe", 1)
+                self.assertEqual(result, [{"tag_name": "facts/1.0-1"}])
+            with mock_patch.dict(os.environ, {**base_env, "GITHUB_TOKEN": "ghs_fallback"}, clear=True):
+                v3_lock.github_release_page("ackness/repoe", 1)
+            with mock_patch.dict(
+                os.environ,
+                {**base_env, "GH_TOKEN": "ghp_primary", "GITHUB_TOKEN": "ghs_fallback"},
+                clear=True,
+            ):
+                v3_lock.github_release_page("ackness/repoe", 1)
+            with mock_patch.dict(
+                os.environ,
+                {**base_env, "GH_TOKEN": "   ", "GITHUB_TOKEN": "  ghs_trimmed  "},
+                clear=True,
+            ):
+                v3_lock.github_release_page("ackness/repoe", 1)
+
+        self.assertNotIn("Authorization", captured[0])
+        self.assertEqual(captured[1].get("Authorization"), "Bearer ghs_fallback")
+        self.assertEqual(captured[2].get("Authorization"), "Bearer ghp_primary")
+        self.assertEqual(captured[3].get("Authorization"), "Bearer ghs_trimmed")
 
 
 if __name__ == "__main__":
