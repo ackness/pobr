@@ -8,15 +8,64 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::passive_tree::render::Renderer;
-use super::stat_set_codec::read_json;
+use super::stat_set_codec::{Pinned, read_json};
 use crate::facts::reader::{self, VerifiedFacts};
 use crate::raw_source::sha256_hex;
 
 mod lookups;
 
-pub(super) const TABLES: [&str; 1] = ["Stats"];
+pub(crate) const TABLES: [&str; 1] = ["Stats"];
 const GLOBAL: &str = "Data/StatDescriptions/stat_descriptions.csd";
 const SCOPE: &str = "stat_descriptions";
+
+pub(crate) struct VerifiedDescriptions {
+    pub(super) csd: Pinned,
+    pub(super) manifest: Pinned,
+    pub(super) descriptions_sha256: String,
+    pub(super) descriptions_manifest_sha256: String,
+}
+
+impl VerifiedDescriptions {
+    pub(crate) fn csd_document(&self) -> &Value {
+        &self.csd.document
+    }
+
+    pub(crate) fn descriptions_sha256(&self) -> &str {
+        &self.descriptions_sha256
+    }
+
+    pub(crate) fn descriptions_manifest_sha256(&self) -> &str {
+        &self.descriptions_manifest_sha256
+    }
+}
+
+pub(crate) fn load_descriptions(
+    input: &VerifiedFacts,
+    descriptions: &Path,
+) -> Result<VerifiedDescriptions, String> {
+    let csd = read_json(descriptions, "descriptions")?;
+    let manifest = read_json(
+        &descriptions.with_file_name("manifest.json"),
+        "description manifest",
+    )?;
+    let descriptions_sha256 = sha256_hex(&csd.bytes);
+    let descriptions_manifest_sha256 = sha256_hex(&manifest.bytes);
+    if csd.document["format"] != "repoe-native-description-branches/v1"
+        || manifest.document["format"] != "repoe-native-descriptions/v1"
+        || manifest.document["files"]["descriptions.json"]["sha256"] != descriptions_sha256
+        || manifest.document["files"]["descriptions.json"]["bytes"] != csd.bytes.len()
+        || manifest.document["source_identity"]["game_patch"]
+            != input.manifest["source_identity"]["game_patch"]
+    {
+        return Err("description source identity mismatch".into());
+    }
+    Ok(VerifiedDescriptions {
+        csd,
+        manifest,
+        descriptions_sha256,
+        descriptions_manifest_sha256,
+    })
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,7 +104,7 @@ pub(super) struct Converted {
 pub(super) fn convert(
     input: &VerifiedFacts,
     args: &super::CodecArgs,
-    descriptions: &Path,
+    loaded: &VerifiedDescriptions,
     supplement: Option<&reader::selected::Input>,
 ) -> Result<Converted, String> {
     let policy_input = read_json(&args.policy, "description policy")?;
@@ -67,22 +116,10 @@ pub(super) fn convert(
         return Err("description policy identity mismatch".into());
     }
     let legacy = read_json(&args.source, "legacy descriptions")?;
-    let csd = read_json(descriptions, "descriptions")?;
-    let manifest = read_json(
-        &descriptions.with_file_name("manifest.json"),
-        "description manifest",
-    )?;
-    let descriptions_sha256 = sha256_hex(&csd.bytes);
-    let descriptions_manifest_sha256 = sha256_hex(&manifest.bytes);
-    if csd.document["format"] != "repoe-native-description-branches/v1"
-        || manifest.document["format"] != "repoe-native-descriptions/v1"
-        || manifest.document["files"]["descriptions.json"]["sha256"] != descriptions_sha256
-        || manifest.document["files"]["descriptions.json"]["bytes"] != csd.bytes.len()
-        || manifest.document["source_identity"]["game_patch"]
-            != input.manifest["source_identity"]["game_patch"]
-    {
-        return Err("description source identity mismatch".into());
-    }
+    let csd = &loaded.csd;
+    let manifest = &loaded.manifest;
+    let descriptions_sha256 = &loaded.descriptions_sha256;
+    let descriptions_manifest_sha256 = &loaded.descriptions_manifest_sha256;
     let lookup_manifest_sha256 = supplement.map(|extra| sha256_hex(&extra.manifest_bytes));
     let lookup_source = supplement.map(lookups::read).transpose()?;
     let empty = BTreeMap::new();
@@ -131,7 +168,7 @@ pub(super) fn convert(
     let mut sidecars = BTreeMap::from([
         ("description-policy.json".into(), policy_input.bytes),
         ("legacy-stat-descriptions.json".into(), legacy.bytes),
-        ("description-manifest.json".into(), manifest.bytes),
+        ("description-manifest.json".into(), manifest.bytes.clone()),
     ]);
     if let Some(extra) = supplement {
         sidecars.insert("lookup-manifest.json".into(), extra.manifest_bytes.clone());
@@ -146,8 +183,8 @@ pub(super) fn convert(
         protected_parents: vec![
             policy_input.parent,
             legacy.parent,
-            csd.parent,
-            manifest.parent,
+            csd.parent.clone(),
+            manifest.parent.clone(),
         ],
         receipt,
     })

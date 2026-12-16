@@ -18,9 +18,8 @@ use crate::projections;
 use crate::raw_source::sha256_hex;
 use crate::special_derived;
 
-const COMPAT_SEED_FROZEN: [&str; 5] = [
+const COMPAT_SEED_FROZEN: [&str; 4] = [
     "generated/special_vendor.json",
-    "overlay/mod_scalability.json",
     "overlay/trade_catalog.json",
     "overlay/trigger_configs.json",
     "overlay/uniques.json",
@@ -132,7 +131,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         };
         insert_unique(&mut snapshot, format!("overlay/{name}"), bytes)?;
     }
-    // 2. Copy the 5 frozen compatibility files from `--compat-seed`.
+    // 2. Copy the 4 remaining frozen compatibility files from `--compat-seed`.
     for rel in COMPAT_SEED_FROZEN {
         let bytes = read_regular(&legacy_data_dir.join(rel))?;
         // The historical generator command includes a private build-machine path.
@@ -432,7 +431,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
     }
 
-    // Stat descriptions uses item-descriptions/descriptions.json.
+    // Stat descriptions and mod scalability both use item-descriptions/descriptions.json.
     {
         let item_descriptions = resolve_required_path(
             args.item_descriptions.as_deref(),
@@ -444,6 +443,8 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             ],
             "item-descriptions/descriptions.json",
         )?;
+        let loaded_descriptions =
+            ordinary_facts::load_item_descriptions(&facts, &item_descriptions)?;
         let sd_supp = open_supplement(
             &mut facts,
             facts_root.path(),
@@ -461,9 +462,16 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                     legacy_data_dir.join("overlay/stat_descriptions.json"),
                     policies.join("stat-descriptions.json"),
                 )?,
-                &item_descriptions,
+                &loaded_descriptions,
                 Some(&sd_supp),
             )?,
+        )?;
+        let mod_scalability_bytes =
+            projections::mod_scalability::project(&mut facts, &loaded_descriptions)?;
+        insert_unique(
+            &mut snapshot,
+            "overlay/mod_scalability.json".into(),
+            mod_scalability_bytes,
         )?;
         jewel_tables::collect(sd_supp, jewel_tables::AFFINITY_TABLES, &mut jewel_tables);
     }
