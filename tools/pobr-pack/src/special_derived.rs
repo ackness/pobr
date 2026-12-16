@@ -109,7 +109,7 @@ pub(crate) fn project(tree_bytes: &[u8]) -> Result<Vec<u8>, String> {
                 value: name.to_string(),
             }],
             verified: false,
-            batch: "S0",
+            batch: "S2",
             source_note: format!("passive_tree keystone「{name}」（C-1 派生）"),
         })
         .collect();

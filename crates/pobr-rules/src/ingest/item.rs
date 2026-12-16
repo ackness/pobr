@@ -339,11 +339,7 @@ pub fn ingest_flask_charm_with_ctx(slot_name: &str, item: &Item, ctx: ParseCtx<'
         // WeGame can render local_max_charges_+% with the same word as
         // character charges. Keep this fallback inside the charm slot.
         if matches!(classify_utility_item(item), UtilityItemKind::Charm)
-            && let Some(percent) = text
-                .strip_prefix("能量球上限提高")
-                .map(str::trim_start)
-                .and_then(|s| s.strip_suffix('%'))
-                .and_then(|s| s.parse::<u32>().ok())
+            && let Some(percent) = parse_wegame_charm_max_charges_inc(text)
         {
             let name = pobr_calc::calc::utility::local_name(slot_name, "FlaskCharges");
             ingest.modifiers.push(
@@ -417,4 +413,62 @@ pub fn ingest_flask_charm_with_ctx(slot_name: &str, item: &Item, ctx: ParseCtx<'
         .with_origin(ModifierSource::new(source_id).with_slot(slot_key)),
     );
     ingest
+}
+
+fn parse_wegame_charm_max_charges_inc(text: &str) -> Option<u32> {
+    let cleaned = pobr_item::calculation::strip_pob_annotations(text);
+    cleaned
+        .trim()
+        .strip_prefix("能量球上限提高")?
+        .trim_start()
+        .strip_suffix('%')?
+        .trim_end()
+        .parse::<u32>()
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wegame_charm_max_charges_trims_and_strips_annotations() {
+        for raw in [
+            "能量球上限提高 25%",
+            "  能量球上限提高25%  ",
+            "{fractured}能量球上限提高 25% (augmented)",
+            "{crafted}能量球上限提高 25(20-30)% [crafted]",
+        ] {
+            assert_eq!(parse_wegame_charm_max_charges_inc(raw), Some(25), "{raw}");
+        }
+        assert_eq!(parse_wegame_charm_max_charges_inc("能量球上限提高"), None);
+        assert_eq!(
+            parse_wegame_charm_max_charges_inc("25% increased Maximum Charges"),
+            None
+        );
+
+        let charm = Item {
+            base: "Thawing Charm".into(),
+            rarity: ItemRarity::Magic,
+            quality: 0,
+            corrupted: false,
+            implicit_texts: Vec::new(),
+            modifier_texts: vec!["  {fractured}能量球上限提高 30% (augmented)  ".into()],
+            enchant_texts: Vec::new(),
+            rolled_defence: Default::default(),
+            socketed: Vec::new(),
+            parsed_stats: Vec::new(),
+            mod_line_meta: Vec::new(),
+        };
+        let ingest = ingest_flask_charm_with_ctx("Charm 1", &charm, ParseCtx::none());
+        assert!(ingest.unsupported.is_empty(), "{:?}", ingest.unsupported);
+        let expected_name = pobr_calc::calc::utility::local_name("Charm 1", "FlaskCharges");
+        let charge_mod = ingest
+            .modifiers
+            .iter()
+            .find(|m| m.name.as_str() == expected_name)
+            .expect("local FlaskCharges INC modifier");
+        assert_eq!(charge_mod.mod_type, ModType::Inc);
+        assert_eq!(charge_mod.value.as_number(), Some(30.0));
+    }
 }
