@@ -37,22 +37,20 @@ pub fn item_local_defences_from_base(
     let rolled = &item.rolled_defence;
     // Per-level modifiers can give an item defences even without a known base
     // or a displayed value (e.g. Pain Caress, Fists of Stone).
-    let per_level = item_per_level_defence(item);
-    let per_level_at_level = item_per_level_defence_at_level(item, level);
-    let has_per_level = per_level.iter().any(|&v| v > 0.0);
-    if base_default.is_none()
-        && rolled.armour.is_none()
-        && rolled.evasion.is_none()
-        && rolled.energy_shield.is_none()
-        && !has_per_level
-    {
-        return None;
-    }
-    let quality_pct = f64::from(item.quality);
+    let mut per_level_rate = [0.0; 3];
+    let mut per_level_at_level = [0.0; 3];
     let mut local_pct = [0.0; 3];
     let mut local_flat = [0.0; 3];
     for text in weapon_mod_texts(item) {
         let clean = clean_item_text(text);
+        if let Some((per, step)) = parse_has_per_level_defence_step(&clean) {
+            let denom = f64::from(step);
+            let steps = f64::from(level / step);
+            for i in 0..3 {
+                per_level_rate[i] += per[i] / denom;
+                per_level_at_level[i] += per[i] * steps;
+            }
+        }
         if let Some(inc) = parse_local_defence_inc(&clean) {
             for i in 0..3 {
                 local_pct[i] += inc[i];
@@ -64,6 +62,16 @@ pub fn item_local_defences_from_base(
             }
         }
     }
+    let has_per_level = per_level_rate.iter().any(|&v| v > 0.0);
+    if base_default.is_none()
+        && rolled.armour.is_none()
+        && rolled.evasion.is_none()
+        && rolled.energy_shield.is_none()
+        && !has_per_level
+    {
+        return None;
+    }
+    let quality_pct = f64::from(item.quality);
     let entries = [
         (rolled.armour, base_default.map(|a| a.armour)),
         (rolled.evasion, base_default.map(|a| a.evasion)),

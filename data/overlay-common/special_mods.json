@@ -6993,15 +6993,16 @@
     },
     {
       "id": "corpse_consumption_chance",
-      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to not destroy corpses when consuming corpses$",
+      "pattern": "^(?:\\d+(?:\\.\\d+)?)% chance to not destroy corpses when consuming (?:corpses|them)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
-      "game_source": "Corpse consumption (passive)",
+      "game_source": "Corpse consumption passives (passive_tree.json)",
       "exporter": "absent",
       "source_note": "Corpses are not supplied or consumed in the calculation.",
       "examples": [
-        "15% chance to not destroy Corpses when Consuming Corpses"
+        "15% chance to not destroy Corpses when Consuming Corpses",
+        "15% chance to not destroy Corpses when Consuming them"
       ]
     },
     {
@@ -9857,49 +9858,28 @@
       "source_note": "ModParser.lua:2788（探针求值自动转写；样本：No Rage effect）"
     },
     {
-      "id": "of_armour_also_applies_to_cold_damage",
-      "pattern": "\\+?(\\d+)% of armour also applies to (cold) damage",
+      "id": "of_armour_also_applies_to_elemental_type_damage",
+      "pattern": "\\+?(\\d+)% of armour also applies to (cold|fire|lightning) damage",
       "vendor_pattern": "%+?(%d+)%% of armour also applies to (%a+) damage",
       "mods": [
         {
-          "name": "ArmourAppliesToColdDamageTaken",
+          "name": {
+            "enum": 2
+          },
           "type": "BASE",
           "value": "$1"
         }
       ],
-      "verified": false,
-      "batch": "S2",
-      "source_note": "ModParser.lua:2543（探针求值自动转写；样本：+15% of Armour also applies to Cold Damage）"
-    },
-    {
-      "id": "of_armour_also_applies_to_fire_damage",
-      "pattern": "\\+?(\\d+)% of armour also applies to (fire) damage",
-      "vendor_pattern": "%+?(%d+)%% of armour also applies to (%a+) damage",
-      "mods": [
-        {
-          "name": "ArmourAppliesToFireDamageTaken",
-          "type": "BASE",
-          "value": "$1"
+      "enums": {
+        "2": {
+          "cold": "ArmourAppliesToColdDamageTaken",
+          "fire": "ArmourAppliesToFireDamageTaken",
+          "lightning": "ArmourAppliesToLightningDamageTaken"
         }
-      ],
+      },
       "verified": false,
       "batch": "S2",
-      "source_note": "ModParser.lua:2543（探针求值自动转写；样本：+15% of Armour also applies to Fire Damage）"
-    },
-    {
-      "id": "of_armour_also_applies_to_lightning_damage",
-      "pattern": "\\+?(\\d+)% of armour also applies to (lightning) damage",
-      "vendor_pattern": "%+?(%d+)%% of armour also applies to (%a+) damage",
-      "mods": [
-        {
-          "name": "ArmourAppliesToLightningDamageTaken",
-          "type": "BASE",
-          "value": "$1"
-        }
-      ],
-      "verified": false,
-      "batch": "S2",
-      "source_note": "ModParser.lua:2543（探针求值自动转写；样本：+15% of Armour also applies to Lightning Damage）"
+      "source_note": "ModParser.lua:2543（探针求值自动转写；样本：+15% of Armour also applies to Cold/Fire/Lightning Damage）"
     },
     {
       "id": "of_damage_taken_bypasses_energy_shield",
@@ -12559,8 +12539,8 @@
       "source_note": "Game stat global_gem_attribute_requirements_+%; applied to the corresponding requirement source."
     },
     {
-      "id": "local_requirements_to_strength",
-      "pattern": "convert (\\d+)% of requirements to strength",
+      "id": "local_requirements_to_attribute",
+      "pattern": "convert (\\d+)% of requirements to (strength|dexterity|intelligence)",
       "mods": [
         {
           "name": "AttributeRequirementsConverted",
@@ -12568,58 +12548,25 @@
           "value": true
         },
         {
-          "name": "AttributeRequirementsConvertedToStrength",
+          "name": {
+            "enum": 2
+          },
           "type": "BASE",
           "value": {
             "ref": "$1"
           }
         }
       ],
-      "verified": false,
-      "batch": "S2",
-      "source_note": "Game stat local_requirements_%_to_convert_to_strength; conversion applies only to this item."
-    },
-    {
-      "id": "local_requirements_to_dexterity",
-      "pattern": "convert (\\d+)% of requirements to dexterity",
-      "mods": [
-        {
-          "name": "AttributeRequirementsConverted",
-          "type": "FLAG",
-          "value": true
-        },
-        {
-          "name": "AttributeRequirementsConvertedToDexterity",
-          "type": "BASE",
-          "value": {
-            "ref": "$1"
-          }
+      "enums": {
+        "2": {
+          "strength": "AttributeRequirementsConvertedToStrength",
+          "dexterity": "AttributeRequirementsConvertedToDexterity",
+          "intelligence": "AttributeRequirementsConvertedToIntelligence"
         }
-      ],
+      },
       "verified": false,
       "batch": "S2",
-      "source_note": "Game stat local_requirements_%_to_convert_to_dexterity; conversion applies only to this item."
-    },
-    {
-      "id": "local_requirements_to_intelligence",
-      "pattern": "convert (\\d+)% of requirements to intelligence",
-      "mods": [
-        {
-          "name": "AttributeRequirementsConverted",
-          "type": "FLAG",
-          "value": true
-        },
-        {
-          "name": "AttributeRequirementsConvertedToIntelligence",
-          "type": "BASE",
-          "value": {
-            "ref": "$1"
-          }
-        }
-      ],
-      "verified": false,
-      "batch": "S2",
-      "source_note": "Game stat local_requirements_%_to_convert_to_intelligence; conversion applies only to this item."
+      "source_note": "Game stats local_requirements_%_to_convert_to_{strength,dexterity,intelligence}; conversion applies only to this item."
     },
     {
       "id": "parry_damage",
@@ -12905,11 +12852,13 @@
       ]
     },
     {
-      "id": "body_armour_grants_fire_resistance",
-      "pattern": "body armour grants \\+(\\d+)% to fire resistance",
+      "id": "body_armour_grants_elemental_type_resistance",
+      "pattern": "body armour grants \\+(\\d+)% to (fire|cold|lightning) resistance",
       "mods": [
         {
-          "name": "FireResist",
+          "name": {
+            "enum": 2
+          },
           "type": "BASE",
           "value": "$1",
           "tags": [
@@ -12920,56 +12869,19 @@
           ]
         }
       ],
-      "verified": false,
-      "batch": "S2",
-      "source_note": "Game stat body_armour_grants_x_base_fire_damage_resistance_%. Output regressions: skills::unique_lines_3.",
-      "examples": [
-        "Body Armour grants +75% to Fire Resistance"
-      ]
-    },
-    {
-      "id": "body_armour_grants_cold_resistance",
-      "pattern": "body armour grants \\+(\\d+)% to cold resistance",
-      "mods": [
-        {
-          "name": "ColdResist",
-          "type": "BASE",
-          "value": "$1",
-          "tags": [
-            {
-              "type": "Condition",
-              "var": "NormalBodyArmourEquipped"
-            }
-          ]
+      "enums": {
+        "2": {
+          "fire": "FireResist",
+          "cold": "ColdResist",
+          "lightning": "LightningResist"
         }
-      ],
+      },
       "verified": false,
       "batch": "S2",
-      "source_note": "Game stat body_armour_grants_x_base_cold_damage_resistance_%. Output regressions: skills::unique_lines_3.",
+      "source_note": "Game stats body_armour_grants_x_base_{fire,cold,lightning}_damage_resistance_%. Output regressions: skills::unique_lines_3.",
       "examples": [
-        "Body Armour grants +75% to Cold Resistance"
-      ]
-    },
-    {
-      "id": "body_armour_grants_lightning_resistance",
-      "pattern": "body armour grants \\+(\\d+)% to lightning resistance",
-      "mods": [
-        {
-          "name": "LightningResist",
-          "type": "BASE",
-          "value": "$1",
-          "tags": [
-            {
-              "type": "Condition",
-              "var": "NormalBodyArmourEquipped"
-            }
-          ]
-        }
-      ],
-      "verified": false,
-      "batch": "S2",
-      "source_note": "Game stat body_armour_grants_x_base_lightning_damage_resistance_%. Output regressions: skills::unique_lines_3.",
-      "examples": [
+        "Body Armour grants +75% to Fire Resistance",
+        "Body Armour grants +75% to Cold Resistance",
         "Body Armour grants +75% to Lightning Resistance"
       ]
     },
@@ -16448,11 +16360,13 @@
       ]
     },
     {
-      "id": "attacks_added_fire_damage_from_max_life",
-      "pattern": "^attacks have added fire damage equal to (\\d+(?:\\.\\d+)?)% of maximum life$",
+      "id": "attacks_added_damage_from_max_life",
+      "pattern": "^attacks have added ((fire|cold|lightning|chaos)) damage equal to (\\d+(?:\\.\\d+)?)% of maximum life$",
       "mods": [
         {
-          "name": "FireDamageMin",
+          "name": {
+            "enum": 1
+          },
           "type": "BASE",
           "value": 1,
           "flags": [
@@ -16462,12 +16376,14 @@
             {
               "type": "PercentStat",
               "stat": "Life",
-              "percent": "$1"
+              "percent": "$3"
             }
           ]
         },
         {
-          "name": "FireDamageMax",
+          "name": {
+            "enum": 2
+          },
           "type": "BASE",
           "value": 1,
           "flags": [
@@ -16477,149 +16393,34 @@
             {
               "type": "PercentStat",
               "stat": "Life",
-              "percent": "$1"
+              "percent": "$3"
             }
           ]
         }
       ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
-      "source_note": "Adds flat Fire Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life), matching Bursting Decay's Physical life-scaling model.",
-      "examples": [
-        "Attacks have added Fire damage equal to 3% of maximum Life"
-      ]
-    },
-    {
-      "id": "attacks_added_cold_damage_from_max_life",
-      "pattern": "^attacks have added cold damage equal to (\\d+(?:\\.\\d+)?)% of maximum life$",
-      "mods": [
-        {
-          "name": "ColdDamageMin",
-          "type": "BASE",
-          "value": 1,
-          "flags": [
-            "Attack"
-          ],
-          "tags": [
-            {
-              "type": "PercentStat",
-              "stat": "Life",
-              "percent": "$1"
-            }
-          ]
+      "enums": {
+        "1": {
+          "fire": "FireDamageMin",
+          "cold": "ColdDamageMin",
+          "lightning": "LightningDamageMin",
+          "chaos": "ChaosDamageMin"
         },
-        {
-          "name": "ColdDamageMax",
-          "type": "BASE",
-          "value": 1,
-          "flags": [
-            "Attack"
-          ],
-          "tags": [
-            {
-              "type": "PercentStat",
-              "stat": "Life",
-              "percent": "$1"
-            }
-          ]
+        "2": {
+          "fire": "FireDamageMax",
+          "cold": "ColdDamageMax",
+          "lightning": "LightningDamageMax",
+          "chaos": "ChaosDamageMax"
         }
-      ],
+      },
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
-      "source_note": "Adds flat Cold Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life).",
+      "source_note": "Adds flat Fire/Cold/Lightning/Chaos Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life), matching Bursting Decay's Physical life-scaling model.",
       "examples": [
-        "Attacks have added Cold damage equal to 3% of maximum Life"
-      ]
-    },
-    {
-      "id": "attacks_added_lightning_damage_from_max_life",
-      "pattern": "^attacks have added lightning damage equal to (\\d+(?:\\.\\d+)?)% of maximum life$",
-      "mods": [
-        {
-          "name": "LightningDamageMin",
-          "type": "BASE",
-          "value": 1,
-          "flags": [
-            "Attack"
-          ],
-          "tags": [
-            {
-              "type": "PercentStat",
-              "stat": "Life",
-              "percent": "$1"
-            }
-          ]
-        },
-        {
-          "name": "LightningDamageMax",
-          "type": "BASE",
-          "value": 1,
-          "flags": [
-            "Attack"
-          ],
-          "tags": [
-            {
-              "type": "PercentStat",
-              "stat": "Life",
-              "percent": "$1"
-            }
-          ]
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
-      "source_note": "Adds flat Lightning Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life).",
-      "examples": [
-        "Attacks have added Lightning damage equal to 3% of maximum Life"
-      ]
-    },
-    {
-      "id": "attacks_added_chaos_damage_from_max_life",
-      "pattern": "^attacks have added chaos damage equal to (\\d+(?:\\.\\d+)?)% of maximum life$",
-      "mods": [
-        {
-          "name": "ChaosDamageMin",
-          "type": "BASE",
-          "value": 1,
-          "flags": [
-            "Attack"
-          ],
-          "tags": [
-            {
-              "type": "PercentStat",
-              "stat": "Life",
-              "percent": "$1"
-            }
-          ]
-        },
-        {
-          "name": "ChaosDamageMax",
-          "type": "BASE",
-          "value": 1,
-          "flags": [
-            "Attack"
-          ],
-          "tags": [
-            {
-              "type": "PercentStat",
-              "stat": "Life",
-              "percent": "$1"
-            }
-          ]
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
-      "source_note": "Adds flat Chaos Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life).",
-      "examples": [
+        "Attacks have added Fire damage equal to 3% of maximum Life",
+        "Attacks have added Cold damage equal to 3% of maximum Life",
+        "Attacks have added Lightning damage equal to 3% of maximum Life",
         "Attacks have added Chaos damage equal to 3% of maximum Life"
       ]
     },
@@ -16729,11 +16530,13 @@
       ]
     },
     {
-      "id": "every_rage_added_physical_damage_to_melee_attacks",
-      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added physical damage to melee attacks$",
+      "id": "every_rage_added_damage_to_melee_attacks",
+      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added ((physical|fire|cold|lightning|chaos)) damage to melee attacks$",
       "mods": [
         {
-          "name": "PhysicalDamageMin",
+          "name": {
+            "enum": 3
+          },
           "type": "BASE",
           "value": "$1",
           "flags": [
@@ -16748,7 +16551,9 @@
           ]
         },
         {
-          "name": "PhysicalDamageMax",
+          "name": {
+            "enum": 4
+          },
           "type": "BASE",
           "value": "$2",
           "flags": [
@@ -16763,188 +16568,32 @@
           ]
         }
       ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "PoE2DB 1.0 preview unique (Every Rage also grants 2 to 3 Added Physical Damage to Melee Attacks)",
-      "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
-      "examples": [
-        "Every Rage also grants 2 to 3 Added Physical Damage to Melee Attacks"
-      ]
-    },
-    {
-      "id": "every_rage_added_fire_damage_to_melee_attacks",
-      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added fire damage to melee attacks$",
-      "mods": [
-        {
-          "name": "FireDamageMin",
-          "type": "BASE",
-          "value": "$1",
-          "flags": [
-            "Attack",
-            "Melee"
-          ],
-          "tags": [
-            {
-              "type": "Multiplier",
-              "var": "RageEffect"
-            }
-          ]
+      "enums": {
+        "3": {
+          "physical": "PhysicalDamageMin",
+          "fire": "FireDamageMin",
+          "cold": "ColdDamageMin",
+          "lightning": "LightningDamageMin",
+          "chaos": "ChaosDamageMin"
         },
-        {
-          "name": "FireDamageMax",
-          "type": "BASE",
-          "value": "$2",
-          "flags": [
-            "Attack",
-            "Melee"
-          ],
-          "tags": [
-            {
-              "type": "Multiplier",
-              "var": "RageEffect"
-            }
-          ]
+        "4": {
+          "physical": "PhysicalDamageMax",
+          "fire": "FireDamageMax",
+          "cold": "ColdDamageMax",
+          "lightning": "LightningDamageMax",
+          "chaos": "ChaosDamageMax"
         }
-      ],
+      },
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
+      "game_source": "PoE2DB 1.0 preview unique (Every Rage also grants 2 to 3 Added Physical Damage to Melee Attacks) and elemental/chaos variants",
       "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
       "examples": [
-        "Every Rage also grants 2 to 3 Added Fire Damage to Melee Attacks"
-      ]
-    },
-    {
-      "id": "every_rage_added_cold_damage_to_melee_attacks",
-      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added cold damage to melee attacks$",
-      "mods": [
-        {
-          "name": "ColdDamageMin",
-          "type": "BASE",
-          "value": "$1",
-          "flags": [
-            "Attack",
-            "Melee"
-          ],
-          "tags": [
-            {
-              "type": "Multiplier",
-              "var": "RageEffect"
-            }
-          ]
-        },
-        {
-          "name": "ColdDamageMax",
-          "type": "BASE",
-          "value": "$2",
-          "flags": [
-            "Attack",
-            "Melee"
-          ],
-          "tags": [
-            {
-              "type": "Multiplier",
-              "var": "RageEffect"
-            }
-          ]
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
-      "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
-      "examples": [
-        "Every Rage also grants 2 to 3 Added Cold Damage to Melee Attacks"
-      ]
-    },
-    {
-      "id": "every_rage_added_lightning_damage_to_melee_attacks",
-      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added lightning damage to melee attacks$",
-      "mods": [
-        {
-          "name": "LightningDamageMin",
-          "type": "BASE",
-          "value": "$1",
-          "flags": [
-            "Attack",
-            "Melee"
-          ],
-          "tags": [
-            {
-              "type": "Multiplier",
-              "var": "RageEffect"
-            }
-          ]
-        },
-        {
-          "name": "LightningDamageMax",
-          "type": "BASE",
-          "value": "$2",
-          "flags": [
-            "Attack",
-            "Melee"
-          ],
-          "tags": [
-            {
-              "type": "Multiplier",
-              "var": "RageEffect"
-            }
-          ]
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
-      "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
-      "examples": [
-        "Every Rage also grants 2 to 3 Added Lightning Damage to Melee Attacks"
-      ]
-    },
-    {
-      "id": "every_rage_added_chaos_damage_to_melee_attacks",
-      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added chaos damage to melee attacks$",
-      "mods": [
-        {
-          "name": "ChaosDamageMin",
-          "type": "BASE",
-          "value": "$1",
-          "flags": [
-            "Attack",
-            "Melee"
-          ],
-          "tags": [
-            {
-              "type": "Multiplier",
-              "var": "RageEffect"
-            }
-          ]
-        },
-        {
-          "name": "ChaosDamageMax",
-          "type": "BASE",
-          "value": "$2",
-          "flags": [
-            "Attack",
-            "Melee"
-          ],
-          "tags": [
-            {
-              "type": "Multiplier",
-              "var": "RageEffect"
-            }
-          ]
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
-      "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
-      "examples": [
+        "Every Rage also grants 2 to 3 Added Physical Damage to Melee Attacks",
+        "Every Rage also grants 2 to 3 Added Fire Damage to Melee Attacks",
+        "Every Rage also grants 2 to 3 Added Cold Damage to Melee Attacks",
+        "Every Rage also grants 2 to 3 Added Lightning Damage to Melee Attacks",
         "Every Rage also grants 2 to 3 Added Chaos Damage to Melee Attacks"
       ]
     },
@@ -17126,40 +16775,30 @@
       ]
     },
     {
-      "id": "life_leech_recovers_based_on_your_cold_damage_as_well_as_physical",
-      "pattern": "^life leech recovers based on (?:your )?cold damage as well as physical damage$",
+      "id": "life_leech_recovers_based_on_your_cold_or_fire_damage_as_well_as_physical",
+      "pattern": "^life leech recovers based on (?:your )?(cold|fire) damage as well as physical damage$",
       "mods": [
         {
-          "name": "LifeLeechBasedOnColdDamage",
+          "name": {
+            "enum": 1
+          },
           "type": "FLAG",
           "value": true
         }
       ],
+      "enums": {
+        "1": {
+          "cold": "LifeLeechBasedOnColdDamage",
+          "fire": "LifeLeechBasedOnFireDamage"
+        }
+      },
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "PoE2DB 1.0 preview unique (Life Leech recovers based on your Cold damage as well as Physical damage)",
+      "game_source": "PoE2DB 1.0 preview unique (Life Leech recovers based on your Cold damage as well as Physical damage) and Fire variant",
       "source_note": "Symmetric with life_leech_recovers_based_on_your_lightning_damage_as_well_as_physical; consumed by calc::survivability leech source checks.",
       "examples": [
-        "Life Leech recovers based on your Cold damage as well as Physical damage"
-      ]
-    },
-    {
-      "id": "life_leech_recovers_based_on_your_fire_damage_as_well_as_physical",
-      "pattern": "^life leech recovers based on (?:your )?fire damage as well as physical damage$",
-      "mods": [
-        {
-          "name": "LifeLeechBasedOnFireDamage",
-          "type": "FLAG",
-          "value": true
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "PoE2DB 1.0 preview unique Fire variant",
-      "source_note": "Symmetric with Lightning/Cold Life Leech damage-type extension rules; consumed by calc::survivability.",
-      "examples": [
+        "Life Leech recovers based on your Cold damage as well as Physical damage",
         "Life Leech recovers based on your Fire damage as well as Physical damage"
       ]
     },
@@ -17182,59 +16821,32 @@
       ]
     },
     {
-      "id": "fire_damage_prevented_recouped_as_life",
-      "pattern": "^(\\d+(?:\\.\\d+)?)% of fire damage prevented recouped as life$",
+      "id": "elemental_type_damage_prevented_recouped_as_life",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of (fire|cold|lightning) damage prevented recouped as life$",
       "mods": [
         {
-          "name": "FireDamagePreventedLifeRecoup",
+          "name": {
+            "enum": 2
+          },
           "type": "BASE",
           "value": "$1"
         }
       ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "PoE2DB 1.0 preview unique (10% of Fire Damage prevented Recouped as Life)",
-      "source_note": "Consumed by calc::ehp mitigated hit accumulation and calc::survivability::life_recoup_terms.",
-      "examples": [
-        "10% of Fire Damage prevented Recouped as Life"
-      ]
-    },
-    {
-      "id": "cold_damage_prevented_recouped_as_life",
-      "pattern": "^(\\d+(?:\\.\\d+)?)% of cold damage prevented recouped as life$",
-      "mods": [
-        {
-          "name": "ColdDamagePreventedLifeRecoup",
-          "type": "BASE",
-          "value": "$1"
+      "enums": {
+        "2": {
+          "fire": "FireDamagePreventedLifeRecoup",
+          "cold": "ColdDamagePreventedLifeRecoup",
+          "lightning": "LightningDamagePreventedLifeRecoup"
         }
-      ],
+      },
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "Symmetric Cold variant of prevented elemental damage Life recoup",
+      "game_source": "PoE2DB 1.0 preview unique (10% of Fire Damage prevented Recouped as Life) and Cold/Lightning variants",
       "source_note": "Consumed by calc::ehp mitigated hit accumulation and calc::survivability::life_recoup_terms.",
       "examples": [
-        "10% of Cold Damage prevented Recouped as Life"
-      ]
-    },
-    {
-      "id": "lightning_damage_prevented_recouped_as_life",
-      "pattern": "^(\\d+(?:\\.\\d+)?)% of lightning damage prevented recouped as life$",
-      "mods": [
-        {
-          "name": "LightningDamagePreventedLifeRecoup",
-          "type": "BASE",
-          "value": "$1"
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "Symmetric Lightning variant of prevented elemental damage Life recoup",
-      "source_note": "Consumed by calc::ehp mitigated hit accumulation and calc::survivability::life_recoup_terms.",
-      "examples": [
+        "10% of Fire Damage prevented Recouped as Life",
+        "10% of Cold Damage prevented Recouped as Life",
         "10% of Lightning Damage prevented Recouped as Life"
       ]
     },
@@ -17287,87 +16899,45 @@
       ]
     },
     {
-      "id": "you_have_no_lightning_resistance",
-      "pattern": "^you have no lightning resistance$",
+      "id": "you_have_no_damage_type_resistance",
+      "pattern": "^you have no (lightning|fire|cold|chaos) resistance$",
       "mods": [
         {
-          "name": "LightningResist",
+          "name": {
+            "enum": 1
+          },
           "type": "OVERRIDE",
           "value": 0.0
         }
       ],
+      "enums": {
+        "1": {
+          "lightning": "LightningResist",
+          "fire": "FireResist",
+          "cold": "ColdResist",
+          "chaos": "ChaosResist"
+        }
+      },
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "PoE2DB 1.0 preview unique (You have no Lightning Resistance)",
+      "game_source": "PoE2DB 1.0 preview unique (You have no Lightning Resistance) and Fire/Cold/Chaos variants",
       "source_note": "Matches you_have_no_mana OVERRIDE 0 convention; consumed by offence::resolve_resistance and defence mitigation.",
       "examples": [
-        "You have no Lightning Resistance"
-      ]
-    },
-    {
-      "id": "you_have_no_fire_resistance",
-      "pattern": "^you have no fire resistance$",
-      "mods": [
-        {
-          "name": "FireResist",
-          "type": "OVERRIDE",
-          "value": 0.0
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "Symmetric Fire variant of zero-resistance override",
-      "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
-      "examples": [
-        "You have no Fire Resistance"
-      ]
-    },
-    {
-      "id": "you_have_no_cold_resistance",
-      "pattern": "^you have no cold resistance$",
-      "mods": [
-        {
-          "name": "ColdResist",
-          "type": "OVERRIDE",
-          "value": 0.0
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "Symmetric Cold variant of zero-resistance override",
-      "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
-      "examples": [
-        "You have no Cold Resistance"
-      ]
-    },
-    {
-      "id": "you_have_no_chaos_resistance",
-      "pattern": "^you have no chaos resistance$",
-      "mods": [
-        {
-          "name": "ChaosResist",
-          "type": "OVERRIDE",
-          "value": 0.0
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "Symmetric Chaos variant of zero-resistance override",
-      "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
-      "examples": [
+        "You have no Lightning Resistance",
+        "You have no Fire Resistance",
+        "You have no Cold Resistance",
         "You have no Chaos Resistance"
       ]
     },
     {
-      "id": "add_es_to_stun_threshold",
-      "pattern": "^add (\\d+(?:\\.\\d+)?)% of maximum energy shield to your stun threshold$",
+      "id": "add_es_to_threshold",
+      "pattern": "^add (\\d+(?:\\.\\d+)?)% of maximum energy shield to your (stun|ailment|freeze) threshold$",
       "mods": [
         {
-          "name": "StunThreshold",
+          "name": {
+            "enum": 2
+          },
           "type": "BASE",
           "value": 1,
           "tags": [
@@ -17379,68 +16949,22 @@
           ]
         }
       ],
+      "enums": {
+        "2": {
+          "stun": "StunThreshold",
+          "ailment": "AilmentThreshold",
+          "freeze": "FreezeThreshold"
+        }
+      },
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "passive_tree.json Add #% of maximum Energy Shield to your Stun Threshold",
-      "source_note": "1.0 wording replacement for Gain additional Stun Threshold equal to #% of maximum Energy Shield (feeds Indomitable Will conversion in calc::stun via PercentStat EnergyShield or Mana).",
+      "game_source": "passive_tree.json Add #% of maximum Energy Shield to your Stun/Ailment/Freeze Threshold",
+      "source_note": "1.0 wording replacement for Gain additional Stun/Ailment/Freeze Threshold equal to #% of maximum Energy Shield (Stun/Ailment feed Indomitable Will conversion via PercentStat EnergyShield or Mana).",
       "examples": [
         "Add 12% of maximum Energy Shield to your Stun Threshold",
-        "Add 30% of maximum Energy Shield to your Stun Threshold"
-      ]
-    },
-    {
-      "id": "add_es_to_ailment_threshold",
-      "pattern": "^add (\\d+(?:\\.\\d+)?)% of maximum energy shield to your ailment threshold$",
-      "mods": [
-        {
-          "name": "AilmentThreshold",
-          "type": "BASE",
-          "value": 1,
-          "tags": [
-            {
-              "type": "PercentStat",
-              "stat": "EnergyShield",
-              "percent": "$1"
-            }
-          ]
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "passive_tree.json Add #% of maximum Energy Shield to your Ailment Threshold",
-      "source_note": "1.0 wording replacement for Gain additional Ailment Threshold equal to #% of maximum Energy Shield.",
-      "examples": [
         "Add 12% of maximum Energy Shield to your Ailment Threshold",
-        "Add 30% of maximum Energy Shield to your Ailment Threshold"
-      ]
-    },
-    {
-      "id": "add_es_to_freeze_threshold",
-      "pattern": "^add (\\d+(?:\\.\\d+)?)% of maximum energy shield to your freeze threshold$",
-      "mods": [
-        {
-          "name": "FreezeThreshold",
-          "type": "BASE",
-          "value": 1,
-          "tags": [
-            {
-              "type": "PercentStat",
-              "stat": "EnergyShield",
-              "percent": "$1"
-            }
-          ]
-        }
-      ],
-      "batch": "S2",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "passive_tree.json Add #% of maximum Energy Shield to your Freeze Threshold",
-      "source_note": "1.0 wording replacement for Gain #% of maximum Energy Shield as additional Freeze Threshold.",
-      "examples": [
-        "Add 15% of maximum Energy Shield to your Freeze Threshold",
-        "Add 50% of maximum Energy Shield to your Freeze Threshold"
+        "Add 15% of maximum Energy Shield to your Freeze Threshold"
       ]
     },
     {
@@ -18382,19 +17906,6 @@
       "source_note": "Halves the Sprint movement bonus without halving ordinary movement speed.",
       "examples": [
         "Movement Speed bonus from Sprinting is halved"
-      ]
-    },
-    {
-      "id": "corpse_not_destroyed_on_consume",
-      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to not destroy corpses when consuming them$",
-      "mods": [],
-      "batch": "unmodelled",
-      "verified": false,
-      "exporter": "absent",
-      "game_source": "passive_tree.json corpse preservation passives",
-      "source_note": "Corpse consumption refund probability has no calc consumer.",
-      "examples": [
-        "15% chance to not destroy Corpses when Consuming them"
       ]
     },
     {

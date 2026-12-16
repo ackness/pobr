@@ -159,12 +159,6 @@ fn base(db: &ModDb, cfg: &CalcConfig, name: &str) -> f64 {
     db.sum_by_name(ModType::Base, cfg, &[name])
 }
 
-fn factor(db: &ModDb, cfg: &CalcConfig, name: &str) -> f64 {
-    let names = [name];
-    ((1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0) * db.more_by_name(cfg, &names))
-        .max(0.0)
-}
-
 /// Called after the final main-skill frequency (channel/trigger/reload) is known.
 pub(crate) fn fill_recovery(env: &mut Env, hit: &[(DamageType, f64)], crit: &[(DamageType, f64)]) {
     fill_regeneration(env);
@@ -179,7 +173,7 @@ fn fill_regeneration(env: &mut Env) {
     // base_rage_regeneration_rate_per_minute_% refers to maximum Rage,
     // not the player's currently selected number of Rage stacks.
     let maximum_rage = (cfg.constants.game().base_maximum_rage + base(db, cfg, "MaximumRage"))
-        * factor(db, cfg, "MaximumRage");
+        * db.factor_by_name(cfg, &["MaximumRage"]);
     let pools = [
         out.life,
         out.mana,
@@ -208,13 +202,13 @@ fn fill_regeneration(env: &mut Env) {
         let direct = if no_recovery {
             0.0
         } else {
-            base(db, cfg, mods.recovery) * factor(db, cfg, mods.recovery_rate)
+            base(db, cfg, mods.recovery) * db.factor_by_name(cfg, &[mods.recovery_rate])
                 + base(db, cfg, mods.overflow_recovery)
         };
         let drain = (base(db, cfg, mods.degen)
             + pools[i] * base(db, cfg, mods.degen_percent) / 100.0)
             .max(0.0)
-            * factor(db, cfg, mods.degen);
+            * db.factor_by_name(cfg, &[mods.degen]);
         recovery[i] = regeneration + direct - drain;
     }
     // "Mana Recovery from Regeneration is also applied to Runic Ward"
@@ -230,14 +224,14 @@ fn fill_regeneration(env: &mut Env) {
                 && db.flag(cfg, REGEN_RECOVERS[source][destination])
             {
                 recovery[destination] +=
-                    regen[source] * factor(db, cfg, destination_mods.recovery_rate);
+                    regen[source] * db.factor_by_name(cfg, &[destination_mods.recovery_rate]);
             }
         }
     }
     // Zealot's Oath: excess Life regeneration is applied to Energy Shield.
     if db.flag(cfg, "ZealotsOath") && recovery[0] > 0.0 {
         let transfer = (recovery[0]
-            - base(db, cfg, "LifeRecovery") * factor(db, cfg, "LifeRecoveryRate"))
+            - base(db, cfg, "LifeRecovery") * db.factor_by_name(cfg, &["LifeRecoveryRate"]))
         .max(0.0);
         if !db.flag(cfg, "CannotGainEnergyShield") {
             recovery[2] += transfer;
@@ -314,8 +308,8 @@ fn gain_for_hit(
     } else {
         (base(db, cfg, mods.instant_leech) / 100.0).clamp(0.0, 1.0)
     };
-    let recovery = factor(db, cfg, mods.recovery_rate);
-    let speed = factor(db, cfg, mods.leech_rate);
+    let recovery = db.factor_by_name(cfg, &[mods.recovery_rate]);
+    let speed = db.factor_by_name(cfg, &[mods.leech_rate]);
     let cap = super::survivability::leech_cap_terms(db, cfg, pool, resource);
     let instance = super::survivability::calc_leech_for_hit(db, cfg, pool, &dealt, resource);
     let normal = instance.instance_total * (1.0 - instant_fraction);
@@ -505,7 +499,7 @@ pub fn net_recovery_terms(env: &Env) -> NetRecoveryTerms {
         .map(|(i, mods)| {
             (base(db, cfg, mods.degen) + pools[i] * base(db, cfg, mods.degen_percent) / 100.0)
                 .max(0.0)
-                * factor(db, cfg, mods.degen)
+                * db.factor_by_name(cfg, &[mods.degen])
         })
         .sum();
     let mut damage = [0.0; 5];
