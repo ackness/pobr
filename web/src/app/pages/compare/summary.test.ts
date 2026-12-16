@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DisplayStatValue } from '../../../api/types';
 import { compareStats } from '../../../lib/compare';
-import { collapseContext, countPhrase, defaultCompareTab, deltaTone, headlineDeltas, signedPercent, summaryLine, totalChanges, treeDifferenceCount, type DiffCounts } from './summary';
+import { countPhrase, defaultCompareTab, deltaTone, headlineDeltas, signedPercent, summaryLine, treeDifferenceCount, type DiffCounts } from './summary';
 
 const stat = (id: string, value: number): DisplayStatValue => ({ id, value, category: 'Offence' });
 const counts = (over: Partial<DiffCounts> = {}): DiffCounts => ({ stats: 0, items: 0, skills: 0, config: 0, tree: 0, ...over });
@@ -11,10 +11,6 @@ describe('compare summary', () => {
     expect(defaultCompareTab(counts())).toBe('stats');
     expect(defaultCompareTab(counts({ skills: 2, tree: 9 }))).toBe('skills');
     expect(defaultCompareTab(counts({ stats: 1, items: 1 }))).toBe('stats');
-  });
-
-  it('sums every part', () => {
-    expect(totalChanges(counts({ stats: 2, items: 1, tree: 4 }))).toBe(7);
   });
 
   it('reads one line in each language and skips empty parts', () => {
@@ -64,22 +60,6 @@ describe('compare summary', () => {
     expect(signedPercent(12.34)).toBe('+12.3%');
     expect(signedPercent(-4.06)).toBe('−4.1%');
     expect(signedPercent(0)).toBe('0.0%');
-  });
-});
-
-describe('collapseContext', () => {
-  const line = (text: string, changed = false) => ({ text, changed });
-  it('keeps changed lines with one line of context and folds the rest', () => {
-    const rows = collapseContext([line('a'), line('b'), line('c'), line('d', true), line('e'), line('f'), line('g')]);
-    expect(rows).toEqual([
-      { kind: 'gap', count: 2 }, { kind: 'line', text: 'c', changed: false }, { kind: 'line', text: 'd', changed: true },
-      { kind: 'line', text: 'e', changed: false }, { kind: 'gap', count: 2 },
-    ]);
-  });
-  it('drops blank lines, trims indentation, and leaves a text with no change as one gap', () => {
-    expect(collapseContext([line('\t\tx'), line('   '), line('y')])).toEqual([{ kind: 'gap', count: 2 }]);
-    expect(collapseContext([line('\t\tx', true)])).toEqual([{ kind: 'line', text: 'x', changed: true }]);
-    expect(collapseContext([])).toEqual([]);
   });
 });
 

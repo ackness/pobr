@@ -1306,6 +1306,7 @@
     "calcs.unincludedReason": "计算未能识别这些词缀，因此未计入其效果。",
     "calcs.hitDps": "击中 DPS",
     "calcs.originalModifiers": "词缀原文",
+    "boot.initializing": "初始化…",
     "boot.loadingGameData": "加载游戏数据 {loaded}/{total}…",
     "calcs.allMetrics": "全部指标",
     "calcs.campaignResistancePenalty": "剧情抗性惩罚",

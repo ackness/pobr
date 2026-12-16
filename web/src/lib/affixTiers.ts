@@ -2,6 +2,18 @@ import { normalizeTradeLine } from './trade';
 import { cleanLineText } from './modifierText';
 import type { TradeAffix } from './tradeOptimizer';
 
+const AFFIX_LEVEL_REQUIREMENT_RATIO = 0.8;
+
+/** PoE2 derives an affix's character level requirement as floor(mod.level * 0.8). */
+export function affixRequiredLevel(modLevel: number): number {
+  return Math.floor(modLevel * AFFIX_LEVEL_REQUIREMENT_RATIO);
+}
+
+/** Highest item level whose affixes remain usable at `characterLevel` (capped at 100). */
+export function maxAffixItemLevel(characterLevel: number): number {
+  return Math.min(100, Math.ceil((characterLevel + 1) / AFFIX_LEVEL_REQUIREMENT_RATIO) - 1);
+}
+
 const numbers = (line: string) => [...line.matchAll(/-?\d+(?:\.\d+)?/g)].map(match => Number(match[0]));
 const signature = (line: string) => normalizeTradeLine(cleanLineText(line.replace(/\{[^}]*\}/g, ''))
   .replace(/\s*\((?:implicit|enchant|crafted|fractured|rune|tier:\s*\d+)\)/gi, '').trim()).toLocaleLowerCase().replace(/\s+/g, ' ');

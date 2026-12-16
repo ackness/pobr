@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ledgerReasonLabel, ownerLabel, ownerSkillId, stripReferenceMarkup, unsupportedLine, unsupportedLineLabel } from './diagnosticText';
+import { ledgerReasonLabel, ownerLabel, ownerSkillId, stripReferenceMarkup, unsupportedLine } from './diagnosticText';
 
 test('reference markup keeps the label part', () => {
   expect(stripReferenceMarkup('[Curse|Curses] you inflict have infinite Duration')).toBe('Curses you inflict have infinite Duration');
@@ -10,9 +10,9 @@ test('reference markup keeps the label part', () => {
 test('unsupported line prefixes are localized and the raw text is untouched', () => {
   const raw = 'Tree:59: [Curse|Curses] you inflict have infinite Duration';
   expect(unsupportedLine(raw, 'en-US')).toEqual({ source: 'Passive #59', text: 'Curses you inflict have infinite Duration' });
-  expect(unsupportedLineLabel(raw, 'zh-CN')).toBe('天赋 #59: Curses you inflict have infinite Duration');
-  expect(unsupportedLineLabel(raw, 'zh-TW')).toContain('天賦 #59');
-  expect(unsupportedLineLabel('Config: [Frenzy] x', 'en-US')).toBe('Setup: Frenzy x');
+  expect(unsupportedLine(raw, 'zh-CN')).toEqual({ source: '天赋 #59', text: 'Curses you inflict have infinite Duration' });
+  expect(unsupportedLine(raw, 'zh-TW')).toEqual({ source: '天賦 #59', text: 'Curses you inflict have infinite Duration' });
+  expect(unsupportedLine('Config: [Frenzy] x', 'en-US')).toEqual({ source: 'Setup', text: 'Frenzy x' });
   expect(unsupportedLine('+5 to [Spirit]', 'en-US')).toEqual({ source: null, text: '+5 to Spirit' });
 });
 

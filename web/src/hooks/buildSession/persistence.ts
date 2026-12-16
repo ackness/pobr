@@ -7,22 +7,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isUnsupportedTreeVersion } from '../../api/import';
 import { activeWorkspaceStage, createWorkspace, updateWorkspaceStage, workspaceEnvelope, type BuildWorkspace } from '../../lib/buildWorkspace';
+import { sameJson } from '../../lib/jsonEqual';
 import { mergeLibraries, mergeWorkspaces } from '../../lib/workspaceMerge';
 import { readPreference, STORAGE } from '../../lib/sessionStorage';
 import { parseLibrary, readStoredLibrary, readStoredWorkspace } from './serialization';
 import type { BuildState, Library, SavedSession, SyncNotice } from './types';
 
-export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-export const workspaceEpoch = (library: BuildWorkspace | null) => library?.restoreEpoch ?? 0;
+const workspaceEpoch = (library: BuildWorkspace | null) => library?.restoreEpoch ?? 0;
 
 /** The library without which build and stage each tab has open: what another tab can have changed. */
-export const libraryContent = (library: BuildWorkspace) =>
+const libraryContent = (library: BuildWorkspace) =>
   library.builds.map(({ id, name, stages, baseline }) => ({ id, name, stages, baseline }));
 
 /** What a merge did to the stage a tab shows, and which message goes with the change. */
-export function mergeEffect(before: BuildWorkspace, after: BuildWorkspace, conflicts: string[]) {
+function mergeEffect(before: BuildWorkspace, after: BuildWorkspace, conflicts: string[]) {
   const [was, now] = [activeWorkspaceStage(before), activeWorkspaceStage(after)];
-  const viewChanged = was.id !== now.id || !sameValue(was.saved, now.saved) || !sameValue(was.drafts, now.drafts);
+  const viewChanged = was.id !== now.id || !sameJson(was.saved, now.saved) || !sameJson(was.drafts, now.drafts);
   const kind: SyncNotice['kind'] = conflicts.length > 0 ? 'conflict'
     : was.id !== now.id ? 'current-removed' : viewChanged ? 'current-updated' : 'updated';
   return { viewChanged, kind };
@@ -105,7 +105,7 @@ export function useSessionPersistence({ dataVersionRef, currentTreeVersionRef }:
       } catch { setStorageFailed(true); }
     }
     if (!replaceStored && write !== next && (workspaceEpoch(write) !== workspaceEpoch(next)
-      || !sameValue(libraryContent(write), libraryContent(next)))) {
+      || !sameJson(libraryContent(write), libraryContent(next)))) {
       const { viewChanged, kind } = mergeEffect(next, write, conflicts);
       announce(kind);
       // The stage on screen is not the stored one any more: show the stored one, after this edit is done.
@@ -213,12 +213,12 @@ export function useFollowStoredSession(persistence: ReturnType<typeof useSession
         const mergedLibrary = mergeLibraries(synced.library, libraryRef.current, theirLibrary);
         // Unsaved local additions must not look like remote deletions if the write below fails.
         librarySyncedRef.current = { raw: storedLibrary, library: theirLibrary };
-        if (!sameValue(mergedLibrary, libraryRef.current)) {
+        if (!sameJson(mergedLibrary, libraryRef.current)) {
           libraryRef.current = mergedLibrary;
           setLibrary(mergedLibrary);
         }
         // Only what this tab alone holds needs writing back.
-        if (!sameValue(mergedLibrary, theirLibrary)) persistLibrary(mergedLibrary);
+        if (!sameJson(mergedLibrary, theirLibrary)) persistLibrary(mergedLibrary);
         else setLibraryStorageFailed(false);
         return;
       }
@@ -241,14 +241,14 @@ export function useFollowStoredSession(persistence: ReturnType<typeof useSession
       const { workspace: merged, conflicts } = replaced ? { workspace: theirs, conflicts: [] } : mergeWorkspaces(base, mine, theirs);
       if (!canFollowWorkspace(merged, raw)) return;
       syncedRef.current = { raw: stored, library: theirs };
-      if (!replaced && sameValue(libraryContent(merged), libraryContent(mine))) return;
+      if (!replaced && sameJson(libraryContent(merged), libraryContent(mine))) return;
       const { viewChanged, kind } = mergeEffect(mine, merged, conflicts);
       workspaceRef.current = merged;
       setWorkspace(merged);
       announce(kind);
       if (replaced || viewChanged) refreshViewRef.current(merged);
       // Only what this tab alone holds needs writing back; the rest is what the other tab stored.
-      else if (!sameValue(libraryContent(merged), libraryContent(theirs))) persistWorkspace(merged);
+      else if (!sameJson(libraryContent(merged), libraryContent(theirs))) persistWorkspace(merged);
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);

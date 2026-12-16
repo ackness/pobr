@@ -3,7 +3,7 @@ import { act, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GemCatalogEntry } from '../../api/types';
-import { buildGemDescriptionIndex, type GemDescriptionIndex } from '../../lib/gemDescriptions';
+import type { GemDescriptionIndex } from '../../lib/gemDescriptions';
 import type { CompareSupportsResult, SupportCandidateComparison, SupportComparisonBaseline } from '../../lib/supportComparison';
 import { DEFAULT_VISIBLE_COMPARE_COUNT } from '../../lib/supportComparison';
 import { GemPicker, type SupportCompareConfig } from './GemPicker';
@@ -65,26 +65,20 @@ const sampleGems: GemCatalogEntry[] = [
   gem('SupGamma', 'Gamma Support', '伽马辅助'),
 ];
 
-const descriptions = buildGemDescriptionIndex(
-  {
-    scopes: {
-      'GemEffects.SupportText': {
-        AlphaVar: 'Alpha effect.',
-        BetaVar: 'Beta effect.',
-        GammaVar: 'Gamma effect.',
-      },
-      'ActiveSkills.Description': {},
+const descriptions: GemDescriptionIndex = {
+  scopes: {
+    'GemEffects.SupportText': {
+      AlphaVar: 'Alpha effect.',
+      BetaVar: 'Beta effect.',
+      GammaVar: 'Gamma effect.',
     },
+    'ActiveSkills.Description': {},
   },
-  [
-    { gem_id: 'g1', granted_effect_id: 'SupAlpha', variant_id: 'AlphaVar' },
-    { gem_id: 'g2', granted_effect_id: 'SupBeta', variant_id: 'BetaVar' },
-    { gem_id: 'g3', granted_effect_id: 'SupGamma', variant_id: 'GammaVar' },
-  ],
-  {},
-  [],
-  [],
-);
+  variants: { SupAlpha: ['AlphaVar'], SupBeta: ['BetaVar'], SupGamma: ['GammaVar'] },
+  activeSkills: {},
+  requirements: {},
+  catalogs: [],
+};
 
 const compareBtn = () => ui.buttons.filter(b => b.className?.includes('gem-compare-toggle')).at(-1)!;
 const key = (k: string) => ({ key: k, nativeEvent: {}, preventDefault: vi.fn() });

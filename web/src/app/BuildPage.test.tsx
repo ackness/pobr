@@ -5,7 +5,7 @@ import { createWorkspace, addWorkspaceBuild, defaultStarterSession } from '../li
 import { AppInput, AppSelectControl, AppTextarea } from '../components/shared/controls';
 import { DropdownMenuContent, DropdownMenuItem } from '../components/ui/dropdown-menu';
 import { BuildPage } from './BuildPage';
-import { DialogRequests, restoreDialogFocus } from '../components/shared/dialogRequests';
+import { DialogRequests } from '../components/shared/dialogRequests';
 
 const harness = vi.hoisted(() => ({ focus: vi.fn(),
   confirm: vi.fn<(...args: unknown[]) => Promise<boolean>>(), valid: true }));
@@ -197,11 +197,10 @@ it('does not refocus import when a stage switch remounts the page', () => {
   expect(harness.focus).toHaveBeenCalledOnce();
 });
 
-it.each(['dialog', 'body', 'reopened menu', 'another editor'])('cancelling deletion preserves focus ownership: %s', async destination => {
+it('cancelling deletion passes the persistent menu trigger for focus return and keeps the build', async () => {
   const { session, render } = fixture();
   const nodes = render();
-  const focus = vi.fn();
-  const trigger = { isConnected: true, focus } as unknown as HTMLButtonElement;
+  const trigger = { isConnected: true, focus: vi.fn() } as unknown as HTMLButtonElement;
   control(nodes, nodes.find(node => node.props['aria-label'] === 'Actions for First build')!.type,
     props => props['aria-label'] === 'Actions for First build').ref(trigger);
   harness.confirm.mockImplementationOnce(async (message, acceptLabel, returnFocus) => {
@@ -210,16 +209,10 @@ it.each(['dialog', 'body', 'reopened menu', 'another editor'])('cancelling delet
     const request = requests.snapshot()!;
     expect(request.trigger).toBe(trigger);
     requests.finish(request, false);
-    // The dialog uses this close handler after the keyboard-selected menu item has disappeared.
-    const body = {}, dialogButton = {}, menuItem = {}, editor = {};
-    const activeElement = { dialog: dialogButton, body, 'reopened menu': menuItem, 'another editor': editor }[destination];
-    const content = { ownerDocument: { activeElement, body }, contains: (node: unknown) => node === dialogButton } as unknown as HTMLElement;
-    restoreDialogFocus(request, { target: content, preventDefault() {} });
     return await answer === true;
   });
   await clickMenu(nodes, 'Delete build', 0);
   expect(session.removeBuild).not.toHaveBeenCalled();
-  expect(focus).toHaveBeenCalledTimes(destination === 'dialog' || destination === 'body' ? 1 : 0);
 });
 
 it('counts weaponSwap.third_items in the class-reset confirmation message', async () => {

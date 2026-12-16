@@ -140,11 +140,6 @@ export function supportPickerStatus(group: SocketGroupInput, catalog: SupportMet
   return { status, remaining, partial };
 }
 
-export async function supportSetCompatible(group: SocketGroupInput, gems: GemInput[],
-  catalog: SupportMetadata[]): Promise<boolean> {
-  return (await supportSetsCompatible(group, [gems], catalog))[0];
-}
-
 /** Without a modeled copy-limit modifier, keep the game's default of one copy.
  * Include inactive weapon groups conservatively because materialized requests disable them.
  */

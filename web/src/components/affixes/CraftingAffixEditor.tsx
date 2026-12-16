@@ -9,7 +9,7 @@ import { bindT, type Lang } from '../../lib/i18n';
 import { lineText, shownLines } from '../../lib/continuedLines';
 import type { TradeBase, TradeCatalog } from '../../lib/tradeOptimizer';
 import { useLocalizedLines } from '../../hooks/useLocalizedLines';
-import { affixRollLines, affixTier, availableAffixes, buildAffixItem, createAffixDraft, editableAffixPool, validateAffixDraft, type AffixDraft } from '../../lib/marketAffixEditor';
+import { affixRequiredLevel, affixRollLines, affixTier, availableAffixes, buildAffixItem, createAffixDraft, editableAffixPool, validateAffixDraft, type AffixDraft } from '../../lib/marketAffixEditor';
 import { affixT } from '../../lib/marketAffixText';
 import { AppSelect } from '../shared/AppSelect';
 import { AppRange } from '../shared/AppRange';
@@ -120,7 +120,7 @@ export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel
         <AppInput type="search" value={query} placeholder={t('search')} aria-label={t('search')} onChange={event => setQuery(event.target.value)} />
         <AppSelect value={choice?.id ?? ''} placeholder={t('choose')} ariaLabel={t('choose')} disabled={disabled || !options.length}
           options={options.map(mod => ({ value: mod.id, label: `${mod.desecrated ? abyss + ' · ' : ''}${mod.lines.map(line => aliases.get(line) ?? line).join(' / ')} · T${tiers.get(mod.id)}`,
-            hint: `${t('itemLevel')} ${mod.level} · ${t('requirement')} ${Math.max(base.level, Math.floor(mod.level * 0.8))}` }))} onChange={setPicked} />
+            hint: `${t('itemLevel')} ${mod.level} · ${t('requirement')} ${Math.max(base.level, affixRequiredLevel(mod.level))}` }))} onChange={setPicked} />
         {!options.length && <p className="affix-editor-hint">{t('noOptions')}</p>}
         {!!preview.length && <div className="affix-editor-preview">{shownLines(choice?.roll_lines ?? [], ranges).map((line, index) => <p key={`range-${index}`}>{t('range')}: {line}</p>)}<small>{t('midpoint')}</small>{shownLines(previewLines, preview).map((line, index) => <p key={index}>{line}</p>)}</div>}
         <AppButton className="trade-primary" disabled={disabled || !choice} onClick={add}>{t(replacing ? 'replace' : 'add')}</AppButton>

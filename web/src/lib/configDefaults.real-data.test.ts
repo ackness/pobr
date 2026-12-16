@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import type { ConfigOption } from '../api/types';
 import { configDefaultValue } from './configDefaults';
-import { CONFIG_LABEL_ZH, CONFIG_LABEL_ZH_TW, configTooltip } from './configLabels';
+import { CONFIG_LABEL_ZH, configLabelTranslation, configTooltip } from './configLabels';
 
 const version = readFileSync(new URL('../../../data/CURRENT', import.meta.url), 'utf8').trim();
 const options: ConfigOption[] = JSON.parse(readFileSync(new URL(`../../../data/${version}/overlay/config_options.json`, import.meta.url), 'utf8')).options;
@@ -25,7 +25,7 @@ test('every current configuration label has a Chinese display translation', () =
 test('Beira ground requires an explicit established Ignite and defaults off', () => {
   const [option]: ConfigOption[] = JSON.parse(readFileSync(new URL('../../../crates/pobr-gamedata/src/domains/config_options/beira_config_options.json', import.meta.url), 'utf8')).options;
   expect(configDefaultValue(option)).toBe(false);
-  expect(CONFIG_LABEL_ZH_TW[option.var]).toContain('貝伊拉的悲痛');
+  expect(configLabelTranslation('zh-TW', option.var)).toContain('貝伊拉的悲痛');
   expect(CONFIG_LABEL_ZH[option.var]).toContain('点燃');
   const words = JSON.parse(readFileSync(new URL(`../../../data/${version}/i18n/zh-CN/words.json`, import.meta.url), 'utf8'));
   expect(CONFIG_LABEL_ZH[option.var]).toContain(words["Beira's Anguish"]);
