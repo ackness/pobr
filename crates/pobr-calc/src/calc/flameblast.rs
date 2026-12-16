@@ -59,23 +59,85 @@ pub(crate) fn effective_channel_time(
 }
 
 pub(crate) fn configure_burgeon(db: &ModDb, cfg: &mut CalcConfig, input: &MinimalInput) {
-    let Some(time) = effective_channel_time(db, cfg, input) else {
-        return;
-    };
     let cap = db.sum_by_name(ModType::Base, &*cfg, &[BURGEON_CAP]);
     if cap <= 0.0 || db.flag(cfg, "SkillIsTriggered") {
+        clear_burgeon(cfg);
         return;
     }
+    let Some(time) = channel_duration_for_burgeon(db, cfg, input) else {
+        clear_burgeon(cfg);
+        return;
+    };
+    set_burgeon_multipliers(cfg, time, cap);
+}
+
+/// Applies an already-resolved channel duration (for example, a shared
+/// simultaneous dual-wield cycle) to Burgeon's pass multipliers.
+pub(crate) fn set_burgeon_channel_time(db: &ModDb, cfg: &mut CalcConfig, channel_time: f64) {
+    let cap = db.sum_by_name(ModType::Base, &*cfg, &[BURGEON_CAP]);
+    if cap <= 0.0 || db.flag(cfg, "SkillIsTriggered") {
+        clear_burgeon(cfg);
+        return;
+    }
+    if channel_time.is_finite() && channel_time > 0.0 {
+        set_burgeon_multipliers(cfg, channel_time, cap);
+    } else {
+        clear_burgeon(cfg);
+    }
+}
+
+/// True when an active, non-triggered skill carries Burgeon's damage cap but
+/// no offence pass resolved a channel duration (neither modelled nor configured
+/// via `multiplierChannelling` -> `ChannellingTime`).
+pub(crate) fn burgeon_missing_channel_duration(env: &super::Env) -> bool {
+    let cap = env
+        .player
+        .mod_db
+        .sum_by_name(ModType::Base, &env.cfg, &[BURGEON_CAP]);
+    if cap <= 0.0 || env.player.mod_db.flag(&env.cfg, "SkillIsTriggered") {
+        return false;
+    }
+    let key = PassMultiplier::ChannelMilliseconds.as_str();
+    let scopes = super::perform::pass_scopes(env);
+    !scopes
+        .iter()
+        .any(|(_, cfg, _)| cfg.multipliers.contains_key(key))
+}
+
+fn channel_duration_for_burgeon(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> Option<f64> {
+    if let Some(time) = effective_channel_time(db, cfg, input) {
+        return time.is_finite().then_some(time.max(0.0));
+    }
+    if db.flag(cfg, "ChannelCycle") {
+        return offence::action_rate_terms(db, cfg, input)
+            .channel
+            .map(|cycle| cycle.channel_time)
+            .filter(|time| time.is_finite() && *time >= 0.0);
+    }
+    // Continuous or unmodeled-cycle channelled skills have no fixed release
+    // cycle: read the user's explicit channel duration (`multiplierChannelling`
+    // -> `Multiplier:ChannellingTime`). Reading it here also records the read
+    // so `config_context` surfaces `multiplierChannelling` in the UI.
+    cfg.multiplier_if_set("ChannellingTime")
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+}
+
+fn set_burgeon_multipliers(cfg: &mut CalcConfig, time: f64, cap: f64) {
     // Burgeon scales with time spent channelling. Use elapsed milliseconds so
     // the integer multiplier tag can represent a fraction of a second.
     cfg.multipliers.insert(
-        PassMultiplier::FlameblastChannelMilliseconds
-            .as_str()
-            .into(),
+        PassMultiplier::ChannelMilliseconds.as_str().into(),
         time * 1000.0,
     );
     cfg.multipliers
         .insert(PassMultiplier::BurgeonDamageCap.as_str().into(), cap);
+}
+
+fn clear_burgeon(cfg: &mut CalcConfig) {
+    cfg.multipliers
+        .remove(PassMultiplier::ChannelMilliseconds.as_str());
+    cfg.multipliers
+        .remove(PassMultiplier::BurgeonDamageCap.as_str());
 }
 
 #[cfg(test)]
@@ -139,5 +201,88 @@ mod tests {
         };
         assert!(calculate_minimal(&db, &cfg, &input).action_rate <= 0.1);
         assert_eq!(release_time(&ModDb::new(), &cfg, 0.125), 0.125);
+    }
+
+    #[test]
+    fn burgeon_scales_channel_cycle_and_configured_duration_without_silent_zero() {
+        let burgeon = [
+            Modifier::number("Damage", ModType::More, 0.02).with_tag(ModTag::Multiplier {
+                var: PassMultiplier::ChannelMilliseconds.as_str().into(),
+                div: 1.0,
+                limit: None,
+                actor: None,
+                limit_var: Some(PassMultiplier::BurgeonDamageCap.as_str().into()),
+                limit_actor: None,
+                invert: false,
+                limit_total: true,
+            }),
+            Modifier::number(BURGEON_CAP, ModType::Base, 40.0),
+        ];
+
+        // ChannelCycle skill (e.g. Shield Charge with 1.3 s minimum channel).
+        let mut cycle_db = ModDb::new();
+        cycle_db.add_list(burgeon.clone());
+        cycle_db.add_list([
+            Modifier::flag("ChannelCycle"),
+            Modifier::number("ChannelMinimumTime", ModType::Base, 1.3),
+        ]);
+        let mut cycle_cfg = CalcConfig::attack();
+        cycle_cfg.track_reads();
+        let input = MinimalInput {
+            base_action_rate: 1.0,
+            ..Default::default()
+        };
+        configure_burgeon(&cycle_db, &mut cycle_cfg, &input);
+        assert_eq!(
+            cycle_cfg
+                .multipliers
+                .get(PassMultiplier::ChannelMilliseconds.as_str()),
+            Some(&1300.0)
+        );
+        assert!(
+            !cycle_cfg
+                .read_variables()
+                .multipliers
+                .contains("ChannellingTime"),
+            "modelled ChannelCycle skills must not expose redundant ChannellingTime"
+        );
+        assert!((cycle_db.more_by_name(&cycle_cfg, &["Damage"]) - 1.26).abs() < 1e-9);
+
+        // Continuous channel without a cycle: unset records ChannellingTime read and
+        // clears ChannelMilliseconds; setting ChannellingTime scales and caps cleanly.
+        let mut cont_db = ModDb::new();
+        cont_db.add_list(burgeon);
+        let mut cont_cfg = CalcConfig::spell();
+        cont_cfg.track_reads();
+        configure_burgeon(&cont_db, &mut cont_cfg, &input);
+        assert!(
+            !cont_cfg
+                .multipliers
+                .contains_key(PassMultiplier::ChannelMilliseconds.as_str())
+        );
+        assert!(
+            cont_cfg
+                .read_variables()
+                .multipliers
+                .contains("ChannellingTime")
+        );
+
+        cont_cfg.multipliers.insert("ChannellingTime".into(), 1.5);
+        configure_burgeon(&cont_db, &mut cont_cfg, &input);
+        assert!((cont_db.more_by_name(&cont_cfg, &["Damage"]) - 1.30).abs() < 1e-9);
+
+        cont_cfg.multipliers.insert("ChannellingTime".into(), 3.0);
+        configure_burgeon(&cont_db, &mut cont_cfg, &input);
+        assert!((cont_db.more_by_name(&cont_cfg, &["Damage"]) - 1.40).abs() < 1e-9);
+
+        // Triggered skills never receive Burgeon.
+        cont_db.add_list([Modifier::flag("SkillIsTriggered")]);
+        configure_burgeon(&cont_db, &mut cont_cfg, &input);
+        assert!(
+            !cont_cfg
+                .multipliers
+                .contains_key(PassMultiplier::ChannelMilliseconds.as_str())
+        );
+        assert!((cont_db.more_by_name(&cont_cfg, &["Damage"]) - 1.0).abs() < 1e-9);
     }
 }

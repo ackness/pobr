@@ -33,6 +33,12 @@ pub(super) struct Converted {
     pub receipt: Value,
 }
 
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: policy::Policy =
+        serde_json::from_value(doc).map_err(|e| format!("skill-overrides policy: {e}"))?;
+    policy.validate()
+}
+
 pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Converted, String> {
     let pinned_policy = read_json(policy_path, "skill-overrides policy")?;
     let policy: policy::Policy = serde_json::from_value(pinned_policy.document)

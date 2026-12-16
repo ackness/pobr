@@ -623,6 +623,8 @@ pub(crate) fn resolve_tree_granted_skills(build: &Build, data: &BuildData) -> Op
         return None;
     }
     let allocated: HashSet<u32> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
+    let jewel_state = (!build.radius_jewels.is_empty())
+        .then(|| crate::jewel_tree::passive_jewel_state(build, data));
     let character_level = build.character.level;
     let mut resolved = build.clone();
     let mut claimed: HashSet<usize> = HashSet::new();
@@ -631,7 +633,11 @@ pub(crate) fn resolve_tree_granted_skills(build: &Build, data: &BuildData) -> Op
             continue;
         };
         let group = &mut resolved.socket_groups[index];
-        if !allocated.contains(&node) {
+        if !allocated.contains(&node)
+            || jewel_state
+                .as_ref()
+                .is_some_and(|state| state.replaces(node))
+        {
             group.enabled = false;
             continue;
         }

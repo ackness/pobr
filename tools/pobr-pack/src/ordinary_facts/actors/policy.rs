@@ -1,8 +1,8 @@
 //! Evergreen curated actor catalog policy (no `compat_seed` dependency).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use pobr_data::catalog::actors::MinionModDef;
+use pobr_data::catalog::actors::{LuaValueDef, MinionModDef};
 use serde::Deserialize;
 
 use super::{Catalog, prepared, projection::OWNED_FIELDS};
@@ -25,6 +25,34 @@ pub(super) struct Policy {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct CuratedMinionMod {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub mod_type: String,
+    pub value: LuaValueDef,
+    #[serde(default)]
+    pub flags: Option<LuaValueDef>,
+    #[serde(default)]
+    pub keyword_flags: Option<LuaValueDef>,
+    #[serde(default)]
+    pub tags: Vec<BTreeMap<String, LuaValueDef>>,
+}
+
+impl CuratedMinionMod {
+    pub(super) fn to_def(&self) -> MinionModDef {
+        MinionModDef {
+            name: self.name.clone(),
+            mod_type: self.mod_type.clone(),
+            value: self.value.clone(),
+            flags: self.flags.clone(),
+            keyword_flags: self.keyword_flags.clone(),
+            tags: self.tags.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct CuratedActor {
     pub id: String,
     #[serde(default)]
@@ -34,7 +62,7 @@ pub(super) struct CuratedActor {
     #[serde(default)]
     pub limit: Option<String>,
     #[serde(default)]
-    pub mod_list: Vec<MinionModDef>,
+    pub mod_list: Vec<CuratedMinionMod>,
     #[serde(default)]
     pub extra_flags: Vec<String>,
     #[serde(default)]
@@ -235,7 +263,26 @@ mod tests {
         doc["entries"] = serde_json::json!([
             {"id": "TestMinion", "monster_variety_id": "Metadata/Monsters/Test/A", "limit": ""}
         ]);
-        let empty_limit: Policy = serde_json::from_value(doc).expect("deserialize");
+        let empty_limit: Policy = serde_json::from_value(doc.clone()).expect("deserialize");
         assert!(empty_limit.validate(Catalog::Minions).is_err());
+
+        // Unknown field inside nested mod_list entry rejected by deny_unknown_fields.
+        doc["entries"] = serde_json::json!([
+            {
+                "id": "TestMinion",
+                "monster_variety_id": "Metadata/Monsters/Test/A",
+                "mod_list": [{
+                    "name": "Speed",
+                    "type": "INC",
+                    "value": 10,
+                    "keyword_flag": "Attack"
+                }]
+            }
+        ]);
+        let err = serde_json::from_value::<Policy>(doc)
+            .err()
+            .expect("unknown field in mod_list must fail")
+            .to_string();
+        assert!(err.contains("unknown field"), "unexpected: {err}");
     }
 }

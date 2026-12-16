@@ -35,6 +35,8 @@ TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*")
 ASSET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # Metadata assets (SHA256SUMS, receipt.json) are small; never read them unbounded.
 MAX_METADATA = 4 * 1024 * 1024
+# Hard upper bound on total uncompressed bytes when inspecting or unpacking ZIP archives.
+MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
 
 
 def download_cache():
@@ -356,27 +358,72 @@ def acquire(source, name, pin, cache, offline, fetcher):
     return raw
 
 
+def read_zip_member_limited(archive, info, max_bytes):
+    """Stream-read a ZIP member with a hard decompressed byte cap (defends against spoofed file_size headers)."""
+    require(type(max_bytes) is int and max_bytes >= 0, "Invalid ZIP member read limit")
+    member = archive.getinfo(info) if isinstance(info, str) else info
+    require(0 <= member.file_size <= max_bytes,
+            f"ZIP member exceeds size limit ({max_bytes} bytes): {member.filename!r}")
+    chunks = []
+    remaining = max_bytes + 1
+    try:
+        with archive.open(member, "r") as stream:
+            while remaining > 0:
+                chunk = stream.read(min(remaining, 65536))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+    except zipfile.BadZipFile as error:
+        raise ValueError(f"Invalid ZIP member {member.filename!r}: {error}") from error
+    raw = b"".join(chunks)
+    require(len(raw) <= max_bytes,
+            f"ZIP member exceeds size limit ({max_bytes} bytes): {member.filename!r}")
+    return raw
+
+
 def unpack(archive, specification, destination):
+    expanded_limit = specification.get("expanded_bytes")
+    require(type(expanded_limit) is int and expanded_limit >= 0, "Invalid expanded archive size")
+    require(expanded_limit <= MAX_EXPANDED_BYTES,
+            f"Expanded archive size exceeds limit ({MAX_EXPANDED_BYTES} bytes)")
+    validate_pin(specification.get("manifest"))
+    require(specification["manifest"]["bytes"] <= MAX_METADATA, "Oversized archive manifest")
     with tempfile.TemporaryFile() as handle:
         handle.write(archive)
         handle.seek(0)
-        with zipfile.ZipFile(handle) as package:
-            entries = package.infolist()
-            names = [entry.filename for entry in entries]
-            require(len(names) == len(set(names)) and "manifest.json" in names, "Duplicate/missing archive member")
-            for entry in entries:
-                relative_path(entry.filename)
-                mode = entry.external_attr >> 16
-                require(not entry.is_dir() and not stat.S_ISLNK(mode)
-                        and stat.S_IFMT(mode) in (0, stat.S_IFREG), "Non-regular archive member")
-            require(sum(entry.file_size for entry in entries) == specification["expanded_bytes"],
-                    "Expanded archive size mismatch")
-            raw = pinned(package.read("manifest.json"), specification["manifest"])
-            manifest = decode(raw)
-            require(isinstance(manifest, dict) and isinstance(manifest.get("files"), dict),
-                    "Invalid archive file inventory")
-            require(set(names) == {"manifest.json", *manifest["files"]}, "Unlisted/missing archive file")
-            for name, pin in manifest["files"].items():
-                write(destination / relative_path(name), pinned(package.read(name), pin))
-            write(destination / "manifest.json", raw)
+        try:
+            with zipfile.ZipFile(handle) as package:
+                entries = package.infolist()
+                names = [entry.filename for entry in entries]
+                require(len(names) == len(set(names)) and "manifest.json" in names, "Duplicate/missing archive member")
+                declared_expanded = 0
+                for entry in entries:
+                    relative_path(entry.filename)
+                    mode = entry.external_attr >> 16
+                    require(not entry.is_dir() and not stat.S_ISLNK(mode)
+                            and stat.S_IFMT(mode) in (0, stat.S_IFREG), "Non-regular archive member")
+                    require(entry.file_size >= 0, "Invalid archive member size")
+                    declared_expanded += entry.file_size
+                require(declared_expanded == expanded_limit, "Expanded archive size mismatch")
+                raw = pinned(
+                    read_zip_member_limited(package, "manifest.json", specification["manifest"]["bytes"]),
+                    specification["manifest"],
+                )
+                manifest = decode(raw)
+                require(isinstance(manifest, dict) and isinstance(manifest.get("files"), dict),
+                        "Invalid archive file inventory")
+                require(set(names) == {"manifest.json", *manifest["files"]}, "Unlisted/missing archive file")
+                actual_expanded = len(raw)
+                for name, pin in manifest["files"].items():
+                    validate_pin(pin)
+                    remaining = expanded_limit - actual_expanded
+                    require(pin["bytes"] <= remaining, "Expanded archive size mismatch")
+                    member_raw = pinned(read_zip_member_limited(package, name, pin["bytes"]), pin)
+                    actual_expanded += len(member_raw)
+                    write(destination / relative_path(name), member_raw)
+                require(actual_expanded == expanded_limit, "Expanded archive size mismatch")
+                write(destination / "manifest.json", raw)
+        except zipfile.BadZipFile as error:
+            raise ValueError(f"Invalid ZIP archive: {error}") from error
     return manifest

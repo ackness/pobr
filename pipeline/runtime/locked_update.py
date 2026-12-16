@@ -1,6 +1,7 @@
 """Prepare an exact independent-owner candidate; select it only by explicit request."""
 
 import argparse
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -33,16 +34,41 @@ def fingerprint(path):
     return result
 
 
+PARITY_GATE_TEST = "output_snapshot::output_snapshot_matches"
+_CARGO_PASSED_RE = re.compile(r"test result: ok\. ([1-9][0-9]*) passed; 0 failed;")
+
+
 def validate_candidate(data_root, version):
     """Keep the upgrade's existing version, loader and parity gates."""
+    data_root = Path(data_root)
     env = {**os.environ, "POBR_DATA_ROOT": str(data_root), "POBR_DATA_VERSION": version}
     # Preserve the upgrade path's existing bypass for an unreliable local wrapper.
     env["CARGO_BUILD_RUSTC_WRAPPER"] = ""
-    env.pop("POBR_BLESS_PINS", None)
-    for command in (["python3", "-m", "devtools", "dev", "versions"],
-                    ["cargo", "test", "--locked", "--quiet", "-p", "pobr-gamedata", "--lib", "--tests"],
-                    ["cargo", "test", "--locked", "--quiet", "-p", "pobr-build", "--test", "parity", "parity_no_regression"]):
-        subprocess.run(command, cwd=ROOT, env=env, stdout=sys.stderr, check=True)
+    for key in ("POBR_BLESS_PINS", "POBR_OUTPUT_SNAPSHOT", "POBR_SNAPSHOT_LOCK"):
+        env.pop(key, None)
+    commands = (
+        (["python3", "-m", "devtools", "dev", "versions"], False),
+        (["cargo", "test", "--locked", "--quiet", "-p", "pobr-gamedata", "--lib", "--tests"], False),
+        (["cargo", "test", "--locked", "--quiet", "-p", "pobr-build", "--test", "parity",
+          PARITY_GATE_TEST, "--", "--exact"], True),
+    )
+    with contextlib.ExitStack() as stack:
+        if (data_root / version / "manifest.json").is_file():
+            _, runtime_identity = bundle.data_inputs(data_root, version)
+            lock_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="pobr-candidate-lock-")))
+            snapshot_lock = lock_dir / "snapshot-lock.json"
+            write(snapshot_lock, encoded({"runtime_identity": runtime_identity}))
+            env["POBR_SNAPSHOT_LOCK"] = str(snapshot_lock)
+        for command, require_passed in commands:
+            if require_passed:
+                result = subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
+                if result.stdout:
+                    sys.stderr.write(result.stdout)
+                result.check_returncode()
+                require(_CARGO_PASSED_RE.search(result.stdout or "") is not None,
+                        f"Parity gate ran zero tests: {PARITY_GATE_TEST}")
+            else:
+                subprocess.run(command, cwd=ROOT, env=env, stdout=sys.stderr, check=True)
 
 
 def prepared_receipt_sidecar(bundle_dir):

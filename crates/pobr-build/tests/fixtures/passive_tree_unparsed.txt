@@ -75,7 +75,6 @@ node.23265	Grants Skill: <underline>{Kelari's Deception}
 node.23362	You are [Unaffected] by [Chill] while Dodge Rolling
 node.2349	Brinerot Arc [Chain|Chains] an additional time
 node.2349	Conduit of the Stormy Seas creates two Conduits
-node.23508	Benefits from consuming [Charges|Frenzy Charges] for your Skills have 50% chance to be doubled
 node.23537	Gain [BloodGladiator|Champion of Theopolis] for 8 seconds when you enter a [ReadyStance|Blood Stance]
 node.23557	Skills used by [Plant|Overgrown] [Totem|Totems] have:
 node.23557	Your Melee [Totem|Totems] can be [Plant|Overgrown]

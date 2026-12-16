@@ -302,3 +302,72 @@ fn historical_trees_are_rejected_as_bad_requests() {
         "{error}"
     );
 }
+
+#[test]
+fn planner_export_clears_stale_attribute_hint_while_keeping_custom_notes_and_blank_name_keeps_warnings()
+ {
+    use pobr_build::build_file::decode_build_file;
+
+    let (data, game) = setup();
+
+    // 1. Round-trip planner export with source carrying a stale "Attribute: dex"
+    // hint on node 3936 (melee17) and a custom note on node 46325 (melee18):
+    // clearing the attribute override removes the stale Attribute hint only.
+    let xml = r#"<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/>
+<Tree activeSpec="1"><Spec title="A" nodes="3936,46325" treeVersion="1_0"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" set3="false"><Gem skillId="IceShotPlayer" level="17" quality="12" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1" useSecondWeaponSet="false"/></Items>
+</PathOfBuilding2>"#;
+    let code = encode_pob_code(xml).unwrap();
+    let source = json!({
+        "name": "Original",
+        "passives": [
+            {"id": "melee17", "additional_text": "Attribute: dex"},
+            {"id": "melee18", "additional_text": "Keep my note"}
+        ]
+    });
+    let out = export(&code, json!({"source": source.to_string()}));
+    let file: Value = serde_json::from_str(out["files"][0]["content"].as_str().unwrap()).unwrap();
+    let passives = file["passives"].as_array().unwrap();
+    let melee17 = passives.iter().find(|p| p["id"] == "melee17").unwrap();
+    let melee18 = passives.iter().find(|p| p["id"] == "melee18").unwrap();
+    assert!(
+        melee17.get("additional_text").is_none(),
+        "stale Attribute hint must be cleared when attribute_overrides is empty: {melee17}"
+    );
+    assert_eq!(
+        melee18["additional_text"],
+        json!("Keep my note"),
+        "custom passive note must survive round-trip export"
+    );
+    assert!(
+        out["warnings"].as_array().unwrap().iter().any(|w| w
+            .as_str()
+            .is_some_and(|s| s.contains("multi-set weapon mask"))),
+        "2-of-3 weapon_set_mask widening should emit a warning: {:?}",
+        out["warnings"]
+    );
+
+    // 2. Importing a .build with a blank/whitespace name must still emit import
+    // warnings for unknown passives/gems and jewel_slot notes.
+    let blank_name_doc = json!({
+        "name": "   ",
+        "ascendancy": "Ranger1",
+        "passives": ["totally_unknown_node", "jewel_slot_1"],
+        "skills": [{"id": "Metadata/Items/Gem/NoSuchGem"}]
+    });
+    let decoded_raw = decode_build_file(
+        &blank_name_doc.to_string(),
+        || -> Result<Rc<BuildData>, String> { Ok(Rc::clone(&data)) },
+        || -> Result<Rc<GameData>, String> { Ok(Rc::clone(&game)) },
+        |_| None,
+    )
+    .unwrap();
+    let decoded: Value = serde_json::from_str(&decoded_raw).unwrap();
+    let notes = decoded["notes"]
+        .as_str()
+        .expect("import warnings must not be swallowed when build name is blank");
+    assert!(notes.contains("unknown passives"), "{notes}");
+    assert!(notes.contains("unknown gems"), "{notes}");
+    assert!(notes.contains("jewel body"), "{notes}");
+}

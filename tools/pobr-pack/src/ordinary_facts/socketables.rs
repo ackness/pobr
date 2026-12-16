@@ -76,34 +76,36 @@ pub(super) struct Converted {
     pub receipt: Value,
 }
 
-pub(super) fn convert(
-    input: &VerifiedFacts,
-    policy_path: &Path,
-    descriptions: &Path,
-    coverage: &mut Coverage,
-) -> Result<Converted, String> {
-    let policy_input = read_json(policy_path, "socketable policy")?;
-    let policy_sha256 = sha256_hex(&policy_input.bytes);
+fn parse_and_validate_policy(doc: Value) -> Result<Policy, String> {
     let policy: Policy =
-        serde_json::from_value(policy_input.document).map_err(|e| e.to_string())?;
+        serde_json::from_value(doc).map_err(|e| format!("socketable policy: {e}"))?;
     if policy.schema != "pobr-ordinary-socketables-policy/v2" || policy.statement.trim().is_empty()
     {
         return Err("socketable policy identity mismatch".into());
     }
-    let csd = read_json(descriptions, "socketable descriptions")?;
-    let manifest = read_json(
-        &descriptions.with_file_name("manifest.json"),
-        "socketable description manifest",
-    )?;
-    let descriptions_sha256 = sha256_hex(&csd.bytes);
-    let descriptions_manifest_sha256 = sha256_hex(&manifest.bytes);
-    if manifest.document["format"] != "repoe-native-descriptions/v1"
-        || manifest.document["files"]["descriptions.json"]["sha256"] != descriptions_sha256
-        || manifest.document["files"]["descriptions.json"]["bytes"] != csd.bytes.len()
-        || manifest.document["source_identity"]["game_patch"]
-            != input.manifest["source_identity"]["game_patch"]
-    {
-        return Err("socketable description source mismatch".into());
+    Ok(policy)
+}
+
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    parse_and_validate_policy(doc)?;
+    Ok(())
+}
+
+pub(super) fn convert_with_descriptions(
+    input: &VerifiedFacts,
+    policy_path: &Path,
+    loaded: &super::VerifiedDescriptions,
+    coverage: &mut Coverage,
+) -> Result<Converted, String> {
+    let policy_input = read_json(policy_path, "socketable policy")?;
+    let policy_sha256 = sha256_hex(&policy_input.bytes);
+    let policy = parse_and_validate_policy(policy_input.document)?;
+    let csd = &loaded.csd;
+    let manifest = &loaded.manifest;
+    let descriptions_sha256 = &loaded.descriptions_sha256;
+    let descriptions_manifest_sha256 = &loaded.descriptions_manifest_sha256;
+    if csd.document["format"] != "repoe-native-description-branches/v1" {
+        return Err("socketable description format mismatch".into());
     }
     let tables = Tables::selected(input, &TABLES)?;
     check_columns(input)?;
@@ -127,7 +129,11 @@ pub(super) fn convert(
     Ok(Converted {
         overlay: BTreeMap::from([("runes.json".into(), super::pretty_bytes(&document)?)]),
         policy_bytes: policy_input.bytes,
-        protected_parents: vec![policy_input.parent, csd.parent, manifest.parent],
+        protected_parents: vec![
+            policy_input.parent,
+            csd.parent.clone(),
+            manifest.parent.clone(),
+        ],
         receipt,
     })
 }
@@ -349,23 +355,17 @@ fn project(
                 excluded.push(json!({"id":id,"source_row":source_row,"name":name,"reason":"explicit unused source entry","sha256":expected}));
                 continue;
             }
-            if crate::is_placeholder(&name) || packets.is_empty() {
-                coverage.decide(
-                    Issue::new(
-                        "excluded-socketable-changed",
-                        &id,
-                        Action::Quarantined,
-                        format!("excluded socketable changed: {id}"),
-                    )
-                    .observed("sha256", actual),
-                )?;
-                exclusions_used.insert(id.clone());
-                excluded.push(json!({"id":id,"source_row":source_row,"name":name,"reason":"explicit unused source entry","sha256":expected}));
-                continue;
-            }
-            // Graduated from an unused 0.5.5 placeholder into a live released socketable
-            // (e.g. RuneOfTheAncients27..29 in 1.0): render it normally from target CSD.
-            exclusions_used.insert(id.clone());
+            coverage.decide(
+                Issue::new(
+                    "excluded-socketable-changed",
+                    &id,
+                    Action::Quarantined,
+                    format!("excluded socketable changed: {id}"),
+                )
+                .observed("sha256", actual),
+            )?;
+            excluded.push(json!({"id":id,"source_row":source_row,"name":name,"reason":"excluded socketable changed","sha256":expected}));
+            continue;
         }
         if packets.is_empty() {
             coverage.decide(Issue::new(
@@ -941,9 +941,127 @@ mod tests {
         let policy: Policy = serde_json::from_value(pinned.document).unwrap();
         assert_eq!(policy.schema, "pobr-ordinary-socketables-policy/v2");
         assert_eq!(policy.unrendered_stats.len(), 3);
+        for graduated in [
+            "Metadata/Items/SoulCores/RuneOfTheAncients27",
+            "Metadata/Items/SoulCores/RuneOfTheAncients28",
+            "Metadata/Items/SoulCores/RuneOfTheAncients29",
+        ] {
+            assert!(
+                !policy.excluded.contains_key(graduated),
+                "graduated socketable must not stay in excluded: {graduated}"
+            );
+        }
+        assert_eq!(policy.excluded.len(), 5);
         assert_eq!(
             policy.import_aliases["Metadata/Items/SoulCores/RuneOlrothsLegacyMjölner"],
             ["Legacy of Mjolner"]
+        );
+    }
+
+    #[test]
+    fn excluded_socketable_change_is_fail_closed_and_flags_unused_exclusion() {
+        let facts = sample_facts();
+        let tables = Tables::selected(&facts, &TABLES).unwrap();
+        let csd = sample_csd(false);
+        let renderer = Renderer::global(&csd).unwrap();
+
+        // Mark a non-placeholder live socketable (Legacy of Mjölner) as excluded with a stale hash.
+        let mut policy = sample_policy();
+        policy.import_aliases.clear();
+        policy.excluded.insert(
+            "Metadata/Items/SoulCores/RuneMjolner".into(),
+            "0".repeat(64),
+        );
+
+        // Strict mode must fail closed instead of silently graduating the changed entry.
+        let mut strict = Coverage::new(AdapterMode::Strict, "socketables");
+        let err = project(&tables, &policy, &renderer, &mut strict)
+            .err()
+            .expect("strict mode must reject changed excluded socketable");
+        assert!(
+            err.contains("excluded socketable changed"),
+            "unexpected error: {err}"
+        );
+
+        // Forward mode quarantines the socketable and makes unused-socketable-exclusion reachable.
+        let mut forward = Coverage::new(AdapterMode::Forward, "socketables");
+        let projected = project(&tables, &policy, &renderer, &mut forward).unwrap();
+        assert!(
+            !projected
+                .runes
+                .iter()
+                .any(|r| r.name == "Legacy of Mjölner"),
+            "changed excluded socketable must not be emitted into runes.json"
+        );
+        let mut receipt = json!({});
+        forward.finish(&mut receipt).unwrap();
+        let kinds: Vec<&str> = receipt["coverage"]["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["kind"].as_str())
+            .collect();
+        assert!(
+            kinds.contains(&"excluded-socketable-changed"),
+            "missing excluded-socketable-changed: {kinds:?}"
+        );
+        assert!(
+            kinds.contains(&"unused-socketable-exclusion"),
+            "missing unused-socketable-exclusion: {kinds:?}"
+        );
+    }
+
+    #[test]
+    fn matching_excluded_socketable_produces_zero_coverage_issues() {
+        let facts = sample_facts();
+        let tables = Tables::selected(&facts, &TABLES).unwrap();
+        let csd = sample_csd(false);
+        let renderer = Renderer::global(&csd).unwrap();
+
+        let raw = tables.row("SoulCores", 2).unwrap();
+        let expected = hash(&json!({
+            "core": raw,
+            "effects": [{
+                "category": "Buckler",
+                "normal": [["active_block_maximum_distance_+%", 20]],
+                "bonded": []
+            }],
+            "name": "Legacy of Mjölner"
+        }))
+        .unwrap();
+        let mut policy = sample_policy();
+        policy.import_aliases.clear();
+        policy
+            .excluded
+            .insert("Metadata/Items/SoulCores/RuneMjolner".into(), expected);
+
+        let mut strict = Coverage::new(AdapterMode::Strict, "socketables");
+        let projected = project(&tables, &policy, &renderer, &mut strict).unwrap();
+        assert!(
+            !projected
+                .runes
+                .iter()
+                .any(|r| r.name == "Legacy of Mjölner")
+        );
+        assert_eq!(projected.excluded.len(), 1);
+    }
+
+    #[test]
+    fn convert_with_descriptions_rejects_wrong_csd_format() {
+        let facts = sample_facts();
+        let policy_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules/policies/socketables.json");
+        let wrong_format = super::super::VerifiedDescriptions::for_test(json!({
+            "format": "wrong-format/v0",
+            "files": {}
+        }));
+        let mut coverage = Coverage::new(AdapterMode::Strict, "socketables");
+        let err = convert_with_descriptions(&facts, &policy_path, &wrong_format, &mut coverage)
+            .err()
+            .expect("must reject wrong CSD format");
+        assert!(
+            err.contains("description format mismatch"),
+            "unexpected error: {err}"
         );
     }
 }

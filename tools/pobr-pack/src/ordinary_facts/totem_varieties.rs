@@ -240,14 +240,19 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
             }
         })
         .collect();
-    let inputs: BTreeMap<_, _> = TABLES
-        .iter()
-        .map(|table| {
-            let path = format!("tables/{table}.json");
-            let hash = sha256_hex(&input.bytes[&path]);
-            (path, hash)
-        })
-        .collect();
+    let mut inputs = BTreeMap::new();
+    for table in TABLES {
+        let path = format!("tables/{table}.json");
+        let hash = if let Some(bytes) = input.bytes.get(&path) {
+            sha256_hex(bytes)
+        } else {
+            input.manifest["files"][&path]["sha256"]
+                .as_str()
+                .ok_or_else(|| format!("missing verified payload bytes/sha256 for {path}"))?
+                .to_owned()
+        };
+        inputs.insert(path, hash);
+    }
     let document = json!({
         "_meta":{"schema":schema_id::TOTEM_VARIETIES,"generator":"pobr-data-adapter ordinary-facts totem-varieties",
             "poe_version":input.manifest["source_identity"]["game_patch"],"source_identity":input.manifest["source_identity"],
@@ -346,7 +351,11 @@ fn check_columns(input: &VerifiedFacts) -> Result<(), String> {
 fn unmapped(input: &VerifiedFacts, tables: &Tables<'_>) -> Result<Vec<Value>, String> {
     let mut result = Vec::new();
     for table in TABLES {
-        let doc = &input.documents[&format!("tables/{table}.json")];
+        let path = format!("tables/{table}.json");
+        let doc = input
+            .documents
+            .get(&path)
+            .ok_or_else(|| format!("unverified physical table: {table}"))?;
         let columns: Vec<_> = doc["columns"]
             .as_array()
             .ok_or("missing columns")?

@@ -56,6 +56,12 @@ struct Target {
     exclusions: Vec<Value>,
 }
 
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: policy::Policy =
+        serde_json::from_value(doc).map_err(|e| format!("gem-effects policy: {e}"))?;
+    policy.validate()
+}
+
 pub(super) fn convert(
     input: &VerifiedFacts,
     policy_path: &Path,

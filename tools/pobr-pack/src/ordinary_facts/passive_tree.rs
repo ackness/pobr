@@ -14,7 +14,9 @@ mod source;
 mod unlock;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use pobr_data::catalog::{
     PassiveNodeDef, PassiveNodeKind, PassiveNodeVariant, PassiveTreeMeta, PassiveVariantEffect,
@@ -43,6 +45,7 @@ pub(super) const REFRESH_TABLES: [&str; 5] = [
     "PassiveSkillTrees",
 ];
 
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub(crate) struct RefreshArgs {
     pub reference: PathBuf,
@@ -76,10 +79,36 @@ impl TextOwner {
     }
 }
 
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: policy::Policy =
+        serde_json::from_value(doc).map_err(|e| format!("passive-tree policy: {e}"))?;
+    policy.validate()
+}
+
+#[cfg(test)]
 pub(super) fn convert(
     input: &VerifiedFacts,
     policy_path: &Path,
     refresh: &RefreshArgs,
+    supplement: &reader::selected::Input,
+    coverage: &mut Coverage,
+) -> Result<Converted, String> {
+    let descriptions = super::stat_descriptions::load_descriptions(input, &refresh.descriptions)?;
+    convert_with_descriptions(
+        input,
+        policy_path,
+        &refresh.reference,
+        &descriptions,
+        supplement,
+        coverage,
+    )
+}
+
+pub(super) fn convert_with_descriptions(
+    input: &VerifiedFacts,
+    policy_path: &Path,
+    reference_path: &Path,
+    descriptions: &super::VerifiedDescriptions,
     supplement: &reader::selected::Input,
     coverage: &mut Coverage,
 ) -> Result<Converted, String> {
@@ -104,9 +133,11 @@ pub(super) fn convert(
     let nonstat = nonstat::Source::read(input, supplement)?;
     unlock::validate(input)?;
 
-    let descriptions = read_json(&refresh.descriptions, "passive-tree descriptions")?;
-    let renderer = Renderer::new(&descriptions.document)?;
-    let reference = read_json(&refresh.reference, "official passive tree reference")?;
+    if descriptions.csd_document()["format"] != "repoe-native-description-branches/v1" {
+        return Err("passive-tree description format mismatch".into());
+    }
+    let renderer = Renderer::new(descriptions.csd_document())?;
+    let reference = read_json(reference_path, "official passive tree reference")?;
     if reference.document["tree"] != "Default" {
         return Err("official passive tree reference is not Default tree".into());
     }
@@ -323,7 +354,8 @@ pub(super) fn convert(
             variant_effect_nodes += 1;
         }
 
-        let native_stats = if kind == PassiveNodeKind::Normal
+        let native_stats = if facts.reference_context_verified
+            && kind == PassiveNodeKind::Normal
             && ascendancy_id.is_none()
             && unlock_constraint.is_none()
             && variants.is_empty()
@@ -386,7 +418,7 @@ pub(super) fn convert(
         "facts_manifest_sha256": sha256_hex(&input.manifest_bytes),
         "policy_sha256": sha256_hex(&pinned_policy.bytes),
         "reference_sha256": sha256_hex(&reference.bytes),
-        "descriptions_sha256": sha256_hex(&descriptions.bytes),
+        "descriptions_sha256": descriptions.descriptions_sha256(),
         "emitted_nodes": nodes.len(),
         "excluded_counts": excluded_counts,
         "text_owners": owner_counts,
@@ -577,7 +609,7 @@ fn reference_coords(reference: &Value, skill: u32, id: &str) -> Result<(f64, f64
 fn project_variant_effects(
     reference: &Value,
     facts: &source::Facts<'_>,
-    graph_id_to_row: &BTreeMap<u32, usize>,
+    graph_id_to_row: &BTreeMap<u32, Vec<usize>>,
     skill: u32,
 ) -> Result<Vec<PassiveVariantEffect>, String> {
     let Some(effects_list) = reference["nodes"][skill.to_string()]
@@ -595,9 +627,15 @@ fn project_variant_effects(
         let effect = u32::try_from(effect_u64).map_err(|_| {
             format!("node {skill}: variantEffects effect {effect_u64} out of u32 range")
         })?;
-        let row = *graph_id_to_row.get(&effect).ok_or_else(|| {
+        let rows = graph_id_to_row.get(&effect).ok_or_else(|| {
             format!("node {skill}: variantEffects effect {effect} missing from PassiveSkills")
         })?;
+        let &[row] = rows.as_slice() else {
+            return Err(format!(
+                "node {skill}: variantEffects effect {effect} ambiguously matches {} PassiveSkills rows",
+                rows.len()
+            ));
+        };
         let raw = facts.tables.row("PassiveSkills", row)?;
         let id = raw["Id"].as_str().map(str::to_owned);
         let name = raw["Name"]
@@ -849,5 +887,109 @@ mod tests {
         let map = build_variant_effect_parents(ref_nodes.as_object().unwrap()).unwrap();
         assert_eq!(remap_unlock_nodes(&[20051], &map), vec![635]);
         assert_eq!(remap_unlock_nodes(&[19007, 20051, 42], &map), vec![635, 42]);
+    }
+
+    #[test]
+    fn project_variant_effects_rejects_ambiguous_graph_id_matches() {
+        let docs = BTreeMap::from([(
+            "tables/PassiveSkills.json".into(),
+            json!({
+                "table": "PassiveSkills",
+                "raw_resource": "Data/Balance/PassiveSkills.datc64",
+                "row_key": "_row",
+                "physical_fields": ["Id", "Name"],
+                "columns": [
+                    {"source_column": 0, "physical_fields": ["Id"], "schema": {"type": "string"}},
+                    {"source_column": 1, "physical_fields": ["Name"], "schema": {"type": "string"}},
+                ],
+                "rows": [
+                    {"_row": 0, "values": {"Id": "variant_real", "Name": "Real Variant"}},
+                    {"_row": 1, "values": {"Id": "variant_dup", "Name": "Placeholder Dup"}},
+                ],
+                "validation": {"rows": 2, "warnings": [], "schema_row_bytes": 1, "actual_row_bytes": 1}
+            }),
+        )]);
+        let tables = reader::Tables::selected_documents(&docs, &["PassiveSkills"]).unwrap();
+        let facts = source::Facts {
+            tables,
+            graph_id_to_row: BTreeMap::from([(19007, vec![0, 1])]),
+            involved: BTreeMap::new(),
+            class_overrides: Vec::new(),
+            reference_row: 0,
+            reference_context_verified: true,
+            slots: Vec::new(),
+        };
+        let reference = json!({
+            "nodes": {
+                "635": {
+                    "skill": 635,
+                    "variantEffects": [{"effect": 19007, "stats": ["+10 to Strength"]}]
+                }
+            }
+        });
+        let err = project_variant_effects(&reference, &facts, &facts.graph_id_to_row, 635)
+            .expect_err("ambiguous graph_id_to_row must fail");
+        assert!(
+            err.contains("ambiguously matches 2 PassiveSkills rows"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn convert_requires_verified_descriptions_manifest() {
+        use std::fs;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "pobr-tree-desc-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let desc_path = dir.join("descriptions.json");
+        fs::write(
+            &desc_path,
+            b"{\"format\":\"repoe-native-description-branches/v1\",\"files\":{}}",
+        )
+        .unwrap();
+        let ref_path = dir.join("reference.json");
+        fs::write(&ref_path, b"{\"tree\":\"Default\",\"nodes\":{}}").unwrap();
+
+        let input = VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({
+                "source_identity": {
+                    "game": "poe2",
+                    "game_patch": "1.0.0.4.3",
+                    "realm": "international"
+                }
+            }),
+            manifest_bytes: Vec::new(),
+            documents: BTreeMap::new(),
+            bytes: BTreeMap::new(),
+        };
+        let supp = reader::selected::Input {
+            manifest: Value::Null,
+            manifest_bytes: Vec::new(),
+            documents: BTreeMap::new(),
+        };
+        let policy_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rules/policies/passive-tree.json");
+        let refresh = RefreshArgs {
+            reference: ref_path,
+            descriptions: desc_path,
+        };
+        let mut coverage =
+            Coverage::new(super::super::coverage::AdapterMode::Strict, "passive-tree");
+        // Must fail before reading tables because manifest.json beside descriptions.json is absent.
+        let err = convert(&input, &policy_path, &refresh, &supp, &mut coverage)
+            .err()
+            .expect("missing descriptions manifest must fail");
+        assert!(
+            err.contains("description manifest"),
+            "unexpected error: {err}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -43,6 +43,29 @@ struct WieldableOnlySpec {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LegacyWeaponTypeSpec {
+    id: String,
+    one_hand: bool,
+    melee: bool,
+    flag: String,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+impl LegacyWeaponTypeSpec {
+    fn to_def(&self) -> WeaponTypeDef {
+        WeaponTypeDef {
+            id: self.id.clone(),
+            one_hand: self.one_hand,
+            melee: self.melee,
+            flag: self.flag.clone(),
+            label: self.label.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Policy {
     schema: String,
     statement: String,
@@ -53,7 +76,13 @@ struct Policy {
     #[serde(default)]
     wieldable_only: Vec<WieldableOnlySpec>,
     #[serde(default)]
-    legacy_only: Vec<WeaponTypeDef>,
+    legacy_only: Vec<LegacyWeaponTypeSpec>,
+}
+
+pub(crate) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: Policy =
+        serde_json::from_value(doc).map_err(|e| format!("weapon-types policy: {e}"))?;
+    validate_policy(&policy)
 }
 
 pub(crate) fn project(facts: &mut VerifiedFacts, policy_path: &Path) -> Result<Vec<u8>, String> {
@@ -343,7 +372,7 @@ fn project_tables(tables: &Tables<'_>, policy: &Policy) -> Result<Vec<WeaponType
                 legacy.id
             ),
         )?;
-        entries.push(legacy.clone());
+        entries.push(legacy.to_def());
     }
 
     entries.sort_by(|a, b| a.id.cmp(&b.id));
@@ -467,7 +496,7 @@ mod tests {
                     label: None,
                 },
             ],
-            legacy_only: vec![WeaponTypeDef {
+            legacy_only: vec![LegacyWeaponTypeSpec {
                 id: "Thrusting One Hand Sword".into(),
                 one_hand: true,
                 melee: true,
@@ -554,5 +583,28 @@ mod tests {
                 .unwrap_err()
                 .contains("now exists in ItemClasses")
         );
+    }
+
+    #[test]
+    fn policy_rejects_unknown_field_in_legacy_only() {
+        let doc = json!({
+            "schema": POLICY_SCHEMA,
+            "statement": "test",
+            "ranged_min_range_max": 120,
+            "weapon_class_mappings": [{
+                "item_class_id": "Bow",
+                "id": "Bow",
+                "flag": "Bow"
+            }],
+            "legacy_only": [{
+                "id": "Thrusting One Hand Sword",
+                "one_hand": true,
+                "melee": true,
+                "flag": "Sword",
+                "labels": "One Hand Sword"
+            }]
+        });
+        let err = validate_policy_doc(doc).expect_err("unknown field in legacy_only must fail");
+        assert!(err.contains("unknown field"), "unexpected: {err}");
     }
 }

@@ -12,7 +12,7 @@ use pobr_data::text::strip_display_markup;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::facts::reader::VerifiedFacts;
+use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::facts::trust::require;
 use crate::ordinary_facts::{VerifiedDescriptions, pretty_bytes};
 use crate::raw_source::sha256_hex;
@@ -33,8 +33,8 @@ pub(crate) fn project(
     descriptions: &VerifiedDescriptions,
 ) -> Result<Vec<u8>, String> {
     facts.ensure_tables(&[TABLE])?;
-    let stats_table = &facts.documents["tables/Stats.json"];
-    let stat_scalable = read_stat_scalability(stats_table)?;
+    let tables = Tables::selected(facts, &[TABLE])?;
+    let stat_scalable = read_stat_scalability(&tables)?;
     let records = descriptions.csd_document()["files"][GLOBAL_CSD]["records"]
         .as_array()
         .ok_or_else(|| format!("mod-scalability: missing CSD records for {GLOBAL_CSD}"))?;
@@ -56,20 +56,10 @@ pub(crate) fn project(
     pretty_bytes(&doc)
 }
 
-fn read_stat_scalability(stats_table: &Value) -> Result<BTreeMap<String, bool>, String> {
-    require(
-        stats_table["table"] == TABLE,
-        "mod-scalability: expected Stats table",
-    )?;
-    let rows = stats_table["rows"]
-        .as_array()
-        .ok_or("mod-scalability: Stats rows must be an array")?;
+fn read_stat_scalability(tables: &Tables<'_>) -> Result<BTreeMap<String, bool>, String> {
     let mut map = BTreeMap::new();
-    for row in rows {
-        let values = row
-            .get("values")
-            .and_then(Value::as_object)
-            .ok_or("mod-scalability: Stats row missing values")?;
+    for row_idx in 0..tables.len(TABLE) {
+        let values = tables.row(TABLE, row_idx)?;
         let id = values
             .get("Id")
             .and_then(Value::as_str)
@@ -570,5 +560,61 @@ mod tests {
                 .unwrap_err()
                 .contains("out of bounds")
         );
+    }
+
+    #[test]
+    fn project_enforces_validated_rows_on_stats_table() {
+        use std::path::PathBuf;
+
+        let make_facts = |warnings: Value| VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({
+                "source_identity": {
+                    "game": "poe2",
+                    "game_patch": "1.0.0.4.3",
+                    "realm": "international"
+                }
+            }),
+            manifest_bytes: Vec::new(),
+            documents: BTreeMap::from([(
+                "tables/Stats.json".into(),
+                json!({
+                    "table": "Stats",
+                    "raw_resource": "Data/Balance/Stats.datc64",
+                    "row_key": "Physical row",
+                    "physical_fields": ["Id", "IsScalable"],
+                    "columns": [
+                        {"source_column": 0, "physical_fields": ["Id"], "schema": {"type": "string"}},
+                        {"source_column": 1, "physical_fields": ["IsScalable"], "schema": {"type": "bool"}},
+                    ],
+                    "rows": [
+                        {"_row": 0, "values": {"Id": "known", "IsScalable": true}}
+                    ],
+                    "validation": {
+                        "rows": 1,
+                        "warnings": warnings,
+                        "schema_row_bytes": 12,
+                        "actual_row_bytes": 12,
+                    }
+                }),
+            )]),
+            bytes: BTreeMap::new(),
+        };
+        let descriptions = VerifiedDescriptions::for_test(json!({
+            "files": {
+                GLOBAL_CSD: {
+                    "records": [csd_record(
+                        &["known"],
+                        vec![branch("{0}% increased Damage", vec![ph("0", 0, 3)], vec![], vec![])]
+                    )]
+                }
+            }
+        }));
+
+        let mut valid = make_facts(json!([]));
+        assert!(project(&mut valid, &descriptions).is_ok());
+
+        let mut warned = make_facts(json!(["corrupt"]));
+        assert!(project(&mut warned, &descriptions).is_err());
     }
 }

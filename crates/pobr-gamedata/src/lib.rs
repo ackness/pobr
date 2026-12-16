@@ -328,23 +328,15 @@ impl GameData {
     /// (`rel` as for a domain load: under `base/`, else at the version root). A table not
     /// staged with [`Self::from_memory_releasing`], and the filesystem backend, keep it.
     pub fn release_domain(&self, rel: &str) {
-        self.release_path(&self.domain_path(rel));
-    }
-
-    /// [`Self::release_domain`] for a file of the `overlay/` layer.
-    pub fn release_overlay(&self, name: &str) {
-        self.release_path(&self.overlay_path(name));
-    }
-
-    fn release_path(&self, path: &Path) {
         let Some(table) = &self.files else { return };
+        let path = self.domain_path(rel);
         if table.release_consumed {
             // What reads a pack's bytes more than once (the manifest check and the identity
             // digest) is settled and cached first, so it never needs a released file.
             let _ = self.validate_manifest();
             let _ = self.identity();
         }
-        table.release(&self.memory_key(path));
+        table.release(&self.memory_key(&path));
     }
 
     /// Checks whether a data file exists (dispatched by backend; used by

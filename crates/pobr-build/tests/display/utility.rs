@@ -168,7 +168,10 @@ fn charm(lines: &[&str]) -> Item {
 
 #[test]
 fn charm_capacity_and_frenzy_grants_are_local_and_do_not_set_player_charges() {
+    use pobr_calc::Modifier;
+
     let mut session = super::support::session(MinimalInput::default());
+    session.add_modifiers([Modifier::number("CharmLimit", ModType::Base, 3.0)]);
     let base = UtilityBaseStats {
         life: 0.0,
         mana: 0.0,

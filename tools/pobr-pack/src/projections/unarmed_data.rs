@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts};
-use crate::facts::trust::{read_regular, require, strict_json};
+use crate::facts::trust::{read_regular, read_regular_under, require, strict_json};
 use crate::ordinary_facts::pretty_bytes;
 use crate::raw_source::sha256_hex;
 
@@ -25,16 +25,48 @@ const UNARMED_CRIT_KEY: &str = "unarmed_base_critical_strike_chance";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LegacyUnarmedSpec {
+    class_id: u32,
+    class_name: String,
+    weapon_type: String,
+    attack_rate: f64,
+    crit_chance: f64,
+    physical_min: f64,
+    physical_max: f64,
+}
+
+impl LegacyUnarmedSpec {
+    fn to_def(&self) -> UnarmedWeaponDef {
+        UnarmedWeaponDef {
+            class_id: self.class_id,
+            class_name: self.class_name.clone(),
+            weapon_type: self.weapon_type.clone(),
+            attack_rate: self.attack_rate,
+            crit_chance: self.crit_chance,
+            physical_min: self.physical_min,
+            physical_max: self.physical_max,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Policy {
     schema: String,
     statement: String,
     #[serde(default)]
-    legacy_only: Vec<UnarmedWeaponDef>,
+    legacy_only: Vec<LegacyUnarmedSpec>,
+}
+
+pub(crate) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: Policy =
+        serde_json::from_value(doc).map_err(|e| format!("unarmed-data policy: {e}"))?;
+    validate_policy(&policy)
 }
 
 pub(crate) fn project(
     facts: &mut VerifiedFacts,
-    character_metadata_path: &Path,
+    metadata_doc: &Value,
     policy_path: &Path,
 ) -> Result<Vec<u8>, String> {
     let policy_bytes = read_regular(policy_path)?;
@@ -42,8 +74,7 @@ pub(crate) fn project(
         .map_err(|e| format!("unarmed-data policy: {e}"))?;
     validate_policy(&policy)?;
 
-    let metadata_doc = load_verified_character_metadata(facts, character_metadata_path)?;
-    let crit_chance = extract_unarmed_crit_fraction(&metadata_doc)?;
+    let crit_chance = extract_unarmed_crit_fraction(metadata_doc)?;
 
     facts.ensure_tables(&[TABLE])?;
     let tables = Tables::selected(facts, &[TABLE])?;
@@ -91,8 +122,23 @@ pub(crate) fn load_verified_character_metadata(
     facts: &VerifiedFacts,
     metadata_path: &Path,
 ) -> Result<Value, String> {
-    let metadata_bytes = read_regular(metadata_path)?;
-    let manifest_bytes = read_regular(&metadata_path.with_file_name("manifest.json"))?;
+    let dir = metadata_path.parent().ok_or_else(|| {
+        format!(
+            "character metadata path has no parent: {}",
+            metadata_path.display()
+        )
+    })?;
+    let file_name = metadata_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| {
+            format!(
+                "invalid character metadata file name: {}",
+                metadata_path.display()
+            )
+        })?;
+    let metadata_bytes = read_regular_under(dir, file_name)?;
+    let manifest_bytes = read_regular_under(dir, "manifest.json")?;
     let metadata_doc = strict_json(&metadata_bytes)?;
     let manifest_doc = strict_json(&manifest_bytes)?;
 
@@ -212,7 +258,7 @@ fn project_entries(
                 legacy.class_name
             ),
         )?;
-        entries.push(legacy.clone());
+        entries.push(legacy.to_def());
     }
 
     Ok(entries)
@@ -234,7 +280,7 @@ mod tests {
         Policy {
             schema: POLICY_SCHEMA.into(),
             statement: "test policy".into(),
-            legacy_only: vec![UnarmedWeaponDef {
+            legacy_only: vec![LegacyUnarmedSpec {
                 class_id: 0,
                 class_name: "Scion".into(),
                 weapon_type: "None".into(),
@@ -355,5 +401,25 @@ mod tests {
                 .unwrap_err()
                 .contains("collides with target Characters table")
         );
+    }
+
+    #[test]
+    fn policy_rejects_unknown_field_in_legacy_only() {
+        let doc = json!({
+            "schema": POLICY_SCHEMA,
+            "statement": "test",
+            "legacy_only": [{
+                "class_id": 0,
+                "class_name": "Scion",
+                "weapon_type": "None",
+                "attack_rate": 1.65,
+                "crit_chance": 0.05,
+                "physical_min": 2.0,
+                "physical_max": 6.0,
+                "unknown_typo": true
+            }]
+        });
+        let err = validate_policy_doc(doc).expect_err("unknown field in legacy_only must fail");
+        assert!(err.contains("unknown field"), "unexpected: {err}");
     }
 }

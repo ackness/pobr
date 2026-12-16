@@ -93,6 +93,11 @@ impl LazyAffinityModIndex {
         for entry in &tables.entries {
             tag_set.insert(entry.tag.clone());
         }
+        debug_assert!(
+            tag_set.len() <= 64,
+            "affinity tag bitmap only fits 64 tags, got {}",
+            tag_set.len()
+        );
         let tags: Vec<String> = tag_set.into_iter().take(64).collect();
         if tags.is_empty() {
             return Self::default();
@@ -168,6 +173,8 @@ pub(crate) struct ResolvedAffinityGrant {
 pub(crate) struct AffinityResolution {
     pub tag_counts: BTreeMap<String, (usize, usize)>,
     pub grants: Vec<ResolvedAffinityGrant>,
+    /// Subsequent Affinity jewels ignored due to `Pale Sovereign's Demand`'s `Limited to: 1`.
+    pub duplicate_jewels: BTreeSet<usize>,
 }
 
 impl AffinityResolution {
@@ -247,6 +254,11 @@ impl AffinityModIndex {
         for entry in &tables.entries {
             tag_set.insert(entry.tag.clone());
         }
+        debug_assert!(
+            tag_set.len() <= 64,
+            "affinity tag bitmap only fits 64 tags, got {}",
+            tag_set.len()
+        );
         let tags: Vec<String> = tag_set.into_iter().take(64).collect();
         Self::build_for_tags(mods, descriptions, &tags)
     }
@@ -256,6 +268,11 @@ impl AffinityModIndex {
         descriptions: Option<&StatDescriptionsDef>,
         tags: &[String],
     ) -> Self {
+        debug_assert!(
+            tags.len() <= 64,
+            "affinity tag bitmap only fits 64 tags, got {}",
+            tags.len()
+        );
         let mut index = Self::default();
         for (bit, tag) in tags.iter().take(64).enumerate() {
             index.tag_names.push(tag.clone());
@@ -979,8 +996,13 @@ pub(crate) fn resolve_build_affinities(build: &Build, data: &BuildData) -> Affin
     }
 
     // Fast path: collect any affinity grants on socketed jewels before scanning equipment.
+    // Pale Sovereign's Demand is `Limited to: 1`: keep all grants on the first
+    // Affinity jewel and record subsequent Affinity jewels as duplicates.
     let mut raw_grants: Vec<(usize, String, &AffinityEntryDef)> = Vec::new();
+    let mut first_affinity_jewel: Option<usize> = None;
+    let mut duplicate_jewels: BTreeSet<usize> = BTreeSet::new();
     for (jewel_index, (_, jewel)) in build.jewels.iter().enumerate() {
+        let mut jewel_grants = Vec::new();
         for text in jewel
             .implicit_texts
             .iter()
@@ -988,8 +1010,19 @@ pub(crate) fn resolve_build_affinities(build: &Build, data: &BuildData) -> Affin
             .chain(&jewel.enchant_texts)
         {
             if let Some(entry) = parse_affinity_line(text, data) {
-                raw_grants.push((jewel_index, text.clone(), entry));
+                jewel_grants.push((text.clone(), entry));
             }
+        }
+        if jewel_grants.is_empty() {
+            continue;
+        }
+        if first_affinity_jewel.is_none() {
+            first_affinity_jewel = Some(jewel_index);
+            for (text, entry) in jewel_grants {
+                raw_grants.push((jewel_index, text, entry));
+            }
+        } else {
+            duplicate_jewels.insert(jewel_index);
         }
     }
     if raw_grants.is_empty() {
@@ -1084,7 +1117,11 @@ pub(crate) fn resolve_build_affinities(build: &Build, data: &BuildData) -> Affin
         });
     }
 
-    AffinityResolution { tag_counts, grants }
+    AffinityResolution {
+        tag_counts,
+        grants,
+        duplicate_jewels,
+    }
 }
 
 struct ParsedTemplateMatch<'a> {

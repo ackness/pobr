@@ -208,12 +208,18 @@ def collect(root, out, skip, run=subprocess.run):
             candidate_path = work / "output-snapshot.json"
             snapshot_lock = work / "snapshot-lock.json"
             write_json(snapshot_lock, {"runtime_identity": identity})
+            l2_env = {**env, "POBR_SNAPSHOT_MODE": "report", "POBR_SNAPSHOT_REPORT": str(path),
+                      "POBR_SNAPSHOT_LOCK": str(snapshot_lock),
+                      "POBR_OUTPUT_SNAPSHOT": str(root / SNAPSHOT),
+                      "POBR_MIGRATION_SNAPSHOT": str(candidate_path)}
+            baseline_data = os.environ.get("POBR_SNAPSHOT_BASELINE_DATA")
+            if baseline_data:
+                baseline_path = Path(baseline_data)
+                if not baseline_path.is_absolute():
+                    baseline_path = (Path.cwd() / baseline_path).resolve()
+                l2_env["POBR_SNAPSHOT_BASELINE_DATA"] = str(baseline_path)
             command("l2", ["cargo", "run", "--locked", "-q", "-p", "pobr-parity", "--",
-                           "snapshot", "report"],
-                    {**env, "POBR_SNAPSHOT_MODE": "report", "POBR_SNAPSHOT_REPORT": str(path),
-                     "POBR_SNAPSHOT_LOCK": str(snapshot_lock),
-                     "POBR_OUTPUT_SNAPSHOT": str(root / SNAPSHOT),
-                     "POBR_MIGRATION_SNAPSHOT": str(candidate_path)})
+                           "snapshot", "report"], l2_env)
             raw, candidate = read_json(path), read_json(candidate_path)
             summary = validate_l2(root, raw, candidate, identity)
             if summary["changed_stats"] > 0:

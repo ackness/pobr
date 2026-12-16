@@ -152,3 +152,123 @@ Implicits: 0
     let item = ParsedItem::parse(ranged).calculation().unwrap();
     assert_eq!(item.modifier_texts, ["+50% to Fire Resistance"]);
 }
+
+#[test]
+fn explicit_resistance_magnitude_updates_matching_meta_index_when_unscalable_comes_first() {
+    let raw = "\
+Rarity: RARE
+Blood Nail
+Prismatic Ring
+Implicits: 0
+{unscalable}{tags:elemental,resistance}+(36-40)% to Fire Resistance
+{range:1}{tags:elemental,resistance}+(36-40)% to Fire Resistance
+{crafted}20% increased Explicit Resistance Modifier magnitudes";
+    let item = ParsedItem::parse(raw).calculation().unwrap();
+    assert_eq!(
+        item.modifier_texts,
+        ["+40% to Fire Resistance", "+48% to Fire Resistance"]
+    );
+    let explicit_meta: Vec<&str> = item
+        .mod_line_meta
+        .iter()
+        .filter(|meta| meta.section == pobr_data::item::ItemModSectionKind::Explicit)
+        .map(|meta| meta.text.as_str())
+        .collect();
+    assert_eq!(
+        explicit_meta,
+        ["+40% to Fire Resistance", "+48% to Fire Resistance"]
+    );
+}
+
+#[test]
+fn explicit_resistance_magnitude_saturates_extreme_u32_sum() {
+    let raw = "\
+Rarity: RARE
+Blood Nail
+Prismatic Ring
+Implicits: 0
+{range:1}{tags:elemental,resistance}+(36-40)% to Fire Resistance
+{crafted}3000000000% increased Explicit Resistance Modifier magnitudes
+{crafted}3000000000% increased Explicit Resistance Modifier magnitudes";
+    let item = ParsedItem::parse(raw).calculation().unwrap();
+    assert_eq!(item.modifier_texts.len(), 1);
+    assert!(item.modifier_texts[0].ends_with("% to Fire Resistance"));
+}
+
+#[test]
+fn soul_core_and_idol_socket_lines_parse_in_draft_display_and_calculation() {
+    let raw = "\
+Rarity: RARE
+Socket Test
+Grand Regalia
+Sockets: S S S
+Rune: Greater Body Rune
+Soul Core: Soul Core of Tacati
+Idol: Fox Idol
+Implicits: 1
+{enchant}{rune}+60 to maximum Life
++14 to Spirit per Socket filled";
+    let parsed = ParsedItem::parse(raw);
+
+    let draft = parsed.draft().unwrap();
+    assert_eq!(
+        draft.header.runes,
+        ["Greater Body Rune", "Soul Core of Tacati", "Fox Idol"]
+    );
+    assert_eq!(draft.lines.len(), 2);
+    assert_eq!(draft.lines[0].bucket, LineBucket::Rune);
+    assert_eq!(draft.lines[1].bucket, LineBucket::Explicit);
+    assert_eq!(draft.lines[1].text, "+14 to Spirit per Socket filled");
+
+    let display = classify_display_lines(raw);
+    for key in ["Rune:", "Soul Core:", "Idol:"] {
+        let line = display
+            .iter()
+            .find(|l| l.text.starts_with(key))
+            .unwrap_or_else(|| panic!("missing {key} display line"));
+        assert_eq!(line.kind, DisplayLineKind::Struct, "{}", line.text);
+    }
+
+    let calc = parsed.calculation().unwrap();
+    assert_eq!(
+        calc.socketed,
+        ["Greater Body Rune", "Soul Core of Tacati", "Fox Idol"]
+    );
+    assert!(calc.implicit_texts.is_empty());
+    assert_eq!(calc.enchant_texts, ["+60 to maximum Life"]);
+    assert_eq!(calc.modifier_texts, ["+14 to Spirit per Socket filled"]);
+
+    // Idol: / Soul Core: directly after base name ends header scanning cleanly.
+    let minimal =
+        "Rarity: NORMAL\nGrand Regalia\nIdol: Fox Idol\nIdol: None\nImplicits: 0\n+10 to Strength";
+    let calc_min = ParsedItem::parse(minimal).calculation().unwrap();
+    assert_eq!(
+        calc_min.base,
+        pobr_data::item::ItemBaseId::from("Grand Regalia")
+    );
+    assert_eq!(calc_min.socketed, ["Fox Idol"]);
+    assert_eq!(calc_min.modifier_texts, ["+10 to Strength"]);
+}
+
+#[test]
+fn selected_variant_without_variant_declarations_roundtrips_in_build_raw() {
+    let raw = "\
+Rarity: UNIQUE
+Synthetic
+Diamond
+Selected Variant: 2
+Has Alt Variant: true
+Selected Alt Variant: 3
+Implicits: 0
+{variant:2}+20 to Strength";
+    let draft = ItemDraft::parse(raw).unwrap();
+    assert_eq!(draft.variant.selected, Some(2));
+    assert_eq!(draft.variant.alts[0], Some(3));
+    let rebuilt = draft.build_raw();
+    assert!(rebuilt.contains("Selected Variant: 2"), "{rebuilt}");
+    assert!(rebuilt.contains("Has Alt Variant: true"), "{rebuilt}");
+    assert!(rebuilt.contains("Selected Alt Variant: 3"), "{rebuilt}");
+    let reparsed = ItemDraft::parse(&rebuilt).unwrap();
+    assert_eq!(reparsed.variant.selected, Some(2));
+    assert_eq!(reparsed.variant.alts[0], Some(3));
+}

@@ -80,12 +80,13 @@ pub enum BuildPatch {
         socket_groups: Option<Vec<SocketGroup>>,
         main_socket_group: Option<Option<usize>>,
     },
-    /// Wholesale character-identity edit. A field left `None` restores the
-    /// imported build's value, matching a request that omits it.
+    /// Partial character-identity edit. `None` leaves the field unchanged,
+    /// `Some(None)` restores the imported build's value, and `Some(Some(v))`
+    /// sets it.
     Character {
-        level: Option<u32>,
-        class_name: Option<String>,
-        ascendancy_name: Option<String>,
+        level: Option<Option<u32>>,
+        class_name: Option<Option<String>>,
+        ascendancy_name: Option<Option<String>>,
     },
     /// Several edits committed atomically: one calculation, one rollback.
     /// Sub-patches apply in order; disjoint edit groups never interfere.
@@ -343,6 +344,16 @@ impl BuildSession {
                 allocated_nodes,
                 attribute_choices,
             } => {
+                let old_set = self.build.weapon_set;
+                let [old_alt, old_third] = old_set.others();
+                let prev_alt = self
+                    .weapon_swap
+                    .as_ref()
+                    .and_then(|_| self.build.inactive_weapons.remove(&old_alt));
+                let prev_third = self
+                    .weapon_swap
+                    .as_ref()
+                    .and_then(|_| self.build.inactive_weapons.remove(&old_third));
                 if let Some(set) = weapon_set {
                     self.build.weapon_set = *set;
                 }
@@ -353,6 +364,19 @@ impl BuildSession {
                         .collect();
                 }
                 let [alt_set, third_set] = self.build.weapon_set.others();
+                if self.weapon_swap.is_some() {
+                    self.build.inactive_weapons.clear();
+                    if let Some(map) = prev_alt {
+                        self.build.inactive_weapons.insert(alt_set, map);
+                    }
+                    if let Some(map) = prev_third {
+                        self.build.inactive_weapons.insert(third_set, map);
+                    }
+                } else if weapon_set.is_some() {
+                    self.build
+                        .inactive_weapons
+                        .retain(|set, _| *set == alt_set || *set == third_set);
+                }
                 if let Some(items) = alternate {
                     let map: std::collections::HashMap<_, _> = items
                         .iter()
@@ -423,13 +447,19 @@ impl BuildSession {
                 class_name,
                 ascendancy_name,
             } => {
-                self.build.character.level = level.unwrap_or(self.baseline.character.level);
-                self.build.character.class_name = class_name
-                    .clone()
-                    .unwrap_or_else(|| self.baseline.character.class_name.clone());
-                self.build.character.ascendancy_name = ascendancy_name
-                    .clone()
-                    .unwrap_or_else(|| self.baseline.character.ascendancy_name.clone());
+                if let Some(level) = level {
+                    self.build.character.level = level.unwrap_or(self.baseline.character.level);
+                }
+                if let Some(class_name) = class_name {
+                    self.build.character.class_name = class_name
+                        .clone()
+                        .unwrap_or_else(|| self.baseline.character.class_name.clone());
+                }
+                if let Some(ascendancy_name) = ascendancy_name {
+                    self.build.character.ascendancy_name = ascendancy_name
+                        .clone()
+                        .unwrap_or_else(|| self.baseline.character.ascendancy_name.clone());
+                }
             }
             BuildPatch::Compound(patches) => {
                 let localize: &dyn Fn(&str) -> String = &localize;
@@ -439,9 +469,13 @@ impl BuildSession {
             }
             BuildPatch::CalcOptions => {}
             BuildPatch::FlaskActive(slots) => {
+                let mut seen = std::collections::HashSet::with_capacity(slots.len());
                 let mut active = Vec::new();
                 let mut inactive = Vec::new();
                 for (name, selected) in slots {
+                    if !seen.insert(name.as_str()) {
+                        continue;
+                    }
                     let item = self
                         .build
                         .utility_slots
@@ -621,7 +655,7 @@ mod tests {
         session.build.character = session.baseline.character.clone();
         session.build.main_socket_group = Some(2);
         let promote = BuildPatch::Character {
-            level: Some(90),
+            level: Some(Some(90)),
             class_name: None,
             ascendancy_name: None,
         };
@@ -629,17 +663,45 @@ mod tests {
             .apply_patch(promote, str::to_owned, |build| {
                 assert_eq!(build.character.level, 90);
                 assert_eq!(build.character.class_name, "Witch");
+                assert_eq!(build.character.ascendancy_name, "Infernalist");
                 Ok::<_, ()>(())
             })
             .unwrap();
-        let clear = BuildPatch::Character {
+        let reascend = BuildPatch::Character {
+            level: None,
+            class_name: None,
+            ascendancy_name: Some(Some("Blood Mage".into())),
+        };
+        session
+            .apply_patch(reascend, str::to_owned, |build| {
+                assert_eq!(build.character.level, 90);
+                assert_eq!(build.character.class_name, "Witch");
+                assert_eq!(build.character.ascendancy_name, "Blood Mage");
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        let noop = BuildPatch::Character {
             level: None,
             class_name: None,
             ascendancy_name: None,
         };
         session
+            .apply_patch(noop, str::to_owned, |build| {
+                assert_eq!(build.character.level, 90);
+                assert_eq!(build.character.ascendancy_name, "Blood Mage");
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        let clear = BuildPatch::Character {
+            level: Some(None),
+            class_name: Some(None),
+            ascendancy_name: Some(None),
+        };
+        session
             .apply_patch(clear, str::to_owned, |build| {
                 assert_eq!(build.character.level, 70);
+                assert_eq!(build.character.class_name, "Witch");
+                assert_eq!(build.character.ascendancy_name, "Infernalist");
                 Ok::<_, ()>(())
             })
             .unwrap();

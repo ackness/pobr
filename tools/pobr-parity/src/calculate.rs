@@ -337,9 +337,8 @@ pub fn calculate_build_detailed(
                 .is_some_and(|terms| !terms.at_own_rate));
     let rain_hits_whenever_allowed = compares && output.rain.is_some();
     let periodic_hits_assume_sustained = compares && session.has_periodic_hits();
-    let can_build_flammability = compares && session.ailment_stage_terms("IgniteDPS").is_some();
     let fresh_flask_guard = compares
-        && detail.fresh_guard
+        && parity_data.fresh_guard()
         && !build.config.raw_inputs.values.contains_key("guardAmount")
         && build.utility_slots.iter().any(|(slot, _)| {
             let key = format!("{}GuardOnUse", slot.replace(' ', ""));
@@ -352,13 +351,7 @@ pub fn calculate_build_detailed(
             .iter()
             .any(|rule| rule.exporter == ExporterCoverage::Absent);
 
-    let on_basis = (!detail.reference_basis
-        && (at_own_rate
-            || rain_hits_whenever_allowed
-            || periodic_hits_assume_sustained
-            || can_build_flammability
-            || fresh_flask_guard
-            || exporter_absent_rules_omitted))
+    let on_basis = (compares && !detail.reference_basis)
         .then(|| {
             calculate_with_data_session(
                 &build,

@@ -315,54 +315,26 @@ pub fn active_selection(xml: &str) -> SetSelection {
 
 /// Reads a numeric attribute on `elem`'s start tag.
 pub(crate) fn read_tag_attr(xml: &str, elem: &str, attr: &str) -> Option<usize> {
-    let start = xml.match_indices(elem).find_map(|(i, _)| {
-        let rest = &xml[i + elem.len()..];
-        rest.starts_with([' ', '\t', '\r', '\n', '>', '/'])
-            .then_some(i)
-    })?;
-    let end = start + xml[start..].find('>')?;
-    let tag = &xml[start..end];
-    let at = tag.find(&format!("{attr}=\""))? + attr.len() + 2;
-    let ve = tag[at..].find('"')?;
-    tag[at..at + ve].parse().ok()
+    let start = crate::xml_scan::find_start_tag_from(xml, elem, 0)?;
+    let end = start + crate::xml_scan::start_tag_end(&xml[start..])?;
+    crate::xml_scan::read_attr(&xml[start..end], attr)?
+        .parse()
+        .ok()
 }
 
 /// Sets `attr` to `n` inside `elem`'s start tag (inserts it if missing). Returns the
 /// input unchanged if the tag isn't found.
 pub(crate) fn set_tag_attr(xml: &str, elem: &str, attr: &str, n: usize) -> String {
-    // Locate the start tag: `<Tree` must be immediately followed by whitespace or `>`,
-    // to avoid matching `<TreeView`.
-    let Some(start) = xml.match_indices(elem).find_map(|(i, _)| {
-        let rest = &xml[i + elem.len()..];
-        rest.starts_with([' ', '\t', '\r', '\n', '>', '/'])
-            .then_some(i)
-    }) else {
+    let Some(start) = crate::xml_scan::find_start_tag_from(xml, elem, 0) else {
         return xml.to_string();
     };
-    let Some(end_rel) = xml[start..].find('>') else {
+    let Some(end_rel) = crate::xml_scan::start_tag_end(&xml[start..]) else {
         return xml.to_string();
     };
-    let end = start + end_rel;
-    let tag = &xml[start..end];
-
-    let needle = format!("{attr}=\"");
-    let replaced = match tag.find(&needle) {
-        Some(at) => {
-            let vs = at + needle.len();
-            let Some(ve_rel) = tag[vs..].find('"') else {
-                return xml.to_string();
-            };
-            format!("{}{n}{}", &tag[..vs], &tag[vs + ve_rel..])
-        }
-        // Attribute missing: insert it right after the element name (`<Tree` → `<Tree activeSpec="2"`).
-        None => format!(
-            "{}{} {attr}=\"{n}\"{}",
-            &tag[..elem.len()],
-            "",
-            &tag[elem.len()..]
-        ),
-    };
-    format!("{}{replaced}{}", &xml[..start], &xml[end..])
+    let end = start + end_rel + 1;
+    let updated =
+        crate::xml_scan::set_attr_in_element(&xml[start..end], elem, attr, &n.to_string(), true);
+    format!("{}{updated}{}", &xml[..start], &xml[end..])
 }
 
 #[cfg(test)]
