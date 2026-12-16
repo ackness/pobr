@@ -1,13 +1,13 @@
 //! Per-skill override-value overlay domain schema
 //! (`overlay/skill_overrides.json`).
 //!
-//! Data source: a hand-curated layer over vendor PoB2 `Data/Skills/*.lua`
-//! for per-level columns that **don't exist** in the base game facts —
-//! `critChance` / `attackSpeedMultiplier` / `baseMultiplier` — plus a
-//! statSet's inherent `baseMods` Speed MORE. The table (schema id
-//! `skill_overrides/v1`) is PoB2-derived compatibility data shipped as
-//! fixed bytes in the RePoE owner package and imported by
-//! `mise run data:prepare`.
+//! Data source: projected by `tools/pobr-pack` (`schema` `skill_overrides/v1`,
+//! no `compat_seed` dependency). Every skill's primary-set `base_multiplier` is
+//! derived directly from target `GrantedEffects`, `GrantedEffectStatSetsPerLevel`,
+//! and `GrantedEffectsPerLevel`; only the small evergreen set of non-client
+//! gameplay interpretation flags (`explode_corpse`, `skill_attack_speed_more`,
+//! `dot_is_area`, and unbound monster `implicit_stat` entries) lives in
+//! `rules/policies/skill-overrides.json`.
 //!
 //! Consumer: `pobr-gamedata` merges this table on top of the plain base
 //! data while loading `base/granted_effect_levels.json` /

@@ -1,187 +1,111 @@
-//! Exact archival identities and exceptions, separate from target numeric facts.
+//! Evergreen skill-overrides interpretation policy (`pobr-ordinary-skill-overrides-policy/v3`).
 
-use crate::schema_id;
 use std::collections::BTreeSet;
 
-use pobr_data::catalog::skill_overrides::SkillOverrideEntry;
-use serde::{Deserialize, Serialize};
+use pobr_data::catalog::skill_overrides::{
+    OVERRIDE_STAT_DOT_IS_AREA, OVERRIDE_STAT_EXPLODE_CORPSE, OVERRIDE_STAT_IMPLICIT_STAT,
+    OVERRIDE_STAT_SKILL_ATTACK_SPEED_MORE, SkillOverrideEntry,
+};
+use serde::Deserialize;
 
-use super::super::skill_stat_map::policy::{Source, identity};
+use super::super::skill_stat_map::policy::identity;
 
-pub(super) const RETAINED_STATS: [&str; 4] = [
-    "implicit_stat",
-    "explode_corpse",
-    "skill_attack_speed_more",
-    "dot_is_area",
-];
+pub(super) const POLICY_SCHEMA: &str = "pobr-ordinary-skill-overrides-policy/v3";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RetainedEntry {
+    pub skill: String,
+    pub stat: String,
+    pub stat_set: u32,
+    #[serde(default)]
+    pub value: Option<f64>,
+    #[serde(default)]
+    pub stat_id: Option<String>,
+    #[serde(default)]
+    pub virtual_skill: bool,
+}
+
+impl RetainedEntry {
+    pub(super) fn to_override_entry(&self) -> SkillOverrideEntry {
+        SkillOverrideEntry {
+            skill: self.skill.clone(),
+            stat: self.stat.clone(),
+            stat_set: Some(self.stat_set),
+            value: self.value,
+            per_level: None,
+            stat_id: self.stat_id.clone(),
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Policy {
-    schema: String,
-    pub source: Source,
-    pub branch_codec: Source,
-    retained_interpretation_stats: Vec<String>,
-    pub legacy_numeric_exceptions: Vec<NumericException>,
-    pub unbound_retained_entries: Vec<Unbound>,
-    #[serde(default)]
-    implicit_stat_ownership: Option<String>,
+    pub schema: String,
     pub statement: String,
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Key {
-    pub skill: String,
-    pub stat: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stat_set: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stat_id: Option<String>,
-}
-
-impl From<&SkillOverrideEntry> for Key {
-    fn from(entry: &SkillOverrideEntry) -> Self {
-        Self {
-            skill: entry.skill.clone(),
-            stat: entry.stat.clone(),
-            stat_set: entry.stat_set,
-            stat_id: entry.stat_id.clone(),
-        }
-    }
-}
-
-impl std::fmt::Display for Key {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.skill, self.stat)?;
-        if let Some(index) = self.stat_set {
-            write!(f, "/stat_set={index}")?;
-        }
-        if let Some(id) = &self.stat_id {
-            write!(f, "/stat_id={id}")?;
-        }
-        Ok(())
-    }
-}
-
-impl Key {
-    pub fn validate(&self) -> Result<(), String> {
-        identity(&self.skill, "override skill Id")?;
-        identity(&self.stat, "override stat")?;
-        if self.stat == "base_multiplier" {
-            if self.stat_set.is_some() || self.stat_id.is_some() {
-                return Err(
-                    "base_multiplier must identify an effect, not an export set index/stat Id"
-                        .into(),
-                );
-            }
-        } else if RETAINED_STATS.contains(&self.stat.as_str()) {
-            if !self.stat_set.is_some_and(|index| index > 0) {
-                return Err("retained override needs a positive export set index".into());
-            }
-            if self.stat == "implicit_stat" {
-                identity(
-                    self.stat_id
-                        .as_deref()
-                        .ok_or("implicit_stat needs stat_id")?,
-                    "implicit stat Id",
-                )?;
-            } else if self.stat_id.is_some() {
-                return Err("stat_id is only defined for implicit_stat".into());
-            }
-        } else {
-            return Err(format!(
-                "unsupported override stat {}; explicit adaptation required",
-                self.stat
-            ));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct NumericException {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_row: Option<usize>,
-    pub key: Key,
-    pub reason: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Unbound {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_row: Option<usize>,
-    pub key: Key,
-    pub codec_present: bool,
-    pub target_effect_present: bool,
-    pub action: String,
+    pub retained_entries: Vec<RetainedEntry>,
 }
 
 impl Policy {
-    pub fn delegates_implicit(&self) -> bool {
-        self.implicit_stat_ownership.is_some()
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        let v1 = self.schema == "pobr-ordinary-skill-overrides-policy/v1"
-            && self.implicit_stat_ownership.is_none();
-        let v2 = self.schema == "pobr-ordinary-skill-overrides-policy/v2"
-            && self.implicit_stat_ownership.as_deref()
-                == Some("ordinary-skills/GrantedEffectStatSets.ImplicitStats+IgnoredStats/v1");
-        if !v1 && !v2 {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        if self.schema != POLICY_SCHEMA {
             return Err("unsupported skill-overrides policy schema".into());
         }
-        self.source
-            .validate("skill_overrides.json", schema_id::SKILL_OVERRIDES)?;
-        self.branch_codec
-            .validate("stat_set_labels.json", schema_id::STAT_SET_LABELS)?;
         if self.statement.trim().is_empty() {
-            return Err("empty compatibility statement".into());
+            return Err("skill-overrides policy needs a statement".into());
         }
-        let retained: BTreeSet<_> = self
-            .retained_interpretation_stats
-            .iter()
-            .map(String::as_str)
-            .collect();
-        if retained.len() != self.retained_interpretation_stats.len()
-            || retained != RETAINED_STATS.into_iter().collect()
-        {
-            return Err(
-                "retained interpretation categories differ from the supported policy contract"
-                    .into(),
-            );
-        }
-        let mut rows = BTreeSet::new();
-        let mut keys = BTreeSet::new();
-        for exception in &self.legacy_numeric_exceptions {
-            exception.key.validate()?;
-            if exception.key.stat != "base_multiplier"
-                || exception.reason.trim().is_empty()
-                || exception.source_row.is_some_and(|row| !rows.insert(row))
-                || !keys.insert(&exception.key)
-            {
+        let mut seen = BTreeSet::new();
+        for entry in &self.retained_entries {
+            identity(&entry.skill, "skill-overrides policy skill")?;
+            if entry.stat_set == 0 {
                 return Err(format!(
-                    "invalid/duplicate legacy numeric exception for {}",
-                    exception.key
+                    "skill-overrides policy {}: stat_set must be >= 1",
+                    entry.skill
                 ));
             }
-        }
-        rows.clear();
-        keys.clear();
-        for exception in &self.unbound_retained_entries {
-            exception.key.validate()?;
-            if exception.key.stat == "base_multiplier"
-                || exception.codec_present
-                || exception.action
-                    != "retain unchanged compatibility entry; no inferred target branch ownership"
-                || exception.source_row.is_some_and(|row| !rows.insert(row))
-                || !keys.insert(&exception.key)
-            {
+            match entry.stat.as_str() {
+                OVERRIDE_STAT_IMPLICIT_STAT => {
+                    let stat_id = entry.stat_id.as_deref().ok_or_else(|| {
+                        format!(
+                            "skill-overrides policy {}: implicit_stat requires stat_id",
+                            entry.skill
+                        )
+                    })?;
+                    identity(stat_id, "skill-overrides policy stat_id")?;
+                    if entry.value.is_some() {
+                        return Err(format!(
+                            "skill-overrides policy {}: implicit_stat must not set value",
+                            entry.skill
+                        ));
+                    }
+                }
+                OVERRIDE_STAT_EXPLODE_CORPSE
+                | OVERRIDE_STAT_SKILL_ATTACK_SPEED_MORE
+                | OVERRIDE_STAT_DOT_IS_AREA => {
+                    if !entry.value.is_some_and(f64::is_finite) || entry.stat_id.is_some() {
+                        return Err(format!(
+                            "skill-overrides policy {} ({}): requires finite value without stat_id",
+                            entry.skill, entry.stat
+                        ));
+                    }
+                }
+                other => {
+                    return Err(format!(
+                        "skill-overrides policy {} has unsupported retained stat {other:?}",
+                        entry.skill
+                    ));
+                }
+            }
+            let key = (
+                entry.skill.as_str(),
+                entry.stat.as_str(),
+                entry.stat_set,
+                entry.stat_id.as_deref(),
+            );
+            if !seen.insert(key) {
                 return Err(format!(
-                    "invalid/duplicate unbound retained exception for {}",
-                    exception.key
+                    "skill-overrides policy duplicate retained entry {key:?}"
                 ));
             }
         }

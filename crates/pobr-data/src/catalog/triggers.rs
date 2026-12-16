@@ -115,7 +115,7 @@ pub struct MirageConfigsDef {
     pub configs: Vec<MirageConfigDef>,
 }
 
-//  trigger_configs (61 entries from vendor CalcTriggers.lua's configTable)
+//  trigger_configs (PoBR-owned PoE2 meta trigger rules + optional overlay override schema)
 
 /// A trigger config's match key (vendor `CalcTriggers.lua:1452-1455`'s
 /// four-level lookup: skill name → triggeredBy name → normalized awakened
@@ -175,15 +175,12 @@ impl TriggerSkillCondDef {
     }
 }
 
-/// A single trigger config (corresponds to one entry of vendor
-/// `Modules/CalcTriggers.lua:881-1417`'s configTable; all 61 entries are
-/// transcribed, with drift guarded against by the tool's key-scan
-/// reconciliation).
+/// A single trigger config used by the trigger recognition stage.
 ///
-/// ~90% of entries are declarative facts (trigger name / predicate /
-/// cooldown override / rate-cap override / global flag / disable
-/// condition); a few carry real logic (Mjolner's dual source, Snipe's
-/// charge-up, etc.) → `handler_id` (count-monitored <100, doc 20 §5).
+/// PoBR owns the active PoE2 meta trigger definitions in
+/// `pobr_gamedata::domains::trigger_configs::owned_trigger_configs()`; this
+/// struct also remains compatible with optional legacy or user-patched
+/// `overlay/trigger_configs.json` files.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TriggerConfigDef {
     /// Match key (the literal key from the four-level lookup, plus its category).
@@ -292,18 +289,18 @@ pub struct TriggerConfigDef {
     /// cross-checking).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// Vendor origin (a `Modules/CalcTriggers.lua` line range).
+    /// Optional provenance anchor for legacy/patched overlay entries.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub vendor_ref: String,
-    /// Whether this has been manually verified against vendor's behavior
-    /// (stored as false by default, flipped to true once verified).
+    /// Whether this entry has been verified as PoBR-owned behavior.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verified: bool,
 }
 
-/// Top level of `overlay/trigger_configs.json` (the consumer ignores `_meta`).
+/// Top level of `trigger_configs` (both PoBR-owned rules and optional
+/// `overlay/trigger_configs.json` overrides; `_meta` is ignored).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TriggerConfigsDef {
-    /// Config list, ascending by `key.name`; entry count is reconciled
-    /// against vendor's configTable (= 61).
+    /// Config list, sorted ascending by `key.name`.
     pub configs: Vec<TriggerConfigDef>,
 }

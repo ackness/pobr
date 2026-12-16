@@ -879,7 +879,7 @@ pub(super) fn inject_main_skill_mods(
         );
 
         // 1b-iii. Trigger chain:
-        // ① Data-driven recognition (trigger_configs.json's four-level key → a match
+        // ① Rule-driven recognition (PoBR-owned trigger_configs → a match
         //    against a gem in the group / the main skill id);
         // ② Built-in triggers (`skill_types` includes `Triggered`/`InbuiltTrigger`,
         //    matching PoB2's `isTriggered`).

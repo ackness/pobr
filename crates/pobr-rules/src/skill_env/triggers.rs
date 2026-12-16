@@ -131,7 +131,7 @@ pub struct RecognizedTrigger<'a> {
 ///    consumption and gain. Sources are calculated skills or configured
 ///    external events ([`pobr_calc::calc::energy`]). With
 ///    [`TriggerCtx::energy_triggers`] off it retains the reference path.
-/// 2. **A trigger listed in `overlay/trigger_configs.json`**: an entry's
+/// 2. **A trigger listed in PoBR's trigger rules (`trigger_configs`)**: an entry's
 ///    `match_effect_ids` match either a gem in the group (the gem triggers the
 ///    skill) or the main skill itself. The entry states the trigger cooldown
 ///    (its override, else the trigger gem's own cooldown, else the triggered

@@ -18,10 +18,9 @@ use crate::projections;
 use crate::raw_source::sha256_hex;
 use crate::special_derived;
 
-const COMPAT_SEED_FROZEN: [&str; 4] = [
+const COMPAT_SEED_FROZEN: [&str; 3] = [
     "generated/special_vendor.json",
     "overlay/trade_catalog.json",
-    "overlay/trigger_configs.json",
     "overlay/uniques.json",
 ];
 
@@ -128,16 +127,9 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         let bytes = read_regular(&args.rules.join("engine/overlay").join(name))?;
         insert_unique(&mut snapshot, format!("overlay/{name}"), bytes)?;
     }
-    // 2. Copy the 4 remaining frozen compatibility files from `--compat-seed`.
+    // 2. Copy the 3 remaining frozen compatibility files from `--compat-seed`.
     for rel in COMPAT_SEED_FROZEN {
         let bytes = read_regular(&legacy_data_dir.join(rel))?;
-        // The historical generator command includes a private build-machine path.
-        // Keep it in the immutable input, not in the distributed full snapshot.
-        let bytes = if rel == "overlay/trigger_configs.json" {
-            public_trigger_configs(&bytes)?
-        } else {
-            bytes
-        };
         insert_unique(&mut snapshot, rel.to_owned(), bytes)?;
     }
 
@@ -225,19 +217,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?,
     )?;
 
-    record_domain_checked(
+    record_domain(
         &mut snapshot,
         &mut coverage_issues,
         "gem-effects",
-        ordinary_facts::run_gem_effects(
-            &mut facts,
-            &CodecArgs::from_paths(
-                legacy_data_dir.join("overlay/gem_effects.json"),
-                policies.join("gem-effects.json"),
-            )?,
-            compat_mode,
-        )?,
-        args.strict && cross_major_compat,
+        ordinary_facts::run_gem_effects(&mut facts, &policies.join("gem-effects.json"), mode)?,
     )?;
     record_domain_checked(
         &mut snapshot,
@@ -268,20 +252,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?,
         args.strict && cross_major_compat,
     )?;
-    record_domain_checked(
+    record_domain(
         &mut snapshot,
         &mut coverage_issues,
         "skill-overrides",
-        ordinary_facts::run_skill_overrides(
-            &mut facts,
-            &CodecArgs::from_paths(
-                legacy_data_dir.join("overlay/skill_overrides.json"),
-                policies.join("skill-overrides.json"),
-            )?,
-            &branch_labels,
-            compat_mode,
-        )?,
-        args.strict && cross_major_compat,
+        ordinary_facts::run_skill_overrides(&mut facts, &policies.join("skill-overrides.json"))?,
     )?;
     record_domain_checked(
         &mut snapshot,
@@ -716,7 +691,6 @@ pub(crate) fn tree_version_for_patch(patch: &str) -> Option<&'static str> {
 
 fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
     match domain {
-        "gem-effects" => &["codec-tuple-mismatch"],
         "stat-set-codec" => &["codec-owner-unknown", "codec-ownership-unlisted"],
         "skill-stat-map" => &[
             "scope-binding-incomplete",
@@ -725,7 +699,6 @@ fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
             "stat-absent-stale",
             "stat-absent-unlisted",
         ],
-        "skill-overrides" => &["base-multiplier-no-target"],
         "granted-effect-minions" => &["missing-target-effect"],
         "spectres" => &["missing-target-variety"],
         "passive-tree" => &[
@@ -784,15 +757,6 @@ fn record_domain_checked(
         insert_unique(snapshot, rel, bytes)?;
     }
     Ok(())
-}
-fn public_trigger_configs(raw: &[u8]) -> Result<Vec<u8>, String> {
-    let mut doc: Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
-    let meta = doc
-        .get_mut("_meta")
-        .and_then(Value::as_object_mut)
-        .ok_or("Missing compatibility trigger metadata")?;
-    meta.remove("regen_command");
-    serde_json::to_vec(&doc).map_err(|e| e.to_string())
 }
 
 fn insert_unique(
@@ -1090,17 +1054,6 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
-
-    #[test]
-    fn full_snapshot_omits_generator_command_but_keeps_trigger_rules_and_provenance() {
-        let source = serde_json::json!({"configs": [{"id": 4}], "_meta": {"revision": 1, "regen_command": "private"}});
-        let bytes = super::public_trigger_configs(source.to_string().as_bytes()).unwrap();
-        let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(
-            doc,
-            serde_json::json!({"configs": [{"id": 4}], "_meta": {"revision": 1}})
-        );
-    }
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
