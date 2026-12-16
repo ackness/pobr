@@ -676,6 +676,8 @@ pobr_calc::define_pass_registry! {
         HelmetEvasionHigherThanArmour => "HelmetEvasionHigherThanArmour",
         CrossbowGrenadeSpendsCooldownPerProjectile => "CrossbowGrenadeSpendsCooldownPerProjectile",
         DetonatedByDetonator => "DetonatedByDetonator",
+        GroundSurface => "GroundSurface",
+        BloodGroundDamage => "BloodGroundDamage",
         // The build config's Heat snapshot is scoped to an eligible selected use.
         ConsumedHeat => "ConsumedHeat",
         // `conditions::combat_conditions`: what using the main skill means.

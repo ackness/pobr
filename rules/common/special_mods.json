@@ -107,6 +107,28 @@
       "examples": ["Skills detonated by [Detonator|Detonators] deal 20% more Damage"]
     },
     {
+      "id": "bleeding_magnitude_applies_to_blood_ground",
+      "pattern": "^increases and reductions to magnitude of bleeding also apply to blood ground damage over time$",
+      "mods": [{"name": "BleedMagnitudeAppliesToBloodGround", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "BloodGroundDamage"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Coagulation (9290), bleeding_effect_+%_also_applies_to_blood_ground_physical_damage_over_time",
+      "source_note": "Only the selected Blood Ground's physical damage over time receives additive Bleeding magnitude modifiers.",
+      "examples": ["Increases and reductions to [BuffMagnitude|Magnitude] of [Bleeding|Bleeding] also apply to [BloodGround|Blood Ground] damage over time"]
+    },
+    {
+      "id": "ground_surface_area",
+      "pattern": "^(\\d+)% more area of effect of ground surfaces you create$",
+      "mods": [{"name": "AreaOfEffect", "type": "MORE", "value": "$1", "tags": [{"type": "Condition", "var": "GroundSurface"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Coagulation (9290), ground_surface_area_of_effect_+%_final",
+      "source_note": "Scales the selected ground surface area independently of the hit that creates it. Mixed forms without a separate ground radius are excluded.",
+      "examples": ["20% more Area of Effect of Ground Surfaces you create"]
+    },
+    {
       "id": "empowered_attacks_impale",
       "pattern": "^hits with empowered attacks impale$",
       "mods": [{"name": "ImpalesOnHit", "type": "BASE", "value": 1, "flags": ["Attack", "Hit"], "tags": [{"type": "Condition", "var": "Empowered"}]}],

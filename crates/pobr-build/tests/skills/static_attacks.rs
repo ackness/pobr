@@ -103,6 +103,60 @@ fn leave_no_trace_distinguishes_detonator_area_from_detonated_damage() {
 }
 
 #[test]
+fn coagulation_applies_to_ground_forms_and_transfers_only_bleeding_increases() {
+    // Coagulation (9290), ground_surface_area_of_effect_+%_final. The
+    // grenade impact and Gas Arrow's cloud are not ground surfaces.
+    for (skill, weapon, set, surface) in [
+        ("OilGrenadePlayer", "Makeshift Crossbow", 1, false),
+        ("OilGrenadePlayer", "Makeshift Crossbow", 2, true),
+        ("GasArrowPlayer", "Crude Bow", 2, false),
+        ("BladePlungePlayer", "Shortsword", 1, false),
+        ("BladePlungePlayer", "Shortsword", 4, true),
+    ] {
+        let b = build(skill, weapon, set).with_main_socket_group(1);
+        let base = run(&b, &[]);
+        let on = run(&with_nodes(b, "9290"), &[]);
+        assert!(on.unsupported_modifier_texts().is_empty(), "{skill}");
+        let area = on.output().aoe_area_mod / base.output().aoe_area_mod;
+        assert!(
+            (area - if surface { 1.2 } else { 1.0 }).abs() < 1e-9,
+            "{skill} {set}: {area}"
+        );
+        assert_eq!(on.output().average_damage, base.output().average_damage);
+    }
+
+    // BladePlungeBloodGroundPlayer level 1 has 550 physical damage per
+    // minute. Bleeding magnitude shares the same additive bucket as damage.
+    let b = build("BladePlungePlayer", "Shortsword", 4).with_main_socket_group(1);
+    let lines = [
+        "20% increased Damage",
+        "50% increased Magnitude of Bleeding",
+        "10% reduced Magnitude of Bleeding",
+        "100% more Magnitude of Bleeding",
+        "30% increased Magnitude of Poison",
+    ];
+    let off = run(&b, &lines);
+    let on = run(&with_nodes(b, "9290"), &lines);
+    assert!(
+        on.unsupported_modifier_texts().is_empty(),
+        "{:?}",
+        on.unsupported_modifier_texts()
+    );
+    assert!((off.output().skill_total_dot - 550.0 / 60.0 * 1.2).abs() < 1e-6);
+    assert!((on.output().skill_total_dot - 550.0 / 60.0 * 1.6).abs() < 1e-6);
+    assert_eq!(off.output().average_damage, on.output().average_damage);
+    let tornado = build("TornadoPlayer", "Shortsword", 1).with_main_socket_group(1);
+    let other = run(&tornado, &lines);
+    assert!(other.output().skill_total_dot > 0.0);
+    assert_eq!(
+        other.output().skill_total_dot,
+        run(&with_nodes(tornado, "9290"), &lines)
+            .output()
+            .skill_total_dot
+    );
+}
+
+#[test]
 fn consumed_heat_applies_native_bonuses_and_danger_close_to_the_selected_use() {
     use pobr_data::source::SourceKind;
 

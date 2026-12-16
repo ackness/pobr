@@ -355,6 +355,33 @@ pub(super) fn stage_build_cfg(
         ) {
             cfg = cfg.with_condition("DetonatedByDetonator", true);
         }
+        // Coagulation (9290). CreatesGroundEffect also covers the parent hit
+        // and gas clouds. Only the surface's own form supplies its area.
+        let surface = set.set_id.as_str();
+        let blood = matches!(
+            surface,
+            "BladePlungeBloodGroundPlayer"
+                | "CulturalBannerVaalBloodPoolPlayer"
+                | "TriggeredBloodNovaGroundFromLifeFlaskPlayer"
+                | "TriggeredBloodNovaGroundPlayer"
+                | "TriggeredSandDiskBloodGroundPlayer"
+        );
+        if blood || surface == "WorldcutterBloodPlayer" {
+            // Worldcutter's Blood-enhanced form also contains the Strike.
+            cfg = cfg.with_condition("BloodGroundDamage", true);
+        }
+        if blood
+            || matches!(
+                surface,
+                "BallLightningIgnitedGround"
+                    | "IncinerateGroundPlayer"
+                    | "OilBarrageOilPlayer"
+                    | "OilGrenadeOilGroundPlayer"
+                    | "SpearOfSolarisGroundPlayer"
+            )
+        {
+            cfg = cfg.with_condition("GroundSurface", true);
+        }
     }
     // The DAT marks skills that can be used from Ready Stance as ReadiedSkill.
     // A triggered or delegated action is not the player's configured use.

@@ -426,7 +426,18 @@ pub fn skill_dot_terms(
         // vendor's flag-matching semantics through ModName buckets
         // (`damage::aggregate_inc_more`, the same aggregation used by the
         // hit pipeline; category buckets naturally drop out once their flag is stripped).
-        let (inc, more) = aggregate_inc_more(db, &dot_type_cfg, damage_type);
+        let (mut inc, more) = aggregate_inc_more(db, &dot_type_cfg, damage_type);
+        // Coagulation: bleeding_effect_+%_also_applies_to_blood_ground_physical_damage_over_time.
+        // Transfer only increases/reductions into the skill DoT's additive
+        // bucket. The ground does not inflict a Bleed or inherit its rate.
+        if damage_type == DamageType::Physical
+            && db.flag(&dot_type_cfg, "BleedMagnitudeAppliesToBloodGround")
+        {
+            let bleed = dot_type_cfg.clone().with_keyword_flags(
+                dot_type_cfg.keyword_flags | KeywordFlags::BLEED | KeywordFlags::AILMENT,
+            );
+            inc += db.sum_by_name(ModType::Inc, &bleed, &["AilmentMagnitude"]);
+        }
         // DotMultiplier: Override takes priority, otherwise Sum(DotMultiplier) + Sum(<Type>DotMultiplier) (`:5897`).
         let [generic_mult, typed_mult] = dot_multiplier_names(damage_type);
         let mult = db
