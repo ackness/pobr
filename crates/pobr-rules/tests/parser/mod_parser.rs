@@ -3663,12 +3663,36 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
         vec![ModTag::condition("EnemyIgnited", false)]
     );
 
+    let sprint_stun =
+        parse_mod("Hits taken while Sprinting only cause 35% Heavy Stun buildup").unwrap();
+    assert!(sprint_stun.is_complete());
+    assert_eq!(sprint_stun.mods.len(), 1);
+    assert_eq!(
+        sprint_stun.mods[0].name.as_str(),
+        "SprintHitHeavyStunBuildup"
+    );
+    assert_eq!(sprint_stun.mods[0].mod_type, ModType::Override);
+    assert_eq!(sprint_stun.mods[0].value.as_number(), Some(35.0));
+    assert_eq!(
+        sprint_stun.mods[0].tags,
+        vec![ModTag::condition("Sprinting", false)]
+    );
+
+    let sprint_move = parse_mod("Movement Speed bonus from Sprinting is halved").unwrap();
+    assert!(sprint_move.is_complete());
+    assert_eq!(sprint_move.mods.len(), 1);
+    assert_eq!(sprint_move.mods[0].name.as_str(), "SprintMovementBonus");
+    assert_eq!(sprint_move.mods[0].mod_type, ModType::More);
+    assert_eq!(sprint_move.mods[0].value.as_number(), Some(-50.0));
+    assert_eq!(
+        sprint_move.mods[0].tags,
+        vec![ModTag::condition("Sprinting", false)]
+    );
+
     for unmodelled in [
         "Fragment Skills have 10% reduced Detonation Time",
         "Fragment Skills have 30% increased Detonation Time",
         "10% increased Jagged Ground Duration",
-        "Hits taken while Sprinting only cause 35% Heavy Stun buildup",
-        "Movement Speed bonus from Sprinting is halved",
         "15% chance to not destroy Corpses when Consuming them",
     ] {
         let out = parse_mod(unmodelled).unwrap();
