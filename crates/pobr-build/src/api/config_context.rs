@@ -137,7 +137,11 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
                         Some(reads.multipliers.contains(value) || referenced.contains(value))
                     }
                     "if_stat" => Some(stats.contains(value) || reads.multipliers.contains(value)),
-                    "if_mod" => Some(mods.contains(value)),
+                    "if_mod" => Some(
+                        mods.contains(value)
+                            || (value == "AbyssalWasted"
+                                && session.enemy_mod_db().has_name("AbyssalWasted")),
+                    ),
                     "if_flag" | "if_player_flag" => {
                         // Lowercase catalog skill flags are a separate vocabulary.
                         // Only map flags with a corresponding engine skill type;
@@ -158,7 +162,12 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
                             // Sunder needs the state but does not grant it.
                             || (value == "Condition:CanArmourBreak"
                                 && (!session.mods_named("ArmourBreakOnHeavyStunPercent").is_empty()
-                                    || !session.mods_named("SunderArmourChance").is_empty()))
+                                    || !session.mods_named("SunderArmourChance").is_empty()
+                                    || !session.mods_named("ArmourBreakDuration").is_empty()
+                                    || !session.mods_named("MaimOnFullArmourBreak").is_empty()
+                                    || !session
+                                        .mods_named("DisableEnemyRegenerationOnFullArmourBreak")
+                                        .is_empty()))
                             || (family == "if_flag"
                                 && value == CAN_WITHER
                                 && session.has_flag(MINION_SKILLS_CAN_WITHER))

@@ -59,6 +59,10 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
         "enemy_type_and_consumption_config_options.json",
         include_str!("config_options/enemy_type_and_consumption_config_options.json"),
     ),
+    (
+        "defence_config_options.json",
+        include_str!("config_options/defence_config_options.json"),
+    ),
 ];
 
 /// Quest reward variables retired in 1.0 and excluded from UI and calculation.
@@ -271,6 +275,20 @@ impl GameData {
                     }
                 }
                 row["tooltip"] = json!(tooltip);
+            }
+            #[derive(serde::Deserialize)]
+            struct DefenceOptions {
+                options: Vec<serde_json::Value>,
+            }
+            let defence: DefenceOptions =
+                serde_json::from_str(include_str!("config_options/defence_config_options.json"))
+                    .expect("bundled defence_config_options.json is valid");
+            for option in defence.options {
+                if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"]) {
+                    *existing = option;
+                } else {
+                    rows.push(option);
+                }
             }
         }
         Ok(rows)
