@@ -6360,25 +6360,50 @@
     {
       "id": "neurotoxin_from_impale_explosion",
       "pattern": "^•?\\s*chaos area damage dealt when extracting impales inflicts neurotoxin$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [
+        {
+          "name": "ImpaleExplosionsInflictNeurotoxin",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Target: Maligaro's Workshop (29322), your_impale_explosions_apply_paralysis",
-      "source_note": "Spectral Impale shows base Chaos damage per stack. Neurotoxin needs the extracted explosion hit against a target and a separate paralysis buildup model.",
+      "source_note": "Enables Neurotoxin buildup calculation per extracted Spectral Impale Chaos explosion (GameConstants.NeurotoxinMultiplier = 80, MinNeurotoxinPercentAppliedPerHit = 1%, MaxNeurotoxinPercentAppliedPerHitVsUnique = 20%) and gates enemy Neurotoxin Paralysis (EnemyImmobilised + GameConstants.BaseParalysisIncreasedChaosDamageTaken = 20%).",
       "examples": [
         "• [Chaos] area damage dealt when Extracting [Impale|Impales] inflicts [Neurotoxin]"
       ]
     },
     {
       "id": "impale_extraction_enemy_regeneration",
-      "pattern": "^\\d+% reduced life regeneration rate of targets per impale you have extracted from them in the past 8 seconds$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^(\\d+)% reduced life regeneration rate of targets per impale you have extracted from them in the past 8 seconds$",
+      "mods": [
+        {
+          "name": "EnemyLifeRegenRate",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "ImpalesExtractedFromEnemyPast8Seconds"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Lasting Anguish (63365), enemies_from_which_you_extract_impale_life_regeneration_rate_+%_for_8_seconds_per_impale_extracted",
-      "source_note": "No enemy Life regeneration model. The configured total of recent extractions does not identify those from this particular target.",
+      "source_note": "Reduces enemy effective Life regeneration rate per configured Impale extracted from this target in the past 8 seconds.",
       "examples": [
         "20% reduced Life Regeneration Rate of targets per [Impale|Impale] you have Extracted from them in the past 8 seconds"
       ]
@@ -6469,19 +6494,16 @@
     },
     {
       "id": "elemental_infusion_events",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% (?:increased|reduced) elemental infusion duration|(\\d+(?:\\.\\d+)?)% chance when collecting an elemental infusion to gain an additional elemental infusion of the same type|skills have (\\d+(?:\\.\\d+)?)% chance to not remove elemental infusions but still count as consuming them|when collecting an elemental infusion, gain another different elemental infusion|gain a power charge when you consume an elemental infusion)$",
+      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% chance when collecting an elemental infusion to gain an additional elemental infusion of the same type|when collecting an elemental infusion, gain another different elemental infusion)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
-      "game_source": "Elemental Infusion passives",
+      "game_source": "Elemental Infusion collection passives",
       "exporter": "absent",
-      "source_note": "Infusions are collected, consumed and expire as events. Only the maximum number of each is reported (MaximumFireInfusions and the like); their duration, collection and consumption are not simulated.",
+      "source_note": "Infusion collection spawns are not simulated as an event stream; duration, preservation chance and Power Charge gain on consumption are modelled separately.",
       "examples": [
-        "10% increased Elemental Infusion duration",
         "5% chance when collecting an Elemental Infusion to gain an additional Elemental Infusion of the same type",
-        "Skills have 5% chance to not remove Elemental Infusions but still count as consuming them",
-        "When collecting an Elemental Infusion, gain another different Elemental Infusion",
-        "Gain a Power Charge when you consume an Elemental Infusion"
+        "When collecting an Elemental Infusion, gain another different Elemental Infusion"
       ]
     },
     {
@@ -19919,6 +19941,244 @@
       "source_note": "Weaving Fire (Threads of Chaos): allows Chaos hit damage to contribute to Flammability and Ignite magnitudes.",
       "examples": [
         "Chaos Damage from Hits also Contributes to Flammability and Ignite Magnitudes"
+      ]
+    },
+    {
+      "id": "elemental_infusion_duration_increased",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased elemental infusion duration$",
+      "mods": [
+        {
+          "name": "ElementalInfusionDuration",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.infusion_duration_+%",
+      "source_note": "Scales the base 20-second collected Elemental Infusion duration (GameConstants.BaseInfusionDurationMs = 20000 ms, distinct from ground remnant InfusionRemnantBaseDuration = 12000 ms) in the ElementalInfusionDuration view.",
+      "examples": [
+        "10% increased Elemental Infusion duration"
+      ]
+    },
+    {
+      "id": "elemental_infusion_duration_reduced",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced elemental infusion duration$",
+      "mods": [
+        {
+          "name": "ElementalInfusionDuration",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.infusion_duration_+%",
+      "source_note": "Negative counterpart of elemental_infusion_duration_increased.",
+      "examples": [
+        "10% reduced Elemental Infusion duration"
+      ]
+    },
+    {
+      "id": "elemental_infusion_preservation_chance",
+      "pattern": "^skills have (\\d+(?:\\.\\d+)?)% chance to not remove elemental infusions but still count as consuming them$",
+      "mods": [
+        {
+          "name": "InfusionPreservationChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.chance_to_not_consume_infusion_%",
+      "source_note": "Additive chance (clamped 0-100%) for skills to preserve an Elemental Infusion while still counting as consuming it.",
+      "examples": [
+        "Skills have 5% chance to not remove Elemental Infusions but still count as consuming them"
+      ]
+    },
+    {
+      "id": "power_charge_on_infusion_consumption",
+      "pattern": "^gain a power charge when you consume an elemental infusion$",
+      "mods": [
+        {
+          "name": "PowerChargeOnInfusionConsumption",
+          "type": "BASE",
+          "value": 1
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.59387; Stats.gain_a_power_charge_when_you_consume_an_elemental_infusion",
+      "source_note": "Grants 1 Power Charge per Elemental Infusion consumed; combined with configured InfusionsConsumedPerSecond in PowerChargesGeneratedPerSecond.",
+      "examples": [
+        "Gain a Power Charge when you consume an Elemental Infusion"
+      ]
+    },
+    {
+      "id": "gain_druidic_prowess_per_rage_spent",
+      "pattern": "^gain \\d+ druidic prowess for every \\d+ total rage spent$",
+      "mods": [
+        {
+          "name": "Condition:CanHaveDruidicProwess",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Amor Mandragora; Stats.gain_druidic_prowess_per_X_rage_spent",
+      "source_note": "Unlocks the Druidic Prowess stack configuration (up to 3 stacks; each stack grants +10% Skill Speed and +3 Rage on Spell Damage Hit).",
+      "examples": [
+        "Gain 1 Druidic Prowess for every 20 total Rage spent"
+      ]
+    },
+    {
+      "id": "culling_strike_vs_beasts_with_companion",
+      "pattern": "^culling strike against beasts while your companion is in your presence$",
+      "mods": [
+        {
+          "name": "CanCull",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "CompanionInPresence"
+            },
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Beast"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.32655 (Hunting Companion); Stats.culling_strike_vs_beasts_while_in_presence_of_beast_companion",
+      "source_note": "Grants Culling Strike when a Companion is in Presence and the configured enemy type is Beast.",
+      "examples": [
+        "Culling Strike against Beasts while your Companion is in your Presence"
+      ]
+    },
+    {
+      "id": "offerings_cannot_be_damaged_if_created_recently",
+      "pattern": "^offerings cannot be damaged if they have been created recently$",
+      "mods": [
+        {
+          "name": "RecentlyCreatedOfferingsCannotBeDamaged",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.41033 (Utmost Offering); Stats.offerings_cannot_be_damaged_if_created_recently",
+      "source_note": "Sets OfferingCannotBeDamaged when an Offering skill is selected and conditionSelectedOfferingCreatedRecently is enabled.",
+      "examples": [
+        "Offerings cannot be damaged if they have been created Recently"
+      ]
+    },
+    {
+      "id": "ally_charge_on_hit_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to grant an? (endurance|frenzy|power) charge to allies in your presence on hit$",
+      "mods": [
+        {
+          "name": {
+            "enum": 2
+          },
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "enums": {
+        "2": {
+          "endurance": "AllyEnduranceChargeOnHitChance",
+          "frenzy": "AllyFrenzyChargeOnHitChance",
+          "power": "AllyPowerChargeOnHitChance"
+        }
+      },
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.chance_to_grant_{endurance,frenzy,power}_charge_to_nearby_allies_on_hit_%",
+      "source_note": "Additive chance (clamped 0-100%) to grant the named Charge to Allies in your Presence on Hit.",
+      "examples": [
+        "10% chance to grant a Endurance Charge to Allies in your Presence on Hit",
+        "10% chance to grant a Frenzy Charge to Allies in your Presence on Hit",
+        "10% chance to grant a Power Charge to Allies in your Presence on Hit"
+      ]
+    },
+    {
+      "id": "arcane_surge_on_minion_death",
+      "pattern": "^gain arcane surge(?: for \\d+ seconds)? when a minion dies$",
+      "mods": [
+        {
+          "name": "Condition:ArcaneSurge",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "MinionsDiedRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.gain_arcane_surge_for_4_seconds_on_minion_death",
+      "source_note": "The four-second window matches the existing minion death history (Condition:MinionsDiedRecently), mirroring onslaught_on_minion_death.",
+      "examples": [
+        "Gain Arcane Surge when a Minion Dies"
+      ]
+    },
+    {
+      "id": "allies_in_presence_share_hit_life_leech",
+      "pattern": "^leeching life from your hits causes allies in your presence to\\s+also leech the same amount of life$",
+      "mods": [
+        {
+          "name": "ShareHitLifeLeechWithAllies",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Corona of the Red Sun; Stats.life_leeched_from_hits_also_leeches_same_amount_to_allies_in_presence",
+      "source_note": "Reports the shared hit Life Leech rate (AllySharedLifeLeechGainRate) equal to the player's own hit Life Leech gain rate while active.",
+      "examples": [
+        "Leeching Life from your Hits causes Allies in your Presence to\nalso Leech the same amount of Life"
+      ]
+    },
+    {
+      "id": "vestige_of_darkness_bodach",
+      "pattern": "^the bodach haunts your presence$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Vestige of Darkness; Mods.UniqueHauntedByTheWendigo1; Stats.the_wendigo_manifests_every_x_seconds",
+      "source_note": "Runtime game data does not export the Bodach ally manifestation skill or area-level damage table, and its manifestation interval has a randomized +-500 ms variance.",
+      "examples": [
+        "The Bodach haunts your Presence"
       ]
     }
   ]

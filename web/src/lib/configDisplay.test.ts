@@ -65,6 +65,12 @@ test('season 1.0 combat inputs have zh-CN and zh-TW labels and help', () => {
     ['conditionAttacking', '你正在攻击？', '你正在攻擊？'],
     ['conditionNextSpellIgnoresUpfrontCosts', '下一次亲自施放的法术忽略前置消耗？', '下一次親自施放的法術忽略前置消耗？'],
     ['conditionEnemyBecameUnpinnedRecently', '过去 4 秒内敌人刚解除定身？', '過去 4 秒內敵人剛解除釘身？'],
+    ['multiplierDruidicProwess', '德鲁伊之力层数', '德魯伊之力層數'],
+    ['conditionEnemyParalysedByNeurotoxin', '敌人是否因神经毒素陷入麻痹？', '敵人是否因神經毒素陷入麻痺？'],
+    ['multiplierImpalesExtractedFromEnemyPast8Seconds', '过去 8 秒内从这名敌人提取的穿刺数', '過去 8 秒內從這名敵人提取的穿刺數'],
+    ['conditionSelectedOfferingCreatedRecently', '这个奉献是否在近期内创造？', '這個奉獻是否在近期內創造？'],
+    ['infusionsConsumedPerSecond', '每秒消耗的元素灌注数', '每秒消耗的元素灌注數'],
+    ['conditionAncestrallyBoosted', '所选技能是否处于先祖加持状态？', '所選技能是否處於先祖強化狀態？'],
   ] as const) {
     const option = { var: variable, label: `English ${variable}` };
     expect(configLabel('en-US', option)).toBe(`English ${variable}`);

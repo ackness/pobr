@@ -310,6 +310,7 @@ pub const DERIVED_STATS: &[&str] = &[
     "MaximumFireInfusions",
     "MaximumColdInfusions",
     "MaximumLightningInfusions",
+    "ElementalInfusionDuration",
     "SurroundedRadiusMetres",
     "CurseActivationDelay",
     "RemnantsPerUse",

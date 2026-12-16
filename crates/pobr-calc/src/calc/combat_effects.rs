@@ -29,10 +29,13 @@ pub struct CombatEffects {
     pub totem_cannot_die: bool,
     pub blood_loss_life_leech: f64,
     pub blood_loss_life_leech_rate: f64,
+    pub ally_shared_life_leech_rate: f64,
     pub companion_revive_time: f64,
+    pub minion_revival_speed_modifier: f64,
     pub purify_on_killing_blow_chance: f64,
     pub purify_explosion_base_damage: f64,
     pub offering_life: f64,
+    pub offering_cannot_be_damaged: bool,
 }
 
 fn factor(db: &ModDb, cfg: &CalcConfig, names: &[&str]) -> f64 {
@@ -146,6 +149,62 @@ pub(super) fn apply_covered_in_ash(env: &mut Env) {
     });
 }
 
+/// Target: Maligaro's Workshop (`your_impale_explosions_apply_paralysis`).
+/// At 100% Neurotoxin accumulation, the target is Paralysed
+/// (`BuffDefinitions.paralysed`, `GameConstants.BaseParalysisDuration` = 5s):
+/// it becomes Immobilised (`Condition:Immobilised` / `EnemyImmobilised`) and
+/// takes increased Chaos Damage (`GameConstants.BaseParalysisIncreasedChaosDamageTaken`
+/// = 20%).
+pub(super) fn apply_neurotoxin(env: &mut Env) {
+    let cfg = &env.cfg;
+    let player = &env.player.mod_db;
+    if !cfg.mode_effective
+        || !(cfg.condition("EnemyParalysedByNeurotoxin")
+            || player.flag(cfg, "Condition:EnemyParalysedByNeurotoxin"))
+        || !player.flag(cfg, "ImpaleExplosionsInflictNeurotoxin")
+    {
+        return;
+    }
+    let origin = player
+        .flag_source(cfg, "ImpaleExplosionsInflictNeurotoxin")
+        .cloned();
+    if !env
+        .enemy
+        .mod_db
+        .named("ChaosDamageTaken")
+        .any(|modifier| modifier.source.as_deref() == Some("Neurotoxin"))
+    {
+        let chaos_taken = cfg.constants.game().paralysis_chaos_damage_taken_pct;
+        let debuff = Modifier::number("ChaosDamageTaken", ModType::Inc, chaos_taken)
+            .with_source("Neurotoxin");
+        env.enemy.mod_db.add_mod(match origin.clone() {
+            Some(origin) => debuff.with_origin(
+                origin
+                    .with_stat("ChaosDamageTaken")
+                    .with_mod_type(ModType::Inc),
+            ),
+            None => debuff,
+        });
+    }
+    if !env
+        .enemy
+        .mod_db
+        .named("Condition:Immobilised")
+        .any(|modifier| modifier.source.as_deref() == Some("Neurotoxin"))
+    {
+        let immobilised = Modifier::flag("Condition:Immobilised").with_source("Neurotoxin");
+        env.enemy.mod_db.add_mod(match origin {
+            Some(origin) => immobilised.with_origin(
+                origin
+                    .with_stat("Condition:Immobilised")
+                    .with_mod_type(ModType::Flag),
+            ),
+            None => immobilised,
+        });
+    }
+    env.cfg.conditions.insert("EnemyImmobilised".into(), true);
+}
+
 fn is_proxy_skill(cfg: &CalcConfig) -> bool {
     super::recovery::proxy(cfg)
         || cfg.skill_types_intersect(pobr_data::skill::SkillTypes::SUMMONS_TOTEM)
@@ -221,9 +280,13 @@ fn enemy_recovery(env: &Env, effects: &mut CombatEffects) {
         0.0
     };
     let names = ["LifeRegen", "LifeRegenerationRate"];
+    let player_regen_mod = player.sum_by_name(ModType::Inc, cfg, &["EnemyLifeRegenRate"]);
     if !effects.enemy_life_regeneration_blocked && !enemy.flag(cfg, "NoLifeRegen") {
         effects.enemy_life_regeneration = baseline_regeneration
-            * (1.0 + (enemy.sum_by_name(ModType::Inc, cfg, &names) - wasting) / 100.0).max(0.0)
+            * (1.0
+                + (enemy.sum_by_name(ModType::Inc, cfg, &names) + player_regen_mod - wasting)
+                    / 100.0)
+                .max(0.0)
             * enemy.more_by_name(cfg, &names);
     }
 }
@@ -465,9 +528,30 @@ pub(super) fn calculate(env: &mut Env) {
             effects.companion_revive_time = 15.0 / speed;
         }
     }
+    if env
+        .minions
+        .iter()
+        .any(|minion| minion.is_reviving && !minion.is_companion && !minion.is_undamageable)
+    {
+        // Reviving persistent minions carry `is_resummoning_minion` in
+        // `granted_effect_stat_sets`. No machine-readable base revive duration
+        // exists in `GameConstants`, `BuffDefinitions`, or `Stats` (client
+        // `KeywordPopups.RevivingMinions` states 8 seconds while external 1.0.0
+        // patch notes state 7.5 seconds), so report the deterministic revival
+        // speed modifier (%) instead of hardcoding a base timer.
+        let speed = factor(db, cfg, &["MinionRevivalSpeed"]);
+        effects.minion_revival_speed_modifier = super::round((speed - 1.0) * 100.0);
+    }
     let offering = db.sum_by_name(ModType::Base, cfg, &["OfferingBaseLife"]);
     if offering > 0.0 {
         effects.offering_life = (offering * offering_life_factor(db, cfg)).round();
+        effects.offering_cannot_be_damaged = (db
+            .flag(cfg, "Condition:SelectedOfferingCreatedRecently")
+            || cfg.condition("SelectedOfferingCreatedRecently"))
+            && db.flag(cfg, "RecentlyCreatedOfferingsCannotBeDamaged");
+    }
+    if db.flag(cfg, "ShareHitLifeLeechWithAllies") {
+        effects.ally_shared_life_leech_rate = out.life_leech_gain_rate;
     }
     enemy_recovery(env, &mut effects);
     if cfg.mode_effective {

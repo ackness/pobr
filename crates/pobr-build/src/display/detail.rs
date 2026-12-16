@@ -208,11 +208,13 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "MaximumImpales" => &["AdditionalMaximumImpales"],
         "ImpaleDamagePerStack"
         | "SpectralImpaleExplosionDamagePerStack"
+        | "NeurotoxinBuildupPerSpectralImpale"
         | "ElectrifiedImpaleExplosionDamagePerStack" => &[
             "ImpaleEffect",
             "ImpalesOnHit",
             "ImpalesOnHitPerMonsterPower",
             "SpectralImpales",
+            "ImpaleExplosionsInflictNeurotoxin",
             "ElectrifiedImpales",
             "ColdCanImpale",
             "CannotImpale",
@@ -627,6 +629,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "Condition:CannotAggravate",
         ],
         "ChargePreservationChance" => &["ChargePreservationChance"],
+        "InfusionPreservationChance" => &["InfusionPreservationChance"],
         "ExtraRandomChargeChance" => &["ExtraRandomChargeChance"],
         "ExtraSpellRepeatChance" => &["ExtraSpellRepeatChance"],
         "CascadableSpellEchoChance" => &["CascadableSpellEchoChance"],
@@ -652,6 +655,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "DisableEnemyRegenerationOnFullArmourBreak",
             "AbyssalWastingInfiniteDuration",
             "AbyssalWastingEffect",
+            "EnemyLifeRegenRate",
         ],
         "WitheredStacksEffective" | "WitheredStacksPersist" => &[
             "Condition:CanWither",
@@ -699,12 +703,25 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "MaxLifeLeechRate",
         ],
         "CompanionReviveTime" => &["MinionRevivalSpeed", "CompanionOnlyReviveSpeed"],
+        "MinionRevivalSpeedModifier" => &["MinionRevivalSpeed"],
         "PurifyOnKillingBlowChance" | "PurifyExplosionBaseDamage" => &[
             "PurifyOnKillingBlowChance",
             "Condition:KillingBlowWithOffHand",
             "PurifiedCorpseLife",
         ],
         "OfferingLife" => &["OfferingBaseLife", "OfferingLife", "MinionModifier"],
+        "OfferingCannotBeDamaged" => &[
+            "RecentlyCreatedOfferingsCannotBeDamaged",
+            "Condition:SelectedOfferingCreatedRecently",
+        ],
+        "AllySharedLifeLeechGainRate" => &[
+            "ShareHitLifeLeechWithAllies",
+            "LifeLeech",
+            "LifeLeechRate",
+            "LifeRecoveryRate",
+            "InstantLifeLeech",
+            "MaxLifeLeechRate",
+        ],
         "DoubleProjectileChance" => &["DoubleProjectileChance"],
         "AftershockChance" => &["AftershockChance"],
         "AftershockHits" => &[

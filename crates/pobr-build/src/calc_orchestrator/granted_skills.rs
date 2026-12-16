@@ -31,6 +31,7 @@ use super::skill::resolve::{clean_grant_text, group_active_effects, selected_gro
 /// `Item + slot` is equivalent to vendor's `Item:<id>:<name> + slot`.
 const ITEM_SKILL_SOURCE: &str = "Item";
 const MOONBEAM: &str = "TriggeredMoonbeamFromPowerChargePlayer";
+const SKELETAL_WARRIOR: &str = "SummonSkeletalWarriorsPlayer";
 
 /// An imported listing of the item-only Moonbeam may have no companion
 /// Item: group. Require the exact SkillGems link and original level.
@@ -47,12 +48,16 @@ pub(crate) fn listed_moonbeam_level(group: &SocketGroup) -> Option<u32> {
         .then_some(gem.gem_level)
 }
 
-/// BaseItems calls the granted gem "Moonbeams", but GrantedEffects and the
-/// item's grant use "Moonbeam". Other skills also display that singular
-/// name, so verify the primary gem link instead of indexing display names.
+/// BaseItems names a few item-granted gems differently from item grant lines
+/// ("Moonbeams" vs "Moonbeam", "Skeletal Warrior" vs "Skeletal Warrior Minion").
+/// Verify the primary gem link instead of indexing arbitrary display names.
 fn item_grant_name<'a>(name: &'a str, by_name: &HashMap<String, String>) -> &'a str {
     if name == "moonbeam" && by_name.get("moonbeams").map(String::as_str) == Some(MOONBEAM) {
         "moonbeams"
+    } else if name == "skeletal warrior minion"
+        && by_name.get("skeletal warrior").map(String::as_str) == Some(SKELETAL_WARRIOR)
+    {
+        "skeletal warrior"
     } else {
         name
     }

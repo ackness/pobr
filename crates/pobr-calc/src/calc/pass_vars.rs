@@ -116,6 +116,10 @@ define_pass_registry! {
         SpellPaysLife => "SpellPaysLife",
         // `calc::perform`: the player's selected skill is empowered.
         Empowered => "Empowered",
+        // `session::preparation::bridge_ancestral_boost`: whether the selected attack
+        // receives an Ancestral Boost (and its non-legacy snapshot form).
+        AncestrallyBoosted => "AncestrallyBoosted",
+        AncestralBoostSnapshot => "AncestralBoostSnapshot",
         // `calc::perform`: the selected stat set accepts Shade damage modifiers.
         DamageWithShades => "DamageWithShades",
         // `calc::perform`: a minion using a Command skill.

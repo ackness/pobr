@@ -76,6 +76,7 @@ pub fn env_finalize(env: &mut Env) {
     // Stage 6 (T2): equivalent to doActorMisc (flag → buff_definitions → mods).
     expand_misc_buffs(env);
     apply_tailwind(env);
+    apply_druidic_prowess(env);
     // Stage 5 keystones granted by flasks/buffs and Stage 6 misc buffs can add
     // or activate EnemyModifier entries; forward newly eligible ones idempotently.
     forward_enemy_modifiers(env);
@@ -98,6 +99,7 @@ pub fn env_finalize(env: &mut Env) {
     super::combat_effects::apply_maim_on_armour_break(env);
     super::combat_effects::apply_maim_after_unpinned(env);
     super::combat_effects::apply_covered_in_ash(env);
+    super::combat_effects::apply_neurotoxin(env);
     super::combat_effects::apply_crushing_blow(env);
     super::crit::apply_inexorable_critical(env);
     super::configured_damage::apply(env);
@@ -627,6 +629,45 @@ fn apply_tailwind(env: &mut Env) {
     }
 }
 
+/// Druidic Prowess (Amor Mandragora, `gain_druidic_prowess_per_X_rage_spent`):
+/// `BuffTemplates.DruidicProwess` (`Buff_StatValues: [3, 10]`, duration `10.0`)
+/// and `BuffDefinitions.druidic_prowess` (`BuffLimit: 3`, stats
+/// `gain_x_rage_on_spell_hit` and `skill_speed_+%`) grant 10% increased Skill
+/// Speed and +3 Rage on Spell Damage Hit per stack, up to 3 stacks. Active
+/// stacks are stated explicitly via `multiplierDruidicProwess`.
+fn apply_druidic_prowess(env: &mut Env) {
+    let db = &mut env.player.mod_db;
+    let cfg = &mut env.cfg;
+    if !cfg.mode_combat || !db.flag(cfg, "Condition:CanHaveDruidicProwess") {
+        return;
+    }
+    if db.named("RageOnSpellHit").any(|m| {
+        m.origin
+            .as_ref()
+            .is_some_and(|o| o.source_id.id == "buff.DruidicProwess")
+    }) {
+        return;
+    }
+    let raw = cfg.multiplier("DruidicProwess");
+    let stacks = if raw.is_finite() && raw >= 1.0 {
+        raw.floor().min(3.0)
+    } else {
+        0.0
+    };
+    if stacks <= 0.0 {
+        return;
+    }
+    cfg.multipliers.insert("DruidicProwess".into(), stacks);
+    let origin = ModifierSource::new(SourceId::new(SourceKind::Buff, "buff.DruidicProwess"));
+    for name in ["SkillSpeed", "WarcrySpeed", "TotemPlacementSpeed"] {
+        db.add_mod(Modifier::number(name, ModType::Inc, 10.0 * stacks).with_origin(origin.clone()));
+    }
+    db.add_mod(
+        Modifier::number("RageOnSpellHit", ModType::Base, 3.0 * stacks).with_origin(origin.clone()),
+    );
+    db.add_mod(Modifier::flag("Condition:CanGainRage").with_origin(origin));
+}
+
 /// Expands the built-in buffs one actor (the character or a minion) has,
 /// from its own modifiers and calculation context, into its own ModDb and
 /// context. Returns the modifiers the buffs give the enemy, for the caller
@@ -734,6 +775,7 @@ fn bridge_enemy_condition_flags(env: &mut Env) {
         ("Condition:Hindered", "EnemyHindered"),
         ("Condition:BleedAggravated", "EnemyBleedAggravated"),
         ("Condition:Moving", "EnemyMoving"),
+        ("Condition:Immobilised", "EnemyImmobilised"),
     ];
     for &(flag, enemy_cond) in BRIDGED {
         if env.enemy.mod_db.flag(&env.cfg, flag) {
@@ -768,6 +810,46 @@ mod tests {
         assert_eq!(env.player.mod_db.iter_mods().count(), player_mods_before);
         assert_eq!(env.enemy.mod_db.iter_mods().count(), enemy_mods_before);
         assert_eq!(env.cfg.conditions, conditions_before);
+    }
+
+    #[test]
+    fn apply_druidic_prowess_is_idempotent_across_repeated_env_finalize() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg.mode_combat = true;
+        env.cfg.multipliers.insert("DruidicProwess".into(), 2.0);
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("Condition:CanHaveDruidicProwess"));
+
+        env_finalize(&mut env);
+        let mods_after_first = env.player.mod_db.iter_mods().count();
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Inc, &env.cfg, &["SkillSpeed"]),
+            20.0
+        );
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["RageOnSpellHit"]),
+            6.0
+        );
+
+        env_finalize(&mut env);
+        assert_eq!(env.player.mod_db.iter_mods().count(), mods_after_first);
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Inc, &env.cfg, &["SkillSpeed"]),
+            20.0
+        );
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["RageOnSpellHit"]),
+            6.0
+        );
     }
 }
 

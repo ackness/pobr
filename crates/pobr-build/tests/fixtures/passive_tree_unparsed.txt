@@ -137,7 +137,6 @@ node.30395	[Fragment|Fragments] have a 20% chance to [DetonationTime|Detonate] a
 node.30904	[Hit] damage is taken from Mana before Life if your current Mana is higher than your current Life
 node.31116	Grants Skill: <underline>{Void Illusion}
 node.326	8% increased [Attack] Area of Effect while wielding a [Quarterstaff]
-node.32655	[CullingStrike|Culling Strike] against Beasts while your [Companion] is in your [Presence]
 node.32705	Grants Skill: <underline>{Navira, the Last Mirage}
 node.32905	Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree
 node.33229	Lose 1 [Defiler] when you take [Physical] Damage from a [Hit]
@@ -201,7 +200,6 @@ node.40578	Tempests no longer copy [Projectile|Projectiles]
 node.40687	[Allies] in your [Presence] have 30% increased [Glory] generation
 node.40904	30% reduced Sand Disk Travel Distance
 node.40926	Fissures created by [Empowered] Attacks create [JaggedGround|Jagged Ground] with a radius of 2 metres at the end of the Fissures
-node.41033	[Offering|Offerings] cannot be damaged if they have been created [Recently]
 node.41401	Expend all Vivid Wisps to trigger Vivid Stampede when you [Attack]
 node.41401	Gain a Vivid Wisp for every 10 metres you move, up to a maximum of 3
 node.41401	Grants Skill: <underline>{Vivid Stampede}

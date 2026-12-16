@@ -414,6 +414,8 @@ pub struct MinionOrigin {
     pub summoned_by: String,
     /// Whether the summoning skill has `SkillType.Companion`.
     pub is_companion: bool,
+    /// Whether the summoning skill is a persistent reviving minion (`Minion` + `Persistent`).
+    pub is_reviving: bool,
     /// Whether the summoning skill has `MinionsAreUndamagable`.
     pub is_undamageable: bool,
     /// The skill the minion uses, which its damage is calculated for.
