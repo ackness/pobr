@@ -80,7 +80,7 @@ where
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .any(|g| g.weapon_set.is_some_and(|s| !matches!(s, 1 | 2 | 3)))
+            .any(|g| g.weapon_set.is_some_and(|s| !matches!(s, 1..=3)))
     {
         return Err(ApiError::bad_request("weapon set must be 1, 2, or 3"));
     }

@@ -28,7 +28,7 @@ function render(route: Route, {
 }
 
 it.each([
-  ['en-US', 'At 50% moving'], ['zh-CN', '移动时间占 50%'], ['zh-TW', '移動時間占 50%'],
+  ['en-US', 'At 50% moving'], ['zh-CN', '移动时间占 50%'], ['zh-TW', '移動時間佔 50%'],
 ] as const)('shows Mountain’s Wake settings beside a missing rate in %s', (lang, note) => {
   const skill_id = 'TriggeredMountainsWakePlayer';
   const main_skill = { group_index: 0, active_skill_index: 1, skill_id, hit_damage: [], hit_dps: 0, dot_dps: 0, combined_dps: 0 };

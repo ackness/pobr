@@ -813,7 +813,7 @@
     "tree.jewel": "珠宝插槽",
     "tree.unallocSocket": "取消插槽加点",
     "tree.timelessSocket": "永恒珠宝 · 孔位 #{socket}",
-    "tree.timelessHint": "按游戏内显示的结果选择。未选择时，该显著天赋不提供加成。",
+    "tree.timelessHint": "按游戏内显示的结果选择。未选择时，该核心天赋不提供加成。",
     "tree.timelessNone": "未选择",
     "tree.jewelSeedMissing": "有已分配的天赋缺少永恒珠宝转换结果。",
     "diagnostics.timelessInvalid": "该选择不适用于孔位 #{socket} 的永恒珠宝。",
