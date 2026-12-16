@@ -143,7 +143,7 @@ impl<'a> Renderer<'a> {
                             }
                             own.entry(id.into()).or_default().push((
                                 record,
-                                format!("/files/{}/records/{index}", super::prepared::token(path)),
+                                format!("/files/{}/records/{index}", pointer_token(path)),
                             ));
                         }
                     }
@@ -593,6 +593,10 @@ fn plain_display_semantics(record: &Value) -> Result<Value, String> {
         branch["template_raw"] = json!(pobr_data::text::strip_display_markup(template));
     }
     Ok(signature)
+}
+
+fn pointer_token(value: &str) -> String {
+    value.replace('~', "~0").replace('/', "~1")
 }
 
 fn strip_positions(value: &mut Value) {

@@ -435,16 +435,16 @@ pub(crate) fn run_runtime_constants(
 
 pub(crate) fn run_passive_tree(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
+    policy_path: &Path,
     refresh: &PassiveTreeRefreshArgs,
-    supplement: Option<&reader::selected::Input>,
+    supplement: &reader::selected::Input,
     mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&passive_tree::REFRESH_TABLES)?;
     reader::read_tree(facts)?;
     let mut coverage = Coverage::new(mode, "passive-tree");
     let mut converted =
-        passive_tree::convert_with_refresh(facts, codec, Some(refresh), supplement, &mut coverage)?;
+        passive_tree::convert(facts, policy_path, refresh, supplement, &mut coverage)?;
     let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .base

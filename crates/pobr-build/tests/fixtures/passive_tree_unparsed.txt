@@ -94,6 +94,7 @@ node.25683	Grants Skill: <underline>{Ruzhan's Reckoning}
 node.25781	[Leech] recovers based on [Chaos] Damage as well as [Physical] Damage
 node.25823	50% more [Armour] from Equipped Boots while you have a [Totem]
 node.26282	Grants Skill: <underline>{Exsanguinate}
+node.26563	[BoneSkill|Bone Spells] remove 1 [Defiler] if able to gain 30% increased Critical Hit Chance
 node.26638	Grants Skill: <underline>{Temporal Rift}
 node.26959	Tempests destroyed by [Projectile|Projectiles] [Trigger] Icy Slam under enemies within their radius
 node.27009	50% increased [Minion] Damage while you have at least two different active [Offering|Offerings]
@@ -135,7 +136,7 @@ node.33229	Take -150 Physical Damage from Hits while you have [Defiler]
 node.33852	5% reduced Movement Speed Penalty from using Cold Skills while moving
 node.34207	Grants Skill: <underline>{Ruzhan, the Blazing Sword}
 node.34313	Damage of Enemies [Hit|Hitting] you is [Unlucky]
-node.34419	Become [Ignite|Ignited] when you deal a [Critical|Critical Hit], taking 15% of your maximum Life and [EnergyShield|Energy Shield] as [Fire] Damage per second
+node.34419	Grants Skill: <underline>{Pyromantic Pact}
 node.34567	Grants Skill: <underline>{Archon of Chayula}
 node.34817	Grants Skill: <underline>{Herald of Chayula}
 node.35046	Final [Cascadable|Echo] of [Cascadable|Cascadable] [Spell|Spells] also [Cascadable|Cascades] to either side of the targeted Area along a random axis
@@ -176,6 +177,8 @@ node.40578	Create 3 Tempests with 40% less Durability
 node.40578	Tempests no longer copy [Projectile|Projectiles]
 node.40687	[Allies] in your [Presence] have 30% increased [Glory] generation
 node.40926	Fissures created by [Empowered] Attacks create [JaggedGround|Jagged Ground] with a radius of 2 metres at the end of the Fissures
+node.41076	Grants Skill: <underline>{Dreamer's Path}
+node.41076	You and your Keeper of the Flame [Melee] [Hit|Hits] grant the other [ChayulasTeachings|Flame Training]
 node.41401	Expend all Vivid Wisps to trigger Vivid Stampede when you [Attack]
 node.41401	Gain a Vivid Wisp for every 10 metres you move, up to a maximum of 3
 node.41401	Grants Skill: <underline>{Vivid Stampede}
@@ -232,7 +235,7 @@ node.50098	Grants Skill: <underline>{Into the Breach}
 node.50362	10% of Life Recovery from [Flask|Flasks] also applies to Mana
 node.50687	[Lightning] Damage from [Hit|Hits] against enemies on [ShockedGround|Shocked Ground] [Contributes|Contributes] to [Electrocute|Electrocution] Buildup
 node.51509	Recover 3% of maximum Life when you use a Mana [Flask]
-node.51546	100% [SurpassChance|Surpassing] chance per enemy [Power] to gain [MountainsTeachings|Mountain's Teachings] on [Immobilised|Immobilising] an enemy, up to a maximum of 30
+node.51546	100% [Surpassing] chance per enemy [Power] to gain [MountainsTeachings|Mountain's Teachings] on [Immobilised|Immobilising] an enemy, up to a maximum of 30
 node.51546	Lose a [MountainsTeachings|Mountain's Teaching] when you are [Hit], or when you use or [Sustained|Sustain] an [Attack] that benefits from [MountainsTeachings|Mountain's Teachings]
 node.51820	50% reduced [Slow|Slowing] Potency of [Debuff|Debuffs] on You while you have a [Totem|Totem]
 node.51820	Totems' Action Speed cannot be modified to below base value

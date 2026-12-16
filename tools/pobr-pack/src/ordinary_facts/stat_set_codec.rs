@@ -57,15 +57,6 @@ pub(super) fn read_json(path: &Path, name: &str) -> Result<Pinned, String> {
     })
 }
 
-pub(super) fn read_pinned(path: &Path, expected: &str, name: &str) -> Result<Pinned, String> {
-    policy::hex(expected, 64, name)?;
-    let pinned = read_json(path, name)?;
-    if sha256_hex(&pinned.bytes) != expected {
-        return Err(format!("{name} SHA256 mismatch (checked before parsing)"));
-    }
-    Ok(pinned)
-}
-
 #[derive(Serialize)]
 struct SetRef {
     source_row: usize,

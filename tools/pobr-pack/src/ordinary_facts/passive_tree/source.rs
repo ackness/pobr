@@ -1,232 +1,41 @@
-//! Authenticated physical identities, complete stat slots and whole-row context.
+//! Authenticated physical identities, complete stat slots, and whole-row context.
 
 use super::policy::{Policy, VARIABLES};
-use crate::facts::reader::{Tables, VerifiedFacts};
-use crate::ordinary_facts::coverage::{Action, AdapterMode, Coverage, Issue};
+use crate::facts::reader::{self, Tables, VerifiedFacts};
+use crate::ordinary_facts::coverage::{Action, Coverage, Issue};
 use crate::raw_source::sha256_hex;
 use pobr_data::native_stat::{NativeStat, NativeStatProvenance, NativeStatReference};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Historical evidence only. Rows retain their native wrapper and old `_row`;
-/// callers must join through stable Id, never through a target row number.
-pub(super) struct ContextBaseline {
-    pub fields: Vec<String>,
-    pub rows: BTreeMap<String, Value>,
-}
-
-impl ContextBaseline {
-    pub fn read(
-        document: Value,
-        qualification: &super::policy::Qualification,
-    ) -> Result<Self, String> {
-        if document["table"] != "PassiveSkills"
-            || document["raw_resource"] != "Data/Balance/PassiveSkills.datc64"
-            || document["row_key"]
-                .as_str()
-                .is_none_or(|description| description.trim().is_empty())
-        {
-            return Err("tree context baseline must be a native PassiveSkills table".into());
-        }
-        let fields = physical_fields(&document, "tree context baseline")?;
-        let mut rows = BTreeMap::new();
-        for (index, row) in document["rows"]
-            .as_array()
-            .ok_or("tree context baseline rows must be an array")?
-            .iter()
-            .enumerate()
-        {
-            if !row.is_object() || row["_row"].as_u64() != Some(index as u64) {
-                return Err(format!(
-                    "tree context baseline row {index}: invalid native row"
-                ));
-            }
-            let values = row["values"].as_object().ok_or_else(|| {
-                format!("tree context baseline row {index}: values must be an object")
-            })?;
-            if values.keys().ne(fields.iter()) {
-                return Err(format!(
-                    "tree context baseline row {index}: incomplete physical fields"
-                ));
-            }
-            let id = values["Id"]
-                .as_str()
-                .filter(|id| !id.trim().is_empty())
-                .ok_or("tree context baseline has an empty/invalid Id")?;
-            if rows.insert(id.to_owned(), row.clone()).is_some() {
-                return Err(format!("tree context baseline has a duplicate Id: {id}"));
-            }
-        }
-        let baseline = Self {
-            fields: fields.into_iter().collect(),
-            rows,
-        };
-        let raw = baseline
-            .row(&qualification.reference_passive_id)
-            .ok_or("tree context baseline is missing the reviewed passive reference")?;
-        if super::refresh::hash(&context(raw)?)? != qualification.context_sha256 {
-            return Err("tree context baseline reference context SHA256 mismatch".into());
-        }
-        Ok(baseline)
-    }
-
-    pub fn row(&self, id: &str) -> Option<&Value> {
-        self.rows.get(id).map(|row| &row["values"])
-    }
-}
-
-fn physical_fields(document: &Value, label: &str) -> Result<BTreeSet<String>, String> {
-    let mut fields = BTreeSet::new();
-    for field in document["physical_fields"]
-        .as_array()
-        .ok_or_else(|| format!("{label} physical_fields must be an array"))?
-    {
-        let field = field
-            .as_str()
-            .filter(|name| !name.trim().is_empty())
-            .ok_or_else(|| format!("{label} has an invalid physical field"))?;
-        if !fields.insert(field.to_owned()) {
-            return Err(format!("{label} has a duplicate physical field"));
-        }
-    }
-    if !fields.contains("Id") {
-        return Err(format!("{label} fields must include Id"));
-    }
-    Ok(fields)
-}
-
-/// The sole owner of column comparison views. It never changes target facts.
-#[derive(Default)]
-pub(super) struct RowContext<'a> {
-    pub baseline: Option<&'a ContextBaseline>,
-    columns: Option<&'a super::refresh::ContextColumns>,
-    pub change: Option<ColumnChange>,
-    pub diagnostic: bool,
-}
-pub(super) struct ColumnChange {
-    pub bound_fields_sha256: String,
-    pub target_fields_sha256: String,
-    pub added: Vec<String>,
-    pub removed: Vec<String>,
-}
-impl<'a> RowContext<'a> {
-    fn new(
-        input: &VerifiedFacts,
-        baseline: Option<&'a ContextBaseline>,
-        columns: Option<&'a super::refresh::ContextColumns>,
-        forward: bool,
-    ) -> Result<Self, String> {
-        let Some(old) = baseline else {
-            if columns.is_some() {
-                return Err("context_columns requires a verified context baseline".into());
-            }
-            return Ok(Self::default());
-        };
-        if let Some(entry) = columns {
-            entry.validate()?;
-        }
-        let table = &input.documents["tables/PassiveSkills.json"];
-        // Tables::selected has already checked target row wrappers, exact value
-        // keys and physical column mapping; only the sorted inventory is needed.
-        let target = physical_fields(table, "target PassiveSkills")?;
-        let bound: BTreeSet<_> = old.fields.iter().cloned().collect();
-        let added: Vec<_> = target.difference(&bound).cloned().collect();
-        let removed: Vec<_> = bound.difference(&target).cloned().collect();
-        let bound_hash = super::refresh::hash(&old.fields)?;
-        let target_hash = super::refresh::hash(&target.iter().collect::<Vec<_>>())?;
-        let changed = !added.is_empty() || !removed.is_empty();
-        if let Some(entry) = columns {
-            let expected_added: BTreeSet<_> = entry.added.iter().map(|c| &c.field).collect();
-            let expected_removed: BTreeSet<_> = entry.removed.iter().map(|c| &c.field).collect();
-            if !changed
-                || entry.bound_fields_sha256 != bound_hash
-                || entry.target_fields_sha256 != target_hash
-                || expected_added != added.iter().collect()
-                || expected_removed != removed.iter().collect()
-            {
-                return Err("stale or mismatched context_columns field evidence".into());
-            }
-        }
-        Ok(Self {
-            baseline,
-            columns,
-            change: changed.then_some(ColumnChange {
-                bound_fields_sha256: bound_hash,
-                target_fields_sha256: target_hash,
-                added,
-                removed,
-            }),
-            diagnostic: changed && columns.is_none() && forward,
-        })
-    }
-
-    /// Project only after adjusting a comparison copy. Diagnostic views are
-    /// usable only when this exact projection equals the authenticated old row.
-    pub fn project(
-        &self,
-        raw: &Value,
-        projection: impl Fn(&Value) -> Result<Value, String>,
-    ) -> Result<Value, String> {
-        if self.columns.is_none() && !self.diagnostic {
-            return projection(raw);
-        }
-        let old = raw["Id"].as_str().and_then(|id| self.baseline?.row(id));
-        let mut adjusted = raw.as_object().ok_or("invalid passive row")?.clone();
-        if let Some(columns) = self.columns {
-            for column in &columns.added {
-                if adjusted.get(&column.field) == Some(&column.neutral_value) {
-                    adjusted.remove(&column.field);
-                }
-            }
-            for column in &columns.removed {
-                if old.and_then(|raw| raw.get(&column.field)) == Some(&column.constant_value) {
-                    adjusted.insert(column.field.clone(), column.constant_value.clone());
-                }
-            }
-        } else if self.diagnostic
-            && let Some(old) = old
-        {
-            let change = self
-                .change
-                .as_ref()
-                .ok_or("missing diagnostic field change")?;
-            for field in &change.added {
-                adjusted.remove(field);
-            }
-            for field in &change.removed {
-                adjusted.insert(field.clone(), old[field].clone());
-            }
-        }
-        let projected = projection(&Value::Object(adjusted))?;
-        if self.diagnostic && old.map(&projection).transpose()?.as_ref() != Some(&projected) {
-            return projection(raw);
-        }
-        Ok(projected)
-    }
+pub(super) struct ClassOverrideRelation {
+    pub character_name: String,
+    pub base_row: usize,
+    pub target_row: usize,
 }
 
 pub(super) struct Facts<'a> {
     pub tables: Tables<'a>,
-    pub passives: BTreeMap<String, usize>,
-    pub characters: BTreeMap<String, usize>,
+    pub graph_id_to_row: BTreeMap<u32, usize>,
     pub involved: BTreeMap<usize, Vec<usize>>,
-    pub relations: Vec<Value>,
+    pub class_overrides: Vec<ClassOverrideRelation>,
     pub reference_row: usize,
-    pub reference_context: Value,
     pub slots: Vec<String>,
-    pub context: RowContext<'a>,
 }
 
 impl<'a> Facts<'a> {
+    #[cfg(test)]
     pub fn read(input: &'a VerifiedFacts, policy: &Policy) -> Result<Self, String> {
-        let mut strict = Coverage::new(AdapterMode::Strict, "passive-tree");
-        Self::read_with_context(input, policy, None, None, &mut strict)
+        let mut strict = Coverage::new(
+            crate::ordinary_facts::coverage::AdapterMode::Strict,
+            "passive-tree",
+        );
+        Self::read_with_coverage(input, policy, &mut strict)
     }
-    pub fn read_with_context(
+
+    pub fn read_with_coverage(
         input: &'a VerifiedFacts,
         policy: &Policy,
-        baseline: Option<&'a ContextBaseline>,
-        columns: Option<&'a super::refresh::ContextColumns>,
         coverage: &mut Coverage,
     ) -> Result<Self, String> {
         let tables = Tables::selected(input, &super::TABLES)?;
@@ -239,6 +48,7 @@ impl<'a> Facts<'a> {
             ("Stats", "Id", "string", false, None),
             ("Characters", "Id", "string", false, None),
             ("Characters", "Name", "string", false, None),
+            ("Characters", "IntegerId", "i32", false, None),
             ("Characters", "BaseStrength", "i32", false, None),
             ("Characters", "BaseDexterity", "i32", false, None),
             ("Characters", "BaseIntelligence", "i32", false, None),
@@ -290,55 +100,50 @@ impl<'a> Facts<'a> {
         }
         let slots: Vec<_> = indexed.into_values().collect();
         let passives = identities(&tables, "PassiveSkills", "Id")?;
-        let characters = identities(&tables, "Characters", "Name")?;
+        let _characters = identities(&tables, "Characters", "Name")?;
         for row in 0..tables.len("Characters") {
             let raw = tables.row("Characters", row)?;
-            for f in ["BaseStrength", "BaseDexterity", "BaseIntelligence"] {
+            for f in [
+                "IntegerId",
+                "BaseStrength",
+                "BaseDexterity",
+                "BaseIntelligence",
+            ] {
                 integer(&raw[f], f)?;
             }
         }
+        let mut graph_id_to_row = BTreeMap::new();
+        for &row in passives.values() {
+            let raw = tables.row("PassiveSkills", row)?;
+            if let Ok(gid) = graph_id(raw) {
+                graph_id_to_row.insert(gid, row);
+            }
+        }
         let mut involved: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        let mut relations = Vec::new();
+        let mut class_overrides = Vec::new();
         for row in 0..tables.len("ClassPassiveSkillOverrides") {
             let raw = tables.row("ClassPassiveSkillOverrides", row)?;
             let character = reference(&tables, "Characters", &raw["CharacterToOverrideFor"])?;
-            let base = reference(&tables, "PassiveSkills", &raw["SkillToOverride"])?;
-            let replacement = reference(&tables, "PassiveSkills", &raw["Override"])?;
-            involved.entry(base).or_default().push(row);
-            involved.entry(replacement).or_default().push(row);
-            let mut endpoints = Vec::new();
-            for (field, source_row) in [("SkillToOverride", base), ("Override", replacement)] {
-                let definition = tables.row("PassiveSkills", source_row)?;
-                endpoints.push(json!({"field":field,"source_row":source_row,"id":definition["Id"],"graph_id":graph_id(definition)?}));
-            }
-            relations.push(json!({"source_row":row,"raw":raw,"character":{"source_row":character,"id":tables.row("Characters",character)?["Id"],"name":tables.row("Characters",character)?["Name"]},"definitions":endpoints}));
+            let base_row = reference(&tables, "PassiveSkills", &raw["SkillToOverride"])?;
+            let target_row = reference(&tables, "PassiveSkills", &raw["Override"])?;
+            let character_name = tables.row("Characters", character)?["Name"]
+                .as_str()
+                .ok_or("invalid character name")?
+                .to_owned();
+            involved.entry(base_row).or_default().push(row);
+            involved.entry(target_row).or_default().push(row);
+            class_overrides.push(ClassOverrideRelation {
+                character_name,
+                base_row,
+                target_row,
+            });
         }
         let &reference_row = passives
             .get(&policy.qualification.reference_passive_id)
             .ok_or("missing reviewed passive reference")?;
         let raw = tables.row("PassiveSkills", reference_row)?;
-        let row_context = RowContext::new(input, baseline, columns, coverage.is_forward())?;
-        let mut out = Self {
-            tables,
-            passives,
-            characters,
-            involved,
-            relations,
-            reference_row,
-            reference_context: context(raw)?,
-            slots,
-            context: row_context,
-        };
-        if out.context.diagnostic || columns.is_some() {
-            // Validate the actual qualification row before adjusting its view.
-            // Projection separately preflights its consumed nodes and variants;
-            // unused definitions do not become new stat consumers.
-            let stats = out.stats(input, reference_row)?;
-            let stats: Vec<_> = stats.into_iter().map(|s| (s.id, s.value)).collect();
-            super::render::Renderer::stat_values(&stats)?;
-        }
-        out.reference_context = out.context.project(raw, context)?;
-        let actual_context_sha256 = super::refresh::hash(&out.reference_context)?;
+        let reference_context = context(raw)?;
+        let actual_context_sha256 = sha256_hex(&reader::json_bytes(&reference_context)?);
         if actual_context_sha256 != policy.qualification.context_sha256 {
             coverage.decide(
                 Issue::new(
@@ -354,6 +159,14 @@ impl<'a> Facts<'a> {
                 .observed("actual_context_sha256", actual_context_sha256),
             )?;
         }
+        let out = Self {
+            tables,
+            graph_id_to_row,
+            involved,
+            class_overrides,
+            reference_row,
+            slots,
+        };
         let stats = out.stats(input, reference_row)?;
         if stats.len() != 1 || stats[0].id != "base_fire_damage_resistance_%" {
             return Err("reference must have the complete one fire-resistance stat".into());
@@ -409,16 +222,15 @@ impl<'a> Facts<'a> {
             })
             .collect()
     }
+
     pub fn differences(&self, raw: &Value) -> Result<Vec<String>, String> {
-        let reference = self.context.project(
-            self.tables.row("PassiveSkills", self.reference_row)?,
-            |raw| Ok(raw.clone()),
-        )?;
-        let raw = self.context.project(raw, |raw| Ok(raw.clone()))?;
-        let reference = reference.as_object().ok_or("invalid reference context")?;
+        let reference = self
+            .tables
+            .row("PassiveSkills", self.reference_row)?
+            .as_object()
+            .ok_or("invalid reference context")?;
         let raw = raw.as_object().ok_or("invalid passive context")?;
-        // Whole-row rule: identical keys;
-        // only these six fields vary. No interpretation of unknown/context keys.
+        // Whole-row rule: identical keys; only the six declared fields vary.
         let keys: BTreeSet<_> = raw.keys().chain(reference.keys()).collect();
         Ok(keys
             .into_iter()
@@ -430,25 +242,8 @@ impl<'a> Facts<'a> {
             .cloned()
             .collect())
     }
-    pub fn unmapped(&self, input: &VerifiedFacts) -> Result<Vec<Value>, String> {
-        super::TABLES.iter().map(|table| {
-            let mut used:Vec<&str>=match *table {
-                "PassiveSkills"=>vec!["Id","Name","Icon_DDSFile","PassiveSkillGraphId","Stats"],
-                "Stats"=>vec!["Id"],"Characters"=>vec!["Id","Name","BaseStrength","BaseDexterity","BaseIntelligence"],
-                _=>vec!["CharacterToOverrideFor","SkillToOverride","Override"],
-            };
-            if *table=="PassiveSkills" {used.extend(self.slots.iter().map(String::as_str));}
-            let path=format!("tables/{table}.json");
-            let columns:Vec<_>=input.documents[&path]["columns"].as_array().ok_or("missing columns")?.iter()
-                .filter(|c| c["physical_fields"].as_array().is_some_and(|fs|fs.iter().any(|f|!used.iter().any(|u|f.as_str()==Some(*u))))).collect();
-            Ok(json!({"table":table,"payload":path,"consumed_identity_or_value_columns":used,
-                "qualification_only_columns":if *table=="PassiveSkills"{columns.clone()}else{vec![]},
-                "unmapped_columns":if *table=="PassiveSkills"{vec![]}else{columns},
-                "source_row_range":{"start":0,"end_exclusive":self.tables.len(table)},
-                "scope":"remaining passive fields are compared as opaque complete context only (including ClientStrings Requirement and unavailable Ascendancy references); no predicate/ordinal/text rules inferred"}))
-        }).collect()
-    }
 }
+
 pub(super) fn column(
     input: &VerifiedFacts,
     table: &str,
@@ -464,6 +259,7 @@ pub(super) fn column(
         &json!({"name":field,"type":kind,"array":array,"interval":false,"references":target.map(|t|json!({"table":t}))}),
     )
 }
+
 fn identities(
     tables: &Tables<'_>,
     table: &str,
@@ -480,11 +276,13 @@ fn identities(
     }
     Ok(out)
 }
+
 pub(super) fn integer(v: &Value, field: &str) -> Result<i32, String> {
     v.as_i64()
         .and_then(|n| i32::try_from(n).ok())
         .ok_or_else(|| format!("{field}: exact i32 required"))
 }
+
 pub(super) fn graph_id(raw: &Value) -> Result<u32, String> {
     raw["PassiveSkillGraphId"]
         .as_u64()
@@ -492,21 +290,25 @@ pub(super) fn graph_id(raw: &Value) -> Result<u32, String> {
         .map(u32::from)
         .ok_or("PassiveSkillGraphId: exact u16 required".into())
 }
+
 fn reference(tables: &Tables<'_>, table: &str, v: &Value) -> Result<usize, String> {
     let row = physical_index(v)?;
     tables.row(table, row)?;
     Ok(row)
 }
+
 pub(super) fn physical_index(v: &Value) -> Result<usize, String> {
     v.as_u64()
         .and_then(|n| usize::try_from(n).ok())
         .ok_or("required physical FK must be usize".into())
 }
+
 pub(super) fn context(raw: &Value) -> Result<Value, String> {
     let mut out = raw.as_object().ok_or("invalid raw context")?.clone();
     out.retain(|field, _| !VARIABLES.contains(&field.as_str()));
     Ok(Value::Object(out))
 }
+
 fn address(
     input: &VerifiedFacts,
     table: &str,
@@ -598,9 +400,10 @@ mod tests {
             json!([
                 col(0, "Id", "string", false, None),
                 col(1, "Name", "string", false, None),
-                col(2, "BaseStrength", "i32", false, None),
-                col(3, "BaseDexterity", "i32", false, None),
-                col(4, "BaseIntelligence", "i32", false, None),
+                col(2, "IntegerId", "i32", false, None),
+                col(3, "BaseStrength", "i32", false, None),
+                col(4, "BaseDexterity", "i32", false, None),
+                col(5, "BaseIntelligence", "i32", false, None),
             ]),
             json!([]),
         );
@@ -633,7 +436,7 @@ mod tests {
             ("tables/Characters.json", chars_doc),
             ("tables/ClassPassiveSkillOverrides.json", overrides_doc),
         ] {
-            let bytes = crate::facts::reader::json_bytes(&doc).unwrap();
+            let bytes = reader::json_bytes(&doc).unwrap();
             files.insert(
                 name.into(),
                 json!({"bytes": bytes.len(), "sha256": sha256_hex(&bytes)}),
@@ -642,10 +445,10 @@ mod tests {
         }
         let manifest = json!({
             "format": "repoe-native-facts/v4",
-            "source_identity": {"game": "poe2", "game_patch": "0.5.5.8", "realm": "international"},
+            "source_identity": {"game": "poe2", "game_patch": "1.0.0.4.3", "realm": "international"},
             "files": Value::Object(files),
         });
-        let manifest_bytes = crate::facts::reader::json_bytes(&manifest).unwrap();
+        let manifest_bytes = reader::json_bytes(&manifest).unwrap();
         VerifiedFacts {
             root: PathBuf::new(),
             manifest,
@@ -657,29 +460,13 @@ mod tests {
 
     fn policy_with_context_sha(ctx_sha: String) -> Policy {
         let val = json!({
-            "schema": "pobr-ordinary-passive-tree-policy/v1",
+            "schema": "pobr-ordinary-passive-tree-policy/v2",
             "catalog": {
                 "domain": "passive-tree",
                 "tree_file": "passive_tree.json",
-                "meta_file": "passive_tree_meta.json",
-                "tree_compatibility_tag": "0_5"
+                "meta_file": "passive_tree_meta.json"
             },
-            "source": {
-                "path": "data/0.5.5.4.2/base/passive_tree.json",
-                "schema": "passive_tree/v1",
-                "snapshot_version": "0.5.5.4.2"
-            },
-            "legacy_metadata": {
-                "value": {"tree": "Default", "classes": []},
-                "source_declaration": {
-                    "path": "data/0.5.5.4.2/base/passive_tree_meta.json",
-                    "schema": "passive_tree_meta/v1",
-                    "snapshot_version": "0.5.5.4.2",
-                    "role": "policy-owned compatibility metadata; authoring file declared, not producer-provided or file-hash-verified"
-                }
-            },
-            "legacy_id_bindings": [],
-            "legacy_connection_exceptions": [],
+            "apply_to_armour_stat": "base_physical_damage_reduction_rating_no_display",
             "qualification": {
                 "schema": "pobr-ordinary-passive-native-context/whole-row-reference-v1",
                 "reference_passive_id": "maximum_resistances1",
@@ -705,7 +492,7 @@ mod tests {
             "IsNotable": false,
             "Requirement": ""
         });
-        let expected_sha = super::super::refresh::hash(&context(&base_row).unwrap()).unwrap();
+        let expected_sha = sha256_hex(&reader::json_bytes(&context(&base_row).unwrap()).unwrap());
         let policy = policy_with_context_sha(expected_sha);
 
         // Clean reference row passes qualification.
@@ -725,23 +512,12 @@ mod tests {
             "unexpected error: {err}"
         );
 
-        // ContextBaseline::read must likewise reject a mutated reference row.
-        let baseline_err = ContextBaseline::read(
-            mutated.documents["tables/PassiveSkills.json"].clone(),
-            &policy.qualification,
-        )
-        .err()
-        .expect("mutated baseline context must fail");
-        assert!(
-            baseline_err.contains("reference context SHA256 mismatch"),
-            "unexpected baseline error: {baseline_err}"
-        );
         // Forward mode records the reference-context drift as a coverage issue and continues.
-        let mut forward = crate::ordinary_facts::coverage::Coverage::new(
+        let mut forward = Coverage::new(
             crate::ordinary_facts::coverage::AdapterMode::Forward,
             "passive-tree",
         );
-        Facts::read_with_context(&mutated, &policy, None, None, &mut forward)
+        Facts::read_with_coverage(&mutated, &policy, &mut forward)
             .expect("forward mode should record reference context drift instead of aborting");
         let mut receipt = json!({});
         forward.finish(&mut receipt).unwrap();
