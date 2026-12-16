@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import type { ConfigOption } from '../api/types';
 import { configDefaultValue, configValueDiffers } from './configDefaults';
-import { CONFIG_LABEL_ZH, CONFIG_LABEL_ZH_TW, configTooltip } from './configLabels';
+import { CONFIG_LABEL_ZH, configLabelTranslation, configTooltip } from './configLabels';
 
 test('numeric defaults preserve zero and distinguish state from placeholder precedence', () => {
   const count: ConfigOption = { var: 'count', input_type: 'count', default: { state_number: 0, placeholder_number: 20 } };
@@ -18,7 +18,7 @@ test('Consecrated Ground labels and help keep actor state explicit in both Chine
   const ground: ConfigOption[] = JSON.parse(readFileSync(new URL('../../../crates/pobr-gamedata/src/domains/config_options/consecrated_ground_config_options.json', import.meta.url), 'utf8')).options;
   for (const option of ground) {
     expect(configDefaultValue(option)).toBe(false);
-    expect(CONFIG_LABEL_ZH_TW[option.var]).toContain('奉獻地面');
+    expect(configLabelTranslation('zh-TW', option.var)).toContain('奉獻地面');
     expect(CONFIG_LABEL_ZH[option.var]).toContain('奉献地面');
     expect(configTooltip('zh-TW', option.var, option.tooltip)).toContain('明確指定');
     expect(configTooltip('zh-CN', option.var, option.tooltip)).toContain('明确指定');
@@ -34,7 +34,7 @@ test('Frostfire requires an explicit count and describes one Ignite in each loca
   const option = options.find(row => row.var === 'frostfireFreezesConsumed')!;
   expect(configDefaultValue(option)).toBeUndefined();
   expect(CONFIG_LABEL_ZH[option.var]).toContain('冻结次数');
-  expect(CONFIG_LABEL_ZH_TW[option.var]).toContain('冰凍次數');
+  expect(configLabelTranslation('zh-TW', option.var)).toContain('冰凍次數');
   expect(configTooltip('zh-CN', option.var, option.tooltip)).toContain('一次点燃');
   expect(configTooltip('zh-TW', option.var, option.tooltip)).toContain('一次點燃');
   expect(configTooltip('en-US', option.var, option.tooltip)).toBe(option.tooltip);

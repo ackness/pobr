@@ -115,15 +115,6 @@ export function validateSnapshot(release: RuntimeRelease, raw: Uint8Array): void
       || (withTW && name === fallback)), 'Mixed runtime locale');
 }
 
-/** Non-startup callers can recover one virtual file from its containing block. */
-export async function fetchReleaseFile(release: RuntimeRelease, name: string,
-  fetchBytes: (url: string) => Promise<Uint8Array>, digest: DigestFn): Promise<Uint8Array> {
-  const spec = release.blocks.find(block => block.files.includes(name));
-  requireValue(spec, `File not in runtime release: ${name}`);
-  const files = await decodeBlock(release, spec, await fetchBytes(blockUrl(spec)), digest);
-  return files.get(name)!;
-}
-
 export function blockUrl(spec: RuntimeBlockSpec): string {
   return `/data/h/${spec.sha256.slice(0, 16)}/${spec.path}`;
 }

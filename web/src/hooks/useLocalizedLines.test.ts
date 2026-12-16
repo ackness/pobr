@@ -1,8 +1,12 @@
 import { expect, it, vi } from 'vitest';
-import { cleanLine, itemLines, linesToTranslate, localizeStructLine, localizedLines, useLocalizedNames } from './useLocalizedLines';
+import { cleanLine, itemLines, linesToTranslate, localizedLines, useLocalizedNames } from './useLocalizedLines';
+import { legacyGameLocale } from '../lib/gameLocales';
 import { itemDisplaySections } from '../lib/itemDisplay';
-import { NativeNameIndex, type GameNameRequest } from '../lib/nativeDisplayNames';
+import { localizeStructLineForLocale } from '../lib/itemLineLocalization.mjs';
+import type { GameNameRequest } from '../lib/nativeDisplayNames';
 import type { Lang } from '../lib/i18n';
+
+const localizeStructLine = (line: string, lang: Lang) => localizeStructLineForLocale(line, legacyGameLocale(lang));
 
 const hooks = await vi.hoisted(async () => {
   const { createHookHarness } = await import('../testing/hookHarness');
@@ -146,9 +150,8 @@ it('keys localized class names by id and language, keeping fallbacks on failed a
 it('separates legacy class names from explicit undefined, empty and wrong ids without changing requests', async () => {
   hooks.reset();
   backend.translateNames.mockReset();
-  const index = new NativeNameIndex([], [], { Ring: 'Rings' });
   backend.translateNames.mockImplementation(async (requests: GameNameRequest[]) =>
-    index.split(requests, 'zh-CN').merge(['共享旧类别']));
+    requests.map(request => request.kind === 'itemClass' && !Object.hasOwn(request, 'id') ? '共享旧类别' : request.name));
   const requests: GameNameRequest[][] = [
     [{ kind: 'itemClass', name: 'Rings' }],
     [{ kind: 'itemClass', id: undefined, name: 'Rings' }],

@@ -9,14 +9,6 @@ export const SCENARIOS = [
   { tier: 'uber' },
 ] as const satisfies ReadonlyArray<{ tier: EnemyTier }>;
 
-/**
- * Which preset is active. A build whose enemy comes from its own imported settings carries no
- * tier of its own: that is "custom", and choosing a preset replaces it.
- */
-export function activeScenario(tier: EnemyTier | undefined): EnemyTier | 'custom' {
-  return SCENARIOS.some(scenario => scenario.tier === tier) ? tier as EnemyTier : 'custom';
-}
-
 /** A rule means the option only matters to builds with some skill, flag or condition. */
 export function hasVisibilityRules(option: Pick<ConfigOption, 'visibility'>): boolean {
   return Object.values(option.visibility ?? {}).some(values => values?.length);

@@ -129,7 +129,7 @@ test('selecting B from the empty comparison keeps its picker mounted and focused
   const originalPicker = await picker.elementHandle();
   await picker.focus();
   await picker.press('Enter');
-  // Radix focuses the selected option after positioning, then defers arrow-key focus changes.
+  // The select popup focuses the selected option after positioning, then updates focus on arrow keys.
   await expect(page.getByRole('option', { name: 'Choose a build / stage for B', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('option', { name: 'Spark / Starter', exact: true })).toBeFocused();
