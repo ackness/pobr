@@ -10,9 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::facts::reader::{self, VerifiedFacts};
 use crate::facts::trust::{read_regular, require};
-use crate::ordinary_facts::{
-    self, BranchCodecArgs, CodecArgs, PassiveTreeRefreshArgs, coverage::AdapterMode,
-};
+use crate::ordinary_facts::{self, BranchCodecArgs, PassiveTreeRefreshArgs, coverage::AdapterMode};
 use crate::pack::{config_relevance, jewel_tables, runtime_pack, verify_rules, zip_util::InputDir};
 use crate::projections;
 use crate::raw_source::sha256_hex;
@@ -111,12 +109,6 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     let realm = facts.realm()?.to_owned();
     let facts_manifest_sha256 = sha256_hex(&facts.manifest_bytes);
     let target_tree_version = tree_version_for_patch(&version);
-    let cross_major_compat = !version.starts_with("0.5.");
-    let compat_mode = if cross_major_compat {
-        AdapterMode::Forward
-    } else {
-        mode
-    };
 
     let policies = args.rules.join("policies");
     let mut snapshot: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -224,24 +216,6 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         &mut coverage_issues,
         "stat-set-codec",
         ordinary_facts::run_stat_set_codec(&mut facts, &policies.join("stat-set-codec.json"))?,
-    )?;
-    let skill_stat_map_output = ordinary_facts::run_skill_stat_map(
-        &mut facts,
-        &CodecArgs::from_paths(
-            legacy_data_dir.join("overlay/skill_stat_map.json"),
-            policies.join("skill-stat-map.json"),
-        )?,
-        snapshot
-            .get("overlay/stat_set_labels.json")
-            .ok_or("missing overlay/stat_set_labels.json")?,
-        compat_mode,
-    )?;
-    record_domain_checked(
-        &mut snapshot,
-        &mut coverage_issues,
-        "skill-stat-map",
-        skill_stat_map_output,
-        args.strict && cross_major_compat,
     )?;
     record_domain(
         &mut snapshot,
@@ -691,50 +665,12 @@ pub(crate) fn tree_version_for_patch(patch: &str) -> Option<&'static str> {
         .map(|(_, label)| *label)
 }
 
-fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
-    match domain {
-        "skill-stat-map" => &[
-            "scope-binding-incomplete",
-            "scope-skill-removed",
-            "scope-stat-removed",
-            "scope-unbound-unlisted",
-            "stat-absent-stale",
-            "stat-absent-unlisted",
-        ],
-        _ => &[],
-    }
-}
-
 fn record_domain(
     snapshot: &mut BTreeMap<String, Vec<u8>>,
     coverage_issues: &mut BTreeMap<String, usize>,
     name: &str,
     output: ordinary_facts::DomainOutput,
 ) -> Result<(), String> {
-    record_domain_checked(snapshot, coverage_issues, name, output, false)
-}
-
-fn record_domain_checked(
-    snapshot: &mut BTreeMap<String, Vec<u8>>,
-    coverage_issues: &mut BTreeMap<String, usize>,
-    name: &str,
-    output: ordinary_facts::DomainOutput,
-    strict_cross_major_check: bool,
-) -> Result<(), String> {
-    if strict_cross_major_check {
-        let allowed = allowed_cross_major_drift_kinds(name);
-        let unexpected: Vec<&str> = output
-            .issue_kinds
-            .iter()
-            .map(String::as_str)
-            .filter(|kind| !allowed.contains(kind))
-            .collect();
-        if !unexpected.is_empty() {
-            return Err(format!(
-                "{name}: unexpected strict coverage issue kinds on cross-major build: {unexpected:?}"
-            ));
-        }
-    }
     if output.issue_count > 0 {
         coverage_issues.insert(name.to_owned(), output.issue_count);
     }

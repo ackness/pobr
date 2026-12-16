@@ -30,6 +30,7 @@ pub(crate) const GEM_EFFECTS: &str = "gem_effects/v1";
 pub(crate) const MONSTER_RESISTANCES: &str = "monster-resistances/v1";
 pub(crate) const TOTEM_VARIETIES: &str = "totem-varieties/v1";
 pub(crate) const MONSTER_SCALING: &str = "monster-scaling/v1";
+#[cfg(test)]
 pub(crate) const SKILL_STAT_MAP: &str = "skill_stat_map/v1";
 pub(crate) const SKILL_OVERRIDES: &str = "skill_overrides/v1";
 pub(crate) const MINIONS: &str = "minions/v1";
