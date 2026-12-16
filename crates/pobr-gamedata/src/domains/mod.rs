@@ -7,14 +7,12 @@
 //! overlay domains always resolve under `overlay/`).
 
 pub mod affix_display;
-pub mod base_player_mods;
 pub mod character_constants;
 pub mod enemy_presets;
 pub mod game_constants;
 pub mod jewel_radii;
 pub mod monster_resistances;
 pub mod monster_scaling;
-pub mod non_damaging_ailments;
 pub mod unarmed_data;
 pub mod weapon_types;
 
@@ -55,7 +53,6 @@ pub mod curse_priority;
 pub mod catalysts; // M5c: catalyst quality-tag matching table
 pub mod granted_effect_minions; // M5a: gem → minion foreign-key sidecar
 pub mod minions; // M5a: minion entries
-pub mod mirage_configs; // M5a-D2: mirage configs
 pub mod mod_scalability; // M5c: {range:x} scalability table
 pub mod runes; // M5c: rune/soul-core mod table
 pub mod special_mods; // M5b: special mod-line templates
