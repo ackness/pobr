@@ -13088,6 +13088,21 @@
       "examples": ["Freezes targets with Opening Blows"]
     },
     {
+      "id": "pale_sovereigns_demand_affinity",
+      "pattern": "^grants (?:lesser|moderate|greater) [a-z]+ affinity$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Pale Sovereign's Demand: Mods.UniqueConquerorJewel{Lesser,Moderate,Greater}Affinity1 and ClientStrings.AffinityTypedInstructionText",
+      "source_note": "Each selection needs its tier's rewards and a count of equipped items with a matching modifier tag. The runtime lacks the reward table and a reliable mapping from imported affixes to Mods.ImplicitTags.",
+      "examples": [
+        "Grants Lesser Agility Affinity",
+        "Grants Moderate Glacial Affinity",
+        "Grants Greater Glacial Affinity"
+      ]
+    },
+    {
       "id": "packleader",
       "pattern": "packleader",
       "mods": [{

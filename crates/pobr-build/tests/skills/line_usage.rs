@@ -1719,6 +1719,37 @@ Has 1 Charm Slot
 }
 
 #[test]
+fn pale_sovereigns_demand_keeps_each_affinity_tier_unmodelled() {
+    // UniqueConquerorJewel{Lesser,Moderate,Greater}Affinity1 select separate
+    // rewards. AffinityTypedInstructionText counts equipped items by mod tag.
+    let data = data();
+    let build = parse_build(
+        r#"<PathOfBuilding2><Build level="97" className="Ranger"/>
+<Tree activeSpec="1"><Spec nodes="15438"><Sockets><Socket nodeId="15438" itemId="1"/></Sockets></Spec></Tree>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Pale Sovereign's Demand
+Diamond
+Implicits: 0
+Grants Lesser Agility Affinity
+Grants Moderate Glacial Affinity
+Grants Greater Glacial Affinity
+</Item><ItemSet id="1"/></Items></PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let diagnosis = diagnose(&build, &data, &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&diagnosis, &build, &data);
+    for text in [
+        "Grants Lesser Agility Affinity",
+        "Grants Moderate Glacial Affinity",
+        "Grants Greater Glacial Affinity",
+    ] {
+        let row = line(&usage, "jewel.1", text);
+        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+        assert!(row.modifiers.is_empty(), "{row:?}");
+    }
+}
+
+#[test]
 fn miscellaneous_lines_distinguish_unmodelled_no_effect_and_external_readers() {
     let data = data();
     let cases = [
