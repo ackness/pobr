@@ -218,6 +218,10 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 | `GloryPerSecondAfterLifeFlask` | 选择消耗荣耀的技能并明确勾选近期使用生命药剂时，按荣耀产生修正计算每秒获得量。8 秒内用过或启用药剂效果均不代表近期使用。 |
 | `FinalStrikesInSuccession` | 允许重复最后一击时，显示具备 `PerformsFinalStrike` 的技能可连续使用的终结打击次数，不更改命中次数或持续伤害。 |
 | `SelfBlindChanceOnHit` | 以每次命中对敌人施加致盲的几率计算反施给自己的几率，检查双方免疫。当前是否被致盲仍读取配置。 |
+| `RageOnIgniteHit`、`RageOnLifeFlaskUse`、`EventRagePerSecond`、`MaxRageOnHitChance`、`AllyRageRegen` | 怒火单次生成量、配置事件速率对应的总生成量、每次得怒直接满怒的几率、在场友方每秒再生量。详见[资源生成与当前状态](mechanics/snapshots.md#资源生成与当前状态)。 |
+| `GloryPerTwoSeconds` | 所选技能需要荣耀时，经生成倍率修正后的每两秒固定生成量。 |
+| `PowerChargeOnHitChance`、`{Power,Frenzy,Endurance}ChargesGeneratedPerSecond` | 成功击中获得暴击球的几率，以及配置和词缀给出的各类球每秒总生成量。 |
+| `DarknessRegen`、`Killstreak`、`ReapersTouch` | 每秒基础黑暗再生量和已配置的当前层数。 |
 | `RageOnLifeFlaskExpiry` | 使用角色最终力量判断门槛，显示一次生命药剂效果结束时可获得的怒火。不会设置当前怒火。 |
 | `ArmourGrantedToAllies` | 取给予护甲的装备自身的本地护甲乘以给予比例。仅授予在场的合格友军，角色自己的护甲不重复增加。 |
 | `ReadyStanceSwordEchoChance` | 主技能从备战姿态使用且属于合格的剑类攻击时显示回响几率。技能总览和完整 DPS 中的其他效果单独判断，不额外乘算伤害。 |
