@@ -1201,6 +1201,7 @@ mod tests {
                 ascendancy_id: None,
                 unlock_constraint: None,
                 variants: vec![],
+                variant_effects: vec![],
                 apply_to_armour: false,
             },
         );

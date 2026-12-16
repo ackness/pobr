@@ -10,7 +10,7 @@ use super::{
 use crate::facts::reader::{self, VerifiedFacts};
 use crate::ordinary_facts::coverage::{Action, Coverage, Issue};
 use crate::raw_source::sha256_hex;
-use pobr_data::catalog::{PassiveNodeDef, PassiveNodeKind, PassiveTreeMeta};
+use pobr_data::catalog::{PassiveNodeDef, PassiveNodeKind, PassiveTreeMeta, PassiveVariantEffect};
 use pobr_data::native_stat::{NativePassiveContext, NativePassiveStats};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -882,6 +882,13 @@ pub(super) fn project(
             }
         }
     }
+    let mut graph_id_to_row: BTreeMap<u32, usize> = BTreeMap::new();
+    for &row in facts.passives.values() {
+        let raw = facts.tables.row("PassiveSkills", row)?;
+        if let Ok(gid) = super::source::graph_id(raw) {
+            graph_id_to_row.insert(gid, row);
+        }
+    }
     let old: BTreeMap<_, _> = old_nodes
         .iter()
         .enumerate()
@@ -1263,6 +1270,7 @@ pub(super) fn project(
             coverage,
         )?;
         has_open_issue |= variant_gap;
+        project_variant_effects(reference, facts, &graph_id_to_row, skill, object)?;
         // Every complete single-stat whole-context node carries its native
         // packet, whatever PoBR maps today: the consumer decides per packet
         // (an unknown stat keeps the text path). Multi-stat nodes use the
@@ -1944,6 +1952,71 @@ fn round_group(value: f64) -> Result<f64, String> {
         let scale = 10f64.powi(-places);
         Ok((value / scale).round() * scale)
     }
+}
+
+fn project_variant_effects(
+    reference: &Value,
+    facts: &Facts<'_>,
+    graph_id_to_row: &BTreeMap<u32, usize>,
+    skill: u32,
+    object: &mut serde_json::Map<String, Value>,
+) -> Result<(), String> {
+    object.remove("variant_effects");
+    let Some(effects_list) = reference["nodes"][skill.to_string()]
+        .get("variantEffects")
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
+    };
+    let mut entries = Vec::with_capacity(effects_list.len());
+    for item in effects_list {
+        let effect_u64 = item
+            .get("effect")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("node {skill}: variantEffects entry missing numeric effect"))?;
+        let effect = u32::try_from(effect_u64).map_err(|_| {
+            format!("node {skill}: variantEffects effect {effect_u64} out of u32 range")
+        })?;
+        let row = *graph_id_to_row.get(&effect).ok_or_else(|| {
+            format!("node {skill}: variantEffects effect {effect} missing from PassiveSkills")
+        })?;
+        let raw = facts.tables.row("PassiveSkills", row)?;
+        let id = raw["Id"].as_str().map(str::to_owned);
+        let name = raw["Name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let stats = item
+            .get("stats")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .map(|v| {
+                        v.as_str()
+                            .map(|s| s.trim().to_owned())
+                            .ok_or_else(|| format!("node {skill}: invalid variantEffects stat"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
+        entries.push(PassiveVariantEffect {
+            effect,
+            id,
+            name,
+            stats,
+        });
+    }
+    if !entries.is_empty() {
+        object.insert(
+            "variant_effects".into(),
+            serde_json::to_value(entries).map_err(|e| e.to_string())?,
+        );
+    }
+    Ok(())
 }
 
 #[expect(

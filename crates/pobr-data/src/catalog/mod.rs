@@ -107,7 +107,7 @@ pub use skills::{
 };
 pub use tree::{
     PassiveAscendancy, PassiveClass, PassiveNodeDef, PassiveNodeKind, PassiveNodeVariant,
-    PassiveTreeMeta, PassiveUnlockConstraint,
+    PassiveTreeMeta, PassiveUnlockConstraint, PassiveVariantEffect,
 };
 pub use triggers::{
     MirageConfigDef, MirageConfigsDef, MirageSourceFilterDef, MirageTriggerDef, TriggerConfigDef,

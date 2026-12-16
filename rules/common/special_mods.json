@@ -6069,13 +6069,13 @@
     },
     {
       "id": "point_blank_projectiles_more_hit_damage_scaling_down",
-      "pattern": "projectiles deal 20% more hit damage to targets in the first 3\\.5 metres of their movement, scaling down with distance travelled to reach 0% after 7 metres",
+      "pattern": "^projectiles deal (\\d+)% more hit damage to targets in the first 3\\.5 metres of their movement, scaling down with distance travelled to reach 0% after 7 metres$",
       "vendor_pattern": "projectiles deal (%d+)%% more hit damage to targets in the first ([%d%.]+) metres of their movement, scaling [du][op]w?n? with distance travelled to reach (%d+)%% after ([%d%.]+) metres",
       "mods": [
         {
           "name": "Damage",
           "type": "MORE",
-          "value": 100,
+          "value": "$1",
           "flags": [
             "Hit",
             "Projectile"
@@ -6084,7 +6084,7 @@
             {
               "type": "DistanceRamp",
               "ramp": [
-                "35 0.2",
+                "35 1",
                 "70 0"
               ]
             }
@@ -6093,17 +6093,21 @@
       ],
       "verified": false,
       "batch": "fork-a",
-      "source_note": "ModParser.lua:2911-2913（vendor 产 Damage MORE 100 + DistanceRamp {10*首距, num/100},{10*末距, low/100}；本条为 Point Blank 升华固定文本 20%/3.5m→0%/7m 的字面转写，ramp={35,0.2},{70,0}。数值/距离不同的未来变体保守不匹配。此前引擎误产平坦 ProjectileDamage MORE 20（丢距离插值）——special 通道整行优先修正）"
+      "game_source": "PassiveSkills.AscendancyRanger1Notable2_2; Stats.projectiles_deal_+%_final_damage_at_close_range",
+      "source_note": "ModParser.lua:2911-2913: Damage MORE $1 with DistanceRamp [(35, 1), (70, 0)] for 3.5 m -> 7 m linear falloff. Captures the percentage from game data rather than hardcoding 20%.",
+      "examples": [
+        "Projectiles deal 20% more Hit damage to targets in the first 3.5 metres of their movement, scaling down with distance travelled to reach 0% after 7 metres"
+      ]
     },
     {
       "id": "point_blank_projectiles_more_hit_damage_scaling_up",
-      "pattern": "projectiles deal 0% more hit damage to targets in the first 3\\.5 metres of their movement, scaling up with distance travelled to reach 20% after 7 metres",
+      "pattern": "^projectiles deal 0% more hit damage to targets in the first 3\\.5 metres of their movement, scaling up with distance travelled to reach (\\d+)% after 7 metres$",
       "vendor_pattern": "projectiles deal (%d+)%% more hit damage to targets in the first ([%d%.]+) metres of their movement, scaling [du][op]w?n? with distance travelled to reach (%d+)%% after ([%d%.]+) metres",
       "mods": [
         {
           "name": "Damage",
           "type": "MORE",
-          "value": 100,
+          "value": "$1",
           "flags": [
             "Hit",
             "Projectile"
@@ -6113,7 +6117,7 @@
               "type": "DistanceRamp",
               "ramp": [
                 "35 0",
-                "70 0.2"
+                "70 1"
               ]
             }
           ]
@@ -6121,7 +6125,11 @@
       ],
       "verified": false,
       "batch": "fork-a",
-      "source_note": "ModParser.lua:2911-2913（同上规则的 scaling-up 变体固定文本 0%/3.5m→20%/7m，ramp={35,0},{70,0.2}）"
+      "game_source": "PassiveSkills.AscendancyRanger1Notable2_1; Stats.projectiles_deal_+%_final_damage_at_long_range",
+      "source_note": "ModParser.lua:2911-2913: Damage MORE $1 with DistanceRamp [(35, 0), (70, 1)] for 3.5 m -> 7 m linear ramp-up. Captures the percentage from game data rather than hardcoding 20%.",
+      "examples": [
+        "Projectiles deal 0% more Hit damage to targets in the first 3.5 metres of their movement, scaling up with distance travelled to reach 20% after 7 metres"
+      ]
     },
     {
       "id": "prevent_pct_of_damage_from_deflected_hits",
@@ -14397,6 +14405,155 @@
       "verified": false,
       "batch": "wave2-defence",
       "source_note": "ModParser.lua:4372（四 flag 全套）。消费端 defence_panels.rs:174 消费 BlockChance/SpellBlockChance 两口径；Projectile/SpellProjectile 两 flag 目前无消费端（pobr 未算 projectile block 有效值），形态先对齐 vendor"
+    },
+    {
+      "id": "knight_single_rare_or_unique_damage_more",
+      "pattern": "^(\\d+)% more damage while a single rare or unique enemy is in your presence$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "MORE",
+          "value": "$1",
+          "tags": [
+            {"type": "MultiplierThreshold", "var": "NearbyRareOrUniqueEnemies", "threshold": 1, "upper": false},
+            {"type": "MultiplierThreshold", "var": "NearbyRareOrUniqueEnemies", "threshold": 1, "upper": true}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PassiveSkills.AscendancyDuelist2Notable9a; Stats.knight_damage_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence",
+      "source_note": "Applies only when NearbyRareOrUniqueEnemies is exactly 1 (lower and upper threshold both 1).",
+      "examples": ["15% more Damage while a single Rare or Unique enemy is in your Presence"]
+    },
+    {
+      "id": "knight_single_rare_or_unique_damage_less",
+      "pattern": "^(\\d+)% less damage while a single rare or unique enemy is in your presence$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "MORE",
+          "value": {"ref": "$1", "ops": [{"negate": {}}]},
+          "tags": [
+            {"type": "MultiplierThreshold", "var": "NearbyRareOrUniqueEnemies", "threshold": 1, "upper": false},
+            {"type": "MultiplierThreshold", "var": "NearbyRareOrUniqueEnemies", "threshold": 1, "upper": true}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PassiveSkills.AscendancyDuelist2Notable9a; Stats.knight_damage_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence",
+      "source_note": "Negative counterpart of knight_single_rare_or_unique_damage_more; applies only when NearbyRareOrUniqueEnemies is exactly 1.",
+      "examples": ["15% less Damage while a single Rare or Unique enemy is in your Presence"]
+    },
+    {
+      "id": "knight_single_rare_or_unique_damage_taken_more",
+      "pattern": "^(\\d+)% more damage taken while a single rare or unique enemy is in your presence$",
+      "mods": [
+        {
+          "name": "DamageTaken",
+          "type": "MORE",
+          "value": "$1",
+          "tags": [
+            {"type": "MultiplierThreshold", "var": "NearbyRareOrUniqueEnemies", "threshold": 1, "upper": false},
+            {"type": "MultiplierThreshold", "var": "NearbyRareOrUniqueEnemies", "threshold": 1, "upper": true}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PassiveSkills.AscendancyDuelist2Notable9b; Stats.knight_damage_taken_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence",
+      "source_note": "Positive counterpart of knight_single_rare_or_unique_damage_taken_less; applies only when NearbyRareOrUniqueEnemies is exactly 1.",
+      "examples": ["15% more Damage taken while a single Rare or Unique enemy is in your Presence"]
+    },
+    {
+      "id": "knight_single_rare_or_unique_damage_taken_less",
+      "pattern": "^(\\d+)% less damage taken while a single rare or unique enemy is in your presence$",
+      "mods": [
+        {
+          "name": "DamageTaken",
+          "type": "MORE",
+          "value": {"ref": "$1", "ops": [{"negate": {}}]},
+          "tags": [
+            {"type": "MultiplierThreshold", "var": "NearbyRareOrUniqueEnemies", "threshold": 1, "upper": false},
+            {"type": "MultiplierThreshold", "var": "NearbyRareOrUniqueEnemies", "threshold": 1, "upper": true}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PassiveSkills.AscendancyDuelist2Notable9b; Stats.knight_damage_taken_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence",
+      "source_note": "Applies only when NearbyRareOrUniqueEnemies is exactly 1 (lower and upper threshold both 1).",
+      "examples": ["15% less Damage taken while a single Rare or Unique enemy is in your Presence"]
+    },
+    {
+      "id": "deflect_all_hits_while_in_stealth",
+      "pattern": "^deflect all hits while in stealth$",
+      "mods": [
+        {
+          "name": "DeflectAllHits",
+          "type": "FLAG",
+          "value": true,
+          "tags": [{"type": "Condition", "var": "InStealth"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyShadow1Notable7b; Stats.deflect_all_hits_while_in_stealth",
+      "source_note": "Guaranteed deflection while Condition:InStealth is active, independent of Deflection Rating.",
+      "examples": ["Deflect all Hits while in Stealth"]
+    },
+    {
+      "id": "master_at_arms_restraint_rage_effect_less",
+      "pattern": "^(\\d+)% less effects? of rage$",
+      "mods": [
+        {
+          "name": "RageEffect",
+          "type": "MORE",
+          "value": {"ref": "$1", "ops": [{"negate": {}}]}
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyDuelist1StyleSelection3Choice1; Stats.master_at_arms_restraint_rage_effect_+%_final",
+      "source_note": "Multiplicative reduction to RageEffect.",
+      "examples": ["30% less effects of Rage"]
+    },
+    {
+      "id": "master_at_arms_restraint_rage_effect_more",
+      "pattern": "^(\\d+)% more effects? of rage$",
+      "mods": [
+        {
+          "name": "RageEffect",
+          "type": "MORE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyDuelist1StyleSelection3Choice1; Stats.master_at_arms_restraint_rage_effect_+%_final",
+      "source_note": "Positive counterpart of master_at_arms_restraint_rage_effect_less.",
+      "examples": ["30% more effects of Rage"]
+    },
+    {
+      "id": "chaos_damage_from_hits_contributes_to_ignite",
+      "pattern": "^chaos damage from hits also contributes to flammability and ignite magnitudes$",
+      "mods": [
+        {
+          "name": "ChaosCanIgnite",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyMonk3Notable2_1_; Stats.base_chaos_damage_can_ignite",
+      "source_note": "Weaving Fire (Threads of Chaos): allows Chaos hit damage to contribute to Flammability and Ignite magnitudes.",
+      "examples": ["Chaos Damage from Hits also Contributes to Flammability and Ignite Magnitudes"]
     }
   ]
 }

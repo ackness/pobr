@@ -69,6 +69,26 @@ pub struct PassiveNodeVariant {
     pub stats: Vec<String>,
 }
 
+/// A selectable effect on a multi-choice passive node (e.g. PoE2 1.0
+/// ascendancy choice notables such as Implanted Gems or Lead the Crusade).
+///
+/// Sourced from `PassiveSkills` and the official passive tree `variantEffects`.
+/// Builds record the chosen option via `<VariantOverride nodeId="<parent>" effectId="<effect>"/>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassiveVariantEffect {
+    /// Choice effect id (`PassiveSkills.PassiveSkillGraphId`).
+    pub effect: u32,
+    /// Choice string slug (`PassiveSkills.Id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Choice display name (`PassiveSkills.Name`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Choice-specific stat lines (same format as [`PassiveNodeDef::stats`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stats: Vec<String>,
+}
+
 /// A passive tree node definition (from the `nodes` of GGG's official tree
 /// export `data.json`).
 ///
@@ -142,6 +162,12 @@ pub struct PassiveNodeDef {
     /// for non-switchable nodes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variants: Vec<PassiveNodeVariant>,
+    /// Selectable choice effects for multi-choice nodes (e.g. PoE2 1.0
+    /// ascendancy choice notables). Optional (`#[serde(default)]`) so data
+    /// packs built before this field continue to deserialize cleanly under
+    /// `CONTRACT_VERSION = 1`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variant_effects: Vec<PassiveVariantEffect>,
     /// Marks a notable that Smith of Kitava's body-armour connection bonus
     /// counts (vendor `tree.lua`'s `applyToArmour`, a PoB2-derived
     /// compatibility field in the imported tree data): the count of allocated ones feeds
@@ -191,4 +217,55 @@ pub struct PassiveTreeMeta {
     pub tree: String,
     /// Class + ascendancy summaries (sorted by class name).
     pub classes: Vec<PassiveClass>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passive_node_without_variant_effects_deserializes_with_default_empty() {
+        let legacy_json = r#"{
+            "skill": 60287,
+            "id": "AscendancyMercenary3Notable2",
+            "name": "Implanted Gems",
+            "kind": "notable",
+            "stats": [],
+            "ascendancy_id": "Mercenary3"
+        }"#;
+        let node: PassiveNodeDef = serde_json::from_str(legacy_json).expect("legacy node json");
+        assert!(node.variant_effects.is_empty());
+        let reserialized = serde_json::to_string(&node).unwrap();
+        assert!(!reserialized.contains("variant_effects"));
+    }
+
+    #[test]
+    fn passive_node_variant_effects_round_trip() {
+        let json = r#"{
+            "skill": 60287,
+            "id": "AscendancyMercenary3Notable2",
+            "name": "Implanted Gems",
+            "kind": "notable",
+            "stats": [],
+            "ascendancy_id": "Mercenary3",
+            "variant_effects": [
+                {
+                    "effect": 32952,
+                    "id": "AscendancyMercenary3Notable2_1",
+                    "name": "Bolstering Implants",
+                    "stats": ["+2 to Level of all Skills with a [Strength] requirement"]
+                }
+            ]
+        }"#;
+        let node: PassiveNodeDef = serde_json::from_str(json).expect("variant_effects node json");
+        assert_eq!(node.variant_effects.len(), 1);
+        assert_eq!(node.variant_effects[0].effect, 32952);
+        assert_eq!(
+            node.variant_effects[0].name.as_deref(),
+            Some("Bolstering Implants")
+        );
+        let back: PassiveNodeDef =
+            serde_json::from_str(&serde_json::to_string(&node).unwrap()).unwrap();
+        assert_eq!(back, node);
+    }
 }

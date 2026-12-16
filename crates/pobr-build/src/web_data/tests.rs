@@ -64,6 +64,7 @@ fn node(skill: u32, connections: &[u32], ascendancy_id: Option<&str>) -> Passive
         ascendancy_id: ascendancy_id.map(str::to_string),
         unlock_constraint: None,
         variants: vec![],
+        variant_effects: vec![],
         apply_to_armour: false,
     }
 }
