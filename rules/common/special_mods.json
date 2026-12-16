@@ -8735,7 +8735,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "Chaos Inoculation（PoE2 树文本）；pobr 准源 mod_parser.rs:524-528；vendor 近似 key = 'maximum life becomes 1, immune to chaos damage'（:2354，另含 ChaosDamageTaken MORE -100——pobr 暂未消费，B-3 升级时对齐）"
     },
     {
@@ -8750,7 +8750,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "pobr 准源 mod_parser.rs:508-522；vendor ModParser.lua:2396 同形"
     },
     {
@@ -8765,7 +8765,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "Eldritch Battery 型；pobr 准源 mod_parser.rs:533-538；vendor ModParser.lua:2395"
     },
     {
@@ -9040,7 +9040,16 @@
             "keyOfScaledMod": "value",
             "type": "Fire",
             "value": "$1"
-          }
+          },
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Empowered"
+            }
+          ]
         },
         {
           "name": "CanExplode",
@@ -9863,31 +9872,6 @@
       "source_note": "ModParser.lua:2543（探针求值自动转写；样本：+15% of Armour also applies to Cold Damage）"
     },
     {
-      "id": "of_armour_also_applies_to_elemental_damage",
-      "pattern": "\\+?(\\d+)% of armour (also )applies to elemental damage",
-      "vendor_pattern": "%+?(%d+)%% of armour (a?l?s?o? ?)applies to elemental damage",
-      "mods": [
-        {
-          "name": "ArmourAppliesToFireDamageTaken",
-          "type": "BASE",
-          "value": "$1"
-        },
-        {
-          "name": "ArmourAppliesToColdDamageTaken",
-          "type": "BASE",
-          "value": "$1"
-        },
-        {
-          "name": "ArmourAppliesToLightningDamageTaken",
-          "type": "BASE",
-          "value": "$1"
-        }
-      ],
-      "verified": false,
-      "batch": "S2",
-      "source_note": "ModParser.lua:2535（探针求值自动转写；样本：+5% of Armour also applies to Elemental Damage）"
-    },
-    {
       "id": "of_armour_also_applies_to_fire_damage",
       "pattern": "\\+?(\\d+)% of armour also applies to (fire) damage",
       "vendor_pattern": "%+?(%d+)%% of armour also applies to (%a+) damage",
@@ -10054,7 +10038,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "pobr 准源 mod_parser.rs:529-531；vendor ModParser.lua:2392（ModName 为 Mana，pobr 现行稳定名 MaximumMana）"
     },
     {
@@ -10069,7 +10053,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "pobr 准源 mod_parser.rs:490-506（dynamic_overrides）；vendor ModParser.lua:5798 同语义但 ModName 为 CritMultiplier（pobr 现行稳定名 CriticalStrikeMultiplier，B-3 双跑以 pobr 现状为基准）"
     },
     {
@@ -10083,7 +10067,7 @@
         }
       ],
       "verified": false,
-      "batch": "S0",
+      "batch": "S2",
       "source_note": "pobr 准源 mod_parser.rs:490-506；vendor 无数值形同 key（仅 lucky 系 :3730-3732）"
     },
     {
@@ -16981,6 +16965,11 @@
               "var": "{Hand}Attack"
             },
             {
+              "type": "SkillType",
+              "skillType": "SkillType:NonWeaponAttack",
+              "neg": true
+            },
+            {
               "type": "ActorCondition",
               "actor": "enemy",
               "var": "Frozen"
@@ -16992,7 +16981,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique (Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies)",
-      "source_note": "Replaces partial unparsed='Hits' parse with full Hit-flagged ColdPenetration BASE gated on {Hand}Attack and enemy Frozen state.",
+      "source_note": "Replaces partial unparsed='Hits' parse with full Hit-flagged ColdPenetration BASE gated on {Hand}Attack, non-NonWeaponAttack, and enemy Frozen state.",
       "examples": [
         "Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies"
       ]
@@ -17014,6 +17003,11 @@
               "var": "{Hand}Attack"
             },
             {
+              "type": "SkillType",
+              "skillType": "SkillType:NonWeaponAttack",
+              "neg": true
+            },
+            {
               "type": "ActorCondition",
               "actor": "enemy",
               "var": "Chilled"
@@ -17025,7 +17019,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique penetration against Chilled enemies",
-      "source_note": "Full Hit-flagged ColdPenetration BASE gated on {Hand}Attack and enemy Chilled state.",
+      "source_note": "Full Hit-flagged ColdPenetration BASE gated on {Hand}Attack, non-NonWeaponAttack, and enemy Chilled state.",
       "examples": [
         "Hits with this Weapon Penetrate 50% Cold Resistance against Chilled Enemies"
       ]
@@ -17047,6 +17041,11 @@
               "var": "{Hand}Attack"
             },
             {
+              "type": "SkillType",
+              "skillType": "SkillType:NonWeaponAttack",
+              "neg": true
+            },
+            {
               "type": "ActorCondition",
               "actor": "enemy",
               "var": "Ignited"
@@ -17058,7 +17057,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique penetration against Ignited enemies",
-      "source_note": "Full Hit-flagged FirePenetration BASE gated on {Hand}Attack and enemy Ignited state.",
+      "source_note": "Full Hit-flagged FirePenetration BASE gated on {Hand}Attack, non-NonWeaponAttack, and enemy Ignited state.",
       "examples": [
         "Hits with this Weapon Penetrate 50% Fire Resistance against Ignited Enemies"
       ]
@@ -17080,6 +17079,11 @@
               "var": "{Hand}Attack"
             },
             {
+              "type": "SkillType",
+              "skillType": "SkillType:NonWeaponAttack",
+              "neg": true
+            },
+            {
               "type": "ActorCondition",
               "actor": "enemy",
               "var": "Shocked"
@@ -17091,7 +17095,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique penetration against Shocked enemies",
-      "source_note": "Full Hit-flagged LightningPenetration BASE gated on {Hand}Attack and enemy Shocked state.",
+      "source_note": "Full Hit-flagged LightningPenetration BASE gated on {Hand}Attack, non-NonWeaponAttack, and enemy Shocked state.",
       "examples": [
         "Hits with this Weapon Penetrate 50% Lightning Resistance against Shocked Enemies"
       ]
@@ -18164,17 +18168,60 @@
       ]
     },
     {
-      "id": "fragment_skills_detonation_time",
-      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% (?:increased|reduced) detonation time$",
-      "mods": [],
-      "batch": "unmodelled",
+      "id": "fragment_skills_increased_detonation_time",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% increased detonation time$",
+      "mods": [
+        {
+          "name": "DetonationTime",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "passive_tree.json Fragment Skill Detonation Time / Congelation / Avalanche",
-      "source_note": "Fragment detonation delay is not consumed by calc output metrics yet.",
+      "source_note": "Scoped to SkillType:Fragment active skills via existing DetonationTime INC channel.",
       "examples": [
-        "Fragment Skills have 10% reduced Detonation Time",
         "Fragment Skills have 30% increased Detonation Time"
+      ]
+    },
+    {
+      "id": "fragment_skills_reduced_detonation_time",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% reduced detonation time$",
+      "mods": [
+        {
+          "name": "DetonationTime",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fragment Skill Detonation Time / Congelation / Avalanche",
+      "source_note": "Scoped to SkillType:Fragment active skills via negated DetonationTime INC channel.",
+      "examples": [
+        "Fragment Skills have 10% reduced Detonation Time"
       ]
     },
     {
@@ -19816,46 +19863,19 @@
       "id": "recover_mana_when_used",
       "pattern": "recovers? (\\d+) mana when used",
       "vendor_pattern": null,
-      "mods": [
-        {
-          "name": "ManaOnFlaskUse",
-          "type": "BASE",
-          "value": "$1"
-        }
-      ],
+      "mods": [],
       "verified": false,
-      "batch": "S0",
-      "source_note": "药剂/护符使用时瞬时回魔：解析为 ManaOnFlaskUse BASE（归因/Calcs 可见；稳态面板无消费——瞬时恢复不属于稳态模型，flask 恢复面板落地时接线）。vendor 走 flaskData 本地系统不产 mod"
-    },
-    {
-      "id": "flask_mana_recovery_overflow",
-      "pattern": "mana recovery from flasks can overflow maximum mana( during effect)?",
-      "vendor_pattern": null,
-      "mods": [
-        {
-          "name": "FlaskManaRecoveryOverflow",
-          "type": "FLAG",
-          "value": true
-        }
-      ],
-      "verified": false,
-      "batch": "S0",
-      "source_note": "Melting Maelstrom：效果期间药剂魔力恢复可溢出上限 → FLAG 进 ModDb（归因可见；溢出魔力稳态无消费者，vendor 亦未建模）"
+      "batch": "unmodelled",
+      "source_note": "Instant mana recovery on flask/charm use (non-charm/singular-verb wording not covered by charm_mana_on_use); not yet consumed by steady-state flask outputs."
     },
     {
       "id": "possessed_by_spirit_on_use",
       "pattern": "possessed by [a-z' ]+ for (\\d+) seconds on use",
       "vendor_pattern": null,
-      "mods": [
-        {
-          "name": "SpiritPossessionOnUse",
-          "type": "FLAG",
-          "value": true
-        }
-      ],
+      "mods": [],
       "verified": false,
-      "batch": "S0",
-      "source_note": "金护符阿兹莫里之灵附身（Stag/Wolf/Bear…）：玩家侧 buff 数值无可验证一手来源（poe2db/wiki 仅载敌方附身效果，BuffDefinitions 未入库）→ 暂解析为 FLAG 登记，数据可得后升级 handler 接具体 buff"
+      "batch": "unmodelled",
+      "source_note": "Azmeri spirit possession on golden charm use: player-side buff stats are absent from pinned game data."
     },
     {
       "id": "armour_applies_to_fcl_instead_of_physical",

@@ -92,6 +92,10 @@ describe('formatHoverDelta & multi-point TreeHoverBenefits', () => {
       .toContain('unavailable; try recalculating');
     expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} preview={{ valid: false, reason: 'overlapping_allocations', result: null }} />))
       .toContain('This build contains invalid passive allocations.');
+    expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} preview={{ valid: false, reason: 'third_weapon_set_locked', result: null }} />))
+      .toContain('Allocate Manifold Master');
+    expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} lang="zh-CN" preview={{ valid: false, reason: 'third_weapon_set_locked', result: null }} />))
+      .toContain('点亮「多重专精（获得额外武器组）」');
     expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} />))
       .toContain('No allocation path is available');
     expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} node={sampleNode('jewel_socket', 50)} allocated opensJewelEditor />))

@@ -8,7 +8,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::facts::trust::{read_regular, require, strict_json};
+use crate::facts::reader::VerifiedFacts;
+use crate::facts::trust::{read_regular_under, require, strict_json};
 use crate::ordinary_facts::pretty_bytes;
 use crate::raw_source::sha256_hex;
 
@@ -30,39 +31,54 @@ pub(crate) fn project(
     game_patch: &str,
     realm: &str,
 ) -> Result<Vec<u8>, String> {
-    let manifest_path = crafting_dir.join("manifest.json");
-    let source_manifest_sha256 = if manifest_path.is_file() {
-        let mbytes = read_regular(&manifest_path)?;
-        let manifest = strict_json(&mbytes)?;
-        require(
-            manifest["format"] == FORMAT,
-            "Unknown crafting manifest format",
-        )?;
-        let raw_crafting = read_regular(&crafting_dir.join("crafting.json"))?;
-        let pin = &manifest["files"]["crafting.json"];
-        require(
-            pin["bytes"] == raw_crafting.len() && pin["sha256"] == sha256_hex(&raw_crafting),
-            "crafting.json fingerprint mismatch",
-        )?;
-        let facts = strict_json(&raw_crafting)?;
-        return project_doc(
-            &facts,
-            &sha256_hex(&mbytes),
-            facts_manifest_sha256,
-            game_patch,
-            realm,
-        );
-    } else {
-        facts_manifest_sha256.to_owned()
-    };
-    let raw_crafting = read_regular(&crafting_dir.join("crafting.json"))?;
+    let mbytes = read_regular_under(crafting_dir, "manifest.json")
+        .map_err(|e| format!("crafting manifest.json required: {e}"))?;
+    let manifest = strict_json(&mbytes)?;
+    require(
+        manifest["format"] == FORMAT,
+        "Unknown crafting manifest format",
+    )?;
+    let identity = &manifest["source_identity"];
+    require(
+        identity["game"] == "poe2"
+            && identity["game_patch"] == game_patch
+            && identity["realm"] == realm,
+        "Crafting manifest source_identity mismatch",
+    )?;
+    let raw_crafting = read_regular_under(crafting_dir, "crafting.json")?;
+    let pin = &manifest["files"]["crafting.json"];
+    require(
+        pin["bytes"].as_u64() == Some(raw_crafting.len() as u64)
+            && pin["sha256"].as_str() == Some(sha256_hex(&raw_crafting).as_str()),
+        "crafting.json fingerprint mismatch",
+    )?;
     let facts = strict_json(&raw_crafting)?;
     project_doc(
         &facts,
-        &source_manifest_sha256,
+        &sha256_hex(&mbytes),
         facts_manifest_sha256,
         game_patch,
         realm,
+    )
+}
+
+/// Project an embedded `crafting.json` verified through the main facts manifest.
+#[allow(dead_code)]
+pub(crate) fn project_embedded(facts: &mut VerifiedFacts) -> Result<Vec<u8>, String> {
+    facts.ensure_file("crafting.json")?;
+    let doc = facts
+        .documents
+        .get("crafting.json")
+        .ok_or("missing verified crafting.json")?;
+    let facts_manifest_sha256 = sha256_hex(&facts.manifest_bytes);
+    let game_patch = facts.game_patch()?.to_owned();
+    let realm = facts.realm()?.to_owned();
+    project_doc(
+        doc,
+        &facts_manifest_sha256,
+        &facts_manifest_sha256,
+        &game_patch,
+        &realm,
     )
 }
 
@@ -85,7 +101,8 @@ fn check_ref<'a>(
         .and_then(|u| usize::try_from(u).ok())
         .ok_or_else(|| format!("Invalid {table} row"))?;
     require(
-        obj.get("table").and_then(Value::as_str) == Some(table) && row < counts[table],
+        obj.get("table").and_then(Value::as_str) == Some(table)
+            && counts.get(table).is_some_and(|&n| row < n),
         &format!("Invalid {table} reference"),
     )?;
     if !matches!(table, "Essences" | "EssenceMods") {
@@ -373,4 +390,189 @@ fn project_doc(
         "mods": recipes,
     });
     pretty_bytes(&doc)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            let pid = std::process::id();
+            for _ in 0..1000 {
+                let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir().join(format!("pobr-crafting-{label}-{pid}-{seq}"));
+                if fs::create_dir(&path).is_ok() {
+                    return Self(path);
+                }
+            }
+            panic!("failed to allocate temp dir");
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn minimal_crafting_doc() -> Value {
+        json!({
+            "format": FORMAT,
+            "summary": {
+                "tables": {
+                    "BaseItemTypes": 0,
+                    "ItemClasses": 0,
+                    "Mods": 0,
+                    "Stats": 0,
+                    "Essences": 0,
+                    "EssenceTargetItemCategories": 0,
+                    "EssenceMods": 0
+                }
+            },
+            "mods": [],
+            "essences": [],
+            "categories": [],
+            "essence_mods": []
+        })
+    }
+
+    fn write_crafting_package(
+        dir: &Path,
+        game: &str,
+        game_patch: &str,
+        realm: &str,
+        crafting_bytes: &[u8],
+    ) {
+        fs::write(dir.join("crafting.json"), crafting_bytes).unwrap();
+        let manifest = json!({
+            "format": FORMAT,
+            "source_identity": {
+                "game": game,
+                "game_patch": game_patch,
+                "realm": realm
+            },
+            "files": {
+                "crafting.json": {
+                    "bytes": crafting_bytes.len(),
+                    "sha256": sha256_hex(crafting_bytes)
+                }
+            }
+        });
+        fs::write(
+            dir.join("manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn standalone_project_requires_manifest_identity_and_digest() {
+        let bytes = serde_json::to_vec(&minimal_crafting_doc()).unwrap();
+
+        // Missing manifest.json must fail (no raw fallback).
+        let no_manifest = TestDir::new("no-manifest");
+        fs::write(no_manifest.path().join("crafting.json"), &bytes).unwrap();
+        let err = project(
+            no_manifest.path(),
+            "facts_sha",
+            "1.0.0.4.3",
+            "international",
+        )
+        .expect_err("missing manifest must fail");
+        assert!(err.contains("manifest.json required"), "unexpected: {err}");
+
+        // Valid manifest + matching identity passes.
+        let valid = TestDir::new("valid");
+        write_crafting_package(valid.path(), "poe2", "1.0.0.4.3", "international", &bytes);
+        let out = project(valid.path(), "facts_sha", "1.0.0.4.3", "international").unwrap();
+        let parsed: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            parsed["_meta"]["declared_target"]["game_patch"],
+            "1.0.0.4.3"
+        );
+        assert_eq!(parsed["mods"], json!([]));
+
+        // Wrong patch or realm must fail.
+        for (g, p, r) in [
+            ("poe1", "1.0.0.4.3", "international"),
+            ("poe2", "0.5.5.8", "international"),
+            ("poe2", "1.0.0.4.3", "china"),
+        ] {
+            let mismatch = TestDir::new("mismatch");
+            write_crafting_package(mismatch.path(), g, p, r, &bytes);
+            let err = project(mismatch.path(), "facts_sha", "1.0.0.4.3", "international")
+                .expect_err("mismatched identity must fail");
+            assert!(
+                err.contains("source_identity mismatch"),
+                "unexpected for ({g}, {p}, {r}): {err}"
+            );
+        }
+
+        // Tampered crafting.json fails fingerprint check.
+        let tampered = TestDir::new("tampered");
+        write_crafting_package(
+            tampered.path(),
+            "poe2",
+            "1.0.0.4.3",
+            "international",
+            &bytes,
+        );
+        fs::write(tampered.path().join("crafting.json"), b"{}").unwrap();
+        let err = project(tampered.path(), "facts_sha", "1.0.0.4.3", "international")
+            .expect_err("tampered crafting.json must fail");
+        assert!(err.contains("fingerprint mismatch"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn embedded_project_verifies_via_main_facts_manifest() {
+        let dir = TestDir::new("embedded");
+        let crafting_bytes = serde_json::to_vec(&minimal_crafting_doc()).unwrap();
+        fs::write(dir.path().join("crafting.json"), &crafting_bytes).unwrap();
+        let manifest = json!({
+            "format": "repoe-native-facts/v4",
+            "source_identity": {
+                "game": "poe2",
+                "game_patch": "1.0.0.4.3",
+                "realm": "international"
+            },
+            "files": {
+                "crafting.json": {
+                    "bytes": crafting_bytes.len(),
+                    "sha256": sha256_hex(&crafting_bytes)
+                }
+            }
+        });
+        fs::write(
+            dir.path().join("manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+
+        let mut verified = VerifiedFacts::open(dir.path()).unwrap();
+        let out = project_embedded(&mut verified).unwrap();
+        let parsed: Value = serde_json::from_slice(&out).unwrap();
+        let expected_sha = sha256_hex(&verified.manifest_bytes);
+        assert_eq!(parsed["_meta"]["source_manifest_sha256"], expected_sha);
+        assert_eq!(parsed["_meta"]["input_manifest_sha256"], expected_sha);
+
+        // Tampering with embedded crafting.json fails ensure_file verification.
+        fs::write(dir.path().join("crafting.json"), b"{}").unwrap();
+        let mut tampered = VerifiedFacts::open(dir.path()).unwrap();
+        let err =
+            project_embedded(&mut tampered).expect_err("tampered embedded crafting.json must fail");
+        assert!(err.contains("fingerprint mismatch"), "unexpected: {err}");
+    }
 }

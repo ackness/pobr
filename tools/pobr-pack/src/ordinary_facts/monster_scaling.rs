@@ -112,13 +112,25 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
             ]})
     }).collect();
     let mut document = serde_json::to_value(data).map_err(|e| e.to_string())?;
+    let payload_sha256 = if let Some(bytes) = input.bytes.get(PAYLOAD) {
+        sha256_hex(bytes)
+    } else {
+        input.manifest["files"][PAYLOAD]["sha256"]
+            .as_str()
+            .ok_or_else(|| format!("missing verified payload bytes/sha256 for {PAYLOAD}"))?
+            .to_owned()
+    };
     document["_meta"] = json!({
         "schema":schema_id::MONSTER_SCALING,"generator":"pobr-data-adapter ordinary-facts monster-scaling",
         "poe_version":input.manifest["source_identity"]["game_patch"],"source_identity":input.manifest["source_identity"],
         "facts_manifest_sha256":sha256_hex(&input.manifest_bytes),
-        "inputs":{PAYLOAD:sha256_hex(&input.bytes[PAYLOAD])}
+        "inputs":{PAYLOAD:payload_sha256}
     });
-    let unused: Vec<_> = input.documents[PAYLOAD]["columns"]
+    let doc = input
+        .documents
+        .get(PAYLOAD)
+        .ok_or_else(|| format!("unverified physical table: {TABLE}"))?;
+    let unused: Vec<_> = doc["columns"]
         .as_array()
         .ok_or("missing columns")?
         .iter()

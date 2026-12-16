@@ -212,6 +212,7 @@ pub(crate) fn project(
         &diamond_base,
         &limits,
         &mods,
+        sd_supp,
         &supp,
         descriptions,
     )?);
@@ -500,9 +501,22 @@ fn build_prism_of_belief(
     diamond_base: &str,
     limits: &BTreeMap<String, u32>,
     mods: &ModStatsById,
+    sd_supp: &selected::Input,
     supp: &Tables<'_>,
     descriptions: &VerifiedDescriptions,
 ) -> Result<UniqueDef, String> {
+    sd_supp.column(
+        "SkillGemsForUniqueStat",
+        "Unknown0",
+        &json!({
+            "name": Value::Null,
+            "type": "string",
+            "array": false,
+            "interval": false,
+            "localized": true,
+            "references": Value::Null,
+        }),
+    )?;
     let limit = required_limit(limits, PRISM_OF_BELIEF_NAME)?;
     let mod_stats = mods
         .get(MOD_PRISM_OF_BELIEF)
@@ -551,8 +565,11 @@ fn build_prism_of_belief(
                 format!("uniques: SkillGemsForUniqueStat/{row_idx}.SkillGems must be array")
             })?;
             require(
-                !gems.is_empty(),
-                &format!("uniques: SkillGemsForUniqueStat/{row_idx}.SkillGems is empty"),
+                gems.len() == 1,
+                &format!(
+                    "uniques: SkillGemsForUniqueStat/{row_idx}.SkillGems expected 1 gem, got {}",
+                    gems.len()
+                ),
             )?;
             let gem_idx = req_usize(
                 &gems[0],
@@ -637,7 +654,11 @@ fn resolve_jewel_limits(supp: &Tables<'_>) -> Result<BTreeMap<String, u32>, Stri
             .and_then(|v| u32::try_from(v).ok())
             .filter(|&v| v > 0)
             .ok_or_else(|| format!("UniqueJewelLimits/{row_idx}.Limit must be positive u32"))?;
-        out.insert(name.to_owned(), limit);
+        if let Some(prev) = out.insert(name.to_owned(), limit) {
+            return Err(format!(
+                "uniques: duplicate UniqueJewelLimits entry for {name:?} ({prev} vs {limit})"
+            ));
+        }
     }
     Ok(out)
 }
@@ -736,13 +757,21 @@ fn csd_template(
             continue;
         };
         for group in groups {
-            if !group["declared_language"].is_null() {
+            if group["language_origin"].as_str() != Some("implicit-default")
+                || !group["declared_language"].is_null()
+            {
                 continue;
             }
             let Some(branches) = group["branches"].as_array() else {
                 continue;
             };
             for branch in branches {
+                if !branch["restrictions_raw"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+                {
+                    continue;
+                }
                 let cond: Vec<&str> = branch["condition_tokens_raw"]
                     .as_array()
                     .map(|arr| arr.iter().filter_map(Value::as_str).collect())
@@ -1595,18 +1624,24 @@ mod tests {
                 vec![json!({"BaseItemType": 1}), json!({"BaseItemType": 2})],
             ),
         );
-        supp_docs.insert(
-            "tables/SkillGemsForUniqueStat.json".into(),
-            table_doc(
-                "SkillGemsForUniqueStat",
-                &["Index", "SkillGems", "Unknown0"],
-                vec![
-                    json!({"Index": 1, "SkillGems": [0], "Unknown0": ""}),
-                    json!({"Index": 2, "SkillGems": [1], "Unknown0": "Tamed Companion"}),
-                    json!({"Index": 3, "SkillGems": [1], "Unknown0": "Tamed Companion"}),
-                ],
-            ),
+        let mut prism_table = table_doc(
+            "SkillGemsForUniqueStat",
+            &["Index", "SkillGems", "Unknown0"],
+            vec![
+                json!({"Index": 1, "SkillGems": [0], "Unknown0": ""}),
+                json!({"Index": 2, "SkillGems": [1], "Unknown0": "Tamed Companion"}),
+                json!({"Index": 3, "SkillGems": [1], "Unknown0": "Tamed Companion"}),
+            ],
         );
+        prism_table["columns"][2]["schema"] = json!({
+            "name": Value::Null,
+            "type": "string",
+            "array": false,
+            "interval": false,
+            "localized": true,
+            "references": Value::Null,
+        });
+        supp_docs.insert("tables/SkillGemsForUniqueStat.json".into(), prism_table);
         supp_docs.insert(
             "tables/PassiveSkills.json".into(),
             table_doc(
@@ -2097,5 +2132,138 @@ mod tests {
         .expect_err("must reject SpawnWeight length mismatch");
         assert!(err.contains("length mismatch"), "{err}");
         let _ = std::fs::remove_dir_all(legacy_path.parent().unwrap());
+    }
+
+    #[test]
+    fn rejects_prism_unknown0_schema_drift_and_multi_gem_rows() {
+        let (legacy_path, policy_path, mut facts, mut supp, descriptions, radii_bytes, jt_bytes) =
+            synthetic_inputs(empty_policy());
+        supp.documents
+            .get_mut("tables/SkillGemsForUniqueStat.json")
+            .unwrap()["columns"][2]["schema"]["type"] = json!("i32");
+        let err = project(
+            &legacy_path,
+            &policy_path,
+            &mut facts,
+            &supp,
+            &descriptions,
+            &radii_bytes,
+            Some(&jt_bytes),
+        )
+        .expect_err("must reject Unknown0 schema drift");
+        assert!(err.contains("schema mismatch"), "{err}");
+        let _ = std::fs::remove_dir_all(legacy_path.parent().unwrap());
+
+        let (legacy_path, policy_path, mut facts, mut supp, descriptions, radii_bytes, jt_bytes) =
+            synthetic_inputs(empty_policy());
+        supp.documents
+            .get_mut("tables/SkillGemsForUniqueStat.json")
+            .unwrap()["rows"][0]["values"]["SkillGems"] = json!([0, 1]);
+        let err = project(
+            &legacy_path,
+            &policy_path,
+            &mut facts,
+            &supp,
+            &descriptions,
+            &radii_bytes,
+            Some(&jt_bytes),
+        )
+        .expect_err("must reject multi-gem SkillGemsForUniqueStat row");
+        assert!(err.contains("expected 1 gem"), "{err}");
+        let _ = std::fs::remove_dir_all(legacy_path.parent().unwrap());
+    }
+
+    #[test]
+    fn rejects_duplicate_jewel_limit_entries() {
+        let (legacy_path, policy_path, mut facts, mut supp, descriptions, radii_bytes, jt_bytes) =
+            synthetic_inputs(empty_policy());
+        let limits_doc = supp
+            .documents
+            .get_mut("tables/UniqueJewelLimits.json")
+            .unwrap();
+        limits_doc["rows"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"_row": 4, "values": {"JewelName": 0, "Limit": 2}}));
+        limits_doc["validation"]["rows"] = json!(5);
+        let err = project(
+            &legacy_path,
+            &policy_path,
+            &mut facts,
+            &supp,
+            &descriptions,
+            &radii_bytes,
+            Some(&jt_bytes),
+        )
+        .expect_err("must reject duplicate jewel limit name");
+        assert!(err.contains("duplicate UniqueJewelLimits"), "{err}");
+        let _ = std::fs::remove_dir_all(legacy_path.parent().unwrap());
+    }
+
+    #[test]
+    fn csd_template_requires_implicit_default_language_and_unrestricted_branch() {
+        let csd_doc = json!({
+            "files": {
+                GLOBAL_CSD: {
+                    "path": GLOBAL_CSD,
+                    "records": [
+                        {
+                            "kind": "description",
+                            "ids": ["test_stat"],
+                            "raw_slice_sha256": "00",
+                            "groups": [
+                                {
+                                    "language_origin": "explicit-lang",
+                                    "declared_language": null,
+                                    "branches": [{
+                                        "condition_tokens_raw": ["#"],
+                                        "template_raw": "Wrong non-default language",
+                                        "restrictions_raw": []
+                                    }]
+                                },
+                                {
+                                    "language_origin": "implicit-default",
+                                    "declared_language": null,
+                                    "branches": [
+                                        {
+                                            "condition_tokens_raw": ["#"],
+                                            "template_raw": "Restricted table_only template",
+                                            "restrictions_raw": ["table_only"]
+                                        },
+                                        {
+                                            "condition_tokens_raw": ["#"],
+                                            "template_raw": "Clean default template {0}",
+                                            "restrictions_raw": []
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "kind": "description",
+                            "ids": ["restricted_only"],
+                            "raw_slice_sha256": "00",
+                            "groups": [{
+                                "language_origin": "implicit-default",
+                                "declared_language": null,
+                                "branches": [{
+                                    "condition_tokens_raw": ["#"],
+                                    "template_raw": "Only restricted",
+                                    "restrictions_raw": ["gem_quality"]
+                                }]
+                            }]
+                        }
+                    ]
+                }
+            }
+        });
+        let descriptions = VerifiedDescriptions::for_test(csd_doc);
+        assert_eq!(
+            csd_template(&descriptions, &["test_stat"], &["#"]).unwrap(),
+            "Clean default template {0}"
+        );
+        let err = csd_template(&descriptions, &["restricted_only"], &["#"])
+            .expect_err("restricted-only branch must not match");
+        assert!(err.contains("missing English CSD template"), "{err}");
     }
 }

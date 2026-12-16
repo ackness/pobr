@@ -478,6 +478,7 @@
 .tree-edit-preview { min-height: 2.8rem; display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; padding: .6rem; border: 1px solid var(--border-subtle); font-size: .85rem; }
 .node.node-weapon-1 { stroke: #64b5f6; stroke-width: 22; }
 .node.node-weapon-2 { stroke: #ce93d8; stroke-width: 22; }
+.node.node-weapon-3 { stroke: #fb923c; stroke-width: 22; }
 .node.node-preview-add { stroke: #81c784; stroke-width: 30; }
 .node.node-preview-promote { stroke: #ffd54f; stroke-width: 30; }
 .node.node-preview-refund { stroke: #ef9a9a; stroke-width: 30; stroke-dasharray: 35 15; }

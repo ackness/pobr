@@ -545,6 +545,7 @@ fn project_timeless(
         .collect();
 
     let mut active_by_ver_row: BTreeMap<usize, ActiveFamily<'_>> = BTreeMap::new();
+    let mut seen_conqueror_types: BTreeSet<&str> = BTreeSet::new();
     for row_idx in 0..supp_tables.len("AlternateTreeVersions") {
         let row = supp_tables.row("AlternateTreeVersions", row_idx)?;
         let ctype = non_empty_str(
@@ -554,6 +555,10 @@ fn project_timeless(
         let Some(&fam_policy) = policy_by_conqueror_type.get(ctype) else {
             continue;
         };
+        require(
+            seen_conqueror_types.insert(ctype),
+            &format!("passive_jewels: duplicate AlternateTreeVersions ConquerorType {ctype:?}"),
+        )?;
         let small_normal_replaced = row["SmallNormalPassiveReplaced"].as_bool().ok_or_else(|| {
             format!("passive_jewels: AlternateTreeVersions[{row_idx}].SmallNormalPassiveReplaced must be bool")
         })?;
@@ -583,7 +588,8 @@ fn project_timeless(
     }
 
     require(
-        active_by_ver_row.len() == policy.families.len(),
+        seen_conqueror_types.len() == policy.families.len()
+            && active_by_ver_row.len() == policy.families.len(),
         "passive_jewels: one or more policy families absent from AlternateTreeVersions",
     )?;
 
@@ -764,7 +770,9 @@ fn project_timeless(
 
     for active in active_by_ver_row.values() {
         let key = active.policy.family_key.as_str();
-        let fam = &families[key];
+        let fam = families
+            .get(key)
+            .ok_or_else(|| format!("passive_jewels: missing pre-seeded family {key:?}"))?;
         require(
             conqueror_count_by_family.get(key).copied().unwrap_or(0) > 0,
             &format!("passive_jewels: family {key:?} has no conquerors"),
@@ -1218,6 +1226,50 @@ mod tests {
                 .err()
                 .expect("expected error")
                 .contains("absent from PassiveJewelRadii")
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_conqueror_type_hiding_missing_policy_family() {
+        let (facts_docs, mut supp_docs, csd, radii, mut policy) = synthetic_inputs();
+        policy.families.push(FamilyPolicy {
+            conqueror_type: "Kalguuran".into(),
+            family_key: "kalguuran".into(),
+            conqueror_name_marker: " deeds in the name of ".into(),
+        });
+        // Add a second Abyss row while omitting Kalguuran: total matching rows == 2,
+        // so naive len() checks would pass and emit an empty Kalguuran family.
+        supp_docs
+            .get_mut("tables/AlternateTreeVersions.json")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .get_mut("rows")
+            .unwrap()
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "_row": 2,
+                "values": {
+                    "ConquerorType": "Abyss",
+                    "SmallNormalPassiveReplaced": true,
+                    "SmallAttributePassiveSkillAdditionsMin": 1,
+                    "SmallAttributePassiveSkillAdditionsMax": 1,
+                }
+            }));
+        supp_docs
+            .get_mut("tables/AlternateTreeVersions.json")
+            .unwrap()["validation"]["rows"] = json!(3);
+
+        let facts_tables = Tables::selected_documents(&facts_docs, &FACTS_TABLES).unwrap();
+        let supp_tables = Tables::selected_documents(&supp_docs, &SUPP_TABLES).unwrap();
+        let renderer = CsdRenderer::new(&csd).unwrap();
+        let err = project_tables(&facts_tables, &supp_tables, &renderer, &radii, &policy)
+            .err()
+            .expect("duplicate ConquerorType must fail");
+        assert!(
+            err.contains("duplicate AlternateTreeVersions ConquerorType"),
+            "unexpected error: {err}"
         );
     }
 }

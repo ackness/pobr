@@ -37,7 +37,11 @@ import type {
   PassiveTreeMeta,
   RuneCatalogEntry,
   ItemAugmentInfo,
+  TreeConnectivityRequest,
+  TreeConnectivityResult,
 } from './types';
+
+export type { TreeConnectivityRequest, TreeConnectivityResult };
 
 /** Authoritative jewel bases, including unique-only bases absent from crafting catalogs. */
 export interface JewelBase {
@@ -58,19 +62,6 @@ export interface ReconcileJewelAllocationRequest {
 
 export interface ReconcileJewelAllocationResult {
   retained: number[];
-}
-
-export interface TreeConnectivityRequest {
-  tree_version?: string | null;
-  allocated: number[];
-  exclusive_nodes?: [number[], number[]] | null;
-  root: number | null;
-  grants: readonly import('./types').PassiveAllocationGrant[];
-}
-
-export interface TreeConnectivityResult {
-  disconnected: boolean;
-  free_nodes: number[];
 }
 
 export interface PobrBackend {

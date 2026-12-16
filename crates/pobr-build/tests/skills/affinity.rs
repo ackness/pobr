@@ -1316,3 +1316,295 @@ fn affinity_metadata_queue_unique_desecrated_and_lazy_index() {
         "lazy index must resolve affinity bonuses identically"
     );
 }
+
+#[test]
+fn affinities_disabled_skips_gem_quality_level_and_never_loads_index() {
+    use pobr_build::calc_orchestrator::passive_jewel_state;
+    use pobr_build::calculate_skill_metrics;
+    use pobr_data::catalog::jewel_tables::AffinityBonusDef;
+
+    // Load a cold BuildData with corrupt stat_descriptions.json so any
+    // accidental attempt to deserialize the 14 MB index fails immediately.
+    let version_dir = pobr_gamedata::current_data_dir();
+    let mut files = std::collections::BTreeMap::new();
+    fn walk(
+        root: &std::path::Path,
+        dir: &std::path::Path,
+        prefix: &str,
+        out: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    ) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, prefix, out);
+            } else if path.extension().is_some_and(|ext| ext == "json") {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(format!("{prefix}{rel}"), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    walk(&version_dir, &version_dir, "", &mut files);
+    if let Some(common) = version_dir.parent().map(|p| p.join("overlay-common"))
+        && common.is_dir()
+    {
+        walk(&common, &common, "overlay-common/", &mut files);
+    }
+    let game_data = pobr_gamedata::GameData::from_memory_releasing(files, true);
+    let mut cold_data = pobr_build::BuildData::load(&game_data).expect("cold load BuildData");
+
+    // Register a synthetic affinity that grants BOTH gem quality and gem level at 1 cold item.
+    let base_entry = cold_data
+        .affinities
+        .get("Lesser Glacial Affinity")
+        .expect("Lesser Glacial Affinity")
+        .clone();
+    let mut quality_entry = base_entry;
+    quality_entry.id = "Test Gem Quality Affinity".to_string();
+    quality_entry.bonuses = vec![
+        AffinityBonusDef {
+            stat_id: "test_cold_gem_quality".to_string(),
+            value: 10,
+            text: Some("+10% to Quality of all Cold Skills".to_string()),
+        },
+        AffinityBonusDef {
+            stat_id: "test_cold_gem_level".to_string(),
+            value: 2,
+            text: Some("+2 to Level of all Cold Skills".to_string()),
+        },
+    ];
+    cold_data
+        .affinities
+        .insert(quality_entry.id.clone(), quality_entry);
+
+    let cold_ring = || {
+        parse_item("Rarity: RARE\nCold Band\nSapphire Ring\nImplicits: 1\n+20% to Cold Resistance")
+    };
+    let mut build = base_cold_spell_build()
+        .set_item(EquipmentSlot::Ring1, cold_ring())
+        .set_item(EquipmentSlot::Ring2, cold_ring());
+    build.socket_groups[0].include_in_full_dps = true;
+    build.jewels.push((
+        JewelSocket::Tree,
+        pale_sovereign(&["Grants Test Gem Quality Affinity"]),
+    ));
+
+    let disabled = DataOrchestratorOptions {
+        affinities: false,
+        full_dps: true,
+        ..DataOrchestratorOptions::default()
+    };
+
+    // 1. passive_jewel_state must skip quality folding and keep AffinityModIndex cold.
+    let _ = passive_jewel_state(&build, &cold_data);
+    assert!(
+        !cold_data.affinity_mod_index.is_initialized(),
+        "passive_jewel_state must not load AffinityModIndex"
+    );
+
+    // 2. calculate_with_data_session, diagnose, calculate_skill_metrics, and full_dps
+    // with affinities=false must all keep AffinityModIndex uninitialized and must not
+    // leak gem quality or gem level bonuses.
+    let diag_off = diagnose(&build, &cold_data, &disabled).expect("diagnose affinities=false");
+    assert_eq!(diag_off.main_skill.as_ref().unwrap().quality, 0);
+    assert_eq!(diag_off.main_skill.as_ref().unwrap().bonus_levels, 0);
+    let _ = calculate_skill_metrics(&build, &cold_data, &disabled)
+        .expect("calculate_skill_metrics affinities=false");
+    let _ = pobr_build::calc_orchestrator::full_dps::calculate(&build, &cold_data, &disabled)
+        .expect("full_dps affinities=false");
+    assert!(
+        !cold_data.affinity_mod_index.is_initialized(),
+        "affinities=false must never deserialize/initialize the 14 MB AffinityModIndex"
+    );
+
+    // 3. Enabling affinities applies BOTH gem quality (+10) and gem level (+2) and loads the index.
+    let diag_on = diagnose(
+        &build,
+        &cold_data,
+        &DataOrchestratorOptions {
+            affinities: true,
+            ..DataOrchestratorOptions::default()
+        },
+    )
+    .expect("diagnose affinities=true");
+    assert!(cold_data.affinity_mod_index.is_initialized());
+    assert_eq!(diag_on.main_skill.as_ref().unwrap().quality, 10);
+    assert_eq!(diag_on.main_skill.as_ref().unwrap().bonus_levels, 2);
+}
+
+#[test]
+fn duplicate_affinity_jewel_respects_limited_to_one_and_weapon_swap_granted_socket_and_ambiguity() {
+    let d = data();
+    let opts = DataOrchestratorOptions {
+        mode_effective: true,
+        ..DataOrchestratorOptions::default()
+    };
+
+    // 1. Duplicate Pale Sovereign's Demand: Limited to: 1 keeps only the first jewel
+    // (no doubled modifiers, no doubled gem levels, and reports a Limited to: 1 diagnostic).
+    let fire_spell_build = || {
+        Build::new()
+            .with_character(CharacterIdentity {
+                level: 90,
+                class_name: "Witch".to_string(),
+                ..CharacterIdentity::default()
+            })
+            .add_socket_group(SocketGroup::new().with_gem_skill("FireballPlayer", 20))
+    };
+    let fire_ring =
+        || parse_item("Rarity: RARE\nFire Band\nRuby Ring\nImplicits: 1\n+25% to Fire Resistance");
+    let mut single = fire_spell_build().set_item(EquipmentSlot::Ring1, fire_ring());
+    single.jewels.push((
+        JewelSocket::Tree,
+        pale_sovereign(&["Grants Lesser Molten Affinity"]),
+    ));
+    let mut doubled = single.clone();
+    doubled.jewels.push((
+        JewelSocket::Tree,
+        pale_sovereign(&["Grants Lesser Molten Affinity"]),
+    ));
+    let s_single = calc(&single);
+    let diag_dup = diagnose(&doubled, d, &opts).expect("diagnose duplicate affinity");
+    assert_eq!(
+        s_single.mods_named("FireDamage").len(),
+        1,
+        "single Pale Sovereign's Demand should grant one FireDamage modifier"
+    );
+    assert_eq!(
+        diag_dup.session.mods_named("FireDamage").len(),
+        1,
+        "duplicate Pale Sovereign's Demand must not double affinity bonuses"
+    );
+    assert_eq!(
+        diag_dup.session.output().dps,
+        s_single.output().dps,
+        "duplicate Pale Sovereign's Demand must not change DPS"
+    );
+    assert!(
+        diag_dup
+            .unparsed_lines
+            .iter()
+            .any(|msg| msg.contains("Limited to: 1") && msg.contains("jewel.2")),
+        "expected Limited to: 1 notice for duplicate affinity jewel, got {:?}",
+        diag_dup.unparsed_lines
+    );
+    let dup_usage = line_usage(&diag_dup, &doubled, d);
+    let dup_line = dup_usage
+        .lines
+        .iter()
+        .find(|row| row.source_id.as_deref() == Some("jewel.2"))
+        .expect("ledger row for duplicate affinity jewel");
+    assert_eq!(dup_line.status, LineStatus::Inactive, "{dup_line:?}");
+    assert!(
+        dup_line
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("Limited to: 1")),
+        "{dup_line:?}"
+    );
+
+    // 2. Weapon-set swap recomputes Affinity bonuses based on the active weapon set.
+    let fire_focus =
+        parse_item("Rarity: RARE\nFlame Focus\nTwig Focus\nImplicits: 0\n+25% to Fire Resistance");
+    let plain_focus = parse_item("Rarity: NORMAL\nTwig Focus\nImplicits: 0");
+    let mut swap_build = Build::new()
+        .with_character(CharacterIdentity {
+            level: 90,
+            class_name: "Witch".to_string(),
+            ..CharacterIdentity::default()
+        })
+        .add_socket_group(SocketGroup::new().with_gem_skill("FireballPlayer", 20))
+        .set_item(EquipmentSlot::Weapon2, fire_focus);
+    swap_build.set_inactive_weapon(WeaponSet::Second, EquipmentSlot::Weapon2, plain_focus);
+    swap_build.jewels.push((
+        JewelSocket::Tree,
+        pale_sovereign(&["Grants Lesser Molten Affinity"]),
+    ));
+    let on_set1 = calc(&swap_build);
+    let on_set2 = calc(&swap_build.with_weapon_set(WeaponSet::Second));
+    assert!(
+        on_set1.mods_named("FireDamage").iter().any(|m| {
+            m.source
+                .as_deref()
+                .is_some_and(|s| s.contains("Lesser Molten Affinity (fire 1 -> #1/3)"))
+        }),
+        "Weapon Set 1 fire focus should unlock Lesser Molten Affinity"
+    );
+    assert!(
+        on_set2.mods_named("FireDamage").is_empty(),
+        "Switching to Weapon Set 2 (plain focus) must drop the affinity bonus"
+    );
+    assert!(
+        on_set1.output().dps > on_set2.output().dps,
+        "Weapon Set 1 fire affinity bonus must raise Fireball DPS"
+    );
+
+    // 3. Granted-socket Affinity jewel (Sinister socket 62152 unlocked by a jewel's
+    // "Allocates 1 Sinister Jewel Socket") resolves its bonus and reports `holder` in line_usage.
+    let unlocker = parse_item(
+        "Rarity: UNIQUE\nVoices Unlocker\nRuby\nImplicits: 0\nAllocates 1 Sinister Jewel Socket",
+    );
+    let mut granted_build = fire_spell_build().set_item(EquipmentSlot::Ring1, fire_ring());
+    granted_build.jewels.push((JewelSocket::Node(1), unlocker));
+    granted_build.granted_socket_jewels.push((
+        62152,
+        pale_sovereign(&["Grants Lesser Molten Affinity"]),
+        None,
+    ));
+    let diag_granted =
+        diagnose(&granted_build, d, &opts).expect("diagnose granted socket affinity");
+    assert!(
+        diag_granted
+            .session
+            .mods_named("FireDamage")
+            .iter()
+            .any(|m| {
+                m.source
+                    .as_deref()
+                    .is_some_and(|s| s.contains("Lesser Molten Affinity (fire 1 -> #1/3)"))
+            }),
+        "Affinity jewel in unlocked granted socket must apply"
+    );
+    let granted_usage = line_usage(&diag_granted, &granted_build, d);
+    let granted_row = granted_usage
+        .lines
+        .iter()
+        .find(|row| {
+            row.source_id.as_deref() == Some("jewel.2")
+                && row.text.as_deref() == Some("Grants Lesser Molten Affinity")
+        })
+        .expect("ledger row for granted-socket affinity jewel");
+    assert_eq!(
+        granted_row.holder.as_deref(),
+        Some("Diamond"),
+        "granted-socket jewel must resolve its holder base name: {granted_row:?}"
+    );
+
+    // 4. Ambiguous tag match emits the ambiguity diagnostic.
+    let ambiguous_ring = parse_item(
+        "Rarity: UNIQUE\n\
+         Ambiguous Test\n\
+         Gold Ring\n\
+         Implicits: 0\n\
+         Gain 10% of Physical Damage as Extra Fire Damage per Ruby Socketed",
+    );
+    let mut amb_build = base_attack_build().set_item(EquipmentSlot::Ring1, ambiguous_ring);
+    amb_build.jewels.push((
+        JewelSocket::Tree,
+        pale_sovereign(&["Grants Lesser Molten Affinity"]),
+    ));
+    let diag_amb = diagnose(&amb_build, d, &opts).expect("diagnose ambiguous affinity");
+    assert!(
+        diag_amb
+            .unparsed_lines
+            .iter()
+            .any(|msg| msg.contains("Lesser Molten Affinity")
+                && msg.contains("ambiguous fire modifier tag")
+                && msg.contains("ring1")),
+        "expected ambiguity diagnostic for ring1, got {:?}",
+        diag_amb.unparsed_lines
+    );
+}

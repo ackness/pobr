@@ -9,7 +9,7 @@ import { TreeOptimizer, useTreeOptimizer } from './TreeOptimizer';
 import { NodePowerTable } from './NodePowerTable';
 import { TreeRefundNotice } from './TreeRefundNotice';
 import { PlannerResultsNotice } from './PlannerResultsNotice';
-import { JewelPassivePlanner, type JewelPassivePlannerState } from './JewelPassivePlanner';
+import { JewelPassivePlanner, useJewelPassivePlanner, type JewelPassivePlannerState } from './JewelPassivePlanner';
 import { usePassiveNodeNames } from './passiveNodeNames';
 
 // Replay the real event handlers in the repository's node-only test environment.
@@ -280,4 +280,69 @@ test.each(['zh-CN', 'zh-TW', 'en-US'] as const)('report signals row readiness an
   expect(html).toContain('data-node-id="2" data-status="ready"');
   expect(html).toContain(`<p role="status">${text.complete}</p>`);
   expect(button(text.run).disabled).toBe(true);
+});
+
+test('jewel planner and node power table protect third_exclusive_nodes even when sets 1 and 2 have no exclusive passives', () => {
+  const socketNodes: PassiveNode[] = [
+    node(1, 'WITCH', [2, 3], 'normal'),
+    node(2, 'Set 3 Exclusive', [1], 'notable'),
+    node(3, 'Socket', [1], 'jewel_socket'),
+  ];
+  const thirdOnlySession = {
+    ...session,
+    allocatedNodes: [1, 2],
+    weaponSwap: {
+      active: 3 as const,
+      alternate_items: [],
+      third_items: [],
+      exclusive_nodes: [[], []] as [number[], number[]],
+      third_exclusive_nodes: [2],
+    },
+    currentRequest: () => ({ allocated_nodes: [1, 2] }),
+  } as unknown as BuildSession;
+
+  let jewelState!: JewelPassivePlannerState;
+  const jewelHtml = render(() => {
+    jewelState = useJewelPassivePlanner({
+      session: thirdOnlySession,
+      lang: 'en-US',
+      nodes: socketNodes,
+      nodeLabel: id => `#${id}`,
+      active: true,
+      mode: 'allocate',
+      points: 2,
+      remaining: 2,
+      searchAllowed: true,
+      attribute: 'int',
+      objective: { stat: 'Life', constraints: [] },
+      onPreview: vi.fn(),
+      onStart: vi.fn(),
+    });
+    return <JewelPassivePlanner planner={jewelState} />;
+  }).html;
+  expect(jewelState.exclusive).toEqual([2]);
+  expect(jewelHtml).toContain(messages('en-US', 'jewelPlanner').exclusive);
+  expect(button(messages('en-US', 'jewelPlanner').run).disabled).toBe(true);
+
+  hooks.reset();
+  // When Set 1 is active ([1]) and node 2 belongs to third_exclusive_nodes, NodePowerTable must treat node 2 as skipped/unavailable rather than pending.
+  const inactiveThirdSession = {
+    ...thirdOnlySession,
+    allocatedNodes: [1],
+    weaponSwap: { ...thirdOnlySession.weaponSwap!, active: 1 as const },
+    currentRequest: () => ({ allocated_nodes: [1] }),
+  } as unknown as BuildSession;
+  const tableHtml = render(() => NodePowerTable({
+    session: inactiveThirdSession,
+    nodes: socketNodes,
+    nodeNames: new Map(),
+    lang: 'en-US',
+    stat: 'Life',
+    stats: ['Life'],
+    onStat: vi.fn(),
+    onFocus: vi.fn(),
+    onSearch: vi.fn(),
+  })).html;
+  expect(tableHtml).toContain('Filtered nodes: 1 · Evaluated: 0 · Skipped: 1 · Not yet evaluated: 0');
+  expect(button(messages('en-US', 'nodePower').run).disabled).toBe(true);
 });

@@ -408,4 +408,123 @@ describe('resolveTreeHoverPlan', () => {
     expect(plan?.calculationRequest.allocated_nodes).toEqual([1, 10, 20, 21, 22]);
     expect(plan?.calculationRequest.weapon_swap?.exclusive_nodes[0]).toEqual([]);
   });
+
+  it('uses authoritative exclusive_third allocations without cross-set false positives when active is Set 3', () => {
+    const preview: TreeEditResponse = {
+      valid: true,
+      reason: null,
+      result: {
+        allocation: { shared: [1], exclusive: [[20], []], exclusive_third: [10, 23] },
+        added: [23],
+        removed: [],
+        promoted: [],
+        path: [10, 23],
+        points_used: 4,
+        points_max: 24,
+        weapon_points_used: [1, 0],
+        third_weapon_points_used: 2,
+        weapon_points_max: 24,
+      },
+    };
+    const req = baseRequest({
+      allocated_nodes: [1, 10],
+      weapon_swap: {
+        active: 3,
+        alternate_items: [],
+        third_items: [],
+        exclusive_nodes: [[20], []],
+        third_exclusive_nodes: [10],
+      },
+    });
+    const plan = resolveTreeHoverPlan({
+      request: req,
+      target: 23,
+      allocated: new Set([1, 10]),
+      action: 'allocate',
+      editPreview: preview,
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+    });
+    expect(plan).not.toBeNull();
+    expect(plan?.hypothetical).toBe(false);
+    expect(plan?.note).toBeNull();
+    expect(plan?.added).toEqual([23]);
+    expect(plan?.pointCount).toBe(1);
+    expect(plan?.calculationRequest.allocated_nodes).toEqual([1, 10, 23]);
+    expect(plan?.calculationRequest.weapon_swap?.third_exclusive_nodes).toEqual([10, 23]);
+  });
+
+  it('preserves 3-set invariants across Set 3 hypothetical routes, cross-set detections, and refunds', () => {
+    // Active Set 3 hovering a Set 1 node under no_legal_path detects cross_set and clears Set 1 overlap.
+    const reqSet3 = baseRequest({
+      allocated_nodes: [1, 10],
+      weapon_swap: {
+        active: 3,
+        alternate_items: [],
+        third_items: [],
+        exclusive_nodes: [[20, 21, 22], []],
+        third_exclusive_nodes: [10],
+      },
+    });
+    const crossFromSet3 = resolveTreeHoverPlan({
+      request: reqSet3,
+      target: 22,
+      allocated: new Set([1, 10]),
+      action: 'allocate',
+      editPreview: { valid: false, reason: 'no_legal_path', result: null },
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+    });
+    expect(crossFromSet3?.hypothetical).toBe(true);
+    expect(crossFromSet3?.note).toBe('cross_set');
+    expect(crossFromSet3?.calculationRequest.weapon_swap?.exclusive_nodes[0]).toEqual([]);
+    expect(crossFromSet3?.calculationRequest.weapon_swap?.third_exclusive_nodes).toEqual([10]);
+
+    // Active Set 1 hovering a node owned by Set 3 detects cross_set and clears third_exclusive_nodes overlap.
+    const reqSet1 = baseRequest({
+      allocated_nodes: [1, 10],
+      weapon_swap: {
+        active: 1,
+        alternate_items: [],
+        third_items: [],
+        exclusive_nodes: [[10], []],
+        third_exclusive_nodes: [20, 21, 22],
+      },
+    });
+    const crossIntoSet3 = resolveTreeHoverPlan({
+      request: reqSet1,
+      target: 22,
+      allocated: new Set([1, 10]),
+      action: 'allocate',
+      editPreview: { valid: false, reason: 'no_legal_path', result: null },
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+    });
+    expect(crossIntoSet3?.hypothetical).toBe(true);
+    expect(crossIntoSet3?.note).toBe('cross_set');
+    expect(crossIntoSet3?.calculationRequest.weapon_swap?.third_exclusive_nodes).toEqual([]);
+    expect(crossIntoSet3?.calculationRequest.weapon_swap?.exclusive_nodes[0]).toEqual([10]);
+
+    // Active Set 3 refunding a Set 3 exclusive node removes it from third_exclusive_nodes.
+    const refundSet3 = resolveTreeHoverPlan({
+      request: reqSet3,
+      target: 10,
+      allocated: new Set([1, 10]),
+      action: 'refund',
+      editPreview: { valid: false, reason: 'disconnected_weapon_path', result: null },
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+    });
+    expect(refundSet3?.removed).toEqual([10]);
+    expect(refundSet3?.calculationRequest.allocated_nodes).toEqual([1]);
+    expect(refundSet3?.calculationRequest.weapon_swap?.third_exclusive_nodes).toEqual([]);
+  });
 });

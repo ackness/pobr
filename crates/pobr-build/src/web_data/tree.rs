@@ -12,6 +12,7 @@ use crate::BuildData;
 /// Radius/class-start allocation grant emitted by `calculateBuild`'s
 /// `tree_effects.allocation_grants`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct JewelAllocationGrant {
     pub source: u32,
     #[serde(default)]
@@ -43,12 +44,18 @@ pub struct ReconcileJewelAllocationResult {
 /// Request to check whether a build's shared + weapon-set passive allocations
 /// contain any node disconnected from the class start.
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct TreeConnectivityRequest {
     #[serde(default)]
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
     pub tree_version: Option<String>,
     pub allocated: Vec<u32>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
     pub exclusive_nodes: Option<[Vec<u32>; 2]>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
+    pub third_exclusive_nodes: Option<Vec<u32>>,
     pub root: Option<u32>,
     #[serde(default)]
     pub grants: Vec<JewelAllocationGrant>,
@@ -56,6 +63,7 @@ pub struct TreeConnectivityRequest {
 
 /// Result of checking passive-tree connectivity across active/inactive sets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct TreeConnectivityResult {
     pub disconnected: bool,
     pub free_nodes: Vec<u32>,
@@ -214,21 +222,31 @@ pub fn check_tree_connectivity(
     let allocated_set: BTreeSet<u32> = req.allocated.iter().copied().collect();
     let (_, free) = allocation_access(&adj, &allocated_set, root, &req.grants);
 
-    let sets: Vec<Vec<u32>> = match &req.exclusive_nodes {
-        Some(exclusive) => {
-            let owned: BTreeSet<u32> = exclusive.iter().flatten().copied().collect();
+    let sets: Vec<Vec<u32>> = match (&req.exclusive_nodes, &req.third_exclusive_nodes) {
+        (None, None) => vec![req.allocated.clone()],
+        (exclusive, third) => {
+            let mut per_set: Vec<&[u32]> = Vec::with_capacity(3);
+            if let Some(pair) = exclusive {
+                per_set.push(pair[0].as_slice());
+                per_set.push(pair[1].as_slice());
+            } else {
+                per_set.push(&[]);
+            }
+            if let Some(third_ids) = third {
+                per_set.push(third_ids.as_slice());
+            }
+            let owned: BTreeSet<u32> = per_set.iter().flat_map(|ids| ids.iter().copied()).collect();
             let shared: Vec<u32> = req
                 .allocated
                 .iter()
                 .copied()
                 .filter(|id| !owned.contains(id))
                 .collect();
-            exclusive
-                .iter()
+            per_set
+                .into_iter()
                 .map(|ids| shared.iter().chain(ids.iter()).copied().collect())
                 .collect()
         }
-        None => vec![req.allocated.clone()],
     };
 
     let disconnected = sets.iter().any(|ids| {

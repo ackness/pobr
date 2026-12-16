@@ -111,9 +111,15 @@ export function createMockBackend(): PobrBackend {
       const graph = buildPassiveGraph(mockTree);
       const byId = new Map(mockTree.map(node => [node.skill, node]));
       const free_nodes = [...allocationAccess(graph, new Set(request.allocated), request.root, request.grants).free];
-      const exclusive = new Set(request.exclusive_nodes?.flat() ?? []);
+      const perSet: number[][] | null = request.exclusive_nodes || request.third_exclusive_nodes
+        ? [
+            ...(request.exclusive_nodes ?? [[]]),
+            ...(request.third_exclusive_nodes ? [request.third_exclusive_nodes] : []),
+          ]
+        : null;
+      const exclusive = new Set(perSet?.flat() ?? []);
       const shared = request.allocated.filter(id => !exclusive.has(id));
-      const sets = request.exclusive_nodes ? request.exclusive_nodes.map(ids => [...shared, ...ids]) : [request.allocated];
+      const sets = perSet ? perSet.map(ids => [...shared, ...ids]) : [request.allocated];
       const disconnected = sets.some(ids => {
         const main = new Set(ids.filter(id => !byId.get(id)?.ascendancy_id));
         const connected = connectedAllocation(graph, main, request.root, request.grants);

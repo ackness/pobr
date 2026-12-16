@@ -59,14 +59,19 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
     // This is the same join as the old raw wrapper, including singleton checks,
     // all ordered references, signed values and known zeros for empty lists.
     let data = monsters::adapt_rows(varieties, &types, resistances)?;
-    let inputs: BTreeMap<_, _> = TABLES
-        .iter()
-        .map(|table| {
-            let path = format!("tables/{table}.json");
-            let hash = sha256_hex(&input.bytes[&path]);
-            (path, hash)
-        })
-        .collect();
+    let mut inputs = BTreeMap::new();
+    for table in TABLES {
+        let path = format!("tables/{table}.json");
+        let hash = if let Some(bytes) = input.bytes.get(&path) {
+            sha256_hex(bytes)
+        } else {
+            input.manifest["files"][&path]["sha256"]
+                .as_str()
+                .ok_or_else(|| format!("missing verified payload bytes/sha256 for {path}"))?
+                .to_owned()
+        };
+        inputs.insert(path, hash);
+    }
     let document = json!({
         "_meta":{
             "schema":schema_id::MONSTER_RESISTANCES,
@@ -156,7 +161,11 @@ fn unmapped(input: &VerifiedFacts, tables: &Tables<'_>) -> Result<Vec<Value>, St
             "MonsterTypes" => &["Id", "MonsterResistances"],
             _ => &["Id", "Fire1", "Cold1", "Lightning1", "Chaos1"],
         };
-        let doc = &input.documents[&format!("tables/{table}.json")];
+        let path = format!("tables/{table}.json");
+        let doc = input
+            .documents
+            .get(&path)
+            .ok_or_else(|| format!("unverified physical table: {table}"))?;
         let columns: Vec<_> = doc["columns"]
             .as_array()
             .ok_or("missing columns")?

@@ -15,7 +15,7 @@ use pobr_item::augments::{
 };
 use pobr_item::crafting::{CraftBase, CraftMod, validate_item_draft};
 use pobr_item::uniques::{UniqueSelection, draft_unique_item, unique_base_lines};
-use pobr_item::{ItemDraft, ItemEditError};
+use pobr_item::{ItemDraft, ItemEditError, LineBucket};
 
 fn armour_base(name: &str) -> BaseItemDef {
     BaseItemDef {
@@ -541,4 +541,145 @@ fn default_socket_limit_applies_to_1_0_bases_without_legacy_override() {
     assert!(analysis.info.editable, "reason={:?}", analysis.info.reason);
     assert_eq!(analysis.info.max_sockets, 4);
     assert_eq!(analysis.info.options.len(), 1);
+}
+
+#[test]
+fn augments_rejects_version_base_variant_and_group_headers_and_reforge_clears_ward() {
+    let data = TestData::new();
+    let empty = BTreeMap::new();
+    for header in [
+        "Version: 0.1\nVersion: Current\nSelected Version: 2",
+        "Base Variant: Regular\nBase Variant: Runemastered\nSelected Base Variant: 1",
+        "Selected Variant Group: 1=2",
+    ] {
+        let text = format!(
+            "Rarity: RARE\nDread Mantle\nIron Mail\n{header}\nSockets: S\nImplicits: 0\n+10 to Armour"
+        );
+        let analysis = data.with_input(&empty, &empty, |input| {
+            analyze_item_augments(&text, input).unwrap()
+        });
+        assert!(!analysis.info.editable, "{header}");
+        assert_eq!(
+            analysis.info.reason,
+            Some("special_augment_rules"),
+            "{header}"
+        );
+    }
+
+    // Non-Ward base preserves fallback Ward header on reforge.
+    let ward_text = format!("{ARMOUR_TEXT}\nWard: 120");
+    let analysis = data.with_input(&empty, &empty, |input| {
+        analyze_item_augments(&ward_text, input).unwrap()
+    });
+    assert_eq!(analysis.draft.header.ward, Some(120.0));
+    let reforged = reforge_runes(analysis, &["Iron Rune".to_string()], Some(2)).unwrap();
+    assert_eq!(reforged.header.ward, Some(120.0));
+
+    // Runic Ward base clears stale Ward header on reforge so calc recomputes from the base.
+    let mut ward_base = armour_base("Runic Vest");
+    ward_base.armour.as_mut().unwrap().ward = 50;
+    let ward_bases = base_map(vec![ward_base]);
+    let ward_input = AugmentAnalysisInput {
+        base_items: &ward_bases,
+        zh_tw_names: &empty,
+        zh_cn_names: &empty,
+        overrides: &|| Ok(None),
+        runes: &|| Ok(Some(data.runes.clone())),
+    };
+    let runic_text = "\
+Rarity: RARE
+Ward Mantle
+Runic Vest
+Item Level: 82
+Ward: 120
+Sockets: S S
+Rune: Iron Rune
+Implicits: 1
+{rune}20% increased Armour";
+    let ward_analysis = analyze_item_augments(runic_text, &ward_input).unwrap();
+    assert_eq!(ward_analysis.draft.header.ward, Some(120.0));
+    let ward_reforged = reforge_runes(ward_analysis, &["Iron Rune".to_string()], Some(2)).unwrap();
+    assert!(ward_reforged.header.ward.is_none());
+}
+
+#[test]
+fn augments_saturates_extreme_socketed_effect_sum() {
+    let mut belt = armour_base("Heavy Belt");
+    belt.item_class = "Belt".into();
+    belt.armour = None;
+    let bases = base_map(vec![belt]);
+    let mut rune = iron_rune();
+    rune.slots
+        .get_mut("armour")
+        .unwrap()
+        .can_socket_in_jewellery = true;
+    rune.slots
+        .get_mut("armour")
+        .unwrap()
+        .can_socket_in_unique_items = true;
+    let runes = RunesDef { runes: vec![rune] };
+    let empty = BTreeMap::new();
+    let input = AugmentAnalysisInput {
+        base_items: &bases,
+        zh_tw_names: &empty,
+        zh_cn_names: &empty,
+        overrides: &|| Ok(None),
+        runes: &|| Ok(Some(runes.clone())),
+    };
+    let text = "\
+Rarity: UNIQUE
+Darkness Enthroned
+Heavy Belt
+Sockets: S
+Implicits: 0
+This item gains bonuses from Socketed Items as though it was a Body Armour
+3000000000% increased effect of Socketed Augment Items
+3000000000% increased effect of Socketed Augment Items";
+    let analysis = analyze_item_augments(text, &input).unwrap();
+    assert!(analysis.info.editable);
+    assert_eq!(analysis.info.options.len(), 1);
+}
+
+#[test]
+fn draft_unique_item_preserves_enchant_marker_across_build_raw_roundtrip() {
+    let base = armour_base("Iron Mail");
+    let bases = base_map(vec![base]);
+    let unique = UniqueDef {
+        name: "Enchanted Unique".to_string(),
+        base: "Iron Mail".to_string(),
+        item_type: "body_armour".to_string(),
+        raw: "Enchanted Unique\nIron Mail\nImplicits: 2\n{enchant}+20 to maximum Life\n+10% to Fire Resistance\n+50 to Armour\n".to_string(),
+        variants: vec![],
+        league: None,
+        source: None,
+        upgrade: None,
+    };
+    let drafted = draft_unique_item(&unique, &UniqueSelection::default(), &bases).unwrap();
+    let enchant_line = drafted
+        .draft
+        .lines
+        .iter()
+        .find(|line| line.text == "+20 to maximum Life")
+        .expect("enchant line present");
+    assert_eq!(enchant_line.bucket, LineBucket::Enchant);
+    assert!(enchant_line.annotations.enchant);
+
+    let rebuilt = drafted.draft.build_raw();
+    assert!(
+        rebuilt.contains("{enchant}+20 to maximum Life"),
+        "{rebuilt}"
+    );
+    let reparsed = ItemDraft::parse(&rebuilt).unwrap();
+    let reparsed_enchant = reparsed
+        .lines
+        .iter()
+        .find(|line| line.text == "+20 to maximum Life")
+        .expect("reparsed enchant line");
+    assert_eq!(reparsed_enchant.bucket, LineBucket::Enchant);
+    assert!(reparsed_enchant.annotations.enchant);
+    let calc = pobr_item::ParsedItem::parse(&rebuilt)
+        .calculation()
+        .unwrap();
+    assert_eq!(calc.enchant_texts, ["+20 to maximum Life"]);
+    assert_eq!(calc.implicit_texts, ["+10% to Fire Resistance"]);
 }

@@ -22,6 +22,10 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::loadout::{active_selection, set_tag_attr};
 use crate::xml_build::{attr_value, read_raw_item_text};
+use crate::xml_scan::{
+    attrs, find_start_tag_from, read_attr, remove_attrs_in_open_tag, set_attr_in_element,
+    start_tag_end,
+};
 use quick_xml::{Reader, events::Event};
 
 /// Merges `edited` (a single-set XML) back into `base` (possibly multi-set), replacing
@@ -53,46 +57,83 @@ pub fn merge_active_sets(base: &str, edited: &str) -> String {
     // Tree sockets reference the same item pool as equipment slots.
     let (renumbered, blocks) = merge_item_pool(base, edited);
 
-    // Tree / skills: self-contained elements, replaced wholesale, keeping the original title/id attributes
-    for (tag, idx) in [
-        ("Spec", sel.tree.unwrap_or(1)),
-        ("SkillSet", sel.skill.unwrap_or(1)),
-    ] {
-        let (Some(new_el), Some(old)) = (
-            nth_element(&renumbered, tag, 1),
-            if tag == "SkillSet" {
-                element_by_id(&out, tag, idx)
-            } else {
-                nth_element(&out, tag, idx)
-            },
-        ) else {
-            continue;
-        };
-        let content = if tag == "SkillSet" {
-            preserve_skill_metadata(&out[old.clone()], &renumbered[new_el])
+    // Tree / skills: self-contained elements, replaced wholesale, keeping the original title/id attributes.
+    if let Some(new_spec) = nth_element(&renumbered, "Spec", 1) {
+        let idx = sel.tree.unwrap_or(1);
+        if let Some(old) = nth_element(&out, "Spec", idx).or_else(|| nth_element(&out, "Spec", 1)) {
+            let merged = merge_attrs(&out[old.clone()], &renumbered[new_spec], "Spec");
+            out.replace_range(old, &merged);
+        } else if let Some(tree_range) = nth_element(&out, "Tree", 1) {
+            let mut tree = out[tree_range.clone()].to_string();
+            append_child(&mut tree, "Tree", &renumbered[new_spec]);
+            out.replace_range(tree_range, &tree);
         } else {
-            renumbered[new_el].to_string()
-        };
-        let merged = merge_attrs(&out[old.clone()], &content, tag);
+            replace_global(&mut out, &renumbered, "Tree");
+        }
+    }
+
+    if let Some(new_set) = nth_element(&renumbered, "SkillSet", 1)
+        && let Some(old) = element_by_id(&out, "SkillSet", sel.skill.unwrap_or(1))
+            .or_else(|| nth_element(&out, "SkillSet", 1))
+    {
+        let content = preserve_skill_metadata(&out[old.clone()], &renumbered[new_set]);
+        let merged = merge_attrs(&out[old.clone()], &content, "SkillSet");
         out.replace_range(old, &merged);
     }
 
-    // Replace only the selected ItemSet, keeping its identity.
+    // Replace only the selected ItemSet, keeping its identity; materialize the
+    // container and item pool when `base` had an empty `<Items/>` or no `<Items>` at all.
     let item_id = sel.item.unwrap_or(1);
-    if let Some(new_set) = nth_element(&renumbered, "ItemSet", 1)
-        && let Some(old) = element_by_id(&out, "ItemSet", item_id)
-            .or_else(|| nth_element(&out, "ItemSet", item_id))
+    let new_item_set = nth_element(&renumbered, "ItemSet", 1);
+    if let Some(old) = element_by_id(&out, "ItemSet", item_id)
+        .or_else(|| nth_element(&out, "ItemSet", item_id))
+        .or_else(|| nth_element(&out, "ItemSet", 1))
     {
-        let merged = merge_attrs(&out[old.clone()], &renumbered[new_set], "ItemSet");
-        out.replace_range(old, &merged);
-    }
-    if !blocks.is_empty()
-        && let Some(at) = out.find("<ItemSet")
-    {
-        // Match the indentation of the line at the insertion point.
-        let indent = out[..at].rfind('\n').map_or_default(|nl| at - nl - 1);
-        let pad = " ".repeat(indent);
-        out.insert_str(at, &format!("{blocks}{pad}"));
+        if let Some(new_set) = new_item_set {
+            let merged = merge_attrs(&out[old.clone()], &renumbered[new_set], "ItemSet");
+            out.replace_range(old, &merged);
+        }
+        if !blocks.is_empty()
+            && let Some(first_set) = nth_element(&out, "ItemSet", 1)
+        {
+            let at = first_set.start;
+            // Match the indentation of the line at the insertion point.
+            let indent = out[..at].rfind('\n').map_or_default(|nl| at - nl - 1);
+            let pad = " ".repeat(indent);
+            out.insert_str(at, &format!("{blocks}{pad}"));
+        }
+    } else if new_item_set.is_some() || !blocks.is_empty() {
+        let inserted_set = new_item_set.map(|range| {
+            let raw = &renumbered[range];
+            if sel.item.is_some() {
+                set_tag_attr(raw, "<ItemSet", "id", item_id)
+            } else {
+                raw.to_string()
+            }
+        });
+        let payload = match inserted_set.as_deref() {
+            Some(set) => format!("{blocks}{set}"),
+            None => blocks.clone(),
+        };
+        if let Some(items_range) = nth_element(&out, "Items", 1) {
+            let mut container = out[items_range.clone()].to_string();
+            if inserted_set.is_some() && sel.item.is_none() {
+                container = set_tag_attr(&container, "<Items", "activeItemSet", item_id);
+            }
+            append_child(&mut container, "Items", &payload);
+            out.replace_range(items_range, &container);
+        } else if let Some(end) = out.rfind("</PathOfBuilding") {
+            let items_open = nth_element(&renumbered, "Items", 1)
+                .and_then(|r| {
+                    let el = &renumbered[r];
+                    let tag_end = start_tag_end(el)?;
+                    let mut open = el[..tag_end].trim_end().trim_end_matches('/').to_string();
+                    open.push('>');
+                    Some(open)
+                })
+                .unwrap_or_else(|| format!("<Items activeItemSet=\"{item_id}\">"));
+            out.insert_str(end, &format!("{items_open}{payload}</Items>\n"));
+        }
     }
 
     out
@@ -107,7 +148,7 @@ fn merge_active_config(out: &mut String, edited: &str) {
     };
     let base = &out[base_range.clone()];
     let Some(first_set) = nth_element(base, "ConfigSet", 1) else {
-        let start = base.find('>').map_or(base.len(), |at| at + 1);
+        let start = start_tag_end(base).map_or(base.len(), |at| at + 1);
         let end = base.rfind("</Config>").unwrap_or(start);
         let wrapped = format!(
             "<Config activeConfigSet=\"1\"><ConfigSet id=\"1\" title=\"Default\">{}</ConfigSet></Config>",
@@ -118,19 +159,14 @@ fn merge_active_config(out: &mut String, edited: &str) {
         merge_active_config(out, edited);
         return;
     };
-    let config_open = &base[..base.find('>').unwrap_or(0)];
-    let active_id = attrs(config_open)
-        .into_iter()
-        .find(|(name, _)| name == "activeConfigSet")
-        .map_or_else(|| "1".to_string(), |(_, value)| value);
+    let config_open = &base[..start_tag_end(base).unwrap_or(0)];
+    let active_id = read_attr(config_open, "activeConfigSet").unwrap_or_else(|| "1".to_string());
     let mut selected = first_set;
     let mut ordinal = 1;
     while let Some(range) = nth_element(base, "ConfigSet", ordinal) {
-        let open = &base[range.start..range.start + base[range.clone()].find('>').unwrap_or(0)];
-        if attrs(open)
-            .iter()
-            .any(|(name, value)| name == "id" && value == &active_id)
-        {
+        let open =
+            &base[range.start..range.start + start_tag_end(&base[range.clone()]).unwrap_or(0)];
+        if read_attr(open, "id").as_deref() == Some(active_id.as_str()) {
             selected = range;
             break;
         }
@@ -144,7 +180,7 @@ fn merge_active_config(out: &mut String, edited: &str) {
             } else {
                 // Existing callers also pass a flat legacy Config. Its Inputs
                 // replace only the selected set, just like a generated set.
-                let start = config.find('>').map_or(config.len(), |at| at + 1);
+                let start = start_tag_end(config).map_or(config.len(), |at| at + 1);
                 let end = config.rfind("</Config>").unwrap_or(start);
                 format!(
                     "<ConfigSet id=\"1\" title=\"Default\">{}</ConfigSet>",
@@ -168,14 +204,14 @@ fn preserve_config_metadata(old: &str, edited: &str) -> String {
     let mut n = 1;
     while let Some(range) = nth_element(old, "Input", n) {
         let element = &old[range];
-        let attributes = attrs(&element[..element.find('>').unwrap_or(element.len())]);
+        let attributes = attrs(&element[..start_tag_end(element).unwrap_or(element.len())]);
         let name = attributes.iter().find(|(key, _)| key == "name");
         let mut replacement = None;
         let mut index = 1;
         while let Some(range) = nth_element(&out, "Input", index) {
             let candidate = &out[range.clone()];
             let candidate_attrs =
-                attrs(&candidate[..candidate.find('>').unwrap_or(candidate.len())]);
+                attrs(&candidate[..start_tag_end(candidate).unwrap_or(candidate.len())]);
             if name.is_some() && candidate_attrs.iter().find(|(key, _)| key == "name") == name {
                 replacement = Some(range);
                 break;
@@ -185,7 +221,7 @@ fn preserve_config_metadata(old: &str, edited: &str) -> String {
         if let Some(range) = replacement {
             let candidate = &out[range.clone()];
             let candidate_attrs =
-                attrs(&candidate[..candidate.find('>').unwrap_or(candidate.len())]);
+                attrs(&candidate[..start_tag_end(candidate).unwrap_or(candidate.len())]);
             let scalar = |values: &[(String, String)]| {
                 values
                     .iter()
@@ -209,12 +245,7 @@ fn preserve_config_metadata(old: &str, edited: &str) -> String {
                 continue;
             }
             // A changed scalar type must not leave two competing values.
-            let mut old = element.to_string();
-            for (key, value) in &attributes {
-                if matches!(key.as_str(), "boolean" | "number" | "string") {
-                    old = old.replace(&format!(" {key}=\"{value}\""), "");
-                }
-            }
+            let old = remove_attrs_in_open_tag(element, &["boolean", "number", "string"]);
             let merged = merge_attrs(&old, &out[range.clone()], "Input");
             out.replace_range(range, &merged);
         } else if !attributes
@@ -292,25 +323,17 @@ fn replace_global(out: &mut String, edited: &str, tag: &str) {
 /// balanced-depth counting; but `</SkillSet>` and `</Skill>` share a prefix, so the
 /// closing tag must match the full name.
 fn nth_element(xml: &str, tag: &str, n: usize) -> Option<std::ops::Range<usize>> {
-    let open = format!("<{tag}");
     let close = format!("</{tag}>");
     let mut seen = 0;
     let mut from = 0;
-    while let Some(rel) = xml[from..].find(&open) {
-        let start = from + rel;
-        let after = &xml[start + open.len()..];
-        // `<Spec` should not match `<SpecFoo`.
-        if !after.starts_with([' ', '\t', '\r', '\n', '>', '/']) {
-            from = start + open.len();
-            continue;
-        }
+    while let Some(start) = find_start_tag_from(xml, tag, from) {
         seen += 1;
-        let tag_end = start + xml[start..].find('>')?;
-        let self_closing = xml[start..=tag_end].ends_with("/>");
+        let tag_end = start + start_tag_end(&xml[start..])?;
+        let self_closing = xml[start..tag_end].trim_end().ends_with('/');
         let end = if self_closing {
             tag_end + 1
         } else {
-            start + xml[start..].find(&close)? + close.len()
+            tag_end + 1 + xml[tag_end + 1..].find(&close)? + close.len()
         };
         if seen == n {
             return Some(start..end);
@@ -325,10 +348,8 @@ pub(crate) fn element_by_id(xml: &str, tag: &str, id: usize) -> Option<std::ops:
     let mut n = 1;
     while let Some(range) = nth_element(xml, tag, n) {
         let element = &xml[range.clone()];
-        let value = attrs(&element[..element.find('>')?])
-            .into_iter()
-            .find(|(key, _)| key == "id")
-            .and_then(|(_, value)| value.parse::<usize>().ok())
+        let value = read_attr(&element[..start_tag_end(element)?], "id")
+            .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(n);
         if value == id {
             return Some(range);
@@ -364,7 +385,7 @@ pub(crate) fn select_skill_main(xml: &str, id: usize) -> String {
 // stable effect/source identity so deleting a group cannot inherit its label.
 fn preserve_skill_metadata(old: &str, edited: &str) -> String {
     fn identity(element: &str, tag: &str) -> Vec<String> {
-        let open = &element[..element.find('>').unwrap_or(element.len())];
+        let open = &element[..start_tag_end(element).unwrap_or(element.len())];
         let attributes = attrs(open);
         if tag == "Gem" {
             return attributes
@@ -418,13 +439,7 @@ fn preserve_skill_metadata(old: &str, edited: &str) -> String {
             if let Some(index) = matched {
                 used[index] = true;
                 let original = originals[index];
-                let mut source = original.to_string();
-                for (key, value) in attrs(&original[..original.find('>').unwrap_or(original.len())])
-                {
-                    if known.contains(&key.as_str()) {
-                        source = source.replacen(&format!(" {key}=\"{value}\""), "", 1);
-                    }
-                }
+                let source = remove_attrs_in_open_tag(original, known);
                 let current = if tag == "Skill" {
                     merge_children(
                         original,
@@ -478,10 +493,10 @@ fn preserve_skill_metadata(old: &str, edited: &str) -> String {
 /// Keep the target set's identity and metadata while replacing its editable content.
 /// Generated sets always have id=1; importing that id would break active selections.
 fn merge_attrs(old_el: &str, new_el: &str, tag: &str) -> String {
-    let Some(old_end) = old_el.find('>') else {
+    let Some(old_end) = start_tag_end(old_el) else {
         return new_el.to_string();
     };
-    let Some(new_end) = new_el.find('>') else {
+    let Some(new_end) = start_tag_end(new_el) else {
         return new_el.to_string();
     };
     let old_open = &old_el[..old_end];
@@ -523,32 +538,6 @@ fn merge_attrs(old_el: &str, new_el: &str, tag: &str) -> String {
     format!("{merged}{}", &new_el[new_end..])
 }
 
-/// Splits a start tag's attribute list (`name="value"`; values contain no `"` — PoB
-/// already escapes them on write).
-fn attrs(open_tag: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let mut rest = open_tag;
-    while let Some(eq) = rest.find("=\"") {
-        let name: String = rest[..eq]
-            .chars()
-            .rev()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        let vs = eq + 2;
-        let Some(ve) = rest[vs..].find('"') else {
-            break;
-        };
-        if !name.is_empty() {
-            out.push((name, rest[vs..vs + ve].to_string()));
-        }
-        rest = &rest[vs + ve + 1..];
-    }
-    out
-}
-
 /// Pool ID, decoded item text, and original block including metadata.
 fn pool_items(xml: &str) -> impl Iterator<Item = (usize, String, &str)> {
     let mut reader = Reader::from_str(xml);
@@ -574,21 +563,7 @@ fn pool_items(xml: &str) -> impl Iterator<Item = (usize, String, &str)> {
 }
 
 fn set_export_attr(xml: &mut String, name: &str, value: &str) {
-    let end = xml.find('>').unwrap();
-    if let Some((_, old_value)) = attrs(&xml[..end]).into_iter().find(|(key, _)| key == name) {
-        *xml = xml.replacen(
-            &format!(" {name}=\"{old_value}\""),
-            &format!(" {name}=\"{value}\""),
-            1,
-        );
-    } else {
-        let at = if xml[..end].ends_with('/') {
-            end - 1
-        } else {
-            end
-        };
-        xml.insert_str(at, &format!(" {name}=\"{value}\""));
-    }
+    *xml = set_attr_in_element(xml, "", name, value, false);
 }
 
 /// Match each edited item to one pool entry in document order. Two identical
@@ -689,7 +664,7 @@ pub fn manage_named_set(
         let inner = original
             .as_deref()
             .map(|element| {
-                let start = element.find('>').map_or(element.len(), |at| at + 1);
+                let start = start_tag_end(element).map_or(element.len(), |at| at + 1);
                 let end = element.rfind(&format!("</{container}>")).unwrap_or(start);
                 &element[start..end]
             })
@@ -713,10 +688,9 @@ pub fn manage_named_set(
         .iter()
         .enumerate()
         .map(|(i, range)| {
-            attrs(&out[range.start..range.start + out[range.clone()].find('>').unwrap_or(0)])
-                .iter()
-                .find(|(name, _)| name == "id")
-                .and_then(|(_, value)| value.parse().ok())
+            let el = &out[range.clone()];
+            read_attr(&el[..start_tag_end(el).unwrap_or(0)], "id")
+                .and_then(|value| value.parse().ok())
                 .unwrap_or(i + 1)
         })
         .collect();
@@ -846,20 +820,7 @@ fn normalize_ids(xml: &str, kind: SetKind) -> String {
     let mut out = xml.to_string();
     let mut n = 1;
     while let Some(r) = nth_element(&out, tag, n) {
-        let el = &out[r.clone()];
-        let end = el.find('>').unwrap_or(el.len());
-        let open = &el[..end];
-        let new_open = match open.find("id=\"") {
-            Some(at) => {
-                let vs = at + "id=\"".len();
-                match open[vs..].find('"') {
-                    Some(ve) => format!("{}{n}{}", &open[..vs], &open[vs + ve..]),
-                    None => open.to_string(),
-                }
-            }
-            None => format!("<{tag} id=\"{n}\"{}", &open[1 + tag.len()..]),
-        };
-        let replaced = format!("{new_open}{}", &el[end..]);
+        let replaced = set_attr_in_element(&out[r.clone()], tag, "id", &n.to_string(), true);
         out.replace_range(r, &replaced);
         n += 1;
     }
@@ -876,20 +837,8 @@ pub fn escape_xml_attr(s: &str) -> String {
 
 /// Sets `title` on an element's start tag (replaces it if already present).
 fn set_title(element: &str, tag: &str, title: &str) -> String {
-    let end = element.find('>').unwrap_or(element.len());
-    let open = &element[..end];
     let escaped = escape_xml_attr(title);
-    let new_open = match open.find("title=\"") {
-        Some(at) => {
-            let vs = at + "title=\"".len();
-            match open[vs..].find('"') {
-                Some(ve) => format!("{}{escaped}{}", &open[..vs], &open[vs + ve..]),
-                None => open.to_string(),
-            }
-        }
-        None => format!("<{tag} title=\"{escaped}\"{}", &open[1 + tag.len()..]),
-    };
-    format!("{new_open}{}", &element[end..])
+    set_attr_in_element(element, tag, "title", &escaped, true)
 }
 
 #[cfg(test)]
@@ -1201,5 +1150,100 @@ Ring &amp; Band
             merged.contains(r#"<Spec title="B" nodes="2"/>"#),
             "{merged}"
         );
+    }
+
+    #[test]
+    fn merges_items_and_tree_when_base_lacks_item_set_or_spec() {
+        let edited = r#"<PathOfBuilding2>
+<Build level="70" className="Witch"/>
+<Tree activeSpec="1"><Spec nodes="10,20"><Sockets><Socket nodeId="10" itemId="2"/></Sockets></Spec></Tree>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Test Ring
+Sapphire Ring
+Implicits: 0
++50 to maximum Life</Item><Item id="2">Rarity: MAGIC
+Test Jewel
+Ruby
+Implicits: 0
++10 to maximum Life</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#;
+
+        for base in [
+            r#"<PathOfBuilding2><Build level="1" className="Witch"/><Tree activeSpec="1"><Spec nodes="1"/></Tree><Items/></PathOfBuilding2>"#,
+            r#"<PathOfBuilding2><Build level="1" className="Witch"/><Tree activeSpec="1"><Spec nodes="1"/></Tree></PathOfBuilding2>"#,
+            r#"<PathOfBuilding2><Build level="1" className="Witch"/><Tree/></PathOfBuilding2>"#,
+            r#"<PathOfBuilding2><Build level="1" className="Witch"/></PathOfBuilding2>"#,
+        ] {
+            let out = merge_active_sets(base, edited);
+            assert!(out.contains(r#"<Slot name="Ring 1" itemId="1"/>"#), "{out}");
+            assert!(out.contains(r#"<Socket nodeId="10" itemId="2"/>"#), "{out}");
+            assert_eq!(elements(&out, "Item").count(), 2, "{out}");
+            let imported = crate::xml_build::import_build(&out).expect("merged XML must import");
+            let missing: Vec<_> = imported.report.missing_items().collect();
+            assert!(
+                missing.is_empty(),
+                "no dangling Socket/Slot references allowed: {missing:?}\n{out}"
+            );
+            assert!(
+                imported
+                    .build
+                    .items
+                    .contains_key(&pobr_data::item::EquipmentSlot::Ring1)
+            );
+            assert_eq!(imported.build.jewels.len(), 1);
+            assert_eq!(imported.build.tree.allocated_nodes.len(), 2);
+        }
+    }
+
+    #[test]
+    fn quote_aware_scanning_handles_gt_in_attrs_and_suffix_attr_names() {
+        let base = concat!(
+            r#"<PathOfBuilding2><Build level="70" className="Witch"/>"#,
+            r#"<Tree activeSpec="1"><Spec subtitle="KeepSub" title="Act 1 -> 4" nodes="1,2"/></Tree>"#,
+            r#"<Skills activeSkillSet="1"><SkillSet guid="99" id="1" subtitle="KeepSkillSub" title="Stage 1 -> 2"><Skill enabled="true"/></SkillSet></Skills>"#,
+            r#"<Config activeConfigSet="1"><ConfigSet guid="7" id="1" title="Cfg -> 1"><Input name="conditionMoving" boolean="true"/></ConfigSet></Config>"#,
+            r#"</PathOfBuilding2>"#,
+        );
+        let edited = concat!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch"/>"#,
+            r#"<Tree activeSpec="1"><Spec nodes="3,4"/></Tree>"#,
+            r#"<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" slot="Weapon 1"/></SkillSet></Skills>"#,
+            r#"<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionMoving" boolean="false"/></ConfigSet></Config>"#,
+            r#"</PathOfBuilding2>"#,
+        );
+
+        let merged = merge_active_sets(base, edited);
+        assert!(merged.contains(r#"nodes="3,4""#), "{merged}");
+        assert!(merged.contains(r#"subtitle="KeepSub""#), "{merged}");
+        assert!(merged.contains(r#"title="Act 1 -> 4""#), "{merged}");
+        assert!(merged.contains(r#"guid="99""#), "{merged}");
+        assert!(merged.contains(r#"subtitle="KeepSkillSub""#), "{merged}");
+        assert!(merged.contains(r#"guid="7""#), "{merged}");
+        assert!(merged.contains(r#"boolean="false""#), "{merged}");
+        assert_eq!(elements(&merged, "Config").count(), 1, "{merged}");
+
+        // Rename and duplicate must not touch `subtitle` or `guid`.
+        let renamed = rename_set(&merged, SetKind::Skill, 1, "Renamed").expect("rename");
+        assert!(renamed.contains(r#"subtitle="KeepSkillSub""#), "{renamed}");
+        assert!(renamed.contains(r#"title="Renamed""#), "{renamed}");
+        assert!(renamed.contains(r#"guid="99""#), "{renamed}");
+
+        let dup = duplicate_set(&renamed, SetKind::Skill, 1, "Copy").expect("dup");
+        assert!(dup.contains(r#"<SkillSet id="1" guid="99""#), "{dup}");
+        assert!(dup.contains(r#"<SkillSet id="2" guid="99""#), "{dup}");
+
+        // Loadout helpers must also respect quoted `>` and exact attribute names.
+        let loadout_xml = r#"<PathOfBuilding2><Tree note="1 -> 2" myactiveSpec="9" activeSpec="2"><Spec nodes="1"/><Spec nodes="2"/></Tree></PathOfBuilding2>"#;
+        assert_eq!(active_selection(loadout_xml).tree, Some(2));
+        let switched = crate::loadout::select_sets(
+            loadout_xml,
+            &crate::loadout::SetSelection {
+                tree: Some(1),
+                ..Default::default()
+            },
+        );
+        assert!(switched.contains(r#"note="1 -> 2""#), "{switched}");
+        assert!(switched.contains(r#"myactiveSpec="9""#), "{switched}");
+        assert!(switched.contains(r#"activeSpec="1""#), "{switched}");
     }
 }
