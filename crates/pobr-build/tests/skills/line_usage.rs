@@ -2595,3 +2595,48 @@ fn partially_parsed_extra_text_is_unparsed_and_applies_nothing() {
         "{more_life} / {base_life}"
     );
 }
+
+#[test]
+fn unobserved_events_keep_their_text_and_are_never_no_effect() {
+    // Stats for charge gains, monster modifier theft and Shrine buffs
+    // describe an event, not the contents of the current snapshot.
+    let events = [
+        "Gain an additional Charge when you gain a Charge",
+        "20% chance to gain a Power Charge on Hit",
+        "Lose all Power Charges on reaching maximum Power Charges",
+        "Shocks you when you reach maximum Power Charges",
+        "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
+        "On Killing a Rare monster, a random Linked Minion gains its Modifiers for 60 seconds",
+        "When you kill a Rare monster, you gain its Modifiers for 60 seconds",
+        "Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds",
+        "When stealing Siphons Flask Charges, instead gain a random Abyss Modifier for 20 seconds",
+        "Trigger Blood Nova when you use a Life Flask",
+        "Trigger Curtain Call when your Marks Activate",
+        "Spend a Power Charge if able when you Hit an enemy to Trigger Moonbeams",
+        "Hits with this Weapon have 6% chance to Trigger Molten Shower per 25 Strength",
+        "Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15",
+    ];
+    let usage = ledger(data(), &[], &events);
+    for text in events {
+        let row = line(&usage, "item.amulet.explicit", text);
+        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+    }
+    let build = parse_build(
+        r#"<PathOfBuilding2><Build level="95" className="Shadow"/>
+<Tree activeSpec="1"><Spec nodes="12799,29307,31129,38263,5660" treeVersion="1_0"/></Tree>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let d = diagnose(&build, data(), &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &build, data());
+    for (node, index) in [(12799, 0), (29307, 0), (31129, 0), (38263, 1), (5660, 0)] {
+        let raw = &data().passive_nodes[&node].stats[index];
+        let row = line(&usage, &format!("node.{node}"), raw);
+        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+    }
+    let heading = &data().passive_nodes[&38263].stats[0];
+    assert_eq!(
+        line(&usage, "node.38263", heading).status,
+        LineStatus::NoEffect
+    );
+}
