@@ -60,6 +60,12 @@ struct ItemGrantedSkillsDocument {
     variants: Vec<ItemGrantedSkillVariant>,
 }
 
+pub(crate) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: Policy =
+        serde_json::from_value(doc).map_err(|e| format!("item-granted-skills policy: {e}"))?;
+    validate_policy(&policy)
+}
+
 pub(crate) fn project(
     facts: &mut VerifiedFacts,
     supplement: &selected::Input,

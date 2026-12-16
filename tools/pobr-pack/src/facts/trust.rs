@@ -37,11 +37,12 @@ impl VerifiedInput {
             "unsupported facts manifest format (expected repoe-native-facts/v4)",
         )?;
         let identity = &manifest["source_identity"];
+        let game_patch = identity["game_patch"]
+            .as_str()
+            .ok_or("facts manifest missing source_identity.game_patch")?;
+        validate_game_patch(game_patch)?;
         require(
             identity["game"] == "poe2"
-                && identity["game_patch"]
-                    .as_str()
-                    .is_some_and(|s| !s.trim().is_empty())
                 && identity["realm"]
                     .as_str()
                     .is_some_and(|s| matches!(s, "international" | "china")),
@@ -62,10 +63,11 @@ impl VerifiedInput {
 
     /// Game patch declared in the facts manifest (`source_identity.game_patch`).
     pub(crate) fn game_patch(&self) -> Result<&str, String> {
-        self.manifest["source_identity"]["game_patch"]
+        let patch = self.manifest["source_identity"]["game_patch"]
             .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| "facts manifest missing source_identity.game_patch".into())
+            .ok_or_else(|| "facts manifest missing source_identity.game_patch".to_owned())?;
+        validate_game_patch(patch)?;
+        Ok(patch)
     }
 
     /// Realm declared in the facts manifest (`source_identity.realm`).
@@ -132,11 +134,35 @@ pub(crate) fn exact_keys(value: &Value, expected: &[String]) -> Result<(), Strin
     )
 }
 
+/// Return true if `patch` is a single safe filesystem path segment: non-empty,
+/// no leading `.`, no `..`, and only ASCII alphanumeric, `.`, `-`, or `_`.
+pub(crate) fn is_safe_game_patch(patch: &str) -> bool {
+    !patch.is_empty()
+        && !patch.starts_with('.')
+        && !patch.contains("..")
+        && patch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+pub(crate) fn validate_game_patch(patch: &str) -> Result<(), String> {
+    require(
+        is_safe_game_patch(patch),
+        &format!(
+            "invalid source_identity.game_patch (single safe path segment required): {patch:?}"
+        ),
+    )
+}
+
 pub(crate) fn validate_relative_path(rel: &str) -> Result<(), String> {
+    let has_drive_prefix =
+        rel.len() >= 2 && rel.as_bytes()[0].is_ascii_alphabetic() && rel.as_bytes()[1] == b':';
     require(
         !rel.is_empty()
             && !rel.starts_with('/')
+            && !has_drive_prefix
             && !rel.contains('\\')
+            && !rel.contains('\0')
             && rel
                 .split('/')
                 .all(|seg| !seg.is_empty() && seg != "." && seg != ".."),
@@ -331,6 +357,70 @@ mod tests {
         assert!(read_regular_under(dir.path(), "../outside.json").is_err());
         assert!(read_regular_under(dir.path(), "/etc/passwd").is_err());
         assert!(read_regular_under(dir.path(), "tables\\Stats.json").is_err());
+        assert!(validate_relative_path("C:Stats.json").is_err());
+        assert!(validate_relative_path("tables/Stats\0.json").is_err());
+    }
+
+    #[test]
+    fn verified_input_open_validates_game_patch_path_segment() {
+        for valid in ["0.5.5.4.2", "1.0.0.4.3", "1.0.0.1b", "1.0_rc-1"] {
+            assert!(is_safe_game_patch(valid), "expected valid: {valid}");
+            let dir = TestDir::new("patch-ok");
+            let manifest = json!({
+                "format": "repoe-native-facts/v4",
+                "source_identity": {
+                    "game": "poe2",
+                    "game_patch": valid,
+                    "realm": "international"
+                },
+                "files": {}
+            });
+            fs::write(
+                dir.path().join("manifest.json"),
+                serde_json::to_vec(&manifest).unwrap(),
+            )
+            .unwrap();
+            let opened = VerifiedInput::open(dir.path()).expect("valid patch must open");
+            assert_eq!(opened.game_patch().unwrap(), valid);
+        }
+
+        for invalid in [
+            "",
+            " ",
+            ".",
+            "..",
+            ".1.0",
+            "1.0./../../../tmp/pwn",
+            "1.0/nested",
+            "1.0\\nested",
+            "/tmp/pwn",
+            "1.0..2",
+            "1.0 2",
+        ] {
+            assert!(!is_safe_game_patch(invalid), "expected invalid: {invalid}");
+            let dir = TestDir::new("patch-bad");
+            let manifest = json!({
+                "format": "repoe-native-facts/v4",
+                "source_identity": {
+                    "game": "poe2",
+                    "game_patch": invalid,
+                    "realm": "international"
+                },
+                "files": {}
+            });
+            fs::write(
+                dir.path().join("manifest.json"),
+                serde_json::to_vec(&manifest).unwrap(),
+            )
+            .unwrap();
+            let err = VerifiedInput::open(dir.path())
+                .err()
+                .expect("unsafe game_patch must fail");
+            assert!(
+                err.contains("invalid source_identity.game_patch"),
+                "unexpected error for {invalid:?}: {err}"
+            );
+        }
     }
 
     #[cfg(unix)]

@@ -68,6 +68,23 @@ pub(in crate::ordinary_facts) struct Converted {
     pub receipt: Value,
 }
 
+fn parse_and_validate_policy(doc: Value) -> Result<Policy, String> {
+    let policy: Policy =
+        serde_json::from_value(doc).map_err(|e| format!("base-item overrides policy: {e}"))?;
+    if policy.schema != "pobr-base-item-overrides-policy/v3"
+        || policy.tag_ownership.interpretation_policy_id != super::inheritance::POLICY
+        || policy.statement.trim().is_empty()
+    {
+        return Err("base-item overrides policy identity/fields mismatch".into());
+    }
+    Ok(policy)
+}
+
+pub(in crate::ordinary_facts) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    parse_and_validate_policy(doc)?;
+    Ok(())
+}
+
 pub(in crate::ordinary_facts) fn convert(
     input: &VerifiedFacts,
     bases: &[BaseItemDef],
@@ -77,13 +94,7 @@ pub(in crate::ordinary_facts) fn convert(
 ) -> Result<Converted, String> {
     let pinned = read_json(policy_path, "base-item overrides policy")?;
     let policy_sha256 = sha256_hex(&pinned.bytes);
-    let policy: Policy = serde_json::from_value(pinned.document).map_err(|e| e.to_string())?;
-    if policy.schema != "pobr-base-item-overrides-policy/v3"
-        || policy.tag_ownership.interpretation_policy_id != super::inheritance::POLICY
-        || policy.statement.trim().is_empty()
-    {
-        return Err("base-item overrides policy identity/fields mismatch".into());
-    }
+    let policy = parse_and_validate_policy(pinned.document)?;
     if !has_inheritance {
         return Err("base-item overrides policy requires target item tag inheritance".into());
     }

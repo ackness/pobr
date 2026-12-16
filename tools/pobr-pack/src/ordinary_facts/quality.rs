@@ -14,6 +14,11 @@ use crate::raw_source::sha256_hex;
 use crate::skills::quality::{self, IndexedId, RawQuality};
 
 pub(super) use policy::{Args, read as read_policy};
+
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    policy::validate_doc(doc)?;
+    Ok(())
+}
 pub(super) const TABLES: [&str; 3] = ["GrantedEffects", "Stats", "GrantedEffectQualityStats"];
 const FIELDS: [&str; 7] = [
     "GrantedEffect",

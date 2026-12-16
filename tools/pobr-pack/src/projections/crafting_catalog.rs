@@ -63,7 +63,6 @@ pub(crate) fn project(
 }
 
 /// Project an embedded `crafting.json` verified through the main facts manifest.
-#[allow(dead_code)]
 pub(crate) fn project_embedded(facts: &mut VerifiedFacts) -> Result<Vec<u8>, String> {
     facts.ensure_file("crafting.json")?;
     let doc = facts

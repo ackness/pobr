@@ -76,14 +76,19 @@ pub(super) struct Converted {
     pub receipt: Value,
 }
 
-pub(super) fn convert(
-    input: &VerifiedFacts,
-    policy_path: &Path,
-    descriptions: &Path,
-    coverage: &mut Coverage,
-) -> Result<Converted, String> {
-    let loaded = super::stat_descriptions::load_descriptions(input, descriptions)?;
-    convert_with_descriptions(input, policy_path, &loaded, coverage)
+fn parse_and_validate_policy(doc: Value) -> Result<Policy, String> {
+    let policy: Policy =
+        serde_json::from_value(doc).map_err(|e| format!("socketable policy: {e}"))?;
+    if policy.schema != "pobr-ordinary-socketables-policy/v2" || policy.statement.trim().is_empty()
+    {
+        return Err("socketable policy identity mismatch".into());
+    }
+    Ok(policy)
+}
+
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    parse_and_validate_policy(doc)?;
+    Ok(())
 }
 
 pub(super) fn convert_with_descriptions(
@@ -94,12 +99,7 @@ pub(super) fn convert_with_descriptions(
 ) -> Result<Converted, String> {
     let policy_input = read_json(policy_path, "socketable policy")?;
     let policy_sha256 = sha256_hex(&policy_input.bytes);
-    let policy: Policy =
-        serde_json::from_value(policy_input.document).map_err(|e| e.to_string())?;
-    if policy.schema != "pobr-ordinary-socketables-policy/v2" || policy.statement.trim().is_empty()
-    {
-        return Err("socketable policy identity mismatch".into());
-    }
+    let policy = parse_and_validate_policy(policy_input.document)?;
     let csd = &loaded.csd;
     let manifest = &loaded.manifest;
     let descriptions_sha256 = &loaded.descriptions_sha256;
