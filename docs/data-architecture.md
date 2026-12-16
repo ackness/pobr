@@ -29,7 +29,7 @@ PoBR Git 不保存数据副本。上游未及时实现的字段和修正由拥�
   PoBR 用入库的常青策略 `rules/`（含 `rules/policies/`、`rules/engine/`、`rules/common/`）和 `tools/pobr-pack`
   将 `facts`、语言包与固定 `compat_seed` 编译为运行快照与精简 Web 包；`data/overlay-common/` 中的自有规则和 Rust 规则表达构筑语义。
   历史 v2 包经不可移动的 tag `contract/<n>.<m>` 由 RePoE 的 `pobr-data-adapter` 依赖 PoBR 的数据契约 `pobr-data`（见 [§3.1](#31-数据契约版本)）；
-  随 `compat_seed` 保留的 PoB2 派生 parser／special 规则字节已冻结，新的解析能力写进 PoBR 的 Rust 规则。
+  parser 与配置／敌人／诅咒预设已迁入本仓 `rules/engine/`（`mod_parser_rules.json`、`config_options.json`、`enemy_presets.json`、`curse_priority.json`），随 `compat_seed` 保留的仅余 4 份冻结／底表文件（原样拷贝的 `generated/special_vendor.json`、`overlay/trade_catalog.json`，以及作为底表的 `overlay/skill_stat_map.json`、`overlay/uniques.json`）；新的解析能力写进 PoBR 的 Rust 规则与 `rules/common/`。
 - **PoB2 参考与兼容来源分开登记。** PoBR 的 `vendor/` 固定检出供 oracle、parity、`compare`／`triage` 与构筑码兼容使用；
   PoBR 不直接从 vendor 生产事实或规则。生产者的有限兼容例外只按[已登记兼容来源](#已登记兼容来源)处理；
   现存字段清单见[与 PoB2 的差异](pob2-differences.md#数据来源现状与退出顺序)。
@@ -96,9 +96,9 @@ RePoE 发布 ───┐
 - **测试夹具。** 可选的 `test_fixtures` 是 RePoE 保留的 PoBR API 响应样本，与补丁无关：换目标时保留原条目，
   并在条目中记下它们发布时的 `target`（不改夹具或其 manifest）。条目可读旧 `handoff/*` 的 commit + 路径，
   或 Release 附件（`repository` + `tag` + `asset`）；没有条目时跳过夹具导入。
-- **宝石说明（契约 1.3）。** 主动、精魂、元技能与辅助宝石的说明：英文属于游戏 owner，译文属于语言 owner，
+- **宝石说明（契约 1.3）。** 主动、精魂、元技能与辅助宝石的说明：英文源自 RePoE `facts` 并由 v3 的 `tools/pobr-pack`（`projections/gem_descriptions.rs`）投影到快照（历史 v2 由 RePoE Python release job 生成），译文属于语言 owner，
   两边用同一套作用域与 id，Web 的查找、回退与显示规则见 [Web 契约](web-contracts.md#宝石天赋与珠宝规划)。
-  - 游戏包的可选成员 `overlay/gem_descriptions.json`（snapshot manifest 里是 overlay domain `gem_descriptions`）：
+  - 运行快照的可选成员 `overlay/gem_descriptions.json`（snapshot manifest 里是 overlay domain `gem_descriptions`）：
 
     ```json
     {
@@ -110,32 +110,31 @@ RePoE 发布 ───┐
     }
     ```
 
-    `scopes` 恰好这两个键，每个作用域把 id 映射到非空字符串。只收玩家宝石能到达的行：`GemEffects.SupportText` 的 id 是同一游戏包
+    `scopes` 恰好这两个键，每个作用域把 id 映射到非空字符串。只收玩家宝石能到达的行：`GemEffects.SupportText` 的 id 是同一快照
     `overlay/gem_effects.json` 里出现的 `variant_id`（即 GemEffects.Id，只有辅助有文本）；`ActiveSkills.Description`
     的 id 是 `base/granted_effects.json` 里 `id` 等于这些条目 `granted_effect_id` 的记录的 `active_skill`
     （即 ActiveSkills.Id）。客户端文本为空或只有空白的行不写。英文保留客户端原文：`[A]`／`[A|B]` 标记、末尾空格和 `\r\n` 都不改，
-    语言 owner 据此逐字节比对英文。标记只有这两种形式（不嵌套，没有 `<…>`、`{…}`），出现别的形式时生产方拒绝构建，
+    语言 owner 据此逐字节比对英文。标记只有这两种形式（不嵌套，没有 `<…>`、`{…}`），出现别的形式时构建阶段直接拒绝，
     而不是发布显示不了的文本。`_meta` 只作审计（紧凑发行包会去掉它），消费方只读 `scopes`。
-    包里没有这个文件表示没有说明（`game/0.5.5.5-3` 之前的包），不是错误；引擎不读取它，只校验 manifest pin。
+    包里没有这个文件表示没有说明（`game/0.5.5.5-3` 之前的历史包），不是错误；引擎不读取它，只校验 manifest pin。
   - 译文在语言包 `i18n/<locale>/display_texts.json`（`pobr-native-display-texts/v1`）的同名作用域
     `GemEffects.SupportText`、`ActiveSkills.Description` 中，id 规则同上，记录为 `[英文原文, 译文原文]`；
     英文与游戏成员逐字节相同才算同一条，译文同样保留原文标记。语言 owner 只写有官方译文的 id、不写 `null`
     （繁中记录明确留空会阻断 zh-TW 回退到 zh-CN），也不写 `origins`（官方文本）。简中缺译时的显示规则见[Web 契约](web-contracts.md)。
     zh-CN 与 zh-TW 同形状（`i18n/zh-TW/display_texts.json`，`locale: "zh-TW"`，均已随语言包分发并按 manifest
     `files` 读取），作用域还可以包括已有的 `MonsterVarieties.Name` 等。
-- <a id="item-class-names"></a>**物品类别名称（契约 1.4）。** 英文属于游戏 owner，译文属于语言 owner；这是由 `contract/1.4` 固定的可选显示文本契约，
+- <a id="item-class-names"></a>**物品类别名称（契约 1.4）。** 英文源自 RePoE `facts` 并由 v3 的 `tools/pobr-pack`（`projections/item_class_names.rs`）投影到快照（历史 v2 由 RePoE Python release job 生成），译文属于语言 owner；这是由 `contract/1.4` 固定的可选显示文本契约，
   不改变既有数值成员。契约版本规则见 [§3.1](#31-数据契约版本)，输入及新成员仍须通过各 owner 的发布审核。
-  - 游戏包可带 `overlay/item_class_names.json`，在 snapshot manifest 的 overlay 域登记 `item_class_names`，
+  - 运行快照可带 `overlay/item_class_names.json`，在 snapshot manifest 的 overlay 域登记 `item_class_names`，
     并列出实际成员及 SHA-256。`_meta` 必须含 `schema: "repoe-item-class-names/v1"`、`game`、`game_patch`、`realm`，
-    三项目标身份必须与游戏包及所选 facts manifest 相符。`scopes` 恰好只有 `ItemClasses.Name`，其值为稳定 Id 到英文 Name 原文的映射。
+    三项目标身份必须与运行快照及所选 facts manifest 相符。`scopes` 恰好只有 `ItemClasses.Name`，其值为稳定 Id 到英文 Name 原文的映射。
     数据取自所选 facts 表 `ItemClasses` 的 `rows[].values.Id`／`Name`；`_row` 是物理行号，不能用作稳定键。
   - 生成前校验全表，包括最后会因 Name 为空而跳过的行：Id 缺失、非字符串、空串、纯空白或重复均拒绝；
     即使重复 Id 对应相同 Name 也拒绝。Name 缺失、`null` 或非字符串均拒绝。Name 为空串或纯空白时跳过，分别计数；
     其余 Id 和 Name 原文保留，不 trim、不造别名。同名不同 Id 全部保留。输出按稳定键排序并确定性编码。
-  - provenance 由旁置生产收据固定：所选 facts manifest、表路径／字节数／SHA-256、原来源链及状态、历史 facts producer；
-    新生成器另记实际 commit／dirty、输入行数、输出项数及两类跳过计数。历史 producer 和来源状态不得改写为新生成器身份或升级为已接受。
+  - v3 路径由 `pobr-pack` 编译收据记录所选 `facts` 与输出摘要；历史 v2 路径的 provenance 由 RePoE 旁置生产收据固定：所选 facts manifest、表路径／字节数／SHA-256、原来源链及状态、历史 facts producer 及实际 commit／dirty 与跳过计数。历史 producer 和来源状态不得改写为新生成器身份或升级为已接受。
     成员本身无需嵌入整个输入锁。
-  - 旧包缺少该文件合法，行为保持不变。语言 owner 显式请求 `ItemClasses.Name` 时，必须读取目标游戏包中已由 manifest 声明并校验的实物成员；
+  - 旧包缺少该文件合法，行为保持不变。语言 owner 生成 `ItemClasses.Name` 时，基于锁定的目标 `facts`（或历史 v2 目标游戏包中已由 manifest 声明并校验的实物成员），
     只接受稳定 Id 存在且源英文与目标英文逐字相等的记录，不能把 Id 当英文，也不能用源表反造目标映射。
     译文写入 `i18n/<locale>/display_texts.json` 的同名作用域，值为 `[目标英文原文, 译文原文]`，两者均保留原文。
     新增成员或英文匹配不赋予来源发布资格，也不认证未知的源补丁／服别。
@@ -220,14 +219,10 @@ RePoE 发布 ───┐
   语言包 `display_texts.json` 可带作用域 `GemEffects.SupportText`、`ActiveSkills.Description`，另有新的
   `i18n/zh-TW/display_texts.json`，定义见上文"宝石说明"。这是新增的可选文件与作用域：缺失时含义与以前相同
   （没有说明），已有类型、字段和加载器对已有字节的解释都不变，所以 `CONTRACT_VERSION` 不加 1，与 1.1 新增
-  `base/active_skill_types.json` 同类。`pobr-data` 没有新类型：引擎不读这个文件，RePoE 用 Python 的 release job
-  生成它，adapter 不需要新的契约代码，可以继续固定在 `contract/1.1`。
+  `base/active_skill_types.json` 同类。`pobr-data` 没有新类型：引擎不读这个文件，v3 下由 `tools/pobr-pack` 直接从 `facts` 投影生成（历史 v2 由 RePoE Python release job 生成，adapter 无需新契约代码，固定在 `contract/1.1`）。
   `contract/1.4`：可选文件 `overlay/item_class_names.json` 及语言作用域 `ItemClasses.Name`，定义见
-  [物品类别名称](#item-class-names)。旧包缺失时行为不变，`CONTRACT_VERSION` 保持 1；本修订仅定义显示成员，
-  无需新增 Rust DTO／API 或升级 adapter 的契约依赖，adapter 可以继续固定在 `contract/1.1`。
-- **RePoE 一侧。** `pobr-data-adapter` 与 release build 封存快照 manifest 时写入
-  `"contract_version": <所依赖 pobr-data 的 CONTRACT_VERSION>`，数值取自依赖本身（例如由 adapter 读取
-  `pobr_data::CONTRACT_VERSION` 输出），不手写；契约加 1 时先把依赖升到新的 `contract/<n>.0`，再重新生成并发布。
+  [物品类别名称](#item-class-names)。旧包缺失时行为不变，`CONTRACT_VERSION` 保持 1；本修订仅定义显示成员，v3 下同样由 `tools/pobr-pack` 直接投影生成（历史 v2 无需新增 Rust DTO／API 或升级 adapter 的契约依赖）。
+- **快照编译一侧。** v3 下由本仓 `tools/pobr-pack` 封存快照 manifest 时直接写入 `pobr_data::CONTRACT_VERSION`（历史 v2 路径中由 RePoE 的 `pobr-data-adapter` 与 release build 按所依赖 `pobr-data` 的 `CONTRACT_VERSION` 写入），不手写；契约加 1 时同步更新消费加载器并重新编译快照。
 
 ## 4. 存储边界
 
@@ -246,7 +241,7 @@ RePoE 发布 ───┐
 - `pipeline/imports/check_data_ownership.py` 只允许 `data/` 下跟踪 `CURRENT` 和自有共享规则（v3 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，v2 读取锁的 `shared_files`），并校验 `rules/common/` 与 `data/overlay-common/` 中的自有规则逐字节一致。
 - 导入后工作树必须保持干净；出现未忽略的新文件，说明忽略规则漏项或脚本写错了位置，应当失败。
 - 发布产物可随应用分发，但不因此成为 Git 内的数据副本；PoBR 自己的 artifact 也不能替代外部事实或语言库。
-- 未接受的领域候选（如官方树域候选，带 `_domain_candidate.json`）与漂移报告不能封存为运行包，也不进入发布的 `data/`。
+- 未接受的领域候选与漂移报告不能封存为运行包，也不进入发布的 `data/`。
 - 已移除的快照不改写 Git 历史，也不作生产回退。调查报告与机器测量放在 `.cache/` 或仓库外，不作为来源锁。
 
 ## 5. 更新、采用与发布

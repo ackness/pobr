@@ -1,5 +1,7 @@
 # 触发机制进阶 (Triggers)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 本文档覆盖 PoE2（0.5.0）**触发 (Trigger)** 体系的「机制与速率」层：触发来源分类、元宝石的**能量 (Energy)** 量化模型、触发冷却与**触发速率上限 (Trigger Rate Cap)**、服务器帧节流、CoC / CWC 的 PoE2 对应物、触发技能的伤害/暴击上下文，以及多技能轮转 (rotation) 的建模。
 
 > 本文与既有文档**互补、不重复**：
@@ -253,9 +255,9 @@ spiritReservationFlat = 100 (CoC);  Socketed Skills deal 20% less Damage
 
 ---
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
-对照 `pobr-core`（`calc/offence.rs`、`config.rs::CalcConfig`、`mod_db.rs`、`trace.rs`），触发体系是一个**独立子系统**，建议：
+早期设计对照（原 `pobr-core`，现已拆分为 `pobr-calc` / `pobr-rules` / `pobr-build`），触发体系是一个**独立子系统**，建议：
 
 1. **触发速率作为一等输出，DPS = 速率 × 单次效果。**
    - 新增 `TriggerRateCap` / `EffectiveSourceRate` / `SkillTriggerRate`，`SkillTriggerRate = min(cap, sourceRate)`；触发技能 DPS 用此速率而非自身施法速度。
@@ -279,15 +281,9 @@ spiritReservationFlat = 100 (CoC);  Socketed Skills deal 20% less Damage
 
 > ⚠️ 因 POB2 对能量驱动元宝石伤害计算**尚不完整**，pobr 实现时不应盲目以 POB2 数值为唯一基准，需对照游戏内 / PoE2DB / Wiki 的一手能量公式，并保留来源说明。
 
-### PoBR 的现状（`pobr-core/src/calc/energy.rs`）
+### PoBR 现行实现
 
-第 2 条已按上面的规则实现，范围是**靠暴击充能的 meta 宝石（Cast on Critical）**：
-
-- 上限取自支援半的 stat 与各插槽法术的施法时间（追加的总施法时间计两倍）；每点 Power 的能量取自 `cast_on_crit_gain_X_centienergy_per_monster_power_on_crit`；`energy_generated_+%`（宝石等级、天赋、珠宝）相加，“more Energy”相乘。
-- 充能来源是角色自己使用的其他伤害技能（被触发的技能不算），逐个子计算后取填满最快的一个：`触发频率 = 每秒暴击次数 ÷ ⌈上限 ÷ 每次暴击能量⌉`，`每次暴击能量 = 每点 Power 能量 × 敌人 Power × 减免前平均暴击伤害 ÷ 敌人异常阈值 × 能量获取修正`。敌人 Power：首领档位 20，其余 1。
-- 被触发法术的 DPS 与使用速率改用触发频率；没有来源时保持法术自身速率。`DataOrchestratorOptions::energy_triggers = false` 回到自身速率口径，用于与 PoB2 导出的参考值比较。
-- 未实测的假设：比例线性且不封顶；每次暴击取平均暴击伤害；每次使用按命中一次算（多投射物多次命中会更快）；首领阈值不另加乘数；能量获取时视为“近期造成过暴击”。
-- 尚未覆盖：Cast on Elemental Ailment / Minion Death / Dodge / Block 等其他充能条件，“Supported Meta Gems have #% increased Maximum Energy”，Invocation 类宝石。
+能量驱动元宝石与祈唤的现行实现（全部 7 族触发类型、外部事件输入与缺来源报 0 触发率／0 DPS 规则）见 [offence.md](../offence.md) 与 `crates/pobr-calc/src/calc/energy.rs`（与 PoB2 的差异见 [pob2-differences.md](../../pob2-differences.md#energy-触发频率)）。
 
 ---
 

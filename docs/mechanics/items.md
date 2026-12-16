@@ -40,15 +40,22 @@ Verisium 合金词缀 `AlloyEffectOfResistanceMods1`（`heist_enchantment_resist
 
 Darkness Enthroned 及同类饰品的 `local_item_benefit_socketable_as_if_{body_armour,helmet,gloves,boots,shield}`（“This item gains bonuses from Socketed Items as though it was …”）只改变镶嵌物读取的护甲槽位类别（并受 `can_socket_in_jewellery` 约束），不赋予护甲防御或改变孔数上限。编排层与重铸编辑器按 `local_socketed_items_effect_+%` 缩放原始镶嵌物行（每分钟生命再生按 `60` 换算截断到两位小数），且仅补全导入附魔中缺失的模板行，在结算 Bonded 前注入，避免与已烘焙的 `{enchant}{rune}` 行重复计算。
 
+### Bonded 词条、纹身符文与 1.0 装备特例
+
+- **Bonded 词条**（`calc_orchestrator/item/bonded.rs`）：符文与神像（Idol）的 `Bonded:` 词条默认不生效，仅在两种游戏条件下启用：(1) 角色持有全局词条 `"Gain the benefits of Bonded modifiers on Runes and Idols"`（`gains_all_bonded`，来自已分配天赋、物品授予天赋或额外文本）时，全部物品（以及 Runic Meridians 纹身符文）的 `Bonded:` 行转为普通生效词条；(2) 单件装备带 `"Idols socketed in this item gain the benefits of their Bonded modifiers"` 时，仅启用该物品中 `kind` 为神像（由 `overlay/socketables.json` 判定，不按名字后缀猜测）的 `Bonded:` 行，同件物品里的符文 `Bonded:` 行仍被移除。计算前先剥离／展开 `Bonded:`，再交给宝石等级、局部防御与词条解析。
+- **Runic Meridians 纹身符文**（`enable_chakras`，`inject_tattoo_runes`）：解析 PoB 活动 `<ItemSet>` 的 `<RuneSlot>` 并跨 WASM／Web 透传；启用纹身符文并在对应护甲槽（头盔／胸甲／手套／鞋子）容量上限内，仅注入 `kind == "Rune"` 的符文词缀，按 `limit`／`limit_id` 与已装备护甲共享上限，并按 `gains_all_bonded` 结算 `Bonded:` 行。
+- **Way of the Stonefist**（`ascendancy_hand_wraps`，节点 `39595`）：免除手套属性需求（`ignore_attribute_requirements_for_gloves`），并在装备手套尚非 `Fists of Stone` / `Runeforged Fists of Stone` 时将其基底转换为 `Fists of Stone` 并注入 `Mod[17408]` 基底隐式（每 2 级 +3 闪避、+1 能量护盾）；显式词缀到 `HandWraps*` 的改写表在导出数据中缺失，第二行显式转化保持 `unmodelled`。
+- **Lord of the Wilds**（`passive_keystone_lord_of_the_wilds`，节点 `61942`，`lord_of_the_wilds_unlocked`）：允许搭配 Talisman 在副手装备非传奇权杖（并按词缀施加非召唤技能保留效率惩罚）。
+
 ## 传奇、珠宝与天赋文本
 
-传奇目录可以检索当前装备、备用武器组、珠宝和本地物品库里的实物。按物品稀有度、名称、基底和原文区分副本，相同副本忽略唯一标识去重。实物直接使用原文中的数值和条件，不从一件成品推算传奇的可调范围或其他版本。内置模板继续通过后端的变体和数值选择器生成。
+传奇目录可以检索当前装备、备用武器组、珠宝和本地物品库里的实物。按物品稀有度、名称、基底和原文区分副本，相同副本忽略唯一标识去重。实物直接使用原文中的数值和条件，不从一件成品推算传奇的可调范围或其他版本。内置模板继续通过后端的变体和数值选择器生成；其中 3 件查表钻石珠宝（`From Nothing`、`Pale Sovereign's Demand`、`Prism of Belief`）已由 `tools/pobr-pack` 直接从目标客户端 `facts` 投影至 `overlay/uniques.json`。
 
 范围珠宝先读生效的半径升级词缀，再读 `Radius:`。两者都缺失时，四种 Time-Lost 基底按 `JewelRadiusImplicit` 使用小型范围，深渊和卡古兰征服词缀使用超大型范围。Controlled Metamorphosis 的环带由词缀单独指定。小型和显著天赋效果的提高与降低按方向相减，随后与适用的全局加成合计并取整。未分配的插槽不生效。
 
 Original Sin 的 `enemies_in_presence_have_no_chaos_resistance` 仅在敌人进入 Presence 时覆盖敌方混沌抗性。角色自己的混沌抗性不受这条词缀影响。
 
-几条传奇词条接到已有的计算入口（`overlay-common/special_mods.json`）：Blackheart 的 `base_armour_%_applies_to_chaos_damage` 让这一比例的护甲也用于混沌命中的减伤。Vigilant View 的 `maximum_chance_to_evade_is_50%` 与 Goregirdle 的 `maximum_physical_damage_reduction_is_50%` 限制闪避率与物理命中减伤。
+几条传奇词条接到已有的计算入口（`rules/common/special_mods.json`，与 `data/overlay-common/special_mods.json` 同步）：Blackheart 的 `base_armour_%_applies_to_chaos_damage` 让这一比例的护甲也用于混沌命中的减伤。Vigilant View 的 `maximum_chance_to_evade_is_50%` 与 Goregirdle 的 `maximum_physical_damage_reduction_is_50%` 限制闪避率与物理命中减伤。
 
 Matsya 的 “Skills reserve 50% less Spirit”（`unique_spirit_reservations_are_halved`）乘在保留量上，不是保留效率。Plaguefinger 的 `all_damage_can_poison` 让元素命中也计入中毒的伤害，不提供中毒几率。`ignore_hexproof`（“Curses you inflict can affect Hexproof Enemies”）让诅咒越过敌人的 Hexproof。
 
@@ -70,7 +77,7 @@ Berek's Grip/Pass/Respite 和 The Taming 的 `wind_skills_count_as_empowered_by_
 
 天赋节点 11335 / 47190 / 12183 / 36676 的额外天赋点由 `AllocationTree::edit` 计入候选预算；移除已花掉的额外点会被拒绝，`ExtraPoints` 在 ModDb 外读取。Heroic Tragedy 的 `local_unique_jewel_alternate_tree_seed` / `_version` Remembrancing 行与 [Undying Hate](https://www.poe2wiki.net/wiki/Undying_Hate) 的 Glorifying 行均由 `jewel_tree` 在确认插槽和半径后读取，征服者决定基石替换；按游戏 `AlternateTreeVersions` 表，Kalguuran 不改变半径内的小型／属性节点，Abyssal 把非属性小型节点替换为 `+5 to Tribute` 并给属性节点追加 `+3 to Tribute`。
 
-PoE2 客户端不提供种子→显著天赋结果表（`seed_tables = "unavailable"`），因此被征服的显著天赋不从种子推算，而是由用户按插槽手动选择游戏内实际出现的结果（`RadiusJewel.timeless_choices` / XML `<Socket pobrTimeless="…"/>`）。未选中的已分配显著天赋仍逐点报告 `Tree:<id>: missing timeless jewel seed data`，原天赋加成不参与计算（含提前读取的宝石等级与箭袋加成）；非法选择（跨族、非半径显著节点或非候选 ID）报告 `Tree:<id>: invalid timeless jewel choice at socket <socket>` 且不注入解析器。选中深渊显著天赋后，`Tribute` 经 `attribute_total("Tribute", 0)` 在属性与精魂保留前结算（含 Disciple of Darkness 的 `20% increased Tribute`），`mod_parser::engine::try_per_tribute_fallback` 为全行特殊规则的末尾 `per N Tribute` 追加 Tribute 缩放（Deflection、Life/Mana on Kill、Empowered Attack、Remnant/Charm 效果、Rage 衰减速率与已登记未建模的 Fork 额外投射物）。当前 1.0.0.2.5 数据锁由 `jewel_tree::timeless_family_catalog` 从 `overlay/passive_jewels.json` 按族前缀筛选候选；数据锁升至含 `base/jewel_tables.json`（`jewel_tables/v1`，含 `AlternateTreeVersions` / `AlternatePassiveSkills` / `AlternatePassiveAdditions` 等 7 张 `passive-tree/supplement` 表）后，在同一入口接入权重筛选（`SpawnWeight > 0`，排除权重为 0 的条目如 `abyss_notable_22`）、数值范围与显式显著覆盖表。
+PoE2 客户端不提供种子→显著天赋结果表（`seed_tables = "unavailable"`），因此被征服的显著天赋不从种子推算，而是由用户按插槽手动选择游戏内实际出现的结果（`RadiusJewel.timeless_choices` / XML `<Socket pobrTimeless="…"/>`）。未选中的已分配显著天赋仍逐点报告 `Tree:<id>: missing timeless jewel seed data`，原天赋加成不参与计算（含提前读取的宝石等级与箭袋加成）；非法选择（跨族、非半径显著节点或非候选 ID）报告 `Tree:<id>: invalid timeless jewel choice at socket <socket>` 且不注入解析器。选中深渊显著天赋后，`Tribute` 经 `attribute_total("Tribute", 0)` 在属性与精魂保留前结算（含 Disciple of Darkness 的 `20% increased Tribute`），`mod_parser::engine::try_per_tribute_fallback` 为全行特殊规则的末尾 `per N Tribute` 追加 Tribute 缩放（Deflection、Life/Mana on Kill、Empowered Attack、Remnant/Charm 效果、Rage 衰减速率与已登记未建模的 Fork 额外投射物）。当前 `1.0.0.4.3` 活动数据锁已内置 `base/jewel_tables.json`（其中预解析的 97 条 `affinities` 目录已由 `calc_orchestrator/affinity.rs` 完整消费，用于 `Pale Sovereign's Demand` 亲和珠宝计算）；但永恒珠宝候选入口 `jewel_tree::timeless_family_catalog` 目前尚未从 `overlay/passive_jewels.json` 切换至 `base/jewel_tables.json` 的 7 张原始表，后续切换后将在同一入口接入权重筛选（`SpawnWeight > 0`，排除权重为 0 的条目如 `abyss_notable_22`）、数值范围与显式显著覆盖表。
 
 `spell_damage_+%_while_wielding_melee_weapon` 看当前武器类别的 `UsingMeleeWeapon`。旧的 `critical_hit_damage_bonus_+%_if_consumed_power_charge_recently` 按至少一个可移除暴击球近似，由 `usePowerCharges` / `overridePowerCharges` 控制，最小球不能激活。它不是实际近期消耗模拟；新增的耐力球消耗计数另见[配置快照](snapshots.md#敌人类型近期消耗与计数)。
 
@@ -161,7 +168,7 @@ Culling Strike I/II 原生的稀有／独特敌人条件，需同时处于 Effec
 
 Reverie（Shaman Mantle）的 `unique_body_armour_life_flask_life_recovery_+%_final` 以 `FlaskLifeRecovery` MORE 缩放生命药剂自身恢复量：45% less 为 ×0.55，包含它复制到魔力／ES 的恢复，不影响魔力药剂复制到生命。`non_unique_life_flasks_always_applied_with_no_instant_recovery_only_to_you` 的前三行分别限制使用、允许常驻、禁止瞬回：所有生命药剂可用次数为零；Combat 模式下非传奇生命药剂即使槽未勾选仍准入效果，传奇不获得常驻准入；生命药剂的瞬间比例置零，恢复全部转为缓回。原有 `FlasksDoNotApplyToPlayer` 接收限制仍生效。不能使用／未勾选的药剂仍有单瓶属性读数，不能把这些数字当成持续覆盖或实际每秒所得。
 
-“Recovery from your Life Flasks cannot be applied to anything other than you” 保留明确 `unmodelled`：当前没有非玩家药剂恢复接收路径，不能把它标为无效果，也不能误阻止本人跨资源回复。普通物品导入后的前三个独立行可应用；直接把四行当作一个解析输入时整块保留未建模，不部分应用后宣称完整支持。上述新增规则均为 `absent`，未做游戏内实测。
+“Recovery from your Life Flasks cannot be applied to anything other than you”拆行后的独立单行已升为 `S2` 规则 `life_flask_recovery_only_to_player`（`FLAG LifeFlaskRecoveryOnlyToPlayer`，`rules/common/special_mods.json`），并在 `crates/pobr-calc/src/calc/utility.rs` 中阻断伙伴生命药剂恢复（`60992` 分享与 `33255` Emergency Aid 低血触发），同时保留玩家本人的跨资源回复；直接把四行合为一个解析输入时整块仍保留 `unmodelled`，不部分应用后宣称完整支持。上述新增规则均为 `absent`，未做游戏内实测。
 
 ### 启用状态与单次使用
 

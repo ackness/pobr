@@ -43,7 +43,7 @@ schema 编号没变，不代表游戏计算没变，也不代表已覆盖 PoB2 �
 [SKILL.md](https://github.com/ackness/pobr/blob/master/.agents/skills/use-pobr-wasm/SKILL.md)
 和 [API 指南](https://github.com/ackness/pobr/blob/master/.agents/skills/use-pobr-wasm/references/api.md)。
 生成的 `pobr_wasm.d.ts` 描述 JS 导出；`api-types.ts` 提供 JSON 请求和响应类型，
-其依赖的 `generated/request.ts` 和 `generated/dataInfo.ts` 也随包附带。类型使用 `import type` 引入。
+其重导出的 `generated/*.ts` 全部 8 个生成类型文件（`analysis.ts`、`build.ts`、`calculation.ts`、`catalog.ts`、`dataInfo.ts`、`request.ts`、`session.ts`、`tree.ts`）均随包附带。类型使用 `import type` 引入。
 完整计算响应的 `provenance` 包括引擎版本、数据版本和有效数据包 SHA-256；
 报告数值差异时，应把它与计算输入一起保留。
 
@@ -92,7 +92,7 @@ node web/scripts/smoke-runtime-candidate.mjs --package <wasm-release-dir> --data
 
 四个参数必填，输出父目录须已存在。脚本核对包归档、JS/WASM 摘要及编译 schema，
 复用 `snapshotFiles` 映射候选，逐次核对计算 provenance；不会解出或加载包内旧数据 gzip。
-它运行三份现有 worked build、既有 `+100 Life` 编辑检查，并用明确 synthetic 的未支持
+它运行 `web/scripts/current-builds.mjs` 的 `probeBuilds` 样本、既有 `+100 Life` 编辑检查，并用明确 synthetic 的未支持
 词条哨兵核对原文与保存重开的诊断保留：`extra_modifiers` 直接返回原文，保存到 custom block
 后重开带 `Config:` 来源；除此来源转换外，未支持／物品诊断逐项相等。
 非空诊断不使检查失败。路径穿越、symlink、错误摘要、输入在运行中变化或输出已存在均拒绝；
@@ -101,10 +101,10 @@ staging 清单、请求摘要和结果／诊断。收据不证明数值准确率
 同 run 下载与候选 `verify/materialize` 的接线由 CI 调用方保证。聚焦测试中的微型 WASM 只导出
 schema，计算器为明确标记的 synthetic fixture，不能替代真实候选消费证据。
 
-推送 `v*` tag 时，由 [release.yml](../.github/workflows/release.yml) 校验发布身份，
+推送 `v*` tag 时，由 [release.yml](https://github.com/ackness/pobr/blob/master/.github/workflows/release.yml) 校验发布身份，
 并在完整 Rust、Web、自动化检查都通过后附加 Release 资产；
 Release 不存在时创建，已有说明则保留。tag 必须与 Cargo workspace 版本一致。
-带 `-rc.1` 等版本后缀的 tag 创建 prerelease，不发布 npm 包。
+带 `-rc.1` 等版本后缀的 tag 创建 prerelease，跳过 Cloudflare Pages 生产部署。
 
 `wasm-size.json` / `wasm-size.md` 记录原始字节数、gzip level 9 估算、实际归档大小，
 以及按哈希固定的 pob-web 实测参考。
@@ -184,7 +184,7 @@ CPU 降速只是近似，结论看两者的相对差，不把绝对值当作用�
 结论：目前不切换，Web 继续使用逐文件快照。紧凑包没有明显更好——慢 CPU 或快网络下更慢，
 慢网络下只快约 2%——而切换并不是小改动：
 
-1. 语言范围：发行包只带一种语言，切换会让 zh-TW 失去原生基底／技能／词缀名，退回由简中转写。
+1. 语言范围：发行包当前以 `zh-CN` 为主语言（`zh-CN` 声明 `fallback: ["zh-TW"]` 时虽会随包附带 `i18n/zh-TW/display_texts.json`，但仍不含 `zh-TW` 的名词表与词缀模板），切换会让 zh-TW 失去原生基底／技能／词缀名，退回由简中转写。
    需要先让发行包（`runtime_pack`、`runtimeRelease.ts` 的 `validateRelease`／`validateSnapshot`）
    携带全部语言，或按语言分出可选 locale block。
 2. 增量更新：逐文件方式在数据 bump 后只重新下载变化的文件；紧凑包任一 base 文件变化都要重下整个

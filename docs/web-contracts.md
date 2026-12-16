@@ -512,6 +512,8 @@ Vite 从根 Cargo workspace 元数据读取应用发布版本。后端成功初�
 WeGame 的 `IncursionArmRight/Left`、`IncursionLegRight/Left` 分别对应第一／第二肢体。
 肢体无符文孔、无市集位置，不进入符文编辑器、装备优化或“查找更好”。
 
+此外，Runic Meridians 纹身符文（`items.tattoo_runes`，对应 PoB 活动 `<ItemSet>` 中的 `<RuneSlot>`）与捕获野兽伙伴（`beast_companion`，对应 `<Build>` 中的 `<BeastCompanion id="..."/>`）均随 `DecodedBuild`、结构化计算请求 `CalculateBuildRequest`（省略时保留导入值；传 `{}`／`""` 显式清空）及 PoB2 XML 导出完整透传。
+
 <a id="web-weapon-sets-and-skill-selection"></a>
 ## 武器组、技能与导出
 
@@ -550,22 +552,23 @@ WeGame 导入遇到未知或重名的宿主时保留整组并停用，避免误�
 
 ### 武器组
 
-PoB／WeGame 解码保留另一组武器与专属点，位于 `weapon_swap`。
+PoB／WeGame 解码保留最多三组武器与专属点，位于 `weapon_swap`。
 切组只换武器对和专属点，共用装备、天赋、珠宝不变，空副手保持空。
-技能可绑定 1／2 或跟随活动组；改主技能先选其绑定，再重算、比较和市集分析。
+技能可绑定 1／2／3（`SocketGroupInput.weapon_set: 1 | 2 | 3 | null`，并在 `weapon_set_mask: [bool; 3]` 保留如三选二的原始掩码）或跟随活动组；改主技能先选其绑定，再重算、比较和市集分析。
+第三武器组由 Manifold Master（节点 `50042` / `AdditionalWeaponSet`）解锁；未解锁时计算阶段门控回退至第一武器组并忽略第三组装备与专属天赋。
 WeGame 没有可靠绑定，不能按返回顺序推断，玩家需手动指定；旧导入丢过另一组的存档要重新导入。
 
 `toRequest` 将活动组的物品／天赋放入 `items`、`allocated_nodes`，并写
-`weapon_swap.active`（仅 1／2 有效）。`alternate_items` 是另一对，专属点保留以重建 Full DPS 上下文。
+`weapon_swap.active`（取 `1 | 2 | 3`）。`alternate_items` 与可选字段 `third_items` 按非活动组顺序承载其余武器对，专属点（`exclusive_nodes` 与可选 `third_exclusive_nodes`）保留以重建 Full DPS 上下文（二套构筑省略可选字段保持兼容）。
 所有组保留用户启用状态与原始索引，不能先按活动武器组改写 enabled。
 Rust 区分启用与武器活动：Blink 等全组保留仍可见，主技能、总览与触发来源按当前装备。
 显式主组绑定另一组时暂不可解析，不悄悄改选。
 `runSkillMetrics` 按需要逐组请求，shared 只出现一次。每行独立计算，不模拟交替轮转，也不相加。
 
-“使用武器组 1/2 时”的词条（如 Rigwald's Ferocity）按 active 生效。
+“使用武器组 1/2/3 时”的词条（`WeaponSet1`／`WeaponSet2`／`WeaponSet3`，如 Rigwald's Ferocity）按 active 生效。
 仅 `{ pob_code }` 请求按导入主技能所用组选择（授予该技能的武器或显式绑定），否则用来源活动物品组。
 原始物品视图与此一致。绑定另一组的技能按另一组武器取宝石等级／品质。
-JSON／PoB 保存两组和专属点，组绑定通过 `set1`／`set2` 往返。
+JSON／PoB 保存三组武器和专属点（`<WeaponSet3>`、`Weapon 1/2 Set 3`），组绑定通过 `set1`／`set2`／`set3` 往返。
 
 ### 默认技能、总览与 Full DPS
 
@@ -629,13 +632,13 @@ PoB 导出更新角色、主技能、配置、笔记，保留其他方案及所�
 明确选择升华时只聚焦一次；聚焦升华、重置全景和规划器定位仍按对应操作导航。
 平移和缩放时，视野中心可以移到主树和当前升华盘整体范围的任一边缘，方便把外围节点拖离工具栏后点击。
 
-`crates/pobr-tree/src/allocation.rs` 支持共用、武器组 1、武器组 2。
+`crates/pobr-tree/src/allocation.rs` 支持共用、武器组 1、武器组 2 与武器组 3（模式 3 分配需已分配 Manifold Master 节点 `50042` / `AdditionalWeaponSet`，未解锁时返回 `third_weapon_set_locked`）。
 共用点必须自行连到职业起点，组专属路线只能走共用和本组点。
 关键天赋、珠宝孔、升华永远共用；在组模式分配或“转为共用”时，同时提升所需过路点。
-退点先预览，再移除两组中断路或失去解锁前置的节点、属性选择和被退孔的珠宝。
+退点先预览，再移除各武器组中断路或失去解锁前置的节点、属性选择和被退孔的珠宝。
 职业／升华起点受保护；没有效果选择的 mastery 不能加，也不能当路线。
 
-普通已花点数 = 共用普通点 + 两组专属点中较大者，起点免费；升华单独计，最多 8 点。
+普通已花点数 = 共用普通点 + 三组专属点中较大者（`regular + max(sets[0], sets[1], sets[2])`），起点免费；升华单独计，最多 8 点。
 选择已分配的珠宝孔时，点数栏显示构筑当前点数。退掉该孔的预估影响可在节点详情中查看。
 武器组点受组额度限制，不是额外普通点。Weapon Master（8272）只提高组额度。
 点数上限来自引擎：界面用 `previewTreeEditJson` 预览一个已分配节点在所属分配组中的原样分配，读取返回的上限；
@@ -646,10 +649,10 @@ Web 不重算剧情奖励，也不按节点名称猜起点：职业起点来自 
 超预算导入可减少超额，不能加重。
 
 版本 9 的 `previewTreeEditJson({ request, node, mode, action, quest_points })`
-校验鼠标、键盘、属性选择与详情编辑。mode 为 0／1／2，action 为 allocate／refund／promote，
-quest_points 为 0–24、默认 24。返回 `{ valid, reason, result, current_points }`，`result` 包括完整共用／两组分配、
-新增／移除／提升点、路径、`points_used`／`points_max` 与 `weapon_points_used`／`weapon_points_max`。
-兼容字段 `current_points` 按原分配返回已用普通点、普通点上限与两组已用武器点。
+校验鼠标、键盘、属性选择与详情编辑。mode 为 `0 | 1 | 2 | 3`（0 为共用，1／2／3 对应三组武器专属），action 为 allocate／refund／promote，
+quest_points 为 0–24、默认 24。返回 `{ valid, reason, result, current_points }`，`result` 包括完整共用／各组分配（含可选 `exclusive_third`）、
+新增／移除／提升点、路径、`points_used`／`points_max` 与 `weapon_points_used`／`third_weapon_points_used`／`weapon_points_max`。
+兼容字段 `current_points` 按原分配返回已用普通点、普通点上限与各组已用武器点（含可选 `third_weapon_points_used`）。
 它可用于断路导入和无效编辑的预算检查。原分配含未知节点、重叠分配或归入武器组的共用专属节点时，该字段为 null。
 请求须已载入活动组分配；应用前再次检查请求和模式仍相同，保留另一组属性与装备。
 悬停数值用完整验证路线，属性快捷键不能加断路点。
@@ -692,9 +695,10 @@ ConfigSet 可选择、新建、复制、重命名、删除，至少留一组；�
 无法判断时保持显示并说明；适用不证明实现。导入／显式设置始终显示，筛选不编辑或丢弃值。
 静态 tooltip 随目录抽取，动态回调不序列化；未翻译说明保持原语言并标注，技术键可展开查看。
 
-经 `config_relevance.py` 审查为 `not_in_game` 的项不显示在两种视图或已配置计数中。
+配置目录由 `GameData::effective_config_rows()` 统一提供：在基础目录上叠加 `crates/pobr-gamedata/src/domains/config_options/` 全部十四份 PoBR 自有配置选项，并按版本过滤 1.0 已退役项（如 Volatility 选项与 Qimah Seven Pillars 剧情奖励）。
+经 `tools/pobr-pack` 与 `devtools/config_relevance.py` 同口径审查为 `not_in_game` 的项不显示在两种视图或已配置计数中。
 所需技能检查游戏效果 id／显示名及宝石物品名，其余使用保守的游戏文本证据。
-同一生成清单用于覆盖报告，目录／数据更新后再生成。未知数据版本保留全部项。
+同一生成清单（`web/src/lib/configGameRelevance.json`）用于覆盖报告，目录／数据更新后再生成。未知数据版本保留全部项。
 被排除的保存值仍留在高级原始编辑器，导出不丢失。
 
 只有请求 `config_context: true` 时返回上下文，使用 `calculate_with_data_session_tracked`。
@@ -739,10 +743,10 @@ ConfigSet 可选择、新建、复制、重命名、删除，至少留一组；�
 
 能量 meta 技能的 `energy_trigger` 列容量、消耗、事件速率、返还与触发速率。
 `SkillTriggerRate`、`TriggerRateCap` 用公式说明，TotalDPS／ActionRate 含能量速率调整。
-配置可提供可格挡来袭命中、召唤生物死亡速率／Power、Invocation 每秒使用次数。
-缺事件来源时保留法术自身速率，标 `at_own_rate: true`、`source: null` 和 missing_source，显式 0 则停止触发。
-来袭优先 energyIncomingHitRate，再用显式 enemySpeed；未设 Invocation 次数时估计冷却允许下立即使用。
-四项按稳定 meta id 的 `if_skill` 筛选。CLI 旧暴击能量字段保留兼容。
+配置可提供可格挡来袭命中、召唤生物死亡速率／Power、闪避翻滚频率、Invocation 每秒使用次数。
+缺事件来源或缺少格挡／闪避翻滚等必要机制时触发率与 DPS 归零（保留单次命中伤害），标 `at_own_rate: false`、`source: null` 和 `missing_source`，显式 0 同样停止触发。
+来袭优先 `energyIncomingHitRate`，再用显式 `enemySpeed`；未设 Invocation 次数时估计冷却允许下立即使用。
+五项外部事件输入（含每秒闪避翻滚次数 `energyDodgeRollsPerSecond`）按稳定 meta id 的 `if_skill` 筛选。CLI 旧暴击能量字段保留兼容。
 
 `breakdowns` 省略时仍用旧默认（角色 BREAKDOWN_STATS 与全部召唤生物明细），`[]` 不生成明细，
 列表先去重，只算所列 id，未知 id 报参数错。`breakdown_actor` 可为 player 或 minion/index，
@@ -803,7 +807,7 @@ Playwright 使用的 DOM 标记需保留，
 每页默认沿用全局，可覆盖，重置删除覆盖。旧 itemDisplay 迁移为全局选择；未知模式／路由安全回退。
 语言、主题、字体、字号独立；密度只改间距，不改字号。
 这是显示偏好，不产生计算输入，不改 BD、不重建编辑器或丢规划状态。
-`display-modes.css` 使用 shadcn 语义颜色，树画布操作与表单含义不变，模式只组织明细／结果。
+`display-modes.css` 使用语义颜色变量（配合 `@ui-sdk` 控件），树画布操作与表单含义不变，模式只组织明细／结果。
 三语界面按同样意图自然表述；游戏名／词条沿用版本字典，不改原文与稳定 id。
 
 ### 外壳交互

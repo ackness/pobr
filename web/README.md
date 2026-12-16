@@ -69,8 +69,9 @@ See [workspace contracts](../docs/web-contracts.md#web-build-workspace).
 | Calcs `/calcs` | Read stat explanations, skill metrics, Full DPS contributions and the per-line usage ledger for the player or minions. |
 
 The app uses site-root routes; there is no separate `/v2` interface or redirect.
-Browser Back/Forward restores navigation. The header links the app version to its
-source; the results footer identifies the engine and loaded data versions.
+Browser Back/Forward restores navigation. The header displays the app version
+(linking back to Overview) alongside a GitHub source link; the results footer
+identifies the engine and loaded data versions.
 
 ### Skills, configuration and calculations
 
@@ -201,10 +202,12 @@ mise run web dev
 ```
 
 Setup prepares the common environment without compiling the product. Optional
-oracle/browser/artwork dependencies are prepared by their own tasks. Dev serves
-`http://localhost:5173`. `data:prepare` imports pinned external game/language data
-and test fixtures into ignored local files. For UI-only work without a WASM
-build, prepare the inputs and run the mock backend.
+oracle and browser dependencies are prepared by their own tasks (`setup:oracle`,
+`setup:e2e`). Dev serves `http://localhost:5173`. `data:prepare` fetches pinned
+external `facts`/`locale` releases, compiles the runtime snapshot locally via
+`tools/pobr-pack` and `rules/`, and imports test fixtures into ignored local
+files. For UI-only work without a WASM build, prepare the inputs and run the
+mock backend.
 
 ```bash
 VITE_POBR_BACKEND=mock mise run web dev
@@ -225,8 +228,11 @@ clearing Cargo caches.
 | Command | Purpose |
 |---|---|
 | `mise run web dev` / `mise run web preview` | Dev server / preview built dist, both with the HTTP adapter. |
+| `mise run web:preview` | Build and serve a loopback preview (`--tunnel` for a Cloudflare Quick Tunnel). |
 | `mise run web build` / `mise run web typecheck` | Production build / types only. |
+| `mise run web lint` / `mise run web bundle:check` | Oxlint check / production bundle size check. |
 | `mise run web test src/lib/skillSelection.test.ts` | Focused unit tests. |
+| `mise run web test:real-data` | Frontend tests against prepared real game data. |
 | `mise run web test:wasm-contract` | Frontend request conversion against prepared real WASM/data. |
 | `mise run web test:worker` | HTTP Worker tests in workerd. |
 | `mise run e2e [smoke\|affected\|default\|release]` | Browser tests in tiers; first rebuilds stale WASM/data/dist and binds a per-worktree port ([tiers](../docs/development-workflow.md#浏览器测试)). |
@@ -249,16 +255,19 @@ responses to PoBR. Mocks support UI work; they do not verify engine behavior.
 
 ## Layout and data flow
 
-`src/app/` owns routes, settings and the shell; `src/components/` contains feature
-panels and shared shadcn / `@ui-sdk` controls. `src/hooks/useBuildSession.ts` manages edits,
-imports and calculations. `src/api/` contains JSON types, generated requests and
-WASM/mock backends; `src/lib/` holds helpers, `src/fixtures/` mock data and
+`src/app/` owns routes, settings, the shell and `agentBridge.ts` (WebMCP / `@ui-sdk`
+agent tool registration for non-destructive UI actions); `src/components/` contains
+feature panels and shared shadcn / `@ui-sdk` controls. `src/hooks/useBuildSession.ts`
+manages edits, imports and calculations. `src/api/` contains JSON types, generated WASM
+DTOs and WASM/mock backends; `src/lib/` holds helpers, `src/fixtures/` mock data and
 `src/styles/` shared styles. Use shared controls and application dialogs for new UI.
 Interface copy lives in `src/locales/<lang>.json` (namespaces of keyed strings, read
 through `t`/`messages` in `src/lib/i18n.ts`). `en-US.json` is the key set, and every
 language registered in `src/locales/index.ts` ships, so `mise run i18n:check` requires
 it to be complete, with the same `{placeholders}`. A file may list `language.fallback`
 (zh-TW lists zh-CN); a key it still omits resolves through that list, then English.
+Separately, `language.gameTextFallback` (zh-CN ↔ zh-TW) configures game-text dictionary
+fallback without affecting interface copy.
 While translating a new language, `node web/scripts/check-locales.mjs --allow-missing`
 reports its gaps as warnings. Game names and modifier text come from the localization data.
 

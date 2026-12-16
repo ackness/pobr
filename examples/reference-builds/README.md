@@ -1,6 +1,6 @@
 # 当前赛季参考构筑
 
-[current/builds](current/builds/) 包含 32 套 1.0 构筑，覆盖 9 个职业、17 个升华（在原有 21 套 6 升华的基础上，补充了 11 套公开分享的 `pobb.in` / `maxroll.gg` `1_0` 构筑，覆盖 11 个新增升华）。见[来源与验证记录](current/validation.json)。每套保留 `code.txt`（已去除账号名与角色名等个人信息）和 `meta.json`，不得仅改旧样本的树版本来替代实录。固定数量和覆盖面随下一次换季或后续补采一同复核。
+[current/builds](current/builds/) 包含 32 套 1.0 构筑，覆盖 9 个职业、17 个升华。见[来源与验证记录](current/validation.json)。每套保留 `code.txt`（已去除账号名与角色名等个人信息）和 `meta.json`，不得仅改旧样本的树版本来替代实录。固定数量和覆盖面随下一次换季或后续补采一同复核。
 
 核对赛季时读取 XML 中每个 `Spec` 的 `treeVersion`。这些构筑使用 `1_0` 天赋树，导出器写入的 `Build.targetVersion` 仍是 `0_1`，不能用它判断天赋树版本。
 

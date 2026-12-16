@@ -1,5 +1,7 @@
 # 异常状态 (Ailments)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 异常状态是 Path of Exile 2 中的一类常见 **debuff**，与特定伤害类型绑定，可对角色或怪物造成持续伤害或施加负面状态效果[^mobalytics-ailments][^poe2wiki-ailment]。玩家和怪物都能根据所造成的伤害类型与施加几率施加异常状态。
 
 > **关键约定**：除非特别说明，**同类型的 debuff 不叠加，只有"效果最强"的那一份生效**（PoE2 通用 debuff 规则）。少数异常状态（如可叠层的中毒/流血、或带 `*CanStack` 的特殊配置）是例外。
@@ -29,7 +31,7 @@ PoE2 当前正式异常状态共 7 个（PoB2 `data.ailmentTypeList` + `Electroc
 - `BleedingHitDamagePercentPerMinute = 900` → `900/60/100 = 0.15` → **15%/秒**
 - `IgniteHitDamagePercentPerMinute = 1200` → `1200/60/100 = 0.20` → **20%/秒**
 - `PoisonHitDamagePercentPerMinute = 1200` → `1200/60/100 = 0.20` → **20%/秒**
-- 默认时长：`BaseBleedingDuration = 5`、`BaseIgniteDuration = 4`、`BasePoisonDuration = 2`
+- 默认时长（0.5.0）：`BaseBleedingDuration = 5`、`BaseIgniteDuration = 4`、`BasePoisonDuration = 2`（**1.0 变更**：流血基础强度增至 30%/秒、对怪物时长增至 8 秒，中毒 4 秒，点燃 5 秒，现行实现优先读取 `GameConstants`，见 [ailments.md](../ailments.md#10-敌方减益与旧版兼容)）
 
 **注**：
 - 流血和中毒默认**绕过能量护盾 (Energy Shield)**[^poe2wiki-ailment]
@@ -262,9 +264,9 @@ duration   = durationBase * durationMod / rateMod * debuffDurationMult
 
 ---
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
-当前 `pobr-core` 尚无异常状态建模（`calc/offence.rs` 仅有 minimal offence）。要对齐 PoB2，建议在 `CalcConfig` / `ModName` / flags / 数据层分层落地：
+以下为早期设计笔记（原 `pobr-core` 阶段；现行完整异常实现位于 `crates/pobr-calc` 与 [ailments.md](../ailments.md)）：
 
 - **双阈值数据表**：把 `monsterAilmentThresholdTable` / `monsterPoiseThresholdTable`（按 enemyLevel 索引）纳入 `pobr-data` 的 catalog（或 gameConstants 表），由 `pobr-gamedata` loader 读入；`EnemyAilmentThreshold` / `PoiseThreshold` 作为可聚合 `ModName`。
 - **两条派生路径分开实现**：

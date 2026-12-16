@@ -1,5 +1,7 @@
 # 护甲机制 (Armour)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 护甲是一种防御属性，默认用于减轻来自**击中 (Hit)** 的物理伤害[^mobalytics-armour]。护甲提供的物理伤害减免不是固定的，而是基于击中伤害大小与总护甲值的比例动态变化的[^poewiki-armour]。
 
 ## 基本机制

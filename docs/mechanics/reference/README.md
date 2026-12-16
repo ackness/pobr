@@ -1,10 +1,10 @@
 # 早期游戏机制参考
 
 本目录保留围绕 PoE2 **0.5.0** 整理的机制资料与原始来源，部分路径仍被代码和回归测试引用。
-原位于仓库根目录的 `agent-docs/`，迁移合并进 `docs/mechanics/reference/` 时保留了
-原有文件、研究基准版本与来源说明，未改写内容。
-它不是当前行为契约，也不是待实现清单。理解 PoBR 当前支持的机制和假设，先读
-[机制约定](../README.md)；开发入口见[文档索引](../../README.md)。
+原位于仓库根目录的 `agent-docs/`，迁移合并进 `docs/mechanics/reference/` 后保留了
+研究基准版本与来源说明，其中提及 `pobr-core` 或“对 pobr 实现的启示”的段落均属早期设计笔记／历史快照。
+本目录不是当前行为契约，也不是待实现清单。理解 PoBR 当前支持的机制和假设，请以
+[机制约定](../README.md)为准；开发入口见[文档索引](../../README.md)。
 使用本目录的公式和结论前，按当前游戏数据、词条文本与回归测试复核，来源冲突时以可验证的一手证据为准。
 
 ## 文档索引
@@ -25,7 +25,7 @@
 |------|------|
 | [armour.md](armour.md) | 护甲机制：伤害减免公式（AR/(AR+10*DMG)）、PDR、护甲击破、0.5.0 数值调整、POB 公式差异 |
 | [energy-shield.md](energy-shield.md) | 能量护盾：充能机制、混沌伤害双倍效果、0.5.0 偷取重制、数值调整 |
-| [block.md](block.md) | 格挡机制：被动格挡/主动格挡、法术压制、格挡恢复、无法格挡的Boss技能 |
+| [block.md](block.md) | 格挡机制：被动格挡/主动格挡、格挡恢复、无法格挡的Boss技能，并标注已移除的法术压制 |
 | [active-defences.md](active-defences.md) | 主动/进阶防御：翻滚闪避(无敌帧)、守护吸收(Molten Shell/Guard)、规避(异常/眩晕/伤害)与抵抗的区别、减少受到暴击额外伤害、防御向 Keystone(CI/EB/MoM…)，并标注 PoE2 已移除的法术压制/Acrobatics |
 | [accuracy-and-enemy.md](accuracy-and-enemy.md) | 命中与敌人参数：精准值来源/进攻命中率公式、法术必中、怪物等级缩放表(life/acc/eva/armour)、Boss 四档(默认 Pinnacle)加成与惩罚、敌人配置项、有效 vs 面板 DPS 口径(mode_effective) |
 

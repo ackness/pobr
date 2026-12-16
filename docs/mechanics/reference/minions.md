@@ -1,5 +1,7 @@
 # 召唤物 (Minions)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 召唤物是玩家通过技能 / 效果 / 增益召出或复活的**盟友 (Ally)**，拥有**自己独立的一套属性**（生命、伤害、抗性、暴击、命中、防御…），按怪物式 (monster-style) 公式从**等级**派生基础值，再被一部分**专门指向召唤物的玩家修饰词**放大[^poe2wiki-minion]。
 
 > **核心心智模型（对 pobr 最关键的一条）**：召唤物在 PoB2 里是一个**独立的 Actor**（`env.minion`，持有自己的 `modDB` / `output`），它的伤害/防御走的是**与玩家完全相同的 CalcOffence/CalcDefence 管线**——只是把 Actor 换成召唤物、`modDB` 换成召唤物自己的库。玩家身上的普通词条**默认不传递**给召唤物；只有形如「Minions deal/have …」「光环/盟友 buff」「`MinionModifier`」的东西才会被显式注入召唤物的 `modDB`。
@@ -289,9 +291,9 @@ data.monsterLifeTable / monsterAllyLifeTable / monsterDamageTable / monsterAllyD
 
 ---
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
-对照 `pobr-core`（`config.rs::CalcConfig` 的 Actor 概念、`mod_db.rs` 聚合、`calc/env.rs::Env` 的 player/enemy `Actor`、`trace.rs`），实现召唤物域时：
+早期设计对照（原 `pobr-core`，现已拆分为 `pobr-calc` / `pobr-rules` / `pobr-build`；现行召唤生物实现见 [minions.md](../minions.md)）：
 
 1. **召唤物 = 第三个独立 Actor，持有独立 `ModList`/`ModDb`。**
    `Env` 当前持有 player/enemy 两个 `Actor`；召唤物需要 `env.minion: Option<Actor>`，有自己的 `modDB` 与 `output`。召唤物的 offence/defence **直接复用** `calc/offence.rs` / `calc/defence.rs`，把 Actor/ModDb 换成召唤物——**不要**为召唤物另写一套公式。这与 PoB2 的 `env.minion` 结构一一对应。

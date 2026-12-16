@@ -23,17 +23,17 @@
 - `base/monster_resistances.json` 连接 `MonsterVarieties → MonsterTypes → MonsterResistances`，取普通稀有度的 `Fire1/Cold1/Lightning1/Chaos1`，合并链接并保留负弱点，供召唤生物基础抗性使用。
 - `overlay/catalysts.json`、`base/unarmed_data.json` 与 `base/weapon_types.json` 由 `tools/pobr-pack` 直接从客户端事实生成：`catalysts` 连接 `AlternateQualityTypes`、`ModEffectStats`、`BaseItemTypes` 与 `Tags`（仅在 `rules/policies/catalysts.json` 保留历史 PoB XML 序号 1..13，并交叉校验 `ItemClass=Jewel` 的 Refined 催化剂）；`unarmed_data` 连接 `Characters` 与 `Metadata/Characters/Character.ot` 的 `unarmed_base_critical_strike_chance`（仅在 `rules/policies/unarmed-data.json` 保留历史 `Scion` 导入回退）；`weapon_types` 连接 `WeaponClasses`、`WieldableClasses` 与 `ItemClasses` 推导 `one_hand`（`!TwoWeaponSlots`）与 `melee`（`RangeMax < 120`），仅在 `rules/policies/weapon-types.json` 保留历史 keyspace 别名、武器组旗标与 `Thrusting One Hand Sword` 兼容项，均已退出 `rules/engine/` 冻结快照。
 - `overlay/item_granted_skills.json`、`boss_poise_thresholds.json` 和 `totem_varieties.json` 均由 `tools/pobr-pack` 直接从目标事实生成：其中 `overlay/item_granted_skills.json` 从 `ItemInherentSkills.NoReservation` 生成免保留基底，并经 `ModGrantedSkills` → `SkillGems` → `GemEffects` → `GrantedEffects` 解析策展传奇变体（仅在 `rules/policies/item-granted-skills.json` 保留客户端无表可查的传奇名/基底与旧导出别名），已退出 `rules/engine/` 0.5.5.5 冻结快照；Boss 选择仍是显式模型（[授予技能契约](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/docs/ordinary-item-grants.md)）。
-- `overlay/mod_scalability.json` 由 `tools/pobr-pack` 直接从 `Stats.IsScalable` 与 `stat_descriptions.csd` 投影生成（用于催化剂词条反推与 tier 展示），已退出 `compat_seed` 冻结透传。
-- `base/game_constants.json` 与 `base/character_constants.json` 由 `tools/pobr-pack` 直接从目标 `GameConstants`（36 项，含 5 项非伤害异常基础持续时间）与 `Metadata/Characters/Character.ot`（14 项）叠加 `rules/policies/runtime-constants.json` 中 PoBR 自有公式/引擎/怪物默认值组装生成，已完全退出 `compat_seed/manifest.json` 重放。
+- `overlay/base_item_overrides.json`（含全部 13 件护符 `charm_buff` 与基于 `ArmourTypes`/`ItemClasses` 策略的 `sub_type`/`socket_limit`）、`overlay/socketables.json`（`SoulCores`/`SoulCoreStats` + CSD）、`overlay/stat_descriptions.json`（global/passive/aura 三作用域 CSD）、`overlay/mod_scalability.json`（`Stats.IsScalable` + CSD）与 `base/jewel_tables.json`（4 张亲和表含 97 条预解析 `affinities`，以及 7 张永恒珠宝原始表）均已由 `tools/pobr-pack` 直接从目标客户端事实投影生成，退出 `compat_seed`；PoE2 触发规则 `crates/pobr-gamedata/src/domains/trigger_configs.rs` 已直接编译进引擎，原冻结 `overlay/trigger_configs.json` 亦已退出 `compat_seed`。
+- `base/game_constants.json` 与 `base/character_constants.json` 由 `tools/pobr-pack` 直接从目标 `GameConstants`（44 项，含 5 项非伤害异常基础持续时间）与 `Metadata/Characters/Character.ot`（14 项）叠加 `rules/policies/runtime-constants.json` 中 PoBR 自有公式/引擎/怪物默认值组装生成，已完全退出 `compat_seed/manifest.json` 重放。
 - `overlay/minions.json`（41 召唤物）、`overlay/spectres.json`（609 灵体）与 `overlay/granted_effect_minions.json`（全量目标 `GrantedEffects.IgnoreMinionTypes` + 40 条技能→召唤物链接）的数值、技能表、标签、抗性、保留、分类、武器与 `ignore_minion_types` 均由 `tools/pobr-pack` 直接从客户端 `facts` 投影生成，仅在 `rules/policies/actors-{minions,spectres,minion-links}.json` 保留策展成员名单、历史 `mod_list`、`spawn_location` 与技能链接，三者均已退出 `compat_seed` 重放。
 
 ### 冻结输入与退出顺序
 
-仍依赖 PoB2 或手工整理的输入只在这里维护一份清单。当前 v3 锁里，未迁出的 PoB2 兼容解释文件由固定 `compat_seed`（`handoff/rollback-0.5.5.4.2-20261101`）与 `rules/engine/`、`rules/common/` 提供；历史冻结队列记录在 RePoE 的
+仍依赖 PoB2 或手工整理的输入只在这里维护一份清单。当前 v3 锁里，`tools/pobr-pack` 仅从固定 `--compat-seed`（`handoff/rollback-0.5.5.4.2-20261101`）读取 **4 个文件**（`COMPAT_SEED_FROZEN` 原样拷贝 `generated/special_vendor.json` 与 `overlay/trade_catalog.json`，另加 `overlay/skill_stat_map.json` 与 `overlay/uniques.json` 作兼容底表）；其余冻结引擎预设与规则表已迁入本仓 `rules/engine/`（4 个文件）与 `rules/common/`。历史冻结队列记录在 RePoE 的
 [`release/0.5.5.8/frozen-inputs.json`](https://github.com/ackness/repoe/blob/master/release/0.5.5.8/frozen-inputs.json)，
 它按成员记录类别、字节与摘要、原因和退出方式；本表不复制摘要。
-表中标“冻结”的是该队列的全部成员，它们以固定字节随 `compat_seed` 或规则表进入快照，没有原生 facts producer 或缺固定输入。
-标“重放”的已有原生投影，但仍从固定的 `0.5.5.4.2` codec 或 prepared 政策重放 PoB2 解释，不在冻结队列中，退出同样按本表顺序。
+表中标“冻结”的是以固定字节随 `compat_seed` 或 `rules/` 进入快照的成员，没有原生 facts producer 或缺固定输入。
+标“重放／底表”的已有原生投影，但仍从固定 `compat_seed` 读取兼容底表，退出同样按本表顺序。
 
 **顺序按对计算结果的影响排，不按文件大小。** parser 规则与 config 语义归 PoBR；
 事实按可证客户端输入迁源，兼容成员按[已登记兼容来源](data-architecture.md#已登记兼容来源)维护。
@@ -42,19 +42,19 @@
 
 | 顺序 | 输入（现状） | 对计算的影响 | 归属与退出 |
 | --- | --- | --- | --- |
-| 1 | `overlay/mod_parser_rules.json`、`generated/special_vendor.json`（冻结） | 所有构筑的每一行词条 | PoBR：改为自有 Rust parser／special 规则；原版本层 15 条 `overlay/special_mods.json` 已并入 `rules/common/special_mods.json`，新的解析能力已只写进 Rust 规则 |
-| 2 | `overlay/skill_stat_map.json`（重放） | 所有技能的 stat→modifier 解释 | PoBR：并入 `crates/pobr-rules/src/rules/skill_stats.rs`（以游戏 stat id 为键，先于抽取映射查询） |
-| 3 | `overlay/config_options.json`（冻结） | 配置项对应的条件与数值；`if*`／`tooltip` 只决定界面可见性 | PoBR：改为自有 config 语义；项目自有的十份配置选项（`crates/pobr-gamedata/src/domains/config_options/`，含 `poe_1_0.json`）已编译进 `pobr-gamedata` |
-| 4 | `base/enemy_presets.json`（冻结，由 PoB2 常量迁移） | 敌人预设 | PoBR：移入自有模拟预设；数值部分可由 RePoE 从客户端常量生成（原 `base/base_player_mods.json` 无生产消费者已移除） |
-| 5 | `overlay-common/buff_definitions.json`、`overlay/curse_priority.json`（冻结） | 光环、buff 与诅咒的生效和选择 | PoBR：自有 Rust buff 规则，或由 RePoE 生成客户端 `BuffDefinitions` 事实；诅咒优先级同理 |
-| 6 | `overlay-common/high_precision_mods.json`（冻结） | 词条汇总数值精度 | PoBR 自有规则（原 `overlay/mod_scalability.json` 已由 `tools/pobr-pack` 改从客户端 `Stats.IsScalable` 与 `stat_descriptions.csd` 生成并退出 `compat_seed`） |
+| 1 | `rules/engine/overlay/mod_parser_rules.json`（本仓冻结）、`generated/special_vendor.json`（`compat_seed` 冻结） | 所有构筑的每一行词条 | PoBR：改为自有 Rust parser／special 规则；原版本层 15 条 `overlay/special_mods.json` 已并入 `rules/common/special_mods.json`，新的解析能力已只写进 Rust 规则 |
+| 2 | `overlay/skill_stat_map.json`（`compat_seed` 底表） | 所有技能的 stat→modifier 解释 | PoBR：并入 `crates/pobr-rules/src/rules/skill_stats.rs`（以游戏 stat id 为键，先于抽取映射查询） |
+| 3 | `rules/engine/overlay/config_options.json`（本仓冻结） | 配置项对应的条件与数值；`if*`／`tooltip` 只决定界面可见性 | PoBR：改为自有 config 语义；项目自有的十四份配置选项（`crates/pobr-gamedata/src/domains/config_options/`，含 `poe_1_0.json`）已编译进 `pobr-gamedata` |
+| 4 | `rules/engine/base/enemy_presets.json`（本仓冻结，由 PoB2 常量迁移） | 敌人预设 | PoBR：移入自有模拟预设；数值部分可由 RePoE 从客户端常量生成（原 `base/base_player_mods.json` 无生产消费者已移除） |
+| 5 | `rules/common/buff_definitions.json`、`rules/engine/overlay/curse_priority.json`（本仓冻结） | 光环、buff 与诅咒的生效和选择 | PoBR：自有 Rust buff 规则，或由 RePoE 生成客户端 `BuffDefinitions` 事实；诅咒优先级同理 |
+| 6 | `rules/common/high_precision_mods.json`（本仓冻结） | 词条汇总数值精度 | PoBR 自有规则（原 `overlay/mod_scalability.json` 已由 `tools/pobr-pack` 改从客户端 `Stats.IsScalable` 与 `stat_descriptions.csd` 生成并退出 `compat_seed`） |
 | 7 | `rules/policies/actors-{minions,spectres,minion-links}.json` 的策展成员、历史 `mod_list`、限制、灵体 `spawn_location` 与技能→召唤物链接（已退出 `compat_seed` 重放） | 召唤生物与灵体的选择 | PoBR／RePoE：数值、技能列表、分类、武器与全量 `ignore_minion_types` 均直接按 `facts` 投影，`overlay/{minions,spectres,granted_effect_minions}.json` 已完全停止读取 `compat_seed`；扩展新召唤物/灵体目录与替换历史 `mod_list` 仍需独立客户端或实测依据 |
-| 8 | `overlay/uniques.json`（兼容底表 + `facts` 查表投影） | 传奇的词缀归属、roll 与变体；导入的物品原文不经它 | `pobr-pack` 已直接从目标 `facts` + CSD 投影 3 件查表钻石珠宝（`From Nothing`、`Pale Sovereign's Demand`、`Prism of Belief`，含 `UniqueJewelLimits`、半径与全部变体）；其余 435 件仍保留 `compat_seed` 兼容底表，剩余 10 件缺失 1.0/深渊传奇因客户端无服务端 `Unique -> Base/Mods/Rolls` 装配表，需上游官方 Trade API 快照与独立策展 |
-| 9 | `overlay/trade_catalog.json`（冻结） | 无：只用于交易与打造界面 | RePoE／`pobr-pack`：从客户端 Mods／BaseItemTypes 与 crafting 事实生成（原 `overlay/trade_stat_map.json` 无生产消费者已移除） |
+| 8 | `overlay/uniques.json`（`compat_seed` 兼容底表 + `facts` 查表投影） | 传奇的词缀归属、roll 与变体；导入的物品原文不经它 | `pobr-pack` 已直接从目标 `facts` + CSD 投影 3 件查表钻石珠宝（`From Nothing`、`Pale Sovereign's Demand`、`Prism of Belief`，含 `UniqueJewelLimits`、半径与全部变体）；其余 435 件仍保留 `compat_seed` 兼容底表，剩余 10 件缺失 1.0/深渊传奇因客户端无服务端 `Unique -> Base/Mods/Rolls` 装配表，需上游官方 Trade API 快照与独立策展 |
+| 9 | `overlay/trade_catalog.json`（`compat_seed` 冻结） | 无：只用于交易与打造界面 | RePoE／`pobr-pack`：从客户端 Mods／BaseItemTypes 与 crafting 事实生成（原 `overlay/trade_stat_map.json` 无生产消费者已移除） |
 
 不在清单里的输入：`data/overlay-common/local_mods.json` 与 `special_mods.json` 是 PoBR 入库的自有规则（v3 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，并与 `rules/common/` 同名文件保持逐字节一致），
-包含项目维护的兼容规则及独立游戏规则，不能统称为 PoB2 语义；`overlay/stat_id_map.json` 是从描述与现有 parser 派生的本地维护资料，
-不是生产中的 stat 注入通道或已验证的游戏语义。符文与描述已有客户端事实／CSD 投影，未完整表示的整项回退与 scoped 解释的现状见[数据现状](data-status.md#领域现状)（计数在其链接的 RePoE 文档），
+包含项目维护的兼容规则及独立游戏规则，不能统称为 PoB2 语义；历史 v2 中的 `overlay/stat_id_map.json` 是从描述与现有 parser 派生的本地维护资料，
+不是生产中的 stat 注入通道或已验证的游戏语义。符文与描述已全部由 `tools/pobr-pack` 从客户端事实／CSD 投影，极少数无 CSD 伴生 stat 或诊断限制见[数据现状](data-status.md#领域现状)，
 领域退出条件见[数据架构](data-architecture.md#8-质量目标与领域退出条件)。
 
 `buff_definitions` 的 `vendor_ref` 记录的 15 个 PoB2 行段在当前参考中逐字节相同，但 RePoE 的[固定来源对账](https://github.com/ackness/repoe/blob/db7f3d5d129d82e5788990658795d5a4ad15a4df/RePoE/docs/buff_source_reconciliation.md)
@@ -70,7 +70,7 @@ PoBR 不从 vendor 生成或刷新上述文件，修改属于 owner 仓库；缺
 
 ### 首领累积门槛
 
-首领 poise 使用当前游戏表，不用 vendor 预设。0.5.5.4.2 的 Xesht（`MonsterVarieties` 行 1946）`PoiseThreshold = 1700`，即 17 倍；钉定 PoB2 的 838% MORE 是 9.38 倍。版本层 `overlay/boss_poise_thresholds.json` 保留行与导出 hash。地图首领众数 313 与旧 213% MORE 一致。worked Shaman Spark `5dcf9ecdd375` 的 `HeavyStunBuildupAvg` 为 3.627930% 对 6.578395%，主比例为 `17/9.38 = 1.812367`，余下命中／取整差约 0.05%。Pinnacle/Uber 都用代表性的 Xesht，当前导出无独立 Uber variety；不能说所有首领都相同。该门槛也影响 Freeze/Electrocute，且与独特稀有度 6 倍分开。
+首领 poise 使用当前游戏表，不用 vendor 预设（由 `tools/pobr-pack` 按 `rules/policies/boss-poise.json` 动态读取并生成 `overlay/boss_poise_thresholds.json`）。以历史 0.5.5.4.2 的 Xesht（`MonsterVarieties` 行 1946）为例，`PoiseThreshold = 1700`，即 17 倍；钉定 PoB2 的 838% MORE 是 9.38 倍。地图首领众数 313 与旧 213% MORE 一致。worked Shaman Spark `5dcf9ecdd375` 的 `HeavyStunBuildupAvg` 为 3.627930% 对 6.578395%，主比例为 `17/9.38 = 1.812367`，余下命中／取整差约 0.05%。Pinnacle/Uber 都用代表性的 Xesht，当前导出无独立 Uber variety；不能说所有首领都相同。该门槛也影响 Freeze/Electrocute，且与独特稀有度 6 倍分开。
 
 ### 偷取
 
@@ -228,7 +228,7 @@ Cast on Critical 里的法术，PoBR 按宝石触发它的频率计算 DPS 和�
 
 - 上限来自 meta 宝石支援部分的 `generic_ongoing_trigger_1_maximum_energy_per_Xms_total_cast_time = 10`，即每 0.1 秒基础施法时间需要 10 点。技能自带的 `total_cast_time_+_ms` 按游戏术语表 Energy 条目计两倍，Comet 的原值为 300。
 - 每次暴击获得的能量 = `cast_on_crit_gain_X_centienergy_per_monster_power_on_crit = 100`（每点敌人 Power 1 点）× 敌人 Power × 暴击伤害占敌人异常阈值的比例 × 能量获取修正。独特怪 Power 为 20；修正来自 `energy_generated_+%`（“Meta Skills gain #% increased Energy”）。
-- 被触发的技能不产生能量。计算从角色自己使用的其他伤害技能中，取填满最快的一个作为来源；没有来源时法术保留自身速率，并报告缺少来源。
+- 被触发的技能不产生能量。计算从角色自己使用的其他伤害技能中，取填满最快的一个作为来源；没有来源时触发率与 DPS 为 **0**（保留单次命中伤害），并报告 `missing_source`。
 
 触发频率 = 来源技能每秒暴击次数 ÷ ⌈上限 ÷ 每次暴击能量⌉。**没有游戏内实测**，以下是假设：比例按“减免前暴击伤害 ÷ 阈值”线性计算且不封顶（玩家测得的公式，游戏未公布）；每次暴击取平均暴击伤害；每次使用按命中一次算；首领的异常阈值只按等级取表（游戏 stat 表里有 `ailment_threshold_pluspercent_final_for_map_boss`，取值不在当前数据里）；获得能量时视为“近期造成过暴击”。
 
@@ -244,7 +244,7 @@ Spellslinger 与 Elemental Invocation 的 500 储能和每轮法术消耗分开�
 
 ### Energy 外部事件输入
 
-Energy 的外部事件输入由 `config_resolve::resolve_config` 读取：`energyIncomingHitRate` 是可格挡来袭命中／秒，乘有效格挡率；未填才回退到显式 `enemySpeed` 的 1000／毫秒，显式 0 优先且表示零事件，`enemySpeed = 0` 同理。该回退把一次敌人动作当作一次可格挡命中，不另算敌人命中或玩家闪避。`energyMinionDeathsPerSecond` 只计被击杀，不模拟到期、生命或死亡；`energyMinionPower` 默认 1。`energyDodgeRollsPerSecond` 是每秒闪避翻滚次数，每次翻滚按当前 `DodgeRollDistance` 计算获得能量；带有 `CannotDodgeRoll`（如 Unwavering Stance）时视为缺少闪避翻滚来源。外部速率缺失或缺少格挡／闪避翻滚等必要机制时保留法术自身频率；显式零事件停止触发。`energyInvocationUsesPerSecond` 未填时假设有能量即使用，受冷却和服务器 tick 限制；显式 0 即使无来源也停止使用。Invocation 保留余能，按平均返还消耗及 ⌊容量／整轮消耗⌋ × 使用频率限制吞吐；不分别排程 payload，不模拟整轮超容量时的部分触发。上述外部速率和 Invocation 使用模型**没有游戏内实测**。
+Energy 的外部事件输入由 `config_resolve::resolve_config` 读取：`energyIncomingHitRate` 是可格挡来袭命中／秒，乘有效格挡率；未填才回退到显式 `enemySpeed` 的 1000／毫秒，显式 0 优先且表示零事件，`enemySpeed = 0` 同理。该回退把一次敌人动作当作一次可格挡命中，不另算敌人命中或玩家闪避。`energyMinionDeathsPerSecond` 只计被击杀，不模拟到期、生命或死亡；`energyMinionPower` 默认 1。`energyDodgeRollsPerSecond` 是每秒闪避翻滚次数，每次翻滚按当前 `DodgeRollDistance` 计算获得能量；带有 `CannotDodgeRoll`（如 Unwavering Stance）时视为缺少闪避翻滚来源。外部速率缺失或缺少格挡／闪避翻滚等必要机制时，触发率与 DPS 为 **0**（保留单次命中伤害，并输出稳定的 `missing_source`）；显式零事件同样停止触发。`energyInvocationUsesPerSecond` 未填时假设有能量即使用，受冷却和服务器 tick 限制；显式 0 即使无来源也停止使用。Invocation 保留余能，按平均返还消耗及 ⌊容量／整轮消耗⌋ × 使用频率限制吞吐；不分别排程 payload，不模拟整轮超容量时的部分触发。上述外部速率和 Invocation 使用模型**没有游戏内实测**。
 
 ### Energy 来源近似
 
@@ -252,7 +252,7 @@ Energy 的来源近似是按基础频率预选最多六个玩家自用、非触�
 
 ### Energy 输出
 
-CLI/WASM 的 `energy_trigger` 给出储能、每轮消耗、来源、事件率、每事件 Energy、返还和频率上限。七族缺来源时带 `at_own_rate: true`、`source: null` 与稳定的 `missing_source`，命中与持续伤害保留自身速率；`SkillTriggerRate` / `TriggerRateCap` 的明细给出自身速率与补充输入提示，原始触发率字段仍为未解出的 0。有来源时 CoC 的 `TriggerRateCap` 是来源暴击事件率。`ActionRate` / `TotalDPS` 的派生公式包含 Energy 调整，Full DPS 使用调整后的输出；CLI 保留 `energy_per_critical_hit` 兼容字段。配置项由 PoBR 自有的 `crates/pobr-gamedata/src/domains/config_options/energy_config_options.json` 提供，加载时（`pobr-gamedata` 的 `config_options()`）按 `var` 覆盖目录中的同名项，按稳定 meta id 的 `if_skill` 筛选。
+CLI/WASM 的 `energy_trigger` 给出储能、每轮消耗、来源、事件率、每事件 Energy、返还和频率上限。七族缺来源时触发率与 DPS 均归零（保留单次命中伤害），带 `at_own_rate: false`、`source: null` 与稳定的 `missing_source`；`SkillTriggerRate` / `TriggerRateCap` 的明细给出 `0 * EnergyEventRate` 与补充输入提示（仅参考口径通过 `on_reference_basis()` 借 `reference.at_own_rate_of_use` 回退自身速率以对照 PoB2）。有来源时 CoC 的 `TriggerRateCap` 是来源暴击事件率。`ActionRate` / `TotalDPS` 的派生公式包含 Energy 调整，Full DPS 使用调整后的输出；CLI 保留 `energy_per_critical_hit` 兼容字段。配置项由 PoBR 自有的 `crates/pobr-gamedata/src/domains/config_options/energy_config_options.json` 提供，加载时（`pobr-gamedata` 的 `config_options()`）按 `var` 覆盖目录中的同名项，五项外部事件输入按稳定 meta id 的 `if_skill` 筛选。
 
 ### 图腾数量与层数
 

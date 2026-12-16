@@ -51,7 +51,7 @@ Time-Lost（失落）范围词缀搜索不等于 Timeless 种子搜索，不能�
 恢复等小数词缀复用 `high_precision_mods.json`，伤害区间的两端都参与缩放。
 新机制仍需有实际读取它的计算逻辑与验证；能解析不代表有数值效果。
 
-`overlay/passive_jewels.json` 由 `tools/pobr-pack` 直接从目标客户端 `PassiveSkills`、`Characters`、`AlternateTreeVersions`、`AlternatePassiveSkills`、`AlternatePassiveAdditions`、`PassiveJewelRadii`、`Stats` 与天赋树 CSD 投影生成（常青策略位于 `rules/policies/passive-jewels.json`）。职业起点以稳定 ID 匹配所选树，环带选择、
+`overlay/passive_jewels.json` 由 `tools/pobr-pack` 直接从目标客户端 `PassiveSkills`、`Characters`、`AlternateTreeVersions`、`AlternatePassiveSkills`、`AlternatePassiveAdditions`、`PassiveJewelRadii`、`Stats` 与天赋树 CSD 投影生成（常青策略位于 `rules/policies/passive-jewels.json`）。`base/jewel_tables.json` 另提供预解析的 97 条亲和目录（`affinities`，供 `Pale Sovereign's Demand` 由 `calc_orchestrator/affinity.rs` 计算）及 7 张永恒珠宝原始表；3 件查表钻石传奇（`From Nothing`、`Pale Sovereign's Demand`、`Prism of Belief`）在 `overlay/uniques.json` 中由 `tools/pobr-pack` 直接从目标 `facts` 投影。职业起点以稳定 ID 匹配所选树，环带选择、
 征服者、基石名称和词条都来自数据，不能在代码中沿用旧常数。
 旧包缺少此文件仍可加载；新增的独立分配和征服功能保持禁用，原有半径词条授予不受影响。
 没有环带选择数据时不会猜测有歧义的 Variable 半径。
@@ -69,12 +69,14 @@ Time-Lost（失落）范围词缀搜索不等于 Timeless 种子搜索，不能�
 | --- | --- | --- |
 | Against the Darkness / 失落 grant | 向半径内对应类型天赋添加词缀 | 导入后按分配节点展开，包括小型效果、半径升级及重叠效果处理。失落搜索只取普通生成词缀池，尚无该传奇的独立专属词缀搜索 |
 | Voices | 额外 Sinister 插槽 | 按所选树稳定 ID 和分配数量启用，不使用固定版本数字节点数组；导入与手动编辑共用路径 |
-| The Adorned | 腐化魔法珠宝效果提高 | 已有计算；Crystalline Phylactery 不受其放大；其他特殊插槽资格仍需分别核对，不能由普通搜索测试推导完全支持 |
+| The Adorned | 腐化魔法或腐化稀有珠宝效果提高 | 已有计算（同时支持腐化魔法与腐化稀有变体）；Crystalline Phylactery 不受其放大；其他特殊插槽资格仍需分别核对，不能由普通搜索测试推导完全支持 |
 | Grand Spectrum | 按同名已镶嵌珠宝数缩放 | 不属于天赋点替换；已有计数／词条路径，并读取隐式、显式及附魔中的识别行 |
 | Controlled Metamorphosis | 可变环带内允许断开分配 | 已接入环带边界、单点分配、路径限制、回收及自动规划 |
-| Split Personality / From Nothing | 从其他职业起点或指定核心周围分配 | 已接入额外起点／核心半径分配，随提供珠宝启用或撤销 |
-| Heroic Tragedy | 征服、核心替换、种子相关节点变换 | 三种固定基石已参与计算，包含移除属性固有收益；种子相关普通／显著节点保留未支持诊断 |
-| Undying Hate | 深渊核心替换、Tribute、种子相关变换 | 已替换固定核心、普通点和属性点附加 Tribute；核心的复杂效果仍按现有计算支持范围处理，未解析词条明确诊断；显著节点种子结果不可用 |
+| Split Personality / From Nothing | 从其他职业起点或指定核心周围分配 | 已接入额外起点／核心半径分配（`From Nothing` 变体由 `pobr-pack` 从目标 `facts` 投影），随提供珠宝启用或撤销 |
+| Pale Sovereign's Demand | 按亲和词条与周围节点计算亲和加成 | 已由 `tools/pobr-pack` 从目标 `facts` 投影全部变体与 `base/jewel_tables.json` 的 97 条亲和目录，引擎 `calc_orchestrator/affinity.rs` 完整参与计算 |
+| Prism of Belief | 为指定主动技能提供额外宝石等级 | 已由 `tools/pobr-pack` 直接从目标 `facts`（`SkillGemsForUniqueStat`）投影全部变体，并走既有宝石等级加成通道 |
+| Heroic Tragedy | 征服、核心替换、种子相关显著节点变换（普通小点不变） | 三种固定基石已参与计算，包含移除属性固有收益；普通小天赋不被替换（`replaces_small_normal = false`，不产生未支持诊断）；被征服显著天赋已支持玩家通过 `timeless_choices`（`<Socket pobrTimeless="…"/>`）手动选择实测结果，仅未选的显著节点进入 `unresolved` 诊断 |
+| Undying Hate | 深渊核心替换、Tribute、种子相关变换 | 已替换固定核心、普通点和属性点附加 Tribute；核心的复杂效果仍按现有计算支持范围处理，未解析词条明确诊断；被征服显著天赋同样支持通过 `timeless_choices` 手动选择实测结果，仅未选的显著节点进入 `unresolved` 诊断 |
 
 [PassiveSpec.lua](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/ce566eac45ea8a86477f513c7ee65a1ebe60014e/src/Classes/PassiveSpec.lua)
 包含征服、部分核心/深渊节点替换及手动覆盖逻辑，但显著节点种子表相关分支仍注释为待获得数据。
@@ -84,7 +86,7 @@ PoB2 的固定数据写明 Circular Teachings 移除敏捷的固有收益，但�
 尚未识别其单独词条。PoBR 通过 `NoDexBonusToAccuracy` 规则和属性计算，按该词条
 语义移除敏捷命中收益；这项修复不宣称与该版本 PoB2 的遗漏行为数值一致。
 
-缺失种子结果的节点不能被自动规划新增或退点；已导入构筑会保留诊断，不把原始天赋
+尚未经 `timeless_choices` 手动选定实测结果的被征服显著节点（`unresolved`）不能被自动规划新增或退点；已导入构筑会保留诊断，不把原始天赋
 数值当作已验证的完整种子结果。多个受数量限制的传奇珠宝同时装备的合法性检查尚未
 覆盖，已有测试使用合法单件配置。
 

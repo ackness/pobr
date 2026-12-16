@@ -123,7 +123,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | `crates/pobr-calc` | 纯数学计算内核：`model/`、`aggregate/`（`ModDb`）、`calc/`、`attribute/`（`TraceGraph`）；只依赖 `pobr-data` 与 `thiserror`，不做文本解析或 I/O |
 | `crates/pobr-rules` | 词条文本解析（`parse/`）、规则与统一 `HandlerRegistry`（`rules/`、`handlers/`）、来源接入（`ingest/`）、技能环境（`skill_env/`）与带规则会话（`session`）；不做 I/O |
 | `crates/pobr-gamedata` | 运行时数据加载器；计算所需游戏数据的文件 I/O 集中在此：`GameData::new(version_dir)` 按域懒加载，WASM 用 `GameData::from_memory` |
-| `crates/pobr-i18n` | 与语言无关的游戏文本引擎：`LocalePack` 读入一种语言的翻译库语言包（调用方传入内容，不做 I/O），回退链由语言包 `_meta.json` 的 `fallback` 声明；`lines::LineParser`（目标语言词条行 → 英文规范行）与 `LineRenderer`（英文 → 目标语言显示）按语言包模板匹配，是否为目标语言也由模板与名词判断；只依赖 `pobr-data` |
+| `crates/pobr-i18n` | 与语言无关的游戏文本引擎：`LocalePack` 读入一种语言的翻译库语言包（调用方传入内容，不做 I/O），回退链由语言包 `_meta.json` 的 `fallback` 声明；`lines::LineParser`（目标语言词条行 → 英文规范行）与 `LineRenderer`（英文 → 目标语言显示）按语言包模板匹配，是否为目标语言也由模板与名词判断；只依赖 `pobr-data`、`serde` 与 `serde_json` |
 | `crates/pobr-tree` | 天赋树拓扑、已分配节点的词条收集、范围珠宝、加点编辑（`allocation::AllocationTree::edit`） |
 | `crates/pobr-build` | Build 状态、PoB 构筑码编解码与 XML 读写（`xml_build` / `xml_write`）、游戏 Planner `.build` 导入导出（`planner_file`）、导入识别、计算编排、`BuildSession` 增量编辑、共享 JSON API、展示目录与明细（`display/`）、诊断和构筑对比；`locale` 为 CLI 严格加载语言链，为 WASM 按快照惰性加载并缓存，两端复用语言表读取和回退规则 |
 | `crates/pobr-item` | `ParsedItem` 共享物品原文分段；编辑视图（`ItemDraft`）保留注解与未选变体，计算视图解析已选词条与局部属性。`pobr-rules` 负责词条规则映射与来源接入，`pobr-calc` 负责汇总与计算 |
@@ -135,7 +135,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 依赖方向：`pobr-data` 在最底层；`pobr-build` 组合计算、物品、树与数据加载；应用层使用它们。生产计算核心不读文件；测试辅助（`pobr-rules` 的 `test-rules`、`pobr-gamedata` 的 `test-pins`、`pobr-data` 的 `test-fixtures`）在 feature 后面，只由 dev-dependencies 启用。
 
-其他目录：`web/`（React / TypeScript / Vite；`web/src/api/` 定义 JSON 边界并默认在 module Worker 中运行 WASM，`web/public/` 是静态资源、同步数据与 Pages Worker，另有 `web/e2e/` 与 `web/worker-tests/`）、`rules/`（常青领域策略、引擎预设与四份共享覆盖表）、`data/`（Git 只跟踪 `CURRENT` 与两份自有规则；版本目录与其余两份共享文件按 `pipeline/data.lock.json` 临时准备）、`pipeline/`（固定输入声明、导入、组包、候选与诊断）、`examples/`（回归与参考语料）、`devs/`（开发脚本、CI 基线与 fixtures；差异登记在 `devs/scripts/known-differences.json`）、`docs/mechanics/reference/`（被代码引用的早期机制研究）。当前行为契约集中在 `docs/`。
+其他目录：`web/`（React / TypeScript / Vite；`web/src/api/` 定义 JSON 边界并默认在 module Worker 中运行 WASM，`web/public/` 是静态资源、同步数据与 Pages Worker，另有 `web/e2e/` 与 `web/worker-tests/`）、`rules/`（常青领域策略、引擎预设与四份共享覆盖表）、`data/`（Git 只跟踪 `CURRENT` 与两份自有规则；版本目录按 `pipeline/data.lock.json` 临时准备，其余两份共享文件由 `data:prepare` 从 `rules/common/` 安装）、`pipeline/`（固定输入声明、导入、组包、候选与诊断）、`examples/`（回归与参考语料）、`devs/`（开发脚本、CI 基线与 fixtures；差异登记在 `devs/scripts/known-differences.json`）、`docs/mechanics/reference/`（被代码引用的早期机制研究）。当前行为契约集中在 `docs/`。
 
 **数据管线**：游戏事实与语言包只来自 RePoE（`facts/<patch>-<n>`）与翻译库（`locale/<patch>-<n>`）的不可变 Release，按唯一数据锁 `pipeline/data.lock.json`（`pobr-data-lock/v3`）由 `mise run data:prepare`（内部调用 `tools/pobr-pack` 与 `rules/`，来源缺失或输入 pin 不符即失败，并写出受 `lock_sha256` 与 `compiler_inputs_sha256` 保护的 `generated/prepared-receipt.json`）编译出 schema 3 运行包与精简发行包，经 `pobr-gamedata` 进入计算；计算所需的游戏文件访问集中在 `pobr-gamedata`。完整数据不进 PoBR Git，`mise run data:check` 离线确认 `data/` 只跟踪自有文件并与 `rules/common/` 同步。缺原始游戏事实或缺翻译在 owner 仓库修复并发布，不在 PoBR 内补；PoB2 vendor 只作测试参考，PoBR 不从 vendor Lua 或本地原表再生数据。设计见[数据架构](data-architecture.md)，现状见[数据现状](data-status.md)，命令见[数据管线](../pipeline/README.md)，换数据与发版步骤见 [RELEASING.md](../RELEASING.md)。
 
@@ -163,7 +163,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | `aggregate/` | `ModDb`：sum / more / flag / override / list 与带 trace 的查询 |
 | `calc/` | `CalculationSession` / `Env` 与 offence、defence、ailment、buff、EHP、恢复等阶段；`perform.rs` 执行各阶段 |
 | `attribute/` | TraceGraph 与 direct / marginal / interaction 归因 |
-| `pobr-build::display` | 可展示字段目录（`catalog.rs`）、单位、PoB key、面板视图与明细来源（`SessionDetailExt`） |
+| `pobr-build::display` | 可展示字段目录（`catalog.rs`）、单位、面板视图与明细来源（`SessionDetailExt`）；PoB2 键名映射位于 `tools/pobr-parity/src/pob_keys.rs` |
 
 数据流：数据 / 文本 → 解析与规则映射 → 来源接入 → ModDb → calc → OutputTable / Breakdown / Trace / Attribution。各 crate 的公共导出以自身 `src/lib.rs` 为准。
 
@@ -189,7 +189,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 - 技能 stat 的含义写进 `crates/pobr-rules/src/rules/skill_stats.rs`：以游戏 stat id 为键，用引擎自己的 modifier 表达。这张表先于随 owner 包导入、由 PoB2 转换的 `skill_stat_map.json` 查询；抽取映射拒绝或缺失的 stat（`mise run diagnose` 第 4 节）优先在这里补，不扩充按 PoB2 名称写的白名单。
 - 不新增“因为 vendor `X.lua:行号` 这样写”式的注释：行号随 vendor 升级失效，也说明不了游戏规则。改到旧代码时顺手换成规则本身的描述。
 - 结果不同时，先按游戏词条和数据判断谁对，不默认 PoB2 正确。PoBR 自有的词条规则声明 `exporter: "absent"`（导出工具没有实现）或 `"differs"`（口径不同），并填 `game_source`；absent 规则在参考口径下自动排除。确认的有意差异写进 [pob2-differences.md](pob2-differences.md)，逐行登记到 `devs/scripts/known-differences.json`。
-- 普通技能、树、基底、符文、actor 与描述已逐批由目标事实接回原消费者；parser、config、special、部分 stat-map／关系、传奇与兼容字段仍保留固定 PoB2／社区解释。按字段区分自主事实、策展与历史 codec，不把整个已迁域重新归为 PoB2 导出依赖。现存依赖和退出顺序见 [pob2-differences.md](pob2-differences.md#数据来源现状与退出顺序)；自有规则仍以游戏依据和实际输出需求实现。
+- 普通技能、树、基底、符文、actor 与描述已逐批由目标事实接回原消费者；parser、config 与敌人／诅咒预设已迁入本仓 `rules/engine/`，`--compat-seed` 仅余 4 份 PoB2 兼容文件（原样拷贝的 `generated/special_vendor.json`、`overlay/trade_catalog.json`，以及作为底表的 `overlay/skill_stat_map.json`、`overlay/uniques.json`）。按字段区分自主事实、策展与历史 codec，不把整个已迁域重新归为 PoB2 导出依赖。现存依赖和退出顺序见 [pob2-differences.md](pob2-differences.md#数据来源现状与退出顺序)；自有规则仍以游戏依据和实际输出需求实现。
 
 `vendor/PathOfBuilding-PoE2/` 是固定 commit 的完整检出（gitignore；`mise run vendor` 按 `devs/reference-sources.json` 的独立参考 pin 克隆，`mise run vendor:lua "<pattern>"` 搜索）。核对公式时读本地 Lua，不去网上找。生产数据的来源与参考测试版本分别维护，见[数据管线](../pipeline/README.md)。
 
@@ -210,7 +210,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 - `new content unsupported`（新内容不支持）：进入覆盖率报告并开后续任务；
 - `unexplained`（说不清）：开 issue 调查，不阻塞数据合并。
 
-`snapshot:report` 与 `data:migrate` 只生成待填写的归因栏，不自动推断原因（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时可附带按事实差异分组的候选摘要，证据不足的行保持待归因）。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的配置相关性清单、覆盖率基线和有变化的 L2 快照算数据轴。
+`snapshot:report` 与 `data:migrate` 只生成待填写的归因栏，不自动推断原因（直接运行 `snapshot:report` 时提供 `POBR_SNAPSHOT_BASELINE_DATA` 可附带按事实差异分组的候选摘要，证据不足的行保持待归因）。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的配置相关性清单和有变化的 L2 快照算数据轴。
 
 L2 的 [examples/output-snapshot.json](../examples/output-snapshot.json) 记录 `runtime_identity`、`engine_version` 和当前构筑目录的原生数值，按构筑路径和指标名比较。更换样本时先在旧引擎与新引擎上分别测量同一批当前样本，区分样本变更与算法变化。
 

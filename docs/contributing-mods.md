@@ -23,7 +23,7 @@ PoBR 把 `35% increased Fire Damage` 这样的文本解析成 `Modifier`，再�
 
 两层都读不懂的行记为 `ParseStatus::Unsupported`，保留在诊断和覆盖率报告中，
 不会因此崩溃。`pobr-build::build_data` 加载规则，再由
-`CompiledParserRules::compile_with_special` 编译。特殊模板在使用前就拒绝未知字段、
+`CompiledParserRules::compile_for_tables_with_vendor` 编译。特殊模板在使用前就拒绝未知字段、
 非法运算和不支持的作用域。协调者在规则整批集成时用第 7 节的 `--check`
 校验最终规则和通用解析器格式，不要求每个 worker 单独编译执行。
 
@@ -48,7 +48,7 @@ PoBR 把 `35% increased Fire Damage` 这样的文本解析成 `Modifier`，再�
    相同 `id` 会整条替换共享条目，并保留原位置；新 `id` 追加到末尾。
    这里不做字段级递归合并。
 
-版本目录随 RePoE owner 包导入，修改其中的文件属于 owner 仓库；PoBR 的修正放在共享文件。
+版本目录 `data/<version>/` 由 `tools/pobr-pack` 结合锁定的 `facts`、`rules/` 与 `compat_seed` 在本地编译生成，不提交到 Git；请勿直接编辑 `data/<version>/`，PoBR 的跨版本修正放在 `rules/common/` 与 `data/overlay-common/`。
 设计背景见[版本升级记录的 P1-3](version-bump-architecture.md#p1-3-version-independent-curated-overlay-dataoverlay-common)。
 
 共享目录还包含 `buff_definitions.json`、`high_precision_mods.json` 和 `local_mods.json` 等人工数据。
@@ -68,9 +68,10 @@ patch 先覆盖版本文件，之后才合并共享层与版本层；共享文�
 
 ## 3. 阅读通用语法 `mod_parser_rules.json`
 
-**不要为新增词条修改这个文件。** 它是 owner 包中的固定字节，manifest 记录其 SHA-256，
-本地修改会使数据校验失败。`_meta.generator` 与 `_meta.regen_command` 记录的是历史抽取命令，
-PoBR 不提供该命令。新词条写进 `special_mods.json`（第 4 节）；通用语法本身的变化属于 owner 仓库。
+**不要为新增词条修改这个文件。** 在 v3 路径中，它的源文件已迁入本仓 `rules/engine/overlay/mod_parser_rules.json`，
+由 `tools/pobr-pack` 编译进 `data/<version>/overlay/mod_parser_rules.json` 并在 manifest 记录 SHA-256；直接改动已准备的版本目录会使数据校验失败。
+`_meta.generator` 与 `_meta.regen_command` 记录的是历史抽取命令，PoBR 不提供该命令。
+新词条写进 `rules/common/special_mods.json`（第 4 节）；通用语法仅作为冻结兼容层维护，不作常规扩充。
 本节用于查明已有文本为什么这样解析。
 
 顶层字段都是行数组；其中的 `pattern` 使用 **Lua pattern**，例如 `(%d+)`、`%%`。
@@ -290,7 +291,7 @@ mise exec -- cargo run -p pobr-parity -- mod-audit --data "data/$(cat data/CURRE
 ```
 
 它检查通用解析器格式与编译，以及 common、版本、patch、derived、vendor 合并后的特殊规则。
-`special_vendor.json` 随 owner 包导入，必须存在；缺失时重新运行 `mise run data:prepare`，不能跳过。
+`special_vendor.json` 由 `tools/pobr-pack` 从固定 `compat_seed`（`COMPAT_SEED_FROZEN`）导入，必须存在；缺失时重新运行 `mise run data:prepare`，不能跳过。
 人工规则之后依次追加 derived 和 vendor 规则，这两层的重复 id 是错误。
 原始文件或 patch 内重复 id 也会失败。删除版本覆盖后，共享条目会重新生效，
 所以必须检查整个有效快照。
@@ -350,7 +351,7 @@ mise exec -- cargo test -p pobr-parity --test real_data
 
 只有名称新增读取方或读取逻辑改变时，才补引擎用例，见
 [添加一行词条](recipes.md#add-one-game-line-item-passive-jewel-flaskcharm-text)。
-`parity_no_regression`、`reference_report` 由远端完整 CI 统一验证；本地
+`output_snapshot_matches`（L2）与 `reference_agreement_does_not_regress`（L3，`tools/pobr-parity/tests/parity/reference_report.rs`）由远端完整 CI 统一验证；本地
 `mise run gate` 是需要额外分析时的选项，不逐条重复。
 
 ### 第四步：提交 PR

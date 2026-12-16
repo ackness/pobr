@@ -35,4 +35,5 @@ README 中的图片链接到在线应用。需要设置 GitHub 社交预览时�
 | 文件 | 用途 |
 | --- | --- |
 | [jewel-ring-v0.0.26.png](jewel-ring-v0.0.26.png) | [珠宝搜索](../jewel-search.md) 配图，界面版本 v0.0.26 |
+| [affix-editor-fields.webp](affix-editor-fields.webp)、[affix-editor-source.webp](affix-editor-source.webp) | [Web 契约](../web-contracts.md) 配图，装备词缀编辑器字段模式与原文模式 |
 | [ignite-single.png](ignite-single.png)、[ignite-sustained.png](ignite-sustained.png) | [点燃明细对照](../mechanics/snapshots.md)，本地 1.0.0.2.5 数据包，使用合成的 20 级火球示例 |

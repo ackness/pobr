@@ -36,7 +36,7 @@ Crimson Assault 先把流血基础持续时间改为 1 秒，再应用持续时�
 
 ## 冰缓、感电与冻结
 
-有效模式明确选择敌人感电、且没有幅度来源时，采用游戏默认 20% 承伤增加，再按角色与目标的幅度修正缩放，例如 Power Conduction 的 25% increased 得到 25%。这是由角色施加的选定快照；外部感电应提供最终幅度。已有 `ShockVal`（包括原生零值）、`ShockBase`／`ShockOverride`／`ShockMinimum` 时不补默认值。敌人感电使用 `EnemyShocked`，不激活玩家自身 `Shocked` 的词条；近期事件、几率和层数不自动声明目标已感电。来源为游戏 `non_damaging_ailments.Shock.default` 和 [Shock 关键词](https://poe2db.tw/us/Keywords)。
+有效模式明确选择敌人感电、且没有幅度来源时，采用游戏默认 20% 承伤增加，再按角色与目标的幅度修正缩放，例如 Power Conduction 的 25% increased 得到 25%。这是由角色施加的选定快照；外部感电应提供最终幅度。已有 `ShockVal`（包括原生零值）、`ShockBase`／`ShockOverride`／`ShockMinimum` 时不补默认值。敌人感电使用 `EnemyShocked`，不激活玩家自身 `Shocked` 的词条；近期事件、几率和层数不自动声明目标已感电。来源为 `base/game_constants.json`（`GameConstants` 非伤害异常常量）和 [Shock 关键词](https://poe2db.tw/us/Keywords)。
 
 `ShockDuration`、`ChillDuration` 对非玩家目标取 8 秒基础时间（`GameMechanicsConstantsDef::shock_base_duration` / `chill_base_duration`），`FreezeDuration` 取 4 秒（`freeze_base_duration`）。依据是[游戏关键词](https://poe2db.tw/us/Keywords)。统一公式在 `calc::ailment::ailment_duration_terms`：基础时间 × (1 + 持续时间 INC / 100) × MORE × 敌人减益持续倍率。
 
@@ -112,12 +112,12 @@ poise 计算读取 `GameConstants.HeavyStunDamageScale = 58 / 100 = 0.58`、对�
 
 ## 1.0 敌方减益与旧版兼容
 
-以下 1.0 规则最初依据 [1.0 补丁说明](https://poe2db.tw/cn/Version_1.0.0)实现，由已载入数据包 `manifest.poe_version` 的 `1.0` 补丁系列（当前活动锁为国际服 `1.0.0.2.5`）经 `poe_1_0_enemy_rules` 启用；构筑码的树版本并不选择战斗规则。其中中毒、流血、点燃基础时长与流血基础系数优先读取数据包 `GameConstants` 常量表，其余分支规则尚待按客户端常量进一步迁源与实测。
+以下 1.0 规则最初依据 [1.0 补丁说明](https://poe2db.tw/cn/Version_1.0.0)实现，由已载入数据包 `manifest.poe_version` 的 `1.0` 补丁系列（当前活动锁为国际服 `1.0.0.4.3`）经 `poe_1_0_enemy_rules` 启用；构筑码的树版本并不选择战斗规则。其中中毒、流血、点燃基础时长与流血基础系数优先读取数据包 `GameConstants` 常量表，其余分支规则尚待按客户端常量进一步迁源与实测。
 
 - **暴击弱点**：`0.5.5.10` 保留实际旧算法，每层 +0.5 个百分点基础暴击率，最多 20 层。1.0 每层在提高／降低及总增／总降之后加 1 个百分点，最多 10 层，仍受暴击率上限及“无法暴击”约束。其他来源的基础暴击加成不移动。例：基础 10%、暴击率提高 200%、两层弱点，旧版为 33%，新版为 32%（命中确认及幸运重掷之前）。默认持续 8 秒只用于说明，不推断覆盖率。
-- **普通死亡凋零**：现用数据每层使敌人承受的混沌伤害提高 5%；1.0 改为每层使敌人承受的持续伤害提高 5%，均最多 10 层。混沌击中不再受益，混沌持续伤害不重复计算。这里不模拟自身所受凋零。
-- **Blackflame（黑焰戒指）**：按 [1.0 英文补丁说明](https://poe2db.tw/us/Version_1.0.0)及旧装备 stat `wither_inflicted_also_does_fire`，玩家自己能施加凋零时，同一批已配置层数额外提高敌人的火焰击中承伤。若只有召唤物能施加，则仍只有普通凋零；配置没有按施加者拆分层数，玩家也有来源时按玩家施加计算。火焰持续伤害只享受普通凋零，不叠加戒指增益。此处保留旧数据包的既有计算结果，不模拟凋零的维持或续期；Withering Collapse 尚未接入。
-- **霜火**：只有选中有效模式、敌人已冻结，且技能受霜火辅助时，才计算这一次点燃实际可消耗的冻结次数。消耗 `n ≥ 1` 次时，点燃伤害总增 `25% × (1 + n)`；留空或零次没有加成。目标稀有度给出的是初始次数，不是剩余次数。此预览只转换已知的旧版霜火数据行，不根据次数推算覆盖率。
+- **普通死亡凋零**：1.0 起每层使敌人承受的持续伤害提高 5%（1.0 前旧包为混沌伤害提高 5%），均最多 10 层；混沌击中不再受益，混沌持续伤害不重复计算。这里不模拟自身所受凋零。
+- **Blackflame、持久凋零与 Withering Disintegration**（`calc/withered.rs`）：1.0 中 Blackflame（`wither_inflicted_also_does_fire` / `WITHERED_FIRE_HITS`）在玩家自己能施加凋零时，使同一批层数额外提高敌人的火焰击中承伤；`Withering Disintegration`（`WITHERED_CHAOS_HITS`）同样将玩家施加的凋零扩展至混沌击中，两者均不对火焰或混沌持续伤害重复叠加。若只有召唤物能施加，则仍只有普通凋零。Cospri's Will 与 Blackflame 的持久凋零已接入：显式 `multiplierWitheredStackCount`（含 0）优先；留空时若玩家自身具备凋零来源且满足持久／点燃不衰减条件（`WitheredStacksPersist`），默认按满层 10 层稳态计算，否则为 0。仅 `Withering Collapse` 仍未接入。
+- **霜火**：只有选中有效模式、敌人已冻结，且技能受霜火辅助时，才计算这一次点燃实际可消耗的冻结次数。消耗 `n ≥ 1` 次时，点燃伤害总增 `25% × (1 + n)`；留空或零次没有加成。目标稀有度给出的是初始次数，不是剩余次数，不根据次数推算覆盖率。
 - **完全破甲**：1.0 将现有非玩家目标的物理命中承伤由 20% 提至 25%，效果修正和生效条件不变。15 秒是默认持续时间，不会自动开启破甲或增加覆盖率。未建模的单独护甲撕裂效果不计入。
 - **中毒**的基础时长从 2 秒延长至 4 秒。计算优先读取数据包的 `GameConstants.BasePoisonDuration`，1.0 包缺少整张常量表时才回退到 4 秒。带有 `PoisonDurationIsSkillDuration` 的技能继续优先使用自身的基础时长。
 - **流血**的基础每秒伤害系数由 15% 提高至 30%（读取 `GameConstants.BleedBaseFraction` 时以数据包为准，1.0 缺少常量表时回退到 30%）；在怪物身上的基础时长从 5 秒延长至 8 秒，适用范围取决于承受流血的目标。玩家和召唤物身上的流血沿用原规则，自身防御面板的 `SelfBleedDuration` 仍表示时长百分比。Crimson Assault 在两个版本中都优先将基础时长设为 1 秒。
@@ -145,10 +145,11 @@ Coagulation（9290）让流血幅度的提高与降低加算到血地的物理�
 
 `calc::effect_views` 的下列字段只是展示估计，不自动开启 Fully Broken Armour、Dazed、Maimed、Blinded 等状态。**没有游戏内实测**。
 
-- `ArmourBreakPerHit = (固定破甲 BASE + 重度晕眩破甲 + Σ 减免后伤害 × <Type>DamageAsArmourBreak / 100) × (1 + INC / 100) × MORE × 稀有度倍率`。Shattering Blow（53527，`armour_break_%_of_armour_on_heavy_stunning`）在勾选 `conditionHitsAlwaysHeavyStun` 且本次击中允许造成重度晕眩时，计入破甲前敌人护甲的 50%。仅勾选敌人已重度晕眩不会触发。按每击固定破甲的规则应用破甲修正和稀有度倍率，未在游戏内实测。武器局部固定破甲只计入持有该武器的手。双持时，固定破甲与按伤害换算的破甲共用两手的成功命中权重。每手伤害先按暴击加权，再计入该手的成功命中权重。法术暴击破甲只用暴击份额 `c·m / (1 − c + c·m)`。关键词规定对普通怪 3 倍、魔法怪 2 倍；代码分别对 `Condition:Unique`／`Rare`／`RareOrUnique` 取 1 倍、`Condition:Magic` 取 2 倍、其余普通怪取 3 倍。`HitsToFullyBreakArmour = ceil(破甲前敌人护甲 / 每次破甲)`；`TimeToFullyBreakArmour = 次数 / 每秒成功命中数`，后者为动作速率 × 重复次数 × 命中率。来源包括 `armour_break_amount_+%`、`_vs_enemies_affected_by_ailments`、`apply_X_armour_break_on_hit`、`armour_break_{physical,fire}_damage_%_dealt_as_armour_break`、`support_increased_armour_break_armour_break_amount_+%_final`。
-- `DazeChance` 最高 100%。`DazeUptime` / `MaimUptime` / `BlindUptime` 以 8／4／4 秒为基础，再计时长和过期速度。假设成功命中均匀到达，令 `n = rate × duration`、`k = floor(n)`、`f = n − k`、p 为每击概率，覆盖率为 `f·(1 − (1 − p)^(k+1)) + (1 − f)·(1 − (1 − p)^k)`；p=1 时即 `min(1, rate × duration)`。`maim_on_hit_%`、`attacks_chance_to_blind_on_hit_%` 只给攻击，禁止或免疫使其为零。即使估计接近 100%，也不会自动开启敌人状态。
+- `ArmourBreakPerHit = (固定破甲 BASE + 重度晕眩破甲 + Σ 减免后伤害 × <Type>DamageAsArmourBreak / 100) × (1 + INC / 100) × MORE × 稀有度倍率`（涵盖物理、火焰、混沌、全击中以及法术暴击／攻击暴击破甲来源）。Shattering Blow（53527，`armour_break_%_of_armour_on_heavy_stunning`）在勾选 `conditionHitsAlwaysHeavyStun` 且本次击中允许造成重度晕眩时，计入破甲前敌人护甲的 50%。仅勾选敌人已重度晕眩不会触发。按每击固定破甲的规则应用破甲修正和稀有度倍率，未在游戏内实测。武器局部固定破甲只计入持有该武器的手。双持时，固定破甲与按伤害换算的破甲共用两手的成功命中权重。每手伤害先按暴击加权，再计入该手的成功命中权重。法术暴击破甲只用暴击份额 `c·m / (1 − c + c·m)`。关键词规定对普通怪 3 倍、魔法怪 2 倍；代码分别对 `Condition:Unique`／`Rare`／`RareOrUnique` 取 1 倍、`Condition:Magic` 取 2 倍、其余普通怪取 3 倍。`ArmourBreakDuration` 按 `GameConstants.BaseBrokenArmourDurationMs`（1.0 为 15 秒、旧版 12 秒）结算；`HitsToFullyBreakArmour = ceil(破甲前敌人护甲 / 每次破甲)`；`TimeToFullyBreakArmour = 次数 / 每秒成功命中数`，后者为动作速率 × 重复次数 × 命中率。来源包括 `armour_break_amount_+%`、`_vs_enemies_affected_by_ailments`、`apply_X_armour_break_on_hit`、`armour_break_{physical,fire}_damage_%_dealt_as_armour_break`、`support_increased_armour_break_armour_break_amount_+%_final`。
+- `DazeChance` 最高 100%。`DazeUptime` / `MaimUptime` / `BlindUptime` / `CoveredInAshUptime` 以对应基础时长（Daze 8 秒、Maim／Blind 4 秒等）再计时长和过期速度。假设成功命中均匀到达，令 `n = rate × duration`、`k = floor(n)`、`f = n − k`、p 为每击概率，覆盖率为 `f·(1 − (1 − p)^(k+1)) + (1 − f)·(1 − (1 − p)^k)`；p=1 时即 `min(1, rate × duration)`。`maim_on_hit_%`、`attacks_chance_to_blind_on_hit_%` 只给攻击，禁止或免疫使其为零。即使估计接近 100%，也不会自动开启敌人状态。
+- 1.0 穿刺与敌方腐化之血视图：`MaximumImpales`（基础 20 层）、`ImpaleDamagePerStack`（减伤前可穿刺击中的 30% × 穿刺幅度）、`SpectralImpaleExplosionDamagePerStack`（60% 基础混沌伤害）、`ElectrifiedImpaleExplosionDamagePerStack`（40% 基础闪电伤害）、`ImpalesExtractedPerHit`，以及 Malice（8478）伏击击中施加的 `CorruptedBloodPerHit`（单次击中伤害的 30%，显示储量上限截断前数值），字段定义见[计算输出](../calc-outputs.md#等级暴击命中与恢复)。
 - `Maximum{Fire,Cold,Lightning}Infusions = 3 + 对应类型及通用追加值`，基础来自 `BaseMaximumInfusionCount`。`SurroundedRadiusMetres` 从 3 米起按面积加成缩放；`BaseRequiredEnemiesToBeConsideredSurrounded = 5`，不代表自动放置五个敌人。
 - `CurseActivationDelay` 只在选中诅咒时读取：`curse_delay_duration_ms × (1 + delay increase − activation-speed increase) × MORE`。Whispers of Doom 的 `keystone_hex_master` 给 MORE 100（双倍延迟）。
-- `RemnantsPerUse = 1 + chance_%_to_create_additional_remnant / 100`，仅适用于 `GeneratesRemnants`；Remnant Attraction 为 10%，Lingering Illusion 为 156%。产生数量不等于拾取数量，不能乘到 Into the Breach 配置的紫焰层数。显式拾取视图见[残骸快照](snapshots.md#箭袋残骸volatility-与-combo)；Elemental Equilibrium 和 Storm's Recollection 的拾取后效果仍未建模。
+- `RemnantsPerUse = 1 + chance_%_to_create_additional_remnant / 100`，仅适用于 `GeneratesRemnants`；Remnant Attraction 为 10%，Lingering Illusion 为 156%。产生数量不等于拾取数量，不能乘到 Into the Breach 配置的紫焰层数。显式拾取视图见[残骸快照](snapshots.md#箭袋残骸volatility-与-combo)；`Storm's Recollection` 已通过 `CreatedRemnantReappearCount` 倍增 `CreatedRemnantPotentialEffectGrantsPerUse`，仅 `Elemental Equilibrium` 的拾取后效果仍未建模。
 
 上述新增展示规则为 `exporter: "absent"`。独立的 `chaos_immunity` 设置 `ChaosImmune`，与 CI 共用 `defence::chaos_immune` 处理混沌命中和持续伤害（`differs`）；CI 的资源池转换仍只属于该基石。

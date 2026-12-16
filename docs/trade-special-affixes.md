@@ -4,7 +4,7 @@
 
 ## 数据来源
 
-活动数据中 PoB2 兼容文件的来源版本记录在 `overlay/mod_parser_rules.json::_meta.vendor_commit`。首次实现对照 `ce566eac45ea8a86477f513c7ee65a1ebe60014e` 的以下文件；这个旧 hash 不表示现在的上游 HEAD：
+`overlay/trade_catalog.json` 随固定 `compat_seed` 保留（其与 `rules/engine/overlay/mod_parser_rules.json` 的来源版本均记录在 `_meta.vendor_commit`）。首次实现对照 `ce566eac45ea8a86477f513c7ee65a1ebe60014e` 的以下文件；这个旧 hash 不表示现在的上游 HEAD：
 
 - `TradeQueryGenerator.lua`：`InitMods`、`ProcessMod`、`canModSpawnForItemCategory`、`GenerateModWeights`。
 - `ModItem.lua`、`ModVeiled.lua`（亵渎）、`ModCorrupted.lua`、`ModJewel.lua`、`Essence.lua`、`TradeSiteStats.lua`。
@@ -37,11 +37,11 @@ PoB2 的 PoE2 pseudo-stat 映射有意留空，因为伪属性可能混入镶嵌
 | 来源 | 搜索方式与限制 |
 |---|---|
 | `AlloyPuppetMasterChance1` | Sceptre、等级 25，使用 Command 时 30–50% Surpassing Chance 获得 Puppet Master 层，交易 ID `explicit.stat_2840930496`。两边引擎都未模拟触发／层数覆盖，只提供明确标为未建模的可选必需过滤器，不生成 DPS 系数 |
-| `EssenceGrantedPassive` | 胸甲、等级 1；`[0, 0]` 是动态天赋引用，不是零收益。按 `TreeData/0_5/tree.lua` 校验官方 `Allocates <name>` 的 ID 与名字，当前生成 875 个候选，每项值为 1，ID 为 `explicit.stat_2954116742|<node>`。这是交易候选清单，不是制作概率或所有节点均已支持的证明 |
+| `EssenceGrantedPassive` | 胸甲、等级 1；`[0, 0]` 是动态天赋引用，不是零收益。冻结在 `0.5.5.4.2` `compat_seed` 的目录按 `TreeData/0_5/tree.lua` 校验官方 `Allocates <name>` 的 ID 与名字，共 875 个历史候选，每项值为 1，ID 为 `explicit.stat_2954116742|<node>`。这是交易候选清单，不是制作概率或所有节点均已支持的证明 |
 
 分配天赋的重算走 `GrantedPassive`，已分配／已授予的显著天赋不重复。候选替换当前装备的授予，其他装备涂油保留。先完成全部必需单属性重算，再进行有预算的组合搜索；必要时把组合预算至少提高到这些必需项数量，同时保留分批、进度和取消。当前装备文本只匹配一次，供全部移除比较共用。
 
-同类普通数值配方可复用描述回退，无需每条新增代码；新效果或新描述变换仍需各自支持与回归。升级树版本时，也要更新回退使用的树源。
+同类普通数值配方可复用描述回退，无需每条新增代码；新效果或新描述变换仍需各自支持与回归。刷新 `trade_catalog.json` 兼容目录时，需同步更新回退使用的树源。
 
 参考组合搜索和手动词缀编辑器仍只使用与基底兼容的普通前／后缀池。特殊来源目录不是制作模拟器：不证明多种制作可共存、不估成本或成功率，也不保证搜索结果就是最优购买。
 
@@ -49,11 +49,11 @@ PoB2 的 PoE2 pseudo-stat 映射有意留空，因为伪属性可能混入镶嵌
 
 游戏事实由 RePoE 独立保存并发布为 `facts/<patch>-<n>`；v3 路径下由 PoBR 的 `tools/pobr-pack`（`tools/pobr-pack/src/projections/crafting_catalog.rs`，对应原 RePoE 的[目录投影](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)）读取 `facts` 归档中的 `crafting.json`（`repoe-native-crafting-facts/v1`），按 `pobr-trade-crafting-catalog/v1` 政策产出 `overlay/trade_crafting_sources.json` 并写入快照 manifest（历史 v2 路径由 RePoE 投影后放入游戏 part）。
 
-RePoE 从同一 F77 快照中的 `BaseItemTypes`、`ItemClasses`、`Mods`、`Stats`、`Essences`、`EssenceTargetItemCategories`、`EssenceMods` 导出中立关系，保留七表原字节、schema／decoder／producer 与原输入 manifest。原生 Mods 使用 `Stat1`–`Stat8`、`StatNMin/Max` 及 hardmode 通道，不使用旧四槽 `StatNValue` 视图。目标 0.5.5.5 international 是继承的声明；该导出不新增观测客户端身份或扩大来源接受。F77 缺失的语言声明保持未知，不默认 English；物理 ID／数值关联不推断来源语言。
+RePoE 从对应补丁客户端事实中的 `BaseItemTypes`、`ItemClasses`、`Mods`、`Stats`、`Essences`、`EssenceTargetItemCategories`、`EssenceMods` 导出中立关系（历史迁源基线采用 `0.5.5.5` F77 快照，当前活动锁 `1.0.0.4.3` 已动态继承同一投影管线），保留七表原字节、schema／decoder／producer 与原输入 manifest。原生 Mods 使用 `Stat1`–`Stat8`、`StatNMin/Max` 及 hardmode 通道，不使用旧四槽 `StatNValue` 视图。缺失的语言声明保持未知，不默认 English；物理 ID／数值关联不推断来源语言。
 
-`Mod`、`DisplayMod`、有序 `OutcomeMods` 与原权重分别保留。仅在 PoBR 目录政策中，非空 `OutcomeMods` 优先于非空 `Mod`，不使用 `DisplayMod` 替代。目录保留八槽已识别 stat 的零／负数区间；null stat 的非零原值和 hardmode 未投影记入游戏 part manifest 的投影诊断，源诊断留在制作事实包。它不是完整效果包、制作概率或全部适用性认证，见[详细契约](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)。
+`Mod`、`DisplayMod`、有序 `OutcomeMods` 与原权重分别保留。仅在 PoBR 目录政策中，非空 `OutcomeMods` 优先于非空 `Mod`，不使用 `DisplayMod` 替代。目录保留八槽已识别 stat 的零／负数区间；null stat 的非零原值和 hardmode 未投影记入投影诊断，源诊断留在制作事实包。它不是完整效果包、制作概率或全部适用性认证，见[详细契约](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)。
 
-当前有界对比从 89 个源行得到 92 条目录记录，业务字段与历史基线一致。7 处权重不齐位于未选取的普通精华，仍保留源诊断；`AlloyBallistaLimit1` 的 null stat 槽带 `-20/-20` 原值，保持未表达诊断，不补 ID／0 或宣称 effectless。新文件使用准确来源元数据，快照身份相应更新，不强留旧生成命令。
+在 `0.5.5.5` F77 历史迁源基线的有界对比中，89 个源行得到 92 条目录记录，业务字段与旧基线一致；7 处权重不齐位于未选取的普通精华，仍保留源诊断，`AlloyBallistaLimit1` 的 null stat 槽带 `-20/-20` 原值，保持未表达诊断，不补 ID／0 或宣称 effectless。新版本快照使用对应 `facts` 元数据与身份，不强留旧生成命令。
 
 历史输出的 31,192 bytes／SHA-256 `6153ccd3eee148312fac673c9669896c66c8ab1cf712167a5e836544821a4202` 及旧提取器 SHA-256 `9cd3a04aa6a703312b55fb8c93b606cbbc0370ebd7fbf5ade64a5349fc51c7f2` 只固定旧身份；原始执行输入、补丁与服别仍未知。新目标业务相等不能证明恢复旧执行或全部游戏语义。旧 raw 提取器已删除，不再把它当成构建回退。
 

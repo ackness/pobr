@@ -1,5 +1,7 @@
 # 伤害缩放 (Damage Scaling)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 伤害缩放是把"基础伤害"放大到"最终击中/持续伤害"的全过程。本文档只补充那些**细致、容易被忽略**的概念，并对每个关键结论给出 PoB2 真实旗标名作为回归基准。
 
 > 总体计算顺序为「避免击中 → 伤害计算 → 承受为 → 减伤 → 承受倍率 → 眩晕/格挡 → 资源损失」；5 种伤害类型的属性关联与抗性见 [`damage-types.md`](./damage-types.md)；暴击倍率（爆伤）、幸运暴击、双倍/三倍 on Crit 见 [`critical-hits.md`](./critical-hits.md)。本文聚焦**伤害包的构建与放大**这一段，尽量不重复。
@@ -74,7 +76,7 @@ if total > 100 then local factor = 100 / total; ... total = 100 end
 > `output[damageType.."SummedBase"]`，`calcDamage` 仅按最终类型缩放该 base。
 
 物理转火焰后，火焰分量只吃 "increased Fire Damage" + "increased Elemental Damage"，**不**吃 "increased Physical
-Damage"。pobr 实现见 `crates/pobr-core/src/calc/damage.rs::aggregate_inc_more`（只按 `type_path` 末位最终类型聚合）。
+Damage"。pobr 实现见 `crates/pobr-calc/src/calc/damage.rs::aggregate_inc_more`（只按 `type_path` 末位最终类型聚合）。
 `type_path` 仍保留转换沿途类型集合，但**仅用于归因/展示**，不参与 inc/more 聚合。
 
 ### Gain #% as Extra（额外伤害包，**不是转换**）
@@ -128,7 +130,7 @@ output.ScaledDamageEffect = ScaledDamageEffect * (1 + DoubleDamageEffect + Tripl
 
 **Overwhelm = 使物理击中无视目标一定百分比的物理伤害减免 (Physical Damage Reduction, PDR)**。它是物理伤害的"穿透等价物"，但作用对象是 PDR（护甲贡献 + 额外 PDR）而非抗性。
 
-- **wiki 口径**：不能把 PDR 压到 0% 以下（与穿透同理），能把 PDR 打成负的只有 **Armour Break**（护甲破坏）[^poe2wiki-physical][^mobalytics-armour]。**但 PoB2 实现没有 per-source 的 0 下界**——下方公式对（敌 PDR + Overwhelm + 护甲减免）的**相加总和**只 clamp 在 `[−NegArmourDmgBonusCap, cap]`（CalcOffence.lua:4095），即 Overwhelm 在 PoB2 中可把净减伤推到负（增伤）。PoBR 以 PoB2 golden 为 parity 基准，跟随 vendor 实现（`offence.rs::enemy_physical_multiplier`，M4-H S4）。
+- **wiki 口径**：不能把 PDR 压到 0% 以下（与穿透同理），能把 PDR 打成负的只有 **Armour Break**（护甲破坏）[^poe2wiki-physical][^mobalytics-armour]。**但 PoB2 实现没有 per-source 的 0 下界**——下方公式对（敌 PDR + Overwhelm + 护甲减免）的**相加总和**只 clamp 在 `[−NegArmourDmgBonusCap, cap]`（CalcOffence.lua:4095），即 Overwhelm 在 PoB2 中可把净减伤推到负（增伤）。现行实现见 `crates/pobr-calc/src/calc/offence.rs::enemy_physical_multiplier`。
 - PoB2 把玩家侧 "Overwhelm N% physical damage reduction" 直接映射成 **`EnemyPhysicalDamageReduction` BASE = −N**（`ModParser.lua`），即在结算 PDR 时把敌人 PDR 直接减 N，再 clamp：
 
 ```lua
@@ -187,20 +189,20 @@ CullMultiplier = 100 / (100 - CullPercent)   -- 折成等效 DPS 倍率
 - 护甲/闪避数值曲线在 65 级后整体上调（间接影响 Overwhelm/Armour Break 的相对价值）[^maxroll-050]。
 - 转换链/伤害效率/双三倍/Overwhelm 的核心公式在 0.5.0 未见结构性改动（以 PoB2 `dev` 分支为准）。
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
-对照 `pobr-core`（`ModDb` 的 Base/Inc/More 聚合 + `calc/offence.rs::scaled_numeric_stat`）：
+早期设计对照（原 `pobr-core`，现已拆分为 `pobr-calc` / `pobr-rules` / `pobr-build`）：
 
 1. **聚合按"一组 ModName 同时求和"**：`calcDamage` 对火焰击中同时聚合 `Damage`/`FireDamage`/`ElementalDamage`。pobr 的 `sum(Inc, ...)` / `more(...)` 应支持**传入多个 ModName 一次性聚合**到同一加法桶/乘区，而非逐个查。
 2. **Damage Effectiveness = 作用于"外部 added flat"的 More**：新增 `ModName::AddedDamage` / `Added<Type>Damage`（More 语义），**只乘 added 部分，不乘武器/技能自带 base**；技能等级的 `baseMultiplier` 才乘整个基础包。
-3. **转换链需保留"沿途类型标签"**：实现 `conversionTable` 时把来源类型 flag 累积进目标包的 tag 集，聚合 increased 时按 flag 集合命中——这样自动得到"increased 双重生效"。先技能转换、再全局转换，单来源 >100% 归一化。
+3. **转换链按 PoE2 口径仅按最终类型聚合 increased/more**：先技能转换、再全局转换，单来源 >100% 归一化；`type_path` 仅用于归因与展示，不重复叠加转换源类型的 increased（见上文一手来源修正）。
 4. **Gain as Extra 独立于转换**：单独的 `gainTable`（`DamageGainAs<To>` 等 Base%），基于转换后伤害追加新包，不扣减来源、不参与 100% 归一。
 5. **Lucky/Unlucky 用期望值**：幸运均值 `min/3 + 2·max/3`，普通 `(min+max)/2`，按概率混合；新增 flag `LuckyHits` / ModName `LuckyHitsChance`，与暴击 Lucky 共用同一抵消语义。
 6. **Double/Triple 折成 `ScaledDamageEffect`**：`1 + double + 2·triple`，并先做 `double -= triple·double/100` 去重叠；on-crit 版本乘 `CritChance`。
 7. **Overwhelm 建模为 `EnemyPhysicalDamageReduction` 的负 Base**（敌方侧），与 `EnemyPhysicalPenetration`/`ChanceToIgnore...`/`PartialIgnore...` 并列；统一 clamp 到 `[−NegArmourCap, PhysReductionCap]`。区分穿透（抗性，`m_max(resist−pen, 0)`）与 Overwhelm（PDR），二者都"不破 0"。
 8. **Hit vs DoT 用 flags/tags 隔离**：`ModFlag::Hit` vs DoT 专用 ModName；DoT 不掷骰、不暴击、不吃穿透，走独立路径。
 9. **Culling 阈值按稀有度 + `INC CullPercent`**：阈值常量入 `pobr-data`（Normal 35/Magic 20/Rare 10/Unique 5），`CanCull`/`CritCanCull` 作 flag，折成 `CullMultiplier = 100/(100−cull%)`。
-10. **归因价值**：每个 increased/more/转换/extra/Overwhelm 贡献都应能经 `TraceGraph` 回溯到 `SourceId`，这正是 pobr 相对 PoB 的增量——尤其转换链让"一条物理 increased 影响了火焰输出"这种跨类型贡献可被显式展示。
+10. **归因价值**：每个 increased/more/转换/extra/Overwhelm 贡献都应能经 `TraceGraph` 回溯到 `SourceId`，这正是 pobr 相对 PoB 的增量——例如物理基础伤害如何经转换链流向火焰输出，可被显式追踪与展示。
 
 ---
 

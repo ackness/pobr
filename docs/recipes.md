@@ -44,7 +44,7 @@ PR 自动检查与 master 合并验证 的职责见[开发工作流](development
    `exporter`（PoB2 未实现用 `"absent"`，行为不同用 `"differs"`，相同可省略）和
    `examples`（游戏原文）。`source_note` 记录可追溯的来源或缺失机制。
    下一步会逐条匹配 `examples`，因此它们就是解析回归样本。
-4. 协调者在整批规则汇总后运行 `mise exec -- cargo run -p pobr-parity -- mod-audit --data "data/$(cat data/CURRENT)" --check`
+4. 协调者在整批规则汇总后先运行 `mise run data:prepare` 刷新本地运行快照，再运行 `mise exec -- cargo run -p pobr-parity -- mod-audit --data "data/$(cat data/CURRENT)" --check`
    与 `mise exec -- cargo test -p pobr-parity --test real_data` 校验合并规则与 `examples`。
 5. 只有 modifier 名称没有读取方，或读取方需要新行为时，才添加读取代码，并在
    `crates/pobr-calc/tests/<suite>/` 或 `crates/pobr-rules/tests/<suite>/` 最近的现有文件中补引擎测试。需要提前运行时用
@@ -65,7 +65,7 @@ parity/reference 基线由远端完整 CI 验证，调查性逐行记录和 accu
    或能从计算阶段保留的中间项得到。不要重复计算已有数值。
 2. 依次修改：
    - `crates/pobr-build/src/display/catalog.rs`：添加
-     `computed("<Id>", Cat::…, Vt::…, "<PoB key>")` 和 `"<Id>" => output.<field>` 分支。
+     `computed("<Id>", Cat::…, Vt::…)` 和 `"<Id>" => output.<field>` 分支；若 PoB2 键名不同或需对账，另在 `tools/pobr-parity/src/pob_keys.rs` 登记映射。
    - 明细：在 `crates/pobr-build/src/display/detail_views.rs` 添加派生公式，并把 id
      加入 `DERIVED_STATS`；公式输入必须能重建结果。也可使用与原计算相同的 ModDb 查询
      提供来源分组。`pobr_build::breakdown::detail::detail_kind` 必须与之对应。
@@ -73,8 +73,8 @@ parity/reference 基线由远端完整 CI 验证，调查性逐行记录和 accu
    - 不固定 catalog 的条目数。现有检查会验证活动数据版本上的 id 唯一性、标签、数值和明细连接。
 3. 添加能验证数值正确、派生输入能重建它的引擎用例。需要提前检查 catalog 时可运行
    `mise exec -- cargo test -q -p pobr-build --test display display_catalog`。
-4. 如有未解决的数值疑问，用少量构筑交叉核对 PoB2，并复用已有 CLI：
-   `target/debug/pobr calculate-build --file <code.txt> --json` 对照
+4. 如有未解决的数值疑问，用少量构筑交叉核对 PoB2，并复用已有 parity CLI：
+   `target/debug/pobr-parity calculate-build --file <code.txt> --reference-basis --json` 对照
    `.cache/pob2-oracle/<code hash>-<inputs hash>.json` 的 `calcsOutput.<PoB key>`。
    完整 `python3 -m devtools output-coverage` 留给批次验证。
 
@@ -117,7 +117,7 @@ mise run gate --only core,parity # 修复后只重跑失败项
 
 ```bash
 mise run warm /path/to/warm/checkout                         # 首次运行：复制其 target/debug（写时复制，否则 cp -a）
-export POBR_BIN=/path/to/warm/checkout/target/debug/pobr     # 分析工具使用现有 CLI，不另行编译
+export POBR_BIN=/path/to/warm/checkout/target/debug/pobr-parity  # 分析工具使用现有 parity CLI，不另行编译
 export POBR_CACHE_DIR=/path/to/warm/checkout/.cache          # 共用逐行记录和 oracle 结果
 ```
 

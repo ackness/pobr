@@ -1,5 +1,7 @@
 # 命中机制与敌人/怪物参数 (Accuracy / Hit Chance / Enemy & Monster Stats)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 本文档收录 PoE2（0.5.0）**进攻命中侧**与**默认敌人/怪物参数**——它们共同构成 DPS 计算的关键输入：玩家攻击要先过命中检定，命中率又取决于敌人闪避；而"有效 DPS (effective DPS)"还要乘上敌人抗性/护甲/受到伤害修饰词。PoB2 用 **player / enemy 双 Actor + 双 ModDB** 建模这一切，敌人参数大量来自按**怪物等级**索引的缩放表。
 
 > 本文与既有文档**互补、不重复**，交叉引用：
@@ -263,9 +265,9 @@ monsterConstants: base_critical_hit_damage_bonus=30, maximum_physical_damage_red
 
 ---
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
-对照 `pobr-core`（`calc/env.rs::Env`、`calc/offence.rs`、`config.rs::CalcConfig`、`mod_db.rs`、`trace.rs`）与数据层（`pobr-data` / `pobr-gamedata`）落地建议：
+早期设计对照（原 `pobr-core`，现已拆分为 `pobr-calc` / `pobr-rules` / `pobr-build`）与数据层（`pobr-data` / `pobr-gamedata`）落地建议：
 
 1. **`Env` 必须是 player / enemy 双 Actor + 双 ModDB（互指）。**
    - 当前 `env.rs::Env` 持有 player/enemy `Actor`，应让 enemy 侧拥有独立 ModDB（精准/闪避/护甲/抗性/受到伤害 debuff），且 `player.enemy ↔ enemy.player` 互引，供"对敌"聚合与敌方 `Self*` 词条求值。命中率求值在**只读快照阶段**展开，符合 pobr "calc 纯函数 + 确定性"约定。

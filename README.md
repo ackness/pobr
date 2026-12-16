@@ -116,12 +116,14 @@ coverage.
 
 Game and language data are not stored in this repository. Two companion
 repositories publish them as versioned GitHub Releases:
-[ackness/repoe](https://github.com/ackness/repoe) the game package decoded from
-the PoE2 client (including its English text), and
-[ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats) the
-Simplified and Traditional Chinese language package. PoBR pins both
-in `pipeline/data.lock.json` and imports them with `mise run data:prepare`
-([data architecture](docs/data-architecture.md)).
+[ackness/repoe](https://github.com/ackness/repoe) publishes neutral game facts
+(`facts/*`) decoded from the PoE2 client (including English and Traditional
+Chinese text), and
+[ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats)
+publishes the Simplified and Traditional Chinese language package (`locale/*`).
+PoBR pins both in `pipeline/data.lock.json` and compiles the runtime snapshot
+locally with `mise run data:prepare` (using `tools/pobr-pack` and `rules/`;
+see [data architecture](docs/data-architecture.md)).
 
 Calculation runs locally in the browser; WeGame and market HTTP adapters use a
 Pages Worker. The WASM/JSON API and CLI are still evolving and may change
@@ -176,8 +178,8 @@ game data and tests; it is not the current behavior contract.
   parity comparisons and the calculation oracle. Game data and item wording
   define the intended rules; the Lua checkout is a cross-check, not the
   authority when it disagrees with game evidence. Fields still derived from PoB2
-  reach PoBR only as frozen files inside the RePoE game package
-  ([remaining dependencies](docs/pob2-differences.md)).
+  reach PoBR only as frozen files in the pinned `compat_seed` or in PoBR's
+  `rules/engine/` ([remaining dependencies](docs/pob2-differences.md)).
 - [ackness/repoe](https://github.com/ackness/repoe), a fork of RePoE, and
   [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats) —
   the game and language data packages PoBR consumes.
