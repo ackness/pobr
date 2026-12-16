@@ -204,7 +204,8 @@ impl GameData {
     pub fn effective_config_rows(&self) -> Result<Vec<serde_json::Value>, LoadError> {
         use serde_json::json;
         let mut rows = self.raw_config_options()?;
-        if self.uses_1_0_enemy_rules()? {
+        let poe_1_0 = self.uses_1_0_enemy_rules()?;
+        if poe_1_0 {
             // Old build codes keep the saved stack count, not a fictional amount of stored Life.
             // Qimah Seven Pillars rewards were removed in 1.0.0.
             rows.retain(|row| {
@@ -284,38 +285,25 @@ impl GameData {
                 }
                 row["tooltip"] = json!(tooltip);
             }
-            #[derive(serde::Deserialize)]
-            struct BundledOptions {
-                options: Vec<serde_json::Value>,
-            }
-            for text in [
-                include_str!("config_options/defence_config_options.json"),
-                include_str!("config_options/mechanics_config_options.json"),
-            ] {
-                let bundled: BundledOptions =
-                    serde_json::from_str(text).expect("bundled 1.0 config options JSON is valid");
-                for option in bundled.options {
-                    if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"])
-                    {
-                        *existing = option;
-                    } else {
-                        rows.push(option);
-                    }
-                }
-            }
         }
         #[derive(serde::Deserialize)]
-        struct EnergyOptions {
+        struct BundledOptions {
             options: Vec<serde_json::Value>,
         }
-        let energy: EnergyOptions =
-            serde_json::from_str(include_str!("config_options/energy_config_options.json"))
-                .expect("bundled energy_config_options.json is valid");
-        for option in energy.options {
-            if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"]) {
-                *existing = option;
-            } else {
-                rows.push(option);
+        // Overlay every PoBR-owned catalog to keep the configuration UI aligned
+        // with `calculation_options`, skipping Volatility options retired in 1.0.
+        for &(name, text) in OWNED_CONFIG_OPTIONS {
+            if poe_1_0 && name == "volatility_config_options.json" {
+                continue;
+            }
+            let bundled: BundledOptions = serde_json::from_str(text)
+                .unwrap_or_else(|err| panic!("bundled {name} is invalid: {err}"));
+            for option in bundled.options {
+                if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"]) {
+                    *existing = option;
+                } else {
+                    rows.push(option);
+                }
             }
         }
         Ok(rows)
@@ -474,5 +462,98 @@ mod tests {
                 "{var} tooltip should reflect zero trigger rate: {tooltip}"
             );
         }
+    }
+
+    #[test]
+    fn effective_config_rows_include_all_owned_options_respecting_1_0_retirement() {
+        let catalog = r#"{"options":[
+            {"var":"conditionOnConsecratedGround","input_type":"check","section":"When In Combat","label":"stale","tooltip":"stale catalog tooltip","effects":[]},
+            {"var":"SecondsSinceInevitableCrit","input_type":"count","section":"Skill Options","label":"stale","visibility":{"if_skill":["Inexorable Critical I"]},"effects":[]}
+        ]}"#;
+        let pack = |patch: &str| {
+            GameData::from_memory(std::collections::BTreeMap::from([
+                (
+                    "manifest.json".to_owned(),
+                    serde_json::to_vec(&serde_json::json!({
+                        "schema_version": 2,
+                        "poe_version": patch,
+                        "languages": [],
+                        "domains": {"base": [], "overlay": ["config_options.json"]},
+                    }))
+                    .unwrap(),
+                ),
+                (
+                    "overlay/config_options.json".to_owned(),
+                    catalog.as_bytes().to_vec(),
+                ),
+            ]))
+        };
+
+        let one_zero_rows = pack("1.0.0").effective_config_rows().unwrap();
+        let vars_1_0: std::collections::BTreeSet<&str> = one_zero_rows
+            .iter()
+            .filter_map(|row| row["var"].as_str())
+            .collect();
+        // Representative options from every non-volatility owned file plus 1.0 skill controls.
+        for expected in [
+            "conditionAffectedByArchon",
+            "conditionBeiraIgniteActive",
+            "cadiroArrow",
+            "conditionFinality",
+            "conditionOnConsecratedGround",
+            "conditionMinionsOnConsecratedGround",
+            "conditionEnemyUndead",
+            "mountainsWakeRate",
+            "remnantPickupsPerSecond",
+            "rageIgnitingHitsPerSecond",
+            "energyIncomingHitRate",
+            "conditionSprinting",
+            "multiplierDruidicProwess",
+            "SecondsSinceInevitableCrit",
+            "multiplierBoltsReloadedPer8Seconds",
+            "multiplierBoltsReloadedPer4Seconds",
+            "configMistRavenCount",
+        ] {
+            assert!(
+                vars_1_0.contains(expected),
+                "expected {expected} in 1.0 effective_config_rows"
+            );
+        }
+        // Volatility options remain retired in 1.0 UI rows, matching calculation_options().
+        assert!(!vars_1_0.contains("volatilityExplosionQuantity"));
+        assert!(!vars_1_0.contains("volatilityExplosionsPerSecond"));
+
+        // Owned overlay replaces matching catalog entries in place without duplicating vars.
+        assert_eq!(
+            one_zero_rows
+                .iter()
+                .filter(|row| row["var"] == "conditionOnConsecratedGround")
+                .count(),
+            1
+        );
+        let consecrated = one_zero_rows
+            .iter()
+            .find(|row| row["var"] == "conditionOnConsecratedGround")
+            .unwrap();
+        assert_ne!(consecrated["tooltip"], "stale catalog tooltip");
+        let crit = one_zero_rows
+            .iter()
+            .find(|row| row["var"] == "SecondsSinceInevitableCrit")
+            .unwrap();
+        assert!(
+            crit["visibility"]["if_skill"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "Inexorable Critical")
+        );
+
+        // Pre-1.0 keeps volatility options in effective_config_rows() too.
+        let legacy_rows = pack("0.5.5.10").effective_config_rows().unwrap();
+        assert!(
+            legacy_rows
+                .iter()
+                .any(|row| row["var"] == "volatilityExplosionQuantity")
+        );
     }
 }

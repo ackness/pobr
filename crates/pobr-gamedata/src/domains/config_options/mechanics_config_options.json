@@ -124,6 +124,114 @@
       },
       "effects": [],
       "verified": true
+    },
+    {
+      "var": "SecondsSinceInevitableCrit",
+      "input_type": "count",
+      "section": "Skill Options",
+      "label": "# of seconds since Inevitable Crit:",
+      "tooltip": "Also implies you've crit recently if the value is 3s or below",
+      "default": {
+        "state_number": 10.0
+      },
+      "visibility": {
+        "if_skill": [
+          "Inexorable Critical",
+          "Avowed Inexorable Critical",
+          "Inexorable Critical I",
+          "Inexorable Critical II"
+        ]
+      },
+      "handler_id": "config:SecondsSinceInevitableCrit",
+      "handler_reason": "Sets SecondsSinceInevitableCrit scalar and implies CritRecently when <= 3s",
+      "verified": false
+    },
+    {
+      "var": "multiplierBoltsReloadedPer8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "For Effective DPS",
+      "label": "# bolts reloaded past 8 seconds",
+      "tooltip": "Override number of bolts reloaded in the past 8 seconds.\nUsed to calculate damage bonus from Fresh Clip support.\nAssumes calculated average if no value is specified.",
+      "visibility": {
+        "if_skill": [
+          "Fresh Clip",
+          "Fresh Clip II"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Multiplier:BoltsReloadedPastEightSeconds",
+          "mod_type": "OVERRIDE",
+          "value": {
+            "kind": "input"
+          },
+          "tags": [
+            {
+              "type": "condition",
+              "var": "Effective"
+            }
+          ]
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "multiplierBoltsReloadedPer4Seconds",
+      "input_type": "count_allow_zero",
+      "section": "For Effective DPS",
+      "label": "# bolts reloaded past 4 seconds",
+      "tooltip": "Override number of bolts reloaded in the past 4 seconds.\nUsed to calculate damage bonus from Rapid Clip support.\nAssumes calculated average if no value is specified.",
+      "visibility": {
+        "if_skill": [
+          "Rapid Clip"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Multiplier:BoltsReloadedPastFourSeconds",
+          "mod_type": "OVERRIDE",
+          "value": {
+            "kind": "input"
+          },
+          "tags": [
+            {
+              "type": "condition",
+              "var": "Effective"
+            }
+          ]
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "configMistRavenCount",
+      "input_type": "count",
+      "section": "Skill Options",
+      "label": "# of Active Mist Ravens:",
+      "tooltip": "Sets the number of active Spiralling Conspiracy.\nThe maximum number of Spiralling Conspiracy is 30.",
+      "visibility": {
+        "if_skill": [
+          "Spiralling Conspiracy",
+          "Spiraling Conspiracy"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Multiplier:MistRavenCount",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "clamp",
+            "max": 30.0,
+            "inner": {
+              "kind": "input"
+            }
+          }
+        }
+      ],
+      "verified": true
     }
   ]
 }
