@@ -113,6 +113,7 @@ jobs:
           python: 'true'
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          shared-key: wasm-build
           cache-bin: 'false'
           cache-directories: ~/.cache/.wasm-pack
           save-if: 'false'
@@ -217,7 +218,7 @@ jobs:
     if: needs.changes.outputs.full == 'true'
     uses: ./.github/workflows/ci.yml
     with:
-      run_web_checks: ${{ needs.changes.outputs.web_unit_checks == 'true' }}
+      skip_web_checks: ${{ needs.changes.outputs.web_unit_checks != 'true' }}
 
   candidate:
     name: v3 data lock preview

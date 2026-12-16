@@ -343,7 +343,7 @@ workflow 负责事件、环境、权限；`mise.toml` / `devs/scripts` 负责命
 | --- | --- | --- |
 | [pr.yml](../.github/workflows/pr.yml) | PR 按整个变更范围自动选择验证，master 核实合并证据 | `PR gate` |
 | [ci.yml](../.github/workflows/ci.yml) | 可复用完整门禁、手动 dispatch、每日 19:00 UTC 的 master 回归 | `Full gate` |
-| [warm-cache.yml](../.github/workflows/warm-cache.yml) | `master` 上 WASM 输入或 `web/pnpm-lock.yaml` 变化后异步预热默认分支 WASM 与 Playwright 缓存（不阻断门禁） | 非门禁 |
+| [warm-cache.yml](../.github/workflows/warm-cache.yml) | `master` 上 WASM 输入或 `web/pnpm-lock.yaml` 变化后（或手动 `workflow_dispatch` 于 `master`）异步预热默认分支 WASM 与 Playwright 缓存（不阻断门禁） | 非门禁 |
 | [release.yml](../.github/workflows/release.yml) | `v*` tag；校验发布身份、完整验证后发布同次产物并按条件部署 | Release / deploy jobs |
 
 PR 比较被测试的 merge commit 与 base parent，包含整个 PR；master 比较 push 的 before/after，

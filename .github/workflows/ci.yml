@@ -4,10 +4,10 @@ name: Full validation
 on:
   workflow_call:
     inputs:
-      run_web_checks:
-        description: Run offline Web lint, typecheck, unit, and Worker checks
+      skip_web_checks:
+        description: Skip offline Web lint, typecheck, unit, and Worker checks (pack/rules-only PRs)
         type: boolean
-        default: true
+        default: false
   workflow_dispatch:
   schedule:
     - cron: '0 19 * * *'
@@ -133,6 +133,7 @@ jobs:
           python: 'true'
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          shared-key: wasm-build
           cache-bin: 'false'
           cache-directories: ~/.cache/.wasm-pack
           save-if: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}
@@ -164,9 +165,11 @@ jobs:
 
   # Offline Web checks run at T+0 with Node only; pack/rules-only PRs can skip this
   # job while retaining real-data tests, WASM contract, strict display audit, and @smoke.
+  # Reusable workflows inherit the caller's event_name, so guard on `skip_web_checks != true`
+  # (which stays true when `inputs` is null on schedule/workflow_dispatch or omitted by release.yml).
   web-checks:
     name: web checks (i18n + lint + tsc + vitest + worker)
-    if: github.event_name != 'workflow_call' || inputs.run_web_checks
+    if: inputs.skip_web_checks != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -567,7 +570,7 @@ jobs:
       - name: Require every full check
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          EXPECT_WEB_CHECKS: ${{ github.event_name != 'workflow_call' || inputs.run_web_checks }}
+          EXPECT_WEB_CHECKS: ${{ inputs.skip_web_checks != true }}
           EXPECT_WEB_SMOKE: ${{ github.event_name == 'pull_request' }}
           EXPECT_DATA_SMOKE: ${{ github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
         run: |
@@ -578,6 +581,7 @@ jobs:
             '
             . as $n
             | ($n | keys | sort) == ["ci", "data-smoke", "lint", "prepare", "runtime", "scripts", "wasm-build", "web-build", "web-checks", "web-smoke"]
+            | . and ([$expect_web_checks, $expect_web_smoke, $expect_data_smoke] | all(. == "true" or . == "false"))
             | . and (["lint", "prepare", "wasm-build", "web-build", "ci", "runtime", "scripts"] | all(. as $k | $n[$k].result == "success"))
             | . and (if $expect_web_checks == "true" then $n["web-checks"].result == "success" else ($n["web-checks"].result == "skipped" or $n["web-checks"].result == "success") end)
             | . and (if $expect_web_smoke == "true" then $n["web-smoke"].result == "success" else ($n["web-smoke"].result == "skipped" or $n["web-smoke"].result == "success") end)

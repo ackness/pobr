@@ -165,11 +165,11 @@ class ExternalDataShardTests(unittest.TestCase):
         self.assertIn('EXPECTED_RELEASE_ID: ${{ needs.prepare.outputs.release_id }}', runtime)
         self.assertIn('if [ -z "$EXPECTED_RELEASE_ID" ]; then', runtime)
         self.assertIn('--expected-id "$EXPECTED_RELEASE_ID"', runtime)
-        # S2: prepare exposes runtime_identity/snapshot_manifest_sha256 and web cross-checks wasm-size.json.
-        prepare_job = workflow.split("\n  prepare:\n", 1)[1].split("\n  ci:\n", 1)[0]
+        # S2: prepare exposes runtime_identity/snapshot_manifest_sha256 and web-build cross-checks wasm-size.json.
+        prepare_job = extract_job(workflow, "prepare")
         self.assertIn("runtime_identity: ${{ steps.snapshot.outputs.runtime_identity }}", prepare_job)
         self.assertIn("snapshot_manifest_sha256: ${{ steps.snapshot.outputs.snapshot_manifest_sha256 }}", prepare_job)
-        web_job = workflow.split("\n  web:\n", 1)[1].split("\n  runtime:\n", 1)[0]
+        web_job = extract_job(workflow, "web-build")
         self.assertIn("EXPECTED_RUNTIME_IDENTITY: ${{ needs.prepare.outputs.runtime_identity }}", web_job)
         self.assertIn("EXPECTED_MANIFEST_SHA256: ${{ needs.prepare.outputs.snapshot_manifest_sha256 }}", web_job)
         self.assertIn(".dataRuntimeIdentity == $runtime and .dataManifestSha256 == $manifest", web_job)
@@ -300,13 +300,33 @@ class ExternalDataShardTests(unittest.TestCase):
         full_job = extract_job(workflow, "full")
         self.assertIn("if: needs.changes.outputs.full == 'true'", full_job)
         self.assertIn("uses: ./.github/workflows/ci.yml", full_job)
-        self.assertIn("run_web_checks: ${{ needs.changes.outputs.web_unit_checks == 'true' }}", full_job)
+        self.assertIn("skip_web_checks: ${{ needs.changes.outputs.web_unit_checks != 'true' }}", full_job)
+
+    def test_ci_skip_web_checks_expression_handles_reusable_caller_events_and_null_inputs(self):
+        ci_workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        # Reusable workflows inherit the caller's event_name (never 'workflow_call').
+        self.assertNotIn("github.event_name == 'workflow_call'", ci_workflow)
+        self.assertNotIn("github.event_name != 'workflow_call'", ci_workflow)
+        on_section = ci_workflow.split("\npermissions:", 1)[0]
+        self.assertIn(
+            "skip_web_checks:\n"
+            "        description: Skip offline Web lint, typecheck, unit, and Worker checks (pack/rules-only PRs)\n"
+            "        type: boolean\n"
+            "        default: false",
+            on_section,
+        )
+        web_checks_job = extract_job(ci_workflow, "web-checks")
+        gate_job = extract_job(ci_workflow, "gate")
+        self.assertIn("if: inputs.skip_web_checks != true", web_checks_job)
+        self.assertIn("EXPECT_WEB_CHECKS: ${{ inputs.skip_web_checks != true }}", gate_job)
+        # Never guard on `!= false`, which treats null inputs (schedule/workflow_dispatch) as false in GHA.
+        self.assertNotIn("!= false", web_checks_job)
+        self.assertNotIn("!= false", gate_job)
 
     def test_wasm_and_playwright_caches_are_shared_and_pr_jobs_never_save_browser_cache(self):
         wasm_key = "key: wasm-bindings-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}"
         pw_key = "key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}"
         pr_workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
-        ci_workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         warm_workflow = (WORKFLOWS / "warm-cache.yml").read_text(encoding="utf-8")
         self.assertNotIn("pr-wasm-", pr_workflow)
         for filename, job_name in (("ci.yml", "wasm-build"), ("pr.yml", "web"),
@@ -318,17 +338,37 @@ class ExternalDataShardTests(unittest.TestCase):
                 self.assertIn(tool, setup, f"{filename}:{job_name}")
             # setup-tools defaults python to 'true'; reject explicit python: 'false' that would shift PATH.
             self.assertNotIn("python: 'false'", setup, f"{filename}:{job_name}")
+        # All three wasm-build rust-cache consumers share one Cargo cache key instead of splitting by job ID.
+        for filename, job_name in (("ci.yml", "wasm-build"), ("pr.yml", "web"), ("warm-cache.yml", "warm-caches")):
+            job = extract_job((WORKFLOWS / filename).read_text(encoding="utf-8"), job_name)
+            rust_cache = job.split("uses: Swatinem/rust-cache@", 1)[1].split("      - ", 1)[0]
+            self.assertIn("shared-key: wasm-build", rust_cache, f"{filename}:{job_name}")
         # PR browser jobs only restore the default-branch Playwright cache, never consuming PR quota.
         for filename, job_name in (("ci.yml", "web-smoke"), ("pr.yml", "web"), ("pr.yml", "candidate")):
             job = extract_job((WORKFLOWS / filename).read_text(encoding="utf-8"), job_name)
             self.assertIn("uses: actions/cache/restore@v6", job, f"{filename}:{job_name}")
             self.assertIn(pw_key, job, f"{filename}:{job_name}")
             self.assertNotIn("uses: actions/cache/save@v6", job, f"{filename}:{job_name}")
-        # Default-branch warmer runs only on master push with read-only token and default-branch rust-cache save-if.
+        # Default-branch warmer runs on master push or manual default-branch dispatch with read-only token.
+        self.assertIn("workflow_dispatch:", warm_workflow)
         self.assertIn("branches: [master]", warm_workflow)
         self.assertNotIn("pull_request:", warm_workflow)
         self.assertIn("contents: read", warm_workflow)
         self.assertIn(pw_key, warm_workflow)
+        for path in (
+            "rust-toolchain",
+            "apps/.cargo/**",
+            "web/scripts/wasm-cache-key.mjs",
+            ".github/actions/setup-tools/action.yml",
+            ".github/workflows/warm-cache.yml",
+            "devs/scripts/tool-versions.py",
+        ):
+            self.assertIn(f"- '{path}'", warm_workflow)
+        warm_job = extract_job(warm_workflow, "warm-caches")
+        self.assertIn(
+            "if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch",
+            warm_job,
+        )
         self.assertIn(
             "save-if: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}",
             warm_workflow,
@@ -930,6 +970,15 @@ class GateTests(unittest.TestCase):
                 needs[job]["result"] = result
                 with self.subTest(unselected=job, result=result):
                     proc = run_jq_gate("ci.yml", needs, jq_args=args)
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertNotEqual(proc.returncode, 3, proc.stderr)
+        # Empty or non-boolean EXPECT_* flags must fail closed instead of falling through to skipped.
+        for arg_name in ("expect_web_checks", "expect_web_smoke", "expect_data_smoke"):
+            for bad_value in ("", "maybe", "null"):
+                needs, args = self.ci_needs(web_checks=False, web_smoke=False, data_smoke=False)
+                bad_args = tuple((k, bad_value if k == arg_name else v) for k, v in args)
+                with self.subTest(arg=arg_name, value=bad_value):
+                    proc = run_jq_gate("ci.yml", needs, jq_args=bad_args)
                     self.assertNotEqual(proc.returncode, 0)
                     self.assertNotEqual(proc.returncode, 3, proc.stderr)
         needs, args = self.ci_needs(web_checks=True, web_smoke=True, data_smoke=False)

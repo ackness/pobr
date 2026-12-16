@@ -4,21 +4,28 @@ name: Warm default-branch caches
 # whose full validation was reused by `pr.yml` (which skips `ci.yml` on master).
 # Builds only from master itself (never copies PR artifacts) and stays outside PR gate.
 on:
+  workflow_dispatch:
   push:
     branches: [master]
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'rust-toolchain'
       - 'rust-toolchain.toml'
       - 'mise.toml'
       - 'mise.lock'
       - '.cargo/**'
+      - 'apps/.cargo/**'
       - 'crates/**'
       - 'apps/pobr-wasm/**'
       - 'web/src/api/**'
       - 'web/scripts/build-wasm.mjs'
       - 'web/scripts/wasm-build-inputs.mjs'
+      - 'web/scripts/wasm-cache-key.mjs'
       - 'web/pnpm-lock.yaml'
+      - '.github/actions/setup-tools/action.yml'
+      - '.github/workflows/warm-cache.yml'
+      - 'devs/scripts/tool-versions.py'
 
 permissions:
   contents: read
@@ -34,6 +41,7 @@ env:
 jobs:
   warm-caches:
     name: warm WASM and Playwright caches
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -50,6 +58,7 @@ jobs:
           python: 'true'
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          shared-key: wasm-build
           cache-bin: 'false'
           cache-directories: ~/.cache/.wasm-pack
           save-if: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}
