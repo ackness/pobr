@@ -310,7 +310,7 @@ pub fn apply_energy_trigger(env: &mut Env) {
     let cost = if cost > 0.0 { cost } else { maximum };
     let (cost, auto_interval, can_repeat) = if invocation {
         (
-            cost * db.more_by_name(cfg, &[ENERGY_COST]),
+            (cost * db.more_by_name(cfg, &[ENERGY_COST])).max(0.0),
             sum(INVOCATION_TRIGGER_INTERVAL),
             db.flag(cfg, INVOCATION_CAN_REPEAT),
         )
@@ -351,7 +351,9 @@ pub fn apply_energy_trigger(env: &mut Env) {
         invocation,
         rate_multiplier: 1.0,
     };
-    let invocation_cap = if auto_invocation {
+    let invocation_cap = if !cost.is_finite() || cost <= 0.0 {
+        0.0
+    } else if auto_invocation {
         // keystone_auto_invocation replaces manual activation with one
         // activation opportunity per interval. Only repeated invocations
         // can spend more than one cycle from stored Energy at that opportunity.
@@ -838,5 +840,56 @@ mod tests {
         assert_eq!(terms.source, None);
         assert_eq!(terms.missing_source, Some("EnergyNeedsCriticalHits"));
         assert_eq!(terms.rate_multiplier, 0.0);
+    }
+
+    #[test]
+    fn invocation_zero_energy_cost_avoids_division_by_zero_and_infinity() {
+        use crate::Modifier;
+        use crate::calc::{Actor, ActorBaseStats};
+
+        for (auto_interval, can_repeat, uses) in [
+            (2.0, true, None),
+            (2.0, false, None),
+            (0.0, false, None),
+            (0.0, false, Some(0.0)),
+        ] {
+            let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+            env.player.mod_db.add_list([
+                Modifier::number(MAXIMUM_ENERGY, ModType::Base, 300.0),
+                Modifier::number(ENERGY_COST, ModType::Base, 100.0),
+                Modifier::number(ENERGY_COST, ModType::More, -100.0),
+                Modifier::number(INVOCATION_COOLDOWN, ModType::Base, 0.5),
+            ]);
+            if auto_interval > 0.0 {
+                env.player.mod_db.add_mod(Modifier::number(
+                    INVOCATION_TRIGGER_INTERVAL,
+                    ModType::Base,
+                    auto_interval,
+                ));
+            }
+            if can_repeat {
+                env.player
+                    .mod_db
+                    .add_mod(Modifier::flag(INVOCATION_CAN_REPEAT));
+            }
+            if let Some(u) = uses {
+                env.cfg
+                    .multipliers
+                    .insert("EnergyInvocationUsesPerSecond".into(), u);
+            }
+
+            apply_energy_trigger(&mut env);
+            let out = &env.player.output;
+            assert!(
+                out.trigger_rate_cap.is_finite() && out.trigger_rate_cap == 0.0,
+                "auto={auto_interval} repeat={can_repeat} uses={uses:?}: cap={}",
+                out.trigger_rate_cap
+            );
+            assert!(
+                out.skill_trigger_rate.is_finite() && out.skill_trigger_rate == 0.0,
+                "auto={auto_interval} repeat={can_repeat} uses={uses:?}: rate={}",
+                out.skill_trigger_rate
+            );
+        }
     }
 }

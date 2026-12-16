@@ -111,14 +111,22 @@ pub(super) fn calculate_views(env: &mut Env) {
 
 fn expiration_factor(db: &ModDb, cfg: &CalcConfig) -> f64 {
     let expiration_rate = db.sum_by_name(ModType::Base, cfg, &["SelfDebuffExpirationRate"]);
-    100.0 / (100.0 + expiration_rate)
+    let denom = 100.0 + expiration_rate;
+    if denom <= 0.0 {
+        f64::INFINITY
+    } else {
+        100.0 / denom
+    }
 }
 
 fn duration_percent(db: &ModDb, cfg: &CalcConfig, stat: &str) -> f64 {
     let names = view_names(stat);
-    (100.0 + db.sum_by_name(ModType::Inc, cfg, names))
-        * db.more_by_name(cfg, names)
-        * expiration_factor(db, cfg)
+    let base =
+        ((100.0 + db.sum_by_name(ModType::Inc, cfg, names)) * db.more_by_name(cfg, names)).max(0.0);
+    if base == 0.0 {
+        return 0.0;
+    }
+    base * expiration_factor(db, cfg)
 }
 
 pub(super) fn duration_factor(db: &ModDb, cfg: &CalcConfig, stat: &str) -> f64 {
@@ -211,5 +219,48 @@ pub(super) fn apply(env: &mut Env) {
                         .with_raw_text(format!("Chill: {magnitude}% action speed")),
                 ),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duration_percent_clamps_negative_inc_to_zero() {
+        let mut db = ModDb::new();
+        db.add_mod(Modifier::number("SelfShockDuration", ModType::Inc, -150.0));
+        let cfg = CalcConfig::default();
+        assert_eq!(duration_percent(&db, &cfg, "SelfShockDuration"), 0.0);
+        assert_eq!(duration_factor(&db, &cfg, "SelfShockDuration"), 0.0);
+    }
+
+    #[test]
+    fn expiration_factor_guards_zero_or_negative_denominator_without_negative_or_nan() {
+        let cfg = CalcConfig::default();
+        for rate in [-100.0, -150.0] {
+            let mut db = ModDb::new();
+            db.add_mod(Modifier::number(
+                "SelfDebuffExpirationRate",
+                ModType::Base,
+                rate,
+            ));
+            assert_eq!(expiration_factor(&db, &cfg), f64::INFINITY, "rate={rate}");
+            assert_eq!(
+                duration_percent(&db, &cfg, "SelfShockDuration"),
+                f64::INFINITY,
+                "rate={rate}"
+            );
+            assert_eq!(
+                duration_factor(&db, &cfg, "SelfShockDuration"),
+                f64::INFINITY,
+                "rate={rate}"
+            );
+
+            // Zero base duration multiplied by infinite expiration must stay 0, never NaN.
+            db.add_mod(Modifier::number("SelfShockDuration", ModType::Inc, -120.0));
+            assert_eq!(duration_percent(&db, &cfg, "SelfShockDuration"), 0.0);
+            assert_eq!(duration_factor(&db, &cfg, "SelfShockDuration"), 0.0);
+        }
     }
 }
