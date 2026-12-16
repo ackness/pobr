@@ -19,8 +19,28 @@ test('game-data exclusions apply to the audited version while unknown or unloade
   expect(saved).toEqual({ ActiveBrands: 3 });
   expect(configExistsInGame(brand, undefined)).toBe(true);
   expect(configExistsInGame(brand, null)).toBe(true);
-  for (const var_ of ['conditionShockEffect', 'detonateDeadCorpseLife', 'conditionUnravelling']) {
-    expect(configExistsInGame({ var: var_, input_type: 'count' }, dataVersion)).toBe(true);
+  for (const var_ of [
+    'conditionShockEffect',
+    'detonateDeadCorpseLife',
+    'conditionUnravelling',
+    'SecondsSinceInevitableCrit',
+    'multiplierBoltsReloadedPer8Seconds',
+    'multiplierBoltsReloadedPer4Seconds',
+    'configMistRavenCount',
+    'conditionAffectedByArchon',
+    'conditionBeiraIgniteActive',
+    'cadiroArrow',
+    'conditionFinality',
+    'conditionMinionsOnConsecratedGround',
+    'conditionEnemyUndead',
+    'mountainsWakeRate',
+    'remnantPickupsPerSecond',
+    'rageIgnitingHitsPerSecond',
+  ]) {
+    expect(configExistsInGame({ var: var_, input_type: 'count' }, dataVersion), var_).toBe(true);
+  }
+  for (const var_ of ['multiplierCorrosionStackCount', 'multiplierBoltsReloadedPer6Seconds']) {
+    expect(configExistsInGame({ var: var_, input_type: 'count' }, dataVersion), var_).toBe(false);
   }
 });
 
