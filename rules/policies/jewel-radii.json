@@ -1,0 +1,63 @@
+{
+  "schema": "pobr-jewel-radii-policy/v1",
+  "statement": "Evergreen UI display policy for base/jewel_radii.json: numeric radii and ring bands come directly from target PassiveJewelRadii and distance_multiplier comes from target GameConstants.PassiveTreeJewelDistanceMultiplier; only the named-circle selection, ring display label, tree_version key, and UI highlight colours live here.",
+  "distance_multiplier_constant_id": "PassiveTreeJewelDistanceMultiplier",
+  "tree_version": "0_1",
+  "named_bands": [
+    {
+      "radius_id": "Small",
+      "label": "Small",
+      "colour": "^xBB6600"
+    },
+    {
+      "radius_id": "Medium",
+      "label": "Medium",
+      "colour": "^x66FFCC"
+    },
+    {
+      "radius_id": "Large",
+      "label": "Large",
+      "colour": "^x2222CC"
+    },
+    {
+      "radius_id": "VeryLarge",
+      "label": "Very Large",
+      "colour": "^xC100FF"
+    }
+  ],
+  "ring_label": "Variable",
+  "ring_bands": [
+    {
+      "radius_id": "VerySmall",
+      "colour": "^xD35400"
+    },
+    {
+      "radius_id": "Small",
+      "colour": "^x66FFCC"
+    },
+    {
+      "radius_id": "MediumSmall",
+      "colour": "^x2222CC"
+    },
+    {
+      "radius_id": "Medium",
+      "colour": "^xC100FF"
+    },
+    {
+      "radius_id": "MediumLarge",
+      "colour": "^x0B9300"
+    },
+    {
+      "radius_id": "Large",
+      "colour": "^xFFCC00"
+    },
+    {
+      "radius_id": "VeryLarge",
+      "colour": "^xFF6600"
+    },
+    {
+      "radius_id": "Massive",
+      "colour": "^x0099FF"
+    }
+  ]
+}

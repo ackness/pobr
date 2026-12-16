@@ -1,17 +1,14 @@
 //! Radius-jewel ring-band domain schema (`base/jewel_radii.json`).
 //!
-//! Data source:
-//! - The band table: vendor PoB2 `src/Modules/Data.lua:595-611`'s
-//!   `data.jewelRadii["0_1"]` (4 named bands
-//!   Small/Medium/Large/Very Large + 8 Variable ring bands with
-//!   `inner > 0`);
-//! - The distance multiplier: vendor PoB2 `src/Data/Misc.lua:36`'s
-//!   `gameConstants["PassiveTreeJewelDistanceMultiplier"] = 1.2`
-//!   (transcribed from `GameConstants.dat`).
+//! Data source (projected by `tools/pobr-pack` from target facts):
+//! - The band table: `PassiveJewelRadii` (`Radius`, `RingInnerRadius`,
+//!   `RingOuterRadius`) paired with the evergreen display-colour and band
+//!   selection policy in `rules/policies/jewel-radii.json` (4 named circles
+//!   Small/Medium/Large/Very Large + 8 Variable ring bands with `inner > 0`);
+//! - The distance multiplier: `GameConstants.PassiveTreeJewelDistanceMultiplier`
+//!   (normalized as `Value / Divisor`).
 //!
-//! `inner`/`colour` and the 8 Variable bands are a vendor-only addition
-//! (pobr-tree covers Variable with `JewelRadius::Custom`, without inner
-//! semantics).
+//! `Default` remains a fallback for callers without game data.
 //!
 //! Distance-check semantics (matching PoB2
 //! `Modules/Data.lua:584-586`'s `setJewelRadiiGlobally`): a node falls in a

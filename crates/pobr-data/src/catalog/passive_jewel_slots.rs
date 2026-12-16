@@ -1,5 +1,5 @@
-//! The game's jewel socket slots, curated from the official `PassiveJewelSlots` table.
-//! Provenance lives in `overlay-common/passive_jewel_slots.json`.
+//! The game's jewel socket slots (`overlay/passive_jewel_slots.json`),
+//! projected by `pobr-pack` from `PassiveJewelSlots` and `PassiveSkills`.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +16,7 @@ pub struct PassiveJewelSlotDef {
     pub sinister_jewel_socket: bool,
 }
 
-/// Top level of `overlay-common/passive_jewel_slots.json`.
+/// Top level of `overlay/passive_jewel_slots.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PassiveJewelSlotsDef {
     #[serde(default)]

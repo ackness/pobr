@@ -5,10 +5,9 @@ use crate::schema_id::{self, SchemaId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub(super) const FILES: [(&str, SchemaId); 3] = [
+pub(super) const FILES: [(&str, SchemaId); 2] = [
     ("game_constants.json", schema_id::GAME_CONSTANTS),
     ("character_constants.json", schema_id::CHARACTER_CONSTANTS),
-    ("jewel_radii.json", schema_id::JEWEL_RADII),
 ];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

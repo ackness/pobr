@@ -2,7 +2,8 @@
 //! multiplier + per-tree-version label/inner/outer bands), schema in
 //! [`pobr_data::catalog::jewel_radii`].
 //!
-//! Sourced from PoB2 `src/Modules/Data.lua:595-611` + `src/Data/Misc.lua:36`.
+//! Projected by `pobr-pack` from `PassiveJewelRadii` +
+//! `GameConstants.PassiveTreeJewelDistanceMultiplier` + `rules/policies/jewel-radii.json`.
 //! `crates/pobr-tree/src/radius_jewel.rs` reads radii from this table (no
 //! engine copy); `JewelRadiiDef::default` is only the fallback for a table
 //! that lacks a band.

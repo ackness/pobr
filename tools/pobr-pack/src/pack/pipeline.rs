@@ -39,9 +39,11 @@ const STAT_DESC_SUPPLEMENT_TABLES: [&str; 11] = [
     "UniqueMagesLegacy",
 ];
 
-const PASSIVE_TREE_SUPPLEMENT_TABLES: [&str; 5] = [
+const PASSIVE_TREE_SUPPLEMENT_TABLES: [&str; 7] = [
     "Ascendancy",
     "AscendancyPassiveSkillOverrides",
+    "PassiveJewelRadii",
+    "PassiveJewelSlots",
     "PassiveSkills",
     "PassiveSkillStatCategories",
     "GrantedEffects",
@@ -411,6 +413,22 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                 compat_mode,
             )?,
             args.strict && cross_major_compat,
+        )?;
+        let jewel_slots_bytes = projections::passive_jewel_slots::project(&mut facts, &tree_supp)?;
+        insert_unique(
+            &mut snapshot,
+            "overlay/passive_jewel_slots.json".into(),
+            jewel_slots_bytes,
+        )?;
+        let jewel_radii_bytes = projections::jewel_radii::project(
+            &mut facts,
+            &tree_supp,
+            &policies.join("jewel-radii.json"),
+        )?;
+        insert_unique(
+            &mut snapshot,
+            "base/jewel_radii.json".into(),
+            jewel_radii_bytes,
         )?;
         jewel_tables::collect(tree_supp, jewel_tables::TIMELESS_TABLES, &mut jewel_tables);
     }
