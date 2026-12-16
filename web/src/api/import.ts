@@ -5,6 +5,9 @@ import { formatApiError, parseApiError } from './error';
 
 const UNSUPPORTED_TREE = 'build.unsupportedTreeVersion';
 
+/** Client-side cap on locally imported build/backup files (matches Worker import limit). */
+export const MAX_IMPORT_FILE_BYTES = 4 * 1024 * 1024;
+
 /** Keep unknown planner diagnostics intact, including their original file names. */
 export function plannerExportWarning(message: string, lang: Lang): string {
   const variant = /^(.+): passive (\d+) variant (\d+) was omitted because planner \.build cannot encode it\.$/u.exec(message);
@@ -49,6 +52,7 @@ const LINK_ERRORS = {
 /** Import errors keep stable keys until rendered in the selected UI language. */
 export function buildImportErrorMessage(message: string, lang: Lang): string {
   return message === 'build.invalidLevel' || message === UNSUPPORTED_TREE || message === 'build.importChanged'
+    || message === 'build.fileTooLarge'
     || Object.values(LINK_ERRORS).includes(message as typeof LINK_ERRORS[keyof typeof LINK_ERRORS])
     ? t(lang, message as UiKey) : message;
 }
