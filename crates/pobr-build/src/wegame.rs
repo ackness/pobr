@@ -883,6 +883,7 @@ pub fn decode_wegame_share<E>(
         });
         socket_jewels.push(DecodedSocketJewel {
             socket_node: node.skill,
+            timeless_choices: BTreeMap::new(),
             text: item_text(&item, &mut warnings, &ctx)?,
         });
     }

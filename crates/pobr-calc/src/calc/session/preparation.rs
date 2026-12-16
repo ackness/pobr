@@ -45,6 +45,12 @@ impl CalculationSession {
         // halved"), so it joins before they are derived; the merges of
         // `perform` skip the keystones already added.
         crate::calc::keystone_merge::merge_keystones(&mut self.env);
+        // Resolve final Tribute (including % increased Tribute from Disciple of
+        // Darkness) before attributes so "+N to Attribute per M Tribute" scales
+        // consistently for both full-build and direct CalculationSession callers.
+        let tribute = self.attribute_total("Tribute", 0.0);
+        self.set_stat("Tribute", tribute);
+        self.set_multiplier("Tribute", tribute);
         let bases = class.map_or([0.0; 3], |c| [c.strength, c.dexterity, c.intelligence]);
         let attributes = [
             self.attribute_total("Strength", bases[0]),
@@ -88,9 +94,6 @@ impl CalculationSession {
         // side (aligned after special_mod::normalize_stat_name normalization). Only
         // backfills the subset computable before perform; globals only computable inside
         // perform (Armour/ES etc.) stay 0 (see CalcConfig::stats's doc).
-        let tribute = self.base_sum("Tribute");
-        self.set_stat("Tribute", tribute);
-        self.set_multiplier("Tribute", tribute);
         self.set_stat("Spirit", spirit_total);
         // The main skill's Life cost snapshot (matching vendor's output.LifeCost): the
         // fetch source for per-life-cost mods (PerStat stat=LifeCost, e.g. Atalui's

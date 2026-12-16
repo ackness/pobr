@@ -211,12 +211,16 @@ where
     for utility in &mut flasks {
         utility.text = localize(&utility.text);
     }
-    let jewels: Vec<(u32, String)> = req
+    let jewels = req
         .jewels
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .map(|j| (j.socket_node, localize(&j.text)))
+        .map(|j| crate::build_file::DecodedSocketJewel {
+            socket_node: j.socket_node,
+            text: localize(&j.text),
+            timeless_choices: j.timeless_choices.clone(),
+        })
         .collect();
     let socket_groups: Vec<XmlSkillGroup> = req
         .socket_groups

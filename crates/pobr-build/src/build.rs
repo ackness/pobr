@@ -384,6 +384,9 @@ pub struct RadiusJewel {
     pub small_effect_inc: i32,
     /// Normalized active modifier lines for allocation and conquest consumers.
     pub tree_texts: Vec<String>,
+    /// Observed alternate passive IDs by original notable skill, bound to this jewel.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub timeless_choices: BTreeMap<u32, String>,
     /// The jewel's rarity and corruption, and the kind of socket it sits in:
     /// what an effect on "Jewel Socket Passive Skills containing Corrupted
     /// Rare Jewels" asks of a jewel before it scales what the jewel grants.

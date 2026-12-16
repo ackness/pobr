@@ -93,8 +93,7 @@ pub struct XmlInput<'a> {
     pub items: Vec<(String, String)>,
     /// Equipped flasks/charms, including their selection.
     pub flasks: Vec<XmlUtility<'a>>,
-    /// Tree-socketed jewels as `(socket node id, raw text)`.
-    pub jewels: Vec<(u32, String)>,
+    pub jewels: Vec<crate::build_file::DecodedSocketJewel>,
     pub socket_groups: Vec<XmlSkillGroup>,
     /// 0-based (written as 1-based in the XML).
     pub main_socket_group: Option<usize>,
@@ -180,11 +179,18 @@ pub(crate) fn write_build_xml_with_spec_identity(
         ));
     }
     let mut socket_lines: Vec<String> = Vec::new();
-    for (node, text) in &input.jewels {
-        item_blocks.push(text);
+    for jewel in &input.jewels {
+        item_blocks.push(&jewel.text);
+        // Keep PoB's socket and item text intact. PoBR owns only this attribute.
+        let mut extension = String::new();
+        if !jewel.timeless_choices.is_empty() {
+            let choices = serde_json::to_string(&jewel.timeless_choices)
+                .expect("integer keys and string values");
+            w!(extension, r#" pobrTimeless="{}""#, esc_attr(&choices));
+        }
         socket_lines.push(format!(
-            r#"        <Socket nodeId="{}" itemId="{}"/>"#,
-            node,
+            r#"        <Socket nodeId="{}" itemId="{}"{extension}/>"#,
+            jewel.socket_node,
             item_blocks.len()
         ));
     }

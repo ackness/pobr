@@ -155,7 +155,11 @@ minion?: string | null,
  */
 minion_skill?: number | null, };
 
-export type JewelInput = { socket_node: number, text: string, };
+export type JewelInput = { socket_node: number, text: string,
+/**
+ * Observed results for conquered notables, keyed by their original skill IDs.
+ */
+timeless_choices?: { [key in string]: string }, };
 
 export type Party = { members: Array<PartyMember>,
 /**

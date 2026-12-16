@@ -444,6 +444,11 @@ pub(super) fn inject_build_multipliers(
     build: &Build,
     data: &BuildData,
 ) {
+    // Undying Hate's small passives grant Tribute. Disciple of Darkness
+    // increases it before other notables scale attributes and reservation.
+    let tribute = session.attribute_total("Tribute", 0.0);
+    session.set_stat("Tribute", tribute);
+    session.set_multiplier("Tribute", tribute);
     // Per-slot defence scaling (`<Stat>On<Slot>`): makes mods like "+N to Armour per M
     // Item Energy Shield on Equipped Boots" (which scale by a specific item's defence
     // value) take effect (PoB2's PerStat `<Stat>On<Slot>`).
@@ -1426,23 +1431,30 @@ pub(super) fn stage_inject_jewels(
     let mut radius_texts = tree_state.handled_modifiers.clone();
     // A transformed node's own lines are reported with every other allocated
     // node's, in `stage_inject_passives`.
+    for warning in &tree_state.warnings {
+        session.record_unsupported_modifier_text(warning.clone());
+    }
+    for (socket, node) in &tree_state.invalid_timeless_choices {
+        session.record_unsupported_modifier_text(format!(
+            "Tree:{node}: invalid timeless jewel choice at socket {socket}"
+        ));
+    }
     for node in &ctx.scope.build.tree.allocated_nodes {
-        if tree_state.unresolved.contains(&node.0) {
-            session.record_unsupported_modifier_text(format!(
-                "Tree:{}: missing timeless jewel seed data",
-                node.0
-            ));
-            if tree_state.replaces(node.0)
-                && let Some(original) = nodes.get(&node.0)
-            {
-                let source = pobr_rules::ingest::passive::node_source(node.0, false);
-                for text in &original.stats {
-                    session.note_line(
-                        &source,
-                        text,
-                        LineFate::LeftOut("replaced by a timeless jewel with unknown seed results"),
-                    );
-                }
+        if tree_state.replaces(node.0)
+            && let Some(original) = nodes.get(&node.0)
+            && original.kind == pobr_data::catalog::PassiveNodeKind::Notable
+        {
+            let source = pobr_rules::ingest::passive::node_source(node.0, false);
+            for text in &original.stats {
+                session.note_line(
+                    &source,
+                    text,
+                    LineFate::LeftOut(if tree_state.unresolved.contains(&node.0) {
+                        "replaced by a timeless jewel with unknown seed results"
+                    } else {
+                        "replaced by the selected timeless jewel notable"
+                    }),
+                );
             }
         }
     }

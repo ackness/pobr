@@ -629,7 +629,11 @@ nodes: Array<number>,
  */
 roots: Array<number>, };
 
-export type PassiveJewelState = { class_starts: { [key in string]: number }, allocation_grants: Array<PassiveAllocationGrant>, nodes: { [key in string]: JewelNodeOverride }, conquered: Array<number>, unresolved: Array<number>, rings: Array<JewelRing>, warnings: Array<string>, };
+export type PassiveJewelState = { class_starts: { [key in string]: number }, allocation_grants: Array<PassiveAllocationGrant>, nodes: { [key in string]: JewelNodeOverride }, conquered: Array<number>, unresolved: Array<number>, rings: Array<JewelRing>,
+/**
+ * One catalog per socket. Unallocated notables can be configured before spending a point.
+ */
+timeless?: Array<TimelessJewel>, warnings: Array<string>, };
 
 export type ReloadBreakdown = {
 /**
@@ -708,5 +712,9 @@ export type SourceDetail = { name: string,
  * None: nearest two decimals; Some(p): floor at p decimals.
  */
 more_precision: number | null, base_total: number, inc_total: number, more_total: number, mods: Array<BreakdownMod>, };
+
+export type TimelessCandidate = { id: string, name: string, stats: Array<string>, };
+
+export type TimelessJewel = { socket_node: number, notables: Array<number>, candidates: Array<TimelessCandidate>, };
 
 export type UnmodelledMetaTrigger = { meta_gem_id: string, host_skill_id: string, };

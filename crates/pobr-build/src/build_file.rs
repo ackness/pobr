@@ -108,13 +108,20 @@ pub struct DecodedUtilitySlot {
     pub active: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(rename = "SocketJewelJson"))]
 pub struct DecodedSocketJewel {
     /// The tree node's skill id for the jewel socket.
     pub socket_node: u32,
     pub text: String,
+    /// Observed results for conquered notables, keyed by their original skill IDs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<BTreeMap<String, String>>", optional)
+    )]
+    pub timeless_choices: BTreeMap<u32, String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -209,11 +209,11 @@ pub(crate) fn import_build_with_classes(
     let socket_texts = parse_raw_item_texts(xml)?;
     let granted_socket_jewels = parse_socket_node_items(xml)?
         .into_iter()
-        .filter(|(node, _)| !allocated_set.contains(node))
-        .filter_map(|(node, id)| {
-            let text = socket_texts.get(&id)?;
+        .filter(|socket| !allocated_set.contains(&socket.node))
+        .filter_map(|socket| {
+            let text = socket_texts.get(&socket.item)?;
             let item = parse_pob_xml_item(text).ok()?;
-            Some((node, item, radius_jewel_from_text(node, text)))
+            Some((socket.node, item, socket.radius(text)))
         })
         .collect();
     // Inactive weapon sets' weapons: a group bound to one of those sets uses them.
@@ -1070,7 +1070,12 @@ fn parse_items_and_slots(
     // places counts as the tree's.
     let socket_items = parse_socket_node_items(xml)?;
     let mut all_jewels: BTreeMap<u32, JewelSocket> = jewel_ids.into_iter().collect();
-    for (node, item_id) in socket_items {
+    for SocketItem {
+        node,
+        item: item_id,
+        ..
+    } in socket_items
+    {
         if allocated.contains(&node) {
             used_in
                 .entry(item_id)
@@ -1135,12 +1140,27 @@ fn item_name(item: &Item) -> String {
     item.base.to_string()
 }
 
-/// Parses tree socket `<Socket nodeId="N" itemId="M"/>` → `(socket_node, item_id)` (itemId≠0).
-fn parse_socket_node_items(xml: &str) -> Result<Vec<(u32, u32)>, XmlError> {
+#[derive(Debug, PartialEq, Eq)]
+struct SocketItem {
+    node: u32,
+    item: u32,
+    timeless_choices: BTreeMap<u32, String>,
+}
+
+impl SocketItem {
+    fn radius(&self, text: &str) -> Option<RadiusJewel> {
+        let mut radius = radius_jewel_from_text(self.node, text)?;
+        radius.timeless_choices.clone_from(&self.timeless_choices);
+        Some(radius)
+    }
+}
+
+/// Read socket-local extensions only for the selected Spec.
+fn parse_socket_node_items(xml: &str) -> Result<Vec<SocketItem>, XmlError> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let mut out = Vec::new();
-    let mut specs: Vec<Vec<(u32, u32)>> = Vec::new();
+    let mut specs: Vec<Vec<_>> = Vec::new();
     let mut active_spec: usize = 1;
     loop {
         match reader.read_event() {
@@ -1158,7 +1178,11 @@ fn parse_socket_node_items(xml: &str) -> Result<Vec<(u32, u32)>, XmlError> {
                 if let (Some(node), Some(item)) = (node, item)
                     && item != 0
                 {
-                    specs.last_mut().unwrap_or(&mut out).push((node, item));
+                    specs.last_mut().unwrap_or(&mut out).push((
+                        node,
+                        item,
+                        attr_value(&e, b"pobrTimeless"),
+                    ));
                 }
             }
             Ok(Event::Eof) => break,
@@ -1166,13 +1190,26 @@ fn parse_socket_node_items(xml: &str) -> Result<Vec<(u32, u32)>, XmlError> {
             _ => {}
         }
     }
-    if specs.is_empty() {
-        return Ok(out);
+    if !specs.is_empty() {
+        // Match passive-node and attribute-override selection, including its clamp.
+        let index = active_spec.saturating_sub(1).min(specs.len() - 1);
+        out = specs.swap_remove(index);
     }
-    // Match passive-node and attribute-override selection, including its
-    // out-of-range clamp. Other Specs remain stored, but are inactive.
-    let index = active_spec.saturating_sub(1).min(specs.len() - 1);
-    Ok(specs.swap_remove(index))
+    out.into_iter()
+        .map(|(node, item, choices)| {
+            let timeless_choices = choices
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|e| XmlError::Parse(format!("Jewel@{node}: invalid pobrTimeless: {e}")))?
+                .unwrap_or_default();
+            Ok(SocketItem {
+                node,
+                item,
+                timeless_choices,
+            })
+        })
+        .collect()
 }
 
 /// Parses the **raw text** of every `<Item id="N">…</Item>` into `id -> text block`
@@ -1233,8 +1270,8 @@ pub struct RawItemsView {
     pub equipped: Vec<(String, String)>,
     /// Tree socket jewels' raw text (not filtered by allocation state — the display view collects all of them).
     pub jewels: Vec<String>,
-    /// Tree socket jewels with their socket node number (the editable view: `(socket node's skill id, raw text)`).
-    pub socket_jewels: Vec<(u32, String)>,
+    /// Editable socket text and choices, including unallocated sockets.
+    pub socket_jewels: Vec<crate::build_file::DecodedSocketJewel>,
     /// Equipment-socket jewels, retaining the exact PoB ItemSet slot name.
     pub equipment_jewels: Vec<(String, String)>,
     /// Active Flask/Charm: `(slot name, raw text block)`.
@@ -1368,16 +1405,22 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         .collect();
     equipped.sort();
     let socket_items = parse_socket_node_items(xml)?;
-    let mut socket_jewels: Vec<(u32, String)> = socket_items
+    let mut socket_jewels: Vec<_> = socket_items
         .iter()
-        .filter_map(|&(node, id)| Some((node, texts.get(&id)?.clone())))
+        .filter_map(|socket| {
+            Some(crate::build_file::DecodedSocketJewel {
+                socket_node: socket.node,
+                text: texts.get(&socket.item)?.clone(),
+                timeless_choices: socket.timeless_choices.clone(),
+            })
+        })
         .collect();
-    socket_jewels.sort_by_key(|(node, _)| *node);
+    socket_jewels.sort_by_key(|jewel| jewel.socket_node);
     let allocated = &node_sets[active_weapon_set.index()];
     let tree_items: std::collections::HashSet<u32> = socket_items
         .iter()
-        .filter(|(node, _)| allocated.contains(&NodeId(*node)))
-        .map(|(_, id)| *id)
+        .filter(|socket| allocated.contains(&NodeId(socket.node)))
+        .map(|socket| socket.item)
         .collect();
     // Match direct import's item-id deduplication and allocated-tree precedence.
     let equipment_jewels = equipment_jewel_ids
@@ -1389,7 +1432,7 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         .filter_map(|(id, slot)| Some((slot, texts.get(&id)?.clone())))
         .collect();
     let mut jewel_item_ids: Vec<u32> = jewel_ids.into_iter().map(|(id, _)| id).collect();
-    jewel_item_ids.extend(socket_items.into_iter().map(|(_, id)| id));
+    jewel_item_ids.extend(socket_items.into_iter().map(|socket| socket.item));
     jewel_item_ids.sort_unstable();
     jewel_item_ids.dedup();
     let jewels = jewel_item_ids
@@ -1539,6 +1582,7 @@ pub fn radius_jewel_from_text(socket_node: u32, text: &str) -> Option<RadiusJewe
         notable_effect_inc,
         small_effect_inc,
         tree_texts,
+        timeless_choices: BTreeMap::new(),
         rarity,
         corrupted,
         // The allocated passive's socket until the calculation finds the
@@ -1575,15 +1619,15 @@ fn parse_radius_jewels(
     let socket_items = parse_socket_node_items(xml)?;
     let raw_texts = parse_raw_item_texts(xml)?;
     let mut out = Vec::new();
-    for (socket_node, item_id) in socket_items {
+    for socket in socket_items {
         // A jewel in an unallocated socket is entirely inactive (the same gate as parse_items_and_slots).
-        if !allocated.contains(&socket_node) {
+        if !allocated.contains(&socket.node) {
             continue;
         }
-        let Some(text) = raw_texts.get(&item_id) else {
+        let Some(text) = raw_texts.get(&socket.item) else {
             continue;
         };
-        if let Some(jewel) = radius_jewel_from_text(socket_node, text) {
+        if let Some(jewel) = socket.radius(text) {
             out.push(jewel);
         }
     }
@@ -2359,10 +2403,21 @@ Item Level: 80
           <Spec><Sockets><Socket nodeId="10" itemId="2"/></Sockets></Spec>
           <Spec/>
         </Tree>"#;
-        assert_eq!(parse_socket_node_items(xml).unwrap(), [(10, 2)]);
+        assert_eq!(
+            parse_socket_node_items(xml).unwrap(),
+            [SocketItem {
+                node: 10,
+                item: 2,
+                timeless_choices: BTreeMap::new()
+            }]
+        );
         assert_eq!(
             parse_socket_node_items(&xml.replace("activeSpec=\"2\"", "activeSpec=\"1\"")).unwrap(),
-            [(10, 1)]
+            [SocketItem {
+                node: 10,
+                item: 1,
+                timeless_choices: BTreeMap::new()
+            }]
         );
         assert!(
             parse_socket_node_items(&xml.replace("activeSpec=\"2\"", "activeSpec=\"3\""))

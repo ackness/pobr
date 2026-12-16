@@ -299,6 +299,13 @@ impl WeaponSwapInput {
 pub struct JewelInput {
     pub socket_node: u32,
     pub text: String,
+    /// Observed results for conquered notables, keyed by their original skill IDs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<BTreeMap<String, String>>", optional)
+    )]
+    pub timeless_choices: BTreeMap<u32, String>,
 }
 
 /// A calculation request: at least one of `pob_code` and `character` must
@@ -742,7 +749,15 @@ pub fn apply_build_overrides_with_parser(
                     continue;
                 }
             };
-            let radius_jewel = radius_jewel_from_text(jewel.socket_node, &text);
+            let mut radius_jewel = radius_jewel_from_text(jewel.socket_node, &text);
+            if let Some(radius) = &mut radius_jewel {
+                radius.timeless_choices.clone_from(&jewel.timeless_choices);
+            } else if !jewel.timeless_choices.is_empty() {
+                return Err(ApiError::bad_request(format!(
+                    "Jewel@{}: expected a timeless jewel",
+                    jewel.socket_node
+                )));
+            }
             if !allocated.contains(&jewel.socket_node) {
                 build
                     .granted_socket_jewels

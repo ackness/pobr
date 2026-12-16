@@ -1113,3 +1113,297 @@ fn hulking_form_scales_small_passives_but_not_notables() {
     // 10 * 1.5 (small, scaled) + 10 (notable, unscaled).
     assert_eq!(calc.base_sum("Strength"), 25.0);
 }
+
+// UniqueJewelAlternateTreeInRadiusAbyssal and AlternatePassiveSkills:
+// Disciple of Darkness grants 20% increased Tribute. Cruel Strength grants
+// +2 Strength per 25 Tribute. These are observed choices, never seed predictions.
+#[test]
+fn timeless_notables_use_socket_family_and_final_tribute_before_attributes() {
+    let mut data = data().clone();
+    data.passive_nodes = [
+        node(900001, "socket", "Socket", "jewel_socket", 0.0, &[]),
+        node(
+            2,
+            "first",
+            "First",
+            "notable",
+            100.0,
+            &["+100 to maximum Life"],
+        ),
+        node(
+            3,
+            "second",
+            "Second",
+            "notable",
+            120.0,
+            &["+200 to maximum Life"],
+        ),
+        node(
+            4,
+            "outside",
+            "Outside",
+            "notable",
+            10000.0,
+            &["+30 to maximum Life"],
+        ),
+        node(
+            5,
+            "attr",
+            "Attribute",
+            "normal",
+            100.0,
+            &["+5 to any Attribute"],
+        ),
+    ]
+    .into_iter()
+    .chain((6..10).map(|id| {
+        node(
+            id,
+            "small",
+            "Small",
+            "normal",
+            100.0,
+            &["+50 to maximum Life"],
+        )
+    }))
+    .map(|n| (n.skill, n))
+    .collect();
+    let text = jewel(
+        "Glorifying the defilement of 8682 souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals",
+    );
+    let allocated = [900001, 2, 3, 4, 5, 6, 7, 8, 9];
+    let mut changed = build(&text, &allocated);
+    let options = DataOrchestratorOptions {
+        inject_character_base: true,
+        ..Default::default()
+    };
+    let calculate = |b: &Build| calculate_with_data_session(b, &data, &options).unwrap();
+    let base = calculate(&changed);
+    assert_eq!(base.base_sum("Tribute"), 23.0);
+    let group = &passive_jewel_state(&changed, &data).timeless[0];
+    assert_eq!(group.notables, [2, 3]);
+    assert!(
+        group
+            .candidates
+            .iter()
+            .all(|c| c.id.starts_with("abyss_notable_"))
+    );
+    changed.radius_jewels[0]
+        .timeless_choices
+        .insert(3, "abyss_notable_16".into());
+    let partial = calculate(&changed);
+    assert_eq!(partial.output().life, base.output().life);
+    assert_eq!(
+        passive_jewel_state(&changed, &data)
+            .unresolved
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [2]
+    );
+    changed.radius_jewels[0]
+        .timeless_choices
+        .insert(2, "abyss_notable_1".into());
+    let state = passive_jewel_state(&changed, &data);
+    assert!(state.warnings.is_empty());
+    assert_eq!(state.nodes[&3].name, "Cruel Strength");
+    assert_eq!(
+        state.nodes[&3].stats,
+        data.passive_jewels.nodes["abyss_notable_16"].stats
+    );
+    let selected = calculate(&changed);
+    assert_eq!(selected.config().multiplier("Tribute"), 28.0);
+    assert_eq!(
+        selected.base_sum("Strength") - base.base_sum("Strength"),
+        2.0
+    );
+    assert_eq!(
+        selected.output().life - base.output().life,
+        2.0 * data.constants.character_constants.life_per_strength
+    );
+    assert!(selected.mods_named("Strength").iter().any(|m| {
+        m.origin
+            .as_ref()
+            .is_some_and(|o| o.source_id.id == "node.3")
+    }));
+    assert!(
+        !selected
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|s| s.contains("timeless"))
+    );
+    changed.tree.allocated_nodes.retain(|n| n.0 != 3);
+    assert_eq!(calculate(&changed).output().life, base.output().life);
+    // A forged selection cannot turn a small, out-of-radius or other-family
+    // node into an alternate passive, or pass arbitrary text to the parser.
+    changed.radius_jewels[0].timeless_choices = [
+        (2, "kalguur_notable1".into()),
+        (4, "abyss_notable_1".into()),
+        (5, "+1000 to Strength".into()),
+    ]
+    .into();
+    let invalid = passive_jewel_state(&changed, &data);
+    assert_eq!(
+        invalid.invalid_timeless_choices,
+        [(900001, 2), (900001, 4), (900001, 5)]
+    );
+    assert!(invalid.unresolved.contains(&2));
+    assert_eq!(calculate(&changed).output().life, base.output().life);
+
+    let kalguur = jewel(
+        "Remembrancing 1234 songworthy deeds by the line of Vorana\nPassives in radius are Conquered by the Kalguur",
+    );
+    let mut heroic = build(&kalguur, &allocated);
+    let unchosen = calculate(&heroic);
+    heroic.radius_jewels[0]
+        .timeless_choices
+        .insert(2, "kalguur_notable14".into());
+    let state = passive_jewel_state(&heroic, &data);
+    assert_eq!(state.nodes[&2].name, "Wrest Control");
+    assert!(!state.nodes.contains_key(&6));
+    assert!(
+        state.timeless[0]
+            .candidates
+            .iter()
+            .all(|c| c.id.starts_with("kalguur_notable"))
+    );
+    assert_eq!(
+        calculate(&heroic).base_sum("Strength") - unchosen.base_sum("Strength"),
+        15.0
+    );
+}
+
+// AlternatePassiveSkills abyss notables whose base clauses live in whole-line special rules
+// (`per N Tribute` scaling): Hollow Bones (abyss_notable_24), Creature of Death (abyss_notable_2),
+// Domineering Commands (abyss_notable_20), Worthy Tithes (abyss_notable_21),
+// Resilient Wards (abyss_notable_28), and Boneshedder (abyss_notable_6, known unmodelled fork).
+#[test]
+fn abyss_notables_with_special_rule_per_tribute_scaling_calculate_and_classify() {
+    let mut data = data().clone();
+    data.passive_nodes = [
+        node(900001, "socket", "Socket", "jewel_socket", 0.0, &[]),
+        node(
+            2,
+            "notable_a",
+            "Notable A",
+            "notable",
+            100.0,
+            &["+100 to maximum Life"],
+        ),
+        node(
+            3,
+            "notable_b",
+            "Notable B",
+            "notable",
+            120.0,
+            &["+100 to maximum Life"],
+        ),
+    ]
+    .into_iter()
+    .chain((10..20).map(|id| {
+        // 10 normal small passives in radius -> 10 * 5 = 50 Tribute.
+        node(
+            id,
+            "small",
+            "Small",
+            "normal",
+            100.0,
+            &["+10 to Evasion Rating"],
+        )
+    }))
+    .map(|n| (n.skill, n))
+    .collect();
+    let text = jewel(
+        "Glorifying the defilement of 8682 souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals",
+    );
+    let allocated: Vec<u32> = [900001, 2, 3].into_iter().chain(10..20).collect();
+    let base_build = || {
+        let mut b = build(&text, &allocated);
+        b.config
+            .global_modifier_texts
+            .push("+1000 to Evasion Rating".into());
+        b.config
+            .global_modifier_texts
+            .push("+1000 to maximum Life".into());
+        b
+    };
+    let options = DataOrchestratorOptions {
+        inject_character_base: true,
+        ..Default::default()
+    };
+    let run = |b: &Build| calculate_with_data_session(b, &data, &options).unwrap();
+
+    // abyss_notable_24 (Hollow Bones): 2% increased Evasion per 10 Tribute (50 -> +10%),
+    // and Gain Deflection Rating equal to 2% of Evasion Rating per 25 Tribute (50 -> 4%).
+    let mut hollow = base_build();
+    hollow.radius_jewels[0]
+        .timeless_choices
+        .insert(2, "abyss_notable_24".into());
+    hollow.radius_jewels[0]
+        .timeless_choices
+        .insert(3, "abyss_notable_2".into());
+    let calc = run(&hollow);
+    assert_eq!(calc.config().multiplier("Tribute"), 50.0);
+    assert!(
+        calc.output().deflection_rating > 0.0,
+        "Hollow Bones should grant Deflection Rating from Evasion per 25 Tribute"
+    );
+    // Creature of Death (abyss_notable_2): Recover 1% of maximum Life on Kill per 50 Tribute -> 1% of Life.
+    let expected_on_kill = (calc.output().life * 0.01).ceil();
+    assert_eq!(calc.output().life_on_kill, expected_on_kill);
+    assert!(
+        calc.unsupported_modifier_texts().is_empty(),
+        "Hollow Bones & Creature of Death should parse cleanly: {:?}",
+        calc.unsupported_modifier_texts()
+    );
+
+    // abyss_notable_20 (Domineering Commands) + abyss_notable_21 (Worthy Tithes)
+    // + abyss_notable_28 (Resilient Wards) + abyss_notable_6 (Boneshedder).
+    for (notable_id, expected_mod, expected_val) in [
+        ("abyss_notable_21", "RemnantEffect", 10.0), // 2% * floor(50/10)
+        ("abyss_notable_28", "CharmEffect", 5.0),    // 1% * floor(50/10)
+    ] {
+        let mut b = base_build();
+        b.radius_jewels[0]
+            .timeless_choices
+            .insert(2, notable_id.into());
+        b.radius_jewels[0]
+            .timeless_choices
+            .insert(3, "abyss_notable_20".into());
+        let s = run(&b);
+        assert_eq!(
+            s.mod_db().sum_by_name(
+                pobr_data::modifier::ModType::Inc,
+                s.config(),
+                &[expected_mod]
+            ),
+            expected_val,
+            "{notable_id} should scale {expected_mod} by Tribute=50"
+        );
+        assert!(
+            s.mods_named("Damage").iter().any(|m| m.source.as_deref()
+                == Some("Empowered Attacks deal 2% increased damage per 10 Tribute")),
+            "Domineering Commands should inject Empowered Attack Damage"
+        );
+        assert!(
+            s.unsupported_modifier_texts().is_empty(),
+            "{notable_id} + abyss_notable_20 unexpected unsupported: {:?}",
+            s.unsupported_modifier_texts()
+        );
+    }
+
+    // Boneshedder (abyss_notable_6) must not leak a partial ProjectileCount modifier.
+    let mut fork = base_build();
+    fork.radius_jewels[0]
+        .timeless_choices
+        .insert(2, "abyss_notable_6".into());
+    fork.radius_jewels[0]
+        .timeless_choices
+        .insert(3, "abyss_notable_1".into());
+    let fork_calc = run(&fork);
+    assert!(
+        !fork_calc
+            .mods_named("ProjectileCount")
+            .iter()
+            .any(|m| m.source.as_deref().is_some_and(|s| s.contains("Forking")))
+    );
+}

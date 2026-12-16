@@ -268,10 +268,14 @@ fn extract_tree_jewels(
                 continue;
             };
             let text = localize(&jewel.text);
+            let mut radius = radius_jewel_from_text(jewel.socket_node, &text);
+            if let Some(radius) = &mut radius {
+                radius.timeless_choices.clone_from(&jewel.timeless_choices);
+            }
             records.push(TreeJewelRecord {
                 socket_node: jewel.socket_node,
                 item: item.clone(),
-                radius: radius_jewel_from_text(jewel.socket_node, &text),
+                radius,
             });
         }
         return records;

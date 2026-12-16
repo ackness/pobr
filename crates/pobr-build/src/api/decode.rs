@@ -11,8 +11,8 @@ use crate::build_file::{
     BuildFileError, DecodedBuild as BuildJson, DecodedCharacter as CharacterJson,
     DecodedGem as GemJson, DecodedItems as ItemsJson, DecodedLoadout as LoadoutJson,
     DecodedNamedSet as NamedSetJson, DecodedSlotItem as SlotItemJson,
-    DecodedSocketGroup as SocketGroupJson, DecodedSocketJewel as SocketJewelJson,
-    DecodedTree as TreeJson, DecodedUtilitySlot as UtilitySlotJson, DecodedWeaponSwap,
+    DecodedSocketGroup as SocketGroupJson, DecodedTree as TreeJson,
+    DecodedUtilitySlot as UtilitySlotJson, DecodedWeaponSwap,
 };
 use crate::loadout::{LoadoutDecodeError, decode_selected_build_with_classes};
 use crate::planner_file::{PlannerError, encode_planner_files};
@@ -137,11 +137,7 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 .into_iter()
                 .map(|(slot, text)| SlotItemJson { slot, text })
                 .collect(),
-            socket_jewels: raw_items
-                .socket_jewels
-                .into_iter()
-                .map(|(socket_node, text)| SocketJewelJson { socket_node, text })
-                .collect(),
+            socket_jewels: raw_items.socket_jewels,
             flasks: raw_items
                 .flasks
                 .into_iter()

@@ -509,3 +509,98 @@ fn catalog_defaults_and_unknown_config_preserve_active_and_inactive_sets() {
         }
     }
 }
+
+// Current tree sockets for UniqueJewelAlternateTreeInRadiusAbyssal. The seed
+// determines no result here: explicitly choose AlternatePassiveSkills entries.
+#[test]
+fn timeless_socket_choices_survive_export_reopen_and_clear() {
+    init();
+    for (socket, node, leader, seed) in [
+        (54258, 62439, "Amanamu", 8682),
+        (40415, 48014, "Tecrod", 23504),
+    ] {
+        let text = format!(
+            "Rarity: UNIQUE\nUndying Hate\nTimeless Jewel\nImplicits: 0\nGlorifying the defilement of {seed} souls in tribute to {leader}\nPassives in radius are Conquered by the Abyssals\nHistoric"
+        );
+        let choices = json!({(node.to_string()): "abyss_notable_16"});
+        let mut req = json!({
+            "character":{"class_name":"Witch","level":90,"ascendancy_name":""},
+            "allocated_nodes":[socket, node], "breakdowns":[], "config_inputs":{},
+            "jewels":[{"socket_node":socket, "text":text, "timeless_choices":choices}]
+        });
+        let saved = pobr_wasm::encode_build_json(&req.to_string()).unwrap();
+        let reopened = decode(&saved);
+        assert_eq!(
+            reopened["items"]["socket_jewels"][0]["timeless_choices"],
+            choices
+        );
+        let before = calculate(&req);
+        let effects = &before["tree_effects"];
+        assert_eq!(effects["nodes"][node.to_string()]["name"], "Cruel Strength");
+        assert_eq!(effects["timeless"][0]["socket_node"], socket);
+        assert!(
+            !effects["unresolved"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(node))
+        );
+        for restored in [
+            materialized(&reopened),
+            json!({"pob_code":saved,"breakdowns":[]}),
+        ] {
+            assert_eq!(calculate(&restored)["tree_effects"], *effects);
+        }
+        req["base_code"] = json!(saved);
+        req["jewels"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("timeless_choices");
+        let cleared = pobr_wasm::encode_build_json(&req.to_string()).unwrap();
+        assert!(
+            decode(&cleared)["items"]["socket_jewels"][0]
+                .get("timeless_choices")
+                .is_none()
+        );
+        let calc = calculate(&json!({"pob_code":cleared,"breakdowns":[]}));
+        assert!(
+            calc["tree_effects"]["unresolved"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(node))
+        );
+        req["allocated_nodes"] = json!([node]);
+        req["jewels"][0]["timeless_choices"] = choices.clone();
+        assert!(calculate(&req)["tree_effects"].get("timeless").is_none());
+
+        // Incremental EditSession tree patches must keep timeless_choices when
+        // repartitioning tree jewels across allocation edits.
+        req["allocated_nodes"] = json!([socket, node]);
+        let started: Value = serde_json::from_str(
+            &pobr_wasm::build_api::start_build_session_json(&req.to_string()).unwrap(),
+        )
+        .unwrap();
+        let rev = started["revision"].as_u64().unwrap() as u32;
+        assert_eq!(
+            started["response"]["tree_effects"]["nodes"][node.to_string()]["name"],
+            "Cruel Strength"
+        );
+        let patched: Value = serde_json::from_str(
+            &pobr_wasm::build_api::apply_build_patch_json(
+                rev,
+                &json!({"op": "tree", "allocated_nodes": [socket, node, 1]}).to_string(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            patched["response"]["tree_effects"]["nodes"][node.to_string()]["name"],
+            "Cruel Strength"
+        );
+        assert!(
+            !patched["response"]["tree_effects"]["unresolved"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(node))
+        );
+    }
+}

@@ -130,7 +130,11 @@ export type SocketJewelJson = {
 /**
  * The tree node's skill id for the jewel socket.
  */
-socket_node: number, text: string, };
+socket_node: number, text: string,
+/**
+ * Observed results for conquered notables, keyed by their original skill IDs.
+ */
+timeless_choices?: { [key in string]: string }, };
 
 export type TreeJson = { allocated_nodes: Array<number>, tree_version: string | null,
 /**
