@@ -72,9 +72,7 @@ pub fn modifiers(effect: &str, set: Option<&str>, stat: &str, value: f64) -> Opt
         "support_chanelling_damage_+%_final_per_second_channelling" => Some(vec![
             Modifier::number("Damage", ModType::More, value / 1000.0).with_tag(
                 ModTag::Multiplier {
-                    var: PassMultiplier::FlameblastChannelMilliseconds
-                        .as_str()
-                        .into(),
+                    var: PassMultiplier::ChannelMilliseconds.as_str().into(),
                     div: 1.0,
                     limit: None,
                     actor: None,
@@ -167,6 +165,12 @@ mod tests {
             assert_eq!(dmg.len(), 1);
             assert_eq!(dmg[0].name.as_str(), "Damage");
             assert_eq!(dmg[0].value.as_number(), Some(0.02));
+            assert!(matches!(
+                &dmg[0].tags[..],
+                [ModTag::Multiplier { var, limit_var, limit_total: true, .. }]
+                    if var == PassMultiplier::ChannelMilliseconds.as_str()
+                        && limit_var.as_deref() == Some(PassMultiplier::BurgeonDamageCap.as_str())
+            ));
             let cap = modifiers(effect, Some("1"), "support_channelling_damage_cap", 60.0)
                 .expect("burgeon cap");
             assert_eq!(cap.len(), 1);
