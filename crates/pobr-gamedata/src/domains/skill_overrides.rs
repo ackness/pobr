@@ -1,6 +1,8 @@
 //! `overlay/skill_overrides.json` loader + a dedicated merge — per-skill
-//! override values (critChance / attackSpeedMultiplier / baseMultiplier /
-//! statSet Speed MORE, extracted from vendor PoB2 Lua); schema in
+//! override values (`base_multiplier` projected directly from target
+//! `GrantedEffectStatSetsPerLevel` plus evergreen statSet gameplay flags from
+//! `rules/policies/skill-overrides.json`; older snapshots may also carry
+//! `crit_chance` / `attack_speed_multiplier`); schema in
 //! [`pobr_data::catalog::skill_overrides`].
 //!
 //! Why not go through the generic [`crate::overlay`] merge engine: this

@@ -314,14 +314,10 @@ pub(crate) fn run_skill_stat_map(
 
 pub(crate) fn run_skill_overrides(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
-    branch: &BranchCodecArgs,
-    mode: AdapterMode,
+    policy_path: &Path,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&skill_overrides::TABLES)?;
-    let mut coverage = Coverage::new(mode, "skill-overrides");
-    let mut converted = skill_overrides::convert(facts, codec, branch, &mut coverage)?;
-    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
+    let converted = skill_overrides::convert(facts, policy_path)?;
     let files = converted
         .overlay
         .into_iter()
@@ -329,8 +325,8 @@ pub(crate) fn run_skill_overrides(
         .collect();
     Ok(DomainOutput {
         files,
-        issue_count,
-        issue_kinds,
+        issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 

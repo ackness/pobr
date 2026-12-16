@@ -260,20 +260,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?,
         args.strict && cross_major_compat,
     )?;
-    record_domain_checked(
+    record_domain(
         &mut snapshot,
         &mut coverage_issues,
         "skill-overrides",
-        ordinary_facts::run_skill_overrides(
-            &mut facts,
-            &CodecArgs::from_paths(
-                legacy_data_dir.join("overlay/skill_overrides.json"),
-                policies.join("skill-overrides.json"),
-            )?,
-            &branch_labels,
-            compat_mode,
-        )?,
-        args.strict && cross_major_compat,
+        ordinary_facts::run_skill_overrides(&mut facts, &policies.join("skill-overrides.json"))?,
     )?;
     record_domain_checked(
         &mut snapshot,
@@ -716,7 +707,6 @@ fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
             "stat-absent-stale",
             "stat-absent-unlisted",
         ],
-        "skill-overrides" => &["base-multiplier-no-target"],
         "granted-effect-minions" => &["missing-target-effect"],
         "spectres" => &["missing-target-variety"],
         "passive-tree" => &[

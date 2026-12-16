@@ -1,21 +1,22 @@
-//! Target primary multipliers plus explicitly retained community interpretation entries.
+//! Target primary `base_multiplier` projection paired with evergreen retained
+//! gameplay interpretation overrides (`overlay/skill_overrides.json`, schema
+//! `skill_overrides/v1`, no `compat_seed` or `branch_codec` dependency).
 
 mod policy;
 mod source;
 
-use crate::schema_id;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::Path;
 
-use pobr_data::catalog::StatSetLabelsDef;
-use pobr_data::catalog::skill_overrides::{SkillOverrideEntry, SkillOverridesDef};
+use pobr_data::catalog::skill_overrides::{
+    OVERRIDE_STAT_BASE_MULTIPLIER, SkillOverrideEntry, SkillOverridesDef,
+};
 use serde_json::{Value, json};
 
-use super::coverage::{Action, Coverage, Issue};
-use super::skill_stat_map::policy::identity;
-use super::stat_set_codec::{self, read_json};
-use crate::facts::reader::{self, Tables, VerifiedFacts};
+use super::stat_set_codec::read_json;
+use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::raw_source::sha256_hex;
+use crate::schema_id;
 
 pub(super) const TABLES: [&str; 5] = [
     "Stats",
@@ -25,467 +26,286 @@ pub(super) const TABLES: [&str; 5] = [
     "GrantedEffectsPerLevel",
 ];
 
-#[expect(
-    dead_code,
-    reason = "sidecar provenance retained from adapter converter"
-)]
+#[expect(dead_code, reason = "domain receipt retained from adapter converter")]
 pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
-    pub source_bytes: Vec<u8>,
     pub policy_bytes: Vec<u8>,
-    pub branch_bytes: Vec<u8>,
-    pub protected_parents: [PathBuf; 3],
     pub receipt: Value,
 }
 
-pub(super) fn convert(
-    input: &VerifiedFacts,
-    args: &super::CodecArgs,
-    branch: &super::BranchCodecArgs,
-    coverage: &mut Coverage,
-) -> Result<Converted, String> {
-    let pinned_policy = read_json(&args.policy, "skill-overrides policy")?;
+pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Converted, String> {
+    let pinned_policy = read_json(policy_path, "skill-overrides policy")?;
     let policy: policy::Policy = serde_json::from_value(pinned_policy.document)
         .map_err(|e| format!("skill-overrides policy: {e}"))?;
     policy.validate()?;
-    let legacy = read_json(&args.source, "skill-overrides source")?;
-    let codec = read_json(&branch.path, "branch codec")?;
-    for (document, expected, name) in [
-        (&legacy.document, &policy.source, "overrides"),
-        (&codec.document, &policy.branch_codec, "branch codec"),
-    ] {
-        if document["_meta"] != expected.metadata {
-            return Err(format!(
-                "{name} metadata differs from policy legacy identity"
-            ));
-        }
-    }
-    // The DTO checks consumer shape; retain raw Values so unknown authored fields survive.
-    let dto: SkillOverridesDef = serde_json::from_value(legacy.document.clone())
-        .map_err(|e| format!("skill-overrides source: {e}"))?;
-    let labels: StatSetLabelsDef =
-        serde_json::from_value(codec.document.clone()).map_err(|e| format!("branch codec: {e}"))?;
-    let mut index_keys = BTreeMap::new();
-    let mut set_keys = BTreeSet::new();
-    for (source_row, label) in labels.labels.iter().enumerate() {
-        identity(&label.skill, "codec skill Id")?;
-        identity(&label.set_id, "codec set Id")?;
-        if label.set_index == 0
-            || index_keys
-                .insert((label.skill.as_str(), label.set_index), (source_row, label))
-                .is_some()
-            || !set_keys.insert((&label.skill, &label.set_id))
-        {
-            return Err(format!(
-                "branch codec row {source_row}: invalid/duplicate (skill,index) or (skill,set_id)"
-            ));
-        }
-    }
+
     let tables = Tables::selected(input, &TABLES)?;
     let facts = source::read(input, &tables)?;
-    let mut numeric_exceptions: BTreeMap<_, _> = policy
-        .legacy_numeric_exceptions
-        .iter()
-        .map(|e| (&e.key, e))
-        .collect();
-    let mut unbound: BTreeMap<_, _> = policy
-        .unbound_retained_entries
-        .iter()
-        .map(|e| (&e.key, e))
-        .collect();
-    let mut output_document = legacy.document.clone();
-    let output_entries = output_document["overrides"]
-        .as_array_mut()
-        .ok_or("overrides must be an array")?;
-    let mut keys = BTreeSet::new();
-    let mut records = Vec::new();
-    let mut exception_row_moved = Vec::new();
-    let mut target_numeric = 0;
-    let mut retained = 0;
-    let mut virtual_numeric = 0;
-    let mut delegated_implicit = BTreeSet::new();
-    let mut omitted = BTreeSet::new();
-    for (source_row, (entry, output)) in dto
-        .overrides
-        .iter()
-        .zip(output_entries.iter_mut())
-        .enumerate()
-    {
-        let raw = &legacy.document["overrides"][source_row];
-        let key = policy::Key::from(entry);
-        key.validate()?;
-        validate_shape(entry, raw)?;
-        if !keys.insert(key.clone()) {
-            return Err(format!("duplicate override identity for {key}"));
-        }
-        let effect_row = facts.effects.get(&entry.skill).copied();
-        let binding = if entry.stat == "base_multiplier" {
-            let exception = numeric_exceptions.remove(&key);
-            if let Some(exception) = exception {
-                record_exception_row_move(
-                    &mut exception_row_moved,
-                    "legacy_numeric_exceptions",
-                    &key,
-                    exception.source_row,
-                    source_row,
-                );
-            }
-            if let Some(effect_row) = effect_row {
-                if let Some(exception) = exception {
-                    coverage.decide(
-                        Issue::new(
-                            "exception-stale",
-                            key.to_string(),
-                            Action::Listed,
-                            format!(
-                                "stale legacy numeric exception for {key}: target effect now exists"
-                            ),
-                        )
-                        .observed("exception_list", "legacy_numeric_exceptions")
-                        .observed("exception", json!(exception))
-                        .observed("target_effect_present", true),
-                    )?;
-                }
-                let owner = stat_set_codec::read_owner(&tables, effect_row)?;
-                let numbers = rebuild(
-                    entry,
-                    output,
-                    effect_row,
-                    owner.primary_source_row(),
-                    &facts,
-                )?;
-                target_numeric += 1;
-                json!({"status":"target-primary-numeric","target_owner":owner,"numbers":numbers})
-            } else {
-                if exception.is_none() {
-                    coverage.decide(
-                        Issue::new(
-                            "base-multiplier-no-target",
-                            key.to_string(),
-                            Action::RetainedLegacy,
-                            format!("unlisted legacy numeric exception for {key}"),
-                        )
-                        .observed("key", json!(key))
-                        .observed("target_effect_present", false),
-                    )?;
-                }
-                virtual_numeric += 1;
-                json!({"status":"legacy-only-numeric","target_owner":null,"policy_exception":exception,
-                    "scope":"virtual community entry retained unchanged; not target numeric acquisition"})
-            }
-        } else {
-            retained += 1;
-            let index = entry.stat_set.ok_or("retained entry needs stat_set")?;
-            let label = index_keys.get(&(entry.skill.as_str(), index));
-            let owner = effect_row
-                .map(|row| stat_set_codec::read_owner(&tables, row))
-                .transpose()?;
-            let candidate = unbound.remove(&key);
-            if let Some(exception) = candidate {
-                record_exception_row_move(
-                    &mut exception_row_moved,
-                    "unbound_retained_entries",
-                    &key,
-                    exception.source_row,
-                    source_row,
-                );
-            }
-            let branch_binding = if let (Some((codec_row, label)), Some(owner)) = (label, &owner) {
-                if let Some(exception) = candidate {
-                    coverage.decide(
-                        Issue::new(
-                            "exception-stale",
-                            key.to_string(),
-                            Action::Listed,
-                            format!(
-                                "stale unbound retained exception for {key}: branch now matches"
-                            ),
-                        )
-                        .observed("exception_list", "unbound_retained_entries")
-                        .observed("exception", json!(exception))
-                        .observed("codec_present", true)
-                        .observed("target_effect_present", true),
-                    )?;
-                }
-                if !owner.contains(&label.set_id) {
-                    return Err(format!(
-                        "retained entry {key}: codec set {} is not target raw-owned",
-                        label.set_id
-                    ));
-                }
-                json!({"status":"raw-owned","codec_source_row":codec_row,"codec_record":codec.document["labels"][*codec_row],"target_owner":owner})
-            } else {
-                let exception = candidate.filter(|e| {
-                    e.codec_present == label.is_some()
-                        && e.target_effect_present == effect_row.is_some()
-                });
-                if exception.is_none() {
-                    let message = format!("unlisted/changed unbound retained entry for {key}");
-                    coverage.decide(
-                        Issue::new(
-                            "retained-unbound",
-                            key.to_string(),
-                            Action::RetainedLegacy,
-                            &message,
-                        )
-                        .observed("key", json!(key))
-                        .observed("codec_present", label.is_some())
-                        .observed("target_effect_present", effect_row.is_some()),
-                    )?;
-                    if let Some(stale) = candidate {
-                        coverage.decide(
-                            Issue::new("exception-stale", key.to_string(), Action::Listed, message)
-                                .observed("exception_list", "unbound_retained_entries")
-                                .observed("exception", json!(stale))
-                                .observed("codec_present", label.is_some())
-                                .observed("target_effect_present", effect_row.is_some()),
-                        )?;
-                    }
-                }
-                json!({"status":"policy-unbound","codec_record":null,"target_owner":owner,"policy_exception":exception,
-                    "scope":"retained unchanged without target branch claim; no producer primary fallback or retargeting"})
-            };
-            if policy.delegates_implicit()
-                && entry.stat == "implicit_stat"
-                && branch_binding["status"] == "raw-owned"
-            {
-                retained -= 1;
-                delegated_implicit.insert(source_row);
-                omitted.insert(source_row);
-                let (_, label) = label.ok_or("delegated implicit stat has no codec binding")?;
-                let primary = owner
-                    .as_ref()
-                    .ok_or("delegated implicit stat has no target owner")?
-                    .primary_source_row();
-                let selected = *facts
-                    .sets
-                    .get(&label.set_id)
-                    .ok_or("delegated implicit set absent from facts")?;
-                let evidence = source::implicit_evidence(input, &tables, primary, selected)?;
-                json!({"status":"delegated-target-implicit-stat","branch":branch_binding,"source_evidence":evidence,
-                    "legacy_stat_id":entry.stat_id,"legacy_stat_present_in_target":entry.stat_id.as_ref().is_some_and(|id|facts.stats.contains_key(id)),
-                    "scope":"raw-owned implicit membership belongs to ordinary-skills; old overlay entry archived and removed even when target membership changes; no old flag is re-injected"})
-            } else {
-                let mut stat = None;
-                if let Some(id) = &entry.stat_id {
-                    if let Some(row) = facts.stats.get(id) {
-                        stat = Some(json!({"table":"Stats","source_row":row,"id":id}));
-                    } else {
-                        coverage.decide(
-                            Issue::new(
-                                "implicit-stat-absent",
-                                key.to_string(),
-                                Action::Quarantined,
-                                format!(
-                                    "implicit stat Id {id} absent from target Stats; policy conflict"
-                                ),
-                            )
-                            .observed("key", json!(key))
-                            .observed("stat_id", id.as_str()),
-                        )?;
-                        omitted.insert(source_row);
-                        retained -= 1;
-                    }
-                }
-                if omitted.contains(&source_row) {
-                    json!({"status":"quarantined-implicit-stat","branch":branch_binding,"legacy_stat_id":entry.stat_id,
-                        "scope":"entry omitted because its implicit stat is absent from target Stats; original entry archived unchanged"})
-                } else {
-                    json!({"status":"retained-community-interpretation","branch":branch_binding,"implicit_stat":stat,
-                    "scope":"authored raw JSON preserved; target identity checks are not mechanic correctness certification"})
-                }
-            }
-        };
-        let emitted = !omitted.contains(&source_row);
-        records.push(json!({"source_row":source_row,"source_pointer":format!("/overrides/{source_row}"),"key":key,
-            "source_entry_sha256":sha256_hex(&reader::json_bytes(raw)?),
-            "output_entry_sha256":if emitted{Some(sha256_hex(&reader::json_bytes(output)?))}else{None},
-            "emitted":emitted,
-            "entry_value_unchanged":raw.eq(output),"binding":binding}));
-    }
-    if !numeric_exceptions.is_empty() || !unbound.is_empty() {
-        let unused = numeric_exceptions
-            .keys()
-            .chain(unbound.keys())
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let message = format!("unused/stale numeric or unbound retained exception: {unused}");
-        for (list, key, exception) in numeric_exceptions
-            .iter()
-            .map(|(key, exception)| ("legacy_numeric_exceptions", key, json!(exception)))
-            .chain(
-                unbound
-                    .iter()
-                    .map(|(key, exception)| ("unbound_retained_entries", key, json!(exception))),
-            )
-        {
-            coverage.decide(
-                Issue::new(
-                    "exception-unused",
-                    key.to_string(),
-                    Action::Listed,
-                    &message,
-                )
-                .observed("exception_list", list)
-                .observed("exception", exception),
-            )?;
-        }
-    }
-    let mut source_row = 0;
-    output_entries.retain(|_| {
-        let keep = !omitted.contains(&source_row);
-        source_row += 1;
-        keep
+    let overrides = build_overrides(&facts, &policy)?;
+
+    let policy_sha256 = sha256_hex(&pinned_policy.bytes);
+    let document = json!({
+        "_meta": {
+            "schema": schema_id::SKILL_OVERRIDES,
+            "generator": "pobr-pack ordinary-facts skill-overrides",
+            "game_patch": input.manifest["source_identity"]["game_patch"],
+            "source_identity": input.manifest["source_identity"],
+            "facts_manifest_sha256": sha256_hex(&input.manifest_bytes),
+            "policy_sha256": policy_sha256,
+            "formula": "1.0 + raw as f64 / 10000.0",
+            "numeric_source": "GrantedEffects primary StatSet -> GrantedEffectStatSetsPerLevel.BaseMultiplier at each actual positive GemLevel",
+        },
+        "overrides": overrides,
     });
-    let output_count = output_entries.len();
-    let legacy_identity = json!({"file":"legacy-skill-overrides.json","bytes":legacy.bytes.len(),"sha256":sha256_hex(&legacy.bytes),
-        "snapshot_version":policy.source.snapshot_version,"reference_path":policy.source.path,"metadata":policy.source.metadata});
-    let codec_identity = json!({"file":"branch-codec.json","bytes":codec.bytes.len(),"sha256":sha256_hex(&codec.bytes),
-        "snapshot_version":policy.branch_codec.snapshot_version,"reference_path":policy.branch_codec.path,"metadata":policy.branch_codec.metadata,
-        "records":labels.labels.len(),"scope":"all codec identity keys checked; only retained entry-used branch ownership certified"});
-    let policy_identity = json!({"file":"codec-policy.json","bytes":pinned_policy.bytes.len(),"sha256":sha256_hex(&pinned_policy.bytes)});
-    let target_identity = json!({"facts_manifest_sha256":sha256_hex(&input.manifest_bytes),"source_identity":input.manifest["source_identity"],
-        "formula":"1.0 + raw as f64 / 10000.0","numeric_source":"GrantedEffects primary StatSet -> GrantedEffectStatSetsPerLevel.BaseMultiplier at each actual positive GemLevel",
-        "scope":"only raw-owned base_multiplier numbers are target-derived; acquisition status remains unchanged"});
-    output_document["_meta"] = json!({"schema":schema_id::SKILL_OVERRIDES,"generator":"pobr-data-adapter/ordinary-facts",
-        "target_numeric":target_identity,"legacy_compatibility":{"source":legacy_identity,"branch_codec":codec_identity,"policy":policy_identity},
-        "status":"domain-candidate; mixed target numeric facts and fixed community interpretation; not complete runtime or adopted"});
-    // Recheck the emitted shape, without losing raw unknown fields through DTO serialization.
-    let _: SkillOverridesDef = serde_json::from_value(output_document.clone())
+    // Recheck the emitted shape against the consumer DTO.
+    let _: SkillOverridesDef = serde_json::from_value(document.clone())
         .map_err(|e| format!("converted skill-overrides: {e}"))?;
-    let receipt = json!({"entries":output_count,"source_entries":records.len(),"target_numeric_entries":target_numeric,"legacy_only_numeric_entries":virtual_numeric,
-        "retained_interpretation_entries":retained,"entry_records":records,"exception_row_moved":exception_row_moved,
-        "delegated_implicit_entries":delegated_implicit.len(),"delegated_implicit_source_rows":delegated_implicit,
-        "legacy_source":legacy_identity,"branch_codec":codec_identity,"codec_policy":policy_identity,"target_numeric":target_identity,
-        "compatibility_statement":policy.statement,
-        "unconsumed_source":source::unmapped(input,&tables,policy.delegates_implicit())?,
-        "reference_occurrences":"owner additional refs are ordered physical occurrences, including duplicates; export indices come only from pinned codec records",
-        "numeric_comparison":"legacy values are comparison/template shape only; f64 equality is reported separately and never gates target output; historical Decimal comparison is not serialized/f64 equality",
-        "preservation":"unowned authored order/identity/unknown fields retained; target-owned numeric representation rebuilt and v2 raw-owned implicit entries delegated to ordinary-skills. Complete original source/codec/policy bytes, including delegated entries, archived verbatim",
-        "pending":"remaining prepared assets, target law correctness, full package, ordinary BD/Web/accuracy and adoption remain separate; no new actor scaling, interpolation, primary fallback, source approval or effectless claims"});
+
+    let target_numeric = overrides
+        .iter()
+        .filter(|e| e.stat == OVERRIDE_STAT_BASE_MULTIPLIER)
+        .count();
+    let receipt = json!({
+        "entries": overrides.len(),
+        "target_numeric_entries": target_numeric,
+        "retained_interpretation_entries": policy.retained_entries.len(),
+        "policy": {"bytes": pinned_policy.bytes.len(), "sha256": policy_sha256},
+        "statement": policy.statement,
+    });
     Ok(Converted {
         overlay: BTreeMap::from([(
             "skill_overrides.json".into(),
-            super::pretty_bytes(&output_document)?,
+            super::pretty_bytes(&document)?,
         )]),
-        source_bytes: legacy.bytes,
         policy_bytes: pinned_policy.bytes,
-        branch_bytes: codec.bytes,
-        protected_parents: [legacy.parent, codec.parent, pinned_policy.parent],
         receipt,
     })
 }
 
-fn record_exception_row_move(
-    moved: &mut Vec<Value>,
-    list: &str,
-    key: &policy::Key,
-    policy_source_row: Option<usize>,
-    source_row: usize,
-) {
-    if let Some(policy_source_row) = policy_source_row.filter(|row| *row != source_row) {
-        moved.push(json!({"list":list,"key":key,"policy_source_row":policy_source_row,"source_row":source_row}));
-    }
-}
-
-fn validate_shape(entry: &SkillOverrideEntry, raw: &Value) -> Result<(), String> {
-    // Explicit null is not a usable value, index, ID or sequence. Unknown fields may be null.
-    for field in ["value", "per_level", "stat_set", "stat_id"] {
-        if raw.get(field).is_some_and(Value::is_null) {
-            return Err(format!("override {field} cannot be null"));
-        }
-    }
-    match entry.stat.as_str() {
-        "implicit_stat" if entry.value.is_none() && entry.per_level.is_none() => Ok(()),
-        "base_multiplier" => match (&entry.value, &entry.per_level) {
-            (Some(value), None) if value.is_finite() => Ok(()),
-            (None, Some(points)) if !points.is_empty() => {
-                let mut levels = BTreeSet::new();
-                for (level, value) in points {
-                    if *level == 0 || !value.is_finite() || !levels.insert(*level) {
-                        return Err(
-                            "invalid/duplicate override per_level key or nonfinite value".into(),
-                        );
-                    }
-                }
-                Ok(())
-            }
-            _ => Err(
-                "base_multiplier requires exactly one finite value or nonempty per_level".into(),
-            ),
-        },
-        "explode_corpse" | "skill_attack_speed_more" | "dot_is_area"
-            if entry.value.is_some_and(f64::is_finite) && entry.per_level.is_none() =>
-        {
-            Ok(())
-        }
-        _ => Err("invalid retained override value/per_level shape".into()),
-    }
-}
-
-fn rebuild(
-    entry: &SkillOverrideEntry,
-    output: &mut Value,
-    effect_row: usize,
-    set_row: usize,
+fn build_overrides(
     facts: &source::Facts,
-) -> Result<Value, String> {
-    let source_levels = facts
-        .set_levels
-        .get(&set_row)
-        .ok_or_else(|| format!("{}: missing primary stat-set level rows", entry.skill))?;
-    let positive: Vec<_> = source_levels
-        .iter()
-        .filter(|(level, _)| **level > 0)
-        .collect();
-    let first = positive
-        .first()
-        .ok_or_else(|| format!("{}: no positive primary stat-set level rows", entry.skill))?;
-    let constant = entry.value.is_some()
-        && positive
+    policy: &policy::Policy,
+) -> Result<Vec<SkillOverrideEntry>, String> {
+    let mut overrides = Vec::new();
+
+    for (skill_id, &effect_row) in &facts.effects {
+        let Some(&primary_set_row) = facts.effect_primary_set.get(&effect_row) else {
+            continue;
+        };
+        let Some(set_rows) = facts.set_levels.get(&primary_set_row) else {
+            continue;
+        };
+        let positive_rows: Vec<(u32, i32)> = set_rows
             .iter()
-            .all(|(_, row)| row.raw_multiplier == first.1.raw_multiplier);
-    let multiplier = |raw: i32| 1.0 + f64::from(raw) / 10000.0;
-    let points: Vec<_> = positive
-        .iter()
-        .map(|(level, row)| json!([level, multiplier(row.raw_multiplier)]))
-        .collect();
-    let object = output
-        .as_object_mut()
-        .ok_or("override entry must be object")?;
-    object.remove("value");
-    object.remove("per_level");
-    if constant {
-        object.insert("value".into(), json!(multiplier(first.1.raw_multiplier)));
-    } else {
-        object.insert("per_level".into(), json!(points));
+            .filter_map(|(&lvl, &raw)| u32::try_from(lvl).ok().filter(|&l| l > 0).map(|l| (l, raw)))
+            .collect();
+        let non_zero: Vec<(u32, i32)> = positive_rows
+            .iter()
+            .copied()
+            .filter(|&(_, raw)| raw != 0)
+            .collect();
+        if non_zero.is_empty() {
+            continue;
+        }
+
+        let effect_pos_levels: Vec<u32> = facts
+            .effect_levels
+            .get(&effect_row)
+            .into_iter()
+            .flat_map(|m| m.keys().copied())
+            .filter_map(|lvl| u32::try_from(lvl).ok().filter(|&l| l > 0))
+            .collect();
+        let first_raw = positive_rows[0].1;
+        let uniform_non_zero = first_raw != 0
+            && positive_rows.iter().all(|&(_, raw)| raw == first_raw)
+            && !effect_pos_levels.is_empty()
+            && effect_pos_levels
+                .iter()
+                .all(|&lvl| set_rows.contains_key(&(lvl as i32)));
+
+        let entry = if uniform_non_zero {
+            SkillOverrideEntry {
+                skill: skill_id.clone(),
+                stat: OVERRIDE_STAT_BASE_MULTIPLIER.into(),
+                stat_set: None,
+                value: Some(multiplier(first_raw)),
+                per_level: None,
+                stat_id: None,
+            }
+        } else {
+            SkillOverrideEntry {
+                skill: skill_id.clone(),
+                stat: OVERRIDE_STAT_BASE_MULTIPLIER.into(),
+                stat_set: None,
+                value: None,
+                per_level: Some(
+                    non_zero
+                        .into_iter()
+                        .map(|(lvl, raw)| (lvl, multiplier(raw)))
+                        .collect(),
+                ),
+                stat_id: None,
+            }
+        };
+        overrides.push(entry);
     }
-    let gpl = facts.effect_levels.get(&effect_row);
-    let rows: Vec<_> = source_levels.iter().map(|(level,row)| {
-        let paired = if *level > 0 {gpl.and_then(|rows|rows.get(level))}else{None};
-        // This branch is evidence only and never supplies the emitted multiplier.
-        let old = entry.value.or_else(||entry.per_level.as_ref().and_then(|points|points.iter().find(|(l,_)| i64::from(*l)==i64::from(*level)).map(|(_,v)|*v)));
-        json!({"table":"GrantedEffectStatSetsPerLevel","source_row":row.source_row,"primary_set_source_row":set_row,
-            "gem_level":level,"raw_base_multiplier":row.raw_multiplier,"computed_multiplier":multiplier(row.raw_multiplier),
-            "emitted":*level>0,"gpl_pair":paired.map(|r|json!({"table":"GrantedEffectsPerLevel","source_row":r,"effect_source_row":effect_row,"level":level})),
-            "pair_status":if *level<=0{"nonpositive-level-not-emitted"}else if paired.is_some(){"paired"}else{"no-effect-level-row; source retained, no synthesized runtime row"},
-            "legacy_comparison":{"value":old,"f64_equal":old.map(|old|old==multiplier(row.raw_multiplier))}})
-    }).collect();
-    let gpl_rows: Vec<_> = gpl
-        .into_iter()
-        .flat_map(|rows| rows.iter())
-        .map(|(level, row)| {
-            json!({
-        "source_row":row,"level":level,"positive":*level>0,
-        "primary_set_level_source_row":source_levels.get(level).map(|r|r.source_row)})
-        })
-        .collect();
-    Ok(
-        json!({"formula":"1.0 + raw as f64 / 10000.0","primary_set_source_row":set_row,
-        "legacy_shape":if entry.value.is_some(){"constant"}else{"per_level"},
-        "output_shape":if constant{"constant"}else{"per_level"},"output_points":points,
-        "source_level_rows":rows,"effect_level_rows":gpl_rows,
-        "pairing_scope":"GPL is identity-only evidence; it never filters source points or supplies a level/value fallback; unchanged consumers skip runtime levels absent from base"}),
-    )
+
+    for retained in &policy.retained_entries {
+        let present = facts.effects.contains_key(&retained.skill);
+        if retained.virtual_skill {
+            if present {
+                return Err(format!(
+                    "skill-overrides policy virtual_skill {:?} now exists in GrantedEffects",
+                    retained.skill
+                ));
+            }
+        } else if !present {
+            return Err(format!(
+                "skill-overrides policy retained skill {:?} absent from GrantedEffects",
+                retained.skill
+            ));
+        }
+        if let Some(stat_id) = &retained.stat_id
+            && !facts.stats.contains_key(stat_id)
+        {
+            return Err(format!(
+                "skill-overrides policy implicit_stat {:?} on {:?} absent from Stats",
+                stat_id, retained.skill
+            ));
+        }
+        overrides.push(retained.to_override_entry());
+    }
+
+    overrides.sort_by(|a, b| {
+        (&a.skill, &a.stat, a.stat_set, &a.stat_id)
+            .cmp(&(&b.skill, &b.stat, b.stat_set, &b.stat_id))
+    });
+    Ok(overrides)
+}
+
+fn multiplier(raw: i32) -> f64 {
+    1.0 + f64::from(raw) / 10000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn repo_policy_validates_without_compat_seed() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rules/policies/skill-overrides.json");
+        let input = read_json(&path, "skill-overrides policy").unwrap();
+        let policy: policy::Policy = serde_json::from_value(input.document).unwrap();
+        policy.validate().unwrap();
+        assert_eq!(policy.retained_entries.len(), 17);
+        assert!(
+            policy
+                .retained_entries
+                .iter()
+                .all(|e| e.stat != OVERRIDE_STAT_BASE_MULTIPLIER)
+        );
+    }
+
+    #[test]
+    fn projects_base_multipliers_with_compression_and_validates_retained_entries() {
+        let facts = source::Facts {
+            stats: BTreeMap::from([("skill_can_fire_arrows".into(), 0)]),
+            effects: BTreeMap::from([
+                ("ConstantSkill".into(), 0),
+                ("RisenArbalestSnipe".into(), 1),
+                ("ZeroSkill".into(), 2),
+                ("FlickerStrikePlayer".into(), 3),
+            ]),
+            effect_primary_set: BTreeMap::from([(0, 10), (1, 11), (2, 12)]),
+            set_levels: BTreeMap::from([
+                (10, BTreeMap::from([(1, 5000), (2, 5000)])),
+                (11, BTreeMap::from([(1, 16500)])),
+                (12, BTreeMap::from([(1, 0), (2, 0)])),
+            ]),
+            effect_levels: BTreeMap::from([
+                (0, BTreeMap::from([(1, 0), (2, 1)])),
+                (1, BTreeMap::from([(1, 2), (2, 3)])),
+                (2, BTreeMap::from([(1, 4), (2, 5)])),
+            ]),
+        };
+        let policy = policy::Policy {
+            schema: policy::POLICY_SCHEMA.into(),
+            statement: "test".into(),
+            retained_entries: vec![
+                policy::RetainedEntry {
+                    skill: "EnemyExplode".into(),
+                    stat: "explode_corpse".into(),
+                    stat_set: 1,
+                    value: Some(1.0),
+                    stat_id: None,
+                    virtual_skill: true,
+                },
+                policy::RetainedEntry {
+                    skill: "FlickerStrikePlayer".into(),
+                    stat: "skill_attack_speed_more".into(),
+                    stat_set: 1,
+                    value: Some(285.0),
+                    stat_id: None,
+                    virtual_skill: false,
+                },
+                policy::RetainedEntry {
+                    skill: "RisenArbalestSnipe".into(),
+                    stat: "implicit_stat".into(),
+                    stat_set: 1,
+                    value: None,
+                    stat_id: Some("skill_can_fire_arrows".into()),
+                    virtual_skill: false,
+                },
+            ],
+        };
+        policy.validate().unwrap();
+
+        let entries = build_overrides(&facts, &policy).unwrap();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[0].skill, "ConstantSkill");
+        assert_eq!(entries[0].value, Some(1.5));
+        assert_eq!(entries[0].per_level, None);
+
+        let snipe_bm = entries
+            .iter()
+            .find(|e| e.skill == "RisenArbalestSnipe" && e.stat == "base_multiplier")
+            .unwrap();
+        assert_eq!(snipe_bm.value, None);
+        assert_eq!(snipe_bm.per_level, Some(vec![(1, 2.65)]));
+        assert!(entries.iter().all(|e| e.skill != "ZeroSkill"));
+
+        let mut bad = policy::Policy {
+            schema: policy::POLICY_SCHEMA.into(),
+            statement: "test".into(),
+            retained_entries: vec![policy::RetainedEntry {
+                skill: "MissingSkill".into(),
+                stat: "explode_corpse".into(),
+                stat_set: 1,
+                value: Some(1.0),
+                stat_id: None,
+                virtual_skill: false,
+            }],
+        };
+        assert!(
+            build_overrides(&facts, &bad)
+                .unwrap_err()
+                .contains("absent from GrantedEffects")
+        );
+
+        bad.retained_entries[0] = policy::RetainedEntry {
+            skill: "ConstantSkill".into(),
+            stat: "explode_corpse".into(),
+            stat_set: 1,
+            value: Some(1.0),
+            stat_id: None,
+            virtual_skill: true,
+        };
+        assert!(
+            build_overrides(&facts, &bad)
+                .unwrap_err()
+                .contains("now exists in GrantedEffects")
+        );
+    }
 }
