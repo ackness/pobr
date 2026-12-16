@@ -71,7 +71,7 @@ stat 是游戏属性标识，stat set 是技能效果的一组数值，ModDb 是
 ### 目录与特殊来源
 
 `trade_catalog.json` 提供类别／基底生成权重、词缀组、原始范围、宝石族与逐级需求。
-它与 `trade_stat_map.json` 都是从钉定 PoB2 转换的兼容数据，以固定字节随 RePoE owner 包导入，不能在 PoBR 中手改。
+它（来自固定 `compat_seed`）与 `trade_stat_map.json`（`rules/engine/overlay/trade_stat_map.json`）都是从钉定 PoB2 转换的兼容数据。
 手动词缀模拟用完整阶级池，检查等级与前后缀容量；无法拆解的合并 stat 保留未解析状态，不能猜空位。
 中值只是数值估计，不是打造概率。
 
@@ -300,7 +300,7 @@ CLI `--lang` 的 JSON 报告在有补译时多一个 `origins` 映射（显示�
 
 珠宝授权与确定性变换共用后端 `tree_effects`。
 天赋树的插槽编辑器可从画布或已分配孔列表打开。传奇目录和制作器在这里仅提供珠宝，按孔填写草稿；应用时经现有珠宝替换流程重算。普通半径珠宝也显示已解析的作用圆，环带与远端核心使用后端返回的内外边界及中心。
-`overlay/passive_jewels.json` 的职业起点、环选择、征服者和替换 stat 来自随 owner 包导入的
+`overlay/passive_jewels.json` 的职业起点、环选择、征服者和替换 stat 来自 `rules/engine/overlay/passive_jewels.json` 提供的
 PoB2 兼容数据。仅靠范围可分配的点不能延长路线，直到连到职业根。
 未知种子变换保留诊断并保护自动退点。计算先筛选物品变体／版本，再解析范围值，编辑导出仍用原文。
 支持范围见[珠宝搜索](jewel-search.md)。
@@ -364,7 +364,7 @@ BD 库在导入框旁显示失败原因，解码详情可展开，已有计算�
 已保存阶段可能与原始 PoB 不同，切来源 loadout 仍须保留丢弃编辑提醒。
 来源 loadout 按同名或花括号标识匹配天赋、装备、技能、配置；某类别只有一组时无需匹配。
 配置／技能按 XML 稳定 id 选择。独立管理组前先把编辑写回 XML，其他组继续保留。
-阶段和对比使用已载入的活动状态，不另切来源方案。当前 JSON/WASM 握手为 26。
+阶段和对比使用已载入的活动状态，不另切来源方案。当前 JSON/WASM 握手为 27（`pobr_wasm::SCHEMA_VERSION` / `EXPECTED_SCHEMA_VERSION`）。
 
 ### 删除与撤销
 
@@ -623,7 +623,7 @@ PoB 导出更新角色、主技能、配置、笔记，保留其他方案及所�
 明确选择升华时只聚焦一次；聚焦升华、重置全景和规划器定位仍按对应操作导航。
 平移和缩放时，视野中心可以移到主树和当前升华盘整体范围的任一边缘，方便把外围节点拖离工具栏后点击。
 
-`pobr-tree/src/allocation.rs` 支持共用、武器组 1、武器组 2。
+`crates/pobr-tree/src/allocation.rs` 支持共用、武器组 1、武器组 2。
 共用点必须自行连到职业起点，组专属路线只能走共用和本组点。
 关键天赋、珠宝孔、升华永远共用；在组模式分配或“转为共用”时，同时提升所需过路点。
 退点先预览，再移除两组中断路或失去解锁前置的节点、属性选择和被退孔的珠宝。
@@ -838,6 +838,7 @@ Playwright 使用的 DOM 标记需保留，
 - 确认／输入框（带仍在页面上的触发按钮时）与行操作下拉菜单关闭后把焦点还给触发按钮，但只在焦点仍在 `body` 时这样做：
   关闭动画结束前用户已打开另一个菜单、对话框或移到其他控件时，焦点保持原位。重新点开同一行菜单不会被正在退出的菜单当作外部点击关掉。
 - VITE_POBR_BACKEND=mock 使用 fixture，DPS 随 enemy_tier 变化以便界面测试，不证明真实引擎行为。
+- WebMCP agent bridge：`web/src/main.tsx` 在应用启动时无条件调用 `initAgentBridge()`（`web/src/app/agentBridge.ts`），通过 `@ui-sdk/react/agent` 的 `createAgent`／`registerTools` 暴露页面交互工具，当前无运行时关闭开关。`allowAgentStep` 仅拦截带 `data-agent-confirm` 属性的控件（例如 `AppDialogs.tsx` 中的确认按钮），未标注该属性的控件仍可被调用。
 
 ### 各页面的布局
 

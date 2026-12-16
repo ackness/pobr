@@ -16,9 +16,9 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 |---|---|---|
 | PoB2 分享码 | 可解码为压缩的 XML（zlib + URL-safe Base64） | `pobr-build` 的 `decode_pob_code`、`xml_build` |
 | 分享链接 | `web/public/build-import.mjs` 的固定站点与路径白名单 | Pages Worker 取回原始码，再交给普通 PoB2 解码器 |
-| WeGame 分享链接 | `www.wegame.com.cn/helper/poe2/#/share/<key>` | Worker 合并五个公开接口，`build_api/wegame.rs` 读取结果 |
+| WeGame 分享链接 | `www.wegame.com.cn/helper/poe2/#/share/<key>` | Worker 合并五个公开接口，`crates/pobr-build/src/wegame.rs` 读取结果 |
 | WeGame 分享 JSON | 对象含 `format` 字段，再校验格式、版本和角色 | 同上 |
-| 游戏 Build Planner v1 `.build` | 没有 `items`，有 `name`，再校验 Planner 结构 | `pobr-build/src/planner_file.rs` |
+| 游戏 Build Planner v1 `.build` | 没有 `items`，有 `name`，再校验 Planner 结构 | `crates/pobr-build/src/planner_file.rs` |
 | PoBR 单阶段存档、全部阶段文件、工作区备份 | 由存档加载器校验版本及 `state`／`workspace` 等结构 | 从文件导入，不交给 `.build` 解码器猜测 |
 
 ### 在 BD 库选择入口
@@ -65,7 +65,7 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
   例如 Coming Calamity 授予的版本不会挤掉普通 Herald of Ice。同名仍有歧义时
   （如各武器的默认攻击），导入器报告 `Unknown or ambiguous gem`。
 - `PassiveJewel_<n>` 的 `n` 是游戏 `PassiveJewelSlots` 表的行号，不是插槽顺序或节点号。
-  该行经 `Slot` 指向天赋节点；映射优先读取活动版本 `overlay/passive_jewel_slots.json`（缺失时回退 `data/overlay-common/passive_jewel_slots.json`）。
+  该行经 `Slot` 指向天赋节点；映射优先读取活动版本 `overlay/passive_jewel_slots.json`（缺失时回退 `rules/common/passive_jewel_slots.json` 经 `data:prepare` 安装的 `data/overlay-common/passive_jewel_slots.json`）。
   找不到有效插槽时报告问题，不放入该珠宝。
 - 羁绊（`Bonded`）符文行依赖特定职业，导入器不应用，并在笔记中说明。
 - 任务奖励按文本读取；`N Broken Boss Faces` 是进度计数，标为未建模，不作为普通词条。
