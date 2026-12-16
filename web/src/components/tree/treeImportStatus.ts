@@ -18,9 +18,12 @@ export function hasDisconnectedTreeNodes(nodes: readonly PassiveNode[], graph: P
   grants: readonly PassiveAllocationGrant[], allocated: readonly number[], swap?: WeaponSwap | null): boolean {
   if (!nodes.length || root === null) return false;
   const byId = new Map(nodes.map(node => [node.skill, node]));
-  const exclusive = new Set(swap?.exclusive_nodes.flat() ?? []);
+  const allExclusive = swap
+    ? [...swap.exclusive_nodes, ...(swap.third_exclusive_nodes ? [swap.third_exclusive_nodes] : [])]
+    : null;
+  const exclusive = new Set(allExclusive?.flat() ?? []);
   const shared = allocated.filter(id => !exclusive.has(id));
-  const sets = swap ? swap.exclusive_nodes.map(ids => [...shared, ...ids]) : [allocated];
+  const sets = allExclusive ? allExclusive.map(ids => [...shared, ...ids]) : [allocated];
   return sets.some(ids => {
     const main = new Set(ids.filter(id => !byId.get(id)?.ascendancy_id));
     const connected = connectedAllocation(graph, main, root, grants);

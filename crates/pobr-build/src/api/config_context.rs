@@ -47,11 +47,7 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
         .map(str::to_owned)
         .collect();
     for group in &build.socket_groups {
-        if !group.enabled
-            || group
-                .weapon_set
-                .is_some_and(|set| set != build.weapon_set.number())
-        {
+        if !group.enabled || !group.active_in_weapon_set(build.weapon_set) {
             continue;
         }
         for gem in &group.gem_skills {

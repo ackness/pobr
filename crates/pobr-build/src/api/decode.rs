@@ -51,6 +51,10 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
             && l.skill.is_none_or(|s| Some(s) == active.skill)
             && l.config.is_none_or(|s| s == active.config.unwrap_or(1))
     });
+    let [set1_nodes, set2_nodes, set3_nodes] = raw_items.weapon_set_nodes;
+    let has_third_set = raw_items.active_weapon_set == 3
+        || !raw_items.third_weapons.is_empty()
+        || !set3_nodes.is_empty();
     Ok(BuildJson {
         party: build.party.clone(),
         skill_sets: if sets.skills.is_empty() {
@@ -90,9 +94,15 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 .into_iter()
                 .map(|(slot, text)| SlotItemJson { slot, text })
                 .collect(),
-            exclusive_nodes: raw_items.weapon_set_nodes,
-            source_sets: (raw_items.source_weapon_sets != [1, 2])
-                .then_some(raw_items.source_weapon_sets),
+            third_items: has_third_set.then(|| {
+                raw_items
+                    .third_weapons
+                    .into_iter()
+                    .map(|(slot, text)| SlotItemJson { slot, text })
+                    .collect()
+            }),
+            exclusive_nodes: [set1_nodes, set2_nodes],
+            third_exclusive_nodes: has_third_set.then_some(set3_nodes),
         }),
         character: CharacterJson {
             level: build.character.level,
@@ -164,6 +174,7 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 include_in_full_dps: g.include_in_full_dps,
                 group_count: g.group_count,
                 weapon_set: g.weapon_set,
+                weapon_set_mask: g.weapon_set_mask,
                 slot: g.slot.clone(),
                 enabled: g.enabled,
                 main_active_skill: g.main_active_skill,

@@ -51,8 +51,8 @@ fn invalid_export_requests_keep_structured_errors() {
             .starts_with("invalid request json:")
     );
     assert_eq!(
-        error(r#"{"character":{"class_name":"Witch"},"socket_groups":[{"weapon_set":3}]}"#),
-        json!({ "code": "bad_request", "message": "weapon set must be 1 or 2" })
+        error(r#"{"character":{"class_name":"Witch"},"socket_groups":[{"weapon_set":4}]}"#),
+        json!({ "code": "bad_request", "message": "weapon set must be 1, 2, or 3" })
     );
     assert_eq!(
         error(r#"{"character":{"class_name":"Witch"},"flasks":[{"slot":"Charm 7","text":"raw"}]}"#),

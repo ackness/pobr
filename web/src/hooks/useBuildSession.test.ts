@@ -308,7 +308,7 @@ describe('saved-session validation', () => {
     { params: { custom_modifier_blocks: [{ title: 'Active', enabled: 'true', text: '+10 to maximum Life' }] } },
     { params: { custom_modifier_blocks: [{ title: 'Active', enabled: true, text: ['+10 to maximum Life'] }] } },
     { params: { enemy_tier: 1 } },
-    { weaponSwap: { active: 3, alternate_items: [], exclusive_nodes: [[], []] } },
+    { weaponSwap: { active: 4, alternate_items: [], exclusive_nodes: [[], []] } },
   ])('rejects malformed nested state %j', patch => {
     expect(parseState(patch)).toBeNull();
   });

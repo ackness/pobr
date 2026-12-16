@@ -154,9 +154,9 @@ export interface BuildSession {
   applyComparedStage: (a: StageSnapshot, b: StageSnapshot, state: SavedSession['state']) => boolean;
   exportWorkspace: () => string;
   exportLocalBuild: () => string;
-  activeWeaponSet: 1 | 2;
+  activeWeaponSet: 1 | 2 | 3;
   weaponSwap?: WeaponSwap | null;
-  setWeaponSet: (set: 1 | 2) => void;
+  setWeaponSet: (set: 1 | 2 | 3) => void;
   bootMessage: string | null;
   bootError: string | null;
   /** Decoded source build (read-only view for jewels/flasks, etc.; null for scratch builds). */

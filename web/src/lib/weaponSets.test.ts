@@ -42,14 +42,40 @@ test('older saves start with an empty second set and reject malformed swap data'
   expect(validWeaponSwap(future)).toBe(future);
   expect(validWeaponSwap({ ...future, alternate_items: [{ slot: 3, text: 'Malformed slot' }] })).toBeUndefined();
 });
-test('imported weapon identities stay attached to their slots across a swap and save', () => {
-  const saved = { ...state.weaponSwap!, source_sets: [3, 2] as [number, number] };
-  const restored = { ...state, weaponSwap: validWeaponSwap(JSON.parse(JSON.stringify(saved))) };
-  expect(weaponSetRequest(restored).weapon_swap).toEqual(saved);
-  const other = switchWeapons(restored, 2);
-  expect(weaponSetRequest(other).weapon_swap).toMatchObject({ active: 2, source_sets: [3, 2] });
-  expect(weaponSetRequest(switchWeapons(other, 1)).weapon_swap).toEqual(saved);
-  expect(validWeaponSwap({ ...saved, source_sets: [3, 3] })).toBeUndefined();
+test('three weapon sets rotate losslessly through all swaps and preserve passives', () => {
+  const three: WeaponSetState = {
+    items: [{ slot: 'weapon1', text: 'Bow' }, { slot: 'ring1', text: 'Ring' }],
+    allocatedNodes: [10, 11],
+    socketGroups: [{ enabled: true, weapon_set: 3, gems: [] }],
+    weaponSwap: {
+      active: 1,
+      alternate_items: [{ slot: 'weapon1', text: 'Staff' }],
+      third_items: [{ slot: 'weapon1', text: 'Crossbow' }],
+      exclusive_nodes: [[11], [22]],
+      third_exclusive_nodes: [33],
+    },
+  };
+  const third = switchWeapons(three, 3);
+  expect(third.items).toEqual([{ slot: 'ring1', text: 'Ring' }, { slot: 'weapon1', text: 'Crossbow' }]);
+  expect(third.allocatedNodes).toEqual([10, 33]);
+  expect(third.weaponSwap).toEqual({
+    active: 3,
+    alternate_items: [{ slot: 'weapon1', text: 'Bow' }],
+    third_items: [{ slot: 'weapon1', text: 'Staff' }],
+    exclusive_nodes: [[11], [22]],
+    third_exclusive_nodes: [33],
+  });
+  const second = switchWeapons(third, 2);
+  expect(second.items).toEqual([{ slot: 'ring1', text: 'Ring' }, { slot: 'weapon1', text: 'Staff' }]);
+  expect(second.allocatedNodes).toEqual([10, 22]);
+  expect(second.weaponSwap?.alternate_items).toEqual([{ slot: 'weapon1', text: 'Bow' }]);
+  expect(second.weaponSwap?.third_items).toEqual([{ slot: 'weapon1', text: 'Crossbow' }]);
+  const back = switchWeapons(second, 1);
+  expect(back.items).toEqual([{ slot: 'ring1', text: 'Ring' }, { slot: 'weapon1', text: 'Bow' }]);
+  expect(back.allocatedNodes).toEqual([10, 11]);
+  expect(back.weaponSwap).toEqual(three.weaponSwap);
+  expect(validWeaponSwap(JSON.parse(JSON.stringify(three.weaponSwap)))).toEqual(three.weaponSwap);
+  expect(validWeaponSwap({ ...three.weaponSwap!, active: 4 })).toBeUndefined();
 });
 test('swapping keeps unknown alternate slots available for engine validation across both swaps', () => {
   const opaque = { slot: 'weapon3', text: 'Future weapon' };

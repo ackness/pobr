@@ -84,16 +84,25 @@ export function useTreeActions(core: SessionCore) {
       const next = { ...current, jewels, allocatedNodes: allocation ?? current.allocatedNodes };
       const commit = (removed: Set<number>) => {
         const allocatedNodes = next.allocatedNodes.filter(id => !removed.has(id));
-        const weaponSwap = next.weaponSwap ? { ...next.weaponSwap,
+        const weaponSwap = next.weaponSwap ? {
+          ...next.weaponSwap,
           exclusive_nodes: next.weaponSwap.exclusive_nodes.map(nodes => nodes.filter(id => !removed.has(id))) as [number[], number[]],
+          ...(next.weaponSwap.third_exclusive_nodes !== undefined
+            ? { third_exclusive_nodes: next.weaponSwap.third_exclusive_nodes.filter(id => !removed.has(id)) }
+            : {}),
         } : next.weaponSwap;
-        const kept = new Set([...allocatedNodes, ...(weaponSwap?.exclusive_nodes.flat() ?? [])]);
+        const kept = new Set([
+          ...allocatedNodes,
+          ...(weaponSwap?.exclusive_nodes.flat() ?? []),
+          ...(weaponSwap?.third_exclusive_nodes ?? []),
+        ]);
         const attributeChoices = Object.fromEntries(Object.entries(next.attributeChoices)
           .filter(([id]) => kept.has(Number(id))));
         apply({ ...next, allocatedNodes, weaponSwap, attributeChoices }, { treeEdit: true });
         onApplied?.();
       };
-      const inactive = current.weaponSwap?.exclusive_nodes.some(nodes => nodes.length > 0);
+      const hasThirdExclusive = (current.weaponSwap?.third_exclusive_nodes?.length ?? 0) > 0;
+      const inactive = current.weaponSwap?.exclusive_nodes.some(nodes => nodes.length > 0) || hasThirdExclusive;
       if (calc && !calcError && !calc.tree_effects?.allocation_grants.length && !busy && !inactive) {
         commit(new Set(current.allocatedNodes.filter(id => !next.allocatedNodes.includes(id))));
         return;
@@ -105,7 +114,9 @@ export function useTreeActions(core: SessionCore) {
         const reconcile = backend.reconcileJewelAllocation?.bind(backend);
         const nodes = reconcile ? null : await backend.loadPassiveTree();
         const active = current.weaponSwap?.active ?? 1;
-        const sets: (1 | 2)[] = inactive ? [active, active === 1 ? 2 : 1] : [active];
+        const sets: (1 | 2 | 3)[] = inactive
+          ? ([active, ...([1, 2, 3] as const).filter(set => set !== active && (set !== 3 || hasThirdExclusive || active === 3))])
+          : [active];
         const removed = new Set<number>();
         const views: { previous: BuildState; candidate: BuildState; before: CalculateBuildResponse; after: CalculateBuildResponse }[] = [];
         for (const set of sets) {

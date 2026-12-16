@@ -762,12 +762,7 @@ pub(super) fn stage_build_cfg(
     // The weapon set in use: "Supported Skills deal 30% more Damage while
     // using Weapon Set 2" (`support_rigwald_damage_+%_final_in_weapon_set_two`)
     // and the other modifiers of one set.
-    let set = if build.third_weapon_slot == Some(build.weapon_set) {
-        3
-    } else {
-        build.weapon_set.number()
-    };
-    cfg = cfg.with_condition(format!("WeaponSet{set}"), true);
+    cfg = cfg.with_condition(format!("WeaponSet{}", build.weapon_set.number()), true);
     // Main-hand weapon bits → cfg.flags: derived from the **same source**
     // (weapon_type_info table) as the Using* conditions above. The conditions
     // describe what the character wields; the bits describe the hits, so only

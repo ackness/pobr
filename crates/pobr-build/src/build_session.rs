@@ -10,12 +10,13 @@ use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use crate::build::{CharacterIdentity, JewelSocket, RadiusJewel, SocketGroup, WeaponSet};
 use crate::{Build, BuildConfig, default_quest_stat_reward_texts, quest_reward_lines};
 
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum EquipmentTarget {
     Active,
     Alternate,
+    Third,
 }
 
 /// A tree-socket jewel parsed once at session start, kept in the override input's
@@ -60,8 +61,10 @@ pub enum BuildPatch {
     Equipment {
         active: Option<Vec<(EquipmentSlot, Option<Item>)>>,
         alternate: Option<Vec<(EquipmentSlot, Option<Item>)>>,
+        third: Option<Vec<(EquipmentSlot, Option<Item>)>>,
         weapon_set: Option<WeaponSet>,
         exclusive_nodes: Option<[Vec<u32>; 2]>,
+        third_exclusive_nodes: Option<Vec<u32>>,
         allocated_nodes: Option<Vec<NodeId>>,
         attribute_choices: Option<Vec<(NodeId, AttributeChoice)>>,
     },
@@ -151,10 +154,10 @@ pub struct BuildSession {
     base_config: BuildConfig,
     baseline: BuildBaseline,
     overrides: ConfigOverrides,
-    /// Retained weapon-set context (`weapon_swap.active` + `exclusive_nodes`):
-    /// tree edits recompute `other_weapon_set_nodes` from it exactly like the
+    /// Retained weapon-set context (`weapon_swap.active` + exclusive nodes for sets 1..=3):
+    /// tree edits recompute `inactive_weapon_set_nodes` from it exactly like the
     /// full override path. `None` when the session has no weapon-swap override.
-    weapon_swap: Option<(WeaponSet, [Vec<u32>; 2])>,
+    weapon_swap: Option<(WeaponSet, [Vec<u32>; 3])>,
     /// Tree-socket jewels in override input order; immutable for the session's
     /// lifetime (jewels are not editable), re-partitioned by tree edits.
     tree_jewels: Vec<TreeJewelRecord>,
@@ -165,7 +168,7 @@ impl BuildSession {
         mut build: Build,
         overrides: ConfigOverrides,
         baseline: BuildBaseline,
-        weapon_swap: Option<(WeaponSet, [Vec<u32>; 2])>,
+        weapon_swap: Option<(WeaponSet, [Vec<u32>; 3])>,
         tree_jewels: Vec<TreeJewelRecord>,
         localize: impl FnOnce(&str) -> String,
     ) -> Self {
@@ -185,33 +188,43 @@ impl BuildSession {
         &self.build
     }
 
-    /// Recompute the other weapon set's allocations exactly like
+    /// Recompute the inactive weapon sets' allocations exactly like
     /// `apply_build_overrides`: the active set's exclusive nodes drop out of the
-    /// current allocation, and the other set's exclusive nodes join it.
+    /// current allocation, and each inactive set's exclusive nodes join it.
     fn apply_weapon_set_nodes(&mut self) {
         let Some((active, exclusive)) = &self.weapon_swap else {
             if self.baseline.allocation_drives_other_set_nodes {
-                // A build decoded with an allocation override derives the other
+                // A build decoded with an allocation override derives each inactive
                 // set's allocation from the override itself (no swap context).
-                self.build.other_weapon_set_nodes = Some(self.build.tree.allocated_nodes.clone());
+                self.build.inactive_weapon_set_nodes.clear();
+                for other_set in self.build.weapon_set.others() {
+                    self.build
+                        .inactive_weapon_set_nodes
+                        .insert(other_set, self.build.tree.allocated_nodes.clone());
+                }
             }
             return;
         };
-        let active = active.number();
-        let mut other_nodes: Vec<NodeId> = self
+        let shared_nodes: Vec<NodeId> = self
             .build
             .tree
             .allocated_nodes
             .iter()
             .copied()
-            .filter(|node| !exclusive[usize::from(active - 1)].contains(&node.0))
+            .filter(|node| !exclusive[active.index()].contains(&node.0))
             .collect();
-        for &node in &exclusive[usize::from(2 - active)] {
-            if !other_nodes.contains(&NodeId(node)) {
-                other_nodes.push(NodeId(node));
+        self.build.inactive_weapon_set_nodes.clear();
+        for other_set in active.others() {
+            let mut other_nodes = shared_nodes.clone();
+            for &node in &exclusive[other_set.index()] {
+                if !other_nodes.contains(&NodeId(node)) {
+                    other_nodes.push(NodeId(node));
+                }
             }
+            self.build
+                .inactive_weapon_set_nodes
+                .insert(other_set, other_nodes);
         }
-        self.build.other_weapon_set_nodes = Some(other_nodes);
     }
 
     /// Re-partition the retained tree jewels by the current allocation, exactly
@@ -291,53 +304,98 @@ impl BuildSession {
                 self.build.config = self.base_config.clone();
                 self.overrides.apply(&mut self.build.config, localize);
             }
-            BuildPatch::EquipmentSlot { target, slot, item } => {
-                let items = match target {
-                    EquipmentTarget::Active => &mut self.build.items,
-                    EquipmentTarget::Alternate => &mut self.build.other_weapons,
-                };
-                match item {
-                    Some(item) => items.insert(*slot, item.clone()),
-                    None => items.remove(slot),
-                };
-            }
+            BuildPatch::EquipmentSlot { target, slot, item } => match target {
+                EquipmentTarget::Active => {
+                    match item {
+                        Some(item) => self.build.items.insert(*slot, item.clone()),
+                        None => self.build.items.remove(slot),
+                    };
+                }
+                EquipmentTarget::Alternate | EquipmentTarget::Third => {
+                    let [alt_set, third_set] = self.build.weapon_set.others();
+                    let set = if *target == EquipmentTarget::Alternate {
+                        alt_set
+                    } else {
+                        third_set
+                    };
+                    match item {
+                        Some(item) => {
+                            self.build.set_inactive_weapon(set, *slot, item.clone());
+                        }
+                        None => {
+                            if let Some(map) = self.build.inactive_weapons.get_mut(&set) {
+                                map.remove(slot);
+                                if map.is_empty() {
+                                    self.build.inactive_weapons.remove(&set);
+                                }
+                            }
+                        }
+                    }
+                }
+            },
             BuildPatch::Equipment {
                 active,
                 alternate,
+                third,
                 weapon_set,
                 exclusive_nodes,
+                third_exclusive_nodes,
                 allocated_nodes,
                 attribute_choices,
             } => {
+                if let Some(set) = weapon_set {
+                    self.build.weapon_set = *set;
+                }
                 if let Some(items) = active {
                     self.build.items = items
                         .iter()
                         .filter_map(|(slot, item)| item.clone().map(|item| (*slot, item)))
                         .collect();
                 }
+                let [alt_set, third_set] = self.build.weapon_set.others();
                 if let Some(items) = alternate {
-                    self.build.other_weapons = items
+                    let map: std::collections::HashMap<_, _> = items
                         .iter()
                         .filter_map(|(slot, item)| item.clone().map(|item| (*slot, item)))
                         .collect();
-                }
-                if weapon_set.is_some() || exclusive_nodes.is_some() {
-                    if let Some(set) = weapon_set {
-                        self.build.weapon_set = *set;
+                    if map.is_empty() {
+                        self.build.inactive_weapons.remove(&alt_set);
+                    } else {
+                        self.build.inactive_weapons.insert(alt_set, map);
                     }
+                }
+                if let Some(items) = third {
+                    let map: std::collections::HashMap<_, _> = items
+                        .iter()
+                        .filter_map(|(slot, item)| item.clone().map(|item| (*slot, item)))
+                        .collect();
+                    if map.is_empty() {
+                        self.build.inactive_weapons.remove(&third_set);
+                    } else {
+                        self.build.inactive_weapons.insert(third_set, map);
+                    }
+                }
+                if weapon_set.is_some()
+                    || exclusive_nodes.is_some()
+                    || third_exclusive_nodes.is_some()
+                {
                     // The op carries the weapon-set context wholesale per field:
                     // an absent field keeps the session's current value.
                     let active = weapon_set
                         .or_else(|| self.weapon_swap.as_ref().map(|(active, _)| *active))
                         .unwrap_or(self.build.weapon_set);
-                    let exclusive = exclusive_nodes
-                        .clone()
-                        .or_else(|| {
-                            self.weapon_swap
-                                .as_ref()
-                                .map(|(_, exclusive)| exclusive.clone())
-                        })
-                        .unwrap_or_else(|| [Vec::new(), Vec::new()]);
+                    let mut exclusive = self
+                        .weapon_swap
+                        .as_ref()
+                        .map(|(_, exclusive)| exclusive.clone())
+                        .unwrap_or_else(|| [Vec::new(), Vec::new(), Vec::new()]);
+                    if let Some([set1, set2]) = exclusive_nodes {
+                        exclusive[0] = set1.clone();
+                        exclusive[1] = set2.clone();
+                    }
+                    if let Some(set3) = third_exclusive_nodes {
+                        exclusive[2] = set3.clone();
+                    }
                     self.weapon_swap = Some((active, exclusive));
                     self.apply_weapon_set_nodes();
                 }
@@ -492,8 +550,15 @@ mod tests {
     fn failed_tree_edit_restores_nodes_weapon_set_nodes_and_jewels() {
         let mut session = session([]);
         session.build.tree.allocated_nodes = vec![NodeId(10), NodeId(20)];
-        session.build.other_weapon_set_nodes = Some(vec![NodeId(10), NodeId(30)]);
-        session.weapon_swap = Some((WeaponSet::First, [vec![20], vec![30]]));
+        session
+            .build
+            .inactive_weapon_set_nodes
+            .insert(WeaponSet::Second, vec![NodeId(10), NodeId(30)]);
+        session
+            .build
+            .inactive_weapon_set_nodes
+            .insert(WeaponSet::Third, vec![NodeId(10)]);
+        session.weapon_swap = Some((WeaponSet::First, [vec![20], vec![30], vec![]]));
         let jewel = test_item();
         session.tree_jewels = vec![
             TreeJewelRecord {
@@ -511,7 +576,7 @@ mod tests {
         session.build.granted_socket_jewels = vec![(40, jewel.clone(), None)];
         let prior_jewels = session.build.jewels.len();
         let prior_granted = session.build.granted_socket_jewels.len();
-        let prior_other = session.build.other_weapon_set_nodes.clone();
+        let prior_other = session.build.inactive_weapon_set_nodes.clone();
         let patch = BuildPatch::Tree {
             // Drop node 10 (its socket jewel deactivates) and pick up 40 (its jewel activates).
             allocated_nodes: Some(vec![NodeId(30), NodeId(40)]),
@@ -525,8 +590,8 @@ mod tests {
                 assert_eq!(build.granted_socket_jewels[0].0, 10);
                 // Set 1 exclusive node 20 leaves; set 2 exclusive node 30 stays in.
                 assert_eq!(
-                    build.other_weapon_set_nodes,
-                    Some(vec![NodeId(30), NodeId(40)])
+                    build.inactive_weapon_set_nodes.get(&WeaponSet::Second),
+                    Some(&vec![NodeId(30), NodeId(40)])
                 );
                 Err::<(), _>("calculation failed")
             }),
@@ -536,7 +601,7 @@ mod tests {
             session.build.tree.allocated_nodes,
             vec![NodeId(10), NodeId(20)]
         );
-        assert_eq!(session.build.other_weapon_set_nodes, prior_other);
+        assert_eq!(session.build.inactive_weapon_set_nodes, prior_other);
         assert_eq!(session.build.jewels.len(), prior_jewels);
         assert_eq!(session.build.granted_socket_jewels.len(), prior_granted);
     }

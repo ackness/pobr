@@ -41,11 +41,15 @@ export type BuildPlannerExportRequest = { code: string, name: string, all_loadou
 
 export type CharacterJson = { level: number, class_name: string, ascendancy_name: string, };
 
-export type DecodedWeaponSwap = { active: 1 | 2, alternate_items: Array<SlotItemJson>, exclusive_nodes: [Array<number>, Array<number>],
+export type DecodedWeaponSwap = { active: 1 | 2 | 3, alternate_items: Array<SlotItemJson>,
 /**
- * Original weapon set numbers, in runtime slot order. Omission means [1, 2].
+ * The second inactive weapon set's weapons (`active == 1|2` -> Set 3, `active == 3` -> Set 2).
  */
-source_sets?: [number, number], };
+third_items?: Array<SlotItemJson>, exclusive_nodes: [Array<number>, Array<number>],
+/**
+ * Weapon Set 3 exclusive passive nodes, present when Set 3 is active or populated.
+ */
+third_exclusive_nodes?: Array<number>, };
 
 export type GemJson = { enabled?: boolean, count?: number, enable_global_1?: boolean, enable_global_2?: boolean, skill_id: string, level: number, quality: number, stat_set_index?: number, name_spec?: string,
 /**
@@ -112,7 +116,7 @@ planner_source?: string, };
 
 export type SlotItemJson = { slot: string, text: string, };
 
-export type SocketGroupJson = { include_in_full_dps?: boolean, group_count?: number | null, weapon_set?: 1 | 2 | null, slot: string | null, enabled: boolean,
+export type SocketGroupJson = { include_in_full_dps?: boolean, group_count?: number | null, weapon_set?: 1 | 2 | 3 | null, weapon_set_mask?: [boolean, boolean, boolean], slot: string | null, enabled: boolean,
 /**
  * PoB's 1-based selection among this group's active skills.
  */

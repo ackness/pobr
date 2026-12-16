@@ -22,7 +22,7 @@ use crate::BuildData;
 pub struct EditRequest {
     pub request: CalculateBuildRequest,
     pub node: u32,
-    #[cfg_attr(feature = "ts-rs", ts(type = "0 | 1 | 2"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "0 | 1 | 2 | 3"))]
     pub mode: u8,
     pub action: EditAction,
     /// Campaign reward points earned. Planning defaults to the complete campaign.
@@ -68,32 +68,49 @@ where
     let _ = apply_request_overrides_with(&mut build, &req.request, &data, localize)?;
     let effects = crate::calc_orchestrator::passive_jewel_state(&build, &data);
     let nodes = &data.passive_nodes;
-    let active = usize::from(build.weapon_set.number() - 1);
+    let active = build.weapon_set;
     let allocated: BTreeSet<_> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
     let allocation = if let Some(swap) = &req.request.weapon_swap {
-        let exclusive = swap
-            .exclusive_nodes
-            .each_ref()
-            .map(|s| s.iter().copied().collect::<BTreeSet<_>>());
-        if !exclusive[active].is_subset(&allocated)
-            || !exclusive[1 - active].is_disjoint(&allocated)
+        let all_exclusive = swap
+            .all_exclusive_nodes()
+            .map(|s| s.into_iter().collect::<BTreeSet<_>>());
+        if !all_exclusive[active.index()].is_subset(&allocated)
+            || active
+                .others()
+                .into_iter()
+                .any(|other| !all_exclusive[other.index()].is_disjoint(&allocated))
         {
             return Err(ApiError::bad_request(
                 "allocated_nodes must materialize the active weapon set",
             ));
         }
         Allocation {
-            shared: allocated.difference(&exclusive[active]).copied().collect(),
-            exclusive,
+            shared: allocated
+                .difference(&all_exclusive[active.index()])
+                .copied()
+                .collect(),
+            exclusive: [all_exclusive[0].clone(), all_exclusive[1].clone()],
+            exclusive_third: all_exclusive[2].clone(),
         }
-    } else if let Some(other) = &build.other_weapon_set_nodes {
-        let other: BTreeSet<_> = other.iter().map(|id| id.0).collect();
-        let mut exclusive = [BTreeSet::new(), BTreeSet::new()];
-        exclusive[active] = allocated.difference(&other).copied().collect();
-        exclusive[1 - active] = other.difference(&allocated).copied().collect();
+    } else if !build.inactive_weapon_set_nodes.is_empty() {
+        let mut present: Vec<(crate::WeaponSet, BTreeSet<u32>)> = vec![(active, allocated.clone())];
+        for (&set, nodes) in &build.inactive_weapon_set_nodes {
+            present.push((set, nodes.iter().map(|id| id.0).collect()));
+        }
+        let shared = present
+            .iter()
+            .map(|(_, set)| set)
+            .fold(allocated.clone(), |acc, set| {
+                acc.intersection(set).copied().collect()
+            });
+        let mut all_exclusive = [BTreeSet::new(), BTreeSet::new(), BTreeSet::new()];
+        for (set, nodes) in present {
+            all_exclusive[set.index()] = nodes.difference(&shared).copied().collect();
+        }
         Allocation {
-            shared: allocated.intersection(&other).copied().collect(),
-            exclusive,
+            shared,
+            exclusive: [all_exclusive[0].clone(), all_exclusive[1].clone()],
+            exclusive_third: all_exclusive[2].clone(),
         }
     } else {
         Allocation {
@@ -102,6 +119,8 @@ where
         }
     };
     let mut tree = AllocationTree::new(nodes.values());
+    tree.allow_third_weapon_set =
+        crate::calc_orchestrator::additional_weapon_set_unlocked(&build, &data);
     tree.class_starts = effects.class_starts.values().copied().collect();
     let Some(root) = effects
         .class_starts

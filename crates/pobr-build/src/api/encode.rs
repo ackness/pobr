@@ -73,25 +73,19 @@ where
         .ok_or_else(|| ApiError::bad_request("character.class_name is required to encode"))?;
 
     let active_weapon_set = req.weapon_swap.as_ref().map_or(1, |swap| swap.active);
-    if !matches!(active_weapon_set, 1 | 2)
+    let active_set = crate::WeaponSet::from_number(active_weapon_set);
+    if active_set.is_none()
         || req
             .socket_groups
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .any(|g| g.weapon_set.is_some_and(|s| !matches!(s, 1 | 2)))
+            .any(|g| g.weapon_set.is_some_and(|s| !matches!(s, 1 | 2 | 3)))
     {
-        return Err(ApiError::bad_request("weapon set must be 1 or 2"));
+        return Err(ApiError::bad_request("weapon set must be 1, 2, or 3"));
     }
-    let source_weapon_sets = req
-        .weapon_swap
-        .as_ref()
-        .map(|swap| swap.source_sets())
-        .transpose()?
-        .flatten()
-        .unwrap_or([1, 2]);
-    let active_source = source_weapon_sets[usize::from(active_weapon_set - 1)];
-    let alternate_source = source_weapon_sets[usize::from(2 - active_weapon_set)];
+    let active_set = active_set.unwrap();
+    let [alt_set, third_set] = active_set.others();
     if req
         .socket_groups
         .as_deref()
@@ -117,7 +111,7 @@ where
         let name = pob_slot_name(slot);
         items.push((
             if matches!(slot, EquipmentSlot::Weapon1 | EquipmentSlot::Weapon2) {
-                format!("{name}{}", weapon_slot_suffix(active_source))
+                format!("{name}{}", weapon_slot_suffix(active_set.number()))
             } else {
                 name.into()
             },
@@ -125,11 +119,10 @@ where
         ));
     }
     let mut allocated_nodes = req.allocated_nodes.clone().unwrap_or_default();
-    let empty_weapon_nodes = [Vec::new(), Vec::new()];
-    let weapon_set_nodes = req
-        .weapon_swap
-        .as_ref()
-        .map_or(&empty_weapon_nodes, |swap| &swap.exclusive_nodes);
+    let weapon_set_nodes = req.weapon_swap.as_ref().map_or_else(
+        || [Vec::new(), Vec::new(), Vec::new()],
+        |swap| swap.all_exclusive_nodes(),
+    );
     if let Some(swap) = &req.weapon_swap {
         for item in &swap.alternate_items {
             if !matches!(item.slot.as_str(), "weapon1" | "weapon2") {
@@ -139,7 +132,19 @@ where
             }
             let name = pob_slot_name(slot_from_id(&item.slot)?);
             items.push((
-                format!("{name}{}", weapon_slot_suffix(alternate_source)),
+                format!("{name}{}", weapon_slot_suffix(alt_set.number())),
+                localize(&item.text),
+            ));
+        }
+        for item in swap.third_items.as_deref().unwrap_or_default() {
+            if !matches!(item.slot.as_str(), "weapon1" | "weapon2") {
+                return Err(ApiError::bad_request(
+                    "third_items must contain only weapons",
+                ));
+            }
+            let name = pob_slot_name(slot_from_id(&item.slot)?);
+            items.push((
+                format!("{name}{}", weapon_slot_suffix(third_set.number())),
                 localize(&item.text),
             ));
         }
@@ -268,6 +273,7 @@ where
                 include_in_full_dps: g.include_in_full_dps,
                 group_count: g.group_count,
                 weapon_set: g.weapon_set,
+                weapon_set_mask: g.weapon_set_mask,
                 slot: g.slot.clone(),
                 enabled: g.enabled,
                 main_active_skill: g.main_active_skill,
@@ -395,8 +401,7 @@ where
         .unwrap_or_default();
     let input = XmlInput {
         active_weapon_set,
-        source_weapon_sets,
-        weapon_set_nodes,
+        weapon_set_nodes: &weapon_set_nodes,
         level: ch.level.unwrap_or(1),
         class_name: &class_name,
         ascendancy_name,
@@ -433,10 +438,7 @@ where
     };
     let xml = write_build_xml_with_spec_identity(&input, spec_identity);
     let xml = match base_xml {
-        Some(base) => {
-            crate::xml_merge::merge_preserving_hidden_weapons(&base, &xml, source_weapon_sets)
-                .map_err(ApiError::bad_request)?
-        }
+        Some(base) => crate::xml_merge::merge_active_sets(&base, &xml),
         None => xml,
     };
     Ok(encode_pob_code(&xml).map_err(|e| format!("encode: {e}"))?)

@@ -12581,12 +12581,11 @@
     {
       "id": "additional_weapon_set",
       "pattern": "^gain an additional weapon set$",
-      "mods": [],
-      "batch": "unmodelled",
+      "mods": [{"name": "AdditionalWeaponSet", "type": "FLAG", "value": true}],
+      "batch": "S2",
       "verified": false,
-      "exporter": "absent",
-      "game_source": "passive_tree.json Manifold Master: Gain an additional Weapon Set",
-      "source_note": "A third weapon set is not modelled in build equipment/weapon-set switching yet.",
+      "game_source": "enable_third_weapon_set (passive_tree.json Manifold Master, node 50042)",
+      "source_note": "Unlocks the third weapon set (Weapon 1 Set 3, Weapon 2 Set 3, WeaponSet3 passives, and skill set3) in build import, calculation, and switching.",
       "examples": [
         "Gain an additional Weapon Set"
       ]

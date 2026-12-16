@@ -114,23 +114,16 @@ fn full_dps_unlimited_poison_does_not_consume_or_expand_the_finite_pool() {
         .add_socket_group(poison_group(1.0))
         .add_socket_group(ordinary.clone())
         .add_socket_group(ordinary);
-    build
-        .other_weapons
-        .insert(EquipmentSlot::Weapon1, poison_weapon("Wooden Club", &[]));
+    build.set_inactive_weapon(
+        pobr_build::WeaponSet::Second,
+        EquipmentSlot::Weapon1,
+        poison_weapon("Wooden Club", &[]),
+    );
     let unlimited = calculate_with_data(&build, data(), &options).unwrap();
     // The panel evaluates the active set; Full DPS switches contexts itself.
-    let mut limited_build = build.clone().with_main_socket_group(2);
-    limited_build.weapon_set = pobr_build::WeaponSet::Second;
-    std::mem::swap(
-        limited_build
-            .items
-            .get_mut(&EquipmentSlot::Weapon1)
-            .unwrap(),
-        limited_build
-            .other_weapons
-            .get_mut(&EquipmentSlot::Weapon1)
-            .unwrap(),
-    );
+    let limited_build = build
+        .with_weapon_set(pobr_build::WeaponSet::Second)
+        .with_main_socket_group(2);
     let limited = calculate_with_data(&limited_build, data(), &options).unwrap();
     assert_eq!(unlimited.poison_max_stacks, 0.0);
     assert_eq!(limited.poison_max_stacks, 1.0);
@@ -273,8 +266,8 @@ Attuned Wand
     );
     assert_eq!(
         first
-            .other_weapon_set_nodes
-            .as_ref()
+            .inactive_weapon_set_nodes
+            .get(&pobr_build::WeaponSet::Second)
             .unwrap()
             .iter()
             .map(|node| node.0)
@@ -312,12 +305,18 @@ fn full_dps_and_skill_metrics_isolate_back_to_back_builds() {
         wand
     };
     build.items.insert(EquipmentSlot::Weapon1, wand(1));
-    build.other_weapons.insert(EquipmentSlot::Weapon1, wand(4));
+    build.set_inactive_weapon(
+        pobr_build::WeaponSet::Second,
+        EquipmentSlot::Weapon1,
+        wand(4),
+    );
     let mut changed = build.clone();
     changed.items.insert(EquipmentSlot::Weapon1, wand(4));
-    changed
-        .other_weapons
-        .insert(EquipmentSlot::Weapon1, wand(1));
+    changed.set_inactive_weapon(
+        pobr_build::WeaponSet::Second,
+        EquipmentSlot::Weapon1,
+        wand(1),
+    );
     let options = DataOrchestratorOptions::default();
 
     let measure = |build: &Build| {

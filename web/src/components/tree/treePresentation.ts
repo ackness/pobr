@@ -49,9 +49,20 @@ export function defaultTravelAttribute(choices: Record<string, AttributeChoice>,
 
 export function passivePointSummary(nodes: PassiveNode[], allocated: number[], swap?: WeaponSwap | null,
   effects?: PassiveJewelState, current?: TreeEditResponse['current_points']): { used: number | null; max: number | null; weapon: number[] } {
-  if (current) return { used: current.points_used, max: current.points_max, weapon: current.weapon_points_used };
+  if (current) {
+    return {
+      used: current.points_used,
+      max: current.points_max,
+      weapon: current.third_weapon_points_used !== undefined
+        ? [...current.weapon_points_used, current.third_weapon_points_used]
+        : current.weapon_points_used,
+    };
+  }
   const byId = new Map(nodes.map(node => [node.skill, node]));
-  const exclusive = swap?.exclusive_nodes ?? [[], []];
+  const hasThird = swap?.active === 3 || (swap?.third_exclusive_nodes?.length ?? 0) > 0;
+  const exclusive = hasThird
+    ? [swap?.exclusive_nodes[0] ?? [], swap?.exclusive_nodes[1] ?? [], swap?.third_exclusive_nodes ?? []]
+    : (swap?.exclusive_nodes ?? [[], []]);
   const owned = new Set(exclusive.flat());
   const shared = [...new Set(allocated)].filter(id => !owned.has(id));
   const all = [...new Set([...shared, ...exclusive.flat()])];
@@ -61,7 +72,7 @@ export function passivePointSummary(nodes: PassiveNode[], allocated: number[], s
     const node = byId.get(id)!;
     return node && !node.ascendancy_id && !starts.has(id) && node.kind !== 'ascendancy_start';
   }).length;
-  return { used: known ? regular + Math.max(exclusive[0].length, exclusive[1].length) : null,
+  return { used: known ? regular + Math.max(...exclusive.map(ids => ids.length)) : null,
     max: null, weapon: exclusive.map(ids => ids.length) };
 }
 

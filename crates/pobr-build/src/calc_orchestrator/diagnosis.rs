@@ -798,6 +798,10 @@ pub(crate) fn read_from_build_structure(
             "you can equip up to 2 prospero's coins",
             "Prospero's Coin slots (prospero_coins_unlocked)",
         ),
+        "AdditionalWeaponSet" => (
+            "gain an additional weapon set",
+            "third weapon set availability (additional_weapon_set_unlocked)",
+        ),
         "GemlingQuality" => (
             "gem quality grants socketed skills an additional effect",
             "alternate gem quality effects (skill::resolve::gemling_quality_flag)",
@@ -822,6 +826,7 @@ pub(crate) fn read_from_build_structure(
     let active = match modifier.name.as_str() {
         "AdditionalRingSlot" => super::skill::resolve::additional_ring_slot_allocated(build, data),
         "EnableProsperosCoins" => super::prospero_coins_unlocked(build, data),
+        "AdditionalWeaponSet" => super::additional_weapon_set_unlocked(build, data),
         "GemlingQuality" => super::skill::resolve::gemling_quality_flag(build, data),
         _ => unreachable!(),
     };
@@ -1026,6 +1031,20 @@ pub fn diagnose(
     context.track_reads = true;
     let session = calculate_with_context(build, data, &options, &mut context)?;
     let view = super::prepared_build_view(build, data, &options);
+    if build.weapon_set == crate::build::WeaponSet::Third
+        && !super::additional_weapon_set_unlocked(build, data)
+    {
+        for slot in [super::EquipmentSlot::Weapon1, super::EquipmentSlot::Weapon2] {
+            if let Some(item) = build.items.get(&slot) {
+                ReceivedLine::note_item(
+                    &mut context.received_lines,
+                    slot.id(),
+                    item,
+                    LineFate::LeftOut("requires Manifold Master (Gain an additional Weapon Set)"),
+                );
+            }
+        }
+    }
     // Locked coin slots are removed before source injection. Preserve their
     // imported lines in the ledger even though no modifier reached the parser.
     for slot in [super::EquipmentSlot::Coin1, super::EquipmentSlot::Coin2] {

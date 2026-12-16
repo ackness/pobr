@@ -432,6 +432,7 @@ export function materialize(
     weaponSwap: decoded.weapon_swap,
     socketGroups: decoded.socket_groups.map((g) => ({
       weapon_set: g.weapon_set,
+      ...(g.weapon_set_mask ? { weapon_set_mask: g.weapon_set_mask } : {}),
       slot: g.slot,
       enabled: g.enabled,
       ...(g.include_in_full_dps !== undefined ? { include_in_full_dps: g.include_in_full_dps } : {}),
@@ -468,7 +469,7 @@ export function materialize(
 export async function skillMetricsForState(state: BuildState): Promise<SkillMetricsResponse> {
   const backend = await getBackend();
   const active = state.weaponSwap?.active ?? 1;
-  const sets = new Set<1 | 2>([active]);
+  const sets = new Set<1 | 2 | 3>([active]);
   for (const group of state.socketGroups) if (group.enabled && group.weapon_set) sets.add(group.weapon_set);
   const skills: SkillMetricsResponse['skills'] = [];
   const item_errors: SkillMetricsResponse['item_errors'] = [];

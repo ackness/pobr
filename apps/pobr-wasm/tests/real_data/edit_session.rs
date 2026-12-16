@@ -401,7 +401,7 @@ pub fn multi_slot_equipment_and_weapon_swap_parse_only_changed_rows() {
     let bad = json!({"op":"equipment", "items": [{"slot":"amulet"}]});
     assert!(patch(revision, &bad.to_string()).is_err());
     // An out-of-range weapon swap active is rejected before any mutation.
-    let bad = json!({"op":"equipment", "active": 3});
+    let bad = json!({"op":"equipment", "active": 4});
     assert!(patch(revision, &bad.to_string()).is_err());
 }
 

@@ -10,17 +10,47 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub struct Allocation {
     pub shared: BTreeSet<u32>,
     pub exclusive: [BTreeSet<u32>; 2],
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BTreeSet<u32>>", optional))]
+    pub exclusive_third: BTreeSet<u32>,
 }
 impl Allocation {
+    pub fn exclusive_set(&self, set: usize) -> &BTreeSet<u32> {
+        match set {
+            0 => &self.exclusive[0],
+            1 => &self.exclusive[1],
+            2 => &self.exclusive_third,
+            _ => panic!("weapon set index out of range: {set}"),
+        }
+    }
+    pub fn exclusive_set_mut(&mut self, set: usize) -> &mut BTreeSet<u32> {
+        match set {
+            0 => &mut self.exclusive[0],
+            1 => &mut self.exclusive[1],
+            2 => &mut self.exclusive_third,
+            _ => panic!("weapon set index out of range: {set}"),
+        }
+    }
+    pub fn exclusive_sets(&self) -> [&BTreeSet<u32>; 3] {
+        [
+            &self.exclusive[0],
+            &self.exclusive[1],
+            &self.exclusive_third,
+        ]
+    }
     pub fn all(&self) -> BTreeSet<u32> {
         self.shared
             .iter()
             .chain(self.exclusive.iter().flatten())
+            .chain(&self.exclusive_third)
             .copied()
             .collect()
     }
     pub fn active(&self, set: usize) -> BTreeSet<u32> {
-        self.shared.union(&self.exclusive[set]).copied().collect()
+        self.shared
+            .union(self.exclusive_set(set))
+            .copied()
+            .collect()
     }
 }
 #[derive(Clone, Debug)]
@@ -44,6 +74,9 @@ pub struct AllocationPoints {
     pub points_used: u32,
     pub points_max: u32,
     pub weapon_points_used: [u32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub third_weapon_points_used: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -58,6 +91,9 @@ pub struct EditResult {
     pub points_used: u32,
     pub points_max: u32,
     pub weapon_points_used: [u32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub third_weapon_points_used: Option<u32>,
     pub weapon_points_max: u32,
 }
 
@@ -69,6 +105,7 @@ pub struct AllocationTree<'a> {
     pub grants: Vec<Grant>,
     pub points_max: u32,
     pub weapon_points_base: u32,
+    pub allow_third_weapon_set: bool,
     adjacency: BTreeMap<u32, BTreeSet<u32>>,
 }
 impl<'a> AllocationTree<'a> {
@@ -95,7 +132,20 @@ impl<'a> AllocationTree<'a> {
             grants: vec![],
             points_max: 0,
             weapon_points_base: 0,
+            allow_third_weapon_set: false,
         }
+    }
+    fn has_third_weapon_set(&self, a: &Allocation) -> bool {
+        self.allow_third_weapon_set
+            || a.shared.iter().any(|id| {
+                self.nodes.get(id).is_some_and(|node| {
+                    node.stats.iter().any(|line| {
+                        line.replace("[WeaponSets|Weapon Set]", "Weapon Set")
+                            .trim()
+                            .eq_ignore_ascii_case("gain an additional weapon set")
+                    })
+                })
+            })
     }
     fn eligible(&self, id: u32, allocated: &BTreeSet<u32>) -> bool {
         let Some(n) = self.nodes.get(&id) else {
@@ -177,7 +227,7 @@ impl<'a> AllocationTree<'a> {
     }
     /// Disconnected points in the shared path and each exclusive path. Inspection
     /// never refunds them: conversion previews must show the player every loss.
-    pub fn disconnected(&self, a: &Allocation) -> [BTreeSet<u32>; 3] {
+    pub fn disconnected(&self, a: &Allocation) -> [BTreeSet<u32>; 4] {
         [
             a.shared
                 .difference(&self.reachable(&a.shared))
@@ -191,20 +241,26 @@ impl<'a> AllocationTree<'a> {
                 .difference(&self.reachable(&a.active(1)))
                 .copied()
                 .collect(),
+            a.exclusive_third
+                .difference(&self.reachable(&a.active(2)))
+                .copied()
+                .collect(),
         ]
     }
 
     fn validate_nodes(&self, a: &Allocation) -> Result<(), String> {
-        if !a.shared.is_disjoint(&a.exclusive[0])
-            || !a.shared.is_disjoint(&a.exclusive[1])
-            || !a.exclusive[0].is_disjoint(&a.exclusive[1])
+        let sets = a.exclusive_sets();
+        if sets.iter().any(|s| !a.shared.is_disjoint(s))
+            || !sets[0].is_disjoint(sets[1])
+            || !sets[0].is_disjoint(sets[2])
+            || !sets[1].is_disjoint(sets[2])
         {
             return Err("overlapping_allocations".into());
         }
         if a.all().iter().any(|id| !self.nodes.contains_key(id)) {
             return Err("unknown_node".into());
         }
-        if a.exclusive.iter().flatten().any(|id| self.shared_only(*id)) {
+        if sets.into_iter().flatten().any(|id| self.shared_only(*id)) {
             return Err("shared_only_node".into());
         }
         Ok(())
@@ -215,8 +271,11 @@ impl<'a> AllocationTree<'a> {
         if !a.shared.is_subset(&self.reachable(&a.shared)) {
             return Err("disconnected_shared_path".into());
         }
-        for set in 0..2 {
-            if !a.exclusive[set].is_subset(&self.reachable(&a.active(set))) {
+        for set in 0..3 {
+            if !a
+                .exclusive_set(set)
+                .is_subset(&self.reachable(&a.active(set)))
+            {
                 return Err("disconnected_weapon_path".into());
             }
         }
@@ -238,10 +297,14 @@ impl<'a> AllocationTree<'a> {
         let mut visited = sources.clone();
         let mut queue: VecDeque<_> = sources.into_iter().collect();
         // Shared allocation may promote existing exclusive travel points.
-        let blocked = if mode == 0 {
+        let blocked: BTreeSet<u32> = if mode == 0 {
             BTreeSet::new()
         } else {
-            a.exclusive[usize::from(2 - mode)].clone()
+            let target_set = usize::from(mode - 1);
+            (0..3)
+                .filter(|&set| set != target_set)
+                .flat_map(|set| a.exclusive_set(set).iter().copied())
+                .collect()
         };
         while let Some(id) = queue.pop_front() {
             if id == target {
@@ -276,7 +339,7 @@ impl<'a> AllocationTree<'a> {
         }
         None
     }
-    fn spend(&self, a: &Allocation) -> (u32, [u32; 2], u32, u32) {
+    fn spend(&self, a: &Allocation) -> (u32, [u32; 3], u32, u32) {
         let mut regular = 0;
         let mut ascendancy = 0;
         let mut weapon_max = self.weapon_points_base;
@@ -308,8 +371,17 @@ impl<'a> AllocationTree<'a> {
                 }
             }
         }
-        let sets = a.exclusive.each_ref().map(|s| s.len() as u32);
-        (regular + sets[0].max(sets[1]), sets, weapon_max, ascendancy)
+        let sets = [
+            a.exclusive[0].len() as u32,
+            a.exclusive[1].len() as u32,
+            a.exclusive_third.len() as u32,
+        ];
+        (
+            regular + sets[0].max(sets[1]).max(sets[2]),
+            sets,
+            weapon_max,
+            ascendancy,
+        )
     }
     fn granted_points(&self, a: &Allocation) -> u32 {
         // PassiveSkills grants ordinary points on the shared ascendancy tree.
@@ -333,11 +405,14 @@ impl<'a> AllocationTree<'a> {
     /// Count the current allocation even if an imported path is disconnected.
     pub fn current_points(&self, a: &Allocation) -> Option<AllocationPoints> {
         self.validate_nodes(a).ok()?;
-        let (points_used, weapon_points_used, _, _) = self.spend(a);
+        let (points_used, sets, _, _) = self.spend(a);
+        let third_weapon_points_used =
+            (self.has_third_weapon_set(a) || sets[2] > 0).then_some(sets[2]);
         Some(AllocationPoints {
             points_used,
             points_max: self.point_limit(a),
-            weapon_points_used,
+            weapon_points_used: [sets[0], sets[1]],
+            third_weapon_points_used,
         })
     }
 
@@ -348,8 +423,12 @@ impl<'a> AllocationTree<'a> {
         mode: u8,
         action: EditAction,
     ) -> Result<EditResult, String> {
-        if mode > 2 {
+        if mode > 3 {
             return Err("invalid_mode".into());
+        }
+        if mode == 3 && !matches!(action, EditAction::Refund) && !self.has_third_weapon_set(before)
+        {
+            return Err("third_weapon_set_locked".into());
         }
         if let Err(reason) = self.validate(before)
             && !matches!(
@@ -391,14 +470,16 @@ impl<'a> AllocationTree<'a> {
                 }
                 if !before.shared.contains(&target)
                     && mode > 0
-                    && !before.exclusive[usize::from(mode - 1)].contains(&target)
+                    && !before
+                        .exclusive_set(usize::from(mode - 1))
+                        .contains(&target)
                 {
                     return Err("wrong_weapon_set".into());
                 }
                 next.shared.remove(&target);
-                next.exclusive.iter_mut().for_each(|s| {
-                    s.remove(&target);
-                });
+                for set in 0..3 {
+                    next.exclusive_set_mut(set).remove(&target);
+                }
                 loop {
                     let reachable = self.reachable(&next.shared);
                     if reachable == next.shared {
@@ -406,12 +487,13 @@ impl<'a> AllocationTree<'a> {
                     }
                     next.shared = reachable;
                 }
-                for set in 0..2 {
+                for set in 0..3 {
                     loop {
                         let reachable = self.reachable(&next.active(set));
-                        let old = next.exclusive[set].len();
-                        next.exclusive[set].retain(|id| reachable.contains(id));
-                        if next.exclusive[set].len() == old {
+                        let old = next.exclusive_set(set).len();
+                        next.exclusive_set_mut(set)
+                            .retain(|id| reachable.contains(id));
+                        if next.exclusive_set(set).len() == old {
                             break;
                         }
                     }
@@ -433,9 +515,9 @@ impl<'a> AllocationTree<'a> {
                 if effective == 0 {
                     for id in &path {
                         next.shared.insert(*id);
-                        next.exclusive.iter_mut().for_each(|s| {
-                            s.remove(id);
-                        });
+                        for set in 0..3 {
+                            next.exclusive_set_mut(set).remove(id);
+                        }
                     }
                 } else {
                     if let Some(split_idx) = path.iter().rposition(|id| {
@@ -449,9 +531,9 @@ impl<'a> AllocationTree<'a> {
                             .ok_or("no_shared_path")?;
                         for id in &shared_path {
                             next.shared.insert(*id);
-                            next.exclusive.iter_mut().for_each(|s| {
-                                s.remove(id);
-                            });
+                            for set in 0..3 {
+                                next.exclusive_set_mut(set).remove(id);
+                            }
                         }
                         let mut combined = shared_path;
                         for id in path.into_iter().skip(split_idx + 1) {
@@ -463,7 +545,8 @@ impl<'a> AllocationTree<'a> {
                     }
                     for id in &path {
                         if !next.shared.contains(id) && !implicit.contains(id) {
-                            next.exclusive[usize::from(effective - 1)].insert(*id);
+                            next.exclusive_set_mut(usize::from(effective - 1))
+                                .insert(*id);
                         }
                     }
                 }
@@ -484,11 +567,13 @@ impl<'a> AllocationTree<'a> {
         if asc > 8 && asc > old_asc {
             return Err("ascendancy_point_budget".into());
         }
-        if (0..2).any(|i| sets[i] > max && (sets[i] > old_sets[i] || max < old_max)) {
+        if (0..3).any(|i| sets[i] > max && (sets[i] > old_sets[i] || max < old_max)) {
             return Err("weapon_point_budget".into());
         }
         let all = next.all();
         let old_all = before.all();
+        let third_weapon_points_used =
+            (self.has_third_weapon_set(&next) || sets[2] > 0).then_some(sets[2]);
         Ok(EditResult {
             added: all.difference(&old_all).copied().collect(),
             removed: old_all.difference(&all).copied().collect(),
@@ -502,7 +587,8 @@ impl<'a> AllocationTree<'a> {
             path,
             points_used: used,
             points_max,
-            weapon_points_used: sets,
+            weapon_points_used: [sets[0], sets[1]],
+            third_weapon_points_used,
             weapon_points_max: max,
         })
     }
@@ -550,6 +636,7 @@ mod tests {
         let before = Allocation {
             shared: set(&[]),
             exclusive: [set(&[10, 11, 2]), set(&[])],
+            ..Default::default()
         };
 
         let result = tree.edit(&before, 6, 1, EditAction::Allocate).unwrap();
@@ -574,6 +661,7 @@ mod tests {
         let before = Allocation {
             shared: set(&[]),
             exclusive: [set(&[10, 11, 2]), set(&[])],
+            ..Default::default()
         };
 
         let result = tree.edit(&before, 6, 1, EditAction::Allocate).unwrap();
@@ -606,6 +694,7 @@ mod tests {
         let before = Allocation {
             shared: set(&[]),
             exclusive: [set(&[10, 11, 12, 2]), set(&[])],
+            ..Default::default()
         };
 
         let result = tree.edit(&before, 6, 1, EditAction::Allocate).unwrap();

@@ -8,15 +8,15 @@ use pobr_calc::calc::AilmentStageTerms;
 use pobr_calc::calc::ailment::apply_dot_dps_cap;
 use pobr_calc::calc::output::{FullDpsOutput, FullDpsSkill};
 use pobr_data::constants::{AilmentType, DOT_DPS_CAP};
-use pobr_data::item::EquipmentSlot::{Weapon1, Weapon2};
 use pobr_data::skill::SkillTypes;
 
 use super::{
     CalculationContext, DataOrchestratorOptions, SelectionMemo, StatMapMode,
-    calculate_prepared_in_scope, group_active_effects, prepared_build_view,
+    additional_weapon_set_unlocked, calculate_prepared_in_scope, group_active_effects,
+    prepared_build_view,
 };
 use crate::calc_cache::TriggerMemo;
-use crate::{Build, BuildData, BuildError, WeaponSet, build::JewelSocket};
+use crate::{Build, BuildData, BuildError, WeaponSet};
 
 /// Evaluates only included groups. Preparation is shared by all effects using
 /// the same weapon set; trigger, support and minion handling stays in the normal
@@ -37,17 +37,29 @@ pub(super) fn calculate_prepared(
     options: &DataOrchestratorOptions,
     trigger_memo: Option<Rc<RefCell<TriggerMemo>>>,
 ) -> Result<FullDpsOutput, BuildError> {
-    let needs_other = prepared.socket_groups.iter().any(|group| {
-        group.enabled
+    let third_unlocked = additional_weapon_set_unlocked(prepared, data);
+    let target_set_for = |group: &crate::SocketGroup| -> Option<WeaponSet> {
+        if group.active_in_weapon_set(prepared.weapon_set) {
+            return Some(prepared.weapon_set);
+        }
+        let avail = group.weapon_set_availability();
+        WeaponSet::ALL
+            .into_iter()
+            .find(|&set| avail[set.index()] && (set != WeaponSet::Third || third_unlocked))
+    };
+    let mut other_views: BTreeMap<WeaponSet, Build> = BTreeMap::new();
+    for group in &prepared.socket_groups {
+        if group.enabled
             && group.include_in_full_dps
-            && group
-                .weapon_set
-                .is_some_and(|set| set != build.weapon_set.number())
-    });
-    let other = needs_other.then(|| {
-        let swapped = other_weapon_set(build);
-        prepared_build_view(&swapped, data, options).into_owned()
-    });
+            && let Some(target) = target_set_for(group)
+            && target != prepared.weapon_set
+        {
+            other_views.entry(target).or_insert_with(|| {
+                let swapped = build.with_weapon_set(target);
+                prepared_build_view(&swapped, data, options).into_owned()
+            });
+        }
+    }
     let trigger_memo = (options.stat_map_mode != StatMapMode::Compare)
         .then(|| trigger_memo.unwrap_or_else(|| Rc::new(RefCell::new(TriggerMemo::new(64)))));
     let primary_selection = super::skill::resolve::main_skill_selection_in_view(prepared, data);
@@ -77,19 +89,17 @@ pub(super) fn calculate_prepared(
         if !group.enabled || !group.include_in_full_dps {
             continue;
         }
-        let use_other = group
-            .weapon_set
-            .is_some_and(|set| set != build.weapon_set.number())
-            && other.is_some();
-        let view = if use_other {
-            other.as_ref().expect("other weapon set prepared")
-        } else {
-            prepared
+        let Some(target_set) = target_set_for(group) else {
+            continue;
         };
-        // The alternate weapon set has different equipment and passives.
+        let other_view = (target_set != prepared.weapon_set)
+            .then(|| other_views.get(&target_set))
+            .flatten();
+        let view = other_view.unwrap_or(prepared);
+        // An alternate weapon set has different equipment and passives.
         let mut other_scoped;
         let other_memo;
-        let (scoped, memo) = if use_other {
+        let (scoped, memo) = if other_view.is_some() {
             other_scoped = view.clone();
             other_memo = SelectionMemo::new(data);
             (&mut other_scoped, &other_memo)
@@ -196,7 +206,7 @@ pub(super) fn calculate_prepared(
                     continue;
                 }
                 let mut context = CalculationContext::new(data, options);
-                context.use_primary_effect_inputs = !use_other
+                context.use_primary_effect_inputs = other_view.is_none()
                     && primary_selection
                         .as_ref()
                         .is_some_and(|(group, active, _)| {
@@ -483,61 +493,6 @@ fn allocate_stacks(sources: &mut [StackSource], rows: &mut [FullDpsSkill]) {
         rows[source.index].dot_dps += source.dps * active;
         remaining -= active;
     }
-}
-
-pub(super) fn other_weapon_set(build: &Build) -> Build {
-    let mut swapped = build.clone();
-    for slot in [Weapon1, Weapon2] {
-        swapped.items.remove(&slot);
-        if let Some(item) = build.other_weapons.get(&slot) {
-            swapped.items.insert(slot, item.clone());
-        }
-    }
-    swapped.other_weapons = build
-        .items
-        .iter()
-        .filter(|(slot, _)| matches!(slot, Weapon1 | Weapon2))
-        .map(|(slot, item)| (*slot, item.clone()))
-        .collect();
-    swapped.weapon_set = if build.weapon_set == WeaponSet::First {
-        WeaponSet::Second
-    } else {
-        WeaponSet::First
-    };
-    if let Some(nodes) = &build.other_weapon_set_nodes {
-        swapped.tree.allocated_nodes = nodes.clone();
-        swapped.other_weapon_set_nodes = Some(build.tree.allocated_nodes.clone());
-        // Socketed jewels follow allocation too. Retain their raw records so the
-        // normal preparation step can resolve sockets granted by items/passives.
-        let removed_jewels: Vec<_> = swapped
-            .jewels
-            .extract_if(.., |(socket, _)| {
-                matches!(socket, JewelSocket::Node(node) if !nodes.iter().any(|id| id.0 == *node))
-            })
-            .collect();
-        for (socket, item) in removed_jewels {
-            if let JewelSocket::Node(node) = socket {
-                let radius = swapped
-                    .radius_jewels
-                    .extract_if(.., |r| r.socket_node == node)
-                    .next();
-                swapped.granted_socket_jewels.push((node, item, radius));
-            }
-        }
-        swapped
-            .radius_jewels
-            .retain(|radius| nodes.iter().any(|id| id.0 == radius.socket_node));
-        for (node, item, radius) in swapped
-            .granted_socket_jewels
-            .extract_if(.., |(node, _, _)| nodes.iter().any(|id| id.0 == *node))
-        {
-            swapped.jewels.push((JewelSocket::Node(node), item));
-            if let Some(radius) = radius {
-                swapped.radius_jewels.push(radius);
-            }
-        }
-    }
-    swapped
 }
 
 /// Exact cull/reservation DPS multiplier for a damaging skill; returns `None` when

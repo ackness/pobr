@@ -411,10 +411,9 @@ Grants Skill: Level 20 Firebolt
         pobr_build::resolve_main_skill_selection(&build, data),
         Some((1, 1, "FireboltPlayer".into())),
     );
-    let mut second = build;
-    second.main_socket_group = Some(4);
-    second.weapon_set = pobr_build::WeaponSet::Second;
-    std::mem::swap(&mut second.items, &mut second.other_weapons);
+    let second = build
+        .with_weapon_set(pobr_build::WeaponSet::Second)
+        .with_main_socket_group(4);
     assert_eq!(
         pobr_build::resolve_main_skill_selection(&second, data),
         Some((0, 1, "FireboltPlayer".into())),

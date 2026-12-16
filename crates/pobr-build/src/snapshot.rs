@@ -126,9 +126,8 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
         inactive_utility_slots,
         limbs,
         weapon_set,
-        third_weapon_slot,
-        other_weapons,
-        other_weapon_set_nodes,
+        inactive_weapons,
+        inactive_weapon_set_nodes,
         socket_groups,
         main_socket_group,
         config,
@@ -176,9 +175,12 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
             .zip(&b.limbs)
             .all(|(a, b)| a.0 == b.0 && same_item(a.1, b.1))
         && weapon_set == &b.weapon_set
-        && third_weapon_slot == &b.third_weapon_slot
-        && same_item_map(other_weapons, &b.other_weapons)
-        && other_weapon_set_nodes == &b.other_weapon_set_nodes
+        && inactive_weapons.len() == b.inactive_weapons.len()
+        && inactive_weapons
+            .iter()
+            .zip(&b.inactive_weapons)
+            .all(|((sa, ma), (sb, mb))| sa == sb && same_item_map(ma, mb))
+        && inactive_weapon_set_nodes == &b.inactive_weapon_set_nodes
         && socket_groups == &b.socket_groups
         && main_socket_group == &b.main_socket_group
         && same_config(config, &b.config)

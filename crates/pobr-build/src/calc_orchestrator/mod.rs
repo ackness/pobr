@@ -617,10 +617,10 @@ pub(crate) fn prepared_build_view<'a>(
     // A skill an item grants is used at the level the character meets the
     // requirements of, which depends on the attributes its items and passives
     // give it: settled from the view without its skills.
-    let view = match scale_granted_skills(&view, data, |other_set| {
-        if other_set {
+    let view = match scale_granted_skills(&view, data, |set| {
+        if set != view.weapon_set {
             attributes_without_skills(
-                &skill::resolve::other_weapon_set_view(&view, data),
+                &skill::resolve::weapon_set_view(&view, set, data),
                 data,
                 options,
             )
@@ -1025,6 +1025,24 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
             group.active_skill_id = active.map(|gem| gem.skill_id.clone());
             group.active_gem_level = active.map(|gem| gem.gem_level);
             group.active_gem_quality = active.map(|gem| gem.quality);
+        }
+    }
+
+    if !additional_weapon_set_unlocked(&build, data) {
+        if build.weapon_set == crate::build::WeaponSet::Third {
+            build = Cow::Owned(build.with_weapon_set(crate::build::WeaponSet::First));
+        }
+        if build
+            .inactive_weapons
+            .contains_key(&crate::build::WeaponSet::Third)
+            || build
+                .inactive_weapon_set_nodes
+                .contains_key(&crate::build::WeaponSet::Third)
+        {
+            let m = build.to_mut();
+            m.inactive_weapons.remove(&crate::build::WeaponSet::Third);
+            m.inactive_weapon_set_nodes
+                .remove(&crate::build::WeaponSet::Third);
         }
     }
 
@@ -1543,6 +1561,22 @@ pub fn main_skill_minion_in_view<'a>(
                 .find(|minion| minion.minion_id == id)
         })
         .or_else(|| output.minions.iter().find(summoned))
+}
+
+/// enable_third_weapon_set (Manifold Master, base/passive_tree.json node 50042).
+/// Only a passive carrying "Gain an additional Weapon Set" unlocks the third
+/// weapon set in the calculation view.
+pub(crate) fn additional_weapon_set_unlocked(build: &Build, data: &BuildData) -> bool {
+    let nodes = &data.passive_nodes;
+    build.tree.allocated_nodes.iter().any(|id| {
+        nodes.get(&id.0).is_some_and(|node| {
+            node.stats.iter().any(|s| {
+                skill::resolve::clean_grant_text(s)
+                    .trim()
+                    .eq_ignore_ascii_case("gain an additional weapon set")
+            })
+        })
+    })
 }
 
 /// has_ascendancy_assassin_contracts (Prospero's Blade, base/passive_tree.json).
