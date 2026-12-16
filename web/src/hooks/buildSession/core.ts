@@ -10,7 +10,7 @@ import type { BuildJson, ClassNames, ConfigInputValue, PassiveTreeMeta } from '.
 import { getBackend } from '../../api/backend';
 import { buildImportErrorMessage, decodeSavedBuild, requireCurrentTree } from '../../api/import';
 import { bootErrorLabel, t, type Lang } from '../../lib/i18n';
-import { activeWorkspaceStage, createWorkspace, defaultStarterSession, parseWorkspace, isStarterWorkspace } from '../../lib/buildWorkspace';
+import { activeWorkspaceStage, addWorkspaceBuild, createWorkspace, defaultStarterSession, parseWorkspace, isStarterWorkspace } from '../../lib/buildWorkspace';
 import { setGameLocales } from '../../lib/gameLocales';
 import { highestDpsSkill } from '../../lib/skillSelection';
 import { skillWeaponSet, switchWeapons } from '../../lib/weaponSets';
@@ -32,6 +32,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
   const defaultStarterRef = useRef<SavedSession | null>(null);
   const [bootMessage, setBootMessage] = useState<string | null>('初始化…');
   const [bootError, setBootError] = useState<string | null>(null);
+  const [unsupportedTreeBackup, setUnsupportedTreeBackup] = useState<string | null>(null);
   const [treeMeta, setTreeMeta] = useState<PassiveTreeMeta | null>(null);
   const [classNames, setClassNames] = useState<ClassNames>({ classes: {}, ascendancies: {} });
   const [build, setBuild] = useState<BuildJson | null>(null);
@@ -156,10 +157,24 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
           workspaceRef.current = restored;
           setWorkspace(restored);
           syncedRef.current = { raw, library: restored };
+          let decoded: BuildJson | null;
+          try {
+            requireCurrentTree(current.state.treeVersion, backend.dataInfo?.tree_version);
+            decoded = current.state.pobCode ? await decodeSavedBuild(backend, current.state.pobCode) : null;
+          } catch (error) {
+            if (cancelled || stateRef.current) return;
+            if (!(error instanceof Error && error.message === 'build.unsupportedTreeVersion')) throw error;
+            // Apply writes through to the active stage. Select a new one before saving anything.
+            setUnsupportedTreeBackup(raw);
+            workspaceRef.current = addWorkspaceBuild(restored, '', defaultStarterRef.current);
+            notesRef.current = '';
+            setNotesState('');
+            apply(defaultStarterRef.current.state, { clean: true });
+            return;
+          }
+          if (cancelled || stateRef.current) return;
           draftsRef.current = stage.drafts;
           setEditorDrafts(draftsRef.current);
-          requireCurrentTree(current.state.treeVersion, backend.dataInfo?.tree_version);
-          const decoded = current.state.pobCode ? await decodeSavedBuild(backend, current.state.pobCode) : null;
           const sources = new Map<string, BuildJson | null>();
           if (current.state.pobCode) sources.set(current.state.pobCode, decoded);
           for (const { state } of workspaceSessions(restored)) {
@@ -266,7 +281,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
 
   return {
     // data and boot
-    dataVersion, dataVersionRef, currentTreeVersion, defaultStarterRef, bootMessage, bootError,
+    dataVersion, dataVersionRef, currentTreeVersion, defaultStarterRef, bootMessage, bootError, unsupportedTreeBackup,
     treeMeta, classNames, build, buildRef, setBuild, state, setState, stateRef,
     // lanes
     persistence, history, worker,

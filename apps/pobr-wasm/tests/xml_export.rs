@@ -20,6 +20,16 @@ fn edit_export_keeps_single_set_xml_bytes() {
     let code = pobr_wasm::encode_build_json(&request).unwrap();
     let xml = pobr_build::decode_pob_code(&code).unwrap();
     assert_eq!(xml, expected);
+
+    // Managing a named set makes each export the next export's base.
+    let mut edit: Value = serde_json::from_str(&request).unwrap();
+    edit["base_code"] = json!(code);
+    let saved = pobr_wasm::encode_build_json(&edit.to_string()).unwrap();
+    edit["base_code"] = json!(saved);
+    assert_eq!(
+        pobr_wasm::encode_build_json(&edit.to_string()).unwrap(),
+        saved
+    );
 }
 
 #[test]
@@ -30,6 +40,10 @@ fn invalid_export_requests_keep_structured_errors() {
     };
     let malformed = error("{");
     assert_eq!(malformed["code"], "bad_request");
+    let corrupt =
+        error(r#"{"character":{"class_name":"Witch"},"flasks":[],"base_code":"broken!"}"#);
+    assert_eq!(corrupt["code"], "decode_error");
+    assert!(corrupt["message"].as_str().unwrap().contains("base_code"));
     assert!(
         malformed["message"]
             .as_str()

@@ -271,7 +271,8 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
   const inspector = inspect && <PageErrorBoundary key={inspect} lang={lang} exportWorkspace={session.exportWorkspace}><Suspense fallback={<div className="insp" role="status"><Skeleton className="h-6 w-1/2" /><Skeleton className="mt-4 h-40 w-full" /></div>}>
     <Inspector session={session} view={view} lang={lang} id={inspect} onClose={() => setInspect(null)} onNavigate={() => { skipInspectorRestore.current = !docked; setInspect(null); }} onOpenCalcs={focusStat} pinned={pinned.includes(inspect)} onTogglePin={() => togglePin(inspect)} /></Suspense></PageErrorBoundary>;
   const panelLoading = <div role="status" className="shell-panel-loading"><Skeleton className="h-12 w-2/3" /><Skeleton className="h-64 w-full" /><p>{t(lang, 'ui.loadingPanel')}</p></div>;
-  const saveState = session.workspaceRecovery ? t(lang, 'shell.savingPaused') : session.storageFailed ? tt('shell.saveFailed') : session.busy ? tt('shell.calculating') : t(lang, 'shell.saved');
+  const saveFailed = session.storageFailed || session.libraryStorageFailed;
+  const saveState = session.workspaceRecovery ? t(lang, 'shell.savingPaused') : saveFailed ? tt('shell.saveFailed') : session.busy ? tt('shell.calculating') : t(lang, 'shell.saved');
   const rail = <ResultsRail route={route} session={session} view={view} lang={lang} onStatClick={inspectStat} onNavigate={navigate} onOpenImport={openImport} pinned={pinned} onTogglePin={togglePin} />;
   const importNotice = route === 'overview' && reviewStage && reviewStage.scope === stageKey && <ImportReviewNotice route={route} lang={lang}
     summary={reviewStage.summary ?? { character: session.character, classNames: session.classNames, calc: null, failed: !!session.calcError, importSource: session.importSource }}
@@ -295,7 +296,7 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
         <TopbarAction hint={tt('tab.build')} variant="ghost" size="sm" className="shell-builds-button" aria-current={route === 'build' ? 'page' : undefined} onClick={() => navigate('build')}><Library /><span className="shell-quiet-label">{tt('tab.build')}</span></TopbarAction>
         <TopbarAction hint={t(lang, 'compare.saveBaseline')} aria-label={t(lang, 'compare.saveBaseline')} className="shell-baseline-button" variant="ghost" size="sm" disabled={session.busy} onClick={session.saveComparisonBaseline}><BookmarkPlus data-icon="inline-start" /><span className="shell-quiet-label">{t(lang, 'compare.saveBaseline')}</span></TopbarAction>
         <span className="shell-action-divider shell-action-divider-history" aria-hidden="true" />
-        <TopbarHint hint={saveState}><span tabIndex={0} className={`shell-save-state${session.storageFailed ? ' is-error' : ''}`} role="status" data-busy={session.busy || undefined}>{session.busy ? <LoaderCircle className="animate-spin" /> : <Check />}<span className="shell-quiet-label">{saveState}</span></span></TopbarHint>
+        <TopbarHint hint={saveState}><span tabIndex={0} className={`shell-save-state${saveFailed ? ' is-error' : ''}`} role="status" data-busy={session.busy || undefined}>{session.busy ? <LoaderCircle className="animate-spin" /> : <Check />}<span className="shell-quiet-label">{saveState}</span></span></TopbarHint>
         <TopbarAction hint={`${t(lang, 'shell.undoHint').replace('{key}', shortcutKey)} · ${session.busy ? t(lang, 'shell.waitForCalculation') : !session.canUndo ? t(lang, 'shell.noUndo') : ''}`.replace(/ · $/, '')} className="shell-history-button" variant="ghost" size="icon" aria-label={tt('shell.undo')} disabled={!session.canUndo || session.busy} onClick={session.undoEdit}><Undo2 /></TopbarAction>
         <TopbarAction hint={`${t(lang, 'shell.redoHint').replace('{key}', shortcutKey)} · ${session.busy ? t(lang, 'shell.waitForCalculation') : !session.canRedo ? t(lang, 'shell.noRedo') : ''}`.replace(/ · $/, '')} className="shell-history-button" variant="ghost" size="icon" aria-label={tt('shell.redo')} disabled={!session.canRedo || session.busy} onClick={session.redoEdit}><Redo2 /></TopbarAction>
         <span className="shell-action-divider shell-action-divider-chrome" aria-hidden="true" />
@@ -311,6 +312,14 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
       <main id="shell-main" tabIndex={-1} className={`shell-main shell-page-${route}`} data-display-mode={pageDisplayMode(preferences, route)} ref={main} key={stageKey}>
         <DataVersionNotice savedVersion={activeBuild?.stages.find(stage => stage.id === activeBuild.activeStage)?.saved.data_version} currentVersion={session.dataVersion} lang={lang} />
         {session.storageFailed && <div className="shell-alert" role="alert"><p>{t(lang, 'shell.storageUnavailable')}</p><BackupDownload lang={lang} exportWorkspace={session.exportWorkspace} /></div>}
+        {session.libraryStorageFailed && <div className="shell-alert" role="alert">
+          <p>{tt('shell.libraryStorageFailed')}</p>
+          <Button onClick={session.retryLibrarySave}>{tt('common.retry')}</Button>
+        </div>}
+        {session.unsupportedTreeBackup && <div className="shell-alert" role="alert">
+          <p>{tt('shell.unsupportedTreeBackup')}</p>
+          {session.unsupportedTreeBackup !== session.workspaceRecovery && <Button onClick={() => download(session.unsupportedTreeBackup!, 'pobr-original-workspace.json')}>{tt('shell.downloadOriginalBackup')}</Button>}
+        </div>}
         {session.workspaceRecovery && <div className="shell-alert" role="alert">
           <p>{t(lang, 'shell.workspaceRecovery')}</p>
           <Button onClick={() => download(session.workspaceRecovery!, 'pobr-original-workspace.json')}>{t(lang, 'shell.downloadOriginalBackup')}</Button>
