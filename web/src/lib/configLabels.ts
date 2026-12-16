@@ -950,6 +950,7 @@ export const CONFIG_LABEL_ZH: Record<string, string> = {
   multiplierArmourBreak: '护甲破损值（非最大值时）：',
   multiplierBeenHitRecently: '最近被击中的次数：',
   multiplierBleedsOnEnemy: '敌人身上的流血数量（非平均值时）：',
+  multiplierBoltsReloadedPer4Seconds: '过去 4 秒装填的弩箭数',
   multiplierBoltsReloadedPer6Seconds: '过去 6 秒装填的弩箭数',
   multiplierBoltsReloadedPer8Seconds: '过去 8 秒装填的弩箭数',
   multiplierCastLast8Seconds: '最近 8 秒内施放的法术数量：',

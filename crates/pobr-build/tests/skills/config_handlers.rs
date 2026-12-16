@@ -1720,3 +1720,119 @@ fn one_zero_retires_qimah_seven_pillars_in_calculation_while_keeping_other_inter
             .contains_key("questInterlude 2QimahSeven Pillars")
     );
 }
+
+#[test]
+fn effective_config_rows_and_1_0_skill_visibility_match_calculation_catalog() {
+    use pobr_build::api::config_context;
+    use pobr_build::{DataOrchestratorOptions, diagnose, parse_build};
+    use pobr_gamedata::{GameData, data_version, repo_data_root};
+
+    let data = crate::test_data();
+    let game = GameData::new(repo_data_root().join(data_version()));
+    let rows = game.effective_config_rows().expect("effective_config_rows");
+    let row_vars: std::collections::BTreeSet<&str> =
+        rows.iter().filter_map(|row| row["var"].as_str()).collect();
+
+    // Every non-volatility PoBR-owned option must be exposed to the Web UI catalog.
+    for owned in pobr_gamedata::domains::config_options::owned_config_options_for_rules(true) {
+        if matches!(
+            owned.var.as_str(),
+            "enemyFireResist"
+                | "enemyColdResist"
+                | "enemyLightningResist"
+                | "enemyChaosResist"
+                | "enemyBlockChance"
+                | "enemyPhysicalReduction"
+                | "enemyIsBoss"
+        ) {
+            continue;
+        }
+        assert!(
+            row_vars.contains(owned.var.as_str()),
+            "owned calculation option {} missing from effective_config_rows()",
+            owned.var
+        );
+    }
+    assert!(!row_vars.contains("volatilityExplosionQuantity"));
+    assert!(!row_vars.contains("volatilityExplosionsPerSecond"));
+
+    // Verify 1.0 skill names match config_context if_skill predicates for restored controls.
+    let xml = r#"<PathOfBuilding2>
+<Build level="70" className="Mercenary" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true">
+    <Gem skillId="CrossbowBoltPlayer" level="20" enabled="true"/>
+    <Gem skillId="SupportFreshClipPlayer" level="1" enabled="true"/>
+    <Gem skillId="SupportFreshClipPlayerTwo" level="1" enabled="true"/>
+    <Gem skillId="SupportInevitableCriticalsPlayer" level="1" enabled="true"/>
+    <Gem skillId="SupportInevitableCriticalsPlayerTwo" level="1" enabled="true"/>
+  </Skill>
+  <Skill enabled="true">
+    <Gem skillId="SummonSpiralingConspiracyPlayer" level="20" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items/>
+<Config/>
+</PathOfBuilding2>"#;
+    let build = parse_build(xml).expect("parse 1.0 skill visibility build");
+    let diag = diagnose(&build, data, &DataOrchestratorOptions::default()).expect("diagnose");
+    let ctx = config_context::collect(&build, data, &diag.session);
+    for skill_name in [
+        "Inexorable Critical",
+        "Avowed Inexorable Critical",
+        "Fresh Clip",
+        "Rapid Clip",
+        "Spiralling Conspiracy",
+    ] {
+        assert_eq!(
+            ctx.predicates
+                .get("if_skill")
+                .and_then(|m| m.get(skill_name))
+                .copied()
+                .flatten(),
+            Some(true),
+            "expected 1.0 skill predicate if_skill[{skill_name:?}] = Some(true)"
+        );
+    }
+
+    // Setting multiplierBoltsReloadedPer4Seconds in <Config> overrides Rapid Clip's 4s count.
+    let rapid_xml = |cfg: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="70" className="Mercenary" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true">
+    <Gem skillId="ArmourPiercingBoltsPlayer" level="20" enabled="true"/>
+    <Gem skillId="SupportFreshClipPlayerTwo" level="1" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Makeshift Crossbow
+</Item>
+  <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+</Items>
+<Config>{cfg}</Config>
+</PathOfBuilding2>"#
+        )
+    };
+    let mut opts = DataOrchestratorOptions::default();
+    opts.mode_effective = true;
+    let zero_build = parse_build(&rapid_xml(
+        r#"<Input name="multiplierBoltsReloadedPer4Seconds" number="0"/>"#,
+    ))
+    .unwrap();
+    let many_build = parse_build(&rapid_xml(
+        r#"<Input name="multiplierBoltsReloadedPer4Seconds" number="25"/>"#,
+    ))
+    .unwrap();
+    let zero_out = pobr_build::calculate_with_data(&zero_build, data, &opts).unwrap();
+    let many_out = pobr_build::calculate_with_data(&many_build, data, &opts).unwrap();
+    let ratio = many_out.total_hit_avg / zero_out.total_hit_avg;
+    assert!(
+        (ratio - 1.50).abs() < 0.02,
+        "25 bolts at 2% MORE each via multiplierBoltsReloadedPer4Seconds should give ~1.50x hit avg, got {ratio:.4} ({} vs {})",
+        many_out.total_hit_avg,
+        zero_out.total_hit_avg
+    );
+}
