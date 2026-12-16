@@ -191,6 +191,18 @@ describe('saved-session validation', () => {
     expect(parseSaved(JSON.stringify(saved))).toEqual(saved);
   });
 
+  test('preserves third weapon set bindings and weapon_set_mask across save/reload', () => {
+    const groups = [
+      { enabled: true, weapon_set: 3 as const, gems: [{ skill_id: 'IceNovaPlayer', level: 20, quality: 0 }] },
+      { enabled: true, weapon_set: null, weapon_set_mask: [true, false, true] as [boolean, boolean, boolean], gems: [{ skill_id: 'SparkPlayer', level: 20, quality: 0 }] },
+    ];
+    const restored = parseState({ socketGroups: groups });
+    expect(restored?.state.socketGroups[0].weapon_set).toBe(3);
+    expect(restored?.state.socketGroups[1].weapon_set_mask).toEqual([true, false, true]);
+    expect(parseState({ socketGroups: [{ enabled: true, weapon_set: 4, gems: [] }] })).toBeNull();
+    expect(parseState({ socketGroups: [{ enabled: true, weapon_set_mask: [true, false], gems: [] }] })).toBeNull();
+  });
+
   test('keeps passive variant maps intact and restores only a missing map from the source', () => {
     const variants = { '60287': 63259, '4294967295': 4294967295 };
     const decoded = { tree: { tree_version: '1_0', variant_overrides: variants },

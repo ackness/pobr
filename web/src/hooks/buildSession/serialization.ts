@@ -217,8 +217,11 @@ export function parseSaved(json: string): SavedSession | null {
     for (const group of state.socketGroups) {
       if (!record(group) || !Array.isArray(group.gems) || !optionalText(group.slot) || !optionalText(group.source)
         || group.enabled != null && typeof group.enabled !== 'boolean'
-        || group.weapon_set != null && ![1, 2].includes(Number(group.weapon_set))
+        || group.weapon_set != null && ![1, 2, 3].includes(Number(group.weapon_set))
         || group.weapon_set != null && typeof group.weapon_set !== 'number'
+        || group.weapon_set_mask != null && (!Array.isArray(group.weapon_set_mask)
+          || group.weapon_set_mask.length !== 3
+          || !group.weapon_set_mask.every(entry => typeof entry === 'boolean'))
         || !optionalIndex(group.main_active_skill, 1)
         || !optionalBool(group.include_in_full_dps) || !optionalCount(group.group_count)) return null;
       const gems: SocketGroupInput['gems'] = [];
@@ -245,7 +248,10 @@ export function parseSaved(json: string): SavedSession | null {
         ...(group.include_in_full_dps != null ? { include_in_full_dps: Boolean(group.include_in_full_dps) } : {}),
         ...(group.group_count != null ? { group_count: Number(group.group_count) } : {}),
         slot: group.slot as string | null | undefined, source: group.source as string | null | undefined,
-        weapon_set: group.weapon_set as 1 | 2 | null | undefined,
+        weapon_set: group.weapon_set as 1 | 2 | 3 | null | undefined,
+        ...(group.weapon_set_mask != null
+          ? { weapon_set_mask: [...(group.weapon_set_mask as [boolean, boolean, boolean])] as [boolean, boolean, boolean] }
+          : {}),
         main_active_skill: group.main_active_skill as number | null | undefined, gems });
     }
     const flasks = state.flasks ?? [];
