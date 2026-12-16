@@ -3144,6 +3144,15 @@ fn hits_with_weapon_penetrate_resistance_against_ailment_enemies_rules() {
         assert_eq!(m.source.as_deref(), Some(line));
         assert!(m.tags.contains(&ModTag::condition("{Hand}Attack", false)));
         assert!(m.tags.contains(&ModTag::condition(enemy_cond, false)));
+        assert!(
+            m.tags.contains(&ModTag::SkillTypesNeg(
+                crate::support::test_skill_type_table()
+                    .from_name("NonWeaponAttack")
+                    .unwrap()
+            )),
+            "{line}: missing negated NonWeaponAttack tag: {:?}",
+            m.tags
+        );
 
         let mut mods = out.mods.clone();
         apply_weapon_hand_conditions(&mut mods, EquipmentSlot::Weapon1);
@@ -3156,6 +3165,16 @@ fn hits_with_weapon_penetrate_resistance_against_ailment_enemies_rules() {
                     .with_condition(enemy_cond, true)
             )
         );
+        let non_weapon_cfg = hit_cfg
+            .clone()
+            .with_skill_types(
+                crate::support::test_skill_type_table()
+                    .from_name("NonWeaponAttack")
+                    .unwrap(),
+            )
+            .with_condition("MainHandAttack", true)
+            .with_condition(enemy_cond, true);
+        assert!(!mods[0].matches(&non_weapon_cfg), "{line}");
         assert!(
             !mods[0].matches(
                 &hit_cfg
@@ -3166,6 +3185,66 @@ fn hits_with_weapon_penetrate_resistance_against_ailment_enemies_rules() {
         );
         assert!(!mods[0].matches(&hit_cfg.with_condition("MainHandAttack", true)));
     }
+}
+
+#[test]
+fn explode_mod_rules_emit_top_level_enemy_explode_chance_with_gating() {
+    let cursed = parse_mod(
+        "Cursed Enemies killed by you, or by Allies in your Presence, have a 33% chance to explode, dealing a quarter of their maximum Life as Chaos damage",
+    )
+    .unwrap();
+    assert!(cursed.is_complete(), "{cursed:?}");
+    let cursed_chance = cursed
+        .mods
+        .iter()
+        .find(|m| m.name.as_str() == "EnemyExplodeChance")
+        .expect("top-level EnemyExplodeChance");
+    assert_eq!(cursed_chance.mod_type, ModType::Base);
+    assert_eq!(cursed_chance.value, ModValue::Number(33.0));
+    assert!(
+        cursed_chance
+            .tags
+            .contains(&ModTag::condition("EnemyCursed", false))
+    );
+    assert!(
+        !cursed.mods.iter().any(|m| m.name.as_str() == "ExplodeMod"),
+        "legacy ExplodeMod wrapper must be flattened: {:?}",
+        cursed.mods
+    );
+
+    let empowered = parse_mod(
+        "Enemies you kill with Empowered Attacks have a 10% chance to Explode, dealing a tenth of their maximum Life as Fire Damage",
+    )
+    .unwrap();
+    assert!(empowered.is_complete(), "{empowered:?}");
+    let emp_chance = empowered
+        .mods
+        .iter()
+        .find(|m| m.name.as_str() == "EnemyExplodeChance")
+        .expect("top-level EnemyExplodeChance");
+    assert_eq!(emp_chance.mod_type, ModType::Base);
+    assert_eq!(emp_chance.value, ModValue::Number(10.0));
+    assert_eq!(emp_chance.flags, ModFlags::ATTACK);
+    assert!(
+        emp_chance
+            .tags
+            .contains(&ModTag::condition("Empowered", false))
+    );
+    assert!(
+        emp_chance.matches(
+            &CalcConfig::attack()
+                .with_flags(ModFlags::ATTACK)
+                .with_condition("Empowered", true)
+        )
+    );
+    assert!(!emp_chance.matches(&CalcConfig::attack().with_flags(ModFlags::ATTACK)));
+    assert!(
+        !emp_chance.matches(
+            &CalcConfig::new()
+                .with_flags(ModFlags::SPELL)
+                .with_condition("Empowered", true)
+        )
+    );
 }
 
 #[test]
@@ -3607,6 +3686,20 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
             "Fragment",
         ),
         (
+            "Fragment Skills have 30% increased Detonation Time",
+            "DetonationTime",
+            ModType::Inc,
+            30.0,
+            "Fragment",
+        ),
+        (
+            "Fragment Skills have 10% reduced Detonation Time",
+            "DetonationTime",
+            ModType::Inc,
+            -10.0,
+            "Fragment",
+        ),
+        (
             "Skills which create Fissures deal 12% increased Damage",
             "Damage",
             ModType::Inc,
@@ -3708,8 +3801,6 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
     );
 
     for unmodelled in [
-        "Fragment Skills have 10% reduced Detonation Time",
-        "Fragment Skills have 30% increased Detonation Time",
         "10% increased Jagged Ground Duration",
         "15% chance to not destroy Corpses when Consuming them",
     ] {

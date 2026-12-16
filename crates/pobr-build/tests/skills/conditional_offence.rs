@@ -618,3 +618,54 @@ fn season_events_explosive_impact_requires_a_burning_kill_and_never_grants_main_
     b.config.conditions.insert("EnemyIgnited".into(), true);
     close(calc(&b, data(), &[]).explode_chance, 5.0);
 }
+
+#[test]
+fn explode_mod_rules_reach_sidebar_explode_chance_and_respect_attack_and_empowered_gates() {
+    let cursed_line = "Cursed Enemies killed by you, or by Allies in your Presence, have a 33% chance to explode, dealing a quarter of their maximum Life as Chaos damage";
+    let empowered_line = "Enemies you kill with Empowered Attacks have a 10% chance to Explode, dealing a tenth of their maximum Life as Fire Damage";
+
+    let mut spell = build("FireballPlayer", "", "");
+    close(calc(&spell, data(), &[cursed_line]).explode_chance, 0.0);
+    spell.config.conditions.insert("EnemyCursed".into(), true);
+    close(calc(&spell, data(), &[cursed_line]).explode_chance, 33.0);
+
+    // Empowered Attacks explosion must never leak to spells even with Empowered active.
+    let empowered_spell = build(
+        "FireballPlayer",
+        "",
+        r#"<Input name="conditionEmpowered" boolean="true"/>"#,
+    );
+    close(
+        calc(&empowered_spell, data(), &[empowered_line]).explode_chance,
+        0.0,
+    );
+
+    // Attack skill requires Empowered condition to receive Empowered Attacks explosion.
+    let attack_xml = |config: &str| {
+        parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" ascendClassName="None" mainSocketGroup="1"/>
+<Skills><Skill enabled="true" mainActiveSkill="1"><Gem skillId="EtherealKnivesPlayer" level="20" quality="0" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Glass Shank
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config>{config}</Config>
+</PathOfBuilding2>"#
+        ))
+        .unwrap()
+    };
+    close(
+        calc(&attack_xml(""), data(), &[empowered_line]).explode_chance,
+        0.0,
+    );
+    close(
+        calc(
+            &attack_xml(r#"<Input name="conditionEmpowered" boolean="true"/>"#),
+            data(),
+            &[empowered_line],
+        )
+        .explode_chance,
+        10.0,
+    );
+}

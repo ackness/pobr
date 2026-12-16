@@ -80,33 +80,27 @@ impl ItemDraft {
         if let Some(sel) = self.variant.selected_base_variant {
             lines.push(format!("Selected Base Variant: {sel}"));
         }
-        if !self.variant.names.is_empty() {
-            for name in &self.variant.names {
-                lines.push(format!("Variant: {name}"));
-            }
-            if let Some(sel) = self.variant.selected {
-                lines.push(format!("Selected Variant: {sel}"));
-            }
-            for group in &self.variant.variant_groups {
-                lines.push(format!("Selected Variant Group: {group}"));
-            }
-            // The alt-variant block.
-            const ALT_LABELS: [(&str, &str); 5] = [
-                ("Has Alt Variant: true", "Selected Alt Variant"),
-                ("Has Alt Variant Two: true", "Selected Alt Variant Two"),
-                ("Has Alt Variant Three: true", "Selected Alt Variant Three"),
-                ("Has Alt Variant Four: true", "Selected Alt Variant Four"),
-                ("Has Alt Variant Five: true", "Selected Alt Variant Five"),
-            ];
-            for (i, alt) in self.variant.alts.iter().enumerate() {
-                if let Some(sel) = alt {
-                    lines.push(ALT_LABELS[i].0.to_string());
-                    lines.push(format!("{}: {sel}", ALT_LABELS[i].1));
-                }
-            }
-        } else {
-            for group in &self.variant.variant_groups {
-                lines.push(format!("Selected Variant Group: {group}"));
+        for name in &self.variant.names {
+            lines.push(format!("Variant: {name}"));
+        }
+        if let Some(sel) = self.variant.selected {
+            lines.push(format!("Selected Variant: {sel}"));
+        }
+        for group in &self.variant.variant_groups {
+            lines.push(format!("Selected Variant Group: {group}"));
+        }
+        // The alt-variant block.
+        const ALT_LABELS: [(&str, &str); 5] = [
+            ("Has Alt Variant: true", "Selected Alt Variant"),
+            ("Has Alt Variant Two: true", "Selected Alt Variant Two"),
+            ("Has Alt Variant Three: true", "Selected Alt Variant Three"),
+            ("Has Alt Variant Four: true", "Selected Alt Variant Four"),
+            ("Has Alt Variant Five: true", "Selected Alt Variant Five"),
+        ];
+        for (i, alt) in self.variant.alts.iter().enumerate() {
+            if let Some(sel) = alt {
+                lines.push(ALT_LABELS[i].0.to_string());
+                lines.push(format!("{}: {sel}", ALT_LABELS[i].1));
             }
         }
         lines.extend(self.variant.base_lines.iter().cloned());
