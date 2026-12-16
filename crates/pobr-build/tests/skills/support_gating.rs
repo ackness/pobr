@@ -1180,6 +1180,78 @@ fn support_coverage_unknown_and_display_metadata_are_not_numerical_limits() {
 }
 
 #[test]
+fn pruned_display_and_control_stats_stay_out_of_unknown_gem_stats() {
+    use pobr_build::{Build, CharacterIdentity, SocketGroup};
+
+    let data = load_build_data();
+    let opts = DataOrchestratorOptions::default();
+    let check_skill = |skill_id: &str, support_id: Option<&str>, ignored_stats: &[&str]| {
+        let mut group = SocketGroup::new().with_gem_skill_quality(skill_id, 20, 20);
+        if let Some(support) = support_id {
+            group = group.with_gem_skill(support, 1);
+        }
+        let build = Build::new()
+            .with_character(CharacterIdentity {
+                level: 80,
+                class_name: "Monk".into(),
+                ascendancy_name: String::new(),
+            })
+            .add_socket_group(group)
+            .with_main_socket_group(1);
+        let diag = pobr_build::diagnose(&build, data, &opts).unwrap();
+        let usage = pobr_build::usage::line_usage(&diag, &build, data);
+        for &stat in ignored_stats {
+            assert!(
+                !diag.unknown_stats.iter().any(|(_, s)| s == stat),
+                "{skill_id} ({support_id:?}) unexpectedly reported ignored stat {stat} in unknown_stats: {:?}",
+                diag.unknown_stats
+            );
+            assert!(
+                !usage
+                    .gem_stats
+                    .iter()
+                    .any(|g| g.status == "unknown" && g.stat == stat),
+                "{skill_id} ({support_id:?}) unexpectedly reported ignored stat {stat} in usage.gem_stats"
+            );
+        }
+    };
+
+    check_skill(
+        "FlickerStrikePlayer",
+        None,
+        &["cannot_gain_power_charges_during_skill"],
+    );
+    check_skill(
+        "FlameblastPlayer",
+        None,
+        &["cast_speed_modifiers_apply_to_over_time_cost"],
+    );
+    check_skill(
+        "SuperchargedSlamPlayer",
+        None,
+        &["quality_display_supercharged_slam_is_gem"],
+    );
+    check_skill(
+        "LightningSpearPlayer",
+        None,
+        &[
+            "quality_display_base_number_of_projectiles_is_gem",
+            "lightning_burst_display",
+        ],
+    );
+    check_skill(
+        "FireballPlayer",
+        Some("SupportHourglassPlayer"),
+        &["support_hourglass_display_cooldown_time_ms"],
+    );
+    check_skill(
+        "AncestralCryPlayer",
+        None,
+        &["skill_specific_stat_description_mode"],
+    );
+}
+
+#[test]
 fn support_coverage_real_host_forms_have_distinct_effective_identity() {
     let data = load_build_data();
     let build = |set| {

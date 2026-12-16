@@ -363,6 +363,46 @@ pub fn crushes_on_hit(stat: &str) -> bool {
     stat == "support_knights_ferocity_crush_on_hit_ms"
 }
 
+/// Whether `stat` is a client tooltip/display switch or non-calculating
+/// static-model control stat that cannot affect any calculated output when
+/// neither native rules nor a skill-specific stat-map override consume it.
+///
+/// Checked only after both native rules and the stat-map catalog return
+/// `Unknown`, so skill-specific overrides that reuse a display stat ID (such
+/// as `TriggeredLightningDetonateDeadPlayer`'s
+/// `skill_specific_stat_description_mode` or `ScavengedPlatingPlayer`'s
+/// `scavenged_plating_maximum_stacks_display`) still take full effect.
+pub fn is_ignored_display_or_control_stat(stat: &str) -> bool {
+    stat.starts_with("quality_display_")
+        || stat.starts_with("quality_hide_display_")
+        || (stat.starts_with("quality_stat_") && stat.ends_with("_is_gem"))
+        || stat.starts_with("dummy_stat_display_")
+        || stat.starts_with("dummy_display_")
+        || stat.starts_with("display_statset_")
+        || stat.ends_with("_display_stat")
+        || stat.ends_with("_display")
+        || matches!(
+            stat,
+            // Client tooltip / presentation switches.
+            "skill_specific_stat_description_mode"
+                | "support_hourglass_display_cooldown_time_ms"
+                | "display_skill_deals_thorns_damage"
+                | "dps_display_statset_index"
+                | "display_generic_ongoing_trigger_hide_energy_stats"
+                | "display_no_sockets"
+                // Pure targeting/upkeep/cap controls with no static-model modifier:
+                // channelled over-time cost scaling is built into the cast-rate cost
+                // model, targeting location cannot alter outputs, and dynamic charge /
+                // resonance generation lockouts are superseded by user-configured state.
+                | "cast_speed_modifiers_apply_to_over_time_cost"
+                | "nova_skills_cast_at_target_location"
+                | "cannot_gain_power_charges_during_skill"
+                | "trinity_loss_per_hit"
+                | "max_toads_per_doedre_cursed_ground"
+                | "sandstorm_swipe_max_stages"
+        )
+}
+
 /// The modifiers the stat `stat` of a skill, or of a support that applies to
 /// it, grants that skill at `value`, when this table defines the stat. `None`
 /// leaves the stat to the extracted stat map.
