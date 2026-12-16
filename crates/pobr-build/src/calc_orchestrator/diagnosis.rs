@@ -674,6 +674,72 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: None,
         },
     ),
+    // `calc::combat_effects::apply_abyssal_wasting`: active Abyssal Wasting riders.
+    (
+        "AbyssalWastingFireResistance",
+        ReadGate {
+            state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
+    (
+        "AbyssalWastingColdResistance",
+        ReadGate {
+            state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
+    (
+        "AbyssalWastingLightningResistance",
+        ReadGate {
+            state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
+    (
+        "AbyssalWastingExplodeChance",
+        ReadGate {
+            state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
+    (
+        "AbyssalWastingPreventsCrits",
+        ReadGate {
+            state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
+    (
+        "AbyssalWastingHinders",
+        ReadGate {
+            state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
+    (
+        "AbyssalWastingBlinds",
+        ReadGate {
+            state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
+    (
+        "AbyssalWastingDebilitates",
+        ReadGate {
+            state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
+    (
+        "AbyssalWastingDoubleEnemyPower",
+        ReadGate {
+            state: Cow::Borrowed(
+                "Abyssal Wasting is active on an enemy in your Presence in effective mode",
+            ),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
     // `calc::combat_effects::secondary_targets`: weapon Ignite spread requires an igniting weapon attack.
     (
         "WeaponIgniteSpreadDelay",

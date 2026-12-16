@@ -101,8 +101,8 @@ ENEMY_FIELDS = ("resistBase", "pen", "takenInc", "takenMore")
 
 
 def short(name: str) -> str:
-    """A build's folder name without the fetch date and the code hash."""
-    name = re.sub(r"^ninja-\d{4}-\d{2}-\d{2}-", "", name)
+    """A build's folder name without the source/date prefix and the code hash."""
+    name = re.sub(r"^(?:ninja|user|pobb|maxroll)-\d{4}-\d{2}-\d{2}-", "", name)
     return re.sub(r"-[0-9a-f]{12}$", "", name)
 
 

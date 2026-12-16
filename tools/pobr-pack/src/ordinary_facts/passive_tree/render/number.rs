@@ -79,7 +79,7 @@ impl Number {
         self.numerator()?;
         Ok(())
     }
-    fn numerator(&self) -> Result<i64, String> {
+    pub(super) fn numerator(&self) -> Result<i64, String> {
         self.value
             .checked_mul(self.format.multiplier)
             .and_then(|v| v.checked_add(self.format.offset))

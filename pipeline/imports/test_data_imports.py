@@ -305,6 +305,74 @@ class ReleaseTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "web/public/data/manifest.json"):
             check_data_ownership.check(["data/CURRENT", "web/public/data/manifest.json"], lock)
 
+    def test_check_owned_shared_sync_fails_closed_on_missing_diff_or_symlink(self):
+        from pipeline.imports import check_data_ownership
+        owned = ("local_mods.json", "special_mods.json")
+
+        def setup_case(name):
+            case = self.root / name
+            (case / "rules/common").mkdir(parents=True)
+            (case / "data/overlay-common").mkdir(parents=True)
+            for fname in owned:
+                (case / "rules/common" / fname).write_bytes(b'{"ok":true}\n')
+                (case / "data/overlay-common" / fname).write_bytes(b'{"ok":true}\n')
+            return case
+
+        ok = setup_case("sync_ok")
+        check_data_ownership.check_owned_shared_sync(ok, owned)
+
+        # Empty owned list is rejected.
+        with self.assertRaisesRegex(ValueError, "must not be empty"):
+            check_data_ownership.check_owned_shared_sync(ok, ())
+
+        # Missing rules/common must fail closed (never silently return).
+        missing_rules = setup_case("sync_missing_rules")
+        for fname in owned:
+            (missing_rules / "rules/common" / fname).unlink()
+        (missing_rules / "rules/common").rmdir()
+        with self.assertRaisesRegex(ValueError, "Missing or invalid shared rules directory"):
+            check_data_ownership.check_owned_shared_sync(missing_rules, owned)
+
+        # Symlinked rules/common directory must be rejected.
+        symlink_rules = setup_case("sync_symlink_rules")
+        target_dir = symlink_rules / "real_common"
+        (symlink_rules / "rules/common").rename(target_dir)
+        (symlink_rules / "rules/common").symlink_to(target_dir, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "Missing or invalid shared rules directory"):
+            check_data_ownership.check_owned_shared_sync(symlink_rules, owned)
+
+        # Missing shared file on either side must fail closed.
+        missing_overlay_file = setup_case("sync_missing_overlay_file")
+        (missing_overlay_file / "data/overlay-common/local_mods.json").unlink()
+        with self.assertRaisesRegex(ValueError, "Not a regular input"):
+            check_data_ownership.check_owned_shared_sync(missing_overlay_file, owned)
+
+        missing_rules_file = setup_case("sync_missing_rules_file")
+        (missing_rules_file / "rules/common/special_mods.json").unlink()
+        with self.assertRaisesRegex(ValueError, "Not a regular input"):
+            check_data_ownership.check_owned_shared_sync(missing_rules_file, owned)
+
+        # Symlinked shared file (even pointing to identical content) or dangling symlink must fail closed.
+        symlink_file = setup_case("sync_symlink_file")
+        (symlink_file / "data/overlay-common/local_mods.json").unlink()
+        (symlink_file / "data/overlay-common/local_mods.json").symlink_to(
+            symlink_file / "rules/common/local_mods.json"
+        )
+        with self.assertRaisesRegex(ValueError, "Symlink"):
+            check_data_ownership.check_owned_shared_sync(symlink_file, owned)
+
+        dangling = setup_case("sync_dangling")
+        (dangling / "rules/common/local_mods.json").unlink()
+        (dangling / "rules/common/local_mods.json").symlink_to(dangling / "does-not-exist.json")
+        with self.assertRaisesRegex(ValueError, "Symlink"):
+            check_data_ownership.check_owned_shared_sync(dangling, owned)
+
+        # Divergent content fails.
+        diverged = setup_case("sync_diverged")
+        (diverged / "data/overlay-common/special_mods.json").write_bytes(b'{"changed":true}\n')
+        with self.assertRaisesRegex(ValueError, "differ"):
+            check_data_ownership.check_owned_shared_sync(diverged, owned)
+
 
 if __name__ == "__main__":
     unittest.main()

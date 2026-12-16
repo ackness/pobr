@@ -9,10 +9,23 @@ import xml.etree.ElementTree as ET
 import zlib
 
 
-def decode_pob_code(code: str) -> bytes:
+MAX_DECODED_BYTES = 16 * 1024 * 1024
+
+
+def decode_pob_code(code: str, *, max_bytes: int = MAX_DECODED_BYTES) -> bytes:
     code = code.strip()
     pad = "=" * (-len(code) % 4)
-    return zlib.decompress(base64.urlsafe_b64decode(code + pad))
+    compressed = base64.urlsafe_b64decode(code + pad)
+    decompressor = zlib.decompressobj()
+    data = decompressor.decompress(compressed, max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"decoded PoB build exceeds {max_bytes} bytes")
+    tail = decompressor.flush(max_bytes + 1 - len(data))
+    if len(data) + len(tail) > max_bytes:
+        raise ValueError(f"decoded PoB build exceeds {max_bytes} bytes")
+    if not decompressor.eof or decompressor.unconsumed_tail:
+        raise ValueError("decoded PoB build is truncated or exceeds maximum size")
+    return data + tail
 
 
 def export_tree_version(root):
@@ -90,7 +103,7 @@ def extract_meta(xml_bytes: bytes) -> dict:
                     if gem["skill_id"] and not gem["skill_id"].startswith("Support")
                 ]
                 if actives:
-                    main_skill = actives[min(mas, len(actives)) - 1]
+                    main_skill = actives[min(max(1, mas), len(actives)) - 1]
     meta["character"]["main_skill"] = main_skill
     meta["skill_groups"] = groups
 
