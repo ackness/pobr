@@ -969,6 +969,9 @@ Implicits: 1
             "UtilityLifeFromManaFlaskPercent" => {
                 "Recover Life equal to 55% of Mana Flask's Recovery Amount when used"
             }
+            "CrushingPressurePerSecond" => {
+                "Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15"
+            }
             "UtilityManaFromLifeFlaskPercent" => {
                 "Recover Mana equal to 16% of Life Flask's Recovery Amount when used"
             }
@@ -1042,6 +1045,8 @@ Implicits: 1
                 "ArcPlayer"
             } else if name == "ArmourBreakColdDamageTaken" {
                 "IceNovaPlayer"
+            } else if name == "CrushingPressurePerSecond" {
+                "TriggeredMountainsWakePlayer"
             } else if active && matches!(name, "CurseDelay" | "CurseActivation") {
                 "DespairPlayer"
             } else {
@@ -1099,6 +1104,12 @@ Implicits: 0
                     } else if option == "enemyCritChance" {
                         let chance = if active { 100 } else { 0 };
                         format!(r#"<Config><Input name="enemyCritChance" number="{chance}"/></Config>"#)
+                    } else if option == "mountainsWakeMovingPercent" {
+                        if active {
+                            r#"<Config><Input name="mountainsWakeMovingPercent" number="50"/></Config>"#.to_string()
+                        } else {
+                            String::new()
+                        }
                     } else if option == "enemyKillsPerSecond" {
                         // Count-type kill rate: absent when off, 2/s when on.
                         if active {
