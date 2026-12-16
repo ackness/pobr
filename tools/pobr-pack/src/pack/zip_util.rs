@@ -32,8 +32,12 @@ pub(crate) struct InputDir {
 impl InputDir {
     /// Open either an existing directory or extract a `.zip` archive into a fresh empty directory.
     pub(crate) fn open(source: &Path, label: &str) -> Result<Self, String> {
-        let meta =
-            fs::metadata(source).map_err(|e| format!("{label} ({}): {e}", source.display()))?;
+        let meta = fs::symlink_metadata(source)
+            .map_err(|e| format!("{label} ({}): {e}", source.display()))?;
+        require(
+            !meta.file_type().is_symlink(),
+            &format!("{label} ({}): symlink input forbidden", source.display()),
+        )?;
         if meta.is_dir() {
             return Ok(Self {
                 path: source.to_path_buf(),
@@ -267,4 +271,52 @@ pub(crate) fn extract_zip_bytes(data: &[u8], dest: &Path) -> Result<(), String> 
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_dir_accepts_regular_directory() {
+        let dir = fresh_temp_dir("input-regular").unwrap();
+        let opened = InputDir::open(&dir, "facts").unwrap();
+        assert_eq!(opened.path(), dir.as_path());
+        drop(opened);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn input_dir_rejects_directory_and_file_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let holder = fresh_temp_dir("input-symlink").unwrap();
+        let target_dir = holder.join("real-dir");
+        fs::create_dir(&target_dir).unwrap();
+        let dir_link = holder.join("dir-link");
+        symlink(&target_dir, &dir_link).unwrap();
+
+        let err = InputDir::open(&dir_link, "facts")
+            .err()
+            .expect("must reject directory symlink");
+        assert!(
+            err.contains("symlink input forbidden"),
+            "unexpected error: {err}"
+        );
+
+        let target_file = holder.join("real.zip");
+        fs::write(&target_file, b"not-a-zip").unwrap();
+        let file_link = holder.join("file-link.zip");
+        symlink(&target_file, &file_link).unwrap();
+        let err = InputDir::open(&file_link, "facts")
+            .err()
+            .expect("must reject file symlink");
+        assert!(
+            err.contains("symlink input forbidden"),
+            "unexpected error: {err}"
+        );
+
+        let _ = fs::remove_dir_all(&holder);
+    }
 }
