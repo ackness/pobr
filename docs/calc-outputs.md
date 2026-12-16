@@ -156,7 +156,7 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `ImpalesExtractedPerHit` | 本次命中可从目标已有穿刺中提取的期望层数。能施加穿刺的击中不提取。没有配置层数时按零计算，不推算其他技能产生的层数或额外 DPS。 |
 | 毒爆箭的毒爆效果 | `display_fake_attack_hit_poison` 只提供中毒的伤害范围。毒爆效果保留中毒伤害，直接击中伤害、击中偷取和击中引发的流血、点燃均为零。选择箭矢本身时仍计算击中。 |
 | `LifeRecoverable` | 显式勾选低血量时，取未保留生命与最大生命乘以低血量阈值的较小值，最低为 1。该设置不改变生命保留量。单纯“视为低血量”的词缀不限制生命池。 |
-| `EffectiveSpellBlockChance` | 1.0 的可格挡击中共用基础格挡几率。独立法术格挡来源、上限和幸运判定仍分别生效。导入 0.x 天赋树时沿用旧版分开计算的口径。 |
+| `EffectiveSpellBlockChance` | 1.0 数据规则下（`poe_1_0_enemy_rules`）可格挡击中共用基础格挡几率。独立法术格挡来源、上限和幸运判定仍分别生效；非 1.0 数据包沿用旧版分开计算的口径。 |
 | `GrenadesPerSecondFromCooldown` | 1.0 [弩发射榴弹](mechanics/offence.md#弩发射榴弹)时显示：自然回充每秒可供给的榴弹数，即有效冷却秒数的倒数，不是实际发射、命中或动作频率。明细单列每颗的消耗；发射需求确定时还列出满储存能供给的发数。 |
 | `DoubleProjectileChance` | 所选匕首攻击发射双倍投射物的几率，最高 100%。 |
 | `AdditionalFissureChance`、`AdditionalFissureBranchChance` | 所选攻击额外生成裂隙、已有裂隙额外分叉的超越几率。两者分别计数，可超过 100%。 |

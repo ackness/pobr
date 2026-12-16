@@ -15,14 +15,15 @@
 //! # Item pool
 //!
 //! `<Item id>` is a **global pool** under `<Items>`, shared by reference (`itemId`)
-//! across multiple ItemSets. So the edited result's items can't overwrite the pool —
-//! they get **appended** to the end of the pool and renumbered, with that set's Slot
-//! `itemId` re-pointed accordingly. Old entries stay even if nothing references them
-//! anymore — PoB2's own pool is append-only too, and deleting entries would scramble the
-//! references of other ItemSets.
+//! across multiple ItemSets. Reuse matching entries and append only missing
+//! copies. Never overwrite or remove originals referenced by other sets.
 
-use crate::loadout::active_selection;
-use crate::xml_build::{attr_value, projected_weapon_groups, skill_weapon_mask, weapon_slot};
+use std::collections::{BTreeMap, VecDeque};
+
+use crate::loadout::{active_selection, set_tag_attr};
+use crate::xml_build::{
+    attr_value, projected_weapon_groups, read_raw_item_text, skill_weapon_mask, weapon_slot,
+};
 use quick_xml::{
     Reader,
     events::{BytesStart, Event},
@@ -55,7 +56,7 @@ pub fn merge_active_sets(base: &str, edited: &str) -> String {
     }
 
     // Tree sockets reference the same item pool as equipment slots.
-    let renumbered = renumber_items(edited, max_item_id(&out));
+    let (renumbered, blocks) = merge_item_pool(base, edited);
 
     // Tree / skills: self-contained elements, replaced wholesale, keeping the original title/id attributes
     for (tag, idx) in [
@@ -81,7 +82,7 @@ pub fn merge_active_sets(base: &str, edited: &str) -> String {
         out.replace_range(old, &merged);
     }
 
-    // Items: append to the item pool (renumbered) first, then replace this ItemSet
+    // Replace only the selected ItemSet, keeping its identity.
     let item_id = sel.item.unwrap_or(1);
     if let Some(new_set) = nth_element(&renumbered, "ItemSet", 1)
         && let Some(old) = element_by_id(&out, "ItemSet", item_id)
@@ -90,8 +91,6 @@ pub fn merge_active_sets(base: &str, edited: &str) -> String {
         let merged = merge_attrs(&out[old.clone()], &renumbered[new_set], "ItemSet");
         out.replace_range(old, &merged);
     }
-    // Append the edited result's `<Item>` blocks to the end of the pool (right before the first `<ItemSet`).
-    let blocks: String = item_blocks(&renumbered).concat();
     if !blocks.is_empty()
         && let Some(at) = out.find("<ItemSet")
     {
@@ -851,57 +850,82 @@ fn attrs(open_tag: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The largest existing `<Item id>` in the `<Items>` pool (0 for an empty pool).
-fn max_item_id(xml: &str) -> usize {
+/// Pool ID, decoded item text, and original block including metadata.
+fn pool_items(xml: &str) -> impl Iterator<Item = (usize, String, &str)> {
     let mut reader = Reader::from_str(xml);
-    let mut max = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let start = reader.buffer_position() as usize;
+            let (tag, text) = match reader.read_event().ok()? {
+                Event::Start(tag) if tag.name().as_ref() == "Item" => {
+                    (tag, read_raw_item_text(&mut reader).ok()??)
+                }
+                Event::Empty(tag) if tag.name().as_ref() == "Item" => (tag, String::new()),
+                Event::Eof => return None,
+                _ => continue,
+            };
+            if let Some(id) = attr_value(&tag, b"id")
+                .and_then(|id| id.parse().ok())
+                .filter(|&id| id > 0)
+            {
+                return Some((id, text, &xml[start..reader.buffer_position() as usize]));
+            }
+        }
+    })
+}
+
+/// Match each edited item to one pool entry in document order. Two identical
+/// jewels still need distinct IDs: readers deduplicate socketed items by ID.
+fn merge_item_pool(base: &str, edited: &str) -> (String, String) {
+    let mut available = BTreeMap::<String, VecDeque<usize>>::new();
+    let mut max_id = 0;
+    for (id, text, _) in pool_items(base) {
+        max_id = max_id.max(id);
+        available
+            .entry(text.trim().to_owned())
+            .or_default()
+            .push_back(id);
+    }
+    let mut ids = BTreeMap::new();
+    let mut blocks = String::new();
+    for (id, text, block) in pool_items(edited) {
+        let target = available
+            .get_mut(text.trim())
+            .and_then(VecDeque::pop_front)
+            .unwrap_or_else(|| {
+                max_id += 1;
+                blocks.push_str(&set_tag_attr(block, "<Item", "id", max_id));
+                blocks.push('\n');
+                max_id
+            });
+        ids.insert(id.to_string(), target);
+    }
+
+    // Only rewrite references on actual slots and sockets. Item text and
+    // notes may themselves contain strings such as itemId="1".
+    let mut out = String::with_capacity(edited.len());
+    let mut from = 0;
+    let mut reader = Reader::from_str(edited);
     loop {
+        let before = reader.buffer_position() as usize;
         match reader.read_event() {
-            Ok(Event::Start(tag) | Event::Empty(tag)) if tag.name().as_ref() == "Item" => {
-                if let Some(id) = attr_value(&tag, b"id").and_then(|id| id.parse().ok()) {
-                    max = max.max(id);
+            Ok(Event::Start(tag) | Event::Empty(tag))
+                if matches!(tag.name().as_ref(), "Slot" | "Socket") =>
+            {
+                if let Some(id) = attr_value(&tag, b"itemId").and_then(|id| ids.get(&id)) {
+                    out.push_str(&edited[from..before]);
+                    from = reader.buffer_position() as usize;
+                    let mut reference = edited[before..from].to_owned();
+                    set_export_attr(&mut reference, "itemId", &id.to_string());
+                    out.push_str(&reference);
                 }
             }
-            Ok(Event::Eof) | Err(_) => return max,
+            Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
     }
-}
-
-/// Adds `offset` to every `<Item id>` and `<Slot itemId>` in `edited`, to avoid
-/// colliding with the base document's pool numbers.
-fn renumber_items(edited: &str, offset: usize) -> String {
-    let mut out = edited.to_string();
-    for (needle, _) in [("<Item id=\"", 0), ("itemId=\"", 0)] {
-        let mut from = 0;
-        let mut next = String::with_capacity(out.len());
-        while let Some(rel) = out[from..].find(needle) {
-            let vs = from + rel + needle.len();
-            let Some(ve) = out[vs..].find('"') else { break };
-            let raw = &out[vs..vs + ve];
-            next.push_str(&out[from..vs]);
-            match raw.parse::<usize>() {
-                // itemId="0" is the empty-slot sentinel and is not renumbered.
-                Ok(0) | Err(_) => next.push_str(raw),
-                Ok(n) => next.push_str(&(n + offset).to_string()),
-            }
-            from = vs + ve;
-        }
-        next.push_str(&out[from..]);
-        out = next;
-    }
-    out
-}
-
-/// Extracts every `<Item id=…>…</Item>` block (with a trailing newline, ready to concatenate directly).
-fn item_blocks(xml: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut n = 1;
-    while let Some(r) = nth_element(xml, "Item", n) {
-        out.push(format!("{}\n", &xml[r]));
-        n += 1;
-    }
-    out
+    out.push_str(&edited[from..]);
+    (out, blocks)
 }
 
 /// The set categories that can form a loadout.
@@ -1262,7 +1286,8 @@ Wooden Club</Item><ItemSet id="1" weaponSet="1">
             );
             let exported = merge_preserving_hidden_weapons(&base, &edited, source_sets).unwrap();
             assert!(exported.contains(&format!(r#"<Slot name="{hidden_slot}" itemId="3"/>"#)));
-            assert!(exported.contains(&format!(r#"<Slot name="{visible_slot}" itemId="4"/>"#)));
+            assert!(exported.contains(&format!(r#"<Slot name="{visible_slot}" itemId="2"/>"#)));
+            assert_eq!(elements(&exported, "Item").count(), 3);
             assert!(exported.contains(&format!(r#"<WeaponSet{hidden} nodes="30,40"/>"#)));
             let view = crate::parse_raw_items_view(&exported).unwrap();
             assert_eq!(view.source_weapon_sets, source_sets);
@@ -1398,6 +1423,28 @@ Wooden Club</Item><ItemSet id="1" weaponSet="1">
     }
 
     #[test]
+    fn repeated_merges_reuse_matching_items_without_combining_identical_jewels() {
+        let base = r#"<Tree><Spec/></Tree><Items activeItemSet="1">
+<Item id="9">Ring &#38; Band<ModRange id="1" range="0.5"/></Item><Item id="4">Emerald</Item>
+<ItemSet id="1"/><ItemSet id="8"><Slot name="Ring 2" itemId="9"/></ItemSet></Items>"#;
+        let edited = r#"<Tree><Spec><Sockets><Socket nodeId="23" itemId="2"/></Sockets></Spec></Tree>
+<Items><Item id="1">
+Ring &amp; Band
+    </Item><Item id="2">Emerald</Item><Item id="3">Emerald</Item>
+<ItemSet id="1"><Slot name="Ring 1" itemId="1"/><Slot name="Socket 1" itemId="3"/></ItemSet></Items>"#;
+        let out = merge_active_sets(base, edited);
+        assert_eq!(elements(&out, "Item").count(), 3);
+        assert!(
+            out.contains(r#"<Item id="9">Ring &#38; Band<ModRange id="1" range="0.5"/></Item>"#)
+        );
+        assert!(out.contains(r#"<Slot name="Ring 1" itemId="9"/>"#));
+        assert!(out.contains(r#"<ItemSet id="8"><Slot name="Ring 2" itemId="9"/></ItemSet>"#));
+        assert!(out.contains(r#"<Socket nodeId="23" itemId="4"/>"#));
+        assert!(out.contains(r#"<Slot name="Socket 1" itemId="10"/>"#));
+        assert_eq!(merge_active_sets(&out, edited), out);
+    }
+
+    #[test]
     fn switching_active_then_editing_writes_back_to_that_set() {
         // When active points to the second set, the edited result must land on the second set, not the first.
         let base =
@@ -1519,7 +1566,10 @@ Wooden Club</Item><ItemSet id="1" weaponSet="1">
     #[test]
     fn empty_slot_sentinel_is_not_renumbered() {
         // itemId="0" = an empty slot; adding an offset would turn it into a reference to a nonexistent item.
-        let out = renumber_items(r#"<Slot name="Belt" itemId="0"/>"#, 5);
+        let (out, _) = merge_item_pool(
+            r#"<Item id="5">Belt</Item>"#,
+            r#"<Slot name="Belt" itemId="0"/>"#,
+        );
         assert_eq!(out, r#"<Slot name="Belt" itemId="0"/>"#);
     }
 

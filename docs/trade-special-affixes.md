@@ -47,7 +47,7 @@ PoB2 的 PoE2 pseudo-stat 映射有意留空，因为伪属性可能混入镶嵌
 
 ## 数据导入与检查
 
-游戏事实由 RePoE 独立保存和处理；PoBR 在构建或实物测试中临时导入固定产物。RePoE 的[目录投影](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)从独立 `repoe-native-crafting-facts/v1` 包按 PoBR 目录政策做 UI 前缀筛选、类别聚合及已识别 regular-stat 目录，把结果放进游戏 part；投影字节必须等于该 part 快照 manifest 声明的 SHA-256。PoBR 的[数据锁](../pipeline/data.lock.json)只引用这个游戏 part，不再读取制作事实包。
+游戏事实由 RePoE 独立保存并发布为 `facts/<patch>-<n>`；v3 路径下由 PoBR 的 `tools/pobr-pack`（`tools/pobr-pack/src/projections/crafting_catalog.rs`，对应原 RePoE 的[目录投影](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)）读取 `facts` 归档中的 `crafting.json`（`repoe-native-crafting-facts/v1`），按 `pobr-trade-crafting-catalog/v1` 政策产出 `overlay/trade_crafting_sources.json` 并写入快照 manifest（历史 v2 路径由 RePoE 投影后放入游戏 part）。
 
 RePoE 从同一 F77 快照中的 `BaseItemTypes`、`ItemClasses`、`Mods`、`Stats`、`Essences`、`EssenceTargetItemCategories`、`EssenceMods` 导出中立关系，保留七表原字节、schema／decoder／producer 与原输入 manifest。原生 Mods 使用 `Stat1`–`Stat8`、`StatNMin/Max` 及 hardmode 通道，不使用旧四槽 `StatNValue` 视图。目标 0.5.5.5 international 是继承的声明；该导出不新增观测客户端身份或扩大来源接受。F77 缺失的语言声明保持未知，不默认 English；物理 ID／数值关联不推断来源语言。
 
@@ -62,4 +62,4 @@ mise run data:prepare
 mise run web test src/lib/tradeCatalog.test.ts src/lib/equipmentScore.test.ts src/lib/tradeOptimizer.test.ts
 ```
 
-`trade_catalog.json` 与 `trade_stat_map.json` 是从固定 PoB2 转换的兼容数据，以固定字节随 RePoE owner 包导入；其文本／交易 hash 关联的变化属于 owner 仓库。RePoE 投影的 `trade_crafting_sources.json` 不证明 catalog 已消费全部制作事实。完整数据只留在独立来源仓库或临时构建／测试目录。
+`trade_catalog.json`（来自固定 `compat_seed`）与 `trade_stat_map.json`（`rules/engine/overlay/trade_stat_map.json`）是从固定 PoB2 转换的兼容数据；其文本／交易 hash 关联尚未从客户端事实再生。投影产出的 `trade_crafting_sources.json` 不证明 catalog 已消费全部制作事实。完整数据只留在独立来源仓库或临时构建／测试目录。

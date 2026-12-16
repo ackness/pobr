@@ -194,7 +194,7 @@ mock 只供界面开发，不验证引擎行为。
 
 ## 结构与数据流
 
-`src/app/` 管理路由、设置和外壳；`src/components/` 保存功能面板与共用 shadcn／Radix 控件。
+`src/app/` 管理路由、设置和外壳；`src/components/` 保存功能面板与共用 shadcn／`@ui-sdk` 控件。
 `src/hooks/useBuildSession.ts` 管理编辑、导入和计算。`src/api/` 保存 JSON 类型、生成请求与
 WASM／mock 后端，`src/lib/` 放工具，`src/fixtures/` 放 mock 数据，`src/styles/` 放共用样式。
 新界面使用共用控件与应用对话框。

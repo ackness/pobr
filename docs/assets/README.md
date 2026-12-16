@@ -1,7 +1,6 @@
 # 文档与 README 图片
 
-本目录集中保存文档使用的图片。原 `.assets/`（README 宣传图）、
-`docs/screenshots/`（线上界面截图）与 `docs/images/`（文档配图）已合并至此。
+本目录集中保存 README 宣传图、线上界面截图与文档配图。
 
 ## 宣传图片
 

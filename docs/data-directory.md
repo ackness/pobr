@@ -7,17 +7,20 @@ See the [pipeline guide](../pipeline/README.md) for the source and adoption boun
 | Path | Purpose |
 | --- | --- |
 | `CURRENT` | Selected local game-data version; not a claim of upstream freshness |
-| Tracked `overlay-common/*.json` | PoBR-owned rules and curation (`local_mods.json`, `special_mods.json`) |
-| Ignored `overlay-common/*.json` | Shared inputs supplied by the selected data lock (`local_mods.json` and `special_mods.json` stay tracked) |
+| Tracked `overlay-common/*.json` | PoBR-owned rules (`local_mods.json`, `special_mods.json`), kept byte-identical with `rules/common/` |
+| Ignored `overlay-common/*.json` | Additional shared overlay files installed by `data:prepare` from `rules/common/` (v3) or the locked package (v2) |
 | Ignored `<version>/` | Prepared runtime snapshot with a verified manifest |
 
-Prepare the selected combination with `mise run data:prepare`. This imports pinned
-inputs; it does not discover a new upstream release or adopt a candidate.
+Prepare the selected combination with `mise run data:prepare`. Under the active
+`pobr-data-lock/v3` lock, this compiles the pinned `facts` and `locale` releases,
+fixed `compat_seed`, and `rules/` via `tools/pobr-pack`, and verifies the locked
+manifest and identities; it does not discover a new upstream release or adopt a candidate.
 The [build-data guide](../pipeline/runtime/build-data.md) describes explicit candidate and
 historical-lock preparation. CI prepares only the version that
 [`pipeline/data.lock.json`](../pipeline/data.lock.json) declares; a historical
 snapshot never replaces `CURRENT`.
 
-Edit owned rules in their tracked files. Keep generated snapshots, source downloads
+Edit owned rules in both `data/overlay-common/` and `rules/common/` (verified by
+`mise run data:check` and `pobr-pack verify-rules`). Keep generated snapshots, source downloads
 and validation reports out of Git. Temporary outputs belong in `.cache/`; preserve
 source pins and receipts before removing material needed to explain an adoption.

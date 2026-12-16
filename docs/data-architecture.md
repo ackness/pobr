@@ -21,14 +21,15 @@ PoBR Git 不保存数据副本。上游未及时实现的字段和修正由拥�
 
 | 仓库 | 唯一主要职责 | 边界 |
 | --- | --- | --- |
-| [ackness/repoe](https://github.com/ackness/repoe) | 客户端资源解码、游戏事实和关系导出、通用字段补全；把事实转换成 PoBR 运行 JSON 的 `tools/pobr-data-adapter` 与领域政策；版本化数据产物及来源记录 | 不实现 PoBR 的伤害计算、敌人场景默认值或构筑配置语义 |
-| [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats) | 国服/国际服词条模板、必要的术语补充、匹配来源和人工修正 | 不以翻译替代游戏 stat 身份；现有词条库不冒充完整游戏名词库 |
-| [ackness/pobr](https://github.com/ackness/pobr) | 数据契约（`pobr-data` 等类型）、按锁导入、Rust 语义与计算、玩家使用流程和精简发行包 | 不生产数据；Rust/Web 消费 PoBR 数据契约，不直接拼接多个站点的私有格式 |
+| [ackness/repoe](https://github.com/ackness/repoe) | 客户端资源解码、游戏事实和关系导出（v3 发布 `facts/<patch>-<n>`）；以及历史 v2 路径的 `tools/pobr-data-adapter` 与来源记录 | 不实现 PoBR 的伤害计算、敌人场景默认值或构筑配置语义 |
+| [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats) | 国服/国际服词条模板、必要的术语补充、匹配来源、人工修正与 `locale/<patch>-<n>` 语言包发布 | 不以翻译替代游戏 stat 身份；现有词条库不冒充完整游戏名词库 |
+| [ackness/pobr](https://github.com/ackness/pobr) | 数据契约（`pobr-data` 等类型）、按锁导入与 `tools/pobr-pack` + `rules/` 本地编译、Rust 语义与计算、玩家使用流程和精简发行包 | 不直接解码客户端或生产原始游戏事实；Rust/Web 消费 PoBR 数据契约，不直接拼接多个站点的私有格式 |
 
-- **构筑语义留在 PoBR，数据转换归 RePoE。** `data/overlay-common/` 中入库的规则和 Rust 规则表达构筑语义，
-  属于 PoBR 的职责。把游戏事实转换成运行 JSON 的领域政策与 `pobr-data-adapter` 在 RePoE，
-  经不可移动的 tag `contract/<n>.<m>` 依赖 PoBR 的数据契约 `pobr-data`（见 [§3.1](#31-数据契约版本)）；随包发布的 PoB2 派生 parser／special
-  规则字节已冻结，新的解析能力写进 PoBR 的 Rust 规则。
+- **事实归 RePoE，投影规则与构筑语义在 PoBR。** v3 路径中 RePoE 发布原始游戏事实（`facts/<patch>-<n>`），
+  PoBR 用入库的常青策略 `rules/`（含 `rules/policies/`、`rules/engine/`、`rules/common/`）和 `tools/pobr-pack`
+  将 `facts`、语言包与固定 `compat_seed` 编译为运行快照与精简 Web 包；`data/overlay-common/` 中的自有规则和 Rust 规则表达构筑语义。
+  历史 v2 包经不可移动的 tag `contract/<n>.<m>` 由 RePoE 的 `pobr-data-adapter` 依赖 PoBR 的数据契约 `pobr-data`（见 [§3.1](#31-数据契约版本)）；
+  随 `compat_seed` 保留的 PoB2 派生 parser／special 规则字节已冻结，新的解析能力写进 PoBR 的 Rust 规则。
 - **PoB2 参考与兼容来源分开登记。** PoBR 的 `vendor/` 固定检出供 oracle、parity、`compare`／`triage` 与构筑码兼容使用；
   PoBR 不直接从 vendor 生产事实或规则。生产者的有限兼容例外只按[已登记兼容来源](#已登记兼容来源)处理；
   现存字段清单见[与 PoB2 的差异](pob2-differences.md#数据来源现状与退出顺序)。
@@ -45,7 +46,7 @@ PoBR Git 不保存数据副本。上游未及时实现的字段和修正由拥�
 | --- | --- | --- |
 | DAT/CSD/PSG 解码、原始槽位、关系、字节范围或未知字段丢失 | RePoE 及其固定 schema/解码依赖 | PoBR 更新产物 pin，并验证运行数据契约 |
 | 交易模板配对、译文冲突、人工补译、客户端描述的语言候选 | 翻译库；原始 CSD 转录缺陷先在 RePoE 修复 | PoBR 更新固定语言产物、匹配与显示回退，不复制第二张人工工作表 |
-| 稳定 ID 适配、源字段单位/作用域与运行 JSON 投影 | RePoE 的 `pobr-data-adapter` 与领域政策 | PoBR 定义数据类型，更新产物 pin 并验证既有消费者 |
+| 稳定 ID 适配、源字段单位/作用域与运行 JSON 投影 | PoBR 的 `tools/pobr-pack` 与 `rules/policies/`（历史 v2 包归 RePoE 的 `pobr-data-adapter`） | PoBR 定义数据类型，更新锁与验证既有消费者 |
 | stat 含义、Modifier 映射、构筑准入和数值 | PoBR Rust 规则与构筑层 | CLI/WASM/Web 验证同一契约和来源归因 |
 | 已有译文未消费、属性标签遗漏、语言切换或显示分组 | PoBR 显示接线 | 保留原始导入文本；不为 UI 缺陷改写事实或重做翻译采集 |
 
@@ -85,21 +86,13 @@ RePoE 发布 ───┐
 
 ## 3. 发布与导入契约
 
-- **owner 发布。** 新发布是 owner 仓库的 GitHub Release：tag（`game/<patch>-<n>`、`locale/<patch>-<n>`）打在生成它的
-  默认分支提交上（RePoE 为 `master`，翻译库为 `main`），附件为包、GNU 格式的 `SHA256SUMS` 与 `receipt.json`（生产提交、契约版本、全部输入）。
+- **owner 发布。** v3 路径中，RePoE 在 `facts/<patch>-<n>` 下发布统一事实归档（`repoe-facts-<patch>.zip` 与 GNU 格式的 `SHA256SUMS`）；
+  翻译库在 `locale/<patch>-<n>` 下发布语言包（`pobr-locale-<patch>.zip`、`receipt.json` 与 `SHA256SUMS`，包为
+  `pobr-build-data-part/v1`、`kind: "language"` 的 STORED ZIP，且正式锁要求 `source.facts` 与所选 `facts` 归档精确绑定）。
   发布方的历史由它自己的 Release 列表承担，PoBR 锁不复制发布索引、序号或描述哈希链。
-  `data:bump` 要求 `receipt.json` 写明 `target`（与包一致）和 `producer` 的 `repository`、40 位 `commit`、
-  `dirty: false`；`contract.version` 可省略，游戏快照声明 `contract_version` 时两者必须相等。
-  语言包不依赖 `pobr-data`，receipt 不声明契约版本，锁中记为 `null`。receipt 与包的绑定由 receipt 自己的
-  `package` 承担：两个 owner 的发布工具都在其中写入 ZIP 与内嵌根 manifest 的字节数和 SHA-256（只比较这两项；
-  RePoE 的 `package.path` 是构建目录里的文件名，翻译库另写 `asset` 与 `expanded_bytes`，出现时也须一致），
-  根 manifest 本身不写生产提交与 receipt，保持与提交无关。`repoe-release-receipt/v2` 必须带 `package`；
-  较早的 receipt 可以没有，此时若根 manifest 带 `release_build.receipt`（旧格式），它必须正好钉住该 receipt。
-  新快照必须声明 `contract_version`；缺失时的报错指向 RePoE 声明里 snapshot-manifest job 的
-  `contract_version: "adapter"`。
-  语言 owner 在 `locale/<patch>-<n>` 下发布同样的三件附件（翻译库 `mise run release:publish`），包为
-  `pobr-build-data-part/v1`、`kind: "language"` 的 ZIP（与游戏包同一格式），成员按 STORED 写入，
-  与提交无关，任何后续干净提交都能逐字节重建。
+  历史 `pobr-data-lock/v2` 与 `game/<patch>-<n>` 路径仍由 `data:bump` 与 `build_data.py` 保留用于历史回放：
+  该路径要求 `receipt.json` 写明 `target`、`producer`（40 位 `commit`、`dirty: false`）与 `package` 绑定，
+  且新游戏快照必须声明 `contract_version`。
 - **测试夹具。** 可选的 `test_fixtures` 是 RePoE 保留的 PoBR API 响应样本，与补丁无关：换目标时保留原条目，
   并在条目中记下它们发布时的 `target`（不改夹具或其 manifest）。条目可读旧 `handoff/*` 的 commit + 路径，
   或 Release 附件（`repository` + `tag` + `asset`）；没有条目时跳过夹具导入。
@@ -160,17 +153,15 @@ RePoE 发布 ───┐
   `POBR_RELEASE_TRANSPORT=gh` 用 `gh` 的登录），按锁中的字节数与 SHA-256 校验后按内容缓存。
   已锁定的旧 `handoff/*` 产物继续按 40 位 commit SHA + 路径浅拉取；这些 tag 保活被钉住的 commit，不得删除或移动，
   owner 合并包含被下游钉住 commit 的 PR 时用 merge commit。锁中不写分支名。
-- **唯一数据锁。** [`pipeline/data.lock.json`](../pipeline/data.lock.json)（`pobr-data-lock/v2`）是 PoBR 唯一的数据输入声明：
-  目标游戏／补丁／服别、语言、每个消费产物的来源与字节 pin（ZIP 另有内嵌 manifest pin 与展开大小；Release 产物另记
-  `receipt` pin、`producer_commit` 与 `contract_version`）、PoBR 自有共享规则的 pin、期望的快照 manifest、
-  运行身份与紧凑发行身份。导入和组包都只读这一个文件；`mise run data:bump <owner> <tag>` 改写它。
-- **快照 manifest 按 owner 组合。** 每个 owner 只声明自己的成员。游戏包的 `data/<patch>/manifest.json`
-  （锁的 `snapshot_manifest` 钉住它）列出游戏成员、`domains` 与 `contract_version`，不列 `i18n/` 文件、
-  不写 `languages`；`build_data.prepare` 把语言包的 `i18n/<语言>/…` 成员及其 SHA-256 并入，`languages` 取语言包里
-  出现的语言目录，写出运行时的 manifest（键排序的紧凑 JSON）。于是语言 owner 改字节、加成员或加语言都不需要
-  游戏包重新发布；运行身份只由两个包与共享规则决定，和 manifest 的格式无关，同内容时与单 owner manifest 相同。
-  仍列 `i18n/` 或写 `languages` 的游戏快照（`game/0.5.5.5-1` 及更早）被拒绝，提示改锁到 `game/0.5.5.5-2` 及以后；
-  游戏包里出现 `i18n/` 成员按跨 owner 成员拒绝。锁的 `locale` 可以是任何语言标签（`zh-CN`、`ja`、`pt-BR` 形状），
+- **唯一数据锁。** [`pipeline/data.lock.json`](../pipeline/data.lock.json)（当前为 `pobr-data-lock/v3`）是 PoBR 唯一的数据输入声明：
+  目标游戏／补丁／服别、语言、`inputs.facts` 与 `inputs.locale` 的 Release 附件 pin、固定不可变的 `compat_seed`、
+  可选的 `test_fixtures`，以及采用时封存的 `snapshot_manifest`、`runtime_identity` 与 `release_id`。
+  待采用的新输入先写入审阅锁 [`pipeline/data.lock.v3.json`](../pipeline/data.lock.v3.json)，严格回放后由 `mise run data:adopt` 晋升至活动锁
+  （历史 `pobr-data-lock/v2` 锁仍由 `mise run data:bump` 与 `build_data.py` 支持回放）。
+- **快照 manifest。** v3 下由 `tools/pobr-pack` 根据 `facts`、`locale`、`compat_seed` 与 `rules/` 编译出完整 schema-3 `data/<patch>/manifest.json`
+  （含 `contract_version`、`languages` 与全部游戏及 `i18n/**` 成员的 SHA-256），`data:prepare` 核对锁中封存的 `snapshot_manifest`、
+  `runtime_identity` 与 `release_id`。历史 v2 路径仍按 owner 组合 manifest：游戏快照只列游戏成员，由 `build_data.prepare` 并入语言包的 `i18n/**`
+  并推出 `languages`，拒绝仍列 `i18n/` 或写 `languages` 的旧快照（`game/0.5.5.5-1` 及更早）。锁的 `locale` 可以是任何语言标签（`zh-CN`、`ja`、`pt-BR` 形状），
   只要语言包提供该语言；加语言不需要改 PoBR 代码。
 - **身份。** schema-3 `manifest.json` 列出全部运行文件及 SHA-256，未列出的文件视为不存在；
   `GameData::identity()` 标识快照、共享覆盖层和有效 patch，并进入计算结果的 `provenance`。
@@ -237,17 +228,17 @@ RePoE 发布 ───┐
 
 | 内容 | 位置 | Git |
 | --- | --- | --- |
-| 代码、契约、数据锁、消费范围接受决定 | `crates/`、`tools/`、`pipeline/` | 跟踪 |
-| PoBR 自有规则 | `data/overlay-common/` 中的自有文件 | 跟踪 |
+| 代码、契约、数据锁、审阅锁、消费范围接受决定 | `crates/`、`tools/`、`pipeline/` | 跟踪 |
+| 常青领域策略、引擎预设与自有规则 | `rules/`、`data/overlay-common/` 中的自有文件（`local_mods.json`、`special_mods.json`） | 跟踪 |
 | 活动版本标记 | `data/CURRENT` | 跟踪 |
 | 小型合成夹具 | 各 crate 与工具的 `tests/fixtures/` | 跟踪 |
 | 运行快照 | `data/<版本>/` | 忽略 |
-| owner 提供的共享输入 | `data/overlay-common/` 中的外部文件 | 忽略 |
+| 其余共享覆盖文件（编译/导入产出） | `data/overlay-common/` 中的非自有文件 | 忽略 |
 | 下载缓存、候选与报告 | `.cache/` | 忽略 |
 | Web 同步数据与导入的测试夹具 | `web/public/data/`、`web/src/fixtures/` | 忽略 |
 | PoB2 参考检出 | `vendor/` | 忽略 |
 
-- `pipeline/imports/check_data_ownership.py` 只允许 `data/` 下跟踪 `CURRENT` 和锁中声明的自有共享规则。
+- `pipeline/imports/check_data_ownership.py` 只允许 `data/` 下跟踪 `CURRENT` 和自有共享规则（v3 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，v2 读取锁的 `shared_files`），并校验 `rules/common/` 与 `data/overlay-common/` 中的自有规则逐字节一致。
 - 导入后工作树必须保持干净；出现未忽略的新文件，说明忽略规则漏项或脚本写错了位置，应当失败。
 - 发布产物可随应用分发，但不因此成为 Git 内的数据副本；PoBR 自己的 artifact 也不能替代外部事实或语言库。
 - 未接受的领域候选（如官方树域候选，带 `_domain_candidate.json`）与漂移报告不能封存为运行包，也不进入发布的 `data/`。
@@ -257,17 +248,17 @@ RePoE 发布 ───┐
 
 本节是规则；新补丁、只换语言、发版与回退的操作步骤只写在 [RELEASING.md](../RELEASING.md)。
 
-1. **owner 生产。** RePoE 与翻译库从固定输入生产、运行各自的完整检查，再发布不可变的 GitHub Release。PoBR 不代为生产。
-2. **改锁。** 维护者在审阅分支中运行 `mise run data:bump <owner> <tag> [<owner> <tag>]`：下载并按 `SHA256SUMS` 校验附件，
-   读取 `receipt.json`，替换该 owner 的包条目，
-   重算快照 pin、运行身份与紧凑发行身份，再 `data:prepare` 导入并打印身份差异。
-   新补丁两个 owner 一起 bump；当前发布情况与阻塞项见
-   [数据现状](data-status.md#发布与采用)，执行前提见 [RELEASING.md](../RELEASING.md)。
-   PoBR 不自动发现或采用 owner 发布；owner 尚无完整新发布时保留现有默认。
-3. **验证。** 候选在精确 head 上通过 PR gate 和 Full gate：完整快照按摘要导入、
-   从同一快照组出的紧凑发行包，以及同次构建的 WASM 消费该包。生产锁 PR 自动运行完整 CI，
-   包含普通 Web 流程的冒烟 E2E（[开发工作流](development-workflow.md)）。PoBR 不在 CI 中重跑 owner 的领域生产。
-4. **采用。** 采用就是合并第 2 步的 bump PR：数据锁只经受保护的 PR 改变；`data:bump` 写入精确的 `release_id`，Full CI 重建后必须一致。
+1. **owner 生产。** RePoE 发布 `facts/<patch>-<n>`，翻译库发布 `locale/<patch>-<m>`，各自运行完整检查后发布不可变的 GitHub Release。PoBR 不直接解码游戏客户端。
+2. **审阅锁与改锁。** 新发布先由 `patch:sync:pr` / `patch-sync-pr.yml` 更新单文件审阅锁 [`pipeline/data.lock.v3.json`](../pipeline/data.lock.v3.json)
+   并经 `candidate` 作业验证；合入后再用 `patch:sync --lock pipeline/data.lock.v3.json --fetch --strict --verify-display --verify-l2` 严格回放，
+   运行 `mise run data:adopt <replay-dir>` 将输入与三个输出 pin（`snapshot_manifest`、`runtime_identity`、`release_id`）原子写入
+   `pipeline/data.lock.json`、`data/CURRENT` 与受影响的 `web/src/lib/configGameRelevance.json`（历史 v2 锁仍用 `mise run data:bump`）。
+   当前发布情况与阻塞项见[数据现状](data-status.md#发布与采用)，执行前提见 [RELEASING.md](../RELEASING.md)。
+   PoBR 不自动采用 owner 发布；owner 尚无完整新发布时保留现有默认。
+3. **验证。** 候选在精确 head 上通过 PR gate 和 Full gate：完整快照按锁编译并校验摘要、
+   同次生成的紧凑发行包，以及同次构建的 WASM 消费该包。生产锁 PR 自动运行完整 CI，
+   包含普通 Web 流程的冒烟 E2E（[开发工作流](development-workflow.md)）。
+4. **采用。** 采用就是合并第 2 步的采用 PR：数据锁只经受保护的 PR 改变；`data:adopt` 写入精确的 `release_id`，Full CI 重建后必须一致。
    `data:update` 不是采用路径：它只在本地按另一份锁准备候选或显式选择（回退演练、多版本实测），并携带期望的旧身份做 CAS，
    见[锁驱动的本地选择](../pipeline/runtime/locked-update.md)。
 5. **发版与部署。** 数据采用与发版分开：bump PR 不升版本，锁变化合并到 master 只运行完整 CI，不部署网站。
@@ -319,7 +310,7 @@ RePoE 发布 ───┐
 同一客户端补丁可以因数据修复产生新修订，但不能覆盖既有发布物。国际服与国服的数值差异以实际输入核对，
 未核实的国服资源明确标记验证边界。
 
-技能分支迁移须同时覆盖选择与规则查询。构筑模型与 `pobr-core::skill_env` 的 `stat_set_index` 仍是 PoB 构筑码的
+技能分支迁移须同时覆盖选择与规则查询。构筑模型与 `pobr_rules::skill_env`（`crates/pobr-rules/src/skill_env/`）的 `stat_set_index` 仍是 PoB 构筑码的
 1-based 兼容编号（`BuildData::select_stat_set` 经 `StatSetDef::vendor_set_index` 选择），既不是表行号也不是原生分支 ID。
 目标是在导入边界经固定兼容映射解析为 `GrantedEffectStatSets.Id`，内部选择、等级数据和自有规则按此查询，
 导出时再还原；辅助、buff 与未选分支的作用域一并迁移，映射缺失或冲突显式诊断。

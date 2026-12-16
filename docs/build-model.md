@@ -31,8 +31,8 @@ schema 3 的 `manifest.json` 列出运行时文件和 SHA-256 摘要。
 测试与 PoB2 对照采用当前赛季样本。用 `mise run triage` 比较当前构筑码与两个计算器的输出。
 parity 下降说明需要调查新版差异，不能为通过而降低基线。
 
-宝石品质由 RePoE `pobr-data-adapter` 的 `--ordinary-domain gem-quality` 从固定目标事实与品质政策生成，沿用 `overlay/` 路径。
-它严格校验三张输入表与政策摘要，不从 vendor 或旧产物猜范围。见[品质生成说明](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/policies/gem-quality/README.md)。
+宝石品质由 `tools/pobr-pack`（`ordinary_facts/quality.rs`）结合 `rules/policies/gem-quality.json` 从目标 `facts` 生成，沿用 `overlay/` 路径（历史 v2 包由 RePoE `pobr-data-adapter` 生成）。
+它严格校验输入表与政策，不从 vendor 或旧产物猜范围。见[品质生成说明](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/policies/gem-quality/README.md)。
 
 加载器只接受 manifest schema 1–3。曾用于受限原生候选的 schema 4 及其 `NativeData`、
 原生存档、CLI 与 WASM 入口已删除（无产品调用方）；schema 4 包按未知 schema 拒绝，需要时从 Git 历史恢复。
@@ -46,7 +46,7 @@ parity 下降说明需要调查新版差异，不能为通过而降低基线。
 显示文本，不捏造英语词条。职业变体、属性选择、需求、升华与珠宝征服／
 替换／追加都不能复用旧包，文本变动也会使绑定失效。
 
-内建语义规则集中在 `pobr-core::rules::passive_stats`：精确匹配
+内建语义规则集中在 `pobr_rules::rules::passive_stats`（`crates/pobr-rules/src/rules/passive_stats.rs`）：精确匹配
 `base_fire_damage_resistance_%` 生成 `FireResistance` BASE，并将已核实的物理、火焰、冰霜、
 闪电、混沌、元素、法术和投射物伤害百分比 stat 映射到既有伤害桶的 INC。
 不按节点名、编号、值或 stat 后缀推导语义。原始值是 `i64`，零与负值保留；无法精确
@@ -187,7 +187,7 @@ Svalinn 的 Cast on Block 自身没有基础保留；Direstrike II 和 Herbalism
 
 ### 命名组与 XML 保留
 
-JSON/WASM 握手为 22（20 起 Web 初始化需要 `displayCatalogJson`，21 起需要 `dataInfo`）：`pobr_wasm::SCHEMA_VERSION` 与 Web `EXPECTED_SCHEMA_VERSION` 配对。
+JSON/WASM 握手版本以 `pobr_wasm::SCHEMA_VERSION`（当前为 27，`apps/pobr-wasm/src/lib.rs`）与 Web `EXPECTED_SCHEMA_VERSION`（`web/src/api/types.ts`）配对校验（20 起 Web 初始化需要 `displayCatalogJson`，21 起需要 `dataInfo`）。
 解码返回 config_sets／skill_sets 及活动 id，按 XML 稳定 id 选组，不把稀疏 id 当位置。
 `xml_merge::manage_named_set` 可新建、复制、重命名、删除，拒绝不存在 id 和删最后一组。
 旧平铺 Config／Skills 管理时包装为 Default，平铺 Skills 导出也包装。
@@ -213,7 +213,7 @@ WeGame 在 `crates/pobr-build/src/wegame.rs` 统一平台写法，不能统一�
 简中宝石按“名、是否辅助”查找；普通宝石优先同名的 item_granted_skills／Unique 变体，
 仍有歧义报 `Unknown or ambiguous gem`。等级／品质读开头数字，如 `20(最高等级)`。
 `PassiveJewel_<n>` 指游戏 PassiveJewelSlots 行号，该行 Slot 对应 PassiveSkills.Id。
-手工映射在 `data/overlay-common/passive_jewel_slots.json`，带导出哈希；曾用真实分享核对行 4、5、12、17。
+手工映射在 `rules/common/passive_jewel_slots.json`（及 `rules/engine/overlay/passive_jewel_slots.json`，由 `data:prepare` 安装到 `data/overlay-common/passive_jewel_slots.json`），带导出哈希；曾用真实分享核对行 4、5、12、17。
 adapter 读到原表后应改为生成。WeGame 不提供主技能、授予来源或技能组绑定，必须提示。
 详见[格式差异](import-formats.md)和 [WeGame 部署与限制](wegame-import.md)。
 
