@@ -105,6 +105,7 @@ export function allocationRoutes(
   return paths;
 }
 
+/** @internal Used by passive-tree E2E fixtures and unit tests. */
 export function shortestAllocationPath(
   graph: PassiveGraph,
   allocated: ReadonlySet<number>,

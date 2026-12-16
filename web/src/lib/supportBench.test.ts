@@ -4,9 +4,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { env } from 'node:process';
 import type { CalculateBuildRequest, CalculateBuildResponse, GemInput, OptimizeVariantsResponse, SocketGroupInput } from '../api/types';
 import { compareObjectiveStats, evaluateVariants, scoreOf, type Objective } from './optimize';
-import { applySupportPlan, eligibleSupports, optimizeSupports, supportSetCompatible, supportSetsCompatible, supportVariant, usableSupportLevel, type SupportMetadata } from './supportOptimizer';
+import { applySupportPlan, eligibleSupports, optimizeSupports, supportSetsCompatible, supportVariant, usableSupportLevel, type SupportMetadata } from './supportOptimizer';
 import { switchWeapons, weaponSetRequest, type WeaponSetState } from './weaponSets';
 import type { TradeCatalog } from './tradeOptimizer';
+
+const supportSetCompatible = async (group: SocketGroupInput, gems: GemInput[], catalog: SupportMetadata[]) =>
+  (await supportSetsCompatible(group, [gems], catalog))[0];
 
 const bridge = vi.hoisted(() => ({ optimize: undefined as undefined | ((input: string) => string), judge: undefined as undefined | ((input: string) => string) }));
 vi.mock('../api/backend', () => ({ getBackend: async () => ({ supportGroupsCompatible: async (groups: SocketGroupInput[]) => JSON.parse(bridge.judge!(JSON.stringify({ groups }))) as boolean[],

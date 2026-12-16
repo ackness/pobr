@@ -227,6 +227,41 @@ class MigrationTests(unittest.TestCase):
             self.assertNotIn("POBR_BLESS_PINS", kwargs["env"])
             self.assertNotEqual(kwargs["env"]["POBR_DATA_ROOT"], "/other/data")
             self.assertNotEqual(kwargs["env"].get("POBR_SNAPSHOT_MODE"), "record")
+            self.assertNotIn("POBR_SNAPSHOT_BASELINE_DATA", kwargs["env"])
+
+    def test_snapshot_baseline_data_env_is_forwarded_for_l2_root_cause_grouping(self):
+        with patch.dict(os.environ, {
+            "POBR_SNAPSHOT_BASELINE_DATA": "/old/data/1.0",
+            "POBR_DATA_ROOT": "/other/data",
+            "POBR_BLESS_PINS": "1",
+        }):
+            result, _ = self.collect()
+        self.assertEqual(result, 0)
+        self.assertEqual(len(self.calls), 1)
+        env = self.calls[0][1]["env"]
+        self.assertEqual(env["POBR_SNAPSHOT_BASELINE_DATA"], "/old/data/1.0")
+        self.assertNotIn("POBR_BLESS_PINS", env)
+        self.assertNotEqual(env["POBR_DATA_ROOT"], "/other/data")
+
+        # Relative baseline path resolves against caller cwd; empty value is not forwarded.
+        self.calls.clear()
+        with patch.dict(os.environ, {"POBR_SNAPSHOT_BASELINE_DATA": "relative/old-data"}):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(migrate.config_relevance, "web_manifest", return_value=self.config):
+                result_rel = migrate.main(["--out", ".cache/data-migrate/run-rel"], self.root, self.runner)
+        self.assertEqual(result_rel, 0)
+        self.assertEqual(
+            self.calls[0][1]["env"]["POBR_SNAPSHOT_BASELINE_DATA"],
+            str((Path.cwd() / "relative/old-data").resolve()),
+        )
+
+        self.calls.clear()
+        with patch.dict(os.environ, {"POBR_SNAPSHOT_BASELINE_DATA": ""}):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(migrate.config_relevance, "web_manifest", return_value=self.config):
+                result_empty = migrate.main(["--out", ".cache/data-migrate/run-empty"], self.root, self.runner)
+        self.assertEqual(result_empty, 0)
+        self.assertNotIn("POBR_SNAPSHOT_BASELINE_DATA", self.calls[0][1]["env"])
 
     def test_input_only_v3_lock_verifies_prepared_receipt_and_rejects_staleness(self):
         for rel, content in {

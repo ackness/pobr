@@ -27,15 +27,15 @@ impl UtilityItemSpec {
     fn capacity(&self, db: &ModDb, cfg: &CalcConfig) -> (f64, f64, f64) {
         let names = [local_name(&self.slot, "FlaskCharges")];
         let base = self.base.charges_max + sum(db, cfg, ModType::Base, &names);
-        let modifier = factor(db, cfg, &names);
+        let modifier = db.factor_by_name(cfg, &names);
         (base, modifier, (base * modifier).floor().max(0.0))
     }
 
     fn charge_cost(&self, db: &ModDb, cfg: &CalcConfig, names: &[String]) -> (f64, f64, f64) {
         let local = (self.base.charges_used
-            * factor(db, cfg, &[local_name(&self.slot, "FlaskChargesUsed")]))
+            * db.factor_by_name(cfg, &[local_name(&self.slot, "FlaskChargesUsed")]))
         .floor();
-        let modifier = factor(db, cfg, names);
+        let modifier = db.factor_by_name(cfg, names);
         (local, modifier, (local * modifier).floor().max(0.0))
     }
 
@@ -293,12 +293,6 @@ pub fn calculate_guard_views(env: &mut Env) {
 fn sum(db: &ModDb, cfg: &CalcConfig, kind: ModType, names: &[String]) -> f64 {
     db.sum_by_name(kind, cfg, names)
 }
-fn more(db: &ModDb, cfg: &CalcConfig, names: &[String]) -> f64 {
-    db.more_by_name(cfg, names)
-}
-fn factor(db: &ModDb, cfg: &CalcConfig, names: &[String]) -> f64 {
-    (1.0 + sum(db, cfg, ModType::Inc, names) / 100.0).max(0.0) * more(db, cfg, names)
-}
 
 fn can_recover(db: &ModDb, cfg: &CalcConfig, resource: &str) -> bool {
     !db.flag(cfg, &format!("CannotGain{resource}"))
@@ -392,7 +386,8 @@ pub(crate) fn apply_lethal_draw_bow_damage(env: &mut Env) {
         .filter(|item| !item.is_charm && item.base.life > 0.0)
         .filter_map(|item| {
             let slot = item.slot.replace(' ', "");
-            let local_recovery = factor(db, &query_cfg, &[local_name(&slot, "FlaskRecovery")]);
+            let local_recovery =
+                db.factor_by_name(&query_cfg, &[local_name(&slot, "FlaskRecovery")]);
             let (_, _, charges_max) = item.capacity(db, &query_cfg);
             let charges_needed = charges_max * consume_pct / 100.0;
             let can_use =
@@ -493,18 +488,18 @@ pub fn calculate(env: &mut Env) {
             );
         };
         let quality = 1.0 + item.quality / 100.0;
-        let duration_local = factor(db, cfg, &local("LocalUtilityDuration"));
-        let duration_global = factor(db, cfg, &global(&format!("{category}Duration")));
+        let duration_local = db.factor_by_name(cfg, &local("LocalUtilityDuration"));
+        let duration_global = db.factor_by_name(cfg, &global(&format!("{category}Duration")));
         let rate_local = if item.is_charm {
             1.0
         } else {
-            factor(db, cfg, &local("FlaskRecoveryRate"))
+            db.factor_by_name(cfg, &local("FlaskRecoveryRate"))
         };
         let rate_global = if item.is_charm {
             1.0
         } else {
-            factor(db, cfg, &global("FlaskRecoveryRate"))
-                * factor(db, cfg, &global(&format!("Flask{resource}RecoveryRate")))
+            db.factor_by_name(cfg, &global("FlaskRecoveryRate"))
+                * db.factor_by_name(cfg, &global(&format!("Flask{resource}RecoveryRate")))
         };
         let duration_quality = if item.is_charm { quality } else { 1.0 };
         let duration = if rate_local * rate_global > 0.0 {
@@ -575,18 +570,16 @@ pub fn calculate(env: &mut Env) {
         );
         let mut gain_names = typed_names("ChargesGained");
         gain_names.extend(local("FlaskChargesGained"));
-        let gain_mod =
-            factor(db, cfg, &gain_names) * factor(db, cfg, &local("FlaskChargeRecovery"));
+        let gain_base = db.factor_by_name(cfg, &gain_names);
+        let recovery_local = db.factor_by_name(cfg, &local("FlaskChargeRecovery"));
+        let gain_mod = gain_base * recovery_local;
         write(
             "ChargesGained",
             gain_mod,
             "UtilityChargeGainMod * UtilityLocalChargeRecoveryMod",
             &[
-                ("UtilityChargeGainMod", factor(db, cfg, &gain_names)),
-                (
-                    "UtilityLocalChargeRecoveryMod",
-                    factor(db, cfg, &local("FlaskChargeRecovery")),
-                ),
+                ("UtilityChargeGainMod", gain_base),
+                ("UtilityLocalChargeRecoveryMod", recovery_local),
             ],
         );
         let mut gen_names = typed_names("ChargesGenerated");
@@ -618,17 +611,11 @@ pub fn calculate(env: &mut Env) {
             ],
         );
         if item.is_charm {
+            let in_pack = charm_slot_in_pack(&item.slot, super::env_finalize::charm_slots(db, cfg));
+            let eligible = f64::from(can_use && charges_max >= charges_used && in_pack);
             // A single use grants charges to the player. This is separate
             // from the charm's own charges and the configured charges held.
             if sum(db, cfg, ModType::Base, &local("UtilityMaximumRageOnUse")) > 0.0 {
-                let eligible = f64::from(
-                    can_use
-                        && charges_max >= charges_used
-                        && charm_slot_in_pack(
-                            &item.slot,
-                            super::env_finalize::charm_slots(db, cfg),
-                        ),
-                );
                 let (current, maximum) = super::rage::rage_amounts(db, cfg);
                 write(
                     "RageOnUse",
@@ -643,14 +630,6 @@ pub fn calculate(env: &mut Env) {
             }
             let frenzy = sum(db, cfg, ModType::Base, &local("UtilityFrenzyChargesOnUse"));
             if frenzy > 0.0 {
-                let eligible = f64::from(
-                    can_use
-                        && charges_max >= charges_used
-                        && charm_slot_in_pack(
-                            &item.slot,
-                            super::env_finalize::charm_slots(db, cfg),
-                        ),
-                );
                 write(
                     "FrenzyChargesOnUse",
                     eligible * frenzy,
@@ -715,7 +694,7 @@ pub fn calculate(env: &mut Env) {
         let base_recovery = item.base.life + item.base.mana;
         let is_life = item.base.life > 0.0;
         let flasks_no_life = is_life && db.flag(cfg, "FlasksDoNotRecoverLife");
-        let local_recovery = factor(db, cfg, &local("FlaskRecovery"));
+        let local_recovery = db.factor_by_name(cfg, &local("FlaskRecovery"));
         let recovery_mod_names = global(&format!("Flask{resource}Recovery"));
         let recovery_mod = if !is_life && db.flag(cfg, "ManaRegenAppliesToManaFlaskRecovery") {
             let direct: Vec<&crate::Modifier> = db
@@ -735,9 +714,9 @@ pub fn calculate(env: &mut Env) {
             });
             ((1.0 + inc / 100.0) * db.more_by_name(cfg, &recovery_mod_names)).max(0.0)
         } else {
-            factor(db, cfg, &recovery_mod_names)
+            db.factor_by_name(cfg, &recovery_mod_names)
         };
-        let effect_mod = factor(db, cfg, &global("FlaskEffect"));
+        let effect_mod = db.factor_by_name(cfg, &global("FlaskEffect"));
         let item_recovery = base_recovery * quality * local_recovery;
         let recovery = if flasks_no_life {
             0.0
@@ -757,7 +736,7 @@ pub fn calculate(env: &mut Env) {
             (sum(db, cfg, ModType::Base, &instant_names) / 100.0).clamp(0.0, 1.0)
         };
         let instant = recovery * instant_fraction;
-        let resource_rate = factor(db, cfg, &global(&format!("{resource}RecoveryRate")));
+        let resource_rate = db.factor_by_name(cfg, &global(&format!("{resource}RecoveryRate")));
         let gradual = recovery * (1.0 - instant_fraction) * duration_global * resource_rate;
         let total = instant + gradual;
         if base_recovery > 0.0 {
@@ -1022,7 +1001,7 @@ pub fn calculate(env: &mut Env) {
         ] {
             let applies = applies && can_recover(db, cfg, receiver);
             let receiver_rate = if applies {
-                factor(db, cfg, &global(&format!("{receiver}RecoveryRate")))
+                db.factor_by_name(cfg, &global(&format!("{receiver}RecoveryRate")))
             } else {
                 0.0
             };
@@ -1072,7 +1051,7 @@ pub fn calculate(env: &mut Env) {
             && db.flag(cfg, "LifeFlaskAppliesToEnergyShield")
             && !db.flag(cfg, "CannotGainEnergyShield");
         let es_rate = if applies {
-            factor(db, cfg, &global("EnergyShieldRecoveryRate"))
+            db.factor_by_name(cfg, &global("EnergyShieldRecoveryRate"))
         } else {
             0.0
         };

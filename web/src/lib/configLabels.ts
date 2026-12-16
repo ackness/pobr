@@ -1286,17 +1286,6 @@ function zhTwLabel(id: string): string | undefined {
   return converted;
 }
 
-export const CONFIG_LABEL_ZH_TW: Record<string, string> = new Proxy({} as Record<string, string>, {
-  get: (_, prop) => (typeof prop === 'string' ? zhTwLabel(prop) : undefined),
-  has: (_, prop) => typeof prop === 'string' && (Object.hasOwn(CONFIG_LABEL_TW_OVERRIDES, prop) || Object.hasOwn(CONFIG_LABEL_ZH, prop)),
-  ownKeys: () => [...new Set([...Object.keys(CONFIG_LABEL_ZH), ...Object.keys(CONFIG_LABEL_TW_OVERRIDES)])],
-  getOwnPropertyDescriptor: (_, prop) => {
-    if (typeof prop !== 'string') return undefined;
-    const value = zhTwLabel(prop);
-    return value === undefined ? undefined : { configurable: true, enumerable: true, value };
-  },
-});
-
 export function configLabelTranslation(lang: Lang, variable: string): string | undefined {
   const locale = legacyConfigLocale(lang);
   return locale === 'zh-TW' ? zhTwLabel(variable) : locale === 'zh-CN' ? CONFIG_LABEL_ZH[variable] : undefined;

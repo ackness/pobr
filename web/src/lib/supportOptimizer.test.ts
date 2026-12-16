@@ -2,8 +2,11 @@ import { expect, test, vi } from 'vitest';
 import type { CalculateBuildRequest, GemCatalogEntry, GemInput, MinionOutput, SocketGroupInput } from '../api/types';
 import type { EvaluateOptions } from './optimize';
 import { resolveDamageObjective } from './mainMinion';
-import { applySupportPlan, compatibleSupportAdds, eligibleSupports, lineageAvailable, optimizeSupports, sameSupportFamily, skillSupportCatalog, supportPickerStatus, supportSetCompatible, supportSetsCompatible, supportVariant,
+import { applySupportPlan, compatibleSupportAdds, eligibleSupports, lineageAvailable, optimizeSupports, sameSupportFamily, skillSupportCatalog, supportPickerStatus, supportSetsCompatible, supportVariant,
   type SupportMetadata } from './supportOptimizer';
+
+const supportSetCompatible = async (group: SocketGroupInput, gems: GemInput[], catalog: SupportMetadata[]) =>
+  (await supportSetsCompatible(group, [gems], catalog))[0];
 
 // Canned engine decisions for the synthetic search fixtures. Rule semantics and
 // fixed-point ordering are tested in Rust; these tests exercise search policy.

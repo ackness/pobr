@@ -202,6 +202,30 @@ pub fn damage_type_prefix(damage_type: pobr_data::prelude::DamageType) -> &'stat
     }
 }
 
+/// Forwards active `BASE` modifiers stored under `from` in `source` as tagless
+/// `BASE` modifiers under `to` in `recipient`, preserving their evaluated
+/// numeric value and attribution metadata.
+pub(crate) fn forward_base_grants(
+    source: &crate::ModDb,
+    cfg: &crate::CalcConfig,
+    from: &str,
+    to: &str,
+    recipient: &mut crate::ModDb,
+) {
+    let grants = source
+        .evaluate_by_name(cfg, from)
+        .into_iter()
+        .filter(|row| row.active && row.modifier.mod_type == pobr_data::prelude::ModType::Base)
+        .filter_map(|row| {
+            let mut grant = row.modifier.clone();
+            grant.name = to.into();
+            grant.value = crate::ModValue::Number(row.value?);
+            grant.tags.clear();
+            Some(grant)
+        });
+    recipient.add_list(grants);
+}
+
 #[cfg(test)]
 pub(crate) fn synthetic_monster_scaling() -> pobr_data::catalog::monster_scaling::MonsterScalingTable
 {

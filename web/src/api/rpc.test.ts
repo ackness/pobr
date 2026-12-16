@@ -1,4 +1,4 @@
-import { buildGemDescriptionIndex, gemDescription } from '../lib/gemDescriptions';
+import { gemDescription, type GemDescriptionIndex } from '../lib/gemDescriptions';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PobrBackend } from './backend';
 import { parseApiError } from './error';
@@ -115,9 +115,13 @@ describe('engine RPC', () => {
 
 
 it('gem description indexes retain lookup behavior across the real Worker message boundary', async () => {
-  const index = buildGemDescriptionIndex({ scopes: {
-    'GemEffects.SupportText': { variant: 'Supports [Spell] Skills.' }, 'ActiveSkills.Description': {},
-  } }, [{ gem_id: 'Gem', granted_effect_id: 'Support', variant_id: 'variant' }], {}, [], []);
+  const index: GemDescriptionIndex = {
+    scopes: { 'GemEffects.SupportText': { variant: 'Supports [Spell] Skills.' }, 'ActiveSkills.Description': {} },
+    variants: { Support: ['variant'] },
+    activeSkills: {},
+    requirements: {},
+    catalogs: [],
+  };
   const client = connect({ async gemDescriptions() { return index; } });
   const received = await client.backend.gemDescriptions();
   expect(received).not.toBe(index);

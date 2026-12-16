@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pobr_build::{ImportedBuild, import_build_from_code};
+use pobr_build::{ImportedBuild, import_build_from_code_with_classes};
 use pobr_parity::accuracy::builds_in;
 use pobr_parity::corpus::CURRENT_BUILDS;
 use pobr_parity::diagnose::repo_root;
@@ -25,7 +25,7 @@ fn current_builds() -> Vec<PathBuf> {
 
 fn import(dir: &Path) -> ImportedBuild {
     let code = std::fs::read_to_string(dir.join("code.txt")).expect("read code.txt");
-    import_build_from_code(&code)
+    import_build_from_code_with_classes(&code, &parity_data().full_data().passive_classes)
         .unwrap_or_else(|e| panic!("{}: import failed: {e}", dir.display()))
 }
 

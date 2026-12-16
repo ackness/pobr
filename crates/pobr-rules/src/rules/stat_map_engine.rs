@@ -1043,13 +1043,12 @@ pub struct TranslatedName {
 /// one would make the mod never match -- a silent undercount -- so it's
 /// reported wholesale instead).
 ///
-/// Returns `(mod_flags, keyword_flags)`: `Hit` is vendor's `ModFlag.Hit`, but
-/// PoBR's hit-scoping **goes through the KeywordFlag.Hit channel** (`offence`
-/// ORs cfg with `KeywordFlags::HIT` on a hit, `skill_dot`/`ailment` strip
-/// `KeywordFlags::HIT`) -- cfg.flags never sets `ModFlags::HIT`. So the `Hit`
-/// ModFlag is routed to the HIT keyword: the matching semantics agree with
-/// vendor bit for bit (applies on a hit, not on ailments/DoT), using the same
-/// rule as [`translate_keyword_flags`]'s handling of `KeywordFlag.Hit`.
+/// Returns `(mod_flags, keyword_flags)`: `Hit` is vendor's `ModFlag.Hit`,
+/// routed to [`KeywordFlags::HIT`] here so hit-scoping shares the same
+/// keyword channel as [`translate_keyword_flags`] (`offence` ORs cfg with
+/// `KeywordFlags::HIT` on hits and `skill_dot`/`ailment` strip it; `cfg.flags`
+/// also sets `ModFlags::HIT` on hit passes, while skill stat-map entries use
+/// the keyword channel uniformly).
 fn translate_mod_flags<'a>(
     tokens: impl Iterator<Item = &'a str> + Clone,
 ) -> Result<(ModFlags, KeywordFlags), UnsupportedReason> {

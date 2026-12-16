@@ -1,4 +1,4 @@
-import { buildGemDescriptionIndex, type GemDescriptionIndex } from '../../lib/gemDescriptions';
+import type { GemDescriptionIndex } from '../../lib/gemDescriptions';
 import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -226,9 +226,13 @@ it('the minion-only support hover previews the same damage stat as its card', as
 
 
 it.each([true, false])('recommendations show descriptions only when the engine catalog is available (%s)', async available => {
-  harness.descriptions = available ? buildGemDescriptionIndex({ scopes: {
-    'GemEffects.SupportText': { variant: 'Official [Area] description.' }, 'ActiveSkills.Description': {},
-  } }, [{ gem_id: 'Gem', granted_effect_id: 'support', variant_id: 'variant' }], {}, [], []) : null;
+  harness.descriptions = available ? {
+    scopes: { 'GemEffects.SupportText': { variant: 'Official [Area] description.' }, 'ActiveSkills.Description': {} },
+    variants: { support: ['variant'] },
+    activeSkills: {},
+    requirements: {},
+    catalogs: [],
+  } : null;
   const { render } = setup();
   harness.optimize.mockResolvedValue({ baseline: { CombinedDPS: 100, TotalEHP: 100 }, evaluated: 1, unmodeled: 0,
     baselineUnsupported: [], excluded: [], plans: [{ supports: [{ skill_id: 'support', level: 1, quality: 0 }],
@@ -251,9 +255,13 @@ it.each([true, false])('recommendations show descriptions only when the engine c
 
 
 it('keeps the unavailable-description message for a plan gem without official text', async () => {
-  harness.descriptions = buildGemDescriptionIndex({ scopes: {
-    'GemEffects.SupportText': {}, 'ActiveSkills.Description': {},
-  } }, [], {}, [], []);
+  harness.descriptions = {
+    scopes: { 'GemEffects.SupportText': {}, 'ActiveSkills.Description': {} },
+    variants: {},
+    activeSkills: {},
+    requirements: {},
+    catalogs: [],
+  };
   const { render } = setup();
   harness.optimize.mockResolvedValue({ baseline: { CombinedDPS: 100, TotalEHP: 100 }, evaluated: 1, unmodeled: 0,
     baselineUnsupported: [], excluded: [], plans: [{ supports: [{ skill_id: 'support', level: 1, quality: 0 }],

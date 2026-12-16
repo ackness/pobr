@@ -327,6 +327,33 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Noncanonical bundle path"):
             v3_lock.inspect_zip_safe(buf.getvalue())
 
+    def test_zip_safety_and_target_check_reject_over_1gib_and_spoofed_file_size_bombs(self):
+        from pipeline.imports.test_data_imports import spoof_zip_file_sizes
+
+        # 1. inspect_zip_safe rejects declared expanded size > 1 GiB.
+        two_files = make_zip_bytes({"a.json": b"{}", "b.json": b"{}"})
+        six_hundred_mib = 600 * 1024 * 1024
+        oversized = spoof_zip_file_sizes(two_files, {"a.json": six_hundred_mib, "b.json": six_hundred_mib})
+        with self.assertRaisesRegex(ValueError, "ZIP expanded size exceeds limit"):
+            v3_lock.inspect_zip_safe(oversized)
+
+        # 2. safe_unpack_zip rejects a spoofed small file_size deflate bomb without exhausting memory.
+        bomb = make_zip_bytes({"bomb.json": b"Z" * (256 * 1024)})
+        spoofed_bomb = spoof_zip_file_sizes(bomb, {"bomb.json": 16})
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, "exceeds size limit|Invalid ZIP member"):
+                v3_lock.safe_unpack_zip(spoofed_bomb, Path(tmp) / "out")
+
+        # 3. require_owner_targets rejects oversized and spoofed-file_size manifest.json archives.
+        lock = sample_formal_lock()
+        huge_manifest = make_zip_bytes({"manifest.json": b" " * (v3_lock.imports.MAX_METADATA + 1024)})
+        valid_locale = make_zip_bytes({"manifest.json": b"{}"})
+        with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+            v3_lock.require_owner_targets(lock, huge_manifest, valid_locale)
+        spoofed_manifest = spoof_zip_file_sizes(huge_manifest, {"manifest.json": 16})
+        with self.assertRaisesRegex(ValueError, "exceeds size limit|Invalid ZIP member"):
+            v3_lock.require_owner_targets(lock, spoofed_manifest, valid_locale)
+
     def test_resolve_local_candidate_and_staging(self):
         raw = make_zip_bytes({"manifest.json": b'{"ok":1}\n'})
         pin = make_pin(raw)
@@ -434,6 +461,62 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
                     "facts", "facts/0.5.5.9-1", cache, patch="0.5.5.9", asset="repoe-facts-0.5.5.9.zip",
                     expected_sha256="f" * 64, offline=True,
                 )
+
+    def test_release_helpers_honor_transport_and_base_url_env_vars(self):
+        from pipeline.imports.test_data_imports import ReleaseServer
+
+        raw = make_zip_bytes({"facts.json": b'{"ok":true}'})
+        pin = make_pin(raw)
+        tag = "facts/0.5.5.8-1"
+        asset = "repoe-facts-0.5.5.8.zip"
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            server = ReleaseServer(base / "srv")
+            self.addCleanup(server.close)
+            server.publish("ackness/repoe", tag, {asset: raw})
+
+            # 1. POBR_RELEASE_BASE_URL overrides the download host for both resolve_release_input
+            #    and acquire_locked_owner, while keeping the canonical github.com lock URL.
+            with mock_patch.dict("os.environ", {"POBR_RELEASE_BASE_URL": server.base, "POBR_RELEASE_TRANSPORT": "https"}):
+                entry, fetched = v3_lock.resolve_release_input("facts", tag, base / "cache1", patch="0.5.5.8")
+                self.assertEqual(fetched, raw)
+                self.assertEqual(entry["url"], v3_lock.canonical_release_url("ackness/repoe", tag, asset))
+                self.assertEqual(len(server.requests), 2)
+
+                locked_raw = v3_lock.acquire_locked_owner(entry, base / "cache2", offline=False)
+                self.assertEqual(locked_raw, raw)
+                self.assertEqual(len(server.requests), 3)
+
+            # 2. POBR_RELEASE_TRANSPORT=gh is respected instead of hardcoded https.
+            created = []
+            real_release_inputs = v3_lock.ReleaseInputs
+
+            def spy_release_inputs(*args, **kwargs):
+                inst = real_release_inputs(*args, **kwargs)
+                created.append((inst.transport, inst.base))
+
+                def fake_download_gh(address, max_bytes):
+                    if address.asset == v3_lock.SUMS:
+                        return f"{pin['sha256']}  {asset}\n".encode()
+                    return raw
+
+                inst.download_gh = fake_download_gh
+                return inst
+
+            with (mock_patch.dict("os.environ", {"POBR_RELEASE_TRANSPORT": "gh", "POBR_RELEASE_BASE_URL": "https://mirror.example"}),
+                  mock_patch.object(v3_lock, "ReleaseInputs", side_effect=spy_release_inputs)):
+                entry_gh, fetched_gh = v3_lock.resolve_release_input("facts", tag, base / "cache3", patch="0.5.5.8")
+                self.assertEqual(fetched_gh, raw)
+                self.assertEqual(entry_gh["url"], v3_lock.canonical_release_url("ackness/repoe", tag, asset))
+                locked_gh = v3_lock.acquire_locked_owner(entry_gh, base / "cache4", offline=False)
+                self.assertEqual(locked_gh, raw)
+            self.assertEqual(created, [("gh", "https://mirror.example"), ("gh", "https://mirror.example")])
+
+            # 3. Offline resolve_release_input never constructs ReleaseInputs.
+            with mock_patch.object(v3_lock, "ReleaseInputs", side_effect=AssertionError("offline must not construct ReleaseInputs")):
+                entry_off, fetched_off = v3_lock.resolve_release_input("facts", tag, base / "cache1", patch="0.5.5.8", offline=True)
+                self.assertEqual(entry_off, entry)
+                self.assertEqual(fetched_off, raw)
 
     def test_acquire_compat_seed_local_zip_cache_repo_and_remote(self):
         raw = make_zip_bytes({"seed/file.json": b'{"v":1}'})

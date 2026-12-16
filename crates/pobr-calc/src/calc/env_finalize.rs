@@ -55,12 +55,11 @@ fn apply_unravelling(env: &mut Env) {
                 .named(flag_name)
                 .any(|m| m.source.as_deref() == Some("Unravelling"))
         {
-            let modifier = Modifier::flag(flag_name).with_source("Unravelling");
-            env.player.mod_db.add_mod(match &origin {
-                Some(o) => modifier
-                    .with_origin(o.clone().with_stat(flag_name).with_mod_type(ModType::Flag)),
-                None => modifier,
-            });
+            env.player.mod_db.add_mod(
+                Modifier::flag(flag_name)
+                    .with_source("Unravelling")
+                    .with_optional_origin(origin.clone()),
+            );
         }
     }
 }
@@ -835,25 +834,20 @@ fn apply_sands_of_time(env: &mut Env) {
     let speed = env.cfg.multiplier("SandsOfTimeSkillSpeed");
     if speed.is_finite() && speed != 0.0 {
         for name in ["SkillSpeed", "WarcrySpeed", "TotemPlacementSpeed"] {
-            let mut m = Modifier::number(name, ModType::Inc, speed).with_source("Sands of Time");
-            if let Some(ref src) = origin {
-                m = m.with_origin(src.clone().with_stat(name).with_mod_type(ModType::Inc));
-            }
-            added.push(m);
+            added.push(
+                Modifier::number(name, ModType::Inc, speed)
+                    .with_source("Sands of Time")
+                    .with_optional_origin(origin.clone()),
+            );
         }
     }
     let aoe = env.cfg.multiplier("SandsOfTimeAreaOfEffect");
     if aoe.is_finite() && aoe != 0.0 {
-        let mut m =
-            Modifier::number("AreaOfEffect", ModType::Inc, aoe).with_source("Sands of Time");
-        if let Some(ref src) = origin {
-            m = m.with_origin(
-                src.clone()
-                    .with_stat("AreaOfEffect")
-                    .with_mod_type(ModType::Inc),
-            );
-        }
-        added.push(m);
+        added.push(
+            Modifier::number("AreaOfEffect", ModType::Inc, aoe)
+                .with_source("Sands of Time")
+                .with_optional_origin(origin),
+        );
     }
     if !added.is_empty() {
         env.player.mod_db.add_list(added);

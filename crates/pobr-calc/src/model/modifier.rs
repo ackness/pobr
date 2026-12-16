@@ -694,6 +694,19 @@ impl Modifier {
         self
     }
 
+    /// Attaches an optional origin, rewriting `stat_id` and `mod_type` to match
+    /// this modifier so derived modifiers attribute to the emitted stat.
+    pub fn with_optional_origin(self, origin: Option<ModifierSource>) -> Self {
+        match origin {
+            Some(origin) => {
+                let stat = self.name.clone();
+                let mod_type = self.mod_type;
+                self.with_origin(origin.with_stat(stat).with_mod_type(mod_type))
+            }
+            None => self,
+        }
+    }
+
     pub fn with_flags(mut self, flags: ModFlags) -> Self {
         self.flags = flags;
         self

@@ -32,6 +32,7 @@ import { REALM_DEFAULT_LEAGUE, REALM_LEAGUES, TRADE_CURRENCIES, buildTradeUrl, g
 import { affixPool, basesForSlot, categoryAffixPool, categoryAffixTiers, categorySearchMods, loadTradeCatalog, optimizeTradeAffixes, referenceBase, jewelSearchType, type JewelSearchType, type TradeCatalog, type TradeAffixReference } from '../../lib/tradeOptimizer';
 import { Badge } from '../ui/badge';
 import { Toggle, ToggleGroup } from '../ui/toggle';
+import { maxAffixItemLevel } from '../../lib/affixTiers';
 import { planGemUpgrades } from '../../lib/tradeMarket';
 import { AppSelect } from '../shared/AppSelect';
 import { CopyButton } from '../shared/CopyButton';
@@ -316,8 +317,7 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
           } else {
             const base = baseOf(slot);
             if (!base) continue;
-            // PoB2 Item:Craft derives affix requirements as floor(mod.level * 0.8).
-            const itemLevel = Math.min(100, Math.ceil(((request.character?.level ?? 1) + 1) / 0.8) - 1);
+            const itemLevel = maxAffixItemLevel(request.character?.level ?? 1);
             next = { category: base.category, weights: await optimizeTradeAffixes({
               request, slot, base, pool: categoryAffixPool(catalog, base.category, itemLevel, request.character?.level, slot.startsWith('Jewel@') ? jewelSearchType(base) : undefined), itemLevel,
               searchMods: categorySearchMods(catalog, base.category, itemLevel, slot.startsWith('Jewel@') ? jewelSearchType(base) : undefined),

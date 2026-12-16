@@ -87,10 +87,6 @@ pub fn thorns_average_hit(db: &ModDb, cfg: &CalcConfig) -> Option<f64> {
     average.filter(|damage| damage.is_finite())
 }
 
-fn factor(db: &ModDb, cfg: &CalcConfig, names: &[&str]) -> f64 {
-    (1.0 + db.sum_by_name(ModType::Inc, cfg, names) / 100.0).max(0.0) * db.more_by_name(cfg, names)
-}
-
 fn player_broke_armour(env: &Env) -> bool {
     env.cfg.mode_effective
         && env.cfg.condition("EnemyArmourFullyBroken")
@@ -110,13 +106,11 @@ fn apply_enemy_maim_from(env: &mut Env, flag_name: &str) {
             .any(|modifier| modifier.source.as_deref() == Some("Maim"))
     {
         let origin = player.flag_source(cfg, flag_name).cloned();
-        let maim = Modifier::number("Evasion", ModType::Inc, -15.0).with_source("Maim");
-        env.enemy.mod_db.add_mod(match origin {
-            Some(origin) => {
-                maim.with_origin(origin.with_stat("Evasion").with_mod_type(ModType::Inc))
-            }
-            None => maim,
-        });
+        env.enemy.mod_db.add_mod(
+            Modifier::number("Evasion", ModType::Inc, -15.0)
+                .with_source("Maim")
+                .with_optional_origin(origin),
+        );
         env.cfg.set_pass_condition(PassCondition::EnemyMaimed, true);
     }
 }
@@ -192,16 +186,11 @@ pub(super) fn apply_covered_in_ash(env: &mut Env) {
             .flag_source(&env.cfg, "Condition:CoveredInAsh")
             .cloned()
     };
-    let debuff =
-        Modifier::number("SelfIgniteChance", ModType::Inc, 100.0).with_source("Covered in Ash");
-    env.enemy.mod_db.add_mod(match origin {
-        Some(origin) => debuff.with_origin(
-            origin
-                .with_stat("SelfIgniteChance")
-                .with_mod_type(ModType::Inc),
-        ),
-        None => debuff,
-    });
+    env.enemy.mod_db.add_mod(
+        Modifier::number("SelfIgniteChance", ModType::Inc, 100.0)
+            .with_source("Covered in Ash")
+            .with_optional_origin(origin),
+    );
 }
 
 /// Target: Maligaro's Workshop (`your_impale_explosions_apply_paralysis`).
@@ -230,16 +219,11 @@ pub(super) fn apply_neurotoxin(env: &mut Env) {
         .any(|modifier| modifier.source.as_deref() == Some("Neurotoxin"))
     {
         let chaos_taken = cfg.constants.game().paralysis_chaos_damage_taken_pct;
-        let debuff = Modifier::number("ChaosDamageTaken", ModType::Inc, chaos_taken)
-            .with_source("Neurotoxin");
-        env.enemy.mod_db.add_mod(match origin.clone() {
-            Some(origin) => debuff.with_origin(
-                origin
-                    .with_stat("ChaosDamageTaken")
-                    .with_mod_type(ModType::Inc),
-            ),
-            None => debuff,
-        });
+        env.enemy.mod_db.add_mod(
+            Modifier::number("ChaosDamageTaken", ModType::Inc, chaos_taken)
+                .with_source("Neurotoxin")
+                .with_optional_origin(origin.clone()),
+        );
     }
     if !env
         .enemy
@@ -247,15 +231,11 @@ pub(super) fn apply_neurotoxin(env: &mut Env) {
         .named("Condition:Immobilised")
         .any(|modifier| modifier.source.as_deref() == Some("Neurotoxin"))
     {
-        let immobilised = Modifier::flag("Condition:Immobilised").with_source("Neurotoxin");
-        env.enemy.mod_db.add_mod(match origin {
-            Some(origin) => immobilised.with_origin(
-                origin
-                    .with_stat("Condition:Immobilised")
-                    .with_mod_type(ModType::Flag),
-            ),
-            None => immobilised,
-        });
+        env.enemy.mod_db.add_mod(
+            Modifier::flag("Condition:Immobilised")
+                .with_source("Neurotoxin")
+                .with_optional_origin(origin),
+        );
     }
     env.cfg.conditions.insert("EnemyImmobilised".into(), true);
 }
@@ -337,7 +317,10 @@ pub(super) fn apply_abyssal_wasting(env: &mut Env) {
     env.cfg
         .set_pass_condition(PassCondition::EnemyAbyssalWasted, true);
 
-    let effect = factor(&env.player.mod_db, &env.cfg, &["AbyssalWastingEffect"]);
+    let effect = env
+        .player
+        .mod_db
+        .factor_by_name(&env.cfg, &["AbyssalWastingEffect"]);
     for (player_stat, enemy_stat, id) in [
         (
             "AbyssalWastingFireResistance",
@@ -501,7 +484,7 @@ fn enemy_recovery(env: &Env, effects: &mut CombatEffects) {
     effects.enemy_life_regeneration_blocked =
         player_broke_armour(env) && player.flag(cfg, "DisableEnemyRegenerationOnFullArmourBreak");
     let wasting = if effects.abyssal_wasting_active {
-        50.0 * factor(player, cfg, &["AbyssalWastingEffect"])
+        50.0 * player.factor_by_name(cfg, &["AbyssalWastingEffect"])
     } else {
         0.0
     };
@@ -532,8 +515,10 @@ fn secondary_targets(env: &Env, effects: &mut CombatEffects) {
     // selected enemy profile for each of those enemies.
     if db.flag(cfg, "StrikeHasMeleeSplash") && out.hit_speed > 0.0 {
         effects.splash_targets = nearby;
-        effects.splash_secondary_dps =
-            out.average_damage * out.hit_speed * nearby * factor(db, cfg, &["MeleeSplashDamage"]);
+        effects.splash_secondary_dps = out.average_damage
+            * out.hit_speed
+            * nearby
+            * db.factor_by_name(cfg, &["MeleeSplashDamage"]);
     }
     // Veilpiercer's transfer_hexes_to_X_nearby_enemies_on_kill transfers
     // the player's active Hexes, excluding Marks and curses from allies.
@@ -574,8 +559,7 @@ fn secondary_targets(env: &Env, effects: &mut CombatEffects) {
         let weapon_rate = if db.has_name("WeaponIgniteSpreadDelay")
             && db.flag(&hand_cfg, "IgniteFasterAffectsSpread")
         {
-            factor(
-                db,
+            db.factor_by_name(
                 &super::ailment::ailment_scoped_cfg(&hand_cfg, AilmentType::Ignite),
                 &["IgniteFaster"],
             )
@@ -648,16 +632,14 @@ fn killing_blow(env: &Env, effects: &mut CombatEffects) {
         && !db.flag(cfg, "CannotLeechLife")
         && !enemy.flag(cfg, "CannotLeechLifeFromSelf")
     {
-        let amount = blood_loss
-            * (share / 100.0)
-            * super::survivability::leech_modifier_factor(db, cfg, "LifeLeechAmount");
+        let amount = blood_loss * (share / 100.0) * db.factor_by_name(cfg, &["LifeLeechAmount"]);
         let instant_fraction = if db.flag(cfg, "InstantLifeLeech") {
             1.0
         } else {
             (db.sum_by_name(ModType::Base, cfg, &["InstantLifeLeech"]) / 100.0).clamp(0.0, 1.0)
         };
-        let recovery = super::survivability::leech_modifier_factor(db, cfg, "LifeRecoveryRate");
-        let speed = super::survivability::leech_modifier_factor(db, cfg, "LifeLeechRate");
+        let recovery = db.factor_by_name(cfg, &["LifeRecoveryRate"]);
+        let speed = db.factor_by_name(cfg, &["LifeLeechRate"]);
         let cap = super::survivability::leech_cap_terms(
             db,
             cfg,
@@ -792,9 +774,9 @@ pub(super) fn calculate(env: &mut Env) {
         // (`CompanionOnlyReviveSpeed`) applies only when every active minion is a Companion.
         let all_companions = env.minions.iter().all(|minion| minion.is_companion);
         let speed = if all_companions {
-            factor(db, cfg, &["MinionRevivalSpeed", "CompanionOnlyReviveSpeed"])
+            db.factor_by_name(cfg, &["MinionRevivalSpeed", "CompanionOnlyReviveSpeed"])
         } else {
-            factor(db, cfg, &["MinionRevivalSpeed"])
+            db.factor_by_name(cfg, &["MinionRevivalSpeed"])
         };
         if speed > 0.0 {
             effects.companion_revive_time = 15.0 / speed;
@@ -811,7 +793,7 @@ pub(super) fn calculate(env: &mut Env) {
         // `KeywordPopups.RevivingMinions` states 8 seconds while external 1.0.0
         // patch notes state 7.5 seconds), so report the deterministic revival
         // speed modifier (%) instead of hardcoding a base timer.
-        let speed = factor(db, cfg, &["MinionRevivalSpeed"]);
+        let speed = db.factor_by_name(cfg, &["MinionRevivalSpeed"]);
         effects.minion_revival_speed_modifier = super::round((speed - 1.0) * 100.0);
     }
     let offering = db.sum_by_name(ModType::Base, cfg, &["OfferingBaseLife"]);

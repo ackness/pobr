@@ -387,23 +387,6 @@ pub(super) fn calculate(env: &mut Env) {
     };
 }
 
-pub(super) fn apply_ally_rage_regen(env: &Env, recipient: &mut ModDb) {
-    let grants = env
-        .player
-        .mod_db
-        .evaluate_by_name(&env.cfg, "AllyRageRegen")
-        .into_iter()
-        .filter(|row| row.active && row.modifier.mod_type == ModType::Base)
-        .filter_map(|row| {
-            let mut grant = row.modifier.clone();
-            grant.name = "RageRegen".into();
-            grant.value = crate::ModValue::Number(row.value?);
-            grant.tags.clear();
-            Some(grant)
-        });
-    recipient.add_list(grants);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

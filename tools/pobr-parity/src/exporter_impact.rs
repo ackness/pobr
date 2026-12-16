@@ -23,6 +23,21 @@ pub struct ExporterRuleImpact {
     pub changed_rows: usize,
 }
 
+/// Whether a comparable stat changed at numerical tolerance.
+///
+/// Equal values (including matching infinities and `-0.0 == 0.0`) are unchanged;
+/// any non-finite mismatch (including `NaN` vs anything or `Infinity` vs finite)
+/// counts as a change.
+fn value_changed(after: f64, base: f64) -> bool {
+    if after == base {
+        return false;
+    }
+    if !after.is_finite() || !base.is_finite() {
+        return true;
+    }
+    (after - base).abs() > 1e-8 * base.abs().max(1.0)
+}
+
 /// Computes isolated per-rule impacts on the reference model basis.
 ///
 /// - `full_rules_session` must have been calculated with `parity.full_data()`
@@ -58,9 +73,7 @@ pub fn exporter_rule_impacts(
                         base_rows
                             .iter()
                             .find(|base| base.id == row.id)
-                            .is_some_and(|base| {
-                                (row.pobr - base.pobr).abs() > 1e-8 * base.pobr.abs().max(1.0)
-                            })
+                            .is_some_and(|base| value_changed(row.pobr, base.pobr))
                     })
                     .count()
             } else {
@@ -74,4 +87,35 @@ pub fn exporter_rule_impacts(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::value_changed;
+
+    #[test]
+    fn value_changed_handles_finite_and_non_finite_values() {
+        // Equal values (including signed zero and matching infinities) are unchanged.
+        assert!(!value_changed(100.0, 100.0));
+        assert!(!value_changed(-0.0, 0.0));
+        assert!(!value_changed(f64::INFINITY, f64::INFINITY));
+        assert!(!value_changed(f64::NEG_INFINITY, f64::NEG_INFINITY));
+
+        // Finite numerical tolerance (relative above 1.0, absolute below 1.0).
+        assert!(!value_changed(100.0 + 1e-9, 100.0));
+        assert!(value_changed(100.0 + 1e-5, 100.0));
+        assert!(!value_changed(1e-9, 0.0));
+        assert!(value_changed(1e-7, 0.0));
+
+        // Non-finite transitions must never be dropped as unchanged.
+        assert!(value_changed(100.0, f64::INFINITY));
+        assert!(value_changed(f64::INFINITY, 100.0));
+        assert!(value_changed(0.0, f64::NEG_INFINITY));
+        assert!(value_changed(f64::INFINITY, f64::NEG_INFINITY));
+        assert!(value_changed(f64::NEG_INFINITY, f64::INFINITY));
+        assert!(value_changed(f64::NAN, 100.0));
+        assert!(value_changed(100.0, f64::NAN));
+        assert!(value_changed(f64::NAN, f64::INFINITY));
+        assert!(value_changed(f64::NAN, f64::NAN));
+    }
 }

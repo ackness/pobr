@@ -99,26 +99,6 @@ export async function compareBuilds(a: CalculateBuildRequest, b: CalculateBuildR
   return { before, after, stats: compareStats(comparisonStats(before), comparisonStats(after)) };
 }
 
-/** Ordered line multiset: repeated modifiers retain their counts and raw text. */
-export function diffText(a = '', b = '') {
-  const linesA = a ? a.split(/\r?\n/) : [], linesB = b ? b.split(/\r?\n/) : [];
-  const remaining = new Map<string, number>();
-  for (const line of linesB) remaining.set(line, (remaining.get(line) ?? 0) + 1);
-  const before = linesA.map(text => {
-    const common = (remaining.get(text) ?? 0) > 0;
-    if (common) remaining.set(text, remaining.get(text)! - 1);
-    return { text, changed: !common };
-  });
-  const matched = new Map<string, number>();
-  for (const line of before.filter(line => !line.changed)) matched.set(line.text, (matched.get(line.text) ?? 0) + 1);
-  const after = linesB.map(text => {
-    const common = (matched.get(text) ?? 0) > 0;
-    if (common) matched.set(text, matched.get(text)! - 1);
-    return { text, changed: !common };
-  });
-  return { before, after };
-}
-
 export type ItemSection = 'items' | 'flasks' | 'limbs';
 export type CopySection = { kind: 'item'; section: ItemSection; slot: string }
   | { kind: 'weapon'; set: WeaponSetNumber; slot: string }

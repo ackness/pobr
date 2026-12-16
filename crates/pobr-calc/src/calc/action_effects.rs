@@ -84,7 +84,6 @@ pub(super) fn calculate(env: &mut Env) {
     let base = |name| db.sum_by_name(ModType::Base, cfg, &[name]).max(0.0);
     let chance = |name| base(name).min(100.0);
     let inc = |name| db.sum_by_name(ModType::Inc, cfg, &[name]);
-    let factor = |name| ((1.0 + inc(name) / 100.0) * db.more_by_name(cfg, &[name])).max(0.0);
     let can_recover_life =
         !db.flag(cfg, "CannotGainLife") && !db.flag(cfg, "CannotRecoverLifeOutsideLeech");
     let life = if can_recover_life { out.life } else { 0.0 };
@@ -162,7 +161,7 @@ pub(super) fn calculate(env: &mut Env) {
     let after_life_flask = base("GloryPerSecondAfterLifeFlask");
     let periodic_glory = base("GloryPerTwoSeconds");
     if glory > 0.0 {
-        let generation = factor("GloryGeneration");
+        let generation = db.factor_by_name(cfg, &["GloryGeneration"]);
         effects.glory_generation_modifier = super::round((generation - 1.0) * 100.0);
         // skill_glory_gain_per_2_seconds is a fixed interval for Glory skills.
         effects.glory_per_two_seconds = super::round(periodic_glory * generation);
