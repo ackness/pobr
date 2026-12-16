@@ -299,8 +299,7 @@ CLI `--lang` 的 JSON 报告在有补译时多一个 `origins` 映射（显示�
 
 珠宝授权与确定性变换共用后端 `tree_effects`。
 天赋树的插槽编辑器可从画布或已分配孔列表打开。传奇目录和制作器在这里仅提供珠宝，按孔填写草稿；应用时经现有珠宝替换流程重算。普通半径珠宝也显示已解析的作用圆，环带与远端核心使用后端返回的内外边界及中心。
-`overlay/passive_jewels.json` 的职业起点、环选择、征服者和替换 stat 来自 `rules/engine/overlay/passive_jewels.json` 提供的
-PoB2 兼容数据。仅靠范围可分配的点不能延长路线，直到连到职业根。
+`overlay/passive_jewels.json` 的职业起点、环选择、征服者和替换 stat 由 `tools/pobr-pack` 直接从目标客户端天赋与永恒珠宝表及 CSD 投影生成（仅在 `rules/policies/passive-jewels.json` 保留活跃族映射与旧环别名）。仅靠范围可分配的点不能延长路线，直到连到职业根。
 未选择结果的永恒珠宝显著天赋保留诊断并保护自动退点；天赋页侧栏按插槽列出半径内被征服的显著天赋（已分配或当前选中的直接展示，其余折叠在未分配区）及同族候选，选择写入 `BuildState.jewels[].timeless_choices` 并在本地存档、阶段拷贝与 PoB 分享码（`<Socket pobrTimeless="…"/>`）往返保留，更换该插槽珠宝文本时自动清空旧选择。计算先筛选物品变体／版本，再解析范围值，编辑导出仍用原文。
 支持范围见[珠宝搜索](jewel-search.md)。
 
