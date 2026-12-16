@@ -1001,6 +1001,9 @@ Implicits: 1
             "AbyssalWastingLightningResistance" => {
                 "Abyssal Wasting also applies -15% to Lightning Resistance"
             }
+            "AbyssalWastingExplodeChance" => {
+                "Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage"
+            }
             "AbyssalWastingPreventsCrits" => {
                 "Abyssal Wasting you inflict also prevents targets from dealing Critical Hits"
             }

@@ -340,7 +340,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "ShadeLife" => &["ShadeLifeBase", "ShadeLife"],
         "ShadeLimit" => &["AdditionalShadeLimit"],
         "ShadeDuration" => &["ShadeDuration"],
-        "ExplodeChance" => &["EnemyExplodeChance"],
+        "ExplodeChance" => &[
+            "EnemyExplodeChance",
+            "AbyssalWastingExplodeChance",
+            "AbyssalWastingEffect",
+        ],
         "QuantityMultiplier" => &["QuantityMultiplier"],
         "PierceCount" => &[
             "PierceCount",
@@ -740,6 +744,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "AbyssalWastingFireResistance",
             "AbyssalWastingColdResistance",
             "AbyssalWastingLightningResistance",
+            "AbyssalWastingExplodeChance",
             "AbyssalWastingPreventsCrits",
             "AbyssalWastingHinders",
             "AbyssalWastingBlinds",

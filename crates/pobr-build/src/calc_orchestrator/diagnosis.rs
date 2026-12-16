@@ -697,6 +697,13 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
         },
     ),
     (
+        "AbyssalWastingExplodeChance",
+        ReadGate {
+            state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),
+            config_option: Some(Cow::Borrowed("timeSinceAbyssalWasting")),
+        },
+    ),
+    (
         "AbyssalWastingPreventsCrits",
         ReadGate {
             state: Cow::Borrowed("Abyssal Wasting is active on the enemy in effective mode"),

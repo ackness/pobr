@@ -148,6 +148,7 @@
           "AbyssalWastingFireResistance",
           "AbyssalWastingColdResistance",
           "AbyssalWastingLightningResistance",
+          "AbyssalWastingExplodeChance",
           "AbyssalWastingPreventsCrits",
           "AbyssalWastingHinders",
           "AbyssalWastingBlinds",

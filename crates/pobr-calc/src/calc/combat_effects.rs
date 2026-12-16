@@ -335,17 +335,17 @@ pub(super) fn apply_abyssal_wasting(env: &mut Env) {
     for (player_stat, enemy_stat, id) in [
         (
             "AbyssalWastingFireResistance",
-            "FireResistance",
+            "FireResist",
             "abyssal_wasting.fire_res",
         ),
         (
             "AbyssalWastingColdResistance",
-            "ColdResistance",
+            "ColdResist",
             "abyssal_wasting.cold_res",
         ),
         (
             "AbyssalWastingLightningResistance",
-            "LightningResistance",
+            "LightningResist",
             "abyssal_wasting.lightning_res",
         ),
     ] {
@@ -360,6 +360,23 @@ pub(super) fn apply_abyssal_wasting(env: &mut Env) {
                     .with_origin(ModifierSource::new(SourceId::new(SourceKind::Buff, id))),
             );
         }
+    }
+
+    // `BuffDefinitions.abyssal_wasting`: `chance_%_to_explode_from_abyssal_wasting_on_death_for_10%_of_maximum_life`
+    // is a scalable stat on the buff (`Stats.IsScalable = true`), so it scales with `AbyssalWastingEffect`.
+    let explode_base =
+        env.player
+            .mod_db
+            .sum_by_name(ModType::Base, &env.cfg, &["AbyssalWastingExplodeChance"]);
+    if explode_base != 0.0 {
+        env.player.mod_db.replace_mod(
+            Modifier::number("EnemyExplodeChance", ModType::Base, explode_base * effect)
+                .with_source("Abyssal Wasting")
+                .with_origin(ModifierSource::new(SourceId::new(
+                    SourceKind::Buff,
+                    "abyssal_wasting.explode",
+                ))),
+        );
     }
 
     if env
@@ -394,6 +411,9 @@ pub(super) fn apply_abyssal_wasting(env: &mut Env) {
             "abyssal_wasting.debilitated",
         ),
     ] {
+        if flag_name == "AbyssalWastingBlinds" && env.player.mod_db.flag(&env.cfg, "CannotBlind") {
+            continue;
+        }
         if env.player.mod_db.flag(&env.cfg, flag_name) {
             env.enemy.mod_db.replace_mod(
                 Modifier::flag(enemy_cond)
@@ -908,6 +928,85 @@ mod tests {
                 .mod_db
                 .sum_by_name(ModType::Base, &env.cfg, &["WarcryPower"]),
             40.0
+        );
+    }
+
+    #[test]
+    fn apply_abyssal_wasting_writes_short_enemy_resist_scales_explode_and_respects_cannot_blind() {
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.cfg.mode_effective = true;
+        env.enemy.mod_db.add_mod(Modifier::flag("AbyssalWasted"));
+        env.enemy.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingTime",
+            ModType::Override,
+            2.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingFireResistance",
+            ModType::Base,
+            -15.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingColdResistance",
+            ModType::Base,
+            -10.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingLightningResistance",
+            ModType::Base,
+            -12.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingExplodeChance",
+            ModType::Base,
+            10.0,
+        ));
+        env.player.mod_db.add_mod(Modifier::number(
+            "AbyssalWastingEffect",
+            ModType::Inc,
+            100.0,
+        ));
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("AbyssalWastingBlinds"));
+        env.player.mod_db.add_mod(Modifier::flag("CannotBlind"));
+
+        apply_abyssal_wasting(&mut env);
+        apply_abyssal_wasting(&mut env);
+
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["FireResist"]),
+            -30.0
+        );
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["ColdResist"]),
+            -20.0
+        );
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["LightningResist"]),
+            -24.0
+        );
+        assert_eq!(
+            env.enemy
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["FireResistance"]),
+            0.0
+        );
+        assert_eq!(
+            env.player
+                .mod_db
+                .sum_by_name(ModType::Base, &env.cfg, &["EnemyExplodeChance"]),
+            20.0
+        );
+        assert!(
+            !env.enemy.mod_db.flag(&env.cfg, "Condition:Blinded"),
+            "CannotBlind on player must prevent AbyssalWastingBlinds from blinding the enemy"
         );
     }
 }

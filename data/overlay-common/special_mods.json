@@ -6368,22 +6368,16 @@
       "pattern": "^abyssal wasting you inflict also gives targets (\\d+(?:\\.\\d+)?)% chance to explode on death, dealing a tenth of their life as physical damage$",
       "mods": [
         {
-          "name": "EnemyExplodeChance",
+          "name": "AbyssalWastingExplodeChance",
           "type": "BASE",
-          "value": "$1",
-          "tags": [
-            {
-              "type": "Condition",
-              "var": "EnemyAbyssalWasted"
-            }
-          ]
+          "value": "$1"
         }
       ],
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "Grip of Kulemak, BuffDefinitions.abyssal_wasting: enemies_dying_while_afflicted_by_abyssal_wasting_have_x%_chance_to_explode_on_death_for_10%_of_maximum_life",
-      "source_note": "Matches explosive_impact_burning_kill: adds EnemyExplodeChance BASE while Abyssal Wasting is active on the target.",
+      "source_note": "Applied as EnemyExplodeChance BASE scaled by AbyssalWastingEffect while Abyssal Wasting is active in effective mode (calc::combat_effects::apply_abyssal_wasting; Stats.IsScalable = true on BuffDefinitions.abyssal_wasting).",
       "examples": [
         "Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage"
       ]

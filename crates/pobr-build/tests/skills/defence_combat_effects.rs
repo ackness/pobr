@@ -635,6 +635,49 @@ Implicits: 0
         10.0,
         "Abyssal Wasting explode chance",
     );
+    let with_scaled_explode = run_xml(
+        &xml(riders_cfg),
+        true,
+        &[
+            "Inflict Abyssal Wasting on Hit",
+            "Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage",
+            "100% increased Magnitude of Abyssal Wasting you inflict",
+        ],
+    );
+    close(
+        display_value(with_scaled_explode.output(), "ExplodeChance"),
+        20.0,
+        "100% increased Abyssal Wasting Magnitude should double explode chance",
+    );
+    let with_expired_explode = run_xml(
+        &xml(expired_cfg),
+        true,
+        &[
+            "Inflict Abyssal Wasting on Hit",
+            "Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage",
+        ],
+    );
+    close(
+        display_value(with_expired_explode.output(), "ExplodeChance"),
+        0.0,
+        "expired Abyssal Wasting must not grant explode chance",
+    );
+    let mut ignite_trace = pobr_calc::TraceGraph::new();
+    let (_, ignite_node) = pobr_calc::calc::ailment::ignite_traced(
+        &pobr_calc::calc::ailment::AilmentSource::new(1000.0, 1.0, 0.0, false),
+        &res_only.env().player.mod_db,
+        &res_only.env().enemy.mod_db,
+        &res_only.env().cfg,
+        1000.0,
+        &mut ignite_trace,
+    );
+    assert!(
+        ignite_trace
+            .source_ancestors(ignite_node)
+            .iter()
+            .any(|src| src.id == "abyssal_wasting.fire_res"),
+        "Abyssal Wasting FireResist reduction should feed into Ignite AilmentEffMult trace"
+    );
     assert!(
         with_riders.output().hit_speed > base_riders.output().hit_speed,
         "Onslaught on kill while Abyssal Wasting is active should raise cast speed: {} vs {}",
