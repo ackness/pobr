@@ -122,7 +122,7 @@ pub(super) fn convert_with_prepared(
             .as_array_mut()
             .ok_or("minions must be an array")?,
     );
-    let mut kept_entries = Vec::with_capacity(raw_entries.len());
+    let mut kept_entries = Vec::with_capacity(raw_entries.len() + policy.curated_additions.len());
     let mut ids = BTreeSet::new();
     let mut aliases: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut records = Vec::new();
@@ -134,7 +134,7 @@ pub(super) fn convert_with_prepared(
         if entry.id.is_empty() {
             return Err("empty catalog Id".into());
         }
-        if !ids.insert(&entry.id) {
+        if !ids.insert(entry.id.clone()) {
             return Err(format!("duplicate catalog Id {}", entry.id));
         }
         let raw = &legacy.document["minions"][source_row];
@@ -225,6 +225,102 @@ pub(super) fn convert_with_prepared(
             "retained_fields":retained,"skill_list_present":raw.get("skill_list").is_some(),"skill_occurrences":skills,
             "source_entry_sha256":sha256_hex(&reader::json_bytes(raw)?),"output_entry_sha256":sha256_hex(&reader::json_bytes(&output)?)}));
         kept_entries.push(output);
+    }
+    for (policy_row, addition) in policy.curated_additions.iter().enumerate() {
+        if !ids.insert(addition.id.clone()) {
+            return Err(format!("duplicate curated catalog Id {}", addition.id));
+        }
+        let variety_id = addition.monster_variety_id.as_str();
+        let Some(&variety_row) = identities["MonsterVarieties"].get(variety_id) else {
+            coverage.decide(
+                Issue::new(
+                    "missing-curated-target-variety",
+                    &addition.id,
+                    Action::Quarantined,
+                    format!(
+                        "curated catalog {}: missing target variety {variety_id}",
+                        addition.id
+                    ),
+                )
+                .observed("variety_id", json!(variety_id)),
+            )?;
+            continue;
+        };
+        let mut projected = projection::project(&tables, variety_row).map_err(|e| {
+            format!(
+                "curated catalog {} / MonsterVarieties/{variety_row}: {e}",
+                addition.id
+            )
+        })?;
+        if let (Some(extra), Some(prepared_policy)) = (extra, &policy.prepared_fields) {
+            let prepared = prepared::project(input, &tables, extra, variety_row, prepared_policy)?;
+            projected.values.extend(prepared.values);
+            projected.receipt["prepared_fields"] = prepared.receipt;
+        }
+        let skills = if target_skills {
+            let (ids, occurrences) = projection::skills(input, &tables, variety_row)?;
+            projected.values.insert("skill_list".into(), json!(ids));
+            projected.receipt["target_skill_references"] =
+                tables.row("MonsterVarieties", variety_row)?["GrantedEffects"].clone();
+            target_skill_occurrences += occurrences.len();
+            occurrences
+        } else {
+            Vec::new()
+        };
+        let mut object = serde_json::Map::new();
+        object.insert("id".into(), json!(addition.id));
+        if catalog == Catalog::Minions {
+            object.insert("monster_variety_id".into(), json!(variety_id));
+        }
+        object.insert("accuracy".into(), json!(addition.accuracy));
+        if let Some(limit) = &addition.limit {
+            object.insert("limit".into(), json!(limit));
+        }
+        if !addition.mod_list.is_empty() {
+            object.insert(
+                "mod_list".into(),
+                serde_json::to_value(&addition.mod_list)
+                    .map_err(|e| format!("curated catalog {} mod_list: {e}", addition.id))?,
+            );
+        }
+        let field_records: Vec<_> = owned_fields
+            .iter()
+            .map(|&field| {
+                let value = projected.values.get(field);
+                json!({
+                    "field": field,
+                    "present": value.is_some(),
+                    "output": value,
+                    "omission": if value.is_none() {
+                        Some("source absent, zero optional scaling or declared non-weapon class; see field-specific source evidence")
+                    } else {
+                        None
+                    },
+                })
+            })
+            .collect();
+        projected_fields += projected.values.len();
+        object.extend(projected.values);
+        let output = Value::Object(object);
+        aliases
+            .entry(variety_id.into())
+            .or_default()
+            .push(json!({"policy_row": policy_row, "id": addition.id, "origin": "policy-curated-addition"}));
+        records.push(json!({
+            "origin": "policy-curated-addition",
+            "policy_row": policy_row,
+            "id": addition.id,
+            "variety_id": variety_id,
+            "alias": addition.id != variety_id,
+            "projection": projected.receipt,
+            "owned_fields": field_records,
+            "skill_occurrences": skills,
+            "output_entry_sha256": sha256_hex(&reader::json_bytes(&output)?),
+        }));
+        kept_entries.push(output);
+    }
+    if !policy.curated_additions.is_empty() {
+        kept_entries.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
     }
     document["minions"] = Value::Array(kept_entries);
     let legacy_identity = json!({"file":"legacy-actors.json","bytes":legacy.bytes.len(),"sha256":sha256_hex(&legacy.bytes),

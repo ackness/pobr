@@ -719,9 +719,11 @@ fn packleader_scales_only_pack_companions_without_changing_their_count() {
 }
 
 #[test]
-fn packleader_diagnoses_werewolf_pack_without_a_linked_combat_actor() {
+fn packleader_scales_werewolf_pack_combat_actor() {
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
     let data = load_data();
-    let build = pobr_build::parse_build(
+    let mut build = pobr_build::parse_build(
         r#"<PathOfBuilding2><Build level="90" className="Druid" mainSocketGroup="1"/>
 <Skills><Skill><Gem skillId="FireballPlayer" level="20"/></Skill>
 <Skill><Gem skillId="WerewolfPackPlayer" level="20" skillMinion="Metadata/Monsters/Werewolves/WerewolfPack1"/></Skill></Skills>
@@ -733,10 +735,26 @@ fn packleader_diagnoses_werewolf_pack_without_a_linked_combat_actor() {
         size.all()
             .any(|stat| stat.stat == "skill_werewolf_pack_size" && stat.value == 4.0)
     );
+    build.config.raw_inputs.values.insert(
+        "multiplierPackleaderMeleeAttacks".into(),
+        ConfigInputValue::Number(2.0),
+    );
+    let bare = calculate_with_data(&build, data, &default_opts()).unwrap();
     let mut options = default_opts();
     options.extra_modifier_texts.push("Packleader".into());
     let result = pobr_build::diagnose(&build, data, &options).unwrap();
-    assert!(result.session.output().minions.is_empty());
+    assert_eq!(result.session.output().minions.len(), 1);
+    let wolf = &result.session.output().minions[0];
+    assert_eq!(wolf.minion_id, "WerewolfMinion");
+    assert_eq!(wolf.summoned_by, "WerewolfPackPlayer");
+    assert!(wolf.life > 0.0, "WerewolfMinion life should be positive");
+    assert!(wolf.dps > 0.0, "WerewolfMinion DPS should be positive");
+    assert!(
+        (wolf.dps / bare.minions[0].dps - 1.12).abs() < 1e-6,
+        "Packleader with 2 melee attacks should scale WerewolfMinion by 12%: {} vs {}",
+        wolf.dps,
+        bare.minions[0].dps
+    );
     assert_eq!(result.session.base_sum("Multiplier:SummonedMinion"), 4.0);
     assert_eq!(
         result.session.base_sum("Multiplier:MinionPresenceCount"),
@@ -747,15 +765,13 @@ fn packleader_diagnoses_werewolf_pack_without_a_linked_combat_actor() {
         stat.stat == "can_have_unlimited_pack_companions" && stat.owner == "Packleader"
     }));
     assert_eq!(result.session.output().active_minion_limit, 0.0);
-    assert!(result.unmapped_stats.iter().any(|stat| {
-        stat.owner == "skill.WerewolfPackPlayer"
-            && stat.stat == "skill_werewolf_pack_size"
-            && stat.reason.contains("no linked minion combat data")
+    assert!(!result.unmapped_stats.iter().any(|stat| {
+        stat.owner == "skill.WerewolfPackPlayer" && stat.stat == "skill_werewolf_pack_size"
     }));
 }
 
 #[test]
-fn werewolf_grant_counts_one_pack_without_fabricating_a_combat_actor() {
+fn werewolf_grant_spawns_combat_actor_and_deduplicates_duplicate_packs() {
     // Alpha's Howl grants Werewolf Pack. GrantedEffectStatSets gives
     // skill_werewolf_pack_size = 3 at level 14 and 4 at 15 and 18.
     let data = load_data();
@@ -781,7 +797,10 @@ Packleader
         );
         assert_eq!(d.session.output().active_minion_limit, size);
         assert_eq!(d.session.base_sum("Multiplier:SummonedMinion"), size);
-        assert!(d.session.output().minions.is_empty());
+        assert_eq!(d.session.output().minions.len(), 1);
+        let wolf = &d.session.output().minions[0];
+        assert_eq!(wolf.minion_id, "WerewolfMinion");
+        assert!(wolf.life > 0.0 && wolf.dps > 0.0);
         let usage = pobr_build::usage::line_usage(&d, &build, data);
         assert!(
             usage
@@ -803,8 +822,131 @@ Packleader
     assert_eq!(s.output().active_minion_limit, 5.0);
     assert_eq!(s.base_sum("Multiplier:SummonedMinion"), 5.0 + 6.0);
     assert_eq!(s.base_sum("DifferentCompanions"), 2.0);
-    assert_eq!(s.output().minions.len(), 1);
-    assert_eq!(s.output().minions[0].minion_id, "WolfMinion");
+    assert!(
+        s.output()
+            .minions
+            .iter()
+            .any(|m| m.minion_id == "WerewolfMinion" && m.dps > 0.0)
+    );
+    assert!(
+        s.output()
+            .minions
+            .iter()
+            .any(|m| m.minion_id == "WolfMinion" && m.dps > 0.0)
+    );
+}
+
+#[test]
+fn poe2_1_0_new_minions_spawn_with_facts_stats_and_limits() {
+    let data = load_data();
+
+    // Skittering Stone II spawns from Shield Wall with limit 12 and scales with Strength,
+    // and does NOT spawn when linked to an incompatible skill.
+    let skitter_host = Build::new().add_socket_group(
+        SocketGroup::new()
+            .with_gem_skill("ShieldWallPlayer", 19)
+            .with_gem_skill("SupportSkitteringStonePlayerTwo", 1),
+    );
+    let base_stone =
+        pobr_build::calculate_with_data_session(&skitter_host, data, &default_opts()).unwrap();
+    assert_eq!(base_stone.output().minions.len(), 1);
+    assert_eq!(base_stone.output().minions[0].minion_id, "SkitteringStone");
+    assert_eq!(
+        base_stone.output().minions[0].summoned_by,
+        "TriggeredSkitteringStonePlayerTwo"
+    );
+    assert_eq!(base_stone.base_sum("Multiplier:SummonedMinion"), 12.0);
+    assert!(base_stone.output().minions[0].life > 0.0);
+    assert!(base_stone.output().minions[0].dps > 0.0);
+
+    let mut strong_opts = default_opts();
+    strong_opts
+        .extra_modifier_texts
+        .push("+100 to Strength".into());
+    let strong_stone =
+        pobr_build::calculate_with_data_session(&skitter_host, data, &strong_opts).unwrap();
+    assert!(
+        strong_stone.output().minions[0].dps > base_stone.output().minions[0].dps,
+        "Skittering Stone should scale with player Strength"
+    );
+
+    let incompatible = Build::new().add_socket_group(
+        SocketGroup::new()
+            .with_gem_skill("FireballPlayer", 19)
+            .with_gem_skill("SupportSkitteringStonePlayerTwo", 1),
+    );
+    let no_stone = calculate_with_data(&incompatible, data, &default_opts()).unwrap();
+    assert!(no_stone.minions.is_empty());
+
+    // Mist Raven is an undamageable Companion (counts as DifferentCompanions, life > 0, dps > 0).
+    let mist = Build::new()
+        .add_socket_group(SocketGroup::new().with_gem_skill("SummonMistRavenPlayer", 20));
+    let mist_session =
+        pobr_build::calculate_with_data_session(&mist, data, &default_opts()).unwrap();
+    assert_eq!(mist_session.output().minions.len(), 1);
+    assert_eq!(
+        mist_session.output().minions[0].minion_id,
+        "MistRavenCompanion"
+    );
+    assert_eq!(mist_session.base_sum("DifferentCompanions"), 1.0);
+    assert!(mist_session.output().minions[0].dps > 0.0);
+
+    // Beetle Swarm uses maximum_beetle_swarm_beetles_allowed (6 at lv1, 10 at lv20).
+    for (lv, expected) in [(1, 6.0), (20, 10.0)] {
+        let b = Build::new()
+            .add_socket_group(SocketGroup::new().with_gem_skill("BeetleSwarmPlayer", lv));
+        let s = pobr_build::calculate_with_data_session(&b, data, &default_opts()).unwrap();
+        assert_eq!(s.output().minions[0].minion_id, "BeetleSwarmMinion");
+        assert_eq!(s.output().active_minion_limit, expected);
+        assert!(s.output().minions[0].dps > 0.0);
+    }
+
+    // Lightless Stalker spawns LightlessStalker; selecting its secondary Foul Eye previews FoulEye (limit 12).
+    let stalker = Build::new()
+        .add_socket_group(SocketGroup::new().with_gem_skill("LightlessStalkerPlayer", 20));
+    let s1 = pobr_build::calculate_with_data_session(&stalker, data, &default_opts()).unwrap();
+    assert_eq!(s1.output().minions[0].minion_id, "LightlessStalker");
+    assert!(s1.output().minions[0].dps > 0.0);
+
+    let foul_eye = pobr_build::parse_build(
+        r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="2"><Gem skillId="LightlessStalkerPlayer" level="20"/></Skill></Skills>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let s2 = pobr_build::calculate_with_data_session(&foul_eye, data, &default_opts()).unwrap();
+    let eye = pobr_build::main_skill_minion(&foul_eye, data, s2.output()).expect("FoulEye minion");
+    assert_eq!(eye.minion_id, "FoulEye");
+    assert_eq!(s2.output().active_minion_limit, 12.0);
+    assert!(eye.dps > 0.0);
+
+    // Verisium Manifestation selecting Manifest Rune previews VerisiumManifestation (limit 10).
+    let verisium = pobr_build::parse_build(
+        r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="2"><Gem skillId="VerisiumManifestationPlayer" level="20"/></Skill></Skills>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let sv = pobr_build::calculate_with_data_session(&verisium, data, &default_opts()).unwrap();
+    let vm = pobr_build::main_skill_minion(&verisium, data, sv.output())
+        .expect("VerisiumManifestation minion");
+    assert_eq!(vm.minion_id, "VerisiumManifestation");
+    assert_eq!(sv.output().active_minion_limit, 10.0);
+    assert!(vm.dps > 0.0);
+
+    // Skyfall spawns VerisiumCometSpawn (limit 12) and Covenant of Ghorr spawns BloatflyMinion.
+    let skyfall =
+        Build::new().add_socket_group(SocketGroup::new().with_gem_skill("SkyfallPlayer", 20));
+    let ss = pobr_build::calculate_with_data_session(&skyfall, data, &default_opts()).unwrap();
+    assert_eq!(ss.output().minions[0].minion_id, "VerisiumCometSpawn");
+    assert_eq!(ss.output().active_minion_limit, 12.0);
+    assert!(ss.output().minions[0].dps > 0.0);
+
+    let ghorr = Build::new()
+        .add_socket_group(SocketGroup::new().with_gem_skill("CovenantOfGhorrPlayer", 20));
+    let sg = pobr_build::calculate_with_data_session(&ghorr, data, &default_opts()).unwrap();
+    assert_eq!(sg.output().minions[0].minion_id, "BloatflyMinion");
+    assert!(sg.output().minions[0].dps > 0.0);
 }
 
 /// Predator's Mark has Duration, Mark and `triggerable_in_any_set`, separate

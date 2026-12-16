@@ -1392,17 +1392,6 @@ pub fn diagnose(
                 .into(),
         });
     }
-    if skills
-        .iter()
-        .any(|skill| skill.skill_id == "WerewolfPackPlayer")
-        && data.effect_minion_list("WerewolfPackPlayer").is_empty()
-    {
-        unmapped_stats.push(UnmappedStat {
-            stat: "skill_werewolf_pack_size".into(),
-            owner: "skill.WerewolfPackPlayer".into(),
-            reason: "Werewolf Pack provides a count but has no linked minion combat data".into(),
-        });
-    }
     unmapped_stats.sort_by(|a, b| (&a.owner, &a.stat).cmp(&(&b.owner, &b.stat)));
     unmapped_stats.dedup();
     let mut unknown_stats: Vec<(String, String)> = context

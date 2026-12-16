@@ -271,13 +271,18 @@ pub fn spawn_minions(
         let selected = main_skill
             .filter(|(index, _)| *index == group_index)
             .map(|(_, effect)| effect);
-        // Selecting Pounce's summon effect previews its minion with
-        // the same gem and support provenance as the primary effect.
+        // Selecting a gem's secondary summoning effect (e.g. Pounce's summon
+        // wolf, Lightless Stalker's Foul Eye, Verisium Manifestation's
+        // Manifest Rune) previews its minion with the same gem and support
+        // provenance as the primary effect. Support-granted minions are
+        // wired via `support_summons` below.
         if let Some(effect) = selected
-            && effect.skill_id == "WolfPounceSummonWolfPlayer"
             && !data.effect_minion_list(effect.skill_id).is_empty()
             && let Some((_, gem)) = candidates.get(effect.gem_index)
             && gem.skill_id != effect.skill_id
+            && !data
+                .effect(&gem.skill_id)
+                .is_some_and(|gem_effect| gem_effect.is_support)
         {
             let mut summon = gem.clone();
             summon.skill_id = effect.skill_id.to_string();
@@ -410,7 +415,7 @@ pub fn spawn_minions(
                 continue;
             }
             let minion_ids = summoned_minions(data, &skill_id, chosen.as_deref());
-            if minion_ids.is_empty() && skill_id != "WerewolfPackPlayer" {
+            if minion_ids.is_empty() {
                 continue;
             }
             // Manifest Weapon: "Manifest a copy of your main hand Melee
@@ -496,39 +501,6 @@ pub fn spawn_minions(
                 session,
                 use_alt_quality,
             );
-            // GrantedEffectStatSets gives Werewolf Pack a size independently
-            // of its missing actor link. Count this one pack once, without
-            // substituting a Spectre for its Life, damage or death explosion.
-            if minion_ids.is_empty() {
-                if group.active_in_weapon_set
-                    && let Some(size) = own_count.filter(|&n| n > 0)
-                    && seen.insert(skill_id.clone())
-                {
-                    companion_kinds.insert(skill_id.clone());
-                    let origin = stat_origin(
-                        &skill_id,
-                        SourceKind::SkillGem,
-                        "skill_werewolf_pack_size",
-                        size.into(),
-                    );
-                    let count = |name| {
-                        crate::Modifier::number(
-                            name,
-                            pobr_data::modifier::ModType::Base,
-                            size.into(),
-                        )
-                        .with_origin(origin.clone())
-                    };
-                    session.add_player_modifiers(vec![
-                        count("Multiplier:SummonedMinion"),
-                        count("Multiplier:MinionPresenceCount"),
-                        count("SelectedMinionLimit").with_tag(crate::ModTag::SkillName {
-                            names: vec![super::skill_name_from_id(&skill_id)],
-                        }),
-                    ]);
-                }
-                continue;
-            }
             // Manifest Weapon is a Companion despite being undamageable.
             // Only the companion life pool needs the damageability exclusion.
             let effect = data.effect(&skill_id);
@@ -1290,6 +1262,8 @@ fn own_minion_count(
                 limit_bonus = session.base_sum("ActiveZombieLimit");
             } else if ds.stat == "base_number_of_living_lightning_allowed" {
                 limit_bonus = session.base_sum("ActiveLivingLightningLimit");
+            } else if ds.stat == "maximum_hatching_elementals_allowed" {
+                limit_bonus = session.base_sum("ActiveSkitteringStoneLimit");
             }
         }
     }

@@ -17,7 +17,23 @@ pub(super) struct Policy {
     projection_schema: String,
     owned_fields: Vec<String>,
     pub alias_catalog: AliasCatalog,
+    #[serde(default)]
+    pub curated_additions: Vec<CuratedLink>,
     pub statement: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CuratedLink {
+    pub effect_id: String,
+    #[serde(default)]
+    pub minion_list: Vec<String>,
+    #[serde(default)]
+    pub add_minion_list: Vec<String>,
+    #[serde(default)]
+    pub minion_uses: Vec<String>,
+    #[serde(default)]
+    pub minion_has_item_set: bool,
 }
 
 #[derive(Deserialize)]
@@ -40,7 +56,8 @@ pub(super) struct AliasCatalog {
 pub(super) struct Alias {
     pub id: String,
     pub monster_variety_id: String,
-    pub source_catalog_row: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_catalog_row: Option<usize>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -87,9 +104,77 @@ impl Policy {
                 return Err("empty/duplicate policy alias or empty variety identity".into());
             }
         }
+        let mut curated_effects = BTreeSet::new();
+        for addition in &self.curated_additions {
+            if addition.effect_id.is_empty() || !curated_effects.insert(addition.effect_id.as_str())
+            {
+                return Err("empty/duplicate curated minion-links effect_id".into());
+            }
+            if addition.minion_list.is_empty() && addition.add_minion_list.is_empty() {
+                return Err(format!(
+                    "curated minion-links {}: requires non-empty minion_list or add_minion_list",
+                    addition.effect_id
+                ));
+            }
+            for alias_id in addition
+                .minion_list
+                .iter()
+                .chain(addition.add_minion_list.iter())
+            {
+                if !ids.contains(alias_id) {
+                    return Err(format!(
+                        "curated minion-links {}: unknown policy alias {alias_id}",
+                        addition.effect_id
+                    ));
+                }
+            }
+        }
         if self.statement.trim().is_empty() {
             return Err("empty minion-links compatibility statement".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_minion_links_policy() -> serde_json::Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rules/policies/actors-minion-links.json");
+        serde_json::from_slice(&std::fs::read(path).expect("read actors-minion-links.json"))
+            .expect("parse actors-minion-links.json")
+    }
+
+    #[test]
+    fn curated_minion_links_validate_aliases_and_reject_unknown() {
+        let mut doc = repo_minion_links_policy();
+        doc["alias_catalog"]["aliases"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "TestCuratedMinion",
+                "monster_variety_id": "Metadata/Monsters/Test/TestCuratedMinion"
+            }));
+        doc["curated_additions"] = serde_json::json!([
+            {"effect_id": "TestSummonPlayer", "minion_list": ["TestCuratedMinion"]}
+        ]);
+        let policy: Policy = serde_json::from_value(doc.clone()).expect("deserialize");
+        policy.validate().expect("valid curated link");
+
+        // Unknown alias rejected.
+        doc["curated_additions"] = serde_json::json!([
+            {"effect_id": "TestSummonPlayer", "minion_list": ["NoSuchAlias"]}
+        ]);
+        let unknown: Policy = serde_json::from_value(doc.clone()).expect("deserialize");
+        assert!(unknown.validate().is_err());
+
+        // Empty minion lists rejected.
+        doc["curated_additions"] = serde_json::json!([
+            {"effect_id": "TestSummonPlayer", "minion_list": []}
+        ]);
+        let empty: Policy = serde_json::from_value(doc).expect("deserialize");
+        assert!(empty.validate().is_err());
     }
 }

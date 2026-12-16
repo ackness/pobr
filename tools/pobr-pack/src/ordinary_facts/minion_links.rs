@@ -98,14 +98,15 @@ pub(super) fn convert(
             .as_array_mut()
             .ok_or("entries must be an array")?,
     );
-    let mut kept_entries = Vec::with_capacity(raw_output_entries.len());
+    let mut kept_entries =
+        Vec::with_capacity(raw_output_entries.len() + policy.curated_additions.len());
     let mut ids = BTreeSet::new();
     let mut records = Vec::new();
     let mut reference_count = 0;
     let mut changed = Vec::new();
     for (source_row, (entry, mut output)) in dto.entries.iter().zip(raw_output_entries).enumerate()
     {
-        if entry.effect_id.is_empty() || !ids.insert(entry.effect_id.as_str()) {
+        if entry.effect_id.is_empty() || !ids.insert(entry.effect_id.clone()) {
             return Err("empty/duplicate minion-links effect_id".into());
         }
         let Some(&effect_row) = effects.get(&entry.effect_id) else {
@@ -178,6 +179,108 @@ pub(super) fn convert(
             "reference_occurrences":occurrences,"retained_fields":retained,
             "output_entry_sha256":sha256_hex(&reader::json_bytes(&output)?)}));
         kept_entries.push(output);
+    }
+    for (policy_row, addition) in policy.curated_additions.iter().enumerate() {
+        if !ids.insert(addition.effect_id.clone()) {
+            return Err(format!(
+                "duplicate curated minion-links effect_id {}",
+                addition.effect_id
+            ));
+        }
+        let Some(&effect_row) = effects.get(&addition.effect_id) else {
+            coverage.decide(Issue::new(
+                "missing-curated-target-effect",
+                &addition.effect_id,
+                Action::Quarantined,
+                format!(
+                    "curated minion-links: missing target effect {}",
+                    addition.effect_id
+                ),
+            ))?;
+            continue;
+        };
+        let raw_flag = flags[effect_row];
+        let mut occurrences = Vec::new();
+        let mut quarantined_alias = false;
+        for (field, references) in [
+            ("minion_list", &addition.minion_list),
+            ("add_minion_list", &addition.add_minion_list),
+        ] {
+            for (position, id) in references.iter().enumerate() {
+                let Some(&(alias_row, variety_row)) = aliases.get(id.as_str()) else {
+                    coverage.decide(
+                        Issue::new(
+                            "missing-policy-alias",
+                            &addition.effect_id,
+                            Action::Quarantined,
+                            format!(
+                                "curated {}.{field}[{position}]: missing policy alias {id}",
+                                addition.effect_id
+                            ),
+                        )
+                        .observed("field", json!(field))
+                        .observed("alias_id", json!(id)),
+                    )?;
+                    quarantined_alias = true;
+                    continue;
+                };
+                alias_usage[alias_row] += 1;
+                occurrences.push(json!({
+                    "field": field,
+                    "position": position,
+                    "alias_id": id,
+                    "policy_row": alias_row,
+                    "source_catalog_row": policy.alias_catalog.aliases[alias_row].source_catalog_row,
+                    "variety": {
+                        "source_row": variety_row,
+                        "id": policy.alias_catalog.aliases[alias_row].monster_variety_id,
+                    },
+                }));
+            }
+        }
+        if quarantined_alias {
+            continue;
+        }
+        reference_count += occurrences.len();
+        let mut object = serde_json::Map::new();
+        object.insert("effect_id".into(), json!(addition.effect_id));
+        if !addition.minion_list.is_empty() {
+            object.insert("minion_list".into(), json!(addition.minion_list));
+        }
+        if !addition.add_minion_list.is_empty() {
+            object.insert("add_minion_list".into(), json!(addition.add_minion_list));
+        }
+        if !addition.minion_uses.is_empty() {
+            object.insert("minion_uses".into(), json!(addition.minion_uses));
+        }
+        if addition.minion_has_item_set {
+            object.insert("minion_has_item_set".into(), json!(true));
+        }
+        if raw_flag {
+            object.insert(OWNED.into(), json!(true));
+        }
+        let output = Value::Object(object);
+        records.push(json!({
+            "origin": "policy-curated-addition",
+            "policy_row": policy_row,
+            "effect_id": addition.effect_id,
+            "effect_source_row": effect_row,
+            "owned_field": {
+                "field": OWNED,
+                "table": "GrantedEffects",
+                "column": "IgnoreMinionTypes",
+                "raw": raw_flag,
+                "present": raw_flag,
+                "value": if raw_flag { Some(true) } else { None },
+                "rule": "target true emitted; target false omitted (existing DTO default false)",
+            },
+            "reference_occurrences": occurrences,
+            "output_entry_sha256": sha256_hex(&reader::json_bytes(&output)?),
+        }));
+        kept_entries.push(output);
+    }
+    if !policy.curated_additions.is_empty() {
+        kept_entries.sort_by(|a, b| a["effect_id"].as_str().cmp(&b["effect_id"].as_str()));
     }
     document["entries"] = Value::Array(kept_entries);
     let alias_inventory: Vec<_> = policy.alias_catalog.aliases.iter().enumerate().map(|(policy_row, alias)| {

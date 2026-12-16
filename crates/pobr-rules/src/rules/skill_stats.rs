@@ -157,7 +157,7 @@ pub(crate) fn blood_nova_damage(percent: f64) -> Vec<Modifier> {
 
 /// The stats that set the count or limit used for a summoning skill's
 /// minion snapshot, for each kind of minion it summons.
-const SUMMONED_MINION_COUNTS: [&str; 5] = [
+const SUMMONED_MINION_COUNTS: [&str; 10] = [
     // Cackling Companions: "Summons {0} Hyenas".
     "skill_hyena_cackle_size",
     // Wolf Pack: pack size grows from 3 at gem level 1 to 6 at level 20.
@@ -168,6 +168,16 @@ const SUMMONED_MINION_COUNTS: [&str; 5] = [
     "base_number_of_zombies_allowed",
     // Living Lightning (SupportLivingLightningPlayer[Two]): base limit (5 / 8).
     "base_number_of_living_lightning_allowed",
+    // Beetle Swarm: limit grows from 6 at gem level 1 to 10 at level 20.
+    "maximum_beetle_swarm_beetles_allowed",
+    // Verisium Manifestation (Manifest Rune): base limit (10).
+    "base_number_of_verisium_runes_allowed",
+    // Skyfall (Verisium Comet-Spawn): base limit (12).
+    "base_number_of_verisium_octopus_minions_allowed",
+    // Skittering Stone I / II / On Slam: base limit (8 / 12).
+    "maximum_hatching_elementals_allowed",
+    // Lightless Stalker (Foul Eye): base limit (12).
+    "base_maximum_phantasmal_eye_allowed",
 ];
 
 /// Whether the stat `stat` supplies the count or limit of a summoning
