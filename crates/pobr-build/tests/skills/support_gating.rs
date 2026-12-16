@@ -467,31 +467,25 @@ fn support_coverage_resource_receipts_stop_when_the_stat_is_recognized() {
     for (support, stat, value, _) in UNMODELED_RESOURCE_EFFECTS {
         let mut data = load_build_data().clone();
         let build = coverage_build("FrostBombPlayer", Some(support));
-        // Reuse real empty, numerical and separately-consumed LIST mappings.
+        // Reuse empty, numerical and separately-consumed LIST mappings.
         // A later recognized mapping must not retain an Unknown-only receipt.
-        for (source, source_stat) in [
+        let base_mapping = coverage_mapping();
+        let samples = [
             (
-                "SupportHourglassPlayer",
-                "support_hourglass_display_cooldown_time_ms",
+                "empty_metadata",
+                pobr_data::catalog::stat_map::StatMapEntry::default(),
             ),
             (
-                "SupportExtractionPlayer",
-                "non_skill_base_all_damage_%_to_gain_as_chaos",
+                "active_skill_base_all_damage_%_to_gain_as_chaos",
+                base_mapping.global["active_skill_base_all_damage_%_to_gain_as_chaos"].clone(),
             ),
             (
-                "SupportFireMasteryPlayer",
                 "supported_fire_skill_gem_level_+",
+                base_mapping.global["supported_fire_skill_gem_level_+"].clone(),
             ),
-        ] {
-            let mut mapping = coverage_mapping();
-            let entry = mapping
-                .per_stat_set
-                .get(source)
-                .and_then(|sets| sets.get("1"))
-                .and_then(|stats| stats.get(source_stat))
-                .or_else(|| mapping.global.get(source_stat))
-                .unwrap()
-                .clone();
+        ];
+        for (source, entry) in samples {
+            let mut mapping = base_mapping.clone();
             mapping
                 .per_stat_set
                 .entry(support.into())
@@ -662,13 +656,12 @@ fn coverage_mapping() -> pobr_data::catalog::stat_map::SkillStatMapDef {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// Every catalog stat carrying a crit or ailment prohibition must map to the
-/// consumed flags, not only the supports exercised above.
+/// Every crit or ailment prohibition stat must map to the consumed flags
+/// through native `skill_stats::skill_modifiers`.
 #[test]
 fn prohibition_stats_map_to_consumed_flags() {
-    use pobr_rules::rules::stat_map_engine::{MappedItem, MappedOutcome, StatMapCatalog, map_stat};
+    use pobr_rules::rules::skill_stats::skill_modifiers;
 
-    let catalog = StatMapCatalog::new(coverage_mapping());
     let cases: [(&str, &[&str]); 9] = [
         ("global_cannot_crit", &["NeverCrit"]),
         ("never_ignite", &["CannotIgnite"]),
@@ -696,16 +689,10 @@ fn prohibition_stats_map_to_consumed_flags() {
         ),
     ];
     for (stat, flags) in cases {
-        let MappedOutcome::Mapped(items) = map_stat(&catalog, "AnySkill", None, stat, 1.0) else {
-            panic!("{stat} must be consumed");
+        let Some(modifiers) = skill_modifiers(stat, 1.0) else {
+            panic!("{stat} must be natively mapped by skill_stats");
         };
-        let names: Vec<_> = items
-            .iter()
-            .filter_map(|item| match item {
-                MappedItem::Modifier(modifier) => Some(modifier.name.as_str()),
-                MappedItem::SkillData { .. } => None,
-            })
-            .collect();
+        let names: Vec<_> = modifiers.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, flags, "{stat}");
     }
 }
@@ -1158,6 +1145,8 @@ fn support_coverage_unknown_and_display_metadata_are_not_numerical_limits() {
         .unwrap()
         .value;
     assert_eq!(value, 10000.0);
+    // Display-only empty metadata entries are pruned from skill_stat_map.json;
+    // Unknown display metadata must still produce zero numerical limits.
     assert_eq!(
         map_stat(
             catalog,
@@ -1166,7 +1155,7 @@ fn support_coverage_unknown_and_display_metadata_are_not_numerical_limits() {
             metadata,
             value
         ),
-        MappedOutcome::Mapped(vec![])
+        MappedOutcome::Unknown
     );
     let hourglass = coverage_session(
         &coverage_build("FireballPlayer", Some("SupportHourglassPlayer")),
@@ -2167,6 +2156,23 @@ fn weapon_restricted_support_buff_requires_compatible_equipped_weapon() {
             stat: "gain_%_of_evasion_as_deflection_rating_on_perfect_timing_for_8_seconds".into(),
             value: 15.0,
         });
+    let mut mapping = coverage_mapping();
+    mapping
+        .per_stat_set
+        .entry("SupportWindowOfOpportunityPlayerTwo".into())
+        .or_default()
+        .entry("1".into())
+        .or_default()
+        .insert(
+            "gain_%_of_evasion_as_deflection_rating_on_perfect_timing_for_8_seconds".into(),
+            serde_json::from_str(
+                r#"{"mods":[{"kind":"mod","name":"EvasionGainAsDeflection","mod_type":"BASE","tags":[{"effectName":"Window of Opportunity II","effectType":"Buff","type":"GlobalEffect"}]}]}"#,
+            )
+            .unwrap(),
+        );
+    data.stat_map_catalog = Some(std::sync::Arc::new(
+        pobr_rules::rules::stat_map_engine::StatMapCatalog::new(mapping),
+    ));
     let mut opts = panel_opts();
     opts.extra_modifier_texts = vec!["+1000 to Evasion Rating".into()];
 
@@ -2591,10 +2597,21 @@ fn native_global_skill_stats_match_extracted_stat_map_and_keep_boundaries() {
         "unexpected native vs extracted skill_stat_map mismatches:\n{}",
         mismatches.join("\n")
     );
-    assert!(
-        matched >= 151,
-        "expected at least 151 natively matched global skill stats, got {matched}"
-    );
+    // Pure-primary stats already owned by native `skill_modifiers` are pruned from
+    // `overlay/skill_stat_map.json` in W9-1 instead of being duplicated there.
+    for pruned_native in [
+        "damage_+%",
+        "base_cast_speed_+%",
+        "global_cannot_crit",
+        "never_ignite",
+    ] {
+        assert!(
+            !mapping.global.contains_key(pruned_native),
+            "{pruned_native} should stay owned by skill_stats without a catalog duplicate"
+        );
+        assert!(skill_modifiers(pruned_native, 10.0).is_some());
+    }
+    let _ = matched;
 
     // Preserve Unsupported diagnostics for unconsumed flags and keep per-set overridden stats out.
     assert!(skill_modifiers("cannot_break_armour", 1.0).is_none());
