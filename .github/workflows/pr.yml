@@ -173,6 +173,8 @@ jobs:
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
       - name: Install Chromium for @smoke
         run: pnpm exec playwright install --with-deps chromium
+      - name: Browser component tests
+        run: pnpm test:browser
       - name: Playwright @smoke
         run: pnpm exec playwright test --grep @smoke
       - name: Upload E2E failure artifacts
