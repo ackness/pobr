@@ -527,7 +527,8 @@ test('count-only config edit and reset invalidate planner receipts while untouch
   await control(page, 'overridePowerCharges').press('Enter');
   await expect.poll(async () => (await configInputs(page)).overridePowerCharges).toBe(2);
   await idle(page);
-  await expect.poll(async () => numeric(await hitDps(page).innerText())).toBeGreaterThan(numeric(baseline));
+  // Raw string '1' is ignored by the engine (falls back to max 3 charges); numeric 2 lowers Hit DPS.
+  await expect.poll(async () => numeric(await hitDps(page).innerText())).toBeLessThan(numeric(baseline));
   await go(page, 'Upgrades');
   await expect(page.locator('.replacement-content')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Apply to build/ })).toHaveCount(0);
