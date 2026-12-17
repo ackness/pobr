@@ -313,8 +313,8 @@ WASM 另外缓存体积较小的绑定与构建记录，key 直接来自源码�
 CI 的 key 与构建都直接用 Node 执行，避免 pnpm 为脚本注入的临时 PATH 使构建记录每次失效。
 真实 WASM 契约、同步数据、站点构建、打包与解包后的真实计算每次照常执行。Rust 依赖缓存还保存 wasm-pack 下载的
 预编译 bindgen/Binaryen 工具；固定 LuaJIT 无官方二进制，只缓存源码 pin 对应的可执行文件，
-仅缺失时编译。Playwright Chromium 浏览器缓存（`~/.cache/ms-playwright`，按 `web/pnpm-lock.yaml` 分键）仅由默认分支的 `warm-cache.yml` 与 `data-smoke` 保存，PR 作业只读恢复，不占用 PR 缓存配额。工具安装不使用 `cargo install` / `go install`。
-当 PR 合并到 `master` 且 `pr.yml` 复用原 PR 结果跳过 `ci.yml` 时，`warm-cache.yml` 在 WASM 输入或 `web/pnpm-lock.yaml` 变化后独立于 `PR gate` 在 `master` 上刷新上述两份默认分支缓存（直接从 `master` 构建，不复制 PR 产物）。
+仅缺失时编译。Playwright Chromium headless shell 缓存（`~/.cache/ms-playwright`，`playwright-shell-v1` 前缀按 `web/pnpm-lock.yaml` 分键，仅安装 `--only-shell chromium`）仅由默认分支的 `warm-cache.yml` 与 `data-smoke` 保存，PR 作业只读恢复且命中时跳过安装步骤，不占用 PR 缓存配额。工具安装不使用 `cargo install` / `go install`。
+当 PR 合并到 `master` 且 `pr.yml` 复用原 PR 结果跳过 `ci.yml` 时，`warm-cache.yml` 在 WASM 输入或 `web/pnpm-lock.yaml` 变化后独立于 `PR gate` 在 `master` 上刷新上述两份默认分支缓存（直接从 `master` 构建，不复制 PR 产物）。PR 独立 `web` 路径与完整 CI 共用 3 分片 `web-smoke`，并通过 `web/scripts/run-playwright-smoke.mjs` 只把含 `@smoke` 标记的文件交给 Playwright，避免收集非冒烟用例。
 按仓库 10 GiB 缓存预算控制存储，不缓存 dist、node_modules、已导入的 `data/<版本>/` 或历史诊断产物。
 
 完整 CI 通过 [prepare-data](../.github/actions/prepare-data/action.yml) 的 `share` 模式只编译一次生产快照。

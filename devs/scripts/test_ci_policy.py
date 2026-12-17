@@ -177,7 +177,7 @@ class ExternalDataShardTests(unittest.TestCase):
     def test_web_data_imports_use_the_pinned_python(self):
         action = (HERE.parents[1] / ".github/actions/prepare-data/action.yml").read_text()
         self.assertIn("pipeline.runtime.build_data --install data", action)
-        for filename, job_name in (("pr.yml", "web"), ("ci.yml", "web-build"),
+        for filename, job_name in (("pr.yml", "web"), ("pr.yml", "web-smoke"), ("ci.yml", "web-build"),
                                    ("ci.yml", "web-smoke"), ("ci.yml", "data-smoke")):
             workflow = (HERE.parents[1] / ".github/workflows" / filename).read_text()
             job = extract_job(workflow, job_name)
@@ -252,7 +252,7 @@ class ExternalDataShardTests(unittest.TestCase):
         self.assertIn("uses: actions/cache@v6", steps[prepare_idx - 1])
         self.assertIn("path: .cache/data-import-downloads", steps[prepare_idx - 1])
         self.assertIn("pipeline/data.lock.json", steps[prepare_idx - 1])
-        for filename, expected_uses in (("pr.yml", 2), ("ci.yml", 7)):
+        for filename, expected_uses in (("pr.yml", 3), ("ci.yml", 7)):
             workflow = (HERE.parents[1] / ".github/workflows" / filename).read_text()
             self.assertEqual(workflow.count("uses: ./.github/actions/prepare-data"), expected_uses, filename)
             self.assertNotIn("pipeline.runtime.build_data --install data", workflow, filename)
@@ -287,8 +287,9 @@ class ExternalDataShardTests(unittest.TestCase):
         full = (WORKFLOWS / "ci.yml").read_text()
         self.assertIn("cargo clippy --locked --workspace", full)
         self.assertIn("python3 devs/scripts/ci-rust-tests.py", full)
-        self.assertIn("pnpm exec playwright test --grep @smoke --shard=${{ matrix.shard }}/3", full)
+        self.assertIn("node scripts/run-playwright-smoke.mjs --shard=${{ matrix.shard }}/3", full)
         web_job = extract_job(workflow, "web")
+        web_smoke_job = extract_job(workflow, "web-smoke")
         prepare_pos = web_job.index("uses: ./.github/actions/prepare-data")
         for cmd in ("pnpm i18n:check", "pnpm typecheck", "pnpm test", "pnpm test:worker"):
             self.assertLess(web_job.index(cmd), prepare_pos, cmd)
@@ -296,9 +297,11 @@ class ExternalDataShardTests(unittest.TestCase):
             "node web/scripts/display-audit.mjs --strict examples/reference-builds/current/builds",
             web_job,
         )
-        self.assertIn("pnpm test:browser", web_job)
+        self.assertIn("pnpm test:browser", web_smoke_job)
         self.assertIn("pnpm test:browser", extract_job(full, "web-checks"))
-        self.assertIn("pnpm exec playwright test --grep @smoke", web_job)
+        self.assertIn("node scripts/run-playwright-smoke.mjs --shard=${{ matrix.shard }}/3", web_smoke_job)
+        self.assertIn("needs: [changes, web]", web_smoke_job)
+        self.assertIn("shard: [1, 2, 3]", web_smoke_job)
         full_job = extract_job(workflow, "full")
         self.assertIn("if: needs.changes.outputs.full == 'true'", full_job)
         self.assertIn("uses: ./.github/workflows/ci.yml", full_job)
@@ -327,7 +330,7 @@ class ExternalDataShardTests(unittest.TestCase):
 
     def test_wasm_and_playwright_caches_are_shared_and_pr_jobs_never_save_browser_cache(self):
         wasm_key = "key: wasm-bindings-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}"
-        pw_key = "key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}"
+        pw_key = "key: playwright-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}"
         pr_workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
         warm_workflow = (WORKFLOWS / "warm-cache.yml").read_text(encoding="utf-8")
         self.assertNotIn("pr-wasm-", pr_workflow)
@@ -345,11 +348,14 @@ class ExternalDataShardTests(unittest.TestCase):
             job = extract_job((WORKFLOWS / filename).read_text(encoding="utf-8"), job_name)
             rust_cache = job.split("uses: Swatinem/rust-cache@", 1)[1].split("      - ", 1)[0]
             self.assertIn("shared-key: wasm-build", rust_cache, f"{filename}:{job_name}")
-        # PR browser jobs only restore the default-branch Playwright cache, never consuming PR quota.
-        for filename, job_name in (("ci.yml", "web-checks"), ("ci.yml", "web-smoke"), ("pr.yml", "web"), ("pr.yml", "candidate")):
+        # PR browser jobs only restore the default-branch Playwright shell cache, skip install on hit, and never save.
+        for filename, job_name in (("ci.yml", "web-checks"), ("ci.yml", "web-smoke"), ("pr.yml", "web-smoke"), ("pr.yml", "candidate")):
             job = extract_job((WORKFLOWS / filename).read_text(encoding="utf-8"), job_name)
             self.assertIn("uses: actions/cache/restore@v6", job, f"{filename}:{job_name}")
             self.assertIn(pw_key, job, f"{filename}:{job_name}")
+            self.assertIn("steps.pw-cache.outputs.cache-hit != 'true'", job, f"{filename}:{job_name}")
+            self.assertIn("pnpm exec playwright install --only-shell chromium", job, f"{filename}:{job_name}")
+            self.assertNotIn("--with-deps", job, f"{filename}:{job_name}")
             self.assertNotIn("uses: actions/cache/save@v6", job, f"{filename}:{job_name}")
         # Default-branch warmer runs on master push or manual default-branch dispatch with read-only token.
         self.assertIn("workflow_dispatch:", warm_workflow)
@@ -514,7 +520,7 @@ class RoutingTests(unittest.TestCase):
             "path: web/src/wasm/pkg",
             "node scripts/build-wasm.mjs",
             "--strict --verify-display --verify-l2 --out .cache/ci-v3-preview",
-            "pnpm exec playwright install --with-deps chromium",
+            "pnpm exec playwright install --only-shell chromium",
             "node web/scripts/test-candidate.mjs .cache/ci-v3-preview --smoke",
             "jq -e '.verifications.l2 | .report_valid == true and .l2_zero_diff == true'",
             "- name: Retain candidate review evidence\n        if: always()",
@@ -523,7 +529,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn("./.github/actions/prepare-data", candidate)
         needs = re.search(r"needs: \[(.*?)\]", gate_config)[1].split(", ")
-        self.assertCountEqual(needs, ["changes", *plan.CI_AREAS])
+        self.assertCountEqual(needs, ["changes", *plan.CI_AREAS, "web-smoke"])
 
     def test_candidate_zero_diff_jq_gate_distinguishes_zero_changed_and_invalid_l2(self):
         workflow = (HERE.parents[1] / ".github/workflows/pr.yml").read_text()
@@ -575,9 +581,9 @@ class RoutingTests(unittest.TestCase):
         workflow = (HERE.parents[1] / ".github/workflows/ci.yml").read_text()
         self.assertNotIn("inputs.e2e", workflow)
         self.assertNotIn("e2e:", workflow.split("\npermissions:", 1)[0])
-        runs = re.findall(r"playwright test[^\n]*", workflow)
+        runs = re.findall(r"(?:playwright test|node scripts/run-playwright-smoke\.mjs)[^\n]*", workflow)
         self.assertEqual(runs, [
-            "playwright test --grep @smoke --shard=${{ matrix.shard }}/3",
+            "node scripts/run-playwright-smoke.mjs --shard=${{ matrix.shard }}/3",
             "playwright test data-bump-smoke.spec.ts",
         ])
         web_build = extract_job(workflow, "web-build")
@@ -617,7 +623,10 @@ class RoutingTests(unittest.TestCase):
         release = (HERE.parents[1] / ".github/workflows/release.yml").read_text()
         self.assertNotIn("e2e", release)
         pr_workflow = (HERE.parents[1] / ".github/workflows/pr.yml").read_text()
-        self.assertEqual(re.findall(r"playwright test[^\n]*", pr_workflow), ["playwright test --grep @smoke"])
+        self.assertEqual(
+            re.findall(r"(?:playwright test|node scripts/run-playwright-smoke\.mjs)[^\n]*", pr_workflow),
+            ["node scripts/run-playwright-smoke.mjs --shard=${{ matrix.shard }}/3"],
+        )
 
     def test_pr_workflow_planner_routes_events_v3_lock_renames_and_missing_base(self):
         def run_planner(repo, event_name, payload=None):
@@ -888,7 +897,8 @@ class GateTests(unittest.TestCase):
         outputs["web_unit_checks"] = str(plan.web_unit_checks(files, event)).lower()
         return {"changes": {"result": "success", "outputs": outputs},
                 **{name: {"result": "success" if outputs[name] == "true" else "skipped"}
-                   for name in plan.CI_AREAS}}
+                   for name in plan.CI_AREAS},
+                "web-smoke": {"result": "success" if outputs["web"] == "true" else "skipped"}}
 
     def ci_needs(self, *, web_checks=True, web_smoke=True, data_smoke=False):
         needs = {name: {"result": "success"} for name in self.CI_REQUIRED_JOBS}
@@ -925,11 +935,20 @@ class GateTests(unittest.TestCase):
             for result in ["failure", "cancelled", "skipped", None]:
                 needs = self.needs()
                 needs["changes"]["outputs"][name] = "true"
+                if name == "web":
+                    needs["web-smoke"]["result"] = "success"
                 needs[name]["result"] = result
                 with self.subTest(name=name, result=result):
                     proc = run_jq_gate("pr.yml", needs)
                     self.assertNotEqual(proc.returncode, 0)
                     self.assertNotEqual(proc.returncode, 3, proc.stderr)
+        for result in ["failure", "cancelled", "skipped", None]:
+            needs = self.needs(["web/src/App.tsx"], "pull_request")
+            needs["web-smoke"]["result"] = result
+            with self.subTest(name="web-smoke", result=result):
+                proc = run_jq_gate("pr.yml", needs)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotEqual(proc.returncode, 3, proc.stderr)
 
     def test_failed_detector_bad_outputs_and_unselected_failed_job_reject(self):
         mutations = [
@@ -947,7 +966,9 @@ class GateTests(unittest.TestCase):
             )),
             ("unselected_web_cancelled", lambda n: n["web"].update(result="cancelled")),
             ("unselected_web_failed", lambda n: n["web"].update(result="failure")),
+            ("unselected_web_smoke_failed", lambda n: n["web-smoke"].update(result="failure")),
             ("missing_scripts_job", lambda n: n.pop("scripts")),
+            ("missing_web_smoke_job", lambda n: n.pop("web-smoke")),
             ("extra_unexpected_job", lambda n: n.update(extra={"result": "success"})),
         ]
         for label, mutate in mutations:

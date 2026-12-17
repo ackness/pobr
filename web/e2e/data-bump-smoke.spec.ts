@@ -18,7 +18,7 @@ import { currentBuild } from './currentBuild';
 
 import { expect, test, type Page, type Response } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { dataFile, dataVersion as version } from './gameData';
+import { readDataJson, dataVersion as version } from './gameData';
 import { blockUrl, type RuntimeRelease } from '../src/api/runtimeRelease';
 import type { PassiveNode } from '../src/api/types';
 import { buildPassiveGraph } from '../src/lib/passiveGraph';
@@ -28,7 +28,14 @@ import { stableText } from './buildLibrary';
 import { SMOKE } from './tags';
 
 const code = currentBuild('frostBomb');
-const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+let cachedTree: { nodes: PassiveNode[]; graph: Map<number, number[]> } | undefined;
+function passiveTree() {
+  if (!cachedTree) {
+    const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
+    cachedTree = { nodes, graph: buildPassiveGraph(nodes.filter(node => !node.ascendancy_id)) };
+  }
+  return cachedTree;
+}
 
 /** Capture responses from the app and its Worker during a cold import. */
 function observeCandidatePack(page: Page, manifestPath: string) {
@@ -65,11 +72,11 @@ async function settled(page: Page) {
   await expect(page.locator('#character-stats[data-stale]')).toHaveCount(0);
 }
 
-const treeGraph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id));
 const ordinary = (node: PassiveNode) => node.kind === 'normal' && !node.ascendancy_id && node.name !== 'Attribute';
 
 /** Allocated ordinary passives connected to a class start. */
 function connectedToStart(allocated: number[]): Set<number> {
+  const { nodes, graph: treeGraph } = passiveTree();
   const taken = new Set(allocated);
   const starts = nodes.filter(node => taken.has(node.skill) && node.kind === 'normal' && !node.ascendancy_id
     && typeof node.name === 'string' && ['MARAUDER', 'RANGER', 'WITCH', 'DUELIST', 'TEMPLAR', 'SIX'].includes(node.name));
@@ -89,6 +96,7 @@ function connectedToStart(allocated: number[]): Set<number> {
 
 /** An allocated ordinary passive at the end of a branch: refunding it disconnects nothing else. */
 function leafNode(allocated: number[]): PassiveNode {
+  const { nodes, graph: treeGraph } = passiveTree();
   const taken = connectedToStart(allocated);
   const leaf = nodes.find(node => ordinary(node) && taken.has(node.skill)
     && (treeGraph.get(node.skill) ?? []).filter(other => taken.has(other)).length === 1);
@@ -98,6 +106,7 @@ function leafNode(allocated: number[]): PassiveNode {
 
 /** An unallocated ordinary passive next to the allocated tree. */
 function nextNode(allocated: number[], except: number): PassiveNode {
+  const { nodes, graph: treeGraph } = passiveTree();
   const taken = new Set(allocated);
   const next = nodes.find(node => ordinary(node) && node.skill !== except && !taken.has(node.skill)
     && (treeGraph.get(node.skill) ?? []).some(other => taken.has(other)));
