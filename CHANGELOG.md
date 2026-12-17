@@ -4,6 +4,28 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.6] - 2026-12-17
+
+PoBR now supports Path of Exile 2 1.0's Summon Squire companion with six dedicated Squire equipment slots and Holyflame Link, broadens WeGame 1.0 share imports and PoE 2 1.0 modifier coverage, and adopts updated `locale/1.0.0.5.2-3` Simplified Chinese translations for patch `1.0.0.5.2`.
+
+### Breaking changes
+
+- The standalone WASM JSON API handshake is now schema `28` (previously `27`), adding optional `squire_items` (`SquireSlot` equipment) across build decode, encode, and calculation payloads. Update the bindings and WASM binary together; existing browser saves from `v0.1.5` and earlier migrate automatically on load. (#552)
+
+### Added
+
+- Add `Summon Squire` (`SquireCompanionPlayer`) companion planning with six dedicated Squire equipment slots (`Squire Weapon 1`, `Squire Weapon 2`, `Squire Helmet`, `Squire Body Armour`, `Squire Gloves`, `Squire Boots`) persisted in XML and JSON, independent Squire attribute/defence/weapon/dual-wield calculation, embedded active attack skill execution with support buff isolation, and full Web workspace support across the Paper Doll, Items panel, crafter, unique catalog, and trade replacement checker. (#552)
+- Model `Holyflame Link` (`HolyflameLinkPlayer`) via minion link buffs, plus PoE 2 1.0 modifiers including `Decree of Loyalty`, Frenzy Charge consumed extra elemental damage notables, Warbringer `Imploding Impacts`, Oracle unlucky enemy hits, Banners life regeneration, and item-granted `Withering Presence`, and raise the charm limit cap from 3 to 6. (#552)
+
+### Fixed
+
+- Fix WeGame 1.0 share imports and the Cloudflare Pages Worker proxy to support PoE 2 1.0 fixed quest and logbook passive nodes, third rings (`Ring3`), Runic Meridians tattoo runes (`Chakra`), up to six ordered charms (default-disabled), Spirit and Ward item properties, multi-line modifier translation, support gem level delta stripping, captured beast/spectre/soul crystal mapping, `Bonded:` shaman runes, jewel radius/affinity, item flags, transient upstream RPC retries, and actionable import review notes for unexported data. (#552)
+- Fix WCAG 2.2 AA light-mode text contrast on empty equipment slots in the Items paper doll. (#552)
+
+### Data
+
+- Adopt `locale/1.0.0.5.2-3` alongside `facts/1.0.0.5.2-1` for Path of Exile 2 patch `1.0.0.5.2`, clearing shadowed Simplified Chinese stat lines and adding missing 1.0 base names and translations with zero L2 regression across all 32 reference builds. (#551, #553)
+
 ## [0.1.5] - 2026-12-17
 
 PoBR now runs on Path of Exile 2 patch 1.0.0.5.2 with updated game facts and Chinese display translations, and preserves structured upstream error messages for WeGame and build-code imports behind `pobr.win`.
@@ -724,6 +746,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.6]: https://github.com/ackness/pobr/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/ackness/pobr/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/ackness/pobr/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/ackness/pobr/compare/v0.1.2...v0.1.3
