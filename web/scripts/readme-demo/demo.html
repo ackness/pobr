@@ -1,0 +1,317 @@
+<!doctype html>
+<html class="dark">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&display=block">
+<style>
+/* Colours and radii copied from the dark theme in web/src/app/styles.css. */
+:root {
+  --background: #0f1011; --foreground: #ebe9e2; --card: #141516; --popover: #1b1c1e;
+  --primary: #d8b66f; --primary-foreground: #1a1508; --secondary: #1b1c1e;
+  --muted: #212224; --muted-foreground: #a3a4ad; --border: #25262a; --input: #34353a;
+  --accent-gold-dim: #a18a5e; --color-life: #ed8b7e; --color-es: #8fcad8; --color-fire: #ef9771;
+  --color-cold: #8bbce8; --color-lightning: #ddcb72; --color-positive: #98c78b; --color-negative: #f07e75;
+  --rarity-rare: #e6d58a; --rarity-gem: #7ac7ba; --rarity-magic: #a9a3f8;
+  --font-ui: Inter, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --radius-sm: 5px; --radius-md: 8px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 960px; height: 480px; overflow: hidden; background: var(--background);
+  color: var(--foreground); font-family: var(--font-ui); font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+#app { position: relative; width: 960px; height: 480px; }
+.topbar { position: absolute; inset: 0 0 auto 0; height: 44px; border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 14px; gap: 10px; background: var(--background); }
+.logo { width: 22px; height: 22px; }
+.brand { font-weight: 600; font-size: 14px; }
+.tabs { display: flex; gap: 2px; }
+.tab { position: relative; padding: 0 10px; height: 44px; display: flex; align-items: center; color: var(--muted-foreground); font-size: 12.5px; }
+.tab.sep { margin-left: 12px; }
+.tab.on { color: var(--foreground); font-weight: 600; }
+.tab.on::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; background: var(--primary); border-radius: 2px; }
+.top-right { margin-left: auto; color: var(--muted-foreground); font-size: 12px; display: flex; gap: 14px; align-items: center; }
+.rail { position: absolute; top: 44px; bottom: 0; left: 0; width: 220px; border-right: 1px solid var(--border); padding: 14px; background: var(--card); }
+.skill-pill { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--input); border-radius: var(--radius-md); padding: 5px 10px; font-size: 12px; background: var(--secondary); }
+.gem-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--color-cold); display: inline-block; }
+.rail .label { color: var(--muted-foreground); font-size: 11.5px; margin-top: 14px; }
+.dps { font-size: 30px; font-weight: 600; color: var(--primary); letter-spacing: -0.5px; line-height: 1.15; }
+.delta { font-size: 12px; font-weight: 600; color: var(--color-positive); margin-left: 6px; opacity: 0; }
+.stat { display: flex; justify-content: space-between; font-size: 12px; padding: 4px 0; }
+.stat span:first-child { color: var(--muted-foreground); }
+.bar { height: 5px; border-radius: 3px; display: flex; overflow: hidden; gap: 2px; margin: 10px 0 4px; }
+.hr { border-top: 1px solid var(--border); margin: 12px -14px; }
+.res { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.res div { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 0; text-align: center; font-size: 12px; font-weight: 600; background: var(--secondary); }
+.calc-ms { position: absolute; bottom: 10px; left: 14px; right: 14px; display: flex; justify-content: space-between; color: var(--muted-foreground); font-size: 10.5px; }
+.main { position: absolute; top: 44px; left: 220px; right: 0; bottom: 0; padding: 20px 24px; }
+.scene { position: absolute; inset: 20px 24px 64px 24px; opacity: 0; }
+h2 { margin: 0; font-size: 19px; font-weight: 600; }
+.sub { color: var(--muted-foreground); font-size: 12px; margin-top: 2px; }
+.card { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+textarea, .ta { width: 100%; border: 1px solid var(--input); border-radius: var(--radius-md); background: var(--secondary); color: var(--foreground); padding: 10px 12px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; }
+.btn { display: inline-flex; align-items: center; height: 30px; padding: 0 14px; border-radius: var(--radius-md); font-size: 12.5px; font-weight: 600; }
+.btn.primary { background: var(--primary); color: var(--primary-foreground); }
+.btn.ghost { border: 1px solid var(--input); color: var(--foreground); }
+.caret { display: inline-block; width: 1px; height: 13px; background: var(--primary); vertical-align: -2px; }
+.cmp-row { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; align-items: center; padding: 9px 12px; border-top: 1px solid var(--border); font-size: 12.5px; }
+.cmp-row.head { border-top: 0; color: var(--muted-foreground); font-size: 11.5px; }
+.cmp-row.best { background: rgba(216,182,111,0.07); box-shadow: inset 2px 0 0 var(--primary); }
+.pos { color: var(--color-positive); font-weight: 600; }
+.neg { color: var(--color-negative); font-weight: 600; }
+.rare { color: var(--rarity-rare); font-weight: 600; }
+.combo { display: grid; grid-template-columns: 30px 1fr 96px 62px; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--border); }
+.combo:first-child { border-top: 0; }
+.gems { display: flex; gap: 5px; }
+.gem { height: 20px; padding: 0 7px; border-radius: 10px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px; background: var(--muted); color: var(--muted-foreground); }
+.gem i { width: 7px; height: 7px; border-radius: 50%; background: var(--rarity-gem); }
+.gbar { height: 6px; border-radius: 3px; background: var(--muted); overflow: hidden; }
+.gbar b { display: block; height: 100%; background: var(--accent-gold-dim); }
+.combo.best .gbar b { background: var(--primary); }
+.rank { color: var(--muted-foreground); font-size: 11px; }
+.tree-wrap { position: absolute; left: 0; right: 0; top: 52px; bottom: 0; }
+.tree-panel { position: absolute; right: 0; top: 52px; width: 200px; padding: 12px; }
+.caption { position: absolute; left: 244px; right: 24px; bottom: 16px; height: 38px; display: flex; align-items: center; gap: 12px; }
+.step { font-family: var(--font-mono); color: var(--primary); font-size: 12px; letter-spacing: 1px; }
+.cap-line { width: 26px; height: 1px; background: var(--accent-gold-dim); }
+.cap-text { font-size: 16px; font-weight: 600; }
+.cap-sub { color: var(--muted-foreground); font-size: 12.5px; }
+.outro { position: absolute; inset: 0; background: var(--background); display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; }
+.outro .big { font-size: 34px; font-weight: 700; margin-top: 18px; letter-spacing: -0.5px; }
+.outro .small { color: var(--muted-foreground); font-size: 15px; margin-top: 8px; }
+.outro .chips { display: flex; gap: 10px; margin-top: 22px; }
+.outro .chip { border: 1px solid var(--input); border-radius: 14px; padding: 4px 12px; font-size: 12.5px; color: var(--foreground); }
+.outro .url { font-family: var(--font-mono); color: var(--primary); font-size: 16px; margin-top: 24px; letter-spacing: 0.5px; }
+.frame-line { position: absolute; left: 50%; width: 420px; margin-left: -210px; height: 1px; background: linear-gradient(90deg, transparent, var(--accent-gold-dim), transparent); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const LOGO = '<svg class="logo" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#D8B66F"/><g transform="translate(9.82 9) scale(.82)"><path d="M 35,11 H 60 C 79,11 90,22 90,40 C 90,59 77,70 58,70 H 42 L 33,89 H 13 L 35,41 H 23 L 32,17 Q 34,11 40,11 Z M 48,30 L 39,53 H 55 C 65,53 70,48 70,40 C 70,34 66,30 58,30 Z" fill="#141516" fill-rule="evenodd"/><path d="M 8,68 L 36,51 L 33,62 H 52 L 17,85 L 23,70 Z" fill="#D8B66F"/></g></svg>';
+
+// Copy per language. UI labels follow web/src/locales/*.json; the ring (a public sample's
+// Plague Knot) and gem names use the game's own English and zh-CN text.
+const TEXT = {
+  en: {
+    tabs: ['Overview', 'Skills', 'Items', 'Tree', 'Configuration', '|Upgrades', 'Compare', 'Calculations'],
+    library: 'Build library', saved: 'Saved locally',
+    skill: 'Ice Nova', target: 'Pinnacle boss', combined: 'Combined DPS', life: 'Life', es: 'Energy Shield', ehp: 'Effective hit pool',
+    resist: 'Resistances',
+    importTitle: 'Import a build', importSub: 'Paste a PoB2 build code, a WeGame PoE2 share link or a poe.ninja page.',
+    importBtn: 'Import as new build', fileBtn: 'Import from file',
+    tradeTitle: 'Upgrades', tradeSub: 'Paste complete item text from the trade site to compare it against your gear.',
+    cmpHead: ['Replace', 'DPS', 'EHP', 'Resistances'], ring1: 'Ring 1', ring2: 'Ring 2', apply: 'Equip',
+    rarity: 'Rarity: Rare', itemName: 'Plague Knot', itemBase: 'Ruby Ring',
+    itemImplicit: '+30% to Fire Resistance',
+    itemMods: ['28% increased Cold Damage', '+110 to Accuracy Rating', '+169 to maximum Mana', '+35% to Fire Resistance', '+34% to Cold Resistance', '+24% to Lightning Resistance'],
+    skillsTitle: 'Skills', skillsSub: 'Evaluated support combinations for Ice Nova, ranked by DPS.',
+    current: 'now', currentSet: ['Cold Penetration', 'Elemental Focus', 'Lightning Infusion'], combos: [['Cold Penetration', 'Glaciation', 'Controlled Destruction'], ['Cold Penetration', 'Glaciation', 'Elemental Focus'], ['Elemental Focus', 'Controlled Destruction', 'Glaciation']],
+    treeTitle: 'Tree', treeSub: 'Pick a target node. PoBR finds the route and shows what it changes.',
+    route: 'Route to target', points: 'points', notable: 'Target: notable passive',
+    caps: [
+      ['01', 'Import your build', 'PoB2 codes, WeGame links and .build files'],
+      ['02', 'Try gear before you buy it', 'DPS, EHP and resistances for every slot'],
+      ['03', 'Find a better support setup', 'Every combination, calculated and ranked'],
+      ['04', 'Make your passive points count', 'Route cost and gain before you apply it'],
+    ],
+    outroBig: 'Plan your PoE2 build in the browser', outroSmall: 'Open source · No install · Recalculates as you edit',
+    chips: ['PoB2 codes', 'WeGame links', '.build files'],
+  },
+  'zh-CN': {
+    tabs: ['概览', '技能', '装备', '天赋树', '配置', '|提升', '对比', '计算'],
+    library: 'BD 库', saved: '已保存到本地',
+    skill: '冰霜新星', target: '巅峰 Boss', combined: '综合 DPS', life: '生命', es: '能量护盾', ehp: '有效承伤量',
+    resist: '抗性',
+    importTitle: '导入 BD', importSub: '粘贴 PoB2 分享码、WeGame PoE2 分享链接或 poe.ninja 页面。',
+    importBtn: '导入为新 BD', fileBtn: '从文件导入',
+    tradeTitle: '提升', tradeSub: '粘贴市集的完整物品文本，和身上的装备逐一比较。',
+    cmpHead: ['替换位置', 'DPS', 'EHP', '抗性'], ring1: '戒指 1', ring2: '戒指 2', apply: '装备',
+    rarity: '稀有度：稀有', itemName: '疫源 魔语', itemBase: '红玉戒指',
+    itemImplicit: '火焰抗性 +30%',
+    itemMods: ['冰霜伤害提高 28%', '+110 命中值', '+169 魔力上限', '火焰抗性 +35%', '冰霜抗性 +34%', '闪电抗性 +24%'],
+    skillsTitle: '技能', skillsSub: '冰霜新星的辅助宝石组合，已全部计算并按 DPS 排序。',
+    current: '当前', currentSet: ['冰霜穿透', '元素集中', '闪电协调'], combos: [['冰霜穿透', '冻结', '精准破坏'], ['冰霜穿透', '冻结', '元素集中'], ['元素集中', '精准破坏', '冻结']],
+    treeTitle: '天赋树', treeSub: '选一个目标节点，PoBR 找出路线并预览变化。',
+    route: '目标路线', points: '点', notable: '目标：天赋大点',
+    caps: [
+      ['01', '导入你的 BD', 'PoB2 分享码、WeGame 链接、.build 文件'],
+      ['02', '买之前先试穿', '每个位置的 DPS、EHP 和抗性变化'],
+      ['03', '给主技能换套辅助', '所有组合都算一遍，按收益排序'],
+      ['04', '算清天赋的过路点', '应用前先看路线花费和收益'],
+    ],
+    outroBig: '在浏览器里规划流放之路 2 BD', outroSmall: '开源 · 免安装 · 边改边算',
+    chips: ['PoB2 分享码', 'WeGame 链接', '.build 文件'],
+  },
+};
+const lang = new URLSearchParams(location.search).get('lang') || 'en';
+const T = TEXT[lang];
+const COMBOS = T.combos;
+
+// Opening characters of the public Ice Nova sample in examples/reference-builds/current.
+const CODE = 'eNrtfWtz27iy4OfRr2D51tnarSg2AfCZdc4tP2NP7Nhj2cnMfEmBJChxTJEKSdlWTp3_frtBUiIlUqLsmbu-O8kHRga7G0Cj0S88uP-fT-NQeRBJGsTR-x2yq-4oInJjL4iG73fubk_fWjv_-c_e_jXPRlf-4TQI8Q39Z--nffmHwlNXRN5RyNP0Ex-L9zsXgTvaUdwR';
+const STATS0 = { dps: 6715, life: 1204, es: 5830, ehp: 21400, fire: 61, cold: 75, light: 58 };
+
+const tabs = T.tabs.map(n => n.startsWith('|') ? '<div class="tab sep">' + n.slice(1) + '</div>' : '<div class="tab">' + n + '</div>').join('');
+document.getElementById('app').innerHTML = [
+  '<div class="topbar">', LOGO, '<span class="brand" style="margin-right:18px">PoBR</span>',
+  '<div class="tabs" id="tabs">', tabs, '</div>',
+  '<div class="top-right"><span>', T.library, '</span><span>✓ ', T.saved, '</span></div></div>',
+  '<div class="rail">',
+  '<div class="skill-pill"><span class="gem-dot"></span>', T.skill, ' <span style="color:var(--muted-foreground)">▾</span></div>',
+  '<div class="label">', T.combined, '</div>',
+  '<div><span class="dps" id="dps">0</span><span class="delta" id="dpsDelta"></span></div>',
+  '<div class="bar" id="mix"><i style="flex:58.5;background:var(--color-cold)"></i><i style="flex:33.2;background:var(--color-lightning)"></i><i style="flex:8.3;background:var(--color-fire)"></i></div>',
+  '<div class="hr"></div>',
+  '<div class="stat"><span>', T.life, '</span><span id="life" style="color:var(--color-life)">0</span></div>',
+  '<div class="stat"><span>', T.es, '</span><span id="es" style="color:var(--color-es)">0</span></div>',
+  '<div class="stat"><span>', T.ehp, '</span><span id="ehp">0</span></div>',
+  '<div class="label">', T.resist, '</div>',
+  '<div class="res"><div id="fire" style="color:var(--color-fire)">0%</div><div id="cold" style="color:var(--color-cold)">0%</div><div id="light" style="color:var(--color-lightning)">0%</div></div>',
+  '<div class="calc-ms"><span>', T.target, '</span><span id="ms">— ms</span></div>',
+  '</div>',
+  '<div class="main">',
+  // Scene 1: import
+  '<div class="scene" id="s0"><h2>', T.importTitle, '</h2><div class="sub">', T.importSub, '</div>',
+  '<div class="ta" id="code" style="height:132px;margin-top:16px"></div>',
+  '<div style="display:flex;gap:10px;margin-top:14px"><span class="btn primary" id="importBtn">', T.importBtn, '</span><span class="btn ghost">', T.fileBtn, '</span></div></div>',
+  // Scene 2: item comparison
+  '<div class="scene" id="s1"><h2>', T.tradeTitle, '</h2><div class="sub">', T.tradeSub, '</div>',
+  '<div style="display:grid;grid-template-columns:230px 1fr;gap:16px;margin-top:16px">',
+  '<div class="ta" id="item" style="height:248px;font-family:var(--font-ui);font-size:12px"></div>',
+  '<div class="card" id="cmp" style="align-self:start;opacity:0">',
+  '<div class="cmp-row head">', T.cmpHead.map(h => '<span>' + h + '</span>').join(''), '</div>',
+  '<div class="cmp-row best" id="r1"><span>', T.ring2, '</span><span class="pos">+4.1%</span><span class="pos">+6.2%</span><span class="pos">▲ +27%</span></div>',
+  '<div class="cmp-row" id="r2"><span>', T.ring1, '</span><span class="neg">−2.3%</span><span class="pos">+3.0%</span><span class="pos">▲ +12%</span></div>',
+  '</div></div></div>',
+  // Scene 3: supports
+  '<div class="scene" id="s2"><h2>', T.skillsTitle, '</h2><div class="sub">', T.skillsSub, '</div>',
+  '<div class="card" style="margin-top:16px" id="combos"></div></div>',
+  // Scene 4: tree
+  '<div class="scene" id="s3"><h2>', T.treeTitle, '</h2><div class="sub">', T.treeSub, '</div>',
+  '<svg class="tree-wrap" id="tree" viewBox="0 0 440 290" style="width:470px;height:300px"></svg>',
+  '<div class="card tree-panel" id="treePanel" style="opacity:0"><div style="color:var(--muted-foreground);font-size:11.5px">', T.route, '</div>',
+  '<div style="font-size:22px;font-weight:600;margin-top:2px"><span id="pts">0</span> <span style="font-size:13px;color:var(--muted-foreground)">', T.points, '</span></div>',
+  '<div class="rare" style="margin-top:6px;font-size:12px">', T.notable, '</div><div class="hr" style="margin:10px -12px"></div>',
+  '<div class="stat"><span>DPS</span><span class="pos" id="tdps">+0%</span></div><div class="stat"><span>', T.es, '</span><span class="pos" id="tes">+0</span></div></div>',
+  '</div>',
+  '</div>',
+  '<div class="caption" id="cap"><span class="step" id="capStep"></span><span class="cap-line"></span><span class="cap-text" id="capText"></span><span class="cap-sub" id="capSub"></span></div>',
+  '<div class="outro" id="outro">', LOGO.replace('class="logo"', 'style="width:64px;height:64px"'),
+  '<div class="frame-line" style="top:120px"></div>',
+  '<div class="big">', T.outroBig, '</div><div class="small">', T.outroSmall, '</div>',
+  '<div class="chips">', T.chips.map(c => '<span class="chip">' + c + '</span>').join(''), '</div>',
+  '<div class="url">pobr.win</div><div class="frame-line" style="top:370px"></div></div>',
+].join('');
+
+document.getElementById('combos').innerHTML = COMBOS.concat([T.currentSet]).map((gems, i) =>
+  '<div class="combo' + (i === 0 ? ' best' : '') + '" id="c' + i + '"><span class="rank">' + (i < 3 ? '#' + (i + 1) : T.current) + '</span><span class="gems">' +
+  gems.map(g => '<span class="gem"><i></i>' + g + '</span>').join('') + '</span><span class="gbar"><b id="cb' + i + '" style="width:0"></b></span><span id="cv' + i + '" style="text-align:right;font-weight:600">0</span></div>').join('');
+
+// Passive tree: a small fixed graph; the route is the gold path to the target notable.
+const NODES = [[40,240],[95,215],[150,235],[120,160],[190,190],[245,215],[230,140],[290,165],[300,95],[355,130],[370,60],[175,95],[110,90],[60,150],[250,260],[330,230],[400,200],[410,120]];
+const EDGES = [[0,1],[1,2],[1,3],[3,4],[2,4],[4,5],[4,6],[6,7],[7,8],[8,9],[9,10],[6,11],[11,12],[12,13],[13,0],[3,13],[5,14],[5,15],[15,16],[16,17],[9,17],[7,15]];
+const ROUTE = [0,1,3,4,6,7,8,9,10];
+const ALLOC = new Set([0,1,2,13]);
+const tree = document.getElementById('tree');
+tree.innerHTML = EDGES.map(([a,b]) => '<line x1="' + NODES[a][0] + '" y1="' + NODES[a][1] + '" x2="' + NODES[b][0] + '" y2="' + NODES[b][1] + '" stroke="#34353a" stroke-width="2"/>').join('') +
+  '<polyline id="routeLine" fill="none" stroke="#d8b66f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="' + ROUTE.map(i => NODES[i].join(',')).join(' ') + '"/>' +
+  NODES.map(([x,y], i) => {
+    const big = i === 10;
+    return '<circle id="n' + i + '" cx="' + x + '" cy="' + y + '" r="' + (big ? 11 : 6.5) + '" fill="#1b1c1e" stroke="' + (ALLOC.has(i) ? '#d8b66f' : '#4a4b52') + '" stroke-width="2"/>' + (big ? '<circle id="halo" cx="' + x + '" cy="' + y + '" r="16" fill="none" stroke="#d8b66f" stroke-width="1.5" opacity="0"/>' : '');
+  }).join('');
+const routeLine = document.getElementById('routeLine');
+let routeLen = 0;
+for (let i = 1; i < ROUTE.length; i++) { const [x1,y1] = NODES[ROUTE[i-1]], [x2,y2] = NODES[ROUTE[i]]; routeLen += Math.hypot(x2-x1, y2-y1); }
+routeLine.setAttribute('stroke-dasharray', routeLen);
+
+// Timeline helpers. render(t) is a pure function of time so every frame is reproducible.
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const ease = x => 1 - Math.pow(1 - x, 3);
+const inout = x => x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x + 2, 3) / 2;
+const fmt = n => Math.round(n).toLocaleString('en-US');
+const $ = id => document.getElementById(id);
+const SCENES = [[0, 4.2], [4.2, 8.4], [8.4, 12.6], [12.6, 16.8]];
+const DURATION = 19.6;
+const tabIdx = [-1, 5, 1, 3]; // which top tab is active per scene
+
+function sceneOpacity(t, [a, b]) { return Math.min(ease(prog(t, a, a + .35)), 1 - prog(t, b - .3, b)); }
+
+function render(time) {
+  // Hold the start state under the opaque outro so the loop restarts without a jump.
+  const t = time > 18 ? 0 : time;
+  // Final stats per stage: import -> ring -> supports -> tree.
+  const ring = ease(prog(t, 6.3, 6.9)), sup = ease(prog(t, 10.6, 11.2)), tr = ease(prog(t, 15.0, 15.6));
+  const imp = ease(prog(t, 2.6, 3.6));
+  const dps = STATS0.dps * imp * (1 + .041 * ring) * (1 + .184 * sup) * (1 + .092 * tr);
+  $('dps').textContent = fmt(dps);
+  $('life').textContent = fmt(STATS0.life * imp);
+  $('es').textContent = fmt((STATS0.es) * imp + 0 * ring + 312 * tr);
+  $('ehp').textContent = fmt(STATS0.ehp * imp * (1 + .062 * ring) * (1 + .03 * tr));
+  $('fire').textContent = Math.round(STATS0.fire * imp + 14 * ring) + '%';
+  $('cold').textContent = Math.round(STATS0.cold * imp) + '%';
+  $('light').textContent = Math.round(STATS0.light * imp + 13 * ring) + '%';
+  $('ms').textContent = t < 2.6 ? '— ms' : (66 - Math.round(4 * Math.sin(t))) + ' ms';
+  // Flash the delta next to DPS whenever a change is applied.
+  const flashes = [[6.3, '+4.1%'], [10.6, '+18.4%'], [15.0, '+9.2%']];
+  let dOp = 0, dTxt = '';
+  for (const [s, txt] of flashes) { const p = prog(t, s, s + 1.8); if (p > 0 && p < 1) { dOp = Math.min(1, p * 6, (1 - p) * 4); dTxt = txt; } }
+  $('dpsDelta').style.opacity = dOp; $('dpsDelta').textContent = dTxt;
+  $('dps').style.textShadow = dOp > 0 ? '0 0 ' + (14 * dOp) + 'px rgba(216,182,111,' + (.55 * dOp) + ')' : 'none';
+
+  // Scenes and captions.
+  let active = -1;
+  SCENES.forEach((range, i) => { const o = sceneOpacity(t, range); $('s' + i).style.opacity = o; $('s' + i).style.transform = 'translateY(' + (8 * (1 - ease(prog(t, range[0], range[0] + .35)))) + 'px)'; if (t >= range[0] && t < range[1]) active = i; });
+  [...$('tabs').children].forEach((el, i) => el.classList.toggle('on', active >= 0 && tabIdx[active] === i));
+  if (active >= 0) {
+    const [st, txt, sub] = T.caps[active];
+    $('capStep').textContent = st; $('capText').textContent = txt; $('capSub').textContent = sub;
+    $('cap').style.opacity = sceneOpacity(t, SCENES[active]);
+  } else $('cap').style.opacity = 0;
+
+  // Scene 1: type the build code, then press import.
+  const typed = Math.floor(CODE.length * prog(t, .4, 2.2));
+  $('code').innerHTML = CODE.slice(0, typed) + (t < 2.4 && Math.floor(t * 3) % 2 === 0 ? '<span class="caret"></span>' : '');
+  const press = prog(t, 2.35, 2.6);
+  $('importBtn').style.transform = 'scale(' + (1 - .06 * Math.sin(Math.PI * press)) + ')';
+  $('importBtn').style.boxShadow = press > 0 && t < 3.6 ? '0 0 0 ' + (4 * (1 - prog(t, 2.5, 3.6))) + 'px rgba(216,182,111,.3)' : 'none';
+
+  // Scene 2: item text appears, then the comparison table.
+  const itemLines = ['<span style="color:var(--muted-foreground)">' + T.rarity + '</span>', '<span class="rare">' + T.itemName + '</span>', '<span class="rare">' + T.itemBase + '</span>', '<span style="color:var(--input)">────────</span>', '<span style="color:var(--rarity-magic)">' + T.itemImplicit + '</span>', '<span style="color:var(--input)">────────</span>'].concat(T.itemMods.map(m => '<span style="color:var(--rarity-magic)">' + m + '</span>'));
+  const shown = Math.floor(itemLines.length * prog(t, 4.6, 5.6) + 0.001);
+  $('item').innerHTML = itemLines.slice(0, shown).join('<br>');
+  $('cmp').style.opacity = ease(prog(t, 5.7, 6.1));
+  $('cmp').style.transform = 'translateX(' + (10 * (1 - ease(prog(t, 5.7, 6.1)))) + 'px)';
+  $('r1').style.background = 'rgba(216,182,111,' + (0.07 + 0.08 * Math.sin(Math.PI * prog(t, 6.2, 7.2))) + ')';
+
+  // Scene 3: bars grow, best combination highlighted.
+  const vals = [8276, 7990, 7512, 6990];
+  vals.forEach((v, i) => {
+    const p = ease(prog(t, 9.0 + i * .2, 10.2 + i * .2));
+    $('cb' + i).style.width = (100 * v / 8600 * p) + '%';
+    $('cv' + i).textContent = fmt(v * p);
+    $('c' + i).style.opacity = prog(t, 8.7 + i * .15, 9.0 + i * .15);
+  });
+  $('c0').style.background = 'rgba(216,182,111,' + (0.1 * ease(prog(t, 10.4, 10.9))) + ')';
+  $('c0').style.boxShadow = prog(t, 10.4, 10.9) > 0 ? 'inset 2px 0 0 #d8b66f' : 'none';
+
+  // Scene 4: route draws through the tree, target node lights up.
+  const rp = inout(prog(t, 13.3, 14.8));
+  routeLine.setAttribute('stroke-dashoffset', routeLen * (1 - rp));
+  ROUTE.forEach((n, i) => { if (!ALLOC.has(n) && rp >= i / (ROUTE.length - 1) - .01) { const c = $('n' + n); c.setAttribute('stroke', '#d8b66f'); c.setAttribute('fill', '#3a3020'); } else if (!ALLOC.has(n)) { const c = $('n' + n); c.setAttribute('stroke', '#4a4b52'); c.setAttribute('fill', '#1b1c1e'); } });
+  const halo = prog(t, 14.8, 16.2);
+  $('halo').setAttribute('opacity', halo > 0 ? (1 - halo) : 0); $('halo').setAttribute('r', 12 + 14 * halo);
+  $('treePanel').style.opacity = ease(prog(t, 13.4, 13.8));
+  $('pts').textContent = Math.round(6 * rp);
+  $('tdps').textContent = '+' + (9.2 * ease(prog(t, 14.8, 15.4))).toFixed(1) + '%';
+  $('tes').textContent = '+' + Math.round(312 * ease(prog(t, 14.8, 15.4)));
+
+  // Outro card, then fade back to the empty start so the loop is seamless.
+  const o = Math.min(ease(prog(time, 16.8, 17.3)), 1 - prog(time, 19.2, 19.6));
+  $('outro').style.opacity = o;
+}
+window.DURATION = DURATION;
+window.render = render;
+render(0);
+</script>
+</body>
+</html>

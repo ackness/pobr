@@ -33,6 +33,10 @@ change does to your damage and defences.
 - **See where your stats come from.** Inspect damage breakdowns and modifier
   sources as you edit gear, skills and combat settings.
 
+[![Animated tour: import a build, compare a ring, rank support gem combinations and preview a passive route, with combined DPS updating after each change.](docs/assets/pobr-demo-en.gif)](https://pobr.win)
+
+<sub>A short tour drawn in the app's own style. The ring and gem names are real game text; the stat numbers are illustrative, not calculated results.</sub>
+
 ## The current app
 
 | Equipment and live character stats | Compare complete items |
