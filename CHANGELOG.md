@@ -4,6 +4,28 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.5] - 2026-12-17
+
+PoBR now runs on Path of Exile 2 patch 1.0.0.5.2 with updated game facts and Chinese display translations, and preserves structured upstream error messages for WeGame and build-code imports behind `pobr.win`.
+
+### Breaking changes
+
+- None.
+
+### Fixed
+
+- Preserve structured Pages Worker JSON errors behind Cloudflare custom domains so upstream WeGame and build-code import failures on `pobr.win` report the actual upstream status instead of falling back to a self-hosting error message. (#540)
+- Parse slower combo falloff modifiers (`Skills lose Combo X% slower`) across `Moderate Flow Affinity` and passive tree nodes, and keep the affinity `skill_stats` fallback test independent of upstream CSD text availability. (#548)
+
+### Data
+
+- Update international Path of Exile 2 game data and Chinese translations from patch `1.0.0.4.3` to `1.0.0.5.2` (`facts/1.0.0.5.2-1`, `locale/1.0.0.5.2-2`), preserving all reviewed display supplements and zero L2 regression across all 32 reference builds. (#547, #549)
+
+### Internal
+
+- Add Vitest Browser Mode for real Chromium component and layout tests, migrate Waves 1–3 of mock-backed UI specs out of full Playwright suites, deduplicate E2E matrix coverage, speed up Playwright smoke discovery and PR sharding, and harden local test runners and pre-push hook isolation. (#542, #543, #544, #545, #546)
+- Add animated feature tour GIFs to the English and Simplified Chinese READMEs. (#541)
+
 ## [0.1.4] - 2026-12-16
 
 PoBR now runs on Path of Exile 2 patch 1.0.0.4.3 with full three-weapon-set planning, Pale Sovereign's Demand affinity jewels, Prospero's Coin slots, Runic Meridians tattoo sockets, expanded 1.0 unique items and player minions, and broad modifier coverage across 1.0 builds. This release also completes a comprehensive pre-release hardening and cleanup pass across the calculation engine, interactive editor sessions, Web workspace, and offline data compiler.
@@ -702,6 +724,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.5]: https://github.com/ackness/pobr/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/ackness/pobr/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/ackness/pobr/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ackness/pobr/compare/v0.1.1...v0.1.2
