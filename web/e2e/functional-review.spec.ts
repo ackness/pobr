@@ -1,22 +1,16 @@
 import { t } from '../src/lib/i18n';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { openItemsAfterImport } from './shell';
 import { answerConfirm } from './confirmDialog';
 import { choose, goTo } from './skillsAndCalcs';
-import { animationsSettled } from './buildLibrary';
 import { deflateSync } from 'node:zlib';
 import { currentBuild } from './currentBuild';
 
 // The skill picker at the top of the results panel. `goTo` opens the menu sheet where the page links are folded away.
 const inspected = (page: Page) => page.getByRole('combobox', { name: t('en-US', 'sidebar.mainSkill'), exact: true });
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
-const ring = 'Rarity: RARE\nDraft Ring\nSapphire Ring\n+100 to maximum Life';
 const frostBomb = currentBuild('frostBomb');
 const emptyNotes = deflateSync(`<PathOfBuilding2><Build level="40" className="Witch" mainSocketGroup="1"/><Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree><Skills><Skill enabled="true"><Gem skillId="SparkPlayer" gemId="Metadata/Items/Gems/SkillGemSpark" level="5" quality="0" enabled="true"/></Skill><Skill enabled="true"><Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="5" quality="0" enabled="true"/></Skill></Skills><Items/></PathOfBuilding2>`).toString('base64url');
-const remainingScroll = (menu: Locator) => menu.evaluate(element => new Promise<number>(resolve => {
-  // Read after scroll handlers and their layout updates have settled.
-  requestAnimationFrame(() => requestAnimationFrame(() => resolve(element.scrollHeight - element.clientHeight - element.scrollTop)));
-}));
 async function start(page: Page, code?: string) {
   await page.goto('/build');
   await expect(page.getByRole('heading', { name: 'Character', exact: true })).toBeVisible({ timeout: 90_000 });
@@ -27,34 +21,6 @@ async function start(page: Page, code?: string) {
     await expect(page.locator('.paper-doll')).toBeVisible();
   }
 }
-
-test('item drafts survive slot and page switches; cancel discards them and saving affects only the selected slot', async ({ page }) => {
-  await start(page);
-  await goTo(page, 'Items');
-  await page.locator('.doll').getByRole('button', { name: /^Ring 1\b/ }).click();
-  await page.getByRole('textbox', { name: 'ring1 item text' }).fill(ring);
-  await page.locator('.doll').getByRole('button', { name: /^Ring 2\b/ }).click();
-  await page.getByRole('textbox', { name: 'ring2 item text' }).fill(ring.replace('Draft Ring', 'Second Draft'));
-  await goTo(page, 'Calculations');
-  expect((await saved(page)).items).toEqual([]);
-  await goTo(page, 'Items');
-  await page.locator('.doll').getByRole('button', { name: /^Ring 1\b/ }).click();
-  await expect(page.getByRole('textbox', { name: 'ring1 item text' })).toHaveValue(ring);
-  await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
-  await expect.poll(async () => (await saved(page)).items).toEqual([{ slot: 'ring1', text: ring }]);
-  await page.locator('.doll').getByRole('button', { name: /^Ring 2\b/ }).click();
-  await expect(page.getByRole('textbox', { name: 'ring2 item text' })).toHaveValue(ring.replace('Draft Ring', 'Second Draft'));
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'ring2 item text' })).not.toHaveValue(ring.replace('Draft Ring', 'Second Draft'));
-  await page.locator('.doll').getByRole('button', { name: /^Ring 1\b/ }).click();
-  await page.getByRole('button', { name: 'Edit text (advanced)', exact: true }).click();
-  await page.getByRole('textbox', { name: 'ring1 item text' }).fill('Cancelled change');
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit text (advanced)', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'ring1 item text' })).toHaveValue(ring);
-  await expect(page.locator('.editor-draft-notice')).toHaveCount(0);
-});
 
 test('jewel drafts survive navigation and unallocating removes both the socket point and its jewel', async ({ page }) => {
   await start(page, frostBomb);
@@ -77,86 +43,6 @@ test('jewel drafts survive navigation and unallocating removes both the socket p
   expect((await saved(page)).allocatedNodes).not.toContain(socketId);
   expect((await saved(page)).jewels.some((j: { socket_node: number }) => j.socket_node === socketId)).toBe(false);
   await expect(page.locator('.shell-alert')).toHaveCount(0);
-});
-
-test('weapon binding and gem menus remain clickable at the bottom of the scroll viewport', async ({ page }) => {
-  await start(page, frostBomb);
-  await goTo(page, 'Skills');
-  await page.locator('.skills-toolbar input').fill('Fireball');
-  await page.locator('.gem-picker-popover').getByRole('option').first().click();
-  const trigger = page.getByRole('combobox', { name: 'Skill weapon set', exact: true });
-  await trigger.evaluate(element => {
-    const main = element.closest('main')!;
-    main.scrollTop += element.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom + 12;
-  });
-  await trigger.click();
-  // The drop-down's list is not labelled itself; only one is open.
-  const menu = page.getByRole('listbox');
-  await expect(menu).toBeVisible();
-  await animationsSettled(page);
-  const rect = await menu.boundingBox();
-  const mainRect = await page.locator('main').boundingBox();
-  expect(rect!.y + rect!.height).toBeLessThanOrEqual(mainRect!.y + mainRect!.height);
-  await page.getByRole('option', { name: 'Set 2', exact: true }).click();
-  await expect(trigger).toContainText('Set 2');
-  const search = page.getByRole('combobox', { name: 'Add a support gem…', exact: true });
-  await search.fill('Magnified');
-  await search.evaluate(element => {
-    const main = element.closest('main')!;
-    main.scrollTop += element.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom + 12;
-  });
-  const gemMenu = page.locator('.gem-picker-popover');
-  const gemRect = await gemMenu.boundingBox();
-  expect(gemRect!.y + gemRect!.height).toBeLessThanOrEqual(mainRect!.y + mainRect!.height);
-  await gemMenu.getByRole('option').first().click();
-  await expect(search).toHaveValue('');
-});
-
-test('equipment menus in short viewports can scroll to and select the final position', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 500 });
-  await start(page);
-  await goTo(page, 'Items');
-  await page.locator('.doll').getByRole('button', { name: /^Ring 1\b/ }).click();
-  const trigger = page.getByRole('combobox', { name: 'Equipment position', exact: true });
-  await trigger.click();
-  // The drop-down's list is not labelled itself; the options scroll inside its viewport.
-  const list = page.getByRole('listbox');
-  const menu = list;
-  // The list is cut to the room the short viewport leaves, so it has to scroll.
-  await expect(list).toBeVisible();
-  await animationsSettled(page);
-  const box = await list.boundingBox();
-  expect(box!.y).toBeGreaterThanOrEqual(0);
-  expect(box!.y + box!.height).toBeLessThanOrEqual(500);
-  expect(await menu.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
-  await menu.hover();
-  await page.mouse.wheel(0, 1500);
-  await expect.poll(() => remainingScroll(menu)).toBeLessThanOrEqual(1);
-  await list.getByRole('option', { name: 'Charm 3', exact: true }).click();
-  await expect(trigger).toContainText('Charm 3');
-});
-
-test('nested gem lists in short viewports can scroll to and select their final result', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 500 });
-  await start(page);
-  await goTo(page, 'Skills');
-  const search = page.locator('.skills-toolbar input');
-  await search.click();
-  const menu = page.locator('.gem-picker-list');
-  // The list is capped at 20rem (320px) and is shorter still when the viewport leaves less room.
-  await expect(menu).toBeVisible();
-  await animationsSettled(page);
-  expect(await menu.evaluate(element => element.clientHeight)).toBeLessThan(320);
-  const popover = await page.locator('.gem-picker-popover').boundingBox();
-  expect(popover!.y + popover!.height).toBeLessThanOrEqual(500);
-  const last = menu.getByRole('option').last();
-  const name = await last.locator('.gem-primary').innerText();
-  await menu.hover();
-  await page.mouse.wheel(0, 100_000);
-  await expect.poll(() => remainingScroll(menu)).toBeLessThanOrEqual(1);
-  await last.click();
-  await expect(search).toHaveValue('');
-  await expect(page.locator('.skill-group-title')).toContainText(name);
 });
 
 test('cascading socket removal clears refunded attribute choices and preserves choices on retained nodes', async ({ page }) => {

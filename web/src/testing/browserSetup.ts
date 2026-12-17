@@ -19,7 +19,8 @@ type MouseAction =
   | { kind: 'move'; x: number; y: number; steps?: number }
   | { kind: 'down' }
   | { kind: 'up' }
-  | { kind: 'click'; x: number; y: number };
+  | { kind: 'click'; x: number; y: number }
+  | { kind: 'wheel'; deltaX: number; deltaY: number };
 
 declare module 'vitest/browser' {
   interface BrowserCommands {
