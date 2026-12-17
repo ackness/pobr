@@ -41,6 +41,10 @@ async function casterWithLimit(page: Page) {
   await goTo(page, 'Items');
   await expect(page.locator('.paper-doll')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
+  // WeGame imports reactive charms inactive by default; activate the Stone Charm carrying the baseline limit.
+  await page.locator('.doll').getByRole('button', { name: /^Charm 2\b/ }).click();
+  await page.getByRole('checkbox', { name: 'Selected for use', exact: true }).check();
+  await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
   // The Overview lists the modifier lines the calculation does not apply.
   await goTo(page, 'Overview');
   const limits = page.locator('.ov-details');
