@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { page } from 'vitest/browser';
+import { commands, page } from 'vitest/browser';
 import { render } from 'vitest-browser-react';
 import { installItemDisplayFixture, type ItemDisplayProbe } from '../testing/itemDisplayFixture';
 import App from './App';
@@ -45,6 +45,8 @@ describe('Global display modes and Skills layout', () => {
   beforeEach(async () => {
     probe.reset();
     localStorage.setItem('pobr-v2-preferences', JSON.stringify({ lang: 'en-US', itemDisplay: 'compact' }));
+    // Skip repeated settings-sheet slide animations; animation timing is tested in BuildPage.browser.test.tsx.
+    await commands.emulateMedia({ reducedMotion: 'reduce' });
     await page.viewport(1280, 900);
   });
 
