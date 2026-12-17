@@ -93,11 +93,13 @@ jobs:
           fi
 
   web:
-    name: web checks + WASM + @smoke
+    name: web checks + build
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    outputs:
+      bundle_id: ${{ steps.prepare.outputs.bundle_id }}
     defaults:
       run:
         working-directory: web
@@ -136,7 +138,10 @@ jobs:
         working-directory: .
         run: python3 -m unittest devs/scripts/test_architecture.py
       - name: Prepare pinned external data
+        id: prepare
         uses: ./.github/actions/prepare-data
+        with:
+          mode: share
       - name: Game-text translation coverage (report only)
         working-directory: .
         # A report, never a gate: gaps and unreadable tables are printed, and even a broken
@@ -166,20 +171,75 @@ jobs:
           cat "$RUNNER_TEMP/display-audit.md"
           sed '/^## Per build$/,$d' "$RUNNER_TEMP/display-audit.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Upload WASM bindings
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: wasm-pkg
+          path: web/src/wasm/pkg
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload dist for smoke
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  web-smoke:
+    name: Playwright @smoke (${{ matrix.shard }}/3)
+    needs: [changes, web]
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tools
+        with:
+          node: 'true'
+          python: 'true'
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare pinned external data
+        uses: ./.github/actions/prepare-data
+        with:
+          mode: restore
+          bundle_id: ${{ needs.web.outputs.bundle_id }}
+      - name: Download WASM bindings
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: wasm-pkg
+          path: web/src/wasm/pkg
+      - run: pnpm sync-data
+      - name: Download dist
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: web-dist
+          path: web/dist
       - name: Restore Playwright browsers
+        id: pw-cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+          key: playwright-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
       - name: Install Chromium for @smoke
-        run: pnpm exec playwright install --with-deps chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --only-shell chromium
       - name: Playwright @smoke
-        run: pnpm exec playwright test --grep @smoke
+        run: node scripts/run-playwright-smoke.mjs --shard=${{ matrix.shard }}/3
       - name: Upload E2E failure artifacts
         if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: playwright-pr-failure
+          name: playwright-pr-failure-shard-${{ matrix.shard }}
           path: web/test-results
           if-no-files-found: ignore
           retention-days: 7
@@ -209,7 +269,10 @@ jobs:
       - name: Install automation test dependencies
         run: pnpm --dir web install --frozen-lockfile
       - name: Prepare pinned external data
+        id: prepare
         uses: ./.github/actions/prepare-data
+        with:
+          mode: share
       - run: bash devs/scripts/check-workflows.sh
 
   full:
@@ -265,13 +328,15 @@ jobs:
           python3 -B -m devtools patch:sync --lock pipeline/data.lock.v3.json \
             --fetch --strict --verify-display --verify-l2 --out .cache/ci-v3-preview
       - name: Restore Playwright browsers
+        id: pw-cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+          key: playwright-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
       - name: Install Chromium for candidate smoke
+        if: steps.pw-cache.outputs.cache-hit != 'true'
         working-directory: web
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --only-shell chromium
       - name: Exercise the proposed lock in the browser
         shell: bash
         run: node web/scripts/test-candidate.mjs .cache/ci-v3-preview --smoke 2>&1 | tee .cache/ci-v3-preview/browser.log
@@ -292,7 +357,7 @@ jobs:
 
   gate:
     name: PR gate
-    needs: [changes, web, scripts, full, candidate]
+    needs: [changes, web, web-smoke, scripts, full, candidate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -303,7 +368,7 @@ jobs:
         run: |
           jq -e '
             . as $n
-            | ($n | keys | sort) == ["candidate", "changes", "full", "scripts", "web"]
+            | ($n | keys | sort) == ["candidate", "changes", "full", "scripts", "web", "web-smoke"]
             | . and $n.changes.result == "success"
             | . and (["web", "scripts", "full", "candidate", "web_unit_checks"] | all(. as $a | ($n.changes.outputs[$a] == "true" or $n.changes.outputs[$a] == "false")))
             | . and (($n.changes.outputs.full == "true" and (["web", "scripts"] | any(. as $a | $n.changes.outputs[$a] == "true"))) | not)
@@ -312,6 +377,9 @@ jobs:
                 else ($n[$a].result == "skipped" or $n[$a].result == "success")
                 end
               ))
+            | . and (if $n.changes.outputs.web == "true" then $n["web-smoke"].result == "success"
+                else ($n["web-smoke"].result == "skipped" or $n["web-smoke"].result == "success")
+                end)
           ' <<< "$NEEDS_JSON" > /dev/null
       # The job API preserves step names after GitHub removes the PR association.
       - name: Validated PR ${{ github.event.pull_request.number }} tree ${{ needs.changes.outputs.tree }} on ${{ github.event.pull_request.base.sha }} with ${{ github.event.pull_request.head.sha }}
