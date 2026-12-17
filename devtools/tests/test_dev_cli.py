@@ -132,6 +132,31 @@ class DevPyTests(unittest.TestCase):
         self.assertIn("real_data", recorded[1])
         self.assertIn("pobr-pack", recorded[2])
 
+    def test_gate_web_step_includes_unused_ui_real_data_and_browser_tests(self):
+        recorded = []
+        with patch.object(dev, "run", side_effect=lambda cmd, **kwargs: recorded.append(cmd) or 0), \
+                patch("devtools.e2e.chromium_available", return_value=True):
+            self.assertEqual(dev.gate_step(REPO, "web"), 0)
+        self.assertEqual(recorded, [
+            ["pnpm", "--dir", "web", "i18n:check"],
+            ["node", "web/scripts/check-locales.mjs", "--unused-ui"],
+            ["pnpm", "--dir", "web", "lint"],
+            ["pnpm", "--dir", "web", "typecheck"],
+            ["pnpm", "--dir", "web", "test"],
+            ["pnpm", "--dir", "web", "test:real-data"],
+            ["pnpm", "--dir", "web", "test:worker"],
+            ["pnpm", "--dir", "web", "test:browser"],
+        ])
+
+        recorded.clear()
+        buf = io.StringIO()
+        with patch.object(dev, "run", side_effect=lambda cmd, **kwargs: recorded.append(cmd) or 0), \
+                patch("devtools.e2e.chromium_available", return_value=False), \
+                contextlib.redirect_stdout(buf):
+            self.assertEqual(dev.gate_step(REPO, "web"), 0)
+        self.assertIn("SKIP web test:browser", buf.getvalue())
+        self.assertNotIn(["pnpm", "--dir", "web", "test:browser"], recorded)
+
 
 class DiffDataTests(unittest.TestCase):
     def test_domains_include_tree_native_stats_variants_and_drop_special_mods(self):

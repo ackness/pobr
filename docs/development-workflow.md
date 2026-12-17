@@ -47,7 +47,7 @@ mise 按工具锁安装版本，setup 按 Web 的依赖锁安装包，
 | Web 界面文字 | 新增界面语言时，将 `web/src/locales/en-US.json` 复制为 `<语言代码>.json`，翻译各键并设置 `language.name`。在同目录的 `index.ts` 登记后，语言选择器和类型随之更新。`mise run i18n:check` 核对各语言的键集、`{占位符}` 和回退配置。未译完时可在本机用 `mise exec -- node web/scripts/check-locales.mjs --allow-missing`。PR、完整 CI 和 gate 的 Web 步骤均执行检查。界面可在 `language.fallback` 设置回退，游戏文本使用数据包及 `language.gameTextFallback`。 |
 | 独立数据 | `mise run data:prepare`按`pipeline/data.lock.json`临时导入固定owner输入；`data:check`离线检查；原料采集、导出与领域生产在owner仓库 |
 | PoB2 对照、triage、词条审计 | 对应任务依赖 `setup:oracle`，自动准备固定 LuaJIT commit 与固定 vendor；重复运行复用缓存 |
-| 浏览器回归 | `mise run e2e [smoke\|affected\|default\|release]`（见[浏览器测试](#浏览器测试)）：先检查并按需重建 WASM、同步数据与 dist；缺浏览器时提示 `mise run setup:e2e`（安装 lockfile 对应的 Playwright 浏览器与系统依赖） |
+| 浏览器回归 | `mise run e2e [browser\|smoke\|affected\|default\|release]`（见[浏览器测试](#浏览器测试)）：`browser` 运行 Vitest Browser Mode（无需数据/WASM/dist）；其余层级先检查并按需重建 WASM、同步数据与 dist；缺浏览器时提示 `mise run setup:e2e` |
 
 `setup:oracle` 将兼容的 LuaJIT 暴露到 `.cache/runtime/bin`；mise 将该目录加入 PATH
 并配置 vendor 的 `LUA_PATH`，无需各自修改 shell。
@@ -84,10 +84,10 @@ mise current
 涉及自动化契约时，先用实际子进程的 `python3` 检查 `venv` 和 `ensurepip`，避免到最后一步才发现解释器不对。
 
 数据、共享输入及 full 改动检查所有 crate，full 还运行全部本地区域；架构边界改动另执行 `devs/scripts/test_architecture.py`。
-Web 运行 i18n、lint（`oxlint`）、类型、单测（含真实数据套件 `test:real-data`）与 Worker 检查，脚本运行离线自动化契约。`*.real-data.test.ts` 套件依赖 `data:prepare` 的快照与导入的 API fixtures，不属于默认 `pnpm test`：全新源码副本无需任何生成物即可 typecheck 与运行默认单测；CI 在 prepare-data 后显式运行两套件。
+Web 运行 i18n（含 `--unused-ui`）、lint（`oxlint`）、类型（本地已构建 WASM 时顺带校验 `tsconfig.e2e.json`）、单测（含真实数据套件 `test:real-data`）、Worker 检查，以及本机已安装锁定 Chromium 时的组件浏览器测试 `test:browser`（缺浏览器时显式打印 `SKIP`），脚本运行离线自动化契约。`*.real-data.test.ts` 套件依赖 `data:prepare` 的快照与导入的 API fixtures，不属于默认 `pnpm test`：全新源码副本无需任何生成物即可 typecheck 与运行默认单测；CI 在 prepare-data 后显式运行两套件。
 任务跳过依赖安装、数据下载和远端 tag 校验，使用已准备的依赖、WASM 和 fixtures，缺失时检查失败并显示原因。
 编辑中的快速检查用 `mise run check:pr --quick`：Rust 只查格式并对涉及的包运行 `cargo check`（不跑 Clippy 与测试），
-Web 运行 i18n、类型与变更文件相关的单测（`vitest run --changed origin/master`，含未提交文件），不运行 `oxlint`、Worker 测试与自动化契约；
+Web 运行 i18n（含 `--unused-ui`）、lint、类型与变更文件相关的单测／浏览器测试（`--changed origin/master --passWithNoTests`，含未提交文件），不运行真实数据、Worker 测试与自动化契约；
 推送前仍运行完整的 `check:pr`。
 
 可运行一次 `mise run hooks:install`，把 `core.hooksPath` 设为 `devs/hooks`，
@@ -404,16 +404,17 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 
 验收补丁候选时，在已准备 Web 依赖、当前源码的 WASM 包和 Playwright Chromium 的工作树运行 `mise exec -- node web/scripts/test-candidate.mjs <patch:sync 输出目录>`。命令读取候选回执、快照和配置相关性文件，在独立目录构建站点并同步三个 Web 分块。浏览器测试核对实际响应的清单与分块地址，再用真实构筑验证导入、计算、工艺、天赋和重开存档。在输出目录参数后追加 `--smoke` 可在同一候选上运行所有 `@smoke` 用例。v3 候选 PR 的 CI 使用 `--smoke`，不安装当前生产锁。L2 报告缺失或身份错误时立即失败；报告有效但数值有变化时，仍执行浏览器测试，然后将该次候选检查标为失败，保留逐项差异和浏览器日志供审阅。每次结果保存在 `.cache/browser-candidates/`。
 
-`mise run e2e [层级] [--workers N] [Playwright 参数]`（[e2e.py](../devtools/e2e.py)）按层级运行 Playwright：
+`mise run e2e [层级] [--workers N] [Playwright 参数]`（[e2e.py](../devtools/e2e.py)）按层级运行浏览器测试：
 
 | 层级 | 运行什么 | 何时用 |
 | --- | --- | --- |
-| `smoke` | 带 `@smoke` 的约 20 个用例：每个顶层页面与核心流程一次，真实 WASM，只取代表格（本机约 35 秒） | 任何 UI 改动后先跑；挑选规则见 [e2e/tags.ts](../web/e2e/tags.ts) |
-| `affected`（默认） | `@smoke` 加上由变更映射到的 spec：变更范围同 `check:pr`（merge-base 到 HEAD 加未提交文件），映射表在 `e2e.py` 的 `AFFECTED`。改动的 spec 跑它自己，spec 读取的示例文件跑读取它的 spec；共用样式表跑布局相关用例和独立配置 `controls`，表里没有的 Web 文件仍跑 `default`；引擎、WASM 输入与数据锁跑 calc/import 类 spec；文档、单测（含 `*.browser.test.tsx`）和脚本不跑并说明原因 | 日常改动，推送前 |
-| `default` | 今天的默认集（不含 `@extended`／`@quarantine`，本机约 8.5 分钟，接近串行用例时间除以 4 个 worker 的下限） | 共享代码（hooks、lib、locales）或大改动 |
-| `release` | 全部矩阵格（`POBR_E2E_ALL=1 --grep-invert @quarantine`），再运行独立真实 WASM 配置（`controls`），合并汇总（本机约 12 分钟） | 每次发版前，见 [RELEASING.md](../RELEASING.md#4-发版上线) |
+| `browser` | `pnpm test:browser`（Vitest Browser Mode，真实 Chromium + mock 后端，不准备数据/WASM/dist，本机约 15 秒） | 纯 UI/布局/弹窗组件改动，或定位 `*.browser.test.tsx` |
+| `smoke` | 只把含 `@smoke` 的约 20 个文件交给 Playwright：每个顶层页面与核心流程一次，真实 WASM，只取代表格（本机约 35 秒） | 任何 UI 改动后先跑；挑选规则见 [e2e/tags.ts](../web/e2e/tags.ts) |
+| `affected`（默认） | `@smoke` 加上由变更映射到的 spec（传显式文件列表避免收集无关 spec）：变更范围同 `check:pr`（merge-base 到 HEAD 加未提交文件），映射表在 `e2e.py` 的 `AFFECTED`。仅改动 `*.browser.test.tsx`、`vitest.browser.config.ts` 或 `browserSetup.ts` 时只运行 `browser`（跳过 WASM/数据/dist）；改动的 spec 跑它自己，spec 读取的示例文件跑读取它的 spec；共用样式表跑布局相关用例和独立配置 `controls`，表里没有的 Web 文件仍跑 `default`；引擎、WASM 输入与数据锁跑 calc/import 类 spec；文档、Node 单测和脚本不跑并说明原因 | 日常改动，推送前 |
+| `default` | 今天的默认 Playwright 集（不含 `@extended`／`@quarantine`，本机约 8.5 分钟，接近串行用例时间除以 4 个 worker 的下限） | 共享代码（hooks、lib、locales）或大改动 |
+| `release` | 先运行 Vitest Browser Mode（`browser`），再运行全部 Playwright 矩阵格（`POBR_E2E_ALL=1 --grep-invert @quarantine`）与独立真实 WASM 配置（`controls`），合并汇总（本机约 12 分钟） | 每次发版前，见 [RELEASING.md](../RELEASING.md#4-发版上线) |
 
-运行前的检查：缺 `node_modules` 时离线安装；缺 lockfile 对应的 Chromium 时停止并提示 `mise run setup:e2e`；
+运行前的检查：缺 `node_modules` 时离线安装；缺 lockfile 对应的 Chromium 时停止并提示 `mise run setup:e2e`（默认 headless 仅校验 `--only-shell` 与 CI 一致，传入 `--headed`/`--debug`/`--ui` 时要求完整 Chromium）；仅运行 `browser` 时跳过数据/WASM/dist 检查；
 数据锁、manifest、`data/<版本>/patch`、`data/overlay-common` 与 `web/scripts/sync-data.mjs` 的哈希变化
 （或缺 `web/public/data`）时，按锁离线校验安装（`build_data --install data --offline`）、检查归属并运行 `pnpm sync-data`，
 没变时不再校验；每次都运行 `build-wasm.mjs`，它自己核对指纹、绑定哈希、schema 与构建输入，新鲜时约 0.2 秒直接复用；

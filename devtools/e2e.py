@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Run the Playwright suite locally in tiers, after checking that its inputs are current.
+"""Run browser tests locally in tiers, after checking that their inputs are current.
 
-  mise run e2e [smoke|affected|default|release] [--workers N] [--plan-only] [<playwright args>]
+  mise run e2e [browser|smoke|affected|default|release] [--workers N] [--plan-only] [<playwright args>]
 
 `affected` (the default) runs the @smoke tests plus the specs mapped from the files changed
-against origin/master. `release` runs every matrix cell and the remaining isolated config (`controls`).
+against origin/master (or only the Vitest browser suite when only browser tests changed).
+`release` runs the Vitest browser suite, every matrix cell, and the remaining isolated config (`controls`).
 """
 
 import argparse
@@ -24,9 +25,16 @@ from typing import NamedTuple
 
 from . import ROOT, ci_plan as planner
 
-TIERS = ("smoke", "affected", "default", "release")
+TIERS = ("browser", "smoke", "affected", "default", "release")
 WORKERS = min(8, max(4, (os.cpu_count() or 4) // 4))  # Scale modestly with cores; each worker runs Chromium + WASM.
 PORTS = range(4200, 5000)  # Outside the fixed defaults of the configs (4173, 4177).
+SMOKE_MARKER = re.compile(r"\bSMOKE\b|@smoke")
+NEEDS_FULL_CHROMIUM = ("--headed", "--debug", "--ui")
+PLAYWRIGHT_VALUE_FLAGS = frozenset({
+    "-c", "--config", "-g", "--grep", "--grep-invert", "-j", "--workers",
+    "--max-failures", "--output", "--project", "--repeat-each", "--reporter",
+    "--retries", "--shard", "--timeout",
+})
 
 
 class Suite(NamedTuple):
@@ -35,13 +43,17 @@ class Suite(NamedTuple):
     env: tuple = ()
     config: str = "playwright.config.ts"
     main: bool = True  # The main config takes --workers; isolated configs keep their own.
+    files: tuple = ()  # Spec files passed to Playwright unless caller passes positional or --grep overrides.
+    runner: str = "playwright"  # "playwright" or "vitest"
 
 
-# Isolated real-WASM fixture on the Vite dev server (mock-backend component suites run via `pnpm test:browser`).
+# Mock-backend browser component suites (no WASM/data/dist required).
+BROWSER = Suite("browser", config="vitest.browser.config.ts", main=False, runner="vitest")
+# Isolated real-WASM fixture on the Vite dev server.
 ISOLATED = {
     name: Suite(name, config=f"e2e/{name}.config.ts", main=False) for name in ("controls",)
 }
-RELEASE = (Suite("matrix", ("--grep-invert", "@quarantine"), (("POBR_E2E_ALL", "1"),)), *ISOLATED.values())
+RELEASE = (BROWSER, Suite("matrix", ("--grep-invert", "@quarantine"), (("POBR_E2E_ALL", "1"),)), *ISOLATED.values())
 SPEC = ".spec.ts"
 
 # Spec groups for `affected`: spec file stems under web/e2e (globs), or "@<isolated config>".
@@ -66,6 +78,11 @@ NONE = ()
 # Changed path (glob; `*` crosses directories) → what `affected` runs; the first match wins.
 # A web path below matching nothing runs the default tier; other paths run nothing.
 AFFECTED = (
+    # Mock-backend browser component suites run in Vitest Browser Mode (no WASM/data/dist required).
+    ("web/src/*.browser.test.ts", ("@browser",)),
+    ("web/src/*.browser.test.tsx", ("@browser",)),
+    ("web/vitest.browser.config.ts", ("@browser",)),
+    ("web/src/testing/browserSetup.ts", ("@browser",)),
     # No browser effect: unit tests, Node/Worker tests, maintenance scripts, docs.
     ("web/src/*.test.ts", NONE), ("web/src/*.test.tsx", NONE), ("web/src/testing/*", NONE),
     ("web/worker-tests/*", NONE), ("web/README*", NONE),
@@ -120,6 +137,14 @@ def spec_stems(e2e):
     return {path.name.removesuffix(SPEC) for path in e2e.glob(f"*{SPEC}")}
 
 
+def smoke_stems(e2e):
+    return frozenset(
+        path.name.removesuffix(SPEC)
+        for path in sorted(e2e.glob(f"*{SPEC}"))
+        if SMOKE_MARKER.search(path.read_text(encoding="utf-8"))
+    )
+
+
 def spec_inputs(e2e):
     """Repository files the specs read (`'../../examples/…'` or `"../../examples/…"` literals) → spec stems."""
     inputs = {}
@@ -161,13 +186,16 @@ def grep_for(patterns, stems):
     return "@smoke|(^| )(" + "|".join(re.escape(stem + SPEC) for stem in files) + ")( |$)"
 
 
-def select(tier, files=None, stems=frozenset(), inputs=None):
+def select(tier, files=None, stems=frozenset(), inputs=None, smoke=frozenset()):
+    smoke_files = tuple(f"e2e/{stem}{SPEC}" for stem in sorted(smoke))
+    if tier == "browser":
+        return Selection((BROWSER,), ("Vitest browser component tests",))
     if tier == "smoke":
-        return Selection((Suite("smoke", ("--grep", "@smoke")),), ("@smoke tests",))
+        return Selection((Suite("smoke", ("--grep", "@smoke"), files=smoke_files),), ("@smoke tests",))
     if tier == "default":
         return Selection((Suite("default"),), ("default run (no @extended or @quarantine)",))
     if tier == "release":
-        return Selection(RELEASE, ("every matrix cell except @quarantine, then the isolated configs",))
+        return Selection(RELEASE, ("Vitest browser tests, every matrix cell except @quarantine, then the isolated configs",))
     targets = {}
     for name in files:
         if target := map_file(name, stems, inputs or {}):
@@ -176,13 +204,19 @@ def select(tier, files=None, stems=frozenset(), inputs=None):
         return Selection((), (f"{len(files)} changed files, none with a browser or engine effect",))
     items = {item for target in targets for item in target}
     patterns = {item for item in items if not item.startswith("@") and item != "default"}
-    main = (Suite("default") if DEFAULT in targets
-            else Suite("affected", ("--grep", grep_for(patterns, stems))))
+    isolated = tuple(ISOLATED[name] for name in ISOLATED if f"@{name}" in items)
     reasons = [f"{', '.join(target)} ← {', '.join(names[:3])}" + (f" and {len(names) - 3} more" if len(names) > 3 else "")
                for target, names in targets.items()]
-    if main.name == "affected":
+    suites = [BROWSER] if "@browser" in items else []
+    if DEFAULT in targets:
+        suites.append(Suite("default"))
+    elif patterns or isolated:
+        matched = {stem for stem in stems if match(stem, patterns)}
+        selected_files = tuple(f"e2e/{stem}{SPEC}" for stem in sorted(smoke | matched)) if smoke else ()
+        suites.append(Suite("affected", ("--grep", grep_for(patterns, stems)), files=selected_files))
         reasons.insert(0, "@smoke tests")
-    return Selection((main, *(ISOLATED[name] for name in ISOLATED if f"@{name}" in items)), tuple(reasons))
+    suites.extend(isolated)
+    return Selection(tuple(suites), tuple(reasons))
 
 
 def preferred_port(root):
@@ -224,6 +258,46 @@ def free_port(root, is_free=port_free):
     raise Stop(f"no free port in {PORTS.start}-{PORTS.stop - 1}; stop old preview servers")
 
 
+def needs_full_chromium(extra):
+    return any(arg == flag or arg.startswith(f"{flag}=") for arg in extra for flag in NEEDS_FULL_CHROMIUM)
+
+
+def chromium_available(root=ROOT, env=None, run=subprocess.run, headed=False):
+    env = os.environ if env is None else env
+    override = env.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+    if override and Path(override).is_file():
+        return True
+    command = [
+        str(root / "web/node_modules/.bin/playwright"),
+        "install",
+        "--dry-run",
+        *(() if headed else ("--only-shell",)),
+        "chromium",
+    ]
+    try:
+        result = run(command, cwd=root / "web", env=env, capture_output=True, text=True)
+    except FileNotFoundError:
+        return False
+    locations = re.findall(r"Install location:\s+(\S+)", result.stdout)
+    return result.returncode == 0 and bool(locations) and all(Path(path).is_dir() for path in locations)
+
+
+def uses_explicit_filter(extra):
+    """Return True when caller args already narrow specs via positional filters or --grep."""
+    skip_next = False
+    for arg in extra:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in ("-g", "--grep") or arg.startswith(("-g=", "--grep=")):
+            return True
+        if arg in PLAYWRIGHT_VALUE_FLAGS:
+            skip_next = True
+            continue
+        if arg.startswith("-"):
+            continue
+        return True
+    return False
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -273,11 +347,8 @@ class Inputs:
         if not self.call(["pnpm", "--dir", "web", "install", "--offline", "--frozen-lockfile"]):
             raise Stop("web dependencies are missing and not in the pnpm store: run `pnpm --dir web install --frozen-lockfile`")
 
-    def chromium(self):
-        result = self.run([str(self.web / "node_modules/.bin/playwright"), "install", "--dry-run", "chromium"],
-                          cwd=self.web, env=self.env, capture_output=True, text=True)
-        locations = re.findall(r"Install location:\s+(\S+)", result.stdout)
-        if result.returncode or not locations or not all(Path(path).is_dir() for path in locations):
+    def chromium(self, headed=False):
+        if not chromium_available(self.root, self.env, self.run, headed=headed):
             raise Stop("the Playwright Chromium for the locked version is not installed: run `mise run setup:e2e`")
 
     def data_key(self):
@@ -355,17 +426,20 @@ class Inputs:
             self.notes.append(f"Rust target/ is empty in this worktree: `mise run warm {common.parent}` "
                               "copies that checkout's debug build for later cargo checks")
 
-    def prepare(self):
+    def prepare(self, *, need_app=True, headed=False):
         print("Preflight:", flush=True)
-        self.rust_hint()
+        if need_app:
+            self.rust_hint()
         self.node_modules()
-        self.chromium()
-        data = self.data()
-        self.wasm()
-        self.dist(data)
+        self.chromium(headed=headed)
+        if need_app:
+            data = self.data()
+            self.wasm()
+            self.dist(data)
         for note in self.notes:
             print(f"  NOTE {note}", flush=True)
-        print("  inputs current: node_modules, Chromium, data, WASM, synced data, dist", flush=True)
+        ready = "node_modules, Chromium, data, WASM, synced data, dist" if need_app else "node_modules, Chromium"
+        print(f"  inputs current: {ready}", flush=True)
 
 
 class Result(NamedTuple):
@@ -382,11 +456,33 @@ class Result(NamedTuple):
         return self.code == 0 and self.failed == 0 and self.passed > 0
 
 
-def run_suite(suite, port, workers, extra, env, root=ROOT, run=subprocess.run):
+def run_suite(suite, port, workers, extra, env, root=ROOT, run=subprocess.run, *, pass_vitest_extra=False):
     out = root / ".cache/e2e/runs" / suite.name
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    command = [str(root / "web/node_modules/.bin/playwright"), "test", "-c", suite.config, *suite.args,
+    if suite.runner == "vitest":
+        report = out / "report.json"
+        command = [
+            str(root / "web/node_modules/.bin/vitest"), "run", "--config", suite.config,
+            "--reporter=default", "--reporter=json", f"--outputFile={report}",
+            *suite.args,
+            *(extra if pass_vitest_extra else ()),
+        ]
+        print(f"\n{suite.name}: {shlex.join(command[1:])}", flush=True)
+        started = time.monotonic()
+        code = run(command, cwd=root / "web", env=env).returncode
+        seconds = time.monotonic() - started
+        try:
+            stats = json.loads(report.read_text(encoding="utf-8"))
+        except (OSError, ValueError, KeyError):
+            stats = {}
+        return Result(
+            suite.name, code,
+            stats.get("numPassedTests", 0), stats.get("numFailedTests", 0),
+            0, stats.get("numPendingTests", 0), seconds,
+        )
+    files = suite.files if suite.files and not uses_explicit_filter(extra) else ()
+    command = [str(root / "web/node_modules/.bin/playwright"), "test", "-c", suite.config, *files, *suite.args,
                "--reporter=list,json,html", "--output", str(out / "artifacts"),
                # Extra arguments (spec filters, --grep, --headed) are for the main config only.
                *(["--workers", str(workers), *extra] if suite.main else [])]
@@ -414,9 +510,14 @@ def summary(results, env, root=ROOT):
     for result in results:
         if not result.ok:
             out = (root / ".cache/e2e/runs" / result.suite).relative_to(root)
-            print(f"  {result.suite} report: pnpm --dir web exec playwright show-report ../{out}/html; "
-                  f"screenshots and traces: {out}/artifacts", flush=True)
-    if not all(result.ok for result in results) and env.get("POBR_E2E_TRACE") != "1":
+            if (root / out / "html").is_dir():
+                print(f"  {result.suite} report: pnpm --dir web exec playwright show-report ../{out}/html; "
+                      f"screenshots and traces: {out}/artifacts", flush=True)
+            else:
+                print(f"  {result.suite} report: {out}/report.json", flush=True)
+    if (not all(result.ok for result in results)
+            and any((root / ".cache/e2e/runs" / result.suite / "html").is_dir() for result in results if not result.ok)
+            and env.get("POBR_E2E_TRACE") != "1"):
         print("  Traces are off locally; rerun with POBR_E2E_TRACE=1 to record them.", flush=True)
 
 
@@ -445,18 +546,25 @@ def main(argv=None):
         files = planner.local_changed_files(ROOT) if args.tier == "affected" else None
         e2e = ROOT / "web/e2e"
         stems = spec_stems(e2e)
-        selection = select(args.tier, files, stems, spec_inputs(e2e) if files else None)
+        smoke = smoke_stems(e2e) if args.tier in ("smoke", "affected") else frozenset()
+        selection = select(args.tier, files, stems, spec_inputs(e2e) if files else None, smoke=smoke)
         print(f"E2E {args.tier}: " + ("; ".join(suite.name for suite in selection.suites) or "nothing to run"), flush=True)
         for reason in selection.reasons:
             print(f"  {reason}", flush=True)
         if args.plan_only or not selection.suites:
             return 0
-        Inputs(env=env).prepare()
-        port = parse_port(env)
-        if port is not None and not port_free(port):
-            raise Stop(f"POBR_E2E_PORT={port} is already in use")
-        results = [run_suite(suite, port if port is not None else free_port(ROOT), args.workers, extra, env)
-                   for suite in selection.suites]
+        need_app = any(suite.runner != "vitest" for suite in selection.suites)
+        Inputs(env=env).prepare(need_app=need_app, headed=needs_full_chromium(extra))
+        port = None
+        if need_app:
+            port = parse_port(env)
+            if port is not None and not port_free(port):
+                raise Stop(f"POBR_E2E_PORT={port} is already in use")
+        results = [
+            run_suite(suite, port if port is not None else (free_port(ROOT) if suite.runner != "vitest" else 0),
+                      args.workers, extra, env, pass_vitest_extra=not need_app)
+            for suite in selection.suites
+        ]
         summary(results, env)
         return int(not all(result.ok for result in results))
     except (Stop, ValueError) as error:

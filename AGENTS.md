@@ -58,7 +58,7 @@ mise run verify build skills support_gating::
 mise run targets
 mise run web test src/lib/skillSelection.test.ts
 mise run web:preview                     # build and serve locally on loopback (--tunnel for public static preview)
-mise run e2e [smoke|affected|default|release]  # tiered local Playwright tests
+mise run e2e [browser|smoke|affected|default|release]  # tiered local browser tests
 ```
 
 Common small changes: [change recipes](docs/recipes.md). Commands, caches, CI,
