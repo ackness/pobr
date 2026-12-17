@@ -80,8 +80,9 @@ export async function resolveBuildInput(input: string): Promise<string> {
       throw new Error(signal.aborted ? LINK_ERRORS.timeout : LINK_ERRORS.network);
     }
     if (!response.ok) {
+      const fallback = response.status === 504 ? LINK_ERRORS.timeout : LINK_ERRORS.upstream;
       throw new Error(data?.error_code && Object.hasOwn(LINK_ERRORS, data.error_code)
-        ? LINK_ERRORS[data.error_code as keyof typeof LINK_ERRORS] : LINK_ERRORS.upstream);
+        ? LINK_ERRORS[data.error_code as keyof typeof LINK_ERRORS] : fallback);
     }
     if (!isBuildCode(data?.code)) throw new Error(LINK_ERRORS.invalid_response);
     return data.code;
@@ -102,12 +103,15 @@ export async function resolveBuildInput(input: string): Promise<string> {
     throw new Error(signal.aborted ? LINK_ERRORS.timeout : LINK_ERRORS.network);
   }
   if (!response.ok || data?.format !== 'wegame') {
-    // A stable code is localized here; free text only comes from workers that predate the codes. A body that is
-    // not JSON at all (a static host, a proxy error page) means the import service is not there.
+    // A stable code is localized here; free text only comes from workers that predate the codes.
+    // Non-JSON 5xx bodies come from proxy/gateway failures rather than a missing Pages worker.
     if (typeof data?.error_code === 'string' && Object.hasOwn(LINK_ERRORS, data.error_code)) {
       throw new Error(LINK_ERRORS[data.error_code as keyof typeof LINK_ERRORS]);
     }
-    throw new Error(typeof data?.error === 'string' && data.error ? data.error : LINK_ERRORS.wegame_unavailable);
+    if (typeof data?.error === 'string' && data.error) throw new Error(data.error);
+    if (response.status === 504) throw new Error(LINK_ERRORS.timeout);
+    if (response.status >= 500 || response.status === 424) throw new Error(LINK_ERRORS.upstream);
+    throw new Error(LINK_ERRORS.wegame_unavailable);
   }
   return JSON.stringify(data);
 }

@@ -54,13 +54,20 @@ test('ordinary code and build-file input remain on the decoder path', async () =
 
 test.each([
   [404, { error_code: 'not_found' }, 'build.linkNotFound'],
-  [502, { error_code: 'unavailable' }, 'build.linkUnavailable'],
-  [504, { error_code: 'timeout' }, 'build.linkTimeout'],
-  [502, { error_code: 'unexpected' }, 'build.linkUpstream'],
+  [424, { error_code: 'unavailable' }, 'build.linkUnavailable'],
+  [424, { error_code: 'timeout' }, 'build.linkTimeout'],
+  [424, { error_code: 'unexpected' }, 'build.linkUpstream'],
   [200, { code: '<html>provider error</html>' }, 'build.linkInvalidResponse'],
 ] as const)('exposes a localized error for HTTP %s: %j', async (status, body, message) => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json(body, { status })));
   await expect(resolveBuildInput(fixtures[0].url)).rejects.toThrow(message);
+});
+
+test('maps non-JSON proxy gateway errors on build links to upstream/timeout', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('error code: 502', { status: 502 })));
+  await expect(resolveBuildInput(fixtures[0].url)).rejects.toThrow('build.linkUpstream');
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('error code: 504', { status: 504 })));
+  await expect(resolveBuildInput(fixtures[0].url)).rejects.toThrow('build.linkTimeout');
 });
 
 test('network failure has a stable localized error', async () => {
@@ -85,6 +92,6 @@ test('timeout cancels a stalled response body', async () => {
   const result = fetchBuildCode(fixtures[0].url, async () => new Response(new ReadableStream({
     pull() { controller.abort(); }, cancel,
   })));
-  await expect(result).rejects.toMatchObject({ code: 'timeout', status: 504 });
+  await expect(result).rejects.toMatchObject({ code: 'timeout', status: 424 });
   expect(cancel).toHaveBeenCalled();
 });

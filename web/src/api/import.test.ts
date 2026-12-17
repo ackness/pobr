@@ -65,21 +65,43 @@ describe('WeGame import', () => {
   test('worker names the failure with a code the client localizes', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ result: { error_code: 1 } })));
     const response = await worker.fetch(new Request('https://pobr.test/api/import/wegame', { method: 'POST', body: JSON.stringify({ url }) }), {});
-    expect(response.status).toBe(502);
+    expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error_code: 'not_found', error: expect.stringContaining('expired') });
+  });
+  test('worker classifies WeGame RPC send errors as upstream 424 without blaming the share', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (target: string) => {
+      if (target.endsWith('/GetRoleInfo')) {
+        return Response.json({ result: { error_code: 0 }, role: { level: 90, class_name: 'Knight' } });
+      }
+      return Response.json({ result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' } });
+    }));
+    const response = await worker.fetch(new Request('https://pobr.test/api/import/wegame', { method: 'POST', body: JSON.stringify({ url }) }), {});
+    expect(response.status).toBe(424);
+    expect(await response.json()).toMatchObject({ error_code: 'upstream' });
   });
   test('passes codes through and exposes share failures', async () => {
     expect(await resolveBuildInput('  eNexample  ')).toBe('eNexample');
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Share expired' }, { status: 502 })));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Share expired' }, { status: 424 })));
     await expect(resolveBuildInput(url)).rejects.toThrow('Share expired');
   });
   test('turns every failure of the import service into a message in the selected language', async () => {
     const message = async () => resolveBuildInput(url).then(() => '', (error: Error) => error.message);
     // A stable code from the worker is localized, not echoed.
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'WeGame GetRoleInfo failed; the share may have expired.', error_code: 'not_found' }, { status: 502 })));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'WeGame GetRoleInfo failed; the share may have expired.', error_code: 'not_found' }, { status: 404 })));
     expect(await message()).toBe('build.linkNotFound');
-    // A host without the service answers with something that is not JSON.
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'WeGame GetEquipments failed.', error_code: 'upstream' }, { status: 424 })));
+    expect(await message()).toBe('build.linkUpstream');
+    // Edge/proxy 5xx pages and empty 424 errors do not mean the Pages worker is missing.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('error code: 502', { status: 502 })));
+    expect(await message()).toBe('build.linkUpstream');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('error code: 504', { status: 504 })));
+    expect(await message()).toBe('build.linkTimeout');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error_code: 'unknown_future_code' }, { status: 424 })));
+    expect(await message()).toBe('build.linkUpstream');
+    // A host without the service answers with a non-JSON 404/405/HTML fallback.
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Not found</html>', { status: 404 })));
+    expect(await message()).toBe('build.wegameUnavailable');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<!doctype html><html></html>', { status: 200 })));
     expect(await message()).toBe('build.wegameUnavailable');
     // The browser's own failures are not shown raw either.
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));

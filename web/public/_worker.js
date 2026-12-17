@@ -1,5 +1,5 @@
 // Cloudflare Pages worker; Vite runs the same handler locally.
-import { BuildLinkError, buildCodeTarget, fetchBuildCode } from './build-import.mjs';
+import { BuildLinkError, UPSTREAM_FAILED, buildCodeTarget, fetchBuildCode } from './build-import.mjs';
 const API = 'https://www.wegame.com.cn/api/v1/wegame.pallas.poe2.Profile/';
 const LIMIT = 4 * 1024 * 1024;
 
@@ -47,6 +47,13 @@ function itemFields(item, depth = 0) {
 // The client localizes `linkCode`; the message stays English for logs and older clients.
 const shareError = (message, linkCode) => Object.assign(new Error(message), { linkCode });
 
+function isWeGameUpstreamError(result, roleLoaded = false) {
+  const code = result?.error_code;
+  const message = typeof result?.error_message === 'string' ? result.error_message : '';
+  return code === 8000014 || /\b(?:WG_COMM_ERR_\w+|RequestFail)\b/.test(message)
+    || (roleLoaded && code === 8000114 && /\bstatus\[5\d\d\]/.test(message));
+}
+
 export async function fetchShare(url, fetcher = fetch) {
   const code = shareKey(url);
   const methods = ['GetRoleInfo', 'GetEquipments', 'GetTalentTree', 'GetJewels', 'GetSkills'];
@@ -58,13 +65,28 @@ export async function fetchShare(url, fetcher = fetch) {
       body: JSON.stringify({ share_code: code, area: 0, from_src: 'poe2_helper' }),
       signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) throw shareError(`WeGame ${method}: HTTP ${response.status}.`, 'upstream');
-    const data = await readJson(response);
-    if (data.result?.error_code !== 0) {
-      throw shareError(`WeGame ${method} failed; the share may have expired or been made private.`, 'not_found');
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw shareError(`WeGame ${method}: HTTP ${response.status}.`, 'upstream');
     }
-    return data;
+    return readJson(response);
   }));
+  // Check GetRoleInfo first so an invalid share is reported as not_found even if sibling
+  // endpoints return 8000014, while post-role RPC errors are reported as upstream failures.
+  for (let i = 0; i < methods.length; i++) {
+    const data = responses[i];
+    if (!data || typeof data !== 'object' || !data.result || typeof data.result !== 'object') {
+      throw shareError(`WeGame ${methods[i]} returned an unexpected response.`, 'invalid_response');
+    }
+    if (data.result.error_code === 0) continue;
+    if (isWeGameUpstreamError(data.result, i > 0)) {
+      throw shareError(`WeGame ${methods[i]} failed due to an upstream error.`, 'upstream');
+    }
+    if (typeof data.result.error_code !== 'number') {
+      throw shareError(`WeGame ${methods[i]} returned an unexpected response.`, 'invalid_response');
+    }
+    throw shareError(`WeGame ${methods[i]} failed; the share may have expired or been made private.`, 'not_found');
+  }
   const [role, equipment, tree, jewels, skills] = responses;
   if (!role.role || !Array.isArray(equipment.equipments) || !tree.talent_tree ||
       !Array.isArray(skills.skills) || typeof jewels.jewel_data !== 'string') {
@@ -221,7 +243,7 @@ export default {
         return Response.json({ code: await fetchBuildCode(input) }, { headers });
       } catch (error) {
         return Response.json({ error_code: error instanceof BuildLinkError ? error.code : 'network' }, {
-          status: error instanceof BuildLinkError ? error.status : 502, headers,
+          status: error instanceof BuildLinkError ? error.status : UPSTREAM_FAILED, headers,
         });
       }
     }
@@ -234,7 +256,7 @@ export default {
         return Response.json(await fetchTradeMarket(await readJson(request, 32768)), { headers });
       } catch (error) {
         return Response.json({ error: error.message, retry_after: error.retry_after }, {
-          status: [400, 401, 403, 429].includes(error.status) ? error.status : 502,
+          status: [400, 401, 403, 429].includes(error.status) ? error.status : UPSTREAM_FAILED,
           headers,
         });
       }
@@ -246,7 +268,7 @@ export default {
       try {
         return Response.json(await fetchTradeLeagues(realm), { headers: { ...API_SECURITY_HEADERS, 'cache-control': 'public, max-age=600' } });
       } catch {
-        return Response.json({ error: 'Trade league list is temporarily unavailable.' }, { status: 502, headers: API_NO_STORE });
+        return Response.json({ error: 'Trade league list is temporarily unavailable.' }, { status: UPSTREAM_FAILED, headers: API_NO_STORE });
       }
     }
     if (url.pathname !== '/api/import/wegame') {
@@ -270,7 +292,8 @@ export default {
       return Response.json(await fetchShare(input), { headers });
     } catch (error) {
       const error_code = typeof error?.linkCode === 'string' ? error.linkCode : error?.name === 'TimeoutError' ? 'timeout' : 'upstream';
-      return Response.json({ error: error instanceof Error ? error.message : 'WeGame import failed.', error_code }, { status: 502, headers });
+      const status = error_code === 'not_found' ? 404 : UPSTREAM_FAILED;
+      return Response.json({ error: error instanceof Error ? error.message : 'WeGame import failed.', error_code }, { status, headers });
     }
   },
 };
