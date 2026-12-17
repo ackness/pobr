@@ -12,9 +12,9 @@ import { syncData } from './sync-data.mjs';
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
 const wegamePath = '/api/import/wegame';
 
-function apiError(response, status, error) {
+function apiError(response, status, error, error_code) {
   response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-  response.end(JSON.stringify({ error }));
+  response.end(JSON.stringify(error_code ? { error, error_code } : { error }));
 }
 
 function tunnelApi(wegame, cleanup) {
@@ -45,12 +45,10 @@ function tunnelApi(wegame, cleanup) {
             body: Readable.toWeb(request),
             duplex: 'half',
           }));
-          // Quick Tunnel can replace a 502 body with its own error page. Keep
-          // the Worker's error code so the browser can show why the import failed.
-          response.writeHead(result.status === 502 ? 424 : result.status, Object.fromEntries(result.headers));
+          response.writeHead(result.status, Object.fromEntries(result.headers));
           response.end(await result.text());
         } catch {
-          if (!response.headersSent && !response.destroyed) apiError(response, 502, 'WeGame import failed.');
+          if (!response.headersSent && !response.destroyed) apiError(response, 424, 'WeGame import failed.', 'upstream');
         }
       });
     },

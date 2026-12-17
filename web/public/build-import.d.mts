@@ -7,5 +7,6 @@ export class BuildLinkError extends Error {
 }
 export function buildCodeTarget(input: string): string;
 export const BUILD_CODE_LIMIT: number;
+export const UPSTREAM_FAILED: number;
 export function isBuildCode(value: unknown): value is string;
 export function fetchBuildCode(input: string, fetcher?: typeof fetch): Promise<string>;

@@ -92,7 +92,7 @@ test('loads future official leagues instead of freezing the season list', async 
 });
 
 test('upstream failure remains visible to the fallback UI', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 502 })));
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 424 })));
   await expect(loadTradeLeagues('cn')).rejects.toThrow();
   expect(() => buildTradeUrl('Standard', [], { category: '' })).toThrow('item category');
 });

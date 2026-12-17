@@ -37,6 +37,9 @@ export function buildCodeTarget(input) {
 }
 
 export const BUILD_CODE_LIMIT = 1024 * 1024;
+// Cloudflare custom-domain proxies overwrite 502/504 responses with plain-text error pages.
+// Use 424 Failed Dependency for handled upstream errors so the browser receives the JSON body.
+export const UPSTREAM_FAILED = 424;
 
 export function isBuildCode(value) {
   return typeof value === 'string' && value.length >= 16 && value.length <= BUILD_CODE_LIMIT
@@ -46,9 +49,9 @@ export function isBuildCode(value) {
 async function readCode(response, signal) {
   if (Number(response.headers.get('content-length')) > BUILD_CODE_LIMIT) {
     await response.body?.cancel();
-    throw new BuildLinkError('too_large', 502);
+    throw new BuildLinkError('too_large', UPSTREAM_FAILED);
   }
-  if (!response.body) throw new BuildLinkError('invalid_response', 502);
+  if (!response.body) throw new BuildLinkError('invalid_response', UPSTREAM_FAILED);
   const reader = response.body.getReader();
   const abort = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', abort, { once: true });
@@ -56,16 +59,16 @@ async function readCode(response, signal) {
   let size = 0, text = '';
   try {
     for (;;) {
-      if (signal.aborted) throw new BuildLinkError('timeout', 504);
+      if (signal.aborted) throw new BuildLinkError('timeout', UPSTREAM_FAILED);
       const { done, value } = await reader.read();
-      if (signal.aborted) throw new BuildLinkError('timeout', 504);
+      if (signal.aborted) throw new BuildLinkError('timeout', UPSTREAM_FAILED);
       if (done) break;
       size += value.byteLength;
-      if (size > BUILD_CODE_LIMIT) throw new BuildLinkError('too_large', 502);
+      if (size > BUILD_CODE_LIMIT) throw new BuildLinkError('too_large', UPSTREAM_FAILED);
       text += decoder.decode(value, { stream: true });
     }
     const code = (text + decoder.decode()).trim();
-    if (!isBuildCode(code)) throw new BuildLinkError('invalid_response', 502);
+    if (!isBuildCode(code)) throw new BuildLinkError('invalid_response', UPSTREAM_FAILED);
     return code;
   } finally {
     signal.removeEventListener('abort', abort);
@@ -84,12 +87,12 @@ export async function fetchBuildCode(input, fetcher = fetch) {
     if (!response.ok) {
       await response.body?.cancel();
       if ([404, 410].includes(response.status)) throw new BuildLinkError('not_found', 404);
-      if ([401, 403, 429].includes(response.status)) throw new BuildLinkError('unavailable', 502);
-      throw new BuildLinkError('upstream', 502);
+      if ([401, 403, 429].includes(response.status)) throw new BuildLinkError('unavailable', UPSTREAM_FAILED);
+      throw new BuildLinkError('upstream', UPSTREAM_FAILED);
     }
     return await readCode(response, signal);
   } catch (error) {
     if (error instanceof BuildLinkError) throw error;
-    throw new BuildLinkError(signal.aborted ? 'timeout' : 'network', signal.aborted ? 504 : 502);
+    throw new BuildLinkError(signal.aborted ? 'timeout' : 'network', UPSTREAM_FAILED);
   }
 }

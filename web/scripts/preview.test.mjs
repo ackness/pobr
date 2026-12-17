@@ -61,7 +61,7 @@ test('opt-in forwards only same-origin WeGame imports to the existing Worker', a
     GetSkills: { skills: [] },
   };
   const methods = [];
-  let expired = false;
+  let mode = 'ok';
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const target = new URL(url);
     const method = target.pathname.split('/').at(-1);
@@ -72,7 +72,10 @@ test('opt-in forwards only same-origin WeGame imports to the existing Worker', a
     assert.equal(new Headers(init.headers).has('cookie'), false);
     assert.equal(JSON.parse(init.body).share_code, 'SyntheticShareKey_123456');
     methods.push(method);
-    return Response.json({ result: { error_code: expired ? 1 : 0 }, ...payloads[method] });
+    if (mode === 'upstream' && method !== 'GetRoleInfo') {
+      return Response.json({ result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' } });
+    }
+    return Response.json({ result: { error_code: mode === 'expired' ? 1 : 0 }, ...payloads[method] });
   });
 
   const origin = 'https://preview-example.trycloudflare.com';
@@ -102,8 +105,12 @@ test('opt-in forwards only same-origin WeGame imports to the existing Worker', a
   assert.deepEqual(bundle.role, { level: 59, class_name: 'Deadeye' });
   assert.deepEqual(bundle.equipments, [{ baseType: 'Linen Belt' }]);
   assert.deepEqual(methods.sort(), Object.keys(payloads).sort());
-  expired = true;
+  mode = 'expired';
+  const missing = await post(path, share);
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error_code, 'not_found');
+  mode = 'upstream';
   const unavailable = await post(path, share);
   assert.equal(unavailable.status, 424);
-  assert.equal((await unavailable.json()).error_code, 'not_found');
+  assert.equal((await unavailable.json()).error_code, 'upstream');
 });
