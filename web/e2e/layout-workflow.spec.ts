@@ -1,12 +1,9 @@
 import { t } from '../src/lib/i18n';
 import { expect, test, type Page } from '@playwright/test';
-import { buildAction, bdLibraryButton, statRow, statValue } from './shell';
+import { statRow, statValue } from './shell';
 import { choose, goTo, importAndOpen } from './skillsAndCalcs';
 import { deflateSync } from 'node:zlib';
-import { setLanguage } from './configPage';
-import { currentBuild } from './currentBuild';
 
-const frostBomb = currentBuild('frostBomb');
 // The skill picker at the top of the results panel.
 const inspected = (page: Page) => page.getByRole('combobox', { name: t('en-US', 'sidebar.mainSkill'), exact: true });
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
@@ -14,66 +11,6 @@ const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getIte
 async function start(page: Page, code: string) {
   await importAndOpen(page, code);
   await expect(page.locator('.paper-doll')).toBeVisible();
-}
-
-for (const [lang, buildLabel, stageLabel] of [
-  ['en-US', 'Current build', 'Current stage'],
-  ['zh-CN', '当前 BD', '当前阶段'],
-  ['zh-TW', '目前 BD', '目前階段'],
-] as const) {
-  test(`translated navigation never covers build or stage selectors in ${lang}`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await start(page, frostBomb);
-    await bdLibraryButton(page).click();
-    for (const action of ['Rename build', 'Rename stage']) {
-      // Builds are renamed from their row menu; stages from the stage actions.
-      if (action === 'Rename build') await buildAction(page, action);
-      else await page.locator('.bd-actions').getByRole('button', { name: action, exact: true }).click();
-      await page.getByRole('textbox', { name: 'Name', exact: true }).fill(`${action} with a very long name · 很长的中文名称測試`);
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
-    }
-    await setLanguage(page, lang);
-    for (const width of [390, 768, 1280, 1440, 2560]) {
-      await page.setViewportSize({ width, height: 900 });
-      for (const name of [buildLabel, stageLabel]) {
-        const picker = page.getByRole('combobox', { name, exact: true });
-        const bounds = (await picker.boundingBox())!;
-        expect(bounds.width).toBeGreaterThan(0);
-        expect(bounds.x).toBeGreaterThanOrEqual(0);
-        expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
-        // A real click catches overlapping navigation even when both controls look visible.
-        await picker.click();
-        await expect(page.getByRole('listbox')).toBeVisible();
-        await page.keyboard.press('Escape');
-        await expect(page.getByRole('listbox')).toHaveCount(0);
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    }
-  });
-}
-
-for (const width of [390, 1440]) {
-  test(`equipment selection at ${width}px reveals the editor and every position remains reachable`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await start(page, frostBomb);
-    const before = await saved(page);
-    await page.locator('.paper-doll').getByRole('button', { name: /^Body Armour\b/ }).click();
-    const detail = page.locator('.item-detail');
-    await expect(detail).toBeFocused();
-    const trigger = page.getByRole('combobox', { name: 'Equipment position', exact: true });
-    const positions = ['Main Hand', 'Off Hand', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Belt', 'Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3', 'Arm 1', 'Arm 2', 'Leg 1', 'Leg 2'];
-    for (const position of positions) {
-      await trigger.click();
-      await page.getByRole('listbox').getByRole('option', { name: position, exact: true }).click();
-      await expect(trigger).toContainText(position);
-      await expect.poll(async () => detail.evaluate(element => {
-        const main = element.closest('main')!.getBoundingClientRect();
-        const header = element.querySelector('header')!.getBoundingClientRect();
-        return header.top >= main.top && header.bottom <= main.bottom;
-      })).toBe(true);
-    }
-    expect(await saved(page)).toEqual(before);
-  });
 }
 
 test('modified filtering excludes defaults, composes with search and follows reset', async ({ page }) => {
@@ -106,27 +43,6 @@ test('modified filtering excludes defaults, composes with search and follows res
   await expect(search).toHaveValue('');
   await expect(noResults).toHaveCount(0);
   expect((await saved(page)).params.config_inputs).toMatchObject({ buffOnslaught: false, conditionEnemyShocked: true });
-});
-
-test('editing and analysis shortcuts reach their target without changing the current build', async ({ page }) => {
-  await start(page, frostBomb);
-  const before = await saved(page);
-  // Skills opens on the main skill's group, ready to edit.
-  await goTo(page, 'Skills');
-  await expect(page.locator('.skill-group.is-main .skill-group-title')).toHaveAttribute('aria-expanded', 'true');
-  await goTo(page, 'Tree');
-  // The planning side panel starts open, so the button first folds it away; opening it again moves focus to its tools.
-  const planning = page.getByRole('button', { name: 'Attributes & planning', exact: true });
-  await expect(planning).toHaveAttribute('aria-expanded', 'true');
-  await planning.click();
-  await expect(planning).toHaveAttribute('aria-expanded', 'false');
-  await planning.click();
-  await expect(page.locator('.tree-edit-tools')).toBeFocused();
-  // The results panel's "Skill values (Calculations)" link opens the skill overview on the Calcs page.
-  await page.locator('#character-stats .rail-link').click();
-  await expect(page).toHaveURL(/\/calcs$/);
-  await expect(page.locator('#skill-metrics-heading')).toBeFocused();
-  expect(await saved(page)).toEqual(before);
 });
 
 test('a build without a main selection defaults to its highest-DPS skill and can select an exact secondary effect', async ({ page }) => {

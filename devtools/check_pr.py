@@ -10,7 +10,7 @@ import subprocess
 import time
 import tomllib
 
-from . import ROOT, ci_plan as planner
+from . import ROOT, ci_plan as planner, e2e
 CLIPPY_FEATURES = {
     "pobr-calc": ("benchmarks",),
     "pobr-rules": ("benchmarks",),
@@ -106,9 +106,9 @@ def touched_packages(files, root=ROOT, full=False):
     return sorted(touched)
 
 
-def steps_for(plan, packages, root=ROOT, quick=False):
+def steps_for(plan, packages, root=ROOT, quick=False, *, has_chromium=False, has_wasm=False):
     """Quick mode: fmt and `cargo check` of the affected packages, then Web copy, types and the
-    unit tests related to the changed files. No Clippy, Rust or Worker tests, or automation contracts."""
+    unit/browser tests related to the changed files. No Clippy, Rust or Worker tests, or automation contracts."""
     steps = []
     if packages:
         selectors = [arg for name in packages for arg in ("-p", name)]
@@ -129,17 +129,24 @@ def steps_for(plan, packages, root=ROOT, quick=False):
     if plan["web"] or plan["full"]:
         # pnpm forwards these flags to `vitest run`; a `--` separator would make Vitest ignore them.
         # `--changed origin/master` covers the merge-base range plus staged, unstaged and new files.
-        tests = ["test", "--changed", "origin/master", "--maxWorkers=4"] if quick else ["test", "--maxWorkers=4"]
-        steps += [("Web " + args[0], root / "web", ["pnpm", *args]) for args in (
-            ["i18n:check"],
-            ["lint"],
-            ["typecheck"],
-            tests,
+        tests = ["test", "--changed", "origin/master", "--passWithNoTests"] if quick else ["test"]
+        browser_tests = (
+            ["test:browser", "--changed", "origin/master", "--passWithNoTests"] if quick else ["test:browser"]
+        )
+        web_steps = [
+            ("Web i18n:check", ["pnpm", "i18n:check"]),
+            ("Web unused-ui", ["node", "scripts/check-locales.mjs", "--unused-ui"]),
+            ("Web lint", ["pnpm", "lint"]),
+            ("Web typecheck", ["pnpm", "typecheck"]),
+            *([] if quick or not has_wasm else [("Web typecheck:e2e", ["pnpm", "exec", "tsc", "-p", "tsconfig.e2e.json", "--noEmit"])]),
+            ("Web test", ["pnpm", *tests]),
             # Suites pinned to the prepared data snapshot; they are excluded from
             # the default run so a fresh source copy needs no generated assets.
-            *([] if quick else [["test:real-data"]]),
-            *([] if quick else [["test:worker"]]),
-        )]
+            *([] if quick else [("Web test:real-data", ["pnpm", "test:real-data"])]),
+            *([] if quick else [("Web test:worker", ["pnpm", "test:worker"])]),
+            *([] if not has_chromium else [("Web test:browser", ["pnpm", *browser_tests])]),
+        ]
+        steps += [(label, root / "web", command) for label, command in web_steps]
     if (plan["scripts"] or plan["full"]) and not quick:
         # Use the same PATH lookup as check-workflows.sh, before costly builds.
         steps.insert(0, ("Python preflight", root, [
@@ -208,10 +215,19 @@ def main(argv=None):
         print("SKIP network steps: dependency installation, pinned owner-data downloads "
               "and remote release-tag validation. "
               "Use already prepared dependencies, WASM and fixtures; missing inputs fail their checks.", flush=True)
+        has_chromium = False
+        has_wasm = False
+        if plan["web"] or plan["full"]:
+            has_chromium = e2e.chromium_available(ROOT)
+            if not has_chromium:
+                print("SKIP Web test:browser (Playwright Chromium not installed; run `mise run setup:e2e`).", flush=True)
+            has_wasm = (ROOT / "web/src/wasm/pkg/pobr_wasm.js").is_file()
+            if not args.quick and not has_wasm and any(name.startswith("web/e2e/") for name in files):
+                print("SKIP Web typecheck:e2e (WASM bindings not built; run `mise run web build-wasm`).", flush=True)
         if args.quick:
             print("Quick: no Clippy, Rust/Worker tests or automation contracts; "
                   "run `mise run check:pr` before pushing.", flush=True)
-        return run_steps(steps_for(plan, packages, quick=args.quick))
+        return run_steps(steps_for(plan, packages, quick=args.quick, has_chromium=has_chromium, has_wasm=has_wasm))
     except (ValueError, OSError, KeyError) as error:
         print(f"FAIL local planning: {error}", flush=True)
         return 1

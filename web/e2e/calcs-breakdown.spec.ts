@@ -6,7 +6,7 @@ import { choose, closeInspector, detailValue, importBuild, openStat, expandFormu
 import { formatStatValue } from '../src/lib/statDisplay';
 import { setLanguage } from './configPage';
 import { bindT } from '../src/lib/i18n';
-import { SMOKE } from './tags';
+import { EXTENDED, SMOKE } from './tags';
 
 // A current-tree minion build with both applied armour modifiers and an unmet condition.
 const code = deflateSync(`<PathOfBuilding2>
@@ -61,7 +61,7 @@ async function inspectFromRail(page: Page, label: string | RegExp, heading: stri
 }
 
 for (const lang of ['en-US', 'zh-CN', 'zh-TW'] as const) {
-  test(`wolf DPS has one final precision across overview, rail, inspector and Calcs in ${lang}`, lang === 'zh-TW' ? {} : SMOKE, async ({ page }) => {
+  test(`wolf DPS has one final precision across overview, rail, inspector and Calcs in ${lang}`, lang === 'zh-TW' ? EXTENDED : SMOKE, async ({ page }) => {
     await importBuild(page, code);
     await setLanguage(page, lang);
     const hero = page.locator('#character-stats .rail-hero-value');

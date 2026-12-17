@@ -279,7 +279,7 @@ depends = ["setup:e2e"]
 run = "pnpm --dir web exec playwright test"
 
 [tasks.e2e]
-description = "Browser tests in tiers after refreshing stale WASM/data/dist: `mise run e2e [smoke|affected|default|release] [--workers N] [<playwright args>]` (default affected)"
+description = "Browser tests in tiers after refreshing stale WASM/data/dist: `mise run e2e [browser|smoke|affected|default|release] [--workers N] [<playwright args>]` (default affected)"
 run = "python3 -m devtools e2e"
 
 [tasks."setup:oracle"]

@@ -14,7 +14,7 @@ import { buildPassiveGraph, shortestAllocationPath } from '../src/lib/passiveGra
 import { formatStatValue, STAT_SECTIONS, statFormat, statRowLabel } from '../src/lib/statDisplay';
 import { workspaceText } from '../src/lib/workspaceText';
 import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
-import { matrixCell } from './tags';
+import { EXTENDED, matrixCell } from './tags';
 import { currentBuild } from './currentBuild';
 
 const frostBomb = currentBuild('frostBomb');
@@ -332,7 +332,7 @@ async function addPlacement(page: Page, text: string, lang: Lang = 'en-US') {
 
 for (const planner of ['route', 'joint'] as const) {
   for (const destination of ['newBuild', 'currentStage'] as const) {
-    test(`${planner} fresh planning after standalone rejected ${destination} completes and Applies only its evaluated edit`, async ({ page }) => {
+    test(`${planner} fresh planning after standalone rejected ${destination} completes and Applies only its evaluated edit`, destination === 'currentStage' ? EXTENDED : {}, async ({ page }) => {
       test.setTimeout(300_000);
       await syntheticWitch(page);
       await configure(page);

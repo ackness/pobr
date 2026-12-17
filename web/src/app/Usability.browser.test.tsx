@@ -153,4 +153,19 @@ describe('Usability keyboard and dropdown layout workflows', () => {
     await userEvent.tab();
     await expect.poll(() => document.querySelector('.note-block')?.textContent).toContain('Compare resistances first');
   });
+
+  for (const [savedCurrency, label] of [
+    ['equiv', 'Exalted Orb Equivalent'],
+    ['exalted_divine', 'Exalted or Divine Orbs'],
+    ['exalted', 'Exalted'],
+    ['unknown-currency', 'Exalted Orb Equivalent'],
+  ] as const) {
+    it(`saved ${savedCurrency} currency restores as ${label}`, async () => {
+      localStorage.setItem('pobr-v2-trade-currency', savedCurrency);
+      await openAppAt('/trade');
+      await expect.poll(() => document.querySelector('details.trade-market > summary')).not.toBeNull();
+      await page.elementLocator(document.querySelector('details.trade-market > summary')!).click();
+      await expect.element(page.getByRole('combobox', { name: 'Budget currency', exact: true })).toHaveTextContent(label);
+    });
+  }
 });

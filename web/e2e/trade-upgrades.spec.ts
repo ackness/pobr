@@ -217,19 +217,6 @@ test('local affix scores work for empty slots and budget edits only update marke
   await expect(page.getByRole('spinbutton', { name: 'Max price' })).toHaveValue('50');
 });
 
-for (const [savedCurrency, label] of [
-  ['equiv', 'Exalted Orb Equivalent'], ['exalted_divine', 'Exalted or Divine Orbs'],
-  ['exalted', 'Exalted'], ['unknown-currency', 'Exalted Orb Equivalent'],
-]) test(`saved ${savedCurrency} currency restores as ${label}`, async ({ page }) => {
-  await page.addInitScript(value => localStorage.setItem('pobr-v2-trade-currency', value), savedCurrency);
-  await page.route('**/api/trade/leagues?realm=*', route => route.fulfill({ json: { leagues: ['Standard'] } }));
-  await page.goto('/build');
-  await expect(page.getByRole('heading', { name: 'Character' })).toBeVisible({ timeout: 90_000 });
-  await goTo(page, 'Upgrades');
-  await openMarketSettings(page);
-  await expect(page.getByRole('combobox', { name: 'Budget currency', exact: true })).toHaveText(label);
-});
-
 test('WeGame quiver analysis opens the CN instant-buy market without JSON or base selection', async ({ page, context }) => {
   await page.route('**/api/trade/leagues?realm=*', route => route.fulfill({ json: { leagues: ['Test League'] } }));
   await page.route('**/api/import/wegame', route => route.fulfill({ json: {

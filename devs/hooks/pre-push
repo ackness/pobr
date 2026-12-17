@@ -14,5 +14,10 @@ if [[ "$has_update" == "0" ]]; then
   echo "Skipping check:pr (no pushed commits)."
   exit 0
 fi
+# Git exports GIT_DIR/GIT_PREFIX/etc. into hooks; clear them before running check:pr
+# so both `git rev-parse --show-toplevel` and nested test repos stay isolated.
+while IFS= read -r var; do
+  unset "$var"
+done < <(git rev-parse --local-env-vars)
 cd "$(git rev-parse --show-toplevel)"
 exec mise run check:pr </dev/null

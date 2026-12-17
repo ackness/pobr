@@ -338,13 +338,22 @@ def gate_step(root, step):
         return run(["cargo", "test", "-q", "-p", "pobr-data", "-p", "pobr-gamedata", "-p", "pobr-i18n",
                     "-p", "pobr-tree", "-p", "pobr-item", "-p", "pobr-wasm", "-p", "pobr-cli", "-p", "pobr-pack"])
     if step == "web":
-        for command in (
+        from . import e2e
+
+        commands = [
             ["pnpm", "--dir", "web", "i18n:check"],
+            ["node", "web/scripts/check-locales.mjs", "--unused-ui"],
             ["pnpm", "--dir", "web", "lint"],
             ["pnpm", "--dir", "web", "typecheck"],
             ["pnpm", "--dir", "web", "test"],
+            ["pnpm", "--dir", "web", "test:real-data"],
             ["pnpm", "--dir", "web", "test:worker"],
-        ):
+        ]
+        if e2e.chromium_available(root):
+            commands.append(["pnpm", "--dir", "web", "test:browser"])
+        else:
+            print("SKIP web test:browser (Playwright Chromium not installed; run `mise run setup:e2e`).", flush=True)
+        for command in commands:
             result = run(command)
             if result:
                 return result
@@ -539,12 +548,12 @@ def lua(root, args):
 def ci(args):
     if "--e2e" in args:
         print("mise run ci no longer runs Playwright; run the browser suite locally: "
-              "mise run e2e [smoke|affected|default|release]", file=sys.stderr)
+              "mise run e2e [browser|smoke|affected|default|release]", file=sys.stderr)
         return 2
     if len(args) != 1 or args[0].startswith("-"):
         print("usage: mise run ci <pushed-branch-or-tag>", file=sys.stderr)
         print("Runs the remote ref, not uncommitted or unpushed local changes.", file=sys.stderr)
-        print("Browser tests run locally: mise run e2e [smoke|affected|default|release].", file=sys.stderr)
+        print("Browser tests run locally: mise run e2e [browser|smoke|affected|default|release].", file=sys.stderr)
         return 2
     from .ci_reuse import REPO, existing_ci
     try:

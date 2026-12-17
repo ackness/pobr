@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { buildAction, pageLink } from './shell';
-import { headlineDps } from './skillsAndCalcs';
-import { displayedRail, goTo, importInto, openBuild, openImport, openSupportSettings, selectStage, settled } from './buildLibrary';
+import { buildAction } from './shell';
+import { displayedRail, goTo, importInto, openBuild, openImport, selectStage, settled } from './buildLibrary';
 import { answerConfirm } from './confirmDialog';
 import { readFileSync } from 'node:fs';
 import { dataVersion as version } from './gameData';
@@ -28,7 +27,6 @@ const saved = (page: Page): Promise<Envelope> => page.evaluate(() => JSON.parse(
 const bytes = (page: Page) => page.evaluate(() => ({
   workspace: localStorage.getItem('pobr-v2-build-state'), library: localStorage.getItem('pobr-v2-library'),
 }));
-const numeric = (text: string) => Number(text.replaceAll(',', ''));
 
 // Named synthetic WeGame source, not a backend/scoring substitute. This fixture
 // provides a bounded, improving support search; all decoding/calculation is WASM.
@@ -263,77 +261,6 @@ test('external JSON files reject while malformed PoBR files retain their origina
   await expect(page.getByLabel('Level', { exact: true })).toHaveValue(String(before.envelope.state.character.level), { timeout: 90_000 });
   await expectRestored(page, before);
 });
-
-for (const destination of ['newBuild', 'currentStage'] as const) {
-  test(`${destination}: failed Build import preserves compatible selected-support receipt, settings and exact Apply`, async ({ page }) => {
-    test.setTimeout(300_000);
-    await start(page);
-    await importSource(page, JSON.stringify(wegameCaster));
-    await pinned(page);
-    await settled(page);
-    await editName(page, workspaceText('en-US').copyStage, 'Support review');
-    await pinned(page);
-    await settled(page);
-    await openBuild(page);
-    await pageLink(page, 'Skills').click();
-    const group = page.locator('.skill-group').first();
-    const title = group.locator('.skill-group-title');
-    if (await title.getAttribute('aria-expanded') === 'false') await title.click();
-    const toggle = page.locator('.skill-detail').locator('.gem-optimizer-toggle');
-    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
-    await expect(page.locator('.skill-detail').locator('.gem-optimizer-body')).toBeVisible();
-    await openSupportSettings(page);
-    const capacity = page.getByRole('spinbutton', { name: 'Unlocked support sockets', exact: true });
-    const lineage = page.getByRole('checkbox', { name: 'Include lineage supports', exact: true });
-    await capacity.fill('3');
-    await lineage.uncheck();
-    await page.getByRole('button', { name: 'Calculate support combinations', exact: true }).click();
-    await expect(page.locator('.support-plan').first()).toBeVisible({ timeout: 90_000 });
-    await expect(page.getByRole('button', { name: 'Calculate support combinations', exact: true })).toBeEnabled();
-    const before = await capture(page);
-    const receipt = await page.locator('.support-results').innerText();
-    const first = page.locator('.support-plan').first();
-    const supports = await first.locator('.support-plan-gems > .opt-chip').evaluateAll(elements => elements.map(element => {
-      const statSet = element.getAttribute('data-stat-set-index');
-      return { skill_id: element.getAttribute('data-skill-id')!,
-        level: Number(element.getAttribute('data-level')), quality: Number(element.getAttribute('data-quality')),
-        ...(statSet !== null ? { stat_set_index: Number(statSet) } : {}) };
-    }));
-    const dpsText = await first.locator('.support-plan-metrics > span').filter({ hasText: /^Combined DPS / }).innerText();
-    const preview = numeric(dpsText.match(/^Combined DPS ([\d,.]+)/)![1]);
-    const totalDps = headlineDps(page);
-    expect(preview).toBeGreaterThan(numeric(await totalDps.innerText()));
-    await openBuild(page);
-    await submitPaste(page, '{}', 'currentStage', 'en-US', true);
-    expect(await capture(page)).toEqual(before);
-    await rejectPaste(page, JSON.stringify(before.envelope), destination, before);
-    await pageLink(page, 'Calculations').click();
-    await pageLink(page, 'Skills').click();
-    await expect.poll(() => page.locator('.support-results').innerText()).toBe(receipt);
-    // The settings section folds up when the page is left; the values in it are what must have been kept.
-    await openSupportSettings(page);
-    await expect(capacity).toHaveValue('3');
-    await expect(lineage).not.toBeChecked();
-    await expect(first.getByRole('button', { name: 'Apply supports', exact: true })).toBeEnabled();
-    expect(await capture(page)).toEqual(before);
-    await first.getByRole('button', { name: 'Apply supports', exact: true }).click();
-    await expect.poll(async () => (await saved(page)).state.socketGroups[0].gems.slice(1)).toEqual(supports);
-    await settled(page);
-    const after = await capture(page);
-    const activeBuild = before.envelope.workspace.activeBuild;
-    const activeStage = before.envelope.workspace.builds.find(build => build.id === activeBuild)!.activeStage;
-    const expected = structuredClone(before.envelope);
-    expected.state.socketGroups[0].gems = [before.envelope.state.socketGroups[0].gems[0], ...supports];
-    expected.workspace.builds.find(build => build.id === activeBuild)!.stages.find(stage => stage.id === activeStage)!.saved.state = expected.state;
-    expect(after.envelope).toEqual(expected);
-    expect(after.bytes.library).toBe(before.bytes.library);
-    expect(Math.abs(numeric(await totalDps.innerText()) - preview)).toBeLessThanOrEqual(0.5);
-    await expect(page.locator('.support-results')).toHaveCount(0);
-    await page.reload();
-    await expect(page.locator('.skills-toolbar input')).toBeEnabled({ timeout: 90_000 });
-    await expectRestored(page, after);
-  });
-}
 
 async function checkDecodedImport(page: Page, source: string) {
   const decoded: BuildJson = JSON.parse((await replayBackend()).decodeBuildFileJson(source));

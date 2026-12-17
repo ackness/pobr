@@ -145,7 +145,7 @@ class LocalPlannerTests(unittest.TestCase):
         files = ["pipeline/data.lock.json"]
         plan = check.planner.classify(files)
         packages = check.touched_packages(files, full=plan["full"])
-        steps = check.steps_for(plan, packages)
+        steps = check.steps_for(plan, packages, has_chromium=True, has_wasm=True)
         commands = [command for _, _, command in steps]
         self.assertEqual(steps[0][0], "Python preflight")
         self.assertIn("ensurepip", steps[0][2][-1])
@@ -153,30 +153,51 @@ class LocalPlannerTests(unittest.TestCase):
         self.assertNotIn("--all-targets", tests)  # Preserve doctests.
         for name in packages:
             self.assertIn(name, tests)
-        for task in ("i18n:check", "lint", "typecheck", "test:real-data", "test:worker"):
+        for task in ("i18n:check", "lint", "typecheck", "test", "test:real-data", "test:worker", "test:browser"):
             self.assertIn(["pnpm", task], commands)
+        self.assertIn(["node", "scripts/check-locales.mjs", "--unused-ui"], commands)
+        self.assertIn(["pnpm", "exec", "tsc", "-p", "tsconfig.e2e.json", "--noEmit"], commands)
         self.assertIn(["bash", "devs/scripts/check-workflows.sh"], commands)
 
     @patch.object(check.subprocess, "run", return_value=metadata_result())
     def test_quick_checks_affected_packages_and_changed_unit_tests_only(self, _metadata):
         files = ["crates/pobr-build/src/lib.rs", "web/src/app/App.tsx", "devs/scripts/e2e.py"]
         plan = check.planner.classify(files)
-        steps = check.steps_for(plan, check.touched_packages(files), quick=True)
+        steps = check.steps_for(plan, check.touched_packages(files), quick=True, has_chromium=True, has_wasm=True)
         commands = {label: command for label, _, command in steps}
-        self.assertEqual(list(commands), ["Rust fmt", "Rust check", "Web i18n:check", "Web lint", "Web typecheck", "Web test"])
+        self.assertEqual(
+            list(commands),
+            ["Rust fmt", "Rust check", "Web i18n:check", "Web unused-ui", "Web lint", "Web typecheck",
+             "Web test", "Web test:browser"],
+        )
         self.assertEqual(commands["Rust check"], ["cargo", "check", "--offline", "--locked", "-p", "pobr-build",
                                                   "-p", "pobr-cli", "-p", "pobr-wasm", "--all-targets",
                                                   "--features", "pobr-wasm/wasm"])
         # No `--` separator: Vitest ignores options after one.
-        self.assertEqual(commands["Web test"], ["pnpm", "test", "--changed", "origin/master", "--maxWorkers=4"])
-        full = [command for _, _, command in check.steps_for(plan, check.touched_packages(files))]
-        self.assertIn(["pnpm", "test", "--maxWorkers=4"], full)
+        self.assertEqual(commands["Web test"], ["pnpm", "test", "--changed", "origin/master", "--passWithNoTests"])
+        self.assertEqual(
+            commands["Web test:browser"],
+            ["pnpm", "test:browser", "--changed", "origin/master", "--passWithNoTests"],
+        )
+        full = [command for _, _, command in check.steps_for(plan, check.touched_packages(files), has_chromium=False)]
+        self.assertIn(["pnpm", "test"], full)
+        self.assertNotIn(["pnpm", "test:browser"], full)
         self.assertNotIn("--", [arg for command in full if command[:2] == ["pnpm", "test"] for arg in command])
         rust_only = check.planner.classify(["crates/pobr-calc/src/lib.rs"])
         self.assertIn(
             ["python3", "-m", "unittest", "devs/scripts/test_architecture.py"],
             [command for _, _, command in check.steps_for(rust_only, ["pobr-calc"])],
         )
+
+    def test_missing_chromium_logs_explicit_skip_for_browser_tests(self):
+        with patch.object(check.planner, "local_changed_files", return_value=["web/src/app/App.tsx"]), \
+                patch.object(check.e2e, "chromium_available", return_value=False), \
+                patch.object(check, "run_steps", return_value=0) as run, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(check.main([]), 0)
+        self.assertIn("SKIP Web test:browser", out.getvalue())
+        labels = [label for label, _, _ in run.call_args.args[0]]
+        self.assertNotIn("Web test:browser", labels)
     @patch.object(check.subprocess, "run", return_value=metadata_result())
     def test_plan_only_prints_packages_without_executing_checks(self, _metadata):
         with patch.object(check.planner, "local_changed_files", return_value=["crates/pobr-calc/src/lib.rs"]), \
@@ -244,10 +265,13 @@ class LocalPlannerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             mise = Path(directory) / "mise"
             mise.write_text('#!/bin/sh\n[ "$*" = "run check:pr" ] || exit 99\n'
-                            '[ -z "$(cat)" ] || exit 98\nexit 7\n')
+                            '[ -z "$(cat)" ] || exit 98\n'
+                            '[ -z "${GIT_DIR:-}${GIT_PREFIX:-}" ] || exit 97\nexit 7\n')
             mise.chmod(0o755)
+            git_dir = subprocess.check_output(
+                ["git", "rev-parse", "--absolute-git-dir"], cwd=HERE, text=True).strip()
             env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
-                   "POBR_SKIP_PREPUSH": "0"}
+                   "POBR_SKIP_PREPUSH": "0", "GIT_DIR": git_dir, "GIT_PREFIX": "devtools/tests/"}
             command = ["bash", str(check.ROOT / "devs/hooks/pre-push")]
             refs = ("refs/heads/test " + "a" * 40 + " refs/heads/test " + "b" * 40 + "\n").encode()
             deleted = ("(delete) " + "0" * 40 + " refs/heads/old " + "b" * 40 + "\n").encode()

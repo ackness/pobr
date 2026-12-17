@@ -5,6 +5,7 @@ import type { PassiveNode } from '../src/api/types';
 import { allocationPaths, passivePlanningContext } from '../src/lib/passivePlanner';
 import { busy } from './shell';
 import { choose } from './treePage';
+import { EXTENDED } from './tags';
 
 const nodes = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8')) as PassiveNode[];
 const jewels = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8')) as { class_starts: Record<string, string> };
@@ -87,7 +88,7 @@ test('small-node toggle and cancellation preserve the build and never restore st
 });
 
 for (const width of [390, 1440, 2560]) {
-  test(`report expansion keeps sidebar width and page bounds at ${width}px`, async ({ page }) => {
+  test(`report expansion keeps sidebar width and page bounds at ${width}px`, width === 1440 ? {} : EXTENDED, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await ready(page);
     const report = page.locator('.node-power');

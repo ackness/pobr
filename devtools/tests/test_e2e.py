@@ -17,25 +17,32 @@ E2E = e2e.ROOT / "web/e2e"
 STEMS = e2e.spec_stems(E2E)
 
 
-def affected(*files):
-    return e2e.select("affected", list(files), STEMS, e2e.spec_inputs(E2E))
+def affected(*files, smoke=frozenset()):
+    return e2e.select("affected", list(files), STEMS, e2e.spec_inputs(E2E), smoke=smoke)
 
 
 def main_grep(selection):
-    args = selection.suites[0].args
+    suite = next(suite for suite in selection.suites if suite.runner == "playwright")
+    args = suite.args
     return args[args.index("--grep") + 1]
 
 
 class TierTests(unittest.TestCase):
     def test_fixed_tiers(self):
-        self.assertEqual(e2e.select("smoke").suites[0].args, ("--grep", "@smoke"))
+        self.assertEqual([suite.name for suite in e2e.select("browser").suites], ["browser"])
+        self.assertEqual(e2e.select("browser").suites[0].runner, "vitest")
+        smoke_suite = e2e.select("smoke", smoke=frozenset({"workbench", "usability"})).suites[0]
+        self.assertEqual(smoke_suite.args, ("--grep", "@smoke"))
+        self.assertEqual(smoke_suite.files, ("e2e/usability.spec.ts", "e2e/workbench.spec.ts"))
         self.assertEqual(e2e.select("default").suites[0].args, ())
         release = e2e.select("release").suites
-        self.assertEqual([suite.name for suite in release], ["matrix", "controls"])
-        self.assertEqual(release[0].args, ("--grep-invert", "@quarantine"))
-        self.assertEqual(dict(release[0].env), {"POBR_E2E_ALL": "1"})
+        self.assertEqual([suite.name for suite in release], ["browser", "matrix", "controls"])
+        self.assertEqual(release[0].runner, "vitest")
+        self.assertEqual(release[0].config, "vitest.browser.config.ts")
+        self.assertEqual(release[1].args, ("--grep-invert", "@quarantine"))
+        self.assertEqual(dict(release[1].env), {"POBR_E2E_ALL": "1"})
         # Every isolated config exists and keeps its own worker count.
-        for suite in release[1:]:
+        for suite in release[2:]:
             self.assertTrue((e2e.ROOT / "web" / suite.config).is_file(), suite.config)
             self.assertFalse(suite.main)
 
@@ -77,7 +84,7 @@ class TierTests(unittest.TestCase):
             with self.subTest(name=name):
                 selection = affected(name)
                 self.assertEqual([suite.name for suite in selection.suites],
-                                 ["affected", "controls"])
+                                 ["browser", "affected", "controls"])
                 grep = main_grep(selection)
                 for stem in ("visual", "overview-ux", "layout-workflow", "config-guidance"):
                     self.assertIn(re.escape(f"{stem}.spec.ts"), grep)
@@ -138,6 +145,29 @@ class TierTests(unittest.TestCase):
         self.assertTrue(pattern.search("smoke-ish title @smoke"))
         self.assertFalse(pattern.search("chromium old-tree-heatmap.spec.ts other"))
         self.assertFalse(pattern.search("chromium passive-jewels.spec.ts title"))
+
+    def test_browser_test_edits_select_only_vitest_browser_suite(self):
+        for name in (
+            "web/src/app/Workbench.browser.test.tsx",
+            "web/vitest.browser.config.ts",
+            "web/src/testing/browserSetup.ts",
+        ):
+            with self.subTest(name=name):
+                selection = affected(name)
+                self.assertEqual([suite.name for suite in selection.suites], ["browser"])
+                self.assertEqual(selection.suites[0].runner, "vitest")
+
+    def test_smoke_and_affected_file_filtering_respects_caller_overrides(self):
+        smoke = e2e.smoke_stems(E2E)
+        self.assertIn("data-bump-smoke", smoke)
+        selection = affected("web/src/app/CommandPalette.tsx", smoke=smoke)
+        self.assertIn("e2e/workbench.spec.ts", selection.suites[0].files)
+        self.assertIn("e2e/data-bump-smoke.spec.ts", selection.suites[0].files)
+        self.assertFalse(e2e.uses_explicit_filter(["--headed", "--workers", "2"]))
+        self.assertTrue(e2e.uses_explicit_filter(["e2e/workbench.spec.ts"]))
+        self.assertTrue(e2e.uses_explicit_filter(["--grep", "data-bump-smoke.spec.ts"]))
+        self.assertTrue(e2e.needs_full_chromium(["--headed"]))
+        self.assertFalse(e2e.needs_full_chromium(["--workers", "4"]))
 
     def test_playwright_arguments_pass_through_with_or_without_separator(self):
         args, extra = e2e.parse(["smoke", "--workers", "2", "--", "--grep", "x"])
@@ -229,6 +259,7 @@ class PreflightTests(unittest.TestCase):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text)
         self.answers = {
+            "--dry-run --only-shell chromium": (0, f"Chrome Headless Shell\n  Install location:    {browsers}\n"),
             "--dry-run chromium": (0, f"Chrome\n  Install location:    {browsers}\n"),
             "--git-common-dir": (0, f"{self.root}/.git\n"),
         }
@@ -335,7 +366,7 @@ class PreflightTests(unittest.TestCase):
 
     def test_problems_without_a_cheap_fix_stop_with_the_command_to_run(self):
         cases = {
-            "--dry-run chromium": ((0, "  Install location:    /nonexistent/chromium\n"), "mise run setup:e2e"),
+            "--dry-run --only-shell chromium": ((0, "  Install location:    /nonexistent/chromium\n"), "mise run setup:e2e"),
             "build_data": ((1, ""), "mise run data:prepare"),
             "build-wasm.mjs": ((1, ""), "node web/scripts/build-wasm.mjs"),
             "vite build": ((1, ""), "vite build"),
@@ -345,6 +376,32 @@ class PreflightTests(unittest.TestCase):
                 inputs, _ = self.inputs(**{needle: answer})
                 with self.assertRaisesRegex(e2e.Stop, re.escape(message)), contextlib.redirect_stdout(io.StringIO()):
                     inputs.prepare()
+
+    def test_browser_only_preflight_skips_data_wasm_and_dist_and_headed_checks_full_chromium(self):
+        inputs, run = self.inputs(**{"--dry-run chromium": (0, "  Install location:    /nonexistent/chrome\n")})
+        with contextlib.redirect_stdout(io.StringIO()):
+            inputs.prepare(need_app=False, headed=False)
+        self.assertTrue(run.ran("--dry-run --only-shell chromium"))
+        for needle in ("build_data", "sync-data", "build-wasm.mjs", "vite build"):
+            self.assertFalse(run.ran(needle), needle)
+        with self.assertRaisesRegex(e2e.Stop, "mise run setup:e2e"), contextlib.redirect_stdout(io.StringIO()):
+            inputs.prepare(need_app=False, headed=True)
+
+    def test_vitest_browser_runner_parses_json_report(self):
+        def fake_vitest(command, **kwargs):
+            report_flag = next(arg for arg in command if arg.startswith("--outputFile="))
+            Path(report_flag.split("=", 1)[1]).write_text(json.dumps({
+                "numPassedTests": 50, "numFailedTests": 0, "numPendingTests": 0,
+            }), encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0)
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = e2e.run_suite(
+                e2e.BROWSER, 0, 4, ["src/app/Workbench.browser.test.tsx"], {},
+                root=self.root, run=fake_vitest, pass_vitest_extra=True,
+            )
+        self.assertTrue(result.ok)
+        self.assertEqual((result.suite, result.passed, result.failed), ("browser", 50, 0))
 
     def test_empty_rust_target_in_a_worktree_prints_the_warm_hint(self):
         self.answers["--git-common-dir"] = (0, "/checkouts/main/.git\n")

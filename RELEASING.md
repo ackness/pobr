@@ -171,7 +171,7 @@ mise run check:pr   # 已安装 pre-push 钩子时由钩子运行
 # 版本 PR 自动跑完整验证。开 Draft 后立即并行跑本地浏览器矩阵。
 git push -u origin HEAD
 gh pr create --draft --title "chore: release v0.x.y" --body-file .cache/release-notes.md
-mise run e2e release   # 须全部通过：本地完整浏览器套件（独享多核主机可加 --workers 6）
+mise run e2e release   # 须全部通过：Vitest Browser Mode + 本地完整 Playwright 矩阵（独享多核主机可加 --workers 6）
 # 两端均绿后再转为正式 PR，核对当前 head 的 PR gate 和 PR integration / Full gate。
 gh pr ready <PR号>
 gh pr checks <PR号>
