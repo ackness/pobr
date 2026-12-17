@@ -182,6 +182,18 @@ fn all_affinity_bonus_lines_parse_without_unparsed() {
         "found {} unparsed/partial affinity bonus lines: {unparsed:#?}",
         unparsed.len()
     );
+    // Regression guard: both signs of `combo_falloff_speed_+%` must parse cleanly as unmodelled.
+    for line in [
+        "Skills lose Combo 20% faster",
+        "Skills lose Combo 20% slower",
+    ] {
+        let outcome = parse_mod_engine(line, parser);
+        assert!(
+            outcome.is_complete(),
+            "expected `{line}` to parse cleanly, unparsed={:?}",
+            outcome.unparsed
+        );
+    }
 }
 
 #[test]
@@ -776,17 +788,13 @@ fn affinity_calc_and_config_mechanics_work_end_to_end() {
         "conditionAttacking with 'Cannot be Light Stunned while Attacking' must zero SelfStunChance"
     );
 
-    // 8. Greater Molten Affinity #5 (`hits_ignore_enemy_fire_resistance`) has no
-    //    item/passive CSD text in 1.0.0.4.3 and genuinely exercises the `bonus.text == None`
-    //    fallback chain (`skill_stats` first, then `options.stat_map_catalog` / `data.stat_map_catalog`).
+    // 8. Greater Molten Affinity #5 (`hits_ignore_enemy_fire_resistance`) must unlock
+    //    `IgnoreFireResistance` with 5 fire items regardless of whether the patch provides
+    //    CSD text (1.0.0.5.2+) or relies on the `bonus.text == None` fallback (1.0.0.4.3).
     let molten_entry = data()
         .affinities
         .get("Greater Molten Affinity")
         .expect("Greater Molten Affinity present");
-    assert!(
-        molten_entry.bonuses[4].text.is_none(),
-        "Greater Molten Affinity #5 must keep CSD text = None so inject.rs fallback is exercised"
-    );
     let fire_ring = || {
         parse_item(
             "Rarity: RARE\n\
@@ -823,9 +831,43 @@ fn affinity_calc_and_config_mechanics_work_end_to_end() {
     let s_molten = calc(&molten);
     assert!(
         s_molten.has_flag("IgnoreFireResistance"),
-        "5 fire items with Greater Molten Affinity must unlock bonus #5 (IgnoreFireResistance) via fallback"
+        "5 fire items with Greater Molten Affinity must unlock bonus #5 (IgnoreFireResistance)"
     );
-    let ignore_mod = s_molten
+
+    // Explicitly prove both steps of the `bonus.text == None` fallback chain
+    // (`skill_stats` first, then `options.stat_map_catalog`) independently of whether
+    // upstream CSD supplies text for `hits_ignore_enemy_fire_resistance`.
+    let mut custom_data = data().clone();
+    let mut skill_stats_entry = molten_entry.clone();
+    skill_stats_entry.id = "Test SkillStats Fallback Affinity".to_string();
+    skill_stats_entry.bonuses = vec![pobr_data::catalog::jewel_tables::AffinityBonusDef {
+        stat_id: "hits_ignore_enemy_fire_resistance".to_string(),
+        value: 1,
+        text: None,
+    }];
+    custom_data
+        .affinities
+        .insert(skill_stats_entry.id.clone(), skill_stats_entry);
+    let mut skill_stats_fallback_build =
+        base_attack_build().set_item(EquipmentSlot::Ring1, fire_ring());
+    skill_stats_fallback_build.jewels.push((
+        JewelSocket::Tree,
+        pale_sovereign(&["Grants Test SkillStats Fallback Affinity"]),
+    ));
+    let s_skill_stats_fallback = calculate_with_data_session(
+        &skill_stats_fallback_build,
+        &custom_data,
+        &DataOrchestratorOptions {
+            mode_effective: true,
+            ..Default::default()
+        },
+    )
+    .expect("calculate with skill_stats fallback");
+    assert!(
+        s_skill_stats_fallback.has_flag("IgnoreFireResistance"),
+        "bonus.text == None stat in skill_stats must unlock IgnoreFireResistance via fallback"
+    );
+    let ignore_mod = s_skill_stats_fallback
         .mods_named("IgnoreFireResistance")
         .into_iter()
         .find(|m| {
@@ -835,12 +877,9 @@ fn affinity_calc_and_config_mechanics_work_end_to_end() {
         });
     assert!(
         ignore_mod.is_some(),
-        "IgnoreFireResistance provenance should prove the bonus.text == None fallback path ran"
+        "IgnoreFireResistance provenance should prove the bonus.text == None skill_stats fallback ran"
     );
 
-    // Also prove the second step of the fallback chain: a stat absent from `skill_stats`
-    // uses `options.stat_map_catalog` when provided.
-    let mut custom_data = data().clone();
     let mut custom_entry = molten_entry.clone();
     custom_entry.id = "Test Fallback Affinity".to_string();
     custom_entry.bonuses = vec![pobr_data::catalog::jewel_tables::AffinityBonusDef {
