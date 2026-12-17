@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { dataFile } from './gameData';
+import { readDataJson } from './gameData';
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { ConfigInputValue, PassiveNode } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
@@ -31,9 +30,15 @@ const imported: Record<string, ConfigInputValue> = {
   overridePowerCharges: '1', overrideFrenzyCharges: 1, overrideEnduranceCharges: '1',
   minionsOverridePowerCharges: 1, minionsOverrideFrenzyCharges: '1', minionsOverrideEnduranceCharges: 1,
 };
-const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
-const treeCatalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
-const root = nodes.find(node => node.id === treeCatalog.class_starts.witch)!.skill;
+let cachedRoot: number | undefined;
+function witchRoot(): number {
+  if (cachedRoot === undefined) {
+    const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
+    const treeCatalog = readDataJson<{ class_starts: { witch: string } }>('overlay/passive_jewels.json');
+    cachedRoot = nodes.find(node => node.id === treeCatalog.class_starts.witch)!.skill;
+  }
+  return cachedRoot;
+}
 const saved = (page: Page): Promise<SavedSession['state']> => savedState(page);
 const numeric = (text: string) => Number(text.replaceAll(',', ''));
 
@@ -49,7 +54,7 @@ function syntheticCode(config: Record<string, ConfigInputValue>, consumer = true
   const perCharge = consumer ? charges.map(charge => `8% increased Damage per ${charge} Charge`).join('\n') : '';
   return deflateSync(`<PathOfBuilding2>
     <Build level="85" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="${root}" treeVersion="1_0"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="${witchRoot()}" treeVersion="1_0"/></Tree>
     <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
       <Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="16" quality="0" enabled="true"/>
     </Skill></SkillSet></Skills>
