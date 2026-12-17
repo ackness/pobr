@@ -8,9 +8,23 @@
 | --- | --- | --- |
 | [pobr-preview-en.webp](pobr-preview-en.webp) | 英文 README、可用于仓库社交预览 | 1280 × 640 |
 | [pobr-preview-zh-CN.webp](pobr-preview-zh-CN.webp) | 中文 README | 1280 × 640 |
+| [pobr-demo-en.gif](pobr-demo-en.gif) | 英文 README 功能演示动画 | 960 × 480 |
+| [pobr-demo-zh-CN.gif](pobr-demo-zh-CN.gif) | 中文 README 功能演示动画 | 960 × 480 |
 
 两张横幅使用 [PoBR 的项目图标](../../web/public/favicon.svg)与同一幅[黑金罗盘插画](visual-philosophy.md)。
 罗盘底图由图像模型生成，再重新配色并分别排入中英文文案；其中的路线不是实际游戏天赋树。
+
+两张演示动画约 20 秒循环，依次展示导入、换装比较、辅助宝石组合排序和天赋路线。
+画面按 Web 深色主题的颜色与排版绘制，界面文字取自 `web/src/locales/`；
+构筑码开头取自[公开冰霜新星样本](../../examples/reference-builds/current/builds/pobb-2026-12-16-witch-lich-ice-nova-15ab50775451/code.txt)，
+戒指「Plague Knot / 疫源 魔语」取自当前赛季公开样本，戒指词条与宝石名用游戏英文原文和
+`locale/1.0.0.4.3-4` 语言包的简体中文；DPS、EHP 等属性数值只作示意，不是实际计算结果。源文件是
+[web/scripts/readme-demo/demo.html](../../web/scripts/readme-demo/demo.html)，文案按语言写在 `TEXT` 中。
+新增语言时在 `TEXT` 加一组文案，再在 `web/` 下运行（需要 Playwright Chromium、ffmpeg 和网络字体）：
+
+```bash
+mise exec -- node scripts/readme-demo/render.mjs en zh-CN
+```
 
 README 中的图片链接到在线应用。需要设置 GitHub 社交预览时，在仓库的
 **Settings → General → Social preview** 上传英文图片；提交图片文件本身不会修改该设置。
