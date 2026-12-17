@@ -69,9 +69,9 @@ export default defineConfig(({ mode }) => ({
     ...(mode === 'real-data'
       ? { include: ['src/**/*.real-data.test.{ts,tsx}'] }
       : {
-        // e2e/ belongs to Playwright; Vitest runs only unit tests under src/.
+        // e2e/ belongs to Playwright and *.browser.test.* runs in Chromium via vitest.browser.config.ts.
         include: ['src/**/*.test.{ts,tsx}'],
-        exclude: ['src/**/*.real-data.test.{ts,tsx}'],
+        exclude: ['src/**/*.real-data.test.{ts,tsx}', 'src/**/*.browser.test.{ts,tsx}'],
       }),
   },
   // The wasm-pack output (src/wasm/pkg) is imported as ES modules + .wasm assets.
