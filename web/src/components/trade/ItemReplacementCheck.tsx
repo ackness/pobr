@@ -2,7 +2,7 @@ import { isItemModifier } from '../../lib/itemTextEdit';
 import { itemBaseRequest } from '../../lib/itemLineLocalization.mjs';
 import { UnincludedModifiers } from '../shared/UnincludedModifiers';
 import { SwapGainCard } from '../items/SwapGainCard';
-import { charmSlotCap } from '../../lib/equipmentSlots';
+import { charmSlotCap, isSquireSlot } from '../../lib/equipmentSlots';
 import { formatNumber, formatSignedNumber, formatStat } from '../../lib/statDisplay';
 import { useNavigateToPage } from '../../app/pages/navigate';
 import { useJobBeacon } from '../../app/jobs/useJobBeacon';
@@ -225,8 +225,13 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
       installed = current => current.flasks === flasks;
       installedText = flask.text;
     } else if (replacements && item) {
-      session.setItems([...session.items.filter(row => !replacements.some(replacement => replacement.slot === row.slot)), ...replacements]);
-      installed = current => replacements.every(row => current.items.includes(row));
+      if (isSquireSlot(selected.slot)) {
+        session.setSquireItems([...(session.squireItems ?? []).filter(row => !replacements.some(replacement => replacement.slot === row.slot)), ...replacements]);
+        installed = current => replacements.every(row => (current.squireItems ?? []).includes(row));
+      } else {
+        session.setItems([...session.items.filter(row => !replacements.some(replacement => replacement.slot === row.slot)), ...replacements]);
+        installed = current => replacements.every(row => current.items.includes(row));
+      }
       installedText = item.text;
     } else return;
     latest.current.key = '';

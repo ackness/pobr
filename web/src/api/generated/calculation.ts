@@ -703,7 +703,7 @@ total: number,
  */
 mods: Array<BreakdownMod>, };
 
-export type SkillMetricValues = { hit_dps: number, dot_dps: number, combined_dps: number, average_hit: number, action_rate: number, mana_cost: number, life_cost: number, cooldown: number, };
+export type SkillMetricValues = { hit_dps: number, dot_dps: number, combined_dps: number, average_hit: number, action_rate: number, mana_cost: number, life_cost: number, cooldown: number, minion_dps?: number, };
 
 export type SkillMetricsEntry = { group_index: number, active_skill_index: number, skill_id: string, status: 'calculated' | 'event' | 'unavailable', metrics: SkillMetricValues | null, event?: BuildEvent, unmodelled_meta_trigger?: UnmodelledMetaTrigger, unsupported_modifiers: Array<string>, error: string | null, };
 

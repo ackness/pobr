@@ -157,6 +157,21 @@ pub trait StatSetLookup {
     fn effect_has_implicit_stat(&self, _effect_id: &str, _stat: &str) -> bool {
         false
     }
+
+    /// Implicit hit-mark stats of the selected stat set when the snapshot marks
+    /// hits on stat sets (`stat_sets_mark_hits`).
+    fn selected_set_implicit_stats(
+        &self,
+        _effect_id: &str,
+        _set_index: Option<u32>,
+    ) -> Option<&[String]> {
+        None
+    }
+
+    /// Whether PoE2 1.0 enemy/skill stat-map rules are active in this snapshot.
+    fn poe_1_0_enemy_rules(&self) -> bool {
+        false
+    }
 }
 
 /// A quality fact that could not be assigned to a known runtime stat set.
@@ -236,6 +251,11 @@ pub trait EquipmentView {
     fn beast_companion(&self) -> Option<&str> {
         None
     }
+
+    /// Returns the item equipped on the Summon Squire companion in `slot`, or `None` if empty.
+    fn squire_item(&self, _slot: pobr_data::item::SquireSlot) -> Option<&pobr_data::item::Item> {
+        None
+    }
 }
 
 /// Socket-group view (the `Build.socket_groups` domain) — read-only access to the
@@ -282,6 +302,12 @@ pub trait WeaponBaseLookup {
 
     /// Intrinsic damage ranges from a base's hidden implicit stats, before local rolls.
     fn intrinsic_damage(&self, _name: &str) -> Option<&super::WeaponDamage> {
+        None
+    }
+
+    /// Weapon-local modifier template patterns (from `local_mods.json`), used to
+    /// strip local weapon lines already folded into weapon base stats.
+    fn local_weapon_mods(&self) -> Option<&pobr_data::catalog::local_mods::WeaponLocalModsDef> {
         None
     }
 }

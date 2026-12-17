@@ -112,6 +112,16 @@ pub fn ingest_limb_with_ctx(
     ingest_item_in(slot.id(), item, ctx)
 }
 
+/// Parses a Summon Squire equipment item's modifier text, attributed to the
+/// Squire's slot (`item.squire_weapon1.explicit`, …).
+pub fn ingest_squire_item_with_ctx(
+    slot: SquireSlot,
+    item: &Item,
+    ctx: ParseCtx<'_>,
+) -> Result<ItemIngest, ParseError> {
+    ingest_item_in(slot.id(), item, ctx)
+}
+
 /// An item's modifiers attributed to the slot whose stable id is `slot`.
 fn ingest_item_in(slot: &str, item: &Item, ctx: ParseCtx<'_>) -> Result<ItemIngest, ParseError> {
     let mut ingest = ItemIngest::default();

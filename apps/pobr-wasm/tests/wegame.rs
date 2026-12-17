@@ -72,7 +72,7 @@ fn wegame_preserves_calculation_inputs_and_roundtrips() {
     assert_eq!(decoded["items"]["socket_jewels"][0]["socket_node"], 7960);
     let belt = decoded["items"]["equipped"][0]["text"].as_str().unwrap();
     assert!(belt.contains("+20 to maximum Life"));
-    assert!(!belt.contains("羁绊"));
+    assert!(belt.contains("Bonded: +20 to maximum Life"), "{belt}");
     let gem = &decoded["socket_groups"][0]["gems"][0];
     assert_eq!(gem["skill_id"], "IceShotPlayer");
     assert_eq!(gem["level"], 12);
@@ -88,7 +88,7 @@ fn wegame_preserves_calculation_inputs_and_roundtrips() {
             && w["message"] == "Unknown or ambiguous gem: Unknown Test Support"
     }));
     assert!(
-        import_warnings
+        !import_warnings
             .iter()
             .any(|w| w["kind"] == "shaman_bond_omitted")
     );
@@ -1319,13 +1319,20 @@ fn wegame_imports_active_equipment_jewels_and_calculates_their_modifiers() {
 
     // An equipment jewel on an inactive weapon swap cannot be weapon-set-scoped in
     // equipment_jewels, so it stays out of Set 1 and triggers a structured review warning.
-    share["equipments"].as_array_mut().unwrap().push(json!({
-        "baseType": "Crude Bow",
-        "frameType": 2,
-        "inventoryId": "Weapon2",
-        "sockets": [{"type": "jewel"}],
-        "socketedItems": [{"socket": 0, "baseType": "Emerald", "frameType": 2, "explicitMods": ["+30 to maximum Life"]}]
-    }));
+    share["equipments"].as_array_mut().unwrap().extend([
+        json!({
+            "baseType": "Crude Bow",
+            "frameType": 0,
+            "inventoryId": "Weapon"
+        }),
+        json!({
+            "baseType": "Crude Bow",
+            "frameType": 2,
+            "inventoryId": "Weapon2",
+            "sockets": [{"type": "jewel"}],
+            "socketedItems": [{"socket": 0, "baseType": "Emerald", "frameType": 2, "explicitMods": ["+30 to maximum Life"]}]
+        }),
+    ]);
     let with_swap_jewel: Value =
         serde_json::from_str(&pobr_wasm::decode_build_file_json(&share.to_string()).unwrap())
             .unwrap();
@@ -1342,5 +1349,200 @@ fn wegame_imports_active_equipment_jewels_and_calculates_their_modifiers() {
             .unwrap()
             .iter()
             .any(|w| w["kind"] == "equipment_jewels_review")
+    );
+}
+
+#[test]
+fn wegame_1_0_imports_quests_boons_slots_overrides_gem_levels_and_multiline_jewels() {
+    init();
+    let share = json!({
+        "format": "wegame", "version": 1,
+        "role": {"level": 93, "class_name": "Knight"},
+        "equipments": [
+            {"baseType": "华饰手套", "frameType": 2, "inventoryId": "Gloves",
+             "requirements": [{"name": "等级", "values": [["61", 0]]}, {"name": "[Intelligence|智慧]", "values": [["76", 0]]}],
+             "properties": [{"type": 18, "values": [["52", 1]]}, {"type": 54, "values": [["130", 0]]}],
+             "doubleCorrupted": true, "sanctified": true, "duplicated": true},
+            {"baseType": "Ruby Ring", "frameType": 14, "inventoryId": "Ring3",
+             "name": "Runemastered Test Ring",
+             "explicitMods": [{"description": "+10 力量"}]},
+            {"baseType": "Sceptre", "frameType": 2, "inventoryId": "Weapon",
+             "properties": [{"type": 25, "values": [["140", 1]]}]},
+            {"baseType": "Crude Bow", "frameType": 2, "inventoryId": "Weapon2",
+             "socketedItems": [{"baseType": "冰霜射击", "frameType": 4, "properties": [{"type": 5, "values": [["18", 0]]}]}]},
+            {"baseType": "Corpsewade", "name": "Corpsewade", "frameType": 3, "inventoryId": "Boots",
+             "socketedItems": [{"baseType": "降解", "frameType": 4, "properties": [{"type": 5, "values": [["19", 0]]}]}]},
+            {"baseType": "Ruby Charm", "frameType": 0, "inventoryId": "Flask", "x": 5},
+            {"baseType": "Thawing Charm", "frameType": 0, "inventoryId": "Flask", "x": 2},
+            {"baseType": "Lesser Life Flask", "frameType": 0, "inventoryId": "Flask", "x": 0},
+            {"baseType": "Saqawal's Rune of Memory", "frameType": 0, "inventoryId": "Chakra", "x": 0},
+            {"baseType": "Farrul's Rune of the Chase", "frameType": 0, "inventoryId": "Chakra", "x": 4}
+        ],
+        "talent_tree": {
+            "hashes": [34570, 46213, 17386, 49308, 14354, 49123, 9654, 48343, 55625, 22820, 44745, 7753, 57906, 52121],
+            "skill_overrides": {
+                "22820": null,
+                "52121": {"id": "AscendancyDuelist2Notable9b"}
+            },
+            "specialisations": {},
+            "jewel_data": {"4": {"radius": 840, "type": "JewelDiamond"}},
+            "quest_stats": ["58 个[BrokenFace|毁面首领]"]
+        },
+        "jewel_data": json!([
+            {"socket_id": "PassiveJewel_4", "jewel": {
+                "id": "deadbeef", "name": "宝钻", "display_name": "无根之源", "rarity": 9,
+                "mod_descriptions": [
+                    {"type": 0, "values": ["获得 [AffinityGreater::1|Greater Molten Affinity]"]},
+                    {"type": 1, "values": ["[Spell|法术]伤害提高 11%"]},
+                    {"type": 2, "values": ["移动速度提高 1%"]},
+                    {"type": 3, "values": ["生命再生率提高 6%"]}
+                ]
+            }},
+            {"socket_id": "PassiveJewel_5", "jewel": {
+                "id": "cafe0001", "name": "宝钻", "display_name": "妄想症", "rarity": 3,
+                "mod_descriptions": []
+            }},
+            {"socket_id": "PassiveJewel_6", "jewel": {
+                "id": "cafe0002", "name": "永恒珠宝", "display_name": "不朽之恨", "rarity": 3,
+                "mod_descriptions": [
+                    {"type": 0, "values": ["[Historic|史实]"]}
+                ]
+            }}
+        ]).to_string().replace('"', "\\\""),
+        "skills": [
+            {"baseType": "Summon Squire", "support": false, "inventoryId": "Skill1",
+             "properties": [
+                 {"type": 5, "values": [["21", 1]]},
+                 {"name": "", "values": [["技能石等级 19", 0]]},
+                 {"name": "", "values": [["由辅助宝石增加 2 等级", 1]]}
+             ]},
+            {"baseType": "冰霜射击", "support": false, "corrupted": true, "inventoryId": "Skill2",
+             "properties": [
+                 {"type": 5, "values": [["21", 1]]},
+                 {"name": "", "values": [["技能石等级（最大） 20", 0]]},
+                 {"name": "", "values": [["由腐化 +1 等级", 1]]}
+             ]},
+            {"baseType": "冰霜射击", "support": false,
+             "properties": [{"type": 5, "values": [["18", 0]]}]},
+            {"baseType": "降解", "support": false,
+             "properties": [{"type": 5, "values": [["19", 0]]}]},
+            {"baseType": "降解", "support": false, "inventoryId": "Skill3",
+             "properties": [{"type": 5, "values": [["19", 0]]}]},
+            {"baseType": "伙伴：灾疫收割者", "support": false, "inventoryId": "Skill4",
+             "properties": [{"type": 5, "values": [["18", 0]]}]},
+            {"baseType": "灵体：血匪毒蜂", "support": false, "inventoryId": "Skill5",
+             "properties": [{"type": 5, "values": [["20", 0]]}]}
+        ]
+    });
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_file_json(&share.to_string()).unwrap())
+            .unwrap();
+    let warnings = decoded["import_warnings"].as_array().unwrap();
+    assert!(
+        !warnings.iter().any(|w| w["kind"] == "unknown_passive_node"),
+        "quest/boon passives must not emit unknown_passive_node: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w["kind"] == "choice_quests_omitted")
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w["kind"] == "megalomaniac_mods_omitted"),
+        "Megalomaniac with empty mod_descriptions must warn: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w["kind"] == "timeless_jewel_review"),
+        "Timeless Jewel must emit timeless_jewel_review warning: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w["kind"] == "squire_equipment_omitted")
+    );
+    assert_eq!(decoded["config_inputs"]["questAct 1ClearfellBeira"], true);
+    assert_eq!(
+        decoded["config_inputs"]["questInterlude 3Kriar VillageLythara"],
+        true
+    );
+    let qwg = decoded["config_inputs"]["questWeGame"].as_str().unwrap();
+    assert!(qwg.contains("+5% to all Elemental Resistances"), "{qwg}");
+    assert!(qwg.contains("+10 to Spirit"), "{qwg}");
+    assert!(qwg.contains("5% increased maximum Life"), "{qwg}");
+    assert!(decoded["tree"]["variant_overrides"]["52121"].is_u64());
+
+    let equipped = decoded["items"]["equipped"].as_array().unwrap();
+    let gloves = equipped.iter().find(|i| i["slot"] == "gloves").unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert!(gloves.contains("\nAdorned Gloves\n"), "{gloves}");
+    assert!(gloves.contains("Runic Ward: 130"), "{gloves}");
+    assert!(gloves.contains("Twice Corrupted"), "{gloves}");
+    assert!(gloves.contains("Mirrored"), "{gloves}");
+    assert!(gloves.contains("Sanctified"), "{gloves}");
+    let ring3 = equipped.iter().find(|i| i["slot"] == "ring3").unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert!(ring3.starts_with("Rarity: UNIQUE\n"), "{ring3}");
+    let weapon1 = equipped.iter().find(|i| i["slot"] == "weapon1").unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert!(weapon1.contains("Spirit: 140"), "{weapon1}");
+
+    let flasks = decoded["items"]["flasks"].as_array().unwrap();
+    assert_eq!(flasks[0]["slot"], "Flask 1");
+    assert_eq!(flasks[0]["active"], true);
+    assert_eq!(flasks[1]["slot"], "Charm 1");
+    assert_eq!(flasks[1]["active"], false);
+    assert_eq!(flasks[2]["slot"], "Charm 4");
+    assert_eq!(flasks[2]["active"], false);
+    assert_eq!(
+        decoded["items"]["tattoo_runes"]["Helmet Rune 1"],
+        "Saqawal's Rune of Memory"
+    );
+    assert_eq!(
+        decoded["items"]["tattoo_runes"]["Boots Rune 1"],
+        "Farrul's Rune of the Chase"
+    );
+
+    let jewel_text = decoded["items"]["socket_jewels"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(jewel_text.starts_with("Rarity: UNIQUE\n"), "{jewel_text}");
+    assert!(jewel_text.contains("Radius: Small"), "{jewel_text}");
+    assert!(
+        jewel_text.contains("Grants Greater Molten Affinity"),
+        "{jewel_text}"
+    );
+    assert!(jewel_text.contains("{fractured}"), "{jewel_text}");
+    assert!(jewel_text.contains("{desecrated}"), "{jewel_text}");
+    assert!(jewel_text.contains("{crafted}"), "{jewel_text}");
+
+    let sg = decoded["socket_groups"].as_array().unwrap();
+    // Support-granted +2 subtracted (21 -> 19); corrupted +1 preserved (21 -> 21).
+    assert_eq!(sg[0]["gems"][0]["skill_id"], "SquireCompanionPlayer");
+    assert_eq!(sg[0]["gems"][0]["level"], 19);
+    assert_eq!(sg[1]["gems"][0]["level"], 21);
+    // Swap-weapon item-granted Ice Shot bound to Weapon Set 2, not Set 1.
+    assert_eq!(sg[2]["weapon_set"], 2);
+    assert_eq!(sg[2]["slot"], "Weapon 1 Swap");
+    // Corpsewade Boots grant vs socketed Decompose gem disambiguated.
+    assert_eq!(sg[3]["gems"][0]["skill_id"], "CorpsewadeCorpseCloudPlayer");
+    assert_eq!(sg[3]["slot"], "Boots");
+    assert_eq!(sg[4]["gems"][0]["skill_id"], "CorpseCloudPlayer");
+    // Captured Companion / Spectre prefixes resolve to summoning skills + unambiguous monster ids.
+    assert_eq!(sg[5]["gems"][0]["skill_id"], "SummonBeastPlayer");
+    assert_eq!(
+        sg[5]["gems"][0]["minion"],
+        "Metadata/Monsters/PlagueBringer/PlagueBringer"
+    );
+    assert_eq!(sg[6]["gems"][0]["skill_id"], "SummonSpectrePlayer");
+    assert_eq!(
+        sg[6]["gems"][0]["minion"],
+        "Metadata/Monsters/PlagueSwarm/BloodDrone"
     );
 }

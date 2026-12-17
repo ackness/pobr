@@ -371,3 +371,63 @@ test('Worker avoids 502 on upstream errors and separates WeGame backend failures
   assert.match((await search.json()).error, /HTTP 503/);
 });
 
+test('Worker accepts flexible WeGame URLs, preserves 1.0 item fields, retries 8000014 once, and classifies invalid JSON', async t => {
+  let equipAttempts = 0;
+  let returnRawText = false;
+  const mf = new Miniflare({
+    modules: true, cf: false, compatibilityDate: '2026-07-30',
+    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
+    outboundService: async request => {
+      const target = new URL(request.url);
+      const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
+      if (returnRawText && method === 'GetRoleInfo') {
+        return new Response('<html>bad gateway</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      if (method === 'GetEquipments') {
+        equipAttempts++;
+        if (equipAttempts === 1) {
+          return Response.json({ result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' }, equipments: null });
+        }
+        return Response.json({
+          result: { error_code: 0 },
+          equipments: [{
+            baseType: 'Linen Belt', id: 'private',
+            doubleCorrupted: true, duplicated: true, sanctified: true,
+            isRelic: true, unmodifiable: true,
+            weaponRequirements: ['One Hand Sword'],
+            tamedBeastProperties: [{ name: 'Monster Mods', values: [['Haste Aura', 0]] }],
+          }],
+        });
+      }
+      return Response.json({ result: { error_code: 0 }, ...payloads[method] });
+    },
+  });
+  t.after(() => mf.dispose());
+
+  // Missing trailing slash before '#' + hash query params + transient 8000014 flake on first attempt.
+  const flexUrl = 'https://www.wegame.com.cn/helper/poe2#/share/SyntheticShareKey_123456?from=rank';
+  const ok = await mf.dispatchFetch('https://pobr.test/api/import/wegame', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: JSON.stringify({ url: flexUrl }),
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(equipAttempts, 2, 'should retry transient 8000014 exactly once');
+  const body = await ok.json();
+  assert.equal(body.equipments[0].doubleCorrupted, true);
+  assert.equal(body.equipments[0].duplicated, true);
+  assert.equal(body.equipments[0].sanctified, true);
+  assert.equal(body.equipments[0].isRelic, true);
+  assert.equal(body.equipments[0].unmodifiable, true);
+  assert.deepEqual(body.equipments[0].weaponRequirements, ['One Hand Sword']);
+  assert.equal(body.equipments[0].tamedBeastProperties.length, 1);
+  assert.equal(JSON.stringify(body).includes('private'), false);
+
+  returnRawText = true;
+  const badJson = await mf.dispatchFetch('https://pobr.test/api/import/wegame', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: JSON.stringify({ url: flexUrl }),
+  });
+  assert.equal(badJson.status, 424);
+  assert.equal((await badJson.json()).error_code, 'invalid_response');
+});
+

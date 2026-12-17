@@ -48,22 +48,13 @@ pub fn main_hand_scope(env: &Env) -> Option<(CalcConfig, MinimalInput)> {
 /// them: one per weapon hand (at most two), or the single skill pass.
 pub fn pass_scopes(env: &Env) -> Vec<(crate::HandTag, CalcConfig, MinimalInput)> {
     let input = player_input(env);
-    let db = &env.player.mod_db;
-    match env.hand_sources.as_slice() {
-        [] => vec![(crate::HandTag::Single, env.cfg.clone(), input)],
-        [hand] => {
-            let (cfg, input) = super::hand_pass::hand_scope(db, hand, &env.cfg, &input);
-            vec![(hand.label, cfg, input)]
-        }
-        [first, second, ..] => super::hand_pass::dual_hand_scopes(
-            db,
-            &env.cfg,
-            [first, second],
-            &input,
-            env.double_hits_when_dual_wielding,
-        )
-        .into(),
-    }
+    super::hand_pass::hand_scopes(
+        &env.player.mod_db,
+        &env.cfg,
+        &env.hand_sources,
+        &input,
+        env.double_hits_when_dual_wielding,
+    )
 }
 
 pub(crate) fn own_skill_use_rate(env: &Env) -> f64 {
@@ -140,6 +131,17 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         .set_pass_condition(super::PassCondition::DamageWithShades, damage_with_shades);
 
     apply_resistance_scaled_defences(env);
+
+    // Snapshot positive capped Chaos Resistance before the resource conversion matrix
+    // so mods like Decree of Loyalty ("Convert 1% of maximum Life to twice as much Armour
+    // per 1% Chaos Resistance above 0%") can read `CappedChaosResistance` during conversion.
+    {
+        let chaos =
+            super::offence::resolve_resistance(&env.player.mod_db, &env.cfg, 0.0, "Chaos", false);
+        env.cfg
+            .stats
+            .insert("CappedChaosResistance".into(), chaos.final_value.max(0.0));
+    }
 
     // Five-way defensive resource conversion matrix (PoB2 CalcDefence.lua:1301-1390): the amount
     // converted from defence sources (Armour/Evasion/ES) to non-defence targets (Life/Mana) is
@@ -712,6 +714,64 @@ pub fn minion_cfg(env: &Env, minion: &super::Actor) -> CalcConfig {
         if skill.command {
             cfg = cfg.with_condition(crate::calc::constants::COMMAND_SKILL, true);
         }
+        if skill.skip_slam_aftershocks {
+            cfg.skip_slam_aftershocks = true;
+        }
+    }
+    if let Some(m) = minion.minion.as_deref()
+        && m.has_own_attributes
+    {
+        // Clear player weapon/grip/armour conditions and attributes so Squire uses its own equipment.
+        for cond in [
+            "DualWielding",
+            "UsingShield",
+            "UsingFocus",
+            "UsingOneHandedWeapon",
+            "UsingTwoHandedWeapon",
+            "UsingMartialWeapon",
+            "UsingMeleeWeapon",
+            "UsingOneHandedMelee",
+            "UsingTwoHandedMelee",
+            "UsingQuarterstaff",
+            "UsingFishing",
+            "OffHandIsEmpty",
+            "UsingMace",
+            "UsingSword",
+            "UsingAxe",
+            "UsingDagger",
+            "UsingClaw",
+            "UsingStaff",
+            "UsingSpear",
+            "UsingFlail",
+            "UsingBow",
+            "UsingCrossbow",
+            "UsingWand",
+            "UsingSceptre",
+            "UsingTalisman",
+            "UsingUnarmed",
+            "NormalBodyArmourEquipped",
+            "AllEquippedArmourGrantEnergyShield",
+            "AllEquippedArmourGrantEvasion",
+        ] {
+            cfg.conditions.remove(cond);
+        }
+        if m.is_dual_wielding {
+            cfg.conditions.insert("DualWielding".into(), true);
+        }
+        if m.using_shield {
+            cfg.conditions.insert("UsingShield".into(), true);
+        }
+        for cond in &m.weapon_type_conditions {
+            cfg.conditions.insert(cond.clone(), true);
+        }
+        for attr in ["Strength", "Dexterity", "Intelligence"] {
+            let snapshot = format!("{}.{attr}", crate::ActorRef::Player.key());
+            cfg.actor_multipliers
+                .entry(snapshot)
+                .or_insert_with(|| env.cfg.stats.get(attr).copied().unwrap_or(0.0));
+            cfg.stats.insert(attr.into(), 0.0);
+            cfg.multipliers.insert(attr.into(), 0.0);
+        }
     }
     derive_minion_state(env, &minion.mod_db, &mut cfg);
     cfg
@@ -1165,6 +1225,12 @@ fn perform_minions(env: &mut Env) {
         for condition in conditions {
             minion_cfg.conditions.insert(condition, true);
         }
+        let (links, link_conditions) =
+            super::buff_pass::link_buffs_on_minion(env, minion, &minion_cfg);
+        minion.mod_db.add_list(links);
+        for condition in link_conditions {
+            minion_cfg.conditions.insert(condition, true);
+        }
         apply_extra_auras(minion, &mut minion_cfg, env, in_presence);
         if in_presence && env.cfg.mode_buffs {
             super::forward_base_grants(
@@ -1184,8 +1250,11 @@ fn perform_minions(env: &mut Env) {
                 &mut minion.mod_db,
             );
         }
-        // The minion's own buffs and Rage, after the buffs and auras that
-        // grant or change them, with the character's rules for both.
+        let own_attributes = minion
+            .has_own_attributes()
+            .then(|| resolve_minion_own_attributes(minion, &mut minion_cfg));
+        // The minion's own buffs and Rage, after the buffs, auras, and
+        // attribute resolution that grant or gate them.
         derive_minion_state(env, &minion.mod_db, &mut minion_cfg);
         let enemy_mods = super::env_finalize::expand_actor_misc_buffs(
             &mut minion.mod_db,
@@ -1196,6 +1265,36 @@ fn perform_minions(env: &mut Env) {
         );
         env.enemy.mod_db.add_list(enemy_mods);
         super::rage::apply_actor_rage(&mut minion.mod_db, &mut minion_cfg);
+        // Squire Toughness: increases/reductions to Maximum Life apply to
+        // Toughness (less Damage Taken) instead of scaling Maximum Life.
+        let toughness_ratio =
+            minion
+                .mod_db
+                .sum_by_name(ModType::Base, &minion_cfg, &["LifeIncToToughnessPercent"])
+                / 100.0;
+        if toughness_ratio > 0.0 {
+            let life_inc = minion
+                .mod_db
+                .sum_by_name(ModType::Inc, &minion_cfg, &["MaximumLife"]);
+            if life_inc != 0.0 {
+                let origin = ModifierSource::new(SourceId::new(
+                    SourceKind::GameConstant,
+                    "minion.squire.toughness",
+                ))
+                .with_raw_text(
+                    "Increases and Reductions to Maximum Life instead apply to Toughness",
+                );
+                minion.mod_db.add_mod(
+                    Modifier::number("MaximumLife", ModType::Inc, -life_inc)
+                        .with_origin(origin.clone()),
+                );
+                let toughness_pct = life_inc * toughness_ratio;
+                let taken_more = ((1.0 / (1.0 + toughness_pct / 100.0).max(0.01)) - 1.0) * 100.0;
+                minion.mod_db.add_mod(
+                    Modifier::number("DamageTaken", ModType::More, taken_more).with_origin(origin),
+                );
+            }
+        }
         apply_main_hand_share(minion, &minion_cfg, env);
         super::skill_mechanics::snapshot_remaining_chains(
             &minion.mod_db,
@@ -1214,9 +1313,31 @@ fn perform_minions(env: &mut Env) {
         let mut input = MinimalInput::from(minion.base);
         input.enemy_evasion = super::setup_env::enemy_evasion(&env.enemy, &minion_cfg);
 
-        let output =
-            calculate_minimal_vs_enemy(&minion.mod_db, &env.enemy.mod_db, &minion_cfg, &input);
+        let (output, main_hand, off_hand) = if !minion.hand_sources().is_empty() {
+            let pass = super::hand_pass::run_hand_passes(
+                &minion.mod_db,
+                &env.enemy.mod_db,
+                &minion_cfg,
+                minion.hand_sources(),
+                &input,
+                false,
+            );
+            (pass.combined, pass.main_hand, pass.off_hand)
+        } else {
+            (
+                calculate_minimal_vs_enemy(&minion.mod_db, &env.enemy.mod_db, &minion_cfg, &input),
+                None,
+                None,
+            )
+        };
         minion.output = OutputTable::from(&output);
+        minion.output.main_hand = main_hand;
+        minion.output.off_hand = off_hand;
+        if let Some([str_total, dex_total, int_total]) = own_attributes {
+            minion.output.strength = str_total;
+            minion.output.dexterity = dex_total;
+            minion.output.intelligence = int_total;
+        }
         let chaos =
             super::offence::resolve_resistance(&minion.mod_db, &minion_cfg, 0.0, "Chaos", false);
         minion.output.chaos_resistance = chaos.final_value;
@@ -1225,6 +1346,11 @@ fn perform_minions(env: &mut Env) {
         minion.breakdown = BreakdownTable::from_steps(output.breakdown);
         let enemy_accuracy = super::setup_env::enemy_accuracy(&env.enemy, &minion_cfg);
         calc_defence(minion, &minion_cfg, enemy_accuracy);
+        if minion.has_own_attributes() {
+            let block = super::defence_panels::calc_block(&minion.mod_db, &minion_cfg);
+            minion.output.block_chance = block.block_chance;
+            minion.output.spell_block_chance = block.spell_block_chance;
+        }
         minion.output.life_regen =
             calc_regen(&minion.mod_db, &minion_cfg, minion.output.life, "LifeRegen");
         minion.output.curse_effect_on_self = 100.0
@@ -1252,32 +1378,137 @@ fn perform_minions(env: &mut Env) {
             trace.add_node("minion dps", minion.output.dps, TraceOperation::Aggregate);
         trace.add_edge(player_limit_node, minion_dps_node);
 
-        let identity = minion.minion.clone().unwrap_or_default();
-        snapshots.push(MinionOutput {
-            summoner: identity.summoner,
-            minion_id: identity.minion_id,
-            summoned_by: identity.summoned_by,
-            skill_id: identity.skill.id,
-            level: minion.level as u32,
-            dps: minion.output.dps,
-            life: minion.output.life,
-            armour: minion.output.armour,
-            evasion: minion.output.evasion,
-            energy_shield: minion.output.energy_shield,
-            stats: super::minion::MINION_RESISTANCE_STATS
-                .into_iter()
-                .chain(["LifeRegen", "CurseEffectOnSelf", "MovementSpeedMod"])
-                .map(|id| {
-                    (
-                        id.into(),
-                        super::minion::minion_stat_value(&minion.output, id),
-                    )
-                })
-                .collect(),
-        });
+        snapshots.push(build_minion_output_snapshot(minion, &minion_cfg));
     }
     env.minions = minions;
     env.player.output.minions = snapshots;
+}
+
+/// Bridges per-slot filled-socket multipliers (`Multiplier:RunesSocketedIn*`)
+/// into `cfg.multipliers` so `per Socket filled` mods on equipped minions evaluate.
+pub(super) fn populate_minion_rune_multipliers(minion: &super::Actor, cfg: &mut CalcConfig) {
+    let mut rune_slots: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+    for m in minion.mod_db.iter_mods() {
+        if m.mod_type == ModType::Base
+            && let Some(var) = m.name.as_str().strip_prefix("Multiplier:RunesSocketedIn")
+            && let Some(val) = m.value.as_number()
+        {
+            *rune_slots
+                .entry(format!("RunesSocketedIn{var}"))
+                .or_insert(0.0) += val;
+        }
+    }
+    for (var, val) in rune_slots {
+        cfg.multipliers.insert(var, val);
+    }
+}
+
+/// Snapshots a minion's resolved `[Strength, Dexterity, Intelligence]` and `Level`
+/// into both `cfg.stats` and `cfg.multipliers`.
+pub(super) fn write_minion_attribute_snapshot(
+    cfg: &mut CalcConfig,
+    [str_total, dex_total, int_total]: [f64; 3],
+    level: u8,
+) {
+    for (name, val) in [
+        ("Strength", str_total),
+        ("Dexterity", dex_total),
+        ("Intelligence", int_total),
+        (
+            super::PassMultiplier::LowestAttribute.as_str(),
+            str_total.min(dex_total).min(int_total),
+        ),
+        ("Level", f64::from(level)),
+    ] {
+        cfg.stats.insert(name.into(), val);
+        cfg.multipliers.insert(name.into(), val);
+    }
+}
+
+/// Resolves a minion's own Strength/Dexterity/Intelligence pool (Summon Squire)
+/// and injects the `+2 Life per Strength` delta above `infused_strength`.
+#[inline(never)]
+fn resolve_minion_own_attributes(
+    minion: &mut super::Actor,
+    minion_cfg: &mut CalcConfig,
+) -> [f64; 3] {
+    populate_minion_rune_multipliers(minion, minion_cfg);
+    let resolve_attr = |name: &str| -> f64 {
+        let names = [name, "AllAttributes"];
+        let base = minion
+            .mod_db
+            .sum_by_name(ModType::Base, &*minion_cfg, &names);
+        let inc = minion
+            .mod_db
+            .sum_by_name(ModType::Inc, &*minion_cfg, &names);
+        let more = minion.mod_db.more_by_name(&*minion_cfg, &names);
+        (base * (1.0 + inc / 100.0) * more).round().max(0.0)
+    };
+    let attrs = [
+        resolve_attr("Strength"),
+        resolve_attr("Dexterity"),
+        resolve_attr("Intelligence"),
+    ];
+    write_minion_attribute_snapshot(minion_cfg, attrs, minion.level);
+    let infused = minion.minion.as_deref().map_or(0.0, |m| m.infused_strength);
+    let extra_str = attrs[0] - infused;
+    if extra_str != 0.0 {
+        minion.mod_db.add_mod(
+            Modifier::number(
+                "MaximumLife",
+                ModType::Base,
+                extra_str * super::minion::LIFE_PER_STRENGTH,
+            )
+            .with_origin(ModifierSource::new(SourceId::new(
+                SourceKind::GameConstant,
+                "minion.attributes.strength_life",
+            ))),
+        );
+    }
+    attrs
+}
+
+#[inline(never)]
+fn build_minion_output_snapshot(minion: &super::Actor, minion_cfg: &CalcConfig) -> MinionOutput {
+    let mut stats: std::collections::BTreeMap<String, f64> = super::minion::MINION_RESISTANCE_STATS
+        .into_iter()
+        .chain(["LifeRegen", "CurseEffectOnSelf", "MovementSpeedMod"])
+        .map(|id| {
+            (
+                id.into(),
+                super::minion::minion_stat_value(&minion.output, id),
+            )
+        })
+        .collect();
+    if minion.has_own_attributes() {
+        // Surface Squire's own attributes, block chance, and effective DamageTaken multiplier
+        // (which combines intrinsic -80%, Toughness, and Link buffs like Holyflame Link).
+        for id in ["Strength", "Dexterity", "Intelligence", "BlockChance"] {
+            stats.insert(
+                id.into(),
+                super::minion::minion_stat_value(&minion.output, id),
+            );
+        }
+        let damage_taken_mult = minion
+            .mod_db
+            .factor_by_name(minion_cfg, &["DamageTaken"])
+            .max(0.0);
+        stats.insert("DamageTakenMultiplier".into(), damage_taken_mult);
+    }
+    let identity = minion.minion.as_deref().cloned().unwrap_or_default();
+    MinionOutput {
+        summoner: identity.summoner,
+        minion_id: identity.minion_id,
+        summoned_by: identity.summoned_by,
+        skill_id: identity.skill.id,
+        level: minion.level as u32,
+        dps: minion.output.dps,
+        life: minion.output.life,
+        armour: minion.output.armour,
+        evasion: minion.output.evasion,
+        energy_shield: minion.output.energy_shield,
+        stats,
+    }
 }
 
 /// Fill stage: on top of base offence + defence, writes skill-use-time / ailment / EHP /

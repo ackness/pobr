@@ -6,10 +6,11 @@ const LIMIT = 4 * 1024 * 1024;
 export function shareKey(input) {
   const url = new URL(input.trim());
   if (url.protocol !== 'https:' || url.hostname !== 'www.wegame.com.cn' ||
-      url.port || url.username || url.password || url.pathname !== '/helper/poe2/') {
+      url.port || url.username || url.password ||
+      (url.pathname !== '/helper/poe2/' && url.pathname !== '/helper/poe2')) {
     throw new Error('Expected a WeGame PoE2 share URL.');
   }
-  const match = /^#\/share\/([A-Za-z0-9_-]{16,256})\/?$/.exec(url.hash);
+  const match = /^#\/share\/([A-Za-z0-9_-]{16,256})\/?(?:\?[^#]*)?$/.exec(url.hash);
   if (!match) throw new Error('Invalid WeGame share code.');
   return match[1];
 }
@@ -27,7 +28,11 @@ async function readJson(response, limit = LIMIT) {
       if (size > limit) throw new Error('Response is too large.');
       text += decoder.decode(value, { stream: true });
     }
-    return JSON.parse(text + decoder.decode());
+    try {
+      return JSON.parse(text + decoder.decode());
+    } catch {
+      throw shareError('Malformed JSON response.', 'invalid_response');
+    }
   } finally {
     await reader.cancel();
   }
@@ -37,8 +42,9 @@ async function readJson(response, limit = LIMIT) {
 function itemFields(item, depth = 0) {
   if (!item || typeof item !== 'object' || depth > 8) throw new Error('Invalid WeGame item.');
   const keys = ['baseType', 'typeLine', 'name', 'frameType', 'ilvl', 'inventoryId', 'x',
-    'properties', 'requirements', 'implicitMods', 'explicitMods', 'runeMods', 'enchantMods', 'craftedMods',
-    'fracturedMods', 'desecratedMods', 'mutatedMods', 'corrupted', 'support', 'socket', 'sockets'];
+    'properties', 'requirements', 'weaponRequirements', 'implicitMods', 'explicitMods', 'runeMods', 'enchantMods', 'craftedMods',
+    'fracturedMods', 'desecratedMods', 'mutatedMods', 'corrupted', 'doubleCorrupted', 'duplicated', 'sanctified',
+    'isRelic', 'unmodifiable', 'tamedBeastProperties', 'support', 'socket', 'sockets'];
   const result = Object.fromEntries(keys.filter(k => k in item).map(k => [k, item[k]]));
   if (Array.isArray(item.socketedItems)) result.socketedItems = item.socketedItems.map(i => itemFields(i, depth + 1));
   return result;
@@ -57,7 +63,7 @@ function isWeGameUpstreamError(result, roleLoaded = false) {
 export async function fetchShare(url, fetcher = fetch) {
   const code = shareKey(url);
   const methods = ['GetRoleInfo', 'GetEquipments', 'GetTalentTree', 'GetJewels', 'GetSkills'];
-  const responses = await Promise.all(methods.map(async method => {
+  const callMethod = async (method) => {
     const response = await fetcher(API + method, {
       // Workers supports manual redirects; the non-2xx check below rejects them.
       method: 'POST', redirect: 'manual', credentials: 'omit',
@@ -70,7 +76,22 @@ export async function fetchShare(url, fetcher = fetch) {
       throw shareError(`WeGame ${method}: HTTP ${response.status}.`, 'upstream');
     }
     return readJson(response);
-  }));
+  };
+  const responses = await Promise.all(methods.map(callMethod));
+  // Retry transient WeGame RPC failures (e.g. 8000014 / WG_COMM_ERR_SEND) once per failed
+  // sub-call so sporadic flakes do not fail valid shares, without retrying missing shares.
+  const roleOk = responses[0]?.result?.error_code === 0;
+  const retryIndices = responses.reduce((acc, data, i) => {
+    if (data && typeof data === 'object' && data.result && typeof data.result === 'object'
+        && data.result.error_code !== 0 && isWeGameUpstreamError(data.result, i > 0 && roleOk)) {
+      acc.push(i);
+    }
+    return acc;
+  }, []);
+  if (retryIndices.length > 0 && (roleOk || retryIndices.includes(0))) {
+    const retried = await Promise.all(retryIndices.map(i => callMethod(methods[i])));
+    for (let k = 0; k < retryIndices.length; k++) responses[retryIndices[k]] = retried[k];
+  }
   // Check GetRoleInfo first so an invalid share is reported as not_found even if sibling
   // endpoints return 8000014, while post-role RPC errors are reported as upstream failures.
   for (let i = 0; i < methods.length; i++) {

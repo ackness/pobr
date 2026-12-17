@@ -153,6 +153,10 @@ impl pobr_rules::skill_env::WeaponBaseLookup for BuildData {
     fn intrinsic_damage(&self, name: &str) -> Option<&WeaponDamage> {
         self.intrinsic_weapon_damage.get(&self.base_item(name)?.id)
     }
+
+    fn local_weapon_mods(&self) -> Option<&pobr_data::catalog::local_mods::WeaponLocalModsDef> {
+        Some(&self.local_mods.weapon)
+    }
 }
 
 #[cfg(test)]

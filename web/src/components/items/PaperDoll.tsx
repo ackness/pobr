@@ -20,14 +20,16 @@ interface Props {
   utilitySlots: readonly string[];
   /** Prospero's Coin slots: shown on demand when unlocked or occupied. */
   coinSlots?: readonly string[];
+  /** Summon Squire equipment slots: shown on demand when Knight/Squire is active or occupied. */
+  squireSlots?: readonly string[];
   limbSlots: readonly string[];
   /** Limbs are an ascendancy feature: they stay folded away until the build has one. */
   limbsInUse: boolean;
-  labels: { body: string; utility: string; coins?: string; limbs: string; limbsHint: string };
+  labels: { body: string; utility: string; coins?: string; squire?: string; squireHint?: string; limbs: string; limbsHint: string };
 }
 
-/** The equipment screen: a figure with slots where the body is, then flasks and charms, then coins (on demand) and limbs. */
-export function PaperDoll({ slot, utilitySlots, coinSlots, limbSlots, limbsInUse, labels }: Props) {
+/** The equipment screen: a figure with slots where the body is, then flasks and charms, then coins, Squire gear (on demand) and limbs. */
+export function PaperDoll({ slot, utilitySlots, coinSlots, squireSlots, limbSlots, limbsInUse, labels }: Props) {
   return <div className="doll">
     <div className="paper-doll doll-figure" role="group" aria-label={labels.body}>
       <Silhouette />
@@ -41,6 +43,13 @@ export function PaperDoll({ slot, utilitySlots, coinSlots, limbSlots, limbsInUse
       <div className="doll-group" role="group" aria-label={labels.coins}>
         <span className="doll-group-title" aria-hidden="true">{labels.coins}</span>
         <div className="utility-row limb-row">{coinSlots.map(id => slot(id))}</div>
+      </div>
+    )}
+    {squireSlots && squireSlots.length > 0 && (
+      <div className="doll-group" role="group" aria-label={labels.squire}>
+        <span className="doll-group-title" aria-hidden="true">{labels.squire}</span>
+        {labels.squireHint && <p className="items-hint">{labels.squireHint}</p>}
+        <div className="utility-row limb-row">{squireSlots.map(id => slot(id))}</div>
       </div>
     )}
     <details className="doll-limbs" open={limbsInUse}>

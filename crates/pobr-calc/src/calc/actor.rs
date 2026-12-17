@@ -51,9 +51,9 @@ pub struct Actor {
     /// The summoning skill's `MinionsAreUndamagable` flag. These minions
     /// cannot contribute to the life pool provided by Loyalty.
     pub is_undamageable: bool,
-    /// A minion's catalog id and the skill that summoned it; `None` for the
-    /// player and the enemy.
-    pub minion: Option<MinionIdentity>,
+    /// A minion's catalog id, skill, and optional Squire equipment/attribute state;
+    /// `None` for the player and the enemy. Boxed to keep `Actor` compact on the stack.
+    pub minion: Option<Box<MinionIdentity>>,
 }
 
 /// Which minion an actor is.
@@ -67,6 +67,19 @@ pub struct MinionIdentity {
     pub summoned_by: String,
     /// The skill the minion uses.
     pub skill: super::MinionSkill,
+    /// Per-hand weapon sources for an equipped minion (Summon Squire).
+    pub hand_sources: Vec<super::HandSource>,
+    /// Whether this minion resolves its own Strength/Dexterity/Intelligence
+    /// into its calculation config (Summon Squire).
+    pub has_own_attributes: bool,
+    /// Strength already converted into Maximum Life by attribute infusion.
+    pub infused_strength: f64,
+    /// Whether this minion is dual wielding two one-handed weapons.
+    pub is_dual_wielding: bool,
+    /// Whether this minion is holding a shield in its off-hand.
+    pub using_shield: bool,
+    /// Equipment/weapon grip conditions for this minion (`UsingMace`, …).
+    pub weapon_type_conditions: Vec<String>,
 }
 
 impl Actor {
@@ -82,5 +95,15 @@ impl Actor {
             is_undamageable: false,
             minion: None,
         }
+    }
+
+    pub fn has_own_attributes(&self) -> bool {
+        self.minion.as_deref().is_some_and(|m| m.has_own_attributes)
+    }
+
+    pub fn hand_sources(&self) -> &[super::HandSource] {
+        self.minion
+            .as_deref()
+            .map_or(&[], |m| m.hand_sources.as_slice())
     }
 }

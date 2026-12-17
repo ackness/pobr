@@ -21,7 +21,8 @@ Supporting Fire 每次命令的齐射数（`death_from_above_number_of_volleys`�
 灵体和驯服的野兽保留怪物本身的伤害（`monster_damage`），再乘两张表之比和召唤技能的固有伤害倍率。1.0 读取 `active_skill_hidden_minion_damage_+%_final`，即使为零也以原生值为准。旧快照缺失该字段时才使用 `SPECTRE_TAMED_BEAST_INHERENT_DAMAGE` 的 25% 兼容值。两个来源不会叠乘。
 
 1.0 召唤生物目录与机制补充：
-- `rules/policies/actors-minions.json` 已收录 9 种 1.0 玩家召唤生物及其技能链接：`BeetleSwarmMinion`、`BloatflyMinion`、`FoulEye`、`LightlessStalker`、`MistRavenCompanion`、`SkitteringStone`、`VerisiumCometSpawn`、`VerisiumManifestation`、`WerewolfMinion`（连同既有条目共 41 种）。
+- `rules/policies/actors-minions.json` 已收录 10 种 1.0 玩家召唤生物及其技能链接：`BeetleSwarmMinion`、`BloatflyMinion`、`FoulEye`、`LightlessStalker`、`MistRavenCompanion`、`SkitteringStone`、`Squire`（`SquireCompanionPlayer`）、`VerisiumCometSpawn`、`VerisiumManifestation`、`WerewolfMinion`（连同既有条目共 42 种）。
+- **召唤侍从（`SquireCompanionPlayer`）与圣焰羁绊（`HolyflameLinkPlayer`）**：侍从作为 `Squire` 同伴运行在独立的召唤生物 Actor 上，拥有独立的 6 件专属装备槽位（`Squire Weapon 1`／`Squire Weapon 2`／`Squire Helmet`／`Squire Body Armour`／`Squire Gloves`／`Squire Boots`，在 XML `<ItemSet>` 与 JSON `squire_items` 中持久化），独立结算自身力／敏／智属性、护甲／闪避／ES／格挡率、主副手武器与双持，并执行嵌入同组的主动攻击技能（如 `SunderPlayer` 大地震击）；空手使用限定武器攻击技能时会给出兼容告警并输出 0 DPS。同组辅助的自身增益（如盛怒 III）仅作用于侍从，不泄漏到玩家面板。`HolyflameLinkPlayer` 作为羁绊技能通过 `BuffKind::Link`（`link_buffs_on_minion`）为可受击召唤生物结算附加火焰攻击伤害、按施法者最大生命比例附加火焰攻击伤害以及承受伤害总降（同名多个羁绊取更强负值）。
 - `The Natural Order` 启用 `CanCaptureUniqueBeasts` 并输出 `UniqueTamedBeastLimit`；当 `SummonBeastPlayer` 未手工指定怪物且具备该标志时，`skill_env::minions::spawn_minions` 回退使用导入的 `<BeastCompanion id="..."/>`（`Build.beast_companion`）；其随机阿兹莫里之灵附身词条仍标 `unmodelled`。
 - 奉献尖刺生命（`OfferingLife`，`BoneOffering` 35%、`Pain/SoulOffering` 18% × 对应等级 `AllyLife`）、近期创建奉献免伤（`OfferingCannotBeDamaged`）、伙伴复活时间（`CompanionReviveTime`，15 秒基础）、常驻可复活召唤生物复活速度修正（`MinionRevivalSpeedModifier`）与伙伴低血触发药剂（Emergency Aid `33255`）均已接入，输出口径见[计算输出](../calc-outputs.md#单次效果与限定条件)。
 

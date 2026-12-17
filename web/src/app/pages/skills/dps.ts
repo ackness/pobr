@@ -38,6 +38,8 @@ export function groupDps(skills: readonly SkillMetricsEntry[], groups: readonly 
     const metrics = entry?.status === 'calculated' ? entry.metrics : null;
     if (minion && minion.group_index === index && minion.active_skill_index === effect && Number.isFinite(minion.dps))
       rows.set(index, { kind: 'minion', dps: minion.dps });
+    else if (metrics?.minion_dps != null && Number.isFinite(metrics.minion_dps))
+      rows.set(index, { kind: 'minion', dps: metrics.minion_dps });
     else if (entry?.status === 'event' && entry.event) rows.set(index, { kind: 'event', event: entry.event });
     else if (!metrics || !Number.isFinite(metrics.combined_dps)) rows.set(index, { kind: 'unavailable' });
     else if (entry?.unmodelled_meta_trigger) rows.set(index, { kind: 'damage', dps: metrics.combined_dps, unmodelled_meta_trigger: entry.unmodelled_meta_trigger });

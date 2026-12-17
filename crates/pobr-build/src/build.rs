@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 use pobr_data::build_config::ViewMode;
-use pobr_data::item::{EquipmentSlot, Item, LimbSlot};
+use pobr_data::item::{EquipmentSlot, Item, LimbSlot, SquireSlot};
 use pobr_data::passive_tree::PassiveTreeSpec;
 
 use crate::build_config::BuildConfig;
@@ -247,6 +247,16 @@ impl SocketGroup {
             active_gem_level: self.active_gem_level.unwrap_or(1),
             reservation_free_skill: self.reservation_free_skill.as_deref(),
         }
+    }
+
+    /// Whether `skill_id` in this group is delegated to Summon Squire (`SquireCompanionSupport`).
+    pub(crate) fn is_used_by_squire(
+        &self,
+        data: &(impl pobr_rules::skill_env::EffectLookup + ?Sized),
+        skill_id: &str,
+    ) -> bool {
+        let gems = self.gem_inputs();
+        pobr_rules::skill_env::is_used_by_squire(&self.enabled_group(&gems), data, skill_id)
     }
 
     pub fn new() -> Self {
@@ -521,6 +531,10 @@ pub struct Build {
     /// The Transcendent limbs, by slot: a set of their own beside the
     /// equipment. Their lines are global modifiers, attributed to the slot.
     pub limbs: BTreeMap<LimbSlot, Item>,
+    /// Equipment worn by the Knight ascendancy's Summon Squire companion
+    /// (`Weapon 1`, `Weapon 2`, `Helmet`, `Body Armour`, `Gloves`, `Boots`).
+    #[serde(default)]
+    pub squire_items: BTreeMap<SquireSlot, Item>,
     /// Tattooed Rune slots from Runic Meridians (`<RuneSlot slotName="..." runeName="..."/>`
     /// in the active `<ItemSet>`), excluding empty/`"None"` entries.
     #[serde(default)]
@@ -616,6 +630,12 @@ impl Build {
     /// Sets the limb in a slot, returns a new copy.
     pub fn set_limb(mut self, slot: LimbSlot, item: Item) -> Self {
         self.limbs.insert(slot, item);
+        self
+    }
+
+    /// Sets the Summon Squire item in a slot, returns a new copy.
+    pub fn set_squire_item(mut self, slot: SquireSlot, item: Item) -> Self {
+        self.squire_items.insert(slot, item);
         self
     }
 
@@ -743,6 +763,10 @@ impl pobr_rules::skill_env::EquipmentView for Build {
 
     fn beast_companion(&self) -> Option<&str> {
         self.beast_companion.as_deref()
+    }
+
+    fn squire_item(&self, slot: pobr_data::item::SquireSlot) -> Option<&pobr_data::item::Item> {
+        self.squire_items.get(&slot)
     }
 }
 

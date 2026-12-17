@@ -52,6 +52,33 @@ describe('legal affix pool', () => {
     expect(basesForSlot(catalog, 'weapon2')).toEqual([base, ...offhands]);
     expect(basesForSlot(catalog, 'ring3')).toEqual([ring]);
     expect(basesForSlot(catalog, 'weapon1').some(b => b.category === 'weapon.bow')).toBe(true);
+    const squireCatalog = {
+      bases: [
+        base,
+        { ...base, name: 'Bow', category: 'weapon.bow' },
+        { ...base, name: 'Wand', category: 'weapon.wand' },
+        { ...base, name: 'Talisman', category: 'weapon.talisman' },
+        { ...base, name: 'Focus', category: 'armour.focus' },
+        { ...base, name: 'Tower Shield', category: 'armour.shield' },
+        { ...base, name: 'Buckler', category: 'armour.buckler' },
+        { ...base, name: 'Greatsword', category: 'weapon.twosword' },
+        ...offhands,
+      ],
+      mods: [],
+    };
+    expect(basesForSlot(squireCatalog, 'squire_weapon1').map(b => b.category)).toEqual([
+      'weapon.twosword',
+      'weapon.dagger',
+      'weapon.onesword',
+      'weapon.oneaxe',
+    ]);
+    expect(basesForSlot(squireCatalog, 'squire_weapon2').map(b => b.category)).toEqual([
+      'armour.shield',
+      'armour.buckler',
+      'weapon.dagger',
+      'weapon.onesword',
+      'weapon.oneaxe',
+    ]);
     expect(combinationLegal([affix('a'), affix('b', 'suffix', 'a')])).toBe(false);
     expect(combinationLegal(['a', 'b', 'c', 'd'].map(id => affix(id)))).toBe(false);
   });

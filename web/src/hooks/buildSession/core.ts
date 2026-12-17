@@ -285,7 +285,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
   const calcMs = calculated?.version === stateVersion ? calculated.ms : null;
   const hasBuildContent = !!build || persistence.hasDrafts || !!persistence.notes.trim() || !!state && Boolean(
     state.character.level > 1 || state.character.ascendancy_name
-    || state.items.length || state.flasks.length || state.limbs.length || state.jewels.length
+    || state.items.length || state.flasks.length || state.limbs.length || state.squireItems?.length || state.jewels.length
     || state.socketGroups.length || state.allocatedNodes.length
     || Object.keys(state.variantOverrides ?? {}).length
     || Object.keys(state.tattooRunes ?? {}).length

@@ -7,6 +7,8 @@ const SAMPLE_WEGAME_NOTES = [
   '[import] Check the main skill, combat configuration and resistance penalty before comparing upgrades.',
   '[import] Shaman-only rune bonuses were not applied.',
   '[import] WeGame does not provide skill weapon-set bindings. Assign them on the Skills page.',
+  '[import] WeGame does not report which multi-choice campaign quest rewards were chosen. Select them on the Config page.',
+  "[import] WeGame does not provide Summon Squire's equipment. Equip Squire gear on the Items page.",
   '[import] Equipment-socketed jewels require manual review.',
   '[import] Unknown or ambiguous gem: Custom Gem',
   '[import] Missing gem level; using level 1: Spark',
@@ -30,6 +32,8 @@ test('zh-CN translates all known exact and parameterized [import] warnings', () 
     '请在对比装备提升前核对主技能、战斗配置与抗性惩罚。',
     '未应用仅限萨满的符文加成。',
     'WeGame 未提供技能武器组绑定，请在「技能」页手动指定。',
+    'WeGame 未导出多选剧情任务奖励（如死灵大厅纹身、部族秘药等），请在「配置」页手动选择。',
+    'WeGame 未导出召唤侍从的装备，请在「装备」页的侍从栏位中配置。',
     '镶嵌在装备上的珠宝需要手动核对。',
     '未识别或存在歧义的宝石：Custom Gem',
     '缺少宝石等级，已按 1 级导入：Spark',
@@ -47,6 +51,8 @@ test('zh-TW translates all known exact and parameterized [import] warnings', () 
     '請在比較裝備提升前核對主技能、戰鬥設定與抗性懲罰。',
     '未套用僅限薩滿的符文加成。',
     'WeGame 未提供技能武器組綁定，請在「技能」頁手動指定。',
+    'WeGame 未匯出多選劇情任務獎勵（如死靈大廳紋身、部族秘藥等），請在「設定」頁手動選擇。',
+    'WeGame 未匯出召喚侍從的裝備，請在「裝備」頁的侍從欄位中設定。',
     '鑲嵌在裝備上的珠寶需要手動核對。',
     '未辨識或存在歧義的寶石：Custom Gem',
     '缺少寶石等級，已依 1 級匯入：Spark',
@@ -73,6 +79,10 @@ test('formatImportWarnings formats structured diagnostics across locales without
     { kind: 'missing_gem_level', target: 'Spark', message: 'Missing gem level; using level 1: Spark' },
     { kind: 'check_setup', message: 'Check the main skill, combat configuration and resistance penalty before comparing upgrades.' },
     { kind: 'weapon_set_bindings', message: 'WeGame does not provide skill weapon-set bindings. Assign them on the Skills page.' },
+    { kind: 'choice_quests_omitted', message: 'WeGame does not report which multi-choice campaign quest rewards were chosen. Select them on the Config page.' },
+    { kind: 'squire_equipment_omitted', message: "WeGame does not provide Summon Squire's equipment. Equip Squire gear on the Items page." },
+    { kind: 'megalomaniac_mods_omitted', message: 'WeGame does not export Megalomaniac jewel notables. Add its allocated notables manually on the Passive Tree page.' },
+    { kind: 'timeless_jewel_review', message: 'WeGame does not export Timeless Jewel conquered notables. Select the conquered notables on the Passive Tree page.' },
   ];
   expect(formatImportWarnings([], 'zh-CN')).toEqual([]);
   expect(formatImportWarnings(warnings, 'en-US')).toEqual(warnings.map(w => w.message));
@@ -89,10 +99,20 @@ test('formatImportWarnings formats structured diagnostics across locales without
     '缺少宝石等级，已按 1 级导入：Spark',
     '请在对比装备提升前核对主技能、战斗配置与抗性惩罚。',
     'WeGame 未提供技能武器组绑定，请在「技能」页手动指定。',
+    'WeGame 未导出多选剧情任务奖励（如死灵大厅纹身、部族秘药等），请在「配置」页手动选择。',
+    'WeGame 未导出召唤侍从的装备，请在「装备」页的侍从栏位中配置。',
+    'WeGame 未导出妄想症珠宝的配置核心天赋，请在「天赋树」页手动补充。',
+    'WeGame 未导出永恒珠宝征服后的核心天赋，请在「天赋树」页手动选择。',
   ]);
   expect(formatImportWarnings(warnings, 'zh-TW')[0]).toBe(
     '已略過無法匯入的物品：Helmet: WeGame item is missing its base type',
   );
+  expect(formatImportWarnings(warnings, 'zh-TW').slice(-4)).toEqual([
+    'WeGame 未匯出多選劇情任務獎勵（如死靈大廳紋身、部族秘藥等），請在「設定」頁手動選擇。',
+    'WeGame 未匯出召喚侍從的裝備，請在「裝備」頁的侍從欄位中設定。',
+    'WeGame 未匯出妄想症珠寶的配置核心天賦，請在「天賦樹」頁手動補充。',
+    'WeGame 未匯出永恆珠寶征服後的核心天賦，請在「天賦樹」頁手動選擇。',
+  ]);
 });
 
 test('planner and .build diagnostics are translated, and prototype names are not notes', () => {

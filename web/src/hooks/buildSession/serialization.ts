@@ -74,6 +74,7 @@ export function toRequest(state: BuildState): CalculateBuildRequest {
     items: state.items,
     flasks: state.flasks,
     limbs: state.limbs,
+    ...(state.squireItems !== undefined ? { squire_items: state.squireItems } : {}),
     jewels: state.jewels,
     equipment_jewels: state.equipmentJewels ?? [],
     ...(state.tattooRunes !== undefined ? { tattoo_runes: state.tattooRunes } : {}),
@@ -263,8 +264,9 @@ export function parseSaved(json: string): SavedSession | null {
         main_active_skill: group.main_active_skill as number | null | undefined, gems });
     }
     const flasks = state.flasks ?? [];
-    // Saved before limbs were modelled: none.
+    // Saved before limbs or Squire gear were modelled: none.
     const limbs = state.limbs ?? [];
+    const squireItems = state.squireItems;
     const jewels = state.jewels ?? [];
     const equipmentJewels = state.equipmentJewels;
     const tattooRunes = state.tattooRunes;
@@ -274,6 +276,7 @@ export function parseSaved(json: string): SavedSession | null {
     const variantOverrides = state.variantOverrides;
     const params = state.params ?? {};
     if (!utilityList(flasks) || !itemList(limbs)
+      || squireItems !== undefined && !itemList(squireItems)
       || !Array.isArray(jewels) || !jewels.every(jewel => record(jewel) && uint(jewel.socket_node) && typeof jewel.text === 'string'
         && (jewel.timeless_choices === undefined || (record(jewel.timeless_choices)
           && Object.entries(jewel.timeless_choices).every(([node, id]) => /^(0|[1-9]\d*)$/.test(node)
@@ -321,6 +324,7 @@ export function parseSaved(json: string): SavedSession | null {
         weaponSwap,
         flasks: flasks.map(item => ({ ...item, active: item.active ?? true })),
         limbs,
+        ...(squireItems !== undefined ? { squireItems } : {}),
         jewels: jewels as JewelInput[],
         ...(equipmentJewels !== undefined ? { equipmentJewels } : {}),
         ...(tattooRunes !== undefined ? { tattooRunes: tattooRunes as Record<string, string> } : {}),
@@ -459,7 +463,7 @@ export function backfillFromDecoded(state: BuildState, decoded: BuildJson): Buil
 /** Decoded build -> editable socket-group/item state (materialized once, full-replacement thereafter). */
 export function materialize(
   decoded: BuildJson,
-): Pick<BuildState, 'plannerSource' | 'treeVersion' | 'variantOverrides' | 'socketGroups' | 'items' | 'flasks' | 'limbs' | 'jewels' | 'equipmentJewels' | 'tattooRunes' | 'beastCompanion' | 'weaponSwap'> {
+): Pick<BuildState, 'plannerSource' | 'treeVersion' | 'variantOverrides' | 'socketGroups' | 'items' | 'flasks' | 'limbs' | 'squireItems' | 'jewels' | 'equipmentJewels' | 'tattooRunes' | 'beastCompanion' | 'weaponSwap'> {
   return {
     ...(decoded.planner_source ? { plannerSource: decoded.planner_source } : {}),
     ...(decoded.beast_companion !== undefined ? { beastCompanion: decoded.beast_companion } : {}),
@@ -497,6 +501,9 @@ export function materialize(
     tattooRunes: { ...decoded.items.tattoo_runes },
     flasks: (decoded.items.flasks ?? []).map((f) => ({ slot: f.slot, text: f.text, active: f.active ?? true })),
     limbs: (decoded.items.limbs ?? []).map((limb) => ({ slot: limb.slot, text: limb.text })),
+    ...(decoded.items.squire_items?.length
+      ? { squireItems: decoded.items.squire_items.map((item) => ({ slot: item.slot, text: item.text })) }
+      : {}),
     jewels: (decoded.items.socket_jewels ?? []).map(jewel => ({
       ...jewel,
       ...(jewel.timeless_choices ? { timeless_choices: { ...jewel.timeless_choices } } : {}),

@@ -499,6 +499,9 @@ pub struct SkillMetricValues {
     pub mana_cost: f64,
     pub life_cost: f64,
     pub cooldown: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub minion_dps: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -572,6 +575,7 @@ where
                         error = Some("Skill calculation produced non-finite metrics".to_string());
                         return None;
                     }
+                    let minion_dps = skill.minion_dps.filter(|v| v.is_finite());
                     Some(SkillMetricValues {
                         hit_dps: output.dps,
                         dot_dps: output.total_dot_dps,
@@ -581,6 +585,7 @@ where
                         mana_cost: output.mana_cost,
                         life_cost: output.life_cost,
                         cooldown: output.cooldown,
+                        minion_dps,
                     })
                 });
                 SkillMetricsJson {

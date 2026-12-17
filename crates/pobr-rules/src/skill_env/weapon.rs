@@ -600,6 +600,33 @@ pub fn unarmed_contribution(data: &dyn UnarmedDataLookup, class_name: &str) -> W
     }
 }
 
+/// Appends unique weapon-category and grip conditions for `info` (`UsingMace`,
+/// `UsingMartialWeapon`, `UsingMeleeWeapon`, `UsingOneHandedMelee`/`UsingTwoHandedMelee`).
+pub fn push_weapon_type_conditions(
+    info: &pobr_data::catalog::WeaponTypeDef,
+    vars: &mut Vec<String>,
+) {
+    let mut push = |cond: &str| {
+        if !vars.iter().any(|existing| existing == cond) {
+            vars.push(cond.to_string());
+        }
+    };
+    for var in info.conditions() {
+        push(&var);
+    }
+    if !matches!(info.flag.as_str(), "Wand" | "Fishing" | "Unarmed") {
+        push("UsingMartialWeapon");
+    }
+    if info.melee {
+        push("UsingMeleeWeapon");
+        push(if info.one_hand {
+            "UsingOneHandedMelee"
+        } else {
+            "UsingTwoHandedMelee"
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

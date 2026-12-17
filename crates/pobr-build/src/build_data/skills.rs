@@ -529,6 +529,23 @@ impl pobr_rules::skill_env::StatSetLookup for BuildData {
     fn effect_has_implicit_stat(&self, effect_id: &str, stat: &str) -> bool {
         self.effect_has_implicit_stat(effect_id, stat)
     }
+
+    fn selected_set_implicit_stats(
+        &self,
+        effect_id: &str,
+        set_index: Option<u32>,
+    ) -> Option<&[String]> {
+        self.stat_sets_mark_hits
+            .then(|| {
+                self.select_stat_set(effect_id, set_index)
+                    .map(|set| set.implicit_stats.as_slice())
+            })
+            .flatten()
+    }
+
+    fn poe_1_0_enemy_rules(&self) -> bool {
+        self.constants.poe_1_0_enemy_rules
+    }
 }
 
 impl pobr_rules::skill_env::CostTypeLookup for BuildData {

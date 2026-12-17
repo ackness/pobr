@@ -151,29 +151,7 @@ pub(crate) fn weapon_type_conditions(build: &Build, data: &BuildData) -> Vec<Str
     .into_iter()
     .flatten()
     {
-        for var in info.conditions() {
-            if !vars.contains(&var) {
-                vars.push(var);
-            }
-        }
-        if !matches!(info.flag.as_str(), "Wand" | "Fishing" | "Unarmed")
-            && !vars.iter().any(|var| var == "UsingMartialWeapon")
-        {
-            vars.push("UsingMartialWeapon".into());
-        }
-        if info.melee {
-            if !vars.iter().any(|var| var == "UsingMeleeWeapon") {
-                vars.push("UsingMeleeWeapon".into());
-            }
-            let grip = if info.one_hand {
-                "UsingOneHandedMelee"
-            } else {
-                "UsingTwoHandedMelee"
-            };
-            if !vars.iter().any(|var| var == grip) {
-                vars.push(grip.into());
-            }
-        }
+        pobr_rules::skill_env::push_weapon_type_conditions(info, &mut vars);
     }
     // A valid second one-handed weapon is required for a dual-wield attack;
     // shields, quivers, and unmapped bases aren't second weapon sources.

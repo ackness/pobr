@@ -67,6 +67,10 @@ pub fn minion_stat_value(output: &super::OutputTable, id: &str) -> f64 {
         "LifeRegen" => output.life_regen,
         "CurseEffectOnSelf" => output.curse_effect_on_self,
         "MovementSpeedMod" => output.limit_views.movement_speed_mod,
+        "Strength" => output.strength,
+        "Dexterity" => output.dexterity,
+        "Intelligence" => output.intelligence,
+        "BlockChance" => output.block_chance,
         _ => 0.0,
     }
 }
@@ -428,6 +432,22 @@ pub struct MinionOrigin {
     /// Manifest Weapon copies the summoner's main hand instead of using
     /// the monster's level-scaled attack damage.
     pub copied_weapon: Option<super::WeaponBase>,
+    /// Explicit monster level instead of `minion_level_from_gem_level`
+    /// (Summon Squire: player level minus 1).
+    pub level_override: Option<u32>,
+    /// Equipped weapon hand sources for Summon Squire (1 hand or dual wield).
+    pub hand_weapons: Vec<super::HandSource>,
+    /// Whether this minion resolves its own attributes (`Strength`, `Dexterity`,
+    /// `Intelligence`) into `minion_cfg.stats` and derives `+2 Life per Strength`.
+    pub has_own_attributes: bool,
+    /// Whether this minion is dual wielding two one-handed weapons.
+    pub is_dual_wielding: bool,
+    /// Whether this minion holds a shield in its off-hand.
+    pub using_shield: bool,
+    /// Weapon/grip conditions derived from the minion's own equipment.
+    pub weapon_type_conditions: Vec<String>,
+    /// Equipped weapon class is incompatible with the minion's attack skill.
+    pub incompatible_weapon: bool,
 }
 
 /// The skill a minion uses: one of its monster's skills, chosen by the
@@ -454,6 +474,12 @@ pub struct MinionSkill {
     /// Whether it is a Command skill
     /// ([`crate::calc::constants::COMMAND_SKILL_STAT`]).
     pub command: bool,
+    /// Explicit hit flags resolved from the active stat set's implicit hit marks
+    /// (`stat_set_hit_flags`), when available.
+    pub hit_flags_override: Option<ModFlags>,
+    /// Whether this stat set represents a secondary slam hit (e.g. Sunder Shockwave)
+    /// that cannot itself trigger slam aftershocks.
+    pub skip_slam_aftershocks: bool,
 }
 
 impl MinionSkill {
@@ -472,7 +498,9 @@ impl MinionSkill {
 
     /// The damage flags of the skill's hits.
     pub fn flags(&self) -> ModFlags {
-        let flags = crate::calc::skill_flags::skill_type_flags(&self.types);
+        let flags = self
+            .hit_flags_override
+            .unwrap_or_else(|| crate::calc::skill_flags::skill_type_flags(&self.types));
         match self.projectile_hit {
             Some(true) => flags | ModFlags::PROJECTILE,
             Some(false) => flags.without(ModFlags::PROJECTILE),
@@ -528,7 +556,17 @@ pub fn derive_minion_base_stats(
     data: &MinionData,
     scaling: &MonsterScalingTable,
 ) -> MinionBaseStats {
-    let level = minion_level_from_gem_level(gem_level);
+    derive_minion_base_stats_at_level(minion_level_from_gem_level(gem_level), data, scaling)
+}
+
+/// [`derive_minion_base_stats`] at an explicit monster `level` (for minions
+/// whose level is derived directly from character level, such as Summon Squire).
+pub fn derive_minion_base_stats_at_level(
+    level: u32,
+    data: &MinionData,
+    scaling: &MonsterScalingTable,
+) -> MinionBaseStats {
+    let level = level.max(1);
 
     // Life uses the **ally table** (vendor CalcPerform.lua:1046
     // `m_floor(monsterAllyLifeTable[level] × minionData.life)` -- PoBR
@@ -685,7 +723,18 @@ pub fn minion_modifier_applies(entry: &MinionModifierEntry, minion_type: Option<
 /// `scaling` is the imported per-level monster table
 /// (`cfg.constants.monster_scaling`).
 pub fn build_minion_context(input: &MinionInput, scaling: &MonsterScalingTable) -> MinionContext {
-    let base = derive_minion_base_stats(input.gem_level, &input.data, scaling);
+    build_minion_context_at_level(input, None, scaling)
+}
+
+pub(crate) fn build_minion_context_at_level(
+    input: &MinionInput,
+    level_override: Option<u32>,
+    scaling: &MonsterScalingTable,
+) -> MinionContext {
+    let base = match level_override {
+        Some(level) => derive_minion_base_stats_at_level(level, &input.data, scaling),
+        None => derive_minion_base_stats(input.gem_level, &input.data, scaling),
+    };
     let mut db = ModDb::new();
 
     // Intrinsics + monster-style base stats.
@@ -937,7 +986,7 @@ pub(crate) fn picked_minion_context(
         attribute_infusion,
         minion_type: Some(def.id.clone()),
     };
-    let mut ctx = build_minion_context(&input, scaling);
+    let mut ctx = build_minion_context_at_level(&input, origin.level_override, scaling);
     ctx.mod_db.add_list(definition_modifiers(def));
     ctx
 }

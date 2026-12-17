@@ -112,7 +112,7 @@ export function ItemCrafter({ session, lang, selectedSlot, onJewelDraft }: {
     return () => { cancelled = true; };
   }, [jewelsOnly]);
   const classes = useMemo(() => [...new Set(catalog?.bases.map(base => base.itemClass) ?? [])], [catalog]);
-  const currentClass = itemClass || (catalog ? defaultCraftClass(catalog, selectedSlot, [...session.items, ...session.flasks, ...session.limbs].find(item => item.slot === selectedSlot)?.text) : '');
+  const currentClass = itemClass || (catalog ? defaultCraftClass(catalog, selectedSlot, [...session.items, ...(session.squireItems ?? []), ...session.flasks, ...session.limbs].find(item => item.slot === selectedSlot)?.text) : '');
   const bases = useMemo(() => catalog?.bases.filter(base => base.itemClass === currentClass) ?? [], [catalog, currentClass]);
   const base = bases.find(base => base.id === baseId) ?? bases[0];
   const local = useMemo(() => catalog && withRequirement(catalog, base, Number(required)), [catalog, base, required]);

@@ -422,6 +422,88 @@ fn fully_broken_armour_elemental_debuff_is_shared_with_minion_hits_and_retains_i
     assert_eq!(only_minion.minions[0].output.average_damage, 100.0);
 }
 
+const IMPLODING_IMPACTS_ALL: &str = "[ArmourBreak|Fully Broken Armour] you inflict increases all Damage Taken from [Hit|Hits] instead";
+
+#[test]
+fn imploding_impacts_extends_fully_broken_armour_to_all_hit_damage_types_without_double_counting() {
+    for damage_type in [
+        DamageType::Physical,
+        DamageType::Fire,
+        DamageType::Cold,
+        DamageType::Lightning,
+        DamageType::Chaos,
+    ] {
+        // Combine Imploding Impacts with Molten Gift + Storm's Rebuke to prove
+        // each damage type receives the vulnerability once (no double-counting).
+        let mut s = session(&[
+            IMPLODING_IMPACTS_ALL,
+            MOLTEN_GIFT,
+            STORMS_REBUKE,
+            "50% increased effect of Fully Broken Armour",
+        ])
+        .with_config(crate::support::with_game_tables(
+            CalcConfig::spell()
+                .with_damage_type(damage_type)
+                .with_mode_effective(true)
+                .with_condition("EnemyArmourFullyBroken", true),
+        ));
+        if damage_type != DamageType::Physical {
+            s.add_modifiers([Modifier::number(
+                format!("PhysicalDamageConvertTo{damage_type:?}"),
+                ModType::Base,
+                100.0,
+            )]);
+        }
+        s.perform_minimal().unwrap();
+        assert!(s.unsupported_modifier_texts().is_empty());
+        // 20 * 1.5 = 30% increased hit damage taken for every type including Chaos.
+        assert_eq!(s.output().average_damage, 130.0, "{damage_type:?}");
+    }
+
+    // Zero effect does not consume the flag.
+    let mut zero = session(&[IMPLODING_IMPACTS_ALL]).with_config(crate::support::with_game_tables(
+        CalcConfig::spell()
+            .with_mode_effective(true)
+            .with_condition("EnemyArmourFullyBroken", true),
+    ));
+    zero.add_modifiers([Modifier::number(
+        "FullyBrokenArmourEffect",
+        ModType::Inc,
+        -100.0,
+    )]);
+    zero.track_modifier_reads();
+    zero.perform_minimal().unwrap();
+    assert_eq!(zero.output().average_damage, 100.0);
+    let reads = zero.modifier_reads();
+    for flag in zero.mods_named("FullyBrokenArmourIncreasesAllDamageFromHits") {
+        assert!(!reads.counted(flag));
+    }
+}
+
+#[test]
+fn unconditional_unlucky_enemy_hit_damage_raises_ehp() {
+    let run = |extra: &[&str]| {
+        let mut s = session(extra).with_config(crate::support::with_game_tables(
+            CalcConfig::spell().with_mode_effective(true),
+        ));
+        s.setup_enemy(80, pobr_data::monster::EnemyTier::None);
+        s.perform_minimal().unwrap();
+        assert!(s.unsupported_modifier_texts().is_empty());
+        s.output().total_ehp
+    };
+    let plain = run(&[]);
+    let unlucky = run(&["Damage of Enemies [Hit|Hitting] you is [Unlucky]"]);
+    let explicit_100 = run(&["100% chance for Damage of Enemies Hitting you to be Unlucky"]);
+    assert!(
+        unlucky > plain,
+        "Unlucky enemy hit damage must increase TotalEHP ({unlucky} > {plain})"
+    );
+    assert!(
+        (unlucky - explicit_100).abs() < 1e-6,
+        "unconditional Unlucky must match 100% chance ({unlucky} vs {explicit_100})"
+    );
+}
+
 #[test]
 fn heavy_stun_uses_eligible_crit_weighted_hits_and_shared_poise_scaling() {
     let run = |distance, cannot_stun: Option<&str>| {

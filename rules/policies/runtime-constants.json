@@ -13,7 +13,7 @@
         "avoid_chance_cap": 75.0,
         "block_chance_cap": 90.0,
         "buff_expiration_slow_cap": 0.25,
-        "charm_limit_cap": 3.0,
+        "charm_limit_cap": 6.0,
         "deflection_chance_cap": 95.0,
         "dodge_chance_cap": 75.0,
         "dot_dps_cap": 35791394.0,

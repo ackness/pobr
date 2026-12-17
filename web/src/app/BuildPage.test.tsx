@@ -215,7 +215,7 @@ it('cancelling deletion passes the persistent menu trigger for focus return and 
   expect(session.removeBuild).not.toHaveBeenCalled();
 });
 
-it('counts weaponSwap.third_items in the class-reset confirmation message', async () => {
+it('counts weaponSwap.third_items and squireItems in the class-reset confirmation message', async () => {
   const { session, render } = fixture();
   session.weaponSwap = {
     active: 1,
@@ -224,11 +224,12 @@ it('counts weaponSwap.third_items in the class-reset confirmation message', asyn
     exclusive_nodes: [[], []],
     third_exclusive_nodes: [],
   };
+  session.squireItems = [{ slot: 'squire_weapon1', text: 'Squire Mace' }];
   harness.confirm.mockResolvedValueOnce(false);
   await control(render(), AppSelectControl, props => props.value === 'Witch').onChange({ target: { value: 'Ranger' } });
   const message = harness.confirm.mock.calls[0][0] as string;
-  // 1 item in session.items + 1 in alternate_items + 2 in third_items = 4.
-  expect(message).toContain('jewels: 4');
+  // 1 item in session.items + 1 in alternate_items + 2 in third_items + 1 in squireItems = 5.
+  expect(message).toContain('jewels: 5');
 });
 
 it('rejects local import files larger than 4 MiB before reading them and shows a localized error', async () => {

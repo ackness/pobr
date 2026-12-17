@@ -77,6 +77,12 @@ flasks?: Array<UtilitySlotInput>,
  */
 limbs?: Array<SlotItemInput>,
 /**
+ * Summon Squire equipment override (wholesale replaces `squire_items`; slots are
+ * `squire_weapon1`, `squire_weapon2`, `squire_helmet`, `squire_bodyarmour`,
+ * `squire_gloves`, `squire_boots`).
+ */
+squire_items?: Array<SlotItemInput>,
+/**
  * The tree-socket jewel override (including radius jewels: `in Radius
  * also grant` lines rewrite passive mod lines via geometric expansion).
  */

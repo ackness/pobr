@@ -93,23 +93,25 @@ export function TreeAttributePanel({ session, lang, allocatedAttrNodes }: {
               </label>
             );
           })}
-          <label className="attr-count">
-            <AppInput
-              type="checkbox"
-              checked={
-                session.calcParams.config_inputs['questInterlude 2QimahSeven Pillars'] ===
-                '+5 to all Attributes'
-              }
-              disabled={session.busy}
-              onChange={(e) =>
-                session.setConfigInput(
-                  'questInterlude 2QimahSeven Pillars',
-                  e.target.checked ? '+5 to all Attributes' : null,
-                )
-              }
-            />
-            {tt('tree.questAllAttr')}
-          </label>
+          {!(session.dataVersion && Number.parseInt(session.dataVersion, 10) >= 1) && (
+            <label className="attr-count">
+              <AppInput
+                type="checkbox"
+                checked={
+                  session.calcParams.config_inputs['questInterlude 2QimahSeven Pillars'] ===
+                  '+5 to all Attributes'
+                }
+                disabled={session.busy}
+                onChange={(e) =>
+                  session.setConfigInput(
+                    'questInterlude 2QimahSeven Pillars',
+                    e.target.checked ? '+5 to all Attributes' : null,
+                  )
+                }
+              />
+              {tt('tree.questAllAttr')}
+            </label>
+          )}
         </span>
       </span>
     </div>

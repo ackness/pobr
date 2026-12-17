@@ -269,6 +269,25 @@ pub fn run_hand_passes(
     }
 }
 
+pub(crate) fn hand_scopes(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    hand_sources: &[HandSource],
+    input: &MinimalInput,
+    double_hits: bool,
+) -> Vec<(HandTag, CalcConfig, MinimalInput)> {
+    match hand_sources {
+        [] => vec![(HandTag::Single, cfg.clone(), *input)],
+        [hand] => {
+            let (hand_cfg, hand_input) = hand_scope(db, hand, cfg, input);
+            vec![(hand.label, hand_cfg, hand_input)]
+        }
+        [first, second, ..] => {
+            dual_hand_scopes(db, cfg, [first, second], input, double_hits).into()
+        }
+    }
+}
+
 pub(crate) fn dual_hand_scopes(
     db: &ModDb,
     cfg: &CalcConfig,

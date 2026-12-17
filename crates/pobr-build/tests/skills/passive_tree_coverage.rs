@@ -307,6 +307,47 @@ fn a_granted_skill_line_is_read_by_the_skill_the_build_lists() {
     assert_eq!(disabled.status, LineStatus::Unparsed, "{disabled:?}");
 }
 
+/// Duplicate gem names in base_items.json (e.g. ordinary + unique gem rows for
+/// "Withering Presence") must still resolve in `skill_id_by_gem_name` so item
+/// `Grants Skill: Withering Presence` synthesizes the skill without landing in
+/// unsupported modifiers.
+#[test]
+fn item_granted_withering_presence_resolves_without_unsupported_modifier() {
+    let data = data();
+    assert_eq!(
+        data.skill_id_by_gem_name()
+            .get("withering presence")
+            .map(String::as_str),
+        Some("WitheringPresencePlayer")
+    );
+    let build = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="90" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Test Mail
+Death Mail
+Implicits: 0
+{fractured}Grants Skill: Withering Presence
+</Item>
+  <ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet>
+</Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let session =
+        calculate_with_data_session(&build, data, &DataOrchestratorOptions::default()).unwrap();
+    assert!(
+        !session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|line| line.contains("Withering Presence")),
+        "Grants Skill: Withering Presence must not be unsupported: {:?}",
+        session.unsupported_modifier_texts()
+    );
+}
+
 /// A wrapped distance-ramp modifier retains its configured distance, including
 /// the default 2 m in effective mode, and caps the bonus at 7 m.
 #[test]

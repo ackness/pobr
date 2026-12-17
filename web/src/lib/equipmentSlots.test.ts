@@ -1,5 +1,15 @@
 import { describe, expect, test } from 'vitest';
-import { coinSlotsFor, hasEquippedSource, PROSPERO_BLADE_NODE } from './equipmentSlots';
+import {
+  coinSlotsFor,
+  ESTEEMED_MENTOR_NODE,
+  hasEquippedSource,
+  isSquireSlot,
+  PROSPERO_BLADE_NODE,
+  SQUIRE_SKILL_ID,
+  SQUIRE_SLOTS,
+  squireBaseSlot,
+  squireSlotsFor,
+} from './equipmentSlots';
 import { slotLabel } from './i18n';
 
 describe('Prospero\'s Coin equipment slots', () => {
@@ -33,5 +43,43 @@ describe('Prospero\'s Coin equipment slots', () => {
     expect(slotLabel('zh-CN', 'coin2')).toBe('普洛斯彼罗的硬币 2');
     expect(slotLabel('zh-TW', 'coin1')).toBe('普洛斯彼羅之幣 1');
     expect(slotLabel('zh-TW', 'coin2')).toBe('普洛斯彼羅之幣 2');
+  });
+});
+
+describe('Summon Squire equipment slots', () => {
+  test('exposes all 6 squire slots when Esteemed Mentor is allocated, Summon Squire is socketed, or Squire gear is equipped', () => {
+    expect(squireSlotsFor([], [], [])).toEqual([]);
+    expect(squireSlotsFor([ESTEEMED_MENTOR_NODE], [], [])).toEqual([...SQUIRE_SLOTS]);
+    expect(squireSlotsFor([], [{ gems: [{ skill_id: SQUIRE_SKILL_ID }] }], [])).toEqual([...SQUIRE_SLOTS]);
+    expect(squireSlotsFor([], [], [{ slot: 'squire_weapon1' }])).toEqual([...SQUIRE_SLOTS]);
+  });
+
+  test('identifies squire slots, maps base slots, and marks occupied squire gear as addressable', () => {
+    expect(isSquireSlot('squire_weapon1')).toBe(true);
+    expect(isSquireSlot('weapon1')).toBe(false);
+    expect(squireBaseSlot('squire_bodyarmour')).toBe('bodyarmour');
+    expect(squireBaseSlot('helmet')).toBe('helmet');
+
+    const equipment = {
+      items: [],
+      flasks: [],
+      limbs: [],
+      squireItems: [
+        { slot: 'squire_weapon1', text: 'Rarity: NORMAL\nSpiked Club' },
+        { slot: 'squire_helmet', text: '   ' },
+      ],
+    };
+    expect(hasEquippedSource({ kind: 'item', id: 'squire_weapon1' }, equipment)).toBe(true);
+    expect(hasEquippedSource({ kind: 'item', id: 'squire_helmet' }, equipment)).toBe(false);
+    expect(hasEquippedSource({ kind: 'item', id: 'squire_boots' }, equipment)).toBe(false);
+  });
+
+  test('localizes squire slots in all three supported UI languages', () => {
+    expect(slotLabel('en-US', 'squire_weapon1')).toBe('Squire Weapon 1');
+    expect(slotLabel('zh-CN', 'squire_weapon1')).toBe('侍从主手');
+    expect(slotLabel('zh-TW', 'squire_weapon1')).toBe('侍從主手');
+    expect(slotLabel('en-US', 'squire_bodyarmour')).toBe('Squire Body Armour');
+    expect(slotLabel('zh-CN', 'squire_bodyarmour')).toBe('侍从胸甲');
+    expect(slotLabel('zh-TW', 'squire_bodyarmour')).toBe('侍從胸甲');
   });
 });

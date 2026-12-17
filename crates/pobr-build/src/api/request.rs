@@ -375,6 +375,12 @@ pub struct CalculateBuildRequest {
     /// The Transcendent limb override (wholesale replaces `limbs`; slots are
     /// `arm1`, `arm2`, `leg1`, `leg2`).
     pub limbs: Option<Vec<SlotItemInput>>,
+    /// Summon Squire equipment override (wholesale replaces `squire_items`; slots are
+    /// `squire_weapon1`, `squire_weapon2`, `squire_helmet`, `squire_bodyarmour`,
+    /// `squire_gloves`, `squire_boots`).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub squire_items: Option<Vec<SlotItemInput>>,
     /// The tree-socket jewel override (including radius jewels: `in Radius
     /// also grant` lines rewrite passive mod lines via geometric expansion).
     pub jewels: Option<Vec<JewelInput>>,
@@ -743,6 +749,23 @@ pub fn apply_build_overrides_with_parser(
             }
         }
     }
+    if let Some(squire_items) = &req.squire_items {
+        build.squire_items.clear();
+        for item in squire_items {
+            let slot = super::squire_slot_from_id(&item.slot)
+                .map_err(|e| ApiError::bad_request(e).with_slot(item.slot.as_str()))?;
+            let text = localize(&item.text);
+            match parse_item(&text) {
+                Ok(parsed) => {
+                    build.squire_items.insert(slot, parsed);
+                }
+                Err(e) => issues.rest.push(SlotIssue {
+                    slot: item.slot.clone(),
+                    message: format!("{e:?}"),
+                }),
+            }
+        }
+    }
     if let Some(jewels) = &req.equipment_jewels {
         validate_equipment_jewels(jewels)?;
         build
@@ -928,6 +951,8 @@ pub(crate) fn import_build_from_request_with_classes(
                 (req.equipment_jewels.is_some(), "Jewel".to_string())
             } else if matches!(used.as_str(), "arm1" | "arm2" | "leg1" | "leg2") {
                 (req.limbs.is_some(), used.clone())
+            } else if pobr_data::item::SquireSlot::from_id(used).is_some() {
+                (req.squire_items.is_some(), used.clone())
             } else if used.starts_with("Flask ") || used.starts_with("Charm ") {
                 (req.flasks.is_some(), used.clone())
             } else {

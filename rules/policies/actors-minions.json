@@ -508,6 +508,10 @@
       "monster_variety_id": "Metadata/Monsters/Bugbot/BugbotRockyNoEmergePlayerSummoned"
     },
     {
+      "id": "Squire",
+      "monster_variety_id": "Metadata/Monsters/Companions/SquirePlayerSummoned"
+    },
+    {
       "id": "SummonedHellhound",
       "monster_variety_id": "Metadata/Monsters/Hellhound/HellhoundPlayerSummoned"
     },

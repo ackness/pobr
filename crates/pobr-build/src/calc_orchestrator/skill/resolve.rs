@@ -201,7 +201,13 @@ pub(in crate::calc_orchestrator) fn shade_life_before_global_modifiers(
         {
             continue;
         }
-        for line in &node.stats {
+        let variant_stats: &[String] = build
+            .tree
+            .variant_overrides
+            .get(&pobr_data::passive_tree::NodeId(node.skill))
+            .and_then(|&effect_id| node.variant_effects.iter().find(|v| v.effect == effect_id))
+            .map_or(&[], |v| v.stats.as_slice());
+        for line in node.stats.iter().chain(variant_stats.iter()) {
             let clean = pobr_data::text::strip_display_markup(line);
             let Some((name, explicit_level)) =
                 super::super::granted_skills::parse_grants_skill(&clean)
@@ -879,7 +885,12 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
         }
         // An unrestricted selection is authoritative. The group's fallback
         // ID can belong to a different gem in a multi-skill import.
+        // Skip skills delegated to Summon Squire: Squire uses its own equipped
+        // weapon slots, not the player's weapon sets.
         let required = if let Some(active) = selected_group_effect(data, group) {
+            if group.is_used_by_squire(data, active.skill_id) {
+                continue;
+            }
             data.granted_effects
                 .get(active.skill_id)
                 .and_then(required_weapon_classes)
@@ -889,10 +900,14 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
                         .and_then(required_weapon_classes)
                 })
         } else {
-            group
-                .active_skill_id
-                .as_deref()
-                .and_then(|id| data.granted_effects.get(id))
+            let Some(id) = group.active_skill_id.as_deref() else {
+                continue;
+            };
+            if group.is_used_by_squire(data, id) {
+                continue;
+            }
+            data.granted_effects
+                .get(id)
                 .filter(|effect| !effect.is_support)
                 .and_then(required_weapon_classes)
         };

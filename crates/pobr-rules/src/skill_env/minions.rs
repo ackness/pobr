@@ -6,13 +6,15 @@
 //! summoned minion into the session's minion ModDb — driven by lookup traits +
 //! `SocketGroupView` + a `MinionSession` write surface.
 
+use pobr_data::item::{SquireSlot, is_shield_item_class};
 use pobr_data::skill::SkillTypes;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 
 use crate::rules::skill_stats;
 use crate::rules::umbral_souls::{self, Soul};
 use crate::skill_env::lookup::{
-    EffectLookup, MinionLookup, ParserRulesLookup, SocketGroupView, StatMapLookup, StatSetLookup,
+    ArmourBaseLookup, EffectLookup, GemDefLookup, MinionLookup, ParserRulesLookup, SocketGroupView,
+    StatMapLookup, StatSetLookup,
 };
 use crate::skill_env::resolve::{
     GemPropertyLookup, support_granted_gem_levels, support_stat_set_index,
@@ -20,6 +22,11 @@ use crate::skill_env::resolve::{
 use crate::skill_env::support::judge_group_supports;
 use crate::skill_env::{GemInput, SupportCandidate};
 use pobr_calc::calc::minion::{AttributeInfusion, MinionModifierEntry};
+
+/// Granted effect id of the Knight ascendancy's Summon Squire skill.
+pub const SQUIRE_SUMMON_ID: &str = "SquireCompanionPlayer";
+/// Granted effect id of Summon Squire's companion support half (`used_by_squire`).
+pub const SQUIRE_SUPPORT_ID: &str = "SquireCompanionSupport";
 
 /// The session write surface [`spawn_minions`] needs: the minion quantity limit's
 /// player-side BASE sum, the player's flags, the per-minion spawn sink and the
@@ -188,6 +195,8 @@ pub trait MinionEnv:
     + StatMapLookup
     + ParserRulesLookup
     + GemPropertyLookup
+    + GemDefLookup
+    + ArmourBaseLookup
     + crate::skill_env::weapon::WeaponItemLookup
 {
 }
@@ -199,6 +208,8 @@ impl<T> MinionEnv for T where
         + StatMapLookup
         + ParserRulesLookup
         + GemPropertyLookup
+        + GemDefLookup
+        + ArmourBaseLookup
 {
 }
 
@@ -426,9 +437,10 @@ pub fn spawn_minions(
             }
             // Manifest Weapon: "Manifest a copy of your main hand Melee
             // Martial Weapon". Without that weapon there is no minion.
-            let copies_weapon = data
-                .effect(&skill_id)
-                .is_some_and(|effect| effect.minion_uses.iter().any(|slot| slot == "Weapon 1"));
+            // Summon Squire uses its own equipment slots (`squire_items`), never
+            // copying the player's weapon.
+            let copies_weapon = skill_id == "ManifestWeaponPlayer";
+            let is_squire = skill_id == SQUIRE_SUMMON_ID;
             let copied_item = copies_weapon
                 .then(|| equipment.item(pobr_data::item::EquipmentSlot::Weapon1))
                 .flatten();
@@ -632,7 +644,27 @@ pub fn spawn_minions(
                     }
                 }
             }
-            let minion_level = pobr_calc::calc::minion_level_from_gem_level(effective_gem_level);
+            let squire_level = if is_squire {
+                Some(equipment.player_level().saturating_sub(1).max(1))
+            } else {
+                None
+            };
+            let minion_level = squire_level.unwrap_or_else(|| {
+                pobr_calc::calc::minion_level_from_gem_level(effective_gem_level)
+            });
+            let squire_ctx = is_squire.then(|| {
+                build_squire_context(SquireContextInput {
+                    group: &group,
+                    data,
+                    equipment,
+                    squire_own_stats: &own_stats,
+                    gem_level_bonuses,
+                    selected,
+                    chosen_skill,
+                    squire_level: minion_level,
+                    use_alt_quality,
+                })
+            });
             for minion_id in minion_ids {
                 let counted = seen.insert(minion_id.clone());
                 let Some(def) = data.minion_def(minion_id) else {
@@ -663,16 +695,36 @@ pub fn spawn_minions(
                 }
                 let limit = if counted { created_limit } else { 0 };
                 let def = def.clone();
-                let skill = minion_skill(data, &def, chosen_skill, minion_level);
                 let mut minion_modifiers = group_minion_modifiers.clone();
-                minion_modifiers.extend(minion_skill_modifiers(
-                    &group,
-                    data,
-                    &skill_id,
-                    &skill,
-                    minion_level,
-                    use_alt_quality,
-                ));
+                let (
+                    skill,
+                    hand_weapons,
+                    is_dual_wielding,
+                    using_shield,
+                    weapon_type_conditions,
+                    incompatible_weapon,
+                ) = if let Some(squire) = &squire_ctx {
+                    minion_modifiers.extend(squire.modifiers.iter().cloned());
+                    (
+                        squire.skill.clone(),
+                        squire.hand_weapons.clone(),
+                        squire.is_dual_wielding,
+                        squire.using_shield,
+                        squire.weapon_type_conditions.clone(),
+                        squire.incompatible_weapon,
+                    )
+                } else {
+                    let skill = minion_skill(data, &def, chosen_skill, minion_level);
+                    minion_modifiers.extend(minion_skill_modifiers(
+                        &group,
+                        data,
+                        &skill_id,
+                        &skill,
+                        minion_level,
+                        use_alt_quality,
+                    ));
+                    (skill, Vec::new(), false, false, Vec::new(), false)
+                };
                 // `add_minion_from_def` internally maps gem level to monster level via
                 // `minion_level_from_gem_level` (the default rule at
                 // CalcActiveSkill.lua:948), so the effective gem level (including the
@@ -702,6 +754,13 @@ pub fn spawn_minions(
                             flags: weapon.flags,
                             range: weapon.range,
                         }),
+                        level_override: squire_level,
+                        hand_weapons,
+                        has_own_attributes: is_squire,
+                        is_dual_wielding,
+                        using_shield,
+                        weapon_type_conditions,
+                        incompatible_weapon,
                     },
                 );
                 let curses_enabled = if is_companion {
@@ -910,6 +969,8 @@ fn minion_skill(
                 command: stats
                     .all()
                     .any(|stat| stat.stat == skill_stats::COMMAND_SKILL_STAT),
+                hit_flags_override: None,
+                skip_slam_aftershocks: false,
             }
         })
         .unwrap_or_default()
@@ -1367,4 +1428,956 @@ fn group_judgement_with_hit(
         &[],
         &candidates,
     )
+}
+
+/// Whether `skill_id` in `group` is socketed into and used by Summon Squire
+/// (`SquireCompanionSupport` is present and compatible with it).
+pub fn is_used_by_squire(
+    group: &crate::skill_env::EnabledGroup<'_>,
+    data: &(impl EffectLookup + ?Sized),
+    skill_id: &str,
+) -> bool {
+    if skill_id == SQUIRE_SUMMON_ID || data.effect(skill_id).is_none_or(|e| e.is_support) {
+        return false;
+    }
+    let has_squire_support = group.gems.iter().any(|g| {
+        g.skill_id == SQUIRE_SUMMON_ID
+            || data
+                .additional_effects(&g.skill_id)
+                .iter()
+                .any(|id| id == SQUIRE_SUPPORT_ID)
+    });
+    if !has_squire_support {
+        return false;
+    }
+    let scoped = crate::skill_env::EnabledGroup {
+        from_gem: true,
+        equipped_weapon_classes: None,
+        ..*group
+    };
+    super::buff_specs::group_judgement_with_weapons(&scoped, data, skill_id, None)
+        .compatible
+        .iter()
+        .any(|sup| sup.effect_id == SQUIRE_SUPPORT_ID)
+}
+
+fn pick_socketed_squire_gem<'a>(
+    socketed: &[(usize, &'a GemInput)],
+    data: &(impl EffectLookup + ?Sized),
+    chosen_skill: Option<u32>,
+) -> Option<(usize, &'a GemInput)> {
+    if socketed.is_empty() {
+        return None;
+    }
+    let picked = match chosen_skill {
+        Some(choice) => {
+            let pos = (choice.max(1) as usize - 1).min(socketed.len() - 1);
+            socketed[pos]
+        }
+        None => socketed
+            .iter()
+            .copied()
+            .find(|(_, g)| data.effect(&g.skill_id).is_some_and(|e| e.is_attack()))
+            .unwrap_or(socketed[0]),
+    };
+    Some(picked)
+}
+
+/// Picks the socketed active skill in `group` that Squire executes (matching
+/// [`build_squire_context`]'s selection rule: explicit `minion_skill` choice,
+/// otherwise the first socketed Attack skill, falling back to the first socketed skill).
+pub fn squire_selected_socketed_skill<'a>(
+    group: &'a crate::skill_env::EnabledGroup<'a>,
+    data: &(impl EffectLookup + ?Sized),
+    chosen_skill: Option<u32>,
+) -> Option<&'a str> {
+    let socketed: Vec<(usize, &GemInput)> = group
+        .gems
+        .iter()
+        .enumerate()
+        .filter(|(_, gem)| is_used_by_squire(group, data, &gem.skill_id))
+        .collect();
+    pick_socketed_squire_gem(&socketed, data, chosen_skill).map(|(_, gem)| gem.skill_id.as_str())
+}
+
+struct ResolvedSquireWeapons {
+    main_hand: Option<(crate::skill_env::WeaponContribution, String, bool)>,
+    off_hand: Option<(crate::skill_env::WeaponContribution, String)>,
+    using_shield: bool,
+    off_hand_valid: bool,
+    weapon_classes: Vec<String>,
+}
+
+fn resolve_squire_weapons(
+    equipment: &dyn crate::skill_env::EquipmentView,
+    data: &(impl EffectLookup + crate::skill_env::weapon::WeaponItemLookup + ?Sized),
+) -> ResolvedSquireWeapons {
+    let allowed_weapons = data
+        .effect(SQUIRE_SUPPORT_ID)
+        .map(|e| e.support_weapon_restrictions.as_slice())
+        .unwrap_or(&[]);
+    let is_valid_squire_weapon = |item: &pobr_data::item::Item| -> Option<(
+        crate::skill_env::WeaponContribution,
+        String,
+        bool,
+    )> {
+        let base_name = item.base.to_string();
+        let base = data.base_item(&base_name)?;
+        if base.item_class == "Talisman" {
+            return None;
+        }
+        if !allowed_weapons.is_empty() && !allowed_weapons.contains(&base.item_class) {
+            return None;
+        }
+        let contrib =
+            crate::skill_env::weapon_item_contribution(item, data.as_weapon_item_lookup())?;
+        let wt = data.weapon_type_info(&base.item_class)?;
+        Some((contrib, base.item_class.clone(), wt.one_hand))
+    };
+
+    let main_hand = equipment
+        .squire_item(SquireSlot::Weapon1)
+        .and_then(is_valid_squire_weapon);
+    let mh_is_two_hand = main_hand.as_ref().is_some_and(|(_, _, one_hand)| !one_hand);
+
+    let mut using_shield = false;
+    let mut off_hand = None;
+    let mut off_hand_valid = false;
+    let mut weapon_classes = Vec::new();
+
+    if let Some((_, cls, _)) = &main_hand {
+        weapon_classes.push(cls.clone());
+    }
+
+    if let Some(w2) = equipment.squire_item(SquireSlot::Weapon2) {
+        let base_name = w2.base.to_string();
+        if let Some(base) = data.base_item(&base_name)
+            && is_shield_item_class(&base.item_class)
+            && (allowed_weapons.is_empty() || allowed_weapons.contains(&base.item_class))
+            && !mh_is_two_hand
+        {
+            using_shield = true;
+            off_hand_valid = true;
+            weapon_classes.push(base.item_class.clone());
+        } else if let Some((contrib, cls, one_hand)) = is_valid_squire_weapon(w2)
+            && one_hand
+            && main_hand.as_ref().is_some_and(|(_, _, mh_1h)| *mh_1h)
+        {
+            off_hand = Some((contrib, cls.clone()));
+            off_hand_valid = true;
+            weapon_classes.push(cls);
+        }
+    }
+
+    ResolvedSquireWeapons {
+        main_hand,
+        off_hand,
+        using_shield,
+        off_hand_valid,
+        weapon_classes,
+    }
+}
+
+/// Returns a warning if Summon Squire has no compatible weapon equipped for
+/// `skill_id`'s weapon restrictions (either unarmed or incompatible class).
+pub fn squire_incompatible_weapon_note(
+    equipment: &dyn crate::skill_env::EquipmentView,
+    data: &(impl EffectLookup + crate::skill_env::weapon::WeaponItemLookup + ?Sized),
+    skill_id: &str,
+) -> Option<String> {
+    let effect = data.effect(skill_id)?;
+    if !effect.is_attack() || effect.weapon_restrictions.is_empty() {
+        return None;
+    }
+    let resolved = resolve_squire_weapons(equipment, data);
+    if resolved.weapon_classes.is_empty() {
+        return Some(format!(
+            "Squire:{skill_id}: no compatible weapon equipped (requires [{}])",
+            effect.weapon_restrictions.join(", ")
+        ));
+    }
+    if resolved
+        .weapon_classes
+        .iter()
+        .any(|cls| effect.weapon_restrictions.contains(cls))
+    {
+        return None;
+    }
+    Some(format!(
+        "Squire:{skill_id}: equipped weapon [{}] is incompatible with skill weapon restrictions [{}]",
+        resolved.weapon_classes.join(", "),
+        effect.weapon_restrictions.join(", ")
+    ))
+}
+
+struct SquireContext {
+    skill: pobr_calc::calc::MinionSkill,
+    modifiers: Vec<MinionModifierEntry>,
+    hand_weapons: Vec<pobr_calc::calc::HandSource>,
+    is_dual_wielding: bool,
+    using_shield: bool,
+    weapon_type_conditions: Vec<String>,
+    incompatible_weapon: bool,
+}
+
+struct SquireEquipment {
+    modifiers: Vec<MinionModifierEntry>,
+    main_hand: Option<(crate::skill_env::WeaponContribution, String)>,
+    off_hand: Option<(crate::skill_env::WeaponContribution, String)>,
+    weapon_classes: Vec<String>,
+    is_dual_wielding: bool,
+    using_shield: bool,
+    weapon_type_conditions: Vec<String>,
+}
+
+struct SquireContextInput<'a> {
+    group: &'a crate::skill_env::EnabledGroup<'a>,
+    data: &'a dyn MinionEnv,
+    equipment: &'a dyn crate::skill_env::EquipmentView,
+    squire_own_stats: &'a crate::skill_env::EffectStats,
+    gem_level_bonuses: &'a [crate::skill_env::GemPropertyBonus],
+    selected: Option<crate::skill_env::ActiveEffect<'a>>,
+    chosen_skill: Option<u32>,
+    squire_level: u32,
+    use_alt_quality: bool,
+}
+
+fn build_squire_context(input: SquireContextInput<'_>) -> SquireContext {
+    let SquireContextInput {
+        group,
+        data,
+        equipment,
+        squire_own_stats,
+        gem_level_bonuses,
+        selected,
+        chosen_skill,
+        squire_level,
+        use_alt_quality,
+    } = input;
+    let mut modifiers = Vec::new();
+    let eq = build_squire_equipment(equipment, data, squire_level);
+    modifiers.extend(eq.modifiers);
+
+    // Squire base attributes from Summon Squire gem level (`additional_all_attributes`).
+    let base_all_attrs: f64 = squire_own_stats
+        .merged()
+        .into_iter()
+        .filter(|s| s.stat == "additional_all_attributes")
+        .map(|s| s.value)
+        .sum();
+    if base_all_attrs != 0.0 {
+        for attr in ["Strength", "Dexterity", "Intelligence"] {
+            modifiers.push(MinionModifierEntry {
+                inner: crate::Modifier::number(
+                    attr,
+                    pobr_data::modifier::ModType::Base,
+                    base_all_attrs,
+                )
+                .with_origin(stat_origin(
+                    SQUIRE_SUMMON_ID,
+                    SourceKind::SkillGem,
+                    "additional_all_attributes",
+                    base_all_attrs,
+                )),
+                minion_type: None,
+            });
+        }
+    }
+
+    // Collect every enabled active skill gem in the group that Squire can use.
+    let socketed: Vec<(usize, &GemInput)> = group
+        .gems
+        .iter()
+        .enumerate()
+        .filter(|(_, gem)| is_used_by_squire(group, data, &gem.skill_id))
+        .collect();
+
+    // Squire gains +25 to each required attribute per socketed skill gem
+    // (doubled to +50 for single-attribute skills like Sunder).
+    let per_gem_attr: f64 = squire_own_stats
+        .merged()
+        .into_iter()
+        .filter(|s| s.stat == "mercenary_companion_attributes_per_socketed_gem_of_attribute")
+        .map(|s| s.value)
+        .sum();
+    if per_gem_attr != 0.0 {
+        for (_, gem) in &socketed {
+            let Some(def) = data.gem_def_for_effect(&gem.skill_id) else {
+                continue;
+            };
+            let reqs = [
+                ("Strength", def.str_pct > 0),
+                ("Dexterity", def.dex_pct > 0),
+                ("Intelligence", def.int_pct > 0),
+            ];
+            let count = reqs.iter().filter(|(_, req)| *req).count();
+            if count == 0 {
+                continue;
+            }
+            let bonus = if count == 1 {
+                per_gem_attr * 2.0
+            } else {
+                per_gem_attr
+            };
+            for (attr, req) in reqs {
+                if !req {
+                    continue;
+                }
+                modifiers.push(MinionModifierEntry {
+                    inner: crate::Modifier::number(attr, pobr_data::modifier::ModType::Base, bonus)
+                        .with_origin(stat_origin(
+                            SQUIRE_SUMMON_ID,
+                            SourceKind::SkillGem,
+                            "mercenary_companion_attributes_per_socketed_gem_of_attribute",
+                            bonus,
+                        )),
+                    minion_type: None,
+                });
+            }
+        }
+    }
+
+    // Select which socketed skill to calculate for the Squire.
+    let picked: Option<(usize, &GemInput, &str, Option<u32>)> = selected
+        .and_then(|effect| {
+            socketed
+                .iter()
+                .find(|(idx, _)| *idx == effect.gem_index)
+                .map(|&(idx, gem)| (idx, gem, effect.skill_id, effect.stat_set_index))
+        })
+        .or_else(|| {
+            let (idx, gem) = pick_socketed_squire_gem(&socketed, data, chosen_skill)?;
+            Some((
+                idx,
+                gem,
+                gem.skill_id.as_str(),
+                gem.stat_set_index_for_exact(&gem.skill_id),
+            ))
+        });
+
+    let Some((_, gem, socketed_skill_id, stat_set_index)) = picked else {
+        // No socketed skill yet: bare basic attack using Squire's equipped weapon(s) if any.
+        let mut hand_weapons = Vec::new();
+        if let Some((mh, _)) = eq.main_hand {
+            hand_weapons.push(pobr_calc::calc::HandSource::main_hand(
+                weapon_contribution_to_base(mh, 1.0),
+            ));
+        }
+        if let Some((oh, _)) = eq.off_hand {
+            hand_weapons.push(pobr_calc::calc::HandSource::off_hand(
+                weapon_contribution_to_base(oh, 1.0),
+            ));
+        }
+        return SquireContext {
+            skill: pobr_calc::calc::MinionSkill::default(),
+            modifiers,
+            hand_weapons,
+            is_dual_wielding: eq.is_dual_wielding,
+            using_shield: eq.using_shield,
+            weapon_type_conditions: eq.weapon_type_conditions,
+            incompatible_weapon: false,
+        };
+    };
+
+    // Effective level of the socketed skill gem, squished if Squire's level is insufficient.
+    let squire_weapons_slice =
+        (!eq.weapon_classes.is_empty()).then_some(eq.weapon_classes.as_slice());
+    let scoped_group = crate::skill_env::EnabledGroup {
+        from_gem: true,
+        equipped_weapon_classes: squire_weapons_slice,
+        ..*group
+    };
+    let socketed_judgement = super::buff_specs::group_judgement_with_weapons(
+        &scoped_group,
+        data,
+        socketed_skill_id,
+        squire_weapons_slice,
+    );
+    let raw_level = gem
+        .gem_level
+        .saturating_add(gem.global_level_bonus.unwrap_or_else(|| {
+            crate::skill_env::additional_gem_levels(
+                gem_level_bonuses,
+                data,
+                &gem.skill_id,
+                gem.corrupted,
+            )
+        }))
+        .saturating_add(support_granted_gem_levels(
+            std::slice::from_ref(&socketed_judgement),
+            group.gems,
+            data,
+        ));
+    let effective_level = squish_gem_level_for_squire(data, &gem.skill_id, raw_level, squire_level);
+
+    let Some(effect) = data.effect(socketed_skill_id) else {
+        return SquireContext {
+            skill: pobr_calc::calc::MinionSkill::default(),
+            modifiers,
+            hand_weapons: Vec::new(),
+            is_dual_wielding: eq.is_dual_wielding,
+            using_shield: eq.using_shield,
+            weapon_type_conditions: eq.weapon_type_conditions,
+            incompatible_weapon: false,
+        };
+    };
+
+    let row = data.effect_level_row(socketed_skill_id, effective_level);
+    let set_row = data.selected_set_level_row(socketed_skill_id, effective_level, stat_set_index);
+    let damage_multiplier = set_row
+        .map(|r| r.damage_multiplier)
+        .filter(|m| *m > 0.0)
+        .or_else(|| row.and_then(|r| r.base_multiplier).filter(|m| *m > 0.0));
+    let asm = row
+        .and_then(|r| r.attack_speed_multiplier)
+        .map_or(1.0, |m| 1.0 + m / 100.0);
+
+    let own_stats = data.effect_stats_with_quality(
+        socketed_skill_id,
+        effective_level,
+        gem.quality,
+        stat_set_index,
+        use_alt_quality,
+    );
+    let final_skill_types: Vec<String> = {
+        let mut types: Vec<String> = socketed_judgement
+            .final_skill_types
+            .iter()
+            .cloned()
+            .collect();
+        types.sort();
+        types
+    };
+    let hit_flags_override = data
+        .selected_set_implicit_stats(socketed_skill_id, stat_set_index)
+        .map(|implicit_stats| {
+            crate::skill_env::stat_set_hit_flags(
+                crate::skill_env::skill_type_flags(&final_skill_types),
+                implicit_stats,
+            )
+        });
+    let skip_slam_aftershocks = data
+        .selected_set_id(socketed_skill_id, stat_set_index)
+        .is_some_and(|set_id| crate::skill_env::set_skips_slam_aftershocks(&set_id));
+    let skill = pobr_calc::calc::MinionSkill {
+        id: socketed_skill_id.to_string(),
+        skill_types: crate::skill_env::skill_type_bits(&final_skill_types, data.skill_type_table()),
+        types: final_skill_types,
+        projectile_hit: None,
+        cast_time: effect.cast_time.map_or_default(|ms| f64::from(ms) / 1000.0),
+        damage_multiplier,
+        command: own_stats
+            .all()
+            .any(|s| s.stat == skill_stats::COMMAND_SKILL_STAT),
+        hit_flags_override,
+        skip_slam_aftershocks,
+    };
+
+    // Match Squire's equipped weapons against the socketed attack's weapon restrictions.
+    let mut hand_weapons = Vec::new();
+    let mut incompatible_weapon = false;
+    if skill.uses_weapon() {
+        let allows = |cls: &str| {
+            effect.weapon_restrictions.is_empty()
+                || effect.weapon_restrictions.iter().any(|r| r == cls)
+        };
+        if let Some((mh, mh_cls)) = &eq.main_hand
+            && allows(mh_cls)
+        {
+            hand_weapons.push(pobr_calc::calc::HandSource::main_hand(
+                weapon_contribution_to_base(*mh, asm),
+            ));
+        }
+        if let Some((oh, oh_cls)) = &eq.off_hand
+            && allows(oh_cls)
+        {
+            hand_weapons.push(pobr_calc::calc::HandSource::off_hand(
+                weapon_contribution_to_base(*oh, asm),
+            ));
+        }
+        if hand_weapons.is_empty()
+            && (eq.main_hand.is_some() || !effect.weapon_restrictions.is_empty())
+        {
+            incompatible_weapon = true;
+        }
+    }
+
+    // Map the socketed skill's own stats and its compatible supports onto Squire.
+    let mut ctx = crate::skill_env::StatMapCtx::data(data.stat_map_catalog());
+    ctx.poe_1_0_enemy_rules = data.poe_1_0_enemy_rules();
+    let set_key = data.selected_set_key(socketed_skill_id, stat_set_index);
+    let mut skill_mods = crate::skill_env::skill_base_modifiers(
+        socketed_skill_id,
+        row.and_then(|r| r.cooldown_ms)
+            .map(|ms| f64::from(ms) / 1000.0),
+        row.and_then(|r| r.stored_uses),
+        None,
+        row.and_then(|r| r.crit_chance)
+            .filter(|_| !skill.uses_weapon()),
+        set_row.and_then(|r| r.skill_attack_speed_more),
+    );
+    // When using the unarmed monster fallback (no equipped hand_weapons and no weapon
+    // restriction), apply attack_speed_multiplier as AttackSpeed MORE; equipped
+    // hand_weapons already fold it into hand.weapon.attack_rate before
+    // additional_weapon_base_attack_time_ms.
+    if hand_weapons.is_empty()
+        && !incompatible_weapon
+        && skill.uses_weapon()
+        && let Some(speed) = row.and_then(|r| r.attack_speed_multiplier)
+    {
+        skill_mods.push(
+            crate::Modifier::number("AttackSpeed", pobr_data::modifier::ModType::More, speed)
+                .with_origin(stat_origin(
+                    socketed_skill_id,
+                    SourceKind::SkillGem,
+                    "attack_speed_multiplier",
+                    speed,
+                )),
+        );
+    }
+    let collect_actor_self_buffs =
+        |stats: &crate::skill_env::EffectStats,
+         effect_id: &str,
+         kind: SourceKind,
+         out: &mut Vec<crate::Modifier>| {
+            for s in stats.merged() {
+                if s.value == 0.0 {
+                    continue;
+                }
+                let is_actor_self_stat = skill_stats::player_buff_effect_name(&s.stat).is_some()
+                    || matches!(
+                        s.stat.as_str(),
+                        "support_fork_forked_projectile_damage_+%_final"
+                            | "projectile_damage_+%_final_if_pierced_enemy"
+                            | "support_pierce_projectile_damage_+%_final_if_pierced_enemy"
+                            | "projectile_damage_+%_if_pierced_enemy"
+                    );
+                if !is_actor_self_stat {
+                    continue;
+                }
+                if let Some(mods) = skill_stats::player_buff_modifiers(
+                    &s.stat,
+                    s.value,
+                    skill_stats::BuffSkill::default(),
+                ) {
+                    let origin = stat_origin(effect_id, kind.clone(), &s.stat, s.value);
+                    out.extend(mods.into_iter().map(|m| m.with_origin(origin.clone())));
+                }
+            }
+        };
+    skill_mods.extend(crate::skill_env::mapped_effect_stat_modifiers(
+        &mut ctx,
+        &own_stats,
+        SourceId::new(SourceKind::SkillGem, socketed_skill_id),
+        socketed_skill_id,
+        set_key.as_deref(),
+        gem.quality,
+    ));
+    collect_actor_self_buffs(
+        &own_stats,
+        socketed_skill_id,
+        SourceKind::SkillGem,
+        &mut skill_mods,
+    );
+    if let Some(catalog) = data.stat_map_catalog() {
+        let unselected = data.unselected_set_stats(
+            socketed_skill_id,
+            effective_level,
+            gem.quality,
+            stat_set_index,
+        );
+        if !unselected.is_empty() {
+            let selected_globals: std::collections::HashSet<&str> = own_stats
+                .all()
+                .filter(|ds| {
+                    crate::rules::stat_map_engine::stat_has_global_mods(
+                        catalog,
+                        socketed_skill_id,
+                        set_key.as_deref(),
+                        &ds.stat,
+                    )
+                })
+                .map(|ds| ds.stat.as_str())
+                .collect();
+            for set in &unselected {
+                for ds in &set.stats {
+                    if ds.value == 0.0 || selected_globals.contains(ds.stat.as_str()) {
+                        continue;
+                    }
+                    if let crate::rules::stat_map_engine::MappedOutcome::Mapped(items) =
+                        crate::rules::stat_map_engine::map_stat_global_only(
+                            catalog,
+                            socketed_skill_id,
+                            Some(&set.set_key),
+                            &ds.stat,
+                            ds.value,
+                        )
+                    {
+                        let origin = stat_origin(
+                            socketed_skill_id,
+                            SourceKind::SkillGem,
+                            &ds.stat,
+                            ds.value,
+                        );
+                        skill_mods.extend(items.into_iter().filter_map(|item| {
+                            let crate::rules::stat_map_engine::MappedItem::Modifier(m) = item
+                            else {
+                                return None;
+                            };
+                            Some(m.with_origin(origin.clone()))
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    for sup in &socketed_judgement.compatible {
+        if sup.effect_id == SQUIRE_SUPPORT_ID {
+            continue;
+        }
+        let sup_gem = &group.gems[sup.gem_index];
+        let sup_set_index = support_stat_set_index(sup, group.gems);
+        let sup_stats = data.effect_stats_with_quality(
+            &sup.effect_id,
+            sup_gem.gem_level,
+            sup_gem.quality,
+            sup_set_index,
+            use_alt_quality,
+        );
+        let sup_set_key = data.selected_set_key(&sup.effect_id, sup_set_index);
+        skill_mods.extend(crate::skill_env::mapped_effect_stat_modifiers(
+            &mut ctx,
+            &sup_stats,
+            SourceId::new(SourceKind::SupportGem, &sup.effect_id),
+            &sup.effect_id,
+            sup_set_key.as_deref(),
+            sup_gem.quality,
+        ));
+        collect_actor_self_buffs(
+            &sup_stats,
+            &sup.effect_id,
+            SourceKind::SupportGem,
+            &mut skill_mods,
+        );
+    }
+    modifiers.extend(
+        skill_mods
+            .into_iter()
+            .filter(|m| !matches!(m.name.as_str(), "MinionModifier" | "CurseEffect"))
+            .map(|inner| MinionModifierEntry {
+                inner,
+                minion_type: None,
+            }),
+    );
+
+    let is_dual_wielding = eq.is_dual_wielding && hand_weapons.len() == 2;
+    SquireContext {
+        skill,
+        modifiers,
+        hand_weapons,
+        is_dual_wielding,
+        using_shield: eq.using_shield,
+        weapon_type_conditions: eq.weapon_type_conditions,
+        incompatible_weapon,
+    }
+}
+
+fn weapon_contribution_to_base(
+    w: crate::skill_env::WeaponContribution,
+    asm: f64,
+) -> pobr_calc::calc::WeaponBase {
+    pobr_calc::calc::WeaponBase {
+        hit_min: w.phys_min,
+        hit_max: w.phys_max,
+        attack_rate: (w.attack_rate > 0.0).then_some(w.attack_rate * asm),
+        crit_chance: w.crit_chance,
+        flags: w.flags,
+        range: w.range,
+    }
+}
+
+fn squish_gem_level_for_squire(
+    data: &dyn MinionEnv,
+    gem_skill_id: &str,
+    raw_level: u32,
+    squire_level: u32,
+) -> u32 {
+    let Some(def) = data.gem_def_for_effect(gem_skill_id) else {
+        return raw_level.max(1);
+    };
+    if def.level_requirements.is_empty() {
+        return raw_level.max(1);
+    }
+    let req_at = |lv: u32| -> u32 {
+        let idx = (lv.max(1) as usize - 1).min(def.level_requirements.len() - 1);
+        def.level_requirements[idx]
+    };
+    let mut lv = raw_level.max(1);
+    while lv > 1 && req_at(lv) > squire_level {
+        lv -= 1;
+    }
+    lv
+}
+
+fn is_grant_skill_line(text: &str) -> bool {
+    let clean = crate::skill_env::clean_item_text(text);
+    let trimmed = clean.trim();
+    trimmed
+        .get(..13)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("grants skill:"))
+}
+
+fn build_squire_equipment(
+    equipment: &dyn crate::skill_env::EquipmentView,
+    data: &dyn MinionEnv,
+    squire_level: u32,
+) -> SquireEquipment {
+    let ResolvedSquireWeapons {
+        main_hand: mh_resolved,
+        off_hand,
+        using_shield,
+        off_hand_valid,
+        weapon_classes,
+    } = resolve_squire_weapons(equipment, data);
+
+    let mut weapon_type_conditions = Vec::new();
+    if let Some((_, cls, one_hand)) = &mh_resolved
+        && let Some(wt) = data.weapon_type_info(cls)
+    {
+        crate::skill_env::push_weapon_type_conditions(wt, &mut weapon_type_conditions);
+        if *one_hand && wt.melee {
+            push_unique(&mut weapon_type_conditions, "UsingOneHandedWeapon");
+        } else if !*one_hand {
+            push_unique(&mut weapon_type_conditions, "UsingTwoHandedWeapon");
+        }
+    }
+    if let Some((_, cls)) = &off_hand
+        && let Some(wt) = data.weapon_type_info(cls)
+    {
+        crate::skill_env::push_weapon_type_conditions(wt, &mut weapon_type_conditions);
+    }
+    if equipment.squire_item(SquireSlot::Weapon2).is_none() {
+        push_unique(&mut weapon_type_conditions, "OffHandIsEmpty");
+    }
+
+    let is_dual_wielding = mh_resolved.is_some() && off_hand.is_some();
+    let main_hand = mh_resolved.map(|(c, cls, _)| (c, cls));
+
+    let mut modifiers = Vec::new();
+    let parse_ctx = data
+        .parser_rules()
+        .map(crate::parse::mod_parser::ParseCtx::with_engine)
+        .unwrap_or_default();
+
+    for slot in SquireSlot::ALL {
+        let Some(item) = equipment.squire_item(slot) else {
+            continue;
+        };
+        if slot == SquireSlot::Weapon1 && main_hand.is_none() {
+            continue;
+        }
+        if slot == SquireSlot::Weapon2 && !off_hand_valid {
+            continue;
+        }
+        let is_weapon = (slot == SquireSlot::Weapon1 && main_hand.is_some())
+            || (slot == SquireSlot::Weapon2 && off_hand.is_some());
+        let is_shield = slot == SquireSlot::Weapon2 && using_shield;
+
+        // Local Armour / Evasion / Energy Shield for armour slots & shield.
+        if !is_weapon
+            && let Some([armour, evasion, es]) =
+                crate::skill_env::item_local_defences(item, data, squire_level)
+        {
+            let slot_tag = pobr_calc::ModTag::SlotName(slot.equipment_slot().id().to_string());
+            for (name, val) in [
+                ("Armour", armour),
+                ("Evasion", evasion),
+                ("EnergyShield", es),
+            ] {
+                if val > 0.0 {
+                    modifiers.push(MinionModifierEntry {
+                        inner: crate::Modifier::number(
+                            name,
+                            pobr_data::modifier::ModType::Base,
+                            val,
+                        )
+                        .with_tag(slot_tag.clone())
+                        .with_origin(
+                            ModifierSource::new(SourceId::new(
+                                SourceKind::Item,
+                                format!("item.{}.base.{name}", slot.id()),
+                            ))
+                            .with_slot(slot.id())
+                            .with_raw_text(format!("{} base {name}", item.base)),
+                        ),
+                        minion_type: None,
+                    });
+                }
+            }
+        }
+
+        // Shield local block chance.
+        if is_shield && let Some(block) = crate::skill_env::item_local_block_chance(item, data) {
+            modifiers.push(MinionModifierEntry {
+                inner: crate::Modifier::number(
+                    "ShieldBlockChance",
+                    pobr_data::modifier::ModType::Base,
+                    block,
+                )
+                .with_tag(pobr_calc::ModTag::SlotName(
+                    slot.equipment_slot().id().to_string(),
+                ))
+                .with_origin(
+                    ModifierSource::new(SourceId::new(
+                        SourceKind::Item,
+                        format!("item.{}.base.ShieldBlockChance", slot.id()),
+                    ))
+                    .with_slot(slot.id())
+                    .with_raw_text(format!("{} base block chance", item.base)),
+                ),
+                minion_type: None,
+            });
+        }
+
+        // Intrinsic non-physical weapon damage (e.g. elemental/chaos implicit base).
+        if is_weapon {
+            let hand_cond = if slot == SquireSlot::Weapon1 {
+                "MainHandAttack"
+            } else {
+                "OffHandAttack"
+            };
+            if let Some(intrinsic) = data.intrinsic_damage(&item.base.to_string()) {
+                for &(kind, min, max) in &intrinsic.other {
+                    for (bound, val) in [("Min", min), ("Max", max)] {
+                        if val > 0.0 {
+                            modifiers.push(MinionModifierEntry {
+                                inner: crate::Modifier::number(
+                                    format!("{kind:?}Damage{bound}"),
+                                    pobr_data::modifier::ModType::Base,
+                                    val,
+                                )
+                                .with_tag(pobr_calc::ModTag::condition(hand_cond, false))
+                                .with_origin(
+                                    ModifierSource::new(SourceId::new(
+                                        SourceKind::Item,
+                                        format!("item.{}.intrinsic", slot.id()),
+                                    ))
+                                    .with_slot(slot.id()),
+                                ),
+                                minion_type: None,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Strip local lines already folded into weapon/armour bases, plus Grants Skill lines
+        // (`does_not_use_item_granted_skills_except_block_parry`).
+        let mut filtered = item.clone();
+        let is_armour_piece = !is_weapon
+            && (data.armour_base(&item.base.to_string()).is_some()
+                || item.rolled_defence.armour.is_some()
+                || item.rolled_defence.evasion.is_some()
+                || item.rolled_defence.energy_shield.is_some()
+                || crate::skill_env::item_per_level_defence(item)
+                    .iter()
+                    .any(|&v| v > 0.0));
+        let has_spirit_base = item.rolled_defence.spirit.is_some()
+            || data
+                .base_item(&item.base.to_string())
+                .and_then(|b| b.spirit)
+                .is_some();
+        let weapon_local_rules = data.local_weapon_mods();
+        for (is_enchant, texts) in [
+            (false, &mut filtered.implicit_texts),
+            (false, &mut filtered.modifier_texts),
+            (true, &mut filtered.enchant_texts),
+        ] {
+            texts.retain(|text| {
+                if is_grant_skill_line(text) {
+                    return false;
+                }
+                let clean = crate::skill_env::clean_item_text(text);
+                if is_weapon
+                    && (weapon_local_rules
+                        .is_some_and(|rules| crate::skill_env::is_weapon_local_mod(text, rules))
+                        || crate::skill_env::parse_weapon_local_crit(text).is_some())
+                {
+                    return false;
+                }
+                if is_armour_piece
+                    && (crate::skill_env::parse_local_defence_inc(&clean).is_some()
+                        || crate::skill_env::parse_local_defence_flat(&clean).is_some()
+                        || crate::skill_env::parse_has_per_level_defence(&clean).is_some()
+                        || crate::skill_env::parse_local_ward_inc(&clean).is_some()
+                        || (!is_enchant
+                            && crate::skill_env::parse_local_ward_flat(&clean).is_some()))
+                {
+                    return false;
+                }
+                if is_shield && crate::skill_env::parse_local_block_chance(&clean).is_some() {
+                    return false;
+                }
+                if has_spirit_base && crate::skill_env::is_local_spirit_mod(&clean) {
+                    return false;
+                }
+                true
+            });
+        }
+
+        if let Ok(mut ingest) =
+            crate::ingest::item::ingest_squire_item_with_ctx(slot, &filtered, parse_ctx)
+        {
+            if is_weapon {
+                crate::ingest::item::apply_weapon_hand_conditions(
+                    &mut ingest.modifiers,
+                    slot.equipment_slot(),
+                );
+            }
+            for m in ingest.modifiers {
+                if matches!(m.name.as_str(), "ExtraSkill" | "MinionModifier") {
+                    continue;
+                }
+                modifiers.push(MinionModifierEntry {
+                    inner: m,
+                    minion_type: None,
+                });
+            }
+        }
+
+        if !item.socketed.is_empty() {
+            modifiers.push(MinionModifierEntry {
+                inner: crate::Modifier::number(
+                    format!("Multiplier:RunesSocketedIn{}", slot.id()),
+                    pobr_data::modifier::ModType::Base,
+                    item.socketed.len() as f64,
+                )
+                .with_origin(
+                    ModifierSource::new(SourceId::new(
+                        SourceKind::Item,
+                        format!("item.{}.runes", slot.id()),
+                    ))
+                    .with_slot(slot.id()),
+                ),
+                minion_type: None,
+            });
+        }
+    }
+
+    SquireEquipment {
+        modifiers,
+        main_hand,
+        off_hand,
+        weapon_classes,
+        is_dual_wielding,
+        using_shield,
+        weapon_type_conditions,
+    }
+}
+
+fn push_unique(list: &mut Vec<String>, item: &str) {
+    if !list.iter().any(|existing| existing == item) {
+        list.push(item.to_string());
+    }
 }

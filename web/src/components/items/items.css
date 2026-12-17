@@ -103,6 +103,10 @@
 
 .doll-slot-empty {
   border-style: dashed;
+  background: var(--surface-page);
+}
+
+.doll-slot-empty .doll-symbol {
   opacity: 0.7;
 }
 

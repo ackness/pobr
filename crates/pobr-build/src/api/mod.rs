@@ -18,7 +18,7 @@ pub mod tree;
 pub mod usage;
 pub mod web_data;
 
-use pobr_data::item::{EquipmentSlot, LimbSlot};
+use pobr_data::item::{EquipmentSlot, LimbSlot, SquireSlot};
 use pobr_gamedata::GameData;
 use serde::Serialize;
 
@@ -207,6 +207,11 @@ pub fn slot_from_id(id: &str) -> Result<EquipmentSlot, String> {
 /// A Transcendent limb slot by its stable id (`arm1` … `leg2`).
 pub fn limb_slot_from_id(id: &str) -> Result<LimbSlot, String> {
     LimbSlot::from_id(id).ok_or_else(|| format!("unknown limb slot: {id}"))
+}
+
+/// A Summon Squire equipment slot by its stable id (`squire_weapon1` … `squire_boots`).
+pub fn squire_slot_from_id(id: &str) -> Result<SquireSlot, String> {
+    SquireSlot::from_id(id).ok_or_else(|| format!("unknown squire slot: {id}"))
 }
 
 /// Localized input preprocessing using an explicit [`LocaleSession`].

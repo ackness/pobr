@@ -156,21 +156,41 @@ pub(crate) fn apply_fully_broken_effect(env: &mut Env) {
         return;
     }
     let effect = fully_broken_effect(&env.player.mod_db, &env.cfg);
+    let all_damage = effect != 0.0
+        && env
+            .player
+            .mod_db
+            .flag(&env.cfg, "FullyBrokenArmourIncreasesAllDamageFromHits");
+    let all_damage_origin = all_damage
+        .then(|| {
+            env.player
+                .mod_db
+                .flag_origin(&env.cfg, "FullyBrokenArmourIncreasesAllDamageFromHits")
+        })
+        .flatten();
     for (damage_type, extension) in [
         ("Physical", None),
         ("Fire", Some("ArmourBreakFireDamageTaken")),
         ("Cold", Some("ArmourBreakColdDamageTaken")),
         ("Lightning", Some("ArmourBreakLightningDamageTaken")),
+        ("Chaos", None),
     ] {
         let mut source = SourceId::new(SourceKind::Buff, "debuff.FullyBrokenArmour");
-        if let Some(flag) = extension {
-            if effect == 0.0 || !env.player.mod_db.flag(&env.cfg, flag) {
+        if damage_type != "Physical" {
+            if effect == 0.0 {
+                continue;
+            }
+            let specific = extension.filter(|flag| env.player.mod_db.flag(&env.cfg, flag));
+            if specific.is_none() && !all_damage {
                 continue;
             }
             // This extends the inflicted enemy debuff, so other actors hitting
             // that enemy benefit too. It does not transfer the granting flag or
             // borrow a minion's modifiers to the player's Armour Break.
-            if let Some(origin) = env.player.mod_db.flag_origin(&env.cfg, flag) {
+            if let Some(origin) = specific
+                .and_then(|flag| env.player.mod_db.flag_origin(&env.cfg, flag))
+                .or_else(|| all_damage_origin.clone())
+            {
                 source = origin;
             }
         }

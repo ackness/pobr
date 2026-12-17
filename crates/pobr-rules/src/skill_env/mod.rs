@@ -33,11 +33,12 @@ pub use buffs::{
 };
 pub use item_text::{
     clean_item_text, contains_ascii_ci, first_kept_char, is_local_spirit_mod, is_weapon_local_mod,
-    item_local_defences, item_local_defences_from_base, item_local_ward_flat, item_local_ward_inc,
-    item_per_level_defence, item_per_level_defence_at_level, parse_adds_physical,
-    parse_adds_with_suffix, parse_has_per_level_defence, parse_has_per_level_defence_step,
-    parse_local_block_chance, parse_local_defence_flat, parse_local_defence_inc,
-    parse_local_reload_speed, parse_local_ward_flat, parse_local_ward_inc, parse_weapon_local_crit,
+    item_local_block_chance, item_local_defences, item_local_defences_from_base,
+    item_local_ward_flat, item_local_ward_inc, item_per_level_defence,
+    item_per_level_defence_at_level, parse_adds_physical, parse_adds_with_suffix,
+    parse_has_per_level_defence, parse_has_per_level_defence_step, parse_local_block_chance,
+    parse_local_defence_flat, parse_local_defence_inc, parse_local_reload_speed,
+    parse_local_ward_flat, parse_local_ward_inc, parse_weapon_local_crit,
     weapon_has_no_physical_damage, weapon_local_attack_speed, weapon_local_phys_adds,
     weapon_local_phys_inc, weapon_local_reload_speed, weapon_mod_texts,
 };
@@ -47,7 +48,10 @@ pub use lookup::{
     QualityApplicabilityIssue, SelectedSetLevelRow, SocketGroupView, StatMapLookup, StatSetLookup,
     TriggerConfigLookup, UnarmedDataLookup, UnselectedSetStats, WeaponBaseLookup, WeaponTypeLookup,
 };
-pub use minions::{MinionEnv, MinionSession, spawn_minions};
+pub use minions::{
+    MinionEnv, MinionSession, SQUIRE_SUMMON_ID, SQUIRE_SUPPORT_ID, is_used_by_squire,
+    spawn_minions, squire_incompatible_weapon_note, squire_selected_socketed_skill,
+};
 pub use mods::{
     ActiveEffect, CorruptedJewelEffect, GemInput, GemPropertyBonus, GemPropertyKind,
     STAT_IS_AREA_DAMAGE, STAT_IS_PROJECTILE, additional_resource_cost_modifiers, clean_grant_text,
@@ -56,8 +60,8 @@ pub use mods::{
     group_active_effects_with_sets, is_attribute_node, is_damage_skill,
     is_off_hand_weapon_base_stat, mk_trigger_flag, mk_trigger_mod, parse_gem_level_bonus,
     parse_gem_property_bonus, pick_group_main_skill, resolve_gem_stat_set_index,
-    resolved_enemy_level, scale_trunc_2dp, skill_base_modifiers, skill_keyword_flags,
-    skill_name_from_id, skill_type_bits, skill_type_flags, stat_set_hit_flags,
+    resolved_enemy_level, scale_trunc_2dp, set_skips_slam_aftershocks, skill_base_modifiers,
+    skill_keyword_flags, skill_name_from_id, skill_type_bits, skill_type_flags, stat_set_hit_flags,
     support_mana_multiplier_modifier, vendor_scale_mod_value,
 };
 pub use resolve::{
@@ -84,6 +88,7 @@ pub use weapon::{
     WeaponContribution, WeaponContributionLookup, WeaponDamage, WeaponItemLookup, can_dual_wield,
     copied_weapon_damage, dual_wield_off_hand_contribution,
     dual_wield_off_hand_contribution_with_giants_blood, non_weapon_attack_contribution,
-    off_hand_defence, per_shield_defence_scale, shield_elemental_damage_modifiers,
-    unarmed_contribution, uses_shield_attack_source, weapon_contribution, weapon_item_contribution,
+    off_hand_defence, per_shield_defence_scale, push_weapon_type_conditions,
+    shield_elemental_damage_modifiers, unarmed_contribution, uses_shield_attack_source,
+    weapon_contribution, weapon_item_contribution,
 };

@@ -110,19 +110,25 @@ fn assert_matches_handwritten(entry: &MinionEntryDef, hand: &MinionDef) {
     assert_eq!(entry.skill_list, hand.skill_list, "{}: skill_list", hand.id);
 }
 
-/// minions.json: 32 legacy entries plus 9 curated 1.0 additions (41 total), ascending by id.
+/// minions.json: 32 legacy entries plus 10 curated 1.0 additions (42 total), ascending by id.
 #[test]
 fn minions_count_and_order() {
     let def = game_data()
         .minions()
         .unwrap()
         .expect("minions.json should be present");
-    assert_eq!(def.minions.len(), 41, "minions catalog entry count");
+    assert_eq!(def.minions.len(), 42, "minions catalog entry count");
     let ids: Vec<&str> = def.minions.iter().map(|m| m.id.as_str()).collect();
     let mut sorted = ids.clone();
     sorted.sort();
     assert_eq!(ids, sorted, "ascending by id");
     // Spot-check curated 1.0 player minions projected from facts.
+    let squire = find(&def, "Squire");
+    assert_eq!(squire.name, "Squire");
+    assert_eq!(squire.life, 0.1);
+    assert_eq!(squire.damage, 0.45);
+    assert!(squire.base_damage_ignores_attack_speed);
+    assert!(squire.skill_list.is_empty());
     let werewolf = find(&def, "WerewolfMinion");
     assert_eq!(werewolf.name, "Werewolf Companion");
     assert_eq!(werewolf.life, 1.05);
@@ -321,6 +327,20 @@ fn granted_effect_minions_samples() {
         find("CovenantOfGhorrPlayer").minion_list,
         ["BloatflyMinion"]
     );
+    let squire = find("SquireCompanionPlayer");
+    assert_eq!(squire.minion_list, ["Squire"]);
+    assert_eq!(
+        squire.minion_uses,
+        [
+            "Weapon 1",
+            "Weapon 2",
+            "Helmet",
+            "Body Armour",
+            "Gloves",
+            "Boots"
+        ]
+    );
+    assert!(squire.minion_has_item_set);
     // Summon-family active skills include at least the skeleton/zombie kinds
     assert!(
         def.entries

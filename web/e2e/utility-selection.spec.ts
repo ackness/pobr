@@ -63,8 +63,7 @@ test('unselected utilities survive import, text editing, undo, reload and share-
   await expect(selected(page)).not.toBeChecked();
   await openSlot(page, 'Charm 6');
   await expect(selected(page)).toBeChecked();
-  await expect(page.locator('#utility-selection-hint')).toContainText('this game version supports only 3 charm slots');
-  await expect(page.locator('.doll').getByRole('button', { name: /^Charm [45]\b/ })).toHaveCount(0);
+  await expect(page.locator('.doll').getByRole('button', { name: /^Charm [45]\b/ })).toHaveCount(2);
   await selected(page).uncheck();
   await expect.poll(async () => (await utilities(page)).find(item => item.slot === 'Charm 6')?.active).toBe(false);
   await page.reload();

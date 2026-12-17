@@ -97,6 +97,21 @@
       ]
     },
     {
+      "effect_id": "SquireCompanionPlayer",
+      "minion_has_item_set": true,
+      "minion_list": [
+        "Squire"
+      ],
+      "minion_uses": [
+        "Weapon 1",
+        "Weapon 2",
+        "Helmet",
+        "Body Armour",
+        "Gloves",
+        "Boots"
+      ]
+    },
+    {
       "effect_id": "SummonAzmerianWolfPlayer",
       "minion_list": [
         "AzmerianWolf"

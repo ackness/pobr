@@ -363,6 +363,7 @@ pub struct SkillMetrics {
     pub active_skill_index: usize,
     pub skill_id: String,
     pub output: Option<OutputTable>,
+    pub minion_dps: Option<f64>,
     pub event: Option<BuildEvent>,
     pub unsupported_modifiers: Vec<String>,
     pub error: Option<String>,
@@ -416,6 +417,7 @@ pub fn calculate_skill_metrics(
                 active_skill_index: effect.active_skill_index,
                 skill_id: effect.skill_id.to_string(),
                 output: None,
+                minion_dps: None,
                 event: None,
                 unsupported_modifiers: Vec::new(),
                 error: None,
@@ -448,7 +450,10 @@ pub fn calculate_skill_metrics(
                         if let Some(kind) = event {
                             row.event = Some(kind.measure(&session, group));
                         } else {
-                            row.output = Some(session.output().clone());
+                            let output = session.output().clone();
+                            row.minion_dps =
+                                main_skill_minion_in_view(&scoped, data, &output).map(|m| m.dps);
+                            row.output = Some(output);
                         }
                     }
                     Err(error) => row.error = Some(error.to_string()),
@@ -1644,13 +1649,11 @@ pub fn main_skill_minion_in_view<'a>(
         .gem_skills
         .get(effect.gem_index)
         .and_then(|gem| gem.minion.as_deref());
-    let origin = (
-        prepared.socket_groups[..group_index]
-            .iter()
-            .filter(|group| group.enabled)
-            .count(),
-        effect.gem_index,
-    );
+    let enabled_group_index = prepared.socket_groups[..group_index]
+        .iter()
+        .filter(|group| group.enabled)
+        .count();
+    let origin = (enabled_group_index, effect.gem_index);
     let summoned = |minion: &&pobr_calc::calc::MinionOutput| {
         minion.summoned_by == skill_id && minion.summoner.is_none_or(|summoner| summoner == origin)
     };
@@ -1663,6 +1666,16 @@ pub fn main_skill_minion_in_view<'a>(
                 .find(|minion| minion.minion_id == id)
         })
         .or_else(|| output.minions.iter().find(summoned))
+        .or_else(|| {
+            group.is_used_by_squire(data, &skill_id).then(|| {
+                output.minions.iter().find(|minion| {
+                    minion.summoned_by == pobr_rules::skill_env::SQUIRE_SUMMON_ID
+                        && minion
+                            .summoner
+                            .is_some_and(|(g, _)| g == enabled_group_index)
+                })
+            })?
+        })
 }
 
 /// enable_third_weapon_set (Manifold Master, base/passive_tree.json node 50042).

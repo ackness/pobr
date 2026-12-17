@@ -187,7 +187,7 @@ mod tests {
         for minion in [false, true] {
             let mut actor = Actor::new(80, ActorBaseStats::default());
             if minion {
-                actor.minion = Some(MinionIdentity::default());
+                actor.minion = Some(Box::new(MinionIdentity::default()));
             }
             actor.mod_db.add_list([
                 Modifier::number(REQUIRED, ModType::Base, 4.0),
