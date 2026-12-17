@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { control, go, idle, importCode, openConfigGroup, savedState, shareCode } from './configPage';
+import { booted, control, go, hitDps, idle, importCode, openConfigGroup, openSetting, row, savedState, shareCode } from './configPage';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { currentBuild } from './currentBuild';
 
@@ -231,4 +231,61 @@ test('an option that depends on the one just set appears in its own group, not i
   await expect(page.locator('#config-section-Relevant-to-this-build .config-item').first()).toBeAttached();
   await expect(promoted).toHaveCount(0);
   await expect(control(page, 'conditionChilledEffect')).toHaveCount(1);
+});
+
+test('Config edits and reset send a single input through the real engine worker', async ({ page }) => {
+  const chargeCode = deflateSync(`<PathOfBuilding2>
+    <Build level="85" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
+    <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+      <Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="16" quality="0" enabled="true"/>
+    </Skill></SkillSet></Skills>
+    <Items activeItemSet="1"><Item id="1">Rarity: RARE
+Synthetic Condition Ring
+Sapphire Ring
+Implicits: 0
+40% increased Fire Damage
++80 to maximum Life
+8% increased Damage per Power Charge</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
+    <Config/>
+  </PathOfBuilding2>`).toString('base64url');
+
+  await page.addInitScript(() => {
+    const calls: { method: string; args: unknown[] }[] = [];
+    Object.assign(window, { editorCalls: calls });
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: { method?: string; args?: unknown[] }, options?: StructuredSerializeOptions) {
+      if (message?.method === 'startBuildSession' || message?.method === 'patchBuildSession') {
+        calls.push({ method: message.method, args: message.args ?? [] });
+      }
+      post.call(this, message, options);
+    } as typeof Worker.prototype.postMessage;
+  });
+
+  const key = 'usePowerCharges';
+  await page.goto('/build');
+  await expect(page.getByLabel('Level', { exact: true })).toBeEnabled({ timeout: 90_000 });
+  await booted(page);
+  await importCode(page, chargeCode);
+  await openSetting(page, key);
+  await idle(page);
+  const numeric = (text: string) => Number(text.replaceAll(',', ''));
+  const baseline = await hitDps(page).innerText();
+  await control(page, key).setChecked(true);
+  await expect.poll(async () => (await savedState(page)).params.config_inputs[key]).toBe(true);
+  await idle(page);
+  expect(numeric(await hitDps(page).innerText())).toBeGreaterThan(numeric(baseline));
+  await row(page, key).locator('.config-reset').click();
+  await expect(row(page, key).locator('.config-reset')).toHaveCount(0);
+  await idle(page);
+  await expect(hitDps(page)).toHaveText(baseline);
+
+  const calls = await page.evaluate(() => (window as unknown as { editorCalls: { method: string; args: unknown[] }[] }).editorCalls);
+  const last = calls.slice(-3);
+  expect(last.map(call => call.method)).toEqual(['startBuildSession', 'patchBuildSession', 'patchBuildSession']);
+  expect(last.slice(1).map(call => call.args)).toEqual([
+    [expect.any(Number), { op: 'config_input', key, value: true }],
+    [expect.any(Number), { op: 'config_input', key, value: null }],
+  ]);
+  expect(last[1].args[0]).not.toBe(last[2].args[0]);
 });

@@ -51,7 +51,7 @@ ITEMS = ("item-*", "affix-local-properties", "unique-catalog", "market-*", "cust
 AFFIX_EDITOR = ("equipment-session", "passive-jewels", "limbs", "item-crafter", "item-replacement",
                 "replacement-continuity", "market-affix-editor", "affix-local-properties",
                 "@controls")
-SKILLS = ("skill-*", "support-*", "gem-corrupted", "minion-selection", "unresolved-gem-persistence", "@controls")
+SKILLS = ("skill-*", "support-*", "minion-selection", "unresolved-gem-persistence", "@controls")
 CALCS = ("calcs-breakdown", "workbench")
 CONFIG = ("config-*", "party")
 TRADE = ("trade-*", "upgrade-guidance", "replacement-continuity", "market-*")
