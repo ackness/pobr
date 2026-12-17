@@ -297,6 +297,8 @@ class ExternalDataShardTests(unittest.TestCase):
             "node web/scripts/display-audit.mjs --strict examples/reference-builds/current/builds",
             web_job,
         )
+        self.assertIn("pnpm test:browser", web_smoke_job)
+        self.assertIn("pnpm test:browser", extract_job(full, "web-checks"))
         self.assertIn("node scripts/run-playwright-smoke.mjs --shard=${{ matrix.shard }}/3", web_smoke_job)
         self.assertIn("needs: [changes, web]", web_smoke_job)
         self.assertIn("shard: [1, 2, 3]", web_smoke_job)
@@ -347,7 +349,7 @@ class ExternalDataShardTests(unittest.TestCase):
             rust_cache = job.split("uses: Swatinem/rust-cache@", 1)[1].split("      - ", 1)[0]
             self.assertIn("shared-key: wasm-build", rust_cache, f"{filename}:{job_name}")
         # PR browser jobs only restore the default-branch Playwright shell cache, skip install on hit, and never save.
-        for filename, job_name in (("ci.yml", "web-smoke"), ("pr.yml", "web-smoke"), ("pr.yml", "candidate")):
+        for filename, job_name in (("ci.yml", "web-checks"), ("ci.yml", "web-smoke"), ("pr.yml", "web-smoke"), ("pr.yml", "candidate")):
             job = extract_job((WORKFLOWS / filename).read_text(encoding="utf-8"), job_name)
             self.assertIn("uses: actions/cache/restore@v6", job, f"{filename}:{job_name}")
             self.assertIn(pw_key, job, f"{filename}:{job_name}")

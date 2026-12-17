@@ -197,6 +197,17 @@ jobs:
         run: pnpm test
       - name: Worker runtime smoke
         run: pnpm test:worker
+      - name: Restore Playwright browsers
+        id: pw-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+      - name: Install Chromium for browser tests
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Browser component tests
+        run: pnpm test:browser
 
   # Real-data Web tests, WASM contract, Vite build, strict display audit, and standalone
   # WASM packaging. Needs only Node + Python because `wasm-build` produces `wasm-pkg`.

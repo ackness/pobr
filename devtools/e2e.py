@@ -4,7 +4,7 @@
   mise run e2e [smoke|affected|default|release] [--workers N] [--plan-only] [<playwright args>]
 
 `affected` (the default) runs the @smoke tests plus the specs mapped from the files changed
-against origin/master. `release` runs every matrix cell and the three isolated configs.
+against origin/master. `release` runs every matrix cell and the remaining isolated config (`controls`).
 """
 
 import argparse
@@ -26,7 +26,7 @@ from . import ROOT, ci_plan as planner
 
 TIERS = ("smoke", "affected", "default", "release")
 WORKERS = min(8, max(4, (os.cpu_count() or 4) // 4))  # Scale modestly with cores; each worker runs Chromium + WASM.
-PORTS = range(4200, 5000)  # Outside the fixed defaults of the configs (4173, 4177, 4184, 4186).
+PORTS = range(4200, 5000)  # Outside the fixed defaults of the configs (4173, 4177).
 
 
 class Suite(NamedTuple):
@@ -37,9 +37,9 @@ class Suite(NamedTuple):
     main: bool = True  # The main config takes --workers; isolated configs keep their own.
 
 
-# Component fixtures on the Vite dev server with the mock backend, one config each.
+# Isolated real-WASM fixture on the Vite dev server (mock-backend component suites run via `pnpm test:browser`).
 ISOLATED = {
-    name: Suite(name, config=f"e2e/{name}.config.ts", main=False) for name in ("calcs-config", "item-display", "controls")
+    name: Suite(name, config=f"e2e/{name}.config.ts", main=False) for name in ("controls",)
 }
 RELEASE = (Suite("matrix", ("--grep-invert", "@quarantine"), (("POBR_E2E_ALL", "1"),)), *ISOLATED.values())
 SPEC = ".spec.ts"
@@ -47,17 +47,16 @@ SPEC = ".spec.ts"
 # Spec groups for `affected`: spec file stems under web/e2e (globs), or "@<isolated config>".
 TREE = ("passive-*", "tree-*", "weapon-set-tree", "compare-trees", "node-power", "scratch-build", "upgrade-guidance")
 ITEMS = ("item-*", "affix-local-properties", "unique-catalog", "market-*", "custom-modifier-blocks",
-         "utility-selection", "limbs", "@item-display")
+         "utility-selection", "limbs")
 AFFIX_EDITOR = ("equipment-session", "passive-jewels", "limbs", "item-crafter", "item-replacement",
                 "replacement-continuity", "market-affix-editor", "affix-local-properties",
-                "@item-display", "@controls")
+                "@controls")
 SKILLS = ("skill-*", "support-*", "minion-selection", "unresolved-gem-persistence", "@controls")
-CALCS = ("calcs-breakdown", "workbench", "@calcs-config")
-CONFIG = ("config-*", "party", "@calcs-config")
+CALCS = ("calcs-breakdown", "workbench")
+CONFIG = ("config-*", "party")
 TRADE = ("trade-*", "upgrade-guidance", "replacement-continuity", "market-*")
 COMPARE = ("compare-*",)
-LAYOUT = ("visual", "overview-ux", "layout-workflow", "tree-sidebar-resize", "config-guidance",
-          "dialog-focus", "usability", "@item-display", "@calcs-config", "@controls")
+LAYOUT = ("visual", "overview-ux", "layout-workflow", "config-guidance", "usability", "@controls")
 # The engine and its data reach every page through calculation and import.
 ENGINE = ("calcs-breakdown", "import-planning-errors", "json-import-identity", "build-roundtrip",
           "hosted-import", "wegame-import", "planner-file", "data-bump-smoke", "tree-heatmap")
@@ -78,12 +77,9 @@ AFFECTED = (
     ("web/scripts/build-wasm.mjs", ENGINE), ("web/scripts/wasm-build-inputs.mjs", ENGINE),
     ("web/scripts/sync-data.mjs", ENGINE),
     ("web/scripts/*", NONE),
-    # Isolated configs and their fixtures.
-    ("web/e2e/calcs-config.*", ("@calcs-config",)), ("web/e2e/fixtures/calcs-config.*", ("@calcs-config",)),
-    ("web/e2e/item-display.*", ("@item-display",)), ("web/e2e/global-display.spec.ts", ("@item-display",)),
-    ("web/e2e/fixtures/item-display.*", ("@item-display",)),
-    ("web/e2e/controls.*", ("@controls",)), ("web/e2e/ranges.check.ts", ("@controls",)),
-    ("web/e2e/fixtures/controls.*", ("@controls",)), ("web/e2e/fixtures/ranges.*", ("@controls",)),
+    # Isolated real-WASM config and its fixture.
+    ("web/e2e/controls.config.ts", ("@controls",)), ("web/e2e/ranges.check.ts", ("@controls",)),
+    ("web/e2e/fixtures/ranges.*", ("@controls",)),
     # Shared stylesheets affect layout and presentation rather than import/engine calculation paths.
     ("web/src/app/styles.css", LAYOUT), ("web/src/app/display-modes.css", LAYOUT),
     ("web/src/app/control-consistency.css", LAYOUT), ("web/src/app/pages.css", LAYOUT),

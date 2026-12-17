@@ -233,6 +233,9 @@ jobs:
       - name: Install Chromium for @smoke
         if: steps.pw-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install --only-shell chromium
+      - name: Browser component tests
+        if: matrix.shard == 2
+        run: pnpm test:browser
       - name: Playwright @smoke
         run: node scripts/run-playwright-smoke.mjs --shard=${{ matrix.shard }}/3
       - name: Upload E2E failure artifacts

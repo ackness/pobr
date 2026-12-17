@@ -31,7 +31,7 @@ class TierTests(unittest.TestCase):
         self.assertEqual(e2e.select("smoke").suites[0].args, ("--grep", "@smoke"))
         self.assertEqual(e2e.select("default").suites[0].args, ())
         release = e2e.select("release").suites
-        self.assertEqual([suite.name for suite in release], ["matrix", "calcs-config", "item-display", "controls"])
+        self.assertEqual([suite.name for suite in release], ["matrix", "controls"])
         self.assertEqual(release[0].args, ("--grep-invert", "@quarantine"))
         self.assertEqual(dict(release[0].env), {"POBR_E2E_ALL": "1"})
         # Every isolated config exists and keeps its own worker count.
@@ -77,7 +77,7 @@ class TierTests(unittest.TestCase):
             with self.subTest(name=name):
                 selection = affected(name)
                 self.assertEqual([suite.name for suite in selection.suites],
-                                 ["affected", "calcs-config", "item-display", "controls"])
+                                 ["affected", "controls"])
                 grep = main_grep(selection)
                 for stem in ("visual", "overview-ux", "layout-workflow", "config-guidance"):
                     self.assertIn(re.escape(f"{stem}.spec.ts"), grep)
@@ -101,12 +101,12 @@ class TierTests(unittest.TestCase):
     def test_changed_specs_fixtures_and_isolated_configs(self):
         self.assertIn(re.escape("tree-heatmap.spec.ts"), main_grep(affected("web/e2e/tree-heatmap.spec.ts")))
         self.assertEqual(affected("web/e2e/removed.spec.ts").suites, ())
-        selection = affected("web/e2e/fixtures/controls.tsx")
+        selection = affected("web/e2e/fixtures/ranges.tsx")
         self.assertEqual([suite.name for suite in selection.suites], ["affected", "controls"])
         self.assertEqual(main_grep(selection), "@smoke")
-        # A component that an isolated fixture mounts also runs that config.
-        self.assertEqual([suite.name for suite in affected("web/src/components/calcs/CalcsPanel.tsx").suites],
-                         ["affected", "calcs-config"])
+        # A component that the isolated fixture mounts also runs that config.
+        self.assertEqual([suite.name for suite in affected("web/src/components/affixes/CraftingAffixEditor.tsx").suites],
+                         ["affected", "controls"])
         # A repository file a spec reads selects that spec.
         inputs = e2e.spec_inputs(E2E)
         name, readers = next(iter(sorted(inputs.items())))

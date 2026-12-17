@@ -10,7 +10,7 @@ const traces = !!process.env.CI || process.env.POBR_E2E_TRACE === '1';
 
 export default defineConfig({
   testDir: 'e2e',
-  testIgnore: ['calcs-config.spec.ts', 'item-display.spec.ts', 'global-display.spec.ts'], // Isolated fixtures have their own server/config.
+  testIgnore: [], // Isolated real-WASM checks (ranges.check.ts) use non-.spec.ts names under controls.config.ts.
   grepInvert: all ? undefined : /@quarantine|@extended/,
   timeout: 120_000,
   // Tests of one file spread across workers, so a long spec no longer bounds the run. Every test starts from a fresh

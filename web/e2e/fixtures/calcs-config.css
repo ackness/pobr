@@ -1,9 +1,0 @@
-@import "../../src/styles/global.css";
-@import "../../src/app/styles.css";
-@import "../../src/app/feature-layout.css";
-@import "../../src/app/pages.css";
-@import "../../src/app/pages-calcs.css";
-@import "../../src/app/pages-config.css";
-@import "../../src/app/display-modes.css";
-.shell-root { min-height: 100dvh; height: auto; overflow: visible; }
-.fixture-nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; }
