@@ -58,16 +58,16 @@ test('upstream failures, redirects, invalid content and size limits are bounded 
   t.after(() => mf.dispose());
   for (const [factory, status, error] of [
     [() => new Response('missing', { status: 404 }), 404, 'not_found'],
-    [() => new Response('private', { status: 403 }), 502, 'unavailable'],
-    [() => new Response('limited', { status: 429 }), 502, 'unavailable'],
-    [() => new Response(null, { status: 302, headers: { location: 'https://evil.test' } }), 502, 'upstream'],
-    [() => new Response('<html>error</html>'), 502, 'invalid_response'],
-    [() => new Response(''), 502, 'invalid_response'],
-    [() => new Response('a'.repeat(1024 * 1024 + 1)), 502, 'too_large'],
+    [() => new Response('private', { status: 403 }), 424, 'unavailable'],
+    [() => new Response('limited', { status: 429 }), 424, 'unavailable'],
+    [() => new Response(null, { status: 302, headers: { location: 'https://evil.test' } }), 424, 'upstream'],
+    [() => new Response('<html>error</html>'), 424, 'invalid_response'],
+    [() => new Response(''), 424, 'invalid_response'],
+    [() => new Response('a'.repeat(1024 * 1024 + 1)), 424, 'too_large'],
     [() => new Response(new ReadableStream({ start(controller) {
       controller.enqueue(new TextEncoder().encode('a'.repeat(1024 * 1024)));
       controller.enqueue(new Uint8Array([97])); controller.close();
-    } })), 502, 'too_large'],
+    } })), 424, 'too_large'],
   ]) {
     responseFactory = factory;
     const before = calls;

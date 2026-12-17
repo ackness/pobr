@@ -47,7 +47,7 @@ for (const redirects of [false, true]) {
       body: JSON.stringify({ url }),
     });
     const body = await response.json();
-    assert.equal(response.status, redirects ? 502 : 200, JSON.stringify(body));
+    assert.equal(response.status, redirects ? 424 : 200, JSON.stringify(body));
     assert.equal(response.headers.get('cache-control'), 'no-store');
     if (redirects) {
       assert.match(body.error, /HTTP 302/);
@@ -263,5 +263,111 @@ test('Worker guards non-array socketedItems, trade fetch results and malformed r
   const badReqsBody = await badReqs.json();
   assert.equal(badReqsBody.listings.length, 2);
   assert.equal('socketedItems' in badReqsBody.listings[0].item, false);
+});
+
+test('Worker avoids 502 on upstream errors and separates WeGame backend failures from missing shares', async t => {
+  let wegameResponses;
+  let tradeStatus = 500;
+  const mf = new Miniflare({
+    modules: true, cf: false, compatibilityDate: '2026-07-30',
+    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
+    outboundService: async request => {
+      const target = new URL(request.url);
+      if (target.origin === 'https://www.wegame.com.cn') {
+        const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
+        return Response.json(wegameResponses[method]);
+      }
+      return new Response('upstream error', { status: tradeStatus });
+    },
+  });
+  t.after(() => mf.dispose());
+
+  const postWeGame = () => mf.dispatchFetch('https://pobr.test/api/import/wegame', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: JSON.stringify({ url }),
+  });
+
+  // Live failure mode: GetRoleInfo succeeds, equipment/talent/jewels/skills fail with 8000014.
+  wegameResponses = {
+    GetRoleInfo: { result: { error_code: 0 }, ...payloads.GetRoleInfo },
+    GetEquipments: { result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' }, equipments: null },
+    GetTalentTree: { result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' }, talent_tree: null },
+    GetJewels: { result: { error_code: 8000014, error_message: 'RequestFail' }, jewel_data: '' },
+    GetSkills: { result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' }, skills: null },
+  };
+  const rpcError = await postWeGame();
+  assert.equal(rpcError.status, 424);
+  assert.equal((await rpcError.json()).error_code, 'upstream');
+
+  // After GetRoleInfo succeeds, a backend status[500] on GetJewels is also an upstream failure.
+  wegameResponses = {
+    GetRoleInfo: { result: { error_code: 0 }, ...payloads.GetRoleInfo },
+    GetEquipments: { result: { error_code: 0 }, ...payloads.GetEquipments },
+    GetTalentTree: { result: { error_code: 0 }, ...payloads.GetTalentTree },
+    GetJewels: { result: { error_code: 8000114, error_message: 'backend server status failed, status[500]' } },
+    GetSkills: { result: { error_code: 0 }, ...payloads.GetSkills },
+  };
+  const backend500 = await postWeGame();
+  assert.equal(backend500.status, 424);
+  assert.equal((await backend500.json()).error_code, 'upstream');
+
+  // Invalid/expired share: GetRoleInfo rejects the share even if sibling endpoints also return 8000014.
+  wegameResponses = {
+    GetRoleInfo: { result: { error_code: 8000002, error_message: 'ResultFail' }, role: null },
+    GetEquipments: { result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' }, equipments: null },
+    GetTalentTree: { result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' }, talent_tree: null },
+    GetJewels: { result: { error_code: 8000114, error_message: 'backend server status failed, status[500]' } },
+    GetSkills: { result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' }, skills: null },
+  };
+  const missing = await postWeGame();
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error_code, 'not_found');
+
+  // GetRoleInfo itself failing with 8000014 (even without message) is upstream, whereas
+  // GetRoleInfo 8000114 status[500] (e.g. bad cipher block on an invalid share key) is not_found.
+  const allOk = Object.fromEntries(Object.entries(payloads).map(([k, v]) => [k, { result: { error_code: 0 }, ...v }]));
+  wegameResponses = { ...allOk, GetRoleInfo: { result: { error_code: 8000014 } } };
+  const roleRpc = await postWeGame();
+  assert.equal(roleRpc.status, 424);
+  assert.equal((await roleRpc.json()).error_code, 'upstream');
+
+  wegameResponses = { ...allOk, GetRoleInfo: { result: { error_code: 8000114, error_message: 'backend server status failed, status[500]' } } };
+  const roleCipher = await postWeGame();
+  assert.equal(roleCipher.status, 404);
+  assert.equal((await roleCipher.json()).error_code, 'not_found');
+
+  // Message-only upstream marker (non-8000014 code) and non-5xx 8000114 after role load.
+  wegameResponses = { ...allOk, GetSkills: { result: { error_code: 999, error_message: 'WG_COMM_ERR_TIMEOUT' } } };
+  const msgOnly = await postWeGame();
+  assert.equal(msgOnly.status, 424);
+  assert.equal((await msgOnly.json()).error_code, 'upstream');
+
+  wegameResponses = { ...allOk, GetJewels: { result: { error_code: 8000114, error_message: 'backend server status failed, status[404]' } } };
+  const jewel404 = await postWeGame();
+  assert.equal(jewel404.status, 404);
+  assert.equal((await jewel404.json()).error_code, 'not_found');
+
+  // Malformed/non-WeGame HTTP 200 JSON payloads fail as invalid_response (424), never TypeError or 404.
+  for (const malformed of [null, {}, { result: {} }]) {
+    wegameResponses = { ...allOk, GetRoleInfo: malformed };
+    const bad = await postWeGame();
+    assert.equal(bad.status, 424);
+    const badBody = await bad.json();
+    assert.equal(badBody.error_code, 'invalid_response');
+    assert.doesNotMatch(badBody.error, /TypeError/);
+  }
+
+  // Trade upstream 5xx responses use 424 so custom-domain proxies preserve the JSON error body.
+  const leagues = await mf.dispatchFetch('https://pobr.test/api/trade/leagues?realm=intl');
+  assert.equal(leagues.status, 424);
+  assert.match((await leagues.json()).error, /unavailable/i);
+
+  tradeStatus = 503;
+  const search = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: JSON.stringify({ realm: 'intl', league: 'Standard', category: 'accessory.ring' }),
+  });
+  assert.equal(search.status, 424);
+  assert.match((await search.json()).error, /HTTP 503/);
 });
 
