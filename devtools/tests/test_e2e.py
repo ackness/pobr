@@ -84,7 +84,7 @@ class TierTests(unittest.TestCase):
             with self.subTest(name=name):
                 selection = affected(name)
                 self.assertEqual([suite.name for suite in selection.suites],
-                                 ["affected", "controls"])
+                                 ["browser", "affected", "controls"])
                 grep = main_grep(selection)
                 for stem in ("visual", "overview-ux", "layout-workflow", "config-guidance"):
                     self.assertIn(re.escape(f"{stem}.spec.ts"), grep)

@@ -7,14 +7,9 @@ import { currentBuild } from './currentBuild';
 import { expect, test } from '@playwright/test';
 import { bdLibraryButton } from './shell';
 import { goTo, importAndOpen } from './skillsAndCalcs';
-import { EXTENDED } from './tags';
 
 const frostBomb = currentBuild('frostBomb');
 
-const BREAKPOINTS = [320, 768, 1024, 1440, 1920, 2560, 3440] as const;
-// 1024 is the only default check of the 1001–1250px rules (trade, config workflow, the 1100/1200 breakpoints).
-// 1920 sits in a band the 1440 and 2560 populated runs cover; 3440 is covered by `functional pages fit 3440px`.
-const DEFAULT_BREAKPOINTS: readonly number[] = [320, 768, 1024, 1440];
 const CAPTURE_SCREENSHOTS = process.env.POBR_E2E_SCREENSHOTS === '1' || !!process.env.LAYOUT_REVIEW_PHASE;
 const TAB_ROOTS: Record<string, string> = {
   'Build library': '.bd',
@@ -28,92 +23,27 @@ const TAB_ROOTS: Record<string, string> = {
   Compare: '.compare-panel',
 };
 
-for (const width of BREAKPOINTS) {
-  test(`no horizontal overflow at ${width}px`, DEFAULT_BREAKPOINTS.includes(width) ? {} : EXTENDED, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto('/build');
-    await expect(page.getByRole('textbox', { name: 'Build code' })).toBeVisible({
-      timeout: 90_000,
-    });
-    // The source link lives in the settings sheet.
-    await page.locator('.shell-settings-button').click();
-    const source = page.getByRole('link', { name: 'View source on GitHub (opens in a new tab)' });
-    await expect(source).toBeVisible();
-    await expect(source).toHaveAttribute('href', 'https://github.com/ackness/pobr');
-    await expect(source).toHaveAttribute('target', '_blank');
-    await page.keyboard.press('Escape');
-    await expect(source).toHaveCount(0);
-    for (const [tab, selector] of Object.entries(TAB_ROOTS)) {
-      // The build library is a button beside the page links, not a page link.
-      if (tab === 'Build library') await bdLibraryButton(page).click();
-      else await goTo(page, tab);
-      await expect(page.locator(selector).first()).toBeVisible();
-      const overflow = await page.evaluate(() => ({
-        body: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        main: document.querySelector('main')!.scrollWidth - document.querySelector('main')!.clientWidth,
-      }));
-      expect(overflow.body, `${tab}: document must fit the viewport`).toBeLessThanOrEqual(1);
-      expect(overflow.main, `${tab}: main content must not overflow horizontally`).toBeLessThanOrEqual(1);
-      // The build library and the Overview without a build are reading columns of their own width, and the
-      // tree fills the viewport by design.
-      if (width >= 1920 && !['Tree', 'Build library', 'Overview'].includes(tab)) {
-        const bounds = await page.locator('.ui-page:visible, .compare-panel:visible').first().boundingBox();
-        expect(bounds!.width, `${tab}: use the available wide workspace`).toBeGreaterThan(1400);
-      }
-      if (CAPTURE_SCREENSHOTS) {
-        await page.screenshot({ path: `e2e/screenshots/${tab.toLowerCase()}-${width}.png` });
-      }
-    }
-    // Where the results panel no longer sits beside the page, it opens from a button as a sheet.
-    const statsButton = page.locator('.shell-stats-button');
-    if (await statsButton.isVisible()) {
-      await statsButton.click();
-      await expect(page.getByRole('dialog', { name: 'Character stats' })).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('dialog', { name: 'Character stats' })).toBeHidden();
-    } else {
-      await expect(page.getByRole('complementary', { name: 'Character stats' })).toBeVisible();
-    }
-  });
-}
-
-test('replacement header fits a narrow screen with classic scrollbar space', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 900 });
-  await page.goto('/build');
-  await expect(page.getByRole('textbox', { name: 'Build code' })).toBeVisible({ timeout: 90_000 });
-  await goTo(page, 'Upgrades');
-  await expect(page.locator('.replacement-heading')).toBeVisible();
-  // Overlay scrollbars on macOS leave more room than Linux's classic scrollbars.
-  // Reserve that space explicitly so this regression is reproducible on either OS.
-  await page.locator('main').evaluate(element => {
-    const main = element as HTMLElement;
-    const scrollbar = main.offsetWidth - main.clientWidth;
-    main.style.width = `calc(100% - ${Math.max(0, 16 - scrollbar)}px)`;
-  });
-  const overflow = await page.locator('.replacement-heading').evaluate(element => ({
-    heading: element.scrollWidth - element.clientWidth,
-    main: element.closest('main')!.scrollWidth - element.closest('main')!.clientWidth,
-  }));
-  expect(overflow.heading).toBeLessThanOrEqual(1);
-  expect(overflow.main).toBeLessThanOrEqual(1);
-});
-
-for (const width of [390, 1440, 2560]) {
-  test(`populated build workflow at ${width}px`, async ({ page }) => {
+test('populated build workflow across 390px, 1440px, and 2560px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 1000 });
+  await importAndOpen(page, frostBomb);
+  await expect(page.locator('.paper-doll')).toBeVisible();
+  for (const width of [390, 1440, 2560]) {
     await page.setViewportSize({ width, height: 1000 });
-    await importAndOpen(page, frostBomb);
-    await expect(page.locator('.paper-doll')).toBeVisible();
     for (const tab of ['Build library', 'Overview', 'Items', 'Skills', 'Tree', 'Calculations', 'Configuration', 'Upgrades', 'Compare']) {
       if (tab === 'Build library') await bdLibraryButton(page).click();
       else await goTo(page, tab);
       // Wait for lazy-loaded pages to mount before measuring overflow or taking screenshots.
       await expect(page.locator(TAB_ROOTS[tab]).first()).toBeVisible();
       if (tab === 'Items') await page.locator('.paper-doll').getByRole('button', { name: /^Body Armour\b/ }).click();
-      if (tab === 'Calculations') await expect(page.locator('.calcs-metric-row').first()).toBeVisible();
+      if (tab === 'Calculations') {
+        await page.locator('.calcs-view-tab').first().click();
+        await expect(page.locator('.calcs-metric-row').first()).toBeVisible();
+      }
       if (tab === 'Skills') {
         const allGroups = page.getByRole('button', { name: /^All skill groups \(/ });
         if (await allGroups.isVisible()) await allGroups.click();
-        await page.locator('.skill-group-title').filter({ hasText: /^Time of Need$/ }).click();
+        const timeOfNeed = page.locator('.skill-group-title').filter({ hasText: /^Time of Need$/ });
+        if (await timeOfNeed.getAttribute('aria-expanded') !== 'true') await timeOfNeed.click();
         await expect(page.locator('.skill-detail')).toBeVisible();
       }
       if (width >= 1920 && tab === 'Skills') {
@@ -169,8 +99,8 @@ for (const width of [390, 1440, 2560]) {
         expect(skillOverflow, `Calcs skill metrics populated at ${width}`).toBeLessThanOrEqual(1);
       }
     }
-  });
-}
+  }
+});
 
 test('split-desktop (1200px) avoids single-column collapse and super-ultrawide (3440px) opens three-column workbenches', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 760 });

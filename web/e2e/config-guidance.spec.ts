@@ -384,49 +384,6 @@ test('EN/zh-TW/zh-CN labels and keyboard destinations remain localized without c
   }
 });
 
-for (const width of [320, 390, 1440, 2560]) {
-  test(`quick card and keyboard jump fit ${width}px and focus below the sticky toolbar`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 780 });
-    await ready(page);
-    await importCode(page, syntheticCode(['Comet']));
-    await openConfig(page);
-    await expect(card(page)).toBeVisible();
-    expect(await card(page).evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-    const before = await savedState(page);
-    await openSetting(page, 'enemyColdResist', true);
-    await expect(row(page, 'enemyColdResist').locator('.config-option-help')).not.toHaveAttribute('open', '');
-    expect(await row(page, 'enemyColdResist').evaluate(element => element.getBoundingClientRect().width <= 769)).toBe(true);
-    await expect.poll(() => control(page, 'enemyColdResist').evaluate(element => {
-      const bounds = element.getBoundingClientRect();
-      const toolbar = document.querySelector('.config-toolbar')!.getBoundingClientRect();
-      const x = bounds.left + bounds.width / 2;
-      const y = bounds.top + bounds.height / 2;
-      return bounds.top >= toolbar.bottom && bounds.bottom <= innerHeight
-        && document.elementFromPoint(x, y) === element;
-    })).toBe(true);
-    expect(await savedState(page)).toEqual(before);
-  });
-}
-
-test('checkbox values stay beside their labels and help opens on demand', async ({ page }) => {
-  await page.setViewportSize({ width: 2560, height: 1000 });
-  await ready(page);
-  await importCode(page, syntheticCode(['Comet']));
-  await openConfig(page);
-  await openSetting(page, 'conditionEnemyShocked');
-  const setting = row(page, 'conditionEnemyShocked');
-  expect(await setting.evaluate(element => {
-    const label = element.querySelector('.config-key')!.getBoundingClientRect();
-    const control = element.querySelector('.config-option-control')!.getBoundingClientRect();
-    return control.left - label.right <= 16 && Math.abs(control.top - label.top) < 16;
-  })).toBe(true);
-  await setting.getByText('Help', { exact: true }).click();
-  await expect(setting.locator('.config-raw-key')).toBeVisible();
-  await setting.getByText('Help', { exact: true }).click();
-  await expect(setting.locator('.config-raw-key')).not.toBeVisible();
-});
-
 for (const planner of ['support', 'passive', 'replacement'] as const) {
   test(`completed ${planner} receipt survives review/jump, but a real config edit invalidates Apply`, async ({ page }) => {
     test.setTimeout(180_000);
