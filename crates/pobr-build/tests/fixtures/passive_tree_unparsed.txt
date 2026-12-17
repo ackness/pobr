@@ -199,7 +199,6 @@ node.4367	Gain Owl Feathers 50% faster
 node.4367	[Empowered|Empowerment] effect per additional Feather expended
 node.44322	You [Recoup] 10% of damage taken by your [Shade|Shades] as Life
 node.4447	Enemies [Pinned] by you cannot deal [Critical|Critical Hits]
-node.44573	Skills lose [Combo] 20% slower
 node.44914	30% increased [Flask] Charges gained on kill from [HighAlert|High Alert] Enemies
 node.45602	Grants Skill: <underline>{Navira's Oasis}
 node.45874	Fissure Skills have +1 to [Limit]

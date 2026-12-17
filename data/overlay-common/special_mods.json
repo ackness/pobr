@@ -1971,7 +1971,7 @@
     },
     {
       "id": "affinity_unmodelled_combo_falloff_speed",
-      "pattern": "^skills lose combo (\\d+(?:\\.\\d+)?)% faster$",
+      "pattern": "^skills lose combo (\\d+(?:\\.\\d+)?)% (?:faster|slower)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
@@ -1979,7 +1979,8 @@
       "game_source": "combo_falloff_speed_+%",
       "source_note": "Unmodelled: Combo stack decay timeline is not modelled in PoBR.",
       "examples": [
-        "Skills lose Combo 20% faster"
+        "Skills lose Combo 20% faster",
+        "Skills lose Combo 20% slower"
       ]
     },
     {
