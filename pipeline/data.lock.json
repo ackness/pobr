@@ -17,11 +17,11 @@
     },
     "locale": {
       "repository": "ackness/poe2-zh-cn-stats",
-      "tag": "locale/1.0.0.5.2-2",
+      "tag": "locale/1.0.0.5.2-3",
       "asset": "pobr-locale-1.0.0.5.2.zip",
-      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/1.0.0.5.2-2/pobr-locale-1.0.0.5.2.zip",
-      "bytes": 9722283,
-      "sha256": "260c5c2f906116c8014a437adf6f5dcca71e294aa05aa6d6980110ea6e0581d7"
+      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/1.0.0.5.2-3/pobr-locale-1.0.0.5.2.zip",
+      "bytes": 9734071,
+      "sha256": "53775a655565d7f0bb903740893cc82cc44412eb3b572b3955143fe1d99b618b"
     }
   },
   "compat_seed": {
