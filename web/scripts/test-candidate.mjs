@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, preview } from 'vite';
 import { syncRelease } from './sync-data.mjs';
+import { smokeSpecFiles } from './run-playwright-smoke.mjs';
 import { sha256, verifyBuildReceipt } from './wasm-build-inputs.mjs';
 
 const web = fileURLToPath(new URL('../', import.meta.url));
@@ -58,7 +59,7 @@ await build({
 const server = await preview({ build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0 } });
 try {
   const port = server.httpServer.address().port;
-  const selection = suite === '--smoke' ? ['--grep', '@smoke'] : ['data-bump-smoke.spec.ts'];
+  const selection = suite === '--smoke' ? [...smokeSpecFiles(), '--grep', '@smoke'] : ['data-bump-smoke.spec.ts'];
   const workers = suite === '--smoke' ? 2 : 1;
   const child = spawn('pnpm', ['exec', 'playwright', 'test', ...selection, `--workers=${workers}`,
     '--reporter=line', '--output', join(run, 'test-results')], {
