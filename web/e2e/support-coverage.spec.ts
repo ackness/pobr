@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { choose, goTo, expectOriginalModifiersKeyboard, headlineDps } from './skillsAndCalcs';
 import type { GemInput, SocketGroupInput } from '../src/api/types';
+import { EXTENDED } from './tags';
 
 // Swift Affliction III still has an unmodelled conditional duration threshold.
 const swift = 'SupportSwiftAfflictionPlayerThree';
@@ -135,7 +136,7 @@ for (const [layout, viewport] of [
   ['desktop', { width: 1440, height: 1000 }],
   ['narrow', { width: 390, height: 844 }],
 ] as const) {
-  test.describe(layout, () => {
+  test.describe(layout, layout === 'narrow' ? EXTENDED : {}, () => {
     test.use({ viewport });
 
     test('equipped Swift Affliction III limit stays visible and deterministic, then disappears on support removal', async ({ page }) => {

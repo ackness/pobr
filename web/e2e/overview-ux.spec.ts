@@ -3,7 +3,7 @@ import { deflateSync } from 'node:zlib';
 import { importBuild } from './skillsAndCalcs';
 import { copyCurrentStage, go, idle, openStage } from './configPage';
 import { STORAGE } from '../src/lib/sessionStorage';
-import { SMOKE } from './tags';
+import { EXTENDED, SMOKE } from './tags';
 
 const code = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
 <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
@@ -13,7 +13,7 @@ const code = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch" m
 </SkillSet></Skills><Items/><Config/></PathOfBuilding2>`).toString('base64url');
 
 for (const width of [390, 1440, 2560]) {
-  test(`Overview keeps its layout and calculated-skill selection clear at ${width}px`, async ({ page }) => {
+  test(`Overview keeps its layout and calculated-skill selection clear at ${width}px`, width === 2560 ? EXTENDED : {}, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await importBuild(page, code);
     // The damage-share list sits inside the rail inset, and its labels line up with the section rows below (the narrow layout hides the rail).
@@ -49,7 +49,7 @@ const ringBuild = deflateSync(`<PathOfBuilding2><Build level="70" className="Wit
 <ItemSet id="1"><Slot name="Ring 1" itemId="1"/><Slot name="Ring 2" itemId="2"/></ItemSet></Items></PathOfBuilding2>`).toString('base64url');
 
 for (const width of [390, 1440]) {
-  test(`open the exact equipped ring from Overview and return to its contribution at ${width}px`, async ({ page }) => {
+  test(`open the exact equipped ring from Overview and return to its contribution at ${width}px`, width === 390 ? EXTENDED : {}, async ({ page }) => {
     await page.setViewportSize({ width, height: 650 });
     await importBuild(page, ringBuild);
     await go(page, 'Items');

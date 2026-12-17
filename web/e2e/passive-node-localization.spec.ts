@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { messages } from '../src/lib/i18n';
+import { EXTENDED } from './tags';
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
@@ -25,7 +26,7 @@ async function openChineseTree(page: Page) {
 }
 
 for (const width of [1440, 390]) {
-  test(`Chinese tree search locates and revisits a match without spending points at ${width}px`, async ({ page }) => {
+  test(`Chinese tree search locates and revisits a match without spending points at ${width}px`, width === 390 ? EXTENDED : {}, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.route('**/*', route => route.request().resourceType() === 'image' ? route.abort() : route.continue());
