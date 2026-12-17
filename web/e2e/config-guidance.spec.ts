@@ -1,10 +1,12 @@
 import { buildAction } from './shell';
 import { t } from '../src/lib/i18n';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { currentBuild } from './currentBuild';
+import { dataFile } from './gameData';
 import { deflateSync, inflateSync } from 'node:zlib';
-import type { ConfigInputValue } from '../src/api/types';
-import { choose, configGroupNames, control, currentStageName, go, hitDps, idle, importCode, nativeSelect, noMotion, openConfigGroup, openStage, row, savedState, setLanguage, shareCode } from './configPage';
+import type { ConfigInputValue, PassiveNode } from '../src/api/types';
+import { choose, configGroupNames, control, currentStageName, go, hitDps, idle, importCode, nativeSelect, noMotion, openConfigGroup, openSetting as openSearchedSetting, openStage, row, savedState, setLanguage, shareCode } from './configPage';
 import { SMOKE } from './tags';
 
 test.use(noMotion);
@@ -30,26 +32,37 @@ const hitSettings: Record<string, string> = {
   Lightning: 'enemyLightningResist', Chaos: 'enemyChaosResist',
 };
 
+// Lazy so importing this spec during @smoke collection does not parse passive_tree.json.
+let cachedWitchRoot: number | undefined;
+function witchRoot() {
+  if (cachedWitchRoot === undefined) {
+    const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+    const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
+    cachedWitchRoot = nodes.find(node => node.id === catalog.class_starts.witch)!.skill;
+  }
+  return cachedWitchRoot;
+}
+
 // Synthetic PoB XML is fixture input, not a backend substitute. Decoding, data,
 // compatibility, candidate previews and every recalculation use the real WASM.
 function syntheticCode(skills: string[] = ['Fireball', 'Spark'], config: Record<string, ConfigInputValue> = {
   conditionEnemyShocked: false, conditionShockEffect: 20,
-}) {
+}, extra: { className?: string; nodes?: string; ringMods?: string } = {}) {
   const inputs = Object.entries(config).map(([key, value]) => {
     const type = typeof value === 'boolean' ? 'boolean' : typeof value === 'number' ? 'number' : 'string';
     const escaped = String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
     return `<Input name="${key}" ${type}="${escaped}"/>`;
   }).join('');
   return deflateSync(`<PathOfBuilding2>
-    <Build level="85" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
+    <Build level="85" className="${extra.className ?? 'Sorceress'}" ascendClassName="None" mainSocketGroup="1"/>
+    <Tree activeSpec="1"><Spec nodes="${extra.nodes ?? ''}" treeVersion="1_0"/></Tree>
     <Skills activeSkillSet="1"><SkillSet id="1">${skills.map(name => `<Skill enabled="true"><Gem skillId="${name}Player" gemId="Metadata/Items/Gems/SkillGem${name}" level="16" quality="0" enabled="true"/></Skill>`).join('')}</SkillSet></Skills>
     <Items activeItemSet="1"><Item id="1">Rarity: RARE
 Synthetic Guidance Ring
 Sapphire Ring
 Implicits: 0
 40% increased Fire Damage
-+80 to maximum Life</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
++80 to maximum Life${extra.ringMods ? `\n${extra.ringMods}` : ''}</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
     <Config>${inputs}</Config>
   </PathOfBuilding2>`).toString('base64url');
 }
@@ -414,13 +427,18 @@ test('checkbox values stay beside their labels and help opens on demand', async 
   await expect(setting.locator('.config-raw-key')).not.toBeVisible();
 });
 
-for (const planner of ['support', 'replacement'] as const) {
+for (const planner of ['support', 'passive', 'replacement'] as const) {
   test(`completed ${planner} receipt survives review/jump, but a real config edit invalidates Apply`, async ({ page }) => {
     test.setTimeout(180_000);
     await ready(page);
-    await importCode(page, syntheticCode(['Fireball']));
+    await importCode(page, syntheticCode(['Fireball'], undefined,
+      planner === 'passive' ? { className: 'Witch', nodes: String(witchRoot()) } : undefined));
+    const plannerPage = planner === 'support' ? 'Skills' : planner === 'passive' ? 'Tree' : 'Upgrades';
+    const plannerResults = planner === 'support' ? '.support-results'
+      : planner === 'passive' ? '.tree-planner-body > .tree-planner-results' : '.replacement-content';
     let receipt: number[][];
     let supportIds: (string | null)[] = [];
+    let passiveReceipt = '';
     if (planner === 'support') {
       await go(page, 'Skills');
       const group = page.locator('.skill-group').first();
@@ -441,6 +459,21 @@ for (const planner of ['support', 'replacement'] as const) {
       receipt = await receiptNumbers(page, '.support-plan-metrics');
       supportIds = await page.locator('.support-plan-gems [data-skill-id]').evaluateAll(elements =>
         elements.map(element => element.getAttribute('data-skill-id')));
+    } else if (planner === 'passive') {
+      await go(page, 'Tree');
+      const planToggle = page.getByRole('button', { name: 'Plan passive upgrades', exact: true });
+      if (await planToggle.getAttribute('aria-expanded') === 'false') await planToggle.click();
+      await page.getByRole('combobox', { name: 'Objective', exact: true }).click();
+      await page.getByRole('option', { name: 'Max Life', exact: true }).click();
+      await page.getByRole('spinbutton', { name: 'Point budget', exact: true }).fill('3');
+      await page.getByRole('combobox', { name: 'Route planner: new travel attributes', exact: true }).click();
+      await page.getByRole('option', { name: 'Strength', exact: true }).click();
+      await page.getByRole('button', { name: 'Find upgrade routes', exact: true }).click();
+      await expect(page.locator(plannerResults).locator(':scope > li').first()).toBeVisible({ timeout: 90_000 });
+      await expect(page.getByRole('button', { name: 'Find upgrade routes', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Apply plan', exact: true }).first()).toBeEnabled();
+      passiveReceipt = await page.locator(plannerResults).innerText();
+      receipt = [];
     } else {
       await go(page, 'Upgrades');
       await page.getByRole('button', { name: 'Combined DPS', exact: true }).click();
@@ -465,12 +498,15 @@ for (const planner of ['support', 'replacement'] as const) {
     await control(page, 'enemyFireResist').press('Tab');
     expect(await savedState(page)).toEqual(before);
     await expect(hitDps(page)).toHaveText(baseline);
-    await go(page, planner === 'support' ? 'Skills' : 'Upgrades');
+    await go(page, plannerPage);
     if (planner === 'support') {
       await expect.poll(() => receiptNumbers(page, '.support-plan-metrics')).toEqual(receipt);
       await expect.poll(() => page.locator('.support-plan-gems [data-skill-id]').evaluateAll(elements =>
         elements.map(element => element.getAttribute('data-skill-id')))).toEqual(supportIds);
       await expect(page.locator('.support-plan').first().getByRole('button', { name: 'Apply supports', exact: true })).toBeEnabled();
+    } else if (planner === 'passive') {
+      await expect(page.locator(plannerResults)).toHaveText(passiveReceipt, { useInnerText: true });
+      await expect(page.getByRole('button', { name: 'Apply plan', exact: true }).first()).toBeEnabled();
     } else {
       await expect.poll(() => receiptNumbers(page, '.swap-gain-card .replacement-metric')).toEqual(receipt);
       await expect(page.getByRole('button', { name: /^Apply to build/ })).toBeEnabled();
@@ -480,19 +516,72 @@ for (const planner of ['support', 'replacement'] as const) {
     await control(page, 'conditionEnemyShocked').check();
     await idle(page);
     await expect.poll(async () => numeric(await hitDps(page).innerText())).toBeGreaterThan(numeric(baseline));
-    await go(page, planner === 'support' ? 'Skills' : 'Upgrades');
-    await expect(page.locator(planner === 'support' ? '.support-results' : '.replacement-content')).toHaveCount(0);
+    await go(page, plannerPage);
+    await expect(page.locator(plannerResults)).toHaveCount(0);
     const plannerApply = planner === 'support'
       ? page.locator('.gem-optimizer').getByRole('button', { name: 'Apply supports', exact: true })
-      : page.getByRole('button', { name: /^Apply to build/ });
+      : planner === 'passive'
+        ? page.getByRole('button', { name: 'Apply plan', exact: true })
+        : page.getByRole('button', { name: /^Apply to build/ });
     await expect(plannerApply).toHaveCount(0);
     // Reverting numerically does not resurrect a stale previously completed receipt.
     await openConfig(page);
     await openSetting(page, 'conditionEnemyShocked');
     await reset(page, 'conditionEnemyShocked');
     await expect(hitDps(page)).toHaveText(baseline);
-    await go(page, planner === 'support' ? 'Skills' : 'Upgrades');
-    await expect(page.locator(planner === 'support' ? '.support-results' : '.replacement-content')).toHaveCount(0);
+    await go(page, plannerPage);
+    await expect(page.locator(plannerResults)).toHaveCount(0);
     expect(await savedState(page)).toEqual(before);
   });
 }
+
+test('count-only config edit and reset invalidate planner receipts while untouched raw blur retains them', async ({ page }) => {
+  await ready(page);
+  await importCode(page, syntheticCode(['Fireball'], {
+    usePowerCharges: true, overridePowerCharges: '1',
+  }, { ringMods: '8% increased Damage per Power Charge' }));
+  const original = await savedState(page);
+  const baseline = await hitDps(page).innerText();
+  const runReplacement = async () => {
+    await go(page, 'Upgrades');
+    await page.getByRole('button', { name: 'Combined DPS', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Complete item text', exact: true })
+      .fill('Rarity: RARE\nSynthetic Count Replacement\nSapphire Ring\nImplicits: 0\n100% increased Fire Damage\n+100 to maximum Life\n8% increased Damage per Power Charge');
+    await page.getByRole('button', { name: 'Calculate replacement', exact: true }).click();
+    await expect(page.locator('.replacement-content')).toHaveAttribute('aria-busy', 'false');
+    await expect(page.getByRole('button', { name: /^Apply to build/ }).first()).toBeEnabled();
+    await idle(page);
+  };
+  await runReplacement();
+  const receipt = await page.locator('.replacement-content').innerText();
+
+  // Focusing and tabbing past a raw string count does not mutate state or drop the receipt.
+  await openSearchedSetting(page, 'overridePowerCharges');
+  await control(page, 'overridePowerCharges').focus();
+  await control(page, 'overridePowerCharges').press('Tab');
+  expect(await savedState(page)).toEqual(original);
+  await go(page, 'Upgrades');
+  await expect(page.locator('.replacement-content')).toHaveText(receipt, { useInnerText: true });
+  await expect(page.getByRole('button', { name: /^Apply to build/ }).first()).toBeEnabled();
+
+  // Editing only the numeric count invalidates the completed receipt.
+  await openSearchedSetting(page, 'overridePowerCharges');
+  await control(page, 'overridePowerCharges').fill('2');
+  await control(page, 'overridePowerCharges').press('Enter');
+  await expect.poll(async () => (await configInputs(page)).overridePowerCharges).toBe(2);
+  await idle(page);
+  await expect.poll(async () => numeric(await hitDps(page).innerText())).toBeGreaterThan(numeric(baseline));
+  await go(page, 'Upgrades');
+  await expect(page.locator('.replacement-content')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Apply to build/ })).toHaveCount(0);
+
+  // Re-running then resetting the count back to imported raw '1' invalidates again.
+  await runReplacement();
+  await openSearchedSetting(page, 'overridePowerCharges');
+  await reset(page, 'overridePowerCharges');
+  expect(await savedState(page)).toEqual(original);
+  await expect(hitDps(page)).toHaveText(baseline);
+  await go(page, 'Upgrades');
+  await expect(page.locator('.replacement-content')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Apply to build/ })).toHaveCount(0);
+});
