@@ -1,4 +1,4 @@
-import { charmSlotCap, DOLL_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
+import { charmSlotCap, DOLL_SLOTS, squireSlotsFor, utilitySlotsFor } from '../../lib/equipmentSlots';
 import { allEquippedItems } from '../../lib/weaponSets';
 import { normalizedSearchFields } from '../../lib/searchMatch';
 import { useEntryTranslations, useSearchAliases } from '../../hooks/useSearchAliases';
@@ -36,7 +36,8 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   // Null follows slot inspection; any catalogue interaction pins the filter.
   const [slot, setSlot] = useState<string | null>(null);
   const cap = charmSlotCap(session.calc?.stats);
-  const slots = useMemo(() => [...DOLL_SLOTS, ...utilitySlotsFor(cap, session.flasks), 'Jewel@catalogue'], [cap, session.flasks]);
+  const squireSlots = useMemo(() => squireSlotsFor(session.allocatedNodes, session.socketGroups, session.squireItems ?? []), [session.allocatedNodes, session.socketGroups, session.squireItems]);
+  const slots = useMemo(() => [...DOLL_SLOTS, ...squireSlots, ...utilitySlotsFor(cap, session.flasks), 'Jewel@catalogue'], [cap, squireSlots, session.flasks]);
   const currentSlot = slot ?? (selectedSlot && slots.includes(selectedSlot) ? selectedSlot : '');
   const [picked, setPicked] = useState<number | string | null>(null);
   const [installed, setInstalled] = useState<{ entry: CatalogUnique; scope: BuildSession['calculationScope']; revision: number }>();
@@ -55,13 +56,14 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   const data = useMemo(() => {
     if (!source) return null;
     const texts = [...allEquippedItems(session),
+      ...(session.squireItems ?? []),
       ...(session.flasks ?? []), ...(session.limbs ?? []), ...(session.jewels ?? []),
       ...(session.library?.items ?? [])].map(item => item.text);
     const entries = [...importedUniques(texts, source.game, jewelsOnly), ...source.entries];
     // Saving a copy must not replace the preview catalog and invalidate an
     // already calculated comparison. Only the list of search results changes.
     return { entries, catalog: source.catalog };
-  }, [source, jewelsOnly, session.items, session.weaponSwap, session.flasks, session.limbs, session.jewels, session.library?.items]);
+  }, [source, jewelsOnly, session.items, session.squireItems, session.weaponSwap, session.flasks, session.limbs, session.jewels, session.library?.items]);
   const baseNames = useMemo(() => [...new Set(data?.entries.flatMap(entry => entry.bases.map(base => base.name)) ?? [])], [data]);
   const baseIndex = useMemo(() => new Map(baseNames.map((name, index) => [name, index])), [baseNames]);
   const baseRequests = useMemo(() => baseNames.map(name => ({ kind: 'base' as const, name })), [baseNames]);

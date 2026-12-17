@@ -231,51 +231,113 @@ impl Env {
         if self.player.mod_db.tracks_reads() {
             actor.mod_db.track_reads();
         }
+        let infused_strength = if infusion.strength_added {
+            super::round(infusion.player_strength)
+        } else if infusion.half_strength_added {
+            super::round(infusion.player_strength * 0.5)
+        } else {
+            0.0
+        };
+        let mut hand_sources = Vec::new();
         if origin.skill.uses_weapon() {
-            if let Some(weapon) = origin.copied_weapon {
-                actor.base.hit_min = weapon.hit_min;
-                actor.base.hit_max = weapon.hit_max;
-                actor.base.action_rate = weapon.attack_rate.unwrap_or(0.0);
-            }
-            // MonsterVarieties.DamageMultiplier applies to added attack damage
-            // as well as the monster's base damage. Picked beasts/spectres and
-            // copied weapons keep their own damage bases.
-            if !origin.picked_monster && origin.copied_weapon.is_none() && def.damage != 1.0 {
+            if origin.incompatible_weapon {
+                actor.base.hit_min = 0.0;
+                actor.base.hit_max = 0.0;
+                actor.base.action_rate = 0.0;
+            } else if !origin.hand_weapons.is_empty() {
+                actor.base.hit_min = 0.0;
+                actor.base.hit_max = 0.0;
+                actor.base.action_rate = 0.0;
+                let mut hands = origin.hand_weapons;
+                if let Some(multiplier) = origin.skill.damage_multiplier {
+                    for hand in &mut hands {
+                        hand.weapon.hit_min *= multiplier;
+                        hand.weapon.hit_max *= multiplier;
+                    }
+                    actor.mod_db.add_mod(crate::Modifier::number(
+                        "AddedDamage",
+                        pobr_data::modifier::ModType::More,
+                        (multiplier - 1.0) * 100.0,
+                    ));
+                }
+                for hand in &hands {
+                    let off_hand = hand.label == crate::HandTag::OffHand;
+                    let slot = if off_hand {
+                        "squire_weapon2"
+                    } else {
+                        "squire_weapon1"
+                    };
+                    let origin =
+                        pobr_data::source::ModifierSource::new(pobr_data::source::SourceId::new(
+                            pobr_data::source::SourceKind::Item,
+                            format!("{slot}.base"),
+                        ))
+                        .with_slot(slot)
+                        .with_raw_text(format!("weapon base crit {}%", hand.weapon.crit_chance));
+                    actor.mod_db.add_mod(
+                        crate::Modifier::number(
+                            "SkillBaseCritChance",
+                            pobr_data::modifier::ModType::Base,
+                            hand.weapon.crit_chance,
+                        )
+                        .with_tag(crate::ModTag::condition("OffHandAttack", !off_hand))
+                        .with_origin(origin.clone()),
+                    );
+                    if hand.weapon.flags.intersects(ModFlags::WEAPON) {
+                        actor.mod_db.add_mod(
+                            crate::Modifier::flag("UsesWeaponBaseCritChance")
+                                .with_tag(crate::ModTag::condition("OffHandAttack", !off_hand))
+                                .with_origin(origin),
+                        );
+                    }
+                }
+                hand_sources = hands;
+            } else {
+                if let Some(weapon) = origin.copied_weapon {
+                    actor.base.hit_min = weapon.hit_min;
+                    actor.base.hit_max = weapon.hit_max;
+                    actor.base.action_rate = weapon.attack_rate.unwrap_or(0.0);
+                }
+                // MonsterVarieties.DamageMultiplier applies to added attack damage
+                // as well as the monster's base damage. Picked beasts/spectres and
+                // copied weapons keep their own damage bases.
+                if !origin.picked_monster && origin.copied_weapon.is_none() && def.damage != 1.0 {
+                    actor.mod_db.add_mod(
+                        crate::Modifier::number(
+                            "AddedDamage",
+                            ModType::More,
+                            (def.damage - 1.0) * 100.0,
+                        )
+                        .with_flags(ModFlags::ATTACK),
+                    );
+                }
+                // An attack's damage_multiplier scales its weapon and added damage.
+                if let Some(multiplier) = origin.skill.damage_multiplier {
+                    actor.base.hit_min *= multiplier;
+                    actor.base.hit_max *= multiplier;
+                    actor.mod_db.add_mod(crate::Modifier::number(
+                        "AddedDamage",
+                        pobr_data::modifier::ModType::More,
+                        (multiplier - 1.0) * 100.0,
+                    ));
+                }
+                // A monster's attack crits at its weapon's chance.
                 actor.mod_db.add_mod(
                     crate::Modifier::number(
-                        "AddedDamage",
-                        ModType::More,
-                        (def.damage - 1.0) * 100.0,
+                        "CriticalStrikeChance",
+                        pobr_data::modifier::ModType::Base,
+                        origin
+                            .copied_weapon
+                            .map_or(ctx.base.weapon.crit_chance, |weapon| weapon.crit_chance),
                     )
-                    .with_flags(ModFlags::ATTACK),
+                    .with_origin(pobr_data::source::ModifierSource::new(
+                        pobr_data::source::SourceId::new(
+                            pobr_data::source::SourceKind::GameConstant,
+                            format!("minion.{}.crit_chance", def.id),
+                        ),
+                    )),
                 );
             }
-            // An attack's damage_multiplier scales its weapon and added damage.
-            if let Some(multiplier) = origin.skill.damage_multiplier {
-                actor.base.hit_min *= multiplier;
-                actor.base.hit_max *= multiplier;
-                actor.mod_db.add_mod(crate::Modifier::number(
-                    "AddedDamage",
-                    pobr_data::modifier::ModType::More,
-                    (multiplier - 1.0) * 100.0,
-                ));
-            }
-            // A monster's attack crits at its weapon's chance.
-            actor.mod_db.add_mod(
-                crate::Modifier::number(
-                    "CriticalStrikeChance",
-                    pobr_data::modifier::ModType::Base,
-                    origin
-                        .copied_weapon
-                        .map_or(ctx.base.weapon.crit_chance, |weapon| weapon.crit_chance),
-                )
-                .with_origin(pobr_data::source::ModifierSource::new(
-                    pobr_data::source::SourceId::new(
-                        pobr_data::source::SourceKind::GameConstant,
-                        format!("minion.{}.crit_chance", def.id),
-                    ),
-                )),
-            );
         } else {
             // A spell deals its own damage (added as the skill's stats) and
             // is cast once per cast time.
@@ -300,12 +362,18 @@ impl Env {
         actor.is_companion = origin.is_companion;
         actor.is_reviving = origin.is_reviving;
         actor.is_undamageable = origin.is_undamageable;
-        actor.minion = Some(MinionIdentity {
+        actor.minion = Some(Box::new(MinionIdentity {
             summoner: origin.summoner,
             minion_id: def.id.clone(),
             summoned_by: origin.summoned_by,
             skill: origin.skill,
-        });
+            hand_sources,
+            has_own_attributes: origin.has_own_attributes,
+            infused_strength,
+            is_dual_wielding: origin.is_dual_wielding,
+            using_shield: origin.using_shield,
+            weapon_type_conditions: origin.weapon_type_conditions,
+        }));
         self.minions.push(actor);
         self
     }

@@ -365,9 +365,19 @@ fn merge_buff(dest: &mut Vec<Modifier>, src: Vec<Modifier>) {
             && let Some(existing) = dest.iter_mut().find(|m| same_params(m, &incoming))
         {
             if let (Some(old), Some(new)) = (existing.value.as_number(), incoming.value.as_number())
-                && new > old
             {
-                *existing = incoming;
+                let prefer_more_negative = existing.name.as_str() == "DamageTaken"
+                    && existing.mod_type == ModType::More
+                    && old < 0.0
+                    && new < 0.0;
+                let incoming_wins = if prefer_more_negative {
+                    new < old
+                } else {
+                    new > old
+                };
+                if incoming_wins {
+                    *existing = incoming;
+                }
             }
             continue;
         }
@@ -398,18 +408,23 @@ fn banner_resistance_mods(
     let mut mods = Vec::new();
     for (name, effect) in banners {
         let source = format!("aura.{name}");
-        for grant in player.named("BannerElementalResistance") {
-            if grant.mod_type != ModType::Base || !grant.matches(cfg) {
-                continue;
+        for (input_name, output_name) in [
+            ("BannerElementalResistance", "ElementalResist"),
+            ("BannerLifeRegenPercent", "LifeRegenPercent"),
+        ] {
+            for grant in player.named(input_name) {
+                if grant.mod_type != ModType::Base || !grant.matches(cfg) {
+                    continue;
+                }
+                let Some(value) = grant.effective_number(cfg) else {
+                    continue;
+                };
+                let mut granted = grant.clone();
+                granted.name = output_name.into();
+                granted.value = ModValue::Number(value);
+                granted.tags.clear();
+                mods.push(scale_buff_mod(rules, &granted, effect, &source));
             }
-            let Some(value) = grant.effective_number(cfg) else {
-                continue;
-            };
-            let mut resistance = grant.clone();
-            resistance.name = "ElementalResist".into();
-            resistance.value = ModValue::Number(value);
-            resistance.tags.clear();
-            mods.push(scale_buff_mod(rules, &resistance, effect, &source));
         }
     }
     mods
@@ -611,6 +626,137 @@ pub(crate) fn auras_on_minion(
         ))
         .collect();
     (mods, conditions)
+}
+
+/// Player-owned Link skills targeting a damageable minion (e.g. Holyflame Link:
+/// adds flat Fire attack damage plus a share of the player's finalized maximum
+/// Life, and reduces the minion's damage taken). Undamageable and hidden
+/// minions cannot be linked.
+pub(crate) fn link_buffs_on_minion(
+    env: &Env,
+    minion: &super::Actor,
+    minion_cfg: &crate::CalcConfig,
+) -> (Vec<Modifier>, Vec<String>) {
+    if !env.cfg.mode_buffs
+        || minion.is_undamageable
+        || minion.mod_db.flag(minion_cfg, "HiddenMonster")
+    {
+        return (Vec::new(), Vec::new());
+    }
+    let player = &env.player.mod_db;
+    let effect = ["BuffEffect"];
+    let received = ["BuffEffectOnSelf"];
+    let minion_inc = minion
+        .mod_db
+        .sum_by_name(ModType::Inc, minion_cfg, &received);
+    let minion_more = minion.mod_db.more_by_name(minion_cfg, &received);
+    let mut buffs: BTreeMap<String, Vec<Modifier>> = BTreeMap::new();
+    let mut conditions = Vec::new();
+
+    for spec in env
+        .buff_skills
+        .iter()
+        .filter(|spec| spec.kind == BuffKind::Link)
+    {
+        let buff_cfg = env
+            .cfg
+            .clone()
+            .with_skill_types(spec.skill_types.clone())
+            .with_keyword_flags(crate::calc::skill_flags::skill_keyword_flags(
+                &spec.skill_types,
+                &env.cfg.skill_type_table,
+            ));
+        let inc = player.sum_by_name(ModType::Inc, &buff_cfg, &effect)
+            + minion_inc
+            + spec.local_effect_inc;
+        let more = player.more_by_name(&buff_cfg, &effect)
+            * minion_more
+            * spec.local_effect_more
+            * spec.magnitude;
+        let mult = (1.0 + inc / 100.0) * more;
+        let source_id = format!("buff.{}", spec.skill_id);
+
+        let mut fire_min = 0.0;
+        let mut fire_max = 0.0;
+        let mut life_pct = 0.0;
+        let mut taken_more = 0.0;
+        let mut fire_min_origin = None;
+        let mut fire_max_origin = None;
+        let mut taken_origin = None;
+        let mut passthrough_mods = Vec::new();
+
+        for m in &spec.mods {
+            let value = m.value.as_number().unwrap_or(0.0);
+            match m.name.as_str() {
+                "HolyflameLinkFireDamageMin" => {
+                    fire_min += value;
+                    if fire_min_origin.is_none() {
+                        fire_min_origin = m.origin.clone();
+                    }
+                }
+                "HolyflameLinkFireDamageMax" => {
+                    fire_max += value;
+                    if fire_max_origin.is_none() {
+                        fire_max_origin = m.origin.clone();
+                    }
+                }
+                "HolyflameLinkFireFromPlayerLifePercent" => {
+                    life_pct += value;
+                    if fire_min_origin.is_none() {
+                        fire_min_origin = m.origin.clone();
+                    }
+                    if fire_max_origin.is_none() {
+                        fire_max_origin = m.origin.clone();
+                    }
+                }
+                "HolyflameLinkMinionDamageTakenMore" => {
+                    taken_more += value;
+                    if taken_origin.is_none() {
+                        taken_origin = m.origin.clone();
+                    }
+                }
+                _ => passthrough_mods.push(m.clone()),
+            }
+        }
+
+        let life_fire = env.player.output.life * (life_pct / 100.0);
+        let mut resolved = Vec::new();
+        let mut push_scaled = |mut m: Modifier, origin: Option<ModifierSource>| {
+            if let Some(origin) = origin {
+                m = m.with_origin(origin);
+            }
+            resolved.push(scale_buff_mod(&env.high_precision, &m, mult, &source_id));
+        };
+        if fire_min + life_fire > 0.0 {
+            push_scaled(
+                Modifier::number("FireDamageMin", ModType::Base, fire_min + life_fire)
+                    .with_flags(ModFlags::ATTACK),
+                fire_min_origin,
+            );
+        }
+        if fire_max + life_fire > 0.0 {
+            push_scaled(
+                Modifier::number("FireDamageMax", ModType::Base, fire_max + life_fire)
+                    .with_flags(ModFlags::ATTACK),
+                fire_max_origin,
+            );
+        }
+        if taken_more != 0.0 {
+            push_scaled(
+                Modifier::number("DamageTaken", ModType::More, taken_more),
+                taken_origin,
+            );
+        }
+        for m in passthrough_mods {
+            resolved.push(scale_buff_mod(&env.high_precision, &m, mult, &source_id));
+        }
+        if !resolved.is_empty() {
+            merge_buff(buffs.entry(spec.name.clone()).or_default(), resolved);
+            conditions.push(affected_by_condition(&spec.name));
+        }
+    }
+
+    (buffs.into_values().flatten().collect(), conditions)
 }
 
 /// Ensures a mod carries the `Condition:Effective` tag.
@@ -1026,7 +1172,9 @@ pub fn buff_pass(env: &mut Env) {
                     .collect();
                 merge_buff(enemy_debuffs.entry(spec.name.clone()).or_default(), scaled);
             }
-            // Every other kind (Guard/Warcry/AuraDebuff/CurseBuff/Link):
+            // Player-owned Link skills apply to linked minions/allies, never to the player.
+            BuffKind::Link if party.is_none() => {}
+            // Every other kind (Guard/Warcry/AuraDebuff/CurseBuff):
             // takes the framework's "inject raw value directly"
             // compatibility path (no scaling, no condition set; the
             // orchestration layer doesn't currently construct these kinds,
@@ -2498,5 +2646,56 @@ mod tests {
             env.curse_pass_output.as_ref().unwrap().curse_slots,
             vec!["Vulnerability".to_string()]
         );
+    }
+
+    #[test]
+    fn duplicate_holyflame_links_keep_stronger_damage_taken_reduction_in_either_order() {
+        for order in [[-12.0, -18.0], [-18.0, -12.0]] {
+            let mut env = buffed_env();
+            env.player.output.life = 2000.0;
+            for (idx, reduction) in order.into_iter().enumerate() {
+                let spec = BuffSpec {
+                    name: "Holyflame Link".to_string(),
+                    kind: BuffKind::Link,
+                    skill_id: "HolyflameLinkPlayer".to_string(),
+                    mods: vec![
+                        Modifier::number(
+                            "HolyflameLinkFireDamageMin",
+                            ModType::Base,
+                            10.0 + idx as f64,
+                        ),
+                        Modifier::number(
+                            "HolyflameLinkFireDamageMax",
+                            ModType::Base,
+                            20.0 + idx as f64,
+                        ),
+                        Modifier::number(
+                            "HolyflameLinkMinionDamageTakenMore",
+                            ModType::Base,
+                            reduction,
+                        ),
+                    ],
+                    magnitude: 1.0,
+                    slot: None,
+                    socket_index: 0,
+                    is_mark: false,
+                    ignore_curse_limit: false,
+                    local_effect_inc: 0.0,
+                    local_effect_more: 1.0,
+                    skill_types: SkillTypes::BUFF,
+                };
+                env.buff_skills.push(spec);
+            }
+            let minion = Actor::new(80, ActorBaseStats::default());
+            let minion_cfg = env.cfg.clone();
+            let (mods, _) = link_buffs_on_minion(&env, &minion, &minion_cfg);
+            let mut db = ModDb::new();
+            db.add_list(mods);
+            let taken = db.more_by_name(&minion_cfg, &["DamageTaken"]);
+            assert!(
+                (taken - 0.82).abs() < 1e-6,
+                "order {order:?}: expected stronger -18% reduction (0.82), got {taken}"
+            );
+        }
     }
 }

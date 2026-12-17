@@ -60,6 +60,8 @@ export interface BuildState {
   flasks: UtilitySlotInput[];
   /** Graft/limb slots (`arm1`/`arm2`/`leg1`/`leg2` + PoB text; sibling group alongside gear, full replacement). */
   limbs: SlotItemInput[];
+  /** Summon Squire equipment slots (`squire_weapon1`..`squire_boots` + PoB text; full replacement). */
+  squireItems?: SlotItemInput[];
   /** Socketed jewels with raw PoB text and the observed timeless choices for each socket. */
   jewels: JewelInput[];
   /** Exact PoB equipment socket names; undefined only in older saved states. */
@@ -177,6 +179,7 @@ export interface BuildSession {
   items: SlotItemInput[];
   flasks: UtilitySlotInput[];
   limbs: SlotItemInput[];
+  squireItems: SlotItemInput[];
   jewels: JewelInput[];
   calc: CalculateBuildResponse | null;
   /** Wall time of the calculation behind `calc`, in milliseconds; null while it is pending. */
@@ -261,6 +264,8 @@ export interface BuildSession {
   setFlasks: (flasks: UtilitySlotInput[]) => void;
   /** Replace full graft/limb slots (Items editor). */
   setLimbs: (limbs: SlotItemInput[]) => void;
+  /** Replace full Summon Squire equipment slots (Items editor). */
+  setSquireItems: (squireItems: SlotItemInput[]) => void;
   /** Replace full tree jewel sockets (Tree jewel editor). */
   setJewels: (jewels: JewelInput[], onApplied?: () => void) => void;
   /** Apply a complete shared-tree jewel/passive plan against its original request. */

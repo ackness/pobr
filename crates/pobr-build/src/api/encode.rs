@@ -10,7 +10,7 @@ use super::request::{
     CalculateBuildRequest, UtilitySlotInput, normalize_beast_companion, normalize_tattoo_runes,
     validate_equipment_jewels, validate_utilities,
 };
-use super::{ApiError, limb_slot_from_id, slot_from_id};
+use super::{ApiError, limb_slot_from_id, slot_from_id, squire_slot_from_id};
 use crate::xml_write::{
     XmlConfigValue, XmlGem, XmlInput, XmlSkillGroup, XmlUtility, weapon_slot_suffix,
     write_build_xml_with_spec_identity,
@@ -157,6 +157,11 @@ where
         let slot = limb_slot_from_id(&limb.slot)
             .map_err(|e| ApiError::bad_request(e).with_slot(limb.slot.as_str()))?;
         items.push((slot.pob_name().into(), localize(&limb.text)));
+    }
+    for squire_item in req.squire_items.as_deref().unwrap_or_default() {
+        let slot = squire_slot_from_id(&squire_item.slot)
+            .map_err(|e| ApiError::bad_request(e).with_slot(squire_item.slot.as_str()))?;
+        items.push((slot.pob_name().into(), localize(&squire_item.text)));
     }
     // A supplied base owns all inactive sets. Never silently replace it with a single set.
     let base_xml = req

@@ -236,8 +236,29 @@ fn minion_modifiers_impl(
         // Damage".
         "feeding_frenzy_minion_damage_taken_+%_final"
         // Meat Shield I / II: "Minions from Supported Skills take {0}% less Damage".
-        | "support_minion_defensive_stance_minion_damage_taken_+%_final" => {
+        | "support_minion_defensive_stance_minion_damage_taken_+%_final"
+        // Summon Squire: "Squire takes 80% less Damage" (-80).
+        | "active_skill_minion_damage_taken_+%_final" => {
             Modifier::number("DamageTaken", ModType::More, value)
+        }
+        // Summon Squire: "Squire deals 20% more Damage for each different Skill
+        // they have used in the past 8 seconds".
+        "dynamic_minion_skills_used_in_8_seconds_damage_+%_final" => {
+            Modifier::number("Damage", ModType::More, value).with_tag(ModTag::multiplier(
+                "SquireDistinctSkillsPast8Seconds",
+                1.0,
+                None,
+            ))
+        }
+        // Summon Squire: "Increases and Reductions to Squire's Maximum Life
+        // instead apply to Toughness".
+        "combined_life_+%_instead_applies_%_to_monster_difficulty_tankiness_+%" => {
+            Modifier::number("LifeIncToToughnessPercent", ModType::Base, value)
+        }
+        // Summon Squire: "Minions have +30% to all Elemental Resistances"
+        // (valueless implicit stat on SquireCompanionPlayer).
+        "minion_elemental_resistance_30%" => {
+            Modifier::number("ElementalResist", ModType::Base, 30.0)
         }
         // Storm Mage quality: "Minions gain {0}% of their maximum Life as
         // Extra maximum Energy Shield". The retained handler is flat ES
@@ -2361,6 +2382,31 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
             ModType::More,
             value,
         )])]),
+        // Holyflame Link: links to a damageable minion, granting flat Attack Fire
+        // damage, Attack Fire damage equal to % of the caster's maximum Life, and
+        // less Damage taken. Kept under dedicated player-side buff names so the
+        // player's own attacks are unaffected and perform_minions resolves the
+        // caster's finalized Life onto damageable minions.
+        "flame_link_minimum_fire_attack_damage" => Some(vec![Modifier::number(
+            "HolyflameLinkFireDamageMin",
+            ModType::Base,
+            value,
+        )]),
+        "flame_link_maximum_fire_attack_damage" => Some(vec![Modifier::number(
+            "HolyflameLinkFireDamageMax",
+            ModType::Base,
+            value,
+        )]),
+        "flame_link_added_fire_attack_damage_from_life_%" => Some(vec![Modifier::number(
+            "HolyflameLinkFireFromPlayerLifePercent",
+            ModType::Base,
+            value,
+        )]),
+        "flame_link_minions_take_damage_+%_final" => Some(vec![Modifier::number(
+            "HolyflameLinkMinionDamageTakenMore",
+            ModType::Base,
+            value,
+        )]),
         // Cast on Critical, from its quality on a character whose gem quality
         // grants the additional effect: "Buff grants {0}% increased Critical
         // Hit chance".

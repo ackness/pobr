@@ -37,5 +37,14 @@ export function useItemsActions(core: SessionCore) {
     [apply, stateRef],
   );
 
-  return { setItems, setFlasks, setLimbs };
+  const setSquireItems = useCallback(
+    (squireItems: SlotItemInput[]) => {
+      const current = stateRef.current;
+      if (!current) return;
+      apply({ ...current, squireItems });
+    },
+    [apply, stateRef],
+  );
+
+  return { setItems, setFlasks, setLimbs, setSquireItems };
 }

@@ -1,4 +1,4 @@
-import { DOLL_SLOTS, utilitySlotsFor } from './equipmentSlots';
+import { DOLL_SLOTS, isSquireSlot, squireSlotsFor, utilitySlotsFor } from './equipmentSlots';
 import { declaredRequiredLevels, itemHasTitle, itemRarity, readCopiedItem } from './itemClipboard';
 import type { CalculateBuildRequest, ItemLineJson, VariantInput } from '../api/types';
 import { evaluateVariants } from './optimize';
@@ -154,8 +154,9 @@ export async function compareReplacementPositions(request: CalculateBuildRequest
   signal?.throwIfAborted();
   const allocated = new Set(request.allocated_nodes ?? []);
   const sockets = new Set([...(dependencies.jewelSocketNodes ?? []), ...(request.jewels ?? []).map(jewel => jewel.socket_node)]);
-  const emptySlots = dependencies.includeEmptySlots ? [...DOLL_SLOTS, ...utilitySlotsFor(dependencies.charmSlotCap ?? 3)] : [];
-  const slots = [...new Set(dependencies.destinationSlots ?? [...emptySlots, ...(request.items ?? []).map(item => item.slot), ...(request.flasks ?? []).map(item => item.slot),
+  const squireSlots = squireSlotsFor(request.allocated_nodes ?? [], request.socket_groups ?? [], request.squire_items ?? []);
+  const emptySlots = dependencies.includeEmptySlots ? [...DOLL_SLOTS, ...squireSlots, ...utilitySlotsFor(dependencies.charmSlotCap ?? 3)] : [];
+  const slots = [...new Set(dependencies.destinationSlots ?? [...emptySlots, ...(request.items ?? []).map(item => item.slot), ...(request.squire_items ?? []).map(item => item.slot), ...(request.flasks ?? []).map(item => item.slot),
     ...[...sockets].filter(node => allocated.has(node)).sort((a, b) => a - b).map(node => `Jewel@${node}`)])]
     .filter(slot => basesForSlot(catalog, slot).includes(context.base));
   const rejected: ReplacementReport['rejected'] = [];
@@ -178,7 +179,9 @@ export async function compareReplacementPositions(request: CalculateBuildRequest
   if (augmentLevel > (request.character?.level ?? 1)) throw new Error('item-level');
   const preparations = await Promise.allSettled(compatible.map(async slot => {
     const selection = dependencies.augmentPlans?.[slot] ?? dependencies.defaultAugments ?? { mode: 'inherit' as const };
-    const currentText = request.items?.find(item => item.slot === slot)?.text;
+    const currentText = isSquireSlot(slot)
+      ? request.squire_items?.find(item => item.slot === slot)?.text
+      : request.items?.find(item => item.slot === slot)?.text;
     const current = selection.mode === 'inherit' && info.editable && !info.runes.some(Boolean) && currentText
       ? await augmentInfo(currentText) : undefined;
     signal?.throwIfAborted();

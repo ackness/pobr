@@ -24,9 +24,12 @@ export function SkillMetricsTable({ session, lang, report, displayed }: {
   const sourceLabels = useGrantedSourceLabels(session, lang);
   const skillName = (id: string) => skillDisplayName(id, lang, catalog);
   const mainIndex = session.calcParams.main_socket_group;
-  // The calculated effect's damage is its main minion's when it has one, as on the rail and Overview.
-  const minionDpsOf = (entry: SkillMetricsEntry) => minion && calculated?.group_index === entry.group_index
-    && calculated.active_skill_index === entry.active_skill_index ? minion.dps : null;
+  // Any minion-bearing skill carries its minion's hit DPS in `metrics.minion_dps`
+  // (falling back to the currently selected main minion for older payloads).
+  const minionDpsOf = (entry: SkillMetricsEntry) =>
+    entry.metrics?.minion_dps ??
+    (minion && calculated?.group_index === entry.group_index
+      && calculated.active_skill_index === entry.active_skill_index ? minion.dps : null);
   const dpsOf = (entry: SkillMetricsEntry) => minionDpsOf(entry) ?? entry.metrics!.combined_dps;
   const highest = report ? highestDpsSkill(report.skills, session.socketGroups, dpsOf) : null;
   const unsupported = [...new Set(displayed.skills.flatMap(entry => entry.unsupported_modifiers))];

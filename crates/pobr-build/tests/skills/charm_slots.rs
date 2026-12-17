@@ -190,16 +190,26 @@ fn the_belts_charm_slots_line_is_its_total() {
 }
 
 #[test]
-fn charm_slots_add_up_to_three() {
+fn charm_slots_add_up_to_six() {
     let data = data();
     let extra = ["+1 Charm Slot"];
     assert_eq!(empty_slots(&data, &["Has 1 Charm Slot"], 1, 0, &extra), 2.0);
     assert_eq!(
         empty_slots(&data, &["Has 3 Charm Slots"], 1, 0, &extra),
-        3.0
+        4.0
     );
     assert_eq!(
         empty_slots(&data, &["Has 3 Charm Slots"], 1, 1, &extra),
-        2.0
+        3.0
+    );
+    assert_eq!(
+        empty_slots(
+            &data,
+            &["Has 3 Charm Slots"],
+            1,
+            0,
+            &["+3 Charm Slots", "+1 Charm Slot"]
+        ),
+        6.0
     );
 }

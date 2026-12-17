@@ -342,6 +342,34 @@ impl BuildData {
                         .map(|skill_id| (name.to_lowercase(), (*skill_id).to_string()))
                 })
                 .collect();
+            // Duplicate gem base names (e.g. "Withering Presence" shared by ordinary
+            // and unique gem rows) can overwrite the single `base_items` entry with a
+            // secondary gem id missing from `gem_effects`. Recover those names via
+            // `base_item_names`, preferring non-support, non-unique effects deterministically.
+            let mut by_id: Vec<(&str, &str, &str)> = self
+                .gem_effects
+                .iter()
+                .filter_map(|(skill_id, def)| {
+                    let name = self.base_item_names.get(&def.gem_id)?;
+                    Some((name.as_str(), def.gem_id.as_str(), skill_id.as_str()))
+                })
+                .collect();
+            by_id.sort_unstable_by(|a, b| {
+                let rank = |gem_id: &str, skill_id: &str| {
+                    let is_support = self.skill_gems.get(gem_id).is_some_and(|g| g.is_support);
+                    let is_unique =
+                        skill_id.starts_with("Unique") || gem_id.contains("UniqueSkillGem");
+                    (is_support, is_unique)
+                };
+                rank(a.1, a.2)
+                    .cmp(&rank(b.1, b.2))
+                    .then_with(|| a.2.cmp(b.2))
+            });
+            for (name, _, skill_id) in by_id {
+                by_name
+                    .entry(name.to_lowercase())
+                    .or_insert_with(|| skill_id.to_string());
+            }
             // The base-item name index collapses ordinary and unique skill gems.
             // Without an item attachment, a shared name means the ordinary effect.
             for variant in &self.item_granted_skill_variants {

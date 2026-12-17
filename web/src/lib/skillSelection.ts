@@ -67,7 +67,7 @@ export function withGemCorrupted<Gem extends { corrupted?: boolean }>(gem: Gem, 
 export function highestDpsSkill(
   skills: SkillMetricsEntry[],
   groups: ReadonlyArray<{ enabled?: boolean } | undefined>,
-  dpsOf: (entry: SkillMetricsEntry) => number = entry => entry.metrics!.combined_dps,
+  dpsOf: (entry: SkillMetricsEntry) => number = entry => Math.max(entry.metrics!.combined_dps, entry.metrics!.minion_dps ?? 0),
 ): SkillMetricsEntry | null {
   let best: SkillMetricsEntry | null = null;
   for (const entry of skills) {

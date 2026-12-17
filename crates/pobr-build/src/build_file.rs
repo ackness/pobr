@@ -137,6 +137,10 @@ pub struct DecodedItems {
     pub flasks: Vec<DecodedUtilitySlot>,
     /// Transcendent limbs, by stable slot id (`arm1` … `leg2`).
     pub limbs: Vec<DecodedSlotItem>,
+    /// Summon Squire equipment, by stable slot id (`squire_weapon1` … `squire_boots`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<DecodedSlotItem>>", optional))]
+    pub squire_items: Vec<DecodedSlotItem>,
     /// Body-tattoo runes from Runic Meridians (`<RuneSlot slotName="..." runeName="..."/>`), keyed by slot name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(
@@ -275,6 +279,10 @@ pub enum ImportWarningKind {
     MissingGemLevel,
     CheckSetup,
     WeaponSetBindings,
+    ChoiceQuestsOmitted,
+    SquireEquipmentOmitted,
+    MegalomaniacModsOmitted,
+    TimelessJewelReview,
 }
 
 /// Structured non-fatal diagnostic emitted while decoding a build file
@@ -504,6 +512,7 @@ fn planner_build<E>(
             equipment_jewels: Vec::new(),
             flasks: Vec::new(),
             limbs: Vec::new(),
+            squire_items: Vec::new(),
             tattoo_runes: BTreeMap::new(),
         },
         socket_groups,

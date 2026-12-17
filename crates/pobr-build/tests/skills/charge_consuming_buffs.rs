@@ -18,6 +18,9 @@ const PINNACLE: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemPinnacleOfPower
 /// doubled" (`chance_%_to_double_effect_of_removing_charges = 25`).
 const HEIGHTENED_CHARGES: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemTwofold" skillId="SupportHeightenedChargesPlayer" nameSpec="Heightened Charges" level="1" quality="0" enabled="true"/>"#;
 const INHIBITOR: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemInhibitor" skillId="SupportChargeInhibitionPlayer" nameSpec="Inhibitor" level="1" quality="0" enabled="true"/>"#;
+const SPIRAL_VOLLEY: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="20" quality="0" enabled="true"/>"#;
+const LIGHTNING_ARROW: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrowPlayer" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>"#;
+const FEROCITY: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemFerocity" skillId="SupportFerocityPlayer" nameSpec="Ferocity" level="1" quality="0" enabled="true"/>"#;
 
 /// The average hit of `main_gem` beside a socket group holding `buff_gems`.
 fn average_hit(
@@ -228,7 +231,6 @@ fn quench_uses_one_removable_frenzy_charge_for_the_triggering_hit() {
 
 #[test]
 fn spiral_volley_scales_with_frenzy_charges_heightened_charges_and_inhibitor() {
-    const SPIRAL_VOLLEY: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="20" quality="0" enabled="true"/>"#;
     let data = data();
     let base = weapon_output(&data, "Crude Bow", SPIRAL_VOLLEY, false);
     assert_eq!(base.chain_max, 0.0);
@@ -283,7 +285,6 @@ fn spiral_volley_scales_with_frenzy_charges_heightened_charges_and_inhibitor() {
 fn spiral_volley_applies_thrilling_chase_once_to_damage_and_chains() {
     use pobr_data::modifier::ModType;
 
-    const SPIRAL_VOLLEY: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="20" quality="0" enabled="true"/>"#;
     let data = data();
     let run = |gems, use_charges, nodes, recent| {
         weapon_session(data, "Crude Bow", gems, use_charges, nodes, recent)
@@ -325,8 +326,6 @@ fn spiral_volley_applies_thrilling_chase_once_to_damage_and_chains() {
 #[test]
 fn lightning_spear_and_ferocity_scale_with_frenzy_charges_and_respect_heightened_and_inhibitor() {
     const LIGHTNING_SPEAR: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemLightningSpear" skillId="LightningSpearPlayer" nameSpec="Lightning Spear" level="20" quality="0" enabled="true"/>"#;
-    const LIGHTNING_ARROW: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrowPlayer" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>"#;
-    const FEROCITY: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemFerocity" skillId="SupportFerocityPlayer" nameSpec="Ferocity" level="1" quality="0" enabled="true"/>"#;
     let data = data();
 
     // Lightning Spear consumes Frenzy Charges to gain additional Splits (+3 base, +3.75 with Heightened Charges, 0 with Inhibitor).
@@ -413,4 +412,71 @@ fn lightning_spear_and_ferocity_scale_with_frenzy_charges_and_respect_heightened
         arrow_inhibited.action_rate,
         arrow_base.action_rate
     );
+}
+
+#[test]
+fn frenzy_charge_consumed_extra_elemental_damage_applies_only_to_frenzy_consuming_skills() {
+    use pobr_data::prelude::DamageType::{Cold, Fire, Lightning, Physical};
+
+    // Tree nodes: 24344 (Viridi's Will: 15% Extra Lightning), 29530 (Solaris' Wrath: 15% Extra Fire),
+    // 53835 (Lunaris' Despair: 15% Extra Cold).
+    const NODES: &str = "24344,29530,53835";
+    let data = data();
+    let dmg = |s: &pobr_rules::session::CompletedCalculationSession, kind| {
+        s.output()
+            .damage_components
+            .iter()
+            .filter(|c| c.damage_type == kind)
+            .map(|c| c.avg())
+            .sum::<f64>()
+    };
+
+    // 1. Spiral Volley natively carries SkillConsumesFrenzyChargesOnUse.
+    let sv_no_charge = weapon_session(data, "Crude Bow", SPIRAL_VOLLEY, false, NODES, false);
+    assert!(sv_no_charge.unsupported_modifier_texts().is_empty());
+    assert_eq!(dmg(&sv_no_charge, Fire), 0.0);
+    assert_eq!(dmg(&sv_no_charge, Cold), 0.0);
+    assert_eq!(dmg(&sv_no_charge, Lightning), 0.0);
+
+    let sv_charged = weapon_session(data, "Crude Bow", SPIRAL_VOLLEY, true, NODES, false);
+    assert!(sv_charged.unsupported_modifier_texts().is_empty());
+    let sv_phys = dmg(&sv_charged, Physical);
+    assert!(sv_phys > 0.0);
+    for (label, kind) in [("Fire", Fire), ("Cold", Cold), ("Lightning", Lightning)] {
+        assert!(
+            (dmg(&sv_charged, kind) - sv_phys * 0.15).abs() < 1e-6,
+            "Spiral Volley {label}: got {}, expected {}",
+            dmg(&sv_charged, kind),
+            sv_phys * 0.15
+        );
+    }
+
+    // 2. Inhibitor sets CannotConsumeCharges, suppressing the extra damage.
+    let sv_inhibited = weapon_session(
+        data,
+        "Crude Bow",
+        &format!("{SPIRAL_VOLLEY}{INHIBITOR}"),
+        true,
+        NODES,
+        false,
+    );
+    assert_eq!(dmg(&sv_inhibited, Fire), 0.0);
+    assert_eq!(dmg(&sv_inhibited, Cold), 0.0);
+    assert_eq!(dmg(&sv_inhibited, Lightning), 0.0);
+
+    // 3. Lightning Arrow alone does NOT consume Frenzy Charges, but Ferocity adds SkillConsumesFrenzyChargesOnUse.
+    let la_plain = weapon_session(data, "Crude Bow", LIGHTNING_ARROW, true, NODES, false);
+    assert_eq!(dmg(&la_plain, Fire), 0.0);
+    assert_eq!(dmg(&la_plain, Cold), 0.0);
+
+    let la_ferocity = weapon_session(
+        data,
+        "Crude Bow",
+        &format!("{LIGHTNING_ARROW}{FEROCITY}"),
+        true,
+        NODES,
+        false,
+    );
+    assert!(dmg(&la_ferocity, Fire) > 0.0);
+    assert!(dmg(&la_ferocity, Cold) > 0.0);
 }

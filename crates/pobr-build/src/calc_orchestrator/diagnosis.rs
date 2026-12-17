@@ -277,6 +277,15 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: Some(Cow::Borrowed("conditionEnemyArmourBroken")),
         },
     ),
+    (
+        "FullyBrokenArmourIncreasesAllDamageFromHits",
+        ReadGate {
+            state: Cow::Borrowed(
+                "an effective, nonimmune enemy has Fully Broken Armour with nonzero effect",
+            ),
+            config_option: Some(Cow::Borrowed("conditionEnemyArmourBroken")),
+        },
+    ),
     // `calc::withered::apply_withered` extends player-inflicted Withered.
     (
         pobr_calc::calc::withered::WITHERED_FIRE_HITS,
@@ -447,6 +456,13 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
     // `calc::buff_pass` and `calc::perform`: source modifiers for recipient buffs.
     (
         "BannerElementalResistance",
+        ReadGate {
+            state: Cow::Borrowed("an enabled Banner is planted"),
+            config_option: Some(Cow::Borrowed("bannerPlanted")),
+        },
+    ),
+    (
+        "BannerLifeRegenPercent",
         ReadGate {
             state: Cow::Borrowed("an enabled Banner is planted"),
             config_option: Some(Cow::Borrowed("bannerPlanted")),

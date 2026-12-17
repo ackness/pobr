@@ -239,6 +239,77 @@ impl LimbSlot {
     }
 }
 
+/// An equipment slot worn by the Knight ascendancy's Summon Squire companion:
+/// two weapon slots plus Helmet, Body Armour, Gloves and Boots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SquireSlot {
+    Weapon1,
+    Weapon2,
+    Helmet,
+    BodyArmour,
+    Gloves,
+    Boots,
+}
+
+impl SquireSlot {
+    /// Every slot, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Weapon1,
+        Self::Weapon2,
+        Self::Helmet,
+        Self::BodyArmour,
+        Self::Gloves,
+        Self::Boots,
+    ];
+
+    /// Stable id used inside the engine and API (`squire_weapon1`, …).
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Weapon1 => "squire_weapon1",
+            Self::Weapon2 => "squire_weapon2",
+            Self::Helmet => "squire_helmet",
+            Self::BodyArmour => "squire_bodyarmour",
+            Self::Gloves => "squire_gloves",
+            Self::Boots => "squire_boots",
+        }
+    }
+
+    /// The slot named by a stable id.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|slot| slot.id() == id)
+    }
+
+    /// The slot's name in a Path of Building build (`<Slot name="Squire Weapon 1">`).
+    pub fn pob_name(self) -> &'static str {
+        match self {
+            Self::Weapon1 => "Squire Weapon 1",
+            Self::Weapon2 => "Squire Weapon 2",
+            Self::Helmet => "Squire Helmet",
+            Self::BodyArmour => "Squire Body Armour",
+            Self::Gloves => "Squire Gloves",
+            Self::Boots => "Squire Boots",
+        }
+    }
+
+    /// The slot a Path of Building build names.
+    pub fn from_pob_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|slot| slot.pob_name() == name)
+    }
+
+    /// The corresponding player equipment slot kind.
+    pub fn equipment_slot(self) -> EquipmentSlot {
+        match self {
+            Self::Weapon1 => EquipmentSlot::Weapon1,
+            Self::Weapon2 => EquipmentSlot::Weapon2,
+            Self::Helmet => EquipmentSlot::Helmet,
+            Self::BodyArmour => EquipmentSlot::BodyArmour,
+            Self::Gloves => EquipmentSlot::Gloves,
+            Self::Boots => EquipmentSlot::Boots,
+        }
+    }
+}
+
 /// Whether `item_class` is any shield class (including 1.0's split shield classes).
 pub fn is_shield_item_class(item_class: &str) -> bool {
     matches!(

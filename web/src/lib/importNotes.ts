@@ -8,6 +8,10 @@ const EXACT_IMPORT_NOTES: Readonly<Record<string, UiKey>> = {
   'Check the main skill, combat configuration and resistance penalty before comparing upgrades.': 'importNotes.checkSetup',
   'Shaman-only rune bonuses were not applied.': 'importNotes.shamanRunes',
   'WeGame does not provide skill weapon-set bindings. Assign them on the Skills page.': 'importNotes.weaponSets',
+  'WeGame does not report which multi-choice campaign quest rewards were chosen. Select them on the Config page.': 'importNotes.choiceQuests',
+  'WeGame does not provide Summon Squire\'s equipment. Equip Squire gear on the Items page.': 'importNotes.squireEquipment',
+  'WeGame does not export Megalomaniac jewel notables. Add its allocated notables manually on the Passive Tree page.': 'importNotes.megalomaniacMods',
+  'WeGame does not export Timeless Jewel conquered notables. Select the conquered notables on the Passive Tree page.': 'importNotes.timelessJewel',
   'Equipment-socketed jewels require manual review.': 'importNotes.equipmentJewels',
   'Planner inventory entries are hints only; equipment, flasks and jewels remain empty. Character level defaults to 1. Gem level/quality default to 1/0 unless an exact Level hint is present. Level intervals and custom text are preserved for export, not evaluated. Choose a class if no ascendancy is specified.': 'importNotes.plannerHints',
   '.build has no jewel body (only socket allocations) -- add jewels manually on the passive tree page': 'importNotes.buildJewels',
@@ -33,6 +37,10 @@ function formatStructuredWarning(warning: ImportWarningJson, lang: Lang): string
     case 'check_setup': return t(lang, 'importNotes.checkSetup');
     case 'shaman_bond_omitted': return t(lang, 'importNotes.shamanRunes');
     case 'weapon_set_bindings': return t(lang, 'importNotes.weaponSets');
+    case 'choice_quests_omitted': return t(lang, 'importNotes.choiceQuests');
+    case 'squire_equipment_omitted': return t(lang, 'importNotes.squireEquipment');
+    case 'megalomaniac_mods_omitted': return t(lang, 'importNotes.megalomaniacMods');
+    case 'timeless_jewel_review': return t(lang, 'importNotes.timelessJewel');
     case 'equipment_jewels_review': return t(lang, 'importNotes.equipmentJewels');
     case 'unknown_gem': return t(lang, 'importNotes.unknownGem', { value: warning.target ?? '' });
     case 'missing_gem_level': return t(lang, 'importNotes.missingGemLevel', { value: warning.target ?? '' });

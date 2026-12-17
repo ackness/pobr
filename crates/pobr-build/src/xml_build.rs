@@ -37,7 +37,7 @@ use quick_xml::events::{BytesRef, BytesStart, Event};
 use crate::build_config::BuildConfig;
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_data::catalog::tree::PassiveClass;
-use pobr_data::item::{EquipmentSlot, Item, LimbSlot};
+use pobr_data::item::{EquipmentSlot, Item, LimbSlot, SquireSlot};
 use pobr_data::monster::EnemyTier;
 use pobr_data::passive_tree::{AttributeChoice, NodeId, PassiveTreeSpec};
 use pobr_rules::CampaignProgress;
@@ -61,6 +61,7 @@ struct ImportedItems {
     flask_charms: Vec<(String, Item)>,
     inactive_flask_charms: Vec<(String, Item)>,
     limbs: Vec<(LimbSlot, Item)>,
+    squire_items: Vec<(SquireSlot, Item)>,
 }
 /// What the active `<ItemSet>` assigns, by item id.
 #[derive(Default)]
@@ -74,6 +75,8 @@ struct SlotAssignments {
     inactive_flask_charms: Vec<(String, u32)>,
     /// Transcendent limb slots.
     limbs: Vec<(LimbSlot, u32)>,
+    /// Summon Squire equipment slots (`Squire Weapon 1` .. `Squire Boots`).
+    squire_items: Vec<(SquireSlot, u32)>,
     /// Slots that hold an item and that the engine has no model for, by PoB
     /// slot name. The inactive weapon pair and inactive flasks are left out
     /// on purpose and are not listed here.
@@ -193,6 +196,7 @@ pub(crate) fn import_build_with_classes(
             flask_charms,
             inactive_flask_charms,
             limbs,
+            squire_items,
         },
         mut report,
     ) = parse_items_and_slots(
@@ -269,6 +273,9 @@ pub(crate) fn import_build_with_classes(
     }
     for (slot, limb) in limbs {
         build = build.set_limb(slot, limb);
+    }
+    for (slot, item) in squire_items {
+        build = build.set_squire_item(slot, item);
     }
     build.tattoo_runes = item_set.tattoo_runes;
     build.beast_companion = parse_beast_companion(xml)?;
@@ -1090,6 +1097,7 @@ fn parse_items_and_slots(
         flask_charms: flask_charm_ids,
         inactive_flask_charms: inactive_flask_charm_ids,
         limbs: limb_ids,
+        squire_items: squire_ids,
         unmodelled,
         equipment_jewels: _,
     } = slots;
@@ -1106,6 +1114,9 @@ fn parse_items_and_slots(
         used_in.entry(*item_id).or_default().push(slot.clone());
     }
     for (slot, item_id) in &limb_ids {
+        used_in.entry(*item_id).or_default().push(slot.id().into());
+    }
+    for (slot, item_id) in &squire_ids {
         used_in.entry(*item_id).or_default().push(slot.id().into());
     }
 
@@ -1166,6 +1177,10 @@ fn parse_items_and_slots(
         .iter()
         .filter_map(|(slot, id)| Some((*slot, items.get(id).cloned()?)))
         .collect();
+    let squire_items: Vec<(SquireSlot, Item)> = squire_ids
+        .iter()
+        .filter_map(|(slot, id)| Some((*slot, items.get(id).cloned()?)))
+        .collect();
     let skipped = rejected
         .into_iter()
         .map(|(item_id, name, reason)| SkippedItem {
@@ -1190,6 +1205,7 @@ fn parse_items_and_slots(
             flask_charms,
             inactive_flask_charms,
             limbs,
+            squire_items,
         },
         ImportReport {
             skipped_items: skipped,
@@ -1345,6 +1361,8 @@ pub struct RawItemsView {
     pub inactive_flasks: Vec<(String, String)>,
     /// Transcendent limbs: `(slot's stable id, raw text block)`, in slot order.
     pub limbs: Vec<(String, String)>,
+    /// Summon Squire equipment: `(slot's stable id, raw text block)`, in slot order.
+    pub squire_items: Vec<(String, String)>,
     /// The first inactive weapon pair (`active.others()[0]`), kept separately from shared equipment.
     pub alternate_weapons: Vec<(String, String)>,
     /// The second inactive weapon pair (`active.others()[1]`), empty when unused.
@@ -1436,6 +1454,7 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         flask_charms: flask_charm_ids,
         inactive_flask_charms: inactive_flask_charm_ids,
         limbs: mut limb_ids,
+        squire_items: mut squire_ids,
         ..
     } = item_set.slots_for(active_weapon_set.number());
     let [first_other, second_other] = active_weapon_set.others();
@@ -1520,6 +1539,11 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         .into_iter()
         .filter_map(|(slot, id)| Some((slot.id().to_string(), texts.get(&id)?.clone())))
         .collect();
+    squire_ids.sort();
+    let squire_items = squire_ids
+        .into_iter()
+        .filter_map(|(slot, id)| Some((slot.id().to_string(), texts.get(&id)?.clone())))
+        .collect();
     Ok(RawItemsView {
         equipped,
         jewels,
@@ -1528,6 +1552,7 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         flasks,
         inactive_flasks,
         limbs,
+        squire_items,
         alternate_weapons,
         third_weapons,
         active_weapon_set: active_weapon_set.number(),
@@ -1619,7 +1644,8 @@ pub fn radius_jewel_from_text(socket_node: u32, text: &str) -> Option<RadiusJewe
                 {
                     Some("Very Large")
                 }
-                // The ring directive supplies the actual band in passive_jewel_state.
+                // The ring directive supplies the actual band in passive_jewel_state;
+                // From Nothing ("Passives in Radius of <Keystone>...") always uses Small radius.
                 "Diamond"
                     if tree_texts.iter().any(|line| {
                         let line = line.to_ascii_lowercase();
@@ -1627,6 +1653,13 @@ pub fn radius_jewel_from_text(socket_node: u32, text: &str) -> Option<RadiusJewe
                     }) =>
                 {
                     Some("Variable")
+                }
+                "Diamond"
+                    if tree_texts.iter().any(|line| {
+                        line.to_ascii_lowercase().contains("passives in radius of ")
+                    }) =>
+                {
+                    Some("Small")
                 }
                 _ => None,
             }
@@ -1953,6 +1986,8 @@ impl ItemSetData {
                 }
             } else if let Some(slot) = LimbSlot::from_pob_name(slot_name) {
                 out.limbs.push((slot, *item_id));
+            } else if let Some(slot) = SquireSlot::from_pob_name(slot_name) {
+                out.squire_items.push((slot, *item_id));
             } else if !slot_name.starts_with("Weapon ") {
                 // Not the inactive weapon pair: a slot this engine does not know.
                 out.unmodelled.push((slot_name.clone(), *item_id));

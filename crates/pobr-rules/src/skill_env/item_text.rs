@@ -101,3 +101,22 @@ pub fn item_local_defences_from_base(
     }
     Some(out)
 }
+
+/// A shield's local block chance (`floor((base + added) * (1 + inc / 100))`),
+/// or `None` when the item's base has no positive block chance or the result is 0.
+pub fn item_local_block_chance(item: &Item, data: &dyn ArmourBaseLookup) -> Option<f64> {
+    let base_block = data
+        .armour_base_for_item(item)
+        .and_then(|a| a.block_chance)
+        .filter(|&b| b > 0.0)?;
+    let (mut added, mut inc) = (0.0, 0.0);
+    for text in weapon_mod_texts(item) {
+        match parse_local_block_chance(&clean_item_text(text)) {
+            Some((pobr_data::modifier::ModType::Base, v)) => added += v,
+            Some((_, v)) => inc += v,
+            None => {}
+        }
+    }
+    let block = ((base_block + added) * (1.0 + inc / 100.0)).floor();
+    (block > 0.0).then_some(block)
+}

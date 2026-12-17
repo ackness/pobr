@@ -176,17 +176,17 @@ fn presence_radius_is_the_tenths_of_a_metre_form_of_the_metre_view() {
 
 #[test]
 fn charm_and_curse_limits_follow_their_game_stats() {
-    // Charm slots are capped by the game constant of 3.
+    // Charm slots are capped by the active game constant (`charm_limit_cap` = 6 in 1.0).
     let session = run(
         vec![
-            Modifier::number("CharmLimit", ModType::Base, 2.0),
-            Modifier::number("CharmLimit", ModType::Base, 2.0),
+            Modifier::number("CharmLimit", ModType::Base, 4.0),
+            Modifier::number("CharmLimit", ModType::Base, 4.0),
             Modifier::number("EnemyCurseLimit", ModType::Base, 1.0),
             Modifier::number("EnemyMarkLimit", ModType::Base, 1.0),
         ],
         Vec::new(),
     );
-    close(value(&session, "CharmLimit"), 3.0, "CharmLimit");
+    close(value(&session, "CharmLimit"), 6.0, "CharmLimit");
     close(
         value(&session, "EnemyCurseLimit"),
         DEFAULT_ENEMY_CURSE_LIMIT + 1.0,
@@ -198,7 +198,7 @@ fn charm_and_curse_limits_follow_their_game_stats() {
         "EnemyMarkLimit",
     );
     let (base, _, _) = group_totals(&session, "CharmLimit", "CharmLimit");
-    close(base, 4.0, "uncapped modifier total");
+    close(base, 8.0, "uncapped modifier total");
     // The curse limit becomes the maximum Power Charges when stated.
     let session = run(
         vec![

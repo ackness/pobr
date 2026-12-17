@@ -162,6 +162,11 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 .into_iter()
                 .map(|(slot, text)| SlotItemJson { slot, text })
                 .collect(),
+            squire_items: raw_items
+                .squire_items
+                .into_iter()
+                .map(|(slot, text)| SlotItemJson { slot, text })
+                .collect(),
             tattoo_runes: build.tattoo_runes.clone(),
         },
         socket_groups: build

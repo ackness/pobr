@@ -37,6 +37,9 @@ pub(super) struct ResolvedMainSkill<'a> {
     /// The support gems connected to the main skill, counted by colour: red,
     /// green, blue.
     pub connected_supports: [u32; 3],
+    /// Whether the selected main skill is socketed into and used by Summon
+    /// Squire (`SquireCompanionSupport`), not by the player character.
+    pub used_by_squire: bool,
 }
 
 impl ResolvedMainSkill<'_> {
@@ -178,6 +181,9 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
     let skill_type_bits = main_effect
         .map(|_| pobr_rules::skill_env::skill_type_bits(&main_skill_types, &data.skill_type_table))
         .unwrap_or(SkillTypes::NONE);
+    let used_by_squire = main_skill
+        .as_ref()
+        .is_some_and(|(_, group, skill_id)| group.is_used_by_squire(data, skill_id));
     ResolvedMainSkill {
         main_skill,
         is_event,
@@ -187,6 +193,7 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
         skill_flags,
         skill_type_bits,
         connected_supports,
+        used_by_squire,
     }
 }
 
@@ -341,20 +348,7 @@ pub(super) fn stage_build_cfg(
     {
         // GrantedEffectStatSets: the skill carries Slam across all forms,
         // including separate projectiles, secondary explosions and shockwaves.
-        cfg.skip_slam_aftershocks |= matches!(
-            set.set_id.as_str(),
-            "FallingThunderProjectilePlayer"
-                | "EarthshatterSpikePlayer"
-                | "SunderShockwavePlayer"
-                | "BearLandslideShockwavePlayer"
-                | "StampedePlayer"
-                | "StampedeEruptionPlayer"
-                | "ShockwaveTotemJaggedQuakePlayer"
-                | "ForgeHammerRecallPlayer"
-                | "StarbornOnslaughtExplosions"
-                | "FangsOfAgnarCrystalPlayer"
-                | "FangsOfAgnarSlashPlayer"
-        );
+        cfg.skip_slam_aftershocks |= pobr_rules::skill_env::set_skips_slam_aftershocks(&set.set_id);
         // Game descriptions for the gas clouds and Rapid Assault name a
         // Detonator as the cause of these explosions. A fuse, a projectile
         // impact or an explosion with multiple possible causes is insufficient.
@@ -905,6 +899,19 @@ pub(super) fn stage_weapon_bases(
     main: &ResolvedMainSkill<'_>,
     mut base_input: MinimalInput,
 ) -> ResolvedWeapons {
+    // A skill socketed into Summon Squire is executed by the Squire minion
+    // using the Squire's own weapons, not by the player character.
+    if main.used_by_squire {
+        base_input.base_action_rate = 0.0;
+        return ResolvedWeapons {
+            base_input,
+            dmg_mult: 1.0,
+            hand_weapon: None,
+            off_hand_weapon: None,
+            requires_giants_blood: false,
+            bypasses_cooldown: false,
+        };
+    }
     if let Some((skill, _, skill_id)) = &main.main_skill
         && let Some(use_time) = skill.use_time_s
         && use_time > 0.0

@@ -1251,7 +1251,7 @@ fn is_build_derived_multiplier(name: &str) -> bool {
         return true;
     }
     if let Some(rest) = name.strip_prefix("RunesSocketedIn") {
-        return is_equipment_slot_id(rest);
+        return is_equipment_slot_id(rest) || pobr_data::item::SquireSlot::from_id(rest).is_some();
     }
     is_per_slot_defence_key(name) || is_weapon_accuracy_key(name)
 }
@@ -1706,6 +1706,13 @@ fn holder_name(
                 .limbs
                 .iter()
                 .find(|(limb, _)| limb.id() == slot)
+                .map(|(_, item)| item.base.to_string())
+        })
+        .or_else(|| {
+            build
+                .squire_items
+                .iter()
+                .find(|(squire, _)| squire.id() == slot)
                 .map(|(_, item)| item.base.to_string())
         })
 }
@@ -2236,6 +2243,12 @@ fn line_holders(build: &Build) -> Vec<(LineSource, Vec<String>)> {
             .limbs
             .iter()
             .map(|(slot, item)| holder("Limb", slot.id().to_string(), item)),
+    );
+    holders.extend(
+        build
+            .squire_items
+            .iter()
+            .map(|(slot, item)| holder("Item", slot.id().to_string(), item)),
     );
     holders.extend(
         build

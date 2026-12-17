@@ -89,7 +89,7 @@ target?: string,
  */
 message: string, };
 
-export type ImportWarningKind = "skipped_item" | "ambiguous_item_base" | "equipment_jewels_review" | "shaman_bond_omitted" | "inactive_specialisation_omitted" | "unknown_passive_node" | "equipment_slot_omitted" | "unknown_jewel_socket" | "unknown_gem" | "missing_gem_level" | "check_setup" | "weapon_set_bindings";
+export type ImportWarningKind = "skipped_item" | "ambiguous_item_base" | "equipment_jewels_review" | "shaman_bond_omitted" | "inactive_specialisation_omitted" | "unknown_passive_node" | "equipment_slot_omitted" | "unknown_jewel_socket" | "unknown_gem" | "missing_gem_level" | "check_setup" | "weapon_set_bindings" | "choice_quests_omitted" | "squire_equipment_omitted" | "megalomaniac_mods_omitted" | "timeless_jewel_review";
 
 export type ItemsJson = { equipped: Array<SlotItemJson>, jewels: Array<string>,
 /**
@@ -100,6 +100,10 @@ socket_jewels: Array<SocketJewelJson>, equipment_jewels?: Array<SlotItemJson>, f
  * Transcendent limbs, by stable slot id (`arm1` … `leg2`).
  */
 limbs: Array<SlotItemJson>,
+/**
+ * Summon Squire equipment, by stable slot id (`squire_weapon1` … `squire_boots`).
+ */
+squire_items?: Array<SlotItemJson>,
 /**
  * Body-tattoo runes from Runic Meridians (`<RuneSlot slotName="..." runeName="..."/>`), keyed by slot name.
  */

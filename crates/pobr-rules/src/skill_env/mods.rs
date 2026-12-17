@@ -987,3 +987,22 @@ pub fn additional_resource_cost_modifiers(costs: &[super::ResolvedCost]) -> Vec<
         })
         .collect()
 }
+
+/// GrantedEffectStatSets that inherit `Slam` from their parent skill but represent
+/// secondary projectiles, explosions or shockwaves that do not trigger slam aftershocks.
+pub fn set_skips_slam_aftershocks(set_id: &str) -> bool {
+    matches!(
+        set_id,
+        "FallingThunderProjectilePlayer"
+            | "EarthshatterSpikePlayer"
+            | "SunderShockwavePlayer"
+            | "BearLandslideShockwavePlayer"
+            | "StampedePlayer"
+            | "StampedeEruptionPlayer"
+            | "ShockwaveTotemJaggedQuakePlayer"
+            | "ForgeHammerRecallPlayer"
+            | "StarbornOnslaughtExplosions"
+            | "FangsOfAgnarCrystalPlayer"
+            | "FangsOfAgnarSlashPlayer"
+    )
+}

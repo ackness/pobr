@@ -1,7 +1,7 @@
 {
   "schema": "pobr-output-snapshot/v1",
-  "runtime_identity": "b48f06fe309c84300bd0afca7db22f7ac272274126e36e72e8e60b5602b12354",
-  "engine_version": "0.1.3",
+  "runtime_identity": "ef9642cb5dc9f5c73b45500ba3f6b3875c9c78c746e8a46571be7e5884a7062a",
+  "engine_version": "0.1.5",
   "builds": {
     "examples/reference-builds/current/builds/maxroll-2026-12-16-huntress-ritualist-spear-throw-96c4431a2ce0": {
       "ActionRate": "2.045736",
@@ -624,7 +624,7 @@
       "ManaRegenRecovery": "51.000000",
       "ManaUnreserved": "981.000000",
       "MinionLife": "8980.372800",
-      "MinionTotalDPS": "1929.421162",
+      "MinionTotalDPS": "2786.848361",
       "NetEnergyShieldRegen": "0.000000",
       "NetLifeRegen": "230.400000",
       "NetManaRegen": "51.000000",

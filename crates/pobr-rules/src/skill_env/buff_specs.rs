@@ -1043,7 +1043,15 @@ pub fn buff_skill_specs(
                     if !buff_mods.is_empty() {
                         specs.push(BuffSpec {
                             name: buff_skill_name(data, skill_id),
-                            kind: BuffKind::Buff,
+                            kind: if has_type("Link")
+                                && data.effect_has_implicit_stat(
+                                    skill_id,
+                                    "link_skills_can_target_minions",
+                                ) {
+                                BuffKind::Link
+                            } else {
+                                BuffKind::Buff
+                            },
                             skill_id: skill_id.to_string(),
                             mods: buff_mods,
                             magnitude: 1.0,
@@ -1539,7 +1547,11 @@ pub fn support_buff_specs_filtered(
                         .map(String::as_str),
                 )
             })
-            .filter(|id| data.effect(id).is_some_and(|e| !e.is_support) && host_usable(&group, id))
+            .filter(|id| {
+                data.effect(id).is_some_and(|e| !e.is_support)
+                    && host_usable(&group, id)
+                    && !super::minions::is_used_by_squire(&group, data, id)
+            })
             .collect();
         if active_ids.is_empty() {
             return;
@@ -1672,6 +1684,10 @@ pub fn warcry_skill_specs(
                 continue;
             };
             if effect.is_support || !effect.skill_types.iter().any(|t| t == "Warcry") {
+                continue;
+            }
+            // A Warcry socketed in Summon Squire is used by the Squire, not the player.
+            if super::minions::is_used_by_squire(&group, data, &gem.skill_id) {
                 continue;
             }
             if !seen.insert(gem.skill_id.clone()) {

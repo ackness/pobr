@@ -102,7 +102,7 @@ mod tests {
         let policy: Policy =
             serde_json::from_value(read_policy("actors-minion-links.json")).expect("parse");
         policy.validate().expect("valid minion-links policy");
-        assert_eq!(policy.entries.len(), 40);
+        assert_eq!(policy.entries.len(), 41);
 
         let minions_doc = read_policy("actors-minions.json");
         let known: BTreeSet<&str> = minions_doc["entries"]

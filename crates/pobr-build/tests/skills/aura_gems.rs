@@ -166,6 +166,7 @@ fn inspiring_leader_grants_resistances_through_the_planted_banner() {
     let options = DataOrchestratorOptions {
         extra_modifier_texts: vec![
             "Banners also grant +25% to all Elemental Resistances for affected targets".into(),
+            "Banners also grant 4% of Life Regenerated per second to affected targets".into(),
             "Banner Skills have 100% increased Aura Magnitudes".into(),
         ],
         ..Default::default()
@@ -207,6 +208,21 @@ fn inspiring_leader_grants_resistances_through_the_planted_banner() {
                 if active && in_presence { 50.0 } else { 0.0 },
             );
         }
+        assert!(
+            ((session.stat_totals("LifeRegenPercent").0 - plain.stat_totals("LifeRegenPercent").0)
+                - if active { 8.0 } else { 0.0 })
+            .abs()
+                < 1e-6,
+            "player LifeRegenPercent delta mismatch (enabled={enabled}, planted={planted})"
+        );
+        assert!(
+            ((session.minion_stat_totals(0, "LifeRegenPercent").0
+                - plain.minion_stat_totals(0, "LifeRegenPercent").0)
+                - if active && in_presence { 8.0 } else { 0.0 })
+            .abs()
+                < 1e-6,
+            "minion LifeRegenPercent delta mismatch (enabled={enabled}, planted={planted}, in_presence={in_presence})"
+        );
         assert_eq!(
             session.output().chaos_resistance,
             plain.output().chaos_resistance

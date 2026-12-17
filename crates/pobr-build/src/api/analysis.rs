@@ -474,6 +474,17 @@ pub fn apply_variant(
         }
     }
     for item in &variant.set_items {
+        if let Ok(squire_slot) = super::squire_slot_from_id(&item.slot) {
+            if item.text.trim().is_empty() {
+                build.squire_items.remove(&squire_slot);
+            } else {
+                let text = localize(&item.text);
+                let parsed = parse_pob_xml_item(&text)
+                    .map_err(|e| format!("parse item in slot {}: {e:?}", item.slot))?;
+                build.squire_items.insert(squire_slot, parsed);
+            }
+            continue;
+        }
         let slot = slot_from_id(&item.slot)?;
         if item.text.trim().is_empty() {
             build.items.remove(&slot);
@@ -707,6 +718,11 @@ where
         let mut v = build.clone();
         v.limbs.remove(slot);
         variants.push(("limb", slot.id().to_string(), v));
+    }
+    for slot in build.squire_items.keys() {
+        let mut v = build.clone();
+        v.squire_items.remove(slot);
+        variants.push(("item", slot.id().to_string(), v));
     }
 
     let entries = variants

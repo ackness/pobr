@@ -32,7 +32,7 @@ import { shownLines } from '../../lib/continuedLines';
 import { upgradeT } from '../../lib/upgradeText';
 import { tradeAnalysisText } from '../../lib/tradeAnalysisText';
 import { applyEquippedAugmentLimits, planReplacementAugments } from '../../lib/replacementAugments';
-import { charmSlotCap, COIN_SLOTS, coinSlotsFor, DOLL_SLOTS, LIMB_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
+import { charmSlotCap, COIN_SLOTS, coinSlotsFor, DOLL_SLOTS, isSquireSlot, LIMB_SLOTS, squireBaseSlot, squireSlotsFor, utilitySlotsFor } from '../../lib/equipmentSlots';
 import { ItemFit } from './ItemFit';
 import { fitEquipment, type EquipmentFit } from '../../lib/equipmentFitting';
 import { useCancellableJob } from '../../app/jobs/useCancellableJob';
@@ -130,7 +130,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   const cap = charmSlotCap(session.calc?.stats);
   const utilitySlots = utilitySlotsFor(cap, session.flasks);
   const coinSlots = coinSlotsFor(session.allocatedNodes, session.items);
-  const allSlots = [...DOLL_SLOTS, ...coinSlots, ...utilitySlots, ...LIMB_SLOTS];
+  const squireSlots = squireSlotsFor(session.allocatedNodes, session.socketGroups, session.squireItems ?? []);
+  const allSlots = [...DOLL_SLOTS, ...coinSlots, ...squireSlots, ...utilitySlots, ...LIMB_SLOTS];
   // Slots pulse when their item changes after the page is up, never on the first render.
   const shown = useRef(false);
   useEffect(() => { shown.current = true; }, []);
@@ -150,11 +151,12 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const build = session.build;
   const items = session.items;
-  /** The list a slot's item belongs to (equipment, flasks/charms or limbs), each replaced whole. */
+  /** The list a slot's item belongs to (equipment, flasks/charms, Squire gear, or limbs), each replaced whole. */
   const listOf = (slot: string): [SlotItemInput[], (list: SlotItemInput[]) => void] =>
     isUtilitySlot(slot) ? [session.flasks, session.setFlasks]
       : isLimbSlot(slot) ? [session.limbs, session.setLimbs]
-        : [items, session.setItems];
+        : isSquireSlot(slot) ? [session.squireItems ?? [], session.setSquireItems]
+          : [items, session.setItems];
   const textOf = (slot: string) => listOf(slot)[0].find((item) => item.slot === slot)?.text;
   /** Puts `text` in `slot`, or empties it with `null`. */
   const equip = (slot: string, text: string | null) => {
@@ -248,8 +250,11 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   useEffect(() => () => { reforgeSequence.current++; }, []);
   const rawAugmentInfo = augmentResult?.slot === selected && augmentResult.text === selectedText
     ? augmentResult.info : null;
-  const augmentUsage = useMemo(() => ({ catalog: augmentResult?.catalog ?? [], items: session.items, slot: selected ?? '' }),
-    [augmentResult, session.items, selected]);
+  const augmentUsage = useMemo(() => ({
+    catalog: augmentResult?.catalog ?? [],
+    items: isSquireSlot(selected ?? '') ? (session.squireItems ?? []) : session.items,
+    slot: selected ?? '',
+  }), [augmentResult, session.items, session.squireItems, selected]);
   const limitedAugments = useMemo(() => rawAugmentInfo ? applyEquippedAugmentLimits(rawAugmentInfo, augmentUsage) : null,
     [rawAugmentInfo, augmentUsage]);
   const augmentInfo = limitedAugments?.info ?? null;
@@ -317,7 +322,11 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       const text = await backend.reforgeRunes(origin.text, runes, sockets);
       if (!stillCurrent()) return;
       const current = currentEdit.current.session;
-      current.setItems([...current.items.filter(item => item.slot !== origin.slot), { slot: origin.slot, text }]);
+      if (isSquireSlot(origin.slot)) {
+        current.setSquireItems([...(current.squireItems ?? []).filter(item => item.slot !== origin.slot), { slot: origin.slot, text }]);
+      } else {
+        current.setItems([...current.items.filter(item => item.slot !== origin.slot), { slot: origin.slot, text }]);
+      }
       setDraft(text);
       setEditing(false);
     } catch (error) {
@@ -448,8 +457,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       {crafting && <ItemCrafter selectedSlot={selected} session={session} lang={lang} />}
       <div className="items-workspace">
       <article className="items-equipped items-doll">
-      <PaperDoll slot={slotButton} utilitySlots={utilitySlots} coinSlots={coinSlots} limbSlots={LIMB_SLOTS}
-        limbsInUse={session.limbs.length > 0} labels={{ body: tt('items.title'), utility: tt('items.flasks'), coins: tt('items.coins'), limbs: tt('items.limbs'), limbsHint: tt('items.limbsHint') }} />
+      <PaperDoll slot={slotButton} utilitySlots={utilitySlots} coinSlots={coinSlots} squireSlots={squireSlots} limbSlots={LIMB_SLOTS}
+        limbsInUse={session.limbs.length > 0} labels={{ body: tt('items.title'), utility: tt('items.flasks'), coins: tt('items.coins'), squire: tt('items.squire'), squireHint: tt('items.squireHint'), limbs: tt('items.limbs'), limbsHint: tt('items.limbsHint') }} />
       </article>
       <div className="items-collection">
       {selected && (
@@ -487,7 +496,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
               <AppButton aria-expanded={liveFit?.anchor === 'slot'} disabled={session.busy || !session.calc}
                 onClick={event => liveFit?.anchor === 'slot' ? endFit() : openFit('slot', selected, event.currentTarget, savedDraft ?? '')}>
                 {tt('items.tryOn')}</AppButton>
-              {onUpgrade && !isLimbSlot(selected) && !isCoinSlot(selected) && <AppButton className="item-find-upgrade" onClick={() => onUpgrade(selected)}>{tradeAnalysisText(lang, 'findBetter')}</AppButton>}
+              {onUpgrade && !isLimbSlot(selected) && !isCoinSlot(selected) && !isSquireSlot(selected) && <AppButton className="item-find-upgrade" onClick={() => onUpgrade(selected)}>{tradeAnalysisText(lang, 'findBetter')}</AppButton>}
               {(!editing || liveFit?.anchor === 'slot') && (
                 <AppButton disabled={session.busy} onClick={() => { endFit(); setEditing(true); }}>
                   {selectedText ? tt('items.edit') : tt('items.add')}
@@ -603,7 +612,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
             <p className="item-empty-hint">{tt('items.empty')}</p>
           )}
           {selectedText && <ItemContribution session={session} slot={selected} lang={lang} />}
-          {!isUtilitySlot(selected) && !isLimbSlot(selected) && (
+          {!isUtilitySlot(selected) && !isLimbSlot(selected) && !isSquireSlot(selected) && (
             <ItemOptimizer
               session={session}
               lang={lang}
@@ -659,9 +668,9 @@ function JewelList({ texts, lang }: { texts: string[]; lang: Lang }) {
   );
 }
 
-/** Numbered rings share candidates; main hand and offhand remain distinct. */
+/** Numbered rings share candidates; main hand and offhand remain distinct; Squire slots share their base equipment family. */
 function slotFamily(slot: string): string {
-  const normalized = slot.toLowerCase();
+  const normalized = squireBaseSlot(slot).toLowerCase();
   return /^(weapon|flask\s?)[12]$/.test(normalized) ? normalized : normalized.replace(/\s*\d+$/, '');
 }
 
@@ -714,7 +723,7 @@ function LibrarySection({
     const request = session.currentRequest();
     if (!request || !selectedSlot) return null;
     if (isUtilitySlot(selectedSlot)) return { ...request, flasks: replaceUtility(request.flasks ?? [], selectedSlot, entry.text) };
-    const field = isLimbSlot(selectedSlot) ? 'limbs' : 'items';
+    const field = isLimbSlot(selectedSlot) ? 'limbs' : isSquireSlot(selectedSlot) ? 'squire_items' : 'items';
     const rest = (request[field] ?? []).filter((it) => it.slot !== selectedSlot);
     return { ...request, [field]: [...rest, { slot: selectedSlot, text: entry.text }] };
   };

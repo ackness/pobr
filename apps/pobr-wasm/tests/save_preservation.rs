@@ -40,6 +40,10 @@ fn materialized(decoded: &Value) -> Value {
         "items": decoded["items"]["equipped"],
         "flasks": decoded["items"]["flasks"],
         "limbs": decoded["items"]["limbs"],
+        "squire_items": decoded["items"]
+            .get("squire_items")
+            .cloned()
+            .unwrap_or_else(|| json!([])),
         "jewels": decoded["items"]["socket_jewels"],
         "equipment_jewels": decoded["items"]["equipment_jewels"],
         "tattoo_runes": decoded["items"]
@@ -682,5 +686,83 @@ fn tattoo_runes_and_beast_companion_survive_materialization_and_save() {
         );
         request["beast_companion"] = json!("");
         assert!(assert_roundtrip(&request).get("beast_companion").is_none());
+    }
+
+    // Summon Squire dedicated equipment slots round-trip through XML and JSON.
+    let squire_code = pobr_build::encode_pob_code(
+        r#"<PathOfBuilding2>
+<Build level="93" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="52006"/></Tree>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Test Mace
+Spiked Club
+Implicits: 0
++20 to Strength
+</Item>
+  <Item id="2">Rarity: RARE
+Test Plate
+Full Plate
+Implicits: 0
++80 to maximum Life
+</Item>
+  <ItemSet id="1">
+    <Slot name="Squire Weapon 1" itemId="1"/>
+    <Slot name="Squire Body Armour" itemId="2"/>
+  </ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+  <Gem skillId="SquireCompanionPlayer" level="20" enabled="true"/>
+  <Gem skillId="SunderPlayer" level="20" enabled="true"/>
+</Skill></SkillSet></Skills>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let squire_decoded = decode(&squire_code);
+    let squire_items = squire_decoded["items"]["squire_items"].as_array().unwrap();
+    assert_eq!(squire_items.len(), 2);
+    assert!(squire_items.iter().any(|i| i["slot"] == "squire_weapon1"));
+    assert!(
+        squire_items
+            .iter()
+            .any(|i| i["slot"] == "squire_bodyarmour")
+    );
+    let squire_req = materialized(&squire_decoded);
+    assert_eq!(
+        calculate(&squire_req),
+        calculate(&json!({"pob_code": squire_code, "full_dps": false, "breakdowns": []}))
+    );
+    let squire_pairs = |v: &Value| -> Vec<(String, String)> {
+        v["items"]["squire_items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["slot"].as_str().unwrap().to_string(),
+                    i["text"].as_str().unwrap().trim().to_string(),
+                )
+            })
+            .collect()
+    };
+    let expected_squire = squire_pairs(&squire_decoded);
+    for with_base in [false, true] {
+        let mut request = squire_req.clone();
+        if with_base {
+            request["base_code"] = json!(squire_code);
+        }
+        let reopened = assert_roundtrip(&request);
+        assert_eq!(squire_pairs(&reopened), expected_squire);
+        // Clearing all Squire items via an explicit empty list removes them on export and reopen.
+        request["squire_items"] = json!([]);
+        let cleared_squire = assert_roundtrip(&request);
+        assert!(
+            cleared_squire["items"]
+                .get("squire_items")
+                .and_then(|v| v.as_array())
+                .is_none_or(Vec::is_empty),
+            "explicit empty squire_items must clear Squire gear (with_base={with_base}): {:?}",
+            cleared_squire["items"].get("squire_items")
+        );
     }
 }

@@ -2559,3 +2559,219 @@ fn wild_protector_quality_scales_minion_life_final() {
     assert!((q20.minion_stat_totals(0, "Life").2 - 1.2).abs() < 1e-8);
     assert!((q20.output().minions[0].life / q0.output().minions[0].life - 1.2).abs() < 1e-3);
 }
+
+#[test]
+fn summon_squire_uses_own_gear_sunder_toughness_rage_and_holyflame_link() {
+    let data = load_data();
+    let make_xml = |squire_slots: &str, extra_supports: &str, with_holyflame: bool| {
+        let link_group = if with_holyflame {
+            r#"<Skill enabled="true"><Gem skillId="HolyflameLinkPlayer" level="20" enabled="true"/></Skill>"#
+        } else {
+            ""
+        };
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="93" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="52006"/></Tree>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Squire Crusher
+Spiked Club
+Implicits: 0
++40 to Strength
+Adds 20 to 40 Physical Damage
+</Item>
+  <Item id="2">Rarity: UNIQUE
+Brutus' Lead Sprinkler
+Spiked Club
+Implicits: 0
+Adds 4 to 7 Fire Damage to Attacks with this Weapon per 10 Strength
++30 to Strength
+</Item>
+  <Item id="3">Rarity: RARE
+Squire Plate
+Full Plate
+Implicits: 0
++100 to maximum Life
++30% to Fire Resistance
+</Item>
+  <Item id="4">Rarity: RARE
+Squire Tower Shield
+Splintered Tower Shield
+Implicits: 0
++50 to Armour
+</Item>
+  <ItemSet id="1">{squire_slots}</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true">
+    <Gem skillId="SquireCompanionPlayer" level="20" enabled="true"/>
+    <Gem skillId="SunderPlayer" level="20" enabled="true"/>
+    {extra_supports}
+  </Skill>
+  {link_group}
+</SkillSet></Skills>
+</PathOfBuilding2>"#
+        )
+    };
+
+    let calc = |xml: &str| {
+        pobr_build::calculate_with_data_session(
+            &pobr_build::parse_build(xml).unwrap(),
+            data,
+            &DataOrchestratorOptions::against_reference_enemy(),
+        )
+        .unwrap()
+    };
+
+    // 1. Unarmed Squire using weapon-restricted Sunder reports incompatible_weapon.
+    let unarmed = calc(&make_xml("", "", false));
+    assert_eq!(unarmed.output().minions.len(), 1);
+    assert!(
+        unarmed
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|s| s.contains("Squire")),
+        "unarmed Squire should emit weapon-restriction warning: {:?}",
+        unarmed.unsupported_modifier_texts()
+    );
+    assert_eq!(unarmed.output().minions[0].dps, 0.0);
+
+    // 2. Armed Squire with Mace + Armour + Shield resolves own Strength, Life, Armour,
+    //    BlockChance, Sunder DPS, and minion breakdown formulas.
+    let armed_xml = make_xml(
+        r#"<Slot name="Squire Weapon 1" itemId="1"/><Slot name="Squire Body Armour" itemId="3"/><Slot name="Squire Weapon 2" itemId="4"/>"#,
+        "",
+        false,
+    );
+    let armed = calc(&armed_xml);
+    let m = &armed.output().minions[0];
+    assert_eq!(m.minion_id, "Squire");
+    assert_eq!(m.skill_id, "SunderPlayer");
+    assert!(
+        !armed
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|s| s.contains("Squire")),
+        "armed Squire must not warn about incompatible weapon: {:?}",
+        armed.unsupported_modifier_texts()
+    );
+    assert!(m.dps > 0.0, "armed Squire Sunder must deal positive DPS");
+    assert!(m.stats.get("Strength").copied().unwrap_or(0.0) >= 40.0);
+    assert!(m.stats.get("BlockChance").copied().unwrap_or(0.0) > 0.0);
+    let str_detail = pobr_build::breakdown::minion_stat_breakdown(&armed, 0, "Strength").unwrap();
+    assert!(str_detail.base_total >= 40.0);
+    let dps_detail = pobr_build::breakdown::minion_stat_breakdown(&armed, 0, "TotalDPS").unwrap();
+    assert!(dps_detail.formula.unwrap().value > 0.0);
+
+    // 3. Brutus' Lead Sprinkler scales Fire damage from Squire's own Strength (PerStat).
+    let brutus_low = calc(&make_xml(
+        r#"<Slot name="Squire Weapon 1" itemId="2"/>"#,
+        "",
+        false,
+    ));
+    let brutus_high = calc(
+        &make_xml(
+            r#"<Slot name="Squire Weapon 1" itemId="2"/><Slot name="Squire Body Armour" itemId="3"/>"#,
+            "",
+            false,
+        )
+        .replace("+100 to maximum Life", "+100 to Strength"),
+    );
+    assert!(
+        brutus_high.output().minions[0].dps > brutus_low.output().minions[0].dps,
+        "Brutus' Lead Sprinkler must scale DPS from Squire's own Strength ({} > {})",
+        brutus_high.output().minions[0].dps,
+        brutus_low.output().minions[0].dps
+    );
+
+    // 4. Dual-wielding two maces works and produces distinct DPS from single mace.
+    let dw = calc(&make_xml(
+        r#"<Slot name="Squire Weapon 1" itemId="1"/><Slot name="Squire Weapon 2" itemId="2"/>"#,
+        "",
+        false,
+    ));
+    assert!(dw.output().minions[0].dps > 0.0);
+    assert!(
+        (dw.output().minions[0].dps - armed.output().minions[0].dps).abs() > 1.0,
+        "dual-wielding Squire should produce distinct DPS from mace+shield"
+    );
+
+    // 5. Rage III supported on Squire applies Rage bonus to Squire without leaking to player.
+    let rage = calc(&make_xml(
+        r#"<Slot name="Squire Weapon 1" itemId="1"/>"#,
+        r#"<Gem skillId="SupportRagePlayerThree" level="1" enabled="true"/>"#,
+        false,
+    ));
+    assert!(
+        rage.output().minions[0].dps > armed.output().minions[0].dps,
+        "Rage III should increase Squire DPS"
+    );
+    assert_eq!(
+        rage.stat_totals("Rage").0,
+        0.0,
+        "Squire Rage III must not leak to player"
+    );
+
+    // 6. Holyflame Link reduces Squire DamageTakenMultiplier and links properly.
+    let linked = calc(&make_xml(
+        r#"<Slot name="Squire Weapon 1" itemId="1"/><Slot name="Squire Body Armour" itemId="3"/>"#,
+        "",
+        true,
+    ));
+    let unlinked_dt = armed.output().minions[0]
+        .stats
+        .get("DamageTakenMultiplier")
+        .copied()
+        .unwrap_or(1.0);
+    let linked_dt = linked.output().minions[0]
+        .stats
+        .get("DamageTakenMultiplier")
+        .copied()
+        .unwrap_or(1.0);
+    assert!(
+        linked_dt < unlinked_dt,
+        "Holyflame Link must reduce Squire DamageTakenMultiplier ({linked_dt} < {unlinked_dt})"
+    );
+
+    // 7. Squire Toughness: % increased maximum Life on Squire gear lowers
+    //    DamageTakenMultiplier without scaling Squire's Life pool.
+    let tough = calc(&armed_xml.replace("+30% to Fire Resistance", "20% increased maximum Life"));
+    let tough_dt = tough.output().minions[0]
+        .stats
+        .get("DamageTakenMultiplier")
+        .copied()
+        .unwrap_or(1.0);
+    assert!(
+        tough_dt < unlinked_dt,
+        "Squire % increased maximum Life must apply to Toughness ({tough_dt} < {unlinked_dt})"
+    );
+    assert!(
+        (tough.output().minions[0].life - armed.output().minions[0].life).abs() < 1e-6,
+        "Squire % increased maximum Life must not scale Life ({} vs {})",
+        tough.output().minions[0].life,
+        armed.output().minions[0].life
+    );
+
+    // 8. Invalid off-hand combination (2H weapon MH + 1H Mace OH) must warn and yield 0 DPS.
+    let invalid_oh = calc(
+        &make_xml(
+            r#"<Slot name="Squire Weapon 1" itemId="5"/><Slot name="Squire Weapon 2" itemId="1"/>"#,
+            "",
+            false,
+        )
+        .replace(
+            r#"<Item id="4">"#,
+            "<Item id=\"5\">Rarity: NORMAL\nBroad Greatsword\nImplicits: 0\n</Item>\n  <Item id=\"4\">",
+        ),
+    );
+    assert!(
+        invalid_oh
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|s| s.contains("Squire:SunderPlayer")),
+        "2H Sword MH + rejected 1H Mace OH must emit incompatibility warning: {:?}",
+        invalid_oh.unsupported_modifier_texts()
+    );
+    assert_eq!(invalid_oh.output().minions[0].dps, 0.0);
+}

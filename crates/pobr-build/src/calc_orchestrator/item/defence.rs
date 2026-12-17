@@ -5,7 +5,7 @@ use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::modifier::ModType;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 
-use pobr_item::local::{parse_local_block_chance, parse_local_spirit};
+use pobr_item::local::parse_local_spirit;
 
 pub(crate) use pobr_item::local::is_local_spirit_mod;
 
@@ -14,7 +14,7 @@ use super::weapon::{clean_item_text, weapon_mod_texts};
 use crate::build::Build;
 use crate::build_data::BuildData;
 use pobr_calc::ModTag;
-use pobr_rules::skill_env::{ArmourBaseLookup, item_local_defences};
+use pobr_rules::skill_env::{ArmourBaseLookup, item_local_block_chance, item_local_defences};
 
 /// Injects each item's local defence values as slot-tagged BASE modifiers.
 /// Known bases are recomputed from the game's base value, local flat/increased
@@ -76,30 +76,19 @@ pub(crate) fn shield_block_modifiers(build: &Build, data: &BuildData) -> Vec<Mod
     let Some(item) = build.items.get(&EquipmentSlot::Weapon2) else {
         return mods;
     };
-    let Some(base) = shield_base_block(item, data) else {
+    let Some(block) = item_local_block_chance(item, data) else {
         return mods;
     };
-    let (mut added, mut increased) = (0.0, 0.0);
-    for text in weapon_mod_texts(item) {
-        match parse_local_block_chance(&clean_item_text(text)) {
-            Some((ModType::Base, value)) => added += value,
-            Some((_, value)) => increased += value,
-            None => {}
-        }
-    }
-    let block = ((base + added) * (1.0 + increased / 100.0)).floor();
-    if block > 0.0 {
-        let origin = ModifierSource::new(SourceId::new(
-            SourceKind::Item,
-            "base.ShieldBlockChance".to_string(),
-        ))
-        .with_raw_text(format!("{} base block chance", item.base));
-        mods.push(
-            Modifier::number("ShieldBlockChance", ModType::Base, block)
-                .with_origin(origin)
-                .with_tag(ModTag::SlotName(EquipmentSlot::Weapon2.id().to_string())),
-        );
-    }
+    let origin = ModifierSource::new(SourceId::new(
+        SourceKind::Item,
+        "base.ShieldBlockChance".to_string(),
+    ))
+    .with_raw_text(format!("{} base block chance", item.base));
+    mods.push(
+        Modifier::number("ShieldBlockChance", ModType::Base, block)
+            .with_origin(origin)
+            .with_tag(ModTag::SlotName(EquipmentSlot::Weapon2.id().to_string())),
+    );
     mods
 }
 

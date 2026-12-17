@@ -750,7 +750,9 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
       const original = calculate(base);
       expect(await edit(base)).toEqual(original);
       const highSlot = { ...base, flasks: base.flasks!.map(item => item.slot === 'Charm 6' ? { ...item, active: true } : item) };
-      expect(await measure('flasks / toggle stored slot 6', highSlot)).toEqual(original);
+      const withSlot6 = await measure('flasks / toggle stored slot 6', highSlot);
+      expect(stat(withSlot6, 'ColdResist')).toBe(stat(original, 'ColdResist')! + 25);
+      expect(stat(withSlot6, 'Spirit')).toBe(stat(original, 'Spirit'));
       expect(messages.calls.at(-2)?.args[1]).toMatchObject({ op: 'flask_active', slots: expect.arrayContaining([{ slot: 'Charm 6', active: true }]) });
       const toggled = {
         ...base, flasks: [

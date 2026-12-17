@@ -4611,6 +4611,32 @@
       ]
     },
     {
+      "id": "banner_grants_life_regeneration",
+      "pattern": "^banners also grant (\\d+(?:\\.\\d+)?)% of life regenerated per second (?:to|for) affected targets$",
+      "mods": [
+        {
+          "name": "BannerLifeRegenPercent",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "BannerPlanted"
+            }
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "base_banner_life_regeneration_rate_per_minute_%_to_apply",
+      "source_note": "Planted Banner aura life regeneration percent bonus; scaled through buff_pass banner_resistance_mods with LifeRegenPercent high-precision rules.",
+      "examples": [
+        "Banners also grant 4% of Life Regenerated per second to affected targets",
+        "Banners also grant 3.9% of Life Regenerated per second to affected targets"
+      ]
+    },
+    {
       "id": "archon_effect_less",
       "pattern": "(\\d+(?:\\.\\d+)?)% less effect of archon buffs on you",
       "mods": [
@@ -6653,6 +6679,26 @@
       ]
     },
     {
+      "id": "unlucky_incoming_hit_damage",
+      "pattern": "^damage of enemies hitting you is unlucky$",
+      "mods": [
+        {
+          "name": "IncomingDamageUnluckyChance",
+          "type": "BASE",
+          "value": 100.0
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "The Lesser Harm (Tree:34313, Oracle ascendancy)",
+      "source_note": "Unconditional Unlucky incoming enemy hit damage rolls; consumed by calc/ehp.rs:1869 (clamped 0..=100).",
+      "examples": [
+        "Damage of Enemies [Hit|Hitting] you is [Unlucky]",
+        "Damage of Enemies Hitting you is Unlucky"
+      ]
+    },
+    {
       "id": "unlucky_incoming_hit_damage_chance",
       "pattern": "^(\\d+(?:\\.\\d+)?)% chance for damage of enemies hitting you to be unlucky$",
       "mods": [
@@ -8685,6 +8731,170 @@
       "source_note": "ModParser.lua:5735（探针求值自动转写；样本：Cannot Immobilise enemies）"
     },
     {
+      "id": "you_have_no_mana_regeneration",
+      "pattern": "^you have no mana regeneration$",
+      "mods": [
+        {
+          "name": "NoManaRegen",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "no_mana_regeneration",
+      "source_note": "Unconditional NoManaRegen flag (e.g. Blood Magic / Lich / Infernalist unique items and passives).",
+      "examples": [
+        "You have no Mana Regeneration"
+      ]
+    },
+    {
+      "id": "you_can_break_enemy_armour_to_below_0",
+      "pattern": "^you can break enemy armour to below 0$",
+      "mods": [
+        {
+          "name": "Condition:CanArmourBreakBelowZero",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "warbringer_overbreak_armour; Warbringer Imploding Impacts (Tree:36659)",
+      "source_note": "Warbringer Imploding Impacts (Tree:36659): consumed by calc/armour_break.rs:38.",
+      "examples": [
+        "You can [ArmourOverbreak|Break Enemy Armour to below 0]",
+        "You can Break Enemy Armour to below 0"
+      ]
+    },
+    {
+      "id": "fully_broken_armour_increases_all_damage_from_hits",
+      "pattern": "^fully broken armour you inflict increases all damage taken from hits instead$",
+      "mods": [
+        {
+          "name": "FullyBrokenArmourIncreasesAllDamageFromHits",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Warbringer Imploding Impacts (Tree:36659)",
+      "source_note": "Extends Fully Broken Armour hit damage taken vulnerability to all five damage types (Physical/Fire/Cold/Lightning/Chaos) without double-counting elemental extensions; consumed by calc/armour_break.rs.",
+      "examples": [
+        "[ArmourBreak|Fully Broken Armour] you inflict increases all Damage Taken from [Hit|Hits] instead",
+        "Fully Broken Armour you inflict increases all Damage Taken from Hits instead"
+      ]
+    },
+    {
+      "id": "frenzy_charge_consumed_extra_fire_damage",
+      "pattern": "^skills that have consumed a frenzy charge gain (\\d+(?:\\.\\d+)?)% of damage as extra fire damage$",
+      "mods": [
+        {
+          "name": "DamageGainAsFire",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillConsumesFrenzyChargesOnUse"
+            },
+            {
+              "type": "MultiplierThreshold",
+              "var": "RemovableFrenzyCharge",
+              "threshold": 1
+            },
+            {
+              "type": "Condition",
+              "var": "CannotConsumeCharges",
+              "neg": true
+            }
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Solaris' Wrath (Tree:29530)",
+      "source_note": "Applies extra Fire damage to skills carrying SkillConsumesFrenzyChargesOnUse when at least one removable Frenzy Charge is available and CannotConsumeCharges is absent.",
+      "examples": [
+        "Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Fire] Damage"
+      ]
+    },
+    {
+      "id": "frenzy_charge_consumed_extra_cold_damage",
+      "pattern": "^skills that have consumed a frenzy charge gain (\\d+(?:\\.\\d+)?)% of damage as extra cold damage$",
+      "mods": [
+        {
+          "name": "DamageGainAsCold",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillConsumesFrenzyChargesOnUse"
+            },
+            {
+              "type": "MultiplierThreshold",
+              "var": "RemovableFrenzyCharge",
+              "threshold": 1
+            },
+            {
+              "type": "Condition",
+              "var": "CannotConsumeCharges",
+              "neg": true
+            }
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Lunaris' Despair (Tree:53835)",
+      "source_note": "Applies extra Cold damage to skills carrying SkillConsumesFrenzyChargesOnUse when at least one removable Frenzy Charge is available and CannotConsumeCharges is absent.",
+      "examples": [
+        "Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Cold] Damage"
+      ]
+    },
+    {
+      "id": "frenzy_charge_consumed_extra_lightning_damage",
+      "pattern": "^skills that have consumed a frenzy charge gain (\\d+(?:\\.\\d+)?)% of damage as extra lightning damage$",
+      "mods": [
+        {
+          "name": "DamageGainAsLightning",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillConsumesFrenzyChargesOnUse"
+            },
+            {
+              "type": "MultiplierThreshold",
+              "var": "RemovableFrenzyCharge",
+              "threshold": 1
+            },
+            {
+              "type": "Condition",
+              "var": "CannotConsumeCharges",
+              "neg": true
+            }
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Viridi's Will (Tree:24344)",
+      "source_note": "Applies extra Lightning damage to skills carrying SkillConsumesFrenzyChargesOnUse when at least one removable Frenzy Charge is available and CannotConsumeCharges is absent.",
+      "examples": [
+        "Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Lightning] Damage"
+      ]
+    },
+    {
       "id": "cannot_regenerate_mana_if_you_haven_t_dealt_a_critical_hit_recently",
       "pattern": "cannot regenerate mana if you haven't dealt a critical hit recently",
       "vendor_pattern": "cannot regenerate mana if you haven't dealt a critical hit recently",
@@ -8913,6 +9123,77 @@
       "verified": false,
       "batch": "S2",
       "source_note": "游戏 stat defend_with_%_of_armour_while_not_on_low_energy_shield（“Defend with {0}% of Armour while not on Low Energy Shield”，天赋 Barrier of Venarius）：不在低能量护盾时按护甲的 N% 防御，ArmourDefense BASE N-100"
+    },
+    {
+      "id": "defend_with_pct_of_armour_while_you_have_energy_shield",
+      "pattern": "^defend with (\\d+(?:\\.\\d+)?)% of armour while you have energy shield$",
+      "mods": [
+        {
+          "name": "ArmourDefense",
+          "type": "BASE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "base": -100.0
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "StatThreshold",
+              "stat": "EnergyShield",
+              "threshold": 1
+            }
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "defend_with_%_armour_while_you_have_energy_shield; Decree of Loyalty",
+      "source_note": "Decree of Loyalty unique: defend with N% of Armour while EnergyShield >= 1.",
+      "examples": [
+        "Defend with 150% of Armour while you have Energy Shield"
+      ]
+    },
+    {
+      "id": "decree_of_loyalty_life_to_armour_per_chaos_res",
+      "pattern": "^convert (\\d+)% of maximum life to twice as much armour per 1% chaos resistance above 0%$",
+      "mods": [
+        {
+          "name": "LifeConvertToArmour",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "PerStat",
+              "stat": "CappedChaosResistance",
+              "div": 1
+            }
+          ]
+        },
+        {
+          "name": "LifeGainAsArmour",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "PerStat",
+              "stat": "CappedChaosResistance",
+              "div": 1
+            }
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "maximum_life_%_to_convert_to_twice_as_much_armour_per_1%_chaos_resistance; Decree of Loyalty",
+      "source_note": "Decree of Loyalty unique: converts 1% max Life per 1% positive capped Chaos Resistance into 2x Armour (LifeConvertToArmour + LifeGainAsArmour).",
+      "examples": [
+        "Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%"
+      ]
     },
     {
       "id": "non_channelling_spells_cost_pct_of_maximum_life",

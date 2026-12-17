@@ -904,6 +904,9 @@ Implicits: 1
             "ArmourBreakColdDamageTaken" | "ArmourBreakLightningDamageTaken" => {
                 "Fully Broken Armour you inflict also increases Cold and Lightning Damage Taken from Hits"
             }
+            "FullyBrokenArmourIncreasesAllDamageFromHits" => {
+                "Fully Broken Armour you inflict increases all Damage Taken from Hits instead"
+            }
             "ArmourDefenseAgainstDistantHits" => {
                 "Defend with 150% of Armour against Hits from Enemies that are further than 6m away"
             }
@@ -935,6 +938,9 @@ Implicits: 1
             "ArchonEffect" => "50% reduced effect of Archon Buffs on you",
             "BannerElementalResistance" => {
                 "Banners also grant +25% to all Elemental Resistances for affected targets"
+            }
+            "BannerLifeRegenPercent" => {
+                "Banners also grant 4% of Life Regenerated per second to affected targets"
             }
             "AllyLifeRegenFromMaximumLife" => {
                 "Allies in your Presence Regenerate Life equal to 3% of your maximum Life per second"
@@ -1440,7 +1446,10 @@ Implicits: 0
             } else {
                 config
             };
-            let extra_skill = if name == "BannerElementalResistance" {
+            let extra_skill = if matches!(
+                name,
+                "BannerElementalResistance" | "BannerLifeRegenPercent"
+            ) {
                 r#"<Skill enabled="true"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill>"#
             } else if name == "MinionRevivalSpeed" && active {
                 r#"<Skill enabled="true"><Gem skillId="SummonSkeletalWarriorsPlayer" level="20"/></Skill>"#
@@ -1613,6 +1622,7 @@ Implicits: 0
                             | "ShockCanStack"
                             | "ShockStacksMax"
                             | "FullArmourBreakCountsAsFullLife"
+                            | "FullyBrokenArmourIncreasesAllDamageFromHits"
                             | "OverkillDamageToNearbyPercent"
                             | "DecayTransferOnKillPercent"
                     ),

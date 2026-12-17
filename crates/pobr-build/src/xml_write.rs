@@ -253,24 +253,24 @@ pub(crate) fn write_build_xml_with_spec_identity(
             csv(nodes.iter().copied())
         );
     }
-    if !input.attribute_choices.is_empty() {
-        let pick = |want: &str| {
-            csv(input
-                .attribute_choices
-                .iter()
-                .filter(|(_, c)| c.as_str() == want)
-                .map(|(&n, _)| n))
-        };
-        wln!(
-            w,
-            r#"      <AttributeOverride strNodes="{}" dexNodes="{}" intNodes="{}"/>"#,
-            pick("str"),
-            pick("dex"),
-            pick("int"),
-        );
-    }
-    if !input.variant_overrides.is_empty() {
+    if !input.attribute_choices.is_empty() || !input.variant_overrides.is_empty() {
         wln!(w, "      <Overrides>");
+        if !input.attribute_choices.is_empty() {
+            let pick = |want: &str| {
+                csv(input
+                    .attribute_choices
+                    .iter()
+                    .filter(|(_, c)| c.as_str() == want)
+                    .map(|(&n, _)| n))
+            };
+            wln!(
+                w,
+                r#"        <AttributeOverride strNodes="{}" dexNodes="{}" intNodes="{}"/>"#,
+                pick("str"),
+                pick("dex"),
+                pick("int"),
+            );
+        }
         for (node, effect) in input.variant_overrides {
             wln!(
                 w,

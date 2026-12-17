@@ -713,6 +713,16 @@
       "visibility": { "if_mod": ["DecayTransferOnKillPercent"] },
       "verified": true,
       "effects": [{ "target": "player", "name": "KillingBlowEnemyDecay", "mod_type": "OVERRIDE", "value": { "kind": "input" }, "tags": [{ "type": "condition", "var": "Effective" }] }]
+    },
+    {
+      "var": "multiplierSquireDistinctSkillsPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Different skills Squire used in the past 8 seconds",
+      "tooltip": "Summon Squire grants 20% more Damage for each different skill your Squire has used in the past 8 seconds. Leave blank or 0 if not counting recent distinct skills.",
+      "visibility": { "if_skill": ["Summon Squire"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:SquireDistinctSkillsPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
     }
   ]
 }

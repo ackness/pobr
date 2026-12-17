@@ -6,6 +6,7 @@ import { compareObjectiveStats, evaluateVariants, feasibleOf, scoreOf, type Eval
 import { normalizeTradeLine, tradeQueryWeights, type TradeStatTemplate, type WeightedStat } from './trade';
 import { itemForAffixProbes, scoreEquipment, tradeStatRemovals, type EquipmentScore } from './equipmentScore';
 import { affixFamily } from './affixTiers';
+import { isSquireSlot, squireBaseSlot } from './equipmentSlots';
 
 export interface TradeBase {
   name: string;
@@ -73,17 +74,34 @@ const SLOT_CATEGORIES: Record<string, string[]> = {
   ring2: ['accessory.ring'], ring3: ['accessory.ring'], belt: ['accessory.belt'],
 };
 
+const SQUIRE_MAIN_HAND_CATEGORIES = [
+  'weapon.onesword', 'weapon.twosword', 'weapon.onemace', 'weapon.twomace',
+  'weapon.warstaff', 'weapon.spear', 'weapon.dagger', 'weapon.flail',
+  'weapon.oneaxe', 'weapon.twoaxe',
+];
+const SQUIRE_OFF_HAND_CATEGORIES = [
+  'weapon.onesword', 'weapon.onemace', 'weapon.spear', 'weapon.dagger',
+  'weapon.flail', 'weapon.oneaxe', 'armour.shield', 'armour.buckler',
+];
+
 export function basesForSlot(catalog: TradeCatalog, slot: string): TradeBase[] {
+  const isSquire = isSquireSlot(slot);
+  const normalized = squireBaseSlot(slot);
   return catalog.bases.filter(base => {
-    if (slot.startsWith('Jewel@')) return base.category === 'jewel';
-    if (slot === 'Flask 1') return base.category === 'flask.life';
-    if (slot === 'Flask 2') return base.category === 'flask.mana';
-    if (slot.startsWith('Charm ')) return base.domain === 'charm';
-    if (slot === 'weapon1') return base.category.startsWith('weapon.');
-    if (slot === 'weapon2') return ['armour.quiver', 'armour.shield', 'armour.buckler', 'armour.focus',
-      'weapon.onemace', 'weapon.wand', 'weapon.sceptre', 'weapon.flail', 'weapon.spear',
-      'weapon.claw', 'weapon.dagger', 'weapon.onesword', 'weapon.oneaxe'].includes(base.category);
-    return SLOT_CATEGORIES[slot]?.includes(base.category) ?? false;
+    if (normalized.startsWith('Jewel@')) return base.category === 'jewel';
+    if (normalized === 'Flask 1') return base.category === 'flask.life';
+    if (normalized === 'Flask 2') return base.category === 'flask.mana';
+    if (normalized.startsWith('Charm ')) return base.domain === 'charm';
+    if (normalized === 'weapon1') {
+      return isSquire ? SQUIRE_MAIN_HAND_CATEGORIES.includes(base.category) : base.category.startsWith('weapon.');
+    }
+    if (normalized === 'weapon2') {
+      if (isSquire) return SQUIRE_OFF_HAND_CATEGORIES.includes(base.category);
+      return ['armour.quiver', 'armour.shield', 'armour.buckler', 'armour.focus',
+        'weapon.onemace', 'weapon.wand', 'weapon.sceptre', 'weapon.flail', 'weapon.spear',
+        'weapon.claw', 'weapon.dagger', 'weapon.onesword', 'weapon.oneaxe'].includes(base.category);
+    }
+    return SLOT_CATEGORIES[normalized]?.includes(base.category) ?? false;
   });
 }
 

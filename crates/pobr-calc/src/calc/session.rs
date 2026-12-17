@@ -1780,6 +1780,18 @@ impl CalculationSession {
     /// Rebuild the actor snapshot used after its buffs were applied.
     fn minion_detail_cfg(&self, minion: &super::Actor) -> CalcConfig {
         let mut cfg = perform::minion_cfg(&self.env, minion);
+        if minion.has_own_attributes() {
+            perform::populate_minion_rune_multipliers(minion, &mut cfg);
+            perform::write_minion_attribute_snapshot(
+                &mut cfg,
+                [
+                    minion.output.strength,
+                    minion.output.dexterity,
+                    minion.output.intelligence,
+                ],
+                minion.level,
+            );
+        }
         // Match the actor-owned snapshot used by perform_minions' defence
         // pass, including PercentStat(Life) grants of extra Energy Shield.
         cfg.stats.insert("Life".into(), minion.output.life);
@@ -1818,6 +1830,48 @@ impl CalculationSession {
                     element != "Chaos",
                 )
                 .formula()
+            }
+            _ if !minion.hand_sources().is_empty() && combine_key(stat).is_some() => {
+                let key = combine_key(stat)?;
+                let scopes = super::hand_pass::hand_scopes(
+                    &minion.mod_db,
+                    &cfg,
+                    minion.hand_sources(),
+                    &input,
+                    false,
+                );
+                match scopes.as_slice() {
+                    [(_, hcfg, hinput)] => {
+                        self.actor_pass_formula(&minion.mod_db, stat, hcfg, hinput)?
+                    }
+                    [(_, hcfg, hinput), ..]
+                        if stat == "ActionRate"
+                            && hcfg
+                                .hand_cadence
+                                .as_deref()
+                                .is_some_and(|cadence| cadence.shared_rate.is_some()) =>
+                    {
+                        self.actor_pass_formula(&minion.mod_db, stat, hcfg, hinput)?
+                    }
+                    [(_, mh_cfg, mh_in), (_, oh_cfg, oh_in)] => {
+                        let main_hand = self
+                            .actor_pass_formula(&minion.mod_db, stat, mh_cfg, mh_in)?
+                            .value;
+                        let off_hand = self
+                            .actor_pass_formula(&minion.mod_db, stat, oh_cfg, oh_in)?
+                            .value;
+                        let steps = super::hand_pass::combined_steps(
+                            key,
+                            main_hand,
+                            off_hand,
+                            false,
+                            mh_cfg.hand_cadence.is_some(),
+                        )?;
+                        let merged = steps.current();
+                        steps.finish(merged)
+                    }
+                    _ => return None,
+                }
             }
             _ => self.actor_pass_formula(&minion.mod_db, stat, &cfg, &input)?,
         };

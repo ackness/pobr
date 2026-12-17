@@ -125,6 +125,7 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
         utility_slots,
         inactive_utility_slots,
         limbs,
+        squire_items,
         tattoo_runes,
         beast_companion,
         weapon_set,
@@ -177,6 +178,11 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
         && limbs
             .iter()
             .zip(&b.limbs)
+            .all(|(a, b)| a.0 == b.0 && same_item(a.1, b.1))
+        && squire_items.len() == b.squire_items.len()
+        && squire_items
+            .iter()
+            .zip(&b.squire_items)
             .all(|(a, b)| a.0 == b.0 && same_item(a.1, b.1))
         && weapon_set == &b.weapon_set
         && inactive_weapons.len() == b.inactive_weapons.len()
@@ -307,8 +313,13 @@ fn collect_items(build: &Build) -> Vec<(String, Vec<String>)> {
         .into_iter()
         .map(|(slot, item)| (slot_tag(slot), item));
     let limbs = build.limbs.iter().map(|(slot, limb)| (slot.id(), limb));
+    let squire = build
+        .squire_items
+        .iter()
+        .map(|(slot, item)| (slot.id(), item));
     equipped
         .chain(limbs)
+        .chain(squire)
         .map(|(slot, item)| {
             let mut texts: Vec<String> = Vec::new();
             texts.extend(item.enchant_texts.iter().cloned());

@@ -331,6 +331,11 @@ pub(super) fn inject_support_gem_counts(
     let mut white = 0.0_f64;
     let mut total = 0.0;
     for group in build.enabled_socket_groups() {
+        // Weapon/item-granted skills on an inactive weapon set are unequipped;
+        // ordinary socketed skill gems remain socketed regardless of active set.
+        if group.source.is_some() && !group.active_in_weapon_set(build.weapon_set) {
+            continue;
+        }
         for gem_id in &group.gem_ids {
             let Some(def) = data.skill_gems.get(gem_id) else {
                 continue;
@@ -739,10 +744,35 @@ pub(super) fn inject_main_skill_mods(
     if let Some((skill, group, skill_id)) = main_skill {
         // Use the resolved instance's set: repeated effect ids can select different
         // forms, and additional effects need not have their own gem_skills entry.
-        if let Some((gem_level, bonus_levels)) =
-            super::skill::resolve::selected_effect_levels(ctx.scope, group)
-        {
+        let selected_levels = super::skill::resolve::selected_effect_levels(ctx.scope, group);
+        if let Some((gem_level, bonus_levels)) = selected_levels {
             session.set_main_skill_level(gem_level, bonus_levels);
+        }
+        if ctx.main.used_by_squire {
+            if let Some(note) =
+                pobr_rules::skill_env::squire_incompatible_weapon_note(build, data, skill_id)
+            {
+                context.support_limits.push(note);
+            }
+            return;
+        }
+        if *skill_id == pobr_rules::skill_env::SQUIRE_SUMMON_ID {
+            let gems = group.gem_inputs();
+            let enabled_group = group.enabled_group(&gems);
+            let chosen = group
+                .gem_skills
+                .iter()
+                .find(|g| g.skill_id == *skill_id)
+                .and_then(|g| g.minion_skill);
+            if let Some(socketed_id) =
+                pobr_rules::skill_env::squire_selected_socketed_skill(&enabled_group, data, chosen)
+                && let Some(note) =
+                    pobr_rules::skill_env::squire_incompatible_weapon_note(build, data, socketed_id)
+            {
+                context.support_limits.push(note);
+            }
+        }
+        if let Some((gem_level, bonus_levels)) = selected_levels {
             // RePoE MonsterVarieties, Metadata/Monsters/OfferingSpike:
             // BoneOfferingSpike: 35%, PainOfferingSpike / PowerOfferingSpike
             // (Soul Offering): 18%. Their base is DefaultMonsterStats.AllyLife

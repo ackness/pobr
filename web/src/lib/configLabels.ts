@@ -534,6 +534,7 @@ export const CONFIG_LABEL_ZH: Record<string, string> = {
   multiplierSacrificialFlame: '献祭之火层数',
   killingBlowOverkillDamage: '最后一击的溢出伤害',
   killingBlowEnemyDecay: '最后一击时敌人的朽坏值',
+  multiplierSquireDistinctSkillsPast8Seconds: '过去 8 秒内侍从使用的不同技能数量',
   conditionSkillIsBoosted: '当前技能处于加持状态？',
   conditionEnemyUndead: '敌人是亡灵？',
   conditionEnemyDemon: '敌人是恶魔？',

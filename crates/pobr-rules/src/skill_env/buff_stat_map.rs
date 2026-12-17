@@ -113,6 +113,15 @@ pub fn map_aura_buff_stat(stat: &str) -> Vec<MappedStat> {
             base("ColdResistance"),
             base("LightningResistance"),
         ],
+        // Transience (Chronal Sceptre aura): grants Cooldown Recovery Speed and
+        // Skill Speed to you and Allies in your Presence.
+        "base_skill_aura_buff_cooldown_recovery_speed_+%_to_apply" => {
+            vec![MappedStat::new("CooldownRecovery", ModType::Inc)]
+        }
+        "base_skill_aura_buff_skill_speed_+%_to_apply" => vec![
+            MappedStat::new("AttackSpeed", ModType::Inc),
+            MappedStat::new("CastSpeed", ModType::Inc),
+        ],
         // `..._additional_maximum_all_elemental_resistances_%_to_apply` (Dread Banner
         // buff side) is **not mapped**: vendor SkillStatMap.lua has no such entry
         // (confirmed: PoB2 drops this stat and doesn't calculate it). The old mapping,
@@ -173,6 +182,18 @@ mod tests {
                 MappedStat::new("FireResistance", ModType::Base),
                 MappedStat::new("ColdResistance", ModType::Base),
                 MappedStat::new("LightningResistance", ModType::Base),
+            ]
+        );
+        // Transience (Chronal Sceptre aura) → CooldownRecovery / AttackSpeed+CastSpeed INC.
+        assert_eq!(
+            map_aura_buff_stat("base_skill_aura_buff_cooldown_recovery_speed_+%_to_apply"),
+            vec![MappedStat::new("CooldownRecovery", ModType::Inc)]
+        );
+        assert_eq!(
+            map_aura_buff_stat("base_skill_aura_buff_skill_speed_+%_to_apply"),
+            vec![
+                MappedStat::new("AttackSpeed", ModType::Inc),
+                MappedStat::new("CastSpeed", ModType::Inc),
             ]
         );
         // Max all elemental res (Dread Banner buff side) is **not mapped**: vendor

@@ -213,7 +213,7 @@ mod tests {
         let minions: Policy =
             serde_json::from_value(read_policy("actors-minions.json")).expect("parse minions");
         minions.validate(Catalog::Minions).expect("valid minions");
-        assert_eq!(minions.entries.len(), 41);
+        assert_eq!(minions.entries.len(), 42);
 
         let spectres: Policy =
             serde_json::from_value(read_policy("actors-spectres.json")).expect("parse spectres");
