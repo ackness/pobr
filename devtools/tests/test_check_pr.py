@@ -265,10 +265,13 @@ class LocalPlannerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             mise = Path(directory) / "mise"
             mise.write_text('#!/bin/sh\n[ "$*" = "run check:pr" ] || exit 99\n'
-                            '[ -z "$(cat)" ] || exit 98\nexit 7\n')
+                            '[ -z "$(cat)" ] || exit 98\n'
+                            '[ -z "${GIT_DIR:-}${GIT_PREFIX:-}" ] || exit 97\nexit 7\n')
             mise.chmod(0o755)
+            git_dir = subprocess.check_output(
+                ["git", "rev-parse", "--absolute-git-dir"], cwd=HERE, text=True).strip()
             env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
-                   "POBR_SKIP_PREPUSH": "0"}
+                   "POBR_SKIP_PREPUSH": "0", "GIT_DIR": git_dir, "GIT_PREFIX": "devtools/tests/"}
             command = ["bash", str(check.ROOT / "devs/hooks/pre-push")]
             refs = ("refs/heads/test " + "a" * 40 + " refs/heads/test " + "b" * 40 + "\n").encode()
             deleted = ("(delete) " + "0" * 40 + " refs/heads/old " + "b" * 40 + "\n").encode()

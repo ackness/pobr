@@ -273,7 +273,8 @@ pathlib.Path(args[args.index("--audit") + 1]).write_text("fresh audit", encoding
 binary.chmod(0o755)
 ''', encoding="utf-8")
         cargo.chmod(0o755)
-        env = {**os.environ, "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+        env = {**os.environ, "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+               "CARGO_TARGET_DIR": str(self.root / "target")}
         env.pop("POBR_BIN", None)
         # Note: data/CURRENT does NOT exist; --data is explicit and relative to `sub`.
         result = subprocess.run(

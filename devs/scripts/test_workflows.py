@@ -599,9 +599,12 @@ binary.chmod(0o755)
         self.cargo.chmod(0o755)
 
     def run_audit(self, code, check_code=0):
+        env = {**os.environ, "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+               "CARGO_TARGET_DIR": str(self.root / "target"),
+               "AUDIT_EXIT": str(code), "CHECK_EXIT": str(check_code)}
+        env.pop("POBR_BIN", None)
         return subprocess.run(["bash", "pipeline/diagnostics/modifier-audit.sh", "--offline"],
-            cwd=self.root, env={**os.environ, "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
-                "AUDIT_EXIT": str(code), "CHECK_EXIT": str(check_code)}, capture_output=True, text=True, timeout=15)
+            cwd=self.root, env=env, capture_output=True, text=True, timeout=15)
 
     def test_failed_audit_preserves_previous_snapshot_and_exposes_report(self):
         result = self.run_audit(17)
@@ -638,8 +641,11 @@ binary.chmod(0o755)
         oracle = self.root / "tools/pob2-oracle/run-parsemod.sh"
         oracle.parent.mkdir(parents=True)
         oracle.write_text("#!/usr/bin/env bash\nprintf '{}\\n'\n")
+        env = {**os.environ, "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+               "CARGO_TARGET_DIR": str(self.root / "target")}
+        env.pop("POBR_BIN", None)
         return subprocess.run(["bash", "pipeline/diagnostics/modifier-audit.sh"],
-            cwd=self.root, env={**os.environ, "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}"},
+            cwd=self.root, env=env,
             capture_output=True, text=True, timeout=15)
 
     def test_reference_audit_accepts_a_different_production_parser_pin(self):
