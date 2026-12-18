@@ -231,11 +231,24 @@ fn load_locale(
     Ok(Some(locale))
 }
 
+/// The `--lang` locale, resolving the active data dir only when `--lang` is set.
+fn load_locale_from_current(
+    lang: Option<&str>,
+) -> Result<Option<pobr_cli::Locale>, Box<dyn std::error::Error>> {
+    let Some(code) = lang else {
+        return Ok(None);
+    };
+    let data_dir = pobr_gamedata::try_current_data_dir()?;
+    load_locale(Some(code), &data_dir)
+}
+
 /// `--data-dir`, or the active version's data.
-fn data_dir_or_current(dir: Option<String>) -> std::path::PathBuf {
+fn data_dir_or_current(
+    dir: Option<String>,
+) -> Result<std::path::PathBuf, pobr_gamedata::LoadError> {
     match dir {
-        Some(dir) => std::path::PathBuf::from(dir),
-        None => pobr_gamedata::current_data_dir(),
+        Some(dir) => Ok(std::path::PathBuf::from(dir)),
+        None => pobr_gamedata::try_current_data_dir(),
     }
 }
 
@@ -243,7 +256,7 @@ fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
     let lang = cli.lang.as_deref();
     match cli.command {
         Command::Calculate(args) => {
-            let locale = load_locale(lang, &pobr_gamedata::current_data_dir())?;
+            let locale = load_locale_from_current(lang)?;
             Ok(pobr_cli::calculate_json(
                 &build_calculate_request(args)?,
                 locale.as_ref(),
@@ -286,7 +299,7 @@ fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
             Ok(serde_json::to_string_pretty(&report)?)
         }
         Command::ParseMod(args) => {
-            let data_dir = data_dir_or_current(args.data_dir);
+            let data_dir = data_dir_or_current(args.data_dir)?;
             let locale = load_locale(lang, &data_dir)?;
             Ok(pobr_cli::parse_mod_json(
                 &args.text,
@@ -295,7 +308,7 @@ fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
             )?)
         }
         Command::ExplainMod(args) => {
-            let data_dir = data_dir_or_current(args.data_dir);
+            let data_dir = data_dir_or_current(args.data_dir)?;
             let locale = load_locale(lang, &data_dir)?;
             let locale = locale.as_ref();
             let has_build = args.build.is_some() || args.build_file.is_some();
@@ -328,7 +341,7 @@ fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
         }
         Command::ParseItem(args) => {
             let text = read_text_source(args.text, args.file)?;
-            let locale = load_locale(lang, &pobr_gamedata::current_data_dir())?;
+            let locale = load_locale_from_current(lang)?;
             Ok(pobr_cli::parse_item_json(
                 &ParseItemRequest { text },
                 locale.as_ref(),
@@ -381,7 +394,7 @@ fn build_calc_build_request(
 ) -> Result<CalculateBuildRequest, Box<dyn std::error::Error>> {
     let code = read_text_source(args.code, args.file)?;
 
-    let data_dir = data_dir_or_current(args.data_dir);
+    let data_dir = data_dir_or_current(args.data_dir)?;
 
     Ok(CalculateBuildRequest {
         code,
