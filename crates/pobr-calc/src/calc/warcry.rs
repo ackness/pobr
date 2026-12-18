@@ -201,10 +201,13 @@ fn warcry_cast_time(db: &ModDb, spec: &WarcrySpec, cfg: &CalcConfig, tick_s: f64
     // the statmap's `skill_speed_+%` entry already shares this dual naming
     // with mageblood.rs's manual fan-out -- all three channels agree, so
     // summing a single name here doesn't double-count.
-    let speed_mod = (1.0 + scoped_sum(db, spec, cfg, ModType::Inc, "WarcrySpeed") / 100.0)
-        * scoped_more(db, spec, cfg, "WarcrySpeed");
+    let speed_mod = (1.0 + scoped_sum(db, spec, cfg, ModType::Inc, "WarcrySpeed") / 100.0).max(0.0)
+        * scoped_more(db, spec, cfg, "WarcrySpeed").max(0.0);
     let action_speed = super::skill_use_time::action_speed_factor(db, cfg);
     let rate = ((1.0 / base) * speed_mod * action_speed).min(1.0 / tick_s);
+    if rate <= 0.0 {
+        return 0.0;
+    }
     1.0 / rate
 }
 
@@ -736,5 +739,32 @@ mod tests {
         );
         assert!(intim_ratio < 100.0 && intim_ratio > 0.0, "{intim_ratio}");
         assert_eq!(intim_ratio, baseline_intim);
+    }
+
+    #[test]
+    fn warcry_cast_time_clamps_non_positive_speed_without_infinity_or_negative() {
+        let spec = WarcrySpec {
+            name: "Infernal".into(),
+            skill_id: "InfernalCryPlayer".into(),
+            cooldown_base_s: 4.0,
+            stored_uses: 1.0,
+            skill_types: SkillTypes::WARCRY,
+            mods: vec![Modifier::number("WarcryCastTime", ModType::Base, 0.8)],
+        };
+        let cfg = CalcConfig::default().with_skill_types(SkillTypes::WARCRY);
+        let tick = 0.033;
+
+        for (inc, more) in [(-100.0, 0.0), (-150.0, 0.0), (0.0, -100.0), (0.0, -150.0)] {
+            let mut db = ModDb::new();
+            if inc != 0.0 {
+                db.add_mod(Modifier::number("WarcrySpeed", ModType::Inc, inc));
+            }
+            if more != 0.0 {
+                db.add_mod(Modifier::number("WarcrySpeed", ModType::More, more));
+            }
+            let ct = warcry_cast_time(&db, &spec, &cfg, tick);
+            assert!(ct.is_finite() && ct >= 0.0, "inc={inc} more={more} ct={ct}");
+            assert_eq!(ct, 0.0);
+        }
     }
 }

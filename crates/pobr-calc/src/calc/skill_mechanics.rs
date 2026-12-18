@@ -745,7 +745,10 @@ fn apply_cost_chain(
         cfg,
         &[efficiency_name.as_ref(), "CostEfficiency"],
     );
-    after_more / (1.0 + efficiency / 100.0)
+    if after_more <= 0.0 {
+        return 0.0;
+    }
+    after_more / (1.0 + efficiency.max(-100.0) / 100.0).max(1e-12)
 }
 
 /// The support gem cost multiplier product, truncated to 4 decimal places

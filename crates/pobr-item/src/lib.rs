@@ -30,3 +30,7 @@ pub use edit::ItemEditError;
 pub use selection::ItemSelection;
 pub use text::ParsedItem;
 pub use tier::{TierIndex, TierInfo};
+
+pub(crate) fn parse_finite_f64(s: &str) -> Option<f64> {
+    s.parse::<f64>().ok().filter(|v| v.is_finite())
+}

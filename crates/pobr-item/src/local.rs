@@ -79,7 +79,7 @@ pub fn local_percent(clean: &str, stat: &str) -> Option<f64> {
     [("% increased ", 1.0), ("% reduced ", -1.0)]
         .into_iter()
         .find_map(|(wording, sign)| {
-            let value = head.strip_suffix(wording)?.trim().parse::<f64>().ok()?;
+            let value = crate::parse_finite_f64(head.strip_suffix(wording)?.trim())?;
             Some(value * sign)
         })
 }
@@ -116,7 +116,7 @@ pub fn parse_local_block_chance(clean: &str) -> Option<(ModType, f64)> {
         return Some((ModType::Inc, increased));
     }
     let added = clean.strip_suffix("% to block chance")?;
-    let value = added.trim().trim_start_matches('+').parse::<f64>().ok()?;
+    let value = crate::parse_finite_f64(added.trim().trim_start_matches('+'))?;
     Some((ModType::Base, value))
 }
 
@@ -142,7 +142,7 @@ pub fn parse_weapon_local_crit(text: &str) -> Option<(ModType, f64)> {
         ("% ", ModType::Base, 1.0),
     ] {
         if let Some(number) = prefix.strip_suffix(suffix)
-            && let Ok(value) = number.trim().parse::<f64>()
+            && let Some(value) = crate::parse_finite_f64(number.trim())
         {
             return Some((kind, value * sign));
         }
@@ -170,7 +170,10 @@ pub fn parse_adds_physical(clean: &str) -> Option<(f64, f64)> {
 pub fn parse_adds_with_suffix(clean: &str, suffix: &str) -> Option<(f64, f64)> {
     let body = clean.strip_circumfix("adds ", suffix)?.strip_suffix(' ')?;
     let (lo, hi) = body.split_once(" to ")?;
-    Some((lo.trim().parse().ok()?, hi.trim().parse().ok()?))
+    Some((
+        crate::parse_finite_f64(lo.trim())?,
+        crate::parse_finite_f64(hi.trim())?,
+    ))
 }
 
 const DAMAGE_SUFFIXES: [(DamageType, &str); 5] = [
@@ -219,7 +222,7 @@ pub fn is_weapon_local_mod(
     rules.increased_suffixes.iter().any(|suffix| {
         [&clean, &as_increased].into_iter().any(|text| {
             text.strip_suffix(suffix.as_str())
-                .is_some_and(|number| number.trim().parse::<f64>().is_ok())
+                .is_some_and(|number| crate::parse_finite_f64(number.trim()).is_some())
         })
     }) || rules
         .adds_damage_suffixes
@@ -251,7 +254,7 @@ pub fn parse_local_defence_inc(clean: &str) -> Option<[f64; 3]> {
 /// Shield>" → `[armour, evasion, es]`.
 pub fn parse_local_defence_flat(clean: &str) -> Option<[f64; 3]> {
     let (num, rest) = clean.strip_prefix('+')?.split_once(" to ")?;
-    let n: f64 = num.trim().parse().ok()?;
+    let n = crate::parse_finite_f64(num.trim())?;
     let mut out = [0.0; 3];
     match rest.replace(" rating", "").trim() {
         "armour" => out[0] = n,
@@ -277,7 +280,7 @@ pub fn parse_local_ward_inc(clean: &str) -> Option<f64> {
 /// `base_maximum_ward`, a modifier to the character's.
 pub fn parse_local_ward_flat(clean: &str) -> Option<f64> {
     let number = clean.strip_suffix(" to maximum runic ward")?;
-    number.trim().trim_start_matches('+').parse::<f64>().ok()
+    crate::parse_finite_f64(number.trim().trim_start_matches('+'))
 }
 
 /// Sum of the local Runic Ward bases among the item's own modifiers
@@ -304,11 +307,7 @@ pub fn parse_local_spirit(clean: &str) -> Option<(ModType, f64)> {
     if let Some(value) = local_percent(clean, "spirit") {
         return Some((ModType::Inc, value));
     }
-    let value = clean
-        .strip_circumfix('+', " to spirit")?
-        .trim()
-        .parse()
-        .ok()?;
+    let value = crate::parse_finite_f64(clean.strip_circumfix('+', " to spirit")?.trim())?;
     Some((ModType::Base, value))
 }
 
@@ -365,7 +364,7 @@ pub fn parse_has_per_level_defence_step(clean: &str) -> Option<([f64; 3], u32)> 
         (body, step)
     };
     let (num, rest) = body.split_once(" to ")?;
-    let n: f64 = num.trim().parse().ok()?;
+    let n = crate::parse_finite_f64(num.trim())?;
     let mut out = [0.0; 3];
     match rest.replace(" rating", "").trim() {
         "armour" => out[0] = n,
@@ -393,11 +392,8 @@ pub fn parse_has_per_level_defence(clean: &str) -> Option<[f64; 3]> {
 pub fn item_accuracy_rating(item: &Item) -> f64 {
     weapon_mod_texts(item)
         .filter_map(|text| {
-            clean_item_text(text)
-                .strip_circumfix('+', " to accuracy rating")?
-                .trim()
-                .parse::<f64>()
-                .ok()
+            let clean = clean_item_text(text);
+            crate::parse_finite_f64(clean.strip_circumfix('+', " to accuracy rating")?.trim())
         })
         .sum()
 }
@@ -415,7 +411,7 @@ pub fn is_local_utility_duration(text: &str) -> bool {
     .any(|suffix| {
         lower
             .strip_suffix(suffix)
-            .is_some_and(|n| n.parse::<f64>().is_ok())
+            .is_some_and(|n| crate::parse_finite_f64(n).is_some())
     })
 }
 
@@ -426,7 +422,7 @@ pub fn parse_local_effect_inc(text: &str) -> Option<f64> {
         .strip_suffix("% increased effect")
         .map(|n| (n, 1.0))
         .or_else(|| lower.strip_suffix("% reduced effect").map(|n| (n, -1.0)))?;
-    number.parse::<f64>().ok().map(|value| value * sign)
+    crate::parse_finite_f64(number).map(|value| value * sign)
 }
 
 /// Strips the `... during [flask] effect` suffix (case-insensitive), returning the remaining slice.
@@ -467,7 +463,7 @@ pub(crate) fn scale_magnitude(line: &str, percent: u32) -> String {
         if start > 0 && prefix != " to " {
             break;
         }
-        let Ok(value) = m.as_str().parse::<f64>() else {
+        let Some(value) = crate::parse_finite_f64(m.as_str()) else {
             continue;
         };
         let units = if per_minute {
@@ -696,5 +692,47 @@ mod tests {
             strip_during_effect("\u{212A} during flas\u{212A} effect"),
             "\u{212A} during flas\u{212A} effect"
         );
+    }
+
+    #[test]
+    fn local_parsers_reject_non_finite_floats() {
+        for bad in ["nan", "inf", "-inf", "infinity"] {
+            assert_eq!(
+                local_percent(&format!("{bad}% increased armour"), "armour"),
+                None
+            );
+            assert_eq!(
+                parse_local_block_chance(&format!("+{bad}% to block chance")),
+                None
+            );
+            assert_eq!(
+                parse_weapon_local_crit(&format!("{bad}% increased Critical Hit Chance")),
+                None
+            );
+            assert_eq!(
+                parse_adds_with_suffix(
+                    &format!("adds {bad} to 10 physical damage"),
+                    "physical damage"
+                ),
+                None
+            );
+            assert_eq!(parse_local_defence_flat(&format!("+{bad} to armour")), None);
+            assert_eq!(
+                parse_local_ward_flat(&format!("+{bad} to maximum runic ward")),
+                None
+            );
+            assert_eq!(parse_local_spirit(&format!("+{bad} to spirit")), None);
+            assert_eq!(
+                parse_has_per_level_defence_step(&format!("has +{bad} to armour per player level")),
+                None
+            );
+            assert!(!is_local_utility_duration(&format!(
+                "{bad}% increased duration"
+            )));
+            assert_eq!(
+                parse_local_effect_inc(&format!("{bad}% increased effect")),
+                None
+            );
+        }
     }
 }

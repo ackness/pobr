@@ -195,7 +195,7 @@ fn push_defence(lines: &mut Vec<String>, label: &str, value: Option<f64>) {
 
 /// Numeric formatting: integral values drop the decimal point (mirrors Lua `tostring`, `1292.0 -> 1292`).
 fn fmt_num(v: f64) -> String {
-    if v.fract().abs() < f64::EPSILON {
+    if v.is_finite() && v.fract().abs() < f64::EPSILON && v.abs() < (i64::MAX as f64) {
         format!("{}", v as i64)
     } else {
         let mut s = format!("{v}");
@@ -208,5 +208,18 @@ fn fmt_num(v: f64) -> String {
             }
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fmt_num_avoids_i64_saturation_for_huge_values() {
+        assert_eq!(fmt_num(1292.0), "1292");
+        assert_eq!(fmt_num(12.5), "12.5");
+        let huge = 1e25;
+        assert_ne!(fmt_num(huge), format!("{}", i64::MAX));
     }
 }

@@ -287,15 +287,6 @@ impl<'a> AllocationTree<'a> {
         } else {
             a.active(usize::from(mode - 1))
         };
-        let (connected, free, roots) = self.access(&allocated);
-        if free.contains(&target) && self.eligible(target, &allocated) {
-            return Some(vec![target]);
-        }
-        let mut sources = connected;
-        sources.extend(roots.iter());
-        let mut previous: BTreeMap<u32, u32> = BTreeMap::new();
-        let mut visited = sources.clone();
-        let mut queue: VecDeque<_> = sources.into_iter().collect();
         // Shared allocation may promote existing exclusive travel points.
         let blocked: BTreeSet<u32> = if mode == 0 {
             BTreeSet::new()
@@ -306,6 +297,16 @@ impl<'a> AllocationTree<'a> {
                 .flat_map(|set| a.exclusive_set(set).iter().copied())
                 .collect()
         };
+        let (connected, free, roots) = self.access(&allocated);
+        if free.contains(&target) && !blocked.contains(&target) && self.eligible(target, &allocated)
+        {
+            return Some(vec![target]);
+        }
+        let mut sources = connected;
+        sources.extend(roots.iter());
+        let mut previous: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut visited = sources.clone();
+        let mut queue: VecDeque<_> = sources.into_iter().collect();
         while let Some(id) = queue.pop_front() {
             if id == target {
                 let mut path = vec![id];
@@ -702,5 +703,33 @@ mod tests {
         assert_eq!(result.allocation.shared, set(&[4, 5, 6, 8]));
         assert_eq!(result.allocation.exclusive[0], set(&[2, 10, 11, 12]));
         assert_eq!(result.path, vec![1, 5, 8, 6, 4]);
+    }
+
+    #[test]
+    fn jewel_granted_free_node_in_other_weapon_set_returns_no_legal_path() {
+        let nodes: Vec<PassiveNodeDef> = serde_json::from_value(serde_json::json!([
+            {"skill": 1, "id": "root", "kind": "normal", "connections": [2]},
+            {"skill": 2, "id": "socket", "kind": "jewel_socket"},
+            {"skill": 9, "id": "free_notable", "kind": "notable"}
+        ]))
+        .unwrap();
+        let mut tree = make_tree(&nodes);
+        tree.grants.push(Grant {
+            source: 2,
+            nodes: vec![9],
+            roots: vec![],
+        });
+        let before = Allocation {
+            shared: set(&[2]),
+            exclusive: [set(&[9]), set(&[])],
+            ..Default::default()
+        };
+
+        // Node 9 is jewel-granted free, but already allocated in weapon set 1;
+        // attempting to allocate it in weapon set 2 must return `no_legal_path`.
+        assert_eq!(
+            tree.edit(&before, 9, 2, EditAction::Allocate).unwrap_err(),
+            "no_legal_path"
+        );
     }
 }

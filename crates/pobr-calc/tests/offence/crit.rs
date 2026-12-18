@@ -529,6 +529,53 @@ fn calculate_minimal_traced_dps_unchanged() {
     approx(traced.output.total_hit_avg, plain.total_hit_avg);
 }
 
+#[test]
+fn traced_total_dps_matches_output_with_more_rounding_accuracy_override_and_channel_cycle() {
+    let mut db = player_with_base_crit(20.0);
+    // -15% and +15% AttackSpeed MORE: raw product is 0.85 * 1.15 = 0.9775, rounded to 0.98 by round_more.
+    db.add_list([
+        Modifier::number("AttackSpeed", ModType::More, -15.0),
+        Modifier::number("AttackSpeed", ModType::More, 15.0),
+        Modifier::number("Accuracy", ModType::Override, 400.0).with_source("item.acc_override"),
+        Modifier::number("Accuracy", ModType::Base, 5000.0),
+    ]);
+    let input = MinimalInput {
+        base_hit_min: 100.0,
+        base_hit_max: 200.0,
+        base_action_rate: 1.5,
+        base_accuracy: 1000.0,
+        enemy_evasion: 800.0,
+        ..MinimalInput::default()
+    };
+    let cfg = CalcConfig::attack();
+    let traced = calculate_minimal_traced(&db, &cfg, &input);
+    let dps_node = traced
+        .node_for(DisplayStatId::from("TotalDPS"))
+        .expect("TotalDPS node");
+    let traced_dps = traced.trace.node(dps_node).expect("TotalDPS node").value;
+    approx(traced_dps, traced.output.dps);
+
+    // ChannelCycle skills also use channel::cycle in total_dps_traced.
+    let mut channel_db = db.clone();
+    channel_db.add_list([
+        Modifier::flag("ChannelCycle"),
+        Modifier::number("ChannelMaxStages", ModType::Base, 3.0),
+        Modifier::number("ChannelMinimumTime", ModType::Base, 0.2),
+        Modifier::number("ChannelReleaseFraction", ModType::Base, 50.0),
+    ]);
+    let channel_traced = calculate_minimal_traced(&channel_db, &cfg, &input);
+    let channel_dps_node = channel_traced
+        .node_for(DisplayStatId::from("TotalDPS"))
+        .expect("TotalDPS node");
+    let channel_traced_dps = channel_traced
+        .trace
+        .node(channel_dps_node)
+        .expect("TotalDPS node")
+        .value;
+    approx(channel_traced_dps, channel_traced.output.dps);
+    assert!(channel_traced_dps < traced_dps);
+}
+
 // PreEffectiveCritMultiplier
 
 /// The pre-effective multiplier is `1 + (100 + 50) / 100 x (1 + 40 / 100) x 1.2`

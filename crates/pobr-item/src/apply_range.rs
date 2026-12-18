@@ -150,9 +150,12 @@ fn try_range_at(s: &str, range: f64) -> Option<(usize, String)> {
     // body = "min-max" (min/max may include a sign or decimal). Split on the
     // separating hyphen (not min's own leading `-`).
     let (min_str, max_str) = split_range_body(body)?;
-    let min: f64 = min_str.parse().ok()?;
-    let max: f64 = max_str.parse().ok()?;
+    let min = crate::parse_finite_f64(min_str)?;
+    let max = crate::parse_finite_f64(max_str)?;
     let mut value = min + range * (max - min);
+    if !value.is_finite() {
+        return None;
+    }
     if sign == Some('-') {
         value = -value;
     }
@@ -312,5 +315,13 @@ mod tests {
         // Huge values beyond i64::MAX must not saturate to i64::MAX.
         let huge = 1e25;
         assert_ne!(fmt_value(huge), format!("{}", i64::MAX));
+    }
+
+    #[test]
+    fn non_finite_range_bounds_are_left_unchanged() {
+        assert_eq!(ar("+(NaN-10) to Life", 0.5), "+(NaN-10) to Life");
+        assert_eq!(ar("+(10-inf) to Life", 0.5), "+(10-inf) to Life");
+        assert_eq!(ar("+(-inf-10) to Life", 0.5), "+(-inf-10) to Life");
+        assert_eq!(ar("+(10-20) to Life", f64::NAN), "+(10-20) to Life");
     }
 }

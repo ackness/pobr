@@ -57,6 +57,7 @@
 
 use pobr_data::prelude::*;
 use regex::Regex;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use crate::ParsedItem;
@@ -288,8 +289,7 @@ impl ParsedItem<'_> {
                 }
                 let text = strip_pob_annotations(body);
                 let range = annotation(line, "range")
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .filter(|value| value.is_finite())
+                    .and_then(crate::parse_finite_f64)
                     .unwrap_or(1.0)
                     .clamp(0.0, 1.0);
                 let roll = crate::apply_range::apply_range(&text, range, None, 1.0);
@@ -364,11 +364,11 @@ impl ParsedItem<'_> {
 
 /// Mods.AlloyEffectOfResistanceMods1 (heist_enchantment_resistance_mod_effect_+%).
 pub fn resistance_magnitude(line: &str) -> Option<u32> {
-    line.strip_suffix("% increased Explicit Resistance Modifier magnitudes")?
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite() && *value >= 0.0)
-        .map(|value| value.round() as u32)
+    crate::parse_finite_f64(
+        line.strip_suffix("% increased Explicit Resistance Modifier magnitudes")?,
+    )
+    .filter(|value| *value >= 0.0)
+    .map(|value| value.round() as u32)
 }
 
 /// Determines whether a line is metadata / not a modifier line, for PoB Build XML item blocks.
@@ -496,7 +496,7 @@ fn accumulate_rolled_defence(
         // Tolerates parenthetical annotations / ranges (e.g. `Armour: 100 (augmented)`): takes the first number token.
         rest.split_whitespace()
             .next()
-            .and_then(|tok| tok.parse::<f64>().ok())
+            .and_then(crate::parse_finite_f64)
     };
     if let Some(rest) = line.strip_prefix("Armour:") {
         if let Some(n) = parse_num(rest) {
@@ -620,83 +620,21 @@ fn is_item_state(line: &str) -> bool {
 /// Source: PoB2 `src/Classes/Item.lua`'s `BuildAndParseRaw` function, lines 708-734, 926 and
 /// 1179-1232.
 pub fn strip_pob_annotations(text: &str) -> String {
-    let mut s = text.to_string();
-
     // 1. Strip curly-brace annotations: {key:value} or {key}.
-    //    Uses a simple scan for paired braces.
     //    Corresponds to PoB2 Lua `{(%a*):?([^}]*)}` → `""` (Item.lua:708).
-    while let Some(open) = s.find('{') {
-        let Some(close_rel) = s[open..].find('}') else {
-            break;
-        };
-        let close = open + close_rel;
-        s = format!("{}{}", &s[..open], &s[close + 1..]);
-    }
+    let s = strip_paired_delim(text, '{', '}', false);
 
     // 2. Strip all-lowercase parenthetical annotations: " (augmented)" / " (fractured)" etc.
-    //    Matches " (" + a run of lowercase letters + ")".
     //    Corresponds to PoB2 Lua ` %((%l+)%)` → `""` (Item.lua:729).
-    loop {
-        let mut found = false;
-        let bytes = s.as_bytes();
-        let mut i = 0;
-        while i + 2 < bytes.len() {
-            if bytes[i] == b' ' && bytes[i + 1] == b'(' {
-                // Scan forward for ')', confirming everything in between is lowercase.
-                let mut j = i + 2;
-                while j < bytes.len() && bytes[j].is_ascii_lowercase() {
-                    j += 1;
-                }
-                if j < bytes.len() && bytes[j] == b')' && j > i + 2 {
-                    // Strip the whole " (word)" range [i, j+1).
-                    s = format!("{}{}", &s[..i], &s[j + 1..]);
-                    found = true;
-                    break;
-                }
-            }
-            i += 1;
-        }
-        if !found {
-            break;
-        }
-    }
+    let s = strip_lowercase_parens(&s);
 
     // 3. Strip "(tier: N)" / "(tier:N)" annotations (contains digits / colon, not matched by step 2).
     //    A PoB export format not in PoB2's standard Lua path, but seen in some exports.
-    loop {
-        // Find the "(tier:" pattern (case-insensitive).
-        let lower = s.to_ascii_lowercase();
-        let Some(idx) = lower.find("(tier:") else {
-            break;
-        };
-        // Scan forward for ')'.
-        let Some(end_rel) = s[idx..].find(')') else {
-            break;
-        };
-        let end = idx + end_rel;
-        // Include the leading space, if any.
-        let strip_start = if idx > 0 && s.as_bytes()[idx - 1] == b' ' {
-            idx - 1
-        } else {
-            idx
-        };
-        s = format!("{}{}", &s[..strip_start], &s[end + 1..]);
-    }
+    let s = strip_tier_annotations(&s);
 
     // 4. Strip bracketed annotations: " [augmented]" / "[crafted]" etc.
     //    Some third-party tools use this bracketed format in their exports.
-    while let Some(open) = s.find('[') {
-        let Some(close_rel) = s[open..].find(']') else {
-            break;
-        };
-        let close = open + close_rel;
-        let strip_start = if open > 0 && s.as_bytes()[open - 1] == b' ' {
-            open - 1
-        } else {
-            open
-        };
-        s = format!("{}{}", &s[..strip_start], &s[close + 1..]);
-    }
+    let s = strip_paired_delim(&s, '[', ']', true);
 
     // 5. Advanced clipboard text includes the actual roll immediately before
     //    its tier range. Remove only that annotation before XML range
@@ -709,6 +647,72 @@ pub fn strip_pob_annotations(text: &str) -> String {
         Regex::new(&format!(r"({NUM})\({NUM}-{NUM}\)")).expect("constant displayed-roll pattern")
     });
     DISPLAYED_ROLL.replace_all(s.trim(), "$1").into_owned()
+}
+
+fn strip_paired_delim(s: &str, open: char, close: char, strip_leading_space: bool) -> Cow<'_, str> {
+    if !s.contains(open) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(open_idx) = rest.find(open) {
+        let Some(close_rel) = rest[open_idx..].find(close) else {
+            break;
+        };
+        out.push_str(&rest[..open_idx]);
+        if strip_leading_space && out.ends_with(' ') {
+            out.pop();
+        }
+        rest = &rest[open_idx + close_rel + close.len_utf8()..];
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+fn strip_lowercase_parens(s: &str) -> Cow<'_, str> {
+    if !s.contains(')') {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(close) = rest.find(')') {
+        out.push_str(&rest[..close]);
+        let bytes = out.as_bytes();
+        let mut j = bytes.len();
+        while j > 0 && bytes[j - 1].is_ascii_lowercase() {
+            j -= 1;
+        }
+        if j < bytes.len() && j >= 2 && bytes[j - 2] == b' ' && bytes[j - 1] == b'(' {
+            out.truncate(j - 2);
+        } else {
+            out.push(')');
+        }
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+fn strip_tier_annotations(s: &str) -> Cow<'_, str> {
+    if !crate::local::contains_ascii_ci(s, "(tier:") {
+        return Cow::Borrowed(s);
+    }
+    let lower = s.to_ascii_lowercase();
+    let mut out = String::with_capacity(s.len());
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("(tier:") {
+        let idx = pos + rel;
+        let Some(end_rel) = s[idx..].find(')') else {
+            break;
+        };
+        out.push_str(&s[pos..idx]);
+        if out.ends_with(' ') {
+            out.pop();
+        }
+        pos = idx + end_rel + 1;
+    }
+    out.push_str(&s[pos..]);
+    Cow::Owned(out)
 }
 
 /// Recognizes bare section markers in the leading annotation sequence.
@@ -904,7 +908,10 @@ pub fn join_known_wrapped_modifiers(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_item_text, parse_pob_xml_item};
+    use super::{
+        accumulate_rolled_defence, parse_item_text, parse_pob_xml_item, strip_pob_annotations,
+    };
+    use pobr_data::item::RolledDefence;
 
     #[test]
     fn runic_ward_header_parses_into_rolled_defence_and_not_modifiers() {
@@ -1100,5 +1107,64 @@ mod tests {
                 "10% chance to revive one of your Persistent Minions when you kill an\nenemy affected by Abyssal Wasting",
             ]
         );
+    }
+
+    #[test]
+    fn rolled_defence_rejects_non_finite_floats() {
+        let mut out = RolledDefence::default();
+        let mut runic_ward_seen = false;
+        assert!(!accumulate_rolled_defence(
+            "Armour: NaN",
+            &mut out,
+            &mut runic_ward_seen
+        ));
+        assert!(!accumulate_rolled_defence(
+            "Evasion: inf",
+            &mut out,
+            &mut runic_ward_seen
+        ));
+        assert!(!accumulate_rolled_defence(
+            "Energy Shield: -inf",
+            &mut out,
+            &mut runic_ward_seen
+        ));
+        assert!(!accumulate_rolled_defence(
+            "Spirit: infinity",
+            &mut out,
+            &mut runic_ward_seen
+        ));
+        assert!(!accumulate_rolled_defence(
+            "Runic Ward: NaN",
+            &mut out,
+            &mut runic_ward_seen
+        ));
+        assert!(!accumulate_rolled_defence(
+            "Ward: inf",
+            &mut out,
+            &mut runic_ward_seen
+        ));
+        assert_eq!(out, RolledDefence::default());
+        assert!(!runic_ward_seen);
+    }
+
+    #[test]
+    fn strip_pob_annotations_linear_pass_matches_edge_cases() {
+        assert_eq!(
+            strip_pob_annotations(
+                "{range:0.5}{crafted}+50 to Life (augmented) (tier: 2) [crafted] [fractured]"
+            ),
+            "+50 to Life"
+        );
+        assert_eq!(
+            strip_pob_annotations("foo  (a)(b)  (TIER: 1)(tier: 2)  [x][y]"),
+            "foo"
+        );
+        assert_eq!(
+            strip_pob_annotations("keep (Title) () (a (b)c) {unclosed [also unclosed"),
+            "keep (Title) () {unclosed [also unclosed"
+        );
+        // Large repetitive input stays linear without quadratic reallocation.
+        let repeated = format!("{}+10 to Life", "{a}".repeat(4000));
+        assert_eq!(strip_pob_annotations(&repeated), "+10 to Life");
     }
 }

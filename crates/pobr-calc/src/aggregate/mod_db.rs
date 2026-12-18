@@ -1511,7 +1511,7 @@ impl ModDb {
         active
     }
 
-    pub fn override_(&self, cfg: &CalcConfig, name: &str) -> Option<f64> {
+    fn resolve_override(&self, cfg: &CalcConfig, name: &str) -> Option<(&Modifier, f64)> {
         let (winning, value) = self
             .bucket(name, SingleQuery::One(ModType::Override))
             .into_iter()
@@ -1519,7 +1519,11 @@ impl ModDb {
             .filter(|modifier| modifier.mod_type == ModType::Override && modifier.matches(cfg))
             .find_map(|modifier| Some((modifier, modifier.effective_number(cfg)?)))?;
         self.note_used(winning);
-        Some(value)
+        Some((winning, value))
+    }
+
+    pub fn override_(&self, cfg: &CalcConfig, name: &str) -> Option<f64> {
+        self.resolve_override(cfg, name).map(|(_, value)| value)
     }
 
     /// The equivalent primitive to PoB2's `ModStore:GetMultiplier(var, cfg)`
@@ -1558,16 +1562,11 @@ impl ModDb {
         trace: &mut TraceGraph,
         label: impl Into<String>,
     ) -> (Option<f64>, TraceNodeId) {
-        let value = self.override_(cfg, name);
+        let resolved = self.resolve_override(cfg, name);
+        let value = resolved.map(|(_, value)| value);
         let override_node =
             trace.add_node(label, value.unwrap_or(0.0), TraceOperation::QueryOverride);
-        if let Some(winning) = self
-            .mods
-            .get(name)
-            .into_iter()
-            .flat_map(|mods| mods.iter().rev())
-            .find(|modifier| modifier.mod_type == ModType::Override && modifier.matches(cfg))
-        {
+        if let Some((winning, val)) = resolved {
             let source = winning
                 .origin
                 .as_ref()
@@ -1579,7 +1578,7 @@ impl ModDb {
                 .source
                 .clone()
                 .unwrap_or_else(|| format!("{} OVERRIDE {value:?}", winning.name));
-            let input_node = trace.add_source_node(input_label, value.unwrap_or(0.0), source);
+            let input_node = trace.add_source_node(input_label, val, source);
             trace.add_edge(input_node, override_node);
         }
         (value, override_node)
