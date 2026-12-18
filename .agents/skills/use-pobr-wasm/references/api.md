@@ -1,161 +1,229 @@
-# PoBR WASM integration
+# PoBR WASM Developer SDK & Full API Reference
 
-## Initialization and types
+This reference covers the zero-dependency universal ESM Developer SDK (`sdk.mjs` + `sdk.d.ts`)
+and all **55 `#[wasm_bindgen]` exports** shipped in `pobr_wasm.js` + `pobr_wasm.d.ts`.
 
-`pobr_wasm.js` exports the generated ES module bindings. `pobr_wasm.d.ts` describes
-those functions. `api-types.ts` describes their JSON payloads, including
-`CalculateBuildRequest`, `CalculateBuildResponse` and `BuildJson`; use `import type`
-to consume these shapes without a runtime dependency.
+## Package entry points & types
 
-`manifest.json` has `packageVersion`, `schemaVersion`, `dataVersion`, `commit`,
-`dataFileCount` and hashed runtime files. `pobr-data.json.gz` expands to
-`{ version, files: { "base/...json": "JSON text", "overlay/...json": "JSON text", ... } }`.
-Stage each **relative key and string value** unchanged, including `overlay-common/`
-and localization files, then call `initStagedData()`. Do not prepend the data version
-or parse the values into JS objects before passing them to `stageDataFile`.
-
-`schemaVersion()` is the JSON compatibility handshake. Compare it to the schema
-your integration expects, and to the manifest. Package versions and data versions
-are separate. Breaking JSON changes bump the schema; formula/data updates need
-not. Pin the complete release for reproducible behavior.
-
-## Node.js
-
-Read [../scripts/demo.mjs](../scripts/demo.mjs) for the complete executable example.
-The essential binary load is:
-
-```js
-import { readFileSync } from 'node:fs';
-import { initSync } from './pobr_wasm.js';
-initSync({ module: readFileSync(new URL('./pobr_wasm_bg.wasm', import.meta.url)) });
-```
-
-Decode data with `node:zlib`'s `gunzipSync`, stage it, and calculate as in the demo.
-This is ESM, not a CommonJS `require()` build. Node's `fetch()` does not load local
-`file:` URLs; use bytes and `initSync` as shown.
-
-## Browser / Web Worker
-
-Place this code in an ES module beside the extracted runtime files and serve
-over HTTP(S). Serve `.wasm` as `application/wasm`. Serve `pobr-data.json.gz` as
-`application/gzip` **without `Content-Encoding: gzip`**: this example explicitly
-decompresses the file. Ordinary HTTP compression may be enabled for JS/WASM.
-Cross-origin hosting needs CORS. Use a Worker to keep synchronous calculations
-off the UI thread.
-
-```js
-import init, * as engine from './pobr_wasm.js';
-
-async function get(name) {
-  const response = await fetch(new URL(name, import.meta.url));
-  if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
-  return response;
-}
-
-await init();
-const manifest = await (await get('manifest.json')).json();
-if (engine.schemaVersion() !== manifest.schemaVersion) throw new Error('Schema mismatch');
-// Also compare schemaVersion() with the version supported by your application.
-const response = await get('pobr-data.json.gz');
-const data = await new Response(
-  response.body.pipeThrough(new DecompressionStream('gzip')),
-).json();
-if (data.version !== manifest.dataVersion) throw new Error('Data version mismatch');
-for (const [path, content] of Object.entries(data.files)) engine.stageDataFile(path, content);
-engine.initStagedData();
-
-const result = JSON.parse(engine.calculateBuildJson(JSON.stringify({
-  character: { class_name: 'Warrior', level: 90 },
-})));
-console.log(result.stats, result.unsupported_modifiers, result.item_errors);
-```
-
-Initialize once per instance. Do not stage concurrently with another initialization;
-the data initialization consumes the staging map. Browser decompression temporarily
-allocates the decompressed JSON in addition to engine memory. Compressed file size
-does not estimate peak memory.
-
-## JSON API examples and boundaries
-
-| Export | Input | Result |
+| Import | File | Notes |
 | --- | --- | --- |
-| `decodeBuildJson(code)` | PoB2 build code string | JSON string describing imported build/loadouts |
-| `decodeBuildFileJson(content)` | File text, including a WeGame share bundle already fetched by the host | Decoded build as a JSON string |
-| `calculateBuildJson(json)` | `CalculateBuildRequest` serialized as JSON | `CalculateBuildResponse` JSON string |
-| `skillMetricsJson(json)` | Calculation request JSON; no main selection required | `SkillMetricsResponse` JSON string with independent `skills` and `item_errors` |
-| `attributionJson(json)` | `AttributionRequest` JSON | Source contribution JSON string |
-| `gemCatalogJson()` | No argument; data initialized | Gem catalog JSON string |
-| `displayCatalogJson()` | No argument; no game data needed | JSON array of `{id, category, value_type, higher_is_better}` for every display stat: use `value_type: "Percent"` to add `%` (values are already 0–100) and `higher_is_better` (`false` lower is better, `null` neutral) to colour comparisons |
-| `encodeBuildJson(json)` | Calculation request with `character.class_name` required | PoB2 code string, not JSON |
-| `translateLines(lang, json)` | Locale code and a JSON array of English mod lines | JSON array of display lines in that locale |
-| `translateLinesDetailed(lang, json)` | Same input as `translateLines` | JSON array of `{ text, origin }`: `text` equals `translateLines`; `origin` is `null` for official text (and lines kept in English) or `agent` / `human` when the template is the translation repository's own supplement |
-| `parseLocalizedLines(lang, json)` | Locale code and a JSON array of lines in that locale | JSON array of English canonical lines |
-| `availableLocales()` | No argument; data initialized | JSON `[{ code, fallback, chain, templates }]`: the data pack's locales, the fallbacks each `_meta.json` declares, the resolved chain, and whether its own pack has mod-line templates |
-| `dataInfo()` | No argument; data initialized | JSON `{ data_version, tree_version, locales }`: loaded game data version, PoBR passive-tree version label, and declared locales |
-| `gameName(lang, kind, id)` | Locale code, a name table (`base_item`, `skill`, `affix`, `passive_node`, `word`, `rare_word`) and its key (stable id for `base_item`/`skill`, English text otherwise) | The first name the locale's declared chain has, as that chain locale writes it (no script conversion), or `undefined` (also for `en-US` and undeclared locales: show the English name); an unknown `kind` throws |
+| `.` / `./sdk` | `sdk.mjs` / `sdk.d.ts` | Recommended Developer SDK (`createPobrEngine`, `PobrEngine`, `PobrBuild`, `PobrApiError`, `getStat`) |
+| `./raw` / `./pobr_wasm.js` | `pobr_wasm.js` / `pobr_wasm.d.ts` | Raw `wasm-pack --target web` exports (100% backward-compatible) |
+| `./data` / `./pobr-data.json.gz` | `pobr-data.json.gz` | Matching compressed game data snapshot (`{ version, files }`) |
+| `./types` / `./api-types.ts` | `api-types.ts` + `generated/*.ts` | Generated JSON contract TypeScript types (`import type`) |
 
-For imported gems, keep `skill_id` as the calculation key and use the initialized
-catalog for display. A WeGame gem that cannot be identified keeps its original
-`name_spec` and an empty ID. The decoder disables groups with an unresolved host.
-For example, after loading a WeGame JSON bundle into `content`, list its names
-in Simplified Chinese with a Traditional Chinese or English fallback.
+`sdk.d.ts` re-exports every type from `api-types.ts` and `generated/*.ts`.
 
-```js
-const build = JSON.parse(engine.decodeBuildFileJson(content));
-const gems = new Map(JSON.parse(engine.gemCatalogJson()).map(g => [g.skill_id, g]));
-const labels = build.socket_groups.map(group => group.gems.map(slot => {
-  const gem = gems.get(slot.skill_id);
-  return gem?.name_zh_cn || gem?.name_zh_tw || gem?.name || slot.name_spec || slot.skill_id;
-}));
+## Bootstrapping with `createPobrEngine(options?)`
+
+```ts
+const engine = await createPobrEngine({
+  baseUrl,               // URL | string — directory containing pobr_wasm.js, .wasm, pobr-data.json.gz
+  wasm,                  // URL | string | ArrayBuffer | Uint8Array | WebAssembly.Module | Response
+  wasmModule,            // Pre-imported `import * as raw from './pobr_wasm.js'` namespace
+  dataPack,              // URL | string | ArrayBuffer | Uint8Array | Response | { version?, files } | null | false
+  dataFiles,             // Record<string, string | Uint8Array> — custom file map (replaces default pack if dataPack omitted, overlays if both given)
+  dataOverlay,           // Record<string, string | Uint8Array> — extra files merged over loaded dataPack (e.g. `patch/base/...`)
+  verifyIntegrity: true, // default true: native SHA-256 + initStagedDataVerified (falls back to in-WASM initStagedData); false skips digest check
+  expectedSchemaVersion, // optional number — omit to accept schema bumps cleanly; throws PobrApiError on mismatch
+  defaultLocale: 'en-US',// default locale used when i18n methods omit `lang`
+  forceReload: false,    // re-stage even if isDataReady() is already true
+});
 ```
 
-Secondary skills may have their own `name_zh_cn` and `name_zh_tw` on the matching
-`effect_forms` entry. Use its effect ID to find the name when several gems grant
-the same effect.
+### Node.js / Bun / Deno
 
-Translation uses the data pack's `i18n/<lang>/` templates and names (and the
-fallbacks its `_meta.json` declares). A line nothing recognizes, or every line
-for a locale without templates, comes back unchanged; calculation requests always
-take English canonical lines, and item text in a pack locale is parsed on input.
+```js
+import { createPobrEngine, getStat } from './sdk.mjs';
 
-For an imported code, use `{ pob_code: code }` as the calculation request.
-For a new build, use `{ character: { class_name: 'Warrior', level: 90 } }`.
-`decodeBuildJson()` output is an editable/import model, not a calculation request;
-do not pass it wholesale to `calculateBuildJson()`.
-For export, send the materialized editable request with `character.class_name`.
-Optional `base_code` preserves other imported loadouts while replacing the active
-sets; omitting it generates a single-set build. Optional `notes` supplies exported
-notes. These export-only fields extend the bundled calculation request type.
+const engine = await createPobrEngine();
+const res = engine.calculateBuild({
+  character: { class_name: 'Warrior', level: 90 },
+  config_inputs: { 'questInterlude 2Khari CrossingMolten Shrine': false },
+  extra_modifiers: ['+100 to maximum Life'],
+  breakdowns: [],
+});
+console.log(getStat(res, 'Life'), res.unsupported_modifiers, res.item_errors);
+```
 
-Optional fields such as `items`, `socket_groups`, `allocated_nodes` and `flasks`
-replace those sections of the request; they are not patches. `extra_modifiers`
-adds synthetic modifier text for a probe, for example `['+100 to maximum Life']`.
-Quest Stat rewards default on, including 5% increased Life from Molten Shrine.
-The demo disables `config_inputs['questInterlude 2Khari CrossingMolten Shrine']`
-to make its flat-Life delta assertion independent of that reward.
-Use the chosen release's types for slots, gem IDs, skill selection and configuration.
-The low-level calculation consumes one active weapon context; UI-level weapon
-switching/loadout orchestration is not automatically reproduced by this package.
+### Browser / Web Worker
 
-Schema 8 replaces the aggregate Full DPS endpoint with independent skill metrics.
-Identify a row by its original 0-based `group_index` and complete 1-based
-`active_skill_index`. To inspect it, set `main_socket_group` and that group's
-`main_active_skill` together. Catalog `active_effect_ids` supplies the ordinal
-order, including support-granted effects; display aliases are not an ordinal list.
-Calculated rows include DPS, average hit, action rate, mana/life cost and cooldown.
-Zero is a valid utility result; unavailable rows have null metrics and an error.
-Preserve row diagnostics and do not add mutually exclusive skill DPS into a total.
+Serve `.wasm` as `application/wasm` and `pobr-data.json.gz` over HTTP(S). Both raw gzip and
+CDN-decompressed responses are detected automatically via gzip magic bytes (`0x1f 0x8b`).
 
-Look up stats by stable `stats[].id` (for example `Life` or `TotalDPS`), not array
-position or translated display labels. `value` can be `null` for unavailable
-outputs. Preserve `unsupported_modifiers`, `item_errors`, and tree diagnostics.
-`item_errors` lists every item that could not be read: one supplied in the
-request, and for a `{ pob_code }` request an item the code uses that the
-request does not replace. A non-empty list means the result is for a character
-without that item.
+```js
+import { createPobrEngine } from './sdk.mjs';
 
-Invalid calls throw JS `Error`s. Build endpoints commonly put a JSON
-`{ code, message, slot? }` error envelope in the message (`not_initialized`,
-`bad_request`, `decode_error`, `internal`); initialization and other exports can
-throw plain text. Parse conditionally and retain the original error on failure.
-Do not catch errors and substitute zero DPS or suppress unsupported effects.
+const engine = await createPobrEngine({
+  baseUrl: new URL('/pobr-wasm/', self.location.origin),
+});
+const info = engine.dataInfo();
+```
+
+### Cloudflare Workers
+
+```js
+import wasmModule from './pobr_wasm_bg.wasm';
+import * as rawWasm from './pobr_wasm.js';
+import { createPobrEngine } from './sdk.mjs';
+
+const engine = await createPobrEngine({
+  wasmModule: rawWasm,
+  wasm: wasmModule,
+  dataPack: await env.ASSETS.fetch(new URL('/pobr-data.json.gz', request.url)),
+});
+```
+
+### Raw low-level initialization (backward-compatible)
+
+See [../scripts/demo.mjs](../scripts/demo.mjs) for raw `pobr_wasm.js` usage (`initSync` +
+`stageDataFile`/`stageDataBytes` + `initStagedData`). Never prepend the data version to staged
+keys (`"base/stats.json"`, `"overlay-common/..."`, `"i18n/..."`).
+
+## Stateful editing with `PobrBuild`
+
+`engine.openBuild(source?, options?)` accepts:
+- a PoB2 share code string,
+- a `.build` planner or WeGame JSON string or parsed object,
+- a `pobr.win` / CLI `SavedSession` v1 object or JSON string,
+- a `BuildState`, `BuildJson`, `SelectedLoadoutJson`, or `CalculateBuildRequest`, or
+- `undefined` for a blank level-1 Warrior.
+
+Mutators execute incrementally via `applyBuildPatchJson` (rolling back local state on error,
+and transparently rebasing if another `PobrBuild` handle becomes active):
+
+- `patch(buildPatch)` — apply any atomic or `compound` `BuildPatch`
+- `setConfig(key, value)` — set or clear (`null`/`undefined`) one `<Config>` input
+- `equipItem(slot, itemTextOrDraft, { target? })` — accepts raw text or `{ text }` draft (`active` | `alternate` | `third`)
+- `unequipItem(slot, { target? })` — remove one equipped slot
+- `setEquipment(itemsOrPatch)` — wholesale active/alternate/third slots & weapon swap (omits unchanged slot text so Rust reuses parsed items)
+- `setTree(nodes, attrOverrides?)` — replace allocated passive nodes and attribute choices
+- `setSkills(groups, mainGroupIndex?)` — replace socket groups and optional 0-based main group
+- `setCharacter({ level?, class_name?, ascendancy_name? })` — update or reset (`null`) identity
+- `setCustomModifiers(blocksOrLinesOrNull)` — `CustomModifierBlock[]`, `string[]`, or `null`
+- `setCalcOptions({ mode_effective?, enemy_tier? })` — toggle effective DPS basis / enemy tier
+- `setFlaskActive(indexOrSlot, active)` — toggle utility flask/charm by 0-based index or slot name
+- `setNotes(notes)` — update notes without recalculating
+
+Inspection & serialization on `PobrBuild`:
+- `.state`, `.lastResult`, `.notes`, `.revision`, `.sessionId`, `.disposed`
+- `.stat(id)`, `.toRequest(overrides?)`, `.calculate(overrides?)`
+- `.breakdown(statIds?, actor?)`, `.attribution(fields?)`, `.usage()`, `.skillMetrics()`
+- `.nodePower(powerStat?, options?)`, `.optimizeVariants(variants, statsOrOptions?)`
+- `.encode(options?)`, `.encodeBuildFile(name?, options?)`, `.toSavedSession(notes?)`, `.clone()`, `.dispose()` / `[Symbol.dispose]()`
+
+One-shot helper on `PobrEngine`:
+- `engine.inspectBuild(source, { breakdown?, breakdownActor?, attribution?, usage?, skillMetrics?, overrides? })`
+
+## Complete reference of all 55 WASM exports
+
+All `PobrEngine` methods are synchronous after `createPobrEngine()` (except `reloadData`).
+`engine.callRawJson(exportName, ...args)` and `engine.raw` provide forward-compatible access to
+any raw export.
+
+### 1. Lifecycle & Data Staging (7 exports)
+
+| Raw WASM export | `PobrEngine` / SDK API | Input | Result |
+| --- | --- | --- | --- |
+| `schemaVersion()` | `engine.schemaVersion` | none (static) | `number` — JSON contract schema version |
+| `dataInfo()` | `engine.dataInfo()` | none (data ready) | `DataInfo` (`{ data_version, tree_version, locales }`) |
+| `isDataReady()` | `engine.isDataReady()` | none | `boolean` |
+| `stageDataFile(path, content)` | handled by `createPobrEngine` / `reloadData` / `engine.raw` | relative path, JSON string | `void` |
+| `stageDataBytes(path, bytes)` | handled by `createPobrEngine` / `reloadData` / `engine.raw` | relative path, `Uint8Array` | `void` |
+| `initStagedData()` | handled by `createPobrEngine` / `reloadData` / `engine.raw` | none | `void` (verifies SHA-256 in WASM) |
+| `initStagedDataVerified()` | handled by `createPobrEngine` / `reloadData` / `engine.raw` | none | `void` (skips SHA-256 when pre-verified natively) |
+
+### 2. Decode, Encode, Import & Loadouts (8 exports)
+
+| Raw WASM export | `PobrEngine` method | Input | Result |
+| --- | --- | --- | --- |
+| `decodeBuildJson(code)` | `decodeBuild(code)` | PoB2 share code string | `BuildJson` (editable/import model; do not pass wholesale to `calculateBuild`) |
+| `encodeBuildJson(reqJson)` | `encodeBuild(request)` | `CalculateBuildRequest` (`character.class_name` required; optional `base_code`, `notes`) | PoB2 share code `string` (raw string, not JSON) |
+| `decodeBuildLoadoutJson(reqJson)` | `decodeBuildLoadout(request)` | `LoadoutRequest` (`{ code, tree?, item?, skill?, config? }`) | `SelectedLoadoutJson` (`BuildJson` + selected `code`) |
+| `manageLoadoutJson(reqJson)` | `manageLoadout(request)` | `ManageLoadoutRequest` (`{ code, op, name?, kind?, tree?, item?, skill?, config? }`) | Updated PoB2 share code `string` |
+| `decodeBuildFileJson(content)` | `decodeBuildFile(content)` | `.build` planner or WeGame JSON string (SDK also accepts object) | `BuildJson` (may carry `import_warnings`) |
+| `encodeBuildFileJson(reqJson)` | `encodeBuildFile(request)` | `BuildPlannerExportRequest` (`{ code, name, all_loadouts?, source? }`) | `BuildPlannerExport` (`{ files, warnings }`) |
+| `importTradeItemsJson(inputJson)` | `importTradeItems(items)` | Array of trade API item objects (max 100) | `TradeItemImportResult[]` |
+| `importPartyMemberJson(code)` | `importPartyMember(code)` | PoB2 share code string | `PartyMember` |
+
+### 3. Calculation, Incremental Sessions & Analysis (10 exports)
+
+| Raw WASM export | `PobrEngine` method | Input | Result |
+| --- | --- | --- | --- |
+| `calculateJson(inputJson)` | `calculate(input)` | `MinimalCalculateRequest` (base scalars + `modifiers[]`) | `MinimalCalculateResponse` |
+| `calculateBuildJson(reqJson)` | `calculateBuild(request)` | `CalculateBuildRequest` | `CalculateBuildResponse` (`stats`, `breakdowns`, `main_skill`, `unsupported_modifiers`, `item_errors`, `provenance`, ...) |
+| `startBuildSessionJson(reqJson)` | `startBuildSession(request)` / `openBuild()` | `CalculateBuildRequest` | `BuildSessionResponse` (`{ revision, response }`) |
+| `applyBuildPatchJson(rev, patchJson)` | `applyBuildPatch(revision, patch)` / `PobrBuild.patch()` | `revision: number`, `BuildPatch` (10 atomic ops incl. `compound`) | `BuildSessionResponse` (`{ revision, response }`) |
+| `skillMetricsJson(reqJson)` | `skillMetrics(request)` | `CalculateBuildRequest` | `SkillMetricsResponse` (`{ skills, item_errors }`) |
+| `breakdownDescriptorsJson()` | `breakdownDescriptors()` | none (static; callable before data init) | `Record<string, DetailKind>` |
+| `attributionJson(reqJson)` | `attribution(request)` | `AttributionRequest` (`{ request, fields? }`) | `AttributionResponse` (`{ baseline, entries }`) |
+| `lineUsageJson(reqJson)` | `lineUsage(request)` | `CalculateBuildRequest` | `LineUsageResponse` (`{ usage, item_errors }`) |
+| `nodePowerJson(reqJson)` | `nodePower(request)` | `NodePowerRequest` (`{ request, power_stat, max_depth?, nodes?, window? }`) | `NodePowerResponse` (`{ base, entries, total? }`) |
+| `optimizeVariantsJson(reqJson)` | `optimizeVariants(request)` | `OptimizeVariantsRequest` (`{ request, stats, variants, include_baseline? }`, up to 512 variants) | `OptimizeVariantsResponse` (`{ baseline, variants }`) |
+
+### 4. Items, Crafting, Runes & Supports (9 exports)
+
+| Raw WASM export | `PobrEngine` method | Input | Result |
+| --- | --- | --- | --- |
+| `classifyItemLinesJson(text)` | `classifyItemLines(text)` | PoB item text string | `ItemLineJson[]` (categories, modifier sources, tiers, prefix/suffix) |
+| `runeCatalogJson(itemText)` | `runeCatalog(itemText?)` | optional item text (`''` for full catalog; non-empty attaches applicable lines) | `RuneCatalogEntry[]` |
+| `itemAugmentInfoJson(itemText)` | `itemAugmentInfo(itemText)` | PoB item text string | `ItemAugmentInfo` (`sockets`, `max_sockets`, `runes`, `editable`, `options`) |
+| `reforgeRunesJson(reqJson)` | `reforgeRunes(request)` | `ReforgeRequest` (`{ text, runes, sockets? }`) | `ItemTextResponse` (`{ text }`) |
+| `uniqueCatalogJson()` | `uniqueCatalog()` | none | `UniqueEntry[]` |
+| `uniqueItemDraftJson(reqJson)` | `uniqueItemDraft(selection)` | `UniqueSelection` (`{ id, variant?, alts, version?, groups, rolls }`) | `UniqueDraft` (`{ base, required_level, text }`) |
+| `itemCraftingCatalogJson()` | `itemCraftingCatalog()` | none | `CraftingCatalog` (`{ bases, mods }` with native `display_names`) |
+| `normalizeItemDraftJson(text)` | `normalizeItemDraft(text)` | PoB item text string | `ItemTextResponse` (`{ text }`) |
+| `supportGroupsCompatibleJson(inputJson)` | `supportGroupsCompatible(groupsOrReq)` | `SocketGroupInput[]` or `{ groups }` | `boolean[]` (one per group) |
+
+### 5. Passive Tree Validation (3 exports)
+
+| Raw WASM export | `PobrEngine` method | Input | Result |
+| --- | --- | --- | --- |
+| `previewTreeEditJson(reqJson)` | `previewTreeEdit(request)` | `TreeEditRequest` (`{ request, node, mode: 0\|1\|2\|3, action, quest_points? }`) | `TreeEditResponse` |
+| `reconcileJewelAllocationJson(reqJson)` | `reconcileJewelAllocation(request)` | `ReconcileJewelAllocationRequest` | `ReconcileJewelAllocationResult` (`{ retained }`) |
+| `checkTreeConnectivityJson(reqJson)` | `checkTreeConnectivity(request)` | `TreeConnectivityRequest` | `TreeConnectivityResult` (`{ disconnected, free_nodes }`) |
+
+### 6. Catalogs (11 exports)
+
+| Raw WASM export | `PobrEngine` method | Input | Result |
+| --- | --- | --- | --- |
+| `displayCatalogJson()` | `displayCatalog()` | none (static; no data needed) | `DisplayCatalogEntry[]` (`id`, `category`, `value_type`, `higher_is_better`) |
+| `gemCatalogJson()` | `gemCatalog()` | none | `GemCatalogEntry[]` (with native display names merged) |
+| `minionCatalogJson()` | `minionCatalog()` | none | `MinionCatalog` (`{ monsters, summoners }`) |
+| `tradeCatalogJson()` | `tradeCatalog()` | none | `Record<string, unknown>` (`overlay/trade_catalog.json`) |
+| `jewelBasesJson()` | `jewelBases()` | none | `JewelBase[]` |
+| `passiveTreeJson(treeVersion)` | `passiveTree(treeVersion?)` | optional tree label (`''` for current tree) | `PassiveNode[]` |
+| `passiveTreeMetaJson()` | `passiveTreeMeta()` | none | `PassiveTreeMeta` (`{ tree, classes }`) |
+| `configOptionsJson()` | `configOptions()` | none | `ConfigOption[]` |
+| `enemyPresetsJson()` | `enemyPresets()` | none | `EnemyPresets \| null` |
+| `classNamesJson()` | `classNames()` | none | `ClassNames` |
+| `gemDescriptionsJson()` | `gemDescriptions()` | none | `GemDescriptionIndex \| null` |
+
+### 7. Localization / i18n (7 exports)
+
+All SDK i18n methods default `lang` to `engine.defaultLocale` (`'en-US'` unless overridden).
+
+| Raw WASM export | `PobrEngine` method | Input | Result |
+| --- | --- | --- | --- |
+| `availableLocales()` | `availableLocales()` | none | `LocaleInfo[]` (`{ code, fallback, chain, templates }`) |
+| `gameName(lang, kind, id)` | `gameName(kind, id, lang?)` | `kind`: `base_item` \| `skill` \| `affix` \| `passive_node` \| `word` \| `rare_word` | `string \| undefined` |
+| `translateLines(lang, linesJson)` | `translateLines(lines, lang?)` | English mod lines array | `string[]` |
+| `translateLinesDetailed(lang, linesJson)` | `translateLinesDetailed(lines, lang?)` | English mod lines array | `DetailedLine[]` (`{ text, origin }`) |
+| `parseLocalizedLines(lang, linesJson)` | `parseLocalizedLines(lines, lang?)` | Localized mod lines array | `string[]` (canonical English lines) |
+| `localizeLinesDetailedJson(lang, linesJson)` | `localizeLinesDetailed(lines, lang?)` | English mod/display lines | `WasmLocalizedText[]` (with `script_convert` & `mentions`) |
+| `localizeNamesDetailedJson(lang, reqsJson)` | `localizeNamesDetailed(requests, lang?)` | `GameNameRequest[]` (`passive`, `base`, `itemClass`, `monster`) | `WasmLocalizedText[]` |
+
+## Semantics, Diagnostics & Errors
+
+- **Replacement semantics on stateless requests:** optional fields such as `items`,
+  `socket_groups`, `allocated_nodes`, and `flasks` in `CalculateBuildRequest` replace those
+  sections wholesale; they are not patches. Use `PobrBuild` for incremental mutations.
+- **Quest rewards:** campaign quest rewards default on (including 5% increased Life from
+  Molten Shrine, controlled by `config_inputs['questInterlude 2Khari CrossingMolten Shrine']`).
+- **Independent skill metrics:** identify rows by 0-based `group_index` and 1-based
+  `active_skill_index`. Do not sum mutually exclusive skill DPS rows into one total.
+- **Diagnostics:** preserve `unsupported_modifiers`, `item_errors`, `provenance`, and
+  `import_warnings`. Non-empty `item_errors` means those items were skipped during calculation.
+- **Structured errors:** all SDK calls wrap WASM failures into `PobrApiError` with `code`
+  (`not_initialized`, `bad_request`, `decode_error`, `unknown_tree_version`,
+  `tree_version_mismatch`, `internal`), `message`, optional `slot`, `exportName`, and `raw`.

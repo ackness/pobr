@@ -149,6 +149,10 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
     const packageFiles = new Set([
       'pobr_wasm.js', 'pobr_wasm_bg.wasm', 'pobr_wasm.d.ts', 'pobr_wasm_bg.wasm.d.ts',
     ]);
+    const sdkFiles = [
+      ['web/scripts/wasm-sdk/sdk.mjs', 'sdk.mjs'],
+      ['web/scripts/wasm-sdk/sdk.d.ts', 'sdk.d.ts'],
+    ];
     const runtime = [];
     for (const file of [...packageFiles].sort()) {
       const bytes = readInput(pkgRoot, file);
@@ -158,9 +162,38 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
         runtime.push({ name: file, bytes: bytes.length, gzipBytes: gzipSync(bytes, { level: 9 }).length, sha256: sha256(bytes) });
       }
     }
+    for (const [source, dest] of sdkFiles) {
+      const bytes = readInput(root, source);
+      writeFileSync(join(stage, dest), bytes);
+      if (dest.endsWith('.mjs')) {
+        runtime.push({ name: dest, bytes: bytes.length, gzipBytes: gzipSync(bytes, { level: 9 }).length, sha256: sha256(bytes) });
+      }
+    }
+    runtime.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     writeFileSync(join(stage, 'pobr-data.json.gz'), compressedData);
-    writeFileSync(join(stage, 'package.json'), pretty({ ...pkg, type: 'module', private: true,
-      files: [...packageFiles, 'pobr-data.json.gz', 'api-types.ts', 'generated', 'manifest.json', 'example.mjs', 'README.md', 'LICENSE', 'skills'] }));
+    const packageExports = {
+      '.': { types: './sdk.d.ts', import: './sdk.mjs' },
+      './sdk': { types: './sdk.d.ts', import: './sdk.mjs' },
+      './raw': { types: './pobr_wasm.d.ts', import: './pobr_wasm.js' },
+      './pobr_wasm.js': { types: './pobr_wasm.d.ts', import: './pobr_wasm.js' },
+      './pobr_wasm_bg.wasm': './pobr_wasm_bg.wasm',
+      './data': './pobr-data.json.gz',
+      './pobr-data.json.gz': './pobr-data.json.gz',
+      './manifest.json': './manifest.json',
+      './types': { types: './api-types.ts' },
+      './api-types.ts': { types: './api-types.ts' },
+      './package.json': './package.json',
+    };
+    writeFileSync(join(stage, 'package.json'), pretty({
+      ...pkg,
+      type: 'module',
+      private: true,
+      main: './sdk.mjs',
+      module: './sdk.mjs',
+      types: './sdk.d.ts',
+      exports: packageExports,
+      files: [...packageFiles, 'sdk.mjs', 'sdk.d.ts', 'pobr-data.json.gz', 'api-types.ts', 'generated', 'manifest.json', 'example.mjs', 'README.md', 'LICENSE', 'skills'],
+    }));
     for (const [source, dest] of [
       ['web/src/api/types.ts', 'api-types.ts'], ['LICENSE', 'LICENSE'],
       ['docs/wasm-package.md', 'README.md'], ['.agents/skills/use-pobr-wasm/scripts/demo.mjs', 'example.mjs'],
@@ -204,9 +237,19 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
     const manifest = { packageVersion: pkg.version, schemaVersion, dataVersion: version,
       dataRuntimeIdentity, dataManifestSha256, commit, build,
       target: 'web', dataFileCount: dataManifest.files.length,
+      exports: Object.keys(packageExports),
       files: [...runtime, { name: 'pobr-data.json.gz', bytes: compressedData.length,
         uncompressedBytes: data.length, sha256: sha256(compressedData) }] };
     writeFileSync(join(stage, 'manifest.json'), pretty(manifest));
+    for (const target of Object.values(packageExports)) {
+      const paths = typeof target === 'string' ? [target] : Object.values(target);
+      for (const rel of paths) {
+        const clean = safeRelative(rel.replace(/^\.\//, ''));
+        if (!existsSync(join(stage, clean)) || !lstatSync(join(stage, clean)).isFile()) {
+          throw new Error(`Missing exported package file: ${clean}`);
+        }
+      }
+    }
     mkdirSync(outDir, { recursive: true });
     const archive = join(outDir, `${name}.tar.gz`);
     execFileSync('tar', ['-czf', archive, '-C', temp, name], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
