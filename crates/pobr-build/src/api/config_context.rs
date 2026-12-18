@@ -107,15 +107,10 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
         .iter()
         .flat_map(|catalog| &catalog.options)
     {
-        let visibility = serde_json::to_value(&option.visibility).expect("visibility serializes");
-        for (family, values) in visibility.as_object().expect("visibility object") {
-            for value in values
-                .as_array()
-                .expect("visibility list")
-                .iter()
-                .filter_map(|v| v.as_str())
-            {
-                let result = match family.as_str() {
+        for (family, values) in option.visibility.fields() {
+            for value in values {
+                let value = value.as_str();
+                let result = match family {
                     "if_skill" => Some(skills.contains(&value.to_lowercase())),
                     "if_skill_type" => Some(types.contains(value)),
                     "if_cond" => {
@@ -188,7 +183,7 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
                     _ => None,
                 };
                 predicates
-                    .entry(family.clone())
+                    .entry(family.to_owned())
                     .or_default()
                     .insert(value.to_owned(), result);
             }

@@ -200,27 +200,56 @@ pub struct ConfigVisibility {
 }
 
 impl ConfigVisibility {
+    /// Returns every `(field_name, values)` pair in struct definition order
+    /// (matching the serialized JSON keys) without heap allocation.
+    pub fn fields(&self) -> [(&'static str, &[String]); 19] {
+        let Self {
+            if_stat,
+            if_enemy_stat,
+            if_player_flag,
+            if_minion_flag,
+            if_skill_type,
+            if_skill_flag,
+            if_option,
+            if_node,
+            if_gem_family,
+            if_cond,
+            if_minion_cond,
+            if_enemy_cond,
+            if_flag,
+            if_mult,
+            if_enemy_mult,
+            if_skill,
+            if_skill_data,
+            if_mod,
+            if_tag_type,
+        } = self;
+        [
+            ("if_stat", if_stat),
+            ("if_enemy_stat", if_enemy_stat),
+            ("if_player_flag", if_player_flag),
+            ("if_minion_flag", if_minion_flag),
+            ("if_skill_type", if_skill_type),
+            ("if_skill_flag", if_skill_flag),
+            ("if_option", if_option),
+            ("if_node", if_node),
+            ("if_gem_family", if_gem_family),
+            ("if_cond", if_cond),
+            ("if_minion_cond", if_minion_cond),
+            ("if_enemy_cond", if_enemy_cond),
+            ("if_flag", if_flag),
+            ("if_mult", if_mult),
+            ("if_enemy_mult", if_enemy_mult),
+            ("if_skill", if_skill),
+            ("if_skill_data", if_skill_data),
+            ("if_mod", if_mod),
+            ("if_tag_type", if_tag_type),
+        ]
+    }
+
     /// Whether every field is empty (used by the serialization skip predicate).
     pub fn is_empty(&self) -> bool {
-        self.if_stat.is_empty()
-            && self.if_enemy_stat.is_empty()
-            && self.if_player_flag.is_empty()
-            && self.if_minion_flag.is_empty()
-            && self.if_skill_type.is_empty()
-            && self.if_skill_flag.is_empty()
-            && self.if_option.is_empty()
-            && self.if_node.is_empty()
-            && self.if_gem_family.is_empty()
-            && self.if_cond.is_empty()
-            && self.if_minion_cond.is_empty()
-            && self.if_enemy_cond.is_empty()
-            && self.if_flag.is_empty()
-            && self.if_mult.is_empty()
-            && self.if_enemy_mult.is_empty()
-            && self.if_skill.is_empty()
-            && self.if_skill_data.is_empty()
-            && self.if_mod.is_empty()
-            && self.if_tag_type.is_empty()
+        self.fields().iter().all(|(_, values)| values.is_empty())
     }
 }
 
@@ -488,5 +517,68 @@ mod tests {
         let json = serde_json::to_string(&def).unwrap();
         let back: ConfigOptionDef = serde_json::from_str(&json).unwrap();
         assert_eq!(back, def);
+    }
+
+    #[test]
+    fn visibility_fields_match_serialized_json_field_names_and_values() {
+        let vis = ConfigVisibility {
+            if_stat: vec!["s1".into()],
+            if_enemy_stat: vec!["s2".into()],
+            if_player_flag: vec!["s3".into()],
+            if_minion_flag: vec!["s4".into()],
+            if_skill_type: vec!["s5".into()],
+            if_skill_flag: vec!["s6".into()],
+            if_option: vec!["s7".into()],
+            if_node: vec!["s8".into()],
+            if_gem_family: vec!["s9".into()],
+            if_cond: vec!["s10".into()],
+            if_minion_cond: vec!["s11".into()],
+            if_enemy_cond: vec!["s12".into()],
+            if_flag: vec!["s13".into()],
+            if_mult: vec!["s14".into()],
+            if_enemy_mult: vec!["s15".into()],
+            if_skill: vec!["s16".into()],
+            if_skill_data: vec!["s17".into()],
+            if_mod: vec!["s18".into()],
+            if_tag_type: vec!["s19".into()],
+        };
+        assert!(!vis.is_empty());
+        assert!(ConfigVisibility::default().is_empty());
+
+        let serialized = serde_json::to_value(&vis).unwrap();
+        let obj = serialized.as_object().unwrap();
+        let fields = vis.fields();
+        assert_eq!(fields.len(), obj.len());
+
+        // Every (name, slice) matches its serialized JSON key and string array.
+        let as_map: BTreeMap<&str, Vec<&str>> = fields
+            .iter()
+            .map(|(k, vals)| (*k, vals.iter().map(String::as_str).collect()))
+            .collect();
+        let json_map: BTreeMap<&str, Vec<&str>> = obj
+            .iter()
+            .map(|(k, v)| {
+                (
+                    k.as_str(),
+                    v.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|item| item.as_str().unwrap())
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(as_map, json_map);
+
+        // Preserve exact struct field order (matching serde struct serialization order).
+        let json_text = serde_json::to_string(&vis).unwrap();
+        let mut cursor = 0usize;
+        for (name, _) in fields {
+            let needle = format!("\"{name}\":");
+            let pos = json_text[cursor..]
+                .find(&needle)
+                .unwrap_or_else(|| panic!("missing {needle} after byte {cursor} in {json_text}"));
+            cursor += pos + needle.len();
+        }
     }
 }

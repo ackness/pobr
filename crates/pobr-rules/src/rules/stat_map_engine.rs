@@ -1052,36 +1052,29 @@ pub struct TranslatedName {
 fn translate_mod_flags<'a>(
     tokens: impl Iterator<Item = &'a str> + Clone,
 ) -> Result<(ModFlags, KeywordFlags), UnsupportedReason> {
+    // Core skill flags plus Dot (for dotCfg / skill_dot). Other flags
+    // (Cast, Thorns, weapon types) remain unsupported so entries fail closed.
+    const STAT_MAP_MOD_FLAGS: ModFlags = super::CORE_MOD_FLAGS.union(ModFlags::DOT);
     let mut flags = ModFlags::NONE;
     let mut keyword_flags = KeywordFlags::NONE;
     for token in tokens.clone() {
-        match token {
-            "Attack" => flags |= ModFlags::ATTACK,
-            "Spell" => flags |= ModFlags::SPELL,
-            "Melee" => flags |= ModFlags::MELEE,
-            "Projectile" => flags |= ModFlags::PROJECTILE,
-            "Area" => flags |= ModFlags::AREA,
-            //  The Dot bit -- once dotCfg (`calc::skill_dot`) sets the DOT
-            // bit, this kind of mod (e.g.
-            // `support_rapid_decay_damage_over_time_+%_final` -> Damage MORE
-            // Dot) only matches the DoT aggregation (kept permanently once
-            // PoB2's full bit table is switched over).
-            "Dot" => flags |= ModFlags::DOT,
+        if token == "Hit" {
             // Vendor's `ModFlag.Hit` routes to PoBR's keyword HIT channel
             // (see the function doc).
-            "Hit" => keyword_flags = keyword_flags | KeywordFlags::HIT,
-            _ => {
-                let capacity = tokens.clone().map(str::len).sum::<usize>()
-                    + tokens.clone().count().saturating_sub(1);
-                let mut description = String::with_capacity(capacity);
-                for (index, token) in tokens.enumerate() {
-                    if index > 0 {
-                        description.push('|');
-                    }
-                    description.push_str(token);
+            keyword_flags = keyword_flags | KeywordFlags::HIT;
+        } else if let Some(bit) = super::mod_flag_bit(token, STAT_MAP_MOD_FLAGS) {
+            flags |= bit;
+        } else {
+            let capacity = tokens.clone().map(str::len).sum::<usize>()
+                + tokens.clone().count().saturating_sub(1);
+            let mut description = String::with_capacity(capacity);
+            for (index, token) in tokens.enumerate() {
+                if index > 0 {
+                    description.push('|');
                 }
-                return Err(UnsupportedReason::UnsupportedFlags(description));
+                description.push_str(token);
             }
+            return Err(UnsupportedReason::UnsupportedFlags(description));
         }
     }
     Ok((flags, keyword_flags))

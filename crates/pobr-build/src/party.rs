@@ -417,27 +417,11 @@ fn parse_modifier(
     };
     let mut modifier = Modifier::new(name, mod_type, value);
     for name in fields[4].split(',').filter(|s| *s != "-") {
-        let flag = match name {
-            "Attack" => ModFlags::ATTACK,
-            "Spell" => ModFlags::SPELL,
-            "Hit" => {
-                modifier.keyword_flags = modifier.keyword_flags | KeywordFlags::HIT;
-                ModFlags::NONE
-            }
-            "Dot" => ModFlags::DOT,
-            "Cast" => ModFlags::CAST,
-            "Thorns" => ModFlags::THORNS,
-            "Melee" => ModFlags::MELEE,
-            "Area" => ModFlags::AREA,
-            "Projectile" => ModFlags::PROJECTILE,
-            "Ailment" => ModFlags::AILMENT,
-            "MeleeHit" => ModFlags::MELEE_HIT,
-            "Weapon" => ModFlags::WEAPON,
-            "WeaponMelee" => ModFlags::WEAPON_MELEE,
-            "WeaponRanged" => ModFlags::WEAPON_RANGED,
-            "Weapon1H" => ModFlags::WEAPON_1H,
-            "Weapon2H" => ModFlags::WEAPON_2H,
-            other => ModFlags::weapon_type_bit(other)?,
+        let flag = if name == "Hit" {
+            modifier.keyword_flags = modifier.keyword_flags | KeywordFlags::HIT;
+            ModFlags::NONE
+        } else {
+            ModFlags::from_name(name)?
         };
         modifier.flags |= flag;
     }

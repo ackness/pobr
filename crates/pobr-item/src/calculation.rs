@@ -292,7 +292,7 @@ impl ParsedItem<'_> {
                     .and_then(crate::parse_finite_f64)
                     .unwrap_or(1.0)
                     .clamp(0.0, 1.0);
-                let roll = crate::apply_range::apply_range(&text, range, None, 1.0);
+                let roll = crate::apply_range::apply_range(&text, range);
                 // AlloyEffectOfResistanceMods1 targets explicit affixes tagged
                 // resistance. A tier range or crafted template is a raw roll.
                 // Clipboard current(min-max) and final exported numbers already

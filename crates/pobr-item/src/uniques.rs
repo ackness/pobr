@@ -205,7 +205,7 @@ pub fn draft_unique_item(
             continue;
         }
         // Only effect ranges get annotations; headers stay visible to both parsers.
-        let has_range = apply_range(line, 0.0, None, 1.0) != apply_range(line, 1.0, None, 1.0);
+        let has_range = apply_range(line, 0.0) != apply_range(line, 1.0);
         seed.push(if has_range {
             format!(
                 "{{range:{}}}{line}",

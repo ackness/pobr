@@ -1643,35 +1643,3 @@ impl ModDb {
             .collect()
     }
 }
-
-#[derive(Debug, Clone, Default)]
-pub struct ModList {
-    db: ModDb,
-    parent: Option<Box<ModList>>,
-}
-
-impl ModList {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn with_parent(parent: ModList) -> Self {
-        Self {
-            db: ModDb::new(),
-            parent: Some(Box::new(parent)),
-        }
-    }
-
-    pub fn add_mod(&mut self, modifier: Modifier) {
-        self.db.add_mod(modifier);
-    }
-
-    pub fn sum(&self, mod_type: ModType, cfg: &CalcConfig, names: &[ModName]) -> f64 {
-        let local = self.db.sum(mod_type, cfg, names);
-        let parent = self
-            .parent
-            .as_ref()
-            .map_or_default(|parent| parent.sum(mod_type, cfg, names));
-        local + parent
-    }
-}
