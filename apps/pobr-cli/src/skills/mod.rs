@@ -1,0 +1,120 @@
+//! Built-in agent skill manual (`pobr --skill [topic]`).
+//!
+//! Static Markdown embedded via `include_str!` with zero game-data dependency,
+//! so `pobr --skill` always succeeds (exit 0) even before game data is installed.
+
+use std::fmt::Write as _;
+
+use crate::error::CliFailure;
+
+const OVERVIEW: &str = include_str!("overview.md");
+
+/// One drill-down topic exposed by `pobr --skill <topic>`.
+pub struct SkillTopic {
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub content: &'static str,
+}
+
+/// Ordered topic registry. Keep in sync with `overview.md` drill-down pointers.
+pub const TOPICS: &[SkillTopic] = &[
+    SkillTopic {
+        name: "data",
+        summary: "Standalone data discovery priority, --data-pack, and pobr data commands",
+        content: include_str!("data.md"),
+    },
+    SkillTopic {
+        name: "build",
+        summary: "Stateful .pobr.json sessions, pobr.win compatibility, notes, and workspaces",
+        content: include_str!("build.md"),
+    },
+    SkillTopic {
+        name: "calc",
+        summary: "Full/minimal calculation, breakdowns, line usage, mod anatomy, and item parsing",
+        content: include_str!("calc.md"),
+    },
+    SkillTopic {
+        name: "schemas",
+        summary: "JSON shapes for .pobr.json, BuildWorkspace, errors, exit codes, and diagnostics",
+        content: include_str!("schemas.md"),
+    },
+];
+
+/// Renders `pobr --skill` (when `topic` is `None` or empty), `pobr --skill list`,
+/// or a named topic manual.
+pub fn render_skill(topic: Option<&str>) -> Result<String, CliFailure> {
+    let raw = topic.map(str::trim).unwrap_or("");
+    if raw.is_empty() {
+        return Ok(OVERVIEW.to_string());
+    }
+    if raw.eq_ignore_ascii_case("list") {
+        return Ok(render_topic_list());
+    }
+    if let Some(found) = TOPICS.iter().find(|t| t.name.eq_ignore_ascii_case(raw)) {
+        return Ok(found.content.to_string());
+    }
+    let available: Vec<&str> = std::iter::once("list")
+        .chain(TOPICS.iter().map(|t| t.name))
+        .collect();
+    Err(CliFailure::bad_request(format!(
+        "unknown skill topic {raw:?}; available: {}",
+        available.join(", ")
+    )))
+}
+
+/// Renders the `pobr --skill list` index.
+pub fn render_topic_list() -> String {
+    let mut s = String::from("# pobr --skill topics\n\n");
+    let _ = writeln!(s, "- `pobr --skill` — Concise agent overview and workflow");
+    for topic in TOPICS {
+        let _ = writeln!(s, "- `{}` — {}", topic.name, topic.summary);
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_skill_stays_concise() {
+        let overview = render_skill(None).unwrap();
+        let lines = overview.lines().count();
+        assert!(
+            lines <= 180,
+            "default `pobr --skill` overview is {lines} lines (budget <= 180)"
+        );
+        assert!(
+            lines >= 80,
+            "default `pobr --skill` overview is unexpectedly short ({lines} lines)"
+        );
+        assert_eq!(render_skill(Some("")).unwrap(), overview);
+    }
+
+    #[test]
+    fn every_topic_in_list_resolves_cleanly() {
+        let list = render_skill(Some("list")).unwrap();
+        let listed: Vec<&str> = list
+            .lines()
+            .filter_map(|line| {
+                let rest = line.strip_prefix("- `")?;
+                let name = rest.split('`').next()?;
+                (!name.contains(' ')).then_some(name)
+            })
+            .collect();
+        assert!(!listed.is_empty(), "topic list must expose topics:\n{list}");
+        for topic in &listed {
+            let content = render_skill(Some(topic))
+                .unwrap_or_else(|e| panic!("topic {topic:?} listed by `--skill list` failed: {e}"));
+            assert!(!content.trim().is_empty(), "topic {topic:?} is empty");
+        }
+        assert_eq!(listed.len(), TOPICS.len());
+    }
+
+    #[test]
+    fn unknown_topic_returns_bad_request() {
+        let err = render_skill(Some("nonexistent-topic")).unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        assert_eq!(err.exit_code, crate::error::EXIT_BAD_REQUEST);
+    }
+}

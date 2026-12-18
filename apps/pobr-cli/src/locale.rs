@@ -63,15 +63,18 @@ impl Locale {
     /// loads nothing and translates nothing; a code the data pack does not
     /// declare is [`CliError::UnknownLanguage`], listing the ones it does.
     pub fn load(data_dir: &Path, code: &str) -> Result<Self, CliError> {
-        let prepared = LocaleSession::load_strict(&GameData::new(data_dir), code).map_err(
-            |error| match error {
-                LocaleLoadError::Data(error) => CliError::GameData(error),
-                LocaleLoadError::Pack(error) => CliError::Locale(error.to_string()),
-                LocaleLoadError::UnknownLanguage { code, available } => {
-                    CliError::UnknownLanguage { code, available }
-                }
-            },
-        )?;
+        Self::load_from_game_data(&GameData::new(data_dir), code)
+    }
+
+    /// Loads `code`'s locale from an already-opened [`GameData`] (directory or `--data-pack`).
+    pub fn load_from_game_data(game: &GameData, code: &str) -> Result<Self, CliError> {
+        let prepared = LocaleSession::load_strict(game, code).map_err(|error| match error {
+            LocaleLoadError::Data(error) => CliError::GameData(error),
+            LocaleLoadError::Pack(error) => CliError::Locale(error.to_string()),
+            LocaleLoadError::UnknownLanguage { code, available } => {
+                CliError::UnknownLanguage { code, available }
+            }
+        })?;
         Ok(Self {
             code: code.to_string(),
             prepared,

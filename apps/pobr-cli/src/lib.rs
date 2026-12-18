@@ -36,7 +36,14 @@ use serde::Serialize;
 use thiserror::Error;
 
 mod breakdown;
+pub mod build_cmd;
+pub mod data_cmd;
+pub mod error;
+pub mod io;
 mod locale;
+pub mod output;
+pub mod session;
+pub mod skills;
 mod usage;
 
 use locale::Origins;
@@ -143,7 +150,18 @@ pub struct CalculateResult {
 /// only returned when the default data directory is missing or rule
 /// compilation fails.
 pub fn calculate(req: &CalculateRequest) -> Result<CalculateResult, CliError> {
-    let mut session = minimal_session(req)?;
+    perform_minimal_session(minimal_session(req)?)
+}
+
+/// [`calculate`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn calculate_with_game_data(
+    req: &CalculateRequest,
+    game: &GameData,
+) -> Result<CalculateResult, CliError> {
+    perform_minimal_session(minimal_session_with_game_data(req, game)?)
+}
+
+fn perform_minimal_session(mut session: CalculationSession) -> Result<CalculateResult, CliError> {
     let output = session
         .perform_minimal()
         .map_err(|e| CliError::ModParse(e.to_string()))?;
@@ -157,13 +175,30 @@ pub fn calculate(req: &CalculateRequest) -> Result<CalculateResult, CliError> {
 
 /// [`calculate`]'s session with the modifier text applied, not yet performed.
 fn minimal_session(req: &CalculateRequest) -> Result<CalculationSession, CliError> {
+    build_minimal_session(req, default_constants()?, default_rules()?.rules.clone())
+}
+
+fn minimal_session_with_game_data(
+    req: &CalculateRequest,
+    game: &GameData,
+) -> Result<CalculationSession, CliError> {
+    let constants = std::sync::Arc::new(pobr_build::load_runtime_constants(game)?);
+    let rules = ParseModRules::from_game_data(game)?.rules;
+    build_minimal_session(req, constants, rules)
+}
+
+fn build_minimal_session(
+    req: &CalculateRequest,
+    constants: std::sync::Arc<pobr_data::catalog::RuntimeConstants>,
+    rules: std::sync::Arc<CompiledParserRules>,
+) -> Result<CalculationSession, CliError> {
     let mut session = CalculationSession::new(req.input);
     // The imported runtime constants (the monster-level ailment / poise tables
     // have no Rust copy) and the engine rules (the sole parser) — fail-fast if
-    // the default data directory is missing, rather than silently computing
-    // zero thresholds or treating every mod line as Unsupported.
-    session.set_constants(default_constants()?);
-    session.set_parser_rules(default_rules()?.rules.clone());
+    // the data is missing, rather than silently computing zero thresholds or
+    // treating every mod line as Unsupported.
+    session.set_constants(constants);
+    session.set_parser_rules(rules);
     // A blank line holds no modifier.
     session
         .add_modifier_texts(
@@ -179,15 +214,32 @@ fn minimal_session(req: &CalculateRequest) -> Result<CalculationSession, CliErro
 /// `locale`, mod lines written in it are read as their English canonical
 /// lines, and unsupported lines are reported as they were typed.
 pub fn calculate_json(req: &CalculateRequest, locale: Option<&Locale>) -> Result<String, CliError> {
+    render_calculate_json(req, locale, calculate)
+}
+
+/// [`calculate_json`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn calculate_json_with_game_data(
+    req: &CalculateRequest,
+    game: &GameData,
+    locale: Option<&Locale>,
+) -> Result<String, CliError> {
+    render_calculate_json(req, locale, |r| calculate_with_game_data(r, game))
+}
+
+fn render_calculate_json(
+    req: &CalculateRequest,
+    locale: Option<&Locale>,
+    run: impl FnOnce(&CalculateRequest) -> Result<CalculateResult, CliError>,
+) -> Result<String, CliError> {
     let Some(locale) = locale else {
-        return Ok(serde_json::to_string_pretty(&calculate(req)?)?);
+        return Ok(serde_json::to_string_pretty(&run(req)?)?);
     };
     let typed = locale.parse_lines(&req.modifier_texts);
     let req = CalculateRequest {
         input: req.input,
         modifier_texts: typed.lines.clone(),
     };
-    let mut result = calculate(&req)?;
+    let mut result = run(&req)?;
     locale.localize_calculate(&mut result, &typed);
     Ok(serde_json::to_string_pretty(&result)?)
 }
@@ -368,8 +420,16 @@ pub fn parse_mod_json(
     data_dir: &std::path::Path,
     locale: Option<&Locale>,
 ) -> Result<String, CliError> {
-    let data = GameData::new(data_dir);
-    let rules = ParseModRules::from_game_data(&data)?;
+    parse_mod_json_with_game_data(text, &GameData::new(data_dir), locale)
+}
+
+/// [`parse_mod_json`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn parse_mod_json_with_game_data(
+    text: &str,
+    data: &GameData,
+    locale: Option<&Locale>,
+) -> Result<String, CliError> {
+    let rules = ParseModRules::from_game_data(data)?;
     let report = parse_mod_with_data(&canonical_line(text, locale), &rules)?;
     Ok(serde_json::to_string_pretty(&report)?)
 }
@@ -774,8 +834,16 @@ pub fn explain_mod_json(
     data_dir: &std::path::Path,
     locale: Option<&Locale>,
 ) -> Result<String, CliError> {
-    let data = GameData::new(data_dir);
-    let rules = ParseModRules::from_game_data(&data)?;
+    explain_mod_json_with_game_data(text, &GameData::new(data_dir), locale)
+}
+
+/// [`explain_mod_json`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn explain_mod_json_with_game_data(
+    text: &str,
+    data: &GameData,
+    locale: Option<&Locale>,
+) -> Result<String, CliError> {
+    let rules = ParseModRules::from_game_data(data)?;
     let report = explain_mod_localized(text, &rules, locale)?;
     Ok(serde_json::to_string_pretty(&report)?)
 }
@@ -786,8 +854,16 @@ pub fn explain_mod_text(
     data_dir: &std::path::Path,
     locale: Option<&Locale>,
 ) -> Result<String, CliError> {
-    let data = GameData::new(data_dir);
-    let rules = ParseModRules::from_game_data(&data)?;
+    explain_mod_text_with_game_data(text, &GameData::new(data_dir), locale)
+}
+
+/// [`explain_mod_text`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn explain_mod_text_with_game_data(
+    text: &str,
+    data: &GameData,
+    locale: Option<&Locale>,
+) -> Result<String, CliError> {
+    let rules = ParseModRules::from_game_data(data)?;
     let report = explain_mod_localized(text, &rules, locale)?;
     Ok(render_explain(&report))
 }
@@ -853,11 +929,27 @@ pub struct ParseItemReport {
 /// [`CliError::ItemText`]; unsupported mod lines are collected into
 /// `unsupported` without erroring.
 pub fn parse_item(req: &ParseItemRequest) -> Result<ParseItemReport, CliError> {
+    parse_item_with_rules(req, default_rules()?)
+}
+
+/// [`parse_item`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn parse_item_with_game_data(
+    req: &ParseItemRequest,
+    game: &GameData,
+) -> Result<ParseItemReport, CliError> {
+    let rules = ParseModRules::from_game_data(game)?;
+    parse_item_with_rules(req, &rules)
+}
+
+fn parse_item_with_rules(
+    req: &ParseItemRequest,
+    rules: &ParseModRules,
+) -> Result<ParseItemReport, CliError> {
     let item = parse_item_text(&req.text)?;
 
     // CLI parse-item isn't tied to a specific equipment slot; Ring1 is used as a placeholder slot (the attribution ID is for debugging).
     let slot = EquipmentSlot::Ring1;
-    let ingest = ingest_item_with_ctx(slot, &item, default_rules()?.ctx())
+    let ingest = ingest_item_with_ctx(slot, &item, rules.ctx())
         .map_err(|e| CliError::ModParse(e.to_string()))?;
 
     let modifiers = ingest
@@ -913,11 +1005,28 @@ pub fn parse_item_json(
     req: &ParseItemRequest,
     locale: Option<&Locale>,
 ) -> Result<String, CliError> {
+    render_parse_item_json(req, locale, parse_item)
+}
+
+/// [`parse_item_json`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn parse_item_json_with_game_data(
+    req: &ParseItemRequest,
+    game: &GameData,
+    locale: Option<&Locale>,
+) -> Result<String, CliError> {
+    render_parse_item_json(req, locale, |r| parse_item_with_game_data(r, game))
+}
+
+fn render_parse_item_json(
+    req: &ParseItemRequest,
+    locale: Option<&Locale>,
+    run: impl FnOnce(&ParseItemRequest) -> Result<ParseItemReport, CliError>,
+) -> Result<String, CliError> {
     let Some(locale) = locale else {
-        return Ok(serde_json::to_string_pretty(&parse_item(req)?)?);
+        return Ok(serde_json::to_string_pretty(&run(req)?)?);
     };
     let (text, typed) = locale.parse_text(&req.text);
-    let mut report = parse_item(&ParseItemRequest { text })?;
+    let mut report = run(&ParseItemRequest { text })?;
     locale.localize_item(&mut report, &typed);
     Ok(serde_json::to_string_pretty(&report)?)
 }
@@ -1174,7 +1283,16 @@ pub fn calculate_build_detailed(
     detail: &BuildDetail,
 ) -> Result<CalculateBuildReport, CliError> {
     let game_data = GameData::new(req.data_dir.clone());
-    let build_data = BuildData::load(&game_data)?;
+    calculate_build_detailed_with_game_data(req, detail, &game_data)
+}
+
+/// [`calculate_build_detailed`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn calculate_build_detailed_with_game_data(
+    req: &CalculateBuildRequest,
+    detail: &BuildDetail,
+    game_data: &GameData,
+) -> Result<CalculateBuildReport, CliError> {
+    let build_data = BuildData::load(game_data)?;
     let ImportedBuild {
         build,
         report: import,
@@ -1316,7 +1434,7 @@ pub fn calculate_build_detailed(
     Ok(CalculateBuildReport {
         data_version: game_data.manifest()?.poe_version,
         provenance: pobr_build::provenance::CalculationProvenance::from_data(
-            &game_data,
+            game_data,
             env!("CARGO_PKG_VERSION"),
         )?,
         unsupported_modifiers: session.unsupported_modifier_texts().to_vec(),
@@ -1622,16 +1740,16 @@ pub struct ExplainWithMarginal {
 }
 
 /// Loads game/build data once so `explain-mod --build` reuses `BuildData`'s compiled parser rules.
-fn explain_mod_with_marginal(
+fn explain_mod_with_marginal_game_data(
     text: &str,
     req: &MarginalRequest,
+    game_data: &GameData,
     locale: Option<&Locale>,
 ) -> Result<ExplainWithMarginal, CliError> {
-    let game_data = GameData::new(req.data_dir.clone());
-    let build_data = BuildData::load(&game_data)?;
+    let build_data = BuildData::load(game_data)?;
     let rules = ParseModRules::from_build_data(&build_data)?;
     let explain = explain_mod_localized(text, &rules, locale)?;
-    let marginal = localized_marginal_with_data(req, &game_data, &build_data, locale)?;
+    let marginal = localized_marginal_with_data(req, game_data, &build_data, locale)?;
     Ok(ExplainWithMarginal { explain, marginal })
 }
 
@@ -1641,10 +1759,25 @@ pub fn explain_mod_with_marginal_text(
     req: &MarginalRequest,
     locale: Option<&Locale>,
 ) -> Result<String, CliError> {
+    explain_mod_with_marginal_text_with_game_data(
+        text,
+        req,
+        &GameData::new(req.data_dir.clone()),
+        locale,
+    )
+}
+
+/// [`explain_mod_with_marginal_text`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn explain_mod_with_marginal_text_with_game_data(
+    text: &str,
+    req: &MarginalRequest,
+    game_data: &GameData,
+    locale: Option<&Locale>,
+) -> Result<String, CliError> {
     let ExplainWithMarginal {
         explain,
         mut marginal,
-    } = explain_mod_with_marginal(text, req, locale)?;
+    } = explain_mod_with_marginal_game_data(text, req, game_data, locale)?;
     let marked = locale::mark(&mut marginal.unsupported_modifiers, &marginal.origins);
     let mut s = render_explain(&explain);
     s.push_str(&render_marginal(&marginal));
@@ -1681,7 +1814,22 @@ pub fn explain_mod_with_marginal_json(
     req: &MarginalRequest,
     locale: Option<&Locale>,
 ) -> Result<String, CliError> {
-    let combined = explain_mod_with_marginal(text, req, locale)?;
+    explain_mod_with_marginal_json_with_game_data(
+        text,
+        req,
+        &GameData::new(req.data_dir.clone()),
+        locale,
+    )
+}
+
+/// [`explain_mod_with_marginal_json`] using an explicit [`GameData`] (directory or `--data-pack`).
+pub fn explain_mod_with_marginal_json_with_game_data(
+    text: &str,
+    req: &MarginalRequest,
+    game_data: &GameData,
+    locale: Option<&Locale>,
+) -> Result<String, CliError> {
+    let combined = explain_mod_with_marginal_game_data(text, req, game_data, locale)?;
     Ok(serde_json::to_string_pretty(&combined)?)
 }
 

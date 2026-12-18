@@ -24,11 +24,17 @@ mod identity;
 pub mod lock_receipt;
 pub mod manifest;
 pub mod overlay;
+pub mod pack;
 pub mod paths;
+pub mod resolve;
 pub mod ruleset;
 #[cfg(any(test, feature = "test-pins"))]
 pub mod test_pins;
 mod tree_version;
+pub use resolve::{
+    DataSourceKind, ResolveEnv, ResolveOptions, ResolvedDataLocation, resolve_data_location,
+    resolve_data_location_with_env,
+};
 pub use tree_version::{CURRENT_TREE_VERSION, supported_build_tree};
 
 use std::fmt;
