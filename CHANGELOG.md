@@ -4,6 +4,35 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.9] - 2026-12-18
+
+PoBR now ships standalone cross-platform native `pobr` CLI binaries, an all-locales offline game data package, and a one-line installer at `https://pobr.win/install.sh` with full browser-parity build management, offline planning and optimization, and a zero-dependency Developer WASM SDK backed by a shared deterministic Rust planner engine.
+
+### Breaking changes
+
+- The standalone WASM JSON API handshake is now schema `29` (previously `28`), adding the unified `planJson` planner and optimizer export. Update the JS bindings and WASM binary together; existing browser saves and legacy `pobr` CLI subcommands remain compatible. (#570)
+
+### Added
+
+- Publish standalone native `pobr` CLI release binaries (`x86_64` and `aarch64` static Linux musl, plus Apple Silicon and Intel macOS), an all-locales offline `pobr-data` package, and a POSIX `sh` installer at `https://pobr.win/install.sh` with `SHA256SUMS` verification, atomic swaps, and post-install data verification. (#571, #573)
+- Expand the `pobr` CLI to full browser parity with standalone game data discovery (`--data-dir`, `--data-pack`, `POBR_DATA_ROOT`, portable and XDG paths), CSV-first tabular output (`--csv`, `--json`, `--compact`, `--text`), a zero-data built-in agent manual (`pobr --skill [topic]`), `pobr data`, Web-compatible `.pobr.json` workspaces and loadouts (`pobr build`), calculation and diagnostics (`pobr calc`), passive tree and jewel management (`pobr tree`), equipment/flask/rune/unique/trade operations (`pobr item`), skill groups and gems (`pobr skill`), build configuration and party imports (`pobr config`), 11 read-only game catalogs (`pobr catalog`), mod/i18n helpers (`pobr mod`, `pobr i18n`), and an extensible `pobr debug wegame` workflow. (#567, #572)
+- Wire all 17 shared deterministic Rust planners into the `pobr` CLI: `pobr optimize` (`supports` with inline `--compare`, `passives`, `jewel-passives`, `equipment`, `gems`, `affixes`, `priority`, and `variants`), offline `pobr trade` (`weights`, `score`, and `url` for international and China realms), `pobr item` (`fit`, `craft-base`, and lossless `edit-lines`), `pobr calc compare`, and `pobr config list --relevant`. (#570, #572, #573)
+- Add an "Exclude all supports" quick action to the Support Gem Optimizer in the Web planner across English, Simplified Chinese, and Traditional Chinese. (#565)
+
+### Fixed
+
+- Fix JSON deserialization of integer-keyed maps (`attribute_choices`, `variant_overrides`, `timeless_choices`, and `EditItemLines.edits`) in `PlanRequest` over `planJson`, resolve localized support gem names in `pobr optimize supports --compare`, add single-affix fallback scoring when combinations are disabled or budget-limited, and pin `musl-gcc` / `musl-dev` for cross-architecture musl CLI release builds. (#573)
+
+### For developers
+
+- Ship a zero-dependency universal ESM Developer WASM SDK (`sdk.mjs` and `sdk.d.ts`) in `pobr-wasm-v0.1.9-web.tar.gz` for Node.js, Bun, Deno, browsers, Web Workers, and Cloudflare Workers, providing one-line `createPobrEngine()`, structured `PobrApiError` handling, `PobrEngine` wrappers across all WASM exports plus all 17 typed planner methods, and stateful `PobrBuild` sessions with 14 auto-injecting planner helpers. (#566, #570, #573)
+- Introduce the shared deterministic Rust planner engine (`crates/pobr-build/src/planner/`, 17 operations) and the single WASM `planJson` entry point while keeping `CONTRACT_VERSION` at `1` and preserving all existing `pobr` CLI subcommands. (#567, #570, #572)
+
+### Internal
+
+- Speed up the local Playwright release suite roughly 2x via an in-memory uncompressed loopback static server, CPU/RAM-aware worker scaling, overlapped `browser` and `controls` runs, reduced-motion defaults, cached Node WASM replay helpers, and resharded straggler specs with zero loss of test or axe coverage. (#565)
+- Update Rust dependencies (`serde` 1.0.230, `serde_json` 1.0.157, `sha2` 0.11.3) and Web dependencies (`lucide-react` 1.92.0, `@playwright/test` 1.66.0, `miniflare` 5.20261208.1, `oxlint` 1.98.0, `tw-animate-css` 1.5.0, `vite` 8.4.4, `@vitejs/plugin-react` 6.3.1, `@types/node` 26.6.12, `@types/react` 19.3.4), and migrate Pages Worker tests to Miniflare v5 options. (#568, #569)
+
 ## [0.1.8] - 2026-12-18
 
 PoBR now runs on Path of Exile 2 patch `1.0.0.5.3`, brings PoE 2 in-game item frames, skill and gem icons, and a GPU-accelerated passive tree art canvas to the Web planner, and ships a full-repository hardening, determinism, performance, and CI security pass across the engine, CLI, WASM layer, Web workspace, and data pipeline.
@@ -807,6 +836,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.9]: https://github.com/ackness/pobr/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/ackness/pobr/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/ackness/pobr/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/ackness/pobr/compare/v0.1.5...v0.1.6
