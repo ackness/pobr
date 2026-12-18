@@ -168,6 +168,10 @@ pub struct PassiveNodeDef {
     /// `CONTRACT_VERSION = 1`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variant_effects: Vec<PassiveVariantEffect>,
+    /// Normalized passive skill icon key derived from `PassiveSkills.Icon_DDSFile`
+    /// (lowercase, forward slashes, extension stripped) for visual atlas lookup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Marks a notable that Smith of Kitava's body-armour connection bonus
     /// counts (vendor `tree.lua`'s `applyToArmour`, a PoB2-derived
     /// compatibility field in the imported tree data): the count of allocated ones feeds

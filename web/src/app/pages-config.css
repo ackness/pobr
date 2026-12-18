@@ -74,9 +74,26 @@
   .shell-root .config-page .config-option-row:hover { background: color-mix(in srgb, var(--muted) 40%, transparent); }
   .shell-root .config-page .config-option-row:focus-within { outline: none; background: color-mix(in srgb, var(--muted) 55%, transparent); }
   .shell-root .config-page .config-option-row > .config-key { grid-column: 1; grid-row: 1; min-width: 0; font-size: var(--text-base); font-weight: 500; line-height: 1.45; color: var(--foreground); overflow-wrap: anywhere; }
-  .shell-root .config-page .config-option-control { grid-column: 2; grid-row: 1; min-width: 0; width: 100%; }
-  .shell-root .config-page .config-option-control.is-check { width: auto; justify-self: start; }
+  .shell-root .config-page .config-option-control { grid-column: 2; grid-row: 1; min-width: 0; width: 100%; display: flex; justify-content: flex-end; align-items: center; }
+  .shell-root .config-page .config-option-control.is-check { width: auto; justify-self: end; }
   .shell-root .config-page .config-option-control > :is(input, [role='combobox']) { width: 100%; min-width: 0; }
+  .shell-root .config-page .config-option-control input.config-value,
+  .shell-root .config-page .config-option-control [data-slot='select-trigger'] { height: 2rem; border-radius: .4rem; border: 1px solid color-mix(in srgb, var(--foreground) 20%, transparent); background: color-mix(in srgb, var(--background) 82%, var(--card)); color: var(--foreground); transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease, background-color var(--dur-fast) ease; }
+  .shell-root .config-page .config-option-control input.config-value { padding-inline: .6rem; font-variant-numeric: tabular-nums; }
+  .shell-root .config-page .config-option-control input.config-value[type='number'] { text-align: right; }
+  .shell-root .config-page .config-option-control input.config-value:hover:not(:disabled),
+  .shell-root .config-page .config-option-control [data-slot='select-trigger']:hover:not(:disabled) { border-color: color-mix(in srgb, var(--foreground) 38%, transparent); }
+  .shell-root .config-page .config-option-control input.config-value:focus-visible,
+  .shell-root .config-page .config-option-control [data-slot='select-trigger']:focus-visible { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 26%, transparent); }
+  /* Render config boolean checkboxes as clean tactile switches while preserving native <input type="checkbox"> semantics. */
+  .shell-root .config-page .config-option-control.is-check .app-checkbox { width: 2.35rem; height: 1.3rem; flex: 0 0 2.35rem; border-radius: 999px; }
+  .shell-root .config-page .config-option-control.is-check .app-checkbox:has(input:focus-visible) { border-radius: 999px; }
+  .shell-root .config-page .config-option-control.is-check .app-checkbox-box { border-radius: 999px; border: 1px solid color-mix(in srgb, var(--foreground) 24%, transparent); background: color-mix(in srgb, var(--background) 78%, var(--muted)); justify-content: flex-start; padding: 2px; transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
+  .shell-root .config-page .config-option-control.is-check .app-checkbox-box svg { display: none; }
+  .shell-root .config-page .config-option-control.is-check .app-checkbox-box::after { content: ''; display: block; width: .9rem; height: .9rem; border-radius: 50%; background: color-mix(in srgb, var(--foreground) 62%, var(--background)); transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) ease; }
+  .shell-root .config-page .config-option-control.is-check .app-checkbox:hover .app-checkbox-box:not([data-disabled]):not([data-checked]) { border-color: color-mix(in srgb, var(--primary) 65%, var(--foreground)); }
+  .shell-root .config-page .config-option-control.is-check .app-checkbox-box[data-checked] { border-color: var(--primary); background: var(--primary); }
+  .shell-root .config-page .config-option-control.is-check .app-checkbox-box[data-checked]::after { transform: translateX(1.02rem); background: var(--primary-foreground); }
   .shell-root .config-page .config-option-row > .config-reset { grid-column: 3; grid-row: 1; justify-self: center; }
   .shell-root .config-page .config-option-help { grid-column: 4; grid-row: 1; justify-self: end; margin: 0; min-width: 0; max-width: 100%; font-size: var(--text-xs); }
   .shell-root .config-page .config-option-help[open] { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; padding-top: .25rem; }

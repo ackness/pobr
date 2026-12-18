@@ -397,6 +397,7 @@
   .ov-rank li > button:hover { background: var(--muted); }
   .ov-rank li > button[aria-pressed='true'] .ov-rank-name { color: var(--primary); font-weight: 600; }
   .ov-rank-name { min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .ov-skill-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.35rem; height: 1.35rem; margin-right: .45rem; vertical-align: middle; overflow: hidden; border-radius: .25rem; background: radial-gradient(circle at 35% 30%, #242029, #0e0c12); border: 1px solid color-mix(in srgb, var(--primary) 45%, #3d352a); }
   .ov-rank-value { font-size: var(--text-sm); font-weight: 600; text-align: right; white-space: nowrap; }
   .ov-contrib button .ov-rank-name { color: var(--primary); text-decoration: underline; text-underline-offset: .18em; }
   .ov-contrib .ov-rank-value { white-space: normal; overflow-wrap: anywhere; }

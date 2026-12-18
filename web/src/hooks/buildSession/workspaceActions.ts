@@ -401,6 +401,22 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
     [persistLibrary, libraryRef, workspaceRef],
   );
 
+  const updateLibraryItem = useCallback(
+    (id: string, text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      persistLibrary({
+        ...libraryRef.current,
+        items: libraryRef.current.items.map((item) => {
+          if (item.id !== id) return item;
+          const next = createLibraryItem(item.kind, trimmed, item.slot, null);
+          return { ...item, name: next.name, text: next.text };
+        }),
+      });
+    },
+    [persistLibrary, libraryRef],
+  );
+
   const removeLibraryItem = useCallback(
     (id: string) => {
       persistLibrary({ ...libraryRef.current, items: libraryRef.current.items.filter((i) => i.id !== id) });
@@ -457,5 +473,5 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
   return { importCode, newBuild, restoreSession, importSession, selectStage, createLocalBuild,
     duplicateStage, duplicateBuild, removeBuild, removeStage, renameWorkspace, saveComparisonBaseline,
     applyComparedStage, exportWorkspace, exportLocalBuild, exportSession, exportCode, exportBuildFiles,
-    saveLibraryItem, removeLibraryItem, saveSkillSet, applySkillSet, removeSkillSet };
+    saveLibraryItem, updateLibraryItem, removeLibraryItem, saveSkillSet, applySkillSet, removeSkillSet };
 }

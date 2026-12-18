@@ -165,3 +165,21 @@ it('keeps total DoT DPS and its inspector action in folded Offence, distinct fro
   expect(offence).toContain('>Skill DoT DPS</span><span class="rail-value">17<');
   expect(render('overview')).not.toContain('data-stat="TotalDotDPS"');
 });
+
+it('shows max cap on uncapped resistances and uncapped total in parentheses on capped resistances', () => {
+  const html = render('overview', {
+    extra: {
+      stats: Object.entries({
+        CombinedDPS: 100, TotalDPS: 100, Life: 1000, TotalEHP: 5000, SpiritUnreserved: 10,
+        FireResist: 73, FireResistMax: 75, FireResistOverCap: 0,
+        ColdResist: 80, ColdResistMax: 80, ColdResistOverCap: 9,
+        LightningResist: 75, LightningResistMax: 75, LightningResistOverCap: 3,
+        ChaosResist: 52, ChaosResistMax: 75, ChaosResistOverCap: 0,
+      }).map(([id, value]) => ({ id, value })),
+    } as Partial<CalculateBuildResponse>,
+  });
+  expect(html).toContain('73% / 75%');
+  expect(html).toContain('80% (89%)');
+  expect(html).toContain('75% (78%)');
+  expect(html).toContain('52% / 75%');
+});

@@ -222,7 +222,7 @@
 
 .gem-picker-item {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
@@ -234,6 +234,42 @@
   background: var(--surface-card);
   outline: 1px solid var(--accent-gold-dim);
 }
+
+.gem-picker-icon,
+.gem-description-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: radial-gradient(circle at 35% 30%, #242029, #0e0c12);
+  border: 1px solid color-mix(in srgb, var(--gem-colour, var(--accent-gold-dim)) 55%, #3d352a);
+  box-shadow: inset 0 0 5px rgba(0, 0, 0, .6);
+}
+.gem-picker-icon {
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: .25rem;
+}
+.gem-picker-icon.is-support,
+.gem-description-icon.is-support {
+  padding: 1px;
+  border-radius: 50%;
+}
+.gem-description-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+.gem-description-icon {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: .3rem;
+}
+:is(.gem-picker-icon, .gem-description-icon)[data-colour='str'] { --gem-colour: var(--color-life); }
+:is(.gem-picker-icon, .gem-description-icon)[data-colour='dex'] { --gem-colour: var(--color-positive); }
+:is(.gem-picker-icon, .gem-description-icon)[data-colour='int'] { --gem-colour: var(--color-mana); }
 
 .gem-dot {
   width: 8px;

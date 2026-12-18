@@ -6,6 +6,8 @@ import { upgradeT } from '../../lib/upgradeText';
 import { AppButton, AppInput } from '../shared/controls';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '../ui/dialog';
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
+import { resolveItemArt, useArtManifest } from '../../lib/artAtlas';
+import { ItemArtFrame } from './Poe2ItemFrame';
 
 export interface RuneChoice {
   value: string;
@@ -22,10 +24,12 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
   disabled: boolean; onApply: (name: string) => void;
 }) {
   const tt = bindT(lang);
+  const manifest = useArtManifest();
   const pickerId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [value, setValue] = useState(current.value);
+  const currentArt = current.value ? resolveItemArt(manifest, { name: current.value }) : null;
   const entries = useMemo(() => options.map(option => [option.value, ...option.aliasLines]), [options]);
   const alternate = useSearchAliases(entries, query, lang);
   const match = searchMatcher(query);
@@ -41,6 +45,7 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
     }}>
       <DialogTrigger render={<AppButton role="combobox" aria-label={socket} aria-expanded={open} aria-controls={pickerId} disabled={disabled} />}>
         <span className="rune-socket-number" aria-hidden="true">{socket}</span>
+        {currentArt && <ItemArtFrame manifest={manifest} frame={currentArt} size="mini" className="rune-socket-art" />}
         {current.label}
       </DialogTrigger>
       {open && <DialogContent className="rune-picker" showCloseButton={false}>
@@ -60,13 +65,17 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
           onValueChange={next => { if (next !== null) setValue(next); }}
         >
           {visible.length === 0 && <p role="status">{upgradeT(lang, 'noMatchingAugment')}</p>}
-          {visible.map((option, index) => <Fragment key={option.value}>
+          {visible.map((option, index) => {
+            const optionArt = option.value ? resolveItemArt(manifest, { name: option.value }) : null;
+            return <Fragment key={option.value}>
             {option.group && option.group !== visible[index - 1]?.group && <p className="rune-picker-group">{option.group}</p>}
             <label className="rune-picker-option">
               <RadioGroupItem value={option.value} />
+              {optionArt && <ItemArtFrame manifest={manifest} frame={optionArt} size="mini" lazy className="rune-picker-art" />}
               <span>{option.label}{option.effects[0] && <small>{option.effects[0]}</small>}</span>
             </label>
-          </Fragment>)}
+          </Fragment>;
+          })}
         </RadioGroup>
         {changed && <div className="rune-picker-preview" aria-live="polite">
           <strong>{tt('items.augmentPreview').replace('{name}', candidate.label)}</strong>

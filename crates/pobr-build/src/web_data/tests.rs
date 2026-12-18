@@ -65,6 +65,7 @@ fn node(skill: u32, connections: &[u32], ascendancy_id: Option<&str>) -> Passive
         unlock_constraint: None,
         variants: vec![],
         variant_effects: vec![],
+        icon: None,
         apply_to_armour: false,
     }
 }

@@ -449,11 +449,36 @@ class WebPreviewTests(unittest.TestCase):
                         patch.object(web_preview.shutil, "which", return_value="/usr/bin/cloudflared"), \
                         patch.object(web_preview, "stage_tunnel_inputs"), \
                         patch.object(web_preview.os, "execvpe", side_effect=fake_execvpe):
+                    web_preview.main(["--port", "4322", "--tunnel"])
+                self.assertEqual(len(captured), 1)
+                cmd = captured[0][1]
+                self.assertEqual(cmd[:4], ["node", expected_script, "4322", "--tunnel"])
+                self.assertEqual(cmd[-1], "--allow-wegame")
+
+                captured.clear()
+                with patch.object(web_preview, "Inputs", FakeInputs), \
+                        patch.object(web_preview.shutil, "which", return_value="/usr/bin/cloudflared"), \
+                        patch.object(web_preview, "stage_tunnel_inputs"), \
+                        patch.object(web_preview.os, "execvpe", side_effect=fake_execvpe):
                     web_preview.main(["--port", "4322", "--tunnel", "--allow-wegame"])
                 self.assertEqual(len(captured), 1)
                 cmd = captured[0][1]
                 self.assertEqual(cmd[:4], ["node", expected_script, "4322", "--tunnel"])
                 self.assertEqual(cmd[-1], "--allow-wegame")
+
+                captured.clear()
+                with patch.object(web_preview, "Inputs", FakeInputs), \
+                        patch.object(web_preview.shutil, "which", return_value="/usr/bin/cloudflared"), \
+                        patch.object(web_preview, "stage_tunnel_inputs"), \
+                        patch.object(web_preview.os, "execvpe", side_effect=fake_execvpe):
+                    web_preview.main(["--port", "4322", "--tunnel", "--no-wegame"])
+                self.assertEqual(len(captured), 1)
+                cmd = captured[0][1]
+                self.assertEqual(cmd[:4], ["node", expected_script, "4322", "--tunnel"])
+                self.assertEqual(cmd[-1], "--no-wegame")
+
+                with self.assertRaises(SystemExit):
+                    web_preview.main(["--no-wegame"])
             finally:
                 os.chdir(prev_cwd)
 

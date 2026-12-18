@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[], skills:
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
   useEffect: () => {},
   useState: (initial: unknown) => [initial === null && h.skills ? { version: 2, skills: h.skills } : initial, () => {}],
+  useSyncExternalStore: (_sub: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock('../hooks/useSkillName', () => ({ useSkillCatalog: () => new Map() }));
 vi.mock('../hooks/useGrantedSourceLabels', () => ({ useGrantedSourceLabels: () => [] }));

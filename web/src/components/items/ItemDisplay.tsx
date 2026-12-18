@@ -6,10 +6,12 @@ import { isContinuation } from '../../lib/continuedLines';
 import { itemBaseRequest } from '../../lib/itemLineLocalization.mjs';
 import { bindT, messages, originKindLabel, t, type Lang } from '../../lib/i18n';
 import { itemAttributeType, itemDamageType, itemDisplaySections, itemModTagLabel, itemValueParts, type DisplayItemLine } from '../../lib/itemDisplay';
+import { parseItemVisualInfo, resolveItemArtFromText, resolveUiFrame, useArtManifest } from '../../lib/artAtlas';
 import { useUi } from '../shared/UiContext';
 import { AppTooltip } from '../shared/controls';
 import { Badge } from '../ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
+import { ItemArtFrame, Poe2HeaderFrame, Poe2Separator } from './Poe2ItemFrame';
 import './itemDisplay.css';
 
 /** Key asynchronous results by input as well as cancelling them when the selection changes. */
@@ -56,6 +58,11 @@ export function ItemDisplayContent({ text, lang, lines, translated, rawDetails =
   text: string; lang: Lang; lines: readonly ItemLineJson[]; translated: readonly string[]; rawDetails?: boolean;
 }) {
   const { displayMode: style } = useUi();
+  const manifest = useArtManifest();
+  const visual = useMemo(() => parseItemVisualInfo(text), [text]);
+  const artFrame = useMemo(() => resolveItemArtFromText(manifest, text), [manifest, text]);
+  const abyssBg = resolveUiFrame(manifest, 'mod_bg_abyss');
+  const abyssBgSheet = abyssBg && manifest ? manifest.sheets[abyssBg.sheet] : null;
   // A line a multi-line description translated into the line above shows no row.
   const shown = lines.flatMap((line, index) => isContinuation(line.text, translated[index]) ? [] : [index]);
   const model = itemDisplaySections(shown.map(index => lines[index]), shown.map(index => translated[index]));
@@ -115,10 +122,24 @@ export function ItemDisplayContent({ text, lang, lines, translated, rawDetails =
     </AppTooltip>;
   }
 
+  const hasDesecrated = visual.desecrated || model.explicit.some(l => l.modifier_sources?.includes('desecrated')) || model.effects.some(l => l.modifier_sources?.includes('desecrated'));
+  const hasMutated = visual.mutated || model.explicit.some(l => l.modifier_sources?.includes('mutated')) || model.effects.some(l => l.modifier_sources?.includes('mutated'));
+  const hasFractured = visual.fractured || model.explicit.some(l => l.modifier_sources?.includes('fractured'));
+  const isCorrupted = visual.corrupted || model.states.some(l => /Corrupted$/i.test(l.original));
+  const filledSockets = visual.runes.length;
+  const totalSockets = Math.max(visual.sockets, filledSockets);
+  const isGame = style === 'game';
+
   function modifier(line: DisplayItemLine, showSide = true) {
     const effect = effectLabels[line.kind];
     const side = showSide && affixOf(line);
-    return <div className="item-affix-row item-line" {...rowAttributes(line)} key={line.index}>
+    const isAbyss = isGame && line.modifier_sources?.includes('desecrated') && abyssBg && abyssBgSheet;
+    const rowStyle = isAbyss
+      ? {
+          backgroundImage: `linear-gradient(90deg, rgba(16, 48, 28, .28), rgba(44, 128, 72, .22), rgba(16, 48, 28, .28))`,
+        }
+      : undefined;
+    return <div className="item-affix-row item-line" {...rowAttributes(line)} style={rowStyle} key={line.index}>
       {effect ? <span className="item-affix-kind">{effect}</span> : null}
       <span className="item-affix-text">{modifierText(line)}</span>
       {side || tierOf(line) != null ? <span className="item-affix-identity">
@@ -132,17 +153,66 @@ export function ItemDisplayContent({ text, lang, lines, translated, rawDetails =
     {model.effects.length > 0 && <div className="item-effects-list">{model.effects.map(line => modifier(line))}</div>}
   </section>;
 
-  return <article className={`item-display rarity-${rarity}`} data-item-display={style} aria-label={model.name || tt('itemDisplay.unnamedDetails')}>
-    <header className="item-display-header">
-      <div><h4 className="item-name">{model.name}</h4>{model.bases.map(line => <p className="item-display-base" key={line.index}>{line.text}</p>)}</div>
-      <div className="item-display-badges">{rarityLabel && <Badge variant="outline" className="text-[var(--rarity-c)]">{rarityLabel}</Badge>}
-        {model.states.map(line => <Badge key={line.index} variant="outline" className={/Corrupted$/i.test(line.original) ? 'text-destructive border-destructive/30' : ''}>{line.text}</Badge>)}
-      </div>
-    </header>
+  return <article className={`item-display rarity-${rarity}${isCorrupted ? ' is-corrupted' : ''}`} data-item-display={style} aria-label={model.name || tt('itemDisplay.unnamedDetails')}>
+    {isGame ? (
+      <header className="item-display-header poe2-game-header">
+        <Poe2HeaderFrame
+          manifest={manifest}
+          rarity={rarity}
+          doubleLine={model.bases.length > 0}
+          emblems={{ desecrated: hasDesecrated, mutated: hasMutated, fractured: hasFractured }}
+        >
+          <h4 className="item-name">{model.name}</h4>
+          {model.bases.map(line => <p className="item-display-base" key={line.index}>{line.text}</p>)}
+        </Poe2HeaderFrame>
+        {artFrame && (
+          <div className="item-art-showcase">
+            <ItemArtFrame
+              manifest={manifest}
+              frame={artFrame}
+              rarity={rarity}
+              size="showcase"
+              sockets={totalSockets}
+              filledSockets={filledSockets}
+              corrupted={isCorrupted}
+            />
+          </div>
+        )}
+        <div className="item-display-badges">{rarityLabel && <Badge variant="outline" className="text-[var(--rarity-c)]">{rarityLabel}</Badge>}
+          {model.states.map(line => <Badge key={line.index} variant="outline" className={/Corrupted$/i.test(line.original) ? 'text-destructive border-destructive/30' : ''}>{line.text}</Badge>)}
+        </div>
+      </header>
+    ) : (
+      <header className="item-display-header">
+        <div className="item-display-title-group">
+          {artFrame && (
+            <ItemArtFrame
+              manifest={manifest}
+              frame={artFrame}
+              rarity={rarity}
+              size="thumb"
+              sockets={totalSockets}
+              filledSockets={filledSockets}
+              corrupted={isCorrupted}
+              className="item-header-art"
+            />
+          )}
+          <div className="item-display-titles">
+            <h4 className="item-name">{model.name}</h4>
+            {model.bases.map(line => <p className="item-display-base" key={line.index}>{line.text}</p>)}
+          </div>
+        </div>
+        <div className="item-display-badges">{rarityLabel && <Badge variant="outline" className="text-[var(--rarity-c)]">{rarityLabel}</Badge>}
+          {model.states.map(line => <Badge key={line.index} variant="outline" className={/Corrupted$/i.test(line.original) ? 'text-destructive border-destructive/30' : ''}>{line.text}</Badge>)}
+        </div>
+      </header>
+    )}
+    {isGame && model.properties.length > 0 && <Poe2Separator manifest={manifest} rarity={rarity} />}
     {model.properties.length > 0 && <dl className="item-properties">{model.properties.map(property => <div key={property.index}>
       <dt>{property.label}</dt><dd>{property.value}</dd>
     </div>)}</dl>}
     {model.metadata.length > 0 && <div className="item-display-metadata">{model.metadata.map(line => <p key={line.index}>{line.text}</p>)}</div>}
+    {isGame && <Poe2Separator manifest={manifest} rarity={rarity} />}
     <Tabs defaultValue="details" className="item-display-tabs">
       <div className="item-display-tabbar"><TabsList variant="line" aria-label={tt('itemDisplay.view')}>
         <TabsTrigger value="details">{tt('itemDisplay.details')}</TabsTrigger>
@@ -150,6 +220,7 @@ export function ItemDisplayContent({ text, lang, lines, translated, rawDetails =
       </TabsList>{hasTiers && <span className="item-tier-hint">{tt('itemDisplay.tierHint')}</span>}</div>
       <TabsContent value="details" className="item-display-body">
         {extras}
+        {isGame && extras && model.explicit.length > 0 && <Poe2Separator manifest={manifest} rarity={rarity} />}
         {model.explicit.length > 0 && (style === 'compact' ? <table className="item-affix-table">
           <caption className="sr-only">{tt('itemDisplay.modifierCaption')}</caption>
           <thead><tr>

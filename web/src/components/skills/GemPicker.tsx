@@ -5,6 +5,8 @@ import { GemDescriptionPanel, type MinionComparisonInfo } from './GemDescription
 import { Popover, PopoverContent } from '../ui/popover';
 import { usePanelActive } from '../shared/UiContext';
 import { AppButton, AppInput } from '../shared/controls';
+import { resolveSkillIcon, useArtManifest } from '../../lib/artAtlas';
+import { ArtSprite } from '../shared/ArtSprite';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GemCatalogEntry } from '../../api/types';
 import { bindT, type Lang } from '../../lib/i18n';
@@ -125,6 +127,7 @@ export function rankGemResults(entries: GemCatalogEntry[], query: string, colour
 
 export function GemPicker({ entries, placeholder, disabled, lang, onPick, supportCompare }: Props) {
   const tt = useMemo(() => bindT(lang), [lang]);
+  const artManifest = useArtManifest();
   const scriptVersion = useChineseScriptVersion();
   const active = usePanelActive();
   const [open, setOpen] = useState(false);
@@ -431,15 +434,28 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
               const comparison = compareActive ? liveCache?.results.get(entry.skill_id) : undefined;
               const isPendingRow = compareActive && !comparison && Boolean(livePending?.has(entry.skill_id));
               const formatted = comparison && supportCompare ? formatSupportDelta(comparison, supportCompare.damageStat, lang) : null;
+              const iconFrame = resolveSkillIcon(artManifest, entry.skill_id, { isSupport: entry.is_support });
+              const attrLabel = entry.colour && ['str', 'dex', 'int'].includes(entry.colour) ? tt(`tree.attr.${entry.colour}`) : tt('picker.colour');
               const identity = (
                 <>
-                  <span
-                    role="img" aria-label={entry.colour && ['str', 'dex', 'int'].includes(entry.colour) ? tt(`tree.attr.${entry.colour}`) : tt('picker.colour')}
-                    className="gem-dot"
-                    style={{
-                      background: entry.colour ? `var(--${COLOUR_VAR[entry.colour]})` : 'var(--text-muted)',
-                    }}
-                  />
+                  {iconFrame ? (
+                    <span
+                      role="img"
+                      aria-label={attrLabel}
+                      className={`gem-picker-icon${entry.is_support ? ' is-support' : ' is-active'}`}
+                      data-colour={entry.colour ?? undefined}
+                    >
+                      <ArtSprite manifest={artManifest} frame={iconFrame} lazy />
+                    </span>
+                  ) : (
+                    <span
+                      role="img" aria-label={attrLabel}
+                      className="gem-dot"
+                      style={{
+                        background: entry.colour ? `var(--${COLOUR_VAR[entry.colour]})` : 'var(--text-muted)',
+                      }}
+                    />
+                  )}
                   <span className="gem-primary">{primary}</span>
                   {entry.is_lineage && (
                     <span className="gem-lineage-badge">{tt('picker.lineage')}</span>

@@ -16,6 +16,8 @@ import {
 import { useLocalizedNames } from '../../hooks/useLocalizedLines';
 import { AppButton } from '../shared/controls';
 import { UnincludedModifiers } from '../shared/UnincludedModifiers';
+import { resolveSkillIcon, useArtManifest } from '../../lib/artAtlas';
+import { ArtSprite } from '../shared/ArtSprite';
 
 export interface MinionComparisonInfo {
   name: string;
@@ -49,6 +51,8 @@ export function GemDescriptionPanel({ gem, index, lang, onAdd, descriptionId, co
   comparison?: GemComparisonPreview;
 }) {
   const tt = bindT(lang);
+  const artManifest = useArtManifest();
+  const iconFrame = resolveSkillIcon(artManifest, gem.skill_id, { isSupport: gem.is_support });
   const name = gemDisplayName(gem, lang);
   const englishName = gemDisplayName(gem, 'en-US');
   const showEnglishName = name !== englishName && name !== markUntranslated(englishName, englishName, lang);
@@ -62,7 +66,14 @@ export function GemDescriptionPanel({ gem, index, lang, onAdd, descriptionId, co
   const ehpChanged = item?.ehpBefore !== undefined && item.ehpAfter !== undefined && Math.abs(item.ehpAfter - item.ehpBefore) > 1e-4;
   const manaChanged = item?.manaBefore !== undefined && item.manaAfter !== undefined && Math.abs(item.manaAfter - item.manaBefore) > 1e-4;
   return <section className="gem-description-panel" aria-label={tt('picker.description')}>
-    <strong className="gem-description-name">{name}{showEnglishName && <> / <span lang="en">{englishName}</span></>}</strong>
+    <strong className="gem-description-name">
+      {iconFrame && (
+        <span className={`gem-description-icon${gem.is_support ? ' is-support' : ' is-active'}`} data-colour={gem.colour ?? undefined} aria-hidden="true">
+          <ArtSprite manifest={artManifest} frame={iconFrame} />
+        </span>
+      )}
+      {name}{showEnglishName && <> / <span lang="en">{englishName}</span></>}
+    </strong>
     {showEnglishName && gem.supplemented_name && <small className="gem-description-original">{tt('picker.supplementName')}</small>}
     {comparison && <div className="gem-compare-detail" data-status={item?.status ?? (comparison.pending ? 'pending' : 'idle')}>
       <div className="gem-compare-detail-head">

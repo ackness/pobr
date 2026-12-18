@@ -35,7 +35,7 @@ function CheckboxInput({ checked, defaultChecked, onChange, ...props }: Componen
       aria-hidden="true"
       data-checked={isChecked || undefined}
       data-disabled={props.disabled || undefined}
-      className="app-checkbox-box relative flex size-4 shrink-0 items-center justify-center rounded-[5px] border border-transparent bg-input/90 transition-shadow data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground data-disabled:opacity-50"
+      className="app-checkbox-box relative flex size-4 shrink-0 items-center justify-center rounded-[5px] border border-foreground/25 bg-background/70 transition-[background-color,border-color,box-shadow] data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground data-disabled:opacity-50"
     >
       {isChecked && <CheckIcon className="size-3.5" />}
     </span>

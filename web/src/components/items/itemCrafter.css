@@ -15,7 +15,9 @@
 .unique-roll input { width: 100%; min-width: 0; }
 @media (max-width: 640px) { .unique-roll { grid-template-columns: minmax(0, 1fr) 3rem; } .unique-roll > span { grid-column: 1 / -1; } }
 .unique-results { display: grid; gap: .5rem; max-height: 26rem; overflow-y: auto; margin-block: .75rem; }
-.unique-result { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; height: auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; padding: .75rem; }
+.unique-result { display: flex; flex-direction: row; align-items: center; gap: .65rem; height: auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; padding: .65rem .75rem; }
+.unique-result-text { display: flex; flex-direction: column; align-items: flex-start; gap: .2rem; min-width: 0; flex: 1; }
+.unique-result-art { width: 2.6rem; height: 2.6rem; }
 .unique-result[aria-pressed="true"] { border-color: var(--primary); }
 .unique-result small { color: var(--muted-foreground); }
 .unique-roll-value { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }

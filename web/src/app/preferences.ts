@@ -12,7 +12,7 @@ export interface Preferences {
   pageDisplayModes: Partial<Record<Route, DisplayMode>>;
 }
 export const PREFERENCES_KEY = uiStorageKey('pobr-preferences');
-export const DEFAULT_PREFERENCES: Preferences = { lang: 'zh-CN', theme: 'dark', font: 'system', fontSize: 16, density: 'comfortable', displayMode: 'grouped', pageDisplayModes: {} };
+export const DEFAULT_PREFERENCES: Preferences = { lang: 'zh-CN', theme: 'dark', font: 'system', fontSize: 16, density: 'comfortable', displayMode: 'game', pageDisplayModes: {} };
 export function parsePreferences(raw: string | null): Preferences {
   let value: Partial<Preferences> & { itemDisplay?: unknown } = {};
   try { value = JSON.parse(raw ?? '{}') ?? {}; } catch { /* Use readable defaults. */ }

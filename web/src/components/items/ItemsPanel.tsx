@@ -18,7 +18,7 @@ import { formatApiError } from '../../api/error';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { getBackend } from '../../api/backend';
-import type { ItemAugmentInfo, RuneCatalogEntry, SlotItemInput } from '../../api/types';
+import type { ItemAugmentInfo, MinionOutput, RuneCatalogEntry, SlotItemInput } from '../../api/types';
 import type { BuildSession, LibraryItem } from '../../hooks/useBuildSession';
 import {
   cleanLine,
@@ -27,12 +27,12 @@ import {
   useItemDisplayNames,
   useLocalizedLines,
 } from '../../hooks/useLocalizedLines';
-import { bindT, slotLabel, type Lang } from '../../lib/i18n';
+import { bindT, slotLabel, statNameLabel, type Lang } from '../../lib/i18n';
 import { shownLines } from '../../lib/continuedLines';
 import { upgradeT } from '../../lib/upgradeText';
 import { tradeAnalysisText } from '../../lib/tradeAnalysisText';
 import { applyEquippedAugmentLimits, planReplacementAugments } from '../../lib/replacementAugments';
-import { charmSlotCap, COIN_SLOTS, coinSlotsFor, DOLL_SLOTS, isSquireSlot, LIMB_SLOTS, squireBaseSlot, squireSlotsFor, utilitySlotsFor } from '../../lib/equipmentSlots';
+import { charmSlotCap, COIN_SLOTS, coinSlotsFor, DOLL_SLOTS, isSquireSlot, LIMB_SLOTS, SQUIRE_SKILL_ID, squireBaseSlot, squireSlotsFor, utilitySlotsFor } from '../../lib/equipmentSlots';
 import { otherWeaponSets } from '../../lib/weaponSets';
 import { ItemFit } from './ItemFit';
 import { fitEquipment, type EquipmentFit } from '../../lib/equipmentFitting';
@@ -45,7 +45,14 @@ import { RuneSocketPicker, type RuneChoice } from './RuneSocketPicker';
 import { ItemOptimizer } from './ItemOptimizer';
 import { PaperDoll } from './PaperDoll';
 import { ItemDisplay } from './ItemDisplay';
+import { ItemArtFrame } from './Poe2ItemFrame';
+import { ArtSprite } from '../shared/ArtSprite';
+import { parseItemVisualInfo, resolveItemArtFromText, resolveSkillIcon, useArtManifest } from '../../lib/artAtlas';
+import { useUi } from '../shared/UiContext';
 import { usePreview } from '../shared/PreviewContext';
+import { formatStat, formatStatValue } from '../../lib/statDisplay';
+import { statColor } from '../../app/inspector/statId';
+import { resistanceDetailSuffix } from '../../app/railStats';
 import './items.css';
 
 interface Props {
@@ -57,13 +64,15 @@ interface Props {
 
 // Line extraction and translation utilities live in `hooks/useLocalizedLines` (shared with tree jewel selector).
 
-/** Compact item row (shared by item library and jewel list): name + slot + actions; clicking header expands full mods. */
+/** Compact item row / PoE2 library card (shared by item library and jewel list). */
 function ItemRow({
   text,
   name,
   lang,
   slotTag,
   open,
+  cardMode = false,
+  hideDisplay = false,
   onToggle,
   actions,
   hover,
@@ -78,15 +87,18 @@ function ItemRow({
   slotTag?: string;
   source?: string;
   open: boolean;
+  cardMode?: boolean;
+  hideDisplay?: boolean;
   onToggle: () => void;
   actions?: ReactNode;
   children?: ReactNode;
 }) {
   return (
-    <article className={`library-row rarity-${rarityOf(text)}`} onMouseEnter={hover?.onEnter} onMouseLeave={hover?.onLeave} onFocus={hover?.onEnter} onBlur={hover?.onLeave}>
+    <article className={`library-row${cardMode ? ' library-card' : ''} rarity-${rarityOf(text)}`} onMouseEnter={hover?.onEnter} onMouseLeave={hover?.onLeave} onFocus={hover?.onEnter} onBlur={hover?.onLeave}>
       <header className="library-row-head">
         <AppButton className="library-row-toggle disclosure" data-disclosure-level="group" aria-expanded={open} onClick={onToggle}>
           <DisclosureChevron className="row-caret" />
+          {!cardMode && <ItemRowArt text={text} />}
           <span className="item-name">{name}</span>
           {slotTag && <span className="library-row-slot">{slotTag}</span>}
         </AppButton>
@@ -96,10 +108,97 @@ function ItemRow({
       {open && (
         <div className="library-row-body">
           {children}
-          <ItemDisplay text={text} lang={lang} />
+          {!hideDisplay && <ItemDisplay text={text} lang={lang} />}
         </div>
       )}
     </article>
+  );
+}
+
+/** In-game style Summon Squire stat readout shown below the 6-slot Squire PaperDoll. */
+function SquireStatsPanel({ minion, lang }: { minion: MinionOutput; lang: Lang }) {
+  const tt = bindT(lang);
+  const statEntries = useMemo(() => new Map<string, number | null>(Object.entries(minion.stats ?? {})), [minion.stats]);
+  const statNum = (id: string) => {
+    const val = statEntries.get(id);
+    return typeof val === 'number' && Number.isFinite(val) ? val : null;
+  };
+  const fmtResist = (id: string) => {
+    const val = statNum(id);
+    if (val === null) return null;
+    const suffix = resistanceDetailSuffix(id, val, statEntries, n => formatStat(id, n, lang));
+    return `${formatStat(id, val, lang)}${suffix}`;
+  };
+  const vitals: Array<{ id: string; label: string; value: string; color?: string }> = [
+    { id: 'TotalDPS', label: tt('sidebar.minionHitDps'), value: formatStatValue(minion.dps, 'float2', lang), color: 'var(--primary)' },
+    { id: 'Life', label: statNameLabel(lang, 'Life'), value: formatStatValue(minion.life, 'int', lang), color: statColor('Life') },
+    ...(minion.energy_shield > 0 ? [{ id: 'EnergyShield', label: statNameLabel(lang, 'EnergyShield'), value: formatStatValue(minion.energy_shield, 'int', lang), color: statColor('EnergyShield') }] : []),
+    { id: 'Armour', label: statNameLabel(lang, 'Armour'), value: formatStatValue(minion.armour, 'int', lang) },
+    { id: 'Evasion', label: statNameLabel(lang, 'Evasion'), value: formatStatValue(minion.evasion, 'int', lang) },
+  ];
+  const attrs = (['Str', 'Dex', 'Int'] as const)
+    .map(id => ({ id, val: statNum(id) }))
+    .filter((entry): entry is { id: 'Str' | 'Dex' | 'Int'; val: number } => entry.val !== null && entry.val > 0);
+  const resists = (['FireResist', 'ColdResist', 'LightningResist', 'ChaosResist'] as const)
+    .map(id => ({ id, text: fmtResist(id) }))
+    .filter((entry): entry is { id: typeof entry.id; text: string } => entry.text !== null);
+  const extras = (['LifeRegen', 'EnergyShieldRecharge', 'CritChance', 'Speed'] as const)
+    .map(id => ({ id, val: statNum(id) }))
+    .filter((entry): entry is { id: typeof entry.id; val: number } => entry.val !== null && entry.val > 0);
+
+  return (
+    <div className="squire-stats" aria-label={tt('items.squireStats')}>
+      {attrs.length > 0 && (
+        <dl className="squire-attr-strip">
+          {attrs.map(({ id, val }) => (
+            <div key={id}>
+              <dt>{statNameLabel(lang, id)}</dt>
+              <dd>{formatStatValue(val, 'int', lang)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <dl className="squire-stat-list">
+        {vitals.map(row => (
+          <div key={row.id}>
+            <dt>{row.label}</dt>
+            <dd style={row.color ? { color: row.color } : undefined}>{row.value}</dd>
+          </div>
+        ))}
+        {resists.map(row => (
+          <div key={row.id}>
+            <dt>{statNameLabel(lang, row.id)}</dt>
+            <dd style={{ color: statColor(row.id) }}>{row.text}</dd>
+          </div>
+        ))}
+        {extras.map(row => (
+          <div key={row.id}>
+            <dt>{statNameLabel(lang, row.id)}</dt>
+            <dd>{formatStat(row.id, row.val, lang)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function ItemRowArt({ text }: { text: string }) {
+  const manifest = useArtManifest();
+  const frame = useMemo(() => resolveItemArtFromText(manifest, text), [manifest, text]);
+  if (!manifest || !frame) return null;
+  const visual = parseItemVisualInfo(text);
+  return (
+    <ItemArtFrame
+      manifest={manifest}
+      frame={frame}
+      rarity={visual.rarity}
+      size="mini"
+      sockets={visual.sockets}
+      filledSockets={visual.runes.length}
+      corrupted={visual.corrupted}
+      lazy
+      className="library-row-art"
+    />
   );
 }
 
@@ -455,13 +554,18 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
     });
   };
 
+  const artManifest = useArtManifest();
   const slotButton = (slot: string) => {
     const text = textOf(slot);
     const name = text ? slotName(slot) : null;
+    const visual = text ? parseItemVisualInfo(text) : null;
+    const artFrame = text ? resolveItemArtFromText(artManifest, text) : null;
     return (
       <AppButton
         key={slot}
         className={`doll-slot${text ? ` rarity-${rarityOf(text)}` : ' doll-slot-empty'}${
+          artFrame ? ' doll-slot-has-art' : ''
+        }${visual?.corrupted ? ' is-corrupted' : ''}${
           selected === slot ? ' is-selected' : ''
         }`}
         onClick={() => select(slot)}
@@ -474,18 +578,51 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
           {hasNote(slot) && <span className="note-dot" aria-hidden />}
           {session.editorDrafts[itemDraftKey(slot, session.activeWeaponSet)] !== undefined && <>{' '}<span className="ui-badge">{tt('editor.draft')}</span></>}
         </span>
+        {artFrame && visual && (
+          <span className="doll-art-stage" aria-hidden="true">
+            <ItemArtFrame
+              manifest={artManifest}
+              frame={artFrame}
+              rarity={visual.rarity}
+              size="slot"
+              sockets={visual.sockets}
+              filledSockets={visual.runes.length}
+              corrupted={visual.corrupted}
+            />
+          </span>
+        )}
         {name ? (
           // The name joins a rare or unique item's own name and its base with a dot; the figure shows them on two lines.
-          <>
+          <span className="doll-caption">
             <span className="doll-item-name item-name">{name.split('·')[0]}</span>
             {name.includes('·') && <span className="doll-item-base">{name.split('·').slice(1).join(' · ')}</span>}
-          </>
+          </span>
         ) : (
           <span className="doll-empty">{tt('items.empty')}</span>
         )}
       </AppButton>
     );
   };
+
+  const squireMinion = useMemo(
+    () => session.calc?.minions?.find(m => m.summoned_by === SQUIRE_SKILL_ID || m.minion_id?.toLowerCase().includes('squire')) ?? null,
+    [session.calc],
+  );
+  const squireIconFrame = useMemo(
+    () => resolveSkillIcon(artManifest, SQUIRE_SKILL_ID),
+    [artManifest],
+  );
+  const squireHeader = squireSlots.length > 0 ? (
+    <div className="squire-panel-title">
+      {squireIconFrame && (
+        <span className="squire-panel-icon" aria-hidden="true">
+          <ArtSprite manifest={artManifest} frame={squireIconFrame} className="size-full" />
+        </span>
+      )}
+      <span className="doll-group-title">{tt('items.squire')}</span>
+      {squireMinion && <span className="squire-level-badge">{tt('items.squireLevel', { level: squireMinion.level })}</span>}
+    </div>
+  ) : undefined;
 
   return (
     <section className="ui-page items-page" aria-labelledby="items-heading">
@@ -499,7 +636,10 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       {crafting && <ItemCrafter selectedSlot={selected} session={session} lang={lang} />}
       <div className="items-workspace">
       <article className="items-equipped items-doll">
-      <PaperDoll slot={slotButton} utilitySlots={utilitySlots} coinSlots={coinSlots} squireSlots={squireSlots} limbSlots={LIMB_SLOTS}
+      <PaperDoll slot={slotButton} utilitySlots={utilitySlots} coinSlots={coinSlots} squireSlots={squireSlots}
+        squireHeader={squireHeader}
+        squireStats={squireMinion ? <SquireStatsPanel minion={squireMinion} lang={lang} /> : undefined}
+        limbSlots={LIMB_SLOTS}
         limbsInUse={session.limbs.length > 0} labels={{ body: tt('items.title'), utility: tt('items.flasks'), coins: tt('items.coins'), squire: tt('items.squire'), squireHint: tt('items.squireHint'), limbs: tt('items.limbs'), limbsHint: tt('items.limbsHint') }} />
       </article>
       <div className="items-collection">
@@ -759,9 +899,13 @@ function LibrarySection({
   onTry: (entry: LibraryItem, opener: HTMLButtonElement) => void; onCloseFit: () => void;
 }) {
   const tt = bindT(lang);
+  const { displayMode } = useUi();
+  const isCardView = displayMode === 'game';
   const dialogs = useAppDialogs(lang);
   const captureAction = useSessionAction(session);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [editingEntry, setEditingEntry] = useState<{ id: string; draft: string } | null>(null);
   const [query, setQuery] = useState('');
   const [slotOnly, setSlotOnly] = useState(true);
   const [buildOnly, setBuildOnly] = useState(false);
@@ -837,32 +981,62 @@ function LibrarySection({
         )}
       </div>
       {items.length === 0 && <p className="items-hint">{tt('lib.noMatch')}</p>}
-    <div className="library-list">
+    <div className="library-list" data-library-view={isCardView ? 'cards' : 'rows'}>
       {items.map((entry) => {
         const displayName = names[all.indexOf(entry)] || entry.name;
         const confirmDelete = tt('lib.confirmDelete', { name: displayName });
+        const isEditing = editingEntry?.id === entry.id;
+        const isOpen = isEditing || fitId === entry.id || (isCardView ? !collapsedIds.has(entry.id) : expandedId === entry.id);
         return (
           <ItemRow
             key={entry.id}
             text={entry.text}
             name={displayName}
             lang={lang}
+            cardMode={isCardView}
+            hideDisplay={isEditing}
             source={entry.sourceBuild ? tt('lib.sourceBuild').replace('{name}', session.workspace?.builds.find(build => build.id === entry.sourceBuild?.id)?.name || entry.sourceBuild.name || tt('lib.unnamedBuild')) : tt('lib.sourceUnknown')}
             slotTag={entry.slot ? slotLabel(lang, entry.slot) : undefined}
-            hover={!fitId && preview && selectedSlot && canUse(entry) ? {
+            hover={!isEditing && !fitId && preview && selectedSlot && canUse(entry) ? {
               onEnter: event => preview.show({ key: `${selectedSlot}:${entry.id}`, label: `${slotLabel(lang, selectedSlot)} ← ${displayName}`, request: () => withEntry(entry) }, event.currentTarget),
               onLeave: preview.clear,
             } : undefined}
-            open={expandedId === entry.id}
+            open={isOpen}
             onToggle={() => {
               if (fitId && fitId !== 'slot') onCloseFit();
-              setExpandedId(expandedId === entry.id ? null : entry.id);
+              if (isEditing) setEditingEntry(null);
+              if (isCardView) {
+                setCollapsedIds(prev => {
+                  const next = new Set(prev);
+                  if (next.has(entry.id)) next.delete(entry.id);
+                  else next.add(entry.id);
+                  return next;
+                });
+              } else {
+                setExpandedId(expandedId === entry.id ? null : entry.id);
+              }
             }}
             actions={
               <>
+                <AppButton
+                  aria-expanded={isEditing}
+                  disabled={session.busy}
+                  onClick={() => {
+                    if (fitId && fitId !== 'slot') onCloseFit();
+                    if (isEditing) {
+                      setEditingEntry(null);
+                    } else {
+                      setEditingEntry({ id: entry.id, draft: entry.text });
+                      if (!isCardView) setExpandedId(entry.id);
+                    }
+                  }}
+                >
+                  {tt('lib.edit')}
+                </AppButton>
                 <CopyButton text={entry.text} lang={lang} />
                 <AppButton disabled={session.busy || !session.calc}
                   aria-expanded={fitId === entry.id} onClick={event => {
+                    if (isEditing) setEditingEntry(null);
                     if (fitId === entry.id) { onCloseFit(); return; }
                     setExpandedId(entry.id);
                     onTry(entry, event.currentTarget);
@@ -877,6 +1051,7 @@ function LibrarySection({
                     const valid = captureAction();
                     if (!await dialogs.confirm(confirmDelete, tt('lib.delete'), event.currentTarget) || !valid()) return;
                     if (fitId === entry.id) onCloseFit();
+                    if (isEditing) setEditingEntry(null);
                     session.removeLibraryItem(entry.id);
                   }}
                 >
@@ -886,6 +1061,31 @@ function LibrarySection({
             }
           >
             {fitId === entry.id && fitView}
+            {isEditing && (
+              <div className="item-editor library-item-editor">
+                <div className="item-editor-actions">
+                  <AppButton
+                    className="button-primary"
+                    disabled={session.busy || !editingEntry.draft.trim()}
+                    onClick={() => {
+                      session.updateLibraryItem(entry.id, editingEntry.draft);
+                      setEditingEntry(null);
+                    }}
+                  >
+                    {tt('lib.saveChanges')}
+                  </AppButton>
+                  <AppButton onClick={() => setEditingEntry(null)}>{tt('items.cancel')}</AppButton>
+                </div>
+                <ItemAffixEditor
+                  key={entry.id}
+                  rows={8}
+                  value={editingEntry.draft}
+                  lang={lang}
+                  label={`${displayName} · ${tt('items.editLines')}`}
+                  onChange={next => setEditingEntry(cur => cur && cur.id === entry.id ? { ...cur, draft: next } : cur)}
+                />
+              </div>
+            )}
           </ItemRow>
         );
       })}

@@ -7,6 +7,9 @@ import { AppButton } from '../shared/controls';
 import { AppSelect } from '../shared/AppSelect';
 import { NoteEditor } from '../shared/NoteEditor';
 import { JewelDraftSources } from './JewelDraftSources';
+import { ItemArtFrame } from '../items/Poe2ItemFrame';
+import { ArtSprite } from '../shared/ArtSprite';
+import { parseItemVisualInfo, resolveItemArtFromText, resolveJewelSocketArt, useArtManifest } from '../../lib/artAtlas';
 
 const JEWEL_TEMPLATE = 'Rarity: RARE\nMy Jewel\nEmerald\n+50 to maximum Life';
 
@@ -32,6 +35,11 @@ export function TreeJewelEditor({ session, lang, jewelEdit, socketText, socketLa
   selectedSkill: number | null;
 }) {
   const tt = bindT(lang);
+  const manifest = useArtManifest();
+  const previewText = jewelEdit.draft || socketText;
+  const jewelVisual = previewText ? parseItemVisualInfo(previewText) : null;
+  const jewelItemArt = resolveItemArtFromText(manifest, previewText);
+  const jewelOrbArt = resolveJewelSocketArt(manifest, previewText);
   const jewelRef = useRef<HTMLDivElement>(null);
   const applyJewelRef = useRef<HTMLButtonElement>(null);
   const focusStagedJewel = useCallback(() => {
@@ -52,7 +60,12 @@ export function TreeJewelEditor({ session, lang, jewelEdit, socketText, socketLa
   return (
     <div className="jewel-editor" ref={jewelRef} tabIndex={-1} role="group" aria-label={tt('tree.jewel')}>
       <header className="item-detail-header">
-        <span className="item-slot">
+        <span className="item-slot jewel-editor-slot-head">
+          {jewelItemArt && jewelVisual ? (
+            <ItemArtFrame manifest={manifest} frame={jewelItemArt} rarity={jewelVisual.rarity} size="mini" className="jewel-editor-art" />
+          ) : jewelOrbArt ? (
+            <ArtSprite manifest={manifest} frame={jewelOrbArt} className="jewel-editor-orb" />
+          ) : null}
           {socketLabel ?? tt('tree.jewel')}
         </span>
         <span className="item-actions">

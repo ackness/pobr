@@ -279,6 +279,7 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
     empty={!session.hasBuildContent && session.socketGroups.length === 0}
     modifierCount={view.calc?.unsupported_modifiers.length ?? 0}
     onDismiss={() => setReviewStage(null)} onReview={() => { setReviewStage(null); navigate('config'); }}
+    onOpenItems={() => { setReviewStage(null); navigate('items'); }}
     onReviewNotes={() => { setReviewStage(null); setNotesFocusRequest(Date.now()); navigate('build'); }} />;
   return <AppDialogsProvider scope={stageKey}><PreviewProvider session={session} view={view} route={route}><NavigateContext value={navigate}><div className="shell-root" ref={setShellEl}>
     <a href="#shell-main" className="shell-skip-link">{t(lang, 'a11y.skipToContent')}</a>

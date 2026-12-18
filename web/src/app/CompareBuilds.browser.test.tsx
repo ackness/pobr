@@ -61,7 +61,7 @@ describe('Compare page picker focus, baseline persistence, and sticky header ali
   beforeEach(async () => {
     await commands.emulateMedia({ reducedMotion: 'reduce' });
     await page.viewport(1440, 900);
-    localStorage.setItem('pobr-v2-preferences', JSON.stringify({ lang: 'en-US', theme: 'dark' }));
+    localStorage.setItem('pobr-v2-preferences', JSON.stringify({ lang: 'en-US', theme: 'dark', displayMode: 'grouped' }));
   });
 
   it('selecting B from the empty comparison keeps its picker mounted and focused', async () => {

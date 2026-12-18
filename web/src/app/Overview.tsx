@@ -22,6 +22,9 @@ import { unmodelledMetaTriggerNote } from '../lib/triggerNotes';
 import { formatNumber, formatStatValue, statMap, formatStat, statRowLabel } from '../lib/statDisplay';
 import { UnincludedModifiers } from '../components/shared/UnincludedModifiers';
 import { deriveFindings, type Finding } from './findings';
+import { resistanceDetailSuffix } from './railStats';
+import { resolveSkillIcon, useArtManifest } from '../lib/artAtlas';
+import { ArtSprite } from '../components/shared/ArtSprite';
 import { AnimatedNumber } from './motion/AnimatedNumber';
 import { useCancellableJob } from './jobs/useCancellableJob';
 import { useUpgradeGoal } from '../hooks/useUpgradeGoal';
@@ -52,6 +55,8 @@ function describe(finding: Finding, lang: Lang, catalog: ReadonlyMap<string, Gem
       detail: tt('overview.recoveryDeficit'),
     };
     case 'unmodelled-meta-trigger': return { title: bindT(lang)('skills.unmodelledMetaTriggerTitle'), detail: unmodelledMetaTriggerNote(finding.trigger, lang, catalog) };
+    case 'squire-no-gear': return { title: tt('overview.squireNoGearTitle'), detail: tt('overview.squireNoGearDetail') };
+    case 'choice-quests-unset': return { title: tt('overview.choiceQuestsUnsetTitle'), detail: tt('overview.choiceQuestsUnsetDetail') };
     case 'unsupported': return { title: `${tt('calcs.unsupported')}${colon(lang)}${finding.count}`, detail: tt('overview.unsupportedDetail') };
   }
 }
@@ -63,6 +68,7 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
   onOpenEquipment?: (source: EquipmentSource, trigger: HTMLButtonElement) => void;
 }) {
   const tt = bindT(lang);
+  const artManifest = useArtManifest();
   const enemy = resolveEnemyTier(session.calcParams.enemy_tier, session.calcParams.config_inputs);
   const selection = calculatedSkillKey(session);
   const catalog = useSkillCatalog();
@@ -75,7 +81,12 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
   const skillName = (id: string) => skillDisplayName(id, lang, catalog);
   const main = calc?.main_skill ?? null;
   const minion = useMainMinion(calc, lang);
-  const findings = deriveFindings(calc, session.socketGroups.length > 0);
+  const findings = deriveFindings(calc, session.socketGroups.length > 0, {
+    socketGroups: session.socketGroups,
+    squireItems: session.squireItems,
+    importWarnings: session.build?.import_warnings,
+    configInputs: session.calcParams.config_inputs,
+  });
   const className = session.character?.ascendancy_name || session.character?.class_name || '';
   const classLabel = classDisplayName(session.classNames, className, lang);
 
@@ -221,10 +232,15 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
     </div>
 
     <dl className="ov-resistances" aria-label={tt('overview.baseResistances')}>
-      {(['Fire', 'Cold', 'Lightning', 'Chaos'] as const).map(type => <div key={type}>
-        <dt>{statNameLabel(lang, `${type}Resist`)}</dt>
-        <dd><button type="button" onClick={() => focusStat(`${type}Resist`)}>{value(`${type}Resist`) === null ? '—' : formatStatValue(value(`${type}Resist`), 'percent', lang)}</button></dd>
-      </div>)}
+      {(['Fire', 'Cold', 'Lightning', 'Chaos'] as const).map(type => {
+        const id = `${type}Resist`;
+        const val = value(id);
+        const suffix = resistanceDetailSuffix(id, val, stats, n => formatStatValue(n, 'percent', lang));
+        return <div key={type}>
+          <dt>{statNameLabel(lang, id)}</dt>
+          <dd><button type="button" onClick={() => focusStat(id)}>{val === null ? '—' : `${formatStatValue(val, 'percent', lang)}${suffix}`}</button></dd>
+        </div>;
+      })}
     </dl>
 
     <div className="ov-cols">
@@ -262,8 +278,9 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
             : session.calcError || (hasSkills && !skills) ? tt('overview.calculationUnavailable')
               : tt('overview.noDamage')}</p>
             : <ol className="ov-rank">{ranked.map(entry => { const current = isCalculated(entry); const damage = damageOf(entry);
+              const iconFrame = resolveSkillIcon(artManifest, entry.skill_id);
               return <li key={`${entry.group_index}:${entry.active_skill_index}`}><button type="button" aria-pressed={current} disabled={skillsPending || !session.socketGroups[entry.group_index]?.enabled} onClick={() => chooseSkill(entry)}>
-                <span className="ov-rank-name">{skillName(entry.skill_id)}{current && <span className="ov-current"><CircleCheck aria-hidden="true" />{tt('overview.currentSkill')}</span>}<small>{skillContext(entry)}{current && minion && ` · ${tt('skills.minionDps')}`}</small>
+                <span className="ov-rank-name">{iconFrame && <span className="ov-skill-icon" aria-hidden="true"><ArtSprite manifest={artManifest} frame={iconFrame} lazy /></span>}{skillName(entry.skill_id)}{current && <span className="ov-current"><CircleCheck aria-hidden="true" />{tt('overview.currentSkill')}</span>}<small>{skillContext(entry)}{current && minion && ` · ${tt('skills.minionDps')}`}</small>
                   <EnergyTriggerNote trigger={entry.unmodelled_meta_trigger} catalog={catalog} lang={lang} /></span>
                 <span className="ov-bar"><span style={{ width: top > 0 ? `${(damage / top) * 100}%` : '0%' }} /></span>
                 <span className="ov-rank-value">{formatStatValue(damage, 'float2')}</span></button></li>; })}</ol>}
