@@ -271,6 +271,12 @@
   gap: var(--space-2);
 }
 
+.library-more-row {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3) 0 0;
+}
+
 .library-row {
   background: var(--surface-card);
   border: 1px solid var(--border-subtle);

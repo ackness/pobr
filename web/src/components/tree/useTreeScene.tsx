@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 import type { PassiveJewelState, PassiveNode } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import type { PassivePlan } from '../../lib/passivePlanner';
-import { NODE_RADIUS, passiveTreeEdges } from '../../lib/treeGeometry';
+import { NODE_RADIUS, type passiveTreeEdges } from '../../lib/treeGeometry';
 import { plannedEdgeClass } from './plannedRoute';
 
 interface SceneProps {
   placed: PassiveNode[];
+  edges: ReturnType<typeof passiveTreeEdges>;
   allocated: Set<number>;
+  visualAllocated: ReadonlySet<number>;
   previewNodes: { path: Set<number>; added: Set<number>; removed: Set<number>; promoted: Set<number> };
   jewels: BuildSession['jewels'];
   plannedNodes: PassivePlan | null;
@@ -27,26 +29,12 @@ interface SceneProps {
 }
 
 /** Memoized SVG layers and incremental preview highlights; camera motion does not rebuild the scene. */
-export function useTreeScene({ placed, allocated, previewNodes, jewels, plannedNodes, searchHits,
+export function useTreeScene({ placed, edges: rawEdges, allocated, visualAllocated, previewNodes, jewels, plannedNodes, searchHits,
   selectedSkill, freeNodes, treeEffects, owner, heatStat, heatData, heatMax, hasCanvas,
   handleNodeClick, onNodeEnter, onNodeMove, leaveHover }: SceneProps) {
-  const visualAllocated = useMemo(() => {
-    let ascStart: number | null = null;
-    for (const node of placed) {
-      if (node.kind === 'ascendancy_start') {
-        ascStart = node.skill;
-        break;
-      }
-    }
-    if (ascStart === null || allocated.has(ascStart)) return allocated;
-    const next = new Set(allocated);
-    next.add(ascStart);
-    return next;
-  }, [placed, allocated]);
-
-  const edges = useMemo(() => passiveTreeEdges(placed).map(edge => ({ ...edge,
+  const edges = useMemo(() => rawEdges.map(edge => ({ ...edge,
     active: visualAllocated.has(edge.from) && visualAllocated.has(edge.to),
-  })), [placed, visualAllocated]);
+  })), [rawEdges, visualAllocated]);
 
   const plannedEdge = useMemo(() => plannedEdgeClass(plannedNodes, allocated), [plannedNodes, allocated]);
 

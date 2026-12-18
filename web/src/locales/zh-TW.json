@@ -866,6 +866,7 @@
     "lib.search": "搜尋物品…",
     "lib.filterSlot": "僅顯示目前槽位",
     "lib.noMatch": "無符合物品",
+    "lib.showMore": "再顯示 {count} 件",
     "sets.title": "技能範本（所有 BD 通用）",
     "sets.save": "儲存為技能範本",
     "sets.namePlaceholder": "技能範本名稱…",
