@@ -691,7 +691,7 @@ if (typeof Symbol !== 'undefined' && typeof Symbol.dispose === 'symbol') {
 }
 
 // ---------------------------------------------------------------------------
-// PobrEngine — wraps all 55 WASM exports + openBuild / inspectBuild
+// PobrEngine — wraps all 56 WASM exports + openBuild / inspectBuild
 // ---------------------------------------------------------------------------
 
 export class PobrEngine {
@@ -825,7 +825,7 @@ for (const name of [
   'decodeBuild', 'importPartyMember', 'classifyItemLines', 'itemAugmentInfo', 'normalizeItemDraft',
   'decodeBuildLoadout', 'manageLoadout', 'encodeBuildFile', 'importTradeItems', 'calculate',
   'calculateBuild', 'startBuildSession', 'skillMetrics', 'attribution', 'lineUsage', 'nodePower',
-  'optimizeVariants', 'reforgeRunes', 'uniqueItemDraft', 'previewTreeEdit',
+  'optimizeVariants', 'plan', 'reforgeRunes', 'uniqueItemDraft', 'previewTreeEdit',
   'reconcileJewelAllocation', 'checkTreeConnectivity',
 ]) PobrEngine.prototype[name] = { [name](arg) { return this.callRawJson(`${name}Json`, arg); } }[name];
 

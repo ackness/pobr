@@ -220,7 +220,7 @@ Always preserve `unsupported_modifiers`, `item_errors`, and `provenance` (`engin
 `data_version`, `data_sha256`) in your UI, logs, or bug reports. An unchanged `schemaVersion`
 does not imply identical game formulas or complete PoB2 mechanic coverage.
 
-## Complete API Index (All 55 WASM Exports)
+## Complete API Index (All 56 WASM Exports)
 
 All methods on `PobrEngine` are synchronous after `await createPobrEngine()` (except
 `reloadData()`). Pass `engine.callRawJson(exportName, ...args)` or access `engine.raw` directly
@@ -234,12 +234,12 @@ to call any raw or future WASM export without waiting on an SDK update.
   `manageLoadout` (`manageLoadoutJson`), `decodeBuildFile` (`decodeBuildFileJson`),
   `encodeBuildFile` (`encodeBuildFileJson`), `importTradeItems` (`importTradeItemsJson`),
   `importPartyMember` (`importPartyMemberJson`).
-- **Calculation, Incremental Session & Analysis (10):** `calculate` (`calculateJson`),
+- **Calculation, Incremental Session & Analysis (11):** `calculate` (`calculateJson`),
   `calculateBuild` (`calculateBuildJson`), `startBuildSession` (`startBuildSessionJson`),
   `applyBuildPatch` (`applyBuildPatchJson`), `skillMetrics` (`skillMetricsJson`),
   `breakdownDescriptors` (`breakdownDescriptorsJson`), `attribution` (`attributionJson`),
   `lineUsage` (`lineUsageJson`), `nodePower` (`nodePowerJson`),
-  `optimizeVariants` (`optimizeVariantsJson`).
+  `optimizeVariants` (`optimizeVariantsJson`), `plan` (`planJson`).
 - **Items / Crafting / Runes / Supports (9):** `classifyItemLines` (`classifyItemLinesJson`),
   `runeCatalog` (`runeCatalogJson`), `itemAugmentInfo` (`itemAugmentInfoJson`),
   `reforgeRunes` (`reforgeRunesJson`), `uniqueCatalog` (`uniqueCatalogJson`),
@@ -274,7 +274,7 @@ the extracted package directory.
 See `skills/use-pobr-wasm/references/api.md` inside the archive — or the repository originals
 [SKILL.md](https://github.com/ackness/pobr/blob/master/.agents/skills/use-pobr-wasm/SKILL.md) and
 [API Reference](https://github.com/ackness/pobr/blob/master/.agents/skills/use-pobr-wasm/references/api.md) —
-for exact signatures and payloads of all 55 WASM exports. `sdk.d.ts` re-exports all types from
+for exact signatures and payloads of all 56 WASM exports. `sdk.d.ts` re-exports all types from
 `api-types.ts` and its 8 generated files (`generated/*.ts`: `analysis`, `build`, `calculation`,
 `catalog`, `dataInfo`, `request`, `session`, `tree`).
 

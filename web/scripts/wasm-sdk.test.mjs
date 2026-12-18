@@ -160,6 +160,11 @@ function makeMockWasm(overrides = {}) {
       calls.push(['optimizeVariantsJson', JSON.parse(reqJson)]);
       return JSON.stringify({ baseline: { Life: 1900 }, variants: [] });
     },
+    planJson(reqJson) {
+      const req = JSON.parse(reqJson);
+      calls.push(['planJson', req]);
+      return JSON.stringify({ kind: req.kind, ok: true });
+    },
     supportGroupsCompatibleJson(reqJson) {
       const req = JSON.parse(reqJson);
       calls.push(['supportGroupsCompatibleJson', req]);
@@ -474,6 +479,10 @@ test('PobrBuild incremental edits, rollback, rebase, multi-source openBuild, and
   assert.equal(locCall[2][0].id, null);
   assert.deepEqual(engine.supportGroupsCompatible([{ enabled: true, gems: [] }]), [true]);
   assert.deepEqual(engine.supportGroupsCompatible({ groups: [{ enabled: true, gems: [] }] }), [true]);
+  assert.deepEqual(engine.plan({ kind: 'craft_base_text', base_name: 'Ruby Ring', rarity: 'RARE', item_level: 80 }), {
+    kind: 'craft_base_text',
+    ok: true,
+  });
 
   // Dispose via Symbol.dispose
   if (typeof Symbol.dispose === 'symbol') {
@@ -488,7 +497,7 @@ test('PobrBuild incremental edits, rollback, rebase, multi-source openBuild, and
 test('PobrEngine wraps every #[wasm_bindgen] export in apps/pobr-wasm/src/lib.rs', () => {
   const libRs = readFileSync(join(repoRoot, 'apps/pobr-wasm/src/lib.rs'), 'utf8');
   const rustExports = [...libRs.matchAll(/#\[wasm_bindgen\(js_name\s*=\s*([A-Za-z0-9_]+)\)\]/g)].map(m => m[1]);
-  assert.equal(rustExports.length, 55, 'Update SDK wrapper mapping when WASM exports change');
+  assert.equal(rustExports.length, 56, 'Update SDK wrapper mapping when WASM exports change');
 
   const bootstrapExports = new Set(['stageDataFile', 'stageDataBytes', 'initStagedData', 'initStagedDataVerified']);
   const engine = new PobrEngine(makeMockWasm());
@@ -577,8 +586,9 @@ export async function verifyTypes(): Promise<SavedSession> {
   const lines = engine.translateLines(['+10 to maximum Life']);
   const loc = engine.localizeNamesDetailed([{ kind: 'base', name: 'Iron Ring' }]);
   const raw = engine.callRawJson<unknown[]>('displayCatalogJson');
+  const planned = engine.plan({ kind: 'craft_base_text', base_name: 'Ruby Ring', rarity: 'RARE', item_level: 80 });
   const err = PobrApiError.from(new Error('x'));
-  void [ver, ready, info, locales, min, life, bd, attr, usage, sm, np, opt, files, state, inspected, lines, loc, raw, err.code];
+  void [ver, ready, info, locales, min, life, bd, attr, usage, sm, np, opt, files, state, inspected, lines, loc, raw, planned, err.code];
   build.dispose();
   return saved;
 }
