@@ -41,6 +41,19 @@ pobr calc skills -b hero.pobr.json
 - `usage`: CSV `slot,line,status,detail` (line-by-line applied/inactive/unread/unparsed ledger).
 - `skills`: CSV `index,name,slot,enabled,main,dps,hit,crit,speed,mana_cost`.
 
+## Side-by-side build comparison (`pobr calc compare`)
+
+```sh
+pobr calc compare hero.pobr.json upgraded.pobr.json
+pobr calc compare hero.pobr.json upgraded.pobr.json --basis a --all-stats
+pobr calc compare hero.pobr.json upgraded.pobr.json --text
+pobr calc compare hero.pobr.json upgraded.pobr.json --json
+```
+
+- Default CSV: `stat_id,label,build_a,build_b,delta,delta_pct` (changed stats by default; pass `--all-stats` for all).
+- `--basis own` compares each build under its own config; `--basis a` evaluates build B under build A's config.
+- `--text` prints stat deltas plus a structural diff summary (items, weapons, skills, config, passive tree); `--json` emits the full `CompareBuildsResponse`.
+
 ## Minimal scalar calculation & legacy commands
 
 ```sh

@@ -6,6 +6,7 @@
 - `pobr build workspace list`: `build_id,build_name,active_build,stage_id,stage_name,active_stage,level,class,ascendancy,data_version,drafts`
 - `pobr build loadout list`: `index,name,active`
 - `pobr calc run --csv`: `stat_id,label,value`
+- `pobr calc compare`: `stat_id,label,build_a,build_b,delta,delta_pct`
 - `pobr calc breakdown`: `source,category,value,note`
 - `pobr calc descriptors`: `stat_id,label,section`
 - `pobr calc attribution`: `source,kind,delta,pct`
@@ -16,13 +17,24 @@
 - `pobr tree jewel list`: `socket_id,name,base,rarity`
 - `pobr tree power`: `rank,node_id,name,dps_pct,life_pct,ehp_pct`
 - `pobr item list`: `slot,rarity,name,base,ilvl,runes`
+- `pobr item fit`: `slot,fits,dps_pct,ehp_pct,reason`
+- `pobr item edit-lines` (inspect): `index,end,kind,text`
 - `pobr item flask list`: `index,active,name,base`
 - `pobr item classify`: `line,kind,sources,affix,tier,text`
 - `pobr item unique list`: `name,base,category`
 - `pobr skill list`: `group,slot,enabled,main,gems`
 - `pobr skill compatible`: `group,compatible,gems`
-- `pobr config list`: `key,value,default,label,section`
+- `pobr config list`: `key,value,default,label,section,applicable`
+- `pobr optimize supports`: `rank,gems,dps,dps_pct,ehp,ehp_pct,feasible`
+- `pobr optimize passives`: `rank,action,add_nodes,remove_nodes,points,dps_pct,life_pct,ehp_pct,feasible`
+- `pobr optimize jewel-passives`: `rank,socket,jewel,add_nodes,points,dps_pct,ehp_pct,feasible`
+- `pobr optimize equipment`: `rank,slots,items,dps_pct,ehp_pct,life_delta,feasible`
+- `pobr optimize gems`: `rank,group,gem,from_lvl,to_lvl,dps_pct`
+- `pobr optimize affixes`: `rank,affixes,dps_pct,ehp_pct,score`
+- `pobr optimize priority`: `rank,slot,gain_pct,top_affix,note`
 - `pobr optimize variants`: `rank,label,dps,dps_pct,ehp,ehp_pct,life,es`
+- `pobr trade weights`: `rank,stat_id,affix,weight,dps_pct,ehp_pct`
+- `pobr trade score`: `rank,name,base,score,dps_pct,ehp_pct`
 - `pobr debug wegame leagues`: `league_id,name_zh,name_en,server,mode`
 - `pobr debug wegame build list`: `rank,class,level,main_skill,dps,summary,url`
 - Key-value summaries with `--csv`: `key,value`

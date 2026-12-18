@@ -50,10 +50,12 @@ mod locale;
 pub mod mod_i18n_cmd;
 pub mod optimize_cmd;
 pub mod output;
+pub(crate) mod planner_fmt;
 pub mod runtime;
 pub mod session;
 pub mod skill_cmd;
 pub mod skills;
+pub mod trade_cmd;
 pub mod tree_cmd;
 mod usage;
 

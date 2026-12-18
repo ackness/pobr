@@ -89,10 +89,103 @@ pobr data verify
 
 ```sh
 pobr --skill            # Concise overview and end-to-end workflow
-pobr --skill list       # List drill-down topics
-pobr --skill data       # Game data discovery and verification
-pobr --skill build      # .pobr.json build sessions and workspaces
-pobr --skill calc       # Build calculation, breakdowns, and mod inspection
+pobr --skill list       # List all drill-down topics
+pobr --skill optimize   # Supports, passives, jewels, equipment, gems, affixes, priority, variants
+pobr --skill trade      # 100% offline trade weights, item scoring, and intl/cn search URLs
+pobr --skill calc       # Calculation, compare, breakdowns, attribution, usage, skills
+pobr --skill items      # Gear, fit, craft-base, edit-lines, flasks, runes, uniques
+pobr --skill debug      # Public WeGame PoE2 ladder inspection & --offline mode
+```
+
+## Output conventions
+
+- **CSV-first by default (`--format auto`)**: tabular, search, catalog, ranking, diff, and list commands output clean RFC-4180 CSV so humans and scripts can scan results immediately without giant nested JSON blobs.
+- **Full structured JSON on demand**: pass `--json` (pretty) or `--compact` (single-line) to any command for full engine payloads; pass `--text` for aligned human summaries or `--csv` to force CSV.
+- **Atomic `.pobr.json` persistence**: builds live in Web-compatible `.pobr.json` (`SavedSession` v1) or `BuildWorkspace` files (`-b <path>` or `POBR_BUILD`). Every mutating command supports `--dry-run` and `-o <path>` and writes atomically.
+- **100% offline core + explicit debug network**: every calculation, editing, optimization, and `pobr trade` command runs strictly offline. Only `pobr debug wegame` makes HTTPS calls (strictly PII-stripped, zero cookies/redirects, immediate stop on HTTP 403/429). Global `--offline` hard-blocks all network calls with exit code `5`.
+
+## Command reference
+
+### Build sessions, calculation, and comparison
+
+```sh
+# Create or import a build into .pobr.json
+pobr build import share_code.txt -o hero.pobr.json
+pobr build new --class Ranger --ascendancy Deadeye --level 90 -o starter.pobr.json
+
+# Calculate, break down stats, inspect active skills & line usage
+pobr calc run -b hero.pobr.json
+pobr calc breakdown -b hero.pobr.json --stat TotalDPS
+pobr calc skills -b hero.pobr.json
+pobr calc usage -b hero.pobr.json --only-issues
+
+# Compare two builds side-by-side (CSV stat deltas + `--text` structural diff)
+pobr calc compare hero.pobr.json upgraded.pobr.json --basis own
+pobr calc compare hero.pobr.json upgraded.pobr.json --basis a --text
+```
+
+### Items, tree, skills, and context-aware config
+
+```sh
+# Equipment, fit checking, base crafting, and lossless line editing
+pobr item list -b hero.pobr.json
+pobr item fit candidate_ring.txt -b hero.pobr.json
+pobr item craft-base "Iron Ring" --rarity RARE --ilvl 82
+pobr item edit-lines ring1 -b hero.pobr.json
+pobr item edit-lines ring1 --set "4=+70 to maximum Life" --add "+30% to Cold Resistance" -b hero.pobr.json --dry-run
+
+# Passive tree & socket groups
+pobr tree search "Lightning" --limit 10
+pobr tree power -b hero.pobr.json --metric dps --limit 10
+pobr skill list -b hero.pobr.json
+
+# Build-relevant configuration (powered by resolve_config)
+pobr config list -b hero.pobr.json --relevant
+pobr config set usePowerCharges true -b hero.pobr.json
+```
+
+### Offline optimization planners (`pobr optimize`)
+
+All `pobr optimize` subcommands run 100% offline and emit ranked CSV by default (`--objective` accepts `dps`, `balanced`, `dpsPerMana`, `life`, `ehp`, a stat ID, or JSON):
+
+```sh
+pobr optimize supports -b hero.pobr.json --objective dps --limit 10
+pobr optimize supports -b hero.pobr.json --compare "Martial Tempo,Primal Armament"
+pobr optimize passives -b hero.pobr.json --points 3 --objective balanced --limit 10
+pobr optimize passives -b hero.pobr.json --points 3 --refund --objective dps
+pobr optimize jewel-passives -b hero.pobr.json --file jewels.json --points 2
+pobr optimize equipment -b hero.pobr.json --file candidates.json --objective balanced
+pobr optimize gems -b hero.pobr.json --objective dps --limit 15
+pobr optimize affixes -b hero.pobr.json --slot ring1 --objective dps --limit 10
+pobr optimize priority -b hero.pobr.json --objective balanced --limit 10
+pobr optimize variants -b hero.pobr.json --mod "+100 to maximum Life" --mod "20% increased Attack Speed"
+```
+
+### Offline trade planners (`pobr trade`)
+
+All `pobr trade` commands are 100% pure offline (zero network requests; live market search stays deferred):
+
+```sh
+# Compute marginal affix trade weights for a slot (CSV; save `--json` to reuse)
+pobr trade weights -b hero.pobr.json --slot ring1 --objective dps --limit 20
+
+# Score pasted/piped candidate items offline (with live DPS/EHP delta when `-b` + `--slot` set)
+pobr trade score -b hero.pobr.json --slot ring1 candidates.txt
+pobr trade score --weights ring1-weights.json candidates.txt
+
+# Generate official PoE2 trade search URLs (intl: pathofexile.com, cn: poe.game.qq.com)
+pobr trade url -b hero.pobr.json --slot ring1 --realm intl
+pobr trade url --gem "Ice Shot" --level 20 --quality 20 --realm cn
+```
+
+### Public WeGame ladder debugging (`pobr debug wegame`)
+
+Inspect public WeGame PoE2 ladder builds directly into `.pobr.json` (strictly PII-stripped: never prints `account_name`, `role_id`, or `role_name`; pass `--offline` to hard-block with exit code `5`):
+
+```sh
+pobr debug wegame leagues --server current --mode normal
+pobr debug wegame build list --limit 10
+pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --calc
 ```
 
 ### Game data discovery order

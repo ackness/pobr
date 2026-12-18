@@ -15,6 +15,7 @@ persisting `.pobr.json` atomically; failed patches roll back cleanly.
 
 ```sh
 pobr config list -b hero.pobr.json --search Charge
+pobr config list -b hero.pobr.json --relevant
 pobr config get usePowerCharges -b hero.pobr.json
 pobr config set usePowerCharges true -b hero.pobr.json
 pobr config unset usePowerCharges -b hero.pobr.json
@@ -29,16 +30,13 @@ pobr config party import aurabot.code.txt --name Aurabot -b hero.pobr.json
 pobr config party remove 1 -b hero.pobr.json
 ```
 
-`config list` defaults to CSV `key,value,default,label,section`.
+`config list` defaults to CSV `key,value,default,label,section,applicable` (uses `resolve_config` when a build is provided; pass `--relevant` to show only applicable/visible options).
 
-## Variant optimization (`pobr optimize variants`)
+## Planners & offline trade
 
-```sh
-pobr optimize variants -b hero.pobr.json --mod "+100 to maximum Life" --mod "20% increased Attack Speed"
-pobr optimize variants -b hero.pobr.json --file variants.json --sort ehp --limit 10
-```
-
-Defaults to ranked CSV `rank,label,dps,dps_pct,ehp,ehp_pct,life,es`.
+Run `pobr --skill optimize` for support, passive, jewel-passive, equipment, gem,
+affix, priority, and variant planners, and `pobr --skill trade` for offline
+trade weights, candidate item scoring, and intl/cn search URL generation.
 
 ## Modifier anatomy (`pobr mod`) & localization (`pobr i18n`)
 

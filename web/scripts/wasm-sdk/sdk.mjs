@@ -4,6 +4,8 @@
 const ENEMY_TIERS = new Set(['none', 'boss', 'pinnacle', 'uber']);
 const DEFAULT_OPT_STATS = ['TotalDPS', 'CombinedDPS', 'Life', 'TotalEHP'];
 const DEFAULT_LOCALE = 'en-US';
+const DOLL_SLOTS = 'weapon1 weapon2 helmet bodyarmour gloves boots amulet ring1 ring2 belt'.split(' ');
+const SLOT_CAT = { helmet: 'armour.helmet', bodyarmour: 'armour.chest', gloves: 'armour.gloves', boots: 'armour.boots', amulet: 'accessory.amulet', ring1: 'accessory.ring', ring2: 'accessory.ring', ring3: 'accessory.ring', belt: 'accessory.belt' };
 const REQUEST_KEYS = new Set([
   'pob_code', 'character', 'allocated_nodes', 'attribute_choices', 'variant_overrides',
   'socket_groups', 'items', 'flasks', 'limbs', 'squire_items', 'jewels', 'equipment_jewels',
@@ -642,6 +644,57 @@ export class PobrBuild {
     ));
   }
 
+  #slotCategory(slot) {
+    if (SLOT_CAT[slot]) return SLOT_CAT[slot];
+    if (slot.startsWith('Jewel@')) return 'jewel';
+    if (/^(?:Flask|Charm) /.test(slot)) return 'flask';
+    const eq = this.#state.items.find(i => i.slot === slot)?.text;
+    const bases = eq && this.#engine.tradeCatalog()?.bases;
+    const hit = Array.isArray(bases) && bases.find(b => eq.includes(b.name));
+    return hit?.category || (slot === 'weapon2' ? 'armour.shield' : 'weapon');
+  }
+
+  _plan(m, p = {}) { this.#open(); return this.#engine[m]({ ...p, request: this.toRequest() }); }
+  _planArg(m, k, v, o = {}) { return this._plan(m, Array.isArray(v) ? { ...o, [k]: [...v] } : typeof v === 'string' ? { ...o, [k]: v } : v); }
+
+  fitEquipment(v, slots, o = {}) {
+    const s = this.#state;
+    const def = () => [...new Set([...DOLL_SLOTS, ...s.items.map(i => i.slot), ...s.flasks.map(f => f.slot), ...s.jewels.map(j => `Jewel@${j.socket_node}`), ...s.limbs.map(l => l.slot)])];
+    return this._plan('fitEquipment', typeof v === 'string' ? { ...o, raw: v, slots: slots ?? def() } : { ...v, slots: v.slots ?? def() });
+  }
+
+  scoreTradeItems(v, w, o = {}) {
+    this.#open();
+    if (!Array.isArray(v)) return this.#engine.scoreTradeItems(v);
+    return this.#engine.scoreTradeItems({ ...o, items: v, weighted: typeof w === 'string' ? this.tradeWeights(w, o).weighted : w });
+  }
+
+  tradePriority(v = {}, o = {}) {
+    this.#open();
+    const p = Array.isArray(v) ? { ...o, slots: [...v] } : { ...v };
+    if (p.results !== undefined) return this.#engine.tradePriority(p);
+    const eq = this.#state.items.map(i => i.slot).filter(s => DOLL_SLOTS.includes(s));
+    return this._plan('tradePriority', { ...p, slots: p.slots ?? [...new Set(eq.length ? eq : DOLL_SLOTS), ...(this.#state.socketGroups.length ? ['gems'] : [])] });
+  }
+
+  buildTradeUrl(v, o = {}) {
+    this.#open();
+    if (isObj(v) && Array.isArray(v.weighted)) return this.#engine.buildTradeUrl(v);
+    const slot = typeof v === 'string' ? v : v?.slot;
+    const opts = typeof v === 'string' ? o : (v ?? {});
+    if (!slot) throw badReq('buildTradeUrl requires a slot or `{ league, weighted, options }`');
+    const w = this.tradeWeights(slot, opts);
+    const q = opts.options ?? {};
+    const realm = opts.realm ?? q.realm ?? 'intl';
+    return this.#engine.buildTradeUrl({
+      league: opts.league ?? (realm === 'cn' ? '周年庆巅峰挑战' : 'Forbidden Rites'),
+      weighted: w.weighted,
+      options: assignNonNull({ ...q, category: opts.category ?? q.category ?? this.#slotCategory(slot), realm, minimum_weight: opts.minimum_weight ?? q.minimum_weight ?? w.minimum_weight, max_level: opts.max_level ?? q.max_level ?? this.#state.character.level }, opts, ['price', 'include_unique', 'required_stats']),
+    });
+  }
+
+  compareWith(other, o = {}) { this.#open(); return this.#engine.compareBuilds({ ...o, a: this.toRequest(), b: this.#engine._resolveToRequest(other) }); }
+
   encode(options = {}) {
     this.#open();
     const notes = options.notes !== undefined ? options.notes : this.#notes;
@@ -689,6 +742,13 @@ export class PobrBuild {
 if (typeof Symbol !== 'undefined' && typeof Symbol.dispose === 'symbol') {
   PobrBuild.prototype[Symbol.dispose] = PobrBuild.prototype.dispose;
 }
+for (const name of ['optimizeSupports', 'planPassives', 'planGemUpgrades', 'resolveConfig']) {
+  PobrBuild.prototype[name] = { [name](options) { return this._plan(name, options); } }[name];
+}
+for (const [name, key] of [
+  ['compareSupports', 'skill_ids'], ['planJewelPassives', 'candidates'], ['planEquipment', 'candidates'],
+  ['tradeWeights', 'slot'], ['optimizeTradeAffixes', 'slot'],
+]) PobrBuild.prototype[name] = { [name](first, options) { return this._planArg(name, key, first, options); } }[name];
 
 // ---------------------------------------------------------------------------
 // PobrEngine — wraps all 56 WASM exports + openBuild / inspectBuild
@@ -778,6 +838,25 @@ export class PobrEngine {
     return fromDecoded(this.decodeBuildFile(source));
   }
 
+  _resolveToRequest(source) {
+    if (source instanceof PobrBuild) return source.toRequest();
+    const r = this.#resolveSource(source);
+    return buildStateToRequest(r.state, r.calcOptions);
+  }
+
+  compareBuilds(params) {
+    return this.plan({
+      ...params,
+      kind: 'compare_builds',
+      a: params.a instanceof PobrBuild ? params.a.toRequest() : params.a,
+      b: params.b instanceof PobrBuild ? params.b.toRequest() : params.b,
+    });
+  }
+
+  buildGemTradeUrl(params) {
+    return this.plan({ ...params, kind: 'build_gem_trade_url', options: { category: 'gem', ...params.options } });
+  }
+
   openBuild(source, options = {}) {
     const resolved = this.#resolveSource(source);
     const calcOptions = { ...resolved.calcOptions };
@@ -828,6 +907,10 @@ for (const name of [
   'optimizeVariants', 'plan', 'reforgeRunes', 'uniqueItemDraft', 'previewTreeEdit',
   'reconcileJewelAllocation', 'checkTreeConnectivity',
 ]) PobrEngine.prototype[name] = { [name](arg) { return this.callRawJson(`${name}Json`, arg); } }[name];
+for (const name of 'optimizeSupports compareSupports planPassives planJewelPassives planEquipment fitEquipment tradeWeights optimizeTradeAffixes scoreTradeItems tradePriority planGemUpgrades buildTradeUrl craftBaseText editItemLines resolveConfig'.split(' ')) {
+  const kind = name.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);
+  PobrEngine.prototype[name] = { [name](p = {}) { return this.plan({ ...p, kind }); } }[name];
+}
 
 export async function createPobrEngine(options = {}) {
   const baseUrl = resolveBaseUrl(options.baseUrl);

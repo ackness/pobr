@@ -257,6 +257,79 @@ export interface OptimizeBuildVariantsOptions {
 export interface EncodeBuildOptions { includeBaseCode?: boolean; notes?: string; }
 export interface EncodeBuildFileOptions extends EncodeBuildOptions { all_loadouts?: boolean; source?: string; }
 
+// Planner API types (all 17 `PlanRequest` / `PlanResponse` kinds)
+export type ObjectivePresetId = 'balanced' | 'dps' | 'dpsPerMana' | 'life' | 'ehp';
+export type PassivePlanMode = 'allocate' | 'reallocate';
+export type TradeRealm = 'intl' | 'cn';
+export type ConfigBasis = 'own' | 'a';
+export type Applicability = 'applicable' | 'not_applicable' | 'unknown';
+export type StatsMap = Record<string, number>;
+export type TradeCatalog = Record<string, unknown>;
+type PlanOf<T, K extends keyof T = never> = Omit<T, 'request' | K>;
+type NodeDelta = { allocate: number[]; deallocate: number[]; target: number };
+interface ObjOpts { objective?: PlannerObjective; objective_preset?: ObjectivePresetId | string; catalog?: TradeCatalog; }
+interface ReqOpts { request: Api.CalculateBuildRequest; }
+interface EvalMeta { baseline: StatsMap; evaluated: number; limited: boolean; unmodeled: number; }
+interface OptSlot { slot: string; category?: string; item_level?: number; max_evaluations?: number; }
+
+export interface PlannerObjective { stat?: string; per?: string; secondary_stat?: string; soft_minimums?: Array<{ stat: string; min: number }>; constraints?: Api.StatConstraint[]; }
+export interface TradeStatTemplate { id: string; line: string; value: number; kind?: string; [k: string]: unknown; }
+export interface WeightedStat extends TradeStatTemplate { weight: number; }
+export interface WeightedAffixResult extends WeightedStat { gain: number; gain_percent: number; reference?: Record<string, unknown>; }
+export interface TradeQueryOptions { category: string; realm?: TradeRealm; price?: { max: number; currency?: string }; minimum_weight?: number; max_level?: number; include_unique?: boolean; required_stats?: string[]; }
+export interface GemTradeFilter { name: string; level: number; quality: number; }
+export interface EquipmentScore { score: number; complete: boolean; matched_lines: number; total_lines: number; contributions: Array<WeightedStat & { score: number }>; unscored_lines: string[]; }
+export interface TradeOptimizationData {
+  baseline: StatsMap; weighted: WeightedAffixResult[]; combinations: Array<{ mods: Array<Record<string, unknown>>; text: string; stats: StatsMap; score: number }>;
+  evaluated: number; limited: boolean; minimum_weight: number; unsupported: string[]; current_item_score: EquipmentScore | null; score_warnings: string[];
+}
+
+export interface OptimizeSupportsParams extends ReqOpts, ObjOpts { group_index?: number; capacity?: number; include_lineage?: boolean; excluded_skill_ids?: string[]; }
+export interface OptimizeSupportsResult { kind: 'optimize_supports'; baseline: StatsMap; baseline_unsupported: string[]; plans: Array<{ supports: Api.GemInput[]; variant: Api.VariantInput; stats: StatsMap }>; excluded: Array<Record<string, unknown>>; candidates: number; evaluated: number; unmodeled: number; }
+export interface CompareSupportsParams extends ReqOpts { group_index?: number; skill_ids: string[]; candidate_gems?: Record<string, Api.GemInput>; damage_stat?: string; baseline?: { stats: StatsMap; unsupported: string[] }; catalog?: TradeCatalog; }
+export interface CompareSupportsResult { kind: 'compare_supports'; baseline: { stats: StatsMap; unsupported: string[] }; results: Record<string, { skill_id: string; status: 'gain' | 'flat' | 'no-metric' | 'unmodeled' | 'error'; before?: number; after?: number; delta?: number; percent?: number; ehp_after?: number; ehp_percent?: number; new_unsupported: string[]; error?: string }>; }
+export interface PlanPassivesParams extends ReqOpts, Omit<ObjOpts, 'catalog'> { points?: number; mode?: PassivePlanMode; exclusive_nodes?: number[]; tree_effects?: Api.PassiveJewelState; }
+export interface PlanPassivesResult extends EvalMeta { kind: 'plan_passives'; baseline_unsupported: string[]; excluded: Array<{ plan: NodeDelta; unsupported: string[]; error?: string }>; plans: Array<NodeDelta & { stats: StatsMap }>; }
+export interface JewelPassiveCandidate { id: string; label: string; jewel: Api.JewelInput; }
+export interface PlanJewelPassivesParams extends ReqOpts, ObjOpts { candidates: JewelPassiveCandidate[]; points?: number; mode?: PassivePlanMode; exclusive_nodes?: number[]; }
+export interface PlanJewelPassivesResult extends EvalMeta { kind: 'plan_jewel_passives'; diagnostics: string[]; plans: Array<NodeDelta & { candidate_id: string | null; candidate_label: string; jewels: Api.JewelInput[]; allocated_nodes: number[]; attribute_choices: Record<string, string>; stats: StatsMap }>; }
+export interface EquipmentCandidate { id: string; item_id: string; label: string; slot: string; text: string; }
+export interface PlanEquipmentParams extends ReqOpts, ObjOpts { candidates: EquipmentCandidate[]; max_replacements?: number; }
+export interface PlanEquipmentResult { kind: 'plan_equipment'; baseline: StatsMap; evaluated: number; limited: boolean; max_replacements: number; plans: Array<{ candidate_ids: string[]; items: Api.SlotItemInput[]; stats: StatsMap; unsupported: string[]; warnings?: string[]; error?: string }>; }
+export interface FitStatValue { id: string; value: number | null; }
+export interface FitEquipmentParams extends ReqOpts { raw: string; slots: string[]; before?: FitStatValue[]; catalog?: TradeCatalog; }
+export interface FitEquipmentResult { kind: 'fit_equipment'; text: string; before: FitStatValue[]; positions: Array<{ slot: string; after: FitStatValue[]; unsupported: string[]; limit_warning?: boolean; unchecked?: boolean; charm_limit?: number; outside_pack?: boolean }>; rejected?: Array<{ slot: string; reason: string }>; }
+export interface TradeWeightsParams extends ReqOpts, ObjOpts, OptSlot {}
+export interface TradeWeightsResult extends TradeOptimizationData { kind: 'trade_weights'; }
+export interface OptimizeTradeAffixesParams extends TradeWeightsParams { beam_width?: number; combinations?: boolean; }
+export interface OptimizeTradeAffixesResult extends TradeOptimizationData { kind: 'optimize_trade_affixes'; }
+export interface ScoreTradeItemsParams { items: string[]; weighted: WeightedStat[]; templates?: TradeStatTemplate[]; catalog?: TradeCatalog; }
+export interface ScoreTradeItemsResult { kind: 'score_trade_items'; scores: EquipmentScore[]; }
+export interface GemPlan { acquisition: 'skill-adjustment' | 'market-lineage' | 'market-skill'; gem: { skill_id: string; name: string; [k: string]: unknown }; group: number; position: number; level: number; quality: number; variant: Api.VariantInput; gain_percent?: number; gain?: number; stats?: StatsMap; baseline?: StatsMap; }
+export interface PlanGemUpgradesParams extends ReqOpts, ObjOpts { group_index?: number; }
+export interface PlanGemUpgradesResult { kind: 'plan_gem_upgrades'; plans: GemPlan[]; }
+export interface PositionAnalysis { category?: string; weights?: TradeOptimizationData; gems?: GemPlan[]; error?: string; }
+export interface TradePriorityParams extends ObjOpts { results?: Record<string, PositionAnalysis>; request?: Api.CalculateBuildRequest; slots?: string[]; damage_stat?: string; max_evaluations_per_slot?: number; }
+export interface TradePriorityResult { kind: 'trade_priority'; positions: Array<{ slot: string; gain: number; gain_percent?: number; dps_percent?: number; ehp_percent?: number; life_delta: number; dps_delta: number; ehp_delta: number; deficit: number; reference: string; limited: boolean }>; analyses: Record<string, PositionAnalysis>; }
+export interface BuildTradeUrlParams { league: string; weighted: WeightedStat[]; options?: TradeQueryOptions; }
+export interface BuildTradeUrlResult { kind: 'build_trade_url'; url: string; query: Record<string, unknown>; }
+export interface BuildGemTradeUrlParams { league: string; gem: GemTradeFilter; options?: Partial<TradeQueryOptions>; }
+export interface BuildGemTradeUrlResult { kind: 'build_gem_trade_url'; url: string; }
+export interface BuildTradeUrlSlotOptions extends PlanOf<TradeWeightsParams, 'slot'>, Partial<TradeQueryOptions> { league?: string; options?: Partial<TradeQueryOptions>; }
+export interface CompareBuildsParams { a: Api.CalculateBuildRequest | PobrBuild; b: Api.CalculateBuildRequest | PobrBuild; basis?: ConfigBasis; include_structural_diff?: boolean; }
+export interface StatComparison { id: string; before?: number | null; after?: number | null; delta: number | null; percent: number | null; changed: boolean; }
+export interface CompareBuildsResult { kind: 'compare_builds'; basis: ConfigBasis; before: Record<string, unknown>; after: Record<string, unknown>; stats: StatComparison[]; diffs: Array<{ id: string; before: number; after: number; delta: number }>; structural?: { items: Array<Record<string, unknown>>; weapons: Array<Record<string, unknown>>; skills: Array<Record<string, unknown>>; config: Array<Record<string, unknown>>; tree: { only_a: number[]; only_b: number[]; both: number[]; overlay: Array<Record<string, unknown>>; unplaced_a: number[]; unplaced_b: number[] } }; }
+export interface CraftBaseTextParams { base?: Record<string, unknown>; base_name?: string; rarity: string; item_level: number; quality?: number; catalog?: TradeCatalog; }
+export interface CraftBaseTextResult { kind: 'craft_base_text'; text: string; }
+export interface ItemEditRow { start: number; end: number; text: string; line?: { source_lines?: [number, number]; text: string; kind: string; modifier_sources?: string[] }; }
+export interface EditItemLinesParams { text: string; rows?: ItemEditRow[]; edits?: Record<number, string | null>; added?: string[]; }
+export interface EditItemLinesResult { kind: 'edit_item_lines'; text: string; rows: ItemEditRow[]; }
+export interface ResolveConfigParams { request?: Api.CalculateBuildRequest; context?: Api.ConfigContext; options?: Api.ConfigOption[]; config_inputs?: Record<string, Api.ConfigInputValue>; enemy_tier?: Api.EnemyTier | string; character_level?: number; all_options?: boolean; data_version?: string; audited_data_version?: string; }
+export interface ResolvedConfigOption { var: string; input_type: string; section?: string; label?: string; exists_in_game: boolean; applicability: Applicability; visible: boolean; inherits_enemy_preset: boolean; default_value?: unknown; effective_value?: unknown; is_explicit: boolean; }
+export interface ResolveConfigResult { kind: 'resolve_config'; enemy_tier: string; inherited_enemy_values: StatsMap; hit_types: string[]; has_energy_trigger: boolean; config_context?: Api.ConfigContext; options: ResolvedConfigOption[]; visible_vars: string[]; }
+export type PlanRequest = Record<string, unknown> & { kind: string };
+export type PlanResponse = OptimizeSupportsResult | CompareSupportsResult | PlanPassivesResult | PlanJewelPassivesResult | PlanEquipmentResult | FitEquipmentResult | TradeWeightsResult | OptimizeTradeAffixesResult | ScoreTradeItemsResult | TradePriorityResult | PlanGemUpgradesResult | BuildTradeUrlResult | BuildGemTradeUrlResult | CompareBuildsResult | CraftBaseTextResult | EditItemLinesResult | ResolveConfigResult;
+
 export declare class PobrBuild {
   readonly sessionId: number;
   readonly revision: number | null;
@@ -293,6 +366,22 @@ export declare class PobrBuild {
   skillMetrics(): Api.SkillMetricsResponse;
   nodePower(powerStat?: string | NodePowerBuildOptions, options?: NodePowerBuildOptions): Api.NodePowerResponse;
   optimizeVariants(variants: Api.VariantInput[], statsOrOptions?: string[] | OptimizeBuildVariantsOptions): Api.OptimizeVariantsResponse;
+
+  // Stateful Planner Helpers (auto-injecting live `this.toRequest()`)
+  optimizeSupports(options?: PlanOf<OptimizeSupportsParams>): OptimizeSupportsResult;
+  compareSupports(skillIdsOrOptions: readonly string[] | PlanOf<CompareSupportsParams>, options?: PlanOf<CompareSupportsParams, 'skill_ids'>): CompareSupportsResult;
+  planPassives(options?: PlanOf<PlanPassivesParams>): PlanPassivesResult;
+  planJewelPassives(candidatesOrOptions: JewelPassiveCandidate[] | PlanOf<PlanJewelPassivesParams>, options?: PlanOf<PlanJewelPassivesParams, 'candidates'>): PlanJewelPassivesResult;
+  planEquipment(candidatesOrOptions: EquipmentCandidate[] | PlanOf<PlanEquipmentParams>, options?: PlanOf<PlanEquipmentParams, 'candidates'>): PlanEquipmentResult;
+  fitEquipment(rawOrOptions: string | (PlanOf<FitEquipmentParams, 'slots'> & { slots?: string[] }), slots?: string[], options?: PlanOf<FitEquipmentParams, 'raw' | 'slots'>): FitEquipmentResult;
+  tradeWeights(slotOrOptions: string | PlanOf<TradeWeightsParams>, options?: PlanOf<TradeWeightsParams, 'slot'>): TradeWeightsResult;
+  optimizeTradeAffixes(slotOrOptions: string | PlanOf<OptimizeTradeAffixesParams>, options?: PlanOf<OptimizeTradeAffixesParams, 'slot'>): OptimizeTradeAffixesResult;
+  scoreTradeItems(itemsOrOptions: string[] | ScoreTradeItemsParams, weightedOrSlot?: WeightedStat[] | string, options?: PlanOf<TradeWeightsParams, 'slot'> & Omit<ScoreTradeItemsParams, 'items' | 'weighted'>): ScoreTradeItemsResult;
+  tradePriority(slotsOrOptions?: readonly string[] | PlanOf<TradePriorityParams>, options?: PlanOf<TradePriorityParams, 'slots'>): TradePriorityResult;
+  planGemUpgrades(options?: PlanOf<PlanGemUpgradesParams>): PlanGemUpgradesResult;
+  buildTradeUrl(slotOrParams: string | BuildTradeUrlParams | ({ slot: string } & BuildTradeUrlSlotOptions), options?: BuildTradeUrlSlotOptions): BuildTradeUrlResult;
+  compareWith(other: PobrBuild | BuildSource, options?: { basis?: ConfigBasis; include_structural_diff?: boolean }): CompareBuildsResult;
+  resolveConfig(options?: PlanOf<ResolveConfigParams>): ResolveConfigResult;
 
   encode(options?: EncodeBuildOptions): string;
   encodeBuildFile(name?: string, options?: EncodeBuildFileOptions): Api.BuildPlannerExport;
@@ -338,7 +427,26 @@ export declare class PobrEngine {
   lineUsage(request: Api.CalculateBuildRequest): Api.LineUsageResponse;
   nodePower(request: Api.NodePowerRequest): Api.NodePowerResponse;
   optimizeVariants(request: Api.OptimizeVariantsRequest): Api.OptimizeVariantsResponse;
-  plan<T = Record<string, unknown>>(request: Record<string, unknown> & { kind: string }): T;
+  plan<T = PlanResponse>(request: PlanRequest | (Record<string, unknown> & { kind: string })): T;
+
+  // Typed Planners (17 operations backed by `planJson`)
+  optimizeSupports(params: OptimizeSupportsParams): OptimizeSupportsResult;
+  compareSupports(params: CompareSupportsParams): CompareSupportsResult;
+  planPassives(params: PlanPassivesParams): PlanPassivesResult;
+  planJewelPassives(params: PlanJewelPassivesParams): PlanJewelPassivesResult;
+  planEquipment(params: PlanEquipmentParams): PlanEquipmentResult;
+  fitEquipment(params: FitEquipmentParams): FitEquipmentResult;
+  tradeWeights(params: TradeWeightsParams): TradeWeightsResult;
+  optimizeTradeAffixes(params: OptimizeTradeAffixesParams): OptimizeTradeAffixesResult;
+  scoreTradeItems(params: ScoreTradeItemsParams): ScoreTradeItemsResult;
+  tradePriority(params: TradePriorityParams): TradePriorityResult;
+  planGemUpgrades(params: PlanGemUpgradesParams): PlanGemUpgradesResult;
+  buildTradeUrl(params: BuildTradeUrlParams): BuildTradeUrlResult;
+  buildGemTradeUrl(params: BuildGemTradeUrlParams): BuildGemTradeUrlResult;
+  compareBuilds(params: CompareBuildsParams): CompareBuildsResult;
+  craftBaseText(params: CraftBaseTextParams): CraftBaseTextResult;
+  editItemLines(params: EditItemLinesParams): EditItemLinesResult;
+  resolveConfig(params?: ResolveConfigParams): ResolveConfigResult;
 
   // Items / Crafting / Runes / Supports
   classifyItemLines(text: string): Api.ItemLineJson[];

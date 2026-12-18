@@ -1,6 +1,6 @@
 //! `pobr item` subcommands: `list`, `get`, `equip`, `unequip`, `flask`,
 //! `parse`, `classify`, `normalize`, `augment-info`, `runes`, `reforge-runes`,
-//! `unique`, and `import-trade`.
+//! `unique`, `import-trade`, `fit`, `craft-base`, and `edit-lines`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -10,16 +10,22 @@ use std::rc::Rc;
 use pobr_build::api::catalog::{self, CatalystDisplayData};
 use pobr_build::api::decode;
 use pobr_build::api::item_ops;
+use pobr_build::api::planner::{PlanRequest, PlanResponse};
 use pobr_build::api::request::{SlotItemInput, UtilitySlotInput, WeaponSwapInput};
 use pobr_gamedata::ResolveOptions;
 use serde_json::{Value, json};
 
 use crate::ParseItemRequest;
+use crate::calc_cmd::CalcOverrides;
 use crate::error::CliFailure;
+use crate::io::atomic_write;
 use crate::output::{CsvBuilder, OutputFormat, render_kv_csv, render_kv_text};
+use crate::planner_fmt::{
+    canonical_planner_slot, default_fit_slots, pct_delta, run_plan, session_to_typed_calc_request,
+};
 use crate::runtime::{
-    BuildDoc, RuntimeData, apply_limit, canonical_slot_id, finish_mutation, matches_search,
-    read_text_or_file, summarize_item_text,
+    BuildDoc, RuntimeData, apply_limit, canonical_slot_id, finish_mutation, fmt_num, fmt_pct,
+    matches_search, read_text_or_file, summarize_item_text,
 };
 
 fn no_deref<U>() -> Option<&'static U> {
@@ -1249,4 +1255,398 @@ pub fn item_import_trade(
         }
     }
     Ok(s)
+}
+
+// ---------------------------------------------------------------------------
+// 8. `pobr item fit` (`FitEquipment`)
+// ---------------------------------------------------------------------------
+
+pub struct ItemFitOpts {
+    pub build_source: String,
+    pub file_or_dash: Option<String>,
+    pub inline_text: Option<String>,
+    pub slots: Vec<String>,
+    pub overrides: CalcOverrides,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+fn fit_stat_lookup(stats: &[pobr_build::planner::equipment::FitStatValue], id: &str) -> f64 {
+    stats
+        .iter()
+        .find(|s| s.id == id)
+        .and_then(|s| s.value)
+        .unwrap_or(0.0)
+}
+
+pub fn item_fit(opts: &ItemFitOpts, format: OutputFormat) -> Result<String, CliFailure> {
+    let raw = read_text_or_file(opts.file_or_dash.as_deref(), opts.inline_text.as_deref())?;
+    let item_text = extract_item_text(&raw)?;
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
+    let slots = if opts.slots.is_empty() {
+        default_fit_slots(&session, &calc_req, &rt)
+    } else {
+        opts.slots
+            .iter()
+            .map(|s| canonical_planner_slot(s))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+
+    let resp = run_plan(
+        &rt,
+        &PlanRequest::FitEquipment {
+            request: calc_req,
+            raw: item_text,
+            slots,
+            before: None,
+            catalog: None,
+        },
+    )?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::FitEquipment(res) = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+
+    let dps_key = if fit_stat_lookup(&res.before, "TotalDPS") <= 0.0
+        && fit_stat_lookup(&res.before, "MainMinionDPS") > 0.0
+    {
+        "MainMinionDPS"
+    } else {
+        "TotalDPS"
+    };
+    let before_dps = fit_stat_lookup(&res.before, dps_key);
+    let before_ehp = fit_stat_lookup(&res.before, "TotalEHP");
+
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv = CsvBuilder::new(&["slot", "fits", "dps_pct", "ehp_pct", "reason"]);
+            for pos in &res.positions {
+                let after_dps = fit_stat_lookup(&pos.after, dps_key);
+                let after_ehp = fit_stat_lookup(&pos.after, "TotalEHP");
+                let mut notes = Vec::new();
+                if pos.limit_warning == Some(true) {
+                    notes.push("augment_limit_warning".to_string());
+                }
+                if pos.unchecked == Some(true) {
+                    notes.push("inactive_slot".to_string());
+                }
+                if pos.outside_pack == Some(true) {
+                    notes.push("outside_charm_cap".to_string());
+                }
+                if let Some(lim) = pos.charm_limit {
+                    notes.push(format!("charm_limit={lim}"));
+                }
+                if !pos.unsupported.is_empty() {
+                    notes.push(format!("unsupported={}", pos.unsupported.len()));
+                }
+                let reason = notes.join("; ");
+                csv.row([
+                    pos.slot.as_str(),
+                    "true",
+                    &fmt_num(pct_delta(after_dps, before_dps)),
+                    &fmt_num(pct_delta(after_ehp, before_ehp)),
+                    reason.as_str(),
+                ]);
+            }
+            for rej in &res.rejected {
+                csv.row([rej.slot.as_str(), "false", "", "", rej.reason.as_str()]);
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            let _ = writeln!(
+                s,
+                "baseline: dps={} ehp={}",
+                fmt_num(before_dps),
+                fmt_num(before_ehp)
+            );
+            for pos in &res.positions {
+                let after_dps = fit_stat_lookup(&pos.after, dps_key);
+                let after_ehp = fit_stat_lookup(&pos.after, "TotalEHP");
+                let _ = writeln!(
+                    s,
+                    "  [fits] {}: dps={} ehp={}",
+                    pos.slot,
+                    fmt_pct(pct_delta(after_dps, before_dps)),
+                    fmt_pct(pct_delta(after_ehp, before_ehp)),
+                );
+            }
+            for rej in &res.rejected {
+                let _ = writeln!(s, "  [rejected] {}: {}", rej.slot, rej.reason);
+            }
+            Ok(s)
+        }
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 9. `pobr item craft-base` (`CraftBaseText`)
+// ---------------------------------------------------------------------------
+
+pub struct CraftBaseOpts {
+    pub base_type: String,
+    pub rarity: String,
+    pub item_level: i32,
+    pub quality: i32,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn item_craft_base(opts: &CraftBaseOpts, format: OutputFormat) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let resp = run_plan(
+        &rt,
+        &PlanRequest::CraftBaseText {
+            base: None,
+            base_name: Some(opts.base_type.clone()),
+            rarity: opts.rarity.clone(),
+            item_level: opts.item_level,
+            quality: opts.quality,
+            catalog: None,
+        },
+    )?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::CraftBaseText { text } = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+    if format.is_csv() {
+        let mut csv = CsvBuilder::new(&["text"]);
+        csv.row([text.as_str()]);
+        return Ok(csv.finish());
+    }
+    Ok(text)
+}
+
+// ---------------------------------------------------------------------------
+// 10. `pobr item edit-lines` (`EditItemLines`)
+// ---------------------------------------------------------------------------
+
+pub struct EditItemLinesOpts {
+    pub slot_or_file: Option<String>,
+    pub inline_text: Option<String>,
+    pub build_source: Option<String>,
+    pub sets: Vec<String>,
+    pub deletes: Vec<usize>,
+    pub adds: Vec<String>,
+    pub edits_json: Option<String>,
+    pub out: Option<PathBuf>,
+    pub dry_run: bool,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+struct ParsedLineEdits {
+    edits: BTreeMap<usize, Option<String>>,
+    added: Vec<String>,
+}
+
+fn parse_line_edits(
+    sets: &[String],
+    deletes: &[usize],
+    adds: &[String],
+    edits_json: Option<&str>,
+) -> Result<ParsedLineEdits, CliFailure> {
+    let mut edits: BTreeMap<usize, Option<String>> = BTreeMap::new();
+    let mut added: Vec<String> = Vec::new();
+
+    if let Some(raw_json) = edits_json {
+        let val: Value = serde_json::from_str(raw_json.trim())
+            .map_err(|e| CliFailure::bad_request(format!("invalid --edits-json: {e}")))?;
+        if let Some(map) = val.get("edits").and_then(Value::as_object) {
+            for (k, v) in map {
+                let idx: usize = k.parse().map_err(|_| {
+                    CliFailure::bad_request(format!("invalid line index in --edits-json: {k:?}"))
+                })?;
+                match v {
+                    Value::Null => {
+                        edits.insert(idx, None);
+                    }
+                    Value::String(s) => {
+                        edits.insert(idx, Some(s.clone()));
+                    }
+                    _ => {
+                        return Err(CliFailure::bad_request(format!(
+                            "edit value for line {idx} must be a string or null"
+                        )));
+                    }
+                }
+            }
+        }
+        if let Some(arr) = val.get("added").and_then(Value::as_array) {
+            for item in arr {
+                let line = item.as_str().ok_or_else(|| {
+                    CliFailure::bad_request("`added` entries in --edits-json must be strings")
+                })?;
+                added.push(line.to_string());
+            }
+        }
+    }
+
+    for entry in sets {
+        let (k, v) = entry.split_once('=').ok_or_else(|| {
+            CliFailure::bad_request(format!("invalid --set {entry:?}; expected INDEX=TEXT"))
+        })?;
+        let idx: usize = k
+            .trim()
+            .parse()
+            .map_err(|_| CliFailure::bad_request(format!("invalid line index in --set: {k:?}")))?;
+        edits.insert(idx, Some(v.to_string()));
+    }
+    for &idx in deletes {
+        edits.insert(idx, None);
+    }
+    added.extend(adds.iter().cloned());
+
+    Ok(ParsedLineEdits { edits, added })
+}
+
+fn render_edit_rows_csv(rows: &[pobr_build::planner::item_text::ItemEditRow]) -> String {
+    let mut csv = CsvBuilder::new(&["index", "end", "kind", "text"]);
+    for row in rows {
+        let kind = row.line.as_ref().map(|l| l.kind.as_str()).unwrap_or("raw");
+        csv.row([
+            &row.start.to_string(),
+            &row.end.to_string(),
+            kind,
+            row.text.as_str(),
+        ]);
+    }
+    csv.finish()
+}
+
+pub fn item_edit_lines(
+    opts: &EditItemLinesOpts,
+    format: OutputFormat,
+    is_tty: bool,
+) -> Result<String, CliFailure> {
+    let ParsedLineEdits { edits, added } = parse_line_edits(
+        &opts.sets,
+        &opts.deletes,
+        &opts.adds,
+        opts.edits_json.as_deref(),
+    )?;
+    let has_mutations = !edits.is_empty() || !added.is_empty();
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+
+    // Check if target refers to an equipped build slot.
+    let target_slot: Option<String> = if opts.inline_text.is_none()
+        && let Some(arg) = opts.slot_or_file.as_deref()
+        && arg != "-"
+        && !std::path::Path::new(arg).is_file()
+        && opts.build_source.is_some()
+        && let Ok(slot_id) = canonical_slot_id(arg)
+    {
+        Some(slot_id)
+    } else {
+        None
+    };
+
+    if let (Some(slot_id), Some(build_src)) = (target_slot.as_deref(), opts.build_source.as_deref())
+        && has_mutations
+    {
+        let mut doc = BuildDoc::open_editable(build_src)?;
+        let current_text = find_slot_item(doc.session()?, slot_id)
+            .ok_or_else(|| {
+                CliFailure::bad_request(format!("no item equipped in slot {slot_id}"))
+                    .with_slot(slot_id)
+            })?
+            .text
+            .clone();
+        let resp = run_plan(
+            &rt,
+            &PlanRequest::EditItemLines {
+                text: current_text,
+                rows: None,
+                edits,
+                added,
+            },
+        )?;
+        let PlanResponse::EditItemLines {
+            text: next_text, ..
+        } = resp
+        else {
+            return Err(CliFailure::internal("unexpected plan response kind"));
+        };
+        let session = doc.session_mut()?;
+        let target = session
+            .state
+            .items
+            .iter_mut()
+            .chain(&mut session.state.limbs)
+            .chain(session.state.squire_items.iter_mut().flatten())
+            .chain(session.state.equipment_jewels.iter_mut().flatten())
+            .find(|i| i.slot.eq_ignore_ascii_case(slot_id))
+            .expect("slot verified above");
+        target.text = next_text;
+
+        return finish_mutation(
+            &doc,
+            "item-edit-lines",
+            Some(format!("edited lines on {slot_id}")),
+            opts.out.as_deref(),
+            opts.dry_run,
+            format,
+            is_tty,
+        );
+    }
+
+    let item_text = resolve_slot_or_file_item_text(
+        opts.slot_or_file.as_deref(),
+        opts.inline_text.as_deref(),
+        opts.build_source.as_deref(),
+        &rt,
+    )?;
+    let resp = run_plan(
+        &rt,
+        &PlanRequest::EditItemLines {
+            text: item_text,
+            rows: None,
+            edits,
+            added,
+        },
+    )?;
+
+    if has_mutations
+        && let Some(out_path) = opts.out.as_deref()
+        && !opts.dry_run
+        && let PlanResponse::EditItemLines { ref text, .. } = resp
+    {
+        atomic_write(out_path, text.as_bytes())
+            .map_err(|e| CliFailure::internal(format!("write {}: {e}", out_path.display())))?;
+    }
+
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::EditItemLines { text, rows } = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+
+    if !has_mutations {
+        return match format {
+            OutputFormat::Auto | OutputFormat::Csv => Ok(render_edit_rows_csv(&rows)),
+            OutputFormat::Text => {
+                let mut s = String::new();
+                for row in &rows {
+                    let kind = row.line.as_ref().map(|l| l.kind.as_str()).unwrap_or("raw");
+                    let _ = writeln!(s, "[{}] ({kind}) {}", row.start, row.text);
+                }
+                Ok(s)
+            }
+            OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+        };
+    }
+
+    if format.is_csv() {
+        return Ok(render_edit_rows_csv(&rows));
+    }
+    Ok(text)
 }

@@ -16,7 +16,7 @@ use crate::output::{CsvBuilder, OutputFormat};
 use crate::runtime::{BuildDoc, RuntimeData, finish_mutation};
 use crate::session::{SavedGem, SavedSocketGroup};
 
-fn resolve_gem_skill_id(
+pub(crate) fn resolve_gem_skill_id(
     name_or_id: &str,
     rt: &RuntimeData,
 ) -> Result<(String, Option<String>), CliFailure> {
@@ -88,6 +88,71 @@ fn resolve_gem_skill_id(
     Err(CliFailure::bad_request(format!(
         "unknown gem {name_or_id:?}; run `pobr catalog gems --search <query>` to find valid IDs"
     )))
+}
+
+/// Resolves a gem name or `skill_id` to one or more matching `skill_id`s
+/// (exact match returns a single ID; family names like `"Brutality"` expand to all matching tiers).
+pub(crate) fn resolve_gem_skill_ids(
+    name_or_id: &str,
+    rt: &RuntimeData,
+) -> Result<Vec<String>, CliFailure> {
+    let trimmed = name_or_id.trim();
+    if trimmed.is_empty() {
+        return Err(CliFailure::bad_request(
+            "gem name or skill_id must not be empty",
+        ));
+    }
+    if rt.data.granted_effects.contains_key(trimmed) {
+        return Ok(vec![trimmed.to_string()]);
+    }
+    let raw =
+        web_data::localized_gem_catalog_json(&rt.game, &rt.data, &mut rt.web_cache.borrow_mut())?;
+    let entries: Vec<Value> = serde_json::from_str(&raw)?;
+    let needle = trimmed.to_ascii_lowercase();
+
+    if let Some(id) = entries.iter().find_map(|e| {
+        let exact = ["skill_id", "name", "name_zh_cn", "name_zh_tw"]
+            .into_iter()
+            .any(|k| {
+                e.get(k)
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| v.to_ascii_lowercase() == needle)
+            });
+        exact
+            .then(|| {
+                e.get("skill_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .flatten()
+    }) {
+        return Ok(vec![id]);
+    }
+
+    let matches: Vec<String> = entries
+        .iter()
+        .filter(|e| {
+            !e.get("is_unique_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                && ["name", "name_zh_cn", "name_zh_tw"].into_iter().any(|k| {
+                    e.get(k)
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| v.to_ascii_lowercase().contains(&needle))
+                })
+        })
+        .filter_map(|e| {
+            e.get("skill_id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    if matches.is_empty() {
+        return Err(CliFailure::bad_request(format!(
+            "unknown gem {name_or_id:?}; run `pobr catalog gems --search <query>` to find valid IDs"
+        )));
+    }
+    Ok(matches)
 }
 
 fn default_gem(

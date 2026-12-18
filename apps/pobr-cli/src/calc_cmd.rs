@@ -1,5 +1,5 @@
 //! `pobr calc` subcommands: `run`, `breakdown`, `descriptors`, `attribution`,
-//! `usage`, `skills`, and `minimal`.
+//! `usage`, `skills`, `compare`, and `minimal`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -10,14 +10,17 @@ use pobr_build::api::analysis;
 use pobr_build::api::calculate::{self, breakdown_descriptors_json};
 use pobr_build::api::catalog::display_catalog_json;
 use pobr_build::api::minimal;
+use pobr_build::api::planner::{PlanRequest, PlanResponse};
 use pobr_build::api::request::{CalculateBuildRequest, orchestrator_options_with};
 use pobr_build::api::usage;
+use pobr_build::planner::compare::{CompareBuildsRequest, ConfigBasis};
 use pobr_gamedata::ResolveOptions;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::error::CliFailure;
 use crate::output::{CsvBuilder, OutputFormat, render_kv_csv, render_kv_text};
+use crate::planner_fmt::{run_plan, session_to_typed_calc_request};
 use crate::runtime::{
     BuildDoc, RuntimeData, apply_limit, fmt_num, fmt_pct, humanize_stat_id, matches_search,
     parse_config_value, read_text_or_file,
@@ -123,7 +126,7 @@ pub fn session_to_calc_request(
     Ok(val)
 }
 
-fn resolve_socket_group_selector(
+pub(crate) fn resolve_socket_group_selector(
     session: &SavedSession,
     selector: &str,
     rt: &RuntimeData,
@@ -1152,6 +1155,139 @@ pub fn calc_minimal(opts: &CalcMinimalOpts, format: OutputFormat) -> Result<Stri
     match format {
         OutputFormat::Csv => Ok(render_kv_csv(kv)),
         OutputFormat::Auto | OutputFormat::Text => Ok(render_kv_text(kv)),
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. `pobr calc compare` (`CompareBuilds`)
+// ---------------------------------------------------------------------------
+
+pub struct CalcCompareOpts {
+    pub build_a: String,
+    pub build_b: String,
+    pub basis: String,
+    pub all_stats: bool,
+    pub include_structural: bool,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+fn format_three_state_stat(v: Option<Option<f64>>) -> String {
+    match v {
+        None => String::new(),
+        Some(None) => "∞".to_string(),
+        Some(Some(n)) => fmt_num(n),
+    }
+}
+
+pub fn calc_compare(opts: &CalcCompareOpts, format: OutputFormat) -> Result<String, CliFailure> {
+    let basis = match opts.basis.trim().to_ascii_lowercase().as_str() {
+        "own" => ConfigBasis::Own,
+        "a" => ConfigBasis::A,
+        other => {
+            return Err(CliFailure::bad_request(format!(
+                "unknown --basis {other:?}; expected `own` or `a`"
+            )));
+        }
+    };
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session_a = BuildDoc::load_readonly(&opts.build_a, Some(&rt))?;
+    let session_b = BuildDoc::load_readonly(&opts.build_b, Some(&rt))?;
+    let empty_overrides = CalcOverrides::default();
+    let req_a = session_to_typed_calc_request(&session_a, &empty_overrides, &rt)?;
+    let req_b = session_to_typed_calc_request(&session_b, &empty_overrides, &rt)?;
+
+    let resp = run_plan(
+        &rt,
+        &PlanRequest::CompareBuilds(Box::new(CompareBuildsRequest {
+            a: req_a,
+            b: req_b,
+            basis,
+            include_structural_diff: opts.include_structural,
+        })),
+    )?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::CompareBuilds(res) = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+
+    let rows: Vec<_> = res
+        .stats
+        .iter()
+        .filter(|s| opts.all_stats || s.changed)
+        .collect();
+
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv = CsvBuilder::new(&[
+                "stat_id",
+                "label",
+                "build_a",
+                "build_b",
+                "delta",
+                "delta_pct",
+            ]);
+            for row in &rows {
+                let label = humanize_stat_id(&row.id);
+                csv.row([
+                    row.id.as_str(),
+                    label.as_str(),
+                    &format_three_state_stat(row.before),
+                    &format_three_state_stat(row.after),
+                    &row.delta.map(fmt_num).unwrap_or_default(),
+                    &row.percent.map(fmt_num).unwrap_or_default(),
+                ]);
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            let _ = writeln!(
+                s,
+                "basis: {}",
+                match res.basis {
+                    ConfigBasis::Own => "own",
+                    ConfigBasis::A => "a",
+                }
+            );
+            let skill_label = |m: Option<&pobr_build::breakdown::MainSkillBreakdown>| {
+                m.map(|s| crate::planner_fmt::gem_display_name(&s.skill_id, &rt))
+                    .unwrap_or_else(|| "-".to_string())
+            };
+            let _ = writeln!(
+                s,
+                "main_skill: {} -> {}",
+                skill_label(res.before.main_skill.as_ref()),
+                skill_label(res.after.main_skill.as_ref()),
+            );
+            if let Some(st) = &res.structural {
+                let _ = writeln!(
+                    s,
+                    "structural: items={} weapons={} skills={} config={} tree=(+{} -{} ={})",
+                    st.items.len(),
+                    st.weapons.len(),
+                    st.skills.len(),
+                    st.config.len(),
+                    st.tree.only_b.len(),
+                    st.tree.only_a.len(),
+                    st.tree.both.len(),
+                );
+            }
+            for row in &rows {
+                let a = format_three_state_stat(row.before);
+                let b = format_three_state_stat(row.after);
+                let delta = row
+                    .delta
+                    .map(|d| format!("{d:+.2}"))
+                    .unwrap_or_else(|| "-".into());
+                let pct = row.percent.map(fmt_pct).unwrap_or_else(|| "-".into());
+                let _ = writeln!(s, "  {}: {a} -> {b} (delta={delta}, {pct})", row.id);
+            }
+            Ok(s)
+        }
         OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
     }
 }

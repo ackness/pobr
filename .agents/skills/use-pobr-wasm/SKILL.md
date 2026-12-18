@@ -37,6 +37,7 @@ try {
 ```
 
 For one-shot inspection without maintaining a session, use `engine.inspectBuild(source, { breakdown, attribution, usage, skillMetrics })`.
+For planning and optimization, both `PobrEngine` (all 17 planners: `optimizeSupports`, `compareSupports`, `planPassives`, `planJewelPassives`, `planEquipment`, `fitEquipment`, `tradeWeights`, `optimizeTradeAffixes`, `scoreTradeItems`, `tradePriority`, `planGemUpgrades`, `buildTradeUrl`, `buildGemTradeUrl`, `compareBuilds`, `craftBaseText`, `editItemLines`, `resolveConfig`) and `PobrBuild` (14 stateful helpers auto-injecting `this.toRequest()`, including `compareWith`) expose typed wrappers over `planJson`.
 For custom runtimes (Browser, Web Worker, Cloudflare Worker, or custom data overlays), pass
 `baseUrl`, `wasm`, `wasmModule`, `dataPack`, `dataFiles`, or `dataOverlay` to `createPobrEngine(options)` —
 see [references/api.md](references/api.md).
