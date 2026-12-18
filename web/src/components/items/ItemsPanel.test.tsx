@@ -2,12 +2,14 @@ import { isValidElement, type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BuildSession } from '../../hooks/useBuildSession';
+import { UiProvider } from '../shared/UiContext';
 import { ItemsPanel } from './ItemsPanel';
 
 // Replay native handlers with state retained across SSR renders, without a browser dependency.
 const harness = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[],
   toolKeys: [] as { name: string; key: string | null }[], inputs: [] as ComponentProps<'input'>[],
   selects: [] as { ariaLabel?: string; value?: string; options?: { value: string; label: string }[]; onChange?: (value: string) => void }[],
+  itemDisplays: [] as string[],
   compare: vi.fn(), fit: vi.fn(), newCrafter: vi.fn(), crafter: vi.fn(), reforge: vi.fn(),
   previewShow: vi.fn(), previewClear: vi.fn(), confirm: vi.fn(async () => false), actionValid: true,
   usePreview: false, craftUnavailable: false, craftLoading: false }));
@@ -60,7 +62,7 @@ vi.mock('./UniqueCatalog', () => ({ UniqueCatalog: () => null }));
 vi.mock('./ItemOptimizer', () => ({ ItemOptimizer: () => null }));
 vi.mock('./ItemContribution', () => ({ ItemContribution: () => null }));
 vi.mock('../affixes/ItemAffixEditor', () => ({ ItemAffixEditor: ({ value }: { value: string }) => <textarea defaultValue={value} /> }));
-vi.mock('./ItemDisplay', () => ({ ItemDisplay: () => null }));
+vi.mock('./ItemDisplay', () => ({ ItemDisplay: ({ text }: { text: string }) => { harness.itemDisplays.push(text); return null; } }));
 vi.mock('./RuneSocketPicker', () => ({ RuneSocketPicker: ({ socket }: { socket: string }) => <button role="combobox" aria-label={socket} /> }));
 vi.mock('../shared/CopyButton', () => ({ CopyButton: () => <button>Copy</button> }));
 vi.mock('../shared/NoteEditor', () => ({ NoteEditor: () => null }));
@@ -78,13 +80,15 @@ function session() {
     currentRequest: () => ({}), setItems: vi.fn(), setEditorDraft: vi.fn(), removeLibraryItem: vi.fn(),
   } as unknown as BuildSession;
 }
-function render(current: BuildSession, onUpgrade?: (slot: string) => void) {
+function render(current: BuildSession, onUpgrade?: (slot: string) => void, displayMode?: 'grouped' | 'compact' | 'game') {
   hooks.beginRender();
   harness.buttons.length = 0;
   harness.inputs.length = 0;
   harness.selects.length = 0;
   harness.toolKeys.length = 0;
-  return renderToStaticMarkup(<ItemsPanel session={current} lang="en-US" onUpgrade={onUpgrade} />);
+  harness.itemDisplays.length = 0;
+  const panel = <ItemsPanel session={current} lang="en-US" onUpgrade={onUpgrade} />;
+  return renderToStaticMarkup(displayMode ? <UiProvider lang="en-US" displayMode={displayMode}>{panel}</UiProvider> : panel);
 }
 function childrenText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -447,4 +451,43 @@ it('lets empty Squire slots equip from current build, weapon swaps, cross-hand l
   // Opening manual text edit on an empty Squire slot uses a Squire-valid weapon base instead of Sapphire Ring.
   button('Add').onClick!({} as never);
   expect(render(current)).toContain('Spiked Club');
+});
+
+it('paginates game-mode library cards to bound eager ItemDisplay mounts and resets on filter changes', () => {
+  const current = session();
+  current.library.items = Array.from({ length: 60 }, (_, idx) => ({
+    id: `ring-${idx + 1}`,
+    kind: 'item' as const,
+    slot: 'ring1',
+    name: `Library Ring ${idx + 1}`,
+    text: `Rarity: RARE\nLibrary Ring ${idx + 1}\nSapphire Ring\n+${idx + 10} to maximum Life`,
+  }));
+
+  // Initial game-mode render mounts only the first 24 cards instead of all 60.
+  const firstHtml = render(current, undefined, 'game');
+  expect(harness.itemDisplays).toHaveLength(24);
+  expect(firstHtml).toContain('Library Ring 1');
+  expect(firstHtml).toContain('Library Ring 24');
+  expect(firstHtml).not.toContain('Library Ring 25');
+
+  // Clicking "Show 24 more" reveals the next batch (48 total).
+  button('Show 24 more').onClick!({} as never);
+  const secondHtml = render(current, undefined, 'game');
+  expect(harness.itemDisplays).toHaveLength(48);
+  expect(secondHtml).toContain('Library Ring 48');
+  expect(secondHtml).not.toContain('Library Ring 49');
+
+  // Clicking "Show 12 more" reveals the remaining items and hides the load-more button.
+  button('Show 12 more').onClick!({} as never);
+  const fullHtml = render(current, undefined, 'game');
+  expect(harness.itemDisplays).toHaveLength(60);
+  expect(fullHtml).toContain('Library Ring 60');
+  expect(harness.buttons.some(props => typeof props.children === 'string' && props.children.startsWith('Show '))).toBe(false);
+
+  // Changing the search filter resets pagination back to 24.
+  const search = harness.inputs.find(input => input.type === 'search')!;
+  search.onChange!({ target: { value: 'Library Ring' } } as never);
+  render(current, undefined, 'game');
+  expect(harness.itemDisplays).toHaveLength(24);
+  expect(button('Show 24 more')).toBeDefined();
 });

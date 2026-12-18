@@ -13,7 +13,7 @@ import {
   type ArtManifest,
   type SpriteFrame,
 } from '../../lib/artAtlas';
-import { passiveTreeEdges, type ViewBox } from '../../lib/treeGeometry';
+import type { passiveTreeEdges, ViewBox } from '../../lib/treeGeometry';
 
 export interface TreeArtCanvasHandle {
   /** Imperatively apply live drag offset (world units) in sync with SVG scene translation. */
@@ -24,7 +24,9 @@ interface Props {
   ref?: Ref<TreeArtCanvasHandle>;
   manifest: ArtManifest;
   placed: readonly PassiveNode[];
+  edges: ReturnType<typeof passiveTreeEdges>;
   allocated: ReadonlySet<number>;
+  visualAllocated: ReadonlySet<number>;
   jewels: BuildSession['jewels'];
   owner: ReadonlyMap<number, number>;
   view: ViewBox;
@@ -119,7 +121,9 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
   ref,
   manifest,
   placed,
+  edges,
   allocated,
+  visualAllocated,
   jewels,
   owner,
   view,
@@ -137,24 +141,6 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
   const offsetBaseRef = useRef<{ ox: number; oy: number }>({ ox: 0, oy: 0 });
   const rafRef = useRef<number | null>(null);
   const zoomRebakeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const edges = useMemo(() => passiveTreeEdges(placed as PassiveNode[]), [placed]);
-
-  // Treat the chosen ascendancy's implicit start medallion as visually active whenever ascendancy nodes exist,
-  // so edges rising from the bottom ascendancy root light up even when importers (e.g. WeGame) omit the start hash.
-  const visualAllocated = useMemo(() => {
-    let ascStart: number | null = null;
-    for (const node of placed) {
-      if (node.kind === 'ascendancy_start') {
-        ascStart = node.skill;
-        break;
-      }
-    }
-    if (ascStart === null || allocated.has(ascStart)) return allocated;
-    const next = new Set(allocated);
-    next.add(ascStart);
-    return next;
-  }, [placed, allocated]);
 
   const { nodeSpecs, masterySpecs } = useMemo(() => {
     const nodesOut: ResolvedNodeSpec[] = [];
@@ -222,7 +208,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
 
   const sceneVersion = useMemo(
     () => ({}),
-    [manifest, nodeSpecs, masterySpecs, allocated, reachable, activeGroups, jewelFrameBySocket, edges, owner, canvasSize, className, ascendancyId, ascExtent, heatmapActive],
+    [manifest, nodeSpecs, masterySpecs, allocated, visualAllocated, reachable, activeGroups, jewelFrameBySocket, edges, owner, canvasSize, className, ascendancyId, ascExtent, heatmapActive],
   );
 
   const draw = useCallback((panTx = renderedPanRef.current.tx, panTy = renderedPanRef.current.ty) => {

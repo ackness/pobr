@@ -113,7 +113,9 @@ describe('TreeArtCanvas', () => {
   const baseProps = {
     manifest: MANIFEST,
     placed: [],
+    edges: [],
     allocated: new Set<number>(),
+    visualAllocated: new Set<number>(),
     jewels: [],
     owner: new Map<number, number>(),
     canvasSize: { width: 800, height: 600 },

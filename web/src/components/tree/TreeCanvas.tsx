@@ -28,7 +28,7 @@ import {
   allocationAccess,
   type buildPassiveGraph,
 } from '../../lib/passiveGraph';
-import { isAttributeNode as isAttrNode, treeExtent, type ViewBox } from '../../lib/treeGeometry';
+import { isAttributeNode as isAttrNode, passiveTreeEdges, treeExtent, type ViewBox } from '../../lib/treeGeometry';
 import { diffStats, type DiffEntry } from '../../lib/compare';
 import { nodeUnavailableKey, TreeTooltipBenefit } from './TreeTooltipBenefit';
 import { treeStatDelta } from './treePresentation';
@@ -209,6 +209,23 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   );
 
   const byId = useMemo(() => new Map(placed.map((n) => [n.skill, n])), [placed]);
+  const treeEdges = useMemo(() => passiveTreeEdges(placed), [placed]);
+
+  // Treat the chosen ascendancy's implicit start medallion as visually active whenever ascendancy nodes exist,
+  // so edges rising from the bottom ascendancy root light up even when importers (e.g. WeGame) omit the start hash.
+  const visualAllocated = useMemo(() => {
+    let ascStart: number | null = null;
+    for (const node of placed) {
+      if (node.kind === 'ascendancy_start') {
+        ascStart = node.skill;
+        break;
+      }
+    }
+    if (ascStart === null || allocated.has(ascStart)) return allocated;
+    const next = new Set(allocated);
+    next.add(ascStart);
+    return next;
+  }, [placed, allocated]);
 
   const localFreeNodes = useMemo(() => allocationAccess(graph, allocated, startSkill, grants).free,
     [graph, allocated, startSkill, grants]);
@@ -445,7 +462,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     // Pointer capture keeps sending events to the original node even while hit testing is disabled.
     if (!dragRef.current) hoverPos.set(event.clientX, event.clientY);
   }, [dragRef, hoverPos]);
-  const { edgesEl, previewEdgesEl, nodesEl } = useTreeScene({ placed, allocated, previewNodes,
+  const { edgesEl, previewEdgesEl, nodesEl } = useTreeScene({ placed, edges: treeEdges, allocated, visualAllocated, previewNodes,
     jewels: session.jewels, plannedNodes, searchHits, selectedSkill, freeNodes, treeEffects, owner,
     heatStat, heatData, heatMax, hasCanvas: Boolean(!error && nodes && view), handleNodeClick,
     onNodeEnter, onNodeMove, leaveHover });
@@ -726,7 +743,9 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
             ref={artCanvasRef}
             manifest={artManifest}
             placed={placed}
+            edges={treeEdges}
             allocated={allocated}
+            visualAllocated={visualAllocated}
             jewels={session.jewels}
             owner={owner}
             view={view}

@@ -884,6 +884,8 @@ function slotCompatible(sourceSlot: string, targetSlot: string): boolean {
     && squireBaseSlot(targetSlot).startsWith('weapon');
 }
 
+const CARD_PAGE_SIZE = 24;
+
 /** Item library: saved gear and jewels; search/filter by selected slot, compare diffs, and equip in one click. */
 function LibrarySection({
   session,
@@ -915,6 +917,14 @@ function LibrarySection({
     all.map((i) => i.text),
     lang,
   );
+  const displayNamesById = useMemo(
+    () => new Map(all.map((entry, i) => [entry.id, names[i] || entry.name])),
+    [all, names],
+  );
+  const buildNamesById = useMemo(
+    () => new Map((session.workspace?.builds ?? []).map(build => [build.id, build.name])),
+    [session.workspace?.builds],
+  );
   const entries = useMemo(() => all.map(entry => entry.text.split('\n').map(cleanLine)), [all]);
   const alternate = useSearchAliases(entries, query);
   const match = searchMatcher(query);
@@ -930,6 +940,11 @@ function LibrarySection({
     }
     return match(entry.text, entry.name, names[i], alternate[i]);
   });
+  // Bound eager <ItemDisplay> card mounts in game mode; reset pagination when filter criteria change.
+  const filterKey = `${query}\0${slotOnly ? selectedSlot ?? '' : ''}\0${buildOnly ? session.workspace?.activeBuild ?? '' : ''}`;
+  const [cardPage, setCardPage] = useState<{ key: string; limit: number }>({ key: filterKey, limit: CARD_PAGE_SIZE });
+  const visibleLimit = cardPage.key === filterKey ? cardPage.limit : CARD_PAGE_SIZE;
+  const visibleItems = isCardView ? items.slice(0, visibleLimit) : items;
 
   const canUse = (entry: LibraryItem) => Boolean(selectedSlot && entry.slot && slotCompatible(entry.slot, selectedSlot));
   /** The current build with `entry` in the selected slot. */
@@ -944,7 +959,7 @@ function LibrarySection({
   const preview = usePreview();
   const closeFitRef = useRef(onCloseFit);
   closeFitRef.current = onCloseFit;
-  const fitVisible = Boolean(fitId && fitId !== 'slot' && items.some(entry => entry.id === fitId));
+  const fitVisible = Boolean(fitId && fitId !== 'slot' && visibleItems.some(entry => entry.id === fitId));
   useEffect(() => {
     if (fitId && fitId !== 'slot' && !fitVisible) closeFitRef.current();
   }, [fitId, fitVisible]);
@@ -982,8 +997,8 @@ function LibrarySection({
       </div>
       {items.length === 0 && <p className="items-hint">{tt('lib.noMatch')}</p>}
     <div className="library-list" data-library-view={isCardView ? 'cards' : 'rows'}>
-      {items.map((entry) => {
-        const displayName = names[all.indexOf(entry)] || entry.name;
+      {visibleItems.map((entry) => {
+        const displayName = displayNamesById.get(entry.id) ?? entry.name;
         const confirmDelete = tt('lib.confirmDelete', { name: displayName });
         const isEditing = editingEntry?.id === entry.id;
         const isOpen = isEditing || fitId === entry.id || (isCardView ? !collapsedIds.has(entry.id) : expandedId === entry.id);
@@ -995,7 +1010,7 @@ function LibrarySection({
             lang={lang}
             cardMode={isCardView}
             hideDisplay={isEditing}
-            source={entry.sourceBuild ? tt('lib.sourceBuild').replace('{name}', session.workspace?.builds.find(build => build.id === entry.sourceBuild?.id)?.name || entry.sourceBuild.name || tt('lib.unnamedBuild')) : tt('lib.sourceUnknown')}
+            source={entry.sourceBuild ? tt('lib.sourceBuild').replace('{name}', buildNamesById.get(entry.sourceBuild.id) || entry.sourceBuild.name || tt('lib.unnamedBuild')) : tt('lib.sourceUnknown')}
             slotTag={entry.slot ? slotLabel(lang, entry.slot) : undefined}
             hover={!isEditing && !fitId && preview && selectedSlot && canUse(entry) ? {
               onEnter: event => preview.show({ key: `${selectedSlot}:${entry.id}`, label: `${slotLabel(lang, selectedSlot)} ← ${displayName}`, request: () => withEntry(entry) }, event.currentTarget),
@@ -1090,6 +1105,13 @@ function LibrarySection({
         );
       })}
     </div>
+      {isCardView && items.length > visibleItems.length && (
+        <div className="library-more-row">
+          <AppButton onClick={() => setCardPage({ key: filterKey, limit: visibleLimit + CARD_PAGE_SIZE })}>
+            {tt('lib.showMore', { count: Math.min(CARD_PAGE_SIZE, items.length - visibleItems.length) })}
+          </AppButton>
+        </div>
+      )}
     </>
   );
 }

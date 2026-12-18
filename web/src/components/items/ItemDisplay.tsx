@@ -6,7 +6,7 @@ import { isContinuation } from '../../lib/continuedLines';
 import { itemBaseRequest } from '../../lib/itemLineLocalization.mjs';
 import { bindT, messages, originKindLabel, t, type Lang } from '../../lib/i18n';
 import { itemAttributeType, itemDamageType, itemDisplaySections, itemModTagLabel, itemValueParts, type DisplayItemLine } from '../../lib/itemDisplay';
-import { parseItemVisualInfo, resolveItemArtFromText, resolveUiFrame, useArtManifest } from '../../lib/artAtlas';
+import { parseItemVisualInfo, resolveItemArtFromText, useArtManifest } from '../../lib/artAtlas';
 import { useUi } from '../shared/UiContext';
 import { AppTooltip } from '../shared/controls';
 import { Badge } from '../ui/badge';
@@ -61,8 +61,6 @@ export function ItemDisplayContent({ text, lang, lines, translated, rawDetails =
   const manifest = useArtManifest();
   const visual = useMemo(() => parseItemVisualInfo(text), [text]);
   const artFrame = useMemo(() => resolveItemArtFromText(manifest, text), [manifest, text]);
-  const abyssBg = resolveUiFrame(manifest, 'mod_bg_abyss');
-  const abyssBgSheet = abyssBg && manifest ? manifest.sheets[abyssBg.sheet] : null;
   // A line a multi-line description translated into the line above shows no row.
   const shown = lines.flatMap((line, index) => isContinuation(line.text, translated[index]) ? [] : [index]);
   const model = itemDisplaySections(shown.map(index => lines[index]), shown.map(index => translated[index]));
@@ -133,10 +131,10 @@ export function ItemDisplayContent({ text, lang, lines, translated, rawDetails =
   function modifier(line: DisplayItemLine, showSide = true) {
     const effect = effectLabels[line.kind];
     const side = showSide && affixOf(line);
-    const isAbyss = isGame && line.modifier_sources?.includes('desecrated') && abyssBg && abyssBgSheet;
+    const isAbyss = isGame && line.modifier_sources?.includes('desecrated');
     const rowStyle = isAbyss
       ? {
-          backgroundImage: `linear-gradient(90deg, rgba(16, 48, 28, .28), rgba(44, 128, 72, .22), rgba(16, 48, 28, .28))`,
+          backgroundImage: 'linear-gradient(90deg, rgba(16, 48, 28, .28), rgba(44, 128, 72, .22), rgba(16, 48, 28, .28))',
         }
       : undefined;
     return <div className="item-affix-row item-line" {...rowAttributes(line)} style={rowStyle} key={line.index}>
