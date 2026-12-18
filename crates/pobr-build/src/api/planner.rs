@@ -1,0 +1,1268 @@
+//! Unified planner API dispatch shared by `pobr-cli` and `pobr-wasm`.
+//!
+//! Exposes strongly typed [`PlanRequest`] / [`PlanResponse`] enums covering every
+//! planning, optimization, trade, comparison, item-text, and config-resolution
+//! operation in [`crate::planner`], plus JSON entry points [`plan_json`] and
+//! [`plan_json_with_data`].
+
+use std::collections::BTreeMap;
+
+use pobr_gamedata::GameData;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::ApiError;
+use super::decode::build_to_json;
+use super::request::{
+    CalculateBuildRequest, CharacterOverride, GemInput, JewelInput, SlotItemInput,
+    SocketGroupInput, UtilitySlotInput, WeaponSwapInput, import_build_from_request_with_classes,
+};
+use crate::BuildData;
+use crate::decode_pob_code;
+use crate::jewel_tree::PassiveJewelState;
+use crate::planner::compare::{CompareBuildsRequest, CompareBuildsResponse, compare_builds};
+use crate::planner::config::{ResolveConfigRequest, ResolveConfigResponse, resolve_config_options};
+use crate::planner::equipment::{
+    EQUIPMENT_MAX_REPLACEMENTS, EquipmentCandidate, EquipmentFitResult, EquipmentPlanningResult,
+    FitStatValue, LiveEquipmentServices, fit_equipment, plan_equipment_upgrades,
+};
+use crate::planner::item_text::{
+    CraftBaseSpec, ItemEditRow, base_draft_text, classify_and_build_edit_rows, write_item_edits,
+};
+use crate::planner::jewel_passive::{
+    JewelPassiveCandidate, JewelPassivePlannerOptions, JewelPassivePlannerResult,
+    plan_jewel_passive_upgrades,
+};
+use crate::planner::objective::{
+    BuildVariantEvaluator, Objective, calculate_planner_snapshot, objective_preset,
+};
+use crate::planner::passive::{
+    PASSIVE_POINT_LIMIT, PassivePlanMode, PassivePlannerResult, passive_planning_context,
+    plan_passive_upgrades,
+};
+use crate::planner::support::{
+    CompareSupportsResult, SupportComparisonBaseline, SupportOptimizationResult,
+    build_support_catalog, compare_support_candidates, engine_judge_groups,
+    optimize_supports_with_hooks, usable_support_level,
+};
+use crate::planner::trade::{
+    EquipmentScore, GemPlan, GemTradeFilter, OptimizeTradeAffixesOptions, PositionAnalysis,
+    RankedUpgradePosition, TradeCatalog, TradeOptimizationResult, TradeQueryOptions,
+    TradeStatTemplate, WeightedStat, affix_pool, build_trade_query, build_trade_url,
+    category_affix_pool, category_affix_tiers, category_search_mods, gem_trade_url,
+    jewel_search_type, max_affix_item_level, optimize_trade_affixes, plan_gem_upgrades,
+    rank_upgrade_positions, reference_base, score_equipment,
+};
+use crate::planner::{jewel_trade_bases, load_trade_catalog, sorted_passive_nodes};
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_passive_points() -> usize {
+    3
+}
+
+/// Unified planner request dispatched by `kind`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PlanRequest {
+    OptimizeSupports {
+        request: CalculateBuildRequest,
+        #[serde(default)]
+        group_index: Option<usize>,
+        #[serde(default)]
+        capacity: Option<usize>,
+        #[serde(default)]
+        objective: Option<Objective>,
+        #[serde(default)]
+        objective_preset: Option<String>,
+        #[serde(default = "default_true")]
+        include_lineage: bool,
+        #[serde(default)]
+        excluded_skill_ids: Vec<String>,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    CompareSupports {
+        request: CalculateBuildRequest,
+        #[serde(default)]
+        group_index: Option<usize>,
+        skill_ids: Vec<String>,
+        #[serde(default)]
+        candidate_gems: Option<BTreeMap<String, GemInput>>,
+        #[serde(default)]
+        damage_stat: Option<String>,
+        #[serde(default)]
+        baseline: Option<SupportComparisonBaseline>,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    PlanPassives {
+        request: CalculateBuildRequest,
+        #[serde(default = "default_passive_points")]
+        points: usize,
+        #[serde(default)]
+        mode: PassivePlanMode,
+        #[serde(default)]
+        objective: Option<Objective>,
+        #[serde(default)]
+        objective_preset: Option<String>,
+        #[serde(default)]
+        exclusive_nodes: Option<Vec<u32>>,
+        #[serde(default)]
+        tree_effects: Option<PassiveJewelState>,
+    },
+    PlanJewelPassives {
+        request: CalculateBuildRequest,
+        candidates: Vec<JewelPassiveCandidate>,
+        #[serde(default = "default_passive_points")]
+        points: usize,
+        #[serde(default)]
+        mode: PassivePlanMode,
+        #[serde(default)]
+        objective: Option<Objective>,
+        #[serde(default)]
+        objective_preset: Option<String>,
+        #[serde(default)]
+        exclusive_nodes: Option<Vec<u32>>,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    PlanEquipment {
+        request: CalculateBuildRequest,
+        candidates: Vec<EquipmentCandidate>,
+        #[serde(default)]
+        max_replacements: Option<usize>,
+        #[serde(default)]
+        objective: Option<Objective>,
+        #[serde(default)]
+        objective_preset: Option<String>,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    FitEquipment {
+        request: CalculateBuildRequest,
+        raw: String,
+        slots: Vec<String>,
+        #[serde(default)]
+        before: Option<Vec<FitStatValue>>,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    TradeWeights {
+        request: CalculateBuildRequest,
+        slot: String,
+        #[serde(default)]
+        category: Option<String>,
+        #[serde(default)]
+        item_level: Option<u32>,
+        #[serde(default)]
+        objective: Option<Objective>,
+        #[serde(default)]
+        objective_preset: Option<String>,
+        #[serde(default)]
+        max_evaluations: Option<usize>,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    OptimizeTradeAffixes {
+        request: CalculateBuildRequest,
+        slot: String,
+        #[serde(default)]
+        category: Option<String>,
+        #[serde(default)]
+        item_level: Option<u32>,
+        #[serde(default)]
+        objective: Option<Objective>,
+        #[serde(default)]
+        objective_preset: Option<String>,
+        #[serde(default)]
+        max_evaluations: Option<usize>,
+        #[serde(default)]
+        beam_width: Option<usize>,
+        #[serde(default = "default_true")]
+        combinations: bool,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    ScoreTradeItems {
+        items: Vec<String>,
+        weighted: Vec<WeightedStat>,
+        #[serde(default)]
+        templates: Option<Vec<TradeStatTemplate>>,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    TradePriority {
+        #[serde(default)]
+        results: Option<BTreeMap<String, PositionAnalysis>>,
+        #[serde(default)]
+        request: Option<CalculateBuildRequest>,
+        #[serde(default)]
+        slots: Vec<String>,
+        #[serde(default)]
+        objective: Option<Objective>,
+        #[serde(default)]
+        objective_preset: Option<String>,
+        #[serde(default)]
+        damage_stat: Option<String>,
+        #[serde(default)]
+        max_evaluations_per_slot: Option<usize>,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    PlanGemUpgrades {
+        request: CalculateBuildRequest,
+        #[serde(default)]
+        group_index: Option<usize>,
+        #[serde(default)]
+        objective: Option<Objective>,
+        #[serde(default)]
+        objective_preset: Option<String>,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    BuildTradeUrl {
+        league: String,
+        weighted: Vec<WeightedStat>,
+        #[serde(default)]
+        options: TradeQueryOptions,
+    },
+    BuildGemTradeUrl {
+        league: String,
+        gem: GemTradeFilter,
+        #[serde(default)]
+        options: TradeQueryOptions,
+    },
+    CompareBuilds(Box<CompareBuildsRequest>),
+    CraftBaseText {
+        #[serde(default)]
+        base: Option<CraftBaseSpec>,
+        #[serde(default)]
+        base_name: Option<String>,
+        rarity: String,
+        item_level: i32,
+        #[serde(default)]
+        quality: i32,
+        #[serde(default)]
+        catalog: Option<TradeCatalog>,
+    },
+    EditItemLines {
+        text: String,
+        #[serde(default)]
+        rows: Option<Vec<ItemEditRow>>,
+        #[serde(default)]
+        edits: BTreeMap<usize, Option<String>>,
+        #[serde(default)]
+        added: Vec<String>,
+    },
+    ResolveConfig(Box<ResolveConfigRequest>),
+}
+
+/// Unified planner response tagged by matching `kind`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PlanResponse {
+    OptimizeSupports(SupportOptimizationResult),
+    CompareSupports(CompareSupportsResult),
+    PlanPassives(PassivePlannerResult),
+    PlanJewelPassives(JewelPassivePlannerResult),
+    PlanEquipment(EquipmentPlanningResult),
+    FitEquipment(EquipmentFitResult),
+    TradeWeights(TradeOptimizationResult),
+    OptimizeTradeAffixes(TradeOptimizationResult),
+    ScoreTradeItems {
+        scores: Vec<EquipmentScore>,
+    },
+    TradePriority {
+        positions: Vec<RankedUpgradePosition>,
+        analyses: BTreeMap<String, PositionAnalysis>,
+    },
+    PlanGemUpgrades {
+        plans: Vec<GemPlan>,
+    },
+    BuildTradeUrl {
+        url: String,
+        query: Value,
+    },
+    BuildGemTradeUrl {
+        url: String,
+    },
+    CompareBuilds(Box<CompareBuildsResponse>),
+    CraftBaseText {
+        text: String,
+    },
+    EditItemLines {
+        text: String,
+        rows: Vec<ItemEditRow>,
+    },
+    ResolveConfig(ResolveConfigResponse),
+}
+
+fn resolve_objective(
+    objective: Option<&Objective>,
+    preset: Option<&str>,
+) -> Result<Objective, ApiError> {
+    if let Some(obj) = objective {
+        return Ok(obj.clone());
+    }
+    if let Some(id) = preset {
+        return objective_preset(id)
+            .ok_or_else(|| ApiError::bad_request(format!("unknown objective preset: {id}")));
+    }
+    Ok(Objective::default())
+}
+
+/// Hydrates missing override fields (`items`, `socket_groups`, `allocated_nodes`, etc.)
+/// from `pob_code` so CLI callers can invoke every planner directly on a bare PoB code
+/// while preserving any explicit overrides provided by Web/SDK callers.
+fn hydrate_request(
+    data: &BuildData,
+    req: &CalculateBuildRequest,
+) -> Result<CalculateBuildRequest, ApiError> {
+    if req.pob_code.trim().is_empty() {
+        return Ok(req.clone());
+    }
+    let needs_hydration = req.character.is_none()
+        || req.allocated_nodes.is_none()
+        || req.attribute_choices.is_none()
+        || req.socket_groups.is_none()
+        || req.items.is_none()
+        || req.flasks.is_none()
+        || req.limbs.is_none()
+        || req.squire_items.is_none()
+        || req.jewels.is_none()
+        || req.weapon_swap.is_none()
+        || req.main_socket_group.is_none();
+    if !needs_hydration {
+        return Ok(req.clone());
+    }
+
+    let xml = decode_pob_code(&req.pob_code)
+        .map_err(|e| ApiError::decode_error(format!("decode pob_code: {e}")))?;
+    let (build, _) = import_build_from_request_with_classes(req, &data.passive_classes)?;
+    let decoded = build_to_json(&build, &xml).map_err(ApiError::decode_error)?;
+
+    let mut out = req.clone();
+    if out.character.is_none() {
+        out.character = Some(CharacterOverride {
+            level: Some(decoded.character.level),
+            class_name: Some(decoded.character.class_name),
+            ascendancy_name: Some(decoded.character.ascendancy_name),
+        });
+    }
+    if out.allocated_nodes.is_none() {
+        out.allocated_nodes = Some(decoded.tree.allocated_nodes);
+    }
+    if out.attribute_choices.is_none() {
+        out.attribute_choices = Some(
+            decoded
+                .tree
+                .attribute_choices
+                .into_iter()
+                .map(|(k, v)| (k, v.to_owned()))
+                .collect(),
+        );
+    }
+    if out.socket_groups.is_none() {
+        out.socket_groups = Some(
+            decoded
+                .socket_groups
+                .into_iter()
+                .map(|g| SocketGroupInput {
+                    full_dps_enabled: None,
+                    include_in_full_dps: g.include_in_full_dps,
+                    group_count: g.group_count,
+                    weapon_set: g.weapon_set,
+                    weapon_set_mask: g.weapon_set_mask,
+                    slot: g.slot,
+                    enabled: g.enabled,
+                    main_active_skill: g.main_active_skill,
+                    source: g.source,
+                    gems: g
+                        .gems
+                        .into_iter()
+                        .map(|gem| GemInput {
+                            enabled: gem.enabled,
+                            count: gem.count,
+                            enable_global_1: gem.enable_global_1,
+                            enable_global_2: gem.enable_global_2,
+                            skill_id: gem.skill_id,
+                            level: gem.level,
+                            quality: gem.quality,
+                            stat_set_index: gem.stat_set_index,
+                            stat_set_indexes: gem.stat_set_indexes,
+                            name_spec: gem.name_spec,
+                            corrupted: gem.corrupted,
+                            minion: gem.minion,
+                            minion_skill: gem.minion_skill,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        );
+    }
+    if out.main_socket_group.is_none() {
+        out.main_socket_group = decoded.main_socket_group;
+    }
+    if out.items.is_none() {
+        out.items = Some(
+            decoded
+                .items
+                .equipped
+                .into_iter()
+                .map(|i| SlotItemInput {
+                    slot: i.slot,
+                    text: i.text,
+                })
+                .collect(),
+        );
+    }
+    if out.flasks.is_none() {
+        out.flasks = Some(
+            decoded
+                .items
+                .flasks
+                .into_iter()
+                .map(|f| UtilitySlotInput {
+                    slot: f.slot,
+                    text: f.text,
+                    active: f.active,
+                })
+                .collect(),
+        );
+    }
+    if out.limbs.is_none() {
+        out.limbs = Some(
+            decoded
+                .items
+                .limbs
+                .into_iter()
+                .map(|i| SlotItemInput {
+                    slot: i.slot,
+                    text: i.text,
+                })
+                .collect(),
+        );
+    }
+    if out.squire_items.is_none() {
+        out.squire_items = Some(
+            decoded
+                .items
+                .squire_items
+                .into_iter()
+                .map(|i| SlotItemInput {
+                    slot: i.slot,
+                    text: i.text,
+                })
+                .collect(),
+        );
+    }
+    if out.jewels.is_none() {
+        out.jewels = Some(
+            decoded
+                .items
+                .socket_jewels
+                .into_iter()
+                .map(|j| JewelInput {
+                    socket_node: j.socket_node,
+                    text: j.text,
+                    timeless_choices: j.timeless_choices,
+                })
+                .collect(),
+        );
+    }
+    if out.weapon_swap.is_none() {
+        out.weapon_swap = decoded.weapon_swap.map(|swap| WeaponSwapInput {
+            active: swap.active,
+            alternate_items: swap
+                .alternate_items
+                .into_iter()
+                .map(|i| SlotItemInput {
+                    slot: i.slot,
+                    text: i.text,
+                })
+                .collect(),
+            third_items: swap.third_items.map(|items| {
+                items
+                    .into_iter()
+                    .map(|i| SlotItemInput {
+                        slot: i.slot,
+                        text: i.text,
+                    })
+                    .collect()
+            }),
+            exclusive_nodes: swap.exclusive_nodes,
+            third_exclusive_nodes: swap.third_exclusive_nodes,
+        });
+    }
+    Ok(out)
+}
+
+fn resolve_ascendancy_id<'a>(
+    data: &'a BuildData,
+    ascendancy_name: Option<&'a str>,
+) -> Option<&'a str> {
+    let name = ascendancy_name?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    data.passive_classes
+        .iter()
+        .flat_map(|c| &c.ascendancies)
+        .find(|a| a.name.eq_ignore_ascii_case(name) || a.id.eq_ignore_ascii_case(name))
+        .map(|a| a.id.as_str())
+        .or(Some(name))
+}
+
+fn exclusive_nodes_for(req: &CalculateBuildRequest, explicit: Option<&[u32]>) -> Vec<u32> {
+    if let Some(nodes) = explicit {
+        return nodes.to_vec();
+    }
+    req.weapon_swap
+        .as_ref()
+        .map(|swap| swap.all_exclusive_nodes().into_iter().flatten().collect())
+        .unwrap_or_default()
+}
+
+fn resolve_group_index(
+    data: &BuildData,
+    hydrated: &CalculateBuildRequest,
+    explicit: Option<usize>,
+    localize: impl Fn(&str) -> String + Copy,
+) -> usize {
+    if let Some(idx) = explicit {
+        return idx;
+    }
+    if let Some(idx) = hydrated.main_socket_group {
+        return idx;
+    }
+    calculate_planner_snapshot(data, hydrated, localize)
+        .ok()
+        .and_then(|snap| snap.main_skill.map(|main| main.group_index))
+        .unwrap_or(0)
+}
+
+struct TradeSlotParams<'a> {
+    slot: &'a str,
+    category: Option<&'a str>,
+    item_level: Option<u32>,
+    objective: &'a Objective,
+    max_evaluations: usize,
+    beam_width: usize,
+    combinations: bool,
+}
+
+fn run_trade_slot(
+    data: &BuildData,
+    hydrated: &CalculateBuildRequest,
+    catalog: &TradeCatalog,
+    params: &TradeSlotParams<'_>,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<(String, TradeOptimizationResult), ApiError> {
+    let slot = params.slot;
+    let char_level = hydrated
+        .character
+        .as_ref()
+        .and_then(|c| c.level)
+        .unwrap_or(1);
+    let item_level = params
+        .item_level
+        .unwrap_or_else(|| max_affix_item_level(char_level));
+    let equipped_text = if let Some(rest) = slot.strip_prefix("Jewel@") {
+        rest.parse::<u32>().ok().and_then(|socket| {
+            hydrated
+                .jewels
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .find(|j| j.socket_node == socket)
+                .map(|j| j.text.as_str())
+        })
+    } else if slot.starts_with("Flask ") || slot.starts_with("Charm ") {
+        hydrated
+            .flasks
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .find(|f| f.slot == slot)
+            .map(|f| f.text.as_str())
+    } else if slot.starts_with("squire_") {
+        hydrated
+            .squire_items
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .find(|i| i.slot == slot)
+            .map(|i| i.text.as_str())
+    } else {
+        hydrated
+            .items
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .find(|i| i.slot == slot)
+            .map(|i| i.text.as_str())
+    };
+    let normalized_equipped = equipped_text.map(localize);
+    let base = reference_base(
+        catalog,
+        slot,
+        normalized_equipped.as_deref().unwrap_or(""),
+        params.category,
+        char_level,
+        None,
+    )
+    .ok_or_else(|| {
+        ApiError::bad_request(format!("no reference base available for slot: {slot}"))
+    })?;
+
+    let jtype = slot.starts_with("Jewel@").then(|| jewel_search_type(base));
+    let pool = category_affix_pool(catalog, &base.category, item_level, char_level, jtype);
+    let search_mods = category_search_mods(catalog, &base.category, item_level, jtype);
+    let combo_pool = affix_pool(catalog, base, item_level);
+    let tier_pool = category_affix_tiers(catalog, &base.category, char_level, jtype);
+    let search_tier_pool = category_search_mods(catalog, &base.category, u32::MAX, jtype);
+
+    let mut evaluator = BuildVariantEvaluator::new(data, localize);
+    let options = OptimizeTradeAffixesOptions {
+        request: hydrated,
+        slot,
+        base,
+        pool: &pool,
+        search_mods: &search_mods,
+        item_level,
+        objective: params.objective,
+        max_evaluations: params.max_evaluations,
+        beam_width: params.beam_width,
+        combinations: params.combinations,
+        combination_pool: Some(&combo_pool),
+        tier_pool: Some(&tier_pool),
+        special_tier_pool: Some(&catalog.mods),
+        search_tier_pool: Some(&search_tier_pool),
+    };
+    let result = optimize_trade_affixes(&options, &mut evaluator, localize)?;
+    Ok((base.category.clone(), result))
+}
+
+/// Executes a [`PlanRequest`] directly against [`BuildData`] (without `GameData` or locale parsing).
+pub fn plan(data: &BuildData, req: &PlanRequest) -> Result<PlanResponse, ApiError> {
+    plan_with_game(data, None, req, str::to_owned)
+}
+
+/// Executes a [`PlanRequest`] against [`BuildData`] and optional [`GameData`] + item-text localizer.
+pub fn plan_with_game(
+    data: &BuildData,
+    game: Option<&GameData>,
+    req: &PlanRequest,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<PlanResponse, ApiError> {
+    match req {
+        PlanRequest::OptimizeSupports {
+            request,
+            group_index,
+            capacity,
+            objective,
+            objective_preset: preset,
+            include_lineage,
+            excluded_skill_ids,
+            catalog,
+        } => {
+            let hydrated = hydrate_request(data, request)?;
+            let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+            let support_catalog =
+                build_support_catalog(data, trade_catalog.gems.as_deref().unwrap_or(&[]));
+            let group_idx = resolve_group_index(data, &hydrated, *group_index, localize);
+            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
+            let mut evaluator = BuildVariantEvaluator::new(data, localize);
+            let result = optimize_supports_with_hooks(
+                &hydrated,
+                group_idx,
+                &support_catalog,
+                capacity.unwrap_or(5),
+                &obj,
+                *include_lineage,
+                excluded_skill_ids,
+                &mut evaluator,
+                |groups| engine_judge_groups(data, groups),
+            )?;
+            Ok(PlanResponse::OptimizeSupports(result))
+        }
+        PlanRequest::CompareSupports {
+            request,
+            group_index,
+            skill_ids,
+            candidate_gems,
+            damage_stat,
+            baseline,
+            catalog,
+        } => {
+            let hydrated = hydrate_request(data, request)?;
+            let group_idx = resolve_group_index(data, &hydrated, *group_index, localize);
+            let gems = match candidate_gems {
+                Some(explicit) => explicit.clone(),
+                None => {
+                    let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+                    let support_catalog =
+                        build_support_catalog(data, trade_catalog.gems.as_deref().unwrap_or(&[]));
+                    let char_level = hydrated
+                        .character
+                        .as_ref()
+                        .and_then(|c| c.level)
+                        .unwrap_or(1);
+                    let by_id: BTreeMap<&str, _> = support_catalog
+                        .iter()
+                        .map(|meta| (meta.skill_id.as_str(), meta))
+                        .collect();
+                    let mut out = BTreeMap::new();
+                    for id in skill_ids {
+                        let level = by_id
+                            .get(id.as_str())
+                            .map_or(1, |meta| usable_support_level(meta, char_level));
+                        out.insert(
+                            id.clone(),
+                            GemInput {
+                                skill_id: id.clone(),
+                                level,
+                                quality: 0,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    out
+                }
+            };
+            let mut evaluator = BuildVariantEvaluator::new(data, localize);
+            let result = compare_support_candidates(
+                &hydrated,
+                group_idx,
+                skill_ids,
+                &gems,
+                damage_stat.as_deref().unwrap_or("TotalDPS"),
+                baseline.clone(),
+                &mut evaluator,
+            )?;
+            Ok(PlanResponse::CompareSupports(result))
+        }
+        PlanRequest::PlanPassives {
+            request,
+            points,
+            mode,
+            objective,
+            objective_preset: preset,
+            exclusive_nodes,
+            tree_effects,
+        } => {
+            let hydrated = hydrate_request(data, request)?;
+            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
+            let effects = match tree_effects {
+                Some(explicit) => explicit.clone(),
+                None => calculate_planner_snapshot(data, &hydrated, localize)?.tree_effects,
+            };
+            let nodes = sorted_passive_nodes(data);
+            let allocated = hydrated.allocated_nodes.as_deref().unwrap_or(&[]);
+            let class_name = hydrated
+                .character
+                .as_ref()
+                .and_then(|c| c.class_name.as_deref());
+            let ascendancy = resolve_ascendancy_id(
+                data,
+                hydrated
+                    .character
+                    .as_ref()
+                    .and_then(|c| c.ascendancy_name.as_deref()),
+            );
+            let excl = exclusive_nodes_for(&hydrated, exclusive_nodes.as_deref());
+            let jewel_sockets: Vec<u32> = hydrated
+                .jewels
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .map(|j| j.socket_node)
+                .collect();
+            let context = passive_planning_context(
+                &nodes,
+                allocated,
+                class_name,
+                &excl,
+                &jewel_sockets,
+                ascendancy,
+                Some(&effects),
+            );
+            let mut evaluator = BuildVariantEvaluator::new(data, localize);
+            let result = plan_passive_upgrades(
+                &hydrated,
+                &context,
+                (*points).clamp(1, PASSIVE_POINT_LIMIT),
+                *mode,
+                &obj,
+                &mut evaluator,
+            )?;
+            Ok(PlanResponse::PlanPassives(result))
+        }
+        PlanRequest::PlanJewelPassives {
+            request,
+            candidates,
+            points,
+            mode,
+            objective,
+            objective_preset: preset,
+            exclusive_nodes,
+            catalog,
+        } => {
+            let hydrated = hydrate_request(data, request)?;
+            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
+            let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+            let extra_jewel_bases = jewel_trade_bases(data);
+            let nodes = sorted_passive_nodes(data);
+            let class_name = hydrated
+                .character
+                .as_ref()
+                .and_then(|c| c.class_name.as_deref());
+            let ascendancy = resolve_ascendancy_id(
+                data,
+                hydrated
+                    .character
+                    .as_ref()
+                    .and_then(|c| c.ascendancy_name.as_deref()),
+            );
+            let excl = exclusive_nodes_for(&hydrated, exclusive_nodes.as_deref());
+            let options = JewelPassivePlannerOptions {
+                request: &hydrated,
+                nodes: &nodes,
+                class_name,
+                ascendancy,
+                exclusive_nodes: &excl,
+                candidates,
+                points: (*points).clamp(1, PASSIVE_POINT_LIMIT),
+                mode: *mode,
+                objective: &obj,
+                catalog: &trade_catalog,
+                extra_jewel_bases: &extra_jewel_bases,
+            };
+            let mut services = LiveEquipmentServices::new(data, game, localize);
+            let mut evaluator = BuildVariantEvaluator::new(data, localize);
+            let result = plan_jewel_passive_upgrades(&options, &mut services, &mut evaluator)?;
+            Ok(PlanResponse::PlanJewelPassives(result))
+        }
+        PlanRequest::PlanEquipment {
+            request,
+            candidates,
+            max_replacements,
+            objective,
+            objective_preset: preset,
+            catalog,
+        } => {
+            let hydrated = hydrate_request(data, request)?;
+            let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+            let obj = if objective.is_some() || preset.is_some() {
+                Some(resolve_objective(objective.as_ref(), preset.as_deref())?)
+            } else {
+                None
+            };
+            let limit = max_replacements
+                .unwrap_or_else(|| candidates.len().clamp(1, EQUIPMENT_MAX_REPLACEMENTS));
+            let mut services = LiveEquipmentServices::new(data, game, localize);
+            let mut evaluator = BuildVariantEvaluator::new(data, localize);
+            let result = plan_equipment_upgrades(
+                &hydrated,
+                candidates,
+                limit,
+                obj.as_ref(),
+                &trade_catalog,
+                &mut services,
+                &mut evaluator,
+            )?;
+            Ok(PlanResponse::PlanEquipment(result))
+        }
+        PlanRequest::FitEquipment {
+            request,
+            raw,
+            slots,
+            before,
+            catalog,
+        } => {
+            let hydrated = hydrate_request(data, request)?;
+            let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+            let before_stats = match before {
+                Some(explicit) => explicit.clone(),
+                None => calculate_planner_snapshot(data, &hydrated, localize)?
+                    .display_stats
+                    .into_iter()
+                    .map(|s| FitStatValue {
+                        id: s.id.as_str().to_owned(),
+                        value: s.value.is_finite().then_some(s.value),
+                    })
+                    .collect(),
+            };
+            let mut services = LiveEquipmentServices::new(data, game, localize);
+            let mut evaluator = BuildVariantEvaluator::new(data, localize);
+            let result = fit_equipment(
+                &hydrated,
+                &before_stats,
+                raw,
+                slots,
+                &trade_catalog,
+                &mut services,
+                &mut evaluator,
+            )?;
+            Ok(PlanResponse::FitEquipment(result))
+        }
+        PlanRequest::TradeWeights {
+            request,
+            slot,
+            category,
+            item_level,
+            objective,
+            objective_preset: preset,
+            max_evaluations,
+            catalog,
+        } => {
+            let hydrated = hydrate_request(data, request)?;
+            let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
+            let (_, result) = run_trade_slot(
+                data,
+                &hydrated,
+                &trade_catalog,
+                &TradeSlotParams {
+                    slot,
+                    category: category.as_deref(),
+                    item_level: *item_level,
+                    objective: &obj,
+                    max_evaluations: max_evaluations.unwrap_or(2048),
+                    beam_width: 6,
+                    combinations: false,
+                },
+                localize,
+            )?;
+            Ok(PlanResponse::TradeWeights(result))
+        }
+        PlanRequest::OptimizeTradeAffixes {
+            request,
+            slot,
+            category,
+            item_level,
+            objective,
+            objective_preset: preset,
+            max_evaluations,
+            beam_width,
+            combinations,
+            catalog,
+        } => {
+            let hydrated = hydrate_request(data, request)?;
+            let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
+            let (_, result) = run_trade_slot(
+                data,
+                &hydrated,
+                &trade_catalog,
+                &TradeSlotParams {
+                    slot,
+                    category: category.as_deref(),
+                    item_level: *item_level,
+                    objective: &obj,
+                    max_evaluations: max_evaluations.unwrap_or(768),
+                    beam_width: beam_width.unwrap_or(6),
+                    combinations: *combinations,
+                },
+                localize,
+            )?;
+            Ok(PlanResponse::OptimizeTradeAffixes(result))
+        }
+        PlanRequest::ScoreTradeItems {
+            items,
+            weighted,
+            templates,
+            catalog,
+        } => {
+            let template_list: Vec<TradeStatTemplate> = match templates {
+                Some(explicit) => explicit.clone(),
+                None => {
+                    let mut list: Vec<TradeStatTemplate> =
+                        weighted.iter().map(|w| w.template.clone()).collect();
+                    if let Some(cat) = catalog {
+                        for m in &cat.mods {
+                            list.extend(m.stats.iter().cloned());
+                        }
+                        if let Some(search) = &cat.search_mods {
+                            for m in search {
+                                list.extend(m.stats.iter().cloned());
+                            }
+                        }
+                    } else if let Some(game) = game
+                        && let Ok(loaded) = load_trade_catalog(data, Some(game), None)
+                    {
+                        for m in &loaded.mods {
+                            list.extend(m.stats.iter().cloned());
+                        }
+                        if let Some(search) = &loaded.search_mods {
+                            for m in search {
+                                list.extend(m.stats.iter().cloned());
+                            }
+                        }
+                    }
+                    list
+                }
+            };
+            let scores = items
+                .iter()
+                .map(|text| {
+                    let normalized = localize(text);
+                    score_equipment(&normalized, weighted, &template_list)
+                })
+                .collect();
+            Ok(PlanResponse::ScoreTradeItems { scores })
+        }
+        PlanRequest::TradePriority {
+            results,
+            request,
+            slots,
+            objective,
+            objective_preset: preset,
+            damage_stat,
+            max_evaluations_per_slot,
+            catalog,
+        } => {
+            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
+            let analyses = if let Some(existing) = results {
+                existing.clone()
+            } else if let Some(build_req) = request {
+                let hydrated = hydrate_request(data, build_req)?;
+                let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+                let eval_cap = max_evaluations_per_slot.unwrap_or(256);
+                let mut map = BTreeMap::new();
+                for slot in slots {
+                    if slot == "gems" {
+                        let group_idx = resolve_group_index(data, &hydrated, None, localize);
+                        let mut evaluator = BuildVariantEvaluator::new(data, localize);
+                        match plan_gem_upgrades(
+                            data,
+                            &hydrated,
+                            &trade_catalog,
+                            group_idx,
+                            &obj,
+                            &mut evaluator,
+                        ) {
+                            Ok(plans) => {
+                                map.insert(
+                                    slot.clone(),
+                                    PositionAnalysis {
+                                        category: None,
+                                        weights: None,
+                                        gems: Some(plans),
+                                        error: None,
+                                    },
+                                );
+                            }
+                            Err(err) => {
+                                map.insert(
+                                    slot.clone(),
+                                    PositionAnalysis {
+                                        error: Some(err.message),
+                                        ..Default::default()
+                                    },
+                                );
+                            }
+                        }
+                    } else {
+                        match run_trade_slot(
+                            data,
+                            &hydrated,
+                            &trade_catalog,
+                            &TradeSlotParams {
+                                slot,
+                                category: None,
+                                item_level: None,
+                                objective: &obj,
+                                max_evaluations: eval_cap,
+                                beam_width: 6,
+                                combinations: false,
+                            },
+                            localize,
+                        ) {
+                            Ok((cat, weights)) => {
+                                map.insert(
+                                    slot.clone(),
+                                    PositionAnalysis {
+                                        category: Some(cat),
+                                        weights: Some(weights),
+                                        gems: None,
+                                        error: None,
+                                    },
+                                );
+                            }
+                            Err(err) => {
+                                map.insert(
+                                    slot.clone(),
+                                    PositionAnalysis {
+                                        error: Some(err.message),
+                                        ..Default::default()
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+                map
+            } else {
+                return Err(ApiError::bad_request(
+                    "trade_priority requires either `results` or `request` + `slots`",
+                ));
+            };
+            let positions = rank_upgrade_positions(
+                &analyses,
+                &obj,
+                damage_stat.as_deref().unwrap_or("TotalDPS"),
+            );
+            Ok(PlanResponse::TradePriority {
+                positions,
+                analyses,
+            })
+        }
+        PlanRequest::PlanGemUpgrades {
+            request,
+            group_index,
+            objective,
+            objective_preset: preset,
+            catalog,
+        } => {
+            let hydrated = hydrate_request(data, request)?;
+            let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+            let group_idx = resolve_group_index(data, &hydrated, *group_index, localize);
+            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
+            let mut evaluator = BuildVariantEvaluator::new(data, localize);
+            let plans = plan_gem_upgrades(
+                data,
+                &hydrated,
+                &trade_catalog,
+                group_idx,
+                &obj,
+                &mut evaluator,
+            )?;
+            Ok(PlanResponse::PlanGemUpgrades { plans })
+        }
+        PlanRequest::BuildTradeUrl {
+            league,
+            weighted,
+            options,
+        } => {
+            let query = build_trade_query(weighted, options)?;
+            let url = build_trade_url(league, weighted, options)?;
+            Ok(PlanResponse::BuildTradeUrl { url, query })
+        }
+        PlanRequest::BuildGemTradeUrl {
+            league,
+            gem,
+            options,
+        } => {
+            let url = gem_trade_url(league, gem, options)?;
+            Ok(PlanResponse::BuildGemTradeUrl { url })
+        }
+        PlanRequest::CompareBuilds(cmp_req) => {
+            let response = compare_builds(data, cmp_req, localize)?;
+            Ok(PlanResponse::CompareBuilds(Box::new(response)))
+        }
+        PlanRequest::CraftBaseText {
+            base,
+            base_name,
+            rarity,
+            item_level,
+            quality,
+            catalog,
+        } => {
+            let spec = match base {
+                Some(explicit) => explicit.clone(),
+                None => {
+                    let name = base_name.as_deref().ok_or_else(|| {
+                        ApiError::bad_request("craft_base_text requires `base` or `base_name`")
+                    })?;
+                    let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+                    if let Some(found) = trade_catalog
+                        .bases
+                        .iter()
+                        .find(|b| b.name.eq_ignore_ascii_case(name))
+                    {
+                        CraftBaseSpec {
+                            name: found.name.clone(),
+                            level: found.level,
+                            requirement_known: found.requirement_known,
+                            implicits: found.implicits.clone(),
+                            affix_limit: found.affix_limit,
+                            radius: found.radius.clone(),
+                        }
+                    } else if let Some(found) = data.base_items.get(name) {
+                        CraftBaseSpec {
+                            name: found.name.clone(),
+                            level: found.drop_level,
+                            requirement_known: Some(true),
+                            implicits: found.implicits.clone(),
+                            affix_limit: None,
+                            radius: None,
+                        }
+                    } else {
+                        return Err(ApiError::bad_request(format!("unknown base item: {name}")));
+                    }
+                }
+            };
+            let text = base_draft_text(&spec, rarity, *item_level, *quality)?;
+            Ok(PlanResponse::CraftBaseText { text })
+        }
+        PlanRequest::EditItemLines {
+            text,
+            rows,
+            edits,
+            added,
+        } => {
+            let edit_rows = match rows {
+                Some(explicit) => explicit.clone(),
+                None => classify_and_build_edit_rows(text),
+            };
+            let next_text = write_item_edits(text, &edit_rows, edits, added)?;
+            let next_rows = classify_and_build_edit_rows(&next_text);
+            Ok(PlanResponse::EditItemLines {
+                text: next_text,
+                rows: next_rows,
+            })
+        }
+        PlanRequest::ResolveConfig(cfg_req) => {
+            let response = resolve_config_options(data, game, cfg_req, localize)?;
+            Ok(PlanResponse::ResolveConfig(response))
+        }
+    }
+}
+
+/// JSON planner entry point operating directly on [`BuildData`].
+/// Serializes either [`PlanResponse`] or an [`ApiError`] JSON envelope.
+pub fn plan_json(data: &BuildData, request_json: &str) -> String {
+    match plan_json_with_data(
+        request_json,
+        || Ok(data),
+        || Ok::<Option<&GameData>, ApiError>(None),
+        str::to_owned,
+    ) {
+        Ok(json) => json,
+        Err(err) => err.into_json(),
+    }
+}
+
+/// JSON planner entry point for hosts (`pobr-wasm` / `pobr-cli`) providing lazy [`BuildData`],
+/// optional [`GameData`], and localized item-text normalization.
+pub fn plan_json_with_data<D, G>(
+    request_json: &str,
+    get_data: impl FnOnce() -> Result<D, ApiError>,
+    get_game: impl FnOnce() -> Result<Option<G>, ApiError>,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<String, ApiError>
+where
+    D: std::ops::Deref<Target = BuildData>,
+    G: std::ops::Deref<Target = GameData>,
+{
+    let req: PlanRequest = serde_json::from_str(request_json)
+        .map_err(|e| ApiError::bad_request(format!("invalid plan request json: {e}")))?;
+    let data = get_data()?;
+    let game = get_game()?;
+    let response = plan_with_game(&data, game.as_deref(), &req, localize)?;
+    serde_json::to_string(&response).map_err(|e| ApiError::from(format!("serialize: {e}")))
+}

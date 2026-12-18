@@ -195,6 +195,16 @@ pub fn preview_tree_edit_json(input: &str) -> Result<String, String> {
         .map_err(ApiError::into_json)
 }
 
+pub fn plan_json(request_json: &str) -> Result<String, String> {
+    api::planner::plan_json_with_data(
+        request_json,
+        build_data,
+        || Ok(state::game_data().ok()),
+        localize_input_text,
+    )
+    .map_err(ApiError::into_json)
+}
+
 #[cfg(test)]
 mod api_error_tests {
     use super::*;
@@ -214,6 +224,9 @@ mod api_error_tests {
     fn endpoints_return_single_wrapped_api_error_json() {
         let bad_calc = parse_api_error(calculate_build_json("{not json").unwrap_err());
         assert_eq!(bad_calc["code"], "bad_request");
+
+        let bad_plan = parse_api_error(plan_json("{not json").unwrap_err());
+        assert_eq!(bad_plan["code"], "bad_request");
 
         let bad_lines = parse_api_error(translate_lines_json("zh-CN", "{}").unwrap_err());
         assert_eq!(bad_lines["code"], "bad_request");

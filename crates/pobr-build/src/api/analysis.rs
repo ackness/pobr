@@ -266,7 +266,7 @@ fn definition_key(node: &pobr_data::catalog::PassiveNodeDef) -> String {
 // optimize_variants_json (generic variant evaluation: the compute side of the optimization framework)
 
 /// Appends gems to a skill group (the gem-combination optimization channel).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct AddGemsInput {
     /// The target skill group (0-based, aligned with the request's socket_groups).
@@ -275,29 +275,38 @@ pub struct AddGemsInput {
 }
 
 /// A single variant: each channel can be stacked arbitrarily; all-empty = recompute the baseline.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(optional_fields))]
 pub struct VariantInput {
     /// An echo label (for display in the frontend's result rows; not consumed by the calculation).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub add_gems: Option<AddGemsInput>,
     /// Overrides an equipment slot (an empty `text` means unequip that slot).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<SlotItemInput>>", optional))]
     pub set_items: Vec<SlotItemInput>,
     /// Whole-list replacements use the same validation and socket gating as normal edits.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub jewels: Option<Vec<JewelInput>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub flasks: Option<Vec<UtilitySlotInput>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub socket_groups: Option<Vec<SocketGroupInput>>,
     /// Additional allocated nodes (connectivity isn't validated — this is a
     /// hypothetical what-if, so pathing is the caller's responsibility).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<u32>>", optional))]
     pub allocate_nodes: Vec<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<u32>>", optional))]
     pub deallocate_nodes: Vec<u32>,
     /// Arbitrary mod text (the catch-all channel: "as long as there's a mod
     /// line, it can be calculated"; Chinese lines are automatically reverse-translated to English).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<String>>", optional))]
     pub extra_modifiers: Vec<String>,
 }
@@ -316,7 +325,7 @@ pub struct OptimizeVariantsRequest {
     pub include_baseline: Option<bool>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(rename = "VariantStats"))]
 pub struct VariantStatsJson {

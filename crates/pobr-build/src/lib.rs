@@ -51,6 +51,7 @@ pub mod jewel_tree;
 pub mod loadout;
 pub mod locale;
 pub mod party;
+pub mod planner;
 pub mod planner_file;
 pub mod provenance;
 pub mod snapshot;
