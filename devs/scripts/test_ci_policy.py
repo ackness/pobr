@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 import textwrap
 from pathlib import Path
@@ -46,6 +47,15 @@ def extract_jq_gate_expr(workflow_name):
 def extract_data_smoke_script():
     workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     block = workflow.split("- name: Select data-bump smoke\n", 1)[1].split("      - name: Setup tools\n", 1)[0]
+    run_part = block.split("        run: |\n", 1)[1]
+    return textwrap.dedent(run_part)
+
+
+def extract_patch_sync_pr_script():
+    workflow = (WORKFLOWS / "patch-sync-pr.yml").read_text(encoding="utf-8")
+    block = workflow.split("- name: Prepare or open v3 lock review PR\n", 1)[1].split(
+        "      - name: Retain review patch and receipt\n", 1
+    )[0]
     run_part = block.split("        run: |\n", 1)[1]
     return textwrap.dedent(run_part)
 
@@ -1239,6 +1249,118 @@ class ActionlintInstallerTests(unittest.TestCase):
                     lock=lock, max_binary_bytes=1024,
                 )
             self.assertEqual(binary.read_bytes(), b"existing")
+
+
+class PatchSyncPrWorkflowTests(unittest.TestCase):
+    def test_patch_sync_pr_workflow_policy_and_fallback_are_clean(self):
+        workflow = (WORKFLOWS / "patch-sync-pr.yml").read_text(encoding="utf-8")
+        self.assertIn("contents: read", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("if: github.ref == 'refs/heads/master'", workflow)
+        self.assertNotIn("devs/scripts/patch_sync_pr.py", workflow)
+        self.assertIn('mise run patch:sync:pr -- "${args[@]}"', workflow)
+        self.assertIn('python3 -B -m devtools.patch_sync_pr "${args[@]}"', workflow)
+
+    def test_patch_sync_pr_workflow_regexes_align_with_v3_lock_and_fallback_without_mise(self):
+        from pipeline.runtime import v3_lock
+
+        script = extract_patch_sync_pr_script()
+        bash_bin = shutil.which("bash")
+        self.assertIsNotNone(bash_bin)
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            with_mise = base / "with-mise"
+            with_mise.mkdir()
+            stub = f"#!{bash_bin}\nprintf '%s\\n' \"$0\" \"$@\"\n"
+            for name in ("mise", "python3"):
+                tool = with_mise / name
+                tool.write_text(stub, encoding="utf-8")
+                tool.chmod(0o755)
+
+            without_mise = base / "without-mise"
+            without_mise.mkdir()
+            py_only = without_mise / "python3"
+            py_only.write_text(stub, encoding="utf-8")
+            py_only.chmod(0o755)
+
+            def run_step(*, patch, facts="", locale="", dry_run="false", path_dir=with_mise, restrict_path=False):
+                env = {
+                    **os.environ,
+                    "PATCH": patch,
+                    "FACTS_TAG": facts,
+                    "LOCALE_TAG": locale,
+                    "DRY_RUN": dry_run,
+                    "OUT_DIR": ".cache/patch-sync-pr/run-1-1",
+                    "PATH": str(path_dir) if restrict_path else f"{path_dir}{os.pathsep}{os.environ['PATH']}",
+                }
+                return subprocess.run(
+                    [bash_bin, "-euo", "pipefail", "-c", script],
+                    cwd=REPO,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+            valid_cases = [
+                ("0.5", "", "", "false"),
+                ("0.5.5.10", "facts/0.5.5.10-1", "locale/0.5.5.10-2", "false"),
+                ("1.0.0b", "facts/1.0.0b-1", "locale/1.0.0b-1", "true"),
+                ("1.0.0.5b", "facts/1.0.0.5b-12", "locale/1.0.0.5b-3", "false"),
+                ("1.0.0.5.2", "facts/1.0.0.5.2-1", "locale/1.0.0.5.2-4", "true"),
+            ]
+            for patch, facts, locale, dry_run in valid_cases:
+                with self.subTest(valid=(patch, facts, locale, dry_run)):
+                    self.assertIsNotNone(v3_lock.PATCH_RE.fullmatch(patch))
+                    proc = run_step(patch=patch, facts=facts, locale=locale, dry_run=dry_run)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    argv = proc.stdout.splitlines()
+                    self.assertEqual(Path(argv[0]).name, "mise")
+                    expected = ["run", "patch:sync:pr", "--", "--patch", patch, "--out", ".cache/patch-sync-pr/run-1-1"]
+                    if facts:
+                        expected.extend(["--facts", facts])
+                    if locale:
+                        expected.extend(["--locale", locale])
+                    if dry_run == "true":
+                        expected.append("--dry-run")
+                    self.assertEqual(argv[1:], expected)
+
+            # Without mise on PATH, the step falls back directly to `python3 -B -m devtools.patch_sync_pr`.
+            proc_py = run_step(
+                patch="1.0.0b", facts="facts/1.0.0b-1", locale="locale/1.0.0b-1",
+                dry_run="true", path_dir=without_mise, restrict_path=True,
+            )
+            self.assertEqual(proc_py.returncode, 0, proc_py.stderr)
+            py_argv = proc_py.stdout.splitlines()
+            self.assertEqual(Path(py_argv[0]).name, "python3")
+            self.assertEqual(
+                py_argv[1:],
+                ["-B", "-m", "devtools.patch_sync_pr", "--patch", "1.0.0b",
+                 "--out", ".cache/patch-sync-pr/run-1-1", "--facts", "facts/1.0.0b-1",
+                 "--locale", "locale/1.0.0b-1", "--dry-run"],
+            )
+
+            invalid_patches = ("", "1", "1.0a", "1.0.0B", "1.0.0ab", "1.0.0.", "1a0a0", "../1.0.0", "1.0.0;id", "1.0.0b\n")
+            for bad in invalid_patches:
+                with self.subTest(bad_patch=bad):
+                    self.assertIsNone(v3_lock.PATCH_RE.fullmatch(bad))
+                    proc = run_step(patch=bad)
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn("Invalid patch:", proc.stderr)
+
+            for bad_facts in ("facts/1.0.0b-0", "facts/1.0a-1", "facts/1.0.0B-1", "locale/1.0.0b-1",
+                              "facts/1.0.0b", "facts/1.0.0b-1/extra", "facts/1x0x0-1"):
+                with self.subTest(bad_facts=bad_facts):
+                    proc = run_step(patch="1.0.0b", facts=bad_facts)
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn("Invalid facts tag:", proc.stderr)
+
+            for bad_locale in ("locale/1.0.0b-0", "locale/1.0a-1", "locale/1.0.0B-1", "facts/1.0.0b-1",
+                               "locale/1.0.0b", "locale/1.0.0b-1/extra", "locale/1x0x0-1"):
+                with self.subTest(bad_locale=bad_locale):
+                    proc = run_step(patch="1.0.0b", locale=bad_locale)
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn("Invalid locale tag:", proc.stderr)
 
 
 if __name__ == "__main__":

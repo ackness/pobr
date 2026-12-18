@@ -8,6 +8,7 @@ pipeline itself is replaced by a tiny subprocess that reuses the real
 exercised faithfully without needing real snapshot/pack fixtures.
 """
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import subprocess
 import sys
 tempfile_import = __import__("tempfile")
 import unittest
+from unittest import mock
 from string import Template
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -291,7 +293,7 @@ class SyncPrIntegrationTests(unittest.TestCase):
                              check=True, capture_output=True, text=True).stdout
         return {line.split()[1] for line in out.splitlines() if line.strip()}
 
-    def _make_runner(self, *, releases, open_prs=None, pr_create_url=None, recorded=None):
+    def _make_runner(self, *, releases, open_prs=None, pr_create_url=None, recorded=None, recorded_envs=None):
         """`releases`: {owner: [{tag_name, draft, prerelease, published_at}]}
         combined with per-tag Release metadata/SHA256SUMS derived from the
         module-level FACTS_*/LOCALE_* fixtures (single patch under test)."""
@@ -302,6 +304,8 @@ class SyncPrIntegrationTests(unittest.TestCase):
         def run(cmd, *, cwd=None, env=None, input_bytes=None):
             if recorded is not None:
                 recorded.append(list(cmd))
+            if recorded_envs is not None:
+                recorded_envs.append((list(cmd), dict(env) if env is not None else None))
             if cmd[0] == "git":
                 return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True)
             if cmd[0] != "gh":
@@ -402,8 +406,14 @@ class SyncPrIntegrationTests(unittest.TestCase):
         branch = f"{patch_sync_pr.BRANCH_PREFIX}{PATCH}"
         recorded = []
         env = dict(os.environ, POBR_PATCH_PR_TOKEN="test-token")
-        open_prs = [{"number": 7, "headRefName": branch,
-                    "url": "https://github.com/ackness/pobr/pull/7", "title": "old"}]
+        open_prs = [{
+            "number": 7,
+            "headRefName": branch,
+            "url": "https://github.com/ackness/pobr/pull/7",
+            "title": "old",
+            "isCrossRepository": False,
+            "headRepositoryOwner": {"login": "ackness"},
+        }]
         result = patch_sync_pr.sync_pr(
             root=self.root, patch=PATCH, out=self.root / ".cache/out-update",
             dry_run=False, patch_sync_cmd=self.patch_sync_cmd,
@@ -415,6 +425,198 @@ class SyncPrIntegrationTests(unittest.TestCase):
         self.assertTrue(any(cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] == "edit" and cmd[3] == "7"
                            for cmd in recorded))
         self.assertFalse(any(cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] == "create" for cmd in recorded))
+
+    def test_list_open_prs_requests_cross_repo_fields_and_explicit_limit(self):
+        recorded = []
+        rows = patch_sync_pr._list_open_prs(
+            self._make_runner(releases=self._default_releases(), open_prs=[], recorded=recorded),
+            "ackness/pobr",
+            "master",
+        )
+        self.assertEqual(rows, [])
+        self.assertEqual(len(recorded), 1)
+        cmd = recorded[0]
+        self.assertEqual(cmd[cmd.index("--limit") + 1], str(patch_sync_pr.OPEN_PR_LIST_LIMIT))
+        self.assertGreaterEqual(patch_sync_pr.OPEN_PR_LIST_LIMIT, 200)
+        json_fields = set(cmd[cmd.index("--json") + 1].split(","))
+        self.assertTrue({"isCrossRepository", "headRepositoryOwner"} <= json_fields)
+
+    def test_fork_prs_with_matching_branch_are_ignored_and_never_edited(self):
+        branch = f"{patch_sync_pr.BRANCH_PREFIX}{PATCH}"
+        # Seed a newer branch on origin so we also prove a fork PR with that name does not trigger downgrade checks.
+        newer_branch = f"{patch_sync_pr.BRANCH_PREFIX}9.9.9"
+        self._git("checkout", "-qb", newer_branch)
+        newer_lock = make_lock_doc(PATCH, f"facts/{PATCH}-9", f"locale/{PATCH}-9")
+        (self.root / patch_sync_pr.REVIEW_LOCK).write_bytes(v3_lock.encoded(newer_lock))
+        self._git("add", "-A")
+        self._git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                  "commit", "-qm", "newer lock on separate branch")
+        self._git("push", "-q", "origin", newer_branch)
+        self._git("checkout", "-q", "master")
+        self._git("branch", "-D", newer_branch)
+
+        fork_prs = [
+            {
+                "number": 99,
+                "headRefName": branch,
+                "url": "https://github.com/ackness/pobr/pull/99",
+                "title": "hijack from fork",
+                "isCrossRepository": True,
+                "headRepositoryOwner": {"login": "attacker"},
+            },
+            {
+                "number": 100,
+                "headRefName": branch,
+                "url": "https://github.com/ackness/pobr/pull/100",
+                "title": "mismatched owner even if flag forged",
+                "isCrossRepository": False,
+                "headRepositoryOwner": {"login": "attacker"},
+            },
+            {
+                "number": 101,
+                "headRefName": branch,
+                "url": "https://github.com/ackness/pobr/pull/101",
+                "title": "missing cross-repo metadata",
+            },
+            {
+                "number": 102,
+                "headRefName": newer_branch,
+                "url": "https://github.com/ackness/pobr/pull/102",
+                "title": "fork trying to trigger downgrade check",
+                "isCrossRepository": True,
+                "headRepositoryOwner": {"login": "attacker"},
+            },
+        ]
+        recorded = []
+        env = dict(os.environ, POBR_PATCH_PR_TOKEN="test-token")
+        result = patch_sync_pr.sync_pr(
+            root=self.root, patch=PATCH, out=self.root / ".cache/out-ignore-forks",
+            dry_run=False, patch_sync_cmd=self.patch_sync_cmd,
+            runner=self._make_runner(releases=self._default_releases(), open_prs=fork_prs, recorded=recorded),
+            environ=env,
+        )
+        self.assertEqual(result["action"], "created-pr")
+        self.assertFalse(any(cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] == "edit" for cmd in recorded))
+        self.assertTrue(any(cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] == "create" for cmd in recorded))
+
+        # When both a fork PR and a real same-repo PR share the branch name, only the same-repo PR is edited.
+        recorded_mixed = []
+        mixed_prs = [
+            *fork_prs,
+            {
+                "number": 7,
+                "headRefName": branch,
+                "url": "https://github.com/ackness/pobr/pull/7",
+                "title": "legitimate bot PR",
+                "isCrossRepository": False,
+                "headRepositoryOwner": {"login": "ackness"},
+            },
+        ]
+        result_mixed = patch_sync_pr.sync_pr(
+            root=self.root, patch=PATCH, out=self.root / ".cache/out-mixed-forks",
+            dry_run=False, patch_sync_cmd=self.patch_sync_cmd,
+            runner=self._make_runner(releases=self._default_releases(), open_prs=mixed_prs, recorded=recorded_mixed),
+            environ=env,
+        )
+        self.assertEqual(result_mixed["action"], "already-open")
+        self.assertEqual(result_mixed["pr_number"], 7)
+        self.assertFalse(any(cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] == "edit" for cmd in recorded_mixed))
+
+    def test_multiple_same_repo_open_prs_matching_target_branch_fail_closed(self):
+        branch = f"{patch_sync_pr.BRANCH_PREFIX}{PATCH}"
+        duplicate_prs = [
+            {
+                "number": 7,
+                "headRefName": branch,
+                "url": "https://github.com/ackness/pobr/pull/7",
+                "title": "first",
+                "isCrossRepository": False,
+                "headRepositoryOwner": {"login": "ackness"},
+            },
+            {
+                "number": 8,
+                "headRefName": branch,
+                "url": "https://github.com/ackness/pobr/pull/8",
+                "title": "second",
+                "isCrossRepository": False,
+                "headRepositoryOwner": {"login": "ackness"},
+            },
+        ]
+        recorded = []
+        env = dict(os.environ, POBR_PATCH_PR_TOKEN="test-token")
+        with self.assertRaisesRegex(ValueError, "Multiple open same-repo PRs match"):
+            patch_sync_pr.sync_pr(
+                root=self.root, patch=PATCH, out=self.root / ".cache/out-dup-prs",
+                dry_run=False, patch_sync_cmd=self.patch_sync_cmd,
+                runner=self._make_runner(releases=self._default_releases(), open_prs=duplicate_prs, recorded=recorded),
+                environ=env,
+            )
+        self.assertEqual(self._remote_heads(), self.baseline_heads)
+        self.assertFalse(any(cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] in ("create", "edit") for cmd in recorded))
+
+    def test_write_token_is_isolated_from_patch_sync_and_read_only_subprocesses(self):
+        secret = "secret-write-token-do-not-leak"
+        read_only_gh = "read-only-github-token"
+        # Assert inside the spawned patch:sync child itself that POBR_PATCH_PR_TOKEN is absent.
+        checked_script = FAKE_SYNC_TEMPLATE.substitute(
+            real_root=str(ROOT),
+            facts_sha=FACTS_SHA, facts_bytes=FACTS_BYTES,
+            locale_sha=LOCALE_SHA, locale_bytes=LOCALE_BYTES,
+        ) + (
+            "\nimport os\n"
+            "assert 'POBR_PATCH_PR_TOKEN' not in os.environ, 'POBR_PATCH_PR_TOKEN leaked into patch:sync'\n"
+            f"assert {secret!r} not in os.environ.values(), 'write token value leaked into patch:sync'\n"
+        )
+        checked_path = Path(self._tmp.name) / "checked_patch_sync.py"
+        checked_path.write_text(checked_script, encoding="utf-8")
+
+        recorded_envs = []
+        env = dict(os.environ, GH_TOKEN=read_only_gh, POBR_PATCH_PR_TOKEN=secret)
+        # Also set the secret in the parent process environment to catch any accidental env=None inheritance.
+        with mock.patch.dict(os.environ, {"POBR_PATCH_PR_TOKEN": secret}):
+            result = patch_sync_pr.sync_pr(
+                root=self.root, patch=PATCH, out=self.root / ".cache/out-token-iso",
+                dry_run=False, patch_sync_cmd=[sys.executable, str(checked_path)],
+                runner=self._make_runner(releases=self._default_releases(), recorded_envs=recorded_envs),
+                environ=env,
+            )
+        self.assertEqual(result["action"], "created-pr")
+        saw_patch_sync = False
+        saw_read_only_gh = False
+        saw_pr_create = False
+        for cmd, call_env in recorded_envs:
+            self.assertIsNotNone(call_env, f"Subprocess inherited unsanitized os.environ: {cmd}")
+            self.assertNotIn("POBR_PATCH_PR_TOKEN", call_env, f"POBR_PATCH_PR_TOKEN leaked to {cmd}")
+            if cmd[0] == sys.executable and str(checked_path) in cmd:
+                saw_patch_sync = True
+                self.assertEqual(call_env.get("GH_TOKEN"), read_only_gh)
+                self.assertNotIn(secret, call_env.values())
+            elif cmd[0] == "gh" and cmd[1:3] in (["pr", "create"], ["pr", "edit"]):
+                saw_pr_create = True
+                self.assertEqual(call_env.get("GH_TOKEN"), secret)
+            elif cmd[0] == "gh":
+                saw_read_only_gh = True
+                self.assertEqual(call_env.get("GH_TOKEN"), read_only_gh)
+                self.assertNotIn(secret, call_env.values())
+            elif cmd[0] == "git" and "push" not in cmd:
+                self.assertNotIn(secret, call_env.values(), f"Write token leaked to non-push git: {cmd}")
+        self.assertTrue(saw_patch_sync and saw_read_only_gh and saw_pr_create)
+
+        # Verify _git_push_env injects auth ONLY for https://github.com/ remotes and keeps base_env clean.
+        url_envs = []
+        def fake_remote_run(cmd, *, cwd=None, env=None, input_bytes=None):
+            url_envs.append((cmd, env))
+            return subprocess.CompletedProcess(cmd, 0, b"https://github.com/ackness/pobr.git\n", b"")
+
+        base_env = {"PATH": os.environ.get("PATH", ""), "GH_TOKEN": read_only_gh}
+        push_env = patch_sync_pr._git_push_env(fake_remote_run, self.root, "origin", secret, base_env)
+        self.assertEqual(len(url_envs), 1)
+        self.assertEqual(url_envs[0][1], base_env)
+        self.assertNotIn("POBR_PATCH_PR_TOKEN", push_env)
+        expected_basic = base64.b64encode(f"x-access-token:{secret}".encode("utf-8")).decode("ascii")
+        self.assertEqual(push_env["GIT_CONFIG_COUNT"], "1")
+        self.assertEqual(push_env["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader")
+        self.assertEqual(push_env["GIT_CONFIG_VALUE_0"], f"AUTHORIZATION: basic {expected_basic}")
 
     def test_already_up_to_date_short_circuits_when_review_lock_already_matches(self):
         existing = make_lock_doc(PATCH, f"facts/{PATCH}-5", f"locale/{PATCH}-3")

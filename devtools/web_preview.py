@@ -1,7 +1,6 @@
 """Prepare the current checkout for a local Web preview."""
 
 import argparse
-import json
 import os
 import shutil
 import signal

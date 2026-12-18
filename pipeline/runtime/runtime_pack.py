@@ -13,12 +13,21 @@ import tempfile
 import zipfile
 
 from pipeline.runtime import data_bundle as bundle
-from pipeline.imports.data_imports import pinned, regular, require, write
+from pipeline.imports.data_imports import (
+    MAX_EXPANDED_BYTES,
+    MAX_METADATA,
+    pinned,
+    read_zip_member_limited,
+    regular,
+    require,
+    write,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = "pobr-runtime-release/v1"
 BLOCK_SCHEMA = "pobr-runtime-block/v1"
 HEX = re.compile(r"[0-9a-f]{64}")
+RELEASE_MEMBERS = frozenset({"manifest.json", "blocks/core.json", "blocks/rules.json", "blocks/locale.json"})
 SPECIAL = {"overlay/special_mods.json", "generated/special_derived.json",
            "generated/special_vendor.json", "overlay-common/special_mods.json"}
 
@@ -208,28 +217,45 @@ def inspect_release(payloads, expected_id=None):
     return release, files
 
 
-def read_release(source, expected_id=None):
+def read_release(source, expected_id=None, *, max_expanded_bytes=MAX_EXPANDED_BYTES, max_manifest_bytes=MAX_METADATA):
+    require(type(max_expanded_bytes) is int and max_expanded_bytes > 0, "Invalid maximum expanded release size")
+    require(type(max_manifest_bytes) is int and max_manifest_bytes > 0, "Invalid maximum release manifest size")
     source = Path(source).absolute()
     require(all(not p.is_symlink() for p in (source, *source.parents)), "Symlink release path")
     if source.is_dir():
         paths = bundle.json_paths(source)
-        require(set(paths) == {"manifest.json", "blocks/core.json", "blocks/rules.json", "blocks/locale.json"},
-                "Unlisted/missing release file")
+        require(set(paths) == RELEASE_MEMBERS, "Unlisted/missing release file")
         # Reject non-JSON extras as well.
         actual = {p.relative_to(source).as_posix() for p in source.rglob("*") if p.is_file()}
         require(actual == set(paths), "Unlisted release file")
         payloads = {name: bundle.read_file(source, name) for name in paths}
     else:
-        with zipfile.ZipFile(io.BytesIO(regular(source))) as archive:
-            names = archive.namelist()
-            require(len(names) == len(set(names)), "Duplicate archive member")
-            payloads = {}
-            for entry in archive.infolist():
-                bundle.relative_path(entry.filename)
-                require(entry.filename in {"manifest.json", "blocks/core.json", "blocks/rules.json", "blocks/locale.json"}
-                        and not entry.is_dir() and ((entry.external_attr >> 16) & 0o170000) in (0, 0o100000),
-                        "Invalid release archive member")
-                payloads[entry.filename] = archive.read(entry)
+        raw_archive = regular(source)
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_archive)) as archive:
+                entries = archive.infolist()
+                names = [entry.filename for entry in entries]
+                require(len(names) == len(set(names)), "Duplicate archive member")
+                declared_expanded = 0
+                for entry in entries:
+                    bundle.relative_path(entry.filename)
+                    require(entry.filename in RELEASE_MEMBERS
+                            and not entry.is_dir() and ((entry.external_attr >> 16) & 0o170000) in (0, 0o100000),
+                            "Invalid release archive member")
+                    require(entry.file_size >= 0, "Invalid release archive member size")
+                    declared_expanded += entry.file_size
+                require(set(names) == RELEASE_MEMBERS, "Unlisted/missing release file")
+                require(declared_expanded <= max_expanded_bytes,
+                        f"Expanded release archive size exceeds limit ({max_expanded_bytes} bytes)")
+                payloads = {}
+                remaining = max_expanded_bytes
+                for entry in entries:
+                    member_limit = min(remaining, max_manifest_bytes) if entry.filename == "manifest.json" else remaining
+                    raw = read_zip_member_limited(archive, entry, member_limit)
+                    remaining -= len(raw)
+                    payloads[entry.filename] = raw
+        except zipfile.BadZipFile as error:
+            raise ValueError(f"Invalid release ZIP archive: {error}") from error
     release, files = inspect_release(payloads, expected_id)
     return release, files, payloads
 

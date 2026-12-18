@@ -1,6 +1,5 @@
 """Command adapters for the existing Python reports and pobr-parity CLI."""
 
-import argparse
 import os
 from pathlib import Path
 import subprocess

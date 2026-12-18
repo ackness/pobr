@@ -25,7 +25,6 @@ from . import ROOT, diff_data
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from pipeline.imports import data_imports as imports
 from pipeline.imports.data_imports import encoded, regular, require, sha, write
 from pipeline.runtime import data_bundle as bundle
 from pipeline.runtime import runtime_pack

@@ -1,11 +1,15 @@
 """Transport regressions using the real assembler, archive and legacy materializer."""
 
 import copy
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
+import zipfile
 
+from pipeline.imports.test_data_imports import spoof_zip_file_sizes
 from pipeline.runtime import data_bundle as bundle
 from pipeline.runtime import runtime_pack as pack
 class RuntimePackTests(unittest.TestCase):
@@ -203,6 +207,77 @@ class RuntimePackTests(unittest.TestCase):
         alias.symlink_to(self.lock)
         with self.assertRaisesRegex(ValueError, "Symlink"):
             pack.regular(alias)
+
+    def test_bad_zip_archive_raises_value_error(self):
+        self.create()
+        not_a_zip = self.write("not-a-zip.zip", b"not a zip archive")
+        with self.assertRaisesRegex(ValueError, "Invalid release ZIP archive"):
+            pack.read_release(not_a_zip)
+
+        real_zip = (self.output / "runtime-pack.zip").read_bytes()
+        truncated = self.write("truncated.zip", real_zip[:40])
+        with self.assertRaisesRegex(ValueError, "Invalid release ZIP archive"):
+            pack.read_release(truncated)
+
+        # Corrupt a byte in the Central Directory CRC-32 so zipfile raises BadZipFile on stream read.
+        corrupt = bytearray(real_zip)
+        cd = corrupt.find(b"PK\x01\x02")
+        self.assertNotEqual(cd, -1)
+        corrupt[cd + 16] ^= 0xFF
+        bad_crc = self.write("bad-crc.zip", bytes(corrupt))
+        with self.assertRaisesRegex(ValueError, "Invalid ZIP member|Invalid release ZIP archive"):
+            pack.read_release(bad_crc)
+
+    def test_zip_read_release_enforces_member_and_total_size_budgets_before_inspect(self):
+        self.create()
+        zip_path = self.output / "runtime-pack.zip"
+        _, _, payloads = pack.read_release(zip_path)
+        total_bytes = sum(len(raw) for raw in payloads.values())
+        manifest_bytes = len(payloads["manifest.json"])
+        max_member_bytes = max(len(raw) for raw in payloads.values())
+        self.assertLess(max_member_bytes, total_bytes)
+
+        # Exact budgets pass.
+        release, _, _ = pack.read_release(
+            zip_path, max_expanded_bytes=total_bytes, max_manifest_bytes=manifest_bytes,
+        )
+        self.assertTrue(release["release_id"])
+
+        # Tight manifest budget and tight cumulative budget (even above every single member) reject before inspect_release.
+        with mock.patch.object(pack, "inspect_release", wraps=pack.inspect_release) as spy:
+            with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                pack.read_release(zip_path, max_manifest_bytes=manifest_bytes - 1)
+            with self.assertRaisesRegex(ValueError, "Expanded release archive size exceeds limit"):
+                pack.read_release(zip_path, max_expanded_bytes=total_bytes - 1)
+            spy.assert_not_called()
+
+        # Spoofed-file_size ZIP bomb is rejected during bounded streaming read BEFORE inspect_release.
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", b"{}")
+            archive.writestr("blocks/core.json", b"A" * (256 * 1024))
+            archive.writestr("blocks/rules.json", b"{}")
+            archive.writestr("blocks/locale.json", b"{}")
+        spoofed_bomb = self.write(
+            "bomb.zip",
+            spoof_zip_file_sizes(buf.getvalue(), {"blocks/core.json": 16}),
+        )
+        with mock.patch.object(pack, "inspect_release", wraps=pack.inspect_release) as spy:
+            with self.assertRaisesRegex(ValueError, "exceeds size limit|Invalid ZIP member"):
+                pack.read_release(spoofed_bomb, max_expanded_bytes=4096)
+            spy.assert_not_called()
+
+        # Missing required release member in a ZIP archive fails cleanly with ValueError before inspect_release.
+        incomplete_buf = io.BytesIO()
+        with zipfile.ZipFile(incomplete_buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", payloads["manifest.json"])
+            archive.writestr("blocks/core.json", payloads["blocks/core.json"])
+            archive.writestr("blocks/rules.json", payloads["blocks/rules.json"])
+        incomplete = self.write("incomplete.zip", incomplete_buf.getvalue())
+        with mock.patch.object(pack, "inspect_release", wraps=pack.inspect_release) as spy:
+            with self.assertRaisesRegex(ValueError, "Unlisted/missing release file"):
+                pack.read_release(incomplete)
+            spy.assert_not_called()
 
 
 if __name__ == "__main__":
