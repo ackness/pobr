@@ -1,27 +1,24 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { Miniflare } from 'miniflare';
+import { createWorker } from './worker-fixture.mjs';
 
 const code = readFileSync(new URL('./fixtures/build-code.txt', import.meta.url), 'utf8').trim();
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/build-links.json', import.meta.url), 'utf8'));
 const endpoint = 'https://pobr.test/api/import/build-code';
-const options = { modules: true, cf: false, compatibilityDate: '2026-07-30',
-  scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)) };
 const request = url => ({ method: 'POST', headers: { origin: 'https://pobr.test',
   'content-type': 'application/json', cookie: 'private=secret', authorization: 'Bearer private' },
   body: JSON.stringify({ url }) });
 
 test('all supported providers return the recorded code from fixed raw endpoints', async t => {
   const seen = [];
-  const mf = new Miniflare({ ...options, outboundService: async request => {
+  const mf = createWorker(async request => {
     seen.push(request.url);
     assert.equal(request.method, 'GET');
     assert.equal(request.headers.get('cookie'), null);
     assert.equal(request.headers.get('authorization'), null);
     return new Response(`\n${code}\n`);
-  } });
+  });
   t.after(() => mf.dispose());
   for (const fixture of fixtures) {
     const response = await mf.dispatchFetch(endpoint, request(`${fixture.url}?tracking=ignored#fragment`));
@@ -34,7 +31,7 @@ test('all supported providers return the recorded code from fixed raw endpoints'
 
 test('invalid hosts, paths, origins, methods and oversized requests never reach upstream', async t => {
   let calls = 0;
-  const mf = new Miniflare({ ...options, outboundService: async () => { calls++; return new Response(code); } });
+  const mf = createWorker(async () => { calls++; return new Response(code); });
   t.after(() => mf.dispose());
   for (const [url, error] of [
     ['https://pobb.in.evil/id', 'unsupported_host'], ['https://127.0.0.1/id', 'unsupported_host'],
@@ -54,7 +51,7 @@ test('invalid hosts, paths, origins, methods and oversized requests never reach 
 
 test('upstream failures, redirects, invalid content and size limits are bounded errors', async t => {
   let responseFactory, calls = 0;
-  const mf = new Miniflare({ ...options, outboundService: async () => { calls++; return responseFactory(); } });
+  const mf = createWorker(async () => { calls++; return responseFactory(); });
   t.after(() => mf.dispose());
   for (const [factory, status, error] of [
     [() => new Response('missing', { status: 404 }), 404, 'not_found'],
