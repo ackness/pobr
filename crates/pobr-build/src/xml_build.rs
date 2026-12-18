@@ -511,13 +511,8 @@ fn parse_config_document(
                     inputs.placeholders.insert(name, value);
                 }
             }
-            Ok(Event::Eof) => break,
-            Err(e) => {
-                // Error mid-scan: stop scanning (permissive semantics that keep what's
-                // already been collected), but emit a diagnostic rather than staying
-                // silent — otherwise `<Input>`s further down being silently dropped
-                // would cause miscalculation with no signal at all.
-                eprintln!("[POBR_WARN] parse_config_inputs: XML scan halted on error: {e}");
+            Ok(Event::Eof) | Err(_) => {
+                // Permissive scan: stop on malformed XML while keeping already collected inputs.
                 break;
             }
             _ => {}
@@ -2157,10 +2152,10 @@ fn parse_socket_groups(
                             let level = match attr_value(&e, b"corruptLevel")
                                 .and_then(|v| v.parse::<i64>().ok())
                             {
-                                Some(corrupt_level) if corrupt_level != 0 => {
-                                    u32::try_from((i64::from(own_level) + corrupt_level).max(1))
-                                        .unwrap_or(own_level)
-                                }
+                                Some(corrupt_level) if corrupt_level != 0 => u32::try_from(
+                                    i64::from(own_level).saturating_add(corrupt_level).max(1),
+                                )
+                                .unwrap_or(own_level),
                                 _ => own_level,
                             };
                             let quality = attr_value(&e, b"quality")
@@ -3415,5 +3410,23 @@ Implicits: 0
             build.config.raw_inputs.values.get("conditionMoving"),
             Some(&ConfigInputValue::Bool(true))
         );
+    }
+
+    #[test]
+    fn extreme_corrupt_level_saturates_without_overflow_panic() {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="70" className="Witch"/><Skills>
+  <Skill enabled="true">
+    <Gem skillId="FireballPlayer" level="20" corruptLevel="{}" enabled="true"/>
+    <Gem skillId="SparkPlayer" level="20" corruptLevel="{}" enabled="true"/>
+  </Skill>
+</Skills></PathOfBuilding2>"#,
+            i64::MAX,
+            i64::MIN,
+        );
+        let build = parse_build(&xml).expect("parse");
+        let gems = &build.socket_groups[0].gem_skills;
+        assert_eq!(gems[0].gem_level, 20);
+        assert_eq!(gems[1].gem_level, 1);
     }
 }

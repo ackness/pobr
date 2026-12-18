@@ -19,7 +19,7 @@ pub(crate) fn scale_item_bonuses(
     scale: f64,
     rules: &pobr_calc::HighPrecisionRules,
 ) {
-    if scale == 1.0 {
+    if !scale.is_finite() || scale == 1.0 {
         return;
     }
     for modifier in modifiers {
@@ -72,9 +72,17 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     let (build, data) = (scope.build, scope.data);
     let mut scales: Vec<(EquipmentSlot, f64)> = Vec::new();
     let mut add = |slots: &[EquipmentSlot], inc: f64| {
+        if !inc.is_finite() {
+            return;
+        }
         for s in slots {
             match scales.iter_mut().find(|(slot, _)| slot == s) {
-                Some((_, v)) => *v += inc,
+                Some((_, v)) => {
+                    let next = *v + inc;
+                    if next.is_finite() {
+                        *v = next;
+                    }
+                }
                 None => scales.push((*s, inc)),
             }
         }
@@ -143,7 +151,7 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
         if modifier.mod_type != ModType::Inc {
             continue;
         }
-        let Some(value) = modifier.value.as_number() else {
+        let Some(value) = modifier.value.as_number().filter(|v| v.is_finite()) else {
             continue;
         };
         let slot = match modifier.name.as_str() {
@@ -177,6 +185,9 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
             jewel_effect.increase_for(jewel)
         });
         let scale = 1.0 + inc.unwrap_or(0.0) / 100.0;
+        if !scale.is_finite() {
+            continue;
+        }
         for text in jewel
             .implicit_texts
             .iter()
@@ -187,9 +198,13 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
             let text = clean_grant_text(text);
             if scale != 1.0 {
                 if let Some((number, rest)) = text.split_once('%')
-                    && let Ok(value) = number.parse::<f64>()
+                    && let Ok(value) = number.trim().parse::<f64>()
+                    && value.is_finite()
                 {
-                    texts.push(format!("{}%{rest}", scale_trunc_2dp(value, scale)));
+                    let scaled = scale_trunc_2dp(value, scale);
+                    if scaled.is_finite() {
+                        texts.push(format!("{scaled}%{rest}"));
+                    }
                 }
             } else {
                 texts.push(text);
@@ -210,7 +225,13 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
         let Ok(num) = t[..idx].trim().parse::<f64>() else {
             continue;
         };
-        let num = num * sign;
+        if !num.is_finite() {
+            continue;
+        }
+        let delta = (num * sign) / 100.0;
+        if !delta.is_finite() {
+            continue;
+        }
         let target = t[idx + needle.len()..].trim();
         // Vendor ModParser.lua:4866-4880's ring/amulet variants + :4866's quiver
         // variant (`EffectOfBonusesFromQuiver`, consumed at CalcSetup.lua:1366-1373's
@@ -219,12 +240,12 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
         // Focus item special case). Numeric values, including nested actor
         // bonuses, are scaled once at item ingestion; flags remain unchanged.
         match target {
-            "equipped rings and amulets" => add(&[Ring1, Ring2, Ring3, Amulet], num / 100.0),
-            "equipped rings" => add(&[Ring1, Ring2, Ring3], num / 100.0),
-            "left equipped ring" => add(&[Ring1], num / 100.0),
-            "right equipped ring" => add(&[Ring2], num / 100.0),
-            "equipped quiver" if weapon2_is_quiver => add(&[Weapon2], num / 100.0),
-            "equipped focus" if weapon2_is_focus => add(&[Weapon2], num / 100.0),
+            "equipped rings and amulets" => add(&[Ring1, Ring2, Ring3, Amulet], delta),
+            "equipped rings" => add(&[Ring1, Ring2, Ring3], delta),
+            "left equipped ring" => add(&[Ring1], delta),
+            "right equipped ring" => add(&[Ring2], delta),
+            "equipped quiver" if weapon2_is_quiver => add(&[Weapon2], delta),
+            "equipped focus" if weapon2_is_focus => add(&[Weapon2], delta),
             _ => {}
         }
     }
@@ -434,5 +455,68 @@ mod tests {
             .map(|(_, v)| *v)
             .unwrap_or(0.0);
         assert!((focus_scale - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn slot_bonus_effect_scales_drops_non_finite_parsed_and_scaled_bonuses() {
+        let mut data = BuildData::empty();
+        data.base_items.insert(
+            "Broadhead Quiver".into(),
+            test_base("Broadhead Quiver", "Quiver"),
+        );
+        let mut corrupted_magic_jewel = test_item(
+            "Emerald",
+            &[
+                "NaN% increased bonuses gained from Equipped Quiver",
+                "inf% increased bonuses gained from Equipped Quiver",
+                "1e308% increased bonuses gained from Equipped Quiver",
+                "20% increased bonuses gained from Equipped Quiver",
+            ],
+        );
+        corrupted_magic_jewel.rarity = ItemRarity::Magic;
+        corrupted_magic_jewel.corrupted = true;
+        let mut adorned = test_item(
+            "Diamond",
+            &[
+                "100% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels",
+            ],
+        );
+        adorned.rarity = ItemRarity::Unique;
+        let mut build = Build::new()
+            .set_item(EquipmentSlot::Weapon2, test_item("Broadhead Quiver", &[]))
+            .set_item(
+                EquipmentSlot::Belt,
+                test_item(
+                    "Rawhide Belt",
+                    &[
+                        "NaN% increased bonuses gained from Equipped Rings",
+                        "inf% reduced bonuses gained from Equipped Amulet",
+                        "25% increased bonuses gained from Equipped Rings",
+                    ],
+                ),
+            );
+        build
+            .jewels
+            .push((crate::build::JewelSocket::Tree, corrupted_magic_jewel));
+        build
+            .jewels
+            .push((crate::build::JewelSocket::Tree, adorned));
+        let memo = SelectionMemo::new(&data);
+        let scales = memo.scoped_to(&build).slot_bonus_scales();
+        assert!(
+            scales.iter().all(|(_, v)| v.is_finite()),
+            "all scales must be finite: {scales:?}"
+        );
+        let scale_of = |slot: EquipmentSlot| {
+            scales
+                .iter()
+                .find(|(s, _)| *s == slot)
+                .map(|(_, v)| *v)
+                .unwrap_or(0.0)
+        };
+        assert!((scale_of(EquipmentSlot::Ring1) - 0.25).abs() < 1e-12);
+        assert_eq!(scale_of(EquipmentSlot::Amulet), 0.0);
+        // 20% quiver bonus scaled by 2.0x Adorned -> 40%; NaN/inf/1e308 dropped.
+        assert!((scale_of(EquipmentSlot::Weapon2) - 0.40).abs() < 1e-12);
     }
 }

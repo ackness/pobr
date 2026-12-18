@@ -263,7 +263,7 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
             })
             .collect();
         let centers: Vec<_> = if !from_keystones.is_empty() {
-            nodes
+            let mut centers: Vec<_> = nodes
                 .values()
                 .filter(|node| {
                     node.kind == PassiveNodeKind::Keystone
@@ -273,7 +273,9 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
                                 .any(|name| n.eq_ignore_ascii_case(name))
                         })
                 })
-                .collect()
+                .collect();
+            centers.sort_by_key(|node| node.skill);
+            centers
         } else {
             nodes.get(&jewel.socket_node).into_iter().collect()
         };
@@ -491,4 +493,66 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
     result.handled_modifiers.sort();
     result.handled_modifiers.dedup();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::{JewelSocket, RadiusJewel};
+    use pobr_data::catalog::jewel_radii::JewelRadiusBandDef;
+    use pobr_data::item::ItemRarity;
+
+    #[test]
+    fn keystone_radius_centers_are_processed_in_deterministic_skill_order() {
+        let mut data = BuildData::empty();
+        data.passive_jewels
+            .class_starts
+            .insert("witch".into(), "start_witch".into());
+        data.passive_jewels.ring_sizes.insert("small".into(), 1);
+        data.jewel_radii.distance_multiplier = 1.0;
+        data.jewel_radii.tree_versions.insert(
+            "1_0".into(),
+            vec![JewelRadiusBandDef {
+                label: "Small".into(),
+                inner: 0,
+                outer: 100,
+                colour: String::new(),
+            }],
+        );
+        let keystone = |skill: u32, x: f64| -> PassiveNodeDef {
+            serde_json::from_value(serde_json::json!({
+                "skill": skill,
+                "id": format!("ks_{skill}"),
+                "name": "Shared Keystone",
+                "kind": "keystone",
+                "x": x,
+                "y": 0.0,
+            }))
+            .unwrap()
+        };
+        data.passive_nodes.insert(300, keystone(300, 0.0));
+        data.passive_nodes.insert(100, keystone(100, 500.0));
+        data.passive_nodes.insert(200, keystone(200, 1000.0));
+
+        let mut build = Build::new();
+        build.tree_version = Some("1_0".into());
+        build.radius_jewels.push(RadiusJewel {
+            socket_node: 1,
+            radius_label: Some("Small".into()),
+            grant_lines: vec![],
+            notable_effect_inc: 0,
+            small_effect_inc: 0,
+            tree_texts: vec![
+                "Passives in Radius of Shared Keystone can be Allocated without being connected to your tree".into(),
+            ],
+            timeless_choices: BTreeMap::new(),
+            rarity: ItemRarity::Unique,
+            corrupted: false,
+            socket: JewelSocket::Node(1),
+        });
+
+        let state = passive_jewel_state(&build, &data);
+        let center_skills: Vec<u32> = state.rings.iter().map(|r| r.center).collect();
+        assert_eq!(center_skills, vec![100, 200, 300]);
+    }
 }

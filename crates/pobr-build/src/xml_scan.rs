@@ -13,6 +13,8 @@ use std::ops::Range;
 pub(crate) struct AttrSpan {
     pub name: String,
     pub value: String,
+    /// Delimiter byte (`b'"'` or `b'\''`) surrounding `value`.
+    pub quote: u8,
     /// Byte range covering leading whitespace + `name="value"` inside the open tag.
     pub span_with_ws: Range<usize>,
     /// Byte range covering the raw attribute value inside its quotes.
@@ -35,22 +37,120 @@ pub(crate) fn start_tag_end(xml: &str) -> Option<usize> {
     None
 }
 
-/// Finds the byte offset of the first `<tag` start/empty tag at or after `from`,
-/// ensuring `<tag` is followed by whitespace, `>`, or `/` (so `<Spec` never
-/// matches `<SpecFoo`).
-pub(crate) fn find_start_tag_from(xml: &str, tag: &str, from: usize) -> Option<usize> {
-    let tag = tag.strip_prefix('<').unwrap_or(tag);
-    let open = format!("<{tag}");
-    let mut cursor = from;
-    while let Some(rel) = xml[cursor..].find(&open) {
-        let start = cursor + rel;
-        let after = &xml[start + open.len()..];
-        if after.starts_with([' ', '\t', '\r', '\n', '>', '/']) {
-            return Some(start);
+/// If `xml[pos..]` starts an XML comment (`<!--...-->`), CDATA section
+/// (`<![CDATA[...]]>`), or processing instruction (`<?...?>`), returns
+/// `Some(Some(next_pos))` when properly closed or `Some(None)` when unclosed
+/// (extending to EOF). Returns `None` for any other `<` construct.
+fn skip_non_tag_markup(xml: &str, pos: usize) -> Option<Option<usize>> {
+    let rest = &xml[pos..];
+    for (open, close) in [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")] {
+        if let Some(after) = rest.strip_prefix(open) {
+            return Some(
+                after
+                    .find(close)
+                    .map(|rel| pos + open.len() + rel + close.len()),
+            );
         }
-        cursor = start + open.len();
     }
     None
+}
+
+/// Advances past a non-matching tag at `pos` (including its quoted attributes)
+/// so tag-like text inside attributes cannot produce false matches.
+fn advance_past_tag(xml: &str, pos: usize) -> usize {
+    let looks_like_tag = xml.as_bytes().get(pos + 1).is_some_and(|&b| {
+        b == b'/' || b == b'!' || b.is_ascii_alphabetic() || b == b'_' || b == b':' || b >= 0x80
+    });
+    if looks_like_tag && let Some(rel_end) = start_tag_end(&xml[pos..]) {
+        pos + rel_end + 1
+    } else {
+        pos + 1
+    }
+}
+
+/// Finds the byte offset of the first `<tag` start/empty tag at or after `from`,
+/// ensuring `<tag` is followed by whitespace, `>`, or `/` (so `<Spec` never
+/// matches `<SpecFoo`), and skipping XML comments, CDATA sections, processing
+/// instructions, and quoted attributes of other tags.
+pub(crate) fn find_start_tag_from(xml: &str, tag: &str, from: usize) -> Option<usize> {
+    let tag = tag.strip_prefix('<').unwrap_or(tag);
+    let mut cursor = from;
+    while cursor < xml.len() {
+        let rel = xml.get(cursor..)?.find('<')?;
+        let pos = cursor + rel;
+        if let Some(after) = skip_non_tag_markup(xml, pos) {
+            cursor = after?;
+            continue;
+        }
+        if let Some(after_tag) = xml[pos + 1..].strip_prefix(tag)
+            && after_tag.starts_with([' ', '\t', '\r', '\n', '>', '/'])
+        {
+            return Some(pos);
+        }
+        cursor = advance_past_tag(xml, pos);
+    }
+    None
+}
+
+/// Finds the byte range of the first `</tag>` end tag (allowing optional ASCII
+/// whitespace before `>`) at or after `from`, skipping XML comments, CDATA
+/// sections, processing instructions, and quoted attributes of other tags.
+pub(crate) fn find_end_tag_from(xml: &str, tag: &str, from: usize) -> Option<Range<usize>> {
+    let tag = tag.strip_prefix("</").unwrap_or(tag);
+    let mut cursor = from;
+    while cursor < xml.len() {
+        let rel = xml.get(cursor..)?.find('<')?;
+        let pos = cursor + rel;
+        if let Some(after) = skip_non_tag_markup(xml, pos) {
+            cursor = after?;
+            continue;
+        }
+        if let Some(after_close) = xml[pos + 1..].strip_prefix('/')
+            && let Some(after_tag) = after_close.strip_prefix(tag)
+        {
+            let ws = after_tag
+                .bytes()
+                .take_while(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                .count();
+            if after_tag.as_bytes().get(ws) == Some(&b'>') {
+                let end = pos + 2 + tag.len() + ws + 1;
+                return Some(pos..end);
+            }
+        }
+        cursor = advance_past_tag(xml, pos);
+    }
+    None
+}
+
+/// Finds the byte offset of the last end tag whose name starts with `prefix`
+/// (e.g. `</PathOfBuilding` matching `</PathOfBuilding>` or `</PathOfBuilding2>`),
+/// skipping XML comments, CDATA sections, processing instructions, and quoted
+/// attributes of other tags.
+pub(crate) fn find_last_end_tag_with_prefix(xml: &str, prefix: &str) -> Option<usize> {
+    let prefix = prefix.strip_prefix("</").unwrap_or(prefix);
+    let mut cursor = 0;
+    let mut last = None;
+    while cursor < xml.len() {
+        let Some(rel) = xml.get(cursor..).and_then(|s| s.find('<')) else {
+            break;
+        };
+        let pos = cursor + rel;
+        if let Some(after) = skip_non_tag_markup(xml, pos) {
+            let Some(next) = after else { break };
+            cursor = next;
+            continue;
+        }
+        if let Some(after_close) = xml[pos + 1..].strip_prefix('/')
+            && after_close.starts_with(prefix)
+            && let Some(rel_end) = start_tag_end(&xml[pos..])
+        {
+            last = Some(pos);
+            cursor = pos + rel_end + 1;
+            continue;
+        }
+        cursor = advance_past_tag(xml, pos);
+    }
+    last
 }
 
 /// Parses every attribute in `open_tag` (the slice `&element[..tag_end]`,
@@ -120,6 +220,7 @@ pub(crate) fn parse_tag_attrs(open_tag: &str) -> Vec<AttrSpan> {
         out.push(AttrSpan {
             name: open_tag[name_start..name_end].to_owned(),
             value: open_tag[val_start..val_end].to_owned(),
+            quote,
             span_with_ws: ws_start..i,
             value_span: val_start..val_end,
         });
@@ -160,12 +261,18 @@ pub(crate) fn set_attr_in_element(
         .into_iter()
         .find(|attr| attr.name == name)
     {
+        let safe = if attr.quote == b'\'' {
+            value.replace('\'', "&apos;")
+        } else {
+            value.replace('"', "&quot;")
+        };
         return format!(
-            "{}{value}{}",
+            "{}{safe}{}",
             &element[..attr.value_span.start],
             &element[attr.value_span.end..]
         );
     }
+    let safe = value.replace('"', "&quot;");
     let tag = tag.strip_prefix('<').unwrap_or(tag);
     let insert_at = if insert_first {
         let after_name = 1 + tag.len();
@@ -178,7 +285,7 @@ pub(crate) fn set_attr_in_element(
         open.trim_end().strip_suffix('/').map_or(end, str::len)
     };
     format!(
-        "{} {name}=\"{value}\"{}",
+        "{} {name}=\"{safe}\"{}",
         &element[..insert_at],
         &element[insert_at..]
     )

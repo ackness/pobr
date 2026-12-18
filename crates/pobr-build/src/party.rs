@@ -473,6 +473,9 @@ fn parse_modifier(
                 };
                 if let ModValue::Number(v) = &mut modifier.value {
                     *v *= power;
+                    if !v.is_finite() {
+                        return None;
+                    }
                 }
             }
             continue;
@@ -497,7 +500,7 @@ fn parse_modifier(
                 Some(StatMapValue::Number(v)) => *v,
                 _ => 1.0,
             };
-            if div <= 0.0 {
+            if div <= 0.0 || !div.is_finite() {
                 return None;
             }
             let factor = if matches!(map.get("type"), Some(StatMapValue::Text(t)) if t == "PercentStat")
@@ -510,8 +513,14 @@ fn parse_modifier(
                 Some(StatMapValue::Number(limit)) => factor.min(*limit),
                 _ => factor,
             };
+            if !factor.is_finite() {
+                return None;
+            }
             if let ModValue::Number(v) = &mut modifier.value {
                 *v *= factor;
+                if !v.is_finite() {
+                    return None;
+                }
             }
             continue;
         }
@@ -788,5 +797,42 @@ mod tests {
             "modifier with non-finite tag number must be rejected while valid mod stays: {:?}",
             curse.spec.mods
         );
+    }
+
+    #[test]
+    fn rejects_overflowed_scaled_party_modifiers() {
+        let mut blocks = BTreeMap::new();
+        blocks.insert(
+            "PartyMemberStats".to_string(),
+            "Life=1e308\nStrength=1e200".to_string(),
+        );
+        blocks.insert(
+            "Aura".to_string(),
+            concat!(
+                "OverflowAura\n100\n",
+                // `*v *= power` overflows to Infinity
+                "1e308|Ally|Life|BASE|-|-|type=GlobalEffect/div=1/warcryPowerBonus=1e10\n",
+                // `amount / div` overflows to Infinity
+                "1|Ally|Life|BASE|-|-|type=PerStat/actor=parent/stat=Life/div=1e-300\n",
+                // `*v *= factor` overflows to Infinity
+                "1e200|Ally|Life|BASE|-|-|type=PerStat/actor=parent/stat=Strength/div=1\n",
+                // Valid finite scaled mod survives
+                "5|Ally|Mana|BASE|-|-|type=GlobalEffect/div=1/warcryPowerBonus=2",
+            )
+            .to_string(),
+        );
+        let member = PartyMember {
+            id: "m2".to_string(),
+            name: "Ally".to_string(),
+            enabled: true,
+            blocks,
+            warnings: Vec::new(),
+        };
+        let table = &crate::synthetic_build_data().skill_type_table;
+        let effects = member_effects(&member, 0, table);
+        assert_eq!(effects.buffs.len(), 1);
+        let mods = &effects.buffs[0].spec.mods;
+        assert_eq!(mods.len(), 1, "overflowed mods must be dropped: {mods:?}");
+        assert_eq!(mods[0].value.as_number(), Some(10.0));
     }
 }

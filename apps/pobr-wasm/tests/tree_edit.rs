@@ -97,3 +97,20 @@ fn budget_and_bad_materialized_set_are_rejected() {
         .is_err()
     );
 }
+
+#[test]
+fn extreme_character_level_saturates_points_max_without_overflow() {
+    let node = setup();
+    let mut req = request();
+    req["character"]["level"] = json!(u32::MAX);
+    let result: Value = serde_json::from_str(
+        &pobr_wasm::preview_tree_edit_json(
+            &json!({"request":req,"node":node,"mode":2,"action":"allocate","quest_points":24})
+                .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(result["valid"], true, "{result}");
+    assert_eq!(result["current_points"]["points_max"], json!(u32::MAX));
+}

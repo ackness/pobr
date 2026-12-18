@@ -344,6 +344,11 @@ impl BuildSession {
                 allocated_nodes,
                 attribute_choices,
             } => {
+                // `alternate` and `third` mirror `CalculateBuildRequest`'s positional
+                // `alternate_items`/`third_items` slots (`active.others()[0]` and `[1]`):
+                // omitting either field means that JSON field stayed unchanged, so
+                // re-keying `prev_alt`/`prev_third` onto `new_set.others()` keeps
+                // `EditSession` identical to one-shot `calculate_build(&request)`.
                 let old_set = self.build.weapon_set;
                 let [old_alt, old_third] = old_set.others();
                 let prev_alt = self
@@ -752,6 +757,73 @@ mod tests {
                     .map(|(slot, _)| slot.as_str())
                     .collect();
                 assert_eq!(inactive, ["Flask 1"]);
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn weapon_swap_rekeys_omitted_positional_slots_onto_new_others() {
+        let weapon = |life: u32| {
+            pobr_rules::ingest::item_text::parse_pob_xml_item(&format!(
+                "Rarity: RARE\nBow {life}\nCrude Bow\nImplicits: 0\n+{life} to maximum Life"
+            ))
+            .unwrap()
+        };
+        let bow1 = weapon(10);
+        let bow2 = weapon(20);
+        let bow3 = weapon(30);
+        let mod_text = |item: Option<&Item>| item.map(|it| it.modifier_texts.clone());
+
+        let mut session = session([]);
+        session.build.weapon_set = WeaponSet::First;
+        session
+            .build
+            .items
+            .insert(EquipmentSlot::Weapon1, bow1.clone());
+        session
+            .build
+            .set_inactive_weapon(WeaponSet::Second, EquipmentSlot::Weapon1, bow2.clone());
+        session
+            .build
+            .set_inactive_weapon(WeaponSet::Third, EquipmentSlot::Weapon1, bow3.clone());
+        session.weapon_swap = Some((WeaponSet::First, [vec![], vec![], vec![]]));
+
+        // Switching 1 -> 2 with `alternate` and `third` omitted re-keys the positional
+        // `alternate_items` (`bow2`) from Second to First and keeps `third_items` (`bow3`)
+        // on Third, matching `CalculateBuildRequest::weapon_swap`.
+        let to_second = BuildPatch::Equipment {
+            active: None,
+            alternate: None,
+            third: None,
+            weapon_set: Some(WeaponSet::Second),
+            exclusive_nodes: None,
+            third_exclusive_nodes: None,
+            allocated_nodes: None,
+            attribute_choices: None,
+        };
+        session
+            .apply_patch(to_second, str::to_owned, |build| {
+                assert_eq!(build.weapon_set, WeaponSet::Second);
+                assert!(!build.inactive_weapons.contains_key(&WeaponSet::Second));
+                assert_eq!(
+                    mod_text(
+                        build
+                            .inactive_weapons
+                            .get(&WeaponSet::First)
+                            .and_then(|m| m.get(&EquipmentSlot::Weapon1)),
+                    ),
+                    Some(bow2.modifier_texts.clone())
+                );
+                assert_eq!(
+                    mod_text(
+                        build
+                            .inactive_weapons
+                            .get(&WeaponSet::Third)
+                            .and_then(|m| m.get(&EquipmentSlot::Weapon1)),
+                    ),
+                    Some(bow3.modifier_texts.clone())
+                );
                 Ok::<_, ()>(())
             })
             .unwrap();

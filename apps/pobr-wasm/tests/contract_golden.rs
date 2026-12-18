@@ -3914,9 +3914,10 @@ fn response_cache_hits_on_repeat_request() {
     );
 }
 
-/// Switching the inspected skill reuses cached work: per-skill metrics ignore the
-/// selection entirely, and the panel calculation ignores other groups' ordinals
-/// while still separating results by the selected skill.
+/// Switching the inspected skill reuses cached work: both per-skill metrics and
+/// panel calculations ignore non-main groups' ordinals while separating results
+/// by the selected primary skill (which drives primary-skill snapshot configs
+/// such as `conditionSkillIsBoosted`).
 #[test]
 fn response_cache_ignores_irrelevant_skill_selection() {
     ensure_data();
@@ -3936,13 +3937,17 @@ fn response_cache_ignores_irrelevant_skill_selection() {
     };
     let hits = pobr_wasm::state::response_cache_hits;
 
-    let metrics = pobr_wasm::skill_metrics_json(&request(0, 1)).expect("metrics");
+    let metrics = pobr_wasm::skill_metrics_json(&request(1, 1)).expect("metrics");
     let before = hits();
     assert_eq!(
-        pobr_wasm::skill_metrics_json(&request(1, 2)).expect("metrics after switching"),
+        pobr_wasm::skill_metrics_json(&request(1, 2)).expect("metrics with other group's ordinal"),
         metrics
     );
-    assert_eq!(hits(), before + 1, "selection must not recompute metrics");
+    assert_eq!(
+        hits(),
+        before + 1,
+        "another group's ordinal must not recompute metrics"
+    );
 
     let skill_id =
         |json: &str| serde_json::from_str::<Value>(json).unwrap()["main_skill"]["skill_id"].clone();
@@ -3963,6 +3968,80 @@ fn response_cache_ignores_irrelevant_skill_selection() {
     );
     assert_eq!(skill_id(&fireball), "FireballPlayer");
     assert_eq!(skill_id(&spark), "SparkPlayer");
+}
+
+#[test]
+fn skill_metrics_and_full_dps_cache_respect_main_selection_when_boosted() {
+    ensure_data();
+    let request = |main: usize| {
+        serde_json::json!({
+            "character": { "class_name": "Sorceress", "level": 71 },
+            "main_socket_group": main,
+            "full_dps": true,
+            "breakdowns": [],
+            "config_inputs": { "conditionSkillIsBoosted": true },
+            "extra_modifiers": ["Boosted Skills deal 100% increased Damage"],
+            "socket_groups": [
+                {
+                    "enabled": true,
+                    "include_in_full_dps": true,
+                    "gems": [{ "skill_id": "FireballPlayer", "level": 17 }]
+                },
+                {
+                    "enabled": true,
+                    "include_in_full_dps": true,
+                    "gems": [{ "skill_id": "SparkPlayer", "level": 17 }]
+                }
+            ]
+        })
+        .to_string()
+    };
+
+    let skill_dps = |metrics_json: &str, group: usize| -> f64 {
+        let v: Value = serde_json::from_str(metrics_json).unwrap();
+        v["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["group_index"] == group)
+            .unwrap()["metrics"]["hit_dps"]
+            .as_f64()
+            .unwrap()
+    };
+
+    let metrics_0 = pobr_wasm::skill_metrics_json(&request(0)).expect("metrics main=0");
+    let metrics_1 = pobr_wasm::skill_metrics_json(&request(1)).expect("metrics main=1");
+    assert!(
+        skill_dps(&metrics_0, 0) > skill_dps(&metrics_1, 0),
+        "Fireball must lose Boosted bonus when main_socket_group switches from 0 to 1"
+    );
+    assert!(
+        skill_dps(&metrics_1, 1) > skill_dps(&metrics_0, 1),
+        "Spark must gain Boosted bonus when main_socket_group switches from 0 to 1"
+    );
+
+    let full_row_dps = |calc_json: &str, skill_id: &str| -> f64 {
+        let v: Value = serde_json::from_str(calc_json).unwrap();
+        v["full_dps"]["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["skill_id"] == skill_id)
+            .unwrap()["dps"]
+            .as_f64()
+            .unwrap()
+    };
+
+    let calc_0 = pobr_wasm::calculate_build_json(&request(0)).expect("calc main=0");
+    let calc_1 = pobr_wasm::calculate_build_json(&request(1)).expect("calc main=1");
+    assert!(
+        full_row_dps(&calc_0, "FireballPlayer") > full_row_dps(&calc_1, "FireballPlayer"),
+        "Full DPS Fireball row must not return stale Boosted cache when main_socket_group changes"
+    );
+    assert!(
+        full_row_dps(&calc_1, "SparkPlayer") > full_row_dps(&calc_0, "SparkPlayer"),
+        "Full DPS Spark row must gain Boosted bonus when main_socket_group changes"
+    );
 }
 
 /// A real single-set build: exactly one fully-exempt Default loadout, marked as currently selected.
@@ -5128,27 +5207,53 @@ fn full_dps_unmasks_included_alternate_set_without_changing_the_main_panel() {
 }
 
 #[test]
-fn full_dps_cache_survives_switching_the_inspected_effect() {
+fn full_dps_cache_survives_irrelevant_selection_and_detail_changes() {
     ensure_data();
     let mut request = serde_json::json!({
         "character": { "level": 90, "class_name": "Witch" }, "full_dps": true,
-        "main_socket_group": 0,
-        "socket_groups": [{ "enabled": true, "include_in_full_dps": true, "main_active_skill": 1,
-            "gems": [{ "skill_id": "SparkPlayer", "level": 20 }, { "skill_id": "FrostboltPlayer", "level": 20 }] }]
+        "main_socket_group": 1,
+        "breakdowns": [],
+        "socket_groups": [
+            { "enabled": true, "include_in_full_dps": true, "main_active_skill": 1,
+              "gems": [{ "skill_id": "SparkPlayer", "level": 20 }, { "skill_id": "FrostboltPlayer", "level": 20 }] },
+            { "enabled": true, "include_in_full_dps": true, "main_active_skill": 1,
+              "gems": [{ "skill_id": "FireballPlayer", "level": 20 }] }
+        ]
     });
     let first: Value =
         serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
             .unwrap();
     let hits = pobr_wasm::state::response_cache_hits();
+    // Changing an unselected group's `main_active_skill` must reuse the cached response.
     request["socket_groups"][0]["main_active_skill"] = 2.into();
     let second: Value =
         serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
             .unwrap();
     assert!(pobr_wasm::state::response_cache_hits() > hits);
     assert_eq!(first["full_dps"], second["full_dps"]);
+    assert_eq!(first["main_skill"], second["main_skill"]);
+
+    // Switching the primary group's own `main_active_skill` updates `main_skill`
+    // and separates the Full DPS key (primary-effect inputs depend on it).
+    request["main_socket_group"] = 0.into();
+    request["socket_groups"][0]["main_active_skill"] = 1.into();
+    let third: Value =
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
+            .unwrap();
+    let hits_before_primary_ordinal = pobr_wasm::state::response_cache_hits();
+    request["socket_groups"][0]["main_active_skill"] = 2.into();
+    let fourth: Value =
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
+            .unwrap();
+    assert_eq!(
+        pobr_wasm::state::response_cache_hits(),
+        hits_before_primary_ordinal,
+        "changing the primary group's main_active_skill must not hit a stale Full DPS entry"
+    );
+    assert_eq!(third["full_dps"], fourth["full_dps"]);
     assert_ne!(
-        first["main_skill"]["skill_id"],
-        second["main_skill"]["skill_id"]
+        third["main_skill"]["skill_id"],
+        fourth["main_skill"]["skill_id"]
     );
 }
 

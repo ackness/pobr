@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::party::{Party, party_xml};
-use crate::xml_merge::escape_xml_attr as esc_attr;
 
 /// A noise-reducing wrapper around `write!` / `writeln!` into a `String`.
 ///
@@ -117,6 +116,16 @@ pub(crate) fn weapon_slot_suffix(set: u8) -> &'static str {
     }
 }
 
+/// Escapes a double-quoted XML attribute value (`&`, `<`, `>`, `"`).
+/// `write_build_xml` emits only double-quoted attributes, so `'` stays unescaped
+/// to keep PoB2 XML export bytes stable.
+fn esc_attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 /// Escapes an XML text node.
 fn esc_text(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -158,7 +167,7 @@ pub(crate) fn write_build_xml_with_spec_identity(
         );
     }
     if let Some(main) = input.main_socket_group {
-        w!(w, r#" mainSocketGroup="{}""#, main + 1);
+        w!(w, r#" mainSocketGroup="{}""#, main.saturating_add(1));
     }
     if let Some(beast) = input.beast_companion.filter(|id| !id.trim().is_empty()) {
         wln!(w, ">");
@@ -296,7 +305,9 @@ pub(crate) fn write_build_xml_with_spec_identity(
     wln!(
         w,
         r#"    <SkillSet id="1" mainSocketGroup="{}">"#,
-        input.main_socket_group.map_or_default(|main| main + 1)
+        input
+            .main_socket_group
+            .map_or_default(|main| main.saturating_add(1))
     );
     for group in &input.socket_groups {
         let allowed = |set: u8| {
@@ -510,5 +521,36 @@ mod tests {
             ),
             "{merged}"
         );
+    }
+
+    #[test]
+    fn write_build_xml_saturates_usize_max_main_socket_group() {
+        let empty_sets = [Vec::new(), Vec::new(), Vec::new()];
+        let empty_attrs = BTreeMap::new();
+        let empty_runes = BTreeMap::new();
+        let xml = write_build_xml(&XmlInput {
+            active_weapon_set: 1,
+            weapon_set_nodes: &empty_sets,
+            level: 80,
+            class_name: "Witch",
+            ascendancy_name: "",
+            tree_version: "1_0",
+            allocated_nodes: &[],
+            attribute_choices: &empty_attrs,
+            variant_overrides: &BTreeMap::new(),
+            items: Vec::new(),
+            flasks: Vec::new(),
+            jewels: Vec::new(),
+            tattoo_runes: &empty_runes,
+            beast_companion: None,
+            socket_groups: Vec::new(),
+            main_socket_group: Some(usize::MAX),
+            config_inputs: BTreeMap::new(),
+            custom_modifier_blocks: &[],
+            notes: None,
+            party: &Party::default(),
+        });
+        let expected = format!(r#"mainSocketGroup="{}""#, usize::MAX);
+        assert!(xml.contains(&expected), "{xml}");
     }
 }
