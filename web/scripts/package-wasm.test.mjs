@@ -25,9 +25,8 @@ function fixture(t) {
   write('Cargo.toml', '[workspace.package]\nversion = "0.1.0"\n');
   write('apps/pobr-wasm/src/lib.rs', 'pub const SCHEMA_VERSION: u32 = 4;');
   write('web/src/wasm/pkg/package.json', { name: 'pobr-wasm', version: '0.1.0', type: 'module', files: [] });
-  for (const file of ['pobr_wasm.js', 'pobr_wasm_bg.wasm', 'pobr_wasm.d.ts', 'pobr_wasm_bg.wasm.d.ts']) {
-    write(`web/src/wasm/pkg/${file}`, `synthetic ${file}`);
-  }
+  write('web/src/wasm/pkg/pobr_wasm.d.ts', 'export function schemaVersion(): number;\n');
+  write('web/src/wasm/pkg/pobr_wasm_bg.wasm.d.ts', 'export {};\n');
   // A real minimal module exporting schemaVersion() == 4, without a Rust build.
   writeFileSync(join(root, 'web/src/wasm/pkg/pobr_wasm_bg.wasm'), Buffer.from(
     '0061736d010000000105016000017f030201000711010d736368656d6156657273696f6e00000a0601040041040b', 'hex'));
@@ -47,6 +46,7 @@ function fixture(t) {
   }
   cpSync(join(repo, '.agents/skills/use-pobr-wasm'), join(root, '.agents/skills/use-pobr-wasm'), { recursive: true });
   cpSync(join(repo, 'web/src/api/generated'), join(root, 'web/src/api/generated'), { recursive: true });
+  cpSync(join(repo, 'web/scripts/wasm-sdk'), join(root, 'web/scripts/wasm-sdk'), { recursive: true });
   const pkgRoot = join(root, 'web/src/wasm/pkg');
   write('web/src/wasm/pkg/build-receipt.json', {
     version: 1, sourceFingerprint: sourceFingerprint(root), schemaVersion: compiledSchema(pkgRoot),
@@ -69,11 +69,17 @@ test('archive preserves complete data, bindings and skill; hashes and size arith
   for (const [file, content] of Object.entries(data.files)) {
     assert.equal(content, readFileSync(join(root, 'web/public/data/1.2.3', file), 'utf8'));
   }
-  for (const file of ['pobr_wasm.d.ts', 'pobr_wasm_bg.wasm.d.ts', 'api-types.ts',
+  for (const file of ['pobr_wasm.d.ts', 'pobr_wasm_bg.wasm.d.ts', 'sdk.mjs', 'sdk.d.ts', 'api-types.ts',
     'skills/use-pobr-wasm/SKILL.md',
     'skills/use-pobr-wasm/references/api.md', 'skills/use-pobr-wasm/scripts/demo.mjs', 'example.mjs', 'LICENSE']) {
     assert.ok(readFileSync(join(packageRoot, file)).length);
   }
+  const stagedPkg = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
+  assert.deepEqual(stagedPkg.exports['.'], { types: './sdk.d.ts', import: './sdk.mjs' });
+  assert.deepEqual(stagedPkg.exports['./sdk'], { types: './sdk.d.ts', import: './sdk.mjs' });
+  assert.deepEqual(stagedPkg.exports['./raw'], { types: './pobr_wasm.d.ts', import: './pobr_wasm.js' });
+  assert.equal(stagedPkg.exports['./data'], './pobr-data.json.gz');
+  assert.deepEqual(report.exports, Object.keys(stagedPkg.exports));
   const generated = join(repo, 'web/src/api/generated');
   const expectedTypes = readdirSync(generated).filter(name => name.endsWith('.ts')).sort();
   assert.deepEqual(readdirSync(join(packageRoot, 'generated')).sort(), expectedTypes);
@@ -82,7 +88,7 @@ test('archive preserves complete data, bindings and skill; hashes and size arith
   }
   assert.throws(() => readFileSync(join(packageRoot, 'unrelated.txt')), { code: 'ENOENT' });
   execFileSync(process.execPath, [join(repo, 'web/node_modules/typescript/bin/tsc'),
-    '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022', 'api-types.ts'],
+    '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022', 'api-types.ts', 'sdk.d.ts'],
   { cwd: packageRoot, stdio: 'pipe' });
   assert.equal(report.totals.wasmJsCompressedDataBytes, report.files.reduce((sum, file) => sum + file.bytes, 0));
   const expectedRuntimeHashes = Object.fromEntries(
