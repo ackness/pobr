@@ -689,8 +689,8 @@ fn assemble_enemy_damage_with_luck(
             1.0 - chance * variation / 3.0
         };
         // :2133 enemyDamageMult.
-        let mult = (1.0 + enemy_db.sum_by_name(ModType::Inc, cfg, mult_names) / 100.0)
-            * enemy_db.more_by_name(cfg, mult_names);
+        let mult = (1.0 + enemy_db.sum_by_name(ModType::Inc, cfg, mult_names) / 100.0).max(0.0)
+            * enemy_db.more_by_name(cfg, mult_names).max(0.0);
         result.mult_by_type[i] = mult * roll_factor;
         result.total_in += enemy_damage;
         base_by_type[i] = enemy_damage;
@@ -721,8 +721,8 @@ fn assemble_enemy_damage_with_luck(
             } else {
                 &names_buf[..3]
             };
-            let mult = (1.0 + enemy_db.sum_by_name(ModType::Inc, cfg, names) / 100.0)
-                * enemy_db.more_by_name(cfg, names);
+            let mult = (1.0 + enemy_db.sum_by_name(ModType::Inc, cfg, names) / 100.0).max(0.0)
+                * enemy_db.more_by_name(cfg, names).max(0.0);
             per_type[to as usize] += base_by_type[from as usize] * share * mult * crit_effect;
             rolled_width[to as usize] += width_by_type[from as usize] * share * mult * crit_effect;
         }
@@ -1483,6 +1483,8 @@ pub fn max_hit_pob2(dtype: DamageType, inputs: &MaxHitInputs, enemy_damage_mult:
 fn scale_max_hit_solution(solution: f64, enemy_damage_mult: f64) -> f64 {
     if solution == f64::INFINITY {
         solution
+    } else if enemy_damage_mult <= 0.0 {
+        if solution == 0.0 { 0.0 } else { f64::INFINITY }
     } else {
         vendor_round(solution / enemy_damage_mult)
     }
@@ -1535,28 +1537,46 @@ fn max_hit_solution(dtype: DamageType, inputs: &MaxHitInputs) -> f64 {
             }
         } else {
             // :3620-3641 the quadratic-equation solution + noDR/maxDR bounds + floor.
-            let flat_dr = mit.flat_dr_pct[c] / 100.0;
-            let overwhelm = mit.overwhelm_pct[c];
-            let one_minus_flat_plus_ow = 1.0 - flat_dr + overwhelm / 100.0;
-            let hp_term = (total_pool / total_taken_multi - taken_flat) / (convert * resist_mult);
-            let a = inputs.armour_ratio * convert * one_minus_flat_plus_ow;
-            let b = eff_armour * one_minus_flat_plus_ow
-                - eff_armour
-                - hp_term * inputs.armour_ratio * convert;
-            let c_term = -hp_term * eff_armour;
-            let raw = if a != 0.0 {
-                ((b * b - 4.0 * a * c_term).max(0.0).sqrt() - b) / (2.0 * a)
+            if resist_mult <= 0.0 {
+                if taken_flat.max(0.0) * total_taken_multi >= total_pool {
+                    0.0
+                } else {
+                    f64::INFINITY
+                }
             } else {
-                f64::INFINITY
-            };
-            // :3637-3639 the bounds (no DR / full DR); the ceiling uses the
-            // **source** type's drMax (matching vendor's `:3638`).
-            let no_dr_max_hit = total_pool / convert / resist_mult / total_taken_multi
-                * (1.0 - taken_flat * total_taken_multi / total_pool);
-            let max_dr_max_hit = no_dr_max_hit / (1.0 - (mit.dr_max_pct[src] - overwhelm) / 100.0);
-            // :3641 smoothing is enabled under partial conversion (set only in the quadratic-equation branch, matching vendor).
-            use_smoothing = use_smoothing || (convert - 1.0).abs() > f64::EPSILON;
-            raw.min(max_dr_max_hit).max(no_dr_max_hit).floor()
+                let flat_dr = mit.flat_dr_pct[c] / 100.0;
+                let overwhelm = mit.overwhelm_pct[c];
+                let one_minus_flat_plus_ow = 1.0 - flat_dr + overwhelm / 100.0;
+                let hp_term =
+                    (total_pool / total_taken_multi - taken_flat) / (convert * resist_mult);
+                let a = inputs.armour_ratio * convert * one_minus_flat_plus_ow;
+                let b = eff_armour * one_minus_flat_plus_ow
+                    - eff_armour
+                    - hp_term * inputs.armour_ratio * convert;
+                let c_term = -hp_term * eff_armour;
+                let raw = if a != 0.0 {
+                    ((b * b - 4.0 * a * c_term).max(0.0).sqrt() - b) / (2.0 * a)
+                } else {
+                    f64::INFINITY
+                };
+                // :3637-3639 the bounds (no DR / full DR); the ceiling uses the
+                // **source** type's drMax (matching vendor's `:3638`).
+                let no_dr_max_hit = (total_pool / total_taken_multi - taken_flat).max(0.0)
+                    / (convert * resist_mult);
+                let max_dr_denom = 1.0 - (mit.dr_max_pct[src] - overwhelm) / 100.0;
+                let max_dr_max_hit = if max_dr_denom <= 0.0 {
+                    if no_dr_max_hit == 0.0 {
+                        0.0
+                    } else {
+                        f64::INFINITY
+                    }
+                } else {
+                    no_dr_max_hit / max_dr_denom
+                };
+                // :3641 smoothing is enabled under partial conversion (set only in the quadratic-equation branch, matching vendor).
+                use_smoothing = use_smoothing || (convert - 1.0).abs() > f64::EPSILON;
+                raw.min(max_dr_max_hit).max(no_dr_max_hit).floor()
+            }
         };
         part_min = part_min.min(hit_taken);
     }
@@ -2337,6 +2357,82 @@ mod tests {
         let expected_flat = 1.0 - 200.0 / (6.0 * 200.0);
         assert!(
             (flat_res.mult_by_type[DamageType::Physical as usize] - expected_flat).abs() < 1e-12
+        );
+    }
+
+    #[test]
+    fn enemy_damage_mult_clamps_non_negative_and_scale_max_hit_guards_zero() {
+        let cfg = CalcConfig::default();
+        let mut enemy = ModDb::new();
+        enemy.add_list([
+            Modifier::number("EnemyPhysicalDamage", ModType::Base, 1000.0),
+            Modifier::number("Damage", ModType::Inc, -150.0),
+            Modifier::number("PhysicalDamageGainAsChaos", ModType::Base, 50.0),
+        ]);
+        let assembled = assemble_enemy_damage_with_luck(&enemy, &cfg, 1.0, 0.0, false);
+        assert_eq!(assembled.mult_by_type[DamageType::Physical as usize], 0.0);
+        assert_eq!(assembled.damage.physical, 0.0);
+        assert_eq!(assembled.damage.chaos, 0.0);
+
+        // Zero/negative enemy damage multiplier yields 0 for zero pool, INF for positive pool (never NaN or negative).
+        assert_eq!(scale_max_hit_solution(0.0, 0.0), 0.0);
+        assert_eq!(scale_max_hit_solution(0.0, -0.5), 0.0);
+        assert_eq!(scale_max_hit_solution(1500.0, 0.0), f64::INFINITY);
+        assert_eq!(scale_max_hit_solution(1500.0, -0.5), f64::INFINITY);
+    }
+
+    #[test]
+    fn max_hit_quadratic_branch_handles_zero_resist_mult_and_zero_pool_without_nan() {
+        let mut mit = MitigationCtx {
+            after_reduction_multi: [1.0; 5],
+            resist_taken_multi: [1.0; 5],
+            dr_max_pct: [90.0; 5],
+            effective_applied_armour: [5000.0, 0.0, 0.0, 0.0, 0.0],
+            ..MitigationCtx::default()
+        };
+        mit.shift[0][0] = 1.0;
+        let pools_full = PoolState::default();
+        let ctx = PoolCtx::default();
+
+        // Zero total_pool with armour enters the quadratic branch: must yield 0.0, not NaN.
+        let zero_pool_inputs = MaxHitInputs {
+            mit: &mit,
+            total_hit_pool: [0.0; 5],
+            pools_full: &pools_full,
+            ctx: &ctx,
+            armour_ratio: 10.0,
+            smoothing_passes: 4,
+        };
+        let zero_pool_hit = max_hit_pob2(DamageType::Physical, &zero_pool_inputs, 1.0);
+        assert_eq!(zero_pool_hit, 0.0);
+
+        // Zero resist_taken_multi with armour (immune): positive pool -> INFINITY, zero pool with flat taken -> 0.0.
+        mit.resist_taken_multi[0] = 0.0;
+        let immune_inputs = MaxHitInputs {
+            mit: &mit,
+            total_hit_pool: [1000.0; 5],
+            pools_full: &pools_full,
+            ctx: &ctx,
+            armour_ratio: 10.0,
+            smoothing_passes: 4,
+        };
+        assert_eq!(
+            max_hit_pob2(DamageType::Physical, &immune_inputs, 1.0),
+            f64::INFINITY
+        );
+
+        mit.taken_flat[0] = 100.0;
+        let depleted_inputs = MaxHitInputs {
+            mit: &mit,
+            total_hit_pool: [50.0; 5],
+            pools_full: &pools_full,
+            ctx: &ctx,
+            armour_ratio: 10.0,
+            smoothing_passes: 4,
+        };
+        assert_eq!(
+            max_hit_pob2(DamageType::Physical, &depleted_inputs, 1.0),
+            0.0
         );
     }
 }

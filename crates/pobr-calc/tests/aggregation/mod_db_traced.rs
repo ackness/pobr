@@ -52,6 +52,45 @@ fn override_traced_picks_last_written_value() {
 }
 
 #[test]
+fn override_traced_skips_non_applicable_override_matching_override() {
+    let non_applicable = || {
+        Modifier::number("Accuracy", ModType::Override, 999.0)
+            .with_tag(pobr_calc::ModTag::DistanceRamp {
+                ramp: vec![(10.0, 1.0), (35.0, 0.0)],
+            })
+            .with_source("item.non_applicable_override")
+    };
+    let db = db_with(vec![
+        Modifier::number("Accuracy", ModType::Override, 750.0).with_source("item.valid_override"),
+        non_applicable(),
+    ]);
+    let cfg = CalcConfig::attack();
+    let mut trace = TraceGraph::new();
+
+    let (value, node) = db.override_traced(&cfg, "Accuracy", &mut trace, "Accuracy override");
+    assert_eq!(value, Some(750.0));
+    assert_eq!(value, db.override_(&cfg, "Accuracy"));
+    let incoming: Vec<_> = trace
+        .edges()
+        .iter()
+        .filter(|edge| edge.to == node)
+        .map(|edge| trace.node(edge.from).unwrap())
+        .collect();
+    assert_eq!(incoming.len(), 1);
+    assert_eq!(incoming[0].label, "item.valid_override");
+    assert_eq!(incoming[0].value, 750.0);
+
+    // When only a non-applicable override exists, no source edge should be attached.
+    let db_none = db_with(vec![non_applicable()]);
+    let mut trace_none = TraceGraph::new();
+    let (none_value, none_node) =
+        db_none.override_traced(&cfg, "Accuracy", &mut trace_none, "Accuracy override");
+    assert_eq!(none_value, None);
+    assert_eq!(none_value, db_none.override_(&cfg, "Accuracy"));
+    assert!(trace_none.edges().iter().all(|edge| edge.to != none_node));
+}
+
+#[test]
 fn iter_mods_yields_every_modifier() {
     let db = db_with(vec![
         Modifier::number("Damage", ModType::Inc, 10.0),

@@ -395,7 +395,57 @@ struct MixedTargetIndex {
     /// First-line skeleton -> max target-side span.
     first_lines: HashMap<String, usize>,
     /// Open first-line anchors for multi-line target-side string templates.
-    open_first_lines: Vec<(String, String, usize)>,
+    open_first_lines: Vec<OpenFirstLine>,
+}
+
+#[derive(Debug, Clone)]
+struct OpenFirstLine {
+    head: String,
+    mid: String,
+    tail: String,
+    lines: usize,
+}
+
+impl OpenFirstLine {
+    fn matches(&self, skel: &str) -> bool {
+        skel.len() >= self.head.len() + self.tail.len()
+            && skel.starts_with(self.head.as_str())
+            && skel.ends_with(self.tail.as_str())
+            && (self.mid.is_empty()
+                || skel[self.head.len()..skel.len() - self.tail.len()].contains(self.mid.as_str()))
+    }
+}
+
+/// Extracts non-empty skeleton anchors `(head, mid, tail)` for a multi-line
+/// template's first line. Returns `None` when the first line has no non-empty
+/// literal skeleton anywhere, preventing a wildcard entry that matches every line.
+fn open_first_line_key(first: &[Segment]) -> Option<(String, String, String)> {
+    let literal_skeleton = |segment: Option<&Segment>| match segment {
+        Some(Segment::Literal(lit)) => skeleton(lit),
+        _ => String::new(),
+    };
+    let head = literal_skeleton(first.first());
+    let tail = literal_skeleton(first.last());
+    let mid = if first.len() >= 3 {
+        first[1..first.len() - 1]
+            .iter()
+            .filter_map(|seg| match seg {
+                Segment::Literal(lit) => {
+                    let s = skeleton(lit);
+                    (!s.is_empty()).then_some(s)
+                }
+                Segment::Placeholder { .. } => None,
+            })
+            .max_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if head.is_empty() && mid.is_empty() && tail.is_empty() {
+        None
+    } else {
+        Some((head, mid, tail))
+    }
 }
 
 /// Look up exact anchors at the byte lengths present in this dictionary. `get` skips
@@ -484,9 +534,9 @@ pub struct LineTranslator {
     /// template beginning with it has (see [`Self::span_from`]).
     first_lines: HashMap<String, usize>,
     /// The first lines a string capture can fill, so that their skeleton is
-    /// not fixed: the skeletons of the literals they begin and end with, and
-    /// the most lines a template beginning with one has; sorted.
-    open_first_lines: Vec<(String, String, usize)>,
+    /// not fixed: non-empty literal skeleton anchors (prefix, longest interior
+    /// literal, suffix) and the most lines a template beginning with one has; sorted.
+    open_first_lines: Vec<OpenFirstLine>,
     /// Localized base name -> canonical English name (a direct translation
     /// for an item text's base-type line).
     base_names: HashMap<String, String>,
@@ -535,7 +585,7 @@ impl LineTranslator {
         let mut multiline_anchors = StringAnchors::default();
         let mut max_lines = 1;
         let mut first_lines: HashMap<String, usize> = HashMap::new();
-        let mut open_first_lines: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let mut open_first_lines: BTreeMap<(String, String, String), usize> = BTreeMap::new();
         for pair in templates {
             let src = normalize_line_breaks(&pair.src);
             let Some(src_segments) = parse_template(&src) else {
@@ -579,16 +629,9 @@ impl LineTranslator {
                     && first
                         .iter()
                         .any(|s| matches!(s, Segment::Placeholder { .. }))
+                    && let Some(key) = open_first_line_key(&first)
                 {
-                    let literal_skeleton = |segment: Option<&Segment>| match segment {
-                        Some(Segment::Literal(lit)) => skeleton(lit),
-                        _ => String::new(),
-                    };
-                    let ends = (
-                        literal_skeleton(first.first()),
-                        literal_skeleton(first.last()),
-                    );
-                    let most = open_first_lines.entry(ends).or_default();
+                    let most = open_first_lines.entry(key).or_default();
                     *most = (*most).max(lines);
                 }
             }
@@ -608,7 +651,12 @@ impl LineTranslator {
             first_lines,
             open_first_lines: open_first_lines
                 .into_iter()
-                .map(|((head, tail), lines)| (head, tail, lines))
+                .map(|((head, mid, tail), lines)| OpenFirstLine {
+                    head,
+                    mid,
+                    tail,
+                    lines,
+                })
                 .collect(),
             base_names,
             affix_names: HashMap::new(),
@@ -655,7 +703,7 @@ impl LineTranslator {
         let mut multiline_anchors = StringAnchors::default();
         let mut max_lines = 1usize;
         let mut first_lines: HashMap<String, usize> = HashMap::new();
-        let mut open_first_lines: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let mut open_first_lines: BTreeMap<(String, String, String), usize> = BTreeMap::new();
 
         for (idx, template) in self.templates.iter().enumerate() {
             let Some(segments) = parse_template(&template.en) else {
@@ -692,16 +740,9 @@ impl LineTranslator {
                 if first
                     .iter()
                     .any(|s| matches!(s, Segment::Placeholder { .. }))
+                    && let Some(key) = open_first_line_key(&first)
                 {
-                    let literal_skeleton = |segment: Option<&Segment>| match segment {
-                        Some(Segment::Literal(lit)) => skeleton(lit),
-                        _ => String::new(),
-                    };
-                    let ends = (
-                        literal_skeleton(first.first()),
-                        literal_skeleton(first.last()),
-                    );
-                    let most = open_first_lines.entry(ends).or_default();
+                    let most = open_first_lines.entry(key).or_default();
                     *most = (*most).max(lines);
                 }
             }
@@ -719,7 +760,12 @@ impl LineTranslator {
             first_lines,
             open_first_lines: open_first_lines
                 .into_iter()
-                .map(|((head, tail), lines)| (head, tail, lines))
+                .map(|((head, mid, tail), lines)| OpenFirstLine {
+                    head,
+                    mid,
+                    tail,
+                    lines,
+                })
                 .collect(),
         });
     }
@@ -934,19 +980,18 @@ impl LineTranslator {
         {
             span = span.max(most);
         }
-        for (head, tail, lines) in &self.open_first_lines {
-            if *lines > span && skel.starts_with(head.as_str()) && skel.ends_with(tail.as_str()) {
-                span = *lines;
+        for entry in &self.open_first_lines {
+            if entry.lines > span && entry.matches(&skel) {
+                span = entry.lines;
             }
         }
         if let Some(mixed) = &self.mixed {
             if let Some(&most) = mixed.first_lines.get(&skel) {
                 span = span.max(most);
             }
-            for (head, tail, lines) in &mixed.open_first_lines {
-                if *lines > span && skel.starts_with(head.as_str()) && skel.ends_with(tail.as_str())
-                {
-                    span = *lines;
+            for entry in &mixed.open_first_lines {
+                if entry.lines > span && entry.matches(&skel) {
+                    span = entry.lines;
                 }
             }
         }
@@ -1055,40 +1100,41 @@ impl LineTranslator {
         if self.affix_names.is_empty() {
             return None;
         }
-        let (head, suffix_zh) = match line.find(" of ") {
-            Some(i) => (
-                line[..i].trim_end(),
-                Some(self.affix_names.get(&line[i + 1..])?.as_str()),
-            ),
-            None => (line, None),
+        let try_split = |head: &str, suffix_zh: Option<&str>| -> Option<String> {
+            let (prefix_zh, base_zh) = if let Some(zh) = self.base_names.get(head) {
+                (None, zh.as_str())
+            } else {
+                head.match_indices(' ').find_map(|(i, _)| {
+                    // Prefix: the affix-name table takes priority, falling back
+                    // to the composition word table (base-tier prefixes like
+                    // Exceptional/Expert aren't in the Mods table); the base
+                    // matching exactly is a strong constraint that suppresses false positives.
+                    let prefix = self
+                        .affix_names
+                        .get(&head[..i])
+                        .or_else(|| self.rare_words.get(&head[..i]))?;
+                    let base = self.base_names.get(&head[i + 1..])?;
+                    Some((Some(prefix.as_str()), base.as_str()))
+                })?
+            };
+            // No affix at all = a pure base name, which should be caught by the
+            // noun table's whole-line match instead; don't report here.
+            if prefix_zh.is_none() && suffix_zh.is_none() {
+                return None;
+            }
+            Some(format!(
+                "{}{}{}",
+                suffix_zh.unwrap_or(""),
+                prefix_zh.unwrap_or(""),
+                base_zh
+            ))
         };
-        let (prefix_zh, base_zh) = if let Some(zh) = self.base_names.get(head) {
-            (None, zh.as_str())
-        } else {
-            head.match_indices(' ').find_map(|(i, _)| {
-                // Prefix: the affix-name table takes priority, falling back
-                // to the composition word table (base-tier prefixes like
-                // Exceptional/Expert aren't in the Mods table); the base
-                // matching exactly is a strong constraint that suppresses false positives.
-                let prefix = self
-                    .affix_names
-                    .get(&head[..i])
-                    .or_else(|| self.rare_words.get(&head[..i]))?;
-                let base = self.base_names.get(&head[i + 1..])?;
-                Some((Some(prefix.as_str()), base.as_str()))
-            })?
-        };
-        // No affix at all = a pure base name, which should be caught by the
-        // noun table's whole-line match instead; don't report here.
-        if prefix_zh.is_none() && suffix_zh.is_none() {
-            return None;
-        }
-        Some(format!(
-            "{}{}{}",
-            suffix_zh.unwrap_or(""),
-            prefix_zh.unwrap_or(""),
-            base_zh
-        ))
+        line.rmatch_indices(" of ")
+            .find_map(|(i, _)| {
+                let suffix_zh = self.affix_names.get(&line[i + 1..])?.as_str();
+                try_split(line[..i].trim_end(), Some(suffix_zh))
+            })
+            .or_else(|| try_split(line, None))
     }
 
     /// String-placeholder template fallback: picks candidates by strong
@@ -1653,5 +1699,63 @@ mod tests {
             Some("风暴 Wibble")
         );
         assert_eq!(t.translate_line("Zzz Wibble"), None);
+    }
+
+    #[test]
+    fn open_first_lines_anchors_interior_literal_and_never_wildcards_unrelated_lines() {
+        let templates = vec![
+            StatLineTemplate {
+                src: "{0} grants {1}\nSecond line anchor".into(),
+                en: "{0} 赋予 {1}\n第二行".into(),
+                origin: None,
+            },
+            StatLineTemplate {
+                src: "{0} {1}\nOnly placeholder first line".into(),
+                en: "{0} {1}\n仅占位符".into(),
+                origin: None,
+            },
+        ];
+        let mut t = LineTranslator::new(&templates, HashMap::new());
+        t.enable_mixed_target_matching();
+
+        // Multi-line `{0}...{1}\n...` with interior literal matches its own first line.
+        assert_eq!(t.span_from("Alpha grants Beta"), 2);
+        assert_eq!(
+            t.translate_line("Alpha grants Beta\nSecond line anchor")
+                .as_deref(),
+            Some("Alpha 赋予 Beta\n第二行")
+        );
+        // Unrelated lines must NOT be wildcarded to span 2.
+        assert_eq!(t.span_from("+50 to maximum Life"), 1);
+        assert_eq!(t.span_from("Random unrelated mod"), 1);
+    }
+
+    #[test]
+    fn magic_name_handles_base_names_containing_of() {
+        let mut t = LineTranslator::new(
+            &[],
+            HashMap::from([("Fists of Stone".to_string(), "石之拳".to_string())]),
+        );
+        t.set_affix_names(HashMap::from([
+            ("Healthy".to_string(), "健康的".to_string()),
+            ("of Absorption".to_string(), "吸收之".to_string()),
+        ]));
+
+        // Prefix-only on base name containing " of ".
+        assert_eq!(
+            t.translate_line("Healthy Fists of Stone").as_deref(),
+            Some("健康的石之拳")
+        );
+        // Suffix-only on base name containing " of ".
+        assert_eq!(
+            t.translate_line("Fists of Stone of Absorption").as_deref(),
+            Some("吸收之石之拳")
+        );
+        // Prefix + suffix on base name containing " of ".
+        assert_eq!(
+            t.translate_line("Healthy Fists of Stone of Absorption")
+                .as_deref(),
+            Some("吸收之健康的石之拳")
+        );
     }
 }

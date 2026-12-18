@@ -153,11 +153,15 @@ pub fn normalize_item_header(
         if base_items.contains_key(name) {
             return Some(name.to_string());
         }
-        if let Some(base) = base_items.values().find(|base| {
-            translations
-                .iter()
-                .any(|map| map.get(&base.id).is_some_and(|alias| alias == name))
-        }) {
+        if let Some(base) = base_items
+            .values()
+            .filter(|base| {
+                translations
+                    .iter()
+                    .any(|map| map.get(&base.id).is_some_and(|alias| alias == name))
+            })
+            .min_by_key(|base| (base.name.as_str(), base.id.as_str()))
+        {
             return Some(base.name.clone());
         }
         if !allow_affixed {
@@ -173,11 +177,17 @@ pub fn normalize_item_header(
                 );
                 aliases
                     .filter(|alias| matches_base_alias(name, alias, unspaced))
-                    .map(|alias| (alias.len(), base.name.clone()))
-                    .max_by_key(|(length, _)| *length)
+                    .map(str::len)
+                    .max()
+                    .map(|length| (length, base))
             })
-            .max_by_key(|(length, _)| *length)
-            .map(|(_, name)| name)
+            .max_by_key(|(length, base)| {
+                (
+                    *length,
+                    std::cmp::Reverse((base.name.as_str(), base.id.as_str())),
+                )
+            })
+            .map(|(_, base)| base.name.clone())
     };
     // Game clipboard magic items can provide both their affixed name and a base line.
     let separate_base = !rare

@@ -136,14 +136,7 @@ impl TierIndex {
             .iter()
             .enumerate()
             .filter(|(_, modifier)| {
-                (is_natural(modifier) || is_allowed(modifier))
-                    && modifier
-                        .stats
-                        .iter()
-                        .map(|stat| &stat.stat_id)
-                        .collect::<BTreeSet<_>>()
-                        .len()
-                        == modifier.stats.len()
+                modifier.unique_stats && (is_natural(modifier) || is_allowed(modifier))
             })
             .map(|(index, _)| index)
             .collect();
@@ -198,11 +191,32 @@ impl TierIndex {
                     })
             })
             .collect();
+        let seen_skeletons: BTreeSet<&str> =
+            parsed.iter().map(|line| line.skeleton.as_str()).collect();
+        let mut candidate_templates: Vec<(&str, &[TemplateEntry])> = Vec::new();
+        for &skel in &seen_skeletons {
+            if !skel.contains('\n')
+                && let Some(entries) = self.templates.get(skel)
+            {
+                candidate_templates.push((skel, entries.as_slice()));
+            }
+            if let Some(multilines) = self.multiline_by_first_line.get(skel) {
+                for full_skel in multilines {
+                    if full_skel
+                        .split('\n')
+                        .all(|part| seen_skeletons.contains(part))
+                        && let Some(entries) = self.templates.get(full_skel)
+                    {
+                        candidate_templates.push((full_skel.as_str(), entries.as_slice()));
+                    }
+                }
+            }
+        }
         let mut budget = MAX_SEARCH_STEPS;
         let mut fragments: BTreeMap<usize, BTreeSet<Fragment>> = BTreeMap::new();
         let mut raw_matches = BTreeSet::new();
         let mut observations = Vec::new();
-        for (skeleton, entries) in &self.templates {
+        for (skeleton, entries) in candidate_templates {
             for assignment in line_assignments(skeleton, &parsed, &mut budget)? {
                 let captures: Vec<_> = assignment
                     .iter()
@@ -210,7 +224,7 @@ impl TierIndex {
                     .collect();
                 let values = captures
                     .iter()
-                    .map(|capture| capture.parse::<f64>().ok())
+                    .map(|capture| crate::parse_finite_f64(capture))
                     .collect::<Option<Vec<_>>>()?;
                 for entry in entries {
                     let Some(values) = bind_captures(entry, &values) else {

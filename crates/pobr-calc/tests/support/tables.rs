@@ -8,17 +8,26 @@ use std::sync::{Arc, LazyLock};
 use pobr_data::catalog::monster_scaling::MonsterScalingTable;
 
 pub fn test_data_dir() -> PathBuf {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let data_root = manifest_dir
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("workspace root")
-        .join("data");
-    let version = std::fs::read_to_string(data_root.join("CURRENT"))
-        .expect("read data/CURRENT")
-        .trim()
-        .to_string();
-    data_root.join(version)
+    let data_root = std::env::var_os("POBR_DATA_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .and_then(|p| p.parent())
+                .expect("workspace root")
+                .join("data")
+        });
+    let version = std::env::var("POBR_DATA_VERSION")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| {
+            std::fs::read_to_string(data_root.join("CURRENT"))
+                .expect("read data/CURRENT")
+                .trim()
+                .to_string()
+        });
+    data_root.join(version.trim())
 }
 
 static MONSTER_SCALING: LazyLock<MonsterScalingTable> = LazyLock::new(|| {

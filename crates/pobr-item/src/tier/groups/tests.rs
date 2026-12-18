@@ -499,3 +499,37 @@ fn merged_hybrid_and_independent_totals_never_claim_unique_native_identities() {
     assert_eq!(results[0].as_ref().unwrap().mod_id, "DefenceHigh");
     assert_eq!(results[1].as_ref().unwrap().mod_id, "LifeHigh");
 }
+
+#[test]
+fn duplicate_stat_mods_are_excluded_and_indexed_templates_preserve_single_and_multiline_lookup() {
+    let mut descriptions = descriptions();
+    let scope = descriptions.scopes.get_mut("stat_descriptions").unwrap();
+    scope.descriptors.insert(
+        "multiline_pair".into(),
+        descriptor(
+            &[EVASION, SHIELD],
+            "{0:+d} to Evasion Rating\n{1:+d} to maximum Energy Shield",
+        ),
+    );
+    // Add unrelated noise templates so lookup relies on skeleton indexing rather than scanning all entries.
+    for i in 0..200 {
+        let stat = format!("noise_stat_{i}");
+        scope.descriptors.insert(
+            stat.clone(),
+            descriptor(&[&stat], &format!("{{0:+d}} to Noise {i}")),
+        );
+    }
+    let mut mods = hybrid_pool();
+    // A mod with duplicate stat_id must be excluded by precomputed unique_stats.
+    mods.push(modifier(
+        "DuplicateStat",
+        "DupGroup",
+        &[(EVASION, 74, 74), (EVASION, 1, 1)],
+    ));
+    let index = TierIndex::build(&mods, &descriptions);
+    assert!(!index.mods.last().unwrap().unique_stats);
+
+    let results = index.lookup_lines(&[SHIELD_LINE, EVASION_LINE], &tags(), 1);
+    assert_eq!(results[0].as_ref().unwrap().mod_id, "Hybrid4");
+    assert_eq!(results[1].as_ref().unwrap().mod_id, "Hybrid4");
+}

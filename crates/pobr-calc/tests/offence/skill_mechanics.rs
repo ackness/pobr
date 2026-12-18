@@ -616,3 +616,22 @@ fn a_base_life_cost_equal_to_the_base_mana_cost_is_paid_as_well() {
     ]);
     assert_eq!((costs.mana, costs.life), (40.0, 30.0));
 }
+
+#[test]
+fn cost_efficiency_at_or_below_minus_100_never_produces_nan_infinity_or_negative() {
+    let cfg = CalcConfig::attack();
+    // Positive cost with -100% and -150% CostEfficiency: large finite positive cost, never Inf/NaN/negative.
+    for eff in [-100.0, -150.0] {
+        let mut db = ModDb::new();
+        db.add_mod(Modifier::number("CostEfficiency", ModType::Inc, eff));
+        let cost = calc_mana_cost(&db, &cfg, 10.0).final_cost;
+        assert!(cost.is_finite() && cost > 0.0, "eff={eff} cost={cost}");
+    }
+    // Zero cost with -100% CostEfficiency: returns 0.0, never 0.0 / 0.0 = NaN.
+    let mut zero_db = ModDb::new();
+    zero_db.add_list([
+        Modifier::number("ManaCost", ModType::Inc, -100.0),
+        Modifier::number("CostEfficiency", ModType::Inc, -100.0),
+    ]);
+    assert_eq!(calc_mana_cost(&zero_db, &cfg, 10.0).final_cost, 0.0);
+}

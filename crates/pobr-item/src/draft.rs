@@ -687,7 +687,7 @@ fn parse_u32(s: &str) -> Option<u32> {
 }
 
 fn parse_f64(s: &str) -> Option<f64> {
-    strip_augmented(s).parse::<f64>().ok()
+    crate::parse_finite_f64(strip_augmented(s))
 }
 
 fn parse_percent(s: &str) -> Option<u32> {
@@ -1373,5 +1373,24 @@ Implicits: 1
             assert_eq!(last.kind, DisplayLineKind::Explicit, "{no_implicits}");
             assert_eq!(last.text, "+190 to maximum Life", "{no_implicits}");
         }
+    }
+
+    #[test]
+    fn parse_draft_rejects_non_finite_header_numbers() {
+        let raw = "\
+Rarity: RARE
+Test Item
+Iron Mail
+Armour: NaN
+Evasion: inf
+Energy Shield: -inf
+Spirit: infinity
+Implicits: 0
++10 to maximum Life";
+        let draft = ItemDraft::parse(raw).unwrap();
+        assert_eq!(draft.header.armour, None);
+        assert_eq!(draft.header.evasion, None);
+        assert_eq!(draft.header.energy_shield, None);
+        assert_eq!(draft.header.spirit, None);
     }
 }
