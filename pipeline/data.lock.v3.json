@@ -2,26 +2,26 @@
   "schema": "pobr-data-lock/v3",
   "target": {
     "game": "poe2",
-    "game_patch": "1.0.0.5.2",
+    "game_patch": "1.0.0.5.3",
     "realm": "international"
   },
   "locale": "zh-CN",
   "inputs": {
     "facts": {
       "repository": "ackness/repoe",
-      "tag": "facts/1.0.0.5.2-1",
-      "asset": "repoe-facts-1.0.0.5.2.zip",
-      "url": "https://github.com/ackness/repoe/releases/download/facts/1.0.0.5.2-1/repoe-facts-1.0.0.5.2.zip",
-      "bytes": 49667985,
-      "sha256": "8c07586e67cfa1e786d3210010646d632f9a74f8f3694e0721d305f251c378c6"
+      "tag": "facts/1.0.0.5.3-1",
+      "asset": "repoe-facts-1.0.0.5.3.zip",
+      "url": "https://github.com/ackness/repoe/releases/download/facts/1.0.0.5.3-1/repoe-facts-1.0.0.5.3.zip",
+      "bytes": 49667998,
+      "sha256": "42cc21da982588c1ffc64cebf0f1ad91831b5c8d0b24b79488142f2997cb63fb"
     },
     "locale": {
       "repository": "ackness/poe2-zh-cn-stats",
-      "tag": "locale/1.0.0.5.2-3",
-      "asset": "pobr-locale-1.0.0.5.2.zip",
-      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/1.0.0.5.2-3/pobr-locale-1.0.0.5.2.zip",
-      "bytes": 9734071,
-      "sha256": "53775a655565d7f0bb903740893cc82cc44412eb3b572b3955143fe1d99b618b"
+      "tag": "locale/1.0.0.5.3-1",
+      "asset": "pobr-locale-1.0.0.5.3.zip",
+      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/1.0.0.5.3-1/pobr-locale-1.0.0.5.3.zip",
+      "bytes": 9628660,
+      "sha256": "dddf8b7f46eabed43dceddc1ea2e2bb157310259835a0b5fcacc15d40caffc43"
     }
   },
   "compat_seed": {
