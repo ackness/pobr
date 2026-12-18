@@ -59,7 +59,7 @@ DEFAULT_COMPAT_SEED = {
     "sha256": "c93d17a4bb5f55a531712489a81d3800bf74c43350b6154ee226a0f5b5da4c64",
 }
 
-PATCH_RE = re.compile(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?")
+PATCH_RE = bundle.PATCH_RE
 HEX40_RE = re.compile(r"[a-f0-9]{40}")
 HEX64_RE = re.compile(r"[a-f0-9]{64}")
 DEFAULT_RELEASE_BASE = "https://github.com"
@@ -139,7 +139,7 @@ def validate_owner_tag(kind, tag, patch=None):
         require(re.fullmatch(pattern, tag) is not None,
                 f"v3 '{kind}' tag {tag!r} does not match owner/patch pattern '{kind}/{patch}-<n>'")
     else:
-        pattern = rf"{re.escape(kind)}/[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?-[1-9][0-9]*"
+        pattern = rf"{re.escape(kind)}/{bundle.PATCH_PATTERN}-[1-9][0-9]*"
         require(re.fullmatch(pattern, tag) is not None,
                 f"v3 '{kind}' tag {tag!r} does not match owner tag pattern '{kind}/<patch>-<n>'")
     return tag
@@ -373,7 +373,8 @@ def verify_prepared_receipt(receipt_path, lock_raw, version, root, actual_runtim
     return doc
 
 
-def compiler_command(binary, staged, rules, options, data, web_pack, locale, relevance, strict):
+def compiler_command(binary, staged, rules, options, data, web_pack, locale, relevance, strict,
+                     coverage_report=None):
     cmd = [str(binary), "build", "--facts", str(staged["facts.zip"]),
            "--compat-seed", str(staged["compat-seed.zip"]), "--locale", str(staged["locale.zip"]),
            "--rules", str(rules), "--out", str(data),
@@ -382,6 +383,8 @@ def compiler_command(binary, staged, rules, options, data, web_pack, locale, rel
         cmd.extend(["--owned-config-options", str(options)])
     if relevance is not None:
         cmd.extend(["--config-relevance-out", str(relevance)])
+    if coverage_report is not None:
+        cmd.extend(["--coverage-report-out", str(coverage_report)])
     if strict:
         cmd.append("--strict")
     return cmd

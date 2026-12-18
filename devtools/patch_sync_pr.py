@@ -44,8 +44,8 @@ BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 OWNER_TAG_RES = {
-    "facts": re.compile(r"facts/([0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?)-([1-9][0-9]*)"),
-    "locale": re.compile(r"locale/([0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?)-([1-9][0-9]*)"),
+    "facts": re.compile(rf"facts/({bundle.PATCH_PATTERN})-([1-9][0-9]*)"),
+    "locale": re.compile(rf"locale/({bundle.PATCH_PATTERN})-([1-9][0-9]*)"),
 }
 OWNER_ASSET_TEMPLATES = {
     "facts": "repoe-facts-{patch}.zip",

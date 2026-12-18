@@ -114,7 +114,7 @@ def activate(prepared, data_root, expected_current, validator=None, *,
         require(fingerprint(prepared / "data" / version) == wanted, "Candidate has unlisted or changed files")
         history = [path for path in data_root.iterdir()
                    if path.is_dir() and path.name != version
-                   and re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?", path.name)]
+                   and bundle.PATCH_RE.fullmatch(path.name)]
         watched = {data_root / name for name in (expected_current, version, "overlay-common")} | set(history)
         before = {path: fingerprint(path) for path in watched}
         target_patch = fingerprint(data_root / version / "patch")
