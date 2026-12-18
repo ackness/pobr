@@ -3,8 +3,7 @@ import { pageLink, statValue } from './shell';
 import { headlineDps } from './skillsAndCalcs';
 import { displayedRail, goTo, importInto, mainSkillPinned, openBuild, openImport, openSupportSettings, settled } from './buildLibrary';
 import { answerConfirm } from './confirmDialog';
-import { readFileSync } from 'node:fs';
-import { dataFile, dataVersion as version } from './gameData';
+import { readDataJson } from './gameData';
 import type { AttributeChoice, CalculateBuildRequest, CalculateBuildResponse, PassiveNode } from '../src/api/types';
 import { formatApiError } from '../src/api/error';
 import type { SavedSession } from '../src/hooks/useBuildSession';
@@ -13,13 +12,14 @@ import { bindT, messages, type Lang } from '../src/lib/i18n';
 import { buildPassiveGraph, shortestAllocationPath } from '../src/lib/passiveGraph';
 import { formatStatValue, STAT_SECTIONS, statFormat, statRowLabel } from '../src/lib/statDisplay';
 import { workspaceText } from '../src/lib/workspaceText';
-import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
+import { attachDiagnosticScreenshot } from './screenshots';
 import { EXTENDED, matrixCell } from './tags';
 import { currentBuild } from './currentBuild';
+import { replayBackend } from './wasmReplay';
 
 const frostBomb = currentBuild('frostBomb');
-const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
-const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
+const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
+const catalog = readDataJson<{ class_starts: Record<string, string> }>('overlay/passive_jewels.json');
 const starts = new Set<string>(Object.values(catalog.class_starts));
 const root = nodes.find(node => node.id === catalog.class_starts.witch)!.skill;
 const graph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id && (!starts.has(node.id) || node.skill === root)));
@@ -64,20 +64,6 @@ const run = (page: Page, planner: Planner = 'route', lang: Lang = 'en-US') => pl
   ? page.getByRole('button', { name: labels[lang].run, exact: true })
   : joint(page, lang).getByRole('button', { name: jointLabels[lang].run, exact: true });
 const numeric = (text: string) => Number(text.replaceAll(',', ''));
-
-let replayPromise: Promise<typeof wasmReplay> | undefined;
-async function replayBackend() {
-  if (!replayPromise) replayPromise = (async () => {
-    await wasmReplay.default({ module_or_path: readFileSync(new URL('../src/wasm/pkg/pobr_wasm_bg.wasm', import.meta.url)) });
-    const manifest: { version: string; files: string[] } = JSON.parse(readFileSync(new URL('../public/data/manifest.json', import.meta.url), 'utf8'));
-    expect(manifest.version).toBe(version);
-    for (const file of manifest.files) wasmReplay.stageDataFile(file,
-      readFileSync(new URL(`../public/data/${version}/${file}`, import.meta.url), 'utf8'));
-    wasmReplay.initStagedData();
-    return wasmReplay;
-  })();
-  return replayPromise;
-}
 
 function requestOf(state: SavedSession['state']): CalculateBuildRequest {
   // Independent projection of the persisted public contract, not the production
@@ -207,7 +193,7 @@ async function screenshot(page: Page, target: Locator, testInfo: TestInfo, name:
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
+  await attachDiagnosticScreenshot(page, testInfo, name);
 }
 
 async function complete(page: Page, planner: Planner = 'route', lang: Lang = 'en-US') {

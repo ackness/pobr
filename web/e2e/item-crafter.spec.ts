@@ -4,6 +4,7 @@ import { openItemsAfterImport } from './shell';
 import { installItemClassFixture } from './itemClassFixture';
 import { lifeValue, settledText } from './upgradesPage';
 import { SMOKE } from './tags';
+import { diagnosticScreenshot } from './screenshots';
 
 test('craft a rare from a game base, save it and equip the previewed delta', SMOKE, async ({ page }, testInfo) => {
   await page.route('**/api/import/wegame', route => route.fulfill({ json: {
@@ -29,7 +30,7 @@ test('craft a rare from a game base, save it and equip the previewed delta', SMO
   await expect(crafter.locator('.item-crafter-base')).toContainText('+30% to Cold Resistance');
   // IncreasedLife7 (+100–119) starts at item level 46 in the 1.0 game data.
   await crafter.getByRole('spinbutton', { name: 'Item level', exact: true }).fill('45');
-  await crafter.screenshot({ path: testInfo.outputPath('base-picker.png') });
+  await diagnosticScreenshot(crafter, { path: testInfo.outputPath('base-picker.png') });
   await crafter.getByRole('button', { name: 'Create draft', exact: true }).click();
   const editor = crafter.locator('.replacement-affix-editor');
   await expect(editor).toHaveAttribute('open', '');
@@ -53,7 +54,7 @@ test('craft a rare from a game base, save it and equip the previewed delta', SMO
   expect(saved).toMatchObject({ kind: 'item', slot: 'ring1' });
   expect(saved.text).toContain('+99 to maximum Life');
   expect(saved.text).toContain('Sapphire Ring');
-  await page.screenshot({ path: testInfo.outputPath('crafted-rare-preview.png'), fullPage: true });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('crafted-rare-preview.png'), fullPage: true });
 
   await test.step('Crafting fields and comparison values reflow with large text', async () => {
     const viewport = page.viewportSize()!;

@@ -3264,6 +3264,7 @@
     "noMatch": "没有匹配的辅助宝石。",
     "manualExcluded": "手动排除",
     "exclude": "排除",
+    "excludeAll": "排除全部候选辅助",
     "restore": "恢复",
     "restoreAll": "恢复全部已排除宝石",
     "excludedHint": "排除偏好按技能保存在此浏览器。仅影响寻优候选，不会改变已装备宝石与对比基准；修改后请重新计算。",

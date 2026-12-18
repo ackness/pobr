@@ -3,6 +3,7 @@ import { openItemsAfterImport } from './shell';
 import { lifeValue, settledText } from './upgradesPage';
 import { deflateSync } from 'node:zlib';
 import { installItemClassFixture } from './itemClassFixture';
+import { diagnosticScreenshot } from './screenshots';
 
 test('find a unique by modifier, choose a variant and rolls, then save and equip its preview', async ({ page }, testInfo) => {
   await page.route('**/api/import/wegame', route => route.fulfill({ json: {
@@ -33,7 +34,7 @@ test('find a unique by modifier, choose a variant and rolls, then save and equip
   await page.getByRole('option', { name: 'Pre 0.2.0', exact: true }).click();
   await catalogue.getByRole('button', { name: 'All maximum rolls', exact: true }).click();
   await page.setViewportSize({ width: 1280, height: 1100 });
-  await catalogue.screenshot({ path: testInfo.outputPath('unique-selection.png') });
+  await diagnosticScreenshot(catalogue, { path: testInfo.outputPath('unique-selection.png') });
   await catalogue.getByRole('button', { name: 'Preview unique', exact: true }).click();
   const text = catalogue.getByRole('textbox', { name: 'Complete item text' });
   await expect(text).toHaveValue(/Selected Variant: 1/);
@@ -47,7 +48,7 @@ test('find a unique by modifier, choose a variant and rolls, then save and equip
   expect(saved.text).toContain('Astramentis');
   expect(saved.text).toContain('+100 to all Attributes');
   await expect(life).toHaveText(before);
-  await page.screenshot({ path: testInfo.outputPath('unique-preview.png'), fullPage: true });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('unique-preview.png'), fullPage: true });
   await catalogue.getByRole('button', { name: 'Apply to build · Amulet', exact: true }).click();
   await expect(life).not.toHaveText(before);
   await expect.poll(async () => Number((await life.innerText()).replaceAll(',', ''))).toBeCloseTo(Number(expectedLife.replaceAll(',', '')), 0);

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { messages } from '../src/lib/i18n';
 import { EXTENDED } from './tags';
+import { diagnosticScreenshot } from './screenshots';
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
@@ -66,7 +67,7 @@ for (const width of [1440, 390]) {
     for (const kind of ['start', 'keystone', 'jewel_socket']) {
       await expect(page.locator(`.landmark-${kind}`).first()).toBeAttached();
     }
-    await page.screenshot({ path: test.info().outputPath(`tree-located-${width}.png`) });
+    await diagnosticScreenshot(page, { path: test.info().outputPath(`tree-located-${width}.png`) });
     await details.getByRole('button', { name: '关闭详情' }).click();
     await expect(input).toBeFocused();
     await expect(input).toHaveValue('暴击');
@@ -74,7 +75,7 @@ for (const width of [1440, 390]) {
     const box = await list.boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-    await page.screenshot({ path: test.info().outputPath(`tree-search-${width}.png`) });
+    await diagnosticScreenshot(page, { path: test.info().outputPath(`tree-search-${width}.png`) });
     const firstPage = await rows.first().getAttribute('data-node-id');
     const canvas = page.locator('.tree-canvas > svg');
     const blank = await canvas.evaluate(svg => {

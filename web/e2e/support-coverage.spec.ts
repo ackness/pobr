@@ -103,13 +103,12 @@ async function boundRealCandidatePool(page: Page) {
   }
   // Exercise the real exclusion controls to keep this a focused three-support
   // search, rather than substituting a fake catalog or candidate response.
-  const candidates = pool.locator('.support-candidate');
-  for (let index = 0; index < await candidates.count(); index++) {
-    const candidate = candidates.nth(index);
-    if (![swift, ...modeled].includes((await candidate.getAttribute('data-skill-id'))!)) {
-      await candidate.locator('input').uncheck();
-    }
+  await pool.getByRole('button', { name: 'Exclude all supports', exact: true }).click();
+  await expect(page.locator('.support-pool-summary strong')).toHaveText('0');
+  for (const id of [swift, ...modeled]) {
+    await pool.locator(`[data-skill-id="${id}"] input`).check();
   }
+  await expect(page.locator('.support-pool-summary strong')).toHaveText('3');
   await pool.locator('summary').click();
 }
 

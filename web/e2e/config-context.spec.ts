@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { booted, control, go, hitDps, idle, importCode, openConfigGroup, openSetting, row, savedState, shareCode } from './configPage';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { currentBuild } from './currentBuild';
+import { diagnosticScreenshot } from './screenshots';
 
 const code = (inputs = '') => deflateSync(`<PathOfBuilding2>
   <Build level="20" className="Witch" mainSocketGroup="1"/>
@@ -87,7 +88,7 @@ test('applicable view hides irrelevant controls, all options exposes them, impor
   await expect(half).toContainText('Saved value kept visible');
   await expect(half.locator('input')).not.toBeChecked();
   await half.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: testInfo.outputPath('saved-config.png'), fullPage: true });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('saved-config.png'), fullPage: true });
   await search.fill('ailmentMode');
   const help = page.locator('.config-item[data-config-var="ailmentMode"]');
   // The help and the internal key sit behind the row's "Help" disclosure.
@@ -95,7 +96,7 @@ test('applicable view hides irrelevant controls, all options exposes them, impor
   await expect(help.locator('.config-help')).toContainText('Controls how');
   await expect(help.locator('.config-raw-key')).toHaveText('ailmentMode');
   await help.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: testInfo.outputPath('config-help.png'), fullPage: true });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('config-help.png'), fullPage: true });
 
   const exported = await shareCode(page);
   const xml = inflateSync(Buffer.from(exported, 'base64url')).toString('utf8');

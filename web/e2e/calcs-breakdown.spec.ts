@@ -4,6 +4,7 @@ import { currentBuild } from './currentBuild';
 import { pageLink, statRow } from './shell';
 import { choose, closeInspector, detailValue, importBuild, openStat, expandFormulaDetails, expandModifierSources } from './skillsAndCalcs';
 import { formatStatValue } from '../src/lib/statDisplay';
+import { diagnosticScreenshot } from './screenshots';
 import { setLanguage } from './configPage';
 import { bindT } from '../src/lib/i18n';
 import { EXTENDED, SMOKE } from './tags';
@@ -426,20 +427,20 @@ test('on-demand details cover steps, sources, derived inputs and an explicit emp
   await expect(ehp.locator('.breakdown-derived')).toContainText('Enemy damage per hit');
   await expect(ehp.locator('.breakdown-derived')).toContainText('Resource pools used here');
   await ehp.scrollIntoViewIfNeeded();
-  await ehp.screenshot({ path: 'test-results/calcs-derived.png' });
+  await diagnosticScreenshot(ehp, { path: 'test-results/calcs-derived.png' });
 
   const strength = await openStat(page, 'Str');
   await expect(page.locator('#breakdown-Str')).toHaveAttribute('data-detail-kind', 'sources');
   await expect(strength.locator('.breakdown-sources')).toContainText('Strength');
   await expect(strength.locator('.breakdown-sources .modifier-rows > li:not(.is-inactive)')).not.toHaveCount(0);
-  await strength.screenshot({ path: 'test-results/calcs-strength-sources.png' });
+  await diagnosticScreenshot(strength, { path: 'test-results/calcs-strength-sources.png' });
 
   const burst = await openStat(page, 'AverageBurstDamage');
   await expect(page.locator('#breakdown-AverageBurstDamage')).toHaveAttribute('data-detail-kind', 'derived');
   await expect(burst.locator('.derived-formula')).toContainText('Hits in one burst');
   await expect(burst.locator('.breakdown-derived')).toContainText('Average Damage');
   expect(num(await detailValue(burst).textContent())).toBeGreaterThan(0);
-  await burst.screenshot({ path: 'test-results/calcs-burst-derived.png' });
+  await diagnosticScreenshot(burst, { path: 'test-results/calcs-burst-derived.png' });
 
   const simulation = await openStat(page, 'NumberOfDamagingHits');
   await expect(page.locator('#breakdown-NumberOfDamagingHits')).toHaveAttribute('data-detail-kind', 'none');

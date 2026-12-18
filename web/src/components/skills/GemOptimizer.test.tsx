@@ -325,3 +325,28 @@ it.each([
     expect(render()).not.toContain('support-applied');
   }
 });
+
+it.each([
+  ['en-US', 'Exclude all supports', 'Restore all excluded supports'],
+  ['zh-CN', '排除全部候选辅助', '恢复全部已排除宝石'],
+  ['zh-TW', '排除全部候選輔助', '恢復全部已排除寶石'],
+] as const)('excludes all eligible candidates in one action and restores them in %s', (lang, excludeAllLabel, restoreAllLabel) => {
+  const { render } = setup(0, lang);
+  render(); expand();
+  let html = render();
+  expect(html).toContain('<strong>1</strong>');
+  const excludeAllButton = button(excludeAllLabel);
+  expect(excludeAllButton.disabled).toBe(false);
+
+  excludeAllButton.onClick!({} as never);
+  html = render();
+  expect(html).toContain('<strong>0</strong>');
+  expect(html).toContain('support-excluded');
+  expect(button(excludeAllLabel).disabled).toBe(true);
+
+  button(restoreAllLabel).onClick!({} as never);
+  html = render();
+  expect(html).toContain('<strong>1</strong>');
+  expect(html).not.toContain('support-excluded');
+  expect(button(excludeAllLabel).disabled).toBe(false);
+});

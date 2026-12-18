@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
+import { diagnosticScreenshot } from './screenshots';
 
 test(`item roll ranges preserve keyboard edits, endpoints and disabled state`, async ({ page }, testInfo) => {
   // The fixture patches one backend method; the worker backend is an RPC proxy that ignores patches, so run on the page.
@@ -58,8 +59,8 @@ test(`item roll ranges preserve keyboard edits, endpoints and disabled state`, a
     const colour = getComputedStyle(probe).color; probe.remove(); return colour;
   });
   await expect(fill).toHaveCSS('background-color', await primary());
-  await catalogue.screenshot({ path: testInfo.outputPath('ranges-dark.png') });
-  await life.screenshot({ path: testInfo.outputPath('affix-range-dark.png') });
+  await diagnosticScreenshot(catalogue, { path: testInfo.outputPath('ranges-dark.png') });
+  await diagnosticScreenshot(life, { path: testInfo.outputPath('affix-range-dark.png') });
   await page.getByRole('button', { name: 'Toggle theme' }).click();
   await expect(page.locator('html')).not.toHaveClass(/(^|\s)dark(\s|$)/);
   await expect(fill).toHaveCSS('background-color', await primary());
@@ -67,8 +68,8 @@ test(`item roll ranges preserve keyboard edits, endpoints and disabled state`, a
   const track = await catalogue.locator('[data-slot=slider-track]').first().boundingBox();
   expect(track!.width).toBeGreaterThan(80);
   expect(track!.height).toBe(4);
-  await catalogue.screenshot({ path: testInfo.outputPath('ranges-light-mobile.png') });
-  await life.screenshot({ path: testInfo.outputPath('affix-range-light-mobile.png') });
+  await diagnosticScreenshot(catalogue, { path: testInfo.outputPath('ranges-light-mobile.png') });
+  await diagnosticScreenshot(life, { path: testInfo.outputPath('affix-range-light-mobile.png') });
 
   await value(first, 0);
   await value(second, 100);

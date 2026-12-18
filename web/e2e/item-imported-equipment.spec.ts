@@ -4,6 +4,7 @@ import { goTo } from './buildLibrary';
 import { importBuild } from './skillsAndCalcs';
 import { setLanguage } from './treePage';
 import { answerConfirm } from './confirmDialog';
+import { diagnosticScreenshot } from './screenshots';
 import { STORAGE } from '../src/lib/sessionStorage';
 
 async function setDisplayMode(page: Page, mode: 'grouped' | 'game' | 'compact') {
@@ -164,7 +165,7 @@ Implicits: 0
   await expect(detail.getByText('未分类词缀', { exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 900 });
   await expect(detail.locator('[data-mod-tag="cold"]')).toBeVisible();
-  await detail.screenshot({ path: testInfo.outputPath('ring-modifiers.png') });
+  await diagnosticScreenshot(detail, { path: testInfo.outputPath('ring-modifiers.png') });
 });
 
 test('a helmet imported from WeGame groups its desecrated resistance suffix with the natural suffixes', async ({ page }, testInfo) => {
@@ -198,11 +199,11 @@ test('a helmet imported from WeGame groups its desecrated resistance suffix with
   await expect(detail.locator('.item-affix-remainder')).toHaveCount(0);
   await expect(detail.locator('.item-extra-effects + .item-affix-group')).toBeVisible();
   await expect(detail.locator('.item-socketed-runes li')).toHaveCount(2);
-  await detail.screenshot({ path: testInfo.outputPath('wegame-helmet-desktop.png') });
+  await diagnosticScreenshot(detail, { path: testInfo.outputPath('wegame-helmet-desktop.png') });
   await page.setViewportSize({ width: 390, height: 900 });
   await expect(resistance).toBeVisible();
   expect(await detail.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-  await detail.screenshot({ path: testInfo.outputPath('wegame-helmet-mobile.png') });
+  await diagnosticScreenshot(detail, { path: testInfo.outputPath('wegame-helmet-mobile.png') });
 });
 
 test('WeGame equipment places base, enchantment and socket effects above catalyst affixes', async ({ page }, testInfo) => {
@@ -240,11 +241,11 @@ test('WeGame equipment places base, enchantment and socket effects above catalys
   await expect(detail.locator('.item-affix-remainder [data-kind="explicit"]')).toHaveCount(2);
   await expect(detail.locator('.item-affix-remainder [data-modifier-source="desecrated"]')).toBeVisible();
   await expect(detail.locator('.item-extra-effects + .item-affix-group')).toBeVisible();
-  await detail.screenshot({ path: testInfo.outputPath('wegame-ring-desktop.png') });
+  await diagnosticScreenshot(detail, { path: testInfo.outputPath('wegame-ring-desktop.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(suffixes.locator('[data-mod-tag="cold"]')).toBeVisible();
   expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await detail.screenshot({ path: testInfo.outputPath('wegame-ring-mobile.png') });
+  await diagnosticScreenshot(detail, { path: testInfo.outputPath('wegame-ring-mobile.png') });
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator('.doll-cell[data-slot="gloves"] .doll-slot').click();
@@ -258,5 +259,5 @@ test('WeGame equipment places base, enchantment and socket effects above catalys
   await expect(effects.locator('[data-kind="enchant"]')).toContainText('+1');
   await expect(effects.locator('[data-kind="rune"]')).toContainText('40');
   await expect(detail.locator('.item-extra-effects + .poe2-separator + .item-affix-group')).toBeVisible();
-  await detail.screenshot({ path: testInfo.outputPath('wegame-gloves-game-card.png') });
+  await diagnosticScreenshot(detail, { path: testInfo.outputPath('wegame-gloves-game-card.png') });
 });

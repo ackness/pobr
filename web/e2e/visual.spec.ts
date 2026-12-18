@@ -5,12 +5,11 @@
 import { currentBuild } from './currentBuild';
 
 import { expect, test } from '@playwright/test';
+import { diagnosticScreenshot } from './screenshots';
 import { bdLibraryButton } from './shell';
 import { goTo, importAndOpen } from './skillsAndCalcs';
 
 const frostBomb = currentBuild('frostBomb');
-
-const CAPTURE_SCREENSHOTS = process.env.POBR_E2E_SCREENSHOTS === '1' || !!process.env.LAYOUT_REVIEW_PHASE;
 const TAB_ROOTS: Record<string, string> = {
   'Build library': '.bd',
   Overview: '.ov',
@@ -88,9 +87,7 @@ test('populated build workflow across 390px, 1440px, and 2560px', async ({ page 
         }
         if (width === 390) expect(rows[1][0].top).toBeGreaterThan(rows[0][0].bottom);
       }
-      if (CAPTURE_SCREENSHOTS) {
-        await page.screenshot({ path: `e2e/screenshots/layout-${process.env.LAYOUT_REVIEW_PHASE ?? 'after'}-${tab.toLowerCase()}-${width}.png` });
-      }
+      await diagnosticScreenshot(page, { path: `e2e/screenshots/layout-${process.env.LAYOUT_REVIEW_PHASE ?? 'after'}-${tab.toLowerCase()}-${width}.png` });
       if (tab === 'Calculations') {
         // The skill overview is another view of the same page.
         await page.getByRole('tab', { name: 'Skill metrics', exact: true }).click();

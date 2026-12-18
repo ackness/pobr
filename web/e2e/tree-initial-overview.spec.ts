@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { dataFile } from './gameData';
+import { readDataJson } from './gameData';
 import type { PassiveNode, PassiveTreeMeta } from '../src/api/types';
 import { defaultStarterSession } from '../src/lib/buildWorkspace';
 import { allocationRoutes, buildPassiveGraph } from '../src/lib/passiveGraph';
@@ -8,8 +7,8 @@ import { hasPosition, isAttributeNode, treeExtent } from '../src/lib/treeGeometr
 import { busy, pageLink } from './shell';
 import { choose } from './treePage';
 
-const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
-const metadata: PassiveTreeMeta = JSON.parse(readFileSync(dataFile('base/passive_tree_meta.json'), 'utf8'));
+const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
+const metadata = readDataJson<PassiveTreeMeta>('base/passive_tree_meta.json');
 const characterClass = metadata.classes.find(entry => (entry.ascendancies?.length ?? 0) >= 2)!;
 const [firstAscendancy, secondAscendancy] = characterClass.ascendancies!;
 const svg = (page: Page) => page.locator('.tree-canvas svg');
@@ -23,7 +22,7 @@ function overview(ascendancy = '') {
 }
 
 function routeToSocket() {
-  const { class_starts: classStarts } = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8')) as { class_starts: Record<string, string> };
+  const { class_starts: classStarts } = readDataJson<{ class_starts: Record<string, string> }>('overlay/passive_jewels.json');
   const startIds = new Set(Object.values(classStarts));
   const root = Math.min(...nodes.filter(node => node.id === classStarts[characterClass.name.toLowerCase()]).map(node => node.skill));
   const graph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id && node.kind !== 'mastery' && !node.unlock_constraint

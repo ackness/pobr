@@ -4,6 +4,7 @@ import { deflateSync, inflateSync } from 'node:zlib';
 import { pageLink, statRow } from './shell';
 import { choose, goTo, headlineDps, importBuild, settledNumber, shareCode } from './skillsAndCalcs';
 import { SMOKE } from './tags';
+import { diagnosticScreenshot } from './screenshots';
 
 const source = `<PathOfBuilding2>
   <Build level="90" className="Sorceress" mainSocketGroup="1"/>
@@ -36,12 +37,12 @@ test('forms, stages, disabled supports and Full DPS can be edited and shared', S
   const total = statRow(page, /^Full DPS$/);
   await expect(total).toBeVisible();
   await expect(statRow(page, /^Full DoT DPS$/)).toBeVisible();
-  await page.screenshot({ path: '../.cache/skill-forms-skills.png', fullPage: true });
+  await diagnosticScreenshot(page, { path: '../.cache/skill-forms-skills.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.locator('.skill-detail').locator('.skill-gem').first().scrollIntoViewIfNeeded();
   expect(await page.locator('.skill-detail').locator('.skill-gem input').evaluateAll(inputs => inputs.every(input => input.getBoundingClientRect().right <= window.innerWidth))).toBe(true);
-  await page.screenshot({ path: '../.cache/skill-forms-mobile.png', fullPage: true });
+  await diagnosticScreenshot(page, { path: '../.cache/skill-forms-mobile.png', fullPage: true });
   await page.setViewportSize({ width: 1280, height: 720 });
 
   const flame = page.locator('.skill-group').nth(1);
@@ -57,7 +58,7 @@ test('forms, stages, disabled supports and Full DPS can be edited and shared', S
   await choose(page, page.getByRole('combobox', { name: 'Skill form', exact: true }), 'Cold-Infused');
   await page.keyboard.press('Escape');
   await expect(page.locator('[aria-labelledby=skill-metrics-heading]')).toHaveAttribute('aria-busy', 'false');
-  await page.screenshot({ path: '../.cache/skill-forms-calcs.png', fullPage: true });
+  await diagnosticScreenshot(page, { path: '../.cache/skill-forms-calcs.png', fullPage: true });
 
   const code = await shareCode(page);
   const xml = inflateSync(Buffer.from(code, 'base64url')).toString();

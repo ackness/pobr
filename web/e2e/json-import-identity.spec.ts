@@ -2,16 +2,15 @@ import { expect, test, type Page } from '@playwright/test';
 import { buildAction } from './shell';
 import { displayedRail, goTo, importInto, openBuild, openImport, selectStage, settled } from './buildLibrary';
 import { answerConfirm } from './confirmDialog';
-import { readFileSync } from 'node:fs';
-import { dataVersion as version } from './gameData';
 import type { BuildJson, CalculateBuildRequest, CalculateBuildResponse } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
 import type { BuildWorkspace } from '../src/lib/buildWorkspace';
 import { bindT, type Lang } from '../src/lib/i18n';
 import { workspaceText } from '../src/lib/workspaceText';
-import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
+import { attachDiagnosticScreenshot } from './screenshots';
 import { matrixCell } from './tags';
 import { currentBuild } from './currentBuild';
+import { replayBackend } from './wasmReplay';
 
 const frostBomb = currentBuild('frostBomb');
 type Envelope = SavedSession & { workspace: BuildWorkspace };
@@ -38,21 +37,6 @@ const wegameCaster = {
   skills: [{ baseType: 'Fireball', support: false,
     properties: [{ type: 5, values: [['16', 0]] }, { type: 6, values: [['+20%', 1]] }] }],
 };
-
-let replayPromise: Promise<typeof wasmReplay> | undefined;
-async function replayBackend() {
-  if (!replayPromise) replayPromise = (async () => {
-    await wasmReplay.default({ module_or_path: readFileSync(new URL('../src/wasm/pkg/pobr_wasm_bg.wasm', import.meta.url)) });
-    const manifest: { version: string; files: string[] } = JSON.parse(
-      readFileSync(new URL('../public/data/manifest.json', import.meta.url), 'utf8'));
-    expect(manifest.version).toBe(version);
-    for (const file of manifest.files) wasmReplay.stageDataFile(file,
-      readFileSync(new URL(`../public/data/${version}/${file}`, import.meta.url), 'utf8'));
-    wasmReplay.initStagedData();
-    return wasmReplay;
-  })();
-  return replayPromise;
-}
 
 /** An import that chose no main skill gets the best one pinned a moment after it has settled. */
 async function pinned(page: Page) {
@@ -187,7 +171,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
       expect(bounds!.y).toBeGreaterThanOrEqual(0);
       expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(780);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await testInfo.attach('localized-import-rejection', { body: await page.screenshot(), contentType: 'image/png' });
+      await attachDiagnosticScreenshot(page, testInfo, 'localized-import-rejection');
       await goTo(page, tt('tab.calcs'), lang);
       await openBuild(page);
       expect(await capture(page)).toEqual(before);

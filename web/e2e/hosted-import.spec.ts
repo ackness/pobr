@@ -4,6 +4,7 @@ import { openItemsAfterImport } from './shell';
 import { openImport, loadoutSelect, openBuild, openExport, openLoadouts } from './buildLibrary';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { SMOKE } from './tags';
+import { diagnosticScreenshot } from './screenshots';
 
 const mainSkill = (page: Page) => page.getByRole('combobox', { name: t('en-US', 'sidebar.mainSkill'), exact: true });
 const code = deflateSync(`<PathOfBuilding2>
@@ -78,7 +79,7 @@ test('hosted import keeps selection and loadouts through editing and export; fai
   await page.locator('.import-submit').click();
   await expect(page.locator('#bd-import-error')).toContainText('not supported yet');
   expect(calls).toBe(2);
-  await page.screenshot({ path: testInfo.outputPath('hosted-import.png'), fullPage: true });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('hosted-import.png'), fullPage: true });
   await page.reload();
   await expect(mainSkill(page)).toContainText('Fireball', { timeout: 90_000 });
   expect((await saved()).state.socketGroups[0].main_active_skill).toBe(2);

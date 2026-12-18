@@ -9,6 +9,7 @@ against origin/master (or only the Vitest browser suite when only browser tests 
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import hashlib
 import json
@@ -26,7 +27,60 @@ from typing import NamedTuple
 from . import ROOT, ci_plan as planner
 
 TIERS = ("browser", "smoke", "affected", "default", "release")
-WORKERS = min(8, max(4, (os.cpu_count() or 4) // 4))  # Scale modestly with cores; each worker runs Chromium + WASM.
+MAX_WORKERS = 14
+RAM_HEADROOM_GIB = 2.0
+GIB_PER_WORKER = 1.5
+_UNSET = object()
+
+
+def available_memory_gib():
+    """Return available RAM in GiB on Linux (/proc/meminfo MemAvailable) or a conservative total-RAM estimate."""
+    try:
+        meminfo = Path("/proc/meminfo").read_text(encoding="utf-8")
+        match = re.search(r"^MemAvailable:\s+(\d+)\s+kB$", meminfo, re.MULTILINE)
+        if match:
+            return int(match.group(1)) / (1024 * 1024)
+    except OSError:
+        pass
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if pages > 0 and page_size > 0:
+            return (pages * page_size / (1024 ** 3)) * 0.5
+    except (AttributeError, OSError, ValueError):
+        pass
+    return None
+
+
+def parse_workers(env):
+    raw = env.get("POBR_E2E_WORKERS", "").strip()
+    if not raw:
+        return None
+    try:
+        workers = int(raw)
+    except ValueError as error:
+        raise Stop(f"POBR_E2E_WORKERS must be an integer >= 1, got {raw!r}") from error
+    if workers < 1:
+        raise Stop(f"POBR_E2E_WORKERS must be >= 1, got {workers}")
+    return workers
+
+
+def default_workers(cpu_count=None, available_gib=_UNSET, env=None):
+    """Default local Playwright worker count, scaling with cores and available RAM."""
+    if env is not None:
+        override = parse_workers(env)
+        if override is not None:
+            return override
+    cpus = cpu_count if cpu_count is not None else (os.cpu_count() or 4)
+    avail = available_memory_gib() if available_gib is _UNSET else available_gib
+    if avail is None:
+        return min(8, max(4, cpus // 4))
+    cpu_cap = max(2, cpus // 2)
+    ram_cap = max(1, int((avail - RAM_HEADROOM_GIB) // GIB_PER_WORKER))
+    return min(MAX_WORKERS, cpu_cap, ram_cap)
+
+
+WORKERS = default_workers()  # Scale with cores & available RAM; static server removes single-server gzip contention.
 PORTS = range(4200, 5000)  # Outside the fixed defaults of the configs (4173, 4177).
 SMOKE_MARKER = re.compile(r"\bSMOKE\b|@smoke")
 NEEDS_FULL_CHROMIUM = ("--headed", "--debug", "--ui")
@@ -456,7 +510,8 @@ class Result(NamedTuple):
         return self.code == 0 and self.failed == 0 and self.passed > 0
 
 
-def run_suite(suite, port, workers, extra, env, root=ROOT, run=subprocess.run, *, pass_vitest_extra=False):
+def _run_suite_with_logs(suite, port, workers, extra, env, root=ROOT, run=subprocess.run, *,
+                         pass_vitest_extra=False, capture=False):
     out = root / ".cache/e2e/runs" / suite.name
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
@@ -468,19 +523,23 @@ def run_suite(suite, port, workers, extra, env, root=ROOT, run=subprocess.run, *
             *suite.args,
             *(extra if pass_vitest_extra else ()),
         ]
-        print(f"\n{suite.name}: {shlex.join(command[1:])}", flush=True)
+        header = f"\n{suite.name}: {shlex.join(command[1:])}"
+        if not capture:
+            print(header, flush=True)
         started = time.monotonic()
-        code = run(command, cwd=root / "web", env=env).returncode
+        completed = run(command, cwd=root / "web", env=env,
+                        **({"capture_output": True, "text": True} if capture else {}))
         seconds = time.monotonic() - started
         try:
             stats = json.loads(report.read_text(encoding="utf-8"))
         except (OSError, ValueError, KeyError):
             stats = {}
+        logs = (header, completed.stdout or "", completed.stderr or "") if capture else ()
         return Result(
-            suite.name, code,
+            suite.name, completed.returncode,
             stats.get("numPassedTests", 0), stats.get("numFailedTests", 0),
             0, stats.get("numPendingTests", 0), seconds,
-        )
+        ), logs
     files = suite.files if suite.files and not uses_explicit_filter(extra) else ()
     command = [str(root / "web/node_modules/.bin/playwright"), "test", "-c", suite.config, *files, *suite.args,
                "--reporter=list,json,html", "--output", str(out / "artifacts"),
@@ -489,16 +548,65 @@ def run_suite(suite, port, workers, extra, env, root=ROOT, run=subprocess.run, *
     env = {**env, **dict(suite.env), "POBR_E2E_PORT": str(port),
            "PLAYWRIGHT_JSON_OUTPUT_FILE": str(out / "report.json"),
            "PLAYWRIGHT_HTML_OUTPUT_DIR": str(out / "html"), "PLAYWRIGHT_HTML_OPEN": "never"}
-    print(f"\n{suite.name}: {shlex.join(command[1:])} (port {port})", flush=True)
+    header = f"\n{suite.name}: {shlex.join(command[1:])} (port {port})"
+    if not capture:
+        print(header, flush=True)
     started = time.monotonic()
-    code = run(command, cwd=root / "web", env=env).returncode
+    completed = run(command, cwd=root / "web", env=env,
+                    **({"capture_output": True, "text": True} if capture else {}))
     seconds = time.monotonic() - started
     try:
         stats = json.loads((out / "report.json").read_text(encoding="utf-8"))["stats"]
     except (OSError, ValueError, KeyError):
         stats = {}
-    return Result(suite.name, code, stats.get("expected", 0), stats.get("unexpected", 0),
-                  stats.get("flaky", 0), stats.get("skipped", 0), seconds)
+    logs = (header, completed.stdout or "", completed.stderr or "") if capture else ()
+    return Result(suite.name, completed.returncode, stats.get("expected", 0), stats.get("unexpected", 0),
+                  stats.get("flaky", 0), stats.get("skipped", 0), seconds), logs
+
+
+def run_suite(suite, port, workers, extra, env, root=ROOT, run=subprocess.run, *, pass_vitest_extra=False):
+    result, _ = _run_suite_with_logs(
+        suite, port, workers, extra, env, root=root, run=run, pass_vitest_extra=pass_vitest_extra,
+    )
+    return result
+
+
+def run_suites(suites, port, workers, extra, env, root=ROOT, run=subprocess.run, *,
+               need_app=True, pick_port=free_port):
+    """Run selected suites, overlapping Vitest browser tests with isolated Playwright suites when both are selected."""
+    vitest_suites = [suite for suite in suites if suite.runner == "vitest"]
+    isolated_suites = [suite for suite in suites if suite.runner != "vitest" and not suite.main]
+    # Overlap Vitest (`browser`) with one isolated Playwright suite (`controls`): separate servers, caches & receipts.
+    overlap = len(vitest_suites) == 1 and len(isolated_suites) == 1
+    results_by_name = {}
+    if overlap:
+        browser_suite, isolated_suite = vitest_suites[0], isolated_suites[0]
+        isolated_port = port if port is not None else pick_port(root)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            isolated_future = pool.submit(
+                _run_suite_with_logs,
+                isolated_suite, isolated_port, workers, extra, env, root=root, run=run, capture=True,
+            )
+            results_by_name[browser_suite.name] = run_suite(
+                browser_suite, 0, workers, extra, env, root=root, run=run, pass_vitest_extra=not need_app,
+            )
+            isolated_result, (header, stdout, stderr) = isolated_future.result()
+            results_by_name[isolated_suite.name] = isolated_result
+            print(header, flush=True)
+            if stdout:
+                sys.stdout.write(stdout)
+                sys.stdout.flush()
+            if stderr:
+                sys.stderr.write(stderr)
+                sys.stderr.flush()
+    for suite in suites:
+        if suite.name in results_by_name:
+            continue
+        suite_port = port if port is not None else (pick_port(root) if suite.runner != "vitest" else 0)
+        results_by_name[suite.name] = run_suite(
+            suite, suite_port, workers, extra, env, root=root, run=run, pass_vitest_extra=not need_app,
+        )
+    return [results_by_name[suite.name] for suite in suites]
 
 
 def summary(results, env, root=ROOT):
@@ -521,7 +629,7 @@ def summary(results, env, root=ROOT):
         print("  Traces are off locally; rerun with POBR_E2E_TRACE=1 to record them.", flush=True)
 
 
-def parse(argv):
+def parse(argv, env=None):
     """Runner options, then Playwright's: after `--`, or any argument the runner does not know (mise drops `--`)."""
     if "--" in argv:
         index = argv.index("--")
@@ -530,9 +638,13 @@ def parse(argv):
         extra = []
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("tier", nargs="?", default="affected", choices=TIERS)
-    parser.add_argument("--workers", type=int, default=WORKERS, help=f"Playwright workers (default {WORKERS})")
+    parser.add_argument("--workers", type=int, default=None,
+                        help=f"Playwright workers (default {WORKERS}; POBR_E2E_WORKERS overrides)")
     parser.add_argument("--plan-only", action="store_true", help="print the selection without preflight or tests")
     args, unknown = parser.parse_known_args(argv)
+    if args.workers is None:
+        env_workers = parse_workers(os.environ if env is None else env)
+        args.workers = env_workers if env_workers is not None else WORKERS
     if args.workers < 1:
         parser.error("--workers must be at least 1")
     return args, [*unknown, *extra]
@@ -540,9 +652,9 @@ def parse(argv):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    args, extra = parse(argv)
     env = dict(os.environ)
     try:
+        args, extra = parse(argv, env=env)
         files = planner.local_changed_files(ROOT) if args.tier == "affected" else None
         e2e = ROOT / "web/e2e"
         stems = spec_stems(e2e)
@@ -560,11 +672,7 @@ def main(argv=None):
             port = parse_port(env)
             if port is not None and not port_free(port):
                 raise Stop(f"POBR_E2E_PORT={port} is already in use")
-        results = [
-            run_suite(suite, port if port is not None else (free_port(ROOT) if suite.runner != "vitest" else 0),
-                      args.workers, extra, env, pass_vitest_extra=not need_app)
-            for suite in selection.suites
-        ]
+        results = run_suites(selection.suites, port, args.workers, extra, env, need_app=need_app)
         summary(results, env)
         return int(not all(result.ok for result in results))
     except (Stop, ValueError) as error:

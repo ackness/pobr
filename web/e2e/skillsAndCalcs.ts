@@ -64,15 +64,18 @@ export const headlineDps = (page: Page) => page.locator('#character-stats .rail-
  * Open a page from the main navigation. Below the shell's wide breakpoint the page links sit in the
  * menu sheet, so open that first when the inline links are not shown.
  */
-export async function goTo(page: Page, name: string) {
+export async function goTo(page: Page, name: string): Promise<{ href: string; inline: boolean }> {
   // A menu sheet from the previous step may still be sliding out; its links must not be mistaken for the page's own.
   await expect(page.locator('[data-sheet-content]')).toHaveCount(0);
   const link = pageLink(page, name);
   const menu = page.getByRole('button', { name: 'Open menu', exact: true });
   // Either the inline links or the menu button shows (a closing dialog can hide both for a moment).
   await expect(link.or(menu)).toBeVisible();
-  if (!(await link.isVisible())) await menu.click();
+  const inline = await link.isVisible();
+  if (!inline) await menu.click();
+  const href = (await link.getAttribute('href'))!;
   await link.click();
+  return { href, inline };
 }
 
 /** Import a build code, wait for the Overview, then open the named page (Items by default). */
@@ -88,14 +91,15 @@ export async function choose(page: Page, trigger: Locator, option: string | RegE
 }
 
 /**
- * A number in the results panel eases to its new value for a moment after a change. Read it once it has
- * stopped moving: two reads a little apart agree. Wait for the change itself to arrive before calling this.
+ * A number in the results panel settles to its new value after a change. Read it once two consecutive
+ * reads agree. Under Playwright's default `reducedMotion: 'reduce'` `useAnimatedNumber` skips its 280ms
+ * tween, so a short settle interval suffices; callers overriding motion can pass a longer `interval`.
  */
-export async function settledNumber(read: () => Promise<number>, timeout = 20_000): Promise<number> {
+export async function settledNumber(read: () => Promise<number>, timeout = 20_000, interval = 50): Promise<number> {
   const deadline = Date.now() + timeout;
   let previous = await read();
   for (;;) {
-    await new Promise(resolve => setTimeout(resolve, 400));
+    await new Promise(resolve => setTimeout(resolve, interval));
     const current = await read();
     if (current === previous) return current;
     if (Date.now() > deadline) throw new Error(`The number kept changing for ${timeout} ms (last ${previous} then ${current}).`);

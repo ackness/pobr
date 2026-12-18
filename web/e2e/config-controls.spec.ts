@@ -1,9 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { dataVersion as relevanceVersion } from './gameData';
 import { choose, configGroupNames, go, idle, nativeSelect, noMotion, openConfigGroup, savedState } from './configPage';
 import { EXTENDED } from './tags';
-import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
+import { replayBackend } from './wasmReplay';
 
 test.use(noMotion);
 
@@ -11,10 +11,56 @@ test.use(noMotion);
 const gameRelevance: { excluded: Record<string, unknown> } =
   JSON.parse(readFileSync('src/lib/configGameRelevance.json', 'utf8'));
 
-// The full catalog sweep takes over two minutes, so it is split into shares that run on separate workers: share k
-// exercises every SHARES-th control in catalog order, and every share checks that the groups cover the whole catalog.
+const ABSENT = '__pobr_absent__';
+
+const expectedKeysCache = new Map<string, Promise<string[]>>();
+function expectedCatalogKeys(version: string): Promise<string[]> {
+  let cached = expectedKeysCache.get(version);
+  if (!cached) {
+    cached = replayBackend().then(wasm => {
+      const options = JSON.parse(wasm.configOptionsJson()) as { var: string }[];
+      // Repeated catalog definitions resolve to one control per saved key.
+      const absent = new Set(relevanceVersion === version ? Object.keys(gameRelevance.excluded) : []);
+      return [...new Set(options.map(option => option.var))]
+        .filter(key => key !== 'customMods' && key !== 'enemyIsBoss' && !absent.has(key)).sort();
+    });
+    expectedKeysCache.set(version, cached);
+  }
+  return cached;
+}
+
+async function waitSavedAndIdle(page: Page, key: string, expected: unknown, message: string) {
+  const sentinel = expected === undefined ? ABSENT : expected;
+  try {
+    await page.waitForFunction(([k, target, absent]) => {
+      if (document.querySelector('.shell-save-state[data-busy]')) return false;
+      if (document.querySelectorAll('.shell-save-state:not(.is-error)').length !== 1) return false;
+      if (document.querySelector('.shell-boot[role=alert], .shell-alert, .calc-error')) return false;
+      const raw = localStorage.getItem('pobr-v2-build-state');
+      const inputs = raw ? JSON.parse(raw).state?.params?.config_inputs : undefined;
+      const value = inputs && Object.prototype.hasOwnProperty.call(inputs, k) ? inputs[k] : absent;
+      return value === target;
+    }, [key, sentinel, ABSENT] as const, { timeout: 30_000 });
+  } catch {
+    const actual = await page.evaluate(([k, absent]) => {
+      const raw = localStorage.getItem('pobr-v2-build-state');
+      const inputs = raw ? JSON.parse(raw).state?.params?.config_inputs : undefined;
+      const value = inputs && Object.prototype.hasOwnProperty.call(inputs, k) ? inputs[k] : absent;
+      return {
+        value,
+        busy: document.querySelectorAll('.shell-save-state[data-busy]').length,
+        healthy: document.querySelectorAll('.shell-save-state:not(.is-error)').length,
+        alerts: document.querySelectorAll('.shell-boot[role=alert], .shell-alert, .calc-error').length,
+      };
+    }, [key, ABSENT] as const);
+    expect(actual, message).toEqual({ value: sentinel, busy: 0, healthy: 1, alerts: 0 });
+  }
+}
+
+// The full catalog sweep is split into shares that run on separate workers: share k exercises every
+// SHARES-th control in catalog order, and every share checks that the groups cover the whole catalog.
 // Focused config interactions stay in the default specs.
-const SHARES = 4;
+const SHARES = 8;
 for (let share = 0; share < SHARES; share++) {
   test(`every catalog control and list choice can be changed, recalculated and reset (share ${share + 1}/${SHARES})`, EXTENDED, async ({ page }) => {
     test.setTimeout(600_000);
@@ -25,17 +71,8 @@ for (let share = 0; share < SHARES; share++) {
     await expect(page.locator('.config-section-header').first()).toBeVisible();
     await idle(page);
     const initialInputs = (await savedState(page)).params.config_inputs;
-    const { version, files } = await (await page.request.get('/data/manifest.json')).json() as { version: string; files: string[] };
-    await wasmReplay.default({ module_or_path: readFileSync(new URL('../src/wasm/pkg/pobr_wasm_bg.wasm', import.meta.url)) });
-    for (const file of files) {
-      wasmReplay.stageDataFile(file, readFileSync(new URL(`../public/data/${version}/${file}`, import.meta.url), 'utf8'));
-    }
-    wasmReplay.initStagedData();
-    const options = JSON.parse(wasmReplay.configOptionsJson()) as { var: string }[];
-    // Repeated catalog definitions resolve to one control per saved key.
-    const absent = new Set(relevanceVersion === version ? Object.keys(gameRelevance.excluded) : []);
-    const expectedKeys = [...new Set(options.map(option => option.var))]
-      .filter(key => key !== 'customMods' && key !== 'enemyIsBoss' && !absent.has(key)).sort();
+    const { version } = await (await page.request.get('/data/manifest.json')).json() as { version: string };
+    const expectedKeys = await expectedCatalogKeys(version);
     const visitedKeys: string[] = [];
     let index = 0;
     const summary: { section: string; controls: number; choices: number }[] = [];
@@ -58,8 +95,7 @@ for (let share = 0; share < SHARES; share++) {
         if (index++ % SHARES !== share) continue;
         // Setting a control does not move its row to another group, which would take it out of reach when that group is folded.
         const input = section.locator(`[id=${JSON.stringify(control.id)}]`);
-        const row = section.locator('.config-item').filter({ has: page.locator(`[id=${JSON.stringify(control.id)}]`) });
-        const savedValue = async () => (await savedState(page)).params.config_inputs[control.key];
+        const row = section.locator(`.config-item[data-config-var=${JSON.stringify(control.key)}]`);
         const displayedNumber = Number.parseFloat(control.value || control.placeholder);
         const values: (string | boolean | number)[] = control.type === 'checkbox' ? [!control.checked]
           // Visit the baseline first and finish on a different value, so Reset is offered even when the
@@ -73,18 +109,13 @@ for (let share = 0; share < SHARES; share++) {
             await expect(nativeSelect(input), control.key).toHaveValue(String(value));
           }
           else { await input.fill(String(value)); await input.press('Enter'); }
-          if (control.type !== 'select-one' || String(value) !== control.value) {
-            await expect.poll(savedValue, control.key).toEqual(value);
-          } else {
-            expect(await savedValue(), control.key).toEqual(initialInputs[control.key]);
-          }
-          await idle(page);
+          const expected = control.type !== 'select-one' || String(value) !== control.value ? value : initialInputs[control.key];
+          await waitSavedAndIdle(page, control.key, expected, control.key);
           choices++;
         }
         const reset = row.locator('.config-reset');
         await reset.click();
-        await expect.poll(savedValue, `${control.key} reset`).toEqual(initialInputs[control.key]);
-        await idle(page);
+        await waitSavedAndIdle(page, control.key, initialInputs[control.key], `${control.key} reset`);
         if (control.type === 'checkbox') await expect(input, `${control.key} reset`).toBeChecked({ checked: control.checked });
         else await expect(control.type === 'select-one' ? nativeSelect(input) : input, `${control.key} reset`).toHaveValue(control.value);
       }

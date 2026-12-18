@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { choose, go, importCode, pickerValue, shareCode } from './configPage';
 import { deflateSync, inflateSync } from 'node:zlib';
+import { diagnosticScreenshot } from './screenshots';
 
 const code = deflateSync(`<PathOfBuilding2><Build level="30" className="Witch" mainSocketGroup="1"/>
 <Tree activeSpec="1"><Spec title="Mapping" nodes="" treeVersion="1_0"/><Spec title="Boss" nodes="" treeVersion="1_0"/></Tree>
@@ -39,7 +40,7 @@ test('config sets save edits independently and survive copy, export, reload and 
   await expect(killed).toHaveValue('5');
   await expect(selector).toBeEnabled();
   await sets.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: testInfo.outputPath('config-sets.png'), fullPage: true });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('config-sets.png'), fullPage: true });
   await page.reload();
   await selected('8');
   const exported = await shareCode(page);
