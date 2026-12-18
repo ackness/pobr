@@ -128,7 +128,7 @@ pub fn parse_attribute_choice(s: &str) -> Result<AttributeChoice, String> {
 
 /// A character-identity override (the necessary surface for starting a
 /// build from scratch / changing level and class after import).
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(optional_fields))]
@@ -142,7 +142,7 @@ pub struct CharacterOverride {
 /// first one in the group is the active skill, matching XML import
 /// semantics). `gem_id` isn't sent up — it's reverse-looked-up from the
 /// `gem_effects` table by `skill_id` (support classification depends on the gem id).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(optional_fields = nullable))]
@@ -196,7 +196,7 @@ impl Default for GemInput {
 }
 
 /// A manual skill group (wholesale replaces the build's socket_groups).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(optional_fields = nullable))]
@@ -241,7 +241,7 @@ impl Default for SocketGroupInput {
 
 /// Manual equipment (a raw PoB text block, using the same parser as the
 /// import path; wholesale replaces the equipment slot).
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct SlotItemInput {
@@ -250,7 +250,7 @@ pub struct SlotItemInput {
 }
 
 /// An equipped flask/charm and its selection, independent of effective application.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UtilitySlotInput {
@@ -265,7 +265,7 @@ fn utility_active_default() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(rename = "WeaponSwap"))]
@@ -299,7 +299,7 @@ impl WeaponSwapInput {
 
 /// A manual tree-socket jewel (wholesale replaces them; only takes effect
 /// if the socket node is allocated, matching XML import gating).
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct JewelInput {

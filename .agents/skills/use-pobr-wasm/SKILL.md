@@ -71,7 +71,7 @@ successful calculation.
 
 ## Integration rules
 
-- Read [references/api.md](references/api.md) for all **55 WASM exports**, `createPobrEngine()`
+- Read [references/api.md](references/api.md) for all **56 WASM exports**, `createPobrEngine()`
   adapter options, `PobrBuild` incremental mutators, `PobrApiError`, and runnable Browser /
   Web Worker / Cloudflare Worker snippets.
 - Import types from `sdk.d.ts` (which re-exports all types from `api-types.ts` and `generated/*.ts`)

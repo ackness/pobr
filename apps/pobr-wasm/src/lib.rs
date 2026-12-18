@@ -25,8 +25,8 @@ pub use build_api::{
     game_name, gem_catalog_json, import_party_member_json, import_trade_items_json,
     item_augment_info_json, item_crafting_catalog_json, line_usage_json, manage_loadout_json,
     minion_catalog_json, node_power_json, normalize_item_draft_json, optimize_variants_json,
-    parse_localized_lines_json, reforge_runes_json, rune_catalog_json, skill_metrics_json,
-    translate_lines_detailed_json, translate_lines_json, unique_catalog_json,
+    parse_localized_lines_json, plan_json, reforge_runes_json, rune_catalog_json,
+    skill_metrics_json, translate_lines_detailed_json, translate_lines_json, unique_catalog_json,
     unique_item_draft_json,
 };
 pub use build_api::{
@@ -48,7 +48,7 @@ pub use state::{
 /// compares them at boot (see [`wasm::schema_version`]); a mismatch prompts
 /// a hard refresh — closing the door on "stale frontend cache + new wasm
 /// assets" silently breaking.
-pub const SCHEMA_VERSION: u32 = 28;
+pub const SCHEMA_VERSION: u32 = 29;
 
 /// wasm-bindgen bindings: compiled only under the `wasm` feature, exposing
 /// functions with the same names as the host API to JS.
@@ -401,5 +401,11 @@ pub mod wasm {
     pub fn check_tree_connectivity_json(request_json: &str) -> Result<String, JsError> {
         crate::build_api::check_tree_connectivity_json(request_json)
             .map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `planJson(requestJson) -> string` (unified planner/optimizer engine).
+    #[wasm_bindgen(js_name = planJson)]
+    pub fn plan_json(request_json: &str) -> Result<String, JsError> {
+        crate::build_api::plan_json(request_json).map_err(|err| JsError::new(&err))
     }
 }

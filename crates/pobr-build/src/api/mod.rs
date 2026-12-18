@@ -13,6 +13,7 @@ pub mod edit_session;
 pub mod encode;
 pub mod item_ops;
 pub mod minimal;
+pub mod planner;
 pub mod request;
 pub mod tree;
 pub mod usage;

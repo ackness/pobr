@@ -1,7 +1,7 @@
 # PoBR WASM Developer SDK & Full API Reference
 
 This reference covers the zero-dependency universal ESM Developer SDK (`sdk.mjs` + `sdk.d.ts`)
-and all **55 `#[wasm_bindgen]` exports** shipped in `pobr_wasm.js` + `pobr_wasm.d.ts`.
+and all **56 `#[wasm_bindgen]` exports** shipped in `pobr_wasm.js` + `pobr_wasm.d.ts`.
 
 ## Package entry points & types
 
@@ -115,7 +115,7 @@ Inspection & serialization on `PobrBuild`:
 One-shot helper on `PobrEngine`:
 - `engine.inspectBuild(source, { breakdown?, breakdownActor?, attribution?, usage?, skillMetrics?, overrides? })`
 
-## Complete reference of all 55 WASM exports
+## Complete reference of all 56 WASM exports
 
 All `PobrEngine` methods are synchronous after `createPobrEngine()` (except `reloadData`).
 `engine.callRawJson(exportName, ...args)` and `engine.raw` provide forward-compatible access to
@@ -146,7 +146,7 @@ any raw export.
 | `importTradeItemsJson(inputJson)` | `importTradeItems(items)` | Array of trade API item objects (max 100) | `TradeItemImportResult[]` |
 | `importPartyMemberJson(code)` | `importPartyMember(code)` | PoB2 share code string | `PartyMember` |
 
-### 3. Calculation, Incremental Sessions & Analysis (10 exports)
+### 3. Calculation, Incremental Sessions & Analysis (11 exports)
 
 | Raw WASM export | `PobrEngine` method | Input | Result |
 | --- | --- | --- | --- |
@@ -160,6 +160,7 @@ any raw export.
 | `lineUsageJson(reqJson)` | `lineUsage(request)` | `CalculateBuildRequest` | `LineUsageResponse` (`{ usage, item_errors }`) |
 | `nodePowerJson(reqJson)` | `nodePower(request)` | `NodePowerRequest` (`{ request, power_stat, max_depth?, nodes?, window? }`) | `NodePowerResponse` (`{ base, entries, total? }`) |
 | `optimizeVariantsJson(reqJson)` | `optimizeVariants(request)` | `OptimizeVariantsRequest` (`{ request, stats, variants, include_baseline? }`, up to 512 variants) | `OptimizeVariantsResponse` (`{ baseline, variants }`) |
+| `planJson(reqJson)` | `plan(request)` | Tagged `PlanRequest` (`{ kind, ... }`: supports, passives, jewel passives, equipment, trade, compare, craft/edit item text, config resolution) | Matching tagged `PlanResponse` (`{ kind, ... }`) |
 
 ### 4. Items, Crafting, Runes & Supports (9 exports)
 
