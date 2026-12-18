@@ -91,6 +91,23 @@ Recommendations cover evaluated candidates and modeled effects; market weights
 help shortlist items and do not guarantee the best purchase. Compare the complete
 item before buying.
 
+## Command-line interface (`pobr`)
+
+Install the standalone `pobr` CLI with verified PoE2 game data (Linux `x86_64`/`aarch64`, macOS Apple Silicon/Intel):
+
+```sh
+curl -fsSL https://pobr.win/install.sh | sh
+```
+
+Print the built-in CLI guide and verify the installed data snapshot:
+
+```sh
+pobr --skill
+pobr data verify
+```
+
+See the [CLI installation & usage guide](docs/cli.md) for installer flags (`--version`, `--bin-dir`, `--data-dir`, `--no-data`, `--from-dir`), checksum verification, and offline installs.
+
 ## Contribute and follow along
 
 Found a calculation mismatch or an unsupported modifier?
@@ -163,6 +180,7 @@ The eight internal libraries keep independent versions.
 | I want to… | Start here |
 | --- | --- |
 | Find a guide | [Documentation index](docs/README.md) |
+| Install and use the CLI | [CLI guide](docs/cli.md) |
 | Understand the folders | [Source, data and local artifacts](docs/development-workflow.md#repository-layout) |
 | Contribute code | [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), [maintainer guide](docs/maintainer-guide.md) |
 | Update game data or ship a release | [Release runbook](RELEASING.md) (Chinese) |

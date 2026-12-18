@@ -1,0 +1,552 @@
+#!/bin/sh
+# Standalone installer for the PoBR CLI (`pobr`) and verified PoE2 game data.
+# Usage: curl -fsSL https://pobr.win/install.sh | sh
+set -eu
+
+REPO_URL="https://github.com/ackness/pobr"
+
+TMP_DIR=""
+BIN_TMP=""
+DATA_STAGE=""
+DATA_BACKUP_DIR=""
+DATA_TARGET=""
+
+say() {
+  printf '%s\n' "$*"
+}
+
+die() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
+
+cleanup() {
+  if [ -n "${DATA_BACKUP_DIR:-}" ] && [ -e "${DATA_BACKUP_DIR}/prev" ] && [ -n "${DATA_TARGET:-}" ] && [ ! -e "$DATA_TARGET" ]; then
+    mv "${DATA_BACKUP_DIR}/prev" "$DATA_TARGET" 2>/dev/null || true
+  fi
+  if [ -n "${DATA_BACKUP_DIR:-}" ] && [ -d "$DATA_BACKUP_DIR" ]; then
+    rm -rf "$DATA_BACKUP_DIR" 2>/dev/null || true
+  fi
+  DATA_BACKUP_DIR=""
+  if [ -n "${DATA_STAGE:-}" ] && [ -d "$DATA_STAGE" ]; then
+    rm -rf "$DATA_STAGE" 2>/dev/null || true
+  fi
+  DATA_STAGE=""
+  if [ -n "${BIN_TMP:-}" ] && [ -e "$BIN_TMP" ]; then
+    rm -f "$BIN_TMP" 2>/dev/null || true
+  fi
+  BIN_TMP=""
+  if [ -n "${TMP_DIR:-}" ] && [ -d "$TMP_DIR" ]; then
+    rm -rf "$TMP_DIR" 2>/dev/null || true
+  fi
+  TMP_DIR=""
+}
+
+usage() {
+  cat <<'EOF'
+Install `pobr` (Path of Building in Rust CLI) and verified PoE2 game data.
+
+Usage:
+  install.sh [options]
+
+Options:
+  --version <vX.Y.Z>   Release tag to install (default: latest release; env: POBR_VERSION)
+  --bin-dir <dir>      Directory for the `pobr` binary (default: ~/.local/bin; env: POBR_INSTALL_DIR)
+  --data-dir <dir>     Directory for game data (default: ${XDG_DATA_HOME:-~/.local/share}/pobr/data; env: POBR_DATA_DIR)
+  --no-data            Install or upgrade only the `pobr` binary (skip game data)
+  --from-dir <dir>     Offline install from a local directory with SHA256SUMS and release tarballs
+  -h, --help           Show this help message and exit
+
+Examples:
+  curl -fsSL https://pobr.win/install.sh | sh
+  curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.8
+  curl -fsSL https://pobr.win/install.sh | sh -s -- --no-data --bin-dir /usr/local/bin
+EOF
+}
+
+strip_trailing_slashes() {
+  _path="$1"
+  while [ "${#_path}" -gt 1 ]; do
+    case "$_path" in
+      */) _path="${_path%/}" ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\n' "$_path"
+}
+
+validate_version() {
+  _ver="$1"
+  case "$_ver" in
+    *[!0-9A-Za-z._+-]* | *..* | "" | v)
+      die "invalid release version: $_ver (expected vX.Y.Z)"
+      ;;
+    v[0-9]*.[0-9]*.[0-9]*)
+      return 0
+      ;;
+    *)
+      die "invalid release version: $_ver (expected vX.Y.Z)"
+      ;;
+  esac
+}
+
+validate_patch() {
+  _patch="$1"
+  case "$_patch" in
+    *[!0-9A-Za-z._-]* | *..* | "" | .* | *.)
+      die "invalid patch version in CURRENT: $_patch"
+      ;;
+  esac
+}
+
+detect_target() {
+  _os="$(uname -s 2>/dev/null || printf 'unknown')"
+  _arch="$(uname -m 2>/dev/null || printf 'unknown')"
+  case "$_os" in
+    Linux)
+      case "$_arch" in
+        x86_64 | amd64)
+          printf '%s\n' "x86_64-unknown-linux-musl"
+          ;;
+        aarch64 | arm64)
+          printf '%s\n' "aarch64-unknown-linux-musl"
+          ;;
+        *)
+          die "unsupported Linux architecture: $_arch (supported: x86_64, aarch64)"
+          ;;
+      esac
+      ;;
+    Darwin)
+      case "$_arch" in
+        arm64 | aarch64)
+          printf '%s\n' "aarch64-apple-darwin"
+          ;;
+        x86_64 | amd64)
+          if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || printf '0')" = "1" ]; then
+            printf '%s\n' "aarch64-apple-darwin"
+          else
+            printf '%s\n' "x86_64-apple-darwin"
+          fi
+          ;;
+        *)
+          die "unsupported macOS architecture: $_arch (supported: arm64, x86_64)"
+          ;;
+      esac
+      ;;
+    *)
+      die "unsupported operating system: $_os (supported: Linux x86_64/aarch64, macOS arm64/x86_64)"
+      ;;
+  esac
+}
+
+detect_downloader() {
+  if command -v curl >/dev/null 2>&1; then
+    printf '%s\n' "curl"
+  elif command -v wget >/dev/null 2>&1; then
+    printf '%s\n' "wget"
+  else
+    die "neither curl nor wget is installed"
+  fi
+}
+
+download_file() {
+  _downloader="$1"
+  _url="$2"
+  _dest="$3"
+  case "$_downloader" in
+    curl)
+      curl -fsSL --proto '=https' --tlsv1.2 -o "$_dest" "$_url" \
+        || die "failed to download $_url"
+      ;;
+    wget)
+      wget -qO "$_dest" "$_url" \
+        || die "failed to download $_url"
+      ;;
+    *)
+      die "unsupported downloader: $_downloader"
+      ;;
+  esac
+}
+
+resolve_latest_version() {
+  _downloader="$1"
+  _latest_url="${REPO_URL}/releases/latest"
+  _resolved_url=""
+  case "$_downloader" in
+    curl)
+      _resolved_url="$(curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$_latest_url")" \
+        || die "failed to resolve latest release from $_latest_url"
+      ;;
+    wget)
+      _wget_out="$(wget -S --spider "$_latest_url" 2>&1)" \
+        || die "failed to resolve latest release from $_latest_url"
+      _resolved_url="$(printf '%s\n' "$_wget_out" | awk '
+        tolower($1) == "location:" {
+          u = $2
+          sub(/\r$/, "", u)
+          if (u ~ /\/releases\/tag\/v/) last = u
+        }
+        END {
+          if (last != "") print last
+        }
+      ')"
+      ;;
+  esac
+
+  case "$_resolved_url" in
+    */releases/tag/v*)
+      _tag="${_resolved_url##*/releases/tag/}"
+      _tag="${_tag%%[?#/]*}"
+      validate_version "$_tag"
+      printf '%s\n' "$_tag"
+      ;;
+    *)
+      die "could not determine latest release tag from $_latest_url (pass --version vX.Y.Z)"
+      ;;
+  esac
+}
+
+resolve_from_dir_version() {
+  _dir="$1"
+  _target="$2"
+  _matched=""
+  _count=0
+  for _candidate in "$_dir"/pobr-v*-"${_target}".tar.gz; do
+    if [ -f "$_candidate" ]; then
+      _base="$(basename "$_candidate")"
+      _tag="${_base#pobr-}"
+      _tag="${_tag%-"${_target}".tar.gz}"
+      _matched="$_tag"
+      _count=$((_count + 1))
+    fi
+  done
+  if [ "$_count" -eq 0 ]; then
+    die "no pobr-v*-${_target}.tar.gz archive found in $_dir"
+  fi
+  if [ "$_count" -gt 1 ]; then
+    die "multiple pobr-v*-${_target}.tar.gz archives found in $_dir; pass --version <vX.Y.Z>"
+  fi
+  validate_version "$_matched"
+  printf '%s\n' "$_matched"
+}
+
+sha256_file() {
+  _file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    _raw="$(sha256sum "$_file")" || die "failed to compute SHA-256 for $_file"
+  elif command -v shasum >/dev/null 2>&1; then
+    _raw="$(shasum -a 256 "$_file")" || die "failed to compute SHA-256 for $_file"
+  else
+    die "neither sha256sum nor shasum is installed"
+  fi
+  _sum="$(printf '%s\n' "$_raw" | awk '{ print tolower($1) }')"
+  case "$_sum" in
+    *[!0-9a-f]*) die "invalid SHA-256 digest computed for $_file" ;;
+  esac
+  if [ "${#_sum}" -ne 64 ]; then
+    die "failed to compute SHA-256 for $_file"
+  fi
+  printf '%s\n' "$_sum"
+}
+
+verify_checksum() {
+  _sums_file="$1"
+  _asset_name="$2"
+  _asset_path="$3"
+
+  [ -f "$_sums_file" ] || die "missing checksum file: $_sums_file"
+  [ -f "$_asset_path" ] || die "missing archive: $_asset_path"
+
+  _expected="$(awk -v target="$_asset_name" '
+    {
+      sub(/\r$/, "")
+      if (NF != 2) next
+      sum = tolower($1)
+      name = $2
+      sub(/^\*/, "", name)
+      sub(/^\.\//, "", name)
+      if (name == target) {
+        count++
+        found = sum
+      }
+    }
+    END {
+      if (count == 1 && length(found) == 64 && found ~ /^[0-9a-f]+$/) {
+        print found
+      } else if (count > 1) {
+        print "DUPLICATE"
+      }
+    }
+  ' "$_sums_file")"
+
+  if [ -z "$_expected" ]; then
+    die "checksum entry missing for $_asset_name in SHA256SUMS"
+  fi
+  if [ "$_expected" = "DUPLICATE" ]; then
+    die "duplicate checksum entries for $_asset_name in SHA256SUMS"
+  fi
+
+  _actual="$(sha256_file "$_asset_path")"
+  if [ "$_actual" != "$_expected" ]; then
+    die "SHA-256 mismatch for $_asset_name (expected $_expected, got $_actual)"
+  fi
+}
+
+check_tar_paths() {
+  _archive="$1"
+  _entries="$(tar -tzf "$_archive")" || die "failed to read archive $_archive"
+  printf '%s\n' "$_entries" | awk '
+    /^\// { exit 1 }
+    /(^|\/)\.\.(\/|$)/ { exit 1 }
+  ' || die "refusing to extract unsafe path from $_archive"
+}
+
+main() {
+  trap 'cleanup' EXIT
+  trap 'cleanup; exit 129' HUP
+  trap 'cleanup; exit 130' INT
+  trap 'cleanup; exit 143' TERM
+
+  VERSION="${POBR_VERSION:-}"
+  BIN_DIR="${POBR_INSTALL_DIR:-}"
+  DATA_DIR="${POBR_DATA_DIR:-}"
+  INSTALL_DATA=1
+  FROM_DIR=""
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --version)
+        [ "$#" -ge 2 ] || { printf 'error: --version requires a value\n' >&2; exit 2; }
+        VERSION="$2"
+        shift 2
+        ;;
+      --version=*)
+        VERSION="${1#--version=}"
+        shift
+        ;;
+      --bin-dir)
+        [ "$#" -ge 2 ] || { printf 'error: --bin-dir requires a value\n' >&2; exit 2; }
+        BIN_DIR="$2"
+        shift 2
+        ;;
+      --bin-dir=*)
+        BIN_DIR="${1#--bin-dir=}"
+        shift
+        ;;
+      --data-dir)
+        [ "$#" -ge 2 ] || { printf 'error: --data-dir requires a value\n' >&2; exit 2; }
+        DATA_DIR="$2"
+        shift 2
+        ;;
+      --data-dir=*)
+        DATA_DIR="${1#--data-dir=}"
+        shift
+        ;;
+      --no-data)
+        INSTALL_DATA=0
+        shift
+        ;;
+      --from-dir)
+        [ "$#" -ge 2 ] || { printf 'error: --from-dir requires a value\n' >&2; exit 2; }
+        FROM_DIR="$2"
+        shift 2
+        ;;
+      --from-dir=*)
+        FROM_DIR="${1#--from-dir=}"
+        shift
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *)
+        printf 'error: unknown option: %s\n' "$1" >&2
+        printf 'Run with --help for usage.\n' >&2
+        exit 2
+        ;;
+    esac
+  done
+
+  command -v tar >/dev/null 2>&1 || die "tar is required"
+  command -v awk >/dev/null 2>&1 || die "awk is required"
+  if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+    die "neither sha256sum nor shasum is installed"
+  fi
+
+  if [ -z "$BIN_DIR" ]; then
+    [ -n "${HOME:-}" ] || die "HOME is not set; pass --bin-dir <dir> or set POBR_INSTALL_DIR"
+    BIN_DIR="${HOME}/.local/bin"
+  fi
+  BIN_DIR="$(strip_trailing_slashes "$BIN_DIR")"
+
+  if [ "$INSTALL_DATA" -eq 1 ]; then
+    if [ -z "$DATA_DIR" ]; then
+      if [ -n "${XDG_DATA_HOME:-}" ]; then
+        DATA_DIR="${XDG_DATA_HOME}/pobr/data"
+      else
+        [ -n "${HOME:-}" ] || die "HOME is not set; pass --data-dir <dir> or set POBR_DATA_DIR"
+        DATA_DIR="${HOME}/.local/share/pobr/data"
+      fi
+    fi
+    DATA_DIR="$(strip_trailing_slashes "$DATA_DIR")"
+    case "$DATA_DIR" in
+      "" | / | . | ..)
+        die "refusing unsafe --data-dir path: $DATA_DIR"
+        ;;
+    esac
+  fi
+
+  TARGET="$(detect_target)"
+
+  if [ -n "$VERSION" ]; then
+    case "$VERSION" in
+      [0-9]*) VERSION="v${VERSION}" ;;
+    esac
+    validate_version "$VERSION"
+  fi
+
+  TMP_ROOT="$(strip_trailing_slashes "${TMPDIR:-/tmp}")"
+  TMP_DIR="$(mktemp -d "${TMP_ROOT}/pobr-install.XXXXXX")"
+
+  if [ -n "$FROM_DIR" ]; then
+    [ -d "$FROM_DIR" ] || die "local directory does not exist: $FROM_DIR"
+    FROM_DIR="$(strip_trailing_slashes "$FROM_DIR")"
+    if [ -z "$VERSION" ]; then
+      VERSION="$(resolve_from_dir_version "$FROM_DIR" "$TARGET")"
+    fi
+    BIN_ASSET="pobr-${VERSION}-${TARGET}.tar.gz"
+    DATA_ASSET="pobr-data-${VERSION}.tar.gz"
+    SUMS_PATH="${FROM_DIR}/SHA256SUMS"
+    BIN_ARCHIVE="${FROM_DIR}/${BIN_ASSET}"
+    DATA_ARCHIVE="${FROM_DIR}/${DATA_ASSET}"
+    [ -f "$SUMS_PATH" ] || die "missing ${SUMS_PATH}"
+    [ -f "$BIN_ARCHIVE" ] || die "missing ${BIN_ARCHIVE}"
+    if [ "$INSTALL_DATA" -eq 1 ]; then
+      [ -f "$DATA_ARCHIVE" ] || die "missing ${DATA_ARCHIVE}"
+    fi
+  else
+    DOWNLOADER="$(detect_downloader)"
+    if [ -z "$VERSION" ]; then
+      VERSION="$(resolve_latest_version "$DOWNLOADER")"
+    fi
+    BIN_ASSET="pobr-${VERSION}-${TARGET}.tar.gz"
+    DATA_ASSET="pobr-data-${VERSION}.tar.gz"
+    RELEASE_BASE="${REPO_URL}/releases/download/${VERSION}"
+    SUMS_PATH="${TMP_DIR}/SHA256SUMS"
+    BIN_ARCHIVE="${TMP_DIR}/${BIN_ASSET}"
+    DATA_ARCHIVE="${TMP_DIR}/${DATA_ASSET}"
+
+    say "Downloading pobr ${VERSION} (${TARGET})..."
+    download_file "$DOWNLOADER" "${RELEASE_BASE}/SHA256SUMS" "$SUMS_PATH"
+    download_file "$DOWNLOADER" "${RELEASE_BASE}/${BIN_ASSET}" "$BIN_ARCHIVE"
+    if [ "$INSTALL_DATA" -eq 1 ]; then
+      download_file "$DOWNLOADER" "${RELEASE_BASE}/${DATA_ASSET}" "$DATA_ARCHIVE"
+    fi
+  fi
+
+  # Verify checksums for all required archives before touching target directories.
+  verify_checksum "$SUMS_PATH" "$BIN_ASSET" "$BIN_ARCHIVE"
+  if [ "$INSTALL_DATA" -eq 1 ]; then
+    verify_checksum "$SUMS_PATH" "$DATA_ASSET" "$DATA_ARCHIVE"
+  fi
+
+  # Extract and validate the binary archive in temporary staging first.
+  check_tar_paths "$BIN_ARCHIVE"
+  mkdir -p "${TMP_DIR}/bin-extract"
+  tar -xzf "$BIN_ARCHIVE" -C "${TMP_DIR}/bin-extract" || die "failed to extract $BIN_ASSET"
+
+  EXTRACTED_BIN=""
+  if [ -f "${TMP_DIR}/bin-extract/pobr" ] && [ ! -L "${TMP_DIR}/bin-extract/pobr" ]; then
+    EXTRACTED_BIN="${TMP_DIR}/bin-extract/pobr"
+  elif [ -f "${TMP_DIR}/bin-extract/pobr-${VERSION}-${TARGET}/pobr" ] && [ ! -L "${TMP_DIR}/bin-extract/pobr-${VERSION}-${TARGET}/pobr" ]; then
+    EXTRACTED_BIN="${TMP_DIR}/bin-extract/pobr-${VERSION}-${TARGET}/pobr"
+  else
+    die "archive $BIN_ASSET does not contain a regular pobr executable"
+  fi
+
+  # Stage and validate game data on the target filesystem before modifying existing data or binary.
+  INSTALLED_PATCH=""
+  if [ "$INSTALL_DATA" -eq 1 ]; then
+    check_tar_paths "$DATA_ARCHIVE"
+    DATA_PARENT="$(dirname "$DATA_DIR")"
+    mkdir -p "$DATA_PARENT"
+    DATA_STAGE="$(mktemp -d "${DATA_PARENT}/.pobr-data.stage.XXXXXX")"
+    tar -xzf "$DATA_ARCHIVE" -C "$DATA_STAGE" || die "failed to extract $DATA_ASSET"
+
+    if [ ! -f "${DATA_STAGE}/CURRENT" ] || [ -L "${DATA_STAGE}/CURRENT" ]; then
+      die "archive $DATA_ASSET is missing CURRENT"
+    fi
+    INSTALLED_PATCH="$(awk 'NR == 1 { sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, ""); print; exit }' "${DATA_STAGE}/CURRENT")"
+    validate_patch "$INSTALLED_PATCH"
+    if [ ! -f "${DATA_STAGE}/${INSTALLED_PATCH}/manifest.json" ] || [ -L "${DATA_STAGE}/${INSTALLED_PATCH}/manifest.json" ]; then
+      die "archive $DATA_ASSET is missing ${INSTALLED_PATCH}/manifest.json"
+    fi
+    if [ ! -d "${DATA_STAGE}/overlay-common" ] || [ -L "${DATA_STAGE}/overlay-common" ]; then
+      die "archive $DATA_ASSET is missing overlay-common/"
+    fi
+    chmod 0755 "$DATA_STAGE"
+  fi
+
+  # Atomically install the binary in BIN_DIR.
+  mkdir -p "$BIN_DIR"
+  BIN_TMP="$(mktemp "${BIN_DIR}/.pobr.tmp.XXXXXX")"
+  cp "$EXTRACTED_BIN" "$BIN_TMP"
+  chmod 0755 "$BIN_TMP"
+  mv -f "$BIN_TMP" "${BIN_DIR}/pobr"
+  BIN_TMP=""
+
+  # Atomically swap staged game data into DATA_DIR with rollback on error.
+  if [ "$INSTALL_DATA" -eq 1 ]; then
+    DATA_TARGET="$DATA_DIR"
+    if [ -e "$DATA_DIR" ] || [ -L "$DATA_DIR" ]; then
+      DATA_BACKUP_DIR="$(mktemp -d "${DATA_PARENT}/.pobr-data.bak.XXXXXX")"
+      mv "$DATA_DIR" "${DATA_BACKUP_DIR}/prev"
+    fi
+    if mv "$DATA_STAGE" "$DATA_DIR"; then
+      DATA_STAGE=""
+      if [ -n "$DATA_BACKUP_DIR" ]; then
+        rm -rf "$DATA_BACKUP_DIR"
+        DATA_BACKUP_DIR=""
+      fi
+      DATA_TARGET=""
+    else
+      die "failed to install game data into $DATA_DIR"
+    fi
+  fi
+
+  # Smoke-check the installed binary (and game data when installed).
+  if [ "$INSTALL_DATA" -eq 1 ]; then
+    "${BIN_DIR}/pobr" --data-dir "$DATA_DIR" data verify >/dev/null \
+      || die "pobr data verify failed for installed data at $DATA_DIR"
+  else
+    "${BIN_DIR}/pobr" --skill >/dev/null \
+      || die "installed pobr binary failed smoke check (--skill)"
+  fi
+
+  say ""
+  say "Installed pobr ${VERSION} (${TARGET})"
+  say "  Binary: ${BIN_DIR}/pobr"
+  if [ "$INSTALL_DATA" -eq 1 ]; then
+    say "  Data:   ${DATA_DIR} (patch ${INSTALLED_PATCH}, verified)"
+  else
+    say "  Data:   skipped (--no-data)"
+  fi
+  say ""
+  say "Next steps:"
+  say "  pobr --skill          # Print the built-in CLI guide"
+  if [ "$INSTALL_DATA" -eq 1 ]; then
+    say "  pobr data info        # Show installed game data details"
+  fi
+
+  case ":${PATH:-}:" in
+    *":${BIN_DIR}:"*) ;;
+    *)
+      say ""
+      say "Note: ${BIN_DIR} is not in your PATH."
+      say "Add it to your shell profile:"
+      say "  export PATH=\"${BIN_DIR}:\$PATH\""
+      ;;
+  esac
+}
+
+main "$@"

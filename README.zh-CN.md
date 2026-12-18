@@ -70,6 +70,23 @@ PoBR 是以 [Path of Building for PoE2](https://github.com/PathOfBuildingCommuni
 为计算参考的独立实现，尚未覆盖全部 PoB2 机制。推荐范围限于已计算的候选与已建模效果；
 市集权重用于初筛，不保证找到最优购买方案，购买前请比较完整物品的换装收益。
 
+## 命令行工具（`pobr`）
+
+一行命令即可安装独立的 `pobr` 命令行工具及校验过的 PoE2 游戏数据包（支持 Linux `x86_64`/`aarch64`、macOS Apple Silicon/Intel）：
+
+```sh
+curl -fsSL https://pobr.win/install.sh | sh
+```
+
+安装完成后，可查看内置使用指南并校验本地游戏数据：
+
+```sh
+pobr --skill
+pobr data verify
+```
+
+更多安装参数（`--version`、`--bin-dir`、`--data-dir`、`--no-data`、`--from-dir`）、校验和验证与离线安装步骤见 [CLI 安装与使用指南](docs/cli.md)。
+
 ## 参与改进与关注更新
 
 发现计算差异或未支持词条？欢迎[提交 Issue](https://github.com/ackness/pobr/issues/new)，
@@ -121,6 +138,7 @@ Rust 使用 **edition 2024**；应用与工具继承 workspace 发布版本，�
 | 想做什么 | 从这里开始 |
 | --- | --- |
 | 找文档 | [文档目录](docs/README.md) |
+| 安装与使用命令行工具 | [CLI 指南](docs/cli.md) |
 | 了解各目录放什么 | [源码、数据与本地产物](docs/development-workflow.md#repository-layout) |
 | 参与开发 | [贡献要求](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md)、[维护者指南](docs/maintainer-guide.md) |
 | 换游戏数据或发版 | [换数据与发版](RELEASING.md) |

@@ -1,0 +1,299 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { packageData } from './package-data.mjs';
+
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+const installScript = join(repoRoot, 'web/public/install.sh');
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+function detectHostTarget() {
+  if (process.platform === 'linux') {
+    if (process.arch === 'x64') return 'x86_64-unknown-linux-musl';
+    if (process.arch === 'arm64') return 'aarch64-unknown-linux-musl';
+  }
+  if (process.platform === 'darwin') {
+    if (process.arch === 'arm64') return 'aarch64-apple-darwin';
+    if (process.arch === 'x64') return 'x86_64-apple-darwin';
+  }
+  throw new Error(`Unsupported test host platform: ${process.platform}/${process.arch}`);
+}
+
+function buildReleaseFixture(t, { version = '0.1.8', patch = '1.0.0.5' } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'pobr-install-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (rel, value) => {
+    const dest = join(root, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    const body = typeof value === 'string' || Buffer.isBuffer(value) ? value : `${JSON.stringify(value)}\n`;
+    writeFileSync(dest, body);
+    return Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8');
+  };
+
+  // Build real schema-3 game data tarball using package-data.mjs.
+  const srcRoot = join(root, 'src-repo');
+  write('src-repo/Cargo.toml', `[workspace.package]\nversion = "${version}"\n`);
+  write('src-repo/data/CURRENT', `${patch}\n`);
+  const entries = {
+    'base/stats.json': write(`src-repo/data/${patch}/base/stats.json`, [{ id: 'life' }]),
+    'overlay/uniques.json': write(`src-repo/data/${patch}/overlay/uniques.json`, []),
+    'generated/special_derived.json': write(`src-repo/data/${patch}/generated/special_derived.json`, {}),
+    'i18n/zh-CN/words.json': write(`src-repo/data/${patch}/i18n/zh-CN/words.json`, { Life: '生命' }),
+    'i18n/zh-TW/words.json': write(`src-repo/data/${patch}/i18n/zh-TW/words.json`, { Life: '生命' }),
+  };
+  write(`src-repo/data/${patch}/manifest.json`, {
+    schema_version: 3,
+    contract_version: 1,
+    poe_version: patch,
+    languages: ['zh-CN', 'zh-TW'],
+    domains: { base: ['stats'], overlay: ['uniques'], generated: ['special_derived'] },
+    files: Object.fromEntries(Object.entries(entries).map(([rel, buf]) => [rel, sha256(buf)])),
+  });
+  write('src-repo/data/overlay-common/special_mods.json', { special: true });
+
+  const fromDir = join(root, 'release-dir');
+  const tag = `v${version}`;
+  const target = detectHostTarget();
+  const dataPkg = packageData({ root: srcRoot, outDir: fromDir, tag });
+
+  // Build realistic `pobr-<tag>-<target>.tar.gz` containing executable `pobr` stub + `LICENSE`.
+  const binStage = join(root, 'bin-stage');
+  mkdirSync(binStage, { recursive: true });
+  const stubBody = [
+    '#!/bin/sh',
+    'set -eu',
+    'if [ -n "${POBR_STUB_LOG:-}" ]; then',
+    '  printf \'%s\\n\' "$*" >> "$POBR_STUB_LOG"',
+    'fi',
+    'if [ "${1:-}" = "--skill" ]; then',
+    '  printf \'# pobr: CLI guide\\n\'',
+    '  exit 0',
+    'fi',
+    'if [ "${1:-}" = "--data-dir" ] && [ "${3:-}" = "data" ] && [ "${4:-}" = "verify" ]; then',
+    '  dir="$2"',
+    '  test -f "$dir/CURRENT" || exit 4',
+    '  patch="$(head -n 1 "$dir/CURRENT")"',
+    '  test -f "$dir/$patch/manifest.json" || exit 4',
+    '  test -f "$dir/overlay-common/special_mods.json" || exit 4',
+    '  printf \'status: ok\\npatch: %s\\n\' "$patch"',
+    '  exit 0',
+    'fi',
+    'exit 2',
+    '',
+  ].join('\n');
+  writeFileSync(join(binStage, 'pobr'), stubBody);
+  chmodSync(join(binStage, 'pobr'), 0o755);
+  copyFileSync(join(repoRoot, 'LICENSE'), join(binStage, 'LICENSE'));
+
+  const binAsset = `pobr-${tag}-${target}.tar.gz`;
+  const binArchive = join(fromDir, binAsset);
+  execFileSync('tar', ['-czf', binArchive, '-C', binStage, 'pobr', 'LICENSE'], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
+
+  const sumsLines = [
+    `${sha256(readFileSync(binArchive))}  ${binAsset}`,
+    `${sha256(readFileSync(dataPkg.archive))}  ${dataPkg.archiveName}`,
+  ].sort();
+  writeFileSync(join(fromDir, 'SHA256SUMS'), `${sumsLines.join('\n')}\n`);
+
+  return {
+    root,
+    fromDir,
+    tag,
+    patch,
+    target,
+    binAsset,
+    binArchive,
+    dataAsset: dataPkg.archiveName,
+    dataArchive: dataPkg.archive,
+  };
+}
+
+function runInstaller(args, { env = {} } = {}) {
+  const cleanEnv = { ...process.env };
+  for (const key of ['POBR_VERSION', 'POBR_INSTALL_DIR', 'POBR_DATA_DIR']) delete cleanEnv[key];
+  return spawnSync('sh', [installScript, ...args], {
+    encoding: 'utf8',
+    env: { ...cleanEnv, ...env },
+  });
+}
+
+test('install.sh passes POSIX sh syntax check, optional shellcheck, and naming/static-serving rules', () => {
+  execFileSync('sh', ['-n', installScript], { stdio: 'pipe' });
+
+  const shellcheck = spawnSync('shellcheck', ['-s', 'sh', installScript], { encoding: 'utf8' });
+  if (shellcheck.error?.code !== 'ENOENT') {
+    assert.equal(shellcheck.status, 0, shellcheck.stdout + shellcheck.stderr);
+  }
+
+  const content = readFileSync(installScript, 'utf8');
+  assert.match(content, /^#!\/bin\/sh\n/);
+  assert.match(content, /\bset -eu\b/);
+  assert.doesNotMatch(content, /pobr-cli/i);
+  assert.doesNotMatch(content, /\bmcp\b/i);
+
+  const routes = JSON.parse(readFileSync(join(repoRoot, 'web/public/_routes.json'), 'utf8'));
+  assert.equal(routes.include.includes('/install.sh'), false);
+  const headers = readFileSync(join(repoRoot, 'web/public/_headers'), 'utf8');
+  assert.match(headers, /\/install\.sh\n\s+Content-Type:\s*text\/plain;\s*charset=utf-8/);
+});
+
+test('--help prints clean pobr usage and exits 0', () => {
+  const res = runInstaller(['--help']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /\bpobr\b/);
+  for (const flag of ['--version', '--bin-dir', '--data-dir', '--no-data', '--from-dir']) {
+    assert.ok(res.stdout.includes(flag), `missing ${flag} in --help`);
+  }
+  assert.doesNotMatch(res.stdout, /pobr-cli/i);
+  assert.doesNotMatch(res.stdout, /\bmcp\b/i);
+});
+
+test('happy path offline full install verifies checksums, installs binary+data, runs data verify, and reports PATH', t => {
+  const fx = buildReleaseFixture(t);
+  const binDir = join(fx.root, 'install-bin');
+  const dataDir = join(fx.root, 'install-data');
+  const stubLog = join(fx.root, 'stub.log');
+
+  const res = runInstaller(
+    ['--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', binDir, '--data-dir', dataDir],
+    { env: { POBR_STUB_LOG: stubLog } },
+  );
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+
+  const installedBin = join(binDir, 'pobr');
+  assert.equal(existsSync(installedBin), true);
+  assert.notEqual(statSync(installedBin).mode & 0o111, 0);
+
+  assert.equal(readFileSync(join(dataDir, 'CURRENT'), 'utf8').trim(), fx.patch);
+  assert.equal(existsSync(join(dataDir, 'manifest.json')), true);
+  assert.equal(existsSync(join(dataDir, fx.patch, 'manifest.json')), true);
+  assert.equal(existsSync(join(dataDir, fx.patch, 'i18n/zh-CN/words.json')), true);
+  assert.equal(existsSync(join(dataDir, fx.patch, 'i18n/zh-TW/words.json')), true);
+  assert.equal(existsSync(join(dataDir, 'overlay-common/special_mods.json')), true);
+
+  const invocations = readFileSync(stubLog, 'utf8').trim().split('\n');
+  assert.deepEqual(invocations, [`--data-dir ${dataDir} data verify`]);
+
+  assert.match(res.stdout, new RegExp(`Installed pobr ${fx.tag}`));
+  assert.match(res.stdout, /pobr --skill/);
+  assert.match(res.stdout, /not in your PATH/);
+
+  // Re-installing with binDir on PATH suppresses the PATH reminder and atomically replaces stale data.
+  writeFileSync(join(dataDir, 'stale-marker.txt'), 'old\n');
+  const upgrade = runInstaller(
+    ['--from-dir', fx.fromDir],
+    {
+      env: {
+        POBR_INSTALL_DIR: binDir,
+        POBR_DATA_DIR: dataDir,
+        PATH: `${binDir}${delimiter}${process.env.PATH}`,
+      },
+    },
+  );
+  assert.equal(upgrade.status, 0, upgrade.stdout + upgrade.stderr);
+  assert.equal(existsSync(join(dataDir, 'stale-marker.txt')), false);
+  assert.doesNotMatch(upgrade.stdout, /not in your PATH/);
+  assert.equal(
+    readdirSync(dirname(dataDir)).some(name => name.startsWith('.pobr-data.')),
+    false,
+    'no temporary staging/backup directories left behind',
+  );
+});
+
+test('tampered binary tarball fails checksum verification and leaves existing binary and data untouched', t => {
+  const fx = buildReleaseFixture(t);
+  const binDir = join(fx.root, 'bin');
+  const dataDir = join(fx.root, 'data');
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(binDir, 'pobr'), 'existing-binary\n');
+  writeFileSync(join(dataDir, 'CURRENT'), '0.9.9\n');
+
+  const raw = readFileSync(fx.binArchive);
+  raw[raw.length - 1] ^= 0xff;
+  writeFileSync(fx.binArchive, raw);
+
+  const res = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /SHA-256 mismatch/);
+  assert.equal(readFileSync(join(binDir, 'pobr'), 'utf8'), 'existing-binary\n');
+  assert.equal(readFileSync(join(dataDir, 'CURRENT'), 'utf8'), '0.9.9\n');
+});
+
+test('tampered data tarball fails checksum verification and leaves existing binary and data untouched', t => {
+  const fx = buildReleaseFixture(t);
+  const binDir = join(fx.root, 'bin');
+  const dataDir = join(fx.root, 'data');
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(binDir, 'pobr'), 'existing-binary\n');
+  writeFileSync(join(dataDir, 'CURRENT'), '0.9.9\n');
+
+  const raw = readFileSync(fx.dataArchive);
+  raw[raw.length - 1] ^= 0xff;
+  writeFileSync(fx.dataArchive, raw);
+
+  const res = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /SHA-256 mismatch/);
+  assert.equal(readFileSync(join(binDir, 'pobr'), 'utf8'), 'existing-binary\n');
+  assert.equal(readFileSync(join(dataDir, 'CURRENT'), 'utf8'), '0.9.9\n');
+});
+
+test('missing checksum entry fails closed before modifying target directories', t => {
+  const fx = buildReleaseFixture(t);
+  const binDir = join(fx.root, 'bin');
+  const dataDir = join(fx.root, 'data');
+  writeFileSync(join(fx.fromDir, 'SHA256SUMS'), '');
+
+  const res = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /checksum entry missing/);
+  assert.equal(existsSync(binDir), false);
+  assert.equal(existsSync(dataDir), false);
+});
+
+test('--no-data installs binary only, runs --skill smoke check, and preserves existing data', t => {
+  const fx = buildReleaseFixture(t);
+  const binDir = join(fx.root, 'bin');
+  const dataDir = join(fx.root, 'data');
+  const stubLog = join(fx.root, 'stub.log');
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, 'CURRENT'), 'keep-me\n');
+
+  // Remove data archive to prove --no-data neither requires nor reads it.
+  rmSync(fx.dataArchive);
+
+  const res = runInstaller(
+    ['--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', binDir, '--data-dir', dataDir, '--no-data'],
+    { env: { POBR_STUB_LOG: stubLog } },
+  );
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(existsSync(join(binDir, 'pobr')), true);
+  assert.equal(readFileSync(join(dataDir, 'CURRENT'), 'utf8'), 'keep-me\n');
+  assert.deepEqual(readFileSync(stubLog, 'utf8').trim().split('\n'), ['--skill']);
+  assert.match(res.stdout, /skipped \(--no-data\)/);
+});
+
+test('rejects unknown options and unsafe version strings', t => {
+  const fx = buildReleaseFixture(t);
+  const unknown = runInstaller(['--definitely-unknown']);
+  assert.equal(unknown.status, 2);
+
+  const badVersion = runInstaller(['--from-dir', fx.fromDir, '--version', '../evil']);
+  assert.notEqual(badVersion.status, 0);
+  assert.match(badVersion.stderr, /invalid release version/);
+});
