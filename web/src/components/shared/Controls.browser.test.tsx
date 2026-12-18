@@ -161,9 +161,22 @@ describe('Shared controls and GemPicker', () => {
       await userEvent.keyboard('{Enter}');
       await expect.element(gem).toHaveTextContent('lightning');
 
-      // Home selects the first localized name: 冰霜新星 in zh-CN, Fireball/火球 otherwise.
-      await input.fill('');
-      await userEvent.keyboard('{ArrowDown}{Home}{Enter}');
+      // Home returns to the first localized name: 冰霜新星 in zh-CN, Fireball/火球 otherwise,
+      // and a stationary cursor parked over another option does not hijack keyboard navigation.
+      await userEvent.keyboard('{ArrowDown}');
+      await expect.element(input).toHaveAttribute('aria-expanded', 'true');
+      const option = (index: number) => page.getByRole('option').nth(index);
+      await expect.element(option(0)).toHaveAttribute('aria-selected', 'true');
+      await userEvent.keyboard('{ArrowDown}');
+      await expect.element(option(1)).toHaveAttribute('aria-selected', 'true');
+      await option(2).hover();
+      await expect.element(option(2)).toHaveAttribute('aria-selected', 'true');
+      await userEvent.keyboard('{Home}');
+      await expect.element(option(0)).toHaveAttribute('aria-selected', 'true');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await expect.element(option(0)).toHaveAttribute('aria-selected', 'true');
+      expect(input.element().getAttribute('aria-activedescendant')).toBe(option(0).element().id);
+      await userEvent.keyboard('{Enter}');
       await expect.element(gem).toHaveTextContent(lang === 'zh-CN' ? 'ice' : 'fire');
 
       await input.fill('Ice');

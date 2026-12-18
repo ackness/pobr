@@ -1,10 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
 import { goTo } from './buildLibrary';
 import { importBuild } from './skillsAndCalcs';
 import { setLanguage } from './treePage';
 import { answerConfirm } from './confirmDialog';
 import { STORAGE } from '../src/lib/sessionStorage';
+
+async function setDisplayMode(page: Page, mode: 'grouped' | 'game' | 'compact') {
+  await page.locator('.shell-settings-button').click();
+  await page.locator(`.display-mode-choice:has(input[value="${mode}"])`).click();
+  await page.locator('.shell-settings').getByRole('button', { name: /^(Close|关闭|關閉)$/ }).click();
+  await expect(page.locator('.shell-settings')).toBeHidden();
+}
 
 const code = deflateSync(`<PathOfBuilding2><Build level="85" className="Duelist"/>
   <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
@@ -177,8 +184,10 @@ test('a helmet imported from WeGame groups its desecrated resistance suffix with
   await importBuild(page, 'https://www.wegame.com.cn/helper/poe2/#/share/SyntheticHelmetFixture');
   await setLanguage(page, 'zh-CN');
   await goTo(page, '装备', 'zh-CN');
+  await setDisplayMode(page, 'grouped');
   await page.locator('.doll-cell[data-slot="helmet"] .doll-slot').click();
   const detail = page.locator('.item-detail .item-display');
+  await expect(detail).toHaveAttribute('data-item-display', 'grouped');
   const prefixes = detail.locator('[data-affix-group="prefix"]');
   const suffixes = detail.locator('[data-affix-group="suffix"]');
   await expect(prefixes.locator('.item-affix-tier')).toHaveText(['T3', 'T1', 'T3']);
@@ -218,8 +227,10 @@ test('WeGame equipment places base, enchantment and socket effects above catalys
   await importBuild(page, 'https://www.wegame.com.cn/helper/poe2/#/share/SyntheticShareKey_123456');
   await setLanguage(page, 'zh-CN');
   await goTo(page, '装备', 'zh-CN');
+  await setDisplayMode(page, 'grouped');
   const detail = page.locator('.item-detail .item-display');
   await page.locator('.doll-cell[data-slot="ring1"] .doll-slot').click();
+  await expect(detail).toHaveAttribute('data-item-display', 'grouped');
   await expect(detail.locator('.item-extra-effects [data-kind="implicit"]')).toContainText('9%');
   const prefixes = detail.locator('[data-affix-group="prefix"]');
   const suffixes = detail.locator('[data-affix-group="suffix"]');
@@ -237,10 +248,7 @@ test('WeGame equipment places base, enchantment and socket effects above catalys
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator('.doll-cell[data-slot="gloves"] .doll-slot').click();
-  await page.locator('.shell-settings-button').click();
-  await page.locator('.display-mode-choice').filter({ hasText: '游戏卡片' }).click();
-  await page.locator('.shell-settings').getByRole('button', { name: '关闭', exact: true }).click();
-  await expect(page.locator('.shell-settings')).toBeHidden();
+  await setDisplayMode(page, 'game');
   const effects = detail.locator('.item-extra-effects');
   await expect(detail).toHaveAttribute('data-item-display', 'game');
   await expect(detail.locator('.item-display-badges')).toContainText('已腐化');
@@ -249,6 +257,6 @@ test('WeGame equipment places base, enchantment and socket effects above catalys
   await expect(effects.locator('[data-kind="implicit"]')).toContainText('12');
   await expect(effects.locator('[data-kind="enchant"]')).toContainText('+1');
   await expect(effects.locator('[data-kind="rune"]')).toContainText('40');
-  await expect(detail.locator('.item-extra-effects + .item-affix-group')).toBeVisible();
+  await expect(detail.locator('.item-extra-effects + .poe2-separator + .item-affix-group')).toBeVisible();
   await detail.screenshot({ path: testInfo.outputPath('wegame-gloves-game-card.png') });
 });
