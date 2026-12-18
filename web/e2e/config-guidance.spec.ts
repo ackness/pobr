@@ -18,6 +18,9 @@ const numeric = (text: string) => Number(text.replaceAll(',', ''));
 const controlIds = (section: Locator) => section.locator('.config-item :is(input, button)[id^="config-"]')
   .evaluateAll(elements => elements.map(element => element.id).sort());
 async function catalogControlIds(page: Page) {
+  await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0, { timeout: 30_000 });
+  await idle(page);
+  await expect(page.locator('.config-group-nav button').first()).toBeVisible({ timeout: 30_000 });
   const ids: string[] = [];
   for (const name of await configGroupNames(page)) {
     ids.push(...await controlIds(await openConfigGroup(page, name)));
