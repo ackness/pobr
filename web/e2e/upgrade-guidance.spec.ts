@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { openItemsAfterImport } from './shell';
 import { detailValue, importBuild, openStat } from './skillsAndCalcs';
 import { headlineDpsValue, goTo, openOptimizerSettings, settledNumber, settledText } from './upgradesPage';
+import { diagnosticScreenshot } from './screenshots';
 import { SMOKE } from './tags';
 import { installTradeCatalogFixture } from './tradeCatalogFixture';
 import { savedState } from './configPage';
@@ -170,7 +171,7 @@ test('support exclusions persist, invalidate old plans and constrain real-WASM r
     expect(overflow, `Support exclusions and results must fit ${width}px`).toBeLessThanOrEqual(1);
     if ([390, 1440, 2560].includes(width)) {
       await plan.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`support-recommendations-${width}.png`) });
+      await diagnosticScreenshot(page, { path: testInfo.outputPath(`support-recommendations-${width}.png`) });
     }
   }
 

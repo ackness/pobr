@@ -4,6 +4,7 @@ import { choose, openBuild, openExport } from './buildLibrary';
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { STORAGE } from '../src/lib/sessionStorage';
+import { diagnosticScreenshot } from './screenshots';
 
 const fixture = readFileSync(new URL('../../apps/pobr-wasm/tests/fixtures/pob2-planner.build', import.meta.url), 'utf8');
 
@@ -31,7 +32,7 @@ test('planner file import, reload and browser export preserve hints and keep gea
   const exported = JSON.parse(content);
   expect(exported.inventory_slots).toEqual(JSON.parse(fixture).inventory_slots);
   expect(exported.author).toBe('Fixture author');
-  await page.screenshot({ path: 'test-results/planner-file-export.png', fullPage: true });
+  await diagnosticScreenshot(page, { path: 'test-results/planner-file-export.png', fullPage: true });
   await page.locator('input[type=file]').setInputFiles({ name: file.suggestedFilename(), mimeType: 'application/json', buffer: Buffer.from(content) });
   await expect(page.locator('#ov-title')).toBeVisible();
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);

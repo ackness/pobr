@@ -522,6 +522,7 @@
 .support-pool-details > summary { cursor: pointer; color: var(--text-primary); }
 .support-search { display: grid; gap: var(--space-2); font-size: var(--text-sm); color: var(--text-secondary); }
 .support-search input { width: 100%; min-width: 0; box-sizing: border-box; }
+.support-pool-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .support-candidate { cursor: pointer; padding: var(--space-2); min-height: 36px; max-width: 100%; box-sizing: border-box; }
 .support-candidate input { flex: none; accent-color: var(--accent-gold-bright); }
 .support-candidate > span { overflow-wrap: anywhere; }

@@ -1,9 +1,8 @@
 import { buildAction } from './shell';
 import { t } from '../src/lib/i18n';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
 import { currentBuild } from './currentBuild';
-import { dataFile } from './gameData';
+import { readDataJson } from './gameData';
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { ConfigInputValue, PassiveNode } from '../src/api/types';
 import { choose, configGroupNames, control, currentStageName, go, hitDps, idle, importCode, nativeSelect, noMotion, openConfigGroup, openSetting as openSearchedSetting, openStage, row, savedState, setLanguage, shareCode } from './configPage';
@@ -39,8 +38,8 @@ const hitSettings: Record<string, string> = {
 let cachedWitchRoot: number | undefined;
 function witchRoot() {
   if (cachedWitchRoot === undefined) {
-    const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
-    const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
+    const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
+    const catalog = readDataJson<{ class_starts: Record<string, string> }>('overlay/passive_jewels.json');
     cachedWitchRoot = nodes.find(node => node.id === catalog.class_starts.witch)!.skill;
   }
   return cachedWitchRoot;

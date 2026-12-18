@@ -3264,6 +3264,7 @@
     "noMatch": "No supports match this search.",
     "manualExcluded": "Excluded by you",
     "exclude": "Exclude",
+    "excludeAll": "Exclude all supports",
     "restore": "Restore",
     "restoreAll": "Restore all excluded supports",
     "excludedHint": "Saved for this skill in this browser. Changes only search candidates; your equipped gems and comparison baseline stay intact. Recalculate after editing.",

@@ -4,6 +4,7 @@ import { dataVersion as version } from './gameData';
 import { expect, test } from '@playwright/test';
 import { comparisonWorkspace } from './fixtures/compare-workspace';
 import { busy, pageLink } from './shell';
+import { diagnosticScreenshot } from './screenshots';
 import { choose, compareStageA, compareStageB, compareTab } from './treePage';
 import { workspaceEnvelope } from '../src/lib/buildWorkspace';
 import { SMOKE } from './tags';
@@ -63,7 +64,7 @@ test('compare stages without mutation, share A config, and apply one item to ina
       items: original.builds[0].stages[1].saved.state.items, sourceBackfillComplete: true },
   } });
   await page.getByRole('heading', { name: 'Compare', exact: true }).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: testInfo.outputPath('comparison.png') });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('comparison.png') });
   await page.setViewportSize({ width: 640, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.reload();

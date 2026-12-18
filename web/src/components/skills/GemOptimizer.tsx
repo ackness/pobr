@@ -142,6 +142,7 @@ export function GemOptimizer({ session, lang, active, groupIndex, catalog, gemNa
     writePreference(preferenceKey, JSON.stringify(next));
   };
   const exclude = (id: string) => updateExclusions([...new Set([...excludedIds, id])]);
+  const excludeAll = () => updateExclusions([...new Set([...excludedIds, ...pool.gems.map(gem => gem.skill_id)])]);
   const restore = (id: string) => updateExclusions(excludedIds.filter(value => value !== id));
   const mainIndex = session.calcParams.main_socket_group;
   const select = () => {
@@ -268,6 +269,9 @@ export function GemOptimizer({ session, lang, active, groupIndex, catalog, gemNa
     <p className="skills-hint">{st('filterHint')}</p>
     <label className="support-search">{st('search')}<AppInput type="search" value={search}
       placeholder={st('searchPlaceholder')} onChange={event => setSearch(event.target.value)} /></label>
+    {pool.gems.length > 0 && <div className="support-pool-actions">
+      <AppButton disabled={candidateCount === 0} onClick={excludeAll}>{st('excludeAll')}</AppButton>
+    </div>}
     <div className="opt-candidates">{visibleGems.map(gem => <label key={gem.skill_id}
       className={`opt-chip support-candidate${excluded.has(gem.skill_id) ? ' is-excluded' : ''}`} data-skill-id={gem.skill_id}>
       <AppInput type="checkbox" checked={!excluded.has(gem.skill_id)}

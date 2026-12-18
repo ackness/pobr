@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import { e2eServer } from './e2e/server';
+import { defaultLocalWorkers, e2eServer } from './e2e/server';
 
 // `mise run e2e` passes a per-worktree port; a plain run uses 4173 (e2e/server.ts).
 const { port, baseURL } = e2eServer(4173);
@@ -17,11 +17,14 @@ export default defineConfig({
   // browser context and nothing outside the page is shared. A file whose tests must run in order on one worker opts out
   // with `test.describe.configure({ mode: 'default' })` and a one-line reason.
   fullyParallel: true,
-  // Each worker is a Chromium renderer running real WASM plus its GPU process (about two cores). CI keeps
-  // Playwright's default (half the runner's cores); `--workers` overrides both.
-  workers: process.env.CI ? undefined : 4,
+  // Each worker is a Chromium renderer running real WASM. CI keeps Playwright's default (half the runner's cores);
+  // locally scale with CPU & available RAM (POBR_E2E_WORKERS or `--workers` overrides both).
+  workers: process.env.CI ? undefined : defaultLocalWorkers(),
   use: {
     baseURL,
+    // Skip cosmetic number tweens and view transitions by default; specs testing motion opt in explicitly
+    // via `page.emulateMedia({ reducedMotion: 'no-preference' })` (e.g. support-continuity.spec.ts).
+    reducedMotion: 'reduce',
     // The app starts in Chinese on a browser that has never saved a preference; a device that used the
     // first interface keeps the language it chose there (`pobr-lang`), which is what the specs rely on.
     storageState: { cookies: [], origins: [{ origin: baseURL, localStorage: [{ name: 'pobr-lang', value: 'en-US' }] }] },
@@ -33,8 +36,8 @@ export default defineConfig({
     trace: traces ? 'retain-on-failure' : 'off',
   },
   webServer: {
-    // preview serves the built dist (with WASM + public/data); `mise run e2e` builds and syncs if stale.
-    command: `pnpm preview --host 127.0.0.1 --port ${port} --strictPort`,
+    // Serve the built dist from memory without loopback gzip; `mise run e2e` builds and syncs if stale.
+    command: `node e2e/static-server.mjs --port ${port}`,
     url: baseURL,
     // A server already on the port may be another worktree's preview of another build. Reuse it only when asked
     // (POBR_E2E_REUSE=1, e.g. a preview you started yourself); otherwise a taken port fails the run.

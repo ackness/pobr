@@ -101,13 +101,10 @@ test('live CSP from public/_headers allows WASM boot and navigation without viol
   expect(pageErrors, `Page errors under CSP: ${pageErrors.join('; ')}`).toEqual([]);
 });
 
-test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ page }) => {
+test('core workspace views pass axe-core WCAG 2.2 AA checks (dark)', SMOKE, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await importBuild(page, frostBomb);
   await analyzeView(page, 'Overview');
-  await setLanguage(page, 'zh-CN');
-  await analyzeView(page, 'Overview (zh-CN)');
-  await setLanguage(page, 'en-US');
 
   await bdLibraryButton(page).click();
   await expect(page).toHaveURL(/\/build$/);
@@ -134,7 +131,15 @@ test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ pa
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await analyzeView(page, 'Settings dialog (dark)');
+});
 
+test('core workspace views pass axe-core WCAG 2.2 AA checks (light)', SMOKE, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await importBuild(page, frostBomb);
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Light', exact: true }).click();
   await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
   await analyzeView(page, 'Settings dialog (light)');
@@ -142,9 +147,6 @@ test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ pa
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-sheet-overlay], [data-sheet-content]')).toHaveCount(0);
 
-  await goTo(page, 'Overview');
-  await expect(page).toHaveURL(/\/$/);
-  await waitForPageTransition(page);
   await analyzeView(page, 'Overview (light)');
 
   await bdLibraryButton(page).click();
@@ -167,6 +169,22 @@ test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ pa
     if (path === '/trade') await expect(page.locator('.trade-analyze-all')).toBeEnabled();
     await analyzeView(page, `${label} (light)`);
   }
+});
+
+test('localized workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await importBuild(page, frostBomb);
+  await setLanguage(page, 'zh-CN');
+  await analyzeView(page, 'Overview (zh-CN)');
+  await setLanguage(page, 'en-US');
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Light', exact: true }).click();
+  await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-sheet-overlay], [data-sheet-content]')).toHaveCount(0);
 
   await goTo(page, 'Items');
   await expect(page).toHaveURL(/\/items$/);

@@ -3264,6 +3264,7 @@
     "noMatch": "沒有符合的輔助寶石。",
     "manualExcluded": "手動排除",
     "exclude": "排除",
+    "excludeAll": "排除全部候選輔助",
     "restore": "恢復",
     "restoreAll": "恢復全部已排除寶石",
     "excludedHint": "排除偏好按技能儲存在此瀏覽器。僅影響尋優候選，不會改變已裝備寶石與比較基準；修改後請重新計算。",

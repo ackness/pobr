@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { openItemsAfterImport } from './shell';
 import { chooseTradeGoal, headlineDpsValue, goTo, inspectedSkill, openLibrary, openMarketSettings } from './upgradesPage';
 import { deflateSync } from 'node:zlib';
+import { diagnosticScreenshot } from './screenshots';
 import { installTradeCatalogFixture } from './tradeCatalogFixture';
 
 const searchQuery = (href: string) => JSON.parse(new URL(href).searchParams.get('q')!);
@@ -403,7 +404,7 @@ Small Passive Skills in Radius also grant 2% increased Spell Damage</Item><ItemS
       const spell = weights.find((stat: { id: string }) => stat.id === 'explicit.stat_1137305356');
       expect(spell.value.weight).toBeGreaterThan(0);
       expect(weights.some((stat: { id: string }) => stat.id === 'explicit.stat_1022759479')).toBe(true);
-      await page.screenshot({ path: test.info().outputPath('time-lost-search.png'), fullPage: true });
+      await diagnosticScreenshot(page, { path: test.info().outputPath('time-lost-search.png'), fullPage: true });
     } else {
       await expect(page.locator('.trade-market-link')).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Open official trade search', exact: true })).toBeDisabled();

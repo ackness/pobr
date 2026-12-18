@@ -36,11 +36,21 @@ export async function openStage(page: Page, name: string) {
  * view transition, one frame after the click, so two quick clicks in a row would otherwise race.
  */
 export async function goTo(page: Page, name: string, options?: { force?: boolean }) {
-  if (options?.force) await pageLink(page, name).click(options);
-  else await goToVisiblePage(page, name);
-  await expect(pageLink(page, name)).toHaveAttribute('aria-current', 'page');
-  // Forced navigation in paused-clock fixtures has reduced motion and cannot await RAF.
-  if (!options?.force) await waitForPageTransition(page);
+  if (options?.force) {
+    await pageLink(page, name).click(options);
+    await expect(pageLink(page, name)).toHaveAttribute('aria-current', 'page');
+    // Forced navigation in paused-clock fixtures has reduced motion and cannot await RAF.
+    return;
+  }
+  const { href, inline } = await goToVisiblePage(page, name);
+  if (inline) {
+    await expect(pageLink(page, name)).toHaveAttribute('aria-current', 'page');
+  } else {
+    // On narrow viewports the menu drawer unmounts immediately under reduced motion after navigation.
+    await expect(page).toHaveURL(url => url.pathname === href);
+    await expect(page.locator('[data-sheet-content]')).toHaveCount(0);
+  }
+  await waitForPageTransition(page);
 }
 
 /** The calculated skill selector at the head of the results panel. */
@@ -51,9 +61,10 @@ export const inspectedSkill = (page: Page): Locator => page.locator('#character-
  * edit can land mid-way. Read it once it has stopped moving.
  */
 export async function settledText(locator: Locator): Promise<string> {
+  const reduced = await locator.page().evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   let last = '';
   await expect.poll(async () => { const now = await locator.innerText(); const same = now === last; last = now; return same; },
-    { intervals: [100, 200, 300] }).toBe(true);
+    { intervals: reduced ? [20, 30, 50] : [100, 200, 300] }).toBe(true);
   return last;
 }
 export async function settledNumber(locator: Locator): Promise<number> {

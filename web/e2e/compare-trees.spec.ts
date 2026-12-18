@@ -1,14 +1,14 @@
 import { waitForPageTransition } from './navigation';
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { dataFile } from './gameData';
+import { readDataJson } from './gameData';
 import type { PassiveNode } from '../src/api/types';
 import { comparisonWorkspace } from './fixtures/compare-workspace';
 import { workspaceEnvelope, type BuildWorkspace } from '../src/lib/buildWorkspace';
+import { diagnosticScreenshot } from './screenshots';
 import { busy, pageLink } from './shell';
 import { choose, compareStageA, compareStageB, compareTab } from './treePage';
 
-const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
 const root = nodes.find(node => node.name === 'RANGER')!;
 const distance = (a: PassiveNode, b: PassiveNode) => Math.hypot(a.x! - b.x!, a.y! - b.y!);
 const sockets = nodes.filter(node => node.kind === 'jewel_socket' && !node.ascendancy_id && node.x !== undefined)
@@ -104,9 +104,9 @@ test('overlay both allocations, inspect socket jewels and attributes, pan and zo
   await panel.getByRole('button', { name: 'Fit allocations', exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 1100 });
   await panel.getByRole('heading', { name: 'Tree comparison', exact: true }).evaluate(element => element.scrollIntoView({ block: 'start' }));
-  await page.screenshot({ path: testInfo.outputPath('tree-comparison.png') });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('tree-comparison.png') });
   await panel.locator('.compare-tree-totals').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: testInfo.outputPath('tree-totals.png') });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('tree-totals.png') });
   await page.setViewportSize({ width: 640, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.reload();

@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { dataFile } from './gameData';
+import { readDataJson } from './gameData';
 import type { PassiveNode } from '../src/api/types';
 import { buildPassiveGraph } from '../src/lib/passiveGraph';
 import { choose, goTo, settled } from './buildLibrary';
@@ -8,7 +7,7 @@ import { importBuild } from './skillsAndCalcs';
 import { currentBuild } from './currentBuild';
 
 const code = currentBuild('frostBomb');
-const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
 const graph = buildPassiveGraph(nodes);
 
 test('refunding an allocated leaf marks the computed heat map stale', async ({ page }) => {

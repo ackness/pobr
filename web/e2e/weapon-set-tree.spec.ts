@@ -2,14 +2,14 @@ import { expect, test, type Page } from '@playwright/test';
 import { busy, openItemsAfterImport, pageLink } from './shell';
 import { choose, generateShareCode } from './treePage';
 import { openImport } from './buildLibrary';
-import { readFileSync } from 'node:fs';
-import { dataFile } from './gameData';
+import { readDataJson } from './gameData';
+import { diagnosticScreenshot } from './screenshots';
 import { deflateSync } from 'node:zlib';
 import type { PassiveNode } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
 
-const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
-const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
+const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
+const catalog = readDataJson<{ class_starts: Record<string, string> }>('overlay/passive_jewels.json');
 const root = nodes.find(node => node.id === catalog.class_starts.warrior)!;
 const adjacent = nodes.filter(node => !node.ascendancy_id && node.kind === 'normal'
   && (root.connections?.includes(node.skill) || node.connections?.includes(root.skill))).sort((a,b) => a.skill - b.skill);
@@ -46,7 +46,8 @@ async function allocate(page: Page, node: PassiveNode) {
   await idle(page);
 }
 async function inspect(page: Page, node: PassiveNode) {
-  await page.getByRole('combobox', { name: 'Search nodes…', exact: true }).fill(node.name!);
+  // Search by unique skill id (passiveNodeMatcher matches skill ids) to avoid stepping through 200+ generic name hits.
+  await page.getByRole('combobox', { name: 'Search nodes…', exact: true }).fill(String(node.skill));
   const details = page.getByRole('group', { name: 'Node details', exact: true });
   const hits = await page.locator('circle.node-search-hit').count();
   for (let i = 0; i < hits; i++) {
@@ -108,7 +109,7 @@ test('set allocation, previews, promotion and export preserve the inactive tree'
   await circle(page, one).dispatchEvent('pointerover', { clientX: 600, clientY: 400 });
   await expect(circle(page, one)).toHaveClass(/node-preview-refund/);
   await expect(circle(page, child)).toHaveClass(/node-preview-refund/);
-  await page.screenshot({ path: test.info().outputPath('weapon-set-tree.png') });
+  await diagnosticScreenshot(page, { path: test.info().outputPath('weapon-set-tree.png') });
   await circle(page, one).dispatchEvent('click', { clientX: 600, clientY: 400 });
   await expect.poll(async () => (await saved(page)).weaponSwap?.exclusive_nodes).toEqual([[], []]);
   expect((await saved(page)).allocatedNodes).toEqual([two.skill]);

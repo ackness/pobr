@@ -93,11 +93,18 @@ export async function readRail(page: Page) {
   })));
 }
 
+async function tweenSettleTiming(page: Page) {
+  // Under reduced motion `useAnimatedNumber` skips the 280ms tween and commits directly in its effect.
+  const reduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+  return reduced ? { interval: 20, attempts: 50 } : { interval: 350, attempts: 12 };
+}
+
 /** The results panel once its numbers have stopped easing toward their new values. */
 export async function displayedRail(page: Page) {
+  const { interval, attempts } = await tweenSettleTiming(page);
   let last = JSON.stringify(await readRail(page));
-  for (let attempt = 0; attempt < 12; attempt++) {
-    await page.waitForTimeout(350);
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, interval));
     const next = JSON.stringify(await readRail(page));
     if (next === last) break;
     last = next;
@@ -107,10 +114,10 @@ export async function displayedRail(page: Page) {
 
 /** A number from the results panel once it has stopped easing toward its new value. */
 export async function stableText(locator: Locator) {
-  const page = locator.page();
+  const { interval, attempts } = await tweenSettleTiming(locator.page());
   let last = await locator.textContent();
-  for (let attempt = 0; attempt < 12; attempt++) {
-    await page.waitForTimeout(350);
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, interval));
     const next = await locator.textContent();
     if (next === last) break;
     last = next;

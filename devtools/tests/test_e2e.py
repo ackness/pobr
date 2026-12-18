@@ -170,11 +170,33 @@ class TierTests(unittest.TestCase):
         self.assertFalse(e2e.needs_full_chromium(["--workers", "4"]))
 
     def test_playwright_arguments_pass_through_with_or_without_separator(self):
-        args, extra = e2e.parse(["smoke", "--workers", "2", "--", "--grep", "x"])
+        args, extra = e2e.parse(["smoke", "--workers", "2", "--", "--grep", "x"], env={})
         self.assertEqual((args.tier, args.workers, extra), ("smoke", 2, ["--grep", "x"]))
-        args, extra = e2e.parse(["default", "tree-heatmap.spec.ts", "--headed"])
+        args, extra = e2e.parse(["default", "tree-heatmap.spec.ts", "--headed"], env={})
         self.assertEqual((args.tier, args.workers, extra), ("default", e2e.WORKERS, ["tree-heatmap.spec.ts", "--headed"]))
-        self.assertEqual(e2e.parse([])[0].tier, "affected")
+        self.assertEqual(e2e.parse([], env={})[0].tier, "affected")
+
+    def test_default_workers_scales_with_cpu_and_ram_and_honors_overrides(self):
+        self.assertEqual(e2e.default_workers(cpu_count=4, available_gib=6.0), 2)
+        self.assertEqual(e2e.default_workers(cpu_count=8, available_gib=10.0), 4)
+        self.assertEqual(e2e.default_workers(cpu_count=16, available_gib=20.0), 8)
+        self.assertEqual(e2e.default_workers(cpu_count=32, available_gib=23.0), 14)
+        self.assertEqual(e2e.default_workers(cpu_count=32, available_gib=64.0), e2e.MAX_WORKERS)
+        # RAM pressure throttles even high-core machines.
+        self.assertEqual(e2e.default_workers(cpu_count=32, available_gib=11.0), 6)
+        self.assertEqual(e2e.default_workers(cpu_count=32, available_gib=2.5), 1)
+        # Unknown RAM falls back conservatively.
+        self.assertEqual(e2e.default_workers(cpu_count=32, available_gib=None), 8)
+        self.assertEqual(e2e.default_workers(cpu_count=8, available_gib=None), 4)
+        # POBR_E2E_WORKERS overrides auto-detection, and --workers overrides POBR_E2E_WORKERS.
+        self.assertEqual(e2e.default_workers(cpu_count=32, available_gib=23.0, env={"POBR_E2E_WORKERS": "5"}), 5)
+        args, _ = e2e.parse(["smoke"], env={"POBR_E2E_WORKERS": "6"})
+        self.assertEqual(args.workers, 6)
+        args, _ = e2e.parse(["smoke", "--workers", "3"], env={"POBR_E2E_WORKERS": "6"})
+        self.assertEqual(args.workers, 3)
+        for bad in ("0", "-2", "abc"):
+            with self.subTest(workers=bad), self.assertRaisesRegex(e2e.Stop, "POBR_E2E_WORKERS"):
+                e2e.parse(["smoke"], env={"POBR_E2E_WORKERS": bad})
 
 
 class PortTests(unittest.TestCase):
@@ -402,6 +424,45 @@ class PreflightTests(unittest.TestCase):
             )
         self.assertTrue(result.ok)
         self.assertEqual((result.suite, result.passed, result.failed), ("browser", 50, 0))
+
+    def test_run_suites_overlaps_browser_and_controls_while_preserving_order(self):
+        import threading
+
+        started = threading.Barrier(2, timeout=2.0)
+        events = []
+
+        def fake_run(command, **kwargs):
+            env = kwargs["env"]
+            if "vitest" in str(command[0]):
+                started.wait()
+                events.append("browser")
+                report_flag = next(arg for arg in command if arg.startswith("--outputFile="))
+                Path(report_flag.split("=", 1)[1]).write_text(json.dumps({
+                    "numPassedTests": 99, "numFailedTests": 0, "numPendingTests": 0,
+                }), encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0, "", "")
+            report = Path(env["PLAYWRIGHT_JSON_OUTPUT_FILE"])
+            if "e2e/controls.config.ts" in command:
+                started.wait()
+                events.append(f"controls:{env['POBR_E2E_PORT']}")
+                report.write_text(json.dumps({"stats": {"expected": 1, "unexpected": 0, "flaky": 0, "skipped": 0}}), encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0, "controls ok\n", "")
+            events.append(f"matrix:{env['POBR_E2E_PORT']}")
+            report.write_text(json.dumps({"stats": {"expected": 338, "unexpected": 0, "flaky": 0, "skipped": 0}}), encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            results = e2e.run_suites(
+                e2e.RELEASE, 4321, 12, [], {},
+                root=self.root, run=fake_run, need_app=True,
+            )
+        self.assertEqual([r.suite for r in results], ["browser", "matrix", "controls"])
+        self.assertTrue(all(r.ok for r in results))
+        # matrix runs strictly after browser + controls have joined, and controls output is flushed.
+        self.assertEqual(events[-1], "matrix:4321")
+        self.assertIn("controls:4321", events[:2])
+        self.assertIn("browser", events[:2])
+        self.assertIn("controls ok", out.getvalue())
 
     def test_empty_rust_target_in_a_worktree_prints_the_warm_hint(self):
         self.answers["--git-common-dir"] = (0, "/checkouts/main/.git\n")

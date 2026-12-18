@@ -1,8 +1,9 @@
 import { openImport } from './buildLibrary';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { dataFile, dataVersion as version } from './gameData';
+import { readDataJson } from './gameData';
+import { diagnosticScreenshot } from './screenshots';
+import { replayBackend } from './wasmReplay';
 import type { CalculateBuildRequest, CalculateBuildResponse, PassiveNode } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
 import { bindT } from '../src/lib/i18n';
@@ -11,7 +12,6 @@ import { ensureChineseScript } from '../src/lib/scriptFallback.mjs';
 import { shownLines } from '../src/lib/continuedLines';
 import type { Lang } from '../src/lib/i18n';
 import { allocationAccess, buildPassiveGraph, shortestAllocationPath } from '../src/lib/passiveGraph';
-import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
 import { busy, pageLink } from './shell';
 import { answerConfirm } from './confirmDialog';
 import { choose, newControlContext, setLanguage } from './treePage';
@@ -19,7 +19,7 @@ import { matrixCell } from './tags';
 import { currentBuild } from './currentBuild';
 
 const fixture = currentBuild('frostBomb');
-const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
 const nav = (page: Page, name: string) => pageLink(page, name);
 const saved = (page: Page): Promise<SavedSession['state']> => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
 const savedBytes = (page: Page) => page.evaluate(() => localStorage.getItem('pobr-v2-build-state'));
@@ -28,32 +28,13 @@ const savedBytes = (page: Page) => page.evaluate(() => localStorage.getItem('pob
 // the committed build intact; this is not a synthetic numerical oracle.
 const target = nodes.find(node => node.skill === 511)!;
 const attribute = nodes.find(node => node.skill === 3251)!;
-const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
+const catalog = readDataJson<{ class_starts: Record<string, string>; ring_sizes: Record<string, number> }>('overlay/passive_jewels.json');
 const witchRoot = nodes.find(node => node.id === catalog.class_starts.witch)!.skill;
 const starts = new Set<string>(Object.values(catalog.class_starts));
 const graph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id && (!starts.has(node.id) || node.skill === witchRoot)));
 const socket = nodes.filter(node => node.kind === 'jewel_socket' && node.id.startsWith('jewel_slot'))
   .sort((a, b) => shortestAllocationPath(graph, new Set(), witchRoot, a.skill).length
     - shortestAllocationPath(graph, new Set(), witchRoot, b.skill).length || a.skill - b.skill)[0];
-
-let replayPromise: Promise<typeof wasmReplay> | undefined;
-
-async function replayBackend() {
-  if (!replayPromise) replayPromise = (async () => {
-    // Separate Node WASM instance, initialized with the same shipped snapshot.
-    // No production backend monkey patch, scoring mock or duplicated formula.
-    const wasm = wasmReplay;
-    await wasm.default({ module_or_path: readFileSync(new URL('../src/wasm/pkg/pobr_wasm_bg.wasm', import.meta.url)) });
-    const manifest: { version: string; files: string[] } = JSON.parse(
-      readFileSync(new URL('../public/data/manifest.json', import.meta.url), 'utf8'));
-    expect(manifest.version).toBe(version);
-    for (const file of manifest.files) wasm.stageDataFile(file,
-      readFileSync(new URL(`../public/data/${version}/${file}`, import.meta.url), 'utf8'));
-    wasm.initStagedData();
-    return wasm;
-  })();
-  return replayPromise;
-}
 
 async function capture(page: Page) {
   await idle(page);
@@ -268,7 +249,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
         // Capture the actual visible inspector rather than a full-page image
         // whose nested scroller can hide the changed surface at narrow widths.
         await details.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: test.info().outputPath(`${lang}-${width}-node-inspector.png`) });
+        await diagnosticScreenshot(page, { path: test.info().outputPath(`${lang}-${width}-node-inspector.png`) });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
         await allocate.press('Enter');
         await expect.poll(async () => (await saved(page)).allocatedNodes.includes(target.skill)).toBe(true);
@@ -704,7 +685,7 @@ test('allocating next to a disconnected island reconnects it from the class star
 });
 
 test('keyboard socket inspection is read-only and Refund matches pointer jewel dependency cleanup in both weapon sets', async ({ page, browser }) => {
-  const radii = JSON.parse(readFileSync(dataFile('base/jewel_radii.json'), 'utf8'));
+  const radii = readDataJson<{ tree_versions: Record<string, { label: string; inner: number; outer: number }[]>; distance_multiplier: number }>('base/jewel_radii.json');
   const bands = radii.tree_versions[Object.keys(radii.tree_versions)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1)!];
   const band = bands[catalog.ring_sizes['only affects passives in medium ring'] - 1];
@@ -754,10 +735,10 @@ test('keyboard socket inspection is read-only and Refund matches pointer jewel d
 });
 
 test('selected conquered keystone details refresh to the real original text after jewel removal without stale translations', async ({ page }) => {
-  const radii = JSON.parse(readFileSync(dataFile('base/jewel_radii.json'), 'utf8'));
+  const radii = readDataJson<{ tree_versions: Record<string, { label: string; inner: number; outer: number }[]>; distance_multiplier: number }>('base/jewel_radii.json');
   const bands = radii.tree_versions[Object.keys(radii.tree_versions)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1)!];
-  const radius = bands.find((band: { label: string }) => band.label === 'Very Large').outer * radii.distance_multiplier;
+  const radius = bands.find(band => band.label === 'Very Large')!.outer * radii.distance_multiplier;
   const sockets = nodes.filter(node => node.kind === 'jewel_socket' && node.id.startsWith('jewel_slot'));
   const pair = sockets.flatMap(socket => nodes.filter(node => node.kind === 'keystone' && !node.ascendancy_id
     && Math.hypot(node.x! - socket.x!, node.y! - socket.y!) <= radius).map(node => ({ socket, node })))[0];

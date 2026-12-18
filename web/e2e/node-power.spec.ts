@@ -1,14 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { dataFile } from './gameData';
+import { readDataJson } from './gameData';
 import type { PassiveNode } from '../src/api/types';
 import { allocationPaths, passivePlanningContext } from '../src/lib/passivePlanner';
+import { diagnosticScreenshot } from './screenshots';
 import { busy } from './shell';
 import { choose } from './treePage';
 import { EXTENDED } from './tags';
 
-const nodes = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8')) as PassiveNode[];
-const jewels = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8')) as { class_starts: Record<string, string> };
+const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
+const jewels = readDataJson<{ class_starts: Record<string, string> }>('overlay/passive_jewels.json');
 // Same resolution as the engine's tree_effects.class_starts: the lowest node skill with that id.
 const classStarts = Object.fromEntries(Object.entries(jewels.class_starts).map(([name, id]) =>
   [name, Math.min(...nodes.filter(node => node.id === id).map(node => node.skill))]));
@@ -60,8 +60,8 @@ test('report filters, scores full paths, sorts and focuses without allocating; s
   await expect(row).toHaveCount(0);
   await report.getByRole('button',{name:'Evaluate all candidate nodes',exact:true}).click();
   await expect(row).toHaveAttribute('data-status','ready');
-  await report.screenshot({path:'test-results/node-power-report.png'});
-  await page.screenshot({path:'test-results/node-power-tree.png',fullPage:true});
+  await diagnosticScreenshot(report, { path: 'test-results/node-power-report.png' });
+  await diagnosticScreenshot(page, { path: 'test-results/node-power-tree.png', fullPage: true });
   expect(await saved(page)).toBe(before);
 });
 

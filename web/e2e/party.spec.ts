@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
 import { go, idle } from './configPage';
+import { diagnosticScreenshot } from './screenshots';
 
 const code = deflateSync(Buffer.from('<PathOfBuilding2><Build level="80" className="Witch"/><Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree><Skills><Skill enabled="true"><Gem skillId="DisciplinePlayer" level="20" enabled="true"/></Skill></Skills><Items/></PathOfBuilding2>')).toString('base64url');
 
@@ -17,7 +18,7 @@ test('party members can be imported, edited, disabled, restored and removed', as
   await page.getByLabel('Member name', { exact: true }).fill('Support');
   await page.getByLabel('Member name', { exact: true }).press('Enter');
   await idle(page);
-  await page.screenshot({ path: 'test-results/party-editor.png', fullPage: true });
+  await diagnosticScreenshot(page, { path: 'test-results/party-editor.png', fullPage: true });
   await page.getByLabel('Enable member', { exact: true }).uncheck();
   await page.reload();
   // The reload lands on the Config page again, on its first tab.

@@ -4,6 +4,7 @@ import { deflateSync, inflateSync } from 'node:zlib';
 import { bdLibraryButton } from './shell';
 import { answerConfirm } from './confirmDialog';
 import { choose, goTo, importBuild, shareCode } from './skillsAndCalcs';
+import { diagnosticScreenshot } from './screenshots';
 
 const code = deflateSync(`<PathOfBuilding2><Build level="30" className="Witch" mainSocketGroup="2"/>
 <Tree activeSpec="1"><Spec title="Mapping" nodes="" treeVersion="1_0"/><Spec title="Boss" nodes="" treeVersion="1_0"/></Tree>
@@ -51,7 +52,7 @@ test('skill sets keep their main group and weapon bindings across copy, edits, s
   await expect(level).toHaveValue('12');
   await expect(groups.nth(1).locator('.ui-badge')).toContainText('1');
   await sets.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: testInfo.outputPath('skill-sets.png'), fullPage: true });
+  await diagnosticScreenshot(page, { path: testInfo.outputPath('skill-sets.png'), fullPage: true });
   await page.reload();
   await expect(selectorId).toHaveValue('8', { timeout: 90_000 });
   await expect(groups.first()).toHaveClass(/is-main/);

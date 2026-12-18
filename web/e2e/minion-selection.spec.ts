@@ -2,6 +2,7 @@ import { openImport } from './buildLibrary';
 import { expect, test } from '@playwright/test';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { choose, goTo, importBuild, shareCode } from './skillsAndCalcs';
+import { diagnosticScreenshot } from './screenshots';
 
 const source = `<PathOfBuilding2>
   <Build level="90" className="Huntress" mainSocketGroup="1"/>
@@ -31,11 +32,11 @@ test('choose a companion and its skill, inspect minion breakdowns, and preserve 
   await expect.poll(async () => (await state()).socketGroups[0].gems[0].minion_skill).toBe(3);
   await expect.poll(async () => (await state()).socketGroups[0].gems[0].minion).toBe('Metadata/Monsters/Quadrilla/Quadrilla');
   await page.keyboard.press('Escape');
-  await page.screenshot({ path: '../.cache/minion-selection-skills.png', fullPage: true });
+  await diagnosticScreenshot(page, { path: '../.cache/minion-selection-skills.png', fullPage: true });
   const desktopSize = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await picker.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: '../.cache/minion-selection-mobile.png', fullPage: true });
+  await diagnosticScreenshot(page, { path: '../.cache/minion-selection-mobile.png', fullPage: true });
   for (const control of await picker.locator('input, button').all()) {
     const bounds = await control.boundingBox();
     expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390).toBeTruthy();
@@ -58,7 +59,7 @@ test('choose a companion and its skill, inspect minion breakdowns, and preserve 
   await expect(page.locator('#calcs-detail .calcs-eyebrow')).toContainText('Minion · Quadrilla');
   await expect(page.locator('#calcs-detail-heading')).toHaveText('Life');
   await expect(page.locator('#calcs-detail div.breakdown-detail').first()).toBeVisible({ timeout: 90_000 });
-  await page.screenshot({ path: '../.cache/minion-selection-calcs.png', fullPage: true });
+  await diagnosticScreenshot(page, { path: '../.cache/minion-selection-calcs.png', fullPage: true });
   await choose(page, actor, 'Player');
   await expect(life).toHaveText(playerLife);
   // Switching the actor opens that actor's default metric rather than an empty pane.

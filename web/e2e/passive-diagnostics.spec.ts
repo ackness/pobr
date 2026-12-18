@@ -1,13 +1,12 @@
 import { expectOriginalModifiersKeyboard } from './skillsAndCalcs';
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { dataFile } from './gameData';
+import { readDataJson } from './gameData';
 import type { PassiveNode } from '../src/api/types';
 import { buildPassiveGraph, shortestAllocationPath } from '../src/lib/passiveGraph';
 import { busy, pageLink } from './shell';
 
-const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
-const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
+const nodes = readDataJson<PassiveNode[]>('base/passive_tree.json');
+const catalog = readDataJson<{ class_starts: Record<string, string> }>('overlay/passive_jewels.json');
 const starts = new Set<string>(Object.values(catalog.class_starts));
 const root = nodes.find(node => node.id === catalog.class_starts.witch)!.skill;
 const graph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id && (!starts.has(node.id) || node.skill === root)));

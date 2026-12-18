@@ -5,7 +5,8 @@ import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build, preview } from 'vite';
+import { build } from 'vite';
+import { startStaticServer } from '../e2e/static-server.mjs';
 import { syncRelease } from './sync-data.mjs';
 import { smokeSpecFiles } from './run-playwright-smoke.mjs';
 import { sha256, verifyBuildReceipt } from './wasm-build-inputs.mjs';
@@ -56,9 +57,9 @@ await build({
   define: { __POBR_CONFIG_DATA_VERSION__: JSON.stringify(version) },
   resolve: { alias: [{ find: './configGameRelevance.json', replacement: relevance }] },
 });
-const server = await preview({ build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0 } });
+const server = await startStaticServer({ distDir: dist, port: 0 });
 try {
-  const port = server.httpServer.address().port;
+  const port = server.port;
   const selection = suite === '--smoke' ? [...smokeSpecFiles(), '--grep', '@smoke'] : ['data-bump-smoke.spec.ts'];
   const workers = suite === '--smoke' ? 2 : 1;
   const child = spawn('pnpm', ['exec', 'playwright', 'test', ...selection, `--workers=${workers}`,

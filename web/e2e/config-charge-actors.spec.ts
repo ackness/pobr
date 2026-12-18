@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readDataJson } from './gameData';
+import { diagnosticScreenshot } from './screenshots';
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { ConfigInputValue, PassiveNode } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
@@ -261,7 +262,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
       await openCharge(page, lang, 'Power');
       await row(page, control(page, lang, 'player', 'Power')).evaluate(element => element.scrollIntoView({ block: 'end' }));
       await noOverflow(page);
-      await page.screenshot({ path: test.info().outputPath(`${lang}-${width}-charge-actors.png`), fullPage: true });
+      await diagnosticScreenshot(page, { path: test.info().outputPath(`${lang}-${width}-charge-actors.png`), fullPage: true });
       // Keep one deliberate edit while retaining mixed number/string provenance
       // on the other five actor counts through the actual PoB XML roundtrip.
       await keyboardEdit(page, lang, 'player', 'Power');
