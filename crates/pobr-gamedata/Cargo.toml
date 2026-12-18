@@ -4,6 +4,7 @@ version = "0.0.29"
 edition.workspace = true
 
 [dependencies]
+flate2 = "1"
 pobr-data.workspace = true
 serde.workspace = true
 # Game data floats must parse to the nearest f64. Without `float_roundtrip`,

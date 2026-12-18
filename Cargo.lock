@@ -474,6 +474,7 @@ dependencies = [
 name = "pobr-gamedata"
 version = "0.0.29"
 dependencies = [
+ "flate2",
  "pobr-calc",
  "pobr-data",
  "pobr-tree",
