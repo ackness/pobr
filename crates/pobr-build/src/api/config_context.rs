@@ -6,16 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use pobr_calc::ModTag;
 use pobr_calc::calc::withered::{CAN_WITHER, MINION_SKILLS_CAN_WITHER};
 use pobr_rules::session::CalculationSession;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Build, BuildData};
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct ConfigContext {
+    #[serde(default)]
     pub main_skill: Option<String>,
+    #[serde(default)]
     pub skill_types: Vec<String>,
     /// Predicate family -> catalog argument -> true/false/unknown.
+    #[serde(default)]
     pub predicates: BTreeMap<String, BTreeMap<String, Option<bool>>>,
 }
 

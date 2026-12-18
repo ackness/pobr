@@ -338,6 +338,7 @@ export declare class PobrEngine {
   lineUsage(request: Api.CalculateBuildRequest): Api.LineUsageResponse;
   nodePower(request: Api.NodePowerRequest): Api.NodePowerResponse;
   optimizeVariants(request: Api.OptimizeVariantsRequest): Api.OptimizeVariantsResponse;
+  plan<T = Record<string, unknown>>(request: Record<string, unknown> & { kind: string }): T;
 
   // Items / Crafting / Runes / Supports
   classifyItemLines(text: string): Api.ItemLineJson[];
