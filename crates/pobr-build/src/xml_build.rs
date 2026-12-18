@@ -30,6 +30,7 @@
 //! for `<Item>`, etc. are left for later.
 
 use quick_xml::Reader;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -133,25 +134,227 @@ pub fn import_build_with_allocated_nodes(
     import_build_with_classes(xml, Some(allocated_nodes), &[])
 }
 
-/// `<PlayerStat stat value>` (or `<MinionStat …>`, as `element` names) under
-/// `<Build>`: the exporting tool's own result. The first value of a repeated
-/// stat wins; a value that is not a number is dropped.
-fn parse_reference_stats(xml: &str, element: &str) -> Result<BTreeMap<String, f64>, XmlError> {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut stats = BTreeMap::new();
+#[derive(Clone, Copy)]
+enum TopSection {
+    Build,
+    Tree,
+    Items,
+    Skills,
+    Config,
+    Party,
+    Other,
+}
+
+#[derive(Default)]
+struct SectionSlices<'a>(Vec<&'a str>);
+
+impl<'a> SectionSlices<'a> {
+    fn push(&mut self, slice: &'a str) {
+        self.0.push(slice);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn as_xml(&self) -> Cow<'a, str> {
+        match self.0.as_slice() {
+            [] => Cow::Borrowed(""),
+            [single] => Cow::Borrowed(single),
+            many => Cow::Owned(many.concat()),
+        }
+    }
+}
+
+/// Top-level child section slices extracted in a single pass over `<PathOfBuilding2>`.
+#[derive(Default)]
+struct TopLevelSections<'a> {
+    /// Minimal `<PathOfBuilding2 ...><Build .../></PathOfBuilding2>` snippet for `parse_build_header`.
+    header_xml: String,
+    build: SectionSlices<'a>,
+    tree: SectionSlices<'a>,
+    items: SectionSlices<'a>,
+    skills: SectionSlices<'a>,
+    config: SectionSlices<'a>,
+    party: SectionSlices<'a>,
+}
+
+fn drain_trailing_markup(reader: &mut Reader<&[u8]>) -> bool {
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if element_name(&e) == element
-                    && let (Some(stat), Some(value)) = (
-                        attr_value(&e, b"stat"),
-                        attr_value(&e, b"value")
-                            .and_then(|v| v.parse::<f64>().ok())
-                            .filter(|v| !v.is_nan()),
-                    ) =>
-            {
-                stats.entry(stat).or_insert(value);
+            Ok(Event::Eof) => return true,
+            Ok(Event::Comment(_)) | Ok(Event::PI(_)) => {}
+            Ok(Event::Text(t)) if t.trim().is_empty() => {}
+            _ => return false,
+        }
+    }
+}
+
+fn classify_top_section(name: &str) -> TopSection {
+    match name {
+        "Build" => TopSection::Build,
+        "Tree" => TopSection::Tree,
+        "Items" => TopSection::Items,
+        "Skills" => TopSection::Skills,
+        "Config" => TopSection::Config,
+        "Party" => TopSection::Party,
+        _ => TopSection::Other,
+    }
+}
+
+/// Scans a `<PathOfBuilding2>` document in a single pass, slicing each direct
+/// child section (`<Build>`, `<Tree>`, `<Items>`, `<Skills>`, `<Config>`,
+/// `<Party>`) into zero-copy `&str` spans while skipping non-section elements
+/// such as `<Notes>`, comments, CDATA, and XML declarations.
+///
+/// Returns `None` if the document lacks a `<PathOfBuilding2>` root or has
+/// malformed/unclosed top-level structure so callers fall back to whole-document
+/// parsing and preserve exact error semantics.
+fn scan_top_level_sections<'a>(xml: &'a str) -> Option<TopLevelSections<'a>> {
+    let xml = xml.strip_prefix('\u{feff}').unwrap_or(xml);
+    let mut reader = Reader::from_str(xml);
+    // Keep `trim_text(false)` so `buffer_position()` before each Start/Empty
+    // event lands directly on that tag's opening `<`.
+    reader.config_mut().trim_text(false);
+
+    let root_open: &'a str;
+    loop {
+        let before = reader.buffer_position() as usize;
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                if e.name().as_ref() != "PathOfBuilding2" {
+                    return None;
+                }
+                let after = reader.buffer_position() as usize;
+                let open = xml.get(before..after)?;
+                if !open.starts_with('<') {
+                    return None;
+                }
+                root_open = open;
+                break;
+            }
+            Ok(Event::Empty(e)) => {
+                if e.name().as_ref() != "PathOfBuilding2" {
+                    return None;
+                }
+                let after = reader.buffer_position() as usize;
+                let open = xml.get(before..after)?;
+                if !open.starts_with('<') {
+                    return None;
+                }
+                if !drain_trailing_markup(&mut reader) {
+                    return None;
+                }
+                return Some(TopLevelSections {
+                    header_xml: open.to_string(),
+                    ..Default::default()
+                });
+            }
+            Ok(Event::Eof) | Err(_) => return None,
+            _ => {}
+        }
+    }
+
+    let mut sections = TopLevelSections::default();
+    let mut first_build_open: Option<(&'a str, bool)> = None;
+
+    loop {
+        let before = reader.buffer_position() as usize;
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let open_end = reader.buffer_position() as usize;
+                let section = classify_top_section(e.name().as_ref());
+                let end_tag = e.to_end();
+                reader.read_to_end(end_tag.name()).ok()?;
+                let after = reader.buffer_position() as usize;
+                let slice = xml.get(before..after)?;
+                if !slice.starts_with('<') {
+                    return None;
+                }
+                match section {
+                    TopSection::Build => {
+                        if first_build_open.is_none() {
+                            first_build_open = Some((xml.get(before..open_end)?, false));
+                        }
+                        sections.build.push(slice);
+                    }
+                    TopSection::Tree => sections.tree.push(slice),
+                    TopSection::Items => sections.items.push(slice),
+                    TopSection::Skills => sections.skills.push(slice),
+                    TopSection::Config => sections.config.push(slice),
+                    TopSection::Party => sections.party.push(slice),
+                    TopSection::Other => {}
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                let after = reader.buffer_position() as usize;
+                let slice = xml.get(before..after)?;
+                if !slice.starts_with('<') {
+                    return None;
+                }
+                match classify_top_section(e.name().as_ref()) {
+                    TopSection::Build => {
+                        if first_build_open.is_none() {
+                            first_build_open = Some((slice, true));
+                        }
+                        sections.build.push(slice);
+                    }
+                    TopSection::Tree => sections.tree.push(slice),
+                    TopSection::Items => sections.items.push(slice),
+                    TopSection::Skills => sections.skills.push(slice),
+                    TopSection::Config => sections.config.push(slice),
+                    TopSection::Party => sections.party.push(slice),
+                    TopSection::Other => {}
+                }
+            }
+            Ok(Event::End(e)) if e.name().as_ref() == "PathOfBuilding2" => {
+                if !drain_trailing_markup(&mut reader) {
+                    return None;
+                }
+                break;
+            }
+            Ok(Event::End(_)) | Ok(Event::Eof) | Err(_) => return None,
+            _ => {}
+        }
+    }
+
+    sections.header_xml = match first_build_open {
+        Some((open, true)) => format!("{root_open}{open}</PathOfBuilding2>"),
+        Some((open, false)) => format!("{root_open}{open}</Build></PathOfBuilding2>"),
+        None => format!("{root_open}</PathOfBuilding2>"),
+    };
+    Some(sections)
+}
+
+#[derive(Default)]
+struct ReferenceStats {
+    player: BTreeMap<String, f64>,
+    minion: BTreeMap<String, f64>,
+}
+
+/// `<PlayerStat stat value>` and `<MinionStat stat value>` under `<Build>`:
+/// the exporting tool's own results. The first value of a repeated stat wins;
+/// a value that is not a number is dropped.
+fn parse_reference_stats_pair(xml: &str) -> Result<ReferenceStats, XmlError> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut stats = ReferenceStats::default();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let target = match e.name().as_ref() {
+                    "PlayerStat" => &mut stats.player,
+                    "MinionStat" => &mut stats.minion,
+                    _ => continue,
+                };
+                if let (Some(stat), Some(value)) = (
+                    attr_value(&e, b"stat"),
+                    attr_value(&e, b"value")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| !v.is_nan()),
+                ) {
+                    target.entry(stat).or_insert(value);
+                }
             }
             Ok(Event::Eof) => break,
             Err(e) => return Err(XmlError::Parse(e.to_string())),
@@ -171,24 +374,80 @@ pub(crate) fn import_build_with_classes(
             "structured JSON build documents are not a build XML import".into(),
         ));
     }
-    let header = parse_build_header(xml)?;
+    let sections = scan_top_level_sections(xml);
+    let (header, build_xml, tree_xml, items_xml, skills_xml, config_xml, party_xml) =
+        match &sections {
+            Some(s) => (
+                parse_build_header(&s.header_xml)?,
+                s.build.as_xml(),
+                s.tree.as_xml(),
+                s.items.as_xml(),
+                s.skills.as_xml(),
+                s.config.as_xml(),
+                (!s.party.is_empty()).then(|| s.party.as_xml()),
+            ),
+            None => (
+                parse_build_header(xml)?,
+                Cow::Borrowed(xml),
+                Cow::Borrowed(xml),
+                Cow::Borrowed(xml),
+                Cow::Borrowed(xml),
+                Cow::Borrowed(xml),
+                Some(Cow::Borrowed(xml)),
+            ),
+        };
+
+    // Parse `<Items>` once into its active ItemSet + raw item blocks.
+    let (item_set, raw_items) = if items_xml.is_empty() {
+        (ItemSetData::empty(), Vec::new())
+    } else {
+        parse_items_section_raw(&items_xml)?
+    };
+    let item_blocks = parse_item_blocks_from_raw(&raw_items);
+    let socket_texts: HashMap<u32, String> = raw_items.into_iter().collect();
 
     // The main skill decides both the equipment and the exclusive passive nodes.
-    let item_set = parse_active_item_set(xml)?;
-    let (active_weapon_set, socket_groups) = resolve_weapon_sets(xml, &item_set)?;
-    let main_socket_group = parse_main_socket_group(xml);
-    let ParsedPassives {
-        allocated: imported_nodes,
-        tree_version,
-        identity: spec_identity,
-    } = parse_passive_nodes(xml, active_weapon_set.number())?;
+    let main_socket_group = parse_main_socket_group_from_sections(&build_xml, &skills_xml);
+    let (active_weapon_set, socket_groups) = resolve_weapon_sets_from_sections(
+        &skills_xml,
+        &item_set,
+        &[],
+        Some(&item_blocks),
+        main_socket_group,
+    )?;
+    let active_spec = if tree_xml.is_empty() {
+        None
+    } else {
+        parse_active_spec(&tree_xml)?
+    };
+    let (imported_nodes, tree_version, spec_identity) = match &active_spec {
+        Some(spec) => (
+            spec.allocated_for(active_weapon_set.number()),
+            spec.tree_version.clone(),
+            spec.identity.clone(),
+        ),
+        None => (Vec::new(), None, SpecIdentity::default()),
+    };
     let mut identity = header.identity;
     spec_identity.apply(&mut identity, classes);
     let allocated_nodes = allocation_override
         .map(|nodes| nodes.iter().copied().map(NodeId).collect())
         .unwrap_or(imported_nodes);
-    let allocated_set: std::collections::HashSet<u32> =
-        allocated_nodes.iter().map(|n| n.0).collect();
+    let allocated_set: HashSet<u32> = allocated_nodes.iter().map(|n| n.0).collect();
+
+    let socket_items = if tree_xml.is_empty() {
+        Vec::new()
+    } else {
+        parse_socket_node_items(&tree_xml)?
+    };
+    let PassiveOverrides {
+        attributes: attribute_overrides,
+        variants: variant_overrides,
+    } = if tree_xml.is_empty() {
+        PassiveOverrides::default()
+    } else {
+        parse_passive_overrides(&tree_xml)?
+    };
     let (
         ImportedItems {
             equipment: items,
@@ -199,20 +458,20 @@ pub(crate) fn import_build_with_classes(
             squire_items,
         },
         mut report,
-    ) = parse_items_and_slots(
-        xml,
+    ) = assign_imported_items(
+        &item_blocks.items,
+        item_blocks.rejected,
         &allocated_set,
         item_set.slots_for(active_weapon_set.number()),
-    )?;
-    report.reference_stats = parse_reference_stats(xml, "PlayerStat")?;
-    report.minion_reference_stats = parse_reference_stats(xml, "MinionStat")?;
-    let PassiveOverrides {
-        attributes: attribute_overrides,
-        variants: variant_overrides,
-    } = parse_passive_overrides(xml)?;
-    let radius_jewels = parse_radius_jewels(xml, &allocated_set)?;
-    let socket_texts = parse_raw_item_texts(xml)?;
-    let mut granted_socket_jewels: Vec<_> = parse_socket_node_items(xml)?
+        &socket_items,
+    );
+    if !build_xml.is_empty() {
+        let stats = parse_reference_stats_pair(&build_xml)?;
+        report.reference_stats = stats.player;
+        report.minion_reference_stats = stats.minion;
+    }
+    let radius_jewels = collect_radius_jewels(&socket_items, &socket_texts, &allocated_set);
+    let mut granted_socket_jewels: Vec<_> = socket_items
         .into_iter()
         .filter(|socket| !allocated_set.contains(&socket.node))
         .filter_map(|socket| {
@@ -231,14 +490,19 @@ pub(crate) fn import_build_with_classes(
             .equipment
             .into_iter()
             .filter(|(slot, _)| matches!(slot, EquipmentSlot::Weapon1 | EquipmentSlot::Weapon2))
-            .filter_map(|(slot, id)| Some((slot, parse_pob_xml_item(socket_texts.get(&id)?).ok()?)))
+            .filter_map(|(slot, id)| Some((slot, item_blocks.items.get(&id)?.clone())))
             .collect();
         if !map.is_empty() {
             inactive_weapons.insert(other_set, map);
         }
         let other_nodes = allocation_override
             .map(|nodes| nodes.iter().copied().map(NodeId).collect())
-            .unwrap_or(parse_passive_nodes(xml, other_set.number())?.allocated);
+            .unwrap_or_else(|| {
+                active_spec
+                    .as_ref()
+                    .map(|spec| spec.allocated_for(other_set.number()))
+                    .unwrap_or_default()
+            });
         inactive_weapon_set_nodes.insert(other_set, other_nodes);
     }
     let mut build = Build::new()
@@ -259,7 +523,10 @@ pub(crate) fn import_build_with_classes(
         build = build.set_item(slot, item);
     }
     build.weapon_set = active_weapon_set;
-    build.party = crate::party::parse_party(xml)?;
+    build.party = match party_xml {
+        Some(party) => crate::party::parse_party(&party)?,
+        None => Default::default(),
+    };
     build.inactive_weapons = inactive_weapons;
     build.inactive_weapon_set_nodes = inactive_weapon_set_nodes;
     build.granted_socket_jewels = granted_socket_jewels;
@@ -278,12 +545,16 @@ pub(crate) fn import_build_with_classes(
         build = build.set_squire_item(slot, item);
     }
     build.tattoo_runes = item_set.tattoo_runes;
-    build.beast_companion = parse_beast_companion(xml)?;
+    build.beast_companion = if build_xml.is_empty() {
+        None
+    } else {
+        parse_beast_companion(&build_xml)?
+    };
     for group in socket_groups {
         build = build.add_socket_group(group);
     }
 
-    let (raw_inputs, _) = parse_config_document(xml, Some(&mut build.config));
+    let (raw_inputs, _) = parse_config_document(&config_xml, Some(&mut build.config));
     build.config.raw_inputs = raw_inputs;
 
     Ok(ImportedBuild { build, report })
@@ -675,13 +946,21 @@ fn use_charge_condition(name: &str) -> Option<&'static str> {
 }
 
 /// Resolves the active weapon set (1, 2, or 3) and each socket group's
-/// weapon-set binding/mask from the XML without projecting away a third set.
-fn resolve_weapon_sets(
-    xml: &str,
+/// weapon-set binding/mask from the sliced `<Skills>` section and already-parsed
+/// items without projecting away a third set.
+fn resolve_weapon_sets_from_sections(
+    skills_xml: &str,
     items: &ItemSetData,
+    raw_items: &[(u32, String)],
+    precomputed_blocks: Option<&ItemBlocks>,
+    main_socket_group: Option<usize>,
 ) -> Result<(WeaponSet, Vec<SocketGroup>), XmlError> {
     let held = items.held;
-    let (mut groups, mut masks) = parse_socket_groups(xml, held)?;
+    if skills_xml.is_empty() {
+        let active = WeaponSet::from_number(held).unwrap_or(WeaponSet::First);
+        return Ok((active, Vec::new()));
+    }
+    let (mut groups, mut masks) = parse_socket_groups(skills_xml, held)?;
     // An unbound Moonbeam listing without an exported Item: group would
     // otherwise follow the held weapon even when only another set grants
     // the skill. Resolve it before selecting equipment and passive nodes.
@@ -689,7 +968,14 @@ fn resolve_weapon_sets(
         let level = crate::calc_orchestrator::listed_moonbeam_level(group)?;
         group_weapon_set(&groups, i).is_none().then_some((i, level))
     }) {
-        let blocks = parse_item_blocks(xml)?;
+        let owned_blocks;
+        let blocks = match precomputed_blocks {
+            Some(blocks) => blocks,
+            None => {
+                owned_blocks = parse_item_blocks_from_raw(raw_items);
+                &owned_blocks
+            }
+        };
         let mut sources = items.slots.iter().filter_map(|(slot, id, _)| {
             let (set, _) = weapon_slot(slot)?;
             let item = blocks.items.get(id)?;
@@ -711,7 +997,7 @@ fn resolve_weapon_sets(
             masks[index] = [1, 2, 3].map(|n| n == set);
         }
     }
-    let selected = parse_main_socket_group(xml)
+    let selected = main_socket_group
         .and_then(|n| group_weapon_set(&groups, n.checked_sub(1)?))
         .unwrap_or(held);
     let active = WeaponSet::from_number(selected).unwrap_or(WeaponSet::First);
@@ -780,26 +1066,39 @@ fn group_weapon_set(groups: &[SocketGroup], index: usize) -> Option<u8> {
         .weapon_set
 }
 
-fn parse_main_socket_group(xml: &str) -> Option<usize> {
-    let active = crate::loadout::active_selection(xml)
-        .skill
-        .unwrap_or(1)
-        .to_string();
-    let mut reader = Reader::from_str(xml);
+fn parse_main_socket_group_from_sections(build_xml: &str, skills_xml: &str) -> Option<usize> {
+    if !skills_xml.is_empty() {
+        let active = crate::loadout::read_tag_attr(skills_xml, "<Skills", "activeSkillSet")
+            .or_else(|| crate::loadout::read_tag_attr(skills_xml, "<SkillSet", "id"))
+            .unwrap_or(1)
+            .to_string();
+        let mut reader = Reader::from_str(skills_xml);
+        reader.config_mut().trim_text(true);
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(e)) | Ok(Event::Empty(e))
+                    if e.name().as_ref() == "SkillSet"
+                        && attr_value(&e, b"id").as_deref() == Some(active.as_str())
+                        && let Some(main) = attr_value(&e, b"mainSocketGroup")
+                            .and_then(|v| v.parse::<usize>().ok()) =>
+                {
+                    return (main > 0).then_some(main);
+                }
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+        }
+    }
+    if build_xml.is_empty() {
+        return None;
+    }
+    let mut reader = Reader::from_str(build_xml);
     reader.config_mut().trim_text(true);
     let mut header = None;
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if element_name(&e) == "Build" => {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.name().as_ref() == "Build" => {
                 header = attr_value(&e, b"mainSocketGroup").and_then(|v| v.parse::<usize>().ok());
-            }
-            Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if element_name(&e) == "SkillSet"
-                    && attr_value(&e, b"id").as_deref() == Some(active.as_str())
-                    && let Some(main) = attr_value(&e, b"mainSocketGroup")
-                        .and_then(|v| v.parse::<usize>().ok()) =>
-            {
-                return (main > 0).then_some(main);
             }
             Ok(Event::Eof) | Err(_) => return header,
             _ => {}
@@ -819,16 +1118,26 @@ struct SpecNodes {
     identity: SpecIdentity,
 }
 
-/// Only shared points and the chosen source set's exclusive points enter
-/// the passive, socket-jewel and radius-jewel calculations.
-struct ParsedPassives {
-    /// Active allocated nodes (their own mods participate in the calculation).
-    allocated: Vec<NodeId>,
-    tree_version: Option<String>,
-    identity: SpecIdentity,
+impl SpecNodes {
+    fn allocated_for(&self, weapon_set: u8) -> Vec<NodeId> {
+        let current = usize::from(weapon_set - 1);
+        let inactive: HashSet<_> = self
+            .weapon_set
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != current)
+            .flat_map(|(_, nodes)| nodes.iter().copied())
+            .filter(|id| !self.weapon_set[current].contains(id))
+            .collect();
+        self.nodes
+            .iter()
+            .copied()
+            .filter(|n| !inactive.contains(n))
+            .collect()
+    }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct SpecIdentity {
     class_id: Option<String>,
     ascendancy_id: Option<String>,
@@ -885,18 +1194,18 @@ pub(crate) fn resolve_spec_identity(
     character: &mut CharacterIdentity,
     classes: &[PassiveClass],
 ) -> Result<(), XmlError> {
-    parse_passive_nodes(xml, 1)?
-        .identity
-        .apply(character, classes);
+    if let Some(spec) = parse_active_spec(xml)? {
+        spec.identity.apply(character, classes);
+    }
     Ok(())
 }
 
 /// Also validate inactive specs before reusing original XML for a merge or edit.
 pub(crate) fn check_build_trees(xml: &str) -> Result<(), XmlError> {
-    parse_passive_nodes(xml, 1).map(|_| ())
+    parse_active_spec(xml).map(|_| ())
 }
 
-fn parse_passive_nodes(xml: &str, weapon_set: u8) -> Result<ParsedPassives, XmlError> {
+fn parse_active_spec(xml: &str) -> Result<Option<SpecNodes>, XmlError> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
 
@@ -952,35 +1261,10 @@ fn parse_passive_nodes(xml: &str, weapon_set: u8) -> Result<ParsedPassives, XmlE
     }
 
     if specs.is_empty() {
-        return Ok(ParsedPassives {
-            allocated: Vec::new(),
-            tree_version: None,
-            identity: SpecIdentity::default(),
-        });
+        return Ok(None);
     }
     let idx = active_spec.saturating_sub(1).min(specs.len() - 1);
-    let spec = specs.swap_remove(idx);
-    let tree_version = spec.tree_version;
-
-    let current = usize::from(weapon_set - 1);
-    let inactive: HashSet<_> = spec
-        .weapon_set
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != current)
-        .flat_map(|(_, nodes)| nodes.iter().copied())
-        .filter(|id| !spec.weapon_set[current].contains(id))
-        .collect();
-    let allocated = spec
-        .nodes
-        .into_iter()
-        .filter(|n| !inactive.contains(n))
-        .collect();
-    Ok(ParsedPassives {
-        allocated,
-        tree_version,
-        identity: spec.identity,
-    })
+    Ok(Some(specs.swap_remove(idx)))
 }
 
 /// Parses `nodes="65091,58814,…"` CSV into [`NodeId`]s, skipping non-numeric fragments.
@@ -1069,7 +1353,7 @@ pub(crate) fn parse_passive_overrides(xml: &str) -> Result<PassiveOverrides, Xml
 
 // Equipment + slot mapping
 
-/// Extracts `<Item id>` text blocks and maps them to slots via the `<ItemSet>` selected
+/// Maps parsed `<Item id>` blocks to slots via the `<ItemSet>` selected
 /// by `<Items activeItemSet>`, returning a `(EquipmentSlot, Item)` list (sorted by slot
 /// id, deterministic).
 ///
@@ -1080,12 +1364,13 @@ pub(crate) fn parse_passive_overrides(xml: &str) -> Result<PassiveOverrides, Xml
 /// socket is entirely inactive. The ItemSet-side `Jewel*`/`*Socket*` slot-name path is
 /// kept as-is (PoE2 build XML routes tree jewels through `<Sockets><Socket>`; ItemSet
 /// only holds a `<SocketIdURL>` with no itemId, and doesn't go through this path).
-fn parse_items_and_slots(
-    xml: &str,
-    allocated: &std::collections::HashSet<u32>,
+fn assign_imported_items(
+    items: &HashMap<u32, Item>,
+    rejected: Vec<(u32, String, String)>,
+    allocated: &HashSet<u32>,
     slots: SlotAssignments,
-) -> Result<(ImportedItems, ImportReport), XmlError> {
-    let ItemBlocks { items, rejected } = parse_item_blocks(xml)?;
+    socket_items: &[SocketItem],
+) -> (ImportedItems, ImportReport) {
     let SlotAssignments {
         equipment: slot_assignments,
         jewels: jewel_ids,
@@ -1128,7 +1413,6 @@ fn parse_items_and_slots(
     // `parse_raw_items_view`: distinct sockets sharing a template `itemId` each count).
     // Equipment jewels stay deduplicated by item id before tree jewels; an item
     // referenced by both an equipment slot and an allocated tree socket counts as the tree's.
-    let socket_items = parse_socket_node_items(xml)?;
     let mut tree_sockets: BTreeMap<u32, u32> = BTreeMap::new();
     let mut tree_item_ids: HashSet<u32> = HashSet::new();
     for SocketItem {
@@ -1137,13 +1421,13 @@ fn parse_items_and_slots(
         ..
     } in socket_items
     {
-        if allocated.contains(&node) {
+        if allocated.contains(node) {
             used_in
-                .entry(item_id)
+                .entry(*item_id)
                 .or_default()
                 .push(format!("socket:{node}"));
-            tree_sockets.insert(node, item_id);
-            tree_item_ids.insert(item_id);
+            tree_sockets.insert(*node, *item_id);
+            tree_item_ids.insert(*item_id);
         }
     }
 
@@ -1193,7 +1477,7 @@ fn parse_items_and_slots(
             item_id,
         })
         .collect();
-    Ok((
+    (
         ImportedItems {
             equipment: out,
             jewels,
@@ -1208,7 +1492,7 @@ fn parse_items_and_slots(
             reference_stats: BTreeMap::new(),
             minion_reference_stats: BTreeMap::new(),
         },
-    ))
+    )
 }
 
 /// A parsed item's display name: its base, which is all a calculation item keeps.
@@ -1290,32 +1574,9 @@ fn parse_socket_node_items(xml: &str) -> Result<Vec<SocketItem>, XmlError> {
 
 /// Parses the **raw text** of every `<Item id="N">…</Item>` into `id -> text block`
 /// (preserving line structure).
-///
-/// Differs from [`parse_item_blocks`]: this function doesn't parse into an [`Item`], it
-/// keeps lines like `Radius:` / `... in Radius also grant ...` that item parsing
-/// discards, for radius jewel geometric expansion.
-fn parse_raw_item_texts(xml: &str) -> Result<std::collections::HashMap<u32, String>, XmlError> {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(false);
-    let mut result = std::collections::HashMap::new();
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(e)) if element_name(&e) == "Item" => {
-                let id = attr_value(&e, b"id")
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .unwrap_or(0);
-                if let Some(text) = read_raw_item_text(&mut reader)?
-                    && id > 0
-                {
-                    result.insert(id, text);
-                }
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(XmlError::Parse(e.to_string())),
-            _ => {}
-        }
-    }
-    Ok(result)
+#[cfg(test)]
+fn parse_raw_item_texts(xml: &str) -> Result<HashMap<u32, String>, XmlError> {
+    Ok(parse_items_section_raw(xml)?.1.into_iter().collect())
 }
 
 /// Read past the current Item, keeping exactly the text the editor sees.
@@ -1439,9 +1700,35 @@ pub fn parse_build_sets(xml: &str) -> Result<BuildSets, XmlError> {
 
 /// Parses the raw item text view of the build XML (see [`RawItemsView`]).
 pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
-    let texts = parse_raw_item_texts(xml)?;
-    let item_set = parse_active_item_set(xml)?;
-    let (active_weapon_set, _) = resolve_weapon_sets(xml, &item_set)?;
+    let sections = scan_top_level_sections(xml);
+    let (build_xml, tree_xml, items_xml, skills_xml) = match &sections {
+        Some(s) => (
+            s.build.as_xml(),
+            s.tree.as_xml(),
+            s.items.as_xml(),
+            s.skills.as_xml(),
+        ),
+        None => (
+            Cow::Borrowed(xml),
+            Cow::Borrowed(xml),
+            Cow::Borrowed(xml),
+            Cow::Borrowed(xml),
+        ),
+    };
+    let (item_set, raw_items) = if items_xml.is_empty() {
+        (ItemSetData::empty(), Vec::new())
+    } else {
+        parse_items_section_raw(&items_xml)?
+    };
+    let main_socket_group = parse_main_socket_group_from_sections(&build_xml, &skills_xml);
+    let (active_weapon_set, _) = resolve_weapon_sets_from_sections(
+        &skills_xml,
+        &item_set,
+        &raw_items,
+        None,
+        main_socket_group,
+    )?;
+    let texts: HashMap<u32, String> = raw_items.into_iter().collect();
     let SlotAssignments {
         equipment: slot_assignments,
         jewels: jewel_ids,
@@ -1464,11 +1751,19 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
     };
     let alternate_weapons = weapons_for(first_other);
     let third_weapons = weapons_for(second_other);
-    let node_sets = [
-        parse_passive_nodes(xml, 1)?.allocated,
-        parse_passive_nodes(xml, 2)?.allocated,
-        parse_passive_nodes(xml, 3)?.allocated,
-    ];
+    let active_spec = if tree_xml.is_empty() {
+        None
+    } else {
+        parse_active_spec(&tree_xml)?
+    };
+    let node_sets = match &active_spec {
+        Some(spec) => [
+            spec.allocated_for(1),
+            spec.allocated_for(2),
+            spec.allocated_for(3),
+        ],
+        None => [Vec::new(), Vec::new(), Vec::new()],
+    };
     let shared: HashSet<NodeId> = node_sets[0]
         .iter()
         .copied()
@@ -1486,7 +1781,11 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         .filter_map(|(slot, id)| Some((slot.id().to_string(), texts.get(&id)?.clone())))
         .collect();
     equipped.sort();
-    let socket_items = parse_socket_node_items(xml)?;
+    let socket_items = if tree_xml.is_empty() {
+        Vec::new()
+    } else {
+        parse_socket_node_items(&tree_xml)?
+    };
     let mut socket_jewels: Vec<_> = socket_items
         .iter()
         .filter_map(|socket| {
@@ -1702,21 +2001,18 @@ pub(crate) fn radius_passive_effect(line: &str, kind: &str) -> Option<(i32, bool
     (value >= 0).then_some((value, reduced))
 }
 
-/// Parses radius jewels: collects tree socket jewels (`<Socket nodeId itemId>`) that
-/// carry an `... in Radius also grant ...` mod, along with their `Radius:` tier, into
-/// [`RadiusJewel`]s (the geometric expansion input).
+/// Collects radius jewels from already-parsed tree sockets (`<Socket nodeId itemId>`)
+/// and raw item texts, keeping jewels that carry radius or alternate-start directives.
 ///
-/// Includes jewels with a radius or alternate-start directive. Global modifiers
-/// still enter through the ordinary jewel path, without duplication.
-fn parse_radius_jewels(
-    xml: &str,
-    allocated: &std::collections::HashSet<u32>,
-) -> Result<Vec<RadiusJewel>, XmlError> {
-    let socket_items = parse_socket_node_items(xml)?;
-    let raw_texts = parse_raw_item_texts(xml)?;
+/// Global modifiers still enter through the ordinary jewel path, without duplication.
+fn collect_radius_jewels(
+    socket_items: &[SocketItem],
+    raw_texts: &HashMap<u32, String>,
+    allocated: &HashSet<u32>,
+) -> Vec<RadiusJewel> {
     let mut out = Vec::new();
     for socket in socket_items {
-        // A jewel in an unallocated socket is entirely inactive (the same gate as parse_items_and_slots).
+        // A jewel in an unallocated socket is entirely inactive (the same gate as assign_imported_items).
         if !allocated.contains(&socket.node) {
             continue;
         }
@@ -1733,7 +2029,7 @@ fn parse_radius_jewels(
             .cmp(&b.socket_node)
             .then_with(|| a.grant_lines.cmp(&b.grant_lines))
     });
-    Ok(out)
+    out
 }
 
 /// Strips a PoB mod line's brace-tag prefixes such as `{crafted}` / `{desecrated}`.
@@ -1769,57 +2065,27 @@ fn item_block_name(text: &str) -> String {
         .join(", ")
 }
 
-/// Parses every `<Item id="N">…</Item>` text block into `id -> Item`.
+/// Parses raw `(item_id, text)` blocks (in document order) into `ItemBlocks`.
 ///
-/// Item text is `<Item>`'s text content, interspersed with `<ModRange>` child elements
-/// (only the text portion is taken). A block that fails to parse is skipped (error
-/// tolerant), without aborting the rest of the parse, and listed in `rejected`.
-fn parse_item_blocks(xml: &str) -> Result<ItemBlocks, XmlError> {
-    let mut reader = Reader::from_str(xml);
-    // Preserve original newlines / indentation: item text blocks are parsed line by line.
-    reader.config_mut().trim_text(false);
-
+/// A block that fails to parse is skipped (error tolerant), without aborting the
+/// rest of the parse, and listed in `rejected`.
+fn parse_item_blocks_from_raw(raw_items: &[(u32, String)]) -> ItemBlocks {
     let mut result = ItemBlocks::default();
-    let mut in_item = false;
-    let mut current_id: u32 = 0;
-    let mut current_text = String::new();
-
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(e)) if element_name(&e) == "Item" => {
-                in_item = true;
-                current_text.clear();
-                current_id = attr_value(&e, b"id")
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .unwrap_or(0);
+    for (id, text) in raw_items {
+        match parse_pob_xml_item(text) {
+            Ok(item) => {
+                result.items.insert(*id, item);
             }
-            Ok(Event::Text(t)) if in_item => current_text.push_str(&t),
-            Ok(Event::GeneralRef(r)) if in_item => append_general_ref(&mut current_text, &r),
-            Ok(Event::End(e)) if element_name_end(&e) == "Item" && in_item => {
-                in_item = false;
-                if current_id > 0 {
-                    match parse_pob_xml_item(&current_text) {
-                        Ok(item) => {
-                            result.items.insert(current_id, item);
-                        }
-                        // A structural parse failure still skips this item (preserving
-                        // PoB's error-tolerant semantics, without aborting the whole
-                        // import). The caller reports it: a build silently calculated
-                        // without one of its items gives numbers nobody can trust.
-                        Err(error) => result.rejected.push((
-                            current_id,
-                            item_block_name(&current_text),
-                            error.to_string(),
-                        )),
-                    }
-                }
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(XmlError::Parse(e.to_string())),
-            _ => {}
+            // A structural parse failure still skips this item (preserving
+            // PoB's error-tolerant semantics, without aborting the whole
+            // import). The caller reports it: a build silently calculated
+            // without one of its items gives numbers nobody can trust.
+            Err(error) => result
+                .rejected
+                .push((*id, item_block_name(text), error.to_string())),
         }
     }
-    Ok(result)
+    result
 }
 
 /// Accumulates a `<ItemSet>`'s slot mapping, tattoo rune slots, and weapon-set flag.
@@ -1831,6 +2097,17 @@ struct ItemSetData {
     slots: Vec<(String, u32, bool)>,
     /// Tattooed Rune slots (`<RuneSlot slotName="..." runeName="..."/>`), omitting `"None"`.
     tattoo_runes: BTreeMap<String, String>,
+}
+
+impl ItemSetData {
+    fn empty() -> Self {
+        Self {
+            id: String::new(),
+            held: 1,
+            slots: Vec::new(),
+            tattoo_runes: BTreeMap::new(),
+        }
+    }
 }
 
 /// Numeric weaponSet supersedes the older useSecondWeaponSet flag.
@@ -1853,7 +2130,15 @@ fn item_set_data(e: &BytesStart<'_>) -> ItemSetData {
 }
 
 pub(crate) fn parse_active_tattoo_runes(xml: &str) -> Result<BTreeMap<String, String>, XmlError> {
-    Ok(parse_active_item_set(xml)?.tattoo_runes)
+    let sections = scan_top_level_sections(xml);
+    let items_xml = match &sections {
+        Some(s) => s.items.as_xml(),
+        None => Cow::Borrowed(xml),
+    };
+    if items_xml.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    Ok(parse_items_section_raw(&items_xml)?.0.tattoo_runes)
 }
 
 pub(crate) fn parse_beast_companion(xml: &str) -> Result<Option<String>, XmlError> {
@@ -1891,19 +2176,33 @@ fn record_rune_slot(cur: &mut ItemSetData, e: &BytesStart<'_>) {
     }
 }
 
-fn parse_active_item_set(xml: &str) -> Result<ItemSetData, XmlError> {
+/// Scans `<Items>` in a single pass, collecting both the selected `<ItemSet>`
+/// and every raw `<Item id="N">…</Item>` text block in document order.
+fn parse_items_section_raw(xml: &str) -> Result<(ItemSetData, Vec<(u32, String)>), XmlError> {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    // Preserve original newlines / indentation: item text blocks are parsed line by line.
+    reader.config_mut().trim_text(false);
 
     let mut active_item_set: Option<String> = None;
     let mut sets: Vec<ItemSetData> = Vec::new();
     let mut current: Option<ItemSetData> = None;
+    let mut raw_items: Vec<(u32, String)> = Vec::new();
 
     loop {
         match reader.read_event() {
-            // `<Items>` / `<ItemSet>` have child elements: a start tag.
+            // `<Items>` / `<ItemSet>` / `<Item>` have child elements or body text.
             Ok(Event::Start(e)) => match element_name(&e).as_str() {
                 "Items" => active_item_set = attr_value(&e, b"activeItemSet"),
+                "Item" => {
+                    let id = attr_value(&e, b"id")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(0);
+                    if let Some(text) = read_raw_item_text(&mut reader)?
+                        && id > 0
+                    {
+                        raw_items.push((id, text));
+                    }
+                }
                 "ItemSet" => current = Some(item_set_data(&e)),
                 "RuneSlot" if let Some(cur) = current.as_mut() => record_rune_slot(cur, &e),
                 _ => {}
@@ -1936,18 +2235,15 @@ fn parse_active_item_set(xml: &str) -> Result<ItemSetData, XmlError> {
         }
     }
 
-    if sets.is_empty() {
-        return Ok(ItemSetData {
-            id: String::new(),
-            held: 1,
-            slots: Vec::new(),
-            tattoo_runes: BTreeMap::new(),
-        });
-    }
-    let index = active_item_set
-        .and_then(|id| sets.iter().position(|s| s.id == id))
-        .unwrap_or(0);
-    Ok(sets.swap_remove(index))
+    let active_set = if sets.is_empty() {
+        ItemSetData::empty()
+    } else {
+        let index = active_item_set
+            .and_then(|id| sets.iter().position(|s| s.id == id))
+            .unwrap_or(0);
+        sets.swap_remove(index)
+    };
+    Ok((active_set, raw_items))
 }
 
 impl ItemSetData {
@@ -3428,5 +3724,305 @@ Implicits: 0
         let gems = &build.socket_groups[0].gem_skills;
         assert_eq!(gems[0].gem_level, 20);
         assert_eq!(gems[1].gem_level, 1);
+    }
+
+    #[test]
+    fn single_pass_reordered_sections_match_canonical_and_individual_parsers() {
+        let build_sec = r#"<Build level="88" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="1">
+  <PlayerStat stat="Life" value="2345"/>
+  <MinionStat stat="TotalDPS" value="999.5"/>
+  <BeastCompanion id="Metadata/Monsters/Quadrilla/QuadrillaBossMinion1"/>
+</Build>"#;
+        let tree_sec = r#"<Tree activeSpec="1">
+  <Spec nodes="10,20,30,40" treeVersion="1_0">
+    <WeaponSet1 nodes="20"/>
+    <WeaponSet2 nodes="30"/>
+    <Overrides>
+      <AttributeOverride dexNodes="10" intNodes="20"/>
+      <VariantOverride nodeId="40" effectId="7"/>
+    </Overrides>
+    <Sockets>
+      <Socket nodeId="40" itemId="3"/>
+    </Sockets>
+  </Spec>
+</Tree>"#;
+        let items_sec = r#"<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Wooden Club</Item>
+  <Item id="2">Rarity: NORMAL
+Crude Bow</Item>
+  <Item id="3">Rarity: MAGIC
+Test Jewel
+Ruby
+Implicits: 0
++12 to maximum Life</Item>
+  <ItemSet id="1" weaponSet="1">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+    <RuneSlot slotName="Helmet" runeName="Desert Rune"/>
+  </ItemSet>
+</Items>"#;
+        let skills_sec = r#"<Skills activeSkillSet="1">
+  <SkillSet id="1" mainSocketGroup="1">
+    <Skill enabled="true" includeInFullDPS="true">
+      <Gem skillId="FireballPlayer" level="20" enabled="true"/>
+    </Skill>
+  </SkillSet>
+</Skills>"#;
+        let config_sec = r#"<Config activeConfigSet="1">
+  <ConfigSet id="1">
+    <Input name="conditionMoving" boolean="true"/>
+    <Input name="multiplierRage" number="15"/>
+    <Placeholder name="enemyLevel" number="82"/>
+    <CustomModifierBlock title="Test">25% increased Spell Damage</CustomModifierBlock>
+  </ConfigSet>
+</Config>"#;
+        let party_sec = r#"<Party>
+  <PoBRMember id="1" name="AuraBot" enabled="true">
+    <ImportedBuffs name="Aura">Purity of Fire 20 0</ImportedBuffs>
+  </PoBRMember>
+</Party>"#;
+        let notes_sec = "<Notes>Canonical build notes</Notes>";
+
+        let canonical = format!(
+            "\u{feff}<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- leading comment -->\n<PathOfBuilding2 viewMode=\"CALCS\">\n{build_sec}\n{tree_sec}\n{items_sec}\n{skills_sec}\n{config_sec}\n{party_sec}\n{notes_sec}\n</PathOfBuilding2>\n<!-- trailing comment -->"
+        );
+        let reordered = format!(
+            "<?xml version=\"1.0\"?>\n<PathOfBuilding2 viewMode=\"CALCS\">\n{notes_sec}\n{party_sec}\n{config_sec}\n{skills_sec}\n{items_sec}\n{tree_sec}\n{build_sec}\n</PathOfBuilding2>"
+        );
+
+        assert!(scan_top_level_sections(&canonical).is_some());
+        assert!(scan_top_level_sections(&reordered).is_some());
+
+        let canon = import_build_with_classes(&canonical, None, &[]).expect("canonical import");
+        let reord = import_build_with_classes(&reordered, None, &[]).expect("reordered import");
+
+        assert_eq!(reord.build.character, canon.build.character);
+        assert_eq!(reord.build.view_mode, canon.build.view_mode);
+        assert_eq!(reord.build.weapon_set, canon.build.weapon_set);
+        assert_eq!(reord.build.main_socket_group, canon.build.main_socket_group);
+        assert_eq!(
+            reord.build.tree.allocated_nodes,
+            canon.build.tree.allocated_nodes
+        );
+        assert_eq!(
+            reord.build.tree.attribute_overrides,
+            canon.build.tree.attribute_overrides
+        );
+        assert_eq!(
+            reord.build.tree.variant_overrides,
+            canon.build.tree.variant_overrides
+        );
+        assert_eq!(reord.build.tree_version, canon.build.tree_version);
+        let item_summary = |item: &Item| {
+            (
+                item.base.to_string(),
+                item.implicit_texts.clone(),
+                item.modifier_texts.clone(),
+                item.enchant_texts.clone(),
+            )
+        };
+        let eq_items = |map: &HashMap<EquipmentSlot, Item>| -> BTreeMap<String, _> {
+            map.iter()
+                .map(|(slot, item)| (slot.id().to_string(), item_summary(item)))
+                .collect()
+        };
+        assert_eq!(eq_items(&reord.build.items), eq_items(&canon.build.items));
+        let eq_inactive =
+            |map: &BTreeMap<WeaponSet, HashMap<EquipmentSlot, Item>>| -> BTreeMap<_, _> {
+                map.iter()
+                    .map(|(set, items)| (*set, eq_items(items)))
+                    .collect()
+            };
+        assert_eq!(
+            eq_inactive(&reord.build.inactive_weapons),
+            eq_inactive(&canon.build.inactive_weapons)
+        );
+        assert_eq!(
+            reord.build.inactive_weapon_set_nodes,
+            canon.build.inactive_weapon_set_nodes
+        );
+        let eq_jewels = |jewels: &[(JewelSocket, Item)]| -> Vec<_> {
+            jewels
+                .iter()
+                .map(|(sock, item)| (*sock, item_summary(item)))
+                .collect()
+        };
+        assert_eq!(
+            eq_jewels(&reord.build.jewels),
+            eq_jewels(&canon.build.jewels)
+        );
+        assert_eq!(reord.build.tattoo_runes, canon.build.tattoo_runes);
+        assert_eq!(reord.build.beast_companion, canon.build.beast_companion);
+        assert_eq!(reord.build.socket_groups, canon.build.socket_groups);
+        assert_eq!(reord.build.party, canon.build.party);
+        assert_eq!(reord.build.config.raw_inputs, canon.build.config.raw_inputs);
+        assert_eq!(reord.build.config.conditions, canon.build.config.conditions);
+        assert_eq!(
+            reord.build.config.multipliers,
+            canon.build.config.multipliers
+        );
+        assert_eq!(
+            reord.build.config.global_modifier_texts,
+            canon.build.config.global_modifier_texts
+        );
+        assert_eq!(reord.report.reference_stats, canon.report.reference_stats);
+        assert_eq!(
+            reord.report.minion_reference_stats,
+            canon.report.minion_reference_stats
+        );
+
+        // Parity with individual `parse_*` helpers on both section orderings.
+        for doc in [&canonical, &reordered] {
+            let header = parse_build_header(doc).expect("header");
+            assert_eq!(header.identity, canon.build.character);
+            assert_eq!(header.view_mode, canon.build.view_mode);
+            assert_eq!(parse_config_inputs(doc), canon.build.config.raw_inputs);
+            assert_eq!(parse_custom_modifier_blocks(doc).len(), 1);
+            let overrides = parse_passive_overrides(doc).expect("overrides");
+            assert_eq!(overrides.attributes, canon.build.tree.attribute_overrides);
+            assert_eq!(overrides.variants, canon.build.tree.variant_overrides);
+            assert_eq!(
+                parse_active_tattoo_runes(doc).expect("runes"),
+                canon.build.tattoo_runes
+            );
+            assert_eq!(
+                parse_beast_companion(doc).expect("beast"),
+                canon.build.beast_companion
+            );
+            assert_eq!(
+                crate::party::parse_party(doc).expect("party"),
+                canon.build.party
+            );
+            assert_eq!(
+                parse_notes(doc).expect("notes").as_deref(),
+                Some("Canonical build notes")
+            );
+            let raw = parse_raw_items_view(doc).expect("raw items view");
+            assert_eq!(raw.equipped.len(), 1);
+            assert_eq!(raw.alternate_weapons.len(), 1);
+            assert_eq!(raw.socket_jewels.len(), 1);
+        }
+    }
+
+    #[test]
+    fn single_pass_handles_missing_empty_and_self_closing_sections() {
+        for xml in [
+            r#"<PathOfBuilding2 viewMode="TREE"/>"#,
+            r#"<PathOfBuilding2><Build level="70" className="Witch"/></PathOfBuilding2>"#,
+            r#"<PathOfBuilding2><Build level="70" className="Witch"/><Tree/><Items/><Skills/><Config/><Party/><Notes/></PathOfBuilding2>"#,
+            r#"<PathOfBuilding2><Build level="70" className="Witch"></Build><Tree></Tree><Items></Items><Skills></Skills><Config></Config><Party></Party><Notes></Notes></PathOfBuilding2>"#,
+        ] {
+            assert!(
+                scan_top_level_sections(xml).is_some(),
+                "expected single-pass scan to succeed for: {xml}"
+            );
+            let imported = import_build_with_classes(xml, None, &[]).expect("import succeeds");
+            assert_eq!(imported.build.weapon_set, WeaponSet::First);
+            assert!(imported.build.items.is_empty());
+            assert!(imported.build.socket_groups.is_empty());
+            assert!(imported.build.tree.allocated_nodes.is_empty());
+            assert!(imported.build.party.members.is_empty());
+            // Omitted config defaults must still apply when `<Config>` is missing or empty.
+            assert_eq!(
+                imported.build.config.conditions.get("DemonForm").copied(),
+                Some(true)
+            );
+        }
+    }
+
+    #[test]
+    fn single_pass_ignores_fake_sections_inside_notes_and_comments() {
+        let xml = r#"<PathOfBuilding2>
+<!-- <Build level="99" className="Fake"/><Items activeItemSet="9"><Item id="9">Rarity: NORMAL
+Comment Ring</Item><ItemSet id="9"><Slot name="Ring 1" itemId="9"/></ItemSet></Items> -->
+<Notes>
+  &lt;Items activeItemSet="8"&gt;&lt;Item id="8"&gt;Rarity: NORMAL
+Escaped Ring&lt;/Item&gt;&lt;/Items&gt;
+  <![CDATA[<Config><Input name="conditionMoving" boolean="true"/></Config><Items activeItemSet="7"><Item id="7">Rarity: NORMAL
+CData Ring</Item><ItemSet id="7"><Slot name="Ring 1" itemId="7"/></ItemSet></Items>]]>
+  <Items activeItemSet="6">
+    <Item id="6">Rarity: NORMAL
+Nested Note Ring</Item>
+    <ItemSet id="6"><Slot name="Ring 1" itemId="6"/></ItemSet>
+  </Items>
+  <Config><Input name="conditionMoving" boolean="true"/></Config>
+  <Build level="99" className="NoteFake"/>
+</Notes>
+<Build level="85" className="Ranger">
+  <PlayerStat stat="Life" value="1500"/>
+</Build>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Real Iron Ring</Item>
+  <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+</Items>
+<Config activeConfigSet="1">
+  <ConfigSet id="1">
+    <Input name="conditionMoving" boolean="false"/>
+  </ConfigSet>
+</Config>
+</PathOfBuilding2>"#;
+
+        assert!(scan_top_level_sections(xml).is_some());
+        let imported = import_build_with_classes(xml, None, &[]).expect("import succeeds");
+        assert_eq!(imported.build.character.level, 85);
+        assert_eq!(imported.build.character.class_name, "Ranger");
+        assert_eq!(
+            imported.build.items[&EquipmentSlot::Ring1].base.to_string(),
+            "Real Iron Ring"
+        );
+        assert_eq!(
+            imported
+                .build
+                .config
+                .raw_inputs
+                .values
+                .get("conditionMoving"),
+            Some(&ConfigInputValue::Bool(false))
+        );
+        assert_eq!(imported.report.reference_stats.get("Life"), Some(&1500.0));
+    }
+
+    #[test]
+    fn single_pass_handles_repeated_sections_and_unclosed_root_fallback() {
+        let repeated = r#"<PathOfBuilding2>
+<Build level="80" className="Witch"><PlayerStat stat="Life" value="1100"/></Build>
+<Build level="50"><PlayerStat stat="Mana" value="400"/></Build>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Iron Ring</Item>
+</Items>
+<Items activeItemSet="1">
+  <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+</Items>
+</PathOfBuilding2>"#;
+        assert!(scan_top_level_sections(repeated).is_some());
+        let imported = import_build_with_classes(repeated, None, &[]).expect("repeated sections");
+        assert_eq!(imported.build.character.level, 80);
+        assert_eq!(imported.build.character.class_name, "Witch");
+        assert_eq!(imported.report.reference_stats.get("Life"), Some(&1100.0));
+        assert_eq!(imported.report.reference_stats.get("Mana"), Some(&400.0));
+        assert_eq!(
+            imported.build.items[&EquipmentSlot::Ring1].base.to_string(),
+            "Iron Ring"
+        );
+
+        // Missing closing `</PathOfBuilding2>` falls back cleanly to whole-document scanning.
+        let unclosed = r#"<PathOfBuilding2>
+<Build level="72" className="Witch"/>
+<Config><Input name="conditionMoving" boolean="true"/></Config>"#;
+        assert!(scan_top_level_sections(unclosed).is_none());
+        let fallback = import_build_with_classes(unclosed, None, &[]).expect("fallback import");
+        assert_eq!(fallback.build.character.level, 72);
+        assert_eq!(
+            fallback
+                .build
+                .config
+                .raw_inputs
+                .values
+                .get("conditionMoving"),
+            Some(&ConfigInputValue::Bool(true))
+        );
     }
 }
