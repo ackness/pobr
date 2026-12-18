@@ -17,3 +17,7 @@
 # The plain /data/<version>/ paths and the manifest are not listed: they revalidate on every visit.
 /data/h/*
   Cache-Control: public, max-age=31536000, immutable
+
+# Standalone CLI installer script: display inline as plain text for inspection; revalidates on every visit.
+/install.sh
+  Content-Type: text/plain; charset=utf-8
