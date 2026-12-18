@@ -161,7 +161,10 @@ class ExternalDataShardTests(unittest.TestCase):
         # The compact release is packaged from the prepared owner snapshot only.
         self.assertIn("runtime_pack build --data data --out .cache/ci-runtime-pack", runtime)
         self.assertLess(runtime.index("uses: ./.github/actions/prepare-data"), runtime.index("runtime_pack build"))
-        self.assertNotIn("download-artifact@v8.0.2\n        with:\n          name: ordinary", runtime)
+        self.assertNotRegex(
+            runtime,
+            r"actions/download-artifact@[^\n]+\n\s+with:\n\s+name:\s+ordinary",
+        )
         self.assertIn("name: wasm-release", runtime)
         self.assertNotIn("run-id:", runtime)
         self.assertIn("verify --pack .cache/ci-runtime-pack/player", runtime)
@@ -259,7 +262,7 @@ class ExternalDataShardTests(unittest.TestCase):
         self.assertIn("bash devs/scripts/check-data.sh", steps[prepare_idx])
         self.assertIn("working-directory: ${{ github.workspace }}", steps[prepare_idx])
         self.assertTrue(steps[prepare_idx - 1].startswith("Restore owner data downloads"))
-        self.assertIn("uses: actions/cache@v6", steps[prepare_idx - 1])
+        self.assertRegex(steps[prepare_idx - 1], r"uses: actions/cache@[0-9a-f]{40}\b")
         self.assertIn("path: .cache/data-import-downloads", steps[prepare_idx - 1])
         self.assertIn("pipeline/data.lock.json", steps[prepare_idx - 1])
         for filename, expected_uses in (("pr.yml", 3), ("ci.yml", 7)):
@@ -361,12 +364,12 @@ class ExternalDataShardTests(unittest.TestCase):
         # PR browser jobs only restore the default-branch Playwright shell cache, skip install on hit, and never save.
         for filename, job_name in (("ci.yml", "web-checks"), ("ci.yml", "web-smoke"), ("pr.yml", "web-smoke"), ("pr.yml", "candidate")):
             job = extract_job((WORKFLOWS / filename).read_text(encoding="utf-8"), job_name)
-            self.assertIn("uses: actions/cache/restore@v6", job, f"{filename}:{job_name}")
+            self.assertRegex(job, r"uses: actions/cache/restore@[0-9a-f]{40}\b", f"{filename}:{job_name}")
             self.assertIn(pw_key, job, f"{filename}:{job_name}")
             self.assertIn("steps.pw-cache.outputs.cache-hit != 'true'", job, f"{filename}:{job_name}")
             self.assertIn("pnpm exec playwright install --only-shell chromium", job, f"{filename}:{job_name}")
             self.assertNotIn("--with-deps", job, f"{filename}:{job_name}")
-            self.assertNotIn("uses: actions/cache/save@v6", job, f"{filename}:{job_name}")
+            self.assertNotIn("uses: actions/cache/save@", job, f"{filename}:{job_name}")
         # Default-branch warmer runs on master push or manual default-branch dispatch with read-only token.
         self.assertIn("workflow_dispatch:", warm_workflow)
         self.assertIn("branches: [master]", warm_workflow)
@@ -1361,6 +1364,74 @@ class PatchSyncPrWorkflowTests(unittest.TestCase):
                     proc = run_step(patch="1.0.0b", locale=bad_locale)
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                     self.assertIn("Invalid locale tag:", proc.stderr)
+
+
+class SupplyChainPinningTests(unittest.TestCase):
+    EXTERNAL_USES_RE = re.compile(
+        r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}\s+#\s*v[0-9][^\s]*$"
+    )
+    REQ_PIN_RE = re.compile(
+        r"^(?P<name>[A-Za-z0-9_.-]+)==(?P<version>[0-9]+(?:\.[0-9]+)*)\s+--hash=sha256:(?P<sha>[0-9a-f]{64})$"
+    )
+
+    def test_every_external_github_action_is_pinned_to_40_char_commit_sha(self):
+        files = sorted([
+            *WORKFLOWS.glob("*.yml"),
+            *WORKFLOWS.glob("*.yaml"),
+            *(REPO / ".github/actions").glob("*/action.yml"),
+            *(REPO / ".github/actions").glob("*/action.yaml"),
+        ])
+        self.assertTrue(files, "expected workflow and action YAML files")
+        external_count = 0
+        for path in files:
+            rel = path.relative_to(REPO)
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                match = re.match(r"^\s*(?:-\s*)?uses:\s*(.+?)\s*$", line)
+                if match is None:
+                    continue
+                target = match.group(1)
+                if target.startswith("./"):
+                    continue
+                external_count += 1
+                self.assertRegex(
+                    target,
+                    self.EXTERNAL_USES_RE,
+                    f"{rel}:{lineno} must pin external action to 40-char lowercase commit SHA with version comment: {target!r}",
+                )
+        self.assertGreater(external_count, 0, "expected external GitHub Actions references")
+
+    def test_python_build_dependencies_are_hash_pinned_for_ci_setup_tools(self):
+        action = (REPO / ".github/actions/setup-tools/action.yml").read_text(encoding="utf-8")
+        self.assertIn("--only-binary=:all:", action)
+        self.assertIn("--require-hashes", action)
+        self.assertIn("-r devs/scripts/python-build-requirements.txt", action)
+
+        req_path = REPO / "devs/scripts/python-build-requirements.txt"
+        pinned = {}
+        for lineno, raw in enumerate(req_path.read_text(encoding="utf-8").splitlines(), start=1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            match = self.REQ_PIN_RE.fullmatch(line)
+            self.assertIsNotNone(
+                match,
+                f"{req_path.relative_to(REPO)}:{lineno} must pin exact version and sha256 hash: {line!r}",
+            )
+            pinned[match.group("name").lower()] = match.group("version")
+
+        build_requires = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))[
+            "build-system"
+        ]["requires"]
+        self.assertTrue(build_requires)
+        for req in build_requires:
+            pkg_match = re.match(r"^\s*([A-Za-z0-9_.-]+)(?:>=([0-9]+(?:\.[0-9]+)*))?", req)
+            self.assertIsNotNone(pkg_match, f"unexpected build requirement: {req!r}")
+            name = pkg_match.group(1).lower()
+            self.assertIn(name, pinned, f"build requirement {name!r} missing from {req_path.name}")
+            if pkg_match.group(2):
+                actual = tuple(int(p) for p in pinned[name].split("."))
+                minimum = tuple(int(p) for p in pkg_match.group(2).split("."))
+                self.assertGreaterEqual(actual, minimum, f"{name}=={pinned[name]} must satisfy {req}")
 
 
 if __name__ == "__main__":
