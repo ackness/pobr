@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { Miniflare } from 'miniflare';
 import { fetchTradeLeagues } from '../public/_worker.js';
+import { createWorker } from './worker-fixture.mjs';
 
 const url = 'https://www.wegame.com.cn/helper/poe2/#/share/SyntheticShareKey_123456';
 const payloads = {
@@ -21,25 +20,19 @@ const payloads = {
 for (const redirects of [false, true]) {
   test(`Worker import ${redirects ? 'rejects redirects' : 'returns a calculation bundle'}`, async (t) => {
     const seen = [];
-    const mf = new Miniflare({
-      modules: true,
-      scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-      compatibilityDate: '2026-07-30',
-      cf: false,
-      outboundService: async (request) => {
-        const target = new URL(request.url);
-        assert.equal(target.origin, 'https://www.wegame.com.cn');
-        const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
-        assert.ok(Object.hasOwn(payloads, method), target.pathname);
-        assert.equal(request.method, 'POST');
-        assert.deepEqual(await request.json(), {
-          share_code: 'SyntheticShareKey_123456', area: 0, from_src: 'poe2_helper',
-        });
-        seen.push(method);
-        return redirects
-          ? new Response(null, { status: 302, headers: { location: 'https://example.com/unexpected' } })
-          : Response.json({ result: { error_code: 0 }, ...payloads[method] });
-      },
+    const mf = createWorker(async (request) => {
+      const target = new URL(request.url);
+      assert.equal(target.origin, 'https://www.wegame.com.cn');
+      const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
+      assert.ok(Object.hasOwn(payloads, method), target.pathname);
+      assert.equal(request.method, 'POST');
+      assert.deepEqual(await request.json(), {
+        share_code: 'SyntheticShareKey_123456', area: 0, from_src: 'poe2_helper',
+      });
+      seen.push(method);
+      return redirects
+        ? new Response(null, { status: 302, headers: { location: 'https://example.com/unexpected' } })
+        : Response.json({ result: { error_code: 0 }, ...payloads[method] });
     });
     t.after(() => mf.dispose());
     const response = await mf.dispatchFetch('https://pobr.test/api/import/wegame', {
@@ -68,18 +61,14 @@ for (const redirects of [false, true]) {
 
 test('Worker loads official leagues and rejects arbitrary upstream realms', async (t) => {
   let calls = 0;
-  const mf = new Miniflare({
-    modules: true, cf: false, compatibilityDate: '2026-07-30',
-    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-    outboundService: async (request) => {
-      calls += 1;
-      assert.equal(request.url, 'https://www.pathofexile.com/api/trade2/data/leagues');
-      assert.equal(request.headers.get('user-agent'), 'PoBR (+https://github.com/ackness/pobr)');
-      return Response.json({ result: [
-        { id: 'Future League', realm: 'poe2' }, { id: 'Standard', realm: 'poe2' },
-        { id: 'Wrong Game', realm: 'pc' },
-      ] });
-    },
+  const mf = createWorker(async (request) => {
+    calls += 1;
+    assert.equal(request.url, 'https://www.pathofexile.com/api/trade2/data/leagues');
+    assert.equal(request.headers.get('user-agent'), 'PoBR (+https://github.com/ackness/pobr)');
+    return Response.json({ result: [
+      { id: 'Future League', realm: 'poe2' }, { id: 'Standard', realm: 'poe2' },
+      { id: 'Wrong Game', realm: 'pc' },
+    ] });
   });
   t.after(() => mf.dispose());
   const response = await mf.dispatchFetch('https://pobr.test/api/trade/leagues?realm=intl');
@@ -101,31 +90,28 @@ test('Worker loads official leagues and rejects arbitrary upstream realms', asyn
 for (const realm of ['intl', 'cn']) test(`Worker searches ${realm} stock with category/budget and returns only calculation fields`, async (t) => {
   const ids = Array.from({ length: 25 }, (_, i) => i.toString(16).padStart(64, '0'));
   let searches = 0, fetches = 0;
-  const mf = new Miniflare({ modules: true, cf: false, compatibilityDate: '2026-07-30',
-    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-    outboundService: async request => {
-      const url = new URL(request.url);
-      assert.equal(url.origin, realm === 'cn' ? 'https://poe.game.qq.com' : 'https://www.pathofexile.com');
-      if (request.method === 'POST') {
-        searches++;
-        assert.equal(url.pathname, '/api/trade2/search/poe2/Future%20League');
-        const body = await request.json();
-        assert.equal(body.query.status.option, realm === 'cn' ? 'any' : 'online');
-        assert.equal(body.query.filters.type_filters.filters.category.option, 'armour.quiver');
-        assert.deepEqual(body.query.filters.trade_filters.filters.price, { option: 'exalted', max: 100 });
-        assert.deepEqual(body.query.filters.req_filters.filters.lvl, { max: 80 });
-        assert.equal(body.query.stats[0].filters[0].id, 'explicit.stat_123');
-        assert.equal(body.sort['statgroup.0'], 'desc');
-        return Response.json({ id: 'test-query', total: 200, result: ids });
-      }
-      fetches++;
-      const batch = url.pathname.split('/').pop().split(',');
-      assert.equal(batch.length, 10);
-      return Response.json({ result: batch.map(id => ({ id, listing: {
-        account: { name: 'SyntheticSeller' }, whisper: 'private-message', price: { amount: 10, currency: 'exalted' },
-      }, item: { name: 'Synthetic Quiver', baseType: 'Broadhead Quiver', frameType: 2,
-        explicitMods: [{ description: '20% increased Projectile Damage' }], account: 'private' } })) });
-    },
+  const mf = createWorker(async request => {
+    const url = new URL(request.url);
+    assert.equal(url.origin, realm === 'cn' ? 'https://poe.game.qq.com' : 'https://www.pathofexile.com');
+    if (request.method === 'POST') {
+      searches++;
+      assert.equal(url.pathname, '/api/trade2/search/poe2/Future%20League');
+      const body = await request.json();
+      assert.equal(body.query.status.option, realm === 'cn' ? 'any' : 'online');
+      assert.equal(body.query.filters.type_filters.filters.category.option, 'armour.quiver');
+      assert.deepEqual(body.query.filters.trade_filters.filters.price, { option: 'exalted', max: 100 });
+      assert.deepEqual(body.query.filters.req_filters.filters.lvl, { max: 80 });
+      assert.equal(body.query.stats[0].filters[0].id, 'explicit.stat_123');
+      assert.equal(body.sort['statgroup.0'], 'desc');
+      return Response.json({ id: 'test-query', total: 200, result: ids });
+    }
+    fetches++;
+    const batch = url.pathname.split('/').pop().split(',');
+    assert.equal(batch.length, 10);
+    return Response.json({ result: batch.map(id => ({ id, listing: {
+      account: { name: 'SyntheticSeller' }, whisper: 'private-message', price: { amount: 10, currency: 'exalted' },
+    }, item: { name: 'Synthetic Quiver', baseType: 'Broadhead Quiver', frameType: 2,
+      explicitMods: [{ description: '20% increased Projectile Damage' }], account: 'private' } })) });
   });
   t.after(() => mf.dispose());
   const send = body => mf.dispatchFetch('https://pobr.test/api/trade/search', { method: 'POST',
@@ -145,13 +131,10 @@ for (const realm of ['intl', 'cn']) test(`Worker searches ${realm} stock with ca
 
 test('Worker accepts 1.0 off-hand weapon categories in trade search', async (t) => {
   const seen = [];
-  const mf = new Miniflare({ modules: true, cf: false, compatibilityDate: '2026-07-30',
-    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-    outboundService: async request => {
-      const payload = JSON.parse(await request.text());
-      seen.push(payload.query.filters.type_filters.filters.category.option);
-      return Response.json({ id: 'q1', result: [], total: 0 });
-    },
+  const mf = createWorker(async request => {
+    const payload = JSON.parse(await request.text());
+    seen.push(payload.query.filters.type_filters.filters.category.option);
+    return Response.json({ id: 'q1', result: [], total: 0 });
   });
   t.after(() => mf.dispose());
   const categories = ['weapon.claw', 'weapon.dagger', 'weapon.onesword', 'weapon.oneaxe'];
@@ -166,10 +149,7 @@ test('Worker accepts 1.0 off-hand weapon categories in trade search', async (t) 
 
 test('Worker preserves rate-limit errors without retrying or fetching listings', async t => {
   let calls = 0;
-  const mf = new Miniflare({ modules: true, cf: false, compatibilityDate: '2026-07-30',
-    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-    outboundService: async () => { calls++; return new Response('Limited', { status: 429, headers: { 'retry-after': '60' } }); },
-  });
+  const mf = createWorker(async () => { calls++; return new Response('Limited', { status: 429, headers: { 'retry-after': '60' } }); });
   t.after(() => mf.dispose());
   const response = await mf.dispatchFetch('https://pobr.test/api/trade/search', { method: 'POST',
     headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
@@ -180,25 +160,22 @@ test('Worker preserves rate-limit errors without retrying or fetching listings',
 test('anonymous complexity limit uses one explicit budget fallback and filters level requirements', async t => {
   let searches = 0;
   const ids = ['a'.repeat(64), 'b'.repeat(64)];
-  const mf = new Miniflare({ modules: true, cf: false, compatibilityDate: '2026-07-30',
-    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-    outboundService: async request => {
-      if (request.method === 'POST') {
-        searches++;
-        if (searches === 1) return Response.json({ error: { code: 2, message: 'Query is too complex' } }, { status: 400 });
-        const query = await request.json();
-        assert.equal(searches, 2);
-        assert.deepEqual(query.query.stats, [{ type: 'and', filters: [] }]);
-        assert.equal(query.query.filters.type_filters.filters.category.option, 'accessory.amulet');
-        assert.equal(query.query.filters.trade_filters.filters.price.max, 50);
-        assert.equal(query.sort.price, 'desc');
-        return Response.json({ id: 'simple', result: ids, total: 100 });
-      }
-      return Response.json({ result: ids.map((id, index) => ({ id,
-        listing: { price: { amount: 40, currency: 'exalted' } },
-        item: { baseType: 'Amber Amulet', requirements: [{ name: 'Level', values: [[String(50 + index * 40), 0]] }] },
-      })) });
-    },
+  const mf = createWorker(async request => {
+    if (request.method === 'POST') {
+      searches++;
+      if (searches === 1) return Response.json({ error: { code: 2, message: 'Query is too complex' } }, { status: 400 });
+      const query = await request.json();
+      assert.equal(searches, 2);
+      assert.deepEqual(query.query.stats, [{ type: 'and', filters: [] }]);
+      assert.equal(query.query.filters.type_filters.filters.category.option, 'accessory.amulet');
+      assert.equal(query.query.filters.trade_filters.filters.price.max, 50);
+      assert.equal(query.sort.price, 'desc');
+      return Response.json({ id: 'simple', result: ids, total: 100 });
+    }
+    return Response.json({ result: ids.map((id, index) => ({ id,
+      listing: { price: { amount: 40, currency: 'exalted' } },
+      item: { baseType: 'Amber Amulet', requirements: [{ name: 'Level', values: [[String(50 + index * 40), 0]] }] },
+    })) });
   });
   t.after(() => mf.dispose());
   const response = await mf.dispatchFetch('https://pobr.test/api/trade/search', { method: 'POST',
@@ -214,35 +191,31 @@ test('anonymous complexity limit uses one explicit budget fallback and filters l
 
 test('Worker guards non-array socketedItems, trade fetch results and malformed requirements', async t => {
   const idA = 'c'.repeat(64), idB = 'd'.repeat(64);
-  const mf = new Miniflare({
-    modules: true, cf: false, compatibilityDate: '2026-07-30',
-    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-    outboundService: async request => {
-      const target = new URL(request.url);
-      if (target.origin === 'https://www.wegame.com.cn') {
-        const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
-        if (method === 'GetEquipments') {
-          return Response.json({ result: { error_code: 0 }, equipments: [{
-            baseType: 'Linen Belt', socketedItems: 'not-an-array',
-          }] });
-        }
-        return Response.json({ result: { error_code: 0 }, ...payloads[method] });
+  const mf = createWorker(async request => {
+    const target = new URL(request.url);
+    if (target.origin === 'https://www.wegame.com.cn') {
+      const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
+      if (method === 'GetEquipments') {
+        return Response.json({ result: { error_code: 0 }, equipments: [{
+          baseType: 'Linen Belt', socketedItems: 'not-an-array',
+        }] });
       }
-      if (request.method === 'POST') {
-        const body = await request.json();
-        const emptyResult = body.query.filters.type_filters.filters.category.option === 'accessory.ring';
-        return Response.json({ id: emptyResult ? 'bad-result' : 'bad-reqs', result: emptyResult ? [idA] : [idA, idB], total: 2 });
-      }
-      if (target.searchParams.get('query') === 'bad-result') {
-        return Response.json({ result: 'not-an-array' });
-      }
-      return Response.json({ result: [
-        { id: idA, listing: { price: { amount: 10, currency: 'exalted' } },
-          item: { baseType: 'Amber Amulet', requirements: 'not-an-array', socketedItems: { bad: true } } },
-        { id: idB, listing: { price: { amount: 12, currency: 'exalted' } },
-          item: { baseType: 'Amber Amulet', requirements: [null, { name: 'Level', values: [['55', 0]] }] } },
-      ] });
-    },
+      return Response.json({ result: { error_code: 0 }, ...payloads[method] });
+    }
+    if (request.method === 'POST') {
+      const body = await request.json();
+      const emptyResult = body.query.filters.type_filters.filters.category.option === 'accessory.ring';
+      return Response.json({ id: emptyResult ? 'bad-result' : 'bad-reqs', result: emptyResult ? [idA] : [idA, idB], total: 2 });
+    }
+    if (target.searchParams.get('query') === 'bad-result') {
+      return Response.json({ result: 'not-an-array' });
+    }
+    return Response.json({ result: [
+      { id: idA, listing: { price: { amount: 10, currency: 'exalted' } },
+        item: { baseType: 'Amber Amulet', requirements: 'not-an-array', socketedItems: { bad: true } } },
+      { id: idB, listing: { price: { amount: 12, currency: 'exalted' } },
+        item: { baseType: 'Amber Amulet', requirements: [null, { name: 'Level', values: [['55', 0]] }] } },
+    ] });
   });
   t.after(() => mf.dispose());
 
@@ -274,17 +247,13 @@ test('Worker guards non-array socketedItems, trade fetch results and malformed r
 test('Worker avoids 502 on upstream errors and separates WeGame backend failures from missing shares', async t => {
   let wegameResponses;
   let tradeStatus = 500;
-  const mf = new Miniflare({
-    modules: true, cf: false, compatibilityDate: '2026-07-30',
-    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-    outboundService: async request => {
-      const target = new URL(request.url);
-      if (target.origin === 'https://www.wegame.com.cn') {
-        const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
-        return Response.json(wegameResponses[method]);
-      }
-      return new Response('upstream error', { status: tradeStatus });
-    },
+  const mf = createWorker(async request => {
+    const target = new URL(request.url);
+    if (target.origin === 'https://www.wegame.com.cn') {
+      const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
+      return Response.json(wegameResponses[method]);
+    }
+    return new Response('upstream error', { status: tradeStatus });
   });
   t.after(() => mf.dispose());
 
@@ -380,33 +349,29 @@ test('Worker avoids 502 on upstream errors and separates WeGame backend failures
 test('Worker accepts flexible WeGame URLs, preserves 1.0 item fields, retries 8000014 once, and classifies invalid JSON', async t => {
   let equipAttempts = 0;
   let returnRawText = false;
-  const mf = new Miniflare({
-    modules: true, cf: false, compatibilityDate: '2026-07-30',
-    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-    outboundService: async request => {
-      const target = new URL(request.url);
-      const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
-      if (returnRawText && method === 'GetRoleInfo') {
-        return new Response('<html>bad gateway</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+  const mf = createWorker(async request => {
+    const target = new URL(request.url);
+    const method = target.pathname.replace('/api/v1/wegame.pallas.poe2.Profile/', '');
+    if (returnRawText && method === 'GetRoleInfo') {
+      return new Response('<html>bad gateway</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+    if (method === 'GetEquipments') {
+      equipAttempts++;
+      if (equipAttempts === 1) {
+        return Response.json({ result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' }, equipments: null });
       }
-      if (method === 'GetEquipments') {
-        equipAttempts++;
-        if (equipAttempts === 1) {
-          return Response.json({ result: { error_code: 8000014, error_message: 'WG_COMM_ERR_SEND' }, equipments: null });
-        }
-        return Response.json({
-          result: { error_code: 0 },
-          equipments: [{
-            baseType: 'Linen Belt', id: 'private',
-            doubleCorrupted: true, duplicated: true, sanctified: true,
-            isRelic: true, unmodifiable: true,
-            weaponRequirements: ['One Hand Sword'],
-            tamedBeastProperties: [{ name: 'Monster Mods', values: [['Haste Aura', 0]] }],
-          }],
-        });
-      }
-      return Response.json({ result: { error_code: 0 }, ...payloads[method] });
-    },
+      return Response.json({
+        result: { error_code: 0 },
+        equipments: [{
+          baseType: 'Linen Belt', id: 'private',
+          doubleCorrupted: true, duplicated: true, sanctified: true,
+          isRelic: true, unmodifiable: true,
+          weaponRequirements: ['One Hand Sword'],
+          tamedBeastProperties: [{ name: 'Monster Mods', values: [['Haste Aura', 0]] }],
+        }],
+      });
+    }
+    return Response.json({ result: { error_code: 0 }, ...payloads[method] });
   });
   t.after(() => mf.dispose());
 
@@ -442,22 +407,18 @@ test('Worker hardens /api/trade/search origin, league names, request JSON bounds
   const idStringItem = 'f'.repeat(64);
   const idArrayItem = '0'.repeat(64);
   let upstreamCalls = 0;
-  const mf = new Miniflare({
-    modules: true, cf: false, compatibilityDate: '2026-07-30',
-    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
-    outboundService: async request => {
-      upstreamCalls++;
-      if (request.method === 'POST') {
-        return Response.json({ id: 'hardened', result: [idStringItem, idArrayItem, idValid], total: 3 });
-      }
-      return Response.json({
-        result: [
-          { id: idStringItem, listing: { price: { amount: 5, currency: 'exalted' } }, item: 'not-an-object' },
-          { id: idArrayItem, listing: { price: { amount: 6, currency: 'exalted' } }, item: ['array-item'] },
-          { id: idValid, listing: { price: { amount: 7, currency: 'exalted' } }, item: { baseType: 'Amber Amulet' } },
-        ],
-      });
-    },
+  const mf = createWorker(async request => {
+    upstreamCalls++;
+    if (request.method === 'POST') {
+      return Response.json({ id: 'hardened', result: [idStringItem, idArrayItem, idValid], total: 3 });
+    }
+    return Response.json({
+      result: [
+        { id: idStringItem, listing: { price: { amount: 5, currency: 'exalted' } }, item: 'not-an-object' },
+        { id: idArrayItem, listing: { price: { amount: 6, currency: 'exalted' } }, item: ['array-item'] },
+        { id: idValid, listing: { price: { amount: 7, currency: 'exalted' } }, item: { baseType: 'Amber Amulet' } },
+      ],
+    });
   });
   t.after(() => mf.dispose());
 
