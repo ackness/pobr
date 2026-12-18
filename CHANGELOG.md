@@ -30,7 +30,7 @@ PoBR now ships standalone cross-platform native `pobr` CLI binaries, an all-loca
 
 ### Internal
 
-- Speed up the local Playwright release suite roughly 2x via an in-memory uncompressed loopback static server, CPU/RAM-aware worker scaling, overlapped `browser` and `controls` runs, reduced-motion defaults, cached Node WASM replay helpers, and resharded straggler specs with zero loss of test or axe coverage. (#565)
+- Speed up the local Playwright release suite roughly 2x via an in-memory uncompressed loopback static server, CPU/RAM-aware worker scaling, overlapped `browser` and `controls` runs, reduced-motion defaults, cached Node WASM replay helpers, and resharded straggler specs with zero loss of test or axe coverage, and stabilize `tree-keyboard-decisions` by awaiting preview-gated button enablement before focusing `Allocate`/`Refund`. (#565, #575)
 - Update Rust dependencies (`serde` 1.0.230, `serde_json` 1.0.157, `sha2` 0.11.3) and Web dependencies (`lucide-react` 1.92.0, `@playwright/test` 1.66.0, `miniflare` 5.20261208.1, `oxlint` 1.98.0, `tw-animate-css` 1.5.0, `vite` 8.4.4, `@vitejs/plugin-react` 6.3.1, `@types/node` 26.6.12, `@types/react` 19.3.4), and migrate Pages Worker tests to Miniflare v5 options. (#568, #569)
 
 ## [0.1.8] - 2026-12-18
