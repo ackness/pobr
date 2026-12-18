@@ -54,6 +54,8 @@ pub struct PassiveNodeView {
     pub ascendancy_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unlock_constraint: Option<PassiveUnlockConstraint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 impl From<&PassiveNodeDef> for PassiveNodeView {
@@ -72,6 +74,7 @@ impl From<&PassiveNodeDef> for PassiveNodeView {
             connections: node.connections.clone(),
             ascendancy_id: node.ascendancy_id.clone(),
             unlock_constraint: node.unlock_constraint.clone(),
+            icon: node.icon.clone(),
         }
     }
 }

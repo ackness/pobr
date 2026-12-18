@@ -75,6 +75,7 @@ mod ring3_tests {
             unlock_constraint: None,
             variants: vec![],
             variant_effects: vec![],
+            icon: None,
         };
         let mut passive_nodes = HashMap::new();
         passive_nodes.insert(34785u32, node);
@@ -411,6 +412,7 @@ fn normal_node_at(
         unlock_constraint: None,
         variants: vec![],
         variant_effects: vec![],
+        icon: None,
     }
 }
 
@@ -985,6 +987,7 @@ fn slot_bonus_effect_scales_covers_equipped_quiver() {
         unlock_constraint: None,
         variants: vec![],
         variant_effects: vec![],
+        icon: None,
     };
     let mut passive_nodes = HashMap::new();
     passive_nodes.insert(30341u32, quiver_node);

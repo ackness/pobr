@@ -64,6 +64,7 @@ fn node(skill: u32, kind: PassiveNodeKind) -> PassiveNodeDef {
         unlock_constraint: None,
         variants: vec![],
         variant_effects: vec![],
+        icon: None,
     }
 }
 

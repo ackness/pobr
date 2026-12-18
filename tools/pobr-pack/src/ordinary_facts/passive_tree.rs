@@ -340,6 +340,11 @@ pub(super) fn convert_with_descriptions(
         let orbit_index = u32::try_from(instance.position)
             .map_err(|_| format!("node {skill}: orbit_index overflow"))?;
 
+        let icon = raw["Icon_DDSFile"]
+            .as_str()
+            .map(normalize_icon_key)
+            .filter(|s| !s.is_empty());
+
         nodes.push(PassiveNodeDef {
             skill,
             id,
@@ -357,6 +362,7 @@ pub(super) fn convert_with_descriptions(
             unlock_constraint,
             variants,
             variant_effects,
+            icon,
             apply_to_armour,
         });
     }
@@ -372,6 +378,18 @@ pub(super) fn convert_with_descriptions(
             ),
         ]),
     })
+}
+
+fn normalize_icon_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let without_prefix = trimmed.split_once(':').map_or(trimmed, |(_, rest)| rest);
+    let normalized = without_prefix.replace('\\', "/").to_ascii_lowercase();
+    for ext in [".dds", ".png", ".webp"] {
+        if let Some(stem) = normalized.strip_suffix(ext) {
+            return stem.to_owned();
+        }
+    }
+    normalized
 }
 
 fn bool_field(raw: &Value, field: &str) -> Result<bool, String> {
