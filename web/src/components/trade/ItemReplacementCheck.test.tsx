@@ -46,17 +46,17 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-function setup(allocatedNodes: number[] = [], settings: { calc?: BuildSession['calc']; objective?: Objective; report?: ReplacementReport } = {}, lang: Lang = 'en-US') {
+function setup(allocatedNodes: number[] = [], settings: { calc?: BuildSession['calc']; objective?: Objective; report?: ReplacementReport; preferredSlot?: string | null } = {}, lang: Lang = 'en-US') {
   const request: CalculateBuildRequest = { allocated_nodes: allocatedNodes };
   const session = { currentRequest: () => request, allocatedNodes, activeWeaponSet: 1, items: [], flasks: [], jewels: [],
-    setItems: vi.fn(), setJewels: vi.fn(), canUndo: true, undoEdit: vi.fn(), calculationScope: {}, stateVersion: 10,
+    setItems: vi.fn(), setSquireItems: vi.fn(), setJewels: vi.fn(), canUndo: true, undoEdit: vi.fn(), calculationScope: {}, stateVersion: 10,
     busy: false, calc: settings.calc } as unknown as BuildSession;
   let resolve!: (report: ReplacementReport) => void;
   ui.compare.mockImplementation(() => new Promise<ReplacementReport>(done => { resolve = done; }));
   const render = (sockets: number[] = [], socketLabel = () => 'Jewel socket', active = true) => {
     hooks.beginRender(); ui.buttons = [];
     const html = renderToStaticMarkup(<ItemReplacementCheck session={session} lang={lang} active={active} objective={settings.objective ?? objective}
-      catalog={catalog} jewelSockets={sockets} socketLabel={socketLabel} goalLabel="Life" onEditGoal={() => {}} />);
+      catalog={catalog} jewelSockets={sockets} socketLabel={socketLabel} preferredSlot={settings.preferredSlot} goalLabel="Life" onEditGoal={() => {}} />);
     hooks.runEffects();
     return html;
   };
@@ -196,4 +196,21 @@ test('a failed jewel preflight never claims the candidate was installed', async 
   session.stateVersion++;
   session.jewels = jewels;
   expect(render()).not.toContain('replacement-applied');
+});
+
+test('defaults selection to preferredSlot when comparing player and Squire positions', async () => {
+  const squireRow = { ...report.positions[0], slot: 'squire_bodyarmour', stats: { Life: 100 },
+    variant: { set_items: [{ slot: 'squire_bodyarmour', text }] } };
+  const { resolve, render, session } = setup([], {
+    preferredSlot: 'squire_bodyarmour',
+    report: { ...report, positions: [report.positions[0], squireRow] },
+  });
+  resolve();
+  await Promise.resolve();
+  const html = render();
+  expect(html).toContain('Apply to build · Squire Body Armour');
+  const apply = ui.buttons.find(button => typeof button.children === 'string' && button.children.includes('Squire Body Armour'))!;
+  apply.onClick!({} as never);
+  expect(session.setSquireItems).toHaveBeenCalledWith([{ slot: 'squire_bodyarmour', text }]);
+  expect(session.setItems).not.toHaveBeenCalled();
 });

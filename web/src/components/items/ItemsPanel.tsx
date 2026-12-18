@@ -33,6 +33,7 @@ import { upgradeT } from '../../lib/upgradeText';
 import { tradeAnalysisText } from '../../lib/tradeAnalysisText';
 import { applyEquippedAugmentLimits, planReplacementAugments } from '../../lib/replacementAugments';
 import { charmSlotCap, COIN_SLOTS, coinSlotsFor, DOLL_SLOTS, isSquireSlot, LIMB_SLOTS, squireBaseSlot, squireSlotsFor, utilitySlotsFor } from '../../lib/equipmentSlots';
+import { otherWeaponSets } from '../../lib/weaponSets';
 import { ItemFit } from './ItemFit';
 import { fitEquipment, type EquipmentFit } from '../../lib/equipmentFitting';
 import { useCancellableJob } from '../../app/jobs/useCancellableJob';
@@ -103,6 +104,14 @@ function ItemRow({
 }
 
 const ITEM_TEMPLATE = 'Rarity: RARE\nNew Item\nSapphire Ring\n+50 to maximum Life';
+const SQUIRE_TEMPLATES: Record<string, string> = {
+  squire_weapon1: 'Rarity: RARE\nNew Item\nSpiked Club\n50% increased Physical Damage',
+  squire_weapon2: 'Rarity: RARE\nNew Item\nSplintered Tower Shield\n+50 to maximum Life',
+  squire_helmet: 'Rarity: RARE\nNew Item\nRusted Greathelm\n+50 to maximum Life',
+  squire_bodyarmour: 'Rarity: RARE\nNew Item\nRusted Cuirass\n+50 to maximum Life',
+  squire_gloves: 'Rarity: RARE\nNew Item\nStocky Mitts\n+50 to maximum Life',
+  squire_boots: 'Rarity: RARE\nNew Item\nRough Greaves\n+50 to maximum Life',
+};
 const FLASK_TEMPLATE = 'Rarity: MAGIC\nUltimate Life Flask';
 const CHARM_TEMPLATE = 'Rarity: MAGIC\nRuby Charm';
 
@@ -172,9 +181,10 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   const slotNames = useItemDisplayNames(allSlots.map((slot) => textOf(slot)), lang);
   const slotName = (slot: string) => slotNames[allSlots.indexOf(slot)] || null;
   const templateOf = (slot: string) =>
-    slot.startsWith('Charm') ? CHARM_TEMPLATE : slot.startsWith('Flask') ? FLASK_TEMPLATE
-      : isCoinSlot(slot) ? COIN_TEMPLATE
-        : slot.startsWith('arm') ? ARM_TEMPLATE : slot.startsWith('leg') ? LEG_TEMPLATE : ITEM_TEMPLATE;
+    SQUIRE_TEMPLATES[slot]
+      ?? (slot.startsWith('Charm') ? CHARM_TEMPLATE : slot.startsWith('Flask') ? FLASK_TEMPLATE
+        : isCoinSlot(slot) ? COIN_TEMPLATE
+          : slot.startsWith('arm') ? ARM_TEMPLATE : slot.startsWith('leg') ? LEG_TEMPLATE : ITEM_TEMPLATE);
   const draftKey = selected ? itemDraftKey(selected, session.activeWeaponSet) : '';
   const savedDraft = session.editorDrafts[draftKey];
   const draft = savedDraft ?? (selected ? textOf(selected) ?? templateOf(selected) : '');
@@ -191,7 +201,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
     endFit();
     setSelected(slot);
     requestAnimationFrame(() => focusDetail(detailRef.current));
-    setEditingKey(textOf(slot) === undefined ? itemDraftKey(slot, session.activeWeaponSet) : null);
+    setEditingKey(!isSquireSlot(slot) && textOf(slot) === undefined ? itemDraftKey(slot, session.activeWeaponSet) : null);
   };
   const applyEdit = () => {
     if (!selected) return;
@@ -350,19 +360,43 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
     void reforge(runes, sockets);
   };
 
-  // Slot swap candidates: collect only library items with an explicit matching slot (normalized by family; ring1/2 share).
-  // Legacy entries lacking a recorded slot are skipped (so an amulet is not offered for main hand); re-importing backfills slots.
+  // Slot swap candidates: collect library items with a matching slot, plus current-build gear for Squire slots.
+  // Legacy entries lacking a recorded slot are skipped here (still usable via Try on); re-importing backfills slots.
   const candidates = selected
     ? session.library.items.filter(
-        (i) => i.kind === 'item' && i.slot != null && slotFamily(i.slot) === slotFamily(selected),
+        (i) => i.kind === 'item' && i.slot != null && slotCompatible(i.slot, selected),
       )
     : [];
   const candidateNames = useItemDisplayNames(
     candidates.map((c) => c.text),
     lang,
   );
+  const [altSet, thirdSet] = otherWeaponSets(session.activeWeaponSet);
+  const buildCandidates = selected && isSquireSlot(selected)
+    ? (() => {
+        const seen = new Set(candidates.map((c) => c.text));
+        const out: { id: string; text: string; slot: string; set?: number }[] = [];
+        const push = (list: readonly SlotItemInput[] | undefined, set?: number) => {
+          for (const item of list ?? []) {
+            if (!item.text.trim() || !slotCompatible(item.slot, selected) || seen.has(item.text)) continue;
+            seen.add(item.text);
+            out.push({ id: `__build:${set ?? 0}:${item.slot}:${out.length}`, text: item.text, slot: item.slot, set });
+          }
+        };
+        push(session.items);
+        push(session.weaponSwap?.alternate_items, altSet);
+        push(session.weaponSwap?.third_items, thirdSet);
+        return out;
+      })()
+    : [];
+  const buildCandidateNames = useItemDisplayNames(
+    buildCandidates.map((c) => c.text),
+    lang,
+  );
   const switcherValue =
-    candidates.find((c) => c.text === selectedText)?.id ?? (selectedText ? '__current' : '');
+    candidates.find((c) => c.text === selectedText)?.id
+    ?? buildCandidates.find((c) => c.text === selectedText)?.id
+    ?? (selectedText ? '__current' : '');
 
   const job = useCancellableJob<EquipmentFit>();
   const preview = usePreview();
@@ -391,8 +425,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
     job.reset(); trigger.current = opener; preview?.clear();
     if (anchor === 'slot') setCraftingItem(null);
     const targets = !slot || !allSlots.includes(slot) ? allSlots
-      : allSlots.filter(candidate => slot.startsWith('weapon') && anchor !== 'slot'
-        ? candidate.startsWith('weapon') : slotFamily(candidate) === slotFamily(slot));
+      : allSlots.filter(candidate => squireBaseSlot(slot).startsWith('weapon') && anchor !== 'slot'
+        ? squireBaseSlot(candidate).startsWith('weapon') : slotFamily(candidate) === slotFamily(slot));
     setFitting({ anchor, input: initial, targets, source: session.currentRequest, version: session.stateVersion, weapon: session.activeWeaponSet });
     if (libraryText) runFit(libraryText, targets);
   };
@@ -412,6 +446,14 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       }
       endFit(true);
     }} />;
+
+  const openTool = (tool: 'crafting' | 'uniques') => {
+    setCrafting(tool === 'crafting');
+    setUniques(tool === 'uniques');
+    requestAnimationFrame(() => {
+      if (typeof document !== 'undefined') document.getElementById('items-heading')?.scrollIntoView?.({ block: 'start' });
+    });
+  };
 
   const slotButton = (slot: string) => {
     const text = textOf(slot);
@@ -469,17 +511,25 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
                 options={allSlots.map(slot => ({ value: slot, label: slotLabel(lang, slot) }))}
                 onChange={select} />
             </label>
-            {candidates.length > 0 && (
+            {(candidates.length > 0 || buildCandidates.length > 0) && (
               <AppSelect
                 ariaLabel={tt('items.switcher')}
                 value={switcherValue}
                 disabled={session.busy}
                 options={[
-                  ...(selectedText && !candidates.some((c) => c.text === selectedText)
+                  ...(selectedText && !candidates.some((c) => c.text === selectedText) && !buildCandidates.some((c) => c.text === selectedText)
                     ? [{ value: '__current', label: tt('items.currentItem') }]
                     : []),
                   { value: '', label: tt('items.unequip') },
                   ...candidates.map((c, i) => ({ value: c.id, label: candidateNames[i] || c.name })),
+                  ...buildCandidates.map((c, i) => ({
+                    value: c.id,
+                    label: tt(c.set ? 'items.squireFromSet' : 'items.squireFromBuild', {
+                      name: buildCandidateNames[i] || itemLines(c.text)[0] || '',
+                      slot: slotLabel(lang, c.slot),
+                      ...(c.set ? { set: c.set } : {}),
+                    }),
+                  })),
                 ]}
                 onChange={(v) => {
                   if (v === '__current') return;
@@ -487,7 +537,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
                     removeItem();
                     return;
                   }
-                  const entry = candidates.find((c) => c.id === v);
+                  const entry = candidates.find((c) => c.id === v) ?? buildCandidates.find((c) => c.id === v);
                   if (entry) switchTo(entry.text);
                 }}
               />
@@ -531,7 +581,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
           </header>
           {liveFit?.anchor === 'slot' ? fitView : <>
           {craftingItem?.slot === selected && craftingItem.text === selectedText && craftingDraft?.base && (
-            <EquippedItemCrafter key={`${selected}:${selectedText}`} draft={craftingDraft} session={session} lang={lang} />
+            <EquippedItemCrafter key={`${selected}:${selectedText}`} draft={craftingDraft} session={session} lang={lang} preferredSlot={selected} />
           )}
           {selectedText && isUtilitySlot(selected) && (
             <div className="flex flex-col gap-2">
@@ -608,6 +658,18 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
                 lang={lang}
               />
             </>
+          ) : isSquireSlot(selected) ? (
+            <div className="squire-empty-actions">
+              <p className="items-hint">{tt('items.squireEmptyHint')}</p>
+              <div className="item-editor-actions">
+                <AppButton className="button-primary" disabled={session.busy || !session.calc}
+                  onClick={event => openFit('slot', selected, event.currentTarget, savedDraft ?? '')}>
+                  {tt('items.pasteItem')}
+                </AppButton>
+                <AppButton onClick={() => openTool('uniques')}>{uniqueT(lang, 'title')}</AppButton>
+                <AppButton onClick={() => openTool('crafting')}>{craftT(lang, 'craft')}</AppButton>
+              </div>
+            </div>
           ) : (
             <p className="item-empty-hint">{tt('items.empty')}</p>
           )}
@@ -674,6 +736,14 @@ function slotFamily(slot: string): string {
   return /^(weapon|flask\s?)[12]$/.test(normalized) ? normalized : normalized.replace(/\s*\d+$/, '');
 }
 
+/** Whether an item recorded for `sourceSlot` can be offered directly for `targetSlot`. */
+function slotCompatible(sourceSlot: string, targetSlot: string): boolean {
+  if (slotFamily(sourceSlot) === slotFamily(targetSlot)) return true;
+  return isSquireSlot(targetSlot)
+    && squireBaseSlot(sourceSlot).startsWith('weapon')
+    && squireBaseSlot(targetSlot).startsWith('weapon');
+}
+
 /** Item library: saved gear and jewels; search/filter by selected slot, compare diffs, and equip in one click. */
 function LibrarySection({
   session,
@@ -710,14 +780,14 @@ function LibrarySection({
     if (
       slotOnly &&
       selectedSlot &&
-      (!entry.slot || slotFamily(entry.slot) !== slotFamily(selectedSlot))
+      (!entry.slot || !slotCompatible(entry.slot, selectedSlot))
     ) {
       return false;
     }
     return match(entry.text, entry.name, names[i], alternate[i]);
   });
 
-  const canUse = (entry: LibraryItem) => Boolean(selectedSlot && entry.slot && slotFamily(entry.slot) === slotFamily(selectedSlot));
+  const canUse = (entry: LibraryItem) => Boolean(selectedSlot && entry.slot && slotCompatible(entry.slot, selectedSlot));
   /** The current build with `entry` in the selected slot. */
   const withEntry = (entry: LibraryItem) => {
     const request = session.currentRequest();

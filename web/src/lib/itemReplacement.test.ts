@@ -380,3 +380,29 @@ test('Chinese and fullwidth requirement levels gate replacements', async () => {
   expect(readCopiedItem('稀有度：稀有\n升级\n蓝玉戒指\n需求：等级 ６０，力量 １０\n物品等级：８１').normalized)
     .toContain('Requirements: Level: 60, Str: 10\nItem Level: 81');
 });
+
+test('unlocked empty Squire slots are discovered on paste and check Squire rune limits separately', async () => {
+  const vitality = { ...augmentOption('Rune of Vitality'), limit: 1 };
+  const maceText = maceCandidate.replace('Implicits: 0', 'Sockets: S\nRune: Rune of Vitality\nImplicits: 0');
+  const knightBuild: CalculateBuildRequest = {
+    character: { level: 72, class_name: 'Templar' },
+    allocated_nodes: [52006],
+    items: [
+      { slot: 'weapon1', text: 'Rarity: RARE\nPlayer Mace\nSynthetic Mace\n--------\nSockets: S\nRune: Rune of Vitality' },
+    ],
+    squire_items: [],
+  };
+  const report = await compareReplacementPositions(knightBuild, maceText, undefined, {
+    catalog: { bases: [...maceCatalog.bases, ...catalog.bases], mods: [] },
+    translate, classify: classifyAugments, evaluate: evaluatePositions, reforge: vi.fn(reforgeText),
+    augmentInfo: async () => ({ ...augmentState(1, [vitality.name]), options: [vitality, ...augmentOptions] }),
+    runeCatalog: async () => [vitality, ...augmentOptions],
+  });
+  // Player's weapon1 already holds the limited rune (allowed on replacement); empty Squire hands are independent and both allowed.
+  expect(report.positions.map(row => row.slot)).toEqual(['squire_weapon1', 'squire_weapon2', 'weapon1']);
+  expect(report.rejected).toEqual([]);
+  // Rings remain excluded from empty Squire slots when no player ring is equipped.
+  await expect(compareReplacementPositions(knightBuild, copied, undefined, {
+    catalog, translate, classify, evaluate: evaluatePositions,
+  })).rejects.toThrow('no-compatible-slot');
+});

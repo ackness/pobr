@@ -156,7 +156,7 @@ export async function compareReplacementPositions(request: CalculateBuildRequest
   const sockets = new Set([...(dependencies.jewelSocketNodes ?? []), ...(request.jewels ?? []).map(jewel => jewel.socket_node)]);
   const squireSlots = squireSlotsFor(request.allocated_nodes ?? [], request.socket_groups ?? [], request.squire_items ?? []);
   const emptySlots = dependencies.includeEmptySlots ? [...DOLL_SLOTS, ...squireSlots, ...utilitySlotsFor(dependencies.charmSlotCap ?? 3)] : [];
-  const slots = [...new Set(dependencies.destinationSlots ?? [...emptySlots, ...(request.items ?? []).map(item => item.slot), ...(request.squire_items ?? []).map(item => item.slot), ...(request.flasks ?? []).map(item => item.slot),
+  const slots = [...new Set(dependencies.destinationSlots ?? [...emptySlots, ...squireSlots, ...(request.items ?? []).map(item => item.slot), ...(request.squire_items ?? []).map(item => item.slot), ...(request.flasks ?? []).map(item => item.slot),
     ...[...sockets].filter(node => allocated.has(node)).sort((a, b) => a - b).map(node => `Jewel@${node}`)])]
     .filter(slot => basesForSlot(catalog, slot).includes(context.base));
   const rejected: ReplacementReport['rejected'] = [];
@@ -186,7 +186,7 @@ export async function compareReplacementPositions(request: CalculateBuildRequest
       ? await augmentInfo(currentText) : undefined;
     signal?.throwIfAborted();
     const augments = planReplacementAugments(info, current, request.character?.level ?? 1, selection,
-      { catalog: augmentCatalog, items: request.items ?? [], slot });
+      { catalog: augmentCatalog, items: isSquireSlot(slot) ? (request.squire_items ?? []) : (request.items ?? []), slot });
     const itemText = augments.source === 'original' ? source
       : await (dependencies.reforge ?? backend!.reforgeRunes)(source, augments.runes, augments.sockets);
     signal?.throwIfAborted();

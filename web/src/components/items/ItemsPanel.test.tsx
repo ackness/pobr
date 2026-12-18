@@ -7,6 +7,7 @@ import { ItemsPanel } from './ItemsPanel';
 // Replay native handlers with state retained across SSR renders, without a browser dependency.
 const harness = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[],
   toolKeys: [] as { name: string; key: string | null }[], inputs: [] as ComponentProps<'input'>[],
+  selects: [] as { ariaLabel?: string; value?: string; options?: { value: string; label: string }[]; onChange?: (value: string) => void }[],
   compare: vi.fn(), fit: vi.fn(), newCrafter: vi.fn(), crafter: vi.fn(), reforge: vi.fn(),
   previewShow: vi.fn(), previewClear: vi.fn(), confirm: vi.fn(async () => false), actionValid: true,
   usePreview: false, craftUnavailable: false, craftLoading: false }));
@@ -64,7 +65,7 @@ vi.mock('./RuneSocketPicker', () => ({ RuneSocketPicker: ({ socket }: { socket: 
 vi.mock('../shared/CopyButton', () => ({ CopyButton: () => <button>Copy</button> }));
 vi.mock('../shared/NoteEditor', () => ({ NoteEditor: () => null }));
 vi.mock('../shared/WeaponSetControl', () => ({ WeaponSetControl: () => null }));
-vi.mock('../shared/AppSelect', () => ({ AppSelect: () => null }));
+vi.mock('../shared/AppSelect', () => ({ AppSelect: (props: (typeof harness.selects)[number]) => { harness.selects.push(props); return null; } }));
 vi.mock('../shared/AppDialogs', () => ({ useAppDialogs: () => ({ confirm: harness.confirm }) }));
 vi.mock('../shared/useSessionAction', () => ({ useSessionAction: () => () => () => harness.actionValid }));
 vi.mock('../shared/PreviewContext', () => ({ usePreview: () => harness.usePreview ? { state: null, show: harness.previewShow, showChanges: vi.fn(), clear: harness.previewClear } : null }));
@@ -81,6 +82,7 @@ function render(current: BuildSession, onUpgrade?: (slot: string) => void) {
   hooks.beginRender();
   harness.buttons.length = 0;
   harness.inputs.length = 0;
+  harness.selects.length = 0;
   harness.toolKeys.length = 0;
   return renderToStaticMarkup(<ItemsPanel session={current} lang="en-US" onUpgrade={onUpgrade} />);
 }
@@ -387,4 +389,62 @@ it('shows Prospero\'s Coin slots on demand when unlocked or equipped and allows 
   expect(detail).not.toContain('Edit in item crafter');
   button('Remove').onClick!({} as never);
   expect(current.setItems).toHaveBeenCalledWith([{ slot: 'ring1', text }]);
+});
+
+it('lets empty Squire slots equip from current build, weapon swaps, cross-hand library weapons, paste try-on, and catalog/crafter', async () => {
+  const maceText = 'Rarity: RARE\nDoom Club\nSpiked Club\n50% increased Physical Damage';
+  const swapMaceText = 'Rarity: RARE\nSwap Maul\nSpiked Club\n80% increased Physical Damage';
+  const shieldText = 'Rarity: RARE\nGuard Wall\nSplintered Tower Shield\n+40 to maximum Life';
+  const current = session();
+  current.allocatedNodes = [52006];
+  current.items = [{ slot: 'weapon1', text: maceText }];
+  current.weaponSwap = { active: 1, alternate_items: [{ slot: 'weapon1', text: swapMaceText }], exclusive_nodes: [[], []] };
+  current.squireItems = [];
+  current.setSquireItems = vi.fn();
+  current.calc = { stats: [{ id: 'CombinedDPS', value: 100 }] } as BuildSession['calc'];
+  current.library.items = [
+    { id: 'lib-mh', kind: 'item', slot: 'weapon1', name: 'Doom Club', text: maceText },
+    { id: 'lib-oh', kind: 'item', slot: 'weapon2', name: 'Guard Wall', text: shieldText },
+  ];
+  harness.fit.mockResolvedValue({
+    text: maceText,
+    before: current.calc!.stats,
+    positions: [{ slot: 'squire_weapon1', after: [{ id: 'CombinedDPS', value: 150 }], unsupported: [] }],
+  });
+
+  // Library Try on for a weapon includes both player and Squire weapon slots.
+  render(current);
+  button('Try on').onClick!({ currentTarget: {} } as never);
+  await vi.waitFor(() => expect(harness.fit).toHaveBeenCalledWith(
+    expect.any(Object), current.calc!.stats, maceText,
+    ['weapon1', 'weapon2', 'squire_weapon1', 'squire_weapon2'], expect.any(AbortSignal),
+  ));
+
+  // Selecting an empty Squire slot shows quick-equip actions (not a Sapphire Ring editor) and exposes build + cross-hand library gear.
+  button('Squire Weapon 1').onClick!({} as never);
+  const html = render(current);
+  expect(html).not.toContain('Sapphire Ring');
+  expect(html).toContain('Paste item from game');
+  expect(harness.buttons.filter(props => props.children === 'Equip')).toHaveLength(2);
+  const switcher = harness.selects.find(select => select.ariaLabel === 'Switch item');
+  expect(switcher?.options?.map(option => option.label)).toEqual(expect.arrayContaining([
+    'Doom Club',
+    'Guard Wall',
+    'Swap Maul (Weapon Set 2 · Main Hand)',
+  ]));
+
+  // Equipping a Weapon Set 2 item via the switcher writes to squireItems.
+  const swapOption = switcher!.options!.find(option => option.label.includes('Weapon Set 2'))!;
+  switcher!.onChange!(swapOption.value);
+  expect(current.setSquireItems).toHaveBeenCalledWith([{ slot: 'squire_weapon1', text: swapMaceText }]);
+
+  // Quick-open buttons in the empty Squire slot open Unique catalog / Craft item targeting the selected slot.
+  const squireCraft = harness.buttons.filter(props => props.children === 'Craft item').at(-1)!;
+  squireCraft.onClick!({} as never);
+  render(current);
+  expect(harness.newCrafter).toHaveBeenLastCalledWith(expect.objectContaining({ selectedSlot: 'squire_weapon1' }));
+
+  // Opening manual text edit on an empty Squire slot uses a Squire-valid weapon base instead of Sapphire Ring.
+  button('Add').onClick!({} as never);
+  expect(render(current)).toContain('Spiked Club');
 });
