@@ -43,8 +43,8 @@ does not overwrite them or claim arbitrary cross-version shared compatibility.
 
 The isolated validation root includes the target, common layer and read-only
 historical snapshot links. Sequential version (`python3 -m devtools dev versions`), GameData
-(`pobr-gamedata` lib/tests), and L2 parity (`cargo test -p pobr-build --test parity
-output_snapshot::output_snapshot_matches -- --exact`, asserting at least one test passes with
+(`pobr-gamedata` lib/tests), and L2 parity (`cargo test -p pobr-parity --test output_snapshot
+output_snapshot_matches -- --exact`, asserting at least one test passes with
 a temporary candidate `POBR_SNAPSHOT_LOCK`) gates run on that root before publication.
 `POBR_BLESS_PINS` and `POBR_OUTPUT_SNAPSHOT` are removed; the command cannot bless counts or
 numeric goldens. Gate logs go to stderr and the final result to stdout. The new runtime

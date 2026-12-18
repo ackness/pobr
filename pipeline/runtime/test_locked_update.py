@@ -234,8 +234,8 @@ class LockedUpdateTests(unittest.TestCase):
         self.assertIn('pobr-gamedata', calls[1][0])
         self.assertEqual(
             calls[2][0],
-            ['cargo', 'test', '--locked', '--quiet', '-p', 'pobr-build', '--test', 'parity',
-             'output_snapshot::output_snapshot_matches', '--', '--exact'],
+            ['cargo', 'test', '--locked', '--quiet', '-p', 'pobr-parity', '--test', 'output_snapshot',
+             'output_snapshot_matches', '--', '--exact'],
         )
         self.assertNotIn('parity_no_regression', calls[2][0])
         self.assertEqual(observed_lock.get('doc'), {'runtime_identity': self.receipt['runtime_identity']})
@@ -266,12 +266,9 @@ class LockedUpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Parity gate ran zero tests'):
                 update.validate_candidate(self.root / 'candidate-data', '9.1')
 
-        # Static contract guard: the configured Rust parity test must exist in pobr-build.
-        module_name, test_fn = update.PARITY_GATE_TEST.split('::', 1)
-        parity_entry = (ROOT / 'crates/pobr-build/tests/parity.rs').read_text(encoding='utf-8')
-        self.assertIn(f'mod {module_name};', parity_entry)
-        snapshot_src = (ROOT / f'crates/pobr-build/tests/parity/{module_name}.rs').read_text(encoding='utf-8')
-        self.assertRegex(snapshot_src, rf'#\[test\]\s+fn\s+{test_fn}\s*\(')
+        # Static contract guard: the configured Rust parity test must exist in pobr-parity.
+        snapshot_src = (ROOT / 'tools/pobr-parity/tests/output_snapshot.rs').read_text(encoding='utf-8')
+        self.assertRegex(snapshot_src, rf'#\[test\]\s+fn\s+{update.PARITY_GATE_TEST}\s*\(')
 
     def test_unlisted_candidate_file_or_symlink_and_parent_alias_refuse(self):
         extra = self.f.out / 'data/9.1/extra.json'
