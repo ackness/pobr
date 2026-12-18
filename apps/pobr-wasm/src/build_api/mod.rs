@@ -105,6 +105,7 @@ pub fn encode_build_file_json(request: &str) -> Result<String, String> {
 
 pub fn import_trade_items_json(input: &str) -> Result<String, String> {
     api::decode::import_trade_items_json(input, || state::game_data().ok(), translate_wegame_line)
+        .map_err(ApiError::into_json)
 }
 
 pub fn encode_build_json(request_json: &str) -> Result<String, String> {
@@ -219,6 +220,20 @@ mod api_error_tests {
 
         let bad_kind = parse_api_error(game_name("zh-CN", "unknown_kind", "key").unwrap_err());
         assert_eq!(bad_kind["code"], "bad_request");
+
+        let bad_trade_json = parse_api_error(import_trade_items_json("{not json").unwrap_err());
+        assert_eq!(bad_trade_json["code"], "bad_request");
+
+        let too_many_trade = serde_json::to_string(&vec![serde_json::json!({}); 101]).unwrap();
+        let bad_trade_limit =
+            parse_api_error(import_trade_items_json(&too_many_trade).unwrap_err());
+        assert_eq!(bad_trade_limit["code"], "bad_request");
+        assert!(
+            bad_trade_limit["message"]
+                .as_str()
+                .unwrap()
+                .contains("100 trade items")
+        );
 
         let internal = parse_api_error(ApiError::from("serialize: boom".to_string()).into_json());
         assert_eq!(internal["code"], "internal");

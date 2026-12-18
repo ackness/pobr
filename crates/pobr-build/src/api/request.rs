@@ -839,7 +839,10 @@ pub fn apply_build_overrides_with_parser(
     if let Some(main) = req.main_socket_group {
         // The contract is 0-based (web index semantics); Build's internal
         // representation matches PoB XML's 1-based indexing.
-        build.main_socket_group = Some(main + 1);
+        let one_based = main
+            .checked_add(1)
+            .ok_or_else(|| ApiError::bad_request("main_socket_group overflow"))?;
+        build.main_socket_group = Some(one_based);
     }
     if let Some(party) = &req.party {
         build.party = party.clone();
@@ -1749,5 +1752,17 @@ Chiming Staff
         let code = encode_pob_code(xml).unwrap();
         let decoded: Value = serde_json::from_str(&decode_build_json(&code).unwrap()).unwrap();
         assert_eq!(decoded["active_loadout"], json!(0));
+    }
+
+    #[test]
+    fn main_socket_group_usize_max_returns_bad_request() {
+        let data = crate::synthetic_build_data();
+        let req = CalculateBuildRequest {
+            main_socket_group: Some(usize::MAX),
+            ..Default::default()
+        };
+        let mut build = Build::new();
+        let err = apply_request_overrides_with(&mut build, &req, &data, str::to_owned).unwrap_err();
+        assert_eq!(err.code, "bad_request");
     }
 }

@@ -466,8 +466,12 @@ pub fn import_trade_items_json(
     input: &str,
     get_game: impl Fn() -> Option<std::rc::Rc<GameData>>,
     translate_line: impl Fn(&str) -> Option<String>,
-) -> Result<String, String> {
-    crate::wegame::import_trade_items_json(input, get_game, translate_line)
+) -> Result<String, ApiError> {
+    let items: Vec<serde_json::Value> = serde_json::from_str(input)
+        .map_err(|e| ApiError::bad_request(format!("parse request: {e}")))?;
+    let result = crate::wegame::import_trade_items(&items, get_game, translate_line)
+        .map_err(ApiError::bad_request)?;
+    Ok(serde_json::to_string(&result).map_err(|e| format!("serialize: {e}"))?)
 }
 
 fn planner_api_error(error: PlannerError<ApiError>) -> ApiError {

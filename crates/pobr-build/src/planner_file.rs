@@ -232,15 +232,25 @@ pub fn apply_planner_import<E>(
             "planner decode output has non-numeric allocated nodes".into(),
         ));
     }
+    // Build a deterministic id -> min skill index once instead of linear-scanning
+    // HashMap values per passive entry.
+    let mut node_skill_by_id: std::collections::HashMap<&str, u32> =
+        std::collections::HashMap::with_capacity(data.passive_nodes.len());
+    for node in data.passive_nodes.values() {
+        node_skill_by_id
+            .entry(node.id.as_str())
+            .and_modify(|skill| *skill = (*skill).min(node.skill))
+            .or_insert(node.skill);
+    }
     let mut exclusive = [Vec::<u32>::new(), Vec::new(), Vec::new()];
     for entry in &file.passives {
         if let Entry::Object {
             weapon_set: Some(set @ 1..=3),
             ..
         } = entry
-            && let Some(node) = data.passive_nodes.values().find(|n| n.id == entry.id())
+            && let Some(&skill) = node_skill_by_id.get(entry.id())
         {
-            exclusive[usize::from(*set - 1)].push(node.skill);
+            exclusive[usize::from(*set - 1)].push(skill);
         }
     }
     for entry in &file.passives {
@@ -251,9 +261,9 @@ pub fn apply_planner_import<E>(
             && let Some(choice) = text
                 .strip_prefix("Attribute: ")
                 .filter(|c| matches!(*c, "str" | "dex" | "int"))
-            && let Some(node) = data.passive_nodes.values().find(|n| n.id == entry.id())
+            && let Some(&skill) = node_skill_by_id.get(entry.id())
         {
-            out["tree"]["attribute_choices"][node.skill.to_string()] = json!(choice);
+            out["tree"]["attribute_choices"][skill.to_string()] = json!(choice);
         }
     }
     for nodes in &mut exclusive {
@@ -755,4 +765,47 @@ fn export_build<E>(
             .push("Jewels and limbs have no planner inventory mapping and were omitted.".into());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pobr_data::catalog::PassiveNodeDef;
+
+    #[test]
+    fn duplicate_passive_id_resolves_deterministically_to_lowest_skill() {
+        let mut data = BuildData::empty();
+        for skill in [500u32, 120, 340] {
+            let node: PassiveNodeDef = serde_json::from_value(json!({
+                "skill": skill,
+                "id": "dup_node",
+                "name": "Duplicate",
+                "kind": "normal",
+            }))
+            .unwrap();
+            data.passive_nodes.insert(skill, node);
+        }
+        let source = json!({
+            "name": "Dup test",
+            "passives": [
+                { "id": "dup_node", "weapon_set": 2, "additional_text": "Attribute: dex" }
+            ],
+            "skills": []
+        });
+        let file = parse_planner_file::<std::convert::Infallible>(&source).unwrap();
+        let mut out = json!({
+            "character": { "level": 1, "class_name": "Witch", "ascendancy_name": "" },
+            "tree": { "allocated_nodes": [120], "attribute_choices": {} },
+            "socket_groups": []
+        });
+        apply_planner_import::<std::convert::Infallible>(&mut out, &file, &source, &data).unwrap();
+        assert_eq!(out["weapon_swap"]["exclusive_nodes"], json!([[], [120]]));
+        assert_eq!(out["tree"]["attribute_choices"]["120"], json!("dex"));
+        assert!(
+            out["tree"]["allocated_nodes"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
 }

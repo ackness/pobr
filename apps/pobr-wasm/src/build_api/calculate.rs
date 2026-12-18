@@ -71,7 +71,7 @@ fn calculate_build_impl(request_json: &str) -> Result<String, ApiError> {
             |build, data, req| {
                 let encoded = state::cached_response_keyed(
                     "full_dps",
-                    selection_cache_key(request_json, false, false),
+                    selection_cache_key(request_json, true, true),
                     || -> Result<String, ApiError> {
                         let full = pobr_build::api::request::full_dps_for_build(
                             build,
@@ -92,7 +92,7 @@ fn calculate_build_impl(request_json: &str) -> Result<String, ApiError> {
 }
 
 pub fn skill_metrics_json(request_json: &str) -> Result<String, String> {
-    let key = selection_cache_key(request_json, false, false);
+    let key = selection_cache_key(request_json, true, true);
     state::cached_response_keyed("skill_metrics", key, || {
         api_calc::skill_metrics_json(
             request_json,
