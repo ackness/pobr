@@ -30,17 +30,27 @@ pub const TOPICS: &[SkillTopic] = &[
     },
     SkillTopic {
         name: "calc",
-        summary: "Build calc, stat breakdowns, descriptors, attribution, usage, skills, minimal",
+        summary: "Build calc, compare, breakdowns, descriptors, attribution, usage, skills, minimal",
         content: include_str!("calc.md"),
     },
     SkillTopic {
+        name: "optimize",
+        summary: "Supports, passives, jewel-passives, equipment, gems, affixes, priority, variants",
+        content: include_str!("optimize.md"),
+    },
+    SkillTopic {
+        name: "trade",
+        summary: "100% offline trade weights, candidate item scoring, and intl/cn search URLs",
+        content: include_str!("trade.md"),
+    },
+    SkillTopic {
         name: "edit",
-        summary: "Atomic build patch, set-character, config, custom mods, party, optimize, mod, i18n",
+        summary: "Atomic build patch, set-character, config (--relevant), custom mods, party, mod, i18n",
         content: include_str!("edit.md"),
     },
     SkillTopic {
         name: "items",
-        summary: "Equipment, flasks, parse/classify/normalize, runes, uniques, offline trade import",
+        summary: "Gear, fit, craft-base, edit-lines, flasks, parse/classify/normalize, runes, uniques",
         content: include_str!("items.md"),
     },
     SkillTopic {
@@ -111,8 +121,8 @@ mod tests {
         let overview = render_skill(None).unwrap();
         let lines = overview.lines().count();
         assert!(
-            lines <= 165,
-            "default `pobr --skill` overview is {lines} lines (budget <= 165)"
+            lines <= 160,
+            "default `pobr --skill` overview is {lines} lines (budget <= 160)"
         );
         assert!(
             lines >= 80,

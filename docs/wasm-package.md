@@ -176,6 +176,59 @@ for (const row of comparison.variants) {
 }
 ```
 
+### Build Planning, Optimization & Offline Trade Helpers
+
+Both `PobrEngine` (all 17 planners) and `PobrBuild` (14 stateful helpers that auto-inject
+`this.toRequest()`) expose typed convenience wrappers over `planJson` — zero extra runtime
+dependencies and zero raw `{ kind, ... }` boilerplate:
+
+```js
+const build = engine.openBuild(pobCode, { breakdowns: [] });
+try {
+  // Support gem beam search & targeted comparison
+  const supports = build.optimizeSupports({ objective_preset: 'dps', capacity: 5 });
+  const cmpSupports = build.compareSupports(['SupportRapidAttacksPlayer', 'SupportElementalArmamentPlayer']);
+
+  // Connected passive tree & gem upgrade planners
+  const passives = build.planPassives({ points: 3, mode: 'allocate', objective_preset: 'balanced' });
+  const gemUpgrades = build.planGemUpgrades({ objective_preset: 'dps' });
+
+  // Slot fitting, offline trade weights, scoring, and official intl/cn search URLs
+  const fit = build.fitEquipment(candidateRingText);
+  const weights = build.tradeWeights('ring1', { objective_preset: 'dps' });
+  const scored = build.scoreTradeItems([candidateRingText], weights.weighted);
+  const tradeUrl = build.buildTradeUrl('ring1', { realm: 'intl' });
+  const gemUrl = engine.buildGemTradeUrl({
+    league: 'Forbidden Rites',
+    gem: { name: 'Ice Shot', level: 20, quality: 20 },
+  });
+
+  // Side-by-side build diff & relevant config resolution
+  const alt = build.clone();
+  alt.setCustomModifiers(['+100 to maximum Life']);
+  const diff = build.compareWith(alt, { basis: 'own', include_structural_diff: true });
+  const config = build.resolveConfig({ all_options: false });
+  alt.dispose();
+
+  // Lossless item base drafting & line editing (preserves {tags} & EOLs)
+  const draft = engine.craftBaseText({ base_name: 'Iron Ring', rarity: 'RARE', item_level: 82 });
+  const edited = engine.editItemLines({ text: draft.text, added: ['+60 to maximum Life'] });
+
+  console.log({
+    topSupports: supports.plans[0]?.supports.map(g => g.skill_id),
+    topPassive: passives.plans[0]?.allocate,
+    bestFit: fit.positions[0]?.slot,
+    tradeUrl: tradeUrl.url,
+    gemUrl: gemUrl.url,
+    lifeDiff: diff.stats.find(s => s.id === 'Life')?.delta,
+    relevantConfigCount: config.visible_vars.length,
+    crafted: edited.text,
+  });
+} finally {
+  build.dispose();
+}
+```
+
 ### Custom Data & Overlay Adapter
 
 Supply custom packs (`URL`, `Response`, `ArrayBuffer`, `Uint8Array`, or `{ version, files }`),
@@ -260,6 +313,15 @@ to call any raw or future WASM export without waiting on an SDK update.
   `parseLocalizedLines` (`parseLocalizedLines`),
   `localizeLinesDetailed` (`localizeLinesDetailedJson`),
   `localizeNamesDetailed` (`localizeNamesDetailedJson`).
+- **Typed Planners (17 helpers backed by `planJson`):**
+  - On `PobrEngine`: `optimizeSupports`, `compareSupports`, `planPassives`, `planJewelPassives`,
+    `planEquipment`, `fitEquipment`, `tradeWeights`, `optimizeTradeAffixes`, `scoreTradeItems`,
+    `tradePriority`, `planGemUpgrades`, `buildTradeUrl`, `buildGemTradeUrl`, `compareBuilds`,
+    `craftBaseText`, `editItemLines`, `resolveConfig`.
+  - Stateful on `PobrBuild` (14 helpers auto-injecting live `this.toRequest()`):
+    `optimizeSupports`, `compareSupports`, `planPassives`, `planJewelPassives`, `planEquipment`,
+    `fitEquipment`, `tradeWeights`, `optimizeTradeAffixes`, `scoreTradeItems`, `tradePriority`,
+    `planGemUpgrades`, `buildTradeUrl`, `compareWith`, `resolveConfig`.
 - **High-Level Helpers:** `openBuild(source?, options?) -> PobrBuild`,
   `inspectBuild(source, options?)`, `callRawJson(exportName, ...args)`, `raw`, `reloadData(options)`.
 

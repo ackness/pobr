@@ -751,16 +751,26 @@ fn config_and_optimize_variants_commands() {
     let build = import_ice_shot(&dir, "cfg.pobr.json");
     let b = build.to_str().unwrap();
 
-    // `config list`, `set`, `get`, `unset`
+    // `config list`, `--relevant`, `set`, `get`, `unset`
     let list_csv = assert_ok(
         &run_pobr(&["config", "list", b, "--limit", "15"]),
         "config list",
     );
     assert_eq!(
         list_csv.lines().next(),
-        Some("key,value,default,label,section")
+        Some("key,value,default,label,section,applicable")
     );
     assert!(list_csv.lines().count() >= 2 && list_csv.lines().count() <= 16);
+
+    let rel_csv = assert_ok(
+        &run_pobr(&["config", "list", b, "--relevant", "--limit", "15"]),
+        "config list --relevant",
+    );
+    assert_eq!(
+        rel_csv.lines().next(),
+        Some("key,value,default,label,section,applicable")
+    );
+    assert!(rel_csv.lines().count() >= 2);
 
     assert_ok(
         &run_pobr(&["-b", b, "config", "set", "enemyIsBoss", "Pinnacle"]),
@@ -979,7 +989,7 @@ fn skill_guide_covers_all_wave2_topics_within_budget() {
         .unwrap();
     let overview = assert_ok(&out, "pobr --skill");
     let lines = overview.lines().count();
-    assert!(lines <= 165, "pobr --skill exceeded 165 lines ({lines})");
+    assert!(lines <= 160, "pobr --skill exceeded 160 lines ({lines})");
     assert!(overview.contains("pobr debug wegame"), "{overview}");
     assert!(
         !overview.contains("pobr-cli"),
@@ -991,7 +1001,8 @@ fn skill_guide_covers_all_wave2_topics_within_budget() {
     );
 
     for topic in [
-        "data", "build", "calc", "edit", "items", "tree", "skills", "catalog", "debug", "schemas",
+        "data", "build", "calc", "optimize", "trade", "edit", "items", "tree", "skills", "catalog",
+        "debug", "schemas",
     ] {
         let t_out = pobr_cmd()
             .env("POBR_DATA_ROOT", "/nonexistent/pobr-data")

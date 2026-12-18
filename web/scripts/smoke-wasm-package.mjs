@@ -192,6 +192,47 @@ const revBeforeRebase = reopened.revision;
 reopened.setConfig('sdkSmokeProbeFlag', true);
 assert.ok(reopened.revision > revBeforeRebase);
 
+// 5b. End-to-end Planner methods on PobrBuild & PobrEngine
+const supOpt = build.optimizeSupports({ objective_preset: 'dps' });
+assert.equal(supOpt.kind, 'optimize_supports');
+assert.ok(Array.isArray(supOpt.plans) && supOpt.evaluated > 0);
+const passivePlan = build.planPassives({ points: 1, mode: 'allocate' });
+assert.equal(passivePlan.kind, 'plan_passives');
+assert.ok(Array.isArray(passivePlan.plans));
+const fitRes = build.fitEquipment(sampleRing);
+assert.equal(fitRes.kind, 'fit_equipment');
+assert.ok(fitRes.positions.some(p => p.slot === 'ring1'));
+const weightsRes = build.tradeWeights('ring1', { max_evaluations: 12 });
+assert.equal(weightsRes.kind, 'trade_weights');
+assert.ok(Array.isArray(weightsRes.weighted));
+const scoreRes = build.scoreTradeItems([sampleRing], weightsRes.weighted);
+assert.equal(scoreRes.kind, 'score_trade_items');
+assert.equal(scoreRes.scores.length, 1);
+const urlRes = build.buildTradeUrl('ring1', { max_evaluations: 8 });
+assert.equal(urlRes.kind, 'build_trade_url');
+assert.ok(urlRes.url.startsWith('https://'));
+const gemUrlRes = customEngine.buildGemTradeUrl({
+  league: 'Forbidden Rites',
+  gem: { name: 'Ice Shot', level: 20, quality: 20 },
+});
+assert.equal(gemUrlRes.kind, 'build_gem_trade_url');
+assert.ok(gemUrlRes.url.startsWith('https://'));
+const gemUpgrades = build.planGemUpgrades();
+assert.equal(gemUpgrades.kind, 'plan_gem_upgrades');
+assert.ok(Array.isArray(gemUpgrades.plans));
+const cmpRes = build.compareWith(cloned);
+assert.equal(cmpRes.kind, 'compare_builds');
+assert.ok(cmpRes.stats.some(s => s.id === 'Life' && (s.delta ?? 0) > 0));
+const resolvedCfg = build.resolveConfig();
+assert.equal(resolvedCfg.kind, 'resolve_config');
+assert.ok(resolvedCfg.options.length > 0);
+const craftedBase = customEngine.craftBaseText({ base_name: 'Iron Ring', rarity: 'RARE', item_level: 82 });
+assert.equal(craftedBase.kind, 'craft_base_text');
+assert.ok(craftedBase.text.includes('Iron Ring'));
+const editedLines = customEngine.editItemLines({ text: craftedBase.text, added: ['+50 to maximum Life'] });
+assert.equal(editedLines.kind, 'edit_item_lines');
+assert.ok(editedLines.text.includes('+50 to maximum Life'));
+
 // Dispose lifecycle
 cloned.dispose();
 cloned.dispose(); // idempotent

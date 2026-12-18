@@ -105,15 +105,54 @@ and transparently rebasing if another `PobrBuild` handle becomes active):
 - `setFlaskActive(indexOrSlot, active)` — toggle utility flask/charm by 0-based index or slot name
 - `setNotes(notes)` — update notes without recalculating
 
-Inspection & serialization on `PobrBuild`:
+Inspection, planning & serialization on `PobrBuild`:
 - `.state`, `.lastResult`, `.notes`, `.revision`, `.sessionId`, `.disposed`
 - `.stat(id)`, `.toRequest(overrides?)`, `.calculate(overrides?)`
 - `.breakdown(statIds?, actor?)`, `.attribution(fields?)`, `.usage()`, `.skillMetrics()`
 - `.nodePower(powerStat?, options?)`, `.optimizeVariants(variants, statsOrOptions?)`
+- **Stateful planners (14, auto-injecting live `this.toRequest()`):**
+  `optimizeSupports`, `compareSupports`, `planPassives`, `planJewelPassives`, `planEquipment`,
+  `fitEquipment`, `tradeWeights`, `optimizeTradeAffixes`, `scoreTradeItems`, `tradePriority`,
+  `planGemUpgrades`, `buildTradeUrl`, `compareWith`, `resolveConfig`
 - `.encode(options?)`, `.encodeBuildFile(name?, options?)`, `.toSavedSession(notes?)`, `.clone()`, `.dispose()` / `[Symbol.dispose]()`
 
 One-shot helper on `PobrEngine`:
 - `engine.inspectBuild(source, { breakdown?, breakdownActor?, attribution?, usage?, skillMetrics?, overrides? })`
+
+## Typed Planner Methods (17 `planJson` Operations)
+
+All 17 Rust planners are exposed as typed methods on `PobrEngine`, and the 14 build-scoped ones
+also live on `PobrBuild` (automatically filling `request: this.toRequest()` and smart defaults):
+
+| `PobrEngine` method | `PobrBuild` stateful helper | `PlanRequest.kind` | Purpose |
+| --- | --- | --- | --- |
+| `optimizeSupports(params)` | `optimizeSupports(opts?)` | `optimize_supports` | Support gem beam search for a socket group |
+| `compareSupports(params)` | `compareSupports(skillIds, opts?)` | `compare_supports` | Marginal comparison of specific candidate supports |
+| `planPassives(params)` | `planPassives(opts?)` | `plan_passives` | Connected passive allocation or refund/reallocation |
+| `planJewelPassives(params)` | `planJewelPassives(cands, opts?)` | `plan_jewel_passives` | Joint jewel socket + passive tree planning |
+| `planEquipment(params)` | `planEquipment(cands, opts?)` | `plan_equipment` | Multi-slot equipment upgrade selection |
+| `fitEquipment(params)` | `fitEquipment(raw, slots?, opts?)` | `fit_equipment` | Check valid slots, limits, and stat deltas for an item |
+| `tradeWeights(params)` | `tradeWeights(slot, opts?)` | `trade_weights` | Offline marginal affix weights for one slot |
+| `optimizeTradeAffixes(params)` | `optimizeTradeAffixes(slot, opts?)` | `optimize_trade_affixes` | Beam search optimal multi-affix combinations |
+| `scoreTradeItems(params)` | `scoreTradeItems(items, weightsOrSlot, opts?)` | `score_trade_items` | Score candidate item texts offline against weights |
+| `tradePriority(params)` | `tradePriority(slots?, opts?)` | `trade_priority` | Rank equipment slots & gems by marginal upgrade gain |
+| `planGemUpgrades(params)` | `planGemUpgrades(opts?)` | `plan_gem_upgrades` | Gem level, quality, and support upgrade plans |
+| `buildTradeUrl(params)` | `buildTradeUrl(slotOrParams, opts?)` | `build_trade_url` | Offline weighted-sum trade search URL (`intl` / `cn`) |
+| `buildGemTradeUrl(params)` | — | `build_gem_trade_url` | Offline gem trade search URL (`intl` / `cn`) |
+| `compareBuilds(params)` | `compareWith(other, opts?)` | `compare_builds` | Side-by-side stat & structural diff (`own` / `a` basis) |
+| `craftBaseText(params)` | — | `craft_base_text` | Canonical seed PoB item draft text for a base item |
+| `editItemLines(params)` | — | `edit_item_lines` | Lossless line edits preserving `{tags}` & EOLs |
+| `resolveConfig(params?)` | `resolveConfig(opts?)` | `resolve_config` | Resolve build-relevant/applicable config options |
+
+```js
+// Stateful planner workflow on a live PobrBuild handle
+const supports = build.optimizeSupports({ objective_preset: 'dps' });
+const passives = build.planPassives({ points: 2, mode: 'allocate' });
+const fit = build.fitEquipment(candidateRingText);
+const url = build.buildTradeUrl('ring1', { realm: 'intl' });
+const diff = build.compareWith(otherBuild, { basis: 'own' });
+const relevantCfg = build.resolveConfig({ all_options: false });
+```
 
 ## Complete reference of all 56 WASM exports
 

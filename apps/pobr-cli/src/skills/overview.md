@@ -38,22 +38,25 @@ pobr data verify
 pobr build import share_code.txt -o hero.pobr.json
 pobr build new --class Ranger --ascendancy Deadeye --level 90 -o starter.pobr.json
 
-# 3. Calculate, inspect breakdown, skill table, and line usage
+# 3. Calculate, compare builds, inspect breakdown, skills, and line usage
 pobr calc run -b hero.pobr.json
+pobr calc compare hero.pobr.json upgraded.pobr.json --basis own
 pobr calc breakdown -b hero.pobr.json --stat TotalDPS
 pobr calc skills -b hero.pobr.json
 pobr calc usage -b hero.pobr.json --only-issues
 
-# 4. Edit gear, skills, tree, and config atomically (--dry-run previews)
+# 4. Edit gear, item lines, skills, tree, and relevant config atomically
 pobr item list -b hero.pobr.json
-pobr item equip ring1 ring.txt -b hero.pobr.json --dry-run
-pobr skill list -b hero.pobr.json
-pobr tree search "Lightning" --limit 10
-pobr config set -b hero.pobr.json usePowerCharges true
+pobr item fit ring.txt -b hero.pobr.json
+pobr item edit-lines ring1 --add "+50 to maximum Life" -b hero.pobr.json --dry-run
+pobr config list -b hero.pobr.json --relevant
 
-# 5. Rank passive nodes and compare candidate variants
-pobr tree power -b hero.pobr.json --metric dps --limit 10
-pobr optimize variants -b hero.pobr.json --mod "+50 to maximum Life" --mod "20% increased Attack Speed"
+# 5. Optimize supports, passives, gear, gems, and offline trade searches (CSV)
+pobr optimize supports -b hero.pobr.json --objective dps --limit 10
+pobr optimize passives -b hero.pobr.json --points 3 --objective balanced
+pobr optimize priority -b hero.pobr.json --objective balanced
+pobr trade weights -b hero.pobr.json --slot ring1 --objective dps
+pobr trade url -b hero.pobr.json --slot ring1 --realm intl
 
 # 6. Debug a public WeGame PoE2 ladder build (strictly PII-stripped)
 pobr debug wegame leagues --server current --mode normal
@@ -82,12 +85,13 @@ Data discovery: `--data-pack` / `--data-dir` -> `POBR_DATA_ROOT` ->
 
 - `pobr data <info|locales|path|verify>` — data location, locales (CSV), integrity
 - `pobr build <new|import|export|show|notes|patch|set-character|loadout|workspace>`
-- `pobr calc <run|breakdown|descriptors|attribution|usage|skills|minimal>`
+- `pobr calc <run|compare|breakdown|descriptors|attribution|usage|skills|minimal>`
 - `pobr tree <show|search|preview|allocate|deallocate|set-attr|connectivity|jewel|power>`
-- `pobr item <list|get|equip|unequip|flask|parse|classify|normalize|augment-info|runes|reforge-runes|unique|import-trade>`
+- `pobr item <list|get|equip|unequip|fit|craft-base|edit-lines|flask|parse|classify|normalize|augment-info|runes|reforge-runes|unique|import-trade>`
 - `pobr skill <list|add-group|remove-group|toggle-group|set-main|gem|compatible>`
-- `pobr config <list|get|set|unset|custom-mod|party>`
-- `pobr optimize variants` — rank what-if variants (CSV)
+- `pobr config <list|get|set|unset|custom-mod|party>` (`list --relevant` uses `resolve_config`)
+- `pobr optimize <supports|passives|jewel-passives|equipment|gems|affixes|priority|variants>` — offline planners (CSV)
+- `pobr trade <weights|score|url>` — 100% offline trade weights, item scoring, and intl/cn URLs
 - `pobr catalog <gems|uniques|runes|bases|crafting|minions|display-stats|classes|enemies|gem-descriptions|trade>`
 - `pobr mod <parse|explain>` | `pobr i18n <translate|parse|name>`
 - `pobr debug wegame <leagues|build list|build fetch>` — public WeGame debug flow
@@ -110,9 +114,11 @@ Data discovery: `--data-pack` / `--data-dir` -> `POBR_DATA_ROOT` ->
 Run `pobr --skill list` or `pobr --skill <topic>`:
 - `data` — data discovery, `--data-pack`, verification
 - `build` — `.pobr.json`, import/export, notes, loadouts, workspaces
-- `calc` — run, breakdown, descriptors, attribution, usage, skills, minimal
-- `edit` — `build patch`, `set-character`, `config`, `optimize`, `mod`, `i18n`
-- `items` — gear, flasks, parse/classify/normalize, runes, uniques, trade JSON
+- `calc` — run, compare, breakdown, descriptors, attribution, usage, skills, minimal
+- `optimize` — supports, passives, jewel-passives, equipment, gems, affixes, priority, variants
+- `trade` — 100% offline trade weights, candidate scoring, and intl/cn search URLs
+- `edit` — `build patch`, `set-character`, `config --relevant`, `mod`, `i18n`
+- `items` — gear, fit, craft-base, edit-lines, flasks, runes, uniques, trade JSON
 - `tree` — search, preview, allocate/deallocate, jewels, connectivity, power
 - `skills` — socket groups, gem add/edit/remove, support compatibility
 - `catalog` — all 11 read-only CSV catalogs with `--search` and `--limit`

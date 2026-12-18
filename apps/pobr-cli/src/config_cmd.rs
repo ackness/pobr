@@ -1,18 +1,21 @@
 //! `pobr config` subcommands: `list`, `get`, `set`, `unset`, `custom-mod`, and `party`.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use pobr_build::api;
+use pobr_build::api::planner::{PlanRequest, PlanResponse};
 use pobr_build::api::web_data;
 use pobr_build::party::{Party, PartyMember};
+use pobr_build::planner::config::{Applicability, ResolveConfigRequest};
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_gamedata::ResolveOptions;
 use serde_json::{Value, json};
 
+use crate::calc_cmd::CalcOverrides;
 use crate::error::CliFailure;
 use crate::output::{CsvBuilder, OutputFormat, render_kv_csv, render_kv_text};
+use crate::planner_fmt::{run_plan, session_to_typed_calc_request};
 use crate::runtime::{
     BuildDoc, RuntimeData, apply_limit, finish_mutation, matches_search, parse_config_value,
     read_source_input,
@@ -32,74 +35,163 @@ fn format_config_val(val: Option<&Value>) -> String {
 // 1. `pobr config list` / `get` / `set` / `unset`
 // ---------------------------------------------------------------------------
 
-pub fn config_list(
-    build_source: Option<&str>,
-    search: Option<&str>,
-    limit: usize,
-    only_set: bool,
-    resolve_opts: &ResolveOptions,
-    format: OutputFormat,
-) -> Result<String, CliFailure> {
-    let game = RuntimeData::load_game_only(resolve_opts)?;
-    let opts_raw = web_data::config_options_json(&game)?;
-    let catalog_opts: Vec<Value> = serde_json::from_str(&opts_raw)?;
+fn applicability_label(a: Applicability) -> &'static str {
+    match a {
+        Applicability::Applicable => "applicable",
+        Applicability::NotApplicable => "not_applicable",
+        Applicability::Unknown => "unknown",
+    }
+}
 
-    let current_inputs: BTreeMap<String, Value> = match build_source {
-        Some(src) => {
-            let session = BuildDoc::load_readonly(src, None)?;
-            let mut map = session.state.params.config_inputs;
-            if !map.contains_key("enemyIsBoss")
-                && let Some(tier) = session.state.params.enemy_tier
-            {
-                map.insert("enemyIsBoss".to_string(), Value::String(tier));
-            }
-            map
-        }
-        None => BTreeMap::new(),
-    };
+pub struct ConfigListOpts {
+    pub build_source: Option<String>,
+    pub search: Option<String>,
+    pub limit: usize,
+    pub only_set: bool,
+    pub relevant: bool,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
 
-    let mut seen = std::collections::BTreeSet::new();
-    let mut rows: Vec<(String, String, String, String, String)> = Vec::new();
-
-    for opt in &catalog_opts {
-        let key = opt.get("var").and_then(Value::as_str).unwrap_or("");
-        if key.is_empty() {
-            continue;
-        }
-        seen.insert(key.to_string());
-        let val = current_inputs.get(key);
-        if only_set && val.is_none() {
-            continue;
-        }
-        let default = format_config_val(opt.get("default"));
-        let label = opt.get("label").and_then(Value::as_str).unwrap_or("");
-        let section = opt.get("section").and_then(Value::as_str).unwrap_or("");
-        let val_str = format_config_val(val);
-        if matches_search(search, &[key, label, section, &val_str]) {
-            rows.push((
-                key.to_string(),
-                val_str,
-                default,
-                label.to_string(),
-                section.to_string(),
-            ));
-        }
+pub fn config_list(opts: &ConfigListOpts, format: OutputFormat) -> Result<String, CliFailure> {
+    let build_source = opts.build_source.as_deref();
+    let search = opts.search.as_deref();
+    let limit = opts.limit;
+    let only_set = opts.only_set;
+    let relevant = opts.relevant;
+    let resolve_opts = &opts.resolve_opts;
+    let lang = opts.lang.as_deref();
+    if relevant && build_source.is_none() {
+        return Err(CliFailure::bad_request(
+            "`--relevant` requires a build target; pass `-b <BUILD>`, a positional `[SOURCE]`, or set POBR_BUILD",
+        ));
     }
 
-    // Include any custom/imported config keys set on the build that are not in the catalog.
-    for (key, val) in &current_inputs {
-        if seen.contains(key) {
-            continue;
+    struct ConfigRow {
+        key: String,
+        value: Option<Value>,
+        value_text: String,
+        default_text: String,
+        effective_value: Option<Value>,
+        label: String,
+        section: String,
+        applicable: String,
+        visible: bool,
+        inherits_enemy_preset: bool,
+    }
+
+    let mut rows: Vec<ConfigRow> = Vec::new();
+
+    if let Some(src) = build_source {
+        let rt = RuntimeData::load(resolve_opts, lang)?;
+        let session = BuildDoc::load_readonly(src, Some(&rt))?;
+        let mut current_inputs = session.state.params.config_inputs.clone();
+        if !current_inputs.contains_key("enemyIsBoss")
+            && let Some(tier) = &session.state.params.enemy_tier
+        {
+            current_inputs.insert("enemyIsBoss".to_string(), Value::String(tier.clone()));
         }
-        let val_str = format_config_val(Some(val));
-        if matches_search(search, &[key, &val_str, "Custom"]) {
-            rows.push((
-                key.clone(),
-                val_str,
-                String::new(),
-                String::new(),
-                "Custom".to_string(),
-            ));
+        let calc_req = session_to_typed_calc_request(&session, &CalcOverrides::default(), &rt)?;
+        let resp = run_plan(
+            &rt,
+            &PlanRequest::ResolveConfig(Box::new(ResolveConfigRequest {
+                request: Some(calc_req),
+                all_options: !relevant,
+                ..Default::default()
+            })),
+        )?;
+        let PlanResponse::ResolveConfig(resolved) = resp else {
+            return Err(CliFailure::internal("unexpected plan response kind"));
+        };
+
+        let mut seen = std::collections::BTreeSet::new();
+        for opt in resolved.options {
+            seen.insert(opt.var.clone());
+            if relevant && !opt.visible {
+                continue;
+            }
+            let explicit_val = current_inputs.get(&opt.var).cloned();
+            if only_set && explicit_val.is_none() && !opt.is_explicit {
+                continue;
+            }
+            let val_str = format_config_val(explicit_val.as_ref());
+            let default_str = if opt.inherits_enemy_preset {
+                resolved
+                    .inherited_enemy_values
+                    .get(&opt.var)
+                    .map(|v| crate::runtime::fmt_num(*v))
+                    .unwrap_or_else(|| format_config_val(opt.default_value.as_ref()))
+            } else {
+                format_config_val(opt.default_value.as_ref())
+            };
+            let label = opt.label.unwrap_or_default();
+            let section = opt.section.unwrap_or_default();
+            let applicable = applicability_label(opt.applicability).to_string();
+            if matches_search(search, &[&opt.var, &label, &section, &val_str, &applicable]) {
+                rows.push(ConfigRow {
+                    key: opt.var,
+                    value: explicit_val,
+                    value_text: val_str,
+                    default_text: default_str,
+                    effective_value: opt.effective_value,
+                    label,
+                    section,
+                    applicable,
+                    visible: opt.visible,
+                    inherits_enemy_preset: opt.inherits_enemy_preset,
+                });
+            }
+        }
+
+        // Preserve any custom/imported config keys set on the build not present in the catalog.
+        if !relevant {
+            for (key, val) in &current_inputs {
+                if seen.contains(key) {
+                    continue;
+                }
+                let val_str = format_config_val(Some(val));
+                if matches_search(search, &[key, &val_str, "Custom", "unknown"]) {
+                    rows.push(ConfigRow {
+                        key: key.clone(),
+                        value: Some(val.clone()),
+                        value_text: val_str,
+                        default_text: String::new(),
+                        effective_value: Some(val.clone()),
+                        label: String::new(),
+                        section: "Custom".to_string(),
+                        applicable: "unknown".to_string(),
+                        visible: true,
+                        inherits_enemy_preset: false,
+                    });
+                }
+            }
+        }
+    } else {
+        let game = RuntimeData::load_game_only(resolve_opts)?;
+        let opts_raw = web_data::config_options_json(&game)?;
+        let catalog_opts: Vec<Value> = serde_json::from_str(&opts_raw)?;
+        for opt in &catalog_opts {
+            let key = opt.get("var").and_then(Value::as_str).unwrap_or("");
+            if key.is_empty() || only_set {
+                continue;
+            }
+            let default = format_config_val(opt.get("default"));
+            let label = opt.get("label").and_then(Value::as_str).unwrap_or("");
+            let section = opt.get("section").and_then(Value::as_str).unwrap_or("");
+            if matches_search(search, &[key, label, section, "unknown"]) {
+                rows.push(ConfigRow {
+                    key: key.to_string(),
+                    value: None,
+                    value_text: String::new(),
+                    default_text: default,
+                    effective_value: None,
+                    label: label.to_string(),
+                    section: section.to_string(),
+                    applicable: "unknown".to_string(),
+                    visible: true,
+                    inherits_enemy_preset: false,
+                });
+            }
         }
     }
 
@@ -108,14 +200,18 @@ pub fn config_list(
     if format.is_json() {
         let out: Vec<Value> = rows
             .iter()
-            .map(|(k, v, d, l, s)| {
+            .map(|r| {
                 json!({
-                    "key": k,
-                    "value": current_inputs.get(k).cloned().unwrap_or(Value::Null),
-                    "value_text": v,
-                    "default": d,
-                    "label": l,
-                    "section": s,
+                    "key": r.key,
+                    "value": r.value.clone().unwrap_or(Value::Null),
+                    "value_text": r.value_text,
+                    "default": r.default_text,
+                    "effective_value": r.effective_value.clone().unwrap_or(Value::Null),
+                    "label": r.label,
+                    "section": r.section,
+                    "applicable": r.applicable,
+                    "visible": r.visible,
+                    "inherits_enemy_preset": r.inherits_enemy_preset,
                 })
             })
             .collect();
@@ -124,25 +220,37 @@ pub fn config_list(
 
     match format {
         OutputFormat::Auto | OutputFormat::Csv => {
-            let mut csv = CsvBuilder::new(&["key", "value", "default", "label", "section"]);
-            for (k, v, d, l, s) in &rows {
-                csv.row([k.as_str(), v.as_str(), d.as_str(), l.as_str(), s.as_str()]);
+            let mut csv =
+                CsvBuilder::new(&["key", "value", "default", "label", "section", "applicable"]);
+            for r in &rows {
+                csv.row([
+                    r.key.as_str(),
+                    r.value_text.as_str(),
+                    r.default_text.as_str(),
+                    r.label.as_str(),
+                    r.section.as_str(),
+                    r.applicable.as_str(),
+                ]);
             }
             Ok(csv.finish())
         }
         OutputFormat::Text => {
             let mut out = String::new();
-            for (k, v, d, l, s) in &rows {
-                let shown = if v.is_empty() {
-                    if d.is_empty() {
+            for r in &rows {
+                let shown = if r.value_text.is_empty() {
+                    if r.default_text.is_empty() {
                         "-".to_string()
                     } else {
-                        format!("(default={d})")
+                        format!("(default={})", r.default_text)
                     }
                 } else {
-                    v.clone()
+                    r.value_text.clone()
                 };
-                let _ = writeln!(out, "{k} = {shown} [{s}] {l}");
+                let _ = writeln!(
+                    out,
+                    "{} = {shown} [{}] ({}) {}",
+                    r.key, r.section, r.applicable, r.label
+                );
             }
             Ok(out)
         }

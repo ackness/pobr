@@ -163,8 +163,26 @@ function makeMockWasm(overrides = {}) {
     planJson(reqJson) {
       const req = JSON.parse(reqJson);
       calls.push(['planJson', req]);
+      if (req.kind === 'trade_weights') {
+        return JSON.stringify({
+          kind: 'trade_weights',
+          baseline: { TotalDPS: 5000, Life: 1900 },
+          weighted: [{ id: 'stat_life', line: '+50 to maximum Life', value: 50, weight: 1.5, gain: 100, gain_percent: 2 }],
+          combinations: [],
+          evaluated: 1,
+          limited: false,
+          minimum_weight: 25,
+          unsupported: [],
+          current_item_score: null,
+          score_warnings: [],
+        });
+      }
       return JSON.stringify({ kind: req.kind, ok: true });
     },
+    tradeCatalogJson: () => JSON.stringify({
+      bases: [{ name: 'Club', category: 'weapon.onemace', tags: [], level: 1, implicits: [] }],
+      mods: [],
+    }),
     supportGroupsCompatibleJson(reqJson) {
       const req = JSON.parse(reqJson);
       calls.push(['supportGroupsCompatibleJson', req]);
@@ -494,6 +512,107 @@ test('PobrBuild incremental edits, rollback, rebase, multi-source openBuild, and
   assert.throws(() => forked.calculate(), err => err instanceof PobrApiError && err.code === 'bad_request');
 });
 
+test('PobrEngine and PobrBuild expose typed convenience methods for all 17 planners', async () => {
+  const wasm = makeMockWasm();
+  const engine = await createPobrEngine({ wasmModule: wasm, dataPack: null });
+  const req = { pob_code: 'CODE' };
+
+  const engineCases = [
+    ['optimizeSupports', { request: req, objective_preset: 'dps' }, 'optimize_supports'],
+    ['compareSupports', { request: req, skill_ids: ['SupportBrutalityPlayer'] }, 'compare_supports'],
+    ['planPassives', { request: req, points: 3, mode: 'allocate' }, 'plan_passives'],
+    ['planJewelPassives', { request: req, candidates: [{ id: 'j1', label: 'Ruby', jewel: { socket_node: 10, text: 'Rarity: RARE\nRuby' } }] }, 'plan_jewel_passives'],
+    ['planEquipment', { request: req, candidates: [{ id: 'r1', item_id: 'r1', label: 'Ring', slot: 'ring1', text: 'Rarity: RARE\nIron Ring' }] }, 'plan_equipment'],
+    ['fitEquipment', { request: req, raw: 'Rarity: RARE\nIron Ring', slots: ['ring1', 'ring2'] }, 'fit_equipment'],
+    ['tradeWeights', { request: req, slot: 'ring1' }, 'trade_weights'],
+    ['optimizeTradeAffixes', { request: req, slot: 'ring1', beam_width: 4 }, 'optimize_trade_affixes'],
+    ['scoreTradeItems', { items: ['Rarity: RARE\nIron Ring'], weighted: [] }, 'score_trade_items'],
+    ['tradePriority', { request: req, slots: ['ring1', 'gems'] }, 'trade_priority'],
+    ['planGemUpgrades', { request: req, group_index: 0 }, 'plan_gem_upgrades'],
+    ['buildTradeUrl', { league: 'Forbidden Rites', weighted: [], options: { category: 'accessory.ring' } }, 'build_trade_url'],
+    ['buildGemTradeUrl', { league: 'Forbidden Rites', gem: { name: 'Ice Shot', level: 20, quality: 20 } }, 'build_gem_trade_url'],
+    ['compareBuilds', { a: req, b: req, basis: 'a' }, 'compare_builds'],
+    ['craftBaseText', { base_name: 'Iron Ring', rarity: 'RARE', item_level: 82 }, 'craft_base_text'],
+    ['editItemLines', { text: 'Rarity: RARE\nIron Ring', edits: { 0: '+50 to maximum Life' }, added: [] }, 'edit_item_lines'],
+    ['resolveConfig', { request: req, all_options: false }, 'resolve_config'],
+  ];
+
+  for (const [method, params, expectedKind] of engineCases) {
+    const res = engine[method](params);
+    assert.equal(res.kind, expectedKind, `PobrEngine.${method} should send kind=${expectedKind}`);
+    const lastCall = wasm.calls.at(-1);
+    assert.equal(lastCall[0], 'planJson');
+    assert.equal(lastCall[1].kind, expectedKind);
+  }
+  // resolveConfig works with zero arguments
+  assert.equal(engine.resolveConfig().kind, 'resolve_config');
+
+  // Stateful PobrBuild convenience methods (all 14) auto-inject live request
+  const buildA = engine.openBuild('VALID_CODE');
+  const buildB = buildA.clone();
+  buildB.setCharacter({ level: 95 });
+
+  assert.equal(buildA.optimizeSupports({ capacity: 4 }).kind, 'optimize_supports');
+  assert.equal(wasm.calls.at(-1)[1].request.character.level, 90);
+
+  assert.equal(buildA.compareSupports(['SupportBrutalityPlayer']).kind, 'compare_supports');
+  assert.deepEqual(wasm.calls.at(-1)[1].skill_ids, ['SupportBrutalityPlayer']);
+
+  assert.equal(buildA.planPassives({ points: 2, mode: 'allocate' }).kind, 'plan_passives');
+  assert.equal(buildA.planJewelPassives([{ id: 'j1', label: 'Ruby', jewel: { socket_node: 10, text: 'Rarity: RARE\nRuby' } }]).kind, 'plan_jewel_passives');
+  assert.equal(buildA.planEquipment([{ id: 'r1', item_id: 'r1', label: 'Ring', slot: 'ring1', text: 'Rarity: RARE\nIron Ring' }]).kind, 'plan_equipment');
+
+  assert.equal(buildA.fitEquipment('Rarity: RARE\nIron Ring').kind, 'fit_equipment');
+  assert.ok(wasm.calls.at(-1)[1].slots.includes('ring1'), 'fitEquipment should default slots when omitted');
+
+  assert.equal(buildA.tradeWeights('ring1').kind, 'trade_weights');
+  assert.equal(wasm.calls.at(-1)[1].slot, 'ring1');
+
+  assert.equal(buildA.optimizeTradeAffixes('ring1', { beam_width: 4 }).kind, 'optimize_trade_affixes');
+  assert.equal(wasm.calls.at(-1)[1].slot, 'ring1');
+  assert.equal(wasm.calls.at(-1)[1].beam_width, 4);
+
+  // scoreTradeItems accepts slot shortcut (auto-computes weights) or explicit weighted stats
+  assert.equal(buildA.scoreTradeItems(['Rarity: RARE\nIron Ring'], 'ring1').kind, 'score_trade_items');
+  assert.equal(wasm.calls.at(-1)[1].weighted.length, 1);
+  assert.equal(buildA.scoreTradeItems(['Rarity: RARE\nIron Ring'], []).kind, 'score_trade_items');
+
+  assert.equal(buildA.tradePriority().kind, 'trade_priority');
+  assert.ok(wasm.calls.at(-1)[1].slots.includes('weapon1'));
+  assert.ok(wasm.calls.at(-1)[1].slots.includes('gems'));
+
+  assert.equal(buildA.planGemUpgrades({ group_index: 0 }).kind, 'plan_gem_upgrades');
+
+  // buildTradeUrl auto-computes weights + category + minimum_weight + realm default league
+  assert.equal(buildA.buildTradeUrl('ring1', { realm: 'cn' }).kind, 'build_trade_url');
+  const urlReq = wasm.calls.at(-1)[1];
+  assert.equal(urlReq.league, '周年庆巅峰挑战');
+  assert.equal(urlReq.options.category, 'accessory.ring');
+  assert.equal(urlReq.options.minimum_weight, 25);
+  assert.equal(urlReq.options.max_level, 90);
+
+  // compareWith & engine.compareBuilds accept PobrBuild instances directly
+  assert.equal(buildA.compareWith(buildB, { basis: 'own' }).kind, 'compare_builds');
+  assert.equal(wasm.calls.at(-1)[1].a.character.level, 90);
+  assert.equal(wasm.calls.at(-1)[1].b.character.level, 95);
+  assert.equal(engine.compareBuilds({ a: buildA, b: buildB }).kind, 'compare_builds');
+  assert.equal(wasm.calls.at(-1)[1].b.character.level, 95);
+
+  assert.equal(buildA.resolveConfig({ all_options: false }).kind, 'resolve_config');
+
+  buildA.dispose();
+  buildB.dispose();
+});
+
+test('sdk.mjs + sdk.d.ts stay under the 20 KiB gzipped developer SDK budget', () => {
+  const mjs = readFileSync(join(repoRoot, 'web/scripts/wasm-sdk/sdk.mjs'));
+  const dts = readFileSync(join(repoRoot, 'web/scripts/wasm-sdk/sdk.d.ts'));
+  const sumGz = gzipSync(mjs, { level: 9 }).length + gzipSync(dts, { level: 9 }).length;
+  const jointGz = gzipSync(Buffer.concat([mjs, dts]), { level: 9 }).length;
+  assert.ok(sumGz < 20 * 1024, `Expected sdk.mjs + sdk.d.ts gz sum < 20 KiB, got ${sumGz} bytes`);
+  assert.ok(jointGz < 20 * 1024, `Expected sdk.mjs + sdk.d.ts joint gz < 20 KiB, got ${jointGz} bytes`);
+});
+
 test('PobrEngine wraps every #[wasm_bindgen] export in apps/pobr-wasm/src/lib.rs', () => {
   const libRs = readFileSync(join(repoRoot, 'apps/pobr-wasm/src/lib.rs'), 'utf8');
   const rustExports = [...libRs.matchAll(/#\[wasm_bindgen\(js_name\s*=\s*([A-Za-z0-9_]+)\)\]/g)].map(m => m[1]);
@@ -587,8 +706,44 @@ export async function verifyTypes(): Promise<SavedSession> {
   const loc = engine.localizeNamesDetailed([{ kind: 'base', name: 'Iron Ring' }]);
   const raw = engine.callRawJson<unknown[]>('displayCatalogJson');
   const planned = engine.plan({ kind: 'craft_base_text', base_name: 'Ruby Ring', rarity: 'RARE', item_level: 80 });
+  const pReq = build.toRequest();
+  const eSup = engine.optimizeSupports({ request: pReq, objective_preset: 'dps' });
+  const eCmpSup = engine.compareSupports({ request: pReq, skill_ids: ['SupportBrutalityPlayer'] });
+  const ePas = engine.planPassives({ request: pReq, points: 2, mode: 'allocate' });
+  const eJew = engine.planJewelPassives({ request: pReq, candidates: [{ id: 'j', label: 'J', jewel: { socket_node: 10, text: 'Rarity: RARE\\nRuby' } }] });
+  const eEq = engine.planEquipment({ request: pReq, candidates: [{ id: 'e', item_id: 'e', label: 'E', slot: 'ring1', text: 'Rarity: RARE\\nIron Ring' }] });
+  const eFit = engine.fitEquipment({ request: pReq, raw: 'Rarity: RARE\\nIron Ring', slots: ['ring1'] });
+  const eW = engine.tradeWeights({ request: pReq, slot: 'ring1' });
+  const eAff = engine.optimizeTradeAffixes({ request: pReq, slot: 'ring1', beam_width: 4 });
+  const eSc = engine.scoreTradeItems({ items: ['Rarity: RARE\\nIron Ring'], weighted: eW.weighted });
+  const ePri = engine.tradePriority({ request: pReq, slots: ['ring1', 'gems'] });
+  const eGem = engine.planGemUpgrades({ request: pReq, group_index: 0 });
+  const eUrl = engine.buildTradeUrl({ league: 'Forbidden Rites', weighted: eW.weighted, options: { category: 'accessory.ring' } });
+  const eGUrl = engine.buildGemTradeUrl({ league: 'Forbidden Rites', gem: { name: 'Ice Shot', level: 20, quality: 20 } });
+  const eCmp = engine.compareBuilds({ a: build, b: pReq, basis: 'a' });
+  const eCraft = engine.craftBaseText({ base_name: 'Iron Ring', rarity: 'RARE', item_level: 82 });
+  const eEdit = engine.editItemLines({ text: eCraft.text, edits: { 0: '+50 to maximum Life' }, added: ['+20% to Fire Resistance'] });
+  const eCfg = engine.resolveConfig({ request: pReq, all_options: false });
+  const bSup = build.optimizeSupports({ capacity: 4 });
+  const bCmpSup = build.compareSupports(['SupportBrutalityPlayer']);
+  const bPas = build.planPassives({ points: 2, mode: 'reallocate' });
+  const bJew = build.planJewelPassives([{ id: 'j', label: 'J', jewel: { socket_node: 10, text: 'Rarity: RARE\\nRuby' } }]);
+  const bEq = build.planEquipment([{ id: 'e', item_id: 'e', label: 'E', slot: 'ring1', text: 'Rarity: RARE\\nIron Ring' }]);
+  const bFit = build.fitEquipment('Rarity: RARE\\nIron Ring');
+  const bW = build.tradeWeights('ring1');
+  const bAff = build.optimizeTradeAffixes('ring1', { beam_width: 3 });
+  const bSc = build.scoreTradeItems(['Rarity: RARE\\nIron Ring'], 'ring1');
+  const bPri = build.tradePriority(['ring1', 'gems']);
+  const bGem = build.planGemUpgrades({ group_index: 0 });
+  const bUrl = build.buildTradeUrl('ring1', { realm: 'intl' });
+  const bCmp = build.compareWith(build, { basis: 'own' });
+  const bCfg = build.resolveConfig({ all_options: false });
   const err = PobrApiError.from(new Error('x'));
-  void [ver, ready, info, locales, min, life, bd, attr, usage, sm, np, opt, files, state, inspected, lines, loc, raw, planned, err.code];
+  void [
+    ver, ready, info, locales, min, life, bd, attr, usage, sm, np, opt, files, state, inspected, lines, loc, raw, planned, err.code,
+    eSup, eCmpSup, ePas, eJew, eEq, eFit, eW, eAff, eSc, ePri, eGem, eUrl, eGUrl, eCmp, eCraft, eEdit, eCfg,
+    bSup, bCmpSup, bPas, bJew, bEq, bFit, bW, bAff, bSc, bPri, bGem, bUrl, bCmp, bCfg,
+  ];
   build.dispose();
   return saved;
 }

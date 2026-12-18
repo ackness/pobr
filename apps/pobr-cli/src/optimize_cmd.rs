@@ -1,16 +1,38 @@
-//! `pobr optimize` subcommands: `variants` (`optimizeVariantsJson`).
+//! `pobr optimize` subcommands: `variants`, `supports` (+ `--compare`),
+//! `passives`, `jewel-passives`, `equipment`, `gems`, `affixes`, and `priority`.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
 use pobr_build::api::analysis;
+use pobr_build::api::planner::{PlanRequest, PlanResponse};
+use pobr_build::api::request::JewelInput;
+use pobr_build::planner::equipment::EquipmentCandidate;
+use pobr_build::planner::jewel_passive::JewelPassiveCandidate;
+use pobr_build::planner::objective::feasible_of;
+use pobr_build::planner::passive::PassivePlanMode;
+use pobr_build::planner::support::SupportComparisonStatus;
+use pobr_data::catalog::PassiveNodeKind;
 use pobr_gamedata::ResolveOptions;
 use serde_json::{Value, json};
 
-use crate::calc_cmd::{CalcOverrides, session_to_calc_request};
+use crate::calc_cmd::{CalcOverrides, resolve_socket_group_selector, session_to_calc_request};
 use crate::error::CliFailure;
 use crate::output::{CsvBuilder, OutputFormat};
-use crate::runtime::{BuildDoc, RuntimeData, apply_limit, fmt_num, fmt_pct, read_text_or_file};
+use crate::planner_fmt::{
+    canonical_planner_slot, default_priority_slots, dps_stat_key, format_node_list,
+    gem_display_name, parse_objective, pct_delta, run_plan, session_to_typed_calc_request,
+    split_raw_items, stat_or_zero,
+};
+use crate::runtime::{
+    BuildDoc, RuntimeData, apply_limit, fmt_num, fmt_pct, read_text_or_file, summarize_item_text,
+};
+use crate::skill_cmd::resolve_gem_skill_ids;
+
+// ---------------------------------------------------------------------------
+// 1. `pobr optimize variants` (existing)
+// ---------------------------------------------------------------------------
 
 pub struct OptimizeVariantsOpts {
     pub build_source: Option<String>,
@@ -175,16 +197,8 @@ pub fn optimize_variants(
                 .and_then(|s| s.get("EnergyShield"))
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
-            let dps_pct = if base_dps.abs() > f64::EPSILON {
-                ((dps - base_dps) / base_dps) * 100.0
-            } else {
-                0.0
-            };
-            let ehp_pct = if base_ehp.abs() > f64::EPSILON {
-                ((ehp - base_ehp) / base_ehp) * 100.0
-            } else {
-                0.0
-            };
+            let dps_pct = pct_delta(dps, base_dps);
+            let ehp_pct = pct_delta(ehp, base_ehp);
             let error = v.get("error").and_then(Value::as_str).map(str::to_string);
             Row {
                 label,
@@ -272,5 +286,1282 @@ fn ensure_rank_stats(obj: &mut serde_json::Map<String, Value>) {
                 arr.push(json!(needed));
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. `pobr optimize supports` (`OptimizeSupports` + `--compare` `CompareSupports`)
+// ---------------------------------------------------------------------------
+
+pub struct OptimizeSupportsOpts {
+    pub build_source: String,
+    pub group: Option<String>,
+    pub capacity: Option<usize>,
+    pub objective: Option<String>,
+    pub limit: usize,
+    pub exclude: Vec<String>,
+    pub include_lineage: bool,
+    pub compare: Vec<String>,
+    pub damage_stat: Option<String>,
+    pub overrides: CalcOverrides,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn optimize_supports(
+    opts: &OptimizeSupportsOpts,
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
+    let group_index = opts
+        .group
+        .as_deref()
+        .map(|sel| resolve_socket_group_selector(&session, sel, &rt))
+        .transpose()?;
+
+    if !opts.compare.is_empty() {
+        let mut skill_ids = Vec::with_capacity(opts.compare.len());
+        for raw in &opts.compare {
+            for id in resolve_gem_skill_ids(raw, &rt)? {
+                if !skill_ids.contains(&id) {
+                    skill_ids.push(id);
+                }
+            }
+        }
+        let plan_req = PlanRequest::CompareSupports {
+            request: calc_req,
+            group_index,
+            skill_ids,
+            candidate_gems: None,
+            damage_stat: opts.damage_stat.clone(),
+            baseline: None,
+            catalog: None,
+        };
+        let resp = run_plan(&rt, &plan_req)?;
+        if format.is_json() {
+            return format.format_json(&resp);
+        }
+        let PlanResponse::CompareSupports(res) = resp else {
+            return Err(CliFailure::internal("unexpected plan response kind"));
+        };
+
+        let mut entries: Vec<_> = res.results.values().collect();
+        entries.sort_by(|a, b| {
+            let ap = a.percent.unwrap_or(f64::NEG_INFINITY);
+            let bp = b.percent.unwrap_or(f64::NEG_INFINITY);
+            bp.total_cmp(&ap).then_with(|| a.skill_id.cmp(&b.skill_id))
+        });
+        entries = apply_limit(entries, opts.limit);
+
+        return match format {
+            OutputFormat::Auto | OutputFormat::Csv => {
+                let mut csv = CsvBuilder::new(&[
+                    "rank", "gems", "dps", "dps_pct", "ehp", "ehp_pct", "feasible",
+                ]);
+                for (i, entry) in entries.iter().enumerate() {
+                    let rank = (i + 1).to_string();
+                    let name = gem_display_name(&entry.skill_id, &rt);
+                    let dps = entry.after.map(fmt_num).unwrap_or_default();
+                    let dps_p = entry.percent.map(fmt_num).unwrap_or_default();
+                    let ehp = entry.ehp_after.map(fmt_num).unwrap_or_default();
+                    let ehp_p = entry.ehp_percent.map(fmt_num).unwrap_or_default();
+                    let feasible = matches!(
+                        entry.status,
+                        SupportComparisonStatus::Gain | SupportComparisonStatus::Flat
+                    );
+                    csv.row([
+                        rank.as_str(),
+                        name.as_str(),
+                        dps.as_str(),
+                        dps_p.as_str(),
+                        ehp.as_str(),
+                        ehp_p.as_str(),
+                        if feasible { "true" } else { "false" },
+                    ]);
+                }
+                Ok(csv.finish())
+            }
+            OutputFormat::Text => {
+                let mut s = String::new();
+                let dmg_key = opts
+                    .damage_stat
+                    .as_deref()
+                    .unwrap_or_else(|| dps_stat_key(&res.baseline.stats));
+                let _ = writeln!(
+                    s,
+                    "baseline: dps={} ehp={}",
+                    fmt_num(stat_or_zero(&res.baseline.stats, dmg_key)),
+                    fmt_num(stat_or_zero(&res.baseline.stats, "TotalEHP")),
+                );
+                for (i, entry) in entries.iter().enumerate() {
+                    let name = gem_display_name(&entry.skill_id, &rt);
+                    let _ = writeln!(
+                        s,
+                        "  #{:<2} {} [{:?}] dps={} ({}) ehp={} ({})",
+                        i + 1,
+                        name,
+                        entry.status,
+                        entry.after.map(fmt_num).unwrap_or_else(|| "-".into()),
+                        entry.percent.map(fmt_pct).unwrap_or_else(|| "-".into()),
+                        entry.ehp_after.map(fmt_num).unwrap_or_else(|| "-".into()),
+                        entry.ehp_percent.map(fmt_pct).unwrap_or_else(|| "-".into()),
+                    );
+                }
+                Ok(s)
+            }
+            OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+        };
+    }
+
+    let objective = parse_objective(opts.objective.as_deref())?;
+    let mut excluded_skill_ids = Vec::with_capacity(opts.exclude.len());
+    for raw in &opts.exclude {
+        for id in resolve_gem_skill_ids(raw, &rt)? {
+            if !excluded_skill_ids.contains(&id) {
+                excluded_skill_ids.push(id);
+            }
+        }
+    }
+    let plan_req = PlanRequest::OptimizeSupports {
+        request: calc_req,
+        group_index,
+        capacity: opts.capacity,
+        objective: Some(objective.clone()),
+        objective_preset: None,
+        include_lineage: opts.include_lineage,
+        excluded_skill_ids,
+        catalog: None,
+    };
+    let resp = run_plan(&rt, &plan_req)?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::OptimizeSupports(res) = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+
+    let dps_key = dps_stat_key(&res.baseline);
+    let base_dps = stat_or_zero(&res.baseline, dps_key);
+    let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
+    let plans = apply_limit(res.plans, opts.limit);
+
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv = CsvBuilder::new(&[
+                "rank", "gems", "dps", "dps_pct", "ehp", "ehp_pct", "feasible",
+            ]);
+            for (i, plan) in plans.iter().enumerate() {
+                let gems = plan
+                    .supports
+                    .iter()
+                    .map(|g| gem_display_name(&g.skill_id, &rt))
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+                let dps = stat_or_zero(&plan.stats, dps_key);
+                let ehp = stat_or_zero(&plan.stats, "TotalEHP");
+                let feasible = feasible_of(&plan.stats, &objective);
+                let rank = (i + 1).to_string();
+                let dps_s = fmt_num(dps);
+                let dps_p = fmt_num(pct_delta(dps, base_dps));
+                let ehp_s = fmt_num(ehp);
+                let ehp_p = fmt_num(pct_delta(ehp, base_ehp));
+                csv.row([
+                    rank.as_str(),
+                    gems.as_str(),
+                    dps_s.as_str(),
+                    dps_p.as_str(),
+                    ehp_s.as_str(),
+                    ehp_p.as_str(),
+                    if feasible { "true" } else { "false" },
+                ]);
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            let _ = writeln!(
+                s,
+                "baseline: dps={} ehp={} (candidates={} evaluated={})",
+                fmt_num(base_dps),
+                fmt_num(base_ehp),
+                res.candidates,
+                res.evaluated,
+            );
+            for (i, plan) in plans.iter().enumerate() {
+                let gems = plan
+                    .supports
+                    .iter()
+                    .map(|g| gem_display_name(&g.skill_id, &rt))
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+                let dps = stat_or_zero(&plan.stats, dps_key);
+                let ehp = stat_or_zero(&plan.stats, "TotalEHP");
+                let _ = writeln!(
+                    s,
+                    "  #{:<2} {} | dps={} ({}) ehp={} ({})",
+                    i + 1,
+                    gems,
+                    fmt_num(dps),
+                    fmt_pct(pct_delta(dps, base_dps)),
+                    fmt_num(ehp),
+                    fmt_pct(pct_delta(ehp, base_ehp)),
+                );
+            }
+            Ok(s)
+        }
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. `pobr optimize passives` (`PlanPassives`)
+// ---------------------------------------------------------------------------
+
+pub struct OptimizePassivesOpts {
+    pub build_source: String,
+    pub points: usize,
+    pub refund: bool,
+    pub objective: Option<String>,
+    pub limit: usize,
+    pub overrides: CalcOverrides,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn optimize_passives(
+    opts: &OptimizePassivesOpts,
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
+    let objective = parse_objective(opts.objective.as_deref())?;
+    let mode = if opts.refund {
+        PassivePlanMode::Reallocate
+    } else {
+        PassivePlanMode::Allocate
+    };
+
+    let plan_req = PlanRequest::PlanPassives {
+        request: calc_req,
+        points: opts.points,
+        mode,
+        objective: Some(objective.clone()),
+        objective_preset: None,
+        exclusive_nodes: None,
+        tree_effects: None,
+    };
+    let resp = run_plan(&rt, &plan_req)?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::PlanPassives(res) = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+
+    let dps_key = dps_stat_key(&res.baseline);
+    let base_dps = stat_or_zero(&res.baseline, dps_key);
+    let base_life = stat_or_zero(&res.baseline, "Life");
+    let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
+    let plans = apply_limit(res.plans, opts.limit);
+
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv = CsvBuilder::new(&[
+                "rank",
+                "action",
+                "add_nodes",
+                "remove_nodes",
+                "points",
+                "dps_pct",
+                "life_pct",
+                "ehp_pct",
+                "feasible",
+            ]);
+            for (i, plan) in plans.iter().enumerate() {
+                let action = if plan.deallocate.is_empty() {
+                    "allocate"
+                } else {
+                    "reallocate"
+                };
+                let add_nodes = format_node_list(&plan.allocate, &rt);
+                let remove_nodes = format_node_list(&plan.deallocate, &rt);
+                let pts = plan.allocate.len();
+                let dps_p = pct_delta(stat_or_zero(&plan.stats, dps_key), base_dps);
+                let life_p = pct_delta(stat_or_zero(&plan.stats, "Life"), base_life);
+                let ehp_p = pct_delta(stat_or_zero(&plan.stats, "TotalEHP"), base_ehp);
+                let feasible = feasible_of(&plan.stats, &objective);
+                let rank = (i + 1).to_string();
+                let pts_s = pts.to_string();
+                let dps_s = fmt_num(dps_p);
+                let life_s = fmt_num(life_p);
+                let ehp_s = fmt_num(ehp_p);
+                csv.row([
+                    rank.as_str(),
+                    action,
+                    add_nodes.as_str(),
+                    remove_nodes.as_str(),
+                    pts_s.as_str(),
+                    dps_s.as_str(),
+                    life_s.as_str(),
+                    ehp_s.as_str(),
+                    if feasible { "true" } else { "false" },
+                ]);
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            let _ = writeln!(
+                s,
+                "baseline: dps={} life={} ehp={} (evaluated={} limited={})",
+                fmt_num(base_dps),
+                fmt_num(base_life),
+                fmt_num(base_ehp),
+                res.evaluated,
+                res.limited,
+            );
+            for (i, plan) in plans.iter().enumerate() {
+                let add_nodes = format_node_list(&plan.allocate, &rt);
+                let remove_nodes = format_node_list(&plan.deallocate, &rt);
+                let dps_p = pct_delta(stat_or_zero(&plan.stats, dps_key), base_dps);
+                let life_p = pct_delta(stat_or_zero(&plan.stats, "Life"), base_life);
+                let ehp_p = pct_delta(stat_or_zero(&plan.stats, "TotalEHP"), base_ehp);
+                if remove_nodes.is_empty() {
+                    let _ = writeln!(
+                        s,
+                        "  #{:<2} +[{}] ({}pt) dps={} life={} ehp={}",
+                        i + 1,
+                        add_nodes,
+                        plan.allocate.len(),
+                        fmt_pct(dps_p),
+                        fmt_pct(life_p),
+                        fmt_pct(ehp_p),
+                    );
+                } else {
+                    let _ = writeln!(
+                        s,
+                        "  #{:<2} +[{}] -[{}] ({}pt) dps={} life={} ehp={}",
+                        i + 1,
+                        add_nodes,
+                        remove_nodes,
+                        plan.allocate.len(),
+                        fmt_pct(dps_p),
+                        fmt_pct(life_p),
+                        fmt_pct(ehp_p),
+                    );
+                }
+            }
+            Ok(s)
+        }
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. `pobr optimize jewel-passives` (`PlanJewelPassives`)
+// ---------------------------------------------------------------------------
+
+pub struct OptimizeJewelPassivesOpts {
+    pub build_source: String,
+    pub candidates_file: Option<String>,
+    pub inline_candidates: Vec<String>,
+    pub socket: Option<u32>,
+    pub points: usize,
+    pub refund: bool,
+    pub objective: Option<String>,
+    pub limit: usize,
+    pub overrides: CalcOverrides,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+fn parse_jewel_candidates(
+    file: Option<&str>,
+    inline: &[String],
+    default_socket: Option<u32>,
+) -> Result<Vec<JewelPassiveCandidate>, CliFailure> {
+    let mut raw_chunks: Vec<String> = Vec::new();
+    if let Some(src) = file {
+        raw_chunks.push(read_text_or_file(Some(src), None)?);
+    }
+    raw_chunks.extend(inline.iter().cloned());
+    if raw_chunks.is_empty() {
+        raw_chunks.push(read_text_or_file(None, None)?);
+    }
+
+    let mut out = Vec::new();
+    for chunk in raw_chunks {
+        let trimmed = chunk.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('[') || trimmed.starts_with('{') {
+            let val: Value = serde_json::from_str(trimmed).map_err(|e| {
+                CliFailure::bad_request(format!("invalid jewel candidate JSON: {e}"))
+            })?;
+            let arr = match val {
+                Value::Array(items) => items,
+                Value::Object(mut obj) => {
+                    if let Some(Value::Array(items)) = obj.remove("candidates") {
+                        items
+                    } else {
+                        vec![Value::Object(obj)]
+                    }
+                }
+                _ => {
+                    return Err(CliFailure::bad_request(
+                        "jewel candidates JSON must be an object or array",
+                    ));
+                }
+            };
+            for item in arr {
+                if let Ok(full) = serde_json::from_value::<JewelPassiveCandidate>(item.clone()) {
+                    out.push(full);
+                    continue;
+                }
+                let obj = item.as_object().ok_or_else(|| {
+                    CliFailure::bad_request("each jewel candidate must be a JSON object")
+                })?;
+                let text = obj
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        CliFailure::bad_request(
+                            "jewel candidate requires `jewel: { socket_node, text }` or `{ socket_node, text }`",
+                        )
+                    })?
+                    .to_string();
+                let socket_node = obj
+                    .get("socket_node")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as u32)
+                    .or(default_socket)
+                    .ok_or_else(|| {
+                        CliFailure::bad_request(
+                            "jewel candidate missing `socket_node`; pass `--socket <NODE_ID>` or include `socket_node`",
+                        )
+                    })?;
+                let (_, name, base, _, _) = summarize_item_text(&text);
+                let label = obj
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| if name.is_empty() { base } else { name });
+                let id = obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("jewel-{}", out.len() + 1));
+                out.push(JewelPassiveCandidate {
+                    id,
+                    label,
+                    jewel: JewelInput {
+                        socket_node,
+                        text,
+                        timeless_choices: BTreeMap::new(),
+                    },
+                });
+            }
+        } else {
+            let socket_node = default_socket.ok_or_else(|| {
+                CliFailure::bad_request(
+                    "raw jewel text requires `--socket <NODE_ID>` (or pass JSON candidates with `socket_node`)",
+                )
+            })?;
+            for text in split_raw_items(trimmed) {
+                let (_, name, base, _, _) = summarize_item_text(&text);
+                let label = if name.is_empty() { base } else { name };
+                let id = format!("jewel-{}", out.len() + 1);
+                out.push(JewelPassiveCandidate {
+                    id,
+                    label,
+                    jewel: JewelInput {
+                        socket_node,
+                        text,
+                        timeless_choices: BTreeMap::new(),
+                    },
+                });
+            }
+        }
+    }
+
+    if out.is_empty() {
+        return Err(CliFailure::bad_request(
+            "no candidate jewels provided; pass `--file <PATH>`, `-` stdin, or `--inline <TEXT>`",
+        ));
+    }
+    Ok(out)
+}
+
+pub fn optimize_jewel_passives(
+    opts: &OptimizeJewelPassivesOpts,
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let default_socket = opts.socket.or_else(|| {
+        session
+            .state
+            .jewels
+            .first()
+            .map(|j| j.socket_node)
+            .or_else(|| {
+                session.state.allocated_nodes.iter().copied().find(|id| {
+                    rt.data
+                        .passive_nodes
+                        .get(id)
+                        .is_some_and(|n| n.kind == PassiveNodeKind::JewelSocket)
+                })
+            })
+    });
+    let candidates = parse_jewel_candidates(
+        opts.candidates_file.as_deref(),
+        &opts.inline_candidates,
+        default_socket,
+    )?;
+    let socket_by_id: BTreeMap<String, u32> = candidates
+        .iter()
+        .map(|c| (c.id.clone(), c.jewel.socket_node))
+        .collect();
+
+    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
+    let objective = parse_objective(opts.objective.as_deref())?;
+    let mode = if opts.refund {
+        PassivePlanMode::Reallocate
+    } else {
+        PassivePlanMode::Allocate
+    };
+
+    let plan_req = PlanRequest::PlanJewelPassives {
+        request: calc_req,
+        candidates,
+        points: opts.points,
+        mode,
+        objective: Some(objective.clone()),
+        objective_preset: None,
+        exclusive_nodes: None,
+        catalog: None,
+    };
+    let resp = run_plan(&rt, &plan_req)?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::PlanJewelPassives(res) = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+
+    let dps_key = dps_stat_key(&res.baseline);
+    let base_dps = stat_or_zero(&res.baseline, dps_key);
+    let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
+    let plans = apply_limit(res.plans, opts.limit);
+
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv = CsvBuilder::new(&[
+                "rank",
+                "socket",
+                "jewel",
+                "add_nodes",
+                "points",
+                "dps_pct",
+                "ehp_pct",
+                "feasible",
+            ]);
+            for (i, plan) in plans.iter().enumerate() {
+                let socket = plan
+                    .candidate_id
+                    .as_deref()
+                    .and_then(|id| socket_by_id.get(id).copied())
+                    .map(|id| id.to_string())
+                    .unwrap_or_default();
+                let add_nodes = format_node_list(&plan.allocate, &rt);
+                let dps_p = pct_delta(stat_or_zero(&plan.stats, dps_key), base_dps);
+                let ehp_p = pct_delta(stat_or_zero(&plan.stats, "TotalEHP"), base_ehp);
+                let feasible = feasible_of(&plan.stats, &objective);
+                let rank = (i + 1).to_string();
+                let pts_s = plan.allocate.len().to_string();
+                let dps_s = fmt_num(dps_p);
+                let ehp_s = fmt_num(ehp_p);
+                csv.row([
+                    rank.as_str(),
+                    socket.as_str(),
+                    plan.candidate_label.as_str(),
+                    add_nodes.as_str(),
+                    pts_s.as_str(),
+                    dps_s.as_str(),
+                    ehp_s.as_str(),
+                    if feasible { "true" } else { "false" },
+                ]);
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            let _ = writeln!(
+                s,
+                "baseline: dps={} ehp={} (evaluated={} limited={})",
+                fmt_num(base_dps),
+                fmt_num(base_ehp),
+                res.evaluated,
+                res.limited,
+            );
+            for (i, plan) in plans.iter().enumerate() {
+                let add_nodes = format_node_list(&plan.allocate, &rt);
+                let dps_p = pct_delta(stat_or_zero(&plan.stats, dps_key), base_dps);
+                let ehp_p = pct_delta(stat_or_zero(&plan.stats, "TotalEHP"), base_ehp);
+                let _ = writeln!(
+                    s,
+                    "  #{:<2} {} +[{}] ({}pt) dps={} ehp={}",
+                    i + 1,
+                    plan.candidate_label,
+                    add_nodes,
+                    plan.allocate.len(),
+                    fmt_pct(dps_p),
+                    fmt_pct(ehp_p),
+                );
+            }
+            Ok(s)
+        }
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. `pobr optimize equipment` (`PlanEquipment`)
+// ---------------------------------------------------------------------------
+
+pub struct OptimizeEquipmentOpts {
+    pub build_source: String,
+    pub candidates_file: Option<String>,
+    pub inline_candidates: Vec<String>,
+    pub default_slot: Option<String>,
+    pub max_replacements: Option<usize>,
+    pub objective: Option<String>,
+    pub limit: usize,
+    pub overrides: CalcOverrides,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+fn parse_equipment_candidates(
+    file: Option<&str>,
+    inline: &[String],
+    default_slot: Option<&str>,
+) -> Result<Vec<EquipmentCandidate>, CliFailure> {
+    let default_slot_id = default_slot.map(canonical_planner_slot).transpose()?;
+    let mut raw_chunks: Vec<String> = Vec::new();
+    if let Some(src) = file {
+        raw_chunks.push(read_text_or_file(Some(src), None)?);
+    }
+    raw_chunks.extend(inline.iter().cloned());
+    if raw_chunks.is_empty() {
+        raw_chunks.push(read_text_or_file(None, None)?);
+    }
+
+    let mut out = Vec::new();
+    for chunk in raw_chunks {
+        let trimmed = chunk.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('[') || trimmed.starts_with('{') {
+            let val: Value = serde_json::from_str(trimmed).map_err(|e| {
+                CliFailure::bad_request(format!("invalid equipment candidate JSON: {e}"))
+            })?;
+            let arr = match val {
+                Value::Array(items) => items,
+                Value::Object(mut obj) => {
+                    if let Some(Value::Array(items)) = obj.remove("candidates") {
+                        items
+                    } else {
+                        vec![Value::Object(obj)]
+                    }
+                }
+                _ => {
+                    return Err(CliFailure::bad_request(
+                        "equipment candidates JSON must be an object or array",
+                    ));
+                }
+            };
+            for item in arr {
+                let obj = item.as_object().ok_or_else(|| {
+                    CliFailure::bad_request("each equipment candidate must be a JSON object")
+                })?;
+                let text = obj
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        CliFailure::bad_request("equipment candidate requires a `text` string")
+                    })?
+                    .to_string();
+                let slot = match obj.get("slot").and_then(Value::as_str) {
+                    Some(raw_slot) => canonical_planner_slot(raw_slot)?,
+                    None => default_slot_id.clone().ok_or_else(|| {
+                        CliFailure::bad_request(
+                            "equipment candidate missing `slot`; pass `--slot <SLOT>` or include `slot`",
+                        )
+                    })?,
+                };
+                let (_, name, base, _, _) = summarize_item_text(&text);
+                let label = obj
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| if name.is_empty() { base } else { name });
+                let idx = out.len() + 1;
+                let id = obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("cand-{idx}"));
+                let item_id = obj
+                    .get("item_id")
+                    .or_else(|| obj.get("itemId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("item-{idx}"));
+                out.push(EquipmentCandidate {
+                    id,
+                    item_id,
+                    label,
+                    slot,
+                    text,
+                });
+            }
+        } else {
+            let slot = default_slot_id.clone().ok_or_else(|| {
+                CliFailure::bad_request(
+                    "raw item text candidates require `--slot <SLOT>` (or pass JSON candidates with `slot`)",
+                )
+            })?;
+            for text in split_raw_items(trimmed) {
+                let (_, name, base, _, _) = summarize_item_text(&text);
+                let label = if name.is_empty() { base } else { name };
+                let idx = out.len() + 1;
+                out.push(EquipmentCandidate {
+                    id: format!("cand-{idx}"),
+                    item_id: format!("item-{idx}"),
+                    label,
+                    slot: slot.clone(),
+                    text,
+                });
+            }
+        }
+    }
+
+    if out.is_empty() {
+        return Err(CliFailure::bad_request(
+            "no candidate equipment provided; pass `--file <PATH>`, `-` stdin, or `--inline <TEXT>`",
+        ));
+    }
+    Ok(out)
+}
+
+pub fn optimize_equipment(
+    opts: &OptimizeEquipmentOpts,
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let candidates = parse_equipment_candidates(
+        opts.candidates_file.as_deref(),
+        &opts.inline_candidates,
+        opts.default_slot.as_deref(),
+    )?;
+    let by_id: BTreeMap<String, (String, String)> = candidates
+        .iter()
+        .map(|c| (c.id.clone(), (c.slot.clone(), c.label.clone())))
+        .collect();
+
+    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
+    let objective = parse_objective(opts.objective.as_deref())?;
+
+    let plan_req = PlanRequest::PlanEquipment {
+        request: calc_req,
+        candidates,
+        max_replacements: opts.max_replacements,
+        objective: Some(objective.clone()),
+        objective_preset: None,
+        catalog: None,
+    };
+    let resp = run_plan(&rt, &plan_req)?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::PlanEquipment(res) = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+
+    let dps_key = dps_stat_key(&res.baseline);
+    let base_dps = stat_or_zero(&res.baseline, dps_key);
+    let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
+    let base_life = stat_or_zero(&res.baseline, "Life");
+    let plans = apply_limit(res.plans, opts.limit);
+
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv = CsvBuilder::new(&[
+                "rank",
+                "slots",
+                "items",
+                "dps_pct",
+                "ehp_pct",
+                "life_delta",
+                "feasible",
+            ]);
+            for (i, plan) in plans.iter().enumerate() {
+                let slots = plan
+                    .candidate_ids
+                    .iter()
+                    .filter_map(|id| by_id.get(id).map(|(s, _)| s.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let items = plan
+                    .candidate_ids
+                    .iter()
+                    .filter_map(|id| by_id.get(id).map(|(_, l)| l.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let dps_p = pct_delta(stat_or_zero(&plan.stats, dps_key), base_dps);
+                let ehp_p = pct_delta(stat_or_zero(&plan.stats, "TotalEHP"), base_ehp);
+                let life_d = stat_or_zero(&plan.stats, "Life") - base_life;
+                let feasible = plan.error.is_none() && feasible_of(&plan.stats, &objective);
+                let rank = (i + 1).to_string();
+                let dps_s = fmt_num(dps_p);
+                let ehp_s = fmt_num(ehp_p);
+                let life_s = fmt_num(life_d);
+                csv.row([
+                    rank.as_str(),
+                    slots.as_str(),
+                    items.as_str(),
+                    dps_s.as_str(),
+                    ehp_s.as_str(),
+                    life_s.as_str(),
+                    if feasible { "true" } else { "false" },
+                ]);
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            let _ = writeln!(
+                s,
+                "baseline: dps={} ehp={} life={} (evaluated={} limited={})",
+                fmt_num(base_dps),
+                fmt_num(base_ehp),
+                fmt_num(base_life),
+                res.evaluated,
+                res.limited,
+            );
+            for (i, plan) in plans.iter().enumerate() {
+                let desc = plan
+                    .candidate_ids
+                    .iter()
+                    .filter_map(|id| by_id.get(id).map(|(sl, lb)| format!("{sl}={lb}")))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let dps_p = pct_delta(stat_or_zero(&plan.stats, dps_key), base_dps);
+                let ehp_p = pct_delta(stat_or_zero(&plan.stats, "TotalEHP"), base_ehp);
+                let life_d = stat_or_zero(&plan.stats, "Life") - base_life;
+                let _ = writeln!(
+                    s,
+                    "  #{:<2} {} | dps={} ehp={} life={:+}",
+                    i + 1,
+                    desc,
+                    fmt_pct(dps_p),
+                    fmt_pct(ehp_p),
+                    life_d,
+                );
+            }
+            Ok(s)
+        }
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. `pobr optimize gems` (`PlanGemUpgrades`)
+// ---------------------------------------------------------------------------
+
+pub struct OptimizeGemsOpts {
+    pub build_source: String,
+    pub group: Option<String>,
+    pub objective: Option<String>,
+    pub limit: usize,
+    pub overrides: CalcOverrides,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn optimize_gems(opts: &OptimizeGemsOpts, format: OutputFormat) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
+    let group_index = opts
+        .group
+        .as_deref()
+        .map(|sel| resolve_socket_group_selector(&session, sel, &rt))
+        .transpose()?;
+    let objective = parse_objective(opts.objective.as_deref())?;
+
+    let plan_req = PlanRequest::PlanGemUpgrades {
+        request: calc_req,
+        group_index,
+        objective: Some(objective),
+        objective_preset: None,
+        catalog: None,
+    };
+    let resp = run_plan(&rt, &plan_req)?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::PlanGemUpgrades { plans } = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+    let plans = apply_limit(plans, opts.limit);
+
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv =
+                CsvBuilder::new(&["rank", "group", "gem", "from_lvl", "to_lvl", "dps_pct"]);
+            for (i, plan) in plans.iter().enumerate() {
+                let current_gem = session
+                    .state
+                    .socket_groups
+                    .get(plan.group)
+                    .and_then(|g| g.gems.get(plan.position));
+                let (from_lvl, to_lvl) = match current_gem {
+                    Some(cur) if cur.skill_id == plan.gem.skill_id => {
+                        if cur.level == plan.level && cur.quality != plan.quality {
+                            (
+                                format!("{}/{}%", cur.level, cur.quality),
+                                format!("{}/{}%", plan.level, plan.quality),
+                            )
+                        } else {
+                            (cur.level.to_string(), plan.level.to_string())
+                        }
+                    }
+                    _ => ("0".to_string(), plan.level.to_string()),
+                };
+                let dps_p = match (&plan.stats, &plan.baseline) {
+                    (Some(st), Some(base)) => {
+                        let key = dps_stat_key(base);
+                        pct_delta(stat_or_zero(st, key), stat_or_zero(base, key))
+                    }
+                    _ => plan.gain_percent.unwrap_or(0.0),
+                };
+                csv.row([
+                    &(i + 1).to_string(),
+                    &plan.group.to_string(),
+                    plan.gem.name.as_str(),
+                    from_lvl.as_str(),
+                    to_lvl.as_str(),
+                    &fmt_num(dps_p),
+                ]);
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            for (i, plan) in plans.iter().enumerate() {
+                let dps_p = match (&plan.stats, &plan.baseline) {
+                    (Some(st), Some(base)) => {
+                        let key = dps_stat_key(base);
+                        pct_delta(stat_or_zero(st, key), stat_or_zero(base, key))
+                    }
+                    _ => plan.gain_percent.unwrap_or(0.0),
+                };
+                let _ = writeln!(
+                    s,
+                    "  #{:<2} [group {}] {} Lv{}/Q{}% ({:?}) dps={}",
+                    i + 1,
+                    plan.group,
+                    plan.gem.name,
+                    plan.level,
+                    plan.quality,
+                    plan.acquisition,
+                    fmt_pct(dps_p),
+                );
+            }
+            Ok(s)
+        }
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. `pobr optimize affixes` (`OptimizeTradeAffixes`)
+// ---------------------------------------------------------------------------
+
+pub struct OptimizeAffixesOpts {
+    pub build_source: String,
+    pub slot: String,
+    pub category: Option<String>,
+    pub item_level: Option<u32>,
+    pub objective: Option<String>,
+    pub max_evaluations: Option<usize>,
+    pub beam_width: Option<usize>,
+    pub combinations: bool,
+    pub limit: usize,
+    pub overrides: CalcOverrides,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn optimize_affixes(
+    opts: &OptimizeAffixesOpts,
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    let slot = canonical_planner_slot(&opts.slot)?;
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
+    let objective = parse_objective(opts.objective.as_deref())?;
+
+    let plan_req = PlanRequest::OptimizeTradeAffixes {
+        request: calc_req,
+        slot,
+        category: opts.category.clone(),
+        item_level: opts.item_level,
+        objective: Some(objective.clone()),
+        objective_preset: None,
+        max_evaluations: opts.max_evaluations,
+        beam_width: opts.beam_width,
+        combinations: opts.combinations,
+        catalog: None,
+    };
+    let resp = run_plan(&rt, &plan_req)?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::OptimizeTradeAffixes(res) = resp else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+
+    let dps_key = dps_stat_key(&res.baseline);
+    let base_dps = stat_or_zero(&res.baseline, dps_key);
+    let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
+    let is_ehp_only = objective.stat == "TotalEHP" && objective.secondary_stat.is_none();
+    // When `--no-combinations` is passed (or evaluation budget stops before beam combinations),
+    // fall back to single-affix rows from `res.weighted` instead of emitting an empty table.
+    let use_weighted_fallback = res.combinations.is_empty() && !res.weighted.is_empty();
+    let combos = apply_limit(res.combinations, opts.limit);
+    let weighted = if use_weighted_fallback {
+        apply_limit(res.weighted, opts.limit)
+    } else {
+        Vec::new()
+    };
+
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv = CsvBuilder::new(&["rank", "affixes", "dps_pct", "ehp_pct", "score"]);
+            if use_weighted_fallback {
+                for (i, row) in weighted.iter().enumerate() {
+                    let (dps_col, ehp_col) = if is_ehp_only {
+                        (String::new(), fmt_num(row.gain_percent))
+                    } else {
+                        (fmt_num(row.gain_percent), String::new())
+                    };
+                    csv.row([
+                        &(i + 1).to_string(),
+                        row.weighted.template.line.as_str(),
+                        dps_col.as_str(),
+                        ehp_col.as_str(),
+                        &fmt_num(row.gain),
+                    ]);
+                }
+            } else {
+                for (i, combo) in combos.iter().enumerate() {
+                    let affixes = combo
+                        .mods
+                        .iter()
+                        .filter_map(|m| m.lines.first().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    let dps_p = pct_delta(stat_or_zero(&combo.stats, dps_key), base_dps);
+                    let ehp_p = pct_delta(stat_or_zero(&combo.stats, "TotalEHP"), base_ehp);
+                    csv.row([
+                        &(i + 1).to_string(),
+                        affixes.as_str(),
+                        &fmt_num(dps_p),
+                        &fmt_num(ehp_p),
+                        &fmt_num(combo.score),
+                    ]);
+                }
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            let _ = writeln!(
+                s,
+                "baseline: dps={} ehp={} (evaluated={} limited={})",
+                fmt_num(base_dps),
+                fmt_num(base_ehp),
+                res.evaluated,
+                res.limited,
+            );
+            if use_weighted_fallback {
+                let _ = writeln!(s, "mode: single-affix weights (no combinations)");
+                let metric = if is_ehp_only { "ehp" } else { "gain" };
+                for (i, row) in weighted.iter().enumerate() {
+                    let _ = writeln!(
+                        s,
+                        "  #{:<2} [score={} w={}] {}={} | {}",
+                        i + 1,
+                        fmt_num(row.gain),
+                        fmt_num(row.weighted.weight),
+                        metric,
+                        fmt_pct(row.gain_percent),
+                        row.weighted.template.line,
+                    );
+                }
+            } else {
+                for (i, combo) in combos.iter().enumerate() {
+                    let affixes = combo
+                        .mods
+                        .iter()
+                        .filter_map(|m| m.lines.first().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    let dps_p = pct_delta(stat_or_zero(&combo.stats, dps_key), base_dps);
+                    let ehp_p = pct_delta(stat_or_zero(&combo.stats, "TotalEHP"), base_ehp);
+                    let _ = writeln!(
+                        s,
+                        "  #{:<2} [score={}] dps={} ehp={} | {}",
+                        i + 1,
+                        fmt_num(combo.score),
+                        fmt_pct(dps_p),
+                        fmt_pct(ehp_p),
+                        affixes,
+                    );
+                }
+            }
+            Ok(s)
+        }
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. `pobr optimize priority` (`TradePriority`)
+// ---------------------------------------------------------------------------
+
+pub struct OptimizePriorityOpts {
+    pub build_source: String,
+    pub slots: Vec<String>,
+    pub objective: Option<String>,
+    pub max_evaluations_per_slot: Option<usize>,
+    pub limit: usize,
+    pub overrides: CalcOverrides,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn optimize_priority(
+    opts: &OptimizePriorityOpts,
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
+    let objective = parse_objective(opts.objective.as_deref())?;
+
+    let slots = if opts.slots.is_empty() {
+        default_priority_slots(&session)
+    } else {
+        opts.slots
+            .iter()
+            .map(|s| canonical_planner_slot(s))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+
+    let plan_req = PlanRequest::TradePriority {
+        results: None,
+        request: Some(calc_req),
+        slots,
+        objective: Some(objective),
+        objective_preset: None,
+        damage_stat: None,
+        max_evaluations_per_slot: opts.max_evaluations_per_slot,
+        catalog: None,
+    };
+    let resp = run_plan(&rt, &plan_req)?;
+    if format.is_json() {
+        return format.format_json(&resp);
+    }
+    let PlanResponse::TradePriority {
+        positions,
+        analyses,
+    } = resp
+    else {
+        return Err(CliFailure::internal("unexpected plan response kind"));
+    };
+    let positions = apply_limit(positions, opts.limit);
+
+    let describe_slot = |slot: &str| -> String {
+        let Some(analysis) = analyses.get(slot) else {
+            return String::new();
+        };
+        if let Some(weights) = &analysis.weights
+            && let Some(top) = weights.weighted.first()
+        {
+            return top.weighted.template.line.clone();
+        }
+        if let Some(gems) = &analysis.gems
+            && let Some(top) = gems.first()
+        {
+            return format!("{} Lv{}/Q{}%", top.gem.name, top.level, top.quality);
+        }
+        String::new()
+    };
+
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv = CsvBuilder::new(&["rank", "slot", "gain_pct", "top_affix", "note"]);
+            for (i, pos) in positions.iter().enumerate() {
+                let top_affix = describe_slot(&pos.slot);
+                let mut note_parts = Vec::new();
+                if let Some(dp) = pos.dps_percent {
+                    note_parts.push(format!("dps={}", fmt_pct(dp)));
+                }
+                if let Some(ep) = pos.ehp_percent {
+                    note_parts.push(format!("ehp={}", fmt_pct(ep)));
+                }
+                if pos.limited {
+                    note_parts.push("limited".to_string());
+                }
+                let note = note_parts.join(" ");
+                csv.row([
+                    &(i + 1).to_string(),
+                    pos.slot.as_str(),
+                    &fmt_num(pos.gain_percent.unwrap_or(0.0)),
+                    top_affix.as_str(),
+                    note.as_str(),
+                ]);
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            for (i, pos) in positions.iter().enumerate() {
+                let top_affix = describe_slot(&pos.slot);
+                let _ = writeln!(
+                    s,
+                    "  #{:<2} {:<12} gain={} dps={} ehp={} | {}",
+                    i + 1,
+                    pos.slot,
+                    fmt_pct(pos.gain_percent.unwrap_or(0.0)),
+                    pos.dps_percent.map(fmt_pct).unwrap_or_else(|| "-".into()),
+                    pos.ehp_percent.map(fmt_pct).unwrap_or_else(|| "-".into()),
+                    top_affix,
+                );
+            }
+            Ok(s)
+        }
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
     }
 }

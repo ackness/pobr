@@ -37,6 +37,21 @@ pobr item normalize ring.txt
 
 `classify` defaults to CSV `line,kind,sources,affix,tier,text`.
 
+## Fit check, base crafting, and lossless line editing (`fit`, `craft-base`, `edit-lines`)
+
+```sh
+pobr item fit ring.txt -b hero.pobr.json
+pobr item fit ring.txt -b hero.pobr.json --slots ring1,ring2
+pobr item craft-base "Iron Ring" --rarity RARE --ilvl 82
+pobr item edit-lines ring1 -b hero.pobr.json
+pobr item edit-lines ring1 --set "4=+70 to maximum Life" --add "+30% to Cold Resistance" -b hero.pobr.json --dry-run
+pobr item edit-lines ring.txt --delete 5 -o edited.txt
+```
+
+- `fit`: checks valid slots, augment/weapon-pair constraints, and DPS/EHP delta (CSV `slot,fits,dps_pct,ehp_pct,reason`).
+- `craft-base`: outputs canonical PoB item draft text for a base item (`--json` returns `{kind,text}`).
+- `edit-lines`: with no edit flags, lists editable rows as CSV `index,end,kind,text`; with `--set`/`--delete`/`--add`/`--edits-json`, preserves `{tags}` and formatting, and saves `.pobr.json` atomically when targeting a build slot.
+
 ## Augments, runes, uniques, and offline trade import
 
 ```sh

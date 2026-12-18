@@ -116,10 +116,12 @@ jobs:
         if: matrix.musl
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools
+          sudo apt-get install -y --no-install-recommends musl-tools musl-dev
       - name: Build pobr release binary
         env:
           TARGET: ${{ matrix.target }}
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
         run: cargo build --locked --release -p pobr-cli --bin pobr --target "$TARGET"
       - name: Download CLI game data for smoke test
         if: matrix.smoke

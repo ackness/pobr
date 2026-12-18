@@ -63,10 +63,58 @@ fn default_passive_points() -> usize {
     3
 }
 
-/// Unified planner request dispatched by `kind`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PlanRequest {
+/// Defines [`PlanRequest`] alongside an externally-tagged mirror for JSON deserialization.
+///
+/// Serde's `#[serde(tag = "kind")]` buffers through `serde::__private::de::Content`, which
+/// cannot deserialize integer-keyed maps (`BTreeMap<u32, _>` in `CalculateBuildRequest` /
+/// `JewelInput`, or `BTreeMap<usize, _>` in `EditItemLines.edits`) from JSON string keys.
+/// Extracting `"kind"` and delegating to an externally-tagged enum via `serde_json::Value`
+/// avoids buffering while keeping the exact same wire format and public enum shape.
+macro_rules! define_plan_request {
+    (
+        $(#[$meta:meta])*
+        pub enum $Name:ident {
+            $(
+                $Variant:ident $( { $( $(#[$fmeta:meta])* $field:ident : $fty:ty ),* $(,)? } )? $( ( $tty:ty ) )?
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        pub enum $Name {
+            $(
+                $Variant $( { $( $field : $fty ),* } )? $( ( $tty ) )?,
+            )*
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum PlanRequestWire {
+            $(
+                $Variant $( { $( $(#[$fmeta])* $field : $fty ),* } )? $( ( $tty ) )?,
+            )*
+        }
+
+        impl From<PlanRequestWire> for $Name {
+            fn from(wire: PlanRequestWire) -> Self {
+                define_plan_request!(@from wire, $Name, [] ; $( $Variant $( { $( $field ),* } )? $( ( $tty ) )?, )*)
+            }
+        }
+    };
+    (@from $wire:expr, $To:ident, [ $( $arms:tt )* ] ; ) => {
+        match $wire { $( $arms )* }
+    };
+    (@from $wire:expr, $To:ident, [ $( $arms:tt )* ] ; $Variant:ident { $( $field:ident ),* }, $( $rest:tt )*) => {
+        define_plan_request!(@from $wire, $To, [ $( $arms )* PlanRequestWire::$Variant { $( $field ),* } => $To::$Variant { $( $field ),* }, ] ; $( $rest )*)
+    };
+    (@from $wire:expr, $To:ident, [ $( $arms:tt )* ] ; $Variant:ident ( $tty:ty ), $( $rest:tt )*) => {
+        define_plan_request!(@from $wire, $To, [ $( $arms )* PlanRequestWire::$Variant(v) => $To::$Variant(v), ] ; $( $rest )*)
+    };
+}
+
+define_plan_request! {
+    /// Unified planner request dispatched by `kind`.
+    #[derive(Debug, Clone)]
+    pub enum PlanRequest {
     OptimizeSupports {
         request: CalculateBuildRequest,
         #[serde(default)]
@@ -258,6 +306,28 @@ pub enum PlanRequest {
         added: Vec<String>,
     },
     ResolveConfig(Box<ResolveConfigRequest>),
+}
+}
+
+impl<'de> Deserialize<'de> for PlanRequest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut obj = serde_json::Map::<String, Value>::deserialize(deserializer)?;
+        let kind = obj
+            .remove("kind")
+            .ok_or_else(|| serde::de::Error::missing_field("kind"))?;
+        let kind_str = kind
+            .as_str()
+            .ok_or_else(|| serde::de::Error::custom("`kind` must be a string"))?
+            .to_owned();
+        let mut wrapped = serde_json::Map::with_capacity(1);
+        wrapped.insert(kind_str, Value::Object(obj));
+        serde_json::from_value::<PlanRequestWire>(Value::Object(wrapped))
+            .map(PlanRequest::from)
+            .map_err(serde::de::Error::custom)
+    }
 }
 
 /// Unified planner response tagged by matching `kind`.
@@ -1265,4 +1335,113 @@ where
     let game = get_game()?;
     let response = plan_with_game(&data, game.as_deref(), &req, localize)?;
     serde_json::to_string(&response).map_err(|e| ApiError::from(format!("serialize: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn plan_request_deserializes_integer_keyed_maps_over_json() {
+        // Hydrated CalculateBuildRequest with attribute_choices, variant_overrides,
+        // tattoo_runes, and jewel timeless_choices (all u32-keyed BTreeMaps).
+        let payload = json!({
+            "kind": "optimize_supports",
+            "request": {
+                "character": { "class_name": "Sorceress", "level": 90 },
+                "allocated_nodes": [1433, 2000],
+                "attribute_choices": { "1433": "int" },
+                "variant_overrides": { "2000": 3 },
+                "tattoo_runes": { "1433": "Iron Rune" },
+                "jewels": [{
+                    "socket_node": 500,
+                    "text": "Rarity: RARE\nTest\nRuby",
+                    "timeless_choices": { "501": "NotableA" }
+                }]
+            }
+        });
+        let req: PlanRequest =
+            serde_json::from_value(payload).expect("deserialize optimize_supports");
+        let PlanRequest::OptimizeSupports {
+            request,
+            include_lineage,
+            ..
+        } = req
+        else {
+            panic!("expected OptimizeSupports");
+        };
+        assert!(include_lineage, "default_true must still apply");
+        assert_eq!(
+            request
+                .attribute_choices
+                .as_ref()
+                .and_then(|m| m.get(&1433))
+                .map(String::as_str),
+            Some("int")
+        );
+        assert_eq!(
+            request
+                .variant_overrides
+                .as_ref()
+                .and_then(|m| m.get(&2000))
+                .copied(),
+            Some(3)
+        );
+        assert_eq!(
+            request
+                .tattoo_runes
+                .as_ref()
+                .and_then(|m| m.get("1433"))
+                .map(String::as_str),
+            Some("Iron Rune")
+        );
+        assert_eq!(
+            request
+                .jewels
+                .as_ref()
+                .and_then(|j| j.first())
+                .and_then(|j| j.timeless_choices.get(&501))
+                .map(String::as_str),
+            Some("NotableA")
+        );
+
+        // EditItemLines with usize-keyed `edits` map.
+        let edit_payload = json!({
+            "kind": "edit_item_lines",
+            "text": "Rarity: RARE\nLoop\nIron Ring\n--------\n+40 to maximum Life",
+            "edits": { "4": "+70 to maximum Life", "5": null },
+            "added": ["+20% to Fire Resistance"]
+        });
+        let edit_req: PlanRequest =
+            serde_json::from_value(edit_payload).expect("deserialize edit_item_lines");
+        let PlanRequest::EditItemLines { edits, added, .. } = edit_req else {
+            panic!("expected EditItemLines");
+        };
+        assert_eq!(
+            edits.get(&4),
+            Some(&Some("+70 to maximum Life".to_string()))
+        );
+        assert_eq!(edits.get(&5), Some(&None));
+        assert_eq!(added, vec!["+20% to Fire Resistance"]);
+
+        // Tuple variants (`compare_builds`, `resolve_config`) with empty/nested u32 maps.
+        let cmp_payload = json!({
+            "kind": "compare_builds",
+            "a": { "attribute_choices": { "10": "str" } },
+            "b": { "attribute_choices": { "10": "dex" } },
+            "basis": "a"
+        });
+        let cmp_req: PlanRequest =
+            serde_json::from_value(cmp_payload).expect("deserialize compare_builds");
+        assert!(matches!(cmp_req, PlanRequest::CompareBuilds(_)));
+
+        let cfg_req: PlanRequest = serde_json::from_value(json!({ "kind": "resolve_config" }))
+            .expect("deserialize empty resolve_config");
+        assert!(matches!(cfg_req, PlanRequest::ResolveConfig(_)));
+
+        // Missing or unknown `kind` produces descriptive errors.
+        assert!(serde_json::from_value::<PlanRequest>(json!({})).is_err());
+        assert!(serde_json::from_value::<PlanRequest>(json!({ "kind": "bogus" })).is_err());
+    }
 }

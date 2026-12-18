@@ -19,8 +19,8 @@ use pobr_cli::build_edit_cmd::{
     build_set_character,
 };
 use pobr_cli::calc_cmd::{
-    self, CalcAttributionOpts, CalcBreakdownOpts, CalcMinimalOpts, CalcOverrides, CalcRunOpts,
-    CalcSkillsOpts, CalcUsageOpts,
+    self, CalcAttributionOpts, CalcBreakdownOpts, CalcCompareOpts, CalcMinimalOpts, CalcOverrides,
+    CalcRunOpts, CalcSkillsOpts, CalcUsageOpts,
 };
 use pobr_cli::catalog_cmd::{self, CatalogQuery};
 use pobr_cli::config_cmd::{self, CustomModOp, CustomModOpts, PartyOp, PartyOpts};
@@ -30,12 +30,17 @@ use pobr_cli::debug_cmd::wegame::{
 };
 use pobr_cli::error::{CliFailure, EXIT_BAD_REQUEST};
 use pobr_cli::item_cmd::{
-    self, FlaskOp, FlaskOpts, ItemEquipOpts, ReforgeRunesOpts, UniqueDraftOpts,
+    self, CraftBaseOpts, EditItemLinesOpts, FlaskOp, FlaskOpts, ItemEquipOpts, ItemFitOpts,
+    ReforgeRunesOpts, UniqueDraftOpts,
 };
 use pobr_cli::mod_i18n_cmd::{self, ModExplainOpts};
-use pobr_cli::optimize_cmd::{self, OptimizeVariantsOpts};
+use pobr_cli::optimize_cmd::{
+    self, OptimizeAffixesOpts, OptimizeEquipmentOpts, OptimizeGemsOpts, OptimizeJewelPassivesOpts,
+    OptimizePassivesOpts, OptimizePriorityOpts, OptimizeSupportsOpts, OptimizeVariantsOpts,
+};
 use pobr_cli::output::{OutputFormat, OutputFormatArg};
 use pobr_cli::skill_cmd::{self, AddGroupOpts, GemAddOpts, GemEditOpts, SkillCompatibleOpts};
+use pobr_cli::trade_cmd::{self, TradeScoreOpts, TradeUrlOpts, TradeWeightsOpts};
 use pobr_cli::tree_cmd::{self, TreeEditOpts, TreeJewelOp, TreeJewelOpts, TreePowerOpts};
 use pobr_cli::{CalculateBuildRequest, CalculateRequest, ParseItemRequest, skills};
 use pobr_data::monster::EnemyTier;
@@ -175,8 +180,10 @@ enum Command {
     Skill(SkillArgs),
     /// Inspect and edit configuration inputs, custom modifier blocks, and party members.
     Config(ConfigArgs),
-    /// Evaluate and rank hypothetical build variants (items, nodes, gems, mods).
+    /// Plan upgrades for supports, passives, jewels, equipment, gems, affixes, slots, and variants.
     Optimize(OptimizeArgs),
+    /// Offline trade weights, item scoring, and PoE2 trade search URL generation (zero network).
+    Trade(TradeArgs),
     /// Search and inspect read-only game data catalogs (CSV by default).
     Catalog(CatalogArgs),
     /// Parse or dissect individual modifier lines.
@@ -635,6 +642,22 @@ enum CalcCommand {
         #[command(flatten)]
         overrides: CalcOverrideArgs,
     },
+    /// Compare two builds side-by-side: stat deltas (CSV by default) and structural diffs.
+    Compare {
+        /// Baseline build A (`.pobr.json`, workspace, share code, or `-`).
+        build_a: String,
+        /// Candidate build B (`.pobr.json`, workspace, share code, or `-`).
+        build_b: String,
+        /// Configuration comparison basis: `own` (each build's config) or `a` (share build A's config).
+        #[arg(long, default_value = "own", value_name = "BASIS")]
+        basis: String,
+        /// Include unchanged stats in CSV/text output (default shows changed stats only).
+        #[arg(long)]
+        all_stats: bool,
+        /// Skip structural item/weapon/skill/config/tree diffs.
+        #[arg(long)]
+        no_structural: bool,
+    },
     /// Minimal direct scalar calculation without a full build.
     Minimal {
         /// Optional JSON input string, file path, or `-` for stdin.
@@ -911,6 +934,59 @@ enum ItemCommand {
         #[arg(long, value_name = "JSON")]
         inline: Option<String>,
     },
+    /// Check valid slots, augment/weapon-pair limits, and DPS/EHP deltas for a candidate item (CSV).
+    Fit {
+        /// Candidate item file path or `-` for stdin.
+        file_or_dash: Option<String>,
+        /// Inline raw item text.
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+        /// Restrict candidate slots (comma-separated; defaults to all build slots).
+        #[arg(long, value_delimiter = ',', value_name = "SLOTS")]
+        slots: Vec<String>,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Generate canonical seed PoB item text for a base item type.
+    CraftBase {
+        /// Base item name (e.g. `"Iron Ring"`, `"Gemini Bow"`).
+        base_type: String,
+        /// Rarity: `NORMAL`, `MAGIC`, or `RARE`.
+        #[arg(long, default_value = "RARE")]
+        rarity: String,
+        /// Item level (1..=100).
+        #[arg(long, default_value_t = 82)]
+        ilvl: i32,
+        /// Item quality (0..=20).
+        #[arg(long, default_value_t = 0)]
+        quality: i32,
+    },
+    /// Inspect or losslessly edit item lines while preserving `{tags}` and EOLs (saves atomically for build slots).
+    EditLines {
+        /// Equipped slot name (with `-b <BUILD>`), item file path, or `-` for stdin.
+        slot_or_file: Option<String>,
+        /// Inline item text instead of slot/file.
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+        /// Replace row at 0-based `<INDEX>` with `<TEXT>` (`INDEX=TEXT`). Repeatable.
+        #[arg(long = "set", value_name = "INDEX=TEXT")]
+        sets: Vec<String>,
+        /// Delete row at 0-based `<INDEX>`. Repeatable.
+        #[arg(long = "delete", value_name = "INDEX")]
+        deletes: Vec<usize>,
+        /// Append a modifier line at the end of the item. Repeatable.
+        #[arg(long = "add", value_name = "LINE")]
+        adds: Vec<String>,
+        /// JSON object `{"edits":{"5":"+70 to maximum Life","6":null},"added":[...]}`.
+        #[arg(long, value_name = "JSON")]
+        edits_json: Option<String>,
+        /// Write updated `.pobr.json` or item text atomically to this path.
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        /// Preview edits without writing to disk.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -1143,7 +1219,7 @@ struct ConfigArgs {
 
 #[derive(Debug, Subcommand)]
 enum ConfigCommand {
-    /// List configuration options and current build values (CSV `key,value,default,label,section`).
+    /// List configuration options and current build values (CSV `key,value,default,label,section,applicable`).
     List {
         source: Option<String>,
         #[arg(long, value_name = "QUERY")]
@@ -1154,6 +1230,9 @@ enum ConfigCommand {
         /// Show only keys explicitly set on the build.
         #[arg(long)]
         only_set: bool,
+        /// Show only options applicable/visible for the target build (uses `resolve_config`).
+        #[arg(long)]
+        relevant: bool,
     },
     /// Get one config key's value and metadata.
     Get { key: String, source: Option<String> },
@@ -1287,6 +1366,283 @@ enum OptimizeCommand {
         /// Max ranked rows (0 = unlimited).
         #[arg(long, default_value_t = 0)]
         limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Optimize support gem combinations (or `--compare` specific supports) for a skill group (CSV).
+    Supports {
+        source: Option<String>,
+        /// Target socket group (0-based index or skill name/id; defaults to main group).
+        #[arg(long, value_name = "GROUP")]
+        group: Option<String>,
+        /// Maximum support gems in group (default 5).
+        #[arg(long)]
+        capacity: Option<usize>,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max ranked rows (default 15; `0` = unlimited).
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+        /// Exclude support gem names or `skill_id`s (comma-separated or repeatable).
+        #[arg(long, value_delimiter = ',', value_name = "GEMS")]
+        exclude: Vec<String>,
+        /// Exclude lineage support gems from beam search.
+        #[arg(long)]
+        no_lineage: bool,
+        /// Compare specific candidate support gems instead of full beam search (comma-separated).
+        #[arg(long, value_delimiter = ',', value_name = "GEMS")]
+        compare: Vec<String>,
+        /// Damage stat ID for `--compare` (defaults to `TotalDPS`).
+        #[arg(long, value_name = "STAT_ID")]
+        damage_stat: Option<String>,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Plan connected passive tree allocations or reallocations within a point budget (CSV).
+    Passives {
+        source: Option<String>,
+        /// Point budget (1..=8, default 3).
+        #[arg(long, default_value_t = 3)]
+        points: usize,
+        /// Refund and reallocate existing branches instead of spending fresh points.
+        #[arg(long)]
+        refund: bool,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max ranked rows (default 15; `0` = unlimited).
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Plan joint jewel socket + passive tree upgrades from candidate jewels (CSV).
+    JewelPassives {
+        source: Option<String>,
+        /// Candidate jewels file (JSON or raw text) or `-` for stdin.
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        /// Inline candidate jewel text or JSON. Repeatable.
+        #[arg(long = "inline", value_name = "TEXT")]
+        inline: Vec<String>,
+        /// Default jewel socket passive node ID when raw jewel text is provided.
+        #[arg(long, value_name = "NODE_ID")]
+        socket: Option<u32>,
+        /// Passive point budget (1..=8, default 3).
+        #[arg(long, default_value_t = 3)]
+        points: usize,
+        /// Refund and reallocate existing branches instead of spending fresh points.
+        #[arg(long)]
+        refund: bool,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max ranked rows (default 15; `0` = unlimited).
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Plan optimal multi-slot equipment upgrades from candidate items (CSV).
+    Equipment {
+        source: Option<String>,
+        /// Candidate items file (JSON or raw text) or `-` for stdin.
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        /// Inline candidate item text or JSON. Repeatable.
+        #[arg(long = "inline", value_name = "TEXT")]
+        inline: Vec<String>,
+        /// Default target slot when passing raw item text candidates.
+        #[arg(long, value_name = "SLOT")]
+        slot: Option<String>,
+        /// Maximum simultaneous slot replacements.
+        #[arg(long)]
+        max_replacements: Option<usize>,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max ranked rows (default 15; `0` = unlimited).
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Plan gem level, quality, and support replacement upgrades for a skill group (CSV).
+    Gems {
+        source: Option<String>,
+        /// Target socket group (0-based index or skill name/id; defaults to main group).
+        #[arg(long, value_name = "GROUP")]
+        group: Option<String>,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max ranked rows (default 15; `0` = unlimited).
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Search optimal multi-affix combinations for one equipment slot (CSV).
+    Affixes {
+        source: Option<String>,
+        /// Equipment/jewel/utility slot (e.g. `ring1`, `weapon1`, `Jewel@12345`).
+        #[arg(long, value_name = "SLOT")]
+        slot: String,
+        /// Optional trade item category override.
+        #[arg(long, value_name = "CATEGORY")]
+        category: Option<String>,
+        /// Optional item level override.
+        #[arg(long, value_name = "ILVL")]
+        item_level: Option<u32>,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max variant evaluations.
+        #[arg(long)]
+        max_evaluations: Option<usize>,
+        /// Beam width for affix combinations.
+        #[arg(long)]
+        beam_width: Option<usize>,
+        /// Skip beam combination search (evaluate single affixes only).
+        #[arg(long)]
+        no_combinations: bool,
+        /// Max ranked rows (default 15; `0` = unlimited).
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Rank equipment slots and gems by marginal upgrade priority (CSV).
+    Priority {
+        source: Option<String>,
+        /// Comma-separated slots to evaluate (defaults to equipped doll slots + `gems`).
+        #[arg(long, value_delimiter = ',', value_name = "SLOTS")]
+        slots: Vec<String>,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max variant evaluations per slot (default 256).
+        #[arg(long)]
+        max_evaluations_per_slot: Option<usize>,
+        /// Max ranked rows (default 15; `0` = unlimited).
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr trade` (100% pure offline)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct TradeArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: TradeCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum TradeCommand {
+    /// Offline: compute marginal affix trade weights for one equipment slot (CSV).
+    Weights {
+        source: Option<String>,
+        /// Target equipment/jewel/utility slot (e.g. `ring1`, `weapon1`, `helmet`).
+        #[arg(long, value_name = "SLOT")]
+        slot: String,
+        /// Optional trade item category override.
+        #[arg(long, value_name = "CATEGORY")]
+        category: Option<String>,
+        /// Optional item level override.
+        #[arg(long, value_name = "ILVL")]
+        item_level: Option<u32>,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max variant evaluations.
+        #[arg(long)]
+        max_evaluations: Option<usize>,
+        /// Max ranked rows (default 25; `0` = unlimited).
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Offline: score pasted/piped candidate items against slot trade weights (CSV).
+    Score {
+        /// File path or `-` for stdin holding raw item text(s) or JSON item texts.
+        items_file_or_dash: String,
+        /// Target slot (required when computing weights from `-b <BUILD>`).
+        #[arg(long, value_name = "SLOT")]
+        slot: Option<String>,
+        /// Optional precomputed weights JSON file (from `pobr trade weights --json`).
+        #[arg(long, value_name = "PATH")]
+        weights: Option<String>,
+        /// Optional trade item category override.
+        #[arg(long, value_name = "CATEGORY")]
+        category: Option<String>,
+        /// Optional item level override.
+        #[arg(long, value_name = "ILVL")]
+        item_level: Option<u32>,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max ranked rows (default 25; `0` = unlimited).
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Offline: generate a PoE2 trade search URL (and query JSON with `--json`) for a slot or gem.
+    Url {
+        /// Target equipment/jewel/utility slot (conflicts with `--gem`).
+        #[arg(long, value_name = "SLOT", conflicts_with = "gem")]
+        slot: Option<String>,
+        /// Generate a gem trade search URL for `<NAME>` (conflicts with `--slot`).
+        #[arg(long, value_name = "NAME", conflicts_with = "slot")]
+        gem: Option<String>,
+        /// Minimum gem level for `--gem` (default 20).
+        #[arg(long, default_value_t = 20)]
+        level: u32,
+        /// Minimum gem quality for `--gem` (default 20).
+        #[arg(long, default_value_t = 20)]
+        quality: u32,
+        /// Trade site realm: `intl` (pathofexile.com) or `cn` (poe.game.qq.com).
+        #[arg(long, default_value = "intl", value_name = "REALM")]
+        realm: String,
+        /// League name override (defaults to active league for `--realm`).
+        #[arg(long, value_name = "LEAGUE")]
+        league: Option<String>,
+        /// Optional precomputed weights JSON file (from `pobr trade weights --json`).
+        #[arg(long, value_name = "PATH")]
+        weights: Option<String>,
+        /// Optional trade item category override.
+        #[arg(long, value_name = "CATEGORY")]
+        category: Option<String>,
+        /// Optional item level override.
+        #[arg(long, value_name = "ILVL")]
+        item_level: Option<u32>,
+        /// Minimum weighted sum threshold.
+        #[arg(long)]
+        min_weight: Option<f64>,
+        /// Maximum required character level filter.
+        #[arg(long)]
+        max_level: Option<u32>,
+        /// Maximum buyout price filter.
+        #[arg(long)]
+        max_price: Option<f64>,
+        /// Buyout currency (e.g. `exalted`, `divine`).
+        #[arg(long)]
+        currency: Option<String>,
+        /// Include unique items in equipment search results.
+        #[arg(long)]
+        include_unique: bool,
+        /// Objective preset (`dps`, `balanced`, `dpsPerMana`, `life`, `ehp`), stat ID, or JSON.
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
         #[command(flatten)]
         overrides: CalcOverrideArgs,
     },
@@ -1644,6 +2000,7 @@ fn is_structured_subcommand(name: &str) -> bool {
             | "skill"
             | "config"
             | "optimize"
+            | "trade"
             | "catalog"
             | "mod"
             | "i18n"
@@ -2292,6 +2649,24 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                         fmt,
                     )
                 }
+                CalcCommand::Compare {
+                    build_a,
+                    build_b,
+                    basis,
+                    all_stats,
+                    no_structural,
+                } => calc_cmd::calc_compare(
+                    &CalcCompareOpts {
+                        build_a,
+                        build_b,
+                        basis,
+                        all_stats,
+                        include_structural: !no_structural,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                ),
                 CalcCommand::Minimal {
                     input,
                     base_life,
@@ -2766,6 +3141,71 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                     lang,
                     fmt,
                 ),
+                ItemCommand::Fit {
+                    file_or_dash,
+                    inline,
+                    slots,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    item_cmd::item_fit(
+                        &ItemFitOpts {
+                            build_source,
+                            file_or_dash,
+                            inline_text: inline,
+                            slots,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                ItemCommand::CraftBase {
+                    base_type,
+                    rarity,
+                    ilvl,
+                    quality,
+                } => item_cmd::item_craft_base(
+                    &CraftBaseOpts {
+                        base_type,
+                        rarity,
+                        item_level: ilvl,
+                        quality,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                ),
+                ItemCommand::EditLines {
+                    slot_or_file,
+                    inline,
+                    sets,
+                    deletes,
+                    adds,
+                    edits_json,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.optional_build_target(None);
+                    item_cmd::item_edit_lines(
+                        &EditItemLinesOpts {
+                            slot_or_file,
+                            inline_text: inline,
+                            build_source,
+                            sets,
+                            deletes,
+                            adds,
+                            edits_json,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
             }
         }
         // -------------------------------------------------------------------
@@ -2973,14 +3413,19 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                     search,
                     limit,
                     only_set,
+                    relevant,
                 } => {
                     let build_source = globals.optional_build_target(source);
                     config_cmd::config_list(
-                        build_source.as_deref(),
-                        search.as_deref(),
-                        limit,
-                        only_set,
-                        &globals.resolve,
+                        &config_cmd::ConfigListOpts {
+                            build_source,
+                            search,
+                            limit,
+                            only_set,
+                            relevant,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
                         fmt,
                     )
                 }
@@ -3142,6 +3587,298 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                             nodes,
                             sort_by: sort,
                             limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                OptimizeCommand::Supports {
+                    source,
+                    group,
+                    capacity,
+                    objective,
+                    limit,
+                    exclude,
+                    no_lineage,
+                    compare,
+                    damage_stat,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    optimize_cmd::optimize_supports(
+                        &OptimizeSupportsOpts {
+                            build_source,
+                            group,
+                            capacity,
+                            objective,
+                            limit,
+                            exclude,
+                            include_lineage: !no_lineage,
+                            compare,
+                            damage_stat,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                OptimizeCommand::Passives {
+                    source,
+                    points,
+                    refund,
+                    objective,
+                    limit,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    optimize_cmd::optimize_passives(
+                        &OptimizePassivesOpts {
+                            build_source,
+                            points,
+                            refund,
+                            objective,
+                            limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                OptimizeCommand::JewelPassives {
+                    source,
+                    file,
+                    inline,
+                    socket,
+                    points,
+                    refund,
+                    objective,
+                    limit,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    optimize_cmd::optimize_jewel_passives(
+                        &OptimizeJewelPassivesOpts {
+                            build_source,
+                            candidates_file: file,
+                            inline_candidates: inline,
+                            socket,
+                            points,
+                            refund,
+                            objective,
+                            limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                OptimizeCommand::Equipment {
+                    source,
+                    file,
+                    inline,
+                    slot,
+                    max_replacements,
+                    objective,
+                    limit,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    optimize_cmd::optimize_equipment(
+                        &OptimizeEquipmentOpts {
+                            build_source,
+                            candidates_file: file,
+                            inline_candidates: inline,
+                            default_slot: slot,
+                            max_replacements,
+                            objective,
+                            limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                OptimizeCommand::Gems {
+                    source,
+                    group,
+                    objective,
+                    limit,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    optimize_cmd::optimize_gems(
+                        &OptimizeGemsOpts {
+                            build_source,
+                            group,
+                            objective,
+                            limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                OptimizeCommand::Affixes {
+                    source,
+                    slot,
+                    category,
+                    item_level,
+                    objective,
+                    max_evaluations,
+                    beam_width,
+                    no_combinations,
+                    limit,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    optimize_cmd::optimize_affixes(
+                        &OptimizeAffixesOpts {
+                            build_source,
+                            slot,
+                            category,
+                            item_level,
+                            objective,
+                            max_evaluations,
+                            beam_width,
+                            combinations: !no_combinations,
+                            limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                OptimizeCommand::Priority {
+                    source,
+                    slots,
+                    objective,
+                    max_evaluations_per_slot,
+                    limit,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    optimize_cmd::optimize_priority(
+                        &OptimizePriorityOpts {
+                            build_source,
+                            slots,
+                            objective,
+                            max_evaluations_per_slot,
+                            limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr trade` (100% pure offline)
+        // -------------------------------------------------------------------
+        Command::Trade(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                TradeCommand::Weights {
+                    source,
+                    slot,
+                    category,
+                    item_level,
+                    objective,
+                    max_evaluations,
+                    limit,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    trade_cmd::trade_weights(
+                        &TradeWeightsOpts {
+                            build_source,
+                            slot,
+                            category,
+                            item_level,
+                            objective,
+                            max_evaluations,
+                            limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                TradeCommand::Score {
+                    items_file_or_dash,
+                    slot,
+                    weights,
+                    category,
+                    item_level,
+                    objective,
+                    limit,
+                    overrides,
+                } => {
+                    let build_source = globals.optional_build_target(None);
+                    trade_cmd::trade_score(
+                        &TradeScoreOpts {
+                            build_source,
+                            slot,
+                            items_file_or_dash,
+                            weights_file: weights,
+                            category,
+                            item_level,
+                            objective,
+                            limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                TradeCommand::Url {
+                    slot,
+                    gem,
+                    level,
+                    quality,
+                    realm,
+                    league,
+                    weights,
+                    category,
+                    item_level,
+                    min_weight,
+                    max_level,
+                    max_price,
+                    currency,
+                    include_unique,
+                    objective,
+                    overrides,
+                } => {
+                    let build_source = globals.optional_build_target(None);
+                    trade_cmd::trade_url(
+                        &TradeUrlOpts {
+                            build_source,
+                            slot,
+                            gem,
+                            gem_level: level,
+                            gem_quality: quality,
+                            realm,
+                            league,
+                            weights_file: weights,
+                            category,
+                            item_level,
+                            min_weight,
+                            max_level,
+                            max_price,
+                            currency,
+                            include_unique,
+                            objective,
                             overrides: overrides.into_overrides(false),
                             resolve_opts: globals.resolve,
                             lang: globals.lang,
@@ -3777,6 +4514,160 @@ mod tests {
                 "--mod",
                 "+50 to maximum Life",
             ],
+            vec![
+                "pobr",
+                "optimize",
+                "supports",
+                "-b",
+                "a.pobr.json",
+                "--objective",
+                "dps",
+                "--limit",
+                "10",
+            ],
+            vec![
+                "pobr",
+                "optimize",
+                "supports",
+                "-b",
+                "a.pobr.json",
+                "--compare",
+                "Admixture",
+            ],
+            vec![
+                "pobr",
+                "optimize",
+                "passives",
+                "-b",
+                "a.pobr.json",
+                "--points",
+                "3",
+                "--refund",
+            ],
+            vec![
+                "pobr",
+                "optimize",
+                "jewel-passives",
+                "-b",
+                "a.pobr.json",
+                "--file",
+                "jewels.json",
+                "--points",
+                "3",
+            ],
+            vec![
+                "pobr",
+                "optimize",
+                "equipment",
+                "-b",
+                "a.pobr.json",
+                "--file",
+                "items.json",
+                "--limit",
+                "10",
+            ],
+            vec![
+                "pobr",
+                "optimize",
+                "gems",
+                "-b",
+                "a.pobr.json",
+                "--objective",
+                "dps",
+            ],
+            vec![
+                "pobr",
+                "optimize",
+                "affixes",
+                "-b",
+                "a.pobr.json",
+                "--slot",
+                "ring1",
+            ],
+            vec![
+                "pobr",
+                "optimize",
+                "priority",
+                "-b",
+                "a.pobr.json",
+                "--objective",
+                "balanced",
+            ],
+            vec![
+                "pobr",
+                "trade",
+                "weights",
+                "-b",
+                "a.pobr.json",
+                "--slot",
+                "ring1",
+            ],
+            vec![
+                "pobr",
+                "trade",
+                "score",
+                "-b",
+                "a.pobr.json",
+                "--slot",
+                "ring1",
+                "items.txt",
+            ],
+            vec![
+                "pobr",
+                "trade",
+                "url",
+                "-b",
+                "a.pobr.json",
+                "--slot",
+                "ring1",
+                "--realm",
+                "intl",
+            ],
+            vec![
+                "pobr",
+                "trade",
+                "url",
+                "--gem",
+                "Ice Shot",
+                "--level",
+                "20",
+                "--quality",
+                "20",
+                "--realm",
+                "cn",
+            ],
+            vec!["pobr", "item", "fit", "ring.txt", "-b", "a.pobr.json"],
+            vec![
+                "pobr",
+                "item",
+                "craft-base",
+                "Iron Ring",
+                "--rarity",
+                "RARE",
+                "--ilvl",
+                "82",
+            ],
+            vec![
+                "pobr",
+                "item",
+                "edit-lines",
+                "ring1",
+                "-b",
+                "a.pobr.json",
+                "--set",
+                "5=+80 to maximum Life",
+                "--dry-run",
+            ],
+            vec![
+                "pobr",
+                "calc",
+                "compare",
+                "a.pobr.json",
+                "b.pobr.json",
+                "--basis",
+                "a",
+            ],
+            vec!["pobr", "config", "list", "-b", "a.pobr.json", "--relevant"],
             vec![
                 "pobr", "catalog", "gems", "--search", "Ice", "--limit", "10",
             ],
