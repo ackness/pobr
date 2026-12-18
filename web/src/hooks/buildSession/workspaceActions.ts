@@ -4,7 +4,7 @@
  * item/skill-set library. Stage restores start a fresh undo history.
  */
 
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import type { BuildJson } from '../../api/types';
 import { getBackend } from '../../api/backend';
 import { decodeSavedBuild, formatBuildImportError, isUnsupportedTreeVersion, requireCurrentTree, resolveBuildInput } from '../../api/import';
@@ -24,6 +24,7 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
   const { reset: resetHistory } = core.history;
   const { workspaceRef, notesRef, draftsRef, setEditorDrafts, setNotesState, setImportSource,
     persistWorkspace, persistLibrary, libraryRef } = persistence;
+  const importSeqRef = useRef(0);
 
   /** Collect imported items by text and observed weapon-hand role; skill sets by name. */
   const mergeImportedIntoLibrary = useCallback((decoded: BuildJson, workspace: BuildWorkspace | null) => {
@@ -86,11 +87,15 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
 
   const importCode = useCallback(
     async (code: string, options: ImportOptions = { destination: 'newBuild' }) => {
+      const seq = ++importSeqRef.current;
+      const startState = stateRef.current;
+      const isStale = () => seq !== importSeqRef.current || stateRef.current !== startState;
       setPendingOperations(count => count + 1);
       setOperationError(null);
       try {
         const backend = await getBackend();
         code = await resolveBuildInput(code);
+        if (isStale()) return false;
         // JSON includes China-server .build files and WeGame share bundles.
         const isBuildFile = code.trimStart().startsWith('{');
         const decoded = isBuildFile
@@ -98,6 +103,7 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
           : await backend.decodeBuild(code);
         requireCurrentTree(decoded.tree.tree_version, backend.dataInfo?.tree_version);
         if (!isCharacterLevel(decoded.character.level)) throw new Error('build.invalidLevel');
+        if (isStale()) return false;
         const source = isBuildFile && JSON.parse(code).format === 'wegame' ? 'wegame' : null;
         // `<Notes>` may contain a PoBR annotation section: split into overview notes + per-entity annotations.
         const { overview, annotations } = splitNotes(decoded.notes ?? '');
@@ -134,13 +140,13 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
         apply(nextState, { clean: true });
         return true;
       } catch (err) {
-        (options.onError ?? setOperationError)(formatBuildImportError(err));
+        if (!isStale()) (options.onError ?? setOperationError)(formatBuildImportError(err));
         return false;
       } finally {
         setPendingOperations(count => count - 1);
       }
     },
-    [apply, mergeImportedIntoLibrary, classNames, lang, workspaceRef, notesRef, dataVersionRef,
+    [apply, mergeImportedIntoLibrary, classNames, lang, stateRef, workspaceRef, notesRef, dataVersionRef,
       defaultStarterRef, setBuild, setImportSource, setNotesState, setPendingOperations, setOperationError],
   );
 

@@ -506,9 +506,9 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
       if (zoomRebakeRef.current !== null) {
         clearTimeout(zoomRebakeRef.current);
         zoomRebakeRef.current = null;
+        if (canvasRef.current) canvasRef.current.style.transform = '';
       }
-      if (canvasRef.current) canvasRef.current.style.transform = '';
-      draw(0, 0);
+      draw(renderedPanRef.current.tx, renderedPanRef.current.ty);
     });
   }, [draw]);
 
@@ -550,7 +550,17 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
 
     // GPU scale + translate fast path for pure wheel zoom: keeps the overscan Canvas pixel-locked to SVG at 60 FPS
     // and rebakes crisp once zoom stops (100 ms) or crosses the crisp scale / overscan coverage boundary.
-    if (sameScene && baked && panBaked.tx === 0 && panBaked.ty === 0 && view.w > 0 && baked.w > 0) {
+    if (
+      sameScene
+      && baked
+      && panBaked.tx === 0
+      && panBaked.ty === 0
+      && view.w > 0
+      && view.h > 0
+      && baked.w > 0
+      && baked.h > 0
+      && Math.abs(baked.w / baked.h - view.w / view.h) < 1e-4
+    ) {
       const k = baked.w / view.w;
       if (Math.abs(k - 1) > 1e-4 && k >= GPU_ZOOM_MIN && k <= GPU_ZOOM_MAX) {
         const cw = canvasSize.width;

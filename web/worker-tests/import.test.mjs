@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { Miniflare } from 'miniflare';
+import { fetchTradeLeagues } from '../public/_worker.js';
 
 const url = 'https://www.wegame.com.cn/helper/poe2/#/share/SyntheticShareKey_123456';
 const payloads = {
@@ -128,7 +129,7 @@ for (const realm of ['intl', 'cn']) test(`Worker searches ${realm} stock with ca
   });
   t.after(() => mf.dispose());
   const send = body => mf.dispatchFetch('https://pobr.test/api/trade/search', { method: 'POST',
-    headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    headers: { 'content-type': 'application/json', origin: 'https://pobr.test' }, body: JSON.stringify(body) });
   const response = await send({ realm, league: 'Future League', category: 'armour.quiver',
     weighted: [{ id: 'explicit.stat_123', weight: 2 }], price: { max: 100, currency: 'exalted' }, maxLevel: 80 });
   const body = await response.json();
@@ -156,7 +157,7 @@ test('Worker accepts 1.0 off-hand weapon categories in trade search', async (t) 
   const categories = ['weapon.claw', 'weapon.dagger', 'weapon.onesword', 'weapon.oneaxe'];
   for (const category of categories) {
     const response = await mf.dispatchFetch('https://pobr.test/api/trade/search', { method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
       body: JSON.stringify({ realm: 'intl', league: 'Standard', category, weighted: [{ id: 'explicit.stat_1', weight: 1 }] }) });
     assert.equal(response.status, 200, category);
   }
@@ -171,6 +172,7 @@ test('Worker preserves rate-limit errors without retrying or fetching listings',
   });
   t.after(() => mf.dispose());
   const response = await mf.dispatchFetch('https://pobr.test/api/trade/search', { method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
     body: JSON.stringify({ realm: 'intl', league: 'Standard', category: 'gem', gem: { name: 'Fireball', level: 20, quality: 20 } }) });
   assert.equal(response.status, 429); assert.equal((await response.json()).retry_after, '60'); assert.equal(calls, 1);
 });
@@ -199,10 +201,12 @@ test('anonymous complexity limit uses one explicit budget fallback and filters l
     },
   });
   t.after(() => mf.dispose());
-  const response = await mf.dispatchFetch('https://pobr.test/api/trade/search', { method: 'POST', body: JSON.stringify({
-    realm: 'intl', league: 'Standard', category: 'accessory.amulet', maxLevel: 60,
-    weighted: [{ id: 'explicit.stat_123', weight: 1 }], price: { max: 50 },
-  }) });
+  const response = await mf.dispatchFetch('https://pobr.test/api/trade/search', { method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: JSON.stringify({
+      realm: 'intl', league: 'Standard', category: 'accessory.amulet', maxLevel: 60,
+      weighted: [{ id: 'explicit.stat_123', weight: 1 }], price: { max: 50 },
+    }) });
   const data = await response.json();
   assert.equal(response.status, 200, JSON.stringify(data));
   assert.equal(data.search_mode, 'budget'); assert.equal(data.listings.length, 1); assert.equal(searches, 2);
@@ -251,13 +255,15 @@ test('Worker guards non-array socketedItems, trade fetch results and malformed r
   assert.deepEqual(wegameBody.equipments, [{ baseType: 'Linen Belt' }]);
 
   const badResult = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
-    method: 'POST', body: JSON.stringify({ realm: 'intl', league: 'Standard', category: 'accessory.ring' }),
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: JSON.stringify({ realm: 'intl', league: 'Standard', category: 'accessory.ring' }),
   });
   assert.equal(badResult.status, 200);
   assert.deepEqual((await badResult.json()).listings, []);
 
   const badReqs = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
-    method: 'POST', body: JSON.stringify({ realm: 'intl', league: 'Standard', category: 'accessory.amulet', maxLevel: 60 }),
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: JSON.stringify({ realm: 'intl', league: 'Standard', category: 'accessory.amulet', maxLevel: 60 }),
   });
   assert.equal(badReqs.status, 200);
   const badReqsBody = await badReqs.json();
@@ -429,5 +435,96 @@ test('Worker accepts flexible WeGame URLs, preserves 1.0 item fields, retries 80
   });
   assert.equal(badJson.status, 424);
   assert.equal((await badJson.json()).error_code, 'invalid_response');
+});
+
+test('Worker hardens /api/trade/search origin, league names, request JSON bounds, and non-object listing items', async t => {
+  const idValid = 'e'.repeat(64);
+  const idStringItem = 'f'.repeat(64);
+  const idArrayItem = '0'.repeat(64);
+  let upstreamCalls = 0;
+  const mf = new Miniflare({
+    modules: true, cf: false, compatibilityDate: '2026-07-30',
+    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
+    outboundService: async request => {
+      upstreamCalls++;
+      if (request.method === 'POST') {
+        return Response.json({ id: 'hardened', result: [idStringItem, idArrayItem, idValid], total: 3 });
+      }
+      return Response.json({
+        result: [
+          { id: idStringItem, listing: { price: { amount: 5, currency: 'exalted' } }, item: 'not-an-object' },
+          { id: idArrayItem, listing: { price: { amount: 6, currency: 'exalted' } }, item: ['array-item'] },
+          { id: idValid, listing: { price: { amount: 7, currency: 'exalted' } }, item: { baseType: 'Amber Amulet' } },
+        ],
+      });
+    },
+  });
+  t.after(() => mf.dispose());
+
+  const validBody = JSON.stringify({ realm: 'intl', league: 'Standard', category: 'accessory.amulet' });
+
+  // Missing Origin and cross-origin requests are rejected with 403 before touching upstream.
+  const noOrigin = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: validBody,
+  });
+  assert.equal(noOrigin.status, 403);
+  const wrongOrigin = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.test' }, body: validBody,
+  });
+  assert.equal(wrongOrigin.status, 403);
+
+  // Dot-segment league names are rejected with 400.
+  for (const league of ['.', '..', ' . ', ' .. ']) {
+    const res = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+      body: JSON.stringify({ realm: 'intl', league, category: 'accessory.amulet' }),
+    });
+    assert.equal(res.status, 400, `league=${JSON.stringify(league)}`);
+  }
+
+  // Empty or malformed JSON bodies return 400 (never 424).
+  const emptyBody = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+  });
+  assert.equal(emptyBody.status, 400);
+  const malformedJson = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: '{not json',
+  });
+  assert.equal(malformedJson.status, 400);
+
+  // Oversized request JSON returns 413 (never 424).
+  const huge = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: JSON.stringify({ realm: 'intl', league: 'Standard', category: 'accessory.amulet', pad: 'x'.repeat(33_000) }),
+  });
+  assert.equal(huge.status, 413);
+  assert.equal(upstreamCalls, 0);
+
+  // Non-object entry.item values in upstream fetch results are skipped cleanly instead of failing the request.
+  const ok = await mf.dispatchFetch('https://pobr.test/api/trade/search', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://pobr.test' },
+    body: validBody,
+  });
+  assert.equal(ok.status, 200);
+  const data = await ok.json();
+  assert.equal(data.listings.length, 1);
+  assert.equal(data.listings[0].id, idValid);
+  assert.deepEqual(data.listings[0].item, { baseType: 'Amber Amulet' });
+});
+
+test('fetchTradeLeagues cancels the upstream response body on non-OK HTTP status', async () => {
+  let cancelled = false;
+  await assert.rejects(
+    () => fetchTradeLeagues('intl', async () => ({
+      ok: false,
+      status: 503,
+      body: {
+        cancel: async () => { cancelled = true; },
+      },
+    })),
+    /HTTP 503/,
+  );
+  assert.equal(cancelled, true);
 });
 

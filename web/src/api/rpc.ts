@@ -129,6 +129,7 @@ export function createRpcClient(endpoint: Endpoint): RpcClient {
     ready: () => send(READY, []).then(() => undefined),
     fail(error) {
       failed ??= error;
+      endpoint.onmessage = null;
       for (const call of waiting.values()) call.reject(failed);
       waiting.clear();
     },

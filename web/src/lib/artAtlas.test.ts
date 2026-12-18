@@ -1,11 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  SHEET_RETRY_COOLDOWN_MS,
+  getLoadedSheetImage,
+  loadArtManifest,
   parseItemVisualInfo,
+  resolveClassBackgroundFrame,
+  resolveItemArt,
   resolveItemArtFromText,
   resolveJewelSocketArt,
+  resolveMasteryEffectFrame,
   resolvePassiveIconFrame,
   resolvePassiveNodeFrame,
   resolveSkillIcon,
+  resolveUiFrame,
+  setArtManifestForTest,
+  subscribeArtSheets,
   type ArtManifest,
 } from './artAtlas';
 
@@ -101,5 +110,105 @@ describe('artAtlas resolvers', () => {
     expect(resolveSkillIcon(SAMPLE_MANIFEST, 'SupportBrutalityPlayer', { isSupport: true })?.sheet).toBe('gems-0');
     expect(resolveSkillIcon(SAMPLE_MANIFEST, 'UnknownSkill', { gemId: 'SquireCompanionPlayer' })?.sheet).toBe('gems-0');
     expect(resolveSkillIcon(SAMPLE_MANIFEST, 'MissingSkill')).toBeNull();
+  });
+
+  it('ignores Object.prototype keys in every manifest table lookup', () => {
+    for (const key of ['toString', 'constructor', 'valueOf', '__proto__']) {
+      expect(resolveItemArtFromText(SAMPLE_MANIFEST, `Rarity: UNIQUE\n${key}\n${key}`)).toBeNull();
+      expect(resolveItemArtFromText(SAMPLE_MANIFEST, `Rarity: RARE\nItem\nBase Type Id: ${key}`)).toBeNull();
+      expect(resolveItemArt(SAMPLE_MANIFEST, { uniqueName: key, id: key, baseName: key, name: key })).toBeNull();
+      expect(resolveJewelSocketArt(SAMPLE_MANIFEST, `Rarity: UNIQUE\n${key}\nBase Type Id: ${key}`)).toEqual(
+        SAMPLE_MANIFEST.tree.jewels_fallback.JewelSocketActivePrismatic ?? null,
+      );
+      expect(resolvePassiveIconFrame(SAMPLE_MANIFEST, { icon: key }, true)).toBeNull();
+      expect(resolvePassiveIconFrame(SAMPLE_MANIFEST, { icon: key }, false)).toBeNull();
+      expect(resolveUiFrame(SAMPLE_MANIFEST, key)).toBeNull();
+      expect(resolveSkillIcon(SAMPLE_MANIFEST, key, { gemId: key })).toBeNull();
+      expect(resolveSkillIcon(SAMPLE_MANIFEST, key, { isSupport: true, gemId: key })).toBeNull();
+      expect(resolveClassBackgroundFrame(SAMPLE_MANIFEST, key)).toBeNull();
+    }
+    expect(resolveMasteryEffectFrame(SAMPLE_MANIFEST, 999, true)).toBeNull();
+  });
+});
+
+describe('artAtlas loading & retry', () => {
+  afterEach(() => {
+    setArtManifestForTest(null);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('deduplicates concurrent loadArtManifest calls and clears failure so later retries succeed', async () => {
+    vi.stubGlobal('window', {});
+    let resolveFirst!: (value: Response) => void;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(SAMPLE_MANIFEST), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Two concurrent calls share one fetch; when it fails (503), both resolve to null and clear in-flight state.
+    const firstA = loadArtManifest();
+    const firstB = loadArtManifest();
+    expect(firstA).toBe(firstB);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resolveFirst(new Response('error', { status: 503 }));
+    expect(await Promise.all([firstA, firstB])).toEqual([null, null]);
+
+    // A later retry starts a new fetch, deduplicates concurrent callers, and caches the manifest.
+    let resolveSecond!: (value: Response) => void;
+    fetchMock.mockReset().mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecond = resolve; }));
+    const retryA = loadArtManifest();
+    const retryB = loadArtManifest();
+    expect(retryA).toBe(retryB);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resolveSecond(new Response(JSON.stringify(SAMPLE_MANIFEST), { status: 200 }));
+    const [loadedA, loadedB] = await Promise.all([retryA, retryB]);
+    expect(loadedA).toEqual(SAMPLE_MANIFEST);
+    expect(loadedB).toBe(loadedA);
+    expect(await loadArtManifest()).toBe(loadedA);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifies subscribers on sheet onerror, throttles immediate redraws, and retries after cooldown', () => {
+    vi.useFakeTimers();
+    const images: { src: string; decoding: string; onload: (() => void) | null; onerror: (() => void) | null }[] = [];
+    class FakeImage {
+      src = '';
+      decoding = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        images.push(this);
+      }
+    }
+    vi.stubGlobal('Image', FakeImage);
+
+    const listener = vi.fn();
+    const unsub = subscribeArtSheets(listener);
+    try {
+      expect(getLoadedSheetImage(SAMPLE_MANIFEST, 'toString')).toBeNull();
+      expect(images).toHaveLength(0);
+
+      // First request starts loading.
+      expect(getLoadedSheetImage(SAMPLE_MANIFEST, 'tree-frames')).toBeNull();
+      expect(images).toHaveLength(1);
+      expect(images[0].src).toBe(SAMPLE_MANIFEST.sheets['tree-frames'].url);
+
+      // Failure notifies subscribers, and immediate re-reads during cooldown do not storm network requests.
+      images[0].onerror?.();
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(getLoadedSheetImage(SAMPLE_MANIFEST, 'tree-frames')).toBeNull();
+      expect(images).toHaveLength(1);
+
+      // After cooldown, a subsequent call evicts the failed entry and retries cleanly.
+      vi.advanceTimersByTime(SHEET_RETRY_COOLDOWN_MS);
+      expect(getLoadedSheetImage(SAMPLE_MANIFEST, 'tree-frames')).toBeNull();
+      expect(images).toHaveLength(2);
+      images[1].onload?.();
+      expect(listener).toHaveBeenCalledTimes(2);
+      expect(getLoadedSheetImage(SAMPLE_MANIFEST, 'tree-frames')).toBe(images[1] as unknown as HTMLImageElement);
+    } finally {
+      unsub();
+    }
   });
 });
