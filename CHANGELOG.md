@@ -4,6 +4,23 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.7] - 2026-12-18
+
+Equipping Summon Squire gear is now faster and more direct across the Items and Upgrade pages, letting you copy compatible gear from your current build or weapon sets, paste copied in-game items into empty Squire slots, or jump straight into the Unique catalog and item crafter for the selected Squire slot.
+
+### Breaking changes
+
+- None.
+
+### Changed
+
+- Selecting an empty Summon Squire slot now shows direct quick actions to paste an item from the game, open the Unique catalog, or open the item crafter with Squire-valid default templates instead of opening a raw ring text editor, and the slot switcher now offers compatible items from your current build and inactive weapon sets alongside cross-hand weapon entries from the item library. (#557)
+- Previews opened from the Unique catalog or item crafter for a Squire slot now default to applying to that Squire slot instead of the player's slot. (#557)
+
+### Fixed
+
+- Include `Squire Weapon 1` and `Squire Weapon 2` when clicking Try on for a weapon in the item library, include unlocked empty Squire slots when pasting items on the Upgrade page, isolate Squire limited-augment checks from player equipment, and preserve the target slot when saving fallback unique drafts. (#557)
+
 ## [0.1.6] - 2026-12-17
 
 PoBR now supports Path of Exile 2 1.0's Summon Squire companion with six dedicated Squire equipment slots and Holyflame Link, broadens WeGame 1.0 share imports and PoE 2 1.0 modifier coverage, and adopts updated `locale/1.0.0.5.2-3` Simplified Chinese translations for patch `1.0.0.5.2`.
@@ -750,6 +767,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.7]: https://github.com/ackness/pobr/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/ackness/pobr/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/ackness/pobr/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/ackness/pobr/compare/v0.1.3...v0.1.4
