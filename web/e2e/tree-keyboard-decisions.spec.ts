@@ -80,6 +80,14 @@ async function keyboardResult(page: Page, query: string, skill: number, lang: La
   throw new Error(`Search ${query} did not expose passive #${skill}`);
 }
 
+// Allocate/Refund stay disabled until useTreeEditPreview resolves (35ms debounce + worker);
+// focusing a disabled button is a browser no-op, so await enablement before pressing Enter.
+async function focusEnabled(button: ReturnType<Page['getByRole']>) {
+  await expect(button).toBeEnabled();
+  await button.focus();
+  await expect(button).toBeFocused();
+}
+
 async function pointerNode(page: Page, skill: number) {
   // Existing E2E convention dispatches on the actual SVG node handler. Main also
   // owns real pixel-pointer evidence; this control is not an inspector click.
@@ -259,7 +267,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
           && pointerAllocated.state.allocatedNodes.includes(node.skill) && !original.state.allocatedNodes.includes(node.skill));
         for (const node of newAttributes) expect(pointerAllocated.state.attributeChoices[String(node.skill)]).toBeUndefined();
         const refund = details.getByRole('button', { name: tt('tree.refund'), exact: true });
-        await refund.focus();
+        await focusEnabled(refund);
         await refund.press('Enter');
         await expect.poll(async () => (await saved(page)).allocatedNodes.includes(target.skill)).toBe(false);
         expect(await capture(page)).toEqual(pointerRefunded);
@@ -362,7 +370,7 @@ test('keyboard selection and drafts retain real planner receipts until explicit 
   await expect.poll(async () => (await saved(page)).attributeChoices[String(attr.skill)]).toBe('dex');
   expect(base.state.allocatedNodes).not.toContain(target.skill);
   details = await keyboardResult(page, 'Spell Damage', target.skill);
-  await details.getByRole('button', { name: 'Allocate', exact: true }).focus();
+  await focusEnabled(details.getByRole('button', { name: 'Allocate', exact: true }));
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await saved(page)).allocatedNodes.includes(target.skill)).toBe(true);
   const copied = await capture(page);
@@ -466,7 +474,7 @@ test('weapon-exclusive refund equals pointer cleanup and changing active set can
     await expect.poll(async () => (await saved(pointer)).allocatedNodes.includes(target.skill)).toBe(false);
     const expected = await capture(pointer);
     const details = await keyboardResult(page, 'Spell Damage', target.skill);
-    await details.getByRole('button', { name: 'Refund', exact: true }).focus();
+    await focusEnabled(details.getByRole('button', { name: 'Refund', exact: true }));
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await saved(page)).allocatedNodes.includes(target.skill)).toBe(false);
     expect(await capture(page)).toEqual(expected);
@@ -566,11 +574,11 @@ test('adjacent unallocated Attribute draft and cancellation are read-only; expli
     await expect(allocate).toBeDisabled();
     expect(await capture(page)).toEqual(original);
     await choose(page, details.getByRole('combobox', { name: 'Attribute choice', exact: true }), 'Strength');
-    await allocate.focus();
+    await focusEnabled(allocate);
     await allocate.press('Enter');
     await expect.poll(async () => (await saved(page)).attributeChoices[String(attr.skill)]).toBe('str');
     expect(await capture(page)).toEqual(allocated);
-    await details.getByRole('button', { name: 'Refund', exact: true }).focus();
+    await focusEnabled(details.getByRole('button', { name: 'Refund', exact: true }));
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await saved(page)).allocatedNodes.includes(attr.skill)).toBe(false);
     expect(await capture(page)).toEqual(refunded);
@@ -725,7 +733,7 @@ test('keyboard socket inspection is read-only and Refund matches pointer jewel d
     expect(await capture(page)).toEqual(original);
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     expect(await capture(page)).toEqual(original);
-    await details.getByRole('button', { name: 'Refund', exact: true }).focus();
+    await focusEnabled(details.getByRole('button', { name: 'Refund', exact: true }));
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await saved(page)).jewels).toEqual([]);
     expect(await capture(page)).toEqual(expected);
