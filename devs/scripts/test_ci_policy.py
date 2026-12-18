@@ -152,6 +152,11 @@ class RustShardTests(unittest.TestCase):
             self.assertEqual(command[:3], ["cargo", "test", "--locked"])
             self.assertTrue(all(command[i] == "-p" for i in range(3, len(command), 2)))
 
+    def test_l2_output_snapshot_runs_in_ci_full_gate(self):
+        self.assertIn("pobr-parity", rust_tests.select("libraries-tools", rust_tests.packages()))
+        snapshot_test = (REPO / "tools/pobr-parity/tests/output_snapshot.rs").read_text(encoding="utf-8")
+        self.assertRegex(snapshot_test, r"#\[test\]\s+fn\s+output_snapshot_matches\s*\(")
+
 
 class ExternalDataShardTests(unittest.TestCase):
     def test_final_candidate_consumes_same_run_wasm_and_its_materialized_data(self):

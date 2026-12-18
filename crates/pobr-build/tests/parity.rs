@@ -1,7 +1,7 @@
 //! PoB2 comparison / regression test aggregate binary.
 //!
-//! Current build import, numerical invariants and native output snapshots.
-//! The separate pobr-parity crate checks the embedded reference values.
+//! Current build import and numerical invariants.
+//! The separate pobr-parity crate checks native L2 output snapshots and embedded reference values.
 //!
 //! Aggregated test binary: originally separate test files, merged into submodules
 //! (22→4) to cut the number of linked test binaries and speed up builds.
@@ -46,8 +46,6 @@ mod golden_regression;
 #[path = "parity/multi_version.rs"]
 // data acceptance entry point for the active game snapshot
 mod multi_version;
-#[path = "parity/output_snapshot.rs"]
-mod output_snapshot;
 #[path = "parity/special_oracle_differential.rs"]
 // active special_mods vs live oracle (skip-guarded)
 mod special_oracle_differential;
