@@ -153,9 +153,14 @@ async function main(port, stage, allowWegame) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { tunnel: { type: 'string' }, 'allow-wegame': { type: 'boolean' } },
+    options: {
+      tunnel: { type: 'string' },
+      'allow-wegame': { type: 'boolean' },
+      'no-wegame': { type: 'boolean' },
+    },
   });
-  main(Number(positionals[0]), values.tunnel, values['allow-wegame']).catch(error => {
+  const allowWegame = Boolean(values.tunnel) && !values['no-wegame'];
+  main(Number(positionals[0]), values.tunnel, allowWegame).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

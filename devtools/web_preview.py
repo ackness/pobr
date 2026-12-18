@@ -49,10 +49,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=4173, help="loopback port (default: 4173)")
     parser.add_argument("--tunnel", action="store_true", help="share the Web build with a public Cloudflare Quick Tunnel")
-    parser.add_argument("--allow-wegame", action="store_true", help="allow WeGame share imports through the tunnel")
+    parser.add_argument(
+        "--allow-wegame",
+        dest="allow_wegame",
+        action="store_true",
+        default=None,
+        help="allow WeGame share imports through the tunnel (default in --tunnel mode)",
+    )
+    parser.add_argument(
+        "--no-wegame",
+        dest="allow_wegame",
+        action="store_false",
+        help="disable WeGame share imports through the tunnel (static assets only)",
+    )
     args = parser.parse_args(argv)
-    if args.allow_wegame and not args.tunnel:
-        parser.error("--allow-wegame requires --tunnel")
+    if args.allow_wegame is not None and not args.tunnel:
+        parser.error("--allow-wegame and --no-wegame require --tunnel")
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     if args.tunnel and not shutil.which("cloudflared"):
@@ -76,12 +88,11 @@ def main(argv=None):
             stage = Path(tempfile.mkdtemp(prefix="pobr-web-tunnel-"))
             stage_tunnel_inputs(stage)
             command.extend(["--tunnel", str(stage)])
+            command.append("--no-wegame" if args.allow_wegame is False else "--allow-wegame")
         else:
             data = inputs.data()
             inputs.wasm()
             inputs.dist(data)
-        if args.allow_wegame:
-            command.append("--allow-wegame")
         os.execvpe(command[0], command, env)
     except (Stop, OSError, ValueError, tarfile.TarError) as exc:
         print(f"STOP {exc}", file=sys.stderr)
