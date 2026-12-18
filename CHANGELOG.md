@@ -26,6 +26,7 @@ PoBR now runs on Path of Exile 2 patch `1.0.0.5.3`, brings PoE 2 in-game item fr
 
 - Harden engine, build, and WASM correctness and boundaries across calculation numeric/reservation/warcry/crit/EHP guards, item parsing/drafting/range resolution, i18n template formatting, passive tree allocation, XML scanning/merging/export, `EditSession` Full DPS and weapon-swap parity, and WASM `skill_metrics`/`full_dps` selection cache keys. (#561)
 - Harden the Web workspace and Cloudflare Pages Worker: enforce same-origin checks, league path validation, and strict `400`/`413` body limits on `/api/trade/search`, guard global paste and loadout/import actions against async races, recover cleanly from crashed WASM workers, fix art atlas retry/fallback and tree pan/zoom bounds, and speed up passive route search with `O(V+E)` 0-1 BFS. (#561)
+- Prevent stationary pointer hover events from overriding keyboard navigation in the gem picker popover. (#564)
 - Tighten pipeline and runtime pack safety by bounding `runtime_pack` ZIP reads and handling corrupt archives, isolating bot tokens and ignoring fork PRs in `patch-sync-pr`, and preserving structured forward-mode coverage issues fail-closed in `patch:sync` receipts. (#561)
 
 ### Data
@@ -41,6 +42,7 @@ PoBR now runs on Path of Exile 2 patch `1.0.0.5.3`, brings PoE 2 in-game item fr
 ### Internal
 
 - Pin GitHub Actions to commit SHAs, hash-lock CI `setuptools` with policy checks, consolidate the L2 `output_snapshot` test suite into `tools/pobr-parity`, dispatch top-level XML build sections in a single pass, and deduplicate `PATCH_RE` across pipeline and devtools scripts. (#561)
+- Stabilize release-tier browser specs by explicitly selecting grouped display mode and game-mode separators in WeGame equipment tests and awaiting configuration catalog load readiness in config guidance tests. (#564)
 
 ## [0.1.7] - 2026-12-18
 
