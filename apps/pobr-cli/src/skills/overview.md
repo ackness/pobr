@@ -1,68 +1,64 @@
-# pobr: Path of Building 2 calculator CLI
+# pobr: Path of Building 2 CLI
 
-`pobr` calculates, inspects, and manages Path of Exile 2 builds from the
-command line using PoBR's Rust engine and verified game data.
+`pobr` calculates, inspects, edits, optimizes, and debugs Path of Exile 2 builds
+from the command line using PoBR's Rust engine and verified game data.
 
 ## Mental model
 
-- **Stateful build files vs. stateless commands.** Work on builds in
-  `.pobr.json` (`SavedSession` v1, lossless round-trip with `pobr.win`) or
-  `BuildWorkspace` JSON files via `pobr build`. Pass `-b <path>` or set
-  `POBR_BUILD=<path>`. Stateless commands (`calculate-build`, `calculate`,
-  `parse-mod`, `explain-mod`, `parse-item`, `decode-code`, `encode-code`) take
-  direct inputs and never mutate files.
+- **Stateful `.pobr.json` files (Web-compatible).** Store builds in `.pobr.json`
+  (`SavedSession` v1, lossless round-trip with `pobr.win`) or `BuildWorkspace`
+  files. Pass `-b <path>` or set `POBR_BUILD=<path>`. Every mutating command
+  writes atomically (temp file + rename) and supports `-o <path>` and `--dry-run`.
 - **CSV-first & concise output by default (`--format auto`).**
-  - Tabular/list commands (`data locales`, `build workspace list`) emit clean
-    RFC-4180 CSV (`col1,col2,...`) for low-token scanning.
-  - Summary/receipt commands (`data info`, `data verify`, `build show`) emit
-    concise `key: value` summaries; `data path` prints the bare path.
-  - Pass `--json` (or `--compact`) whenever you want full machine-readable JSON,
-    `--csv` for CSV, or `--text` for plain text. File payloads (`.pobr.json`)
-    always stay exact `SavedSession` v1 JSON.
-- **Structured errors & exit codes.** `data`/`build` commands (and any command
-  with `--json`/`--compact`) emit `{"code":"...","message":"...","slot":...}`
+  - Tabular, list, catalog, search, ranking, and debug-list commands default to
+    clean RFC-4180 CSV (`col1,col2,...`) for human and AI low-token scanning.
+  - Single-build and calc summaries default to concise `key: value` lines.
+  - Pass `--json` (or `--compact`) whenever full structured JSON is needed;
+    `--csv` forces CSV; `--text` forces plain text.
+- **100% offline core + explicit debug network.** All core commands run strictly
+  offline. Only `pobr debug wegame` makes HTTPS calls (strictly privacy-stripped,
+  zero cookies/redirects, immediate stop on HTTP 403/429). Global `--offline`
+  hard-blocks every network call with exit code `5`.
+- **Structured errors & deterministic exit codes.** All structured commands (and
+  any command with `--json`/`--compact`) emit `{"code":"...","message":"..."}`
   to stderr. Exit codes: `0` ok, `1` internal, `2` bad_request/usage,
-  `3` decode_error, `4` data_not_found/not_initialized/tree_version,
-  `5` network/upstream.
-- **Stable IDs everywhere.** Engine logic uses canonical IDs: display stats
-  (`TotalDPS`, `CombinedDPS`, `FullDPS`, `Life`, `TotalEHP`), granted-effect
-  `skill_id` (`IceShotPlayer`), equipment slots (`weapon1`, `weapon2`,
-  `helmet`, `bodyarmour`, `gloves`, `boots`, `amulet`, `ring1`, `ring2`,
-  `ring3`, `belt`, `coin1`, `coin2`), utility slots (`Flask 1..2`, `Charm 1..6`),
-  limbs (`arm1`..`leg2`), squire slots (`squire_weapon1`..`squire_boots`).
-  `--lang <code>` translates text boundaries only.
-- **Mandatory diagnostic preservation.** Never report numbers as complete
-  without checking and surfacing `unsupported_modifiers`, `item_errors`,
-  `missing_items`, `tree_version.unknown_node_count`, and `provenance`
-  (`engine_version`, `data_version`, `data_sha256`).
+  `3` decode_error, `4` data/tree error, `5` network/upstream/`--offline`.
+- **Stable IDs & diagnostics.** Engine logic uses canonical IDs (`TotalDPS`,
+  `Life`, `TotalEHP`, `weapon1`, `bodyarmour`, `IceShotPlayer`); `--lang <code>`
+  translates text boundaries only. Always inspect and surface
+  `unsupported_modifiers`, `item_errors`, `import_warnings`, and `provenance`.
 
 ## End-to-end workflow
 
 ```sh
-# 1. Verify installed game data (exits 4 if missing or corrupt)
+# 1. Verify game data (exits 4 if missing or corrupt)
 pobr data verify
 
-# 2. Import an offline build source into a .pobr.json file
+# 2. Import an offline build (or create a blank one) into .pobr.json
 pobr build import share_code.txt -o hero.pobr.json
-# Or create a blank build from scratch
-pobr build new --class Ranger --ascendancy Deadeye --level 90 -o hero.pobr.json
+pobr build new --class Ranger --ascendancy Deadeye --level 90 -o starter.pobr.json
 
-# 3. Inspect summary and update notes (atomic write; add --dry-run to preview)
-export POBR_BUILD=hero.pobr.json
-pobr build show
-pobr build notes --set "League starter; check mana sustain"
+# 3. Calculate, inspect breakdown, skill table, and line usage
+pobr calc run -b hero.pobr.json
+pobr calc breakdown -b hero.pobr.json --stat TotalDPS
+pobr calc skills -b hero.pobr.json
+pobr calc usage -b hero.pobr.json --only-issues
 
-# 4. Export raw PoB2 share code and run full calculation + diagnostics
-pobr build export --format code \
-  | pobr calculate-build --enemy-tier pinnacle --breakdown TotalDPS,Life --usage --json
+# 4. Edit gear, skills, tree, and config atomically (--dry-run previews)
+pobr item list -b hero.pobr.json
+pobr item equip ring1 ring.txt -b hero.pobr.json --dry-run
+pobr skill list -b hero.pobr.json
+pobr tree search "Lightning" --limit 10
+pobr config set -b hero.pobr.json usePowerCharges true
 
-# 5. Dissect a candidate mod and its marginal impact on a build code
-pobr build export --format code -o hero.code.txt
-pobr explain-mod "+50 to maximum Life" --build-file hero.code.txt --json
+# 5. Rank passive nodes and compare candidate variants
+pobr tree power -b hero.pobr.json --metric dps --limit 10
+pobr optimize variants -b hero.pobr.json --mod "+50 to maximum Life" --mod "20% increased Attack Speed"
 
-# 6. Inspect a raw item block or single mod line
-pobr parse-item --file ring.txt
-pobr parse-mod "25% increased Fire Damage while on Full Life"
+# 6. Debug a public WeGame PoE2 ladder build (strictly PII-stripped)
+pobr debug wegame leagues --server current --mode normal
+pobr debug wegame build list --limit 10
+pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --calc
 ```
 
 ## Global options
@@ -73,53 +69,52 @@ pobr parse-mod "25% increased Fire Damage while on Full Life"
 --lang <LOCALE>                 Input/display locale (e.g. zh-CN, en-US)
 --format <auto|csv|json|text>   Output format (default: auto)
 --csv | --json | --compact | --text   Shorthand output overrides
--b, --build <TARGET>            Build file, inline code/JSON, or '-' (env: POBR_BUILD)
+--offline                       Hard-block all network calls (exit 5)
+-b, --build <TARGET>            Build file, share code, or '-' (env: POBR_BUILD)
 --skill [TOPIC]                 Print this guide or a topic (works without data)
 ```
 
-Data discovery order: `--data-pack` / `--data-dir` (`flag`) ->
-`POBR_DATA_ROOT` (`env`) -> `<exe>/../share/pobr/data` (`portable`) ->
-`${XDG_DATA_HOME:-$HOME/.local/share}/pobr/data` (`xdg`; `%LOCALAPPDATA%\pobr\data`
-on Windows) -> dev repo `data/` if `CURRENT` exists (`repo`).
+Data discovery: `--data-pack` / `--data-dir` -> `POBR_DATA_ROOT` ->
+`<exe>/../share/pobr/data` -> `${XDG_DATA_HOME:-$HOME/.local/share}/pobr/data`
+-> dev repo `data/` (if `CURRENT` exists).
 
-## Command reference
+## Command groups
 
-- `pobr data info` — version, patch, schema, tree version, source, path, locales
-- `pobr data locales` — CSV table of source language and locale chains/templates
-- `pobr data path` — resolved data path (`--json` / `--csv` include provenance)
-- `pobr data verify` — verify `CURRENT`, manifest digests, `GameData`, `BuildData`
-- `pobr build new [--class C] [--ascendancy A] [--level N] [-o FILE] [--dry-run]`
-- `pobr build import [SOURCE] [-o FILE] [--dry-run]` — PoB code, `.pobr.json`, `.build`, WeGame JSON, or `-`
-- `pobr build export [--format code|pobr|build-file] [--name N] [--all-loadouts] [-o FILE] [--dry-run]`
-- `pobr build show [--full]` — concise summary (`--json` for JSON, `--full` for raw `.pobr.json`)
-- `pobr build notes [--set TEXT | --file PATH] [-o FILE] [--dry-run]` — get/set notes (preserves annotations)
-- `pobr build workspace <list|select|add|dup|rename|rm>` — manage workspaces (`list` defaults to CSV)
-- `pobr calculate-build [CODE] [--file F] [--enemy-level N] [--enemy-tier T] [--panel] [--full-dps] [--breakdown STATS] [--usage]`
-- `pobr calculate [--base-life N ...] [--mod TEXT]... [--mods-file F]`
-- `pobr parse-mod <TEXT>` | `pobr explain-mod <TEXT> [--build CODE | --build-file F]`
-- `pobr parse-item [--text ITEM | --file F]` | `pobr decode-code <CODE>` | `pobr encode-code [--text XML | --file F]`
+- `pobr data <info|locales|path|verify>` — data location, locales (CSV), integrity
+- `pobr build <new|import|export|show|notes|patch|set-character|loadout|workspace>`
+- `pobr calc <run|breakdown|descriptors|attribution|usage|skills|minimal>`
+- `pobr tree <show|search|preview|allocate|deallocate|set-attr|connectivity|jewel|power>`
+- `pobr item <list|get|equip|unequip|flask|parse|classify|normalize|augment-info|runes|reforge-runes|unique|import-trade>`
+- `pobr skill <list|add-group|remove-group|toggle-group|set-main|gem|compatible>`
+- `pobr config <list|get|set|unset|custom-mod|party>`
+- `pobr optimize variants` — rank what-if variants (CSV)
+- `pobr catalog <gems|uniques|runes|bases|crafting|minions|display-stats|classes|enemies|gem-descriptions|trade>`
+- `pobr mod <parse|explain>` | `pobr i18n <translate|parse|name>`
+- `pobr debug wegame <leagues|build list|build fetch>` — public WeGame debug flow
+- Legacy stateless commands preserved: `calculate-build`, `calculate`,
+  `parse-mod`, `explain-mod`, `parse-item`, `decode-code`, `encode-code`.
 
 ## PoE2 & PoBR pitfalls
 
-- **Enemy basis defaults to Pinnacle effective DPS.** `calculate-build` uses
-  `--enemy-tier pinnacle` and effective mitigation unless `--panel` is passed.
-  `--enemy-level 0` (default) tracks the character's level.
-- **Unrecognized mods never crash calculation.** Both `calculate` and
-  `calculate-build` collect unparsed lines in `unsupported_modifiers` and skip
-  unreadable gear into `missing_items`. Always inspect them (use `--usage` for
-  line-by-line attribution and inactive reasons).
-- **Weapon sets & passive trees.** PoE2 builds support up to 3 weapon sets and
-  exclusive passives; `pobr build export --format code` preserves all inactive
-  sets via `base_code` when `state.pobCode` is present.
-- **No silent env fallback.** Setting `POBR_DATA_ROOT` or `--data-dir` to a
-  missing path fails with exit `4` instead of silently reading another checkout.
-- **Pipeable exports.** `pobr build export --format code` emits the raw share
-  code by default (`auto`/`--text`); pass `--json` to wrap as `{"format":"code","code":"..."}`.
+- **Enemy basis defaults to Pinnacle effective DPS.** Pass `--panel` for raw
+  panel numbers or `--enemy-tier none|boss|pinnacle|uber`.
+- **Unrecognized mods never crash calculation.** Always check `pobr calc usage`
+  and `unsupported_modifiers` / `item_errors` before trusting totals.
+- **Connected passive edits.** `pobr tree allocate` / `deallocate` validate
+  graph connectivity via the engine planner unless `--force` is passed.
+- **WeGame debug privacy.** `pobr debug wegame` never outputs `account_name`,
+  `role_id`, or `role_name`, and stops immediately on HTTP 403/429 without retry.
 
 ## Drill-down topics
 
 Run `pobr --skill list` or `pobr --skill <topic>`:
-- `pobr --skill data` — data discovery, `--data-pack`, verification
-- `pobr --skill build` — `.pobr.json`, import/export, notes, workspaces
-- `pobr --skill calc` — full/minimal calculation, breakdowns, usage, mod anatomy
-- `pobr --skill schemas` — JSON contracts, CSV columns, error envelopes, exit codes
+- `data` — data discovery, `--data-pack`, verification
+- `build` — `.pobr.json`, import/export, notes, loadouts, workspaces
+- `calc` — run, breakdown, descriptors, attribution, usage, skills, minimal
+- `edit` — `build patch`, `set-character`, `config`, `optimize`, `mod`, `i18n`
+- `items` — gear, flasks, parse/classify/normalize, runes, uniques, trade JSON
+- `tree` — search, preview, allocate/deallocate, jewels, connectivity, power
+- `skills` — socket groups, gem add/edit/remove, support compatibility
+- `catalog` — all 11 read-only CSV catalogs with `--search` and `--limit`
+- `debug` — `pobr debug wegame` leagues, ladder listing, share fetch & `--offline`
+- `schemas` — CSV headers, JSON contracts, error envelopes, exit codes

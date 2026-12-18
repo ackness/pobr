@@ -1,4 +1,4 @@
-//! `pobr`: Path of Exile 2 build calculator, inspector, and workspace CLI.
+//! `pobr`: Path of Exile 2 build calculator, inspector, editor, and debug CLI.
 //!
 //! `main` only glues together CLI argument parsing, I/O, formatting, and exit codes.
 //! All domain logic lives in the `pobr_cli` library modules for direct unit testing.
@@ -14,9 +14,29 @@ use pobr_cli::build_cmd::{
     BuildExportOpts, BuildImportOpts, BuildNewOpts, BuildNotesOpts, ExportFormat, WorkspaceOp,
     WorkspaceOpts,
 };
+use pobr_cli::build_edit_cmd::{
+    BuildPatchOpts, LoadoutOp, LoadoutOpts, SetCharacterOpts, build_loadout, build_patch,
+    build_set_character,
+};
+use pobr_cli::calc_cmd::{
+    self, CalcAttributionOpts, CalcBreakdownOpts, CalcMinimalOpts, CalcOverrides, CalcRunOpts,
+    CalcSkillsOpts, CalcUsageOpts,
+};
+use pobr_cli::catalog_cmd::{self, CatalogQuery};
+use pobr_cli::config_cmd::{self, CustomModOp, CustomModOpts, PartyOp, PartyOpts};
 use pobr_cli::data_cmd;
+use pobr_cli::debug_cmd::wegame::{
+    self, WeGameBuildListOpts, WeGameEndpoints, WeGameFetchOpts, WeGameMode, WeGameServer,
+};
 use pobr_cli::error::{CliFailure, EXIT_BAD_REQUEST};
+use pobr_cli::item_cmd::{
+    self, FlaskOp, FlaskOpts, ItemEquipOpts, ReforgeRunesOpts, UniqueDraftOpts,
+};
+use pobr_cli::mod_i18n_cmd::{self, ModExplainOpts};
+use pobr_cli::optimize_cmd::{self, OptimizeVariantsOpts};
 use pobr_cli::output::{OutputFormat, OutputFormatArg};
+use pobr_cli::skill_cmd::{self, AddGroupOpts, GemAddOpts, GemEditOpts, SkillCompatibleOpts};
+use pobr_cli::tree_cmd::{self, TreeEditOpts, TreeJewelOp, TreeJewelOpts, TreePowerOpts};
 use pobr_cli::{CalculateBuildRequest, CalculateRequest, ParseItemRequest, skills};
 use pobr_data::monster::EnemyTier;
 use pobr_gamedata::{GameData, ResolveOptions, resolve_data_location};
@@ -24,7 +44,7 @@ use pobr_gamedata::{GameData, ResolveOptions, resolve_data_location};
 #[derive(Debug, Parser)]
 #[command(
     name = "pobr",
-    about = "Path of Building in Rust — PoE2 build calculator CLI",
+    about = "Path of Building in Rust — PoE2 build calculator, editor, and inspector CLI",
     version
 )]
 struct Cli {
@@ -41,14 +61,12 @@ struct Cli {
     #[arg(long, global = true, value_name = "PATH", conflicts_with = "data_dir")]
     data_pack: Option<PathBuf>,
 
-    /// Read mod and item lines written in this language, and show the output's
-    /// mod lines and item names in it (e.g. zh-CN). One of the data pack's
-    /// locales, or en-US. Numbers, ids and calculation are the same in every language.
+    /// Read mod and item lines written in this language, and show localized names/lines
+    /// where supported (e.g. zh-CN). Numbers, IDs, and calculation are language-independent.
     #[arg(long, global = true, value_name = "LOCALE")]
     lang: Option<String>,
 
-    /// Output format for `data` and `build` commands (auto: CSV for tables, concise
-    /// key-value for summaries; csv, json, or text to override).
+    /// Output format (auto: CSV for tables, concise key-value for summaries; csv, json, or text).
     #[arg(long, value_enum, value_name = "FORMAT")]
     format: Option<OutputFormatArg>,
 
@@ -64,12 +82,16 @@ struct Cli {
     #[arg(long, global = true)]
     compact: bool,
 
-    /// Emit concise plain-text output on `data` and `build` commands.
-    #[arg(long)]
-    text: bool,
+    /// Emit concise plain-text output.
+    #[arg(long = "text")]
+    plain_text: bool,
+
+    /// Hard-block any network call (exits with code 5 on commands that require network).
+    #[arg(long, global = true)]
+    offline: bool,
 
     /// Build target (`.pobr.json`, workspace file, share code, or `-` for stdin).
-    /// Falls back to the `POBR_BUILD` environment variable on `build` commands.
+    /// Falls back to the `POBR_BUILD` environment variable.
     #[arg(short = 'b', long, global = true, value_name = "TARGET")]
     build: Option<String>,
 
@@ -77,32 +99,94 @@ struct Cli {
     command: Option<Command>,
 }
 
-/// Output format override flags for `data` and non-export `build` subcommands.
-/// Defined per-subtree so legacy `parse-item --text <STR>` / `encode-code --text <XML>`
-/// and `build export --format <code|pobr|build-file>` keep their exact flags without conflict.
+/// Output format override flags for new subtrees (non-conflicting with `build export --format`
+/// and legacy `parse-item --text` / `encode-code --text`).
 #[derive(Debug, Clone, Copy, Default, Args)]
 struct SubFormatArgs {
     /// Output format (`auto`, `csv`, `json`, `text`).
     #[arg(long, global = true, value_enum, value_name = "FORMAT")]
     format: Option<OutputFormatArg>,
-    /// Emit concise plain-text summary output.
-    #[arg(long, global = true)]
-    text: bool,
+    /// Emit concise plain-text output.
+    #[arg(long = "text", global = true)]
+    plain_text: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Args)]
 struct TextFlagArgs {
     /// Emit concise plain-text output.
+    #[arg(long = "text")]
+    plain_text: bool,
+}
+
+/// Common ephemeral calculation override flags.
+#[derive(Debug, Clone, Default, Args)]
+struct CalcOverrideArgs {
+    /// Evaluate every skill marked for Full DPS.
     #[arg(long)]
-    text: bool,
+    full_dps: bool,
+    /// Override main socket group by 0-based index or skill name/id.
+    #[arg(long, value_name = "INDEX_OR_NAME")]
+    skill: Option<String>,
+    /// Override active skill part (1-based `main_active_skill`).
+    #[arg(long, value_name = "INDEX")]
+    part: Option<usize>,
+    /// Ephemeral config input override (`KEY=VALUE`). Repeatable.
+    #[arg(long = "config", value_name = "KEY=VALUE")]
+    config: Vec<String>,
+    /// Enemy tier override: none, boss, pinnacle, or uber.
+    #[arg(long, value_name = "TIER")]
+    enemy_tier: Option<String>,
+    /// Enemy level override (0 matches character level).
+    #[arg(long, value_name = "LEVEL")]
+    enemy_level: Option<u32>,
+    /// Use panel numbers (ignoring enemy interaction) instead of effective DPS.
+    #[arg(long)]
+    panel: bool,
+}
+
+impl CalcOverrideArgs {
+    fn into_overrides(self, config_context: bool) -> CalcOverrides {
+        CalcOverrides {
+            full_dps: self.full_dps,
+            skill: self.skill,
+            part: self.part,
+            config: self.config,
+            enemy_tier: self.enemy_tier,
+            enemy_level: self.enemy_level,
+            panel: self.panel,
+            config_context,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Inspect, locate, and verify game data snapshots and `--data-pack` archives.
     Data(DataArgs),
-    /// Create, import, export, inspect, and organize `.pobr.json` builds and workspaces.
+    /// Create, import, export, inspect, patch, and organize `.pobr.json` builds and workspaces.
     Build(BuildArgs),
+    /// Calculate builds, inspect stat breakdowns, attribution, line usage, and skill metrics.
+    Calc(CalcArgs),
+    /// Inspect, search, preview, edit, check connectivity, socket jewels, and rank passive nodes.
+    Tree(TreeArgs),
+    /// Inspect, equip, unequip, parse, classify, normalize, reforge runes, and import items.
+    Item(ItemArgs),
+    /// Inspect and edit skill socket groups, gems, and support compatibility.
+    Skill(SkillArgs),
+    /// Inspect and edit configuration inputs, custom modifier blocks, and party members.
+    Config(ConfigArgs),
+    /// Evaluate and rank hypothetical build variants (items, nodes, gems, mods).
+    Optimize(OptimizeArgs),
+    /// Search and inspect read-only game data catalogs (CSV by default).
+    Catalog(CatalogArgs),
+    /// Parse or dissect individual modifier lines.
+    Mod(ModArgs),
+    /// Translate mod lines, parse localized lines, or look up localized game names.
+    I18n(I18nArgs),
+    /// Debugging workflows (e.g. `pobr debug wegame`).
+    Debug(DebugArgs),
+
+    // Legacy 7 subcommands (100% backward compatible)
     /// Run a minimal calc from base stats plus mod text, printing the key fields as JSON.
     Calculate(CalculateArgs),
     /// Run a full calc from a PoB build code — gear, tree, gems, character base and
@@ -171,6 +255,12 @@ enum BuildCommand {
     Notes(BuildNotesArgs),
     /// Manage multi-build / multi-stage `BuildWorkspace` JSON files.
     Workspace(WorkspaceArgs),
+    /// Apply a `BuildPatchInput` JSON patch atomically to a `.pobr.json` build.
+    Patch(BuildPatchArgs),
+    /// Update character level, class, ascendancy, bandit, or pantheon on a `.pobr.json` build.
+    SetCharacter(BuildSetCharacterArgs),
+    /// List, switch, copy, rename, or delete PoB2 loadouts embedded in a build.
+    Loadout(BuildLoadoutArgs),
 }
 
 #[derive(Debug, Args)]
@@ -266,6 +356,128 @@ struct BuildNotesArgs {
 }
 
 #[derive(Debug, Args)]
+struct BuildPatchArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    /// Inline `BuildPatchInput` JSON string (or pass `--file` / stdin `-`).
+    patch: Option<String>,
+    /// Read `BuildPatchInput` JSON from a file (or `-` for stdin).
+    #[arg(long, value_name = "PATH")]
+    file: Option<String>,
+    /// Write updated `.pobr.json` to this path instead of updating in place.
+    #[arg(short = 'o', long = "out", value_name = "PATH")]
+    out: Option<PathBuf>,
+    /// Validate and preview patch without writing to disk.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+struct BuildSetCharacterArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    /// Build file path (optional when `-b/--build` or `POBR_BUILD` is set).
+    source: Option<String>,
+    /// Character level (1..=100).
+    #[arg(long)]
+    level: Option<u32>,
+    /// Character class name.
+    #[arg(long = "class", value_name = "NAME")]
+    class_name: Option<String>,
+    /// Ascendancy name (`none` or `""` clears ascendancy).
+    #[arg(long = "ascendancy", value_name = "NAME")]
+    ascendancy_name: Option<String>,
+    /// Bandit reward choice (stored in `config_inputs.bandit`; `none` clears).
+    #[arg(long)]
+    bandit: Option<String>,
+    /// Pantheon choice (stored in `config_inputs.pantheon`; `none` clears).
+    #[arg(long)]
+    pantheon: Option<String>,
+    /// Write updated file to this path instead of updating in place.
+    #[arg(short = 'o', long = "out", value_name = "PATH")]
+    out: Option<PathBuf>,
+    /// Preview without writing to disk.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+struct BuildLoadoutArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: LoadoutCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum LoadoutCommand {
+    /// List loadouts in a build (CSV `index,name,active` by default).
+    List {
+        /// Build file or share code (optional when `-b/--build` or `POBR_BUILD` is set).
+        source: Option<String>,
+    },
+    /// Switch the active loadout in a `.pobr.json` build.
+    Switch {
+        /// Loadout index (0-based) or name.
+        target: String,
+        #[arg(long)]
+        tree: Option<usize>,
+        #[arg(long)]
+        item: Option<usize>,
+        #[arg(long)]
+        skill: Option<usize>,
+        #[arg(long)]
+        config: Option<usize>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Copy (duplicate) a loadout under a new name.
+    Copy {
+        /// Name for the copied loadout.
+        name: String,
+        /// Source loadout index or name (defaults to active loadout).
+        #[arg(long)]
+        from: Option<String>,
+        /// Operate on a single named set kind (`config` or `skill`).
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Rename a loadout.
+    Rename {
+        /// New loadout name.
+        name: String,
+        /// Target loadout index or name (defaults to active loadout).
+        #[arg(long)]
+        target: Option<String>,
+        /// Operate on a single named set kind (`config` or `skill`).
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Delete a loadout.
+    Delete {
+        /// Target loadout index or name (defaults to active loadout).
+        target: Option<String>,
+        /// Operate on a single named set kind (`config` or `skill`).
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Debug, Args)]
 struct WorkspaceArgs {
     #[command(flatten)]
     fmt: SubFormatArgs,
@@ -287,84 +499,1047 @@ enum WorkspaceCommand {
         /// Optional stage ID or unique name within the build.
         #[arg(long, value_name = "STAGE")]
         stage: Option<String>,
-        /// Write updated workspace to this path instead of updating in place.
         #[arg(short = 'o', long = "out", value_name = "PATH")]
         out: Option<PathBuf>,
-        /// Preview without writing to disk.
         #[arg(long)]
         dry_run: bool,
     },
     /// Add a new build to the workspace and select it.
     Add {
-        /// Name for the new build.
         #[arg(long, default_value = "")]
         name: String,
-        /// Optional `.pobr.json` file to import into the new build.
         #[arg(long, value_name = "PATH")]
         from: Option<String>,
-        /// Class name when creating a blank build (defaults to active build's class).
         #[arg(long = "class", value_name = "NAME")]
         class_name: Option<String>,
-        /// Ascendancy name when creating a blank build.
         #[arg(long = "ascendancy", value_name = "NAME")]
         ascendancy_name: Option<String>,
-        /// Level when creating a blank build.
         #[arg(long, default_value_t = 1)]
         level: u32,
-        /// Write updated workspace to this path instead of updating in place.
         #[arg(short = 'o', long = "out", value_name = "PATH")]
         out: Option<PathBuf>,
-        /// Preview without writing to disk.
         #[arg(long)]
         dry_run: bool,
     },
     /// Duplicate a build (or with `--stage`, duplicate the active stage).
     Dup {
-        /// Build ID or name to duplicate (defaults to active build).
         target: Option<String>,
-        /// Name for the duplicated build or stage.
         #[arg(long, value_name = "NAME")]
         name: String,
-        /// Duplicate the active stage of the target build instead of the whole build.
         #[arg(long)]
         stage: bool,
-        /// Write updated workspace to this path instead of updating in place.
         #[arg(short = 'o', long = "out", value_name = "PATH")]
         out: Option<PathBuf>,
-        /// Preview without writing to disk.
         #[arg(long)]
         dry_run: bool,
     },
     /// Rename a build (or with `--stage [STAGE]`, rename a stage).
     Rename {
-        /// Build ID or name (defaults to active build).
         target: Option<String>,
-        /// New name.
         #[arg(long, value_name = "NAME")]
         name: String,
-        /// Rename a stage instead of a build (omit value for the active stage).
         #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "STAGE")]
         stage: Option<String>,
-        /// Write updated workspace to this path instead of updating in place.
         #[arg(short = 'o', long = "out", value_name = "PATH")]
         out: Option<PathBuf>,
-        /// Preview without writing to disk.
         #[arg(long)]
         dry_run: bool,
     },
     /// Remove a build (or with `--stage [STAGE]`, remove a stage).
     Rm {
-        /// Build ID or name (defaults to active build).
         target: Option<String>,
-        /// Remove a stage instead of a build (omit value for the active stage).
         #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "STAGE")]
         stage: Option<String>,
-        /// Write updated workspace to this path instead of updating in place.
         #[arg(short = 'o', long = "out", value_name = "PATH")]
         out: Option<PathBuf>,
-        /// Preview without writing to disk.
         #[arg(long)]
         dry_run: bool,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr calc`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct CalcArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: CalcCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum CalcCommand {
+    /// Run a full build calculation (concise summary; `--csv` flat stats; `--json` full response).
+    Run {
+        /// Build target (optional when `-b/--build` or `POBR_BUILD` is set).
+        source: Option<String>,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+        /// Include config visibility context in `--json` output.
+        #[arg(long)]
+        config_context: bool,
+    },
+    /// Show detailed source/formula breakdown for one display stat (CSV by default).
+    Breakdown {
+        /// Build target (optional when `-b/--build` or `POBR_BUILD` is set).
+        source: Option<String>,
+        /// Display stat ID (e.g. `TotalDPS`, `Life`, `TotalEHP`).
+        #[arg(long, value_name = "STAT_ID")]
+        stat: String,
+        /// Actor (`player` or `minion:<index>`).
+        #[arg(long, value_name = "ACTOR")]
+        actor: Option<String>,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// List breakdown descriptor kinds for every display stat (CSV by default; needs no game data).
+    Descriptors {
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
+        /// Max rows (0 = unlimited).
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+    },
+    /// Compute per-source marginal contribution deltas by removing each item/group/flask (CSV by default).
+    Attribution {
+        /// Build target (optional when `-b/--build` or `POBR_BUILD` is set).
+        source: Option<String>,
+        /// Display stat IDs to attribute (comma-separated).
+        #[arg(long, value_delimiter = ',', value_name = "STATS")]
+        fields: Vec<String>,
+        /// Primary stat for CSV `delta,pct` columns (defaults to `TotalDPS`).
+        #[arg(long, value_name = "STAT_ID")]
+        stat: Option<String>,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Show line-by-line modifier usage and unsupported diagnostics (CSV by default).
+    Usage {
+        /// Build target (optional when `-b/--build` or `POBR_BUILD` is set).
+        source: Option<String>,
+        /// Only show non-applied / problematic lines.
+        #[arg(long)]
+        only_issues: bool,
+        /// Filter by status (`applied`, `partial`, `inactive`, `unread`, `unparsed`, etc.).
+        #[arg(long, value_name = "STATUS")]
+        status: Option<String>,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Evaluate every active skill independently (CSV by default).
+    Skills {
+        /// Build target (optional when `-b/--build` or `POBR_BUILD` is set).
+        source: Option<String>,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Minimal direct scalar calculation without a full build.
+    Minimal {
+        /// Optional JSON input string, file path, or `-` for stdin.
+        #[arg(long, value_name = "JSON_OR_PATH")]
+        input: Option<String>,
+        #[arg(long, default_value_t = 0.0)]
+        base_life: f64,
+        #[arg(long, default_value_t = 0.0)]
+        base_mana: f64,
+        #[arg(long, default_value_t = 0.0)]
+        base_fire_resistance: f64,
+        #[arg(long, default_value_t = 0.0)]
+        base_cold_resistance: f64,
+        #[arg(long, default_value_t = 0.0)]
+        base_lightning_resistance: f64,
+        #[arg(long, default_value_t = 0.0)]
+        base_accuracy: f64,
+        #[arg(long, default_value_t = 0.0)]
+        enemy_evasion: f64,
+        #[arg(long, default_value_t = 0.0)]
+        base_hit_min: f64,
+        #[arg(long, default_value_t = 0.0)]
+        base_hit_max: f64,
+        #[arg(long, default_value_t = 0.0)]
+        base_action_rate: f64,
+        #[arg(long = "mod", value_name = "TEXT")]
+        mods: Vec<String>,
+        #[arg(long, value_name = "PATH")]
+        mods_file: Option<String>,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr tree`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct TreeArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: TreeCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum TreeCommand {
+    /// Show passive tree summary (`--csv` lists allocated nodes `id,name,kind`).
+    Show { source: Option<String> },
+    /// Search passive tree nodes by name, ID, kind, or stat text (CSV by default).
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        #[arg(long, value_name = "KIND")]
+        kind: Option<String>,
+        #[arg(long, value_name = "VERSION")]
+        tree_version: Option<String>,
+    },
+    /// Preview passive allocation/refund connectivity and point deltas.
+    Preview {
+        #[arg(long, value_delimiter = ',', value_name = "IDS")]
+        add: Vec<u32>,
+        #[arg(long, value_delimiter = ',', value_name = "IDS")]
+        remove: Vec<u32>,
+        /// Allocation mode: 0 shared, 1/2/3 weapon-set exclusive.
+        #[arg(long, default_value_t = 0)]
+        mode: u8,
+        #[arg(long, default_value_t = 24)]
+        quest_points: u32,
+    },
+    /// Allocate passive node(s) with connectivity validation (or `--force`).
+    Allocate {
+        #[arg(required = true)]
+        ids: Vec<u32>,
+        #[arg(long, default_value_t = 0)]
+        mode: u8,
+        #[arg(long, default_value_t = 24)]
+        quest_points: u32,
+        /// Skip connectivity/path validation and allocate IDs directly.
+        #[arg(long)]
+        force: bool,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Deallocate (refund) passive node(s) with connectivity validation (or `--force`).
+    Deallocate {
+        #[arg(required = true)]
+        ids: Vec<u32>,
+        #[arg(long, default_value_t = 0)]
+        mode: u8,
+        #[arg(long, default_value_t = 24)]
+        quest_points: u32,
+        /// Skip connectivity check and remove IDs directly.
+        #[arg(long)]
+        force: bool,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Set an attribute small-node choice (`str`, `dex`, or `int`).
+    SetAttr {
+        node_id: u32,
+        choice: String,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Check whether allocated passive nodes are connected to the class start.
+    Connectivity { source: Option<String> },
+    /// Manage passive tree socket jewels (`list`, `set`, `remove`, `reconcile`).
+    Jewel(TreeJewelArgs),
+    /// Rank nearby passive nodes by marginal DPS/Life/EHP impact (CSV by default).
+    Power {
+        source: Option<String>,
+        /// Primary ranking metric: `dps`, `life`, `ehp`, or any display stat ID.
+        #[arg(long, default_value = "dps")]
+        metric: String,
+        /// Max BFS depth from allocated frontier (1..=12).
+        #[arg(long, default_value_t = 5)]
+        depth: u32,
+        /// Explicit node IDs to probe instead of BFS frontier (comma-separated, max 16).
+        #[arg(long, value_delimiter = ',')]
+        nodes: Option<Vec<u32>>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
+#[derive(Debug, Args)]
+struct TreeJewelArgs {
+    #[command(subcommand)]
+    command: TreeJewelCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum TreeJewelCommand {
+    /// List tree-socketed jewels (CSV `socket_id,name,base,rarity` by default).
+    List { source: Option<String> },
+    /// Socket a jewel at `<SOCKET_NODE>` from file, `-` stdin, or `--inline`.
+    Set {
+        socket_node: u32,
+        file_or_dash: Option<String>,
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove the jewel socketed at `<SOCKET_NODE>`.
+    Remove {
+        socket_node: u32,
+        /// Reconcile passive allocations whose jewel grant disappeared.
+        #[arg(long)]
+        reconcile: bool,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Reconcile passive allocations against current jewel grants.
+    Reconcile {
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr item`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct ItemArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: ItemCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ItemCommand {
+    /// List equipped items in a build (CSV `slot,rarity,name,base,ilvl,runes` by default).
+    List { source: Option<String> },
+    /// Inspect one equipped item slot in detail.
+    Get {
+        slot: String,
+        source: Option<String>,
+    },
+    /// Equip an item from file, `-` stdin, or `--inline` into `<SLOT>`.
+    Equip {
+        slot: String,
+        file_or_dash: Option<String>,
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+        /// Weapon set (1, 2, or 3) for weapon slots.
+        #[arg(long = "set")]
+        weapon_set: Option<u8>,
+        /// Skip draft normalization and store text verbatim.
+        #[arg(long)]
+        raw: bool,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Unequip `<SLOT>` from the build.
+    Unequip {
+        slot: String,
+        #[arg(long = "set")]
+        weapon_set: Option<u8>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Manage flasks and charms (`list`, `toggle`, `equip`, `unequip`).
+    Flask(ItemFlaskArgs),
+    /// Parse raw item text and report parsed sections and modifiers.
+    Parse {
+        file_or_dash: Option<String>,
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+    },
+    /// Classify item lines into name/base/implicit/explicit/rune/affix tiers (CSV by default).
+    Classify {
+        file_or_dash: Option<String>,
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+    },
+    /// Validate and normalize raw item text into canonical PoBR format.
+    Normalize {
+        file_or_dash: Option<String>,
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+    },
+    /// Inspect rune/augment socket capacity and applicable options for a slot or item file.
+    AugmentInfo {
+        slot_or_file: Option<String>,
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+    },
+    /// List runes and soul cores, optionally scoped to an item (CSV by default).
+    Runes {
+        /// Optional equipped slot name or item file path to compute applicable effect lines.
+        #[arg(long, value_name = "SLOT_OR_FILE")]
+        item: Option<String>,
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+    /// Re-socket runes on an equipped item slot and save atomically.
+    ReforgeRunes {
+        slot: String,
+        runes: Vec<String>,
+        #[arg(long)]
+        sockets: Option<u32>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Browse unique items and generate frozen unique item drafts (`list`, `draft`).
+    Unique(ItemUniqueArgs),
+    /// Offline: convert pasted/piped trade JSON items into canonical PoBR item texts.
+    ImportTrade {
+        file_or_dash: Option<String>,
+        #[arg(long, value_name = "JSON")]
+        inline: Option<String>,
+    },
+}
+
+#[derive(Debug, Args)]
+struct ItemFlaskArgs {
+    #[command(subcommand)]
+    command: ItemFlaskCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ItemFlaskCommand {
+    /// List equipped flasks and charms (CSV `index,active,name,base` by default).
+    List { source: Option<String> },
+    /// Toggle or set active state on a flask/charm by 1-based index or slot name.
+    Toggle {
+        target: String,
+        #[arg(long)]
+        active: Option<bool>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Equip a flask or charm (`Flask 1..2`, `Charm 1..6`).
+    Equip {
+        slot: String,
+        file_or_dash: Option<String>,
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+        #[arg(long)]
+        inactive: bool,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Unequip a flask or charm by 1-based index or slot name.
+    Unequip {
+        target: String,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+struct ItemUniqueArgs {
+    #[command(subcommand)]
+    command: ItemUniqueCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ItemUniqueCommand {
+    /// List unique items (CSV `name,base,category` by default).
+    List {
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+    /// Generate a canonical PoB item draft for a unique item by name or catalog ID.
+    Draft {
+        name: String,
+        #[arg(long)]
+        variant: Option<u32>,
+        #[arg(long)]
+        version: Option<u32>,
+        #[arg(long = "alt")]
+        alts: Vec<u32>,
+        #[arg(long = "roll", value_name = "LINE=0..1")]
+        rolls: Vec<String>,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr skill`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct SkillArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: SkillCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum SkillCommand {
+    /// List skill socket groups (CSV `group,slot,enabled,main,gems` by default).
+    List { source: Option<String> },
+    /// Append a new skill socket group.
+    AddGroup {
+        #[arg(long)]
+        slot: Option<String>,
+        #[arg(long)]
+        weapon_set: Option<u8>,
+        #[arg(long)]
+        disabled: bool,
+        #[arg(long)]
+        full_dps: bool,
+        /// Initial gem name(s) or `skill_id`(s). Repeatable.
+        #[arg(long = "gem", value_name = "NAME_OR_ID")]
+        gems: Vec<String>,
+        #[arg(long, default_value_t = 20)]
+        level: u32,
+        #[arg(long, default_value_t = 0)]
+        quality: u32,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove socket group at 0-based `<GROUP>`.
+    RemoveGroup {
+        group: usize,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Toggle or set enabled / Full DPS flags on socket group `<GROUP>`.
+    ToggleGroup {
+        group: usize,
+        #[arg(long)]
+        enabled: Option<bool>,
+        #[arg(long)]
+        full_dps: Option<bool>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Set the main socket group (0-based) and optional active skill part (1-based).
+    SetMain {
+        group: usize,
+        #[arg(long)]
+        part: Option<usize>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Add, edit, or remove individual gems inside a socket group.
+    Gem(SkillGemArgs),
+    /// Check support gem compatibility for build groups or an explicit `--gems` list (CSV by default).
+    Compatible {
+        source: Option<String>,
+        #[arg(long)]
+        group: Option<usize>,
+        /// Comma-separated gem names or `skill_id`s to test without a build.
+        #[arg(long, value_delimiter = ',')]
+        gems: Vec<String>,
+    },
+}
+
+#[derive(Debug, Args)]
+struct SkillGemArgs {
+    #[command(subcommand)]
+    command: SkillGemCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum SkillGemCommand {
+    /// Add a gem to socket group `--group`.
+    Add {
+        #[arg(long)]
+        group: usize,
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value_t = 20)]
+        level: u32,
+        #[arg(long, default_value_t = 0)]
+        quality: u32,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        enabled: bool,
+        #[arg(long)]
+        corrupted: bool,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Edit a gem at `--group` and `--index`.
+    Edit {
+        #[arg(long)]
+        group: usize,
+        #[arg(long)]
+        index: usize,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        level: Option<u32>,
+        #[arg(long)]
+        quality: Option<u32>,
+        #[arg(long)]
+        enabled: Option<bool>,
+        #[arg(long)]
+        corrupted: Option<bool>,
+        #[arg(long)]
+        count: Option<f64>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove a gem at `--group` and `--index`.
+    Remove {
+        #[arg(long)]
+        group: usize,
+        #[arg(long)]
+        index: usize,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr config`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct ConfigArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: ConfigCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// List configuration options and current build values (CSV `key,value,default,label,section`).
+    List {
+        source: Option<String>,
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
+        /// Max rows (0 = unlimited).
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+        /// Show only keys explicitly set on the build.
+        #[arg(long)]
+        only_set: bool,
+    },
+    /// Get one config key's value and metadata.
+    Get { key: String, source: Option<String> },
+    /// Set a config input `<KEY> <VALUE>` and save atomically.
+    Set {
+        key: String,
+        value: String,
+        /// Force value type (`bool`, `number`, or `string`).
+        #[arg(long = "type", value_name = "TYPE")]
+        value_type: Option<String>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Unset (remove) a config input `<KEY>` and save atomically.
+    Unset {
+        key: String,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Manage custom modifier blocks (`list`, `add`, `remove`, `clear`).
+    CustomMod(CustomModArgs),
+    /// Manage party aura/buff members (`list`, `import`, `remove`).
+    Party(PartyArgs),
+}
+
+#[derive(Debug, Args)]
+struct CustomModArgs {
+    #[command(subcommand)]
+    command: CustomModCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum CustomModCommand {
+    /// List custom modifier blocks (CSV by default).
+    List { source: Option<String> },
+    /// Add custom modifier text (or append to a block with `--title`).
+    Add {
+        text: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        disabled: bool,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove custom modifier block at `<INDEX>`.
+    Remove {
+        index: usize,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Clear all custom modifier blocks.
+    Clear {
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+struct PartyArgs {
+    #[command(subcommand)]
+    command: PartyCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum PartyCommand {
+    /// List party members on the build (CSV by default).
+    List { source: Option<String> },
+    /// Import a party member's outgoing buffs from a PoB2 share code or file.
+    Import {
+        code_or_file: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove a party member by ID, name, or 0-based index.
+    Remove {
+        target: String,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr optimize`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct OptimizeArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: OptimizeCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum OptimizeCommand {
+    /// Evaluate and rank candidate build variants (CSV `rank,label,dps,dps_pct,ehp,ehp_pct,life,es`).
+    Variants {
+        source: Option<String>,
+        /// Variant specification JSON file (or `-` for stdin).
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        /// Inline variant specification JSON.
+        #[arg(long, value_name = "JSON")]
+        spec: Option<String>,
+        /// Quick candidate extra modifier line. Repeatable.
+        #[arg(long = "mod", value_name = "TEXT")]
+        mods: Vec<String>,
+        /// Quick candidate passive node ID to trial-allocate. Repeatable.
+        #[arg(long = "node", value_name = "NODE_ID")]
+        nodes: Vec<u32>,
+        /// Sort key: `dps`, `ehp`, `life`, or `es`.
+        #[arg(long, default_value = "dps")]
+        sort: String,
+        /// Max ranked rows (0 = unlimited).
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr catalog`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct CatalogArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: CatalogCommand,
+}
+
+#[derive(Debug, Clone, Args)]
+struct CatalogFilterArgs {
+    /// Case-insensitive substring filter.
+    #[arg(long, value_name = "QUERY")]
+    search: Option<String>,
+    /// Max rows (default 50; `0` = all).
+    #[arg(long, default_value_t = 50)]
+    limit: usize,
+}
+
+#[derive(Debug, Subcommand)]
+enum CatalogCommand {
+    /// List active and support skill gems (CSV by default).
+    Gems {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+        #[arg(long)]
+        support: bool,
+        #[arg(long)]
+        active: bool,
+    },
+    /// List unique items (CSV by default).
+    Uniques {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+    },
+    /// List runes, soul cores, and idols (CSV by default).
+    Runes {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+    },
+    /// List equipment/jewel base items (CSV by default).
+    Bases {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+        /// List only Jewel base items (`jewelBasesJson`).
+        #[arg(long)]
+        jewels: bool,
+        #[arg(long = "class", value_name = "ITEM_CLASS")]
+        item_class: Option<String>,
+    },
+    /// List item crafting mods or bases (CSV by default).
+    Crafting {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+        /// Table to emit: `mods` or `bases`.
+        #[arg(long, default_value = "mods")]
+        kind: String,
+    },
+    /// List minion monsters and summoner skills (CSV by default).
+    Minions {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+    },
+    /// List static display stat definitions (CSV by default; needs no game data).
+    DisplayStats {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+    },
+    /// List classes and ascendancies with localized names (CSV by default).
+    Classes {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+    },
+    /// List enemy tier presets (CSV by default).
+    Enemies {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+    },
+    /// List gem descriptions index (CSV by default).
+    GemDescriptions {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+    },
+    /// List staged trade catalog mods/bases/gems/search-mods (CSV by default).
+    Trade {
+        #[command(flatten)]
+        filter: CatalogFilterArgs,
+        /// Section: `mods`, `bases`, `gems`, or `search-mods`.
+        #[arg(long, default_value = "mods")]
+        section: String,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr mod` & `pobr i18n`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct ModArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: ModCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ModCommand {
+    /// Parse one or more modifier lines (CSV by default).
+    Parse {
+        text: Option<String>,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+    },
+    /// Explain modifier anatomy (flags, tags, plain summary) and optional marginal build impact.
+    Explain {
+        text: String,
+        #[arg(long, value_name = "PATH")]
+        build_file: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        enemy_level: u32,
+        #[arg(long, default_value = "pinnacle")]
+        enemy_tier: String,
+        #[arg(long)]
+        panel: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+struct I18nArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: I18nCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum I18nCommand {
+    /// Translate canonical English mod lines into a target locale (default `zh-CN` or `--lang`).
+    Translate {
+        lines: Vec<String>,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        #[arg(long, value_name = "LOCALE")]
+        to: Option<String>,
+        /// Use full Web display localizer with native display texts and mention origins.
+        #[arg(long)]
+        detailed: bool,
+    },
+    /// Parse localized mod lines back into canonical English lines.
+    Parse {
+        lines: Vec<String>,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        #[arg(long, value_name = "LOCALE")]
+        from: Option<String>,
+    },
+    /// Look up one localized game name (`base_item`, `passive_node`, `word`, `affix`, `passive`, `base`, `itemClass`, `monster`).
+    Name {
+        kind: String,
+        id: String,
+        /// Optional English fallback name for detailed lookup.
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        detailed: bool,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// `pobr debug`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Args)]
+struct DebugArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: DebugCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum DebugCommand {
+    /// Debug WeGame PoE2 leagues, ladder builds, and share import/calculation.
+    Wegame(DebugWegameArgs),
+}
+
+#[derive(Debug, Args)]
+struct DebugWegameArgs {
+    #[command(subcommand)]
+    command: DebugWegameCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum DebugWegameCommand {
+    /// List WeGame PoE2 leagues (CSV `league_id,name_zh,name_en,server,mode` by default).
+    Leagues {
+        #[arg(long, value_enum)]
+        server: Option<WeGameServer>,
+        #[arg(long, value_enum)]
+        mode: Option<WeGameMode>,
+    },
+    /// Inspect and fetch public WeGame PoE2 builds (`list`, `fetch`).
+    Build(DebugWegameBuildArgs),
+}
+
+#[derive(Debug, Args)]
+struct DebugWegameBuildArgs {
+    #[command(subcommand)]
+    command: DebugWegameBuildCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum DebugWegameBuildCommand {
+    /// List top ladder builds from WeGame (strictly stripped of PII; CSV by default).
+    List {
+        /// League ID or `auto` (resolves first matching `--server` + `--mode`).
+        #[arg(long, default_value = "auto")]
+        league: String,
+        #[arg(long, value_enum)]
+        server: Option<WeGameServer>,
+        #[arg(long, value_enum)]
+        mode: Option<WeGameMode>,
+        #[arg(long = "class", value_name = "BASE_CLASS")]
+        base_class: Option<String>,
+        #[arg(long, value_name = "ASCENDANCY")]
+        ascendancy: Option<String>,
+        /// Max rows (default 20, hard cap 100).
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    /// Fetch, privacy-strip, decode, and optionally calculate a WeGame PoE2 share.
+    Fetch {
+        /// WeGame share URL (`https://www.wegame.com.cn/helper/poe2/#/share/<code>`) or bare share code.
+        url_or_share_code: String,
+        /// Write decoded `.pobr.json` atomically to this path.
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        /// Write privacy-stripped WeGame JSON atomically to this path.
+        #[arg(long, value_name = "PATH")]
+        raw: Option<PathBuf>,
+        /// Also calculate the decoded build and include DPS/Life/ES/EHP & diagnostics.
+        #[arg(long)]
+        calc: bool,
     },
 }
 
@@ -374,124 +1549,106 @@ enum WorkspaceCommand {
 
 #[derive(Debug, Args)]
 struct CalculateArgs {
-    /// Base life.
     #[arg(long, default_value_t = 0.0)]
     base_life: f64,
-    /// Base mana.
     #[arg(long, default_value_t = 0.0)]
     base_mana: f64,
-    /// Base fire resistance.
     #[arg(long, default_value_t = 0.0)]
     base_fire_resistance: f64,
-    /// Base cold resistance.
     #[arg(long, default_value_t = 0.0)]
     base_cold_resistance: f64,
-    /// Base lightning resistance.
     #[arg(long, default_value_t = 0.0)]
     base_lightning_resistance: f64,
-    /// Base accuracy.
     #[arg(long, default_value_t = 0.0)]
     base_accuracy: f64,
-    /// The enemy's evasion.
     #[arg(long, default_value_t = 0.0)]
     enemy_evasion: f64,
-    /// Minimum base hit damage.
     #[arg(long, default_value_t = 0.0)]
     base_hit_min: f64,
-    /// Maximum base hit damage.
     #[arg(long, default_value_t = 0.0)]
     base_hit_max: f64,
-    /// Base action rate, in actions per second.
     #[arg(long, default_value_t = 0.0)]
     base_action_rate: f64,
-    /// A mod line, given inline. Repeatable.
     #[arg(long = "mod", value_name = "TEXT")]
     mods: Vec<String>,
-    /// Read mod lines from a file, one per line. Merged with any --mod values.
     #[arg(long)]
     mods_file: Option<String>,
 }
 
 #[derive(Debug, Args)]
 struct CalculateBuildArgs {
-    /// Evaluate every skill marked for Full DPS (additional calculation work).
     #[arg(long)]
     full_dps: bool,
-    /// The build code, given inline. Use this or --file; with neither, reads stdin.
     code: Option<String>,
-    /// Read the build code from a file.
     #[arg(long)]
     file: Option<String>,
-    /// Enemy level. 0 means match the character's level.
     #[arg(long, default_value_t = 0)]
     enemy_level: u32,
-    /// Enemy tier: none, boss, pinnacle or uber.
     #[arg(long, default_value = "pinnacle")]
     enemy_tier: String,
-    /// Report panel numbers, which ignore enemy interaction. Defaults to effective DPS.
     #[arg(long, default_value_t = false)]
     panel: bool,
-    /// Break these stats down: comma-separated display stat ids (TotalDPS,Life),
-    /// `all` for the panel's set, or modifier names. Prints the steps of each and
-    /// the modifier lines it reads as text, unless --json is given.
     #[arg(long, value_delimiter = ',', value_name = "STATS")]
     breakdown: Vec<String>,
-    /// Report what the calculation did with each of the build's lines: applied
-    /// (and the stats each reaches), left out and why, never read, or not
-    /// parsed, with the item, node or config holding it. As text, the lines not
-    /// fully used; with --json, every line.
     #[arg(long)]
     usage: bool,
 }
 
 #[derive(Debug, Args)]
 struct ParseModArgs {
-    /// The mod line to parse.
     text: String,
 }
 
 #[derive(Debug, Args)]
 struct ExplainModArgs {
-    /// The mod line to break down.
     text: String,
-    /// Read the build code from a file instead of --build.
     #[arg(long)]
     build_file: Option<String>,
-    /// Enemy level for the marginal calc. 0 means match the character's level.
     #[arg(long, default_value_t = 0)]
     enemy_level: u32,
-    /// Enemy tier for the marginal calc: none, boss, pinnacle or uber.
     #[arg(long, default_value = "pinnacle")]
     enemy_tier: String,
-    /// Use panel numbers for the marginal calc. Defaults to effective DPS.
     #[arg(long, default_value_t = false)]
     panel: bool,
 }
 
 #[derive(Debug, Args)]
 struct ParseItemArgs {
-    /// The raw item text, given inline.
     #[arg(long)]
     text: Option<String>,
-    /// Read the raw item text from a file.
     #[arg(long)]
     file: Option<String>,
 }
 
 #[derive(Debug, Args)]
 struct CodeArgs {
-    /// The build code to decode.
     code: String,
 }
 
 #[derive(Debug, Args)]
 struct TextSourceArgs {
-    /// The text, given inline.
     #[arg(long)]
     text: Option<String>,
-    /// Read the text from a file.
     #[arg(long)]
     file: Option<String>,
+}
+
+fn is_structured_subcommand(name: &str) -> bool {
+    matches!(
+        name,
+        "data"
+            | "build"
+            | "calc"
+            | "tree"
+            | "item"
+            | "skill"
+            | "config"
+            | "optimize"
+            | "catalog"
+            | "mod"
+            | "i18n"
+            | "debug"
+    )
 }
 
 fn raw_args_want_json_error() -> bool {
@@ -523,7 +1680,7 @@ fn raw_args_want_json_error() -> bool {
         if arg.starts_with('-') {
             continue;
         }
-        return matches!(arg.as_str(), "data" | "build");
+        return is_structured_subcommand(arg);
     }
     false
 }
@@ -572,8 +1729,16 @@ fn main() -> ExitCode {
         return ExitCode::from(EXIT_BAD_REQUEST);
     };
 
-    let json_errors = matches!(command, Command::Data(_) | Command::Build(_))
-        || cli.json
+    let json_errors = !matches!(
+        command,
+        Command::Calculate(_)
+            | Command::CalculateBuild(_)
+            | Command::ParseMod(_)
+            | Command::ExplainMod(_)
+            | Command::ParseItem(_)
+            | Command::DecodeCode(_)
+            | Command::EncodeCode(_)
+    ) || cli.json
         || cli.compact
         || matches!(cli.format, Some(OutputFormatArg::Json));
 
@@ -590,7 +1755,8 @@ fn main() -> ExitCode {
             csv: cli.csv,
             json: cli.json,
             compact: cli.compact,
-            text: cli.text,
+            text: cli.plain_text,
+            offline: cli.offline,
             build: cli.build,
             is_tty,
         },
@@ -630,6 +1796,7 @@ struct GlobalOpts {
     json: bool,
     compact: bool,
     text: bool,
+    offline: bool,
     build: Option<String>,
     is_tty: bool,
 }
@@ -646,21 +1813,24 @@ impl GlobalOpts {
         )
     }
 
-    fn resolve_build_target(&self, positional: Option<String>) -> Result<String, CliFailure> {
+    fn optional_build_target(&self, positional: Option<String>) -> Option<String> {
         if let Some(pos) = positional {
-            return Ok(pos);
+            return Some(pos);
         }
         if let Some(flag) = &self.build {
-            return Ok(flag.clone());
+            return Some(flag.clone());
         }
-        if let Ok(env_val) = std::env::var("POBR_BUILD")
-            && !env_val.trim().is_empty()
-        {
-            return Ok(env_val);
-        }
-        Err(CliFailure::bad_request(
-            "missing build target; pass a path, `-b/--build <TARGET>`, `-` for stdin, or set POBR_BUILD",
-        ))
+        std::env::var("POBR_BUILD")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+    }
+
+    fn resolve_build_target(&self, positional: Option<String>) -> Result<String, CliFailure> {
+        self.optional_build_target(positional).ok_or_else(|| {
+            CliFailure::bad_request(
+                "missing build target; pass a path, `-b/--build <TARGET>`, `-` for stdin, or set POBR_BUILD",
+            )
+        })
     }
 
     fn load_game_data(&self) -> Result<(GameData, PathBuf), CliFailure> {
@@ -668,6 +1838,15 @@ impl GlobalOpts {
         let path = resolved.path().to_path_buf();
         let game = resolved.load()?;
         Ok((game, path))
+    }
+
+    fn catalog_query(&self, filter: CatalogFilterArgs) -> CatalogQuery {
+        CatalogQuery {
+            search: filter.search,
+            limit: filter.limit,
+            resolve_opts: self.resolve.clone(),
+            lang: self.lang.clone(),
+        }
     }
 }
 
@@ -697,8 +1876,11 @@ fn normalize_optional_stage(stage: Option<String>) -> Option<Option<String>> {
 fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
     let lang = globals.lang.as_deref();
     match command {
+        // -------------------------------------------------------------------
+        // `pobr data`
+        // -------------------------------------------------------------------
         Command::Data(args) => {
-            let fmt = globals.output_format(args.fmt.format, args.fmt.text);
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
             match args.command {
                 DataCommand::Info => {
                     let report = data_cmd::data_info(&globals.resolve)?;
@@ -718,9 +1900,12 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                 }
             }
         }
+        // -------------------------------------------------------------------
+        // `pobr build`
+        // -------------------------------------------------------------------
         Command::Build(args) => match args.command {
             BuildCommand::New(a) => {
-                let fmt = globals.output_format(a.fmt.format, a.fmt.text);
+                let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
                 pobr_cli::build_cmd::build_new(
                     &BuildNewOpts {
                         class_name: a.class_name,
@@ -736,7 +1921,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                 )
             }
             BuildCommand::Import(a) => {
-                let fmt = globals.output_format(a.fmt.format, a.fmt.text);
+                let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
                 let source = match a.source.or_else(|| globals.build.clone()) {
                     Some(src) => src,
                     None if !std::io::stdin().is_terminal() => "-".to_string(),
@@ -759,7 +1944,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                 )
             }
             BuildCommand::Export(a) => {
-                let fmt = globals.output_format(None, a.text_flag.text);
+                let fmt = globals.output_format(None, a.text_flag.plain_text);
                 let build_source = globals.resolve_build_target(a.source)?;
                 pobr_cli::build_cmd::build_export(
                     &BuildExportOpts {
@@ -777,12 +1962,12 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                 )
             }
             BuildCommand::Show(a) => {
-                let fmt = globals.output_format(a.fmt.format, a.fmt.text);
+                let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
                 let build_source = globals.resolve_build_target(a.source)?;
                 pobr_cli::build_cmd::build_show(&build_source, a.full, fmt, globals.is_tty)
             }
             BuildCommand::Notes(a) => {
-                let fmt = globals.output_format(a.fmt.format, a.fmt.text);
+                let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
                 let build_source = globals.resolve_build_target(a.source)?;
                 pobr_cli::build_cmd::build_notes(
                     &BuildNotesOpts {
@@ -796,8 +1981,122 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                     globals.is_tty,
                 )
             }
+            BuildCommand::Patch(a) => {
+                let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
+                let build_source = globals.resolve_build_target(None)?;
+                build_patch(
+                    &BuildPatchOpts {
+                        build_source,
+                        patch_inline: a.patch,
+                        patch_file: a.file,
+                        out: a.out,
+                        dry_run: a.dry_run,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                    globals.is_tty,
+                )
+            }
+            BuildCommand::SetCharacter(a) => {
+                let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
+                let build_source = globals.resolve_build_target(a.source)?;
+                build_set_character(
+                    &SetCharacterOpts {
+                        build_source,
+                        level: a.level,
+                        class_name: a.class_name,
+                        ascendancy_name: a.ascendancy_name,
+                        bandit: a.bandit,
+                        pantheon: a.pantheon,
+                        out: a.out,
+                        dry_run: a.dry_run,
+                        resolve_opts: globals.resolve,
+                    },
+                    fmt,
+                    globals.is_tty,
+                )
+            }
+            BuildCommand::Loadout(l) => {
+                let fmt = globals.output_format(l.fmt.format, l.fmt.plain_text);
+                let (build_source, op, out, dry_run) = match l.command {
+                    LoadoutCommand::List { source } => (
+                        globals.resolve_build_target(source)?,
+                        LoadoutOp::List,
+                        None,
+                        false,
+                    ),
+                    LoadoutCommand::Switch {
+                        target,
+                        tree,
+                        item,
+                        skill,
+                        config,
+                        out,
+                        dry_run,
+                    } => (
+                        globals.resolve_build_target(None)?,
+                        LoadoutOp::Switch {
+                            target,
+                            tree,
+                            item,
+                            skill,
+                            config,
+                        },
+                        out,
+                        dry_run,
+                    ),
+                    LoadoutCommand::Copy {
+                        name,
+                        from,
+                        kind,
+                        out,
+                        dry_run,
+                    } => (
+                        globals.resolve_build_target(None)?,
+                        LoadoutOp::Copy { name, from, kind },
+                        out,
+                        dry_run,
+                    ),
+                    LoadoutCommand::Rename {
+                        name,
+                        target,
+                        kind,
+                        out,
+                        dry_run,
+                    } => (
+                        globals.resolve_build_target(None)?,
+                        LoadoutOp::Rename { name, target, kind },
+                        out,
+                        dry_run,
+                    ),
+                    LoadoutCommand::Delete {
+                        target,
+                        kind,
+                        out,
+                        dry_run,
+                    } => (
+                        globals.resolve_build_target(None)?,
+                        LoadoutOp::Delete { target, kind },
+                        out,
+                        dry_run,
+                    ),
+                };
+                build_loadout(
+                    &LoadoutOpts {
+                        build_source,
+                        op,
+                        out,
+                        dry_run,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                    globals.is_tty,
+                )
+            }
             BuildCommand::Workspace(w) => {
-                let fmt = globals.output_format(w.fmt.format, w.fmt.text);
+                let fmt = globals.output_format(w.fmt.format, w.fmt.plain_text);
                 let (workspace_source, op, out, dry_run) = match w.command {
                     WorkspaceCommand::List { workspace } => (
                         globals.resolve_build_target(workspace)?,
@@ -900,6 +2199,1151 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
             }
         },
         // -------------------------------------------------------------------
+        // `pobr calc`
+        // -------------------------------------------------------------------
+        Command::Calc(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                CalcCommand::Run {
+                    source,
+                    overrides,
+                    config_context,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    calc_cmd::calc_run(
+                        &CalcRunOpts {
+                            build_source,
+                            overrides: overrides.into_overrides(config_context),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                CalcCommand::Breakdown {
+                    source,
+                    stat,
+                    actor,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    calc_cmd::calc_breakdown(
+                        &CalcBreakdownOpts {
+                            build_source,
+                            stat,
+                            actor,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                CalcCommand::Descriptors { search, limit } => {
+                    calc_cmd::calc_descriptors(search.as_deref(), limit, fmt)
+                }
+                CalcCommand::Attribution {
+                    source,
+                    fields,
+                    stat,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    calc_cmd::calc_attribution(
+                        &CalcAttributionOpts {
+                            build_source,
+                            fields,
+                            stat,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                CalcCommand::Usage {
+                    source,
+                    only_issues,
+                    status,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    calc_cmd::calc_usage(
+                        &CalcUsageOpts {
+                            build_source,
+                            only_issues,
+                            status_filter: status,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                CalcCommand::Skills { source, overrides } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    calc_cmd::calc_skills(
+                        &CalcSkillsOpts {
+                            build_source,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                CalcCommand::Minimal {
+                    input,
+                    base_life,
+                    base_mana,
+                    base_fire_resistance,
+                    base_cold_resistance,
+                    base_lightning_resistance,
+                    base_accuracy,
+                    enemy_evasion,
+                    base_hit_min,
+                    base_hit_max,
+                    base_action_rate,
+                    mods,
+                    mods_file,
+                } => calc_cmd::calc_minimal(
+                    &CalcMinimalOpts {
+                        input_source: input,
+                        base_life,
+                        base_mana,
+                        base_fire_resistance,
+                        base_cold_resistance,
+                        base_lightning_resistance,
+                        base_accuracy,
+                        enemy_evasion,
+                        base_hit_min,
+                        base_hit_max,
+                        base_action_rate,
+                        mods,
+                        mods_file,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                ),
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr tree`
+        // -------------------------------------------------------------------
+        Command::Tree(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                TreeCommand::Show { source } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    tree_cmd::tree_show(&build_source, &globals.resolve, lang, fmt)
+                }
+                TreeCommand::Search {
+                    query,
+                    limit,
+                    kind,
+                    tree_version,
+                } => tree_cmd::tree_search(
+                    &query,
+                    limit,
+                    kind.as_deref(),
+                    tree_version.as_deref(),
+                    &globals.resolve,
+                    lang,
+                    fmt,
+                ),
+                TreeCommand::Preview {
+                    add,
+                    remove,
+                    mode,
+                    quest_points,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    tree_cmd::tree_preview(
+                        &TreeEditOpts {
+                            build_source,
+                            add,
+                            remove,
+                            mode,
+                            quest_points,
+                            force: false,
+                            out: None,
+                            dry_run: true,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                TreeCommand::Allocate {
+                    ids,
+                    mode,
+                    quest_points,
+                    force,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    tree_cmd::tree_allocate(
+                        &TreeEditOpts {
+                            build_source,
+                            add: ids,
+                            remove: Vec::new(),
+                            mode,
+                            quest_points,
+                            force,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                TreeCommand::Deallocate {
+                    ids,
+                    mode,
+                    quest_points,
+                    force,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    tree_cmd::tree_deallocate(
+                        &TreeEditOpts {
+                            build_source,
+                            add: Vec::new(),
+                            remove: ids,
+                            mode,
+                            quest_points,
+                            force,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                TreeCommand::SetAttr {
+                    node_id,
+                    choice,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    tree_cmd::tree_set_attr(
+                        &tree_cmd::SetAttrOpts {
+                            build_source,
+                            node_id,
+                            choice,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                TreeCommand::Connectivity { source } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    tree_cmd::tree_connectivity(&build_source, &globals.resolve, lang, fmt)
+                }
+                TreeCommand::Jewel(j) => {
+                    let (build_source, op, out, dry_run) = match j.command {
+                        TreeJewelCommand::List { source } => (
+                            globals.resolve_build_target(source)?,
+                            TreeJewelOp::List,
+                            None,
+                            false,
+                        ),
+                        TreeJewelCommand::Set {
+                            socket_node,
+                            file_or_dash,
+                            inline,
+                            out,
+                            dry_run,
+                        } => (
+                            globals.resolve_build_target(None)?,
+                            TreeJewelOp::Set {
+                                socket_node,
+                                file_or_dash,
+                                text: inline,
+                            },
+                            out,
+                            dry_run,
+                        ),
+                        TreeJewelCommand::Remove {
+                            socket_node,
+                            reconcile,
+                            out,
+                            dry_run,
+                        } => (
+                            globals.resolve_build_target(None)?,
+                            TreeJewelOp::Remove {
+                                socket_node,
+                                reconcile,
+                            },
+                            out,
+                            dry_run,
+                        ),
+                        TreeJewelCommand::Reconcile { out, dry_run } => (
+                            globals.resolve_build_target(None)?,
+                            TreeJewelOp::Reconcile,
+                            out,
+                            dry_run,
+                        ),
+                    };
+                    tree_cmd::tree_jewel(
+                        &TreeJewelOpts {
+                            build_source,
+                            op,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                TreeCommand::Power {
+                    source,
+                    metric,
+                    depth,
+                    nodes,
+                    limit,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    tree_cmd::tree_power(
+                        &TreePowerOpts {
+                            build_source,
+                            metric,
+                            max_depth: depth,
+                            nodes,
+                            limit,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr item`
+        // -------------------------------------------------------------------
+        Command::Item(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                ItemCommand::List { source } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    item_cmd::item_list(&build_source, &globals.resolve, lang, fmt)
+                }
+                ItemCommand::Get { slot, source } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    item_cmd::item_get(&build_source, &slot, &globals.resolve, lang, fmt)
+                }
+                ItemCommand::Equip {
+                    slot,
+                    file_or_dash,
+                    inline,
+                    weapon_set,
+                    raw,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    item_cmd::item_equip(
+                        &ItemEquipOpts {
+                            build_source,
+                            slot,
+                            file_or_dash,
+                            text: inline,
+                            weapon_set,
+                            raw_skip_normalize: raw,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                ItemCommand::Unequip {
+                    slot,
+                    weapon_set,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    item_cmd::item_unequip(
+                        &build_source,
+                        &slot,
+                        weapon_set,
+                        out.as_deref(),
+                        dry_run,
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                ItemCommand::Flask(f) => {
+                    let (build_source, op, out, dry_run) = match f.command {
+                        ItemFlaskCommand::List { source } => (
+                            globals.resolve_build_target(source)?,
+                            FlaskOp::List,
+                            None,
+                            false,
+                        ),
+                        ItemFlaskCommand::Toggle {
+                            target,
+                            active,
+                            out,
+                            dry_run,
+                        } => (
+                            globals.resolve_build_target(None)?,
+                            FlaskOp::Toggle { target, active },
+                            out,
+                            dry_run,
+                        ),
+                        ItemFlaskCommand::Equip {
+                            slot,
+                            file_or_dash,
+                            inline,
+                            inactive,
+                            out,
+                            dry_run,
+                        } => (
+                            globals.resolve_build_target(None)?,
+                            FlaskOp::Equip {
+                                slot,
+                                file_or_dash,
+                                text: inline,
+                                inactive,
+                            },
+                            out,
+                            dry_run,
+                        ),
+                        ItemFlaskCommand::Unequip {
+                            target,
+                            out,
+                            dry_run,
+                        } => (
+                            globals.resolve_build_target(None)?,
+                            FlaskOp::Unequip { target },
+                            out,
+                            dry_run,
+                        ),
+                    };
+                    item_cmd::item_flask(
+                        &FlaskOpts {
+                            build_source,
+                            op,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                ItemCommand::Parse {
+                    file_or_dash,
+                    inline,
+                } => item_cmd::item_parse(
+                    file_or_dash.as_deref(),
+                    inline.as_deref(),
+                    &globals.resolve,
+                    lang,
+                    fmt,
+                ),
+                ItemCommand::Classify {
+                    file_or_dash,
+                    inline,
+                } => item_cmd::item_classify(
+                    file_or_dash.as_deref(),
+                    inline.as_deref(),
+                    &globals.resolve,
+                    lang,
+                    fmt,
+                ),
+                ItemCommand::Normalize {
+                    file_or_dash,
+                    inline,
+                } => item_cmd::item_normalize(
+                    file_or_dash.as_deref(),
+                    inline.as_deref(),
+                    &globals.resolve,
+                    lang,
+                    fmt,
+                ),
+                ItemCommand::AugmentInfo {
+                    slot_or_file,
+                    inline,
+                } => {
+                    let build_target = globals.optional_build_target(None);
+                    item_cmd::item_augment_info(
+                        slot_or_file.as_deref(),
+                        inline.as_deref(),
+                        build_target.as_deref(),
+                        &globals.resolve,
+                        lang,
+                        fmt,
+                    )
+                }
+                ItemCommand::Runes {
+                    item,
+                    search,
+                    limit,
+                } => {
+                    let build_target = globals.optional_build_target(None);
+                    item_cmd::item_runes(
+                        item.as_deref(),
+                        build_target.as_deref(),
+                        search.as_deref(),
+                        limit,
+                        &globals.resolve,
+                        lang,
+                        fmt,
+                    )
+                }
+                ItemCommand::ReforgeRunes {
+                    slot,
+                    runes,
+                    sockets,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    item_cmd::item_reforge_runes(
+                        &ReforgeRunesOpts {
+                            build_source,
+                            slot,
+                            runes,
+                            sockets,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                ItemCommand::Unique(u) => match u.command {
+                    ItemUniqueCommand::List { search, limit } => {
+                        item_cmd::item_unique_list(search.as_deref(), limit, &globals.resolve, fmt)
+                    }
+                    ItemUniqueCommand::Draft {
+                        name,
+                        variant,
+                        version,
+                        alts,
+                        rolls,
+                    } => item_cmd::item_unique_draft(
+                        &UniqueDraftOpts {
+                            name_or_id: name,
+                            variant,
+                            version,
+                            alts,
+                            rolls,
+                            resolve_opts: globals.resolve,
+                        },
+                        fmt,
+                    ),
+                },
+                ItemCommand::ImportTrade {
+                    file_or_dash,
+                    inline,
+                } => item_cmd::item_import_trade(
+                    file_or_dash.as_deref(),
+                    inline.as_deref(),
+                    &globals.resolve,
+                    lang,
+                    fmt,
+                ),
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr skill`
+        // -------------------------------------------------------------------
+        Command::Skill(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                SkillCommand::List { source } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    skill_cmd::skill_list(&build_source, &globals.resolve, lang, fmt)
+                }
+                SkillCommand::AddGroup {
+                    slot,
+                    weapon_set,
+                    disabled,
+                    full_dps,
+                    gems,
+                    level,
+                    quality,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    skill_cmd::skill_add_group(
+                        &AddGroupOpts {
+                            build_source,
+                            slot,
+                            weapon_set,
+                            disabled,
+                            full_dps,
+                            gems,
+                            level,
+                            quality,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                SkillCommand::RemoveGroup {
+                    group,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    skill_cmd::skill_remove_group(
+                        &build_source,
+                        group,
+                        out.as_deref(),
+                        dry_run,
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                SkillCommand::ToggleGroup {
+                    group,
+                    enabled,
+                    full_dps,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    skill_cmd::skill_toggle_group(
+                        &skill_cmd::ToggleGroupOpts {
+                            build_source,
+                            group_index: group,
+                            enabled,
+                            full_dps,
+                            out,
+                            dry_run,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                SkillCommand::SetMain {
+                    group,
+                    part,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    skill_cmd::skill_set_main(
+                        &build_source,
+                        group,
+                        part,
+                        out.as_deref(),
+                        dry_run,
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                SkillCommand::Gem(g) => match g.command {
+                    SkillGemCommand::Add {
+                        group,
+                        name,
+                        level,
+                        quality,
+                        enabled,
+                        corrupted,
+                        out,
+                        dry_run,
+                    } => {
+                        let build_source = globals.resolve_build_target(None)?;
+                        skill_cmd::skill_gem_add(
+                            &GemAddOpts {
+                                build_source,
+                                group,
+                                name,
+                                level,
+                                quality,
+                                enabled,
+                                corrupted,
+                                out,
+                                dry_run,
+                                resolve_opts: globals.resolve,
+                                lang: globals.lang,
+                            },
+                            fmt,
+                            globals.is_tty,
+                        )
+                    }
+                    SkillGemCommand::Edit {
+                        group,
+                        index,
+                        name,
+                        level,
+                        quality,
+                        enabled,
+                        corrupted,
+                        count,
+                        out,
+                        dry_run,
+                    } => {
+                        let build_source = globals.resolve_build_target(None)?;
+                        skill_cmd::skill_gem_edit(
+                            &GemEditOpts {
+                                build_source,
+                                group,
+                                index,
+                                name,
+                                level,
+                                quality,
+                                enabled,
+                                corrupted,
+                                count,
+                                out,
+                                dry_run,
+                                resolve_opts: globals.resolve,
+                                lang: globals.lang,
+                            },
+                            fmt,
+                            globals.is_tty,
+                        )
+                    }
+                    SkillGemCommand::Remove {
+                        group,
+                        index,
+                        out,
+                        dry_run,
+                    } => {
+                        let build_source = globals.resolve_build_target(None)?;
+                        skill_cmd::skill_gem_remove(
+                            &build_source,
+                            group,
+                            index,
+                            out.as_deref(),
+                            dry_run,
+                            fmt,
+                            globals.is_tty,
+                        )
+                    }
+                },
+                SkillCommand::Compatible {
+                    source,
+                    group,
+                    gems,
+                } => {
+                    let build_source = globals.optional_build_target(source);
+                    skill_cmd::skill_compatible(
+                        &SkillCompatibleOpts {
+                            build_source,
+                            group,
+                            gems,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr config`
+        // -------------------------------------------------------------------
+        Command::Config(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                ConfigCommand::List {
+                    source,
+                    search,
+                    limit,
+                    only_set,
+                } => {
+                    let build_source = globals.optional_build_target(source);
+                    config_cmd::config_list(
+                        build_source.as_deref(),
+                        search.as_deref(),
+                        limit,
+                        only_set,
+                        &globals.resolve,
+                        fmt,
+                    )
+                }
+                ConfigCommand::Get { key, source } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    config_cmd::config_get(&build_source, &key, &globals.resolve, fmt)
+                }
+                ConfigCommand::Set {
+                    key,
+                    value,
+                    value_type,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    config_cmd::config_set(
+                        &config_cmd::ConfigSetOpts {
+                            build_source,
+                            key,
+                            value,
+                            value_type,
+                            out,
+                            dry_run,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                ConfigCommand::Unset { key, out, dry_run } => {
+                    let build_source = globals.resolve_build_target(None)?;
+                    config_cmd::config_unset(
+                        &build_source,
+                        &key,
+                        out.as_deref(),
+                        dry_run,
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                ConfigCommand::CustomMod(cm) => {
+                    let (build_source, op, out, dry_run) = match cm.command {
+                        CustomModCommand::List { source } => (
+                            globals.resolve_build_target(source)?,
+                            CustomModOp::List,
+                            None,
+                            false,
+                        ),
+                        CustomModCommand::Add {
+                            text,
+                            title,
+                            disabled,
+                            out,
+                            dry_run,
+                        } => (
+                            globals.resolve_build_target(None)?,
+                            CustomModOp::Add {
+                                text,
+                                title,
+                                disabled,
+                            },
+                            out,
+                            dry_run,
+                        ),
+                        CustomModCommand::Remove {
+                            index,
+                            out,
+                            dry_run,
+                        } => (
+                            globals.resolve_build_target(None)?,
+                            CustomModOp::Remove { index },
+                            out,
+                            dry_run,
+                        ),
+                        CustomModCommand::Clear { out, dry_run } => (
+                            globals.resolve_build_target(None)?,
+                            CustomModOp::Clear,
+                            out,
+                            dry_run,
+                        ),
+                    };
+                    config_cmd::config_custom_mod(
+                        &CustomModOpts {
+                            build_source,
+                            op,
+                            out,
+                            dry_run,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                ConfigCommand::Party(p) => {
+                    let (build_source, op, out, dry_run) = match p.command {
+                        PartyCommand::List { source } => (
+                            globals.resolve_build_target(source)?,
+                            PartyOp::List,
+                            None,
+                            false,
+                        ),
+                        PartyCommand::Import {
+                            code_or_file,
+                            name,
+                            out,
+                            dry_run,
+                        } => (
+                            globals.resolve_build_target(None)?,
+                            PartyOp::Import { code_or_file, name },
+                            out,
+                            dry_run,
+                        ),
+                        PartyCommand::Remove {
+                            target,
+                            out,
+                            dry_run,
+                        } => (
+                            globals.resolve_build_target(None)?,
+                            PartyOp::Remove { target },
+                            out,
+                            dry_run,
+                        ),
+                    };
+                    config_cmd::config_party(
+                        &PartyOpts {
+                            build_source,
+                            op,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr optimize`
+        // -------------------------------------------------------------------
+        Command::Optimize(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                OptimizeCommand::Variants {
+                    source,
+                    file,
+                    spec,
+                    mods,
+                    nodes,
+                    sort,
+                    limit,
+                    overrides,
+                } => {
+                    let build_source = globals.optional_build_target(source);
+                    optimize_cmd::optimize_variants(
+                        &OptimizeVariantsOpts {
+                            build_source,
+                            spec_file: file,
+                            spec_inline: spec,
+                            mods,
+                            nodes,
+                            sort_by: sort,
+                            limit,
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr catalog`
+        // -------------------------------------------------------------------
+        Command::Catalog(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                CatalogCommand::Gems {
+                    filter,
+                    support,
+                    active,
+                } => {
+                    catalog_cmd::catalog_gems(&globals.catalog_query(filter), support, active, fmt)
+                }
+                CatalogCommand::Uniques { filter } => {
+                    catalog_cmd::catalog_uniques(&globals.catalog_query(filter), fmt)
+                }
+                CatalogCommand::Runes { filter } => {
+                    catalog_cmd::catalog_runes(&globals.catalog_query(filter), fmt)
+                }
+                CatalogCommand::Bases {
+                    filter,
+                    jewels,
+                    item_class,
+                } => catalog_cmd::catalog_bases(
+                    &globals.catalog_query(filter),
+                    jewels,
+                    item_class.as_deref(),
+                    fmt,
+                ),
+                CatalogCommand::Crafting { filter, kind } => {
+                    catalog_cmd::catalog_crafting(&globals.catalog_query(filter), &kind, fmt)
+                }
+                CatalogCommand::Minions { filter } => {
+                    catalog_cmd::catalog_minions(&globals.catalog_query(filter), fmt)
+                }
+                CatalogCommand::DisplayStats { filter } => {
+                    catalog_cmd::catalog_display_stats(filter.search.as_deref(), filter.limit, fmt)
+                }
+                CatalogCommand::Classes { filter } => {
+                    catalog_cmd::catalog_classes(&globals.catalog_query(filter), fmt)
+                }
+                CatalogCommand::Enemies { filter } => {
+                    catalog_cmd::catalog_enemies(&globals.catalog_query(filter), fmt)
+                }
+                CatalogCommand::GemDescriptions { filter } => {
+                    catalog_cmd::catalog_gem_descriptions(&globals.catalog_query(filter), fmt)
+                }
+                CatalogCommand::Trade { filter, section } => {
+                    catalog_cmd::catalog_trade(&globals.catalog_query(filter), &section, fmt)
+                }
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr mod` & `pobr i18n`
+        // -------------------------------------------------------------------
+        Command::Mod(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                ModCommand::Parse { text, file } => mod_i18n_cmd::mod_parse(
+                    text.as_deref(),
+                    file.as_deref(),
+                    &globals.resolve,
+                    lang,
+                    fmt,
+                ),
+                ModCommand::Explain {
+                    text,
+                    build_file,
+                    enemy_level,
+                    enemy_tier,
+                    panel,
+                } => {
+                    let build_source = build_file.or_else(|| globals.optional_build_target(None));
+                    mod_i18n_cmd::mod_explain(
+                        &ModExplainOpts {
+                            text,
+                            build_source,
+                            enemy_level,
+                            enemy_tier: parse_enemy_tier(&enemy_tier)?,
+                            panel,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+            }
+        }
+        Command::I18n(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                I18nCommand::Translate {
+                    lines,
+                    file,
+                    to,
+                    detailed,
+                } => {
+                    let target = to.as_deref().or(lang).unwrap_or("zh-CN");
+                    mod_i18n_cmd::i18n_translate(
+                        &lines,
+                        file.as_deref(),
+                        target,
+                        detailed,
+                        &globals.resolve,
+                        fmt,
+                    )
+                }
+                I18nCommand::Parse { lines, file, from } => {
+                    let source_lang = from.as_deref().or(lang).unwrap_or("zh-CN");
+                    mod_i18n_cmd::i18n_parse(
+                        &lines,
+                        file.as_deref(),
+                        source_lang,
+                        &globals.resolve,
+                        fmt,
+                    )
+                }
+                I18nCommand::Name {
+                    kind,
+                    id,
+                    name,
+                    detailed,
+                } => {
+                    let target = lang.unwrap_or("zh-CN");
+                    mod_i18n_cmd::i18n_name(
+                        &kind,
+                        &id,
+                        name.as_deref(),
+                        target,
+                        detailed,
+                        &globals.resolve,
+                        fmt,
+                    )
+                }
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr debug`
+        // -------------------------------------------------------------------
+        Command::Debug(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            let endpoints = WeGameEndpoints::default();
+            match args.command {
+                DebugCommand::Wegame(wg) => match wg.command {
+                    DebugWegameCommand::Leagues { server, mode } => {
+                        wegame::debug_wegame_leagues(server, mode, globals.offline, &endpoints, fmt)
+                    }
+                    DebugWegameCommand::Build(b) => match b.command {
+                        DebugWegameBuildCommand::List {
+                            league,
+                            server,
+                            mode,
+                            base_class,
+                            ascendancy,
+                            limit,
+                            offset,
+                        } => wegame::debug_wegame_build_list(
+                            &WeGameBuildListOpts {
+                                league: Some(league),
+                                server,
+                                mode,
+                                base_class,
+                                ascendancy,
+                                limit,
+                                offset,
+                                offline: globals.offline,
+                            },
+                            &endpoints,
+                            fmt,
+                        ),
+                        DebugWegameBuildCommand::Fetch {
+                            url_or_share_code,
+                            out,
+                            raw,
+                            calc,
+                        } => wegame::debug_wegame_build_fetch(
+                            &WeGameFetchOpts {
+                                url_or_code: url_or_share_code,
+                                out,
+                                raw_out: raw,
+                                calc,
+                                offline: globals.offline,
+                                resolve_opts: globals.resolve,
+                                lang: globals.lang,
+                            },
+                            &endpoints,
+                            fmt,
+                        ),
+                    },
+                },
+            }
+        }
+        // -------------------------------------------------------------------
         // Legacy 7 subcommands (behavior preserved)
         // -------------------------------------------------------------------
         Command::Calculate(args) => {
@@ -996,7 +3440,6 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                 && globals.resolve.data_dir.is_none()
                 && globals.resolve.data_pack.is_none()
             {
-                // Preserve structural validation before touching game data.
                 let _ = pobr_rules::ingest::item_text::parse_item_text(&text)
                     .map_err(pobr_cli::CliError::ItemText)?;
                 let (game, _) = globals.load_game_data()?;
@@ -1151,131 +3594,340 @@ mod tests {
     }
 
     #[test]
-    fn lang_and_global_flags_parse_before_and_after_subcommands() {
+    fn new_command_groups_and_global_flags_parse_cleanly() {
         for args in [
             vec!["pobr", "--lang", "zh-CN", "parse-mod", "+50 生命上限"],
-            vec!["pobr", "parse-mod", "+50 生命上限", "--lang", "zh-CN"],
-            vec![
-                "pobr",
-                "calculate-build",
-                "--file",
-                "code.txt",
-                "--lang",
-                "zh-CN",
-            ],
             vec!["pobr", "--data-pack", "pack.json.gz", "data", "verify"],
-            vec!["pobr", "data", "verify", "--data-pack", "pack.json.gz"],
-            vec!["pobr", "--format", "csv", "data", "locales"],
-            vec!["pobr", "data", "locales", "--format", "csv"],
-            vec!["pobr", "data", "locales", "--csv"],
-            vec!["pobr", "data", "info", "--json"],
-            vec!["pobr", "--text", "data", "info"],
-            vec!["pobr", "data", "info", "--text"],
+            vec!["pobr", "--offline", "debug", "wegame", "leagues"],
+            vec!["pobr", "debug", "wegame", "build", "list", "--offline"],
+            vec![
+                "pobr",
+                "debug",
+                "wegame",
+                "build",
+                "fetch",
+                "AbCdEfGh12345678",
+                "--calc",
+                "-o",
+                "out.pobr.json",
+                "--raw",
+                "raw.json",
+            ],
             vec![
                 "pobr",
                 "build",
-                "export",
+                "patch",
                 "-b",
                 "a.pobr.json",
-                "--format",
-                "code",
+                r#"{"op":"config_input","key":"enemyIsBoss","value":"Pinnacle"}"#,
+                "--dry-run",
             ],
             vec![
                 "pobr",
-                "--json",
                 "build",
-                "export",
+                "set-character",
                 "-b",
                 "a.pobr.json",
-                "--format",
-                "code",
+                "--level",
+                "95",
+                "--class",
+                "Ranger",
+                "--ascendancy",
+                "Deadeye",
             ],
+            vec!["pobr", "build", "loadout", "list", "-b", "a.pobr.json"],
             vec![
                 "pobr",
-                "build",
-                "export",
+                "calc",
+                "run",
                 "-b",
                 "a.pobr.json",
-                "--format",
-                "build-file",
-                "--json",
+                "--full-dps",
+                "--skill",
+                "0",
+                "--part",
+                "1",
+                "--config",
+                "usePowerCharges=true",
             ],
             vec![
                 "pobr",
-                "build",
-                "workspace",
-                "list",
+                "calc",
+                "breakdown",
                 "-b",
-                "ws.json",
-                "--csv",
+                "a.pobr.json",
+                "--stat",
+                "TotalDPS",
+            ],
+            vec!["pobr", "calc", "descriptors", "--search", "DPS"],
+            vec!["pobr", "calc", "attribution", "-b", "a.pobr.json"],
+            vec![
+                "pobr",
+                "calc",
+                "usage",
+                "-b",
+                "a.pobr.json",
+                "--only-issues",
+            ],
+            vec!["pobr", "calc", "skills", "-b", "a.pobr.json"],
+            vec!["pobr", "calc", "minimal", "--base-life", "1000"],
+            vec!["pobr", "tree", "show", "-b", "a.pobr.json", "--csv"],
+            vec!["pobr", "tree", "search", "Lightning", "--limit", "10"],
+            vec![
+                "pobr",
+                "tree",
+                "preview",
+                "-b",
+                "a.pobr.json",
+                "--add",
+                "10,20",
             ],
             vec![
                 "pobr",
-                "build",
-                "workspace",
-                "select",
+                "tree",
+                "allocate",
                 "-b",
-                "ws.json",
-                "Starter",
+                "a.pobr.json",
+                "10",
+                "--force",
+            ],
+            vec!["pobr", "tree", "deallocate", "-b", "a.pobr.json", "10"],
+            vec!["pobr", "tree", "set-attr", "-b", "a.pobr.json", "10", "dex"],
+            vec!["pobr", "tree", "connectivity", "-b", "a.pobr.json"],
+            vec!["pobr", "tree", "jewel", "list", "-b", "a.pobr.json"],
+            vec![
+                "pobr",
+                "tree",
+                "power",
+                "-b",
+                "a.pobr.json",
+                "--metric",
+                "dps",
+            ],
+            vec!["pobr", "item", "list", "-b", "a.pobr.json"],
+            vec!["pobr", "item", "get", "weapon1", "-b", "a.pobr.json"],
+            vec!["pobr", "item", "equip", "ring1", "-", "-b", "a.pobr.json"],
+            vec!["pobr", "item", "unequip", "ring1", "-b", "a.pobr.json"],
+            vec!["pobr", "item", "flask", "list", "-b", "a.pobr.json"],
+            vec!["pobr", "item", "parse", "-"],
+            vec!["pobr", "item", "classify", "-"],
+            vec!["pobr", "item", "normalize", "-"],
+            vec![
+                "pobr",
+                "item",
+                "augment-info",
+                "weapon1",
+                "-b",
+                "a.pobr.json",
+            ],
+            vec!["pobr", "item", "runes", "--search", "Iron"],
+            vec![
+                "pobr",
+                "item",
+                "reforge-runes",
+                "weapon1",
+                "Iron Rune",
+                "-b",
+                "a.pobr.json",
+            ],
+            vec!["pobr", "item", "unique", "list", "--search", "Headhunter"],
+            vec!["pobr", "item", "unique", "draft", "Headhunter"],
+            vec!["pobr", "item", "import-trade", "-"],
+            vec!["pobr", "skill", "list", "-b", "a.pobr.json"],
+            vec![
+                "pobr",
+                "skill",
+                "add-group",
+                "-b",
+                "a.pobr.json",
+                "--gem",
+                "Ice Shot",
             ],
             vec![
                 "pobr",
-                "build",
-                "workspace",
-                "rename",
+                "skill",
+                "gem",
+                "add",
                 "-b",
-                "ws.json",
-                "--stage",
+                "a.pobr.json",
+                "--group",
+                "0",
                 "--name",
-                "Act 10",
+                "Ice Shot",
             ],
+            vec!["pobr", "skill", "compatible", "--gems", "IceShotPlayer"],
+            vec!["pobr", "config", "list", "--search", "Charge"],
             vec![
                 "pobr",
-                "build",
-                "workspace",
-                "rm",
+                "config",
+                "set",
                 "-b",
-                "ws.json",
-                "b1",
-                "--stage",
-                "s1",
+                "a.pobr.json",
+                "usePowerCharges",
+                "true",
+            ],
+            vec!["pobr", "config", "custom-mod", "list", "-b", "a.pobr.json"],
+            vec!["pobr", "config", "party", "list", "-b", "a.pobr.json"],
+            vec![
+                "pobr",
+                "optimize",
+                "variants",
+                "-b",
+                "a.pobr.json",
+                "--mod",
+                "+50 to maximum Life",
+            ],
+            vec![
+                "pobr", "catalog", "gems", "--search", "Ice", "--limit", "10",
+            ],
+            vec!["pobr", "catalog", "uniques", "--limit", "5"],
+            vec!["pobr", "catalog", "runes", "--limit", "5"],
+            vec!["pobr", "catalog", "bases", "--jewels"],
+            vec!["pobr", "catalog", "crafting", "--kind", "bases"],
+            vec!["pobr", "catalog", "minions"],
+            vec!["pobr", "catalog", "display-stats"],
+            vec!["pobr", "catalog", "classes"],
+            vec!["pobr", "catalog", "enemies"],
+            vec!["pobr", "catalog", "gem-descriptions"],
+            vec!["pobr", "catalog", "trade", "--section", "mods"],
+            vec!["pobr", "mod", "parse", "+50 to maximum Life"],
+            vec!["pobr", "mod", "explain", "+50 to maximum Life"],
+            vec!["pobr", "i18n", "translate", "+50 to maximum Life"],
+            vec!["pobr", "i18n", "parse", "+50 生命上限"],
+            vec![
+                "pobr",
+                "i18n",
+                "name",
+                "base_item",
+                "Metadata/Items/Rings/Ring1",
             ],
         ] {
             assert!(
                 Cli::try_parse_from(&args).is_ok(),
-                "failed to parse {args:?}"
+                "failed to parse {args:?}: {:?}",
+                Cli::try_parse_from(&args).err()
             );
         }
-
-        // --data-dir and --data-pack conflict cleanly
-        assert!(
-            Cli::try_parse_from([
-                "pobr",
-                "--data-dir",
-                "a",
-                "--data-pack",
-                "b",
-                "data",
-                "info"
-            ])
-            .is_err()
-        );
     }
 
     #[test]
-    fn skill_flag_parses_with_and_without_topic_including_subcommand_names() {
-        let bare = Cli::try_parse_from(["pobr", "--skill"]).unwrap();
-        assert_eq!(bare.skill.as_deref(), Some(""));
-        assert!(bare.command.is_none());
-
-        for topic in ["list", "data", "build", "calc", "schemas"] {
-            let cli = Cli::try_parse_from(["pobr", "--skill", topic]).unwrap();
-            assert_eq!(cli.skill.as_deref(), Some(topic));
-            assert!(cli.command.is_none());
-
-            let eq = Cli::try_parse_from(["pobr", &format!("--skill={topic}")]).unwrap();
-            assert_eq!(eq.skill.as_deref(), Some(topic));
-            assert!(eq.command.is_none());
+    fn help_text_never_mentions_mcp_or_pobr_cli() {
+        fn check_cmd(cmd: &clap::Command, path: &str) {
+            let mut copy = cmd.clone();
+            let help = copy.render_long_help().to_string();
+            assert!(
+                !help.contains("pobr-cli"),
+                "help for `{path}` must say `pobr`, never `pobr-cli`:\n{help}"
+            );
+            assert!(
+                !help.to_ascii_lowercase().contains("mcp"),
+                "help for `{path}` must never mention MCP:\n{help}"
+            );
+            for sub in cmd.get_subcommands() {
+                check_cmd(sub, &format!("{path} {}", sub.get_name()));
+            }
         }
+        check_cmd(&Cli::command(), "pobr");
+    }
+
+    /// Splits a single shell command snippet (no redirections) into argv tokens.
+    fn split_shell_words(cmd: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut quote: Option<char> = None;
+        let mut chars = cmd.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match quote {
+                Some(q) if ch == q => quote = None,
+                Some('\\') => unreachable!(),
+                Some(_) => {
+                    if ch == '\\'
+                        && let Some(&nxt) = chars.peek()
+                    {
+                        cur.push(nxt);
+                        chars.next();
+                    } else {
+                        cur.push(ch);
+                    }
+                }
+                None if ch == '\'' || ch == '"' => quote = Some(ch),
+                None if ch.is_whitespace() => {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                None if ch == '#' && cur.is_empty() => break,
+                None if ch == '>' && cur.is_empty() => break,
+                None => cur.push(ch),
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+
+    #[test]
+    fn every_pobr_command_example_in_skill_docs_parses_with_clap() {
+        let mut docs: Vec<(&str, String)> = vec![("overview", skills::render_skill(None).unwrap())];
+        for topic in skills::TOPICS {
+            docs.push((topic.name, topic.content.to_string()));
+        }
+
+        let mut checked = 0usize;
+        for (doc_name, content) in docs {
+            let mut in_sh = false;
+            let mut continued = String::new();
+            for raw_line in content.lines() {
+                let line = raw_line.trim();
+                if line.starts_with("```") {
+                    if line == "```sh" || line == "```bash" {
+                        in_sh = true;
+                        continued.clear();
+                    } else {
+                        in_sh = false;
+                        continued.clear();
+                    }
+                    continue;
+                }
+                if !in_sh || line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some(prefix) = line.strip_suffix('\\') {
+                    continued.push_str(prefix.trim_end());
+                    continued.push(' ');
+                    continue;
+                }
+                let full_line = if continued.is_empty() {
+                    line.to_string()
+                } else {
+                    continued.push_str(line);
+                    std::mem::take(&mut continued)
+                };
+
+                // Split pipeline segments (`|`) and test every segment starting with `pobr `.
+                for segment in full_line.split('|') {
+                    let seg = segment.trim();
+                    if !seg.starts_with("pobr ") && seg != "pobr" {
+                        continue;
+                    }
+                    let tokens = split_shell_words(seg);
+                    if tokens.first().map(String::as_str) != Some("pobr") {
+                        continue;
+                    }
+                    let res = Cli::try_parse_from(&tokens);
+                    assert!(
+                        res.is_ok(),
+                        "skill doc `{doc_name}` contains unparseable command `{seg}` -> tokens {tokens:?}: {:?}",
+                        res.err()
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(
+            checked >= 40,
+            "expected at least 40 skill command examples verified, found {checked}"
+        );
     }
 }

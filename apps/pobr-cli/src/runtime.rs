@@ -1,0 +1,626 @@
+//! Shared runtime helpers for `pobr` subcommands: lazy game/build data
+//! loading, `.pobr.json` / workspace document loading & atomic persistence,
+//! slot normalization, and formatting utilities.
+
+use std::cell::RefCell;
+use std::fs;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use pobr_build::BuildData;
+use pobr_build::api::decode;
+use pobr_build::api::request::{CalculateBuildRequest, apply_request_overrides_with};
+use pobr_build::api::web_data::WebDataCache;
+use pobr_build::locale::LocaleSession;
+use pobr_data::item::{EquipmentSlot, LimbSlot, SquireSlot};
+use pobr_gamedata::{GameData, ResolveOptions, resolve_data_location};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::Locale;
+use crate::error::CliFailure;
+use crate::io::{atomic_write, read_stdin};
+use crate::output::{OutputFormat, render_kv_csv, render_kv_text};
+use crate::session::{SavedSession, WorkspaceFile};
+
+/// Loaded game + build data alongside locale and Web catalog caches.
+pub struct RuntimeData {
+    pub game: Rc<GameData>,
+    pub data: Rc<BuildData>,
+    pub locale_session: RefCell<LocaleSession>,
+    pub web_cache: RefCell<WebDataCache>,
+    pub locale: Option<Locale>,
+    pub lang: Option<String>,
+}
+
+impl RuntimeData {
+    pub fn load(resolve_opts: &ResolveOptions, lang: Option<&str>) -> Result<Self, CliFailure> {
+        let resolved = resolve_data_location(resolve_opts)?;
+        let game = Rc::new(resolved.load()?);
+        let data = Rc::new(BuildData::load(&game)?);
+        let locale = match lang {
+            Some(code) => Some(Locale::load_from_game_data(&game, code)?),
+            None => None,
+        };
+        let locale_session = RefCell::new(LocaleSession::new(Rc::clone(&game), Rc::clone(&data)));
+        Ok(Self {
+            game,
+            data,
+            locale_session,
+            web_cache: RefCell::new(WebDataCache::default()),
+            locale,
+            lang: lang.map(str::to_string),
+        })
+    }
+
+    pub fn load_game_only(resolve_opts: &ResolveOptions) -> Result<Rc<GameData>, CliFailure> {
+        let resolved = resolve_data_location(resolve_opts)?;
+        Ok(Rc::new(resolved.load()?))
+    }
+
+    /// Normalizes localized/clipboard item or modifier text into canonical English.
+    pub fn localize_input(&self, text: &str) -> String {
+        if let Some(loc) = &self.locale {
+            let parsed = loc.parse_text(text).0;
+            if parsed != text {
+                return parsed;
+            }
+        }
+        let mut session = self.locale_session.borrow_mut();
+        pobr_build::api::localize_input_text_with_session(&mut session, text)
+    }
+
+    /// Translates one WeGame (`zh-CN`) modifier line into canonical English.
+    pub fn translate_wegame_line(&self, line: &str) -> Option<String> {
+        if let Some(loc) = &self.locale {
+            let parsed = loc.parse_line(line);
+            if parsed != line {
+                return Some(parsed);
+            }
+        }
+        let parser = self
+            .locale_session
+            .borrow_mut()
+            .line_parser(pobr_build::wegame::WEGAME_LOCALE)?;
+        parser.translate_line(line)
+    }
+
+    pub fn data_version(&self) -> Option<String> {
+        self.game.manifest().ok().map(|m| m.poe_version)
+    }
+
+    /// Materializes a [`pobr_build::Build`] from a [`CalculateBuildRequest`] using
+    /// public `pobr-build` entry points.
+    pub fn build_from_request(
+        &self,
+        req: &CalculateBuildRequest,
+    ) -> Result<pobr_build::Build, CliFailure> {
+        let mut build = if !req.pob_code.trim().is_empty() {
+            pobr_build::import_build_from_code_with_classes(
+                req.pob_code.trim(),
+                &self.data.passive_classes,
+            )
+            .map_err(|e| CliFailure::decode_error(e.to_string()))?
+            .build
+        } else {
+            pobr_build::Build::default()
+        };
+        let _ = apply_request_overrides_with(&mut build, req, &self.data, |text| {
+            self.localize_input(text)
+        })?;
+        Ok(build)
+    }
+}
+
+/// Reads raw text from `"-"` (stdin), an existing file path, or inline content.
+pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliFailure> {
+    if source == "-" {
+        return Ok((read_stdin()?, None));
+    }
+    let path = Path::new(source);
+    if path.is_file() {
+        let content = fs::read_to_string(path)
+            .map_err(|e| CliFailure::bad_request(format!("read {}: {e}", path.display())))?;
+        return Ok((content, Some(path.to_path_buf())));
+    }
+    if path.is_dir() {
+        return Err(CliFailure::bad_request(format!(
+            "{} is a directory, expected a file or inline input",
+            path.display()
+        )));
+    }
+    let trimmed = source.trim();
+    let looks_like_path = !trimmed.starts_with('{')
+        && !trimmed.starts_with('[')
+        && (trimmed.contains('/')
+            || trimmed.contains('\\')
+            || trimmed.ends_with(".json")
+            || trimmed.ends_with(".build")
+            || trimmed.ends_with(".txt"));
+    if looks_like_path {
+        return Err(CliFailure::bad_request(format!(
+            "file not found: {}",
+            path.display()
+        )));
+    }
+    Ok((source.to_string(), None))
+}
+
+/// Reads item/JSON text from `--inline`, a positional `<file_or_dash>`, or piped stdin.
+pub fn read_text_or_file(
+    file_or_dash: Option<&str>,
+    inline_text: Option<&str>,
+) -> Result<String, CliFailure> {
+    if let Some(text) = inline_text {
+        return Ok(text.to_string());
+    }
+    if let Some(src) = file_or_dash {
+        if src == "-" {
+            return read_stdin();
+        }
+        let path = Path::new(src);
+        if path.is_file() {
+            return fs::read_to_string(path)
+                .map_err(|e| CliFailure::bad_request(format!("read {}: {e}", path.display())));
+        }
+        if path.is_dir() {
+            return Err(CliFailure::bad_request(format!(
+                "{} is a directory, expected a file",
+                path.display()
+            )));
+        }
+        return Err(CliFailure::bad_request(format!(
+            "file not found: {}",
+            path.display()
+        )));
+    }
+    if !std::io::stdin().is_terminal() {
+        return read_stdin();
+    }
+    Err(CliFailure::bad_request(
+        "missing input; pass a file path, `-` for stdin, or `--inline`",
+    ))
+}
+
+/// Editable build document preserving standalone `.pobr.json` vs `BuildWorkspace`
+/// wrapper shape on atomic saves.
+pub struct BuildDoc {
+    pub source_path: Option<PathBuf>,
+    kind: BuildDocKind,
+}
+
+enum BuildDocKind {
+    Session(Box<SavedSession>),
+    Workspace(Box<WorkspaceFile>),
+}
+
+impl BuildDoc {
+    /// Opens an editable `.pobr.json` or `BuildWorkspace` JSON target.
+    pub fn open_editable(target: &str) -> Result<Self, CliFailure> {
+        let (raw, source_path) = read_source_input(target)?;
+        let val: Value = serde_json::from_str(&raw)
+            .map_err(|e| CliFailure::decode_error(format!("invalid JSON build file: {e}")))?;
+        let is_workspace = val.as_object().is_some_and(|o| {
+            o.contains_key("workspace")
+                || (o.contains_key("builds") && o.contains_key("activeBuild"))
+        });
+        let kind = if is_workspace {
+            BuildDocKind::Workspace(Box::new(WorkspaceFile::from_json_value(&val)?))
+        } else {
+            BuildDocKind::Session(Box::new(SavedSession::from_json_value(&val)?))
+        };
+        Ok(Self { source_path, kind })
+    }
+
+    /// Loads any read-only build target: `.pobr.json`, `BuildWorkspace`, PoB2 share code,
+    /// WeGame JSON, or Build Planner `.build`.
+    pub fn load_readonly(
+        target: &str,
+        rt: Option<&RuntimeData>,
+    ) -> Result<SavedSession, CliFailure> {
+        let (raw, _) = read_source_input(target)?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(CliFailure::decode_error("build input is empty"));
+        }
+        if trimmed.starts_with('{') {
+            let val: Value = serde_json::from_str(trimmed)
+                .map_err(|e| CliFailure::decode_error(format!("invalid JSON build input: {e}")))?;
+            if let Ok(session) = SavedSession::from_json_value(&val) {
+                return Ok(session);
+            }
+            let Some(rt) = rt else {
+                return Err(CliFailure::decode_error(
+                    "input JSON is not a .pobr.json session",
+                ));
+            };
+            let decoded = decode::decode_build_file_json(
+                trimmed,
+                || Ok(Rc::clone(&rt.data)),
+                || Ok(Rc::clone(&rt.game)),
+                |line| rt.translate_wegame_line(line),
+            )?;
+            let (session, _) = SavedSession::from_decoded_json(&decoded, None, rt.data_version())?;
+            return Ok(session);
+        }
+        let classes = rt.map(|r| r.data.passive_classes.as_slice()).unwrap_or(&[]);
+        let data_version = rt.and_then(RuntimeData::data_version);
+        let decoded = decode::decode_build_json_with_classes(trimmed, classes)?;
+        let (session, _) =
+            SavedSession::from_decoded_json(&decoded, Some(trimmed.to_string()), data_version)?;
+        Ok(session)
+    }
+
+    pub fn session(&self) -> Result<&SavedSession, CliFailure> {
+        match &self.kind {
+            BuildDocKind::Session(s) => Ok(s),
+            BuildDocKind::Workspace(w) => Ok(&w.workspace.active_stage()?.saved),
+        }
+    }
+
+    pub fn session_mut(&mut self) -> Result<&mut SavedSession, CliFailure> {
+        match &mut self.kind {
+            BuildDocKind::Session(s) => Ok(s),
+            BuildDocKind::Workspace(w) => Ok(&mut w.workspace.active_stage_mut()?.saved),
+        }
+    }
+
+    pub fn serialize_pretty(&self) -> Result<String, CliFailure> {
+        match &self.kind {
+            BuildDocKind::Session(s) => {
+                s.validate()?;
+                let mut out = serde_json::to_string_pretty(s)?;
+                out.push('\n');
+                Ok(out)
+            }
+            BuildDocKind::Workspace(w) => {
+                w.workspace.validate()?;
+                w.to_pretty_json()
+            }
+        }
+    }
+
+    /// Saves atomically to `out.or(self.source_path)` unless `dry_run` is true.
+    /// Returns the written destination path (if a path target exists).
+    pub fn persist(
+        &self,
+        out: Option<&Path>,
+        dry_run: bool,
+    ) -> Result<(Option<PathBuf>, String), CliFailure> {
+        let serialized = self.serialize_pretty()?;
+        let dest = out
+            .map(Path::to_path_buf)
+            .or_else(|| self.source_path.clone());
+        if let Some(path) = &dest
+            && !dry_run
+        {
+            atomic_write(path, serialized.as_bytes())
+                .map_err(|e| CliFailure::internal(format!("write {}: {e}", path.display())))?;
+        }
+        Ok((dest, serialized))
+    }
+}
+
+/// Formats a standard mutation receipt (or emits updated JSON document if there was no file path).
+#[derive(Debug, Clone, Serialize)]
+pub struct MutationReceipt {
+    pub ok: bool,
+    pub op: String,
+    pub dry_run: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+pub fn finish_mutation(
+    doc: &BuildDoc,
+    op: &str,
+    detail: Option<String>,
+    out: Option<&Path>,
+    dry_run: bool,
+    format: OutputFormat,
+    is_tty: bool,
+) -> Result<String, CliFailure> {
+    let (dest, serialized) = doc.persist(out, dry_run)?;
+    if let Some(path) = dest {
+        let receipt = MutationReceipt {
+            ok: true,
+            op: op.to_string(),
+            dry_run,
+            path: Some(path.display().to_string()),
+            detail: detail.clone(),
+        };
+        let mut rows = vec![
+            ("status", "ok".to_string()),
+            ("op", op.to_string()),
+            (
+                "action",
+                if dry_run { "dry_run" } else { "updated" }.to_string(),
+            ),
+            ("path", path.display().to_string()),
+        ];
+        if let Some(d) = detail {
+            rows.push(("detail", d));
+        }
+        return match format {
+            OutputFormat::JsonPretty | OutputFormat::JsonCompact => format.format_json(&receipt),
+            OutputFormat::Csv => Ok(render_kv_csv(rows)),
+            OutputFormat::Auto | OutputFormat::Text => Ok(render_kv_text(rows)),
+        };
+    }
+    let val: Value = serde_json::from_str(&serialized)?;
+    format.format_json_document(&val, is_tty)
+}
+
+/// Parses a CLI string value into a JSON `bool`, finite `number`, or `string` for config inputs.
+pub fn parse_config_value(raw: &str, kind: Option<&str>) -> Result<Value, CliFailure> {
+    match kind.map(|k| k.to_ascii_lowercase()).as_deref() {
+        Some("bool" | "boolean") => match raw.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Ok(Value::Bool(true)),
+            "false" | "0" | "no" | "off" => Ok(Value::Bool(false)),
+            _ => Err(CliFailure::bad_request(format!(
+                "invalid boolean value: {raw:?}"
+            ))),
+        },
+        Some("number" | "num" | "float" | "int") => {
+            let n: f64 = raw
+                .trim()
+                .parse()
+                .map_err(|_| CliFailure::bad_request(format!("invalid number value: {raw:?}")))?;
+            if !n.is_finite() {
+                return Err(CliFailure::bad_request(format!(
+                    "config number must be finite: {raw:?}"
+                )));
+            }
+            if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
+                Ok(Value::from(n as i64))
+            } else {
+                Ok(Value::from(n))
+            }
+        }
+        Some("string" | "str" | "text") => Ok(Value::String(raw.to_string())),
+        Some(other) => Err(CliFailure::bad_request(format!(
+            "unknown config value type {other:?}; expected bool, number, or string"
+        ))),
+        None => {
+            let trimmed = raw.trim();
+            if trimmed.eq_ignore_ascii_case("true") {
+                return Ok(Value::Bool(true));
+            }
+            if trimmed.eq_ignore_ascii_case("false") {
+                return Ok(Value::Bool(false));
+            }
+            if let Ok(i) = trimmed.parse::<i64>() {
+                return Ok(Value::from(i));
+            }
+            if let Ok(f) = trimmed.parse::<f64>()
+                && f.is_finite()
+            {
+                return Ok(Value::from(f));
+            }
+            Ok(Value::String(raw.to_string()))
+        }
+    }
+}
+
+/// Normalizes user-provided slot names (`weapon1`, `"Weapon 1"`, `"Body Armour"`, `bodyarmour`,
+/// `arm1`, `squire_weapon1`, etc.) to their canonical stable PoBR slot id.
+pub fn canonical_slot_id(raw: &str) -> Result<String, CliFailure> {
+    let trimmed = raw.trim();
+    if pobr_build::api::slot_from_id(trimmed).is_ok()
+        || pobr_build::api::limb_slot_from_id(trimmed).is_ok()
+        || pobr_build::api::squire_slot_from_id(trimmed).is_ok()
+    {
+        return Ok(trimmed.to_string());
+    }
+    let collapsed: String = trimmed
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    for slot in EquipmentSlot::ALL {
+        let id = slot.id();
+        let pob = pobr_build::api::encode::pob_slot_name(slot)
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_lowercase())
+            .collect::<String>();
+        if collapsed == id || collapsed == pob {
+            return Ok(id.to_string());
+        }
+    }
+    for limb in [
+        LimbSlot::Arm1,
+        LimbSlot::Arm2,
+        LimbSlot::Leg1,
+        LimbSlot::Leg2,
+    ] {
+        if collapsed == limb.id() {
+            return Ok(limb.id().to_string());
+        }
+    }
+    for squire in [
+        SquireSlot::Weapon1,
+        SquireSlot::Weapon2,
+        SquireSlot::Helmet,
+        SquireSlot::BodyArmour,
+        SquireSlot::Gloves,
+        SquireSlot::Boots,
+    ] {
+        if collapsed == squire.id() || collapsed == squire.id().replace('_', "") {
+            return Ok(squire.id().to_string());
+        }
+    }
+    Err(CliFailure::bad_request(format!("unknown equipment slot: {raw}")).with_slot(trimmed))
+}
+
+/// Converts a camelCase / PascalCase stat id (`TotalDPS`, `FireResist`) into a spaced label.
+pub fn humanize_stat_id(id: &str) -> String {
+    let chars: Vec<char> = id.chars().collect();
+    let mut out = String::with_capacity(id.len() + 8);
+    for (i, &ch) in chars.iter().enumerate() {
+        if i > 0 && ch.is_ascii_uppercase() {
+            let prev = chars[i - 1];
+            let next_lower = chars.get(i + 1).is_some_and(|c| c.is_ascii_lowercase());
+            if prev.is_ascii_lowercase()
+                || prev.is_ascii_digit()
+                || (prev.is_ascii_uppercase() && next_lower)
+            {
+                out.push(' ');
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Case-insensitive substring matcher across multiple candidate fields.
+pub fn matches_search(query: Option<&str>, haystacks: &[&str]) -> bool {
+    let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let needle = q.to_ascii_lowercase();
+    haystacks
+        .iter()
+        .any(|h| h.to_ascii_lowercase().contains(&needle))
+}
+
+/// Applies `--limit` (`0` means unlimited).
+pub fn apply_limit<T>(mut items: Vec<T>, limit: usize) -> Vec<T> {
+    if limit > 0 && items.len() > limit {
+        items.truncate(limit);
+    }
+    items
+}
+
+/// Formats a floating point number concisely (no trailing `.0` noise for whole numbers).
+pub fn fmt_num(v: f64) -> String {
+    if !v.is_finite() {
+        return "0".to_string();
+    }
+    let rounded = if v.abs() >= 1000.0 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
+    };
+    rounded
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string()
+}
+
+/// Formats a percentage value concisely (e.g. `12.34%`).
+pub fn fmt_pct(v: f64) -> String {
+    if !v.is_finite() {
+        return "0%".to_string();
+    }
+    format!("{}%", fmt_num(v))
+}
+
+/// Extracts `(rarity, name, base, ilvl, rune_count)` from raw PoB/game item text.
+pub fn summarize_item_text(raw: &str) -> (String, String, String, String, usize) {
+    let mut rarity = String::new();
+    let mut header_lines: Vec<&str> = Vec::new();
+    let mut ilvl = String::new();
+    let mut runes = 0usize;
+    let mut in_header = true;
+
+    for line in raw.lines().map(str::trim) {
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Rarity:") {
+            rarity = rest.trim().to_string();
+            continue;
+        }
+        if line.starts_with("Item Class:") {
+            continue;
+        }
+        if line.starts_with("--------") {
+            in_header = false;
+            continue;
+        }
+        if in_header {
+            if line.contains(':')
+                && (line.starts_with("Item Level:")
+                    || line.starts_with("Quality:")
+                    || line.starts_with("Sockets:")
+                    || line.starts_with("LevelReq:")
+                    || line.starts_with("Implicits:")
+                    || line.starts_with("Unique ID:")
+                    || line.starts_with("Armour:")
+                    || line.starts_with("Evasion:")
+                    || line.starts_with("Energy Shield:")
+                    || line.starts_with("Physical Damage:")
+                    || line.starts_with("Elemental Damage:")
+                    || line.starts_with("Critical Strike")
+                    || line.starts_with("Attacks per Second:")
+                    || line.starts_with("ArmourBase")
+                    || line.starts_with("EvasionBase")
+                    || line.starts_with("EnergyShieldBase")
+                    || line.starts_with("Crafted:")
+                    || line.starts_with("Prefix:")
+                    || line.starts_with("Suffix:")
+                    || line.starts_with("Variant:")
+                    || line.starts_with("Selected Variant:"))
+            {
+                in_header = false;
+            } else {
+                header_lines.push(line);
+                continue;
+            }
+        }
+        if let Some(rest) = line.strip_prefix("Item Level:") {
+            ilvl = rest.trim().to_string();
+        }
+        if line.contains("{rune}") || line.ends_with("(rune)") {
+            runes += 1;
+        }
+    }
+
+    let (name, base) = match header_lines.as_slice() {
+        [] => (String::new(), String::new()),
+        [only] => (String::new(), (*only).to_string()),
+        [first, second, ..] => ((*first).to_string(), (*second).to_string()),
+    };
+    (rarity, name, base, ilvl, runes)
+}
+
+/// Normalizes a PoB item draft via `normalize_item_draft_json`, or falls back to
+/// accepting raw in-game clipboard item text after verifying `parse_item_text`.
+pub fn normalize_or_validate_item_text(
+    raw: &str,
+    rt: &RuntimeData,
+    slot_ctx: Option<&str>,
+) -> Result<String, CliFailure> {
+    match pobr_build::api::item_ops::normalize_item_draft_json(
+        raw,
+        |t| rt.localize_input(t),
+        || Ok(Rc::clone(&rt.data)),
+    ) {
+        Ok(norm_json) => {
+            let val: Value = serde_json::from_str(&norm_json)?;
+            Ok(val
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or(raw)
+                .to_string())
+        }
+        Err(norm_err) => {
+            let localized = rt.localize_input(raw);
+            pobr_rules::ingest::item_text::parse_item_text(&localized).map_err(|parse_err| {
+                let err = CliFailure::bad_request(format!(
+                    "invalid item text ({}; {})",
+                    norm_err.message, parse_err
+                ));
+                match slot_ctx {
+                    Some(slot) => err.with_slot(slot),
+                    None => err,
+                }
+            })?;
+            Ok(raw.to_string())
+        }
+    }
+}
