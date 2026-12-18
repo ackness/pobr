@@ -80,10 +80,10 @@ export function useEquippedItemDraft(text: string | undefined) {
 }
 
 /** Edit a copy of the equipped item; the workbench previews changes before applying them. */
-export function EquippedItemCrafter({ draft, session, lang }: { draft: EquippedItemDraft; session: BuildSession; lang: Lang }) {
+export function EquippedItemCrafter({ draft, session, lang, preferredSlot }: { draft: EquippedItemDraft; session: BuildSession; lang: Lang; preferredSlot?: string | null }) {
   if (!draft.base) return <p className="items-hint">{craftT(lang, 'editUnavailable')}</p>;
   return <section className="item-crafter ui-card" aria-label={craftT(lang, 'craft')}>
-    <ItemDraftWorkbench initialText={draft.text} base={draft.base} catalog={draft.catalog} session={session} lang={lang} />
+    <ItemDraftWorkbench initialText={draft.text} base={draft.base} catalog={draft.catalog} session={session} lang={lang} preferredSlot={preferredSlot} />
   </section>;
 }
 
@@ -100,7 +100,7 @@ export function ItemCrafter({ session, lang, selectedSlot, onJewelDraft }: {
   const [itemLevel, setItemLevel] = useState(85);
   const [quality, setQuality] = useState(0);
   const [required, setRequired] = useState('');
-  const [created, setCreated] = useState<{ text: string; id: number } | null>(null);
+  const [created, setCreated] = useState<{ text: string; id: number; slot?: string | null } | null>(null);
   const jewelsOnly = !!onJewelDraft;
   useEffect(() => {
     let cancelled = false;
@@ -154,8 +154,8 @@ export function ItemCrafter({ session, lang, selectedSlot, onJewelDraft }: {
       || !Number.isInteger(quality) || quality < 0 || quality > 20}
       onClick={() => {
         setItemClass(currentClass);
-        setCreated({ text: baseDraftText(local.base!, chosenRarity, itemLevel, quality), id: (created?.id ?? 0) + 1 });
+        setCreated({ text: baseDraftText(local.base!, chosenRarity, itemLevel, quality), id: (created?.id ?? 0) + 1, slot: selectedSlot });
       }}>{t('create')}</AppButton>
-    {created && local.base && <ItemDraftWorkbench key={created.id} initialText={created.text} base={local.base} catalog={local.catalog} session={session} lang={lang} onJewelDraft={onJewelDraft} />}
+    {created && local.base && <ItemDraftWorkbench key={created.id} initialText={created.text} base={local.base} catalog={local.catalog} session={session} lang={lang} preferredSlot={created.slot} onJewelDraft={onJewelDraft} />}
   </section>;
 }

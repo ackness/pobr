@@ -128,14 +128,16 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     {!results.length && <p>{t('empty')}</p>}
     {entry?.imported
       ? <ImportedUnique key={entry.imported.text} name={entry.bases[0].name} item={entry.imported} catalog={data.catalog}
+          preferredSlot={currentSlot || undefined}
           onApplied={() => setInstalled({ entry, scope: session.calculationScope, revision: session.stateVersion + 1 })}
           session={session} lang={lang} onJewelDraft={onJewelDraft} />
-      : entry && <UniqueItem key={entry.id} entry={entry} catalog={data.catalog} session={session} lang={lang} onJewelDraft={onJewelDraft} />}
+      : entry && <UniqueItem key={entry.id} entry={entry} catalog={data.catalog} preferredSlot={currentSlot || undefined} session={session} lang={lang} onJewelDraft={onJewelDraft} />}
   </section>;
 }
 
-function ImportedUnique({ name, item, catalog, session, lang, onJewelDraft, onApplied }: {
+function ImportedUnique({ name, item, catalog, preferredSlot, session, lang, onJewelDraft, onApplied }: {
   name: string; item: NonNullable<CatalogUnique['imported']>; catalog?: TradeCatalog;
+  preferredSlot?: string | null;
   onApplied: () => void;
   session: BuildSession; lang: Lang; onJewelDraft?: (text: string) => void;
 }) {
@@ -166,13 +168,13 @@ function ImportedUnique({ name, item, catalog, session, lang, onJewelDraft, onAp
         {failed && <p role="alert">{uniqueT(lang, 'error')}</p>}
       </>
       : preview && base
-        ? <ItemDraftWorkbench initialText={item.text} base={base} catalog={preview} session={session} lang={lang} editable={false} onApplied={onApplied} />
+        ? <ItemDraftWorkbench initialText={item.text} base={base} catalog={preview} session={session} lang={lang} editable={false} preferredSlot={preferredSlot} onApplied={onApplied} />
         : <p>{uniqueT(lang, 'unavailable')}</p>}
   </>;
 }
 
-function UniqueItem({ entry, catalog, session, lang, onJewelDraft }: {
-  entry: UniqueEntry; catalog?: TradeCatalog; session: BuildSession; lang: Lang; onJewelDraft?: (text: string) => void;
+function UniqueItem({ entry, catalog, preferredSlot, session, lang, onJewelDraft }: {
+  entry: UniqueEntry; catalog?: TradeCatalog; preferredSlot?: string | null; session: BuildSession; lang: Lang; onJewelDraft?: (text: string) => void;
 }) {
   const t = (key: Parameters<typeof uniqueT>[1]) => uniqueT(lang, key);
   const [selection, setSelection] = useState<UniqueSelection>(() => defaultUniqueSelection(entry));
@@ -248,9 +250,10 @@ function UniqueItem({ entry, catalog, session, lang, onJewelDraft }: {
         ? bindT(lang)('tree.useJewelDraft') : t(busy ? 'preparing' : 'preview')}</AppButton>
     </fieldset>
     {error && <p role="alert">{t(error)}</p>}
-    {draft && base && previewCatalog && <ItemDraftWorkbench key={draft.revision} initialText={draft.value.text} base={base} catalog={previewCatalog} session={session} lang={lang} editable={false} />}
+    {draft && base && previewCatalog && <ItemDraftWorkbench key={draft.revision} initialText={draft.value.text} base={base} catalog={previewCatalog} session={session} lang={lang} editable={false} preferredSlot={preferredSlot} />}
     {draft && !base && <div><p>{t('unavailable')}</p><AppButton disabled={saved} onClick={() => {
-      session.saveLibraryItem(entry.item_type === 'jewel' ? 'jewel' : 'item', draft.value.text); setSaved(true);
+      const targetSlot = entry.item_type === 'jewel' || !preferredSlot || preferredSlot.startsWith('Jewel@') ? undefined : preferredSlot;
+      session.saveLibraryItem(entry.item_type === 'jewel' ? 'jewel' : 'item', draft.value.text, targetSlot); setSaved(true);
     }}>{saved && session.libraryStorageFailed ? bindT(lang)('lib.inMemory') : craftT(lang, saved ? 'saved' : 'save')}</AppButton></div>}
   </div>;
 }

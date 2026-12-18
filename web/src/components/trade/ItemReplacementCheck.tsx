@@ -56,12 +56,13 @@ interface AppliedReplacement {
 }
 
 /** One visible clipboard flow; choosing a destination never mutates the build. */
-export function ItemReplacementCheck({ session, lang, active, objective, catalog, jewelSockets, goalLabel, onEditGoal, initialItemText, candidate, socketLabel, actionClassName = 'trade-primary', damage: providedDamage, onApplied }: {
+export function ItemReplacementCheck({ session, lang, active, objective, catalog, jewelSockets, goalLabel, onEditGoal, initialItemText, candidate, preferredSlot, socketLabel, actionClassName = 'trade-primary', damage: providedDamage, onApplied }: {
   session: BuildSession; lang: Lang; active: boolean; objective: Objective; catalog: TradeCatalog | null; jewelSockets: number[];
   goalLabel: string; onEditGoal: () => void;
   socketLabel?: (id: number) => string;
   initialItemText?: string;
   candidate?: { kind: 'item' | 'jewel' };
+  preferredSlot?: string | null;
   onApplied?: () => void;
   actionClassName?: 'trade-primary' | 'trade-secondary';
   damage?: DamageHeadline;
@@ -104,7 +105,9 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
   const report = snapshot?.key === key && snapshot.catalog === catalog ? snapshot.report : null;
   const preview = usePreview();
   const positions = report ? [...report.positions].sort((a, b) => compareObjectiveStats(a.stats, b.stats, objective) || a.slot.localeCompare(b.slot)) : [];
-  const selected = positions.find(row => row.slot === chosenSlot) ?? positions[0];
+  const selected = positions.find(row => row.slot === chosenSlot)
+    ?? (preferredSlot ? positions.find(row => row.slot === preferredSlot) : undefined)
+    ?? positions[0];
   const best = positions[0];
   const recommended = report && best && !best.unsupported.length && !best.augments.limitWarning && feasibleOf(best.stats, objective)
     && compareObjectiveStats(best.stats, report.baseline, objective) < 0 ? best.slot : undefined;
