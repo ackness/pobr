@@ -424,8 +424,8 @@ pub fn spirit_reservation_modifiers(
                 pobr_data::prelude::ModName::from("ReservationEfficiency"),
             ];
             let mod_eff = db.sum(ModType::Inc, &gem_cfg, &eff_names);
-            let efficiency = (quality_eff + mod_eff).max(-100.0);
             let eff_more = db.more(&gem_cfg, &eff_names);
+            let eff_divisor = reservation_efficiency_divisor(quality_eff + mod_eff, eff_more);
             // The reservation amount's inc/more bucket (matching vendor
             // :240-241/:252's `Sum("INC"/More, skillCfg, "SpiritReserved", "Reserved")`;
             // the Tactician ascendancy's "Persistent Buffs have 50% less Reservation"
@@ -494,15 +494,13 @@ pub fn spirit_reservation_modifiers(
                     pobr_data::prelude::ModName::from("LifeReservationEfficiency"),
                     pobr_data::prelude::ModName::from("ReservationEfficiency"),
                 ];
-                let l_eff =
-                    (quality_eff + db.sum(ModType::Inc, &gem_cfg, &l_eff_names)).max(-100.0);
+                let l_eff = quality_eff + db.sum(ModType::Inc, &gem_cfg, &l_eff_names);
                 let l_eff_more = db.more(&gem_cfg, &l_eff_names);
-                let percent =
-                    (flat * spirit_to_life * mult * l_factor / (1.0 + l_eff / 100.0) / l_eff_more
-                        * 100.0)
-                        .round()
-                        / 100.0;
-                if percent > 0.0 {
+                let l_eff_divisor = reservation_efficiency_divisor(l_eff, l_eff_more);
+                let percent = (flat * spirit_to_life * mult * l_factor / l_eff_divisor * 100.0)
+                    .round()
+                    / 100.0;
+                if percent.is_finite() && percent > 0.0 {
                     let origin = ModifierSource::new(SourceId::new(
                         SourceKind::SkillGem,
                         format!("spirit.{}", gem.skill_id),
@@ -520,11 +518,8 @@ pub fn spirit_reservation_modifiers(
             }
             // A share of the pool, to two places; the shares of all skills
             // add up before the pool's reserved amount is taken.
-            let share = (percent * mult * res_factor / (1.0 + efficiency / 100.0) / eff_more
-                * 100.0)
-                .round()
-                / 100.0;
-            if share > 0.0 {
+            let share = (percent * mult * res_factor / eff_divisor * 100.0).round() / 100.0;
+            if share.is_finite() && share > 0.0 {
                 let origin = ModifierSource::new(SourceId::new(
                     SourceKind::SkillGem,
                     format!("spirit.{}", gem.skill_id),
@@ -538,10 +533,8 @@ pub fn spirit_reservation_modifiers(
                         .with_origin(origin),
                 );
             }
-            let reserved = (flat * mult * res_factor / (1.0 + efficiency / 100.0) / eff_more)
-                .round()
-                .max(0.0);
-            if reserved <= 0.0 {
+            let reserved = (flat * mult * res_factor / eff_divisor).round().max(0.0);
+            if !reserved.is_finite() || reserved <= 0.0 {
                 continue;
             }
             let origin = ModifierSource::new(SourceId::new(
@@ -559,4 +552,291 @@ pub fn spirit_reservation_modifiers(
         }
     });
     mods
+}
+
+/// Combined reservation-efficiency divisor `(1 + inc/100) * more`, floored at
+/// `1e-12` (matching `pobr_calc::calc::perform::pool_reservations`) so `-100%`
+/// efficiency or `<= 0` more efficiency yields a finite positive reservation
+/// instead of `INFINITY`, `NaN`, or a negative number silently dropped to 0.
+fn reservation_efficiency_divisor(efficiency_inc: f64, efficiency_more: f64) -> f64 {
+    ((1.0 + efficiency_inc.max(-100.0) / 100.0) * efficiency_more).max(1e-12)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use pobr_data::catalog::{
+        DotFlags, GrantedEffectDef, SkillDamageStat, SkillGemDef, SkillLevelDef,
+    };
+    use pobr_data::minion::MinionDef;
+    use pobr_data::modifier::ModType;
+    use pobr_data::skill::SkillTypeTable;
+
+    use super::{ReservationDb, spirit_reservation_modifiers};
+    use crate::skill_env::lookup::{
+        EffectLookup, EnabledGroup, GemDefLookup, MinionLookup, SocketGroupView, StatSetLookup,
+    };
+    use crate::skill_env::{EffectStats, GemInput};
+    use crate::{CalcConfig, ModDb, Modifier};
+
+    struct TestGroups(Vec<Vec<GemInput>>);
+
+    impl SocketGroupView for TestGroups {
+        fn for_each_enabled_group(&self, f: &mut dyn FnMut(EnabledGroup<'_>)) {
+            for gems in &self.0 {
+                f(EnabledGroup {
+                    gems,
+                    equipped_weapon_classes: None,
+                    active_in_weapon_set: true,
+                    from_gem: true,
+                    slot: None,
+                    active_skill_id: None,
+                    active_gem_level: 1,
+                    reservation_free_skill: None,
+                });
+            }
+        }
+    }
+
+    struct TestLookup {
+        effects: BTreeMap<String, GrantedEffectDef>,
+        levels: BTreeMap<String, SkillLevelDef>,
+        stats: BTreeMap<String, Vec<SkillDamageStat>>,
+        minions: BTreeMap<String, MinionDef>,
+        skill_types: SkillTypeTable,
+    }
+
+    impl EffectLookup for TestLookup {
+        fn effect(&self, id: &str) -> Option<&GrantedEffectDef> {
+            self.effects.get(id)
+        }
+        fn additional_effects(&self, _id: &str) -> &[String] {
+            &[]
+        }
+        fn skill_type_table(&self) -> &SkillTypeTable {
+            &self.skill_types
+        }
+    }
+
+    impl StatSetLookup for TestLookup {
+        fn effect_stats(
+            &self,
+            id: &str,
+            _level: u32,
+            _quality: u32,
+            _set_index: Option<u32>,
+        ) -> EffectStats {
+            EffectStats {
+                base: self.stats.get(id).cloned().unwrap_or_default(),
+                quality: Vec::new(),
+            }
+        }
+        fn selected_set_key(&self, _effect_id: &str, _set_index: Option<u32>) -> Option<String> {
+            None
+        }
+        fn selected_set_dot_flags(&self, _effect_id: &str, _set_index: Option<u32>) -> DotFlags {
+            DotFlags::default()
+        }
+        fn selected_set_explode_corpse(&self, _effect_id: &str, _set_index: Option<u32>) -> bool {
+            false
+        }
+        fn effect_level_row(&self, id: &str, _level: u32) -> Option<&SkillLevelDef> {
+            self.levels.get(id)
+        }
+        fn quality_stats(&self, _effect_id: &str, _quality: u32) -> Vec<SkillDamageStat> {
+            Vec::new()
+        }
+    }
+
+    impl GemDefLookup for TestLookup {
+        fn gem_def_for_effect(&self, _id: &str) -> Option<&SkillGemDef> {
+            None
+        }
+    }
+
+    impl MinionLookup for TestLookup {
+        fn minion_def(&self, id: &str) -> Option<&MinionDef> {
+            self.minions.get(id)
+        }
+        fn effect_minion_list(&self, _effect_id: &str) -> &[String] {
+            &[]
+        }
+    }
+
+    fn aura_effect(id: &str, active_skill: Option<&str>, is_support: bool) -> GrantedEffectDef {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "is_support": is_support,
+            "active_skill": active_skill,
+            "cast_time": null,
+            "skill_types": if is_support { serde_json::json!([]) } else { serde_json::json!(["HasReservation"]) }
+        }))
+        .unwrap()
+    }
+
+    fn level_row(flat: Option<f64>) -> SkillLevelDef {
+        serde_json::from_value(serde_json::json!({
+            "level": 1,
+            "spirit_reservation_flat": flat
+        }))
+        .unwrap()
+    }
+
+    fn gem(skill_id: &str, minion: Option<&str>) -> GemInput {
+        GemInput {
+            skill_id: skill_id.into(),
+            gem_level: 1,
+            quality: 0,
+            corrupted: false,
+            stat_set_index: None,
+            stat_set_indexes: BTreeMap::new(),
+            minion: minion.map(str::to_owned),
+            minion_skill: None,
+            global_level_bonus: None,
+        }
+    }
+
+    fn setup_lookup() -> TestLookup {
+        let mut effects = BTreeMap::new();
+        effects.insert("AuraFlat".into(), aura_effect("AuraFlat", None, false));
+        effects.insert(
+            "Companion".into(),
+            aura_effect("Companion", Some("summon_beast"), false),
+        );
+        effects.insert("ToLifeSup".into(), aura_effect("ToLifeSup", None, true));
+
+        let mut levels = BTreeMap::new();
+        levels.insert("AuraFlat".into(), level_row(Some(60.0)));
+        levels.insert("Companion".into(), level_row(None));
+
+        let mut stats = BTreeMap::new();
+        stats.insert(
+            "ToLifeSup".into(),
+            vec![SkillDamageStat {
+                stat: "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit".into(),
+                value: 66.0,
+            }],
+        );
+
+        let mut minions = BTreeMap::new();
+        minions.insert(
+            "Beast".into(),
+            serde_json::from_value(serde_json::json!({
+                "id": "Beast",
+                "name": "Beast",
+                "companion_reservation": 25.0
+            }))
+            .unwrap(),
+        );
+
+        TestLookup {
+            effects,
+            levels,
+            stats,
+            minions,
+            skill_types: SkillTypeTable::default(),
+        }
+    }
+
+    #[test]
+    fn reservation_efficiency_guards_zero_and_negative_divisors() {
+        let lookup = setup_lookup();
+        let cfg = CalcConfig::new();
+
+        for (label, eff_mods) in [
+            (
+                "efficiency <= -100%",
+                vec![Modifier::number(
+                    "ReservationEfficiency",
+                    ModType::Inc,
+                    -100.0,
+                )],
+            ),
+            (
+                "eff_more == 0",
+                vec![Modifier::number(
+                    "ReservationEfficiency",
+                    ModType::More,
+                    -100.0,
+                )],
+            ),
+            (
+                "eff_more < 0",
+                vec![Modifier::number(
+                    "ReservationEfficiency",
+                    ModType::More,
+                    -150.0,
+                )],
+            ),
+        ] {
+            let mut db = ModDb::new();
+            db.add_list(eff_mods);
+
+            // Flat Spirit reservation stays finite and positive (never Inf/NaN/0).
+            let flat_mods = spirit_reservation_modifiers(
+                &TestGroups(vec![vec![gem("AuraFlat", None)]]),
+                &lookup,
+                &db as &dyn ReservationDb,
+                &cfg,
+                false,
+                &[],
+            );
+            assert_eq!(flat_mods.len(), 1, "{label}: {flat_mods:?}");
+            let v = flat_mods[0].value.as_number().unwrap();
+            assert!(
+                v.is_finite() && v > 60.0,
+                "{label}: expected large finite flat reservation, got {v}"
+            );
+
+            // Percent Spirit reservation (Companion) stays finite and positive.
+            let pct_mods = spirit_reservation_modifiers(
+                &TestGroups(vec![vec![gem("Companion", Some("Beast"))]]),
+                &lookup,
+                &db as &dyn ReservationDb,
+                &cfg,
+                false,
+                &[],
+            );
+            assert_eq!(pct_mods.len(), 1, "{label}: {pct_mods:?}");
+            let v = pct_mods[0].value.as_number().unwrap();
+            assert!(
+                v.is_finite() && v > 25.0,
+                "{label}: expected large finite percent reservation, got {v}"
+            );
+
+            // Spirit -> Life conversion stays finite and positive (never Inf/NaN/0).
+            let life_mods = spirit_reservation_modifiers(
+                &TestGroups(vec![vec![gem("AuraFlat", None), gem("ToLifeSup", None)]]),
+                &lookup,
+                &db as &dyn ReservationDb,
+                &cfg,
+                false,
+                &[],
+            );
+            assert_eq!(life_mods.len(), 1, "{label}: {life_mods:?}");
+            assert_eq!(life_mods[0].name.as_str(), "SkillLifeReservedPercent");
+            let v = life_mods[0].value.as_number().unwrap();
+            assert!(
+                v.is_finite() && v > 100.0,
+                "{label}: expected large finite life reservation %, got {v}"
+            );
+        }
+
+        // Zero base reservation with -100% efficiency must not produce NaN.
+        let mut db = ModDb::new();
+        db.add_list(vec![
+            Modifier::number("ReservationEfficiency", ModType::Inc, -100.0),
+            Modifier::number("SpiritReserved", ModType::More, -100.0),
+        ]);
+        let zero_mods = spirit_reservation_modifiers(
+            &TestGroups(vec![vec![gem("AuraFlat", None)]]),
+            &lookup,
+            &db as &dyn ReservationDb,
+            &cfg,
+            false,
+            &[],
+        );
+        assert!(zero_mods.is_empty(), "expected no mods, got {zero_mods:?}");
+    }
 }

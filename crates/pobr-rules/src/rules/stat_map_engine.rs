@@ -1212,7 +1212,7 @@ pub(crate) fn translated_mod_name_parts<'a>(
         "Speed" => ("SkillSpeed", None),
         "Damage" => match flags {
             [f] if f == "Attack" => ("AttackDamage", Some(0)),
-            [f] if f == "Spell" => ("Damage", Some(0)),
+            [f] if f == "Spell" => ("SpellDamage", Some(0)),
             [f] if f == "Area" => ("AreaDamage", Some(0)),
             _ => ("Damage", None),
         },
@@ -1243,6 +1243,7 @@ pub(crate) fn translated_mod_name_parts<'a>(
         // PoBR calc or scope names with no consumer).
         "Damage"
         | "AttackDamage"
+        | "SpellDamage"
         | "AreaDamage"
         | "AttackSpeed"
         | "CastSpeed"
@@ -2240,6 +2241,12 @@ mod tests {
             expect_modifiers(map_entry(&entry, 1.0))[0].name.as_str(),
             "AttackDamage"
         );
+        let spell_entry = entry_json(
+            r#"{ "mods": [ { "kind": "mod", "name": "Damage", "mod_type": "INC", "flags": ["Spell"] } ] }"#,
+        );
+        let spell_mods = expect_modifiers(map_entry(&spell_entry, 20.0));
+        assert_eq!(spell_mods[0].name.as_str(), "SpellDamage");
+        assert_eq!(spell_mods[0].flags, ModFlags::NONE);
         let entry = entry_json(
             r#"{ "mods": [ { "kind": "mod", "name": "CritChance", "mod_type": "MORE" } ] }"#,
         );

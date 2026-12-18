@@ -443,12 +443,26 @@ impl GameData {
         Ok(bases)
     }
 
+    /// Validates `lang` and `file` as safe single path segments and returns `i18n/<lang>/<file>`.
+    fn locale_path(&self, lang: &str, file: &str) -> Result<PathBuf, LoadError> {
+        if !is_safe_path_segment(lang) || !is_safe_path_segment(file) {
+            return Err(LoadError::Io {
+                path: self.root.join("i18n"),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("unsafe locale path segment: lang={lang:?}, file={file:?}"),
+                ),
+            });
+        }
+        Ok(self.root.join("i18n").join(lang).join(file))
+    }
+
     /// Loads the item base-name sidecar for a language (`id -> localized name`).
     pub fn base_item_names(
         &self,
         lang: &str,
     ) -> Result<std::collections::BTreeMap<String, String>, LoadError> {
-        self.load_json_at(self.root.join(format!("i18n/{lang}/base_items.json")))
+        self.load_json_at(self.locale_path(lang, "base_items.json")?)
     }
 
     /// Loads a word-for-word translation sidecar for a language
@@ -505,7 +519,7 @@ impl GameData {
         lang: &str,
         file: &str,
     ) -> Result<Option<T>, LoadError> {
-        let path = self.root.join(format!("i18n/{lang}/{file}"));
+        let path = self.locale_path(lang, file)?;
         match self.load_json_at(path) {
             Ok(value) => Ok(Some(value)),
             Err(LoadError::Io { ref source, .. })
@@ -585,7 +599,7 @@ impl GameData {
         &self,
         lang: &str,
     ) -> Result<std::collections::BTreeMap<String, String>, LoadError> {
-        self.load_json_at(self.root.join(format!("i18n/{lang}/mods.json")))
+        self.load_json_at(self.locale_path(lang, "mods.json")?)
     }
 
     /// Loads skill gem definitions (identity taken from the base id). A
@@ -822,7 +836,7 @@ impl GameData {
         &self,
         lang: &str,
     ) -> Result<std::collections::BTreeMap<String, String>, LoadError> {
-        self.load_json_at(self.root.join(format!("i18n/{lang}/skills.json")))
+        self.load_json_at(self.locale_path(lang, "skills.json")?)
     }
 
     /// Loads the **mod-line input translation templates** for a language
@@ -888,6 +902,37 @@ pub fn repo_data_root() -> PathBuf {
         .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
 }
 
+fn is_safe_path_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && !segment.contains(['/', '\\', ':', '\0'])
+}
+
+/// Fallible counterpart to [`data_version`]: resolves the active data version
+/// from `POBR_DATA_VERSION` or `<repo_data_root>/CURRENT` without panicking.
+pub fn try_data_version() -> Result<String, LoadError> {
+    if let Ok(v) = std::env::var("POBR_DATA_VERSION")
+        && !v.trim().is_empty()
+    {
+        return Ok(v.trim().to_string());
+    }
+    let current_path = repo_data_root().join("CURRENT");
+    let content = fs::read_to_string(&current_path).map_err(|source| LoadError::Io {
+        path: current_path.clone(),
+        source,
+    })?;
+    if let Some(line) = content.lines().next()
+        && !line.trim().is_empty()
+    {
+        return Ok(line.trim().to_string());
+    }
+    Err(LoadError::Io {
+        path: current_path,
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, "CURRENT file is empty"),
+    })
+}
+
 /// Runtime data version (fully discovered at the I/O layer):
 /// 1. the `POBR_DATA_VERSION` environment variable;
 /// 2. the `data/CURRENT` marker file (first line, trimmed, written by the
@@ -900,21 +945,17 @@ pub fn repo_data_root() -> PathBuf {
 /// changes" work: the update script just writes `data/CURRENT`, and every
 /// path that reads this function follows automatically.
 pub fn data_version() -> String {
-    if let Ok(v) = std::env::var("POBR_DATA_VERSION")
-        && !v.trim().is_empty()
-    {
-        return v.trim().to_string();
-    }
-    if let Ok(content) = fs::read_to_string(repo_data_root().join("CURRENT"))
-        && let Some(line) = content.lines().next()
-        && !line.trim().is_empty()
-    {
-        return line.trim().to_string();
-    }
-    panic!(
-        "no data version: set POBR_DATA_VERSION or write {}",
-        repo_data_root().join("CURRENT").display()
-    )
+    try_data_version().unwrap_or_else(|_| {
+        panic!(
+            "no data version: set POBR_DATA_VERSION or write {}",
+            repo_data_root().join("CURRENT").display()
+        )
+    })
+}
+
+/// Fallible counterpart to [`current_data_dir`].
+pub fn try_current_data_dir() -> Result<PathBuf, LoadError> {
+    Ok(repo_data_root().join(try_data_version()?))
 }
 
 /// The currently active version's data directory
@@ -925,4 +966,77 @@ pub fn data_version() -> String {
 /// discovered by [`data_version`] (env → `data/CURRENT`).
 pub fn current_data_dir() -> PathBuf {
     repo_data_root().join(data_version())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locale_loaders_reject_unsafe_path_segments() {
+        let data = GameData::from_memory(std::collections::BTreeMap::from([(
+            "i18n/zh-CN/words.json".into(),
+            br#"{"a":"b"}"#.to_vec(),
+        )]));
+
+        for bad in ["", ".", "..", "../base", "zh/CN", r"zh\CN", "C:foo", "a\0b"] {
+            assert!(
+                matches!(
+                    data.locale_file::<serde_json::Value>(bad, "words.json"),
+                    Err(LoadError::Io { ref source, .. })
+                        if source.kind() == std::io::ErrorKind::InvalidInput
+                ),
+                "bad lang {bad:?} must fail with InvalidInput"
+            );
+            assert!(
+                matches!(
+                    data.locale_file::<serde_json::Value>("zh-CN", bad),
+                    Err(LoadError::Io { ref source, .. })
+                        if source.kind() == std::io::ErrorKind::InvalidInput
+                ),
+                "bad file {bad:?} must fail with InvalidInput"
+            );
+            assert!(
+                matches!(
+                    data.base_item_names(bad),
+                    Err(LoadError::Io { ref source, .. })
+                        if source.kind() == std::io::ErrorKind::InvalidInput
+                ),
+                "base_item_names({bad:?}) must fail with InvalidInput"
+            );
+            assert!(
+                matches!(
+                    data.mod_names(bad),
+                    Err(LoadError::Io { ref source, .. })
+                        if source.kind() == std::io::ErrorKind::InvalidInput
+                ),
+                "mod_names({bad:?}) must fail with InvalidInput"
+            );
+            assert!(
+                matches!(
+                    data.skill_names(bad),
+                    Err(LoadError::Io { ref source, .. })
+                        if source.kind() == std::io::ErrorKind::InvalidInput
+                ),
+                "skill_names({bad:?}) must fail with InvalidInput"
+            );
+        }
+
+        assert_eq!(
+            data.word_names("zh-CN")
+                .unwrap()
+                .get("a")
+                .map(String::as_str),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn try_data_version_and_dir_match_infallible_wrappers() {
+        let ver = try_data_version().expect("repo data/CURRENT or POBR_DATA_VERSION resolves");
+        assert_eq!(ver, data_version());
+        let dir = try_current_data_dir().expect("current data dir resolves");
+        assert_eq!(dir, current_data_dir());
+        assert!(dir.ends_with(&ver));
+    }
 }

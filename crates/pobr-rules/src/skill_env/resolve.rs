@@ -243,7 +243,10 @@ pub fn granted_passive_stats(texts: &[String], data: &dyn GrantedPassiveLookup) 
     let mut granted: Vec<String> = Vec::new();
     for text in texts {
         let outcome = crate::parse::mod_parser::parse_mod_engine(text, rules);
-        for m in outcome.mods {
+        let Ok(mods) = outcome.into_applicable(text) else {
+            continue;
+        };
+        for m in mods {
             if m.name.as_str() == "GrantedPassive"
                 && let ModValue::Text(name) = &m.value
             {
@@ -547,4 +550,84 @@ pub fn gemling_quality_flag(
         }
     }
     granted_stats.iter().any(|s| matches(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use pobr_data::catalog::PassiveNodeDef;
+    use pobr_data::catalog::parser_rules::ModParserRulesDoc;
+
+    use super::granted_passive_stats;
+    use crate::parse::mod_parser::CompiledParserRules;
+    use crate::skill_env::lookup::{ParserRulesLookup, PassiveNodeLookup};
+
+    struct TestPassiveLookup {
+        node: PassiveNodeDef,
+        rules: CompiledParserRules,
+    }
+
+    impl PassiveNodeLookup for TestPassiveLookup {
+        fn passive_node(&self, id: u32) -> Option<&PassiveNodeDef> {
+            (self.node.skill == id).then_some(&self.node)
+        }
+        fn notable_by_name(&self, name: &str) -> Option<&PassiveNodeDef> {
+            self.node
+                .name
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                .then_some(&self.node)
+        }
+    }
+
+    impl ParserRulesLookup for TestPassiveLookup {
+        fn parser_rules(&self) -> Option<&CompiledParserRules> {
+            Some(&self.rules)
+        }
+    }
+
+    #[test]
+    fn granted_passive_stats_ignores_partial_parses_with_unparsed_tail() {
+        let special: Vec<pobr_data::catalog::parser_rules::SpecialTemplateDef> =
+            serde_json::from_value(serde_json::json!([{
+                "id": "test_allocates",
+                "batch": "S1",
+                "pattern": r"^allocates beef$",
+                "mods": [{"name": "GrantedPassive", "type": "LIST", "value": "Beef"}]
+            }]))
+            .unwrap();
+        let rules =
+            CompiledParserRules::compile_with_special(&ModParserRulesDoc::default(), &special)
+                .unwrap();
+        // Seed a partial ParseOutcome (Parsed with leftover unparsed text) containing a
+        // GrantedPassive modifier so the test directly exercises `into_applicable`.
+        let partial_line = "Allocates Beef while poisoned";
+        rules.memo.insert(
+            partial_line,
+            &crate::parse::mod_parser::ParseOutcome {
+                mods: vec![crate::Modifier::new(
+                    "GrantedPassive",
+                    pobr_data::modifier::ModType::List,
+                    crate::ModValue::Text("Beef".into()),
+                )],
+                status: crate::parse::mod_parser::ParseStatus::Parsed,
+                unparsed: Some("while poisoned".into()),
+                special_meta: None,
+            },
+        );
+        let node: PassiveNodeDef = serde_json::from_value(serde_json::json!({
+            "skill": 1,
+            "id": "notable_beef",
+            "name": "Beef",
+            "kind": "notable",
+            "stats": ["+30 to Strength"]
+        }))
+        .unwrap();
+        let lookup = TestPassiveLookup { node, rules };
+
+        assert_eq!(
+            granted_passive_stats(&["Allocates Beef".into()], &lookup),
+            vec!["+30 to Strength".to_string()]
+        );
+        assert!(granted_passive_stats(&[partial_line.into()], &lookup).is_empty());
+    }
 }

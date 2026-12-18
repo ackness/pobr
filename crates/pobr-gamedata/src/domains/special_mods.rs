@@ -104,7 +104,7 @@ impl GameData {
             .root()
             .join("patch")
             .join("generated/special_vendor.json");
-        if !self.file_exists(&patch_path) {
+        if !self.snapshot_allows(&patch_path)? || !self.file_exists(&patch_path) {
             return Ok(std::collections::BTreeSet::new());
         }
         let bytes = self
@@ -134,5 +134,78 @@ impl GameData {
 fn merge_special_layers(common: SpecialModsDef, version: SpecialModsDef) -> SpecialModsDef {
     SpecialModsDef {
         entries: crate::paths::merge_by_key(common.entries, version.entries, |e| &e.id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use pobr_data::CONTRACT_VERSION;
+
+    use crate::{GameData, LoadError, sha256_hex};
+
+    #[test]
+    fn patched_special_vendor_ids_fails_closed_on_tampered_schema_3_manifest() {
+        let vendor_json = br#"{"entries":[]}"#.to_vec();
+        let patch_json = br#"{"entries":[{"id":"patched_id"}]}"#.to_vec();
+        let manifest = serde_json::json!({
+            "schema_version": 3,
+            "poe_version": "test",
+            "languages": [],
+            "contract_version": CONTRACT_VERSION,
+            "domains": { "base": [], "overlay": [], "generated": ["special_vendor"] },
+            "files": { "generated/special_vendor.json": sha256_hex(&vendor_json) }
+        });
+
+        // Valid manifest + present patch returns the patched ID.
+        let valid = GameData::from_memory(BTreeMap::from([
+            (
+                "manifest.json".into(),
+                serde_json::to_vec(&manifest).unwrap(),
+            ),
+            ("generated/special_vendor.json".into(), vendor_json),
+            (
+                "patch/generated/special_vendor.json".into(),
+                patch_json.clone(),
+            ),
+        ]));
+        assert_eq!(
+            valid.patched_special_vendor_ids().unwrap(),
+            std::collections::BTreeSet::from(["patched_id".to_string()])
+        );
+
+        // Tampered file against schema-3 manifest must return LoadError::Integrity even when
+        // patch/generated/special_vendor.json exists (or is absent).
+        let tampered_with_patch = GameData::from_memory(BTreeMap::from([
+            (
+                "manifest.json".into(),
+                serde_json::to_vec(&manifest).unwrap(),
+            ),
+            (
+                "generated/special_vendor.json".into(),
+                br#"{"entries":[{"id":"tampered"}]}"#.to_vec(),
+            ),
+            ("patch/generated/special_vendor.json".into(), patch_json),
+        ]));
+        assert!(matches!(
+            tampered_with_patch.patched_special_vendor_ids(),
+            Err(LoadError::Integrity { .. })
+        ));
+
+        let tampered_without_patch = GameData::from_memory(BTreeMap::from([
+            (
+                "manifest.json".into(),
+                serde_json::to_vec(&manifest).unwrap(),
+            ),
+            (
+                "generated/special_vendor.json".into(),
+                br#"{"entries":[{"id":"tampered"}]}"#.to_vec(),
+            ),
+        ]));
+        assert!(matches!(
+            tampered_without_patch.patched_special_vendor_ids(),
+            Err(LoadError::Integrity { .. })
+        ));
     }
 }

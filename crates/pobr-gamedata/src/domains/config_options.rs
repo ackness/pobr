@@ -289,6 +289,24 @@ impl GameData {
                 row["tooltip"] = json!(tooltip);
             }
         }
+        // Deduplicate rows sharing the same `var` (keeping the last occurrence,
+        // matching `calculation_options()`'s `BTreeMap::from_iter` semantics)
+        // so owned overlays cannot leave stale duplicates behind.
+        let mut last_index_by_var = BTreeMap::new();
+        for (idx, row) in rows.iter().enumerate() {
+            if let Some(var) = row["var"].as_str() {
+                last_index_by_var.insert(var.to_owned(), idx);
+            }
+        }
+        let mut idx = 0usize;
+        rows.retain(|row| {
+            let keep = row["var"]
+                .as_str()
+                .is_none_or(|var| last_index_by_var.get(var) == Some(&idx));
+            idx += 1;
+            keep
+        });
+
         #[derive(serde::Deserialize)]
         struct BundledOptions {
             options: Vec<serde_json::Value>,
@@ -303,7 +321,11 @@ impl GameData {
                 .unwrap_or_else(|err| panic!("bundled {name} is invalid: {err}"));
             for option in bundled.options {
                 if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"]) {
-                    *existing = option;
+                    if name == "enemy_encounter_config_options.json" {
+                        replace_encounter_calc_fields(existing, option);
+                    } else {
+                        *existing = option;
+                    }
                 } else {
                     rows.push(option);
                 }
@@ -333,6 +355,35 @@ impl GameData {
         Ok(ConfigOptionsDef {
             options: calculation_options(catalog.options, poe_1_0),
         })
+    }
+}
+
+/// Replaces only calculation-semantics fields on an existing enemy-encounter row
+/// so compatibility/patch display metadata (`section`, `label`, `tooltip`,
+/// `list_options`, `visibility`) and UI extension keys survive in `effective_config_rows()`
+/// and PoE 1.0+ `config_options()`.
+fn replace_encounter_calc_fields(existing: &mut serde_json::Value, option: serde_json::Value) {
+    const CALC_FIELDS: &[&str] = &[
+        "input_type",
+        "default",
+        "imply_conditions",
+        "effects",
+        "option_effects",
+        "handler_id",
+        "handler_reason",
+        "verified",
+    ];
+    match (existing, option) {
+        (serde_json::Value::Object(dst), serde_json::Value::Object(mut src)) => {
+            for &field in CALC_FIELDS {
+                if let Some(val) = src.remove(field) {
+                    dst.insert(field.to_owned(), val);
+                } else {
+                    dst.remove(field);
+                }
+            }
+        }
+        (dst, src) => *dst = src,
     }
 }
 
@@ -412,32 +463,100 @@ mod tests {
 
     #[test]
     fn encounter_calculation_replaces_compatibility_effects_and_keeps_display_conditions() {
-        let catalog = r#"{"options":[{
-            "var":"enemyFireResist","input_type":"count","section":"Custom",
-            "label":"a display label","visibility":{"if_cond":["Visible"]},
-            "default":{"state_number":80},
-            "effects":[{"target":"player","name":"MaximumLife","mod_type":"BASE","value":{"kind":"input"}}]
-        }]}"#;
-        let data = GameData::from_memory(std::collections::BTreeMap::from([(
-            "overlay/config_options.json".to_owned(),
-            catalog.as_bytes().to_vec(),
-        )]));
-        let options = data.config_options().unwrap().options;
-        let expected = super::owned_config_options_for_rules(false)
-            .iter()
-            .find(|option| option.var == "enemyFireResist")
-            .unwrap();
-        let mut fire = options
-            .into_iter()
-            .find(|option| option.var == "enemyFireResist")
-            .unwrap();
-        assert_eq!(fire.section, "Custom");
-        assert_eq!(fire.label.take().as_deref(), Some("a display label"));
-        assert_eq!(fire.visibility.if_cond, ["Visible"]);
-        fire.section.clone_from(&expected.section);
-        fire.label.clone_from(&expected.label);
-        fire.visibility = Default::default();
-        assert_eq!(&fire, expected);
+        let catalog = r#"{"options":[
+            {
+                "var":"enemyFireResist","input_type":"count","section":"Stale",
+                "label":"stale duplicate","effects":[]
+            },
+            {
+                "var":"enemyFireResist","input_type":"count","section":"Custom",
+                "label":"a display label","tooltip":"custom tooltip",
+                "visibility":{"if_cond":["Visible"]},
+                "default":{"state_number":80},
+                "effects":[{"target":"player","name":"MaximumLife","mod_type":"BASE","value":{"kind":"input"}}]
+            },
+            {
+                "var":"energyIncomingHitRate","input_type":"count","section":"Old",
+                "label":"stale first","effects":[]
+            },
+            {
+                "var":"energyIncomingHitRate","input_type":"count","section":"Old",
+                "label":"stale second","effects":[]
+            }
+        ]}"#;
+        for poe_1_0 in [false, true] {
+            let mut files = std::collections::BTreeMap::from([(
+                "overlay/config_options.json".to_owned(),
+                catalog.as_bytes().to_vec(),
+            )]);
+            if poe_1_0 {
+                files.insert(
+                    "manifest.json".to_owned(),
+                    serde_json::to_vec(&serde_json::json!({
+                        "schema_version": 2,
+                        "poe_version": "1.0.0",
+                        "languages": [],
+                        "domains": {"base": [], "overlay": ["config_options.json"]},
+                    }))
+                    .unwrap(),
+                );
+            }
+            let data = GameData::from_memory(files);
+
+            // Duplicate vars are deduplicated in effective_config_rows() too, keeping display
+            // metadata from the winning catalog row on enemy-encounter options.
+            let rows = data.effective_config_rows().unwrap();
+            assert_eq!(
+                rows.iter()
+                    .filter(|r| r["var"] == "enemyFireResist")
+                    .count(),
+                1,
+                "poe_1_0={poe_1_0}"
+            );
+            assert_eq!(
+                rows.iter()
+                    .filter(|r| r["var"] == "energyIncomingHitRate")
+                    .count(),
+                1,
+                "poe_1_0={poe_1_0}"
+            );
+            let fire_row = rows.iter().find(|r| r["var"] == "enemyFireResist").unwrap();
+            assert_eq!(fire_row["section"], "Custom", "poe_1_0={poe_1_0}");
+            assert_eq!(fire_row["label"], "a display label", "poe_1_0={poe_1_0}");
+            assert_eq!(fire_row["tooltip"], "custom tooltip", "poe_1_0={poe_1_0}");
+            assert_eq!(
+                fire_row["input_type"], "count_allow_zero",
+                "poe_1_0={poe_1_0}"
+            );
+            assert!(fire_row.get("default").is_none(), "poe_1_0={poe_1_0}");
+
+            let options = data.config_options().unwrap().options;
+            let expected = super::owned_config_options_for_rules(poe_1_0)
+                .iter()
+                .find(|option| option.var == "enemyFireResist")
+                .unwrap();
+            let mut fire = options
+                .into_iter()
+                .find(|option| option.var == "enemyFireResist")
+                .unwrap();
+            assert_eq!(fire.section, "Custom", "poe_1_0={poe_1_0}");
+            assert_eq!(
+                fire.label.take().as_deref(),
+                Some("a display label"),
+                "poe_1_0={poe_1_0}"
+            );
+            assert_eq!(
+                fire.tooltip.take().as_deref(),
+                Some("custom tooltip"),
+                "poe_1_0={poe_1_0}"
+            );
+            assert_eq!(fire.visibility.if_cond, ["Visible"], "poe_1_0={poe_1_0}");
+            fire.section.clone_from(&expected.section);
+            fire.label.clone_from(&expected.label);
+            fire.tooltip.clone_from(&expected.tooltip);
+            fire.visibility = Default::default();
+            assert_eq!(&fire, expected, "poe_1_0={poe_1_0}");
+        }
     }
 
     #[test]
