@@ -184,7 +184,7 @@ Svalinn 的 Cast on Block 自身没有基础保留；Direstrike II 和 Herbalism
 
 ### 命名组与 XML 保留
 
-JSON/WASM 握手版本以 `pobr_wasm::SCHEMA_VERSION`（当前为 27，`apps/pobr-wasm/src/lib.rs`）与 Web `EXPECTED_SCHEMA_VERSION`（`web/src/api/types.ts`）配对校验（20 起 Web 初始化需要 `displayCatalogJson`，21 起需要 `dataInfo`）。
+JSON/WASM 握手版本以 `pobr_wasm::SCHEMA_VERSION`（当前为 28，`apps/pobr-wasm/src/lib.rs`）与 Web `EXPECTED_SCHEMA_VERSION`（`web/src/api/types.ts`）配对校验（20 起 Web 初始化需要 `displayCatalogJson`，21 起需要 `dataInfo`）。
 解码返回 config_sets／skill_sets 及活动 id，按 XML 稳定 id 选组，不把稀疏 id 当位置。
 `xml_merge::manage_named_set` 可新建、复制、重命名、删除，拒绝不存在 id 和删最后一组。
 旧平铺 Config／Skills 管理时包装为 Default，平铺 Skills 导出也包装。

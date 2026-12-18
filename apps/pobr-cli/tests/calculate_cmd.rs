@@ -1173,3 +1173,143 @@ fn lang_unknown_language_lists_the_available_ones() {
         "+50 to maximum Life"
     );
 }
+
+#[test]
+fn calculate_build_detailed_usage_and_full_dps_matches_separate_runs() {
+    let xml = r#"<PathOfBuilding2>
+<Build level="90" className="Sorceress" mainSocketGroup="1"/>
+<Skills>
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1">
+    <Gem skillId="SparkPlayer" level="20" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1">
+    <Gem skillId="FireballPlayer" level="20" enabled="true"/>
+  </Skill>
+</Skills>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <CustomModifierBlock title="Test">50% increased Spell Damage</CustomModifierBlock>
+</ConfigSet></Config>
+</PathOfBuilding2>"#;
+    let req = CalculateBuildRequest {
+        code: encode_code(xml).expect("encode build"),
+        data_dir: repo_data_dir(),
+        enemy_level: 80,
+        enemy_tier: EnemyTier::Pinnacle,
+        mode_effective: true,
+    };
+
+    let full_only = calculate_build_detailed(
+        &req,
+        &BuildDetail {
+            full_dps: true,
+            breakdown: vec!["FullDPS".into()],
+            usage: false,
+        },
+    )
+    .expect("full_dps run succeeds");
+    let usage_only = calculate_build_detailed(
+        &req,
+        &BuildDetail {
+            full_dps: false,
+            breakdown: Vec::new(),
+            usage: true,
+        },
+    )
+    .expect("usage run succeeds");
+    let combined = calculate_build_detailed(
+        &req,
+        &BuildDetail {
+            full_dps: true,
+            breakdown: vec!["FullDPS".into()],
+            usage: true,
+        },
+    )
+    .expect("combined usage + full_dps run succeeds");
+
+    assert!(
+        combined.output.full_dps.is_some_and(|dps| dps > 0.0),
+        "combined report must populate positive full_dps: {:?}",
+        combined.output.full_dps
+    );
+    assert_eq!(combined.output.full_dps_skills.len(), 2);
+    assert_eq!(
+        serde_json::to_value(&combined.output).unwrap(),
+        serde_json::to_value(&full_only.output).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&combined.breakdowns).unwrap(),
+        serde_json::to_value(&full_only.breakdowns).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&combined.usage).unwrap(),
+        serde_json::to_value(&usage_only.usage).unwrap()
+    );
+}
+
+#[test]
+fn cli_missing_current_data_exits_cleanly_without_panicking() {
+    let empty_root =
+        std::env::temp_dir().join(format!("pobr-cli-empty-data-root-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&empty_root);
+    std::fs::create_dir_all(&empty_root).expect("create empty data root");
+
+    let run_pobr = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_pobr"))
+            .args(args)
+            .env("POBR_DATA_ROOT", &empty_root)
+            .env_remove("POBR_DATA_VERSION")
+            .output()
+            .expect("spawn pobr binary")
+    };
+
+    // Commands that need active game data fail cleanly (exit 1, no panic) when CURRENT is missing.
+    for args in [
+        &["parse-mod", "+50 to maximum Life"][..],
+        &["explain-mod", "+50 to maximum Life"][..],
+        &["calculate-build", "dummy"][..],
+        &["calculate", "--base-life", "1000"][..],
+        &["--lang", "zh-CN", "calculate", "--base-life", "1000"][..],
+        &[
+            "parse-item",
+            "--text",
+            "Rarity: Normal\nIron Ring\n--------\n+40 to maximum Life",
+        ][..],
+    ] {
+        let out = run_pobr(args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "expected exit code 1 for {args:?}, stderr={stderr}"
+        );
+        assert!(
+            stderr.starts_with("error:"),
+            "expected clean error prefix for {args:?}, stderr={stderr}"
+        );
+        assert!(
+            !stderr.contains("panicked at"),
+            "must not panic for {args:?}, stderr={stderr}"
+        );
+    }
+
+    // Omitting `--lang` on `parse-item` must not touch `current_data_dir()` before parsing item structure.
+    let invalid_item = run_pobr(&["parse-item", "--text", "not an item"]);
+    let invalid_stderr = String::from_utf8_lossy(&invalid_item.stderr);
+    assert_eq!(invalid_item.status.code(), Some(1));
+    assert!(
+        invalid_stderr.contains("item text parse error"),
+        "expected item text error without touching data/CURRENT, got: {invalid_stderr}"
+    );
+    assert!(!invalid_stderr.contains("panicked at"), "{invalid_stderr}");
+
+    // Explicit `--data-dir` works even when `POBR_DATA_ROOT` has no `CURRENT`.
+    let synthetic = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/synthetic-pack");
+    let ok = run_pobr(&["parse-mod", "--data-dir", synthetic, "+50 to maximum Life"]);
+    assert!(
+        ok.status.success(),
+        "explicit --data-dir should succeed without CURRENT, stderr={}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&empty_root);
+}

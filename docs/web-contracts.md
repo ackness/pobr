@@ -365,7 +365,7 @@ BD 库在导入框旁显示失败原因，解码详情可展开，已有计算�
 已保存阶段可能与原始 PoB 不同，切来源 loadout 仍须保留丢弃编辑提醒。
 来源 loadout 按同名或花括号标识匹配天赋、装备、技能、配置；某类别只有一组时无需匹配。
 配置／技能按 XML 稳定 id 选择。独立管理组前先把编辑写回 XML，其他组继续保留。
-阶段和对比使用已载入的活动状态，不另切来源方案。当前 JSON/WASM 握手为 27（`pobr_wasm::SCHEMA_VERSION` / `EXPECTED_SCHEMA_VERSION`）。
+阶段和对比使用已载入的活动状态，不另切来源方案。当前 JSON/WASM 握手为 28（`pobr_wasm::SCHEMA_VERSION` / `EXPECTED_SCHEMA_VERSION`）。
 
 ### 删除与撤销
 

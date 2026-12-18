@@ -260,13 +260,27 @@ impl ParseModRules {
         })
     }
 
+    /// Reuses the parser rules already compiled during [`BuildData::load`].
+    fn from_build_data(build_data: &BuildData) -> Result<Self, CliError> {
+        build_data
+            .parser_rules
+            .clone()
+            .map(|rules| Self { rules })
+            .ok_or_else(|| {
+                CliError::ModParse(
+                    "data directory is missing overlay/mod_parser_rules.json (parse rule tables)"
+                        .into(),
+                )
+            })
+    }
+
     /// The engine's parse context (consumed by [`ingest_item_with_ctx`], etc).
     fn ctx(&self) -> ParseCtx<'_> {
         ParseCtx::with_engine(&self.rules)
     }
 }
 
-/// The default rules, cached in-process (from the repo data directory `pobr_gamedata::current_data_dir()`).
+/// The default rules, cached in-process (from the repo data directory `pobr_gamedata::try_current_data_dir()`).
 ///
 /// Used by entry points with no `data_dir` parameter ([`parse_mod`] /
 /// [`calculate`] / [`parse_item`], etc); a load/compile failure is cached as
@@ -274,7 +288,8 @@ impl ParseModRules {
 fn default_rules() -> Result<&'static ParseModRules, CliError> {
     use std::sync::LazyLock;
     static RULES: LazyLock<Result<ParseModRules, String>> = LazyLock::new(|| {
-        let data = GameData::new(pobr_gamedata::current_data_dir());
+        let dir = pobr_gamedata::try_current_data_dir().map_err(|e| e.to_string())?;
+        let data = GameData::new(dir);
         ParseModRules::from_game_data(&data).map_err(|e| e.to_string())
     });
     RULES
@@ -288,7 +303,8 @@ fn default_constants() -> Result<std::sync::Arc<pobr_data::catalog::RuntimeConst
     static CONSTANTS: LazyLock<
         Result<std::sync::Arc<pobr_data::catalog::RuntimeConstants>, String>,
     > = LazyLock::new(|| {
-        let data = GameData::new(pobr_gamedata::current_data_dir());
+        let dir = pobr_gamedata::try_current_data_dir().map_err(|e| e.to_string())?;
+        let data = GameData::new(dir);
         pobr_build::load_runtime_constants(&data)
             .map(std::sync::Arc::new)
             .map_err(|e| e.to_string())
@@ -466,29 +482,7 @@ fn mod_flag_names(flags: ModFlags) -> Vec<String> {
 
 /// [`KeywordFlags`] bits -> name list (with the `MatchAll` marker).
 fn keyword_flag_names(flags: KeywordFlags) -> Vec<String> {
-    const TABLE: &[(KeywordFlags, &str)] = &[
-        (KeywordFlags::AURA, "Aura"),
-        (KeywordFlags::CURSE, "Curse"),
-        (KeywordFlags::TOTEM, "Totem"),
-        (KeywordFlags::ATTACK, "Attack"),
-        (KeywordFlags::SPELL, "Spell"),
-        (KeywordFlags::HIT, "Hit"),
-        (KeywordFlags::AILMENT, "Ailment"),
-        (KeywordFlags::POISON, "Poison"),
-        (KeywordFlags::BLEED, "Bleed"),
-        (KeywordFlags::IGNITE, "Ignite"),
-        (KeywordFlags::PHYSICAL_DOT, "PhysicalDot"),
-        (KeywordFlags::LIGHTNING_DOT, "LightningDot"),
-        (KeywordFlags::COLD_DOT, "ColdDot"),
-        (KeywordFlags::FIRE_DOT, "FireDot"),
-        (KeywordFlags::CHAOS_DOT, "ChaosDot"),
-    ];
-    let masked = flags.without_match_all();
-    let mut names: Vec<String> = TABLE
-        .iter()
-        .filter(|(bit, _)| masked.intersects(*bit))
-        .map(|(_, name)| (*name).to_string())
-        .collect();
+    let mut names = flags.names();
     if flags.requires_match_all() {
         names.push("MatchAll".to_string());
     }
@@ -1207,9 +1201,11 @@ pub fn calculate_build_detailed(
     let usage = diagnosis
         .as_ref()
         .map(|diagnosis| pobr_build::usage::line_usage(diagnosis, &build, &build_data));
+    // `diagnose` already evaluates `opts.full_dps` via `calculate_with_prepared_view`,
+    // so its session can always be reused instead of running the build calculation twice.
     let session = match diagnosis {
-        Some(diagnosis) if !opts.full_dps => diagnosis.session,
-        _ => calculate_with_data_session(&build, &build_data, &opts)?,
+        Some(diagnosis) => diagnosis.session,
+        None => calculate_with_data_session(&build, &build_data, &opts)?,
     };
     let out = session.output();
     let tree_report = diagnose_tree_version(&build, &build_data);
@@ -1439,6 +1435,14 @@ pub struct MarginalReport {
 pub fn marginal_contribution(req: &MarginalRequest) -> Result<MarginalReport, CliError> {
     let game_data = GameData::new(req.data_dir.clone());
     let build_data = BuildData::load(&game_data)?;
+    marginal_contribution_with_data(req, &game_data, &build_data)
+}
+
+fn marginal_contribution_with_data(
+    req: &MarginalRequest,
+    game_data: &GameData,
+    build_data: &BuildData,
+) -> Result<MarginalReport, CliError> {
     let build =
         import_build_from_code_with_classes(&req.build_code, &build_data.passive_classes)?.build;
 
@@ -1451,19 +1455,19 @@ pub fn marginal_contribution(req: &MarginalRequest) -> Result<MarginalReport, Cl
         mode_effective: req.mode_effective,
         ..Default::default()
     };
-    let before = calculate_with_data_session(&build, &build_data, &base_opts)?;
+    let before = calculate_with_data_session(&build, build_data, &base_opts)?;
 
     let with_opts = DataOrchestratorOptions {
         extra_modifier_texts: req.mod_texts.clone(),
         ..base_opts.clone()
     };
-    let after = calculate_with_data_session(&build, &build_data, &with_opts)?;
-    let tree = diagnose_tree_version(&build, &build_data);
+    let after = calculate_with_data_session(&build, build_data, &with_opts)?;
+    let tree = diagnose_tree_version(&build, build_data);
 
     Ok(MarginalReport {
         data_version: game_data.manifest()?.poe_version,
         provenance: pobr_build::provenance::CalculationProvenance::from_data(
-            &game_data,
+            game_data,
             env!("CARGO_PKG_VERSION"),
         )?,
         tree_version: TreeVersionDiag {
@@ -1481,7 +1485,7 @@ pub fn marginal_contribution(req: &MarginalRequest) -> Result<MarginalReport, Cl
 }
 
 /// Compares the baseline and post-mod [`OutputTable`] field by field,
-/// keeping only fields that **changed** (in a deterministic order).
+/// keeping only fields that **changed** or became non-finite (in a deterministic order).
 fn build_deltas(before: &OutputTable, after: &OutputTable) -> Vec<OutputDelta> {
     let pairs: [(&str, f64, f64); 17] = [
         ("DPS (hit)", before.dps, after.dps),
@@ -1512,11 +1516,12 @@ fn build_deltas(before: &OutputTable, after: &OutputTable) -> Vec<OutputDelta> {
     ];
     pairs
         .iter()
-        .filter(|(_, b, a)| (a - b).abs() > 1e-6)
+        .filter(|(_, b, a)| !b.is_finite() || !a.is_finite() || (a - b).abs() > 1e-6)
         .map(|(key, b, a)| {
             let delta = a - b;
-            let pct = if *b != 0.0 {
-                Some(delta / b * 100.0)
+            let pct = if b.is_finite() && *b != 0.0 && delta.is_finite() {
+                let ratio = delta / b * 100.0;
+                ratio.is_finite().then_some(ratio)
             } else {
                 None
             };
@@ -1538,6 +1543,15 @@ fn fmt_num(n: f64) -> String {
         format!("{n:.0}")
     } else {
         format!("{n:.2}")
+    }
+}
+
+/// Signed compact numeric formatting for deltas (`+` prefix for positive values).
+fn fmt_signed_num(n: f64) -> String {
+    if n > 0.0 {
+        format!("+{}", fmt_num(n))
+    } else {
+        fmt_num(n)
     }
 }
 
@@ -1582,16 +1596,16 @@ pub fn render_marginal(report: &MarginalReport) -> String {
     }
     for d in &report.deltas {
         let pct = match d.pct {
-            Some(p) => format!("{p:+.2}%"),
-            None => "—".to_string(),
+            Some(p) if p.is_finite() => format!("{p:+.2}%"),
+            _ => "—".to_string(),
         };
         let _ = writeln!(
             s,
-            "  {:<16} {} → {}   ({:+}, {})",
+            "  {:<16} {} → {}   ({}, {})",
             d.key,
             fmt_num(d.before),
             fmt_num(d.after),
-            fmt_num(d.delta),
+            fmt_signed_num(d.delta),
             pct
         );
     }
@@ -1607,16 +1621,30 @@ pub struct ExplainWithMarginal {
     pub marginal: MarginalReport,
 }
 
+/// Loads game/build data once so `explain-mod --build` reuses `BuildData`'s compiled parser rules.
+fn explain_mod_with_marginal(
+    text: &str,
+    req: &MarginalRequest,
+    locale: Option<&Locale>,
+) -> Result<ExplainWithMarginal, CliError> {
+    let game_data = GameData::new(req.data_dir.clone());
+    let build_data = BuildData::load(&game_data)?;
+    let rules = ParseModRules::from_build_data(&build_data)?;
+    let explain = explain_mod_localized(text, &rules, locale)?;
+    let marginal = localized_marginal_with_data(req, &game_data, &build_data, locale)?;
+    Ok(ExplainWithMarginal { explain, marginal })
+}
+
 /// `explain-mod --build` (text): the anatomy plus marginal-contribution output, concatenated.
 pub fn explain_mod_with_marginal_text(
     text: &str,
     req: &MarginalRequest,
     locale: Option<&Locale>,
 ) -> Result<String, CliError> {
-    let data = GameData::new(req.data_dir.clone());
-    let rules = ParseModRules::from_game_data(&data)?;
-    let explain = explain_mod_localized(text, &rules, locale)?;
-    let mut marginal = localized_marginal(req, locale)?;
+    let ExplainWithMarginal {
+        explain,
+        mut marginal,
+    } = explain_mod_with_marginal(text, req, locale)?;
     let marked = locale::mark(&mut marginal.unsupported_modifiers, &marginal.origins);
     let mut s = render_explain(&explain);
     s.push_str(&render_marginal(&marginal));
@@ -1626,21 +1654,23 @@ pub fn explain_mod_with_marginal_text(
     Ok(s)
 }
 
-/// [`marginal_contribution`] with the candidate lines read through `locale`:
+/// [`marginal_contribution_with_data`] with the candidate lines read through `locale`:
 /// they are reported as typed, the build's own lines in the locale.
-fn localized_marginal(
+fn localized_marginal_with_data(
     req: &MarginalRequest,
+    game_data: &GameData,
+    build_data: &BuildData,
     locale: Option<&Locale>,
 ) -> Result<MarginalReport, CliError> {
     let Some(locale) = locale else {
-        return marginal_contribution(req);
+        return marginal_contribution_with_data(req, game_data, build_data);
     };
     let typed = locale.parse_lines(&req.mod_texts);
     let req = MarginalRequest {
         mod_texts: typed.lines.clone(),
         ..req.clone()
     };
-    let mut report = marginal_contribution(&req)?;
+    let mut report = marginal_contribution_with_data(&req, game_data, build_data)?;
     locale.localize_marginal(&mut report, &typed);
     Ok(report)
 }
@@ -1651,14 +1681,8 @@ pub fn explain_mod_with_marginal_json(
     req: &MarginalRequest,
     locale: Option<&Locale>,
 ) -> Result<String, CliError> {
-    let data = GameData::new(req.data_dir.clone());
-    let rules = ParseModRules::from_game_data(&data)?;
-    let explain = explain_mod_localized(text, &rules, locale)?;
-    let marginal = localized_marginal(req, locale)?;
-    Ok(serde_json::to_string_pretty(&ExplainWithMarginal {
-        explain,
-        marginal,
-    })?)
+    let combined = explain_mod_with_marginal(text, req, locale)?;
+    Ok(serde_json::to_string_pretty(&combined)?)
 }
 
 #[cfg(test)]
@@ -1746,6 +1770,39 @@ mod explain_tests {
         assert!(mod_flag_names(ModFlags::NONE).is_empty());
     }
 
+    #[test]
+    fn keyword_flag_names_covers_all_named_flags_and_match_all() {
+        assert!(keyword_flag_names(KeywordFlags::NONE).is_empty());
+        // Regression coverage for all 14 flags previously omitted from the hardcoded table.
+        let previously_missing = [
+            (KeywordFlags::WARCRY, "Warcry"),
+            (KeywordFlags::MOVEMENT, "Movement"),
+            (KeywordFlags::PHYSICAL, "Physical"),
+            (KeywordFlags::FIRE, "Fire"),
+            (KeywordFlags::COLD, "Cold"),
+            (KeywordFlags::LIGHTNING, "Lightning"),
+            (KeywordFlags::CHAOS, "Chaos"),
+            (KeywordFlags::VAAL, "Vaal"),
+            (KeywordFlags::BOW, "Bow"),
+            (KeywordFlags::ARROW, "Arrow"),
+            (KeywordFlags::TRAP, "Trap"),
+            (KeywordFlags::MINE, "Mine"),
+            (KeywordFlags::MINION, "Minion"),
+            (KeywordFlags::BRAND, "Brand"),
+        ];
+        for (flag, expected) in previously_missing {
+            assert_eq!(keyword_flag_names(flag), vec![expected.to_string()]);
+        }
+        assert_eq!(
+            keyword_flag_names(KeywordFlags::FIRE | KeywordFlags::BOW | KeywordFlags::MATCH_ALL),
+            vec![
+                "Fire".to_string(),
+                "Bow".to_string(),
+                "MatchAll".to_string()
+            ]
+        );
+    }
+
     /// Smoke test for the text renderer: contains the raw text, status, and tag sections.
     #[test]
     fn source_slot_explains_where_the_item_has_to_be_equipped() {
@@ -1802,6 +1859,183 @@ mod marginal_tests {
         let text = render_marginal(&report);
         assert!(text.contains("Marginal contribution"));
         assert!(text.contains("no visible impact"));
+    }
+
+    #[test]
+    fn build_deltas_surfaces_non_finite_and_nan_regressions() {
+        let before = OutputTable {
+            life: 1000.0,
+            mana: 500.0,
+            energy_shield: f64::NAN,
+            armour: f64::INFINITY,
+            evasion: f64::NEG_INFINITY,
+            fire_resistance: 75.0,
+            cold_resistance: 75.0,
+            ..Default::default()
+        };
+        let after = OutputTable {
+            life: f64::NAN,
+            mana: f64::INFINITY,
+            energy_shield: f64::NAN,
+            armour: f64::INFINITY,
+            evasion: 100.0,
+            fire_resistance: 75.0,
+            cold_resistance: 70.0,
+            ..Default::default()
+        };
+        let deltas = build_deltas(&before, &after);
+        let by_key = |key: &str| deltas.iter().find(|d| d.key == key);
+
+        assert!(
+            by_key("Fire Res").is_none(),
+            "unchanged finite field omitted"
+        );
+        let life = by_key("Life").expect("finite -> NaN must surface");
+        assert!(life.after.is_nan() && life.delta.is_nan() && life.pct.is_none());
+
+        let mana = by_key("Mana").expect("finite -> Inf must surface");
+        assert!(mana.after.is_infinite() && mana.delta.is_infinite() && mana.pct.is_none());
+
+        let es = by_key("Energy Shield").expect("NaN -> NaN must surface");
+        assert!(es.before.is_nan() && es.after.is_nan() && es.pct.is_none());
+
+        let armour = by_key("Armour").expect("Inf -> Inf must surface");
+        assert!(armour.before.is_infinite() && armour.after.is_infinite() && armour.pct.is_none());
+
+        let evasion = by_key("Evasion").expect("-Inf -> finite must surface");
+        assert!(
+            evasion.before.is_infinite() && evasion.delta.is_infinite() && evasion.pct.is_none()
+        );
+
+        let cold = by_key("Cold Res").expect("finite decrease must surface");
+        assert_eq!(cold.delta, -5.0);
+        assert!(cold.pct.is_some());
+    }
+
+    #[test]
+    fn render_marginal_signs_positive_negative_and_non_finite_deltas() {
+        let report = MarginalReport {
+            data_version: "test".into(),
+            provenance: pobr_build::provenance::CalculationProvenance {
+                engine_version: env!("CARGO_PKG_VERSION").into(),
+                data_version: Some("test".into()),
+                data_sha256: "test".into(),
+            },
+            tree_version: TreeVersionDiag {
+                build_tree_version: None,
+                unknown_node_count: 0,
+                unknown_nodes: vec![],
+            },
+            baseline_unsupported_modifiers: vec![],
+            unsupported_modifiers: vec![],
+            build: BuildSummary {
+                level: 92,
+                class_name: "Ranger".to_string(),
+                ascendancy_name: "Deadeye".to_string(),
+                allocated_node_count: 100,
+                equipped_item_count: 9,
+                socket_group_count: 6,
+            },
+            added_mod_texts: vec!["+50 to maximum Life".to_string()],
+            deltas: vec![
+                OutputDelta {
+                    key: "Life".to_string(),
+                    before: 1000.0,
+                    after: 1050.0,
+                    delta: 50.0,
+                    pct: Some(5.0),
+                },
+                OutputDelta {
+                    key: "DPS (hit)".to_string(),
+                    before: 1000.0,
+                    after: 1250.0,
+                    delta: 250.0,
+                    pct: Some(25.0),
+                },
+                OutputDelta {
+                    key: "Mana".to_string(),
+                    before: 200.0,
+                    after: 175.0,
+                    delta: -25.0,
+                    pct: Some(-12.5),
+                },
+                OutputDelta {
+                    key: "Energy Shield".to_string(),
+                    before: 100.0,
+                    after: f64::NAN,
+                    delta: f64::NAN,
+                    pct: None,
+                },
+                OutputDelta {
+                    key: "Armour".to_string(),
+                    before: 100.0,
+                    after: f64::INFINITY,
+                    delta: f64::INFINITY,
+                    pct: None,
+                },
+            ],
+            origins: Default::default(),
+        };
+        let text = render_marginal(&report);
+        assert!(text.contains("(+50.00, +5.00%)"), "{text}");
+        assert!(text.contains("(+250, +25.00%)"), "{text}");
+        assert!(text.contains("(-25.00, -12.50%)"), "{text}");
+        assert!(text.contains("(NaN, —)"), "{text}");
+        assert!(text.contains("(+inf, —)"), "{text}");
+    }
+
+    #[test]
+    fn explain_mod_with_marginal_reuses_build_data_parser_rules() {
+        let dir = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/synthetic-pack"
+        ));
+        let game = GameData::new(dir.clone());
+        let build_data = BuildData::load(&game).expect("load synthetic BuildData");
+        let reused = ParseModRules::from_build_data(&build_data).expect("reuse parser rules");
+        assert!(std::sync::Arc::ptr_eq(
+            &reused.rules,
+            build_data.parser_rules.as_ref().expect("compiled rules"),
+        ));
+
+        let mut missing_rules = build_data.clone();
+        missing_rules.parser_rules = None;
+        assert!(matches!(
+            ParseModRules::from_build_data(&missing_rules),
+            Err(CliError::ModParse(_))
+        ));
+
+        let xml =
+            r#"<PathOfBuilding2><Build level="50" className="Moonkeeper"/></PathOfBuilding2>"#;
+        let req = MarginalRequest {
+            build_code: encode_code(xml).expect("encode synthetic build"),
+            data_dir: dir,
+            enemy_level: 50,
+            enemy_tier: EnemyTier::Pinnacle,
+            mode_effective: true,
+            mod_texts: vec!["+50 to maximum Life".to_string()],
+        };
+        let json_str = explain_mod_with_marginal_json("+50 to maximum Life", &req, None)
+            .expect("explain_mod_with_marginal_json succeeds");
+        let value: serde_json::Value = serde_json::from_str(&json_str).expect("valid JSON");
+        assert_eq!(value["explain"]["status"], "Parsed");
+        assert_eq!(value["explain"]["mods"][0]["name"], "MaximumLife");
+        let life_delta = value["marginal"]["deltas"]
+            .as_array()
+            .expect("deltas array")
+            .iter()
+            .find(|d| d["key"] == "Life")
+            .expect("Life delta");
+        let delta = life_delta["delta"].as_f64().expect("numeric life delta");
+        assert!(delta >= 50.0, "expected >= +50 Life delta, got {delta}");
+
+        let text = explain_mod_with_marginal_text("+50 to maximum Life", &req, None)
+            .expect("explain_mod_with_marginal_text succeeds");
+        assert!(text.contains("MaximumLife"), "{text}");
+        assert!(
+            text.contains(&format!("({},", fmt_signed_num(delta))),
+            "{text}"
+        );
     }
 }
 
