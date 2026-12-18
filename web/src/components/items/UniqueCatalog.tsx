@@ -21,6 +21,8 @@ import { uniqueT } from '../../lib/uniqueCatalogText';
 import { AppSelect } from '../shared/AppSelect';
 import { AppRange } from '../shared/AppRange';
 import { ItemDraftWorkbench } from './ItemDraftWorkbench';
+import { ItemArtFrame } from './Poe2ItemFrame';
+import { resolveItemArt, useArtManifest } from '../../lib/artAtlas';
 import './itemCrafter.css';
 
 
@@ -28,6 +30,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   session: BuildSession; lang: Lang; selectedSlot?: string | null; onJewelDraft?: (text: string) => void;
 }) {
   const t = (key: Parameters<typeof uniqueT>[1]) => uniqueT(lang, key);
+  const manifest = useArtManifest();
   const scriptVersion = useChineseScriptVersion();
   const [source, setSource] = useState<{ entries: UniqueEntry[]; catalog?: TradeCatalog; game: CraftingMetadata } | null>(null);
   const [error, setError] = useState(false);
@@ -116,14 +119,20 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     </div>
     <p>{t('matches')}{colon(lang)}{results.length}</p>
     <div className="unique-results" role="group" aria-label={t('choose')}>
-      {results.map(result => <AppButton key={result.id} className="unique-result" aria-pressed={entry === result}
-        onClick={() => { setSlot(currentSlot); setPicked(result.imported?.text ?? result.id); }}>
-        <strong>{itemNameLabel(result.name, names[entryIndex.get(result.id) ?? -1], lang)}</strong>
-        {result.imported && <small>{t('imported')}</small>}
-        <span>{result.bases.map(base => baseLabel(base.name)).join(' / ')}</span>
-        {!jewelsOnly && <small>{[...new Set(result.bases.flatMap(base => slotsByBase.get(base.name) ?? []))]
-          .map(slot => slot.startsWith('Jewel@') ? t('jewel') : slotLabel(lang, slot)).join(' · ') || t('slotUnknown')}</small>}
-      </AppButton>)}
+      {results.map(result => {
+        const frame = resolveItemArt(manifest, { uniqueName: result.name, baseName: result.bases[0]?.name });
+        return <AppButton key={result.id} className="unique-result" aria-pressed={entry === result}
+          onClick={() => { setSlot(currentSlot); setPicked(result.imported?.text ?? result.id); }}>
+          {frame && <ItemArtFrame manifest={manifest} frame={frame} rarity="unique" size="mini" lazy className="unique-result-art" />}
+          <span className="unique-result-text">
+            <strong>{itemNameLabel(result.name, names[entryIndex.get(result.id) ?? -1], lang)}</strong>
+            {result.imported && <small>{t('imported')}</small>}
+            <span>{result.bases.map(base => baseLabel(base.name)).join(' / ')}</span>
+            {!jewelsOnly && <small>{[...new Set(result.bases.flatMap(base => slotsByBase.get(base.name) ?? []))]
+              .map(slot => slot.startsWith('Jewel@') ? t('jewel') : slotLabel(lang, slot)).join(' · ') || t('slotUnknown')}</small>}
+          </span>
+        </AppButton>;
+      })}
     </div>
     {!results.length && <p>{t('empty')}</p>}
     {entry?.imported

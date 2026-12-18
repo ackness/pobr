@@ -23,13 +23,125 @@
   overflow: hidden;
 }
 
+.tree-art-canvas {
+  position: absolute;
+  top: -160px;
+  left: -160px;
+  width: calc(100% + 320px);
+  height: calc(100% + 320px);
+  display: block;
+  pointer-events: none;
+  z-index: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
 .tree-canvas svg {
   /* TreePanel replaces this with the canvas size in pixels (see pixelSize.ts). */
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   display: block;
   cursor: grab;
   touch-action: none;
+}
+
+/* When the PoE2 Canvas art layer is active, keep the cosmic dark canvas surface even in light theme,
+   and keep SVG hit targets and state overlays transparent over the sprites. */
+.tree-canvas.has-tree-art {
+  background: radial-gradient(ellipse at center, #151820 0%, #090b0f 78%);
+}
+
+.tree-canvas.has-tree-art .tree-edges:not(.tree-preview-edges) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tree-canvas.has-tree-art .asc-backdrop {
+  fill: transparent;
+  stroke: rgba(216, 182, 111, .35);
+  stroke-width: 16;
+  stroke-dasharray: none;
+}
+
+.tree-canvas.has-tree-art .node {
+  fill: transparent;
+  stroke: transparent;
+}
+
+.tree-canvas.has-tree-art .node:hover {
+  fill: rgba(232, 201, 136, .16);
+  stroke: var(--accent-gold-bright);
+  stroke-width: 14;
+}
+
+.tree-canvas.has-tree-art .node-search-hit {
+  fill: rgba(79, 216, 224, .18);
+  stroke: var(--color-cold);
+  stroke-width: 24;
+}
+
+.tree-canvas.has-tree-art .node-selected {
+  stroke: var(--color-cold);
+  stroke-width: 20;
+}
+
+.tree-canvas.has-tree-art .node-preview-add {
+  fill: rgba(129, 199, 132, .25);
+  stroke: #81c784;
+  stroke-width: 16;
+}
+
+.tree-canvas.has-tree-art .node-preview-promote {
+  fill: rgba(255, 213, 79, .25);
+  stroke: #ffd54f;
+  stroke-width: 16;
+}
+
+.tree-canvas.has-tree-art .node-preview-refund {
+  fill: rgba(239, 154, 154, .25);
+  stroke: #ef9a9a;
+  stroke-width: 16;
+}
+
+.tree-canvas.has-tree-art .node-planned-add {
+  fill: rgba(129, 199, 132, .22);
+  stroke: #81c784;
+  stroke-width: 18;
+}
+
+.tree-canvas.has-tree-art .node-planned-remove {
+  fill: rgba(239, 154, 154, .22);
+  stroke: #ef9a9a;
+  stroke-width: 18;
+}
+
+.tree-canvas.has-tree-art .node-transformed {
+  stroke: #c78cdb;
+  stroke-width: 14;
+}
+
+.tree-canvas.has-tree-art .node-jewel-allocatable {
+  stroke: #65d6bd;
+  stroke-width: 14;
+}
+
+.tree-canvas.has-tree-art .tree-landmark.landmark-keystone path,
+.tree-canvas.has-tree-art .tree-landmark.landmark-jewel_socket circle {
+  opacity: .35;
+}
+
+.jewel-editor-slot-head {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+}
+
+.jewel-editor-orb {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
 }
 
 /* While a confirmed drag moves the scene, a transparent layer over the SVG takes the hit testing, so the
@@ -40,6 +152,7 @@
   display: none;
   position: absolute;
   inset: 0;
+  z-index: 2;
   cursor: grabbing;
 }
 

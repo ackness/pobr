@@ -47,6 +47,8 @@ import { TreeJewelEditor } from './TreeJewelEditor';
 import { TreeTimelessChoices } from './TreeTimelessChoices';
 import { useTreePanZoom } from './useTreePanZoom';
 import { useTreeScene } from './useTreeScene';
+import { TreeArtCanvas, type TreeArtCanvasHandle } from './TreeArtCanvas';
+import { useArtManifest } from '../../lib/artAtlas';
 
 interface RoutePreview { plan: PassivePlan }
 
@@ -365,8 +367,16 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
 
   const allocatedAttrNodes = useMemo(() => allocatedAttributeNodes(session.allocatedNodes, byId), [session.allocatedNodes, byId]);
   const fullExtent = useMemo(() => treeExtent(placed), [placed]);
+  const artManifest = useArtManifest();
+  const artCanvasRef = useRef<TreeArtCanvasHandle | null>(null);
+  const handleArtPanOffset = useCallback((tx: number, ty: number) => {
+    artCanvasRef.current?.setPanOffset(tx, ty);
+  }, []);
+  const clearTreeHover = useCallback(() => setHover(null), [setHover]);
   const { view, canvasSize, dragRef, svgRef, attachSvg, sceneRef, suppressClickRef,
-    onWheel, onPointerDown, onPointerMove, finishDrag } = useTreePanZoom(nodes, fullExtent, viewBox, setViewBox, () => setHover(null));
+    onWheel, onPointerDown, onPointerMove, finishDrag } = useTreePanZoom(
+    nodes, fullExtent, viewBox, setViewBox, clearTreeHover, handleArtPanOffset,
+  );
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
@@ -700,14 +710,32 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const countEl = <TreePointSummary current={pointSummary} preview={preview} ascendancy={ascendancyPoints}
     invalidReason={isImportProblem(preview?.reason) ? '' : treeEditError(preview?.reason ?? null, lang)} lang={lang} />;
   const routeScale = Math.min(canvasSize.width / view.w, canvasSize.height / view.h);
+  const heatmapActive = Boolean(heatStat && heatData);
+  const hasTreeArt = Boolean(artManifest && !heatmapActive);
   const canvasEl = (
     // Drag moves and ends are handled on the canvas: once the shield covers the SVG, or if the captured
     // node is removed mid-drag, the next pointer events reach the shield instead of the SVG.
-    <div className="tree-canvas" data-route-scope={routePreview ? routeScope ?? 'all' : undefined}
+    <div className={`tree-canvas${hasTreeArt ? ' has-tree-art' : ''}`} data-route-scope={routePreview ? routeScope ?? 'all' : undefined}
       onPointerMove={onPointerMove}
       onPointerUp={e => finishDrag(e)}
       onPointerCancel={e => finishDrag(e, true)}
       onLostPointerCapture={e => finishDrag(e, true)}>
+        {artManifest && (
+          <TreeArtCanvas
+            ref={artCanvasRef}
+            manifest={artManifest}
+            placed={placed}
+            allocated={allocated}
+            jewels={session.jewels}
+            owner={owner}
+            view={view}
+            canvasSize={canvasSize}
+            className={session.character?.class_name}
+            ascendancyId={currentAscId}
+            ascExtent={ascExtent}
+            heatmapActive={heatmapActive}
+          />
+        )}
         <svg
           ref={attachSvg}
           tabIndex={-1}

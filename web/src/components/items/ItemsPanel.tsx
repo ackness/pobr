@@ -45,6 +45,8 @@ import { RuneSocketPicker, type RuneChoice } from './RuneSocketPicker';
 import { ItemOptimizer } from './ItemOptimizer';
 import { PaperDoll } from './PaperDoll';
 import { ItemDisplay } from './ItemDisplay';
+import { ItemArtFrame } from './Poe2ItemFrame';
+import { parseItemVisualInfo, resolveItemArtFromText, useArtManifest } from '../../lib/artAtlas';
 import { usePreview } from '../shared/PreviewContext';
 import './items.css';
 
@@ -87,6 +89,7 @@ function ItemRow({
       <header className="library-row-head">
         <AppButton className="library-row-toggle disclosure" data-disclosure-level="group" aria-expanded={open} onClick={onToggle}>
           <DisclosureChevron className="row-caret" />
+          <ItemRowArt text={text} />
           <span className="item-name">{name}</span>
           {slotTag && <span className="library-row-slot">{slotTag}</span>}
         </AppButton>
@@ -100,6 +103,26 @@ function ItemRow({
         </div>
       )}
     </article>
+  );
+}
+
+function ItemRowArt({ text }: { text: string }) {
+  const manifest = useArtManifest();
+  const frame = useMemo(() => resolveItemArtFromText(manifest, text), [manifest, text]);
+  if (!manifest || !frame) return null;
+  const visual = parseItemVisualInfo(text);
+  return (
+    <ItemArtFrame
+      manifest={manifest}
+      frame={frame}
+      rarity={visual.rarity}
+      size="mini"
+      sockets={visual.sockets}
+      filledSockets={visual.runes.length}
+      corrupted={visual.corrupted}
+      lazy
+      className="library-row-art"
+    />
   );
 }
 
@@ -455,13 +478,18 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
     });
   };
 
+  const artManifest = useArtManifest();
   const slotButton = (slot: string) => {
     const text = textOf(slot);
     const name = text ? slotName(slot) : null;
+    const visual = text ? parseItemVisualInfo(text) : null;
+    const artFrame = text ? resolveItemArtFromText(artManifest, text) : null;
     return (
       <AppButton
         key={slot}
         className={`doll-slot${text ? ` rarity-${rarityOf(text)}` : ' doll-slot-empty'}${
+          artFrame ? ' doll-slot-has-art' : ''
+        }${visual?.corrupted ? ' is-corrupted' : ''}${
           selected === slot ? ' is-selected' : ''
         }`}
         onClick={() => select(slot)}
@@ -474,12 +502,25 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
           {hasNote(slot) && <span className="note-dot" aria-hidden />}
           {session.editorDrafts[itemDraftKey(slot, session.activeWeaponSet)] !== undefined && <>{' '}<span className="ui-badge">{tt('editor.draft')}</span></>}
         </span>
+        {artFrame && visual && (
+          <span className="doll-art-stage" aria-hidden="true">
+            <ItemArtFrame
+              manifest={artManifest}
+              frame={artFrame}
+              rarity={visual.rarity}
+              size="slot"
+              sockets={visual.sockets}
+              filledSockets={visual.runes.length}
+              corrupted={visual.corrupted}
+            />
+          </span>
+        )}
         {name ? (
           // The name joins a rare or unique item's own name and its base with a dot; the figure shows them on two lines.
-          <>
+          <span className="doll-caption">
             <span className="doll-item-name item-name">{name.split('·')[0]}</span>
             {name.includes('·') && <span className="doll-item-base">{name.split('·').slice(1).join(' · ')}</span>}
-          </>
+          </span>
         ) : (
           <span className="doll-empty">{tt('items.empty')}</span>
         )}

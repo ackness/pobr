@@ -4,6 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, 
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from './wasm-build-inputs.mjs';
+import { syncArt } from './sync-art.mjs';
 
 /** Where a published file is also found by its content: `data/h/<first 16 digits of its SHA-256>/<path>`. */
 const ADDRESSED = 'h';
@@ -124,6 +125,7 @@ export function syncData({ dataRoot = process.env.POBR_DATA_ROOT ?? join(repoRoo
     // Sorted like `files`, so the manifest does not depend on the order files were copied in.
     for (const rel of files) sortedDigests[rel] = digests[rel];
     writeFileSync(join(stagedData, 'manifest.json'), JSON.stringify({ version, files, digests: sortedDigests }, null, 2));
+    syncArt({ dataRoot, version, destRoot: stagedData });
     if (statSync(destRoot, { throwIfNoEntry: false })) {
       rename(destRoot, previous);
       movedPrevious = true;
@@ -171,6 +173,7 @@ export function syncRelease({ packRoot, destRoot, expectedId }, rename = renameS
     }
     writeFileSync(join(stagedData, ADDRESSED, '404.html'), NOT_FOUND_PAGE);
     writeFileSync(join(stagedData, 'manifest.json'), manifestRaw);
+    syncArt({ destRoot: stagedData });
     if (statSync(destRoot, { throwIfNoEntry: false })) {
       rename(destRoot, previous);
       movedPrevious = true;

@@ -4,7 +4,8 @@ import { clampView, type ViewBox } from '../../lib/treeGeometry';
 import { fitToParentInPixels } from './pixelSize';
 
 export function useTreePanZoom(nodes: PassiveNode[] | null, fullExtent: ViewBox | null,
-  cameraView: ViewBox | null, setViewBox: (view: ViewBox) => void, clearHover: () => void) {
+  cameraView: ViewBox | null, setViewBox: (view: ViewBox) => void, clearHover: () => void,
+  onPanOffset?: (tx: number, ty: number) => void) {
   const view = cameraView ?? fullExtent;
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const dragRef = useRef<{
@@ -43,8 +44,9 @@ export function useTreePanZoom(nodes: PassiveNode[] | null, fullExtent: ViewBox 
     if (svg) {
       sceneRef.current?.removeAttribute('transform');
       svg.classList.remove('is-dragging');
+      onPanOffset?.(0, 0);
     }
-  }, [cameraView]);
+  }, [cameraView, onPanOffset]);
 
   useLayoutEffect(() => () => {
     if (wheelRafRef.current !== null) cancelAnimationFrame(wheelRafRef.current);
@@ -148,8 +150,12 @@ export function useTreePanZoom(nodes: PassiveNode[] | null, fullExtent: ViewBox 
       drag.next = panAt(drag, e.clientX, e.clientY);
       if (dragRafRef.current === null) dragRafRef.current = requestAnimationFrame(() => {
         dragRafRef.current = null;
-        if (dragRef.current === drag) sceneRef.current?.setAttribute('transform',
-          `translate(${drag.view.x - drag.next.x} ${drag.view.y - drag.next.y})`);
+        if (dragRef.current === drag) {
+          const tx = drag.view.x - drag.next.x;
+          const ty = drag.view.y - drag.next.y;
+          sceneRef.current?.setAttribute('transform', `translate(${tx} ${ty})`);
+          onPanOffset?.(tx, ty);
+        }
       });
     }
   };
@@ -165,6 +171,7 @@ export function useTreePanZoom(nodes: PassiveNode[] | null, fullExtent: ViewBox 
       if (cancelled) {
         sceneRef.current?.removeAttribute('transform');
         svg.classList.remove('is-dragging');
+        onPanOffset?.(0, 0);
       } else {
         transformResetRef.current = true;
         setViewBox(panAt(drag, e.clientX, e.clientY));
