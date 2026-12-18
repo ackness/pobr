@@ -91,6 +91,15 @@ fn normalized_level_value(stat: &str, value: f64) -> Option<f64> {
     }
 }
 
+fn is_level_stat(stat: &str) -> bool {
+    matches!(
+        stat,
+        OVERRIDE_STAT_CRIT_CHANCE
+            | OVERRIDE_STAT_ATTACK_SPEED_MULTIPLIER
+            | OVERRIDE_STAT_BASE_MULTIPLIER
+    )
+}
+
 /// Gets the target field on a [`SkillLevelDef`] by stat name. An unknown
 /// stat returns `Err` (rule 4).
 fn level_field<'row>(
@@ -119,6 +128,15 @@ pub fn apply_level_overrides(
         // apply_dot_flag_overrides; skipped here.
         if is_stat_set_stat(&entry.stat) {
             continue;
+        }
+        // Rule 4: validate stat names upfront so unknown stats fail closed even
+        // when the skill is missing from `levels`, has empty rows, or has no
+        // matching `per_level` entry.
+        if !is_level_stat(&entry.stat) {
+            return Err(format!(
+                "skill_overrides has an unknown level stat `{}` (not wired up on the consumer side, refusing to silently drop it)",
+                entry.stat
+            ));
         }
         // Rule 3: a vendor-only skill (no corresponding effect in the .dat) is skipped.
         let Some(rows) = levels.get_mut(&entry.skill) else {
@@ -613,5 +631,21 @@ mod tests {
 
         let bad = entry("SupportGarukhansResolvePlayer", "implicit_stat", None, None);
         assert!(apply_implicit_stat_overrides(&mut sets, &doc(vec![bad])).is_err());
+    }
+
+    #[test]
+    fn unknown_level_stat_fails_upfront_even_without_matching_skill_or_level() {
+        let mut levels = BTreeMap::from([
+            ("EmptySkill".to_string(), Vec::new()),
+            ("KnownSkill".to_string(), bare_rows()),
+        ]);
+        for bad in [
+            entry("MissingSkill", "unknown_stat", Some(5.0), None),
+            entry("EmptySkill", "unknown_stat", Some(5.0), None),
+            entry("KnownSkill", "unknown_stat", None, Some(vec![(99, 5.0)])),
+        ] {
+            let err = apply_level_overrides(&mut levels, &doc(vec![bad])).unwrap_err();
+            assert!(err.contains("unknown_stat"), "unexpected err: {err}");
+        }
     }
 }

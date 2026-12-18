@@ -340,12 +340,16 @@ pub struct CompiledParserRules {
     pub memo: ParseMemo,
 }
 
+/// Upper bound on [`ParseMemo`] entries before clearing so long-lived WASM
+/// sessions cannot grow memory without bound.
+const MAX_PARSE_MEMO_ENTRIES: usize = 16_384;
+
 /// Runtime parse memo for [`CompiledParserRules`] (see the field doc).
 ///
 /// Uses an `RwLock` conservatively for thread safety (native tests can share
 /// an `Arc<CompiledParserRules>` across threads; wasm is single-threaded with
-/// zero contention). Grow-only — the key space is the set of modifier lines
-/// that appear in a build, which is naturally bounded.
+/// zero contention). Clears once it reaches [`MAX_PARSE_MEMO_ENTRIES`] so
+/// arbitrary user input cannot grow memory without bound.
 #[derive(Default)]
 pub struct ParseMemo(std::sync::RwLock<std::collections::HashMap<String, super::ParseOutcome>>);
 
@@ -356,6 +360,9 @@ impl ParseMemo {
 
     pub(crate) fn insert(&self, text: &str, outcome: &super::ParseOutcome) {
         if let Ok(mut map) = self.0.write() {
+            if map.len() >= MAX_PARSE_MEMO_ENTRIES && !map.contains_key(text) {
+                map.clear();
+            }
             map.insert(text.to_string(), outcome.clone());
         }
     }
@@ -636,8 +643,10 @@ fn compile_flag_types(defs: &[FlagTypeDef]) -> Result<PatternTable<FlagTypePaylo
             },
         });
         // Pure-literal phrases go into the AC pre-filter bucket; those
-        // containing pattern metacharacters go into the always-check bucket.
-        let is_literal = !d.phrase.contains(['%', '?', '(', '[', '+', '*', '-']);
+        // containing Lua pattern metacharacters go into the always-check bucket.
+        let is_literal = !d
+            .phrase
+            .contains(['%', '?', '(', '[', '+', '*', '-', '^', '$', '.']);
         literals.push(is_literal.then(|| d.phrase.clone()));
     }
     PatternTable::build(entries, literals)
@@ -698,5 +707,52 @@ mod tests {
         let c = CompiledParserRules::compile(&doc).unwrap();
         assert!(c.unsupported.contains("mirrored"));
         assert!(c.unsupported.contains("split"));
+    }
+
+    #[test]
+    fn flag_types_with_anchors_or_dot_go_to_always_check_bucket() {
+        let doc = doc_from(
+            r#"{"forms":[],"name_map":[],"flag_phrases":[],"pre_flags":[],"tag_phrases":[],
+                "flag_types":[
+                    {"phrase":"^anchored","condition":"Condition:Anchored"},
+                    {"phrase":"trailing$","condition":"Condition:Trailing"},
+                    {"phrase":"a.b","condition":"Condition:Dot"}
+                ]}"#,
+        );
+        let c = CompiledParserRules::compile(&doc).unwrap();
+        assert!(
+            c.flag_types
+                .scan("anchored tail", "anchored tail")
+                .is_some()
+        );
+        assert!(
+            c.flag_types
+                .scan("lead trailing", "lead trailing")
+                .is_some()
+        );
+        assert!(c.flag_types.scan("axb", "axb").is_some());
+    }
+
+    #[test]
+    fn parse_memo_resets_when_capacity_exceeded() {
+        let memo = ParseMemo::default();
+        let outcome = super::super::ParseOutcome {
+            mods: Vec::new(),
+            status: super::super::ParseStatus::Unsupported,
+            unparsed: Some("x".into()),
+            special_meta: None,
+        };
+        for i in 0..MAX_PARSE_MEMO_ENTRIES {
+            memo.insert(&format!("line-{i}"), &outcome);
+        }
+        assert_eq!(memo.0.read().unwrap().len(), MAX_PARSE_MEMO_ENTRIES);
+        // Updating an existing key does not clear the cache.
+        memo.insert("line-0", &outcome);
+        assert_eq!(memo.0.read().unwrap().len(), MAX_PARSE_MEMO_ENTRIES);
+        // Inserting a new key past capacity resets before storing the new entry.
+        memo.insert("overflow", &outcome);
+        assert_eq!(memo.0.read().unwrap().len(), 1);
+        assert!(memo.get("overflow").is_some());
+        assert!(memo.get("line-0").is_none());
     }
 }

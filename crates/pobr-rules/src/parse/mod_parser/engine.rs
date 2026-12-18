@@ -29,7 +29,7 @@ use pobr_data::prelude::ModType;
 use super::compiled::CompiledParserRules;
 use super::forms::{FormReject, eval_form};
 use super::outcome::{ParseOutcome, ParseStatus, SpecialMatchMeta};
-use super::template::{compile_flags, compile_keyword_flags, compile_tag};
+use super::template::{compile_tag, try_compile_flags, try_compile_keyword_flags};
 use crate::{ModTag, ModValue, Modifier};
 use pobr_calc::model::modifier::{mark_resistance_expansions, resistance_expansion};
 use pobr_data::modifier::{KeywordFlags, ModFlags};
@@ -823,7 +823,10 @@ fn parse_mod_engine_normalized(
     //     entries — e.g. the DamageType tag on each damage-type special name, or the Poison kw
     //     on `magnitude of poison you inflict`).
     if let Some(name_eff) = &form_result.name_effects {
-        effects_acc.absorb_effects(name_eff, &[], &rules.skill_type_table);
+        let dropped = effects_acc.absorb_effects(name_eff, &[], &rules.skill_type_table);
+        if effects_acc.unknown_scope || dropped > 0 {
+            return unsupported(original);
+        }
     }
 
     // 7. modFlagList scan (plain).
@@ -831,14 +834,12 @@ fn parse_mod_engine_normalized(
         let lw = work.to_ascii_lowercase();
         if let Some((idx, rest)) = rules.flag_phrases.scan(&lw, &work) {
             let eff = rules.flag_phrases.payload(idx);
-            effects_acc.absorb_effects(eff, &[], &rules.skill_type_table);
+            let dropped = effects_acc.absorb_effects(eff, &[], &rules.skill_type_table);
+            if effects_acc.unknown_scope || dropped > 0 {
+                return unsupported(original);
+            }
             work = rest;
         }
-    }
-
-    // Unknown weapon flags or skill types must not turn a scoped line global.
-    if effects_acc.unknown_scope {
-        return unsupported(original);
     }
 
     // 8. Merge flags/kw/tags → Vec<Modifier>.
@@ -1008,19 +1009,25 @@ impl EffectsAccumulator {
         captures: &[String],
         skill_type_table: &SkillTypeTable,
     ) -> u16 {
-        self.unknown_scope |= eff
-            .flags
-            .iter()
-            .any(|name| super::template::flag_bit(name).is_none());
-        self.flags |= compile_flags(&eff.flags);
-        self.keyword_flags = self.keyword_flags | compile_keyword_flags(&eff.keyword_flags);
+        match try_compile_flags(&eff.flags) {
+            Some(bits) => self.flags |= bits,
+            None => self.unknown_scope = true,
+        }
+        match try_compile_keyword_flags(&eff.keyword_flags) {
+            Some(bits) => self.keyword_flags = self.keyword_flags | bits,
+            None => self.unknown_scope = true,
+        }
         let mut dropped: u16 = 0;
         for tag in &eff.tags {
+            if is_non_restrictive_tag(tag) {
+                continue;
+            }
             self.unknown_scope |= tag_has_unknown_flags(tag);
             match compile_tag(tag, captures, skill_type_table) {
                 Some(t) => self.tags.push(t),
                 None => {
-                    self.unknown_scope |= tag.tag_type == "SkillType";
+                    self.unknown_scope |=
+                        matches!(tag.tag_type.as_str(), "SkillType" | "ModFlagOr");
                     dropped += 1;
                 }
             }
@@ -1028,11 +1035,15 @@ impl EffectsAccumulator {
         // minion wrapping directives.
         self.add_to_minion |= eff.add_to_minion;
         for tag in &eff.add_to_minion_tags {
+            if is_non_restrictive_tag(tag) {
+                continue;
+            }
             self.unknown_scope |= tag_has_unknown_flags(tag);
             if let Some(t) = compile_tag(tag, captures, skill_type_table) {
                 self.add_to_minion_tags.push(t);
             } else {
-                self.unknown_scope |= tag.tag_type == "SkillType";
+                self.unknown_scope |= matches!(tag.tag_type.as_str(), "SkillType" | "ModFlagOr");
+                dropped += 1;
             }
         }
         // enemy wrapping directives (applyToEnemy / actorEnemy both go through EnemyModifier
@@ -1137,10 +1148,20 @@ impl EffectsAccumulator {
     }
 }
 
+/// Tags that only signal non-local item classification in PoB2 and carry no
+/// scope restriction once modifiers enter PoBR's global parser.
+fn is_non_restrictive_tag(tag: &TagTemplate) -> bool {
+    tag.tag_type == "Global" && tag.fields.is_empty()
+}
+
 fn tag_has_unknown_flags(tag: &TagTemplate) -> bool {
-    matches!(tag.fields.get("mod_flags"), Some(StatMapValue::List(flags))
+    let unknown_mod_flag = matches!(tag.fields.get("mod_flags"), Some(StatMapValue::List(flags))
         if flags.iter().any(|flag| matches!(flag, StatMapValue::Text(name)
-            if super::template::flag_bit(name).is_none())))
+            if super::template::flag_bit(name).is_none())));
+    let unknown_keyword_flag = matches!(tag.fields.get("keyword_flags"), Some(StatMapValue::List(flags))
+        if flags.iter().any(|flag| matches!(flag, StatMapValue::Text(name)
+            if super::template::keyword_bit(name).is_none())));
+    unknown_mod_flag || unknown_keyword_flag
 }
 
 /// Add an `Enemy` prefix to an enemy-side `Condition(var)` (vendor enemy-actor condition →
@@ -1618,5 +1639,151 @@ mod tests {
             .is_complete()
         );
         assert!(!parse_mod_engine("You count as on Low Life per 10 Tribute", &rules).is_complete());
+    }
+
+    #[test]
+    fn dropped_tags_in_name_map_and_flag_phrases_fail_closed_while_global_succeeds() {
+        let doc: pobr_data::catalog::parser_rules::ModParserRulesDoc = serde_json::from_value(
+            serde_json::json!({
+                "forms": [
+                    {"pattern": "^(%d+)%% increased", "form": "INC", "literal": "% increased", "anchored": true},
+                    {"pattern": "^%+(%d+) to", "form": "BASE", "literal": " to", "anchored": true}
+                ],
+                "name_map": [
+                    {"phrase": "damage", "names": ["Damage"]},
+                    {"phrase": "physical damage", "names": ["PhysicalDamage"]},
+                    {
+                        "phrase": "maximum life, mana and global energy shield",
+                        "names": ["MaximumLife", "MaximumMana", "EnergyShield"],
+                        "tags": [{"type": "Global"}]
+                    },
+                    {
+                        "phrase": "gated damage",
+                        "names": ["Damage"],
+                        "tags": [{"type": "ItemCondition", "itemSlot": "Body Armour"}]
+                    }
+                ],
+                "flag_phrases": [
+                    {"phrase": "global", "tags": [{"type": "Global"}]},
+                    {
+                        "phrase": "with axes or swords",
+                        "flags": ["Hit"],
+                        "tags": [{"type": "ModFlagOr", "mod_flags": ["Axe", "Sword"]}]
+                    },
+                    {
+                        "phrase": "with claws or daggers",
+                        "flags": ["Hit"],
+                        "tags": [{"type": "ModFlagOr", "mod_flags": ["Claw", "Dagger"]}]
+                    }
+                ],
+                "pre_flags": [
+                    {
+                        "pattern": "^axe or sword attacks deal ",
+                        "literal": "axe or sword attacks deal ",
+                        "anchored": true,
+                        "tags": [{"type": "ModFlagOr", "mod_flags": ["Axe", "Sword"]}]
+                    }
+                ],
+                "tag_phrases": []
+            }),
+        )
+        .unwrap();
+        let rules = CompiledParserRules::compile(&doc).unwrap();
+
+        for rejected in [
+            "20% increased Damage with Axes or Swords",
+            "20% increased Damage with Claws or Daggers",
+            "Axe or Sword Attacks deal 20% increased Damage",
+            "20% increased Gated Damage",
+        ] {
+            let outcome = parse_mod_engine(rejected, &rules);
+            assert_eq!(
+                outcome.status,
+                ParseStatus::Unsupported,
+                "{rejected}: {outcome:?}"
+            );
+            assert!(outcome.mods.is_empty(), "{rejected}: {outcome:?}");
+            assert_eq!(outcome.unparsed.as_deref(), Some(rejected));
+        }
+
+        // Benign non-restrictive `Global` tags remain supported in both name_map and flag_phrases.
+        let global_phys = parse_mod_engine("12% increased Global Physical Damage", &rules);
+        assert!(global_phys.is_complete(), "{global_phys:?}");
+        assert_eq!(global_phys.mods.len(), 1);
+        assert_eq!(global_phys.mods[0].name.as_str(), "PhysicalDamage");
+
+        let global_es =
+            parse_mod_engine("+50 to maximum Life, Mana and Global Energy Shield", &rules);
+        assert!(global_es.is_complete(), "{global_es:?}");
+        assert_eq!(global_es.mods.len(), 3);
+    }
+
+    #[test]
+    fn unknown_keyword_flags_fail_closed() {
+        let doc: pobr_data::catalog::parser_rules::ModParserRulesDoc = serde_json::from_value(
+            serde_json::json!({
+                "forms": [
+                    {"pattern": "^(%d+)%% increased", "form": "INC", "literal": "% increased", "anchored": true}
+                ],
+                "name_map": [
+                    {"phrase": "damage", "names": ["Damage"]},
+                    {"phrase": "mystery damage", "names": ["Damage"], "keyword_flags": ["NotARealKeyword"]}
+                ],
+                "flag_phrases": [
+                    {"phrase": "with mystery skills", "keyword_flags": ["NotARealKeyword"]}
+                ],
+                "pre_flags": [
+                    {
+                        "pattern": "^mystery skills deal ",
+                        "literal": "mystery skills deal ",
+                        "anchored": true,
+                        "keyword_flags": ["NotARealKeyword"]
+                    }
+                ],
+                "tag_phrases": []
+            }),
+        )
+        .unwrap();
+        let rules = CompiledParserRules::compile(&doc).unwrap();
+
+        for line in [
+            "20% increased Mystery Damage",
+            "20% increased Damage with Mystery Skills",
+            "Mystery Skills deal 20% increased Damage",
+        ] {
+            let outcome = parse_mod_engine(line, &rules);
+            assert_eq!(
+                outcome.status,
+                ParseStatus::Unsupported,
+                "{line}: {outcome:?}"
+            );
+            assert!(outcome.mods.is_empty(), "{line}: {outcome:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_mod_type_in_flag_type_mod_def_fails_closed() {
+        let doc: pobr_data::catalog::parser_rules::ModParserRulesDoc = serde_json::from_value(
+            serde_json::json!({
+                "forms": [
+                    {"pattern": "^you are ", "form": "FLAG", "literal": "you are ", "anchored": true}
+                ],
+                "name_map": [],
+                "flag_phrases": [],
+                "pre_flags": [],
+                "tag_phrases": [],
+                "flag_types": [
+                    {
+                        "phrase": "brokenproof",
+                        "mod": {"name": "CurseEffectOnSelf", "mod_type": "NOT_A_TYPE", "value": -100.0}
+                    }
+                ]
+            }),
+        )
+        .unwrap();
+        let rules = CompiledParserRules::compile(&doc).unwrap();
+        let outcome = parse_mod_engine("You are Brokenproof", &rules);
+        assert_eq!(outcome.status, ParseStatus::Unsupported, "{outcome:?}");
+        assert!(outcome.mods.is_empty());
     }
 }

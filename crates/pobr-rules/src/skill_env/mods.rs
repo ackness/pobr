@@ -44,16 +44,30 @@ pub fn dot_flag_modifiers(flags: DotFlags, skill_id: &str) -> Vec<Modifier> {
 /// `non_weapon_attack_contribution`, so it must not also be injected as
 /// `PhysicalDamageMin/Max` BASE via stat-map).
 pub fn is_off_hand_weapon_base_stat(stat: &str) -> bool {
-    matches!(
-        stat,
-        "off_hand_weapon_minimum_physical_damage" | "off_hand_weapon_maximum_physical_damage"
-    ) || ["fire", "cold", "lightning", "chaos"].iter().any(|kind| {
-        ["minimum", "maximum"].iter().any(|bound| {
-            stat == format!("off_hand_weapon_{bound}_{kind}_damage")
-                || stat.starts_with(&format!("off_hand_{bound}_added_{kind}_damage_per_"))
-                    && stat.contains("_shield_")
-        })
-    })
+    if let Some(rest) = stat.strip_prefix("off_hand_weapon_") {
+        let Some(rest) = rest
+            .strip_prefix("minimum_")
+            .or_else(|| rest.strip_prefix("maximum_"))
+        else {
+            return false;
+        };
+        return matches!(
+            rest,
+            "physical_damage" | "fire_damage" | "cold_damage" | "lightning_damage" | "chaos_damage"
+        );
+    }
+    if let Some(rest) = stat.strip_prefix("off_hand_")
+        && let Some(rest) = rest
+            .strip_prefix("minimum_added_")
+            .or_else(|| rest.strip_prefix("maximum_added_"))
+        && (rest.starts_with("fire_damage_per_")
+            || rest.starts_with("cold_damage_per_")
+            || rest.starts_with("lightning_damage_per_")
+            || rest.starts_with("chaos_damage_per_"))
+    {
+        return stat.contains("_shield_");
+    }
+    false
 }
 
 /// Resolves the enemy level for calculations (matching vendor `CalcSetup.lua:529`'s
@@ -1005,4 +1019,43 @@ pub fn set_skips_slam_aftershocks(set_id: &str) -> bool {
             | "FangsOfAgnarCrystalPlayer"
             | "FangsOfAgnarSlashPlayer"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_off_hand_weapon_base_stat;
+
+    #[test]
+    fn off_hand_weapon_base_stat_matches_without_allocations() {
+        for expected_true in [
+            "off_hand_weapon_minimum_physical_damage",
+            "off_hand_weapon_maximum_physical_damage",
+            "off_hand_weapon_minimum_fire_damage",
+            "off_hand_weapon_maximum_cold_damage",
+            "off_hand_weapon_minimum_lightning_damage",
+            "off_hand_weapon_maximum_chaos_damage",
+            "off_hand_minimum_added_fire_damage_per_shield_armour",
+            "off_hand_maximum_added_cold_damage_per_15_shield_evasion",
+            "off_hand_minimum_added_lightning_damage_per_10_shield_energy_shield",
+            "off_hand_maximum_added_chaos_damage_per_shield_block",
+        ] {
+            assert!(
+                is_off_hand_weapon_base_stat(expected_true),
+                "{expected_true}"
+            );
+        }
+        for expected_false in [
+            "main_hand_weapon_minimum_physical_damage",
+            "off_hand_weapon_minimum_elemental_damage",
+            "off_hand_weapon_minimum_physical_damage_extra",
+            "off_hand_minimum_added_physical_damage_per_shield_armour",
+            "off_hand_minimum_added_fire_damage_per_armour",
+            "off_hand_added_fire_damage_per_shield_armour",
+        ] {
+            assert!(
+                !is_off_hand_weapon_base_stat(expected_false),
+                "{expected_false}"
+            );
+        }
+    }
 }
