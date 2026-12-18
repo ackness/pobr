@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PassiveJewelState, PassiveNode } from '../api/types';
 import {
+  allocationRoutes,
   buildPassiveGraph,
   classStartSkill,
   connectedAllocation,
@@ -161,5 +162,55 @@ describe('passive graph', () => {
       added: [10, 11, 40],
       path: [1, 10, 11, 12, 40],
     });
+  });
+
+  it('computes allocationRoutes with 0-1 BFS matching shortestPathToTarget tie-breaking, budgets, islands, and radius grants', () => {
+    const graph = buildPassiveGraph([
+      node(1, [20, 10]),
+      node(10, [30]),
+      node(20, [30]),
+      node(30, [40, 50]),
+      node(40, [41]),
+      node(41, [42]),
+      node(42),
+      node(50, [60]),
+      node(60),
+    ]);
+    // Tie-break diamond: 1 -> 10 -> 30 wins over 1 -> 20 -> 30; node 41 is a disconnected allocated island (0 extra cost).
+    const allocated = new Set([1, 41]);
+    const grants = [{ source: 1, nodes: [60], roots: [] }];
+    const routes = allocationRoutes(graph, allocated, 1, grants, 4);
+    expect(routes.get(1)).toEqual([]);
+    expect(routes.get(30)).toEqual([10, 30]);
+    expect(routes.get(40)).toEqual([10, 30, 40]);
+    expect(routes.get(41)).toEqual([10, 30, 40]);
+    expect(routes.get(42)).toEqual([10, 30, 40, 42]);
+    // Radius grant overrides longer physical route (4 -> 1) when budget >= 1.
+    expect(routes.get(60)).toEqual([60]);
+
+    // Compare against shortestPathToTarget across all unallocated targets.
+    for (const target of [10, 20, 30, 40, 42, 50, 60]) {
+      expect(routes.get(target)).toEqual(shortestPathToTarget(graph, allocated, 1, target, grants)?.added);
+    }
+
+    // Budget = 0 includes only connected sources; budget = 1 excludes 2-step physical targets but allows 1-point radius grant.
+    const budget0 = allocationRoutes(graph, allocated, 1, grants, 0);
+    expect([...budget0.keys()]).toEqual([1]);
+    const budget1 = allocationRoutes(graph, allocated, 1, grants, 1);
+    expect(budget1.get(10)).toEqual([10]);
+    expect(budget1.get(20)).toEqual([20]);
+    expect(budget1.get(60)).toEqual([60]);
+    expect(budget1.has(30)).toBe(false);
+  });
+
+  it('scales allocationRoutes linearly on a 5,000-node graph', () => {
+    const count = 5_000;
+    const nodes: PassiveNode[] = Array.from({ length: count }, (_, i) =>
+      node(i + 1, i + 1 < count ? [i + 2] : []),
+    );
+    const graph = buildPassiveGraph(nodes);
+    const routes = allocationRoutes(graph, new Set([1]), 1, [], count);
+    expect(routes.size).toBe(count);
+    expect(routes.get(count)?.length).toBe(count - 1);
   });
 });

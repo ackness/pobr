@@ -177,13 +177,43 @@ export interface PobrBackend {
 }
 
 let backendPromise: Promise<PobrBackend> | null = null;
+let initializedOnce = false;
+
+function trackInitialization(backend: PobrBackend): PobrBackend {
+  return new Proxy(backend, {
+    get(target, property, receiver) {
+      if (property === 'init') {
+        return async (onProgress?: (message: string) => void) => {
+          await target.init(onProgress);
+          initializedOnce = true;
+        };
+      }
+      return Reflect.get(target, property, receiver);
+    },
+  });
+}
 
 /** Get the active backend (lazy-loaded singleton). */
 export function getBackend(): Promise<PobrBackend> {
-  backendPromise ??= createBackend().then(withBreakdownDescriptors).catch((err: unknown) => {
-    backendPromise = null;
-    throw err;
-  });
+  if (!backendPromise) {
+    const needsReinit = initializedOnce;
+    let currentPromise: Promise<PobrBackend> | null = null;
+    const resetIfCurrent = () => {
+      if (backendPromise === currentPromise) backendPromise = null;
+    };
+    currentPromise = createBackend(resetIfCurrent)
+      .then(withBreakdownDescriptors)
+      .then(async (backend) => {
+        const tracked = trackInitialization(backend);
+        if (needsReinit) await tracked.init();
+        return tracked;
+      })
+      .catch((err: unknown) => {
+        resetIfCurrent();
+        throw err;
+      });
+    backendPromise = currentPromise;
+  }
   return backendPromise;
 }
 
@@ -202,13 +232,13 @@ function wantsWorker(): boolean {
   }
 }
 
-async function createBackend(): Promise<PobrBackend> {
+async function createBackend(onWorkerFatalError: () => void): Promise<PobrBackend> {
   if (import.meta.env.VITE_POBR_BACKEND === 'mock') {
     return (await import('./mockBackend')).createMockBackend();
   }
   if (wantsWorker()) {
     try {
-      return await (await import('./workerBackend')).createWorkerBackend();
+      return await (await import('./workerBackend')).createWorkerBackend(onWorkerFatalError);
     } catch (error) {
       // A worker that cannot start (blocked, not built for this deployment) must not
       // leave the page without an engine: run it on this thread, as before.

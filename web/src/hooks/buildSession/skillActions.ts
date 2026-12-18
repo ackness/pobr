@@ -4,7 +4,7 @@
  * shared commit path; loadout changes reload the whole build).
  */
 
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import type { SetSelection, SocketGroupInput } from '../../api/types';
 import { getBackend } from '../../api/backend';
 import { formatBuildImportError, requireCurrentTree } from '../../api/import';
@@ -18,6 +18,7 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
   const { apply, stateRef, state, stateVersion, busy, build, setBuild, setOperationError, setPendingOperations,
     setSocketGroupRevision, persistence } = core;
   const { notesRef, setNotesState } = persistence;
+  const loadoutSeqRef = useRef(0);
 
   const setSocketGroups = useCallback(
     (socketGroups: SocketGroupInput[]) => {
@@ -118,14 +119,18 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
    */
   const switchLoadout = useCallback(
     async (sel: SetSelection) => {
-      const code = state?.pobCode;
-      if (!code) return;
+      const current = stateRef.current;
+      const code = current?.pobCode;
+      if (!current || !code) return;
+      const seq = ++loadoutSeqRef.current;
+      const isStale = () => seq !== loadoutSeqRef.current || stateRef.current !== current;
       setPendingOperations(count => count + 1);
       setOperationError(null);
       try {
         const backend = await getBackend();
         const decoded = await backend.switchLoadout(code, sel);
         requireCurrentTree(decoded.tree.tree_version, backend.dataInfo?.tree_version);
+        if (isStale()) return;
         setBuild(decoded);
         const { overview, annotations } = splitNotes(decoded.notes ?? '');
         notesRef.current = overview;
@@ -144,12 +149,12 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
           params: { ...paramsFromDecoded(decoded), main_socket_group: decoded.main_socket_group ?? undefined },
         }, { clean: true });
       } catch (err) {
-        setOperationError(formatBuildImportError(err));
+        if (!isStale()) setOperationError(formatBuildImportError(err));
       } finally {
         setPendingOperations(count => count - 1);
       }
     },
-    [apply, state?.pobCode, setBuild, notesRef, setNotesState, setPendingOperations, setOperationError],
+    [apply, stateRef, setBuild, notesRef, setNotesState, setPendingOperations, setOperationError],
   );
 
   /**
@@ -163,8 +168,9 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
    */
   const manageLoadout = useCallback(
     async (op: 'duplicate' | 'rename' | 'remove', name?: string) => {
-      const code = stateRef.current?.pobCode;
-      if (!code) return;
+      const currentState = stateRef.current;
+      const code = currentState?.pobCode;
+      if (!currentState || !code) return;
       setPendingOperations(count => count + 1);
       setOperationError(null);
       try {
@@ -179,9 +185,10 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
             ? { tree: current.tree, item: current.item, skill: current.skill, config: current.config }
             : undefined,
         );
+        if (stateRef.current !== currentState) return;
         await importCode(nextCode, { destination: 'currentStage' });
       } catch (err) {
-        setOperationError(formatBuildImportError(err));
+        if (stateRef.current === currentState) setOperationError(formatBuildImportError(err));
       } finally {
         setPendingOperations(count => count - 1);
       }

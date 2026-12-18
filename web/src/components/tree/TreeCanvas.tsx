@@ -48,7 +48,7 @@ import { TreeTimelessChoices } from './TreeTimelessChoices';
 import { useTreePanZoom } from './useTreePanZoom';
 import { useTreeScene } from './useTreeScene';
 import { TreeArtCanvas, type TreeArtCanvasHandle } from './TreeArtCanvas';
-import { useArtManifest } from '../../lib/artAtlas';
+import { useArtManifest, useArtSheetLoaded } from '../../lib/artAtlas';
 
 interface RoutePreview { plan: PassivePlan }
 
@@ -368,6 +368,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const allocatedAttrNodes = useMemo(() => allocatedAttributeNodes(session.allocatedNodes, byId), [session.allocatedNodes, byId]);
   const fullExtent = useMemo(() => treeExtent(placed), [placed]);
   const artManifest = useArtManifest();
+  const treeFramesReady = useArtSheetLoaded(artManifest, 'tree-frames');
   const artCanvasRef = useRef<TreeArtCanvasHandle | null>(null);
   const handleArtPanOffset = useCallback((tx: number, ty: number) => {
     artCanvasRef.current?.setPanOffset(tx, ty);
@@ -711,7 +712,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     invalidReason={isImportProblem(preview?.reason) ? '' : treeEditError(preview?.reason ?? null, lang)} lang={lang} />;
   const routeScale = Math.min(canvasSize.width / view.w, canvasSize.height / view.h);
   const heatmapActive = Boolean(heatStat && heatData);
-  const hasTreeArt = Boolean(artManifest && !heatmapActive);
+  const hasTreeArt = Boolean(artManifest && treeFramesReady && !heatmapActive);
   const canvasEl = (
     // Drag moves and ends are handled on the canvas: once the shield covers the SVG, or if the captured
     // node is removed mid-drag, the next pointer events reach the shield instead of the SVG.
@@ -720,7 +721,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
       onPointerUp={e => finishDrag(e)}
       onPointerCancel={e => finishDrag(e, true)}
       onLostPointerCapture={e => finishDrag(e, true)}>
-        {artManifest && (
+        {artManifest && treeFramesReady && (
           <TreeArtCanvas
             ref={artCanvasRef}
             manifest={artManifest}

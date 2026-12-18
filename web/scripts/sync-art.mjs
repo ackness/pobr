@@ -22,6 +22,7 @@ function safeSheetId(id) {
 /** Minimal zero-dependency ZIP reader supporting STORED (0) and DEFLATE (8) entries. */
 export function readZipMembers(zipBuffer) {
   const buf = Buffer.isBuffer(zipBuffer) ? zipBuffer : Buffer.from(zipBuffer);
+  if (buf.length < 22) throw new Error('Invalid ZIP archive: truncated file');
   // Locate End of Central Directory record (0x06054b50) scanning backwards from the end.
   let eocdOffset = -1;
   const minOffset = Math.max(0, buf.length - 65557);
@@ -38,6 +39,9 @@ export function readZipMembers(zipBuffer) {
   const members = new Map();
   let cursor = cdOffset;
   for (let i = 0; i < entryCount; i++) {
+    if (cursor + 46 > buf.length) {
+      throw new Error('Invalid ZIP archive: truncated central directory header');
+    }
     if (buf.readUInt32LE(cursor) !== 0x02014b50) {
       throw new Error('Invalid ZIP archive: bad central directory signature');
     }
@@ -48,15 +52,25 @@ export function readZipMembers(zipBuffer) {
     const extraLen = buf.readUInt16LE(cursor + 30);
     const commentLen = buf.readUInt16LE(cursor + 32);
     const localOffset = buf.readUInt32LE(cursor + 42);
+    const nextCursor = cursor + 46 + nameLen + extraLen + commentLen;
+    if (nextCursor > buf.length) {
+      throw new Error('Invalid ZIP archive: truncated central directory entry');
+    }
     const name = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
-    cursor += 46 + nameLen + extraLen + commentLen;
+    cursor = nextCursor;
 
+    if (localOffset + 30 > buf.length) {
+      throw new Error(`Invalid ZIP archive: truncated local header for ${name}`);
+    }
     if (buf.readUInt32LE(localOffset) !== 0x04034b50) {
       throw new Error(`Invalid ZIP archive: bad local header for ${name}`);
     }
     const localNameLen = buf.readUInt16LE(localOffset + 26);
     const localExtraLen = buf.readUInt16LE(localOffset + 28);
     const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart > buf.length || dataStart + compSize > buf.length) {
+      throw new Error(`Invalid ZIP archive: truncated entry data for ${name}`);
+    }
     const raw = buf.subarray(dataStart, dataStart + compSize);
     let data;
     if (method === 0) data = Buffer.from(raw);
@@ -78,6 +92,9 @@ export function resolveArtArchive({ archivePath = process.env.POBR_ART_ARCHIVE, 
   }
   const current = version ?? process.env.POBR_DATA_VERSION ?? (existsSync(join(dataRoot, 'CURRENT')) ? readFileSync(join(dataRoot, 'CURRENT'), 'utf8').trim() : '');
   if (!current) return null;
+  if (!/^[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?$/.test(current)) {
+    throw new Error(`Invalid art data version: ${current}`);
+  }
   const candidate = join(dataRoot, current, `repoe-art-${current}.zip`);
   return existsSync(candidate) ? candidate : null;
 }
@@ -110,10 +127,16 @@ export function syncArt({ archivePath, destRoot = join(webRoot, 'public', 'data'
   let totalBytes = 0;
   for (const [sheetId, meta] of Object.entries(manifest.sheets)) {
     const id = safeSheetId(sheetId);
+    if (!meta || typeof meta !== 'object' || typeof meta.file !== 'string') {
+      throw new Error(`Invalid art sheet metadata for ${id}`);
+    }
     const bytes = members.get(meta.file);
     if (!bytes) throw new Error(`Art archive missing declared sheet: ${meta.file}`);
+    if (typeof meta.sha256 !== 'string' || meta.sha256.length === 0) {
+      throw new Error(`Art sheet missing SHA-256 for ${id}`);
+    }
     const digest = sha256(bytes);
-    if (meta.sha256 && digest !== meta.sha256) {
+    if (digest !== meta.sha256) {
       throw new Error(`Art sheet SHA-256 mismatch for ${id}: expected ${meta.sha256}, got ${digest}`);
     }
     const prefix = digest.slice(0, ADDRESS_LENGTH);
