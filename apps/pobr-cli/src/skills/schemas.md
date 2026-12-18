@@ -2,35 +2,51 @@
 
 ## Default CSV tables (`--format auto` / `--csv`)
 
-- `pobr data locales`:
-  `code,role,templates,fallback,chain`
-- `pobr build workspace list`:
-  `build_id,build_name,active_build,stage_id,stage_name,active_stage,level,class,ascendancy,data_version,drafts`
-- Key-value commands with `--csv` (`data info`, `data verify`, `build show`):
-  `key,value`
+- `pobr data locales`: `code,role,templates,fallback,chain`
+- `pobr build workspace list`: `build_id,build_name,active_build,stage_id,stage_name,active_stage,level,class,ascendancy,data_version,drafts`
+- `pobr build loadout list`: `index,name,active`
+- `pobr calc run --csv`: `stat_id,label,value`
+- `pobr calc breakdown`: `source,category,value,note`
+- `pobr calc descriptors`: `stat_id,label,section`
+- `pobr calc attribution`: `source,kind,delta,pct`
+- `pobr calc usage`: `slot,line,status,detail`
+- `pobr calc skills`: `index,name,slot,enabled,main,dps,hit,crit,speed,mana_cost`
+- `pobr tree show --csv`: `id,name,kind`
+- `pobr tree search`: `id,name,kind,stats`
+- `pobr tree jewel list`: `socket_id,name,base,rarity`
+- `pobr tree power`: `rank,node_id,name,dps_pct,life_pct,ehp_pct`
+- `pobr item list`: `slot,rarity,name,base,ilvl,runes`
+- `pobr item flask list`: `index,active,name,base`
+- `pobr item classify`: `line,kind,sources,affix,tier,text`
+- `pobr item unique list`: `name,base,category`
+- `pobr skill list`: `group,slot,enabled,main,gems`
+- `pobr skill compatible`: `group,compatible,gems`
+- `pobr config list`: `key,value,default,label,section`
+- `pobr optimize variants`: `rank,label,dps,dps_pct,ehp,ehp_pct,life,es`
+- `pobr debug wegame leagues`: `league_id,name_zh,name_en,server,mode`
+- `pobr debug wegame build list`: `rank,class,level,main_skill,dps,summary,url`
+- Key-value summaries with `--csv`: `key,value`
 
 All CSV follows RFC-4180 quoting (`"`, `,`, `\n`, `\r` escaped with doubled `""`).
-Pass `--json` (or `--compact`) to any command for full JSON output.
+Pass `--json` or `--compact` to any command for full JSON output.
 
 ## Error envelope (stderr) and exit codes
 
-`data`/`build` subcommands and any command invoked with `--json`/`--compact`
-emit a single JSON object on stderr matching `pobr_build::api::ApiError`:
+All structured commands (and any command with `--json`/`--compact`) emit a
+single JSON object on stderr matching `pobr_build::api::ApiError`:
 
 ```json
 {"code":"bad_request","message":"unknown equipment slot: ring9","slot":"ring9"}
 ```
 
-`slot` is omitted when not applicable.
-
 | Exit | Codes | Meaning |
 | ---: | --- | --- |
 | `0` | — | Success |
 | `1` | `internal` | Unexpected calculation, I/O, or serialization error |
-| `2` | `bad_request`, `usage`, `unknown_language` | Invalid flags, schema violation, invalid class/slot/name |
+| `2` | `bad_request`, `usage`, `unknown_language` | Invalid flags, schema violation, invalid class/slot/URL |
 | `3` | `decode_error` | Corrupt PoB code, XML, JSON, `.build`, or WeGame input |
 | `4` | `data_not_found`, `not_initialized`, `unknown_tree_version`, `tree_version_mismatch` | Missing/invalid game data or unsupported tree |
-| `5` | `network_error`, `upstream_error` | Reserved for network/upstream failures |
+| `5` | `network_error`, `upstream_error` | `--offline` block, HTTP 403/429, or upstream failure |
 
 ## `.pobr.json` (`SavedSession` v1)
 
@@ -61,37 +77,3 @@ Exact schema shared with `pobr.win`:
   "notes": ""
 }
 ```
-
-Optional `state` fields preserved losslessly: `plannerSource`,
-`sourceBackfillComplete`, `squireItems`, `beastCompanion`. Optional `params`
-fields: `main_socket_group`, `enemy_tier`, `extra_modifiers`,
-`custom_modifier_blocks`, `party`.
-
-## `BuildWorkspace` v1
-
-```json
-{
-  "version": 1,
-  "activeBuild": "<build-id>",
-  "builds": [
-    {
-      "id": "<build-id>",
-      "name": "My Build",
-      "activeStage": "<stage-id>",
-      "stages": [{"id": "<stage-id>", "name": "", "saved": {"...": "SavedSession v1"}, "drafts": {}}],
-      "baseline": {"saved": {"...": "SavedSession v1"}, "recordedAt": 1700000000000}
-    }
-  ]
-}
-```
-
-Web backup files wrap this as `{ ...activeStage.saved, "workspace": { ... } }`;
-`pobr build workspace` reads and preserves either form.
-
-## Mandatory calculation diagnostics
-
-Every `calculate-build` JSON report includes:
-- `data_version` and `provenance` (`engine_version`, `data_version`, `data_sha256`)
-- `unsupported_modifiers`: string[] (lines the engine could not model)
-- `missing_items`: `{item_id, used_in, name, reason}[]` (unreadable gear skipped)
-- `tree_version`: `{build_tree_version, unknown_node_count, unknown_nodes}`

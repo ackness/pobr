@@ -1,59 +1,50 @@
-# pobr calc: calculation, breakdowns, usage, and mod/item parsing
+# pobr calc: full calculation, breakdowns, attribution, usage, and skills
 
-## Full build calculation (`calculate-build`)
+All `pobr calc` subcommands accept `.pobr.json`, `BuildWorkspace`, a PoB2 share
+code, or `-` stdin via positional `[SOURCE]`, `-b/--build`, or `POBR_BUILD`.
 
-Accepts a PoB2 share code inline, via `--file <PATH>`, or from stdin:
+## Full calculation (`pobr calc run`)
 
 ```sh
-pobr build export -b hero.pobr.json --format code --text \
-  | pobr calculate-build --enemy-tier pinnacle --enemy-level 0
-
-# Detailed breakdowns for display stats (or `all`, or `Minion:Life`)
-pobr calculate-build --file hero.code.txt --breakdown TotalDPS,Life,TotalEHP --json
-
-# Line-by-line usage ledger (applied, partial, inactive, unread, unparsed)
-pobr calculate-build --file hero.code.txt --usage --json
-
-# Include Full DPS across skills marked includeInFullDPS
-pobr calculate-build --file hero.code.txt --full-dps
+pobr calc run -b hero.pobr.json
+pobr calc run -b hero.pobr.json --full-dps --skill 0 --part 1 --config usePowerCharges=true
+pobr calc run -b hero.pobr.json --enemy-tier uber --panel
+pobr calc run -b hero.pobr.json --csv
+pobr calc run -b hero.pobr.json --json
 ```
 
-Key flags:
-- `--enemy-tier none|boss|pinnacle|uber` (default `pinnacle`)
-- `--enemy-level <N>` (`0` matches character level)
-- `--panel` — panel numbers ignoring enemy mitigation (default: effective DPS)
-- `--breakdown <STATS>` — comma-separated display stat IDs (`all` expands full panel set)
-- `--usage` — ledger of every modifier line and why inactive/unparsed lines did not apply
-- `--json` — JSON output (with `--breakdown`/`--usage`, default without `--json` is text)
+Default output is a concise human-and-AI summary (`character`, `main_skill`,
+`dps`, `offence`, `pools`, `defence`, `resists`, `diagnostics`, `provenance`).
+`--csv` emits `stat_id,label,value`; `--json` emits the full `CalculateBuildResponse`.
 
-Always inspect `unsupported_modifiers`, `missing_items`,
-`tree_version.unknown_node_count`, and `provenance` in the output.
-
-## Minimal calculation (`calculate`)
-
-Stateless synthetic calculation from base stats + modifier lines:
+## Breakdowns & descriptors
 
 ```sh
-pobr calculate --base-life 1000 --mod "+50 to maximum Life" --mod "50% increased maximum Life"
+pobr calc breakdown -b hero.pobr.json --stat TotalDPS
+pobr calc breakdown -b hero.pobr.json --stat Life --json
+pobr calc descriptors --search DPS --limit 20
 ```
 
-## Modifier & item inspection
+- `breakdown` defaults to CSV `source,category,value,note` (`--json` full `StatDetail`).
+- `descriptors` works without game data and defaults to CSV `stat_id,label,section`.
+
+## Attribution, line usage, and per-skill metrics
 
 ```sh
-# Parse a single mod line into ModSummary entries (or Unsupported)
-pobr parse-mod "50% increased maximum Life"
+pobr calc attribution -b hero.pobr.json --fields TotalDPS,Life,TotalEHP
+pobr calc usage -b hero.pobr.json --only-issues
+pobr calc usage -b hero.pobr.json --status unparsed
+pobr calc skills -b hero.pobr.json
+```
 
-# Dissect flags, keyword flags, and condition/scaling tags
-pobr explain-mod "25% increased Fire Damage while on Full Life" --json
+- `attribution`: CSV `source,kind,delta,pct` (marginal impact of removing each item/group/flask).
+- `usage`: CSV `slot,line,status,detail` (line-by-line applied/inactive/unread/unparsed ledger).
+- `skills`: CSV `index,name,slot,enabled,main,dps,hit,crit,speed,mana_cost`.
 
-# Measure marginal before/after deltas of a candidate mod on a real build
-pobr explain-mod "+50 to maximum Life" --build-file hero.code.txt --json
+## Minimal scalar calculation & legacy commands
 
-# Parse raw PoB or clipboard item text
-pobr parse-item --file ring.txt
-pobr --lang zh-CN parse-item --file ring_zh.txt
-
-# Raw PoB2 share code <-> XML
-pobr decode-code "<SHARE_CODE>" > build.xml
-pobr encode-code --file build.xml
+```sh
+pobr calc minimal --base-life 1000 --mod "+50 to maximum Life" --mod "50% increased maximum Life"
+pobr calculate-build --file hero.code.txt --breakdown TotalDPS,Life --json
+pobr calculate --base-life 1000 --mod "+50 to maximum Life"
 ```

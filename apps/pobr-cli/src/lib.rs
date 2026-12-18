@@ -37,13 +37,24 @@ use thiserror::Error;
 
 mod breakdown;
 pub mod build_cmd;
+pub mod build_edit_cmd;
+pub mod calc_cmd;
+pub mod catalog_cmd;
+pub mod config_cmd;
 pub mod data_cmd;
+pub mod debug_cmd;
 pub mod error;
 pub mod io;
+pub mod item_cmd;
 mod locale;
+pub mod mod_i18n_cmd;
+pub mod optimize_cmd;
 pub mod output;
+pub mod runtime;
 pub mod session;
+pub mod skill_cmd;
 pub mod skills;
+pub mod tree_cmd;
 mod usage;
 
 use locale::Origins;
