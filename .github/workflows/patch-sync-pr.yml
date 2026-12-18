@@ -67,14 +67,15 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           OUT_DIR: .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          [[ "$PATCH" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "Invalid patch: $PATCH" >&2; exit 2; }
+          patch_re='[0-9]+\.[0-9]+(\.[0-9]+(\.[0-9]+)*[a-z]?)?'
+          [[ "$PATCH" =~ ^${patch_re}$ ]] || { echo "Invalid patch: $PATCH" >&2; exit 2; }
           args=(--patch "$PATCH" --out "$OUT_DIR")
           if [[ -n "$FACTS_TAG" ]]; then
-            [[ "$FACTS_TAG" =~ ^facts/[0-9]+(\.[0-9]+)+-[1-9][0-9]*$ ]] || { echo "Invalid facts tag: $FACTS_TAG" >&2; exit 2; }
+            [[ "$FACTS_TAG" =~ ^facts/${patch_re}-[1-9][0-9]*$ ]] || { echo "Invalid facts tag: $FACTS_TAG" >&2; exit 2; }
             args+=(--facts "$FACTS_TAG")
           fi
           if [[ -n "$LOCALE_TAG" ]]; then
-            [[ "$LOCALE_TAG" =~ ^locale/[0-9]+(\.[0-9]+)+-[1-9][0-9]*$ ]] || { echo "Invalid locale tag: $LOCALE_TAG" >&2; exit 2; }
+            [[ "$LOCALE_TAG" =~ ^locale/${patch_re}-[1-9][0-9]*$ ]] || { echo "Invalid locale tag: $LOCALE_TAG" >&2; exit 2; }
             args+=(--locale "$LOCALE_TAG")
           fi
           if [[ "$DRY_RUN" == true ]]; then
@@ -82,10 +83,8 @@ jobs:
           fi
           if command -v mise >/dev/null 2>&1; then
             mise run patch:sync:pr -- "${args[@]}"
-          elif [[ -f devtools/patch_sync_pr.py ]]; then
-            python3 -B -m devtools.patch_sync_pr "${args[@]}"
           else
-            python3 -IB devs/scripts/patch_sync_pr.py "${args[@]}"
+            python3 -B -m devtools.patch_sync_pr "${args[@]}"
           fi
       - name: Retain review patch and receipt
         if: always()
