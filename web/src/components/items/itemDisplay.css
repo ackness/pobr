@@ -78,10 +78,15 @@
 .item-display[data-item-display='game'] {
   max-width: 34rem;
   color: #ddd6c7;
+  --background: #090a0d;
   --foreground: #e6dfd1;
-  --muted-foreground: #9e9688;
+  --muted: #161820;
+  --muted-foreground: #aea698;
   --border: rgba(190, 168, 128, .18);
+  --input: rgba(190, 168, 128, .22);
   --card: #0c0d11;
+  --popover: #11131a;
+  --popover-foreground: #e6dfd1;
   --secondary: rgba(255, 240, 210, .07);
   --primary: #d8b66f;
   --accent-gold-bright: #e6c67e;
