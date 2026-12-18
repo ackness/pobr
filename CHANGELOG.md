@@ -4,6 +4,46 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.8] - 2026-12-18
+
+PoBR now runs on Path of Exile 2 patch `1.0.0.5.3`, brings PoE 2 in-game item frames, skill and gem icons, and a GPU-accelerated passive tree art canvas to the Web planner, and ships a full-repository hardening, determinism, performance, and CI security pass across the engine, CLI, WASM layer, Web workspace, and data pipeline.
+
+### Breaking changes
+
+- None.
+
+### Added
+
+- Render PoE 2 in-game item frames (3-slice ornamental headers, rarity/Vaal/Fractured/Desecrated emblems, recessed inventory plates, and rune socket pips), skill and gem icons across the Skills panel and gem picker, and a GPU-accelerated passive tree art canvas (`TreeArtCanvas`) backed by optional same-origin WebP visual atlases with automatic fallback to SVG/text when no art archive is present. (#559)
+- Show resistance cap shortfall and uncapped overcap suffixes in the results rail, Squire level and stat summary plus inline item library editing in the Items panel, and Overview findings and import review links when Summon Squire has no gear equipped or WeGame omits multi-choice campaign quest rewards. (#559)
+
+### Changed
+
+- Default new browser sessions to the PoE 2 `game` display mode with dark-surface contrast locks for light-theme item cards, paginate game-mode item library cards in batches of 24 to keep large libraries responsive, and compute passive tree edges once per layout change. (#559, #561)
+- Enable WeGame import by default in local tunnel previews (`web/scripts/preview.mjs`). (#559)
+
+### Fixed
+
+- Harden engine, build, and WASM correctness and boundaries across calculation numeric/reservation/warcry/crit/EHP guards, item parsing/drafting/range resolution, i18n template formatting, passive tree allocation, XML scanning/merging/export, `EditSession` Full DPS and weapon-swap parity, and WASM `skill_metrics`/`full_dps` selection cache keys. (#561)
+- Harden the Web workspace and Cloudflare Pages Worker: enforce same-origin checks, league path validation, and strict `400`/`413` body limits on `/api/trade/search`, guard global paste and loadout/import actions against async races, recover cleanly from crashed WASM workers, fix art atlas retry/fallback and tree pan/zoom bounds, and speed up passive route search with `O(V+E)` 0-1 BFS. (#561)
+- Prevent stationary pointer hover events from overriding keyboard navigation in the gem picker popover. (#564)
+- Tighten pipeline and runtime pack safety by bounding `runtime_pack` ZIP reads and handling corrupt archives, isolating bot tokens and ignoring fork PRs in `patch-sync-pr`, and preserving structured forward-mode coverage issues fail-closed in `patch:sync` receipts. (#561)
+
+### Data
+
+- Update international Path of Exile 2 game data and Simplified Chinese translations from patch `1.0.0.5.2` to `1.0.0.5.3` (`facts/1.0.0.5.3-1`, `locale/1.0.0.5.3-1`), preserving zero display-audit issues and zero L2 numeric regressions across all 32 reference builds. (#560, #562)
+
+### For developers
+
+- `SCHEMA_VERSION` remains `28` and `CONTRACT_VERSION` remains `1`; `PassiveNode` / `PassiveNodeDef` gain an optional `icon` key (`skip_serializing_if = "Option::is_none"`), `web/scripts/sync-art.mjs` adds optional SHA-256-verified WebP atlas syncing into `/data/art/manifest.json`, and `docs/build-model.md` and `docs/web-contracts.md` update schema references to `28`. (#559, #561)
+- `importTradeItemsJson` now returns structured `ApiError` JSON on malformed or oversized (>100 items) trade payloads, `pobr-pack build` adds optional `--coverage-report-out`, and `pobr` CLI keeps all subcommands and flags unchanged while fixing `explain-mod` keyword flags, `+` signs and non-finite surfacing in `compare`/marginal deltas, fail-closed `try_current_data_dir()` handling, and duplicate full calculation on `--usage --full-dps`. (#561)
+- Internal Rust workspace crates switch `PassiveTreeSpec` maps from `HashMap` to deterministic `BTreeMap` (`NodeId: Ord`), unify `ModFlags` name tables, replace `ConfigVisibility` JSON round-trips with zero-alloc `fields()`, remove dead `ModList`/`ModCache` types, and drop unused `pobr_item::apply_range` parameters. (#561)
+
+### Internal
+
+- Pin GitHub Actions to commit SHAs, hash-lock CI `setuptools` with policy checks, consolidate the L2 `output_snapshot` test suite into `tools/pobr-parity`, dispatch top-level XML build sections in a single pass, and deduplicate `PATCH_RE` across pipeline and devtools scripts. (#561)
+- Stabilize release-tier browser specs by explicitly selecting grouped display mode and game-mode separators in WeGame equipment tests and awaiting configuration catalog load readiness in config guidance tests. (#564)
+
 ## [0.1.7] - 2026-12-18
 
 Equipping Summon Squire gear is now faster and more direct across the Items and Upgrade pages, letting you copy compatible gear from your current build or weapon sets, paste copied in-game items into empty Squire slots, or jump straight into the Unique catalog and item crafter for the selected Squire slot.
@@ -767,6 +807,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.8]: https://github.com/ackness/pobr/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/ackness/pobr/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/ackness/pobr/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/ackness/pobr/compare/v0.1.4...v0.1.5
