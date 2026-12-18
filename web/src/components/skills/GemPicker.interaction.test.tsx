@@ -86,7 +86,13 @@ it('shows the highlighted gem, follows arrows/Home/End and pointer hover, and ke
   key('Home'); expect(render()).toContain('Supports Area Skills.');
   key('End'); expect(render()).toContain('Fires a bolt.');
   key('ArrowUp'); expect(render()).toContain('Supports Area Skills.');
-  ui.options[1].onPointerEnter!({} as never);
+  ui.options[1].onPointerMove!({ pointerType: 'touch', clientX: 10, clientY: 20 } as never);
+  expect(render()).toContain('Supports Area Skills.');
+  ui.options[1].onPointerMove!({ pointerType: 'mouse', clientX: 10, clientY: 20 } as never);
+  key('Home');
+  ui.options[1].onPointerMove!({ pointerType: 'mouse', clientX: 10, clientY: 20 } as never);
+  expect(render()).toContain('Supports Area Skills.');
+  ui.options[1].onPointerMove!({ pointerType: 'mouse', clientX: 12, clientY: 20 } as never);
   expect(render()).toContain('Fires a bolt.');
   key('Escape');
   expect(render()).not.toContain('gem-description-panel');
@@ -155,13 +161,13 @@ it('includes Add in the existing Tab loop, with the last button returning focus 
 it('preserves the highlighted gem while crossing rows to Add in the stacked layout, with keyboard selection still working', () => {
   matchMedia.mockReturnValue({ matches: true });
   open();
-  ui.options[1].onPointerEnter!({} as never);
+  ui.options[1].onPointerMove!({ pointerType: 'mouse', clientX: 10, clientY: 20 } as never);
   expect(render()).toContain('Supports Area Skills.');
   expect(ui.input['aria-activedescendant']).toMatch(/-0$/);
   expect(matchMedia).toHaveBeenCalledWith('(max-width: 719px)');
   key('ArrowDown');
   expect(render()).toContain('Fires a bolt.');
-  ui.options[0].onPointerEnter!({} as never);
+  ui.options[0].onPointerMove!({ pointerType: 'mouse', clientX: 10, clientY: 30 } as never);
   expect(render()).toContain('Fires a bolt.');
   ui.buttons.find(button => button.children === 'Add')!.onClick!({} as never);
   expect(pick).toHaveBeenCalledExactlyOnceWith('Bolt');

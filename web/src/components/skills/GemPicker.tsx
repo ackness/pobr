@@ -167,6 +167,7 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
   const previousQueryRef = useRef(query);
   const compareCacheRef = useRef(compareCache);
   compareCacheRef.current = compareCache;
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const listId = useId();
 
   const cancelCompare = useCallback(() => {
@@ -196,7 +197,8 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
   const livePending = compareContextKey && pendingCompare?.contextKey === compareContextKey ? pendingCompare.ids : null;
   const compareActive = Boolean(supportCompare && supportCompare.canCompare && compareOn && open && !disabled && active);
 
-  useEffect(() => setHighlightId(null), [query, colour, open]);
+  useEffect(() => { if (!open) setHighlightId(null); }, [open]);
+  useEffect(() => setHighlightId(null), [query, colour]);
   useEffect(() => { if (disabled || !active) setOpen(false); }, [disabled, active]);
   useEffect(() => {
     cancelCompare();
@@ -322,6 +324,7 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
       e.preventDefault();
       cancelCompare();
       setCompareOn(false);
+      setHighlightId(null);
       setOpen(false);
     }
   };
@@ -479,12 +482,24 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
                   role="option"
                   aria-selected={idx === highlight}
                   className={`gem-picker-item${idx === highlight ? ' is-highlight' : ''}${compareActive ? ' is-comparing' : ''}`}
-                  onPointerEnter={() => {
-                    // In the stacked layout, reaching Add crosses other rows. Preserve the chosen gem.
-                    if (!descriptions || !window.matchMedia('(max-width: 719px)').matches) setHighlightId(entry.skill_id);
+                  onPointerMove={event => {
+                    // Require pointer motion so opening/scrolling under a stationary cursor or crossing rows to Add never steals highlight.
+                    if (event.pointerType === 'touch') return;
+                    if (descriptions && window.matchMedia('(max-width: 719px)').matches) return;
+                    const prev = lastPointerRef.current;
+                    if (prev && prev.x === event.clientX && prev.y === event.clientY) return;
+                    if (typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+                      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+                    }
+                    if (entry.skill_id !== highlightedEntry?.skill_id) setHighlightId(entry.skill_id);
                   }}
                   onMouseDown={event => event.preventDefault()}
-                  onClick={() => pick(entry)}
+                  onClick={event => {
+                    if (typeof event?.clientX === 'number' && typeof event?.clientY === 'number') {
+                      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+                    }
+                    pick(entry);
+                  }}
                 >
                   {compareActive ? (
                     <>
