@@ -565,7 +565,7 @@ rulesets 为空；当前线上实际强制状态请始终用下方 `gh api` 命�
 ## L2 输出快照命令
 
 ```bash
-mise run test build parity output_snapshot   # 默认验证；也包含在普通 parity / workspace test 中
+mise run test parity output_snapshot        # 默认验证；也包含在普通 parity / workspace test 中
 mise run snapshot:report                    # 对比当前锁的计算与已提交快照，打印待归因表格，不写快照
 mise run snapshot:record                    # 同一份比较，审阅后重录并打印 old → new
 ```

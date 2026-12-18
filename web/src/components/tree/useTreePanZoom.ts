@@ -73,7 +73,7 @@ export function useTreePanZoom(nodes: PassiveNode[] | null, fullExtent: ViewBox 
   // reconciling the memoized node/edge subtrees. Commit the viewBox on release.
 
   const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    if (!view || dragRef.current) return;
+    if (!view || dragRef.current || e.deltaY === 0) return;
     const matrix = svgRef.current?.getScreenCTM();
     if (!matrix) return;
     const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;

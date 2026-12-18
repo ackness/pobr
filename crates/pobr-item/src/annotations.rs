@@ -157,9 +157,9 @@ pub fn parse_mod_line(line: &str) -> (ModLineAnnotations, String) {
         };
 
         match key {
-            "range" => ann.range = value.and_then(|v| v.trim().parse::<f64>().ok()),
+            "range" => ann.range = value.and_then(|v| crate::parse_finite_f64(v.trim())),
             "corruptedRange" => {
-                ann.corrupted_range = value.and_then(|v| v.trim().parse::<f64>().ok());
+                ann.corrupted_range = value.and_then(|v| crate::parse_finite_f64(v.trim()));
             }
             "rune" => ann.rune = true,
             "enchant" => ann.enchant = true,
@@ -195,7 +195,7 @@ pub fn parse_mod_line(line: &str) -> (ModLineAnnotations, String) {
 /// decimal point (mirrors PoB2 `round(v, n)` plus its string formatting).
 fn fmt_round(value: f64, digits: u32) -> String {
     let r = round_to(value, digits);
-    if (r.fract()).abs() < f64::EPSILON {
+    if r.is_finite() && (r.fract()).abs() < f64::EPSILON && r.abs() < (i64::MAX as f64) {
         format!("{}", r as i64)
     } else {
         // Strip trailing zeros (matches PoB2's Lua tostring behaviour: 0.500 -> 0.5).
@@ -296,5 +296,17 @@ mod tests {
         assert_eq!(fmt_round(0.5, 3), "0.5");
         assert_eq!(fmt_round(1.0, 3), "1");
         assert_eq!(fmt_round(0.333333, 3), "0.333");
+    }
+
+    #[test]
+    fn parse_mod_line_rejects_non_finite_ranges_and_fmt_round_avoids_i64_saturation() {
+        let (ann, text) = parse_mod_line("{range:NaN}{corruptedRange:inf}+10 to Life");
+        assert_eq!(ann.range, None);
+        assert_eq!(ann.corrupted_range, None);
+        assert_eq!(text, "+10 to Life");
+
+        let huge = 1e20;
+        assert_ne!(fmt_round(huge, 3), format!("{}", i64::MAX));
+        assert_eq!(fmt_round(huge, 0), "100000000000000000000");
     }
 }

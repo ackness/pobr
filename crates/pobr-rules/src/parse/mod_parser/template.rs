@@ -77,10 +77,11 @@ fn field_text(value: &StatMapValue, captures: &[String]) -> Option<String> {
 /// instead of silently discarding the operator.
 fn field_number(value: &StatMapValue, captures: &[String]) -> Option<f64> {
     match value {
-        StatMapValue::Number(n) => Some(*n),
+        StatMapValue::Number(n) => n.is_finite().then_some(*n),
         StatMapValue::Text(s) => {
             let Some(rest) = s.strip_prefix('$') else {
-                return s.parse().ok();
+                let parsed: f64 = s.parse().ok()?;
+                return parsed.is_finite().then_some(parsed);
             };
             let (idx_str, op) = match rest.split_once(':') {
                 Some((i, o)) => (i, Some(o)),
@@ -91,15 +92,18 @@ fn field_number(value: &StatMapValue, captures: &[String]) -> Option<f64> {
             if let Some(op) = op {
                 let (name, arg) = op.split_once('(')?;
                 let arg: f64 = arg.strip_suffix(')')?.parse().ok()?;
+                if !arg.is_finite() {
+                    return None;
+                }
                 v = match name {
                     "mult" => v * arg,
                     "div" if arg != 0.0 => v / arg,
-                    "div" => v,
+                    "div" => return None,
                     "base" => v + arg,
                     _ => return None,
                 };
             }
-            Some(v)
+            v.is_finite().then_some(v)
         }
         _ => None,
     }
@@ -110,6 +114,23 @@ fn field_bool(value: &StatMapValue) -> Option<bool> {
         StatMapValue::Bool(b) => Some(*b),
         _ => None,
     }
+}
+
+/// Resolve optional `div` (default `1.0`, rejecting `0.0` or unparseable values)
+/// and `limit` (default `None`, rejecting unparseable explicit values).
+fn compile_div_and_limit(
+    fields: &std::collections::BTreeMap<String, StatMapValue>,
+    captures: &[String],
+) -> Option<(f64, Option<f64>)> {
+    let div = match fields.get("div") {
+        Some(v) => field_number(v, captures).filter(|&d| d != 0.0)?,
+        None => 1.0,
+    };
+    let limit = match fields.get("limit") {
+        Some(v) => Some(field_number(v, captures)?),
+        None => None,
+    };
+    Some((div, limit))
 }
 
 /// Evaluate a numeric field value that carries a capture operator (`$n:mult(N)`, `$n:div(N)`,
@@ -146,11 +167,7 @@ pub fn compile_tag(
             let var = f.get("var").and_then(|v| field_text(v, captures))?;
             let var = normalize_perstat_slot_suffix(&var);
             let var = normalize_attribute_var(&var);
-            let div = f
-                .get("div")
-                .and_then(|v| field_number(v, captures))
-                .unwrap_or(1.0);
-            let limit = f.get("limit").and_then(|v| field_number(v, captures));
+            let (div, limit) = compile_div_and_limit(f, captures)?;
             let actor = f.get("actor").and_then(|v| field_text(v, captures));
             // Dynamic-limit channel (vendor `tag.limitVar`/`limitActor`, e.g. "for every
             // different grenade fired" → `Multiplier{var=DifferentGrenadeFired,
@@ -308,11 +325,7 @@ pub fn compile_tag(
                     .and_then(|v| field_text(v, captures))?;
                 normalize_attribute_var(&normalize_perstat_slot_suffix(&stat))
             };
-            let div = f
-                .get("div")
-                .and_then(|v| field_number(v, captures))
-                .unwrap_or(1.0);
-            let limit = f.get("limit").and_then(|v| field_number(v, captures));
+            let (div, limit) = compile_div_and_limit(f, captures)?;
             Some(ModTag::Multiplier {
                 var: stat,
                 div,
@@ -543,31 +556,16 @@ fn parse_actor(name: Option<&str>) -> Option<ActorRef> {
     }
 }
 
-/// ModFlag name → bit (matches special_mod::flag_bit's coverage). Unknown name → `None`.
+/// ModFlag name → bit (shared with `special_mod::flag_bit`). Unknown name → `None`.
 pub fn flag_bit(name: &str) -> Option<ModFlags> {
-    Some(match name {
-        "Attack" => ModFlags::ATTACK,
-        "Spell" => ModFlags::SPELL,
-        "Hit" => ModFlags::HIT,
-        "Dot" => ModFlags::DOT,
-        "Cast" => ModFlags::CAST,
-        "Melee" => ModFlags::MELEE,
-        "Area" => ModFlags::AREA,
-        "Projectile" => ModFlags::PROJECTILE,
-        "Ailment" => ModFlags::AILMENT,
-        "Weapon" => ModFlags::WEAPON,
-        // Weapon **category** bits (vendor `ModFlag.Weapon1H`/`Weapon2H`/`WeaponMelee`/
-        // `WeaponRanged`, Data/Global.lua). `weapon_type_bit` only recognizes weapon **type**
-        // names (Axe/Bow/Staff…), not these category names — without this, phrases like "with
-        // one handed (melee) weapons" would silently lose their Weapon1H/WeaponMelee bit
-        // (leaving only Hit).
-        "Weapon1H" => ModFlags::WEAPON_1H,
-        "Weapon2H" => ModFlags::WEAPON_2H,
-        "WeaponMelee" => ModFlags::WEAPON_MELEE,
-        "WeaponRanged" => ModFlags::WEAPON_RANGED,
-        "Thorns" => ModFlags::THORNS,
-        other => return ModFlags::weapon_type_bit(other),
-    })
+    crate::rules::rule_mod_flag_bit(name)
+}
+
+/// Flag-name array → bit set, failing closed if any name is unrecognized.
+pub fn try_compile_flags(names: &[String]) -> Option<ModFlags> {
+    names
+        .iter()
+        .try_fold(ModFlags::NONE, |acc, n| Some(acc | flag_bit(n)?))
 }
 
 /// Flag-name array → bit set.
@@ -583,6 +581,13 @@ pub fn compile_flags(names: &[String]) -> ModFlags {
 /// KeywordFlag name → bit (matches special_mod::keyword_bit's coverage).
 pub fn keyword_bit(name: &str) -> Option<KeywordFlags> {
     KeywordFlags::from_name(name)
+}
+
+/// Keyword-name array → bit set, failing closed if any name is unrecognized.
+pub fn try_compile_keyword_flags(names: &[String]) -> Option<KeywordFlags> {
+    names
+        .iter()
+        .try_fold(KeywordFlags::NONE, |acc, n| Some(acc | keyword_bit(n)?))
 }
 
 /// Keyword-name array → bit set.
@@ -919,18 +924,54 @@ mod tests {
                 ("limit", StatMapValue::Text("$1:cap".into())),
             ],
         );
+        assert_eq!(compile_tag_standalone(&bad_limit, &["4".into()]), None);
+
+        let div_zero_op = tag(
+            "Multiplier",
+            &[
+                ("var", StatMapValue::Text("Stage".into())),
+                ("limit", StatMapValue::Text("$1:div(0)".into())),
+            ],
+        );
+        assert_eq!(compile_tag_standalone(&div_zero_op, &["4".into()]), None);
+
+        let bad_div = tag(
+            "Multiplier",
+            &[
+                ("var", StatMapValue::Text("Rage".into())),
+                ("div", StatMapValue::Text("$1:cap".into())),
+            ],
+        );
+        assert_eq!(compile_tag_standalone(&bad_div, &["5".into()]), None);
+
+        let zero_div = tag(
+            "Multiplier",
+            &[
+                ("var", StatMapValue::Text("Rage".into())),
+                ("div", StatMapValue::Text("$1".into())),
+            ],
+        );
+        assert_eq!(compile_tag_standalone(&zero_div, &["0".into()]), None);
+
+        let bad_per_stat_div = tag(
+            "PerStat",
+            &[
+                ("stat", StatMapValue::Text("Str".into())),
+                ("div", StatMapValue::Text("not_a_number".into())),
+            ],
+        );
+        assert_eq!(compile_tag_standalone(&bad_per_stat_div, &[]), None);
+
+        let bad_per_stat_limit = tag(
+            "PerStat",
+            &[
+                ("stat", StatMapValue::Text("Str".into())),
+                ("limit", StatMapValue::Text("$1:div(0)".into())),
+            ],
+        );
         assert_eq!(
-            compile_tag_standalone(&bad_limit, &["4".into()]).unwrap(),
-            ModTag::Multiplier {
-                var: "Stage".into(),
-                div: 1.0,
-                limit: None,
-                actor: None,
-                limit_var: None,
-                limit_actor: None,
-                invert: false,
-                limit_total: false,
-            }
+            compile_tag_standalone(&bad_per_stat_limit, &["10".into()]),
+            None
         );
     }
 

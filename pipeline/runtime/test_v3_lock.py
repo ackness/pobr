@@ -649,11 +649,15 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
                                            Path("/out/data"), Path("/out/pack"), "zh-CN", None, True)
         self.assertNotIn("--owned-config-options", minimal)
         self.assertNotIn("--config-relevance-out", minimal)
+        self.assertNotIn("--coverage-report-out", minimal)
         self.assertIn("--strict", minimal)
         full = v3_lock.compiler_command(Path("/bin/pack"), staged, Path("/rules"), Path("/opts"),
-                                        Path("/out/data"), Path("/out/pack"), "zh-CN", Path("/out/rel.json"), False)
+                                        Path("/out/data"), Path("/out/pack"), "zh-CN", Path("/out/rel.json"), False,
+                                        coverage_report=Path("/out/coverage-report.json"))
         self.assertIn("--owned-config-options", full)
         self.assertIn("--config-relevance-out", full)
+        self.assertIn("--coverage-report-out", full)
+        self.assertEqual(full[full.index("--coverage-report-out") + 1], "/out/coverage-report.json")
         self.assertNotIn("--strict", full)
 
     def test_github_release_page_reads_gh_token_and_github_token(self):

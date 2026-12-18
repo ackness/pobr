@@ -27,7 +27,7 @@ from . import ROOT
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from pipeline.imports.data_imports import parse_sums, regular, require, sha
+from pipeline.imports.data_imports import REPOSITORY as REPOSITORY_RE, parse_sums, regular, require, sha
 from pipeline.runtime import data_bundle as bundle
 from pipeline.runtime import v3_lock
 
@@ -39,12 +39,13 @@ BRANCH_PREFIX = "automation/patch-sync/"
 DEFAULT_BASE_BRANCH = "master"
 DEFAULT_REMOTE = "origin"
 DEFAULT_TOKEN_ENV = "POBR_PATCH_PR_TOKEN"
+OPEN_PR_LIST_LIMIT = 200
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 OWNER_TAG_RES = {
-    "facts": re.compile(r"facts/([0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?)-([1-9][0-9]*)"),
-    "locale": re.compile(r"locale/([0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?)-([1-9][0-9]*)"),
+    "facts": re.compile(rf"facts/({bundle.PATCH_PATTERN})-([1-9][0-9]*)"),
+    "locale": re.compile(rf"locale/({bundle.PATCH_PATTERN})-([1-9][0-9]*)"),
 }
 OWNER_ASSET_TEMPLATES = {
     "facts": "repoe-facts-{patch}.zip",
@@ -260,8 +261,8 @@ def _git_out(run, root, *args, env=None, allow_fail=False):
     return proc.stdout
 
 
-def _read_lock_from_ref(run, root, ref):
-    raw = _git_out(run, root, "show", f"{ref}:{REVIEW_LOCK}", allow_fail=True)
+def _read_lock_from_ref(run, root, ref, *, env=None):
+    raw = _git_out(run, root, "show", f"{ref}:{REVIEW_LOCK}", env=env, allow_fail=True)
     if raw is None:
         return None, None
     doc = bundle.decode(raw)
@@ -269,8 +270,8 @@ def _read_lock_from_ref(run, root, ref):
     return doc, raw
 
 
-def _read_active_v3_lock_from_ref(run, root, ref):
-    raw = _git_out(run, root, "show", f"{ref}:pipeline/data.lock.json", allow_fail=True)
+def _read_active_v3_lock_from_ref(run, root, ref, *, env=None):
+    raw = _git_out(run, root, "show", f"{ref}:pipeline/data.lock.json", env=env, allow_fail=True)
     if raw is None:
         return None
     doc = bundle.decode(raw)
@@ -280,9 +281,9 @@ def _read_active_v3_lock_from_ref(run, root, ref):
     return doc
 
 
-def _resolve_base_commit(run, root, remote, base_branch):
+def _resolve_base_commit(run, root, remote, base_branch, *, env=None):
     for ref in (f"refs/remotes/{remote}/{base_branch}", f"refs/heads/{base_branch}", "HEAD"):
-        out = _git_out(run, root, "rev-parse", "--quiet", "--verify", f"{ref}^{{commit}}", allow_fail=True)
+        out = _git_out(run, root, "rev-parse", "--quiet", "--verify", f"{ref}^{{commit}}", env=env, allow_fail=True)
         if out:
             return ref, out.decode("utf-8").strip()
     raise ValueError(f"Cannot resolve base branch {base_branch!r} in {root}")
@@ -300,8 +301,10 @@ def _list_open_prs(run, repository, base_branch, *, env=None):
             "open",
             "--base",
             base_branch,
+            "--limit",
+            str(OPEN_PR_LIST_LIMIT),
             "--json",
-            "number,headRefName,url,title",
+            "number,headRefName,url,title,isCrossRepository,headRepositoryOwner",
         ],
         env=env,
     )
@@ -312,6 +315,17 @@ def _list_open_prs(run, repository, base_branch, *, env=None):
     rows = bundle.decode(proc.stdout or b"[]")
     require(isinstance(rows, list), f"Invalid PR list response from {repository}")
     return rows
+
+
+def _is_same_repo_pr(pr, repo_owner):
+    """Return True only for a PR whose head branch belongs to ``repo_owner``'s repository."""
+    if not isinstance(pr, dict) or pr.get("isCrossRepository") is not False:
+        return False
+    head_owner = pr.get("headRepositoryOwner")
+    if not isinstance(head_owner, dict):
+        return False
+    login = head_owner.get("login")
+    return isinstance(login, str) and bool(login) and login.casefold() == repo_owner.casefold()
 
 
 def _remote_branch_sha(run, root, remote, branch, *, env=None):
@@ -327,7 +341,7 @@ def _remote_branch_sha(run, root, remote, branch, *, env=None):
 def _git_push_env(run, root, remote, token, base_env):
     """Attach HTTP auth via env only for https://github.com/ remotes so tokens never hit argv or disk."""
     env = dict(base_env)
-    url_raw = _git_out(run, root, "remote", "get-url", remote, allow_fail=True)
+    url_raw = _git_out(run, root, "remote", "get-url", remote, env=base_env, allow_fail=True)
     url = url_raw.decode("utf-8").strip() if url_raw else ""
     if url.startswith("https://github.com/"):
         basic = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
@@ -364,6 +378,10 @@ def sync_pr(
     root = v3_lock.safe_path(root)
     run = runner or default_runner(root)
     env_map = dict(os.environ if environ is None else environ)
+    # Pop the write token immediately so read-only git/gh calls and patch:sync never inherit it.
+    pr_token = env_map.pop(token_env, "").strip()
+    require(isinstance(repository, str) and bool(REPOSITORY_RE.fullmatch(repository)), f"Invalid --repository: {repository!r}")
+    repo_owner = repository.split("/", 1)[0]
     require(isinstance(patch, str) and bool(v3_lock.PATCH_RE.fullmatch(patch)), f"Invalid --patch: {patch!r}")
 
     target_branch = branch or f"{BRANCH_PREFIX}{patch}"
@@ -418,14 +436,14 @@ def sync_pr(
     verified_locale = verify_published_owner_release(run, "locale", locale_tag, patch, env=env_map)
 
     # 2. Prevent downgrades against base branch (review and adopted locks) and open automation PRs.
-    base_ref, base_commit = _resolve_base_commit(run, root, remote, base_branch)
-    base_lock_doc, _ = _read_lock_from_ref(run, root, base_commit)
+    base_ref, base_commit = _resolve_base_commit(run, root, remote, base_branch, env=env_map)
+    base_lock_doc, _ = _read_lock_from_ref(run, root, base_commit, env=env_map)
     if base_lock_doc is not None:
         downgrade = compare_against_existing(patch, facts_seq, locale_seq, base_lock_doc, "base")
         if downgrade is not None:
             action, note = downgrade
             return {"action": action, "changed": False, "patch": patch, "facts": facts_tag, "locale": locale_tag, "note": note}
-    active_lock_doc = _read_active_v3_lock_from_ref(run, root, base_commit)
+    active_lock_doc = _read_active_v3_lock_from_ref(run, root, base_commit, env=env_map)
     if active_lock_doc is not None:
         downgrade = compare_against_existing(patch, facts_seq, locale_seq, active_lock_doc, "active")
         if downgrade is not None:
@@ -433,20 +451,29 @@ def sync_pr(
             return {"action": action, "changed": False, "patch": patch, "facts": facts_tag, "locale": locale_tag, "note": note}
 
     open_prs = _list_open_prs(run, repository, base_branch, env=env_map)
-    matching_pr = None
-    for pr in open_prs:
+    same_repo_prs = [pr for pr in open_prs if _is_same_repo_pr(pr, repo_owner)]
+    matching_prs = [pr for pr in same_repo_prs if pr.get("headRefName") == target_branch]
+    require(
+        len(matching_prs) <= 1,
+        f"Multiple open same-repo PRs match {target_branch!r}: {[pr.get('number') for pr in matching_prs]}",
+    )
+    matching_pr = matching_prs[0] if matching_prs else None
+    if matching_pr is not None:
+        require(
+            type(matching_pr.get("number")) is int and matching_pr["number"] > 0,
+            f"Invalid PR number for {target_branch!r}: {matching_pr.get('number')!r}",
+        )
+    for pr in same_repo_prs:
         head_ref = pr.get("headRefName")
         if not isinstance(head_ref, str):
             continue
-        if head_ref == target_branch:
-            matching_pr = pr
         if not (head_ref.startswith(BRANCH_PREFIX) or head_ref == target_branch):
             continue
         remote_sha = _remote_branch_sha(run, root, remote, head_ref, env=env_map)
         if not remote_sha:
             continue
         _git_out(run, root, "fetch", "--no-tags", remote, f"refs/heads/{head_ref}", env=env_map)
-        pr_lock_doc, _ = _read_lock_from_ref(run, root, "FETCH_HEAD")
+        pr_lock_doc, _ = _read_lock_from_ref(run, root, "FETCH_HEAD", env=env_map)
         if pr_lock_doc is not None:
             downgrade = compare_against_existing(patch, facts_seq, locale_seq, pr_lock_doc, "open-pr")
             if downgrade is not None:
@@ -462,7 +489,6 @@ def sync_pr(
                 }
 
     # 3. Require dedicated bot PR token for non-dry-run (GITHUB_TOKEN suppresses pull_request CI).
-    pr_token = env_map.get(token_env, "").strip()
     if not dry_run and not pr_token:
         raise ValueError(
             f"{token_env} is not configured. Default GITHUB_TOKEN cannot open or push bot PRs because "
@@ -547,9 +573,9 @@ def sync_pr(
     need_push = True
     if remote_branch_head:
         _git_out(run, root, "fetch", "--no-tags", remote, f"refs/heads/{target_branch}", env=env_map)
-        existing_branch_lock, existing_branch_raw = _read_lock_from_ref(run, root, "FETCH_HEAD")
+        existing_branch_lock, existing_branch_raw = _read_lock_from_ref(run, root, "FETCH_HEAD", env=env_map)
         diff_names = _git_out(
-            run, root, "diff", "--no-renames", "--name-only", base_commit, "FETCH_HEAD"
+            run, root, "diff", "--no-renames", "--name-only", base_commit, "FETCH_HEAD", env=env_map
         ).decode("utf-8").splitlines()
         if existing_branch_lock is not None and existing_branch_raw == lock_raw and diff_names == [REVIEW_LOCK]:
             need_push = False
@@ -573,14 +599,14 @@ def sync_pr(
 
     with tempfile.TemporaryDirectory(prefix=".patch-sync-wt-", dir=out_dir.parent) as wt_parent:
         wt_dir = Path(wt_parent) / "worktree"
-        _git_out(run, root, "worktree", "add", "--detach", str(wt_dir), base_commit)
+        _git_out(run, root, "worktree", "add", "--detach", str(wt_dir), base_commit, env=env_map)
         try:
-            _git_out(run, wt_dir, "apply", "--check", str(patch_path))
-            _git_out(run, wt_dir, "apply", str(patch_path))
+            _git_out(run, wt_dir, "apply", "--check", str(patch_path), env=env_map)
+            _git_out(run, wt_dir, "apply", str(patch_path), env=env_map)
 
             status_lines = [
                 line for line in _git_out(
-                    run, wt_dir, "status", "--porcelain=v1", "--untracked-files=all"
+                    run, wt_dir, "status", "--porcelain=v1", "--untracked-files=all", env=env_map
                 ).decode("utf-8").splitlines() if line
             ]
             touched = [line[3:] for line in status_lines]
@@ -616,8 +642,8 @@ def sync_pr(
 
             commit_sha = remote_branch_head
             if need_push:
-                _git_out(run, wt_dir, "add", "--", REVIEW_LOCK)
-                staged_files = _git_out(run, wt_dir, "diff", "--cached", "--name-only").decode("utf-8").splitlines()
+                _git_out(run, wt_dir, "add", "--", REVIEW_LOCK, env=env_map)
+                staged_files = _git_out(run, wt_dir, "diff", "--cached", "--name-only", env=env_map).decode("utf-8").splitlines()
                 require(staged_files == [REVIEW_LOCK], f"Refusing commit touching unexpected files: {staged_files!r}")
                 _git_out(
                     run,
@@ -625,8 +651,9 @@ def sync_pr(
                     "-c", f"user.name={BOT_NAME}",
                     "-c", f"user.email={BOT_EMAIL}",
                     "commit", "-m", commit_msg,
+                    env=env_map,
                 )
-                commit_sha = _git_out(run, wt_dir, "rev-parse", "HEAD").decode("utf-8").strip()
+                commit_sha = _git_out(run, wt_dir, "rev-parse", "HEAD", env=env_map).decode("utf-8").strip()
                 push_args = ["push", remote]
                 if remote_branch_head:
                     push_args.append(f"--force-with-lease=refs/heads/{target_branch}:{remote_branch_head}")
@@ -634,11 +661,12 @@ def sync_pr(
                 push_env = _git_push_env(run, root, remote, pr_token, env_map)
                 _git_out(run, wt_dir, *push_args, env=push_env)
         finally:
-            _git_out(run, root, "worktree", "remove", "--force", str(wt_dir), allow_fail=True)
+            _git_out(run, root, "worktree", "remove", "--force", str(wt_dir), env=env_map, allow_fail=True)
 
     pr_env = dict(env_map)
     pr_env["GH_TOKEN"] = pr_token
     if matching_pr is not None:
+        require(_is_same_repo_pr(matching_pr, repo_owner), f"Refusing to edit non-same-repo PR: {matching_pr!r}")
         number = str(matching_pr["number"])
         edit_proc = run(
             [

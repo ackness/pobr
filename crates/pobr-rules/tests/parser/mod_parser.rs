@@ -1,8 +1,7 @@
 use crate::support::parse_mod;
 use pobr_calc::{CalcConfig, ModDb, ModTag, ModValue};
 use pobr_data::prelude::*;
-use pobr_rules::parse::mod_cache::ModCache;
-use pobr_rules::parse::mod_parser::{ParseOutcome, ParseStatus};
+use pobr_rules::parse::mod_parser::ParseStatus;
 
 #[test]
 fn wildsurge_requires_the_whole_block_and_scopes_each_modifier() {
@@ -586,42 +585,6 @@ fn unknown_text_is_unsupported_with_original_line() {
         outcome.unparsed.as_deref(),
         Some("this line is not a known modifier")
     );
-}
-
-#[test]
-fn cache_returns_hits_and_stores_successful_outcomes() {
-    let mut cache = ModCache::new();
-
-    let first = cache
-        .parse_or_insert_with_ctx("20% increased Fire Damage", crate::support::ctx())
-        .unwrap();
-    let second = cache
-        .parse_or_insert_with_ctx("20% increased Fire Damage", crate::support::ctx())
-        .unwrap();
-
-    assert_eq!(cache.len(), 1);
-    assert_eq!(first, second);
-    assert_eq!(second.status, ParseStatus::Parsed);
-}
-
-#[test]
-fn cache_keeps_unsupported_outcomes_for_stable_diffs() {
-    let mut cache = ModCache::new();
-
-    let outcome = cache
-        .parse_or_insert_with_ctx("Mirrored", crate::support::ctx())
-        .unwrap();
-
-    assert_eq!(
-        outcome,
-        ParseOutcome {
-            mods: Vec::new(),
-            status: ParseStatus::Unsupported,
-            unparsed: Some("Mirrored".into()),
-            special_meta: None,
-        }
-    );
-    assert_eq!(cache.len(), 1);
 }
 
 #[test]

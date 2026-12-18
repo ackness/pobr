@@ -1,4 +1,4 @@
-use std::borrow::{Borrow, Cow};
+use std::borrow::Cow;
 
 use pobr_data::prelude::*;
 
@@ -1601,36 +1601,47 @@ fn total_dps_traced(
 ) -> TracedValue {
     // accuracy & hit chance (moved before crit: the mode_effective crit downgrade needs the hit chance)
     let accuracy_names = ["Accuracy"];
-    let base_accuracy_node = trace.add_source_node(
-        "base accuracy",
-        input.base_accuracy,
-        SourceId::new(SourceKind::CharacterBase, "base.Accuracy"),
-    );
-    let accuracy_base = db.sum_traced_by_name(
-        ModType::Base,
-        cfg,
-        &accuracy_names,
-        trace,
-        "Accuracy BASE modifier sum",
-    );
-    let accuracy_inc = db.sum_traced_by_name(
-        ModType::Inc,
-        cfg,
-        &accuracy_names,
-        trace,
-        "Accuracy INC modifier sum",
-    );
-    let accuracy_more = more_factor_traced(db, cfg, &accuracy_names, "Accuracy MORE factor", trace);
-    let accuracy = round(
-        (input.base_accuracy + accuracy_base.value)
-            * (1.0 + accuracy_inc.value / 100.0)
-            * accuracy_more.value,
-    );
-    let accuracy_node = trace.add_node("accuracy", accuracy, TraceOperation::Multiply);
-    trace.add_edge(base_accuracy_node, accuracy_node);
-    trace.add_edge(accuracy_base.node_id, accuracy_node);
-    trace.add_edge(accuracy_inc.node_id, accuracy_node);
-    trace.add_edge(accuracy_more.node_id, accuracy_node);
+    let (accuracy, accuracy_node) = if db.override_(cfg, "Accuracy").is_some() {
+        let (value, override_node) =
+            db.override_traced(cfg, "Accuracy", trace, "Accuracy OVERRIDE");
+        let accuracy = round(value.unwrap_or(0.0));
+        let node = trace.add_node("accuracy", accuracy, TraceOperation::QueryOverride);
+        trace.add_edge(override_node, node);
+        (accuracy, node)
+    } else {
+        let base_accuracy_node = trace.add_source_node(
+            "base accuracy",
+            input.base_accuracy,
+            SourceId::new(SourceKind::CharacterBase, "base.Accuracy"),
+        );
+        let accuracy_base = db.sum_traced_by_name(
+            ModType::Base,
+            cfg,
+            &accuracy_names,
+            trace,
+            "Accuracy BASE modifier sum",
+        );
+        let accuracy_inc = db.sum_traced_by_name(
+            ModType::Inc,
+            cfg,
+            &accuracy_names,
+            trace,
+            "Accuracy INC modifier sum",
+        );
+        let accuracy_more =
+            db.more_traced_by_name(cfg, &accuracy_names, trace, "Accuracy MORE factor");
+        let accuracy = round(
+            (input.base_accuracy + accuracy_base.value)
+                * (1.0 + accuracy_inc.value / 100.0)
+                * accuracy_more.value,
+        );
+        let accuracy_node = trace.add_node("accuracy", accuracy, TraceOperation::Multiply);
+        trace.add_edge(base_accuracy_node, accuracy_node);
+        trace.add_edge(accuracy_base.node_id, accuracy_node);
+        trace.add_edge(accuracy_inc.node_id, accuracy_node);
+        trace.add_edge(accuracy_more.node_id, accuracy_node);
+        (accuracy, accuracy_node)
+    };
 
     let enemy_evasion_node = trace.add_source_node(
         "enemy evasion",
@@ -1651,7 +1662,7 @@ fn total_dps_traced(
     } else {
         0.0
     };
-    let hit_chance_value = accuracy_hit_chance * (1.0 - enemy_block);
+    let hit_chance_value = round(accuracy_hit_chance * (1.0 - enemy_block));
     let hit_chance_node = trace.add_node("hit chance", hit_chance_value, TraceOperation::Chance);
     trace.add_edge(accuracy_node, hit_chance_node);
     trace.add_edge(enemy_evasion_node, hit_chance_node);
@@ -1724,12 +1735,11 @@ fn total_dps_traced(
             trace,
             "Damage INC modifier sum (non-crit pass)",
         );
-        let more_damage = more_factor_traced(
-            db,
+        let more_damage = db.more_traced_by_name(
             &damage_cfg,
             &damage_names,
-            "Damage MORE factor (non-crit pass)",
             trace,
+            "Damage MORE factor (non-crit pass)",
         );
         let base_hit_node = trace.add_source_node(
             "base hit average (non-crit pass)",
@@ -1764,12 +1774,11 @@ fn total_dps_traced(
             trace,
             "Damage INC modifier sum (crit pass)",
         );
-        let more_damage = more_factor_traced(
-            db,
+        let more_damage = db.more_traced_by_name(
             &damage_cfg,
             &damage_names,
-            "Damage MORE factor (crit pass)",
             trace,
+            "Damage MORE factor (crit pass)",
         );
         let base_hit_node = trace.add_source_node(
             "base hit average (crit pass)",
@@ -1843,7 +1852,7 @@ fn total_dps_traced(
             trace,
             "Speed INC modifier sum (Attack/Cast/Skill)",
         );
-        let more_speed = more_factor_traced(db, cfg, speed_names, "Speed MORE factor", trace);
+        let more_speed = db.more_traced_by_name(cfg, speed_names, trace, "Speed MORE factor");
         let action_speed_mod = super::skill_use_time::action_speed_factor(db, cfg);
         let added_base_attack_time = super::skill_use_time::added_base_attack_time(db, cfg);
         let base_rate =
@@ -1853,15 +1862,15 @@ fn total_dps_traced(
             cfg,
             base_rate * (1.0 + inc_speed.value / 100.0).max(0.0) * more_speed.value.max(0.0),
         );
-        let uncapped_rate = super::skill_use_time::apply_min_attack_time_cap(
-            db,
-            cfg,
-            scaled_rate * action_speed_mod,
-        );
+        let uncapped_rate = scaled_rate * action_speed_mod;
+        let min_time_capped =
+            super::skill_use_time::apply_min_attack_time_cap(db, cfg, uncapped_rate);
+        let channel_rate = super::channel::cycle(db, cfg, min_time_capped)
+            .map_or(min_time_capped, |cycle| 1.0 / cycle.cycle_time);
         let action_rate = round(apply_server_tick_cap(
             db,
             cfg,
-            apply_cooldown_cap(db, cfg, uncapped_rate),
+            apply_cooldown_cap(db, cfg, channel_rate),
         ));
         let node = trace.add_node("action rate", action_rate, TraceOperation::Multiply);
         trace.add_edge(base_rate_node, node);
@@ -1877,7 +1886,7 @@ fn total_dps_traced(
             );
             trace.add_edge(added.node_id, node);
         }
-        if uncapped_rate < scaled_rate * action_speed_mod {
+        if min_time_capped < uncapped_rate {
             let min_time = db.sum_traced_by_name(
                 ModType::Base,
                 cfg,
@@ -1935,7 +1944,7 @@ fn total_dps_traced(
             let duration = ["Duration"];
             let inc =
                 db.sum_traced_by_name(ModType::Inc, cfg, &duration, trace, "Periodic duration INC");
-            let more = more_factor_traced(db, cfg, &duration, "Periodic duration MORE", trace);
+            let more = db.more_traced_by_name(cfg, &duration, trace, "Periodic duration MORE");
             trace.add_edge(inc.node_id, node);
             trace.add_edge(more.node_id, node);
             (rate, node)
@@ -2585,50 +2594,6 @@ fn armour_reduction_pct_signed(armour: f64, raw_hit: f64, armour_ratio: f64) -> 
     let magnitude = armour.abs();
     let pct = magnitude / (magnitude + raw_hit * armour_ratio) * 100.0;
     if armour < 0.0 { -pct } else { pct }
-}
-
-/// Records a MORE aggregation (`Π(1 + v/100)`) as a single trace node fed by one
-/// source node per contributing modifier, mirroring [`ModDb::more`].
-pub(crate) fn more_factor_traced(
-    db: &ModDb,
-    cfg: &CalcConfig,
-    names: &[impl Borrow<str>],
-    label: impl Into<String>,
-    trace: &mut TraceGraph,
-) -> TracedValue {
-    let contributions = db.contributions_by_name(ModType::More, cfg, names);
-    let factor = contributions.iter().fold(1.0, |product, contribution| {
-        product * (1.0 + contribution.value / 100.0)
-    });
-    let factor_node = trace.add_node(label, factor, TraceOperation::MoreProduct);
-
-    for contribution in contributions {
-        let source = contribution
-            .origin
-            .as_ref()
-            .map(|origin| origin.source_id.clone())
-            .unwrap_or_else(|| {
-                SourceId::new(
-                    SourceKind::Derived,
-                    format!(
-                        "{}.{}",
-                        contribution.name,
-                        contribution.mod_type.as_trace_label()
-                    ),
-                )
-            });
-        let input_label = contribution
-            .raw_text
-            .clone()
-            .unwrap_or_else(|| format!("{} MORE {}", contribution.name, contribution.value));
-        let input_node = trace.add_source_node(input_label, contribution.value, source);
-        trace.add_edge(input_node, factor_node);
-    }
-
-    TracedValue {
-        value: factor,
-        node_id: factor_node,
-    }
 }
 
 fn rate_with_added_base_attack_time(base_rate: f64, added_time: f64) -> f64 {

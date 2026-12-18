@@ -1252,16 +1252,13 @@ fn summoned_minions<'a>(
             .iter()
             .any(|kind| kind == "CreatesPackCompanion")
     });
-    match chosen {
-        Some(id)
-            if (picks_a_monster(data, skill_id) || (own.is_empty() && !creates_pack))
-                && data.minion_def(id).is_some() =>
-        {
-            let def = data.minion_def(id).expect("checked");
-            vec![&def.id]
-        }
-        _ => own.iter().collect(),
+    if let Some(id) = chosen
+        && (picks_a_monster(data, skill_id) || (own.is_empty() && !creates_pack))
+        && let Some(def) = data.minion_def(id)
+    {
+        return vec![&def.id];
     }
+    own.iter().collect()
 }
 
 /// How much one Umbral Soul of the minions of the skill `skill_id` grants,

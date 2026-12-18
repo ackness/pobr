@@ -10,8 +10,6 @@
 //! - [`apply_range`]: resolves range-bearing modifiers like `+(40-50) to
 //!   maximum Life` to a single-value string via `range` (0..1) before
 //!   feeding them to the parser (mirrors PoB2 `ItemTools.lua::applyRange`).
-//! - [`mod_cache`]: a `text -> Vec<Modifier>` parse cache (zero repeated
-//!   parsing on hot paths).
 //!
 //! Division of labor with [`rules`](crate::rules): this layer handles
 //! **free text**, while `rules` handles **curated rule data** (JSON rule
@@ -19,5 +17,4 @@
 //! shapes.
 
 pub mod apply_range;
-pub mod mod_cache;
 pub mod mod_parser;

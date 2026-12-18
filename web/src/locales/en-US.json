@@ -866,6 +866,7 @@
     "lib.search": "Search items…",
     "lib.filterSlot": "Current slot only",
     "lib.noMatch": "No matching items",
+    "lib.showMore": "Show {count} more",
     "sets.title": "Skill templates (all builds)",
     "sets.save": "Save as skill template",
     "sets.namePlaceholder": "Skill template name…",

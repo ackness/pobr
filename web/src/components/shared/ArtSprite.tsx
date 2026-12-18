@@ -65,17 +65,20 @@ export function ArtSprite({
   const patternId = useId();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [visible, setVisible] = useState(!lazy || typeof IntersectionObserver === 'undefined');
+  const sheet = manifest && frame && Object.hasOwn(manifest.sheets, frame.sheet)
+    ? manifest.sheets[frame.sheet]
+    : undefined;
+  const hasSprite = Boolean(sheet);
 
   useEffect(() => {
-    if (!lazy || visible) return;
+    if (!lazy || visible || !hasSprite) return;
     const el = svgRef.current;
     if (!el) return;
     return observeLazy(el, () => setVisible(true));
-  }, [lazy, visible]);
+  }, [lazy, visible, hasSprite]);
 
-  if (!manifest || !frame) return null;
-  const sheet = manifest.sheets[frame.sheet];
-  if (!sheet) return null;
+  if (!manifest || !frame || !sheet) return null;
+  const showImage = !lazy || visible;
   const classes = [fill ? 'size-full' : '', className ?? ''].filter(Boolean).join(' ') || undefined;
   return (
     <svg
@@ -90,7 +93,7 @@ export function ArtSprite({
       aria-label={alt || undefined}
       focusable="false"
     >
-      {visible && (
+      {showImage && (
         <>
           <defs>
             <pattern

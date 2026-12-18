@@ -1,6 +1,4 @@
-use pobr_calc::{
-    CalcConfig, ModDb, ModList, ModTag, ModValue, Modifier, TraceGraph, TraceOperation,
-};
+use pobr_calc::{CalcConfig, ModDb, ModTag, ModValue, Modifier, TraceGraph, TraceOperation};
 use pobr_data::prelude::*;
 
 #[test]
@@ -29,7 +27,6 @@ fn public_queries_infer_untyped_empty_names() {
         db.more_traced(&cfg, &[], &mut trace, "empty product").value,
         1.0
     );
-    assert_eq!(ModList::new().sum(ModType::Base, &cfg, &[]), 0.0);
 }
 
 #[test]
@@ -144,24 +141,6 @@ fn flag_override_and_list_queries_return_matching_mods() {
     assert_eq!(
         db.list(&cfg, "GrantedSkill"),
         vec!["Level 20 Fireball".to_string()]
-    );
-}
-
-#[test]
-fn mod_list_sums_local_and_parent_modifiers() {
-    let mut parent = ModList::new();
-    parent.add_mod(Modifier::number("MaximumLife", ModType::Base, 100.0));
-
-    let mut child = ModList::with_parent(parent);
-    child.add_mod(Modifier::number("MaximumLife", ModType::Base, 25.0));
-
-    assert_eq!(
-        child.sum(
-            ModType::Base,
-            &CalcConfig::new(),
-            &[ModName::from("MaximumLife")]
-        ),
-        125.0
     );
 }
 

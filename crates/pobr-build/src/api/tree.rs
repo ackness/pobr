@@ -159,7 +159,11 @@ where
             roots: g.roots.clone(),
         })
         .collect();
-    tree.points_max = build.character.level.saturating_sub(1) + req.quest_points;
+    tree.points_max = build
+        .character
+        .level
+        .saturating_sub(1)
+        .saturating_add(req.quest_points);
     tree.weapon_points_base = req.quest_points;
     let current_points = tree.current_points(&allocation);
     let response = match tree.edit(&allocation, req.node, req.mode, req.action) {

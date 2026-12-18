@@ -3,7 +3,7 @@
 //! A single implementation serves both the panel (`calculate_minimal_vs_enemy`)
 //! and attribution (`total_dps_traced`) call sites, eliminating logic drift
 //! (gap: crit-resolve-refactor). The attribution path reuses `sum_traced` /
-//! `more_factor_traced` to write BASE/INC/MORE/enemy contributions into
+//! `more_traced_by_name` to write BASE/INC/MORE/enemy contributions into
 //! [`TraceGraph`] (gap: crit-traced-inc-more-untraced).
 //!
 //! Calculation order (must not be reordered; a literal mirror of
@@ -30,7 +30,6 @@ use pobr_data::prelude::*;
 use crate::{CalcConfig, ModDb, TraceGraph, TraceNodeId, TraceOperation};
 
 use super::formula::{FormulaBuilder, FormulaOp, StatFormula};
-use super::offence::more_factor_traced;
 use super::round;
 
 /// Default crit chance cap (percentage points). PoB2's `CritChanceCap` defaults to 100, overridable.
@@ -809,13 +808,8 @@ fn record_trace(
         "CriticalStrikeChance INC sum",
     );
     trace.add_edge(chance_inc.node_id, crit_node);
-    let chance_more = more_factor_traced(
-        player,
-        cfg,
-        &crit_chance_names,
-        "CritChance MORE factor",
-        trace,
-    );
+    let chance_more =
+        player.more_traced_by_name(cfg, &crit_chance_names, trace, "CritChance MORE factor");
     trace.add_edge(chance_more.node_id, crit_node);
 
     // CritMultiplier BASE / INC / MORE.
@@ -835,12 +829,11 @@ fn record_trace(
         "CriticalStrikeMultiplier INC sum",
     );
     trace.add_edge(mult_inc.node_id, crit_node);
-    let mult_more = more_factor_traced(
-        player,
+    let mult_more = player.more_traced_by_name(
         cfg,
         &crit_multiplier_names,
-        "CritMultiplier MORE factor",
         trace,
+        "CritMultiplier MORE factor",
     );
     trace.add_edge(mult_more.node_id, crit_node);
 

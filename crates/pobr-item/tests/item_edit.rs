@@ -170,6 +170,45 @@ fn header_normalization_resolves_localized_base_names() {
 }
 
 #[test]
+fn header_normalization_tie_breaks_colliding_localized_base_names_deterministically() {
+    let mut base_a = armour_base("Alpha Mail");
+    base_a.id = "Metadata/Items/Armours/AlphaMail".into();
+    let mut base_b = armour_base("Beta Mail");
+    base_b.id = "Metadata/Items/Armours/BetaMail".into();
+    let translations = [BTreeMap::from([
+        (base_a.id.clone(), "铁甲".to_string()),
+        (base_b.id.clone(), "铁甲".to_string()),
+    ])];
+
+    for order in [
+        vec![("Alpha Mail", &base_a), ("Beta Mail", &base_b)],
+        vec![("Beta Mail", &base_b), ("Alpha Mail", &base_a)],
+    ] {
+        let bases: HashMap<String, BaseItemDef> = order
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect();
+        // Exact localized alias collision always picks lexicographically smallest (name, id).
+        let exact = normalize_item_header(
+            "Rarity: RARE\n恐皮护甲\n铁甲\n--------\n",
+            &bases,
+            &translations,
+        )
+        .unwrap();
+        assert!(exact.contains("\nAlpha Mail\n"), "{exact}");
+
+        // Affixed localized alias collision with equal length also tie-breaks deterministically.
+        let affixed = normalize_item_header(
+            "Rarity: MAGIC\n卓越的铁甲\n--------\n",
+            &bases,
+            &translations,
+        )
+        .unwrap();
+        assert!(affixed.contains("\nAlpha Mail\n"), "{affixed}");
+    }
+}
+
+#[test]
 fn slot_types_classify_armour_and_casters() {
     let armour = armour_base("Iron Mail");
     assert_eq!(

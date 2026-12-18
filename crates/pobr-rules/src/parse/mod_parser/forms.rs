@@ -229,8 +229,9 @@ pub fn eval_form(
             result.remaining = rest_final;
             if let Some((name, ty, value)) = payload.mod_def {
                 // The hexproof special case: an embedded mod (name/type/value).
+                let mod_type = ty.parse().map_err(|_| FormReject::Nil)?;
                 result.names.push(name);
-                result.types.push(ty.parse().unwrap_or(ModType::Base));
+                result.types.push(mod_type);
                 result.values.push(value);
             } else if let Some(cond) = payload.condition {
                 // A `Condition:X` FLAG mod (value=true -> 1.0).

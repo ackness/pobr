@@ -814,3 +814,97 @@ it('localizes structured backend boot errors using the session language', async 
   cleanups.forEach(cleanup => cleanup?.());
 });
 
+it('drops stale concurrent importCode and switchLoadout completions without overwriting newer build state', async () => {
+  harness.calculate.mockResolvedValue(initial);
+  const saved = defaultStarterSession('Witch');
+  saved.state.pobCode = 'base-code';
+  harness.decode.mockResolvedValueOnce({
+    character: { class_name: 'Witch', level: 50, ascendancy_name: '' },
+    tree: { allocated_nodes: [], attribute_choices: {} },
+    socket_groups: [], notes: 'Base notes', config_inputs: {},
+    items: { equipped: [] },
+  } as unknown as BuildJson);
+  const { cleanups } = await bootStoredSession(saved);
+
+  // Concurrent importCode: first reaches decodeBuild, second starts and finishes first -> first is ignored.
+  const firstImport = deferred<BuildJson>();
+  const secondImport = deferred<BuildJson>();
+  harness.decode
+    .mockReturnValueOnce(firstImport.promise)
+    .mockReturnValueOnce(secondImport.promise);
+  const decodeCallsBefore = harness.decode.mock.calls.length;
+  const p1 = renderSession().importCode('code-first');
+  await vi.waitFor(() => expect(harness.decode).toHaveBeenCalledTimes(decodeCallsBefore + 1));
+  const p2 = renderSession().importCode('code-second');
+  await vi.waitFor(() => expect(harness.decode).toHaveBeenCalledTimes(decodeCallsBefore + 2));
+  secondImport.resolve({
+    character: { class_name: 'Ranger', level: 92, ascendancy_name: '' },
+    tree: { allocated_nodes: [10], attribute_choices: {} },
+    socket_groups: [], notes: 'Second import', config_inputs: {},
+    items: { equipped: [{ slot: 'ring1', text: 'Second Ring' }] },
+  } as unknown as BuildJson);
+  expect(await p2).toBe(true);
+  firstImport.resolve({
+    character: { class_name: 'Warrior', level: 12, ascendancy_name: '' },
+    tree: { allocated_nodes: [99], attribute_choices: {} },
+    socket_groups: [], notes: 'Stale first import', config_inputs: {},
+    items: { equipped: [{ slot: 'ring1', text: 'Stale Ring' }] },
+  } as unknown as BuildJson);
+  expect(await p1).toBe(false);
+  expect(renderSession().character?.class_name).toBe('Ranger');
+  expect(renderSession().notes).toBe('Second import');
+  expect(renderSession().library.items.map(item => item.text)).toEqual(['Second Ring']);
+
+  // Stale import rejection after a newer edit must not clobber operationError.
+  const thirdImport = deferred<BuildJson>();
+  harness.decode.mockReturnValueOnce(thirdImport.promise);
+  const p3 = renderSession().importCode('code-third');
+  await vi.waitFor(() => expect(harness.decode).toHaveBeenCalledTimes(decodeCallsBefore + 3));
+  renderSession().setCharacter({ level: 95 });
+  thirdImport.reject(new Error('stale decode failure'));
+  expect(await p3).toBe(false);
+  expect(renderSession().character?.level).toBe(95);
+  expect(renderSession().operationError).toBeNull();
+
+  // Concurrent switchLoadout: out-of-order completion and stale error are ignored.
+  const firstSwitch = deferred<BuildJson & { code: string }>();
+  const secondSwitch = deferred<BuildJson & { code: string }>();
+  harness.switchLoadout
+    .mockReturnValueOnce(firstSwitch.promise)
+    .mockReturnValueOnce(secondSwitch.promise);
+  const s1 = renderSession().switchLoadout({ tree: 1 });
+  await vi.waitFor(() => expect(harness.switchLoadout).toHaveBeenCalledTimes(1));
+  const s2 = renderSession().switchLoadout({ tree: 2 });
+  await vi.waitFor(() => expect(harness.switchLoadout).toHaveBeenCalledTimes(2));
+  secondSwitch.resolve({
+    code: 'loadout-2',
+    character: { class_name: 'Ranger', level: 98, ascendancy_name: '' },
+    tree: { allocated_nodes: [20], attribute_choices: {} },
+    socket_groups: [], notes: 'Loadout 2', config_inputs: {},
+    items: { equipped: [] },
+  } as unknown as BuildJson & { code: string });
+  await s2;
+  firstSwitch.resolve({
+    code: 'loadout-1',
+    character: { class_name: 'Ranger', level: 30, ascendancy_name: '' },
+    tree: { allocated_nodes: [1], attribute_choices: {} },
+    socket_groups: [], notes: 'Stale loadout 1', config_inputs: {},
+    items: { equipped: [] },
+  } as unknown as BuildJson & { code: string });
+  await s1;
+  expect(renderSession().character?.level).toBe(98);
+  expect(renderSession().notes).toBe('Loadout 2');
+
+  const thirdSwitch = deferred<BuildJson & { code: string }>();
+  harness.switchLoadout.mockReturnValueOnce(thirdSwitch.promise);
+  const s3 = renderSession().switchLoadout({ tree: 3 });
+  await vi.waitFor(() => expect(harness.switchLoadout).toHaveBeenCalledTimes(3));
+  renderSession().setCharacter({ level: 99 });
+  thirdSwitch.reject(new Error('stale switch error'));
+  await s3;
+  expect(renderSession().character?.level).toBe(99);
+  expect(renderSession().operationError).toBeNull();
+
+  cleanups.forEach(cleanup => cleanup?.());
+});
+

@@ -1727,7 +1727,7 @@ pub fn decode_wegame_share<E>(
             .as_ref()
             .and_then(|slots| slots.passive_id_for_wegame_socket(socket))
             .unwrap_or(socket);
-        let Some(node) = data.passive_nodes.values().find(|n| n.id == node_id) else {
+        let Some(node) = passive_node_by_id(&data.passive_nodes, node_id) else {
             warnings.insert(DecodedImportWarning::with_target(
                 ImportWarningKind::UnknownJewelSocket,
                 socket.to_owned(),
@@ -2011,6 +2011,16 @@ pub fn decode_wegame_share<E>(
     })
 }
 
+fn passive_node_by_id<'a>(
+    nodes: &'a std::collections::HashMap<u32, pobr_data::catalog::PassiveNodeDef>,
+    node_id: &str,
+) -> Option<&'a pobr_data::catalog::PassiveNodeDef> {
+    nodes
+        .values()
+        .filter(|n| n.id == node_id)
+        .min_by_key(|n| n.skill)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2179,5 +2189,22 @@ mod tests {
                 && w.target.as_deref() == Some("Gloves Jewel Socket 1")
                 && w.message.contains("duplicate")
         }));
+    }
+
+    #[test]
+    fn passive_node_by_id_picks_lowest_skill_deterministically() {
+        let mut nodes = std::collections::HashMap::new();
+        for skill in [700u32, 110, 420] {
+            let def: pobr_data::catalog::PassiveNodeDef = serde_json::from_value(json!({
+                "skill": skill,
+                "id": "jewel_socket_shared",
+                "kind": "jewel_socket",
+            }))
+            .unwrap();
+            nodes.insert(skill, def);
+        }
+        let picked = passive_node_by_id(&nodes, "jewel_socket_shared").expect("node");
+        assert_eq!(picked.skill, 110);
+        assert!(passive_node_by_id(&nodes, "missing").is_none());
     }
 }

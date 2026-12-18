@@ -1,5 +1,7 @@
-//! `pobr-parity snapshot <report|record>`: L2 native PoBR output snapshot
-//! diffing and recording, replacing `cargo test ... output_snapshot::snapshot_update --ignored`.
+//! L2 native PoBR output snapshot capture, diffing, verification, and recording.
+//!
+//! Single authoritative implementation shared by `pobr-parity snapshot <report|record>`
+//! and the L2 `output_snapshot` integration test suite.
 //!
 //! Keeps full compatibility with the historical environment variables:
 //! `POBR_OUTPUT_SNAPSHOT`, `POBR_SNAPSHOT_LOCK`, `POBR_SNAPSHOT_REPORT`,
@@ -216,7 +218,8 @@ fn number(value: f64) -> String {
     }
 }
 
-fn verify_loaded_identity(game: &GameData, expected: &str) -> Result<(), String> {
+/// Verifies that the loaded `GameData` package matches the expected lock identity.
+pub fn verify_loaded_identity(game: &GameData, expected: &str) -> Result<(), String> {
     let actual = game
         .identity()
         .map_err(|e| format!("loaded data identity: {e}"))?
@@ -766,14 +769,10 @@ fn table(changes: &[Change]) -> String {
     text
 }
 
-/// Runs `snapshot report` or `snapshot record`, honoring both explicit CLI
-/// options and the historical `POBR_SNAPSHOT_*` / `POBR_OUTPUT_SNAPSHOT` /
-/// `POBR_MIGRATION_SNAPSHOT` environment variables.
-pub fn run_snapshot(
-    mode: SnapshotMode,
+fn resolve_snapshot_paths(
+    repo: &Path,
     options: &SnapshotOptions,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let repo = repo_root();
+) -> (PathBuf, PathBuf, Option<PathBuf>) {
     let snapshot_path = options
         .snapshot_path
         .clone()
@@ -784,14 +783,89 @@ pub fn run_snapshot(
         .clone()
         .or_else(|| env_path("POBR_SNAPSHOT_LOCK"))
         .unwrap_or_else(|| repo.join("pipeline/data.lock.json"));
-    let report_path = options
-        .report_path
-        .clone()
-        .or_else(|| env_path("POBR_SNAPSHOT_REPORT"));
     let baseline_data = options
         .baseline_data_dir
         .clone()
         .or_else(|| env_path("POBR_SNAPSHOT_BASELINE_DATA"));
+    (snapshot_path, lock_path, baseline_data)
+}
+
+fn format_unchanged_error(
+    expected: &Snapshot,
+    actual: &Snapshot,
+    changed: &[Change],
+    root_causes: Option<&RootCauseSummary>,
+) -> String {
+    let grouped = root_causes.map(format_root_causes).unwrap_or_default();
+    format!(
+        "L2 lock: {} → {}\n{}{grouped}\nReview intentional changes, then run `mise run snapshot:record`.",
+        expected.runtime_identity,
+        actual.runtime_identity,
+        table(changed),
+    )
+}
+
+/// The stored runtime identity records provenance, not output equality.
+/// `capture_with_refs` still proves the loaded data matches the active lock before calculating.
+#[cfg(test)]
+fn require_unchanged(
+    expected: &Snapshot,
+    actual: &Snapshot,
+    root_causes: Option<&RootCauseSummary>,
+) -> Result<(), String> {
+    let changed = changes(expected, actual)?;
+    if changed.is_empty() {
+        return Ok(());
+    }
+    Err(format_unchanged_error(
+        expected,
+        actual,
+        &changed,
+        root_causes,
+    ))
+}
+
+/// Verifies the active corpus against the committed L2 output snapshot.
+///
+/// Honors both explicit `SnapshotOptions` and the historical
+/// `POBR_OUTPUT_SNAPSHOT`, `POBR_SNAPSHOT_LOCK`, and
+/// `POBR_SNAPSHOT_BASELINE_DATA` environment variables.
+pub fn verify_output_snapshot(options: &SnapshotOptions) -> Result<(), String> {
+    let repo = repo_root();
+    let (snapshot_path, lock_path, baseline_data) = resolve_snapshot_paths(&repo, options);
+    let expected = read_snapshot(&snapshot_path)?;
+    let data_dir = pobr_gamedata::current_data_dir();
+    let identity = lock_identity(&lock_path, &data_dir, &repo)?;
+    let (actual, build_refs) = capture_with_refs(&repo, identity)?;
+    let changed = changes(&expected, &actual)?;
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let facts = baseline_data
+        .map(|old| diff_fact_domains(&old, &data_dir))
+        .unwrap_or_default();
+    let summary = group_root_causes(&changed, &build_refs, &facts);
+    Err(format_unchanged_error(
+        &expected,
+        &actual,
+        &changed,
+        Some(&summary),
+    ))
+}
+
+/// Runs `snapshot report` or `snapshot record`, honoring both explicit CLI
+/// options and the historical `POBR_SNAPSHOT_*` / `POBR_OUTPUT_SNAPSHOT` /
+/// `POBR_MIGRATION_SNAPSHOT` environment variables.
+pub fn run_snapshot(
+    mode: SnapshotMode,
+    options: &SnapshotOptions,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let repo = repo_root();
+    let (snapshot_path, lock_path, baseline_data) = resolve_snapshot_paths(&repo, options);
+    let report_path = options
+        .report_path
+        .clone()
+        .or_else(|| env_path("POBR_SNAPSHOT_REPORT"));
     let migration_snapshot = options
         .migration_snapshot_path
         .clone()
@@ -944,11 +1018,290 @@ mod tests {
         );
         // Stale rules fail closed.
         write("rules/common/special_mods.json", "{\"changed\":true}\n");
+        let err = lock_identity(&lock_path, &data_dir, &dir).unwrap_err();
         assert!(
-            lock_identity(&lock_path, &data_dir, &dir)
-                .unwrap_err()
-                .contains("stale relative to rules/ or pobr-pack")
+            err.contains("stale relative to rules/ or pobr-pack"),
+            "{err}"
         );
+        write("rules/common/special_mods.json", "{}\n");
+
+        // Mutating the lock invalidates the receipt.
+        write("pipeline/data.lock.json", &format!("{lock_body}\n"));
+        let err = lock_identity(&lock_path, &data_dir, &dir).unwrap_err();
+        assert!(
+            err.contains("stale relative to pipeline/data.lock.json"),
+            "{err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_snapshot_export_preserves_existing_files_and_requires_report_mode() {
+        let directory = std::env::temp_dir().join(format!(
+            "pobr-migration-snapshot-export-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir(&directory).expect("fresh test directory");
+        let candidate = directory.join("candidate.json");
+        let snapshot = Snapshot {
+            schema: SCHEMA.into(),
+            runtime_identity: "new-lock".into(),
+            engine_version: "test".into(),
+            builds: BTreeMap::from([(
+                "build".into(),
+                BTreeMap::from([("Life".into(), number(123.0))]),
+            )]),
+        };
+        assert_eq!(
+            write_migration_snapshot(SnapshotMode::Record, &candidate, &snapshot)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(!candidate.exists());
+        write_migration_snapshot(SnapshotMode::Report, &candidate, &snapshot).unwrap();
+        let bytes = std::fs::read(&candidate).unwrap();
+        let actual = read_snapshot(&candidate).unwrap();
+        assert_eq!(actual.runtime_identity, snapshot.runtime_identity);
+        assert_eq!(actual.engine_version, snapshot.engine_version);
+        assert_eq!(actual.builds, snapshot.builds);
+        let mut changed = snapshot;
+        changed.runtime_identity = "different-lock".into();
+        assert_eq!(
+            write_migration_snapshot(SnapshotMode::Report, &candidate, &changed)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(std::fs::read(&candidate).unwrap(), bytes);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn comparison_reports_changed_added_and_removed_stats_across_locks() {
+        let before = Snapshot {
+            schema: SCHEMA.into(),
+            runtime_identity: "old".into(),
+            engine_version: "test".into(),
+            builds: BTreeMap::from([(
+                "build".into(),
+                BTreeMap::from([
+                    ("Life".into(), number(100.0)),
+                    ("Mana".into(), number(50.0)),
+                ]),
+            )]),
+        };
+        let mut after = before.clone();
+        after
+            .builds
+            .get_mut("build")
+            .unwrap()
+            .insert("Life".into(), number(101.0));
+        after.builds.get_mut("build").unwrap().remove("Mana");
+        after
+            .builds
+            .insert("new".into(), BTreeMap::from([("Life".into(), number(1.0))]));
+        let changed = changes(&before, &after).unwrap();
+        assert_eq!(changed.len(), 3);
+        assert!(table(&changed).contains("| build | Life | 100.000000 → 101.000000 | |"));
+        assert!(table(&changed).contains("50.000000 → (absent)"));
+        assert!(table(&changed).contains("(absent) → 1.000000"));
+        assert!(
+            require_unchanged(&before, &after, None)
+                .unwrap_err()
+                .contains("3 stats")
+        );
+
+        let mut same_outputs = before.clone();
+        same_outputs.runtime_identity = "new".into();
+        assert!(require_unchanged(&before, &same_outputs, None).is_ok());
+        assert_eq!(number(-0.0000001), "0.000000");
+        assert_eq!(number(1.1234567), "1.123457");
+        assert_eq!(number(f64::INFINITY), "Infinity");
+
+        let mut invalid = before.clone();
+        invalid
+            .builds
+            .get_mut("build")
+            .unwrap()
+            .insert("Life".into(), number(f64::NAN));
+        for (old, new) in [
+            (&invalid, &before),
+            (&before, &invalid),
+            (&invalid, &invalid),
+        ] {
+            let err = changes(old, new).unwrap_err();
+            assert!(
+                err.contains("NaN is an invalid calculation result"),
+                "{err}"
+            );
+            assert!(require_unchanged(old, new, None).is_err());
+        }
+        let huge_dps = 1_000_000_000_000.0;
+        assert_ne!(number(huge_dps), number(huge_dps + 0.001));
+        assert_ne!(number(f64::INFINITY), number(f64::NEG_INFINITY));
+    }
+
+    #[test]
+    fn root_cause_grouping_links_fact_changes_and_preserves_unattributed_rows() {
+        let dir =
+            std::env::temp_dir().join(format!("pobr-l2-fact-diff-grouping-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let old_dir = dir.join("old");
+        let new_dir = dir.join("new");
+        std::fs::create_dir_all(old_dir.join("base")).unwrap();
+        std::fs::create_dir_all(new_dir.join("base")).unwrap();
+
+        std::fs::write(
+            old_dir.join("base/granted_effect_levels.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "SparkPlayer": [{"level": 20, "crit_chance": 7.0}],
+                "ArcPlayer": [{"level": 20, "crit_chance": 9.0}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            new_dir.join("base/granted_effect_levels.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "SparkPlayer": [{"level": 20, "crit_chance": 8.0}],
+                "ArcPlayer": [{"level": 20, "crit_chance": 9.0}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        std::fs::write(
+            old_dir.join("base/passive_tree.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"skill": 101, "id": "notable_alpha", "name": "Alpha", "kind": "notable", "stats": ["+10 to maximum Life"]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            new_dir.join("base/passive_tree.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"skill": 101, "id": "notable_alpha", "name": "Alpha", "kind": "notable", "stats": ["+20 to maximum Life"]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let fact_changes = diff_fact_domains(&old_dir, &new_dir);
+        assert_eq!(fact_changes.len(), 2);
+
+        let before = Snapshot {
+            schema: SCHEMA.into(),
+            runtime_identity: "old-lock".into(),
+            engine_version: "test".into(),
+            builds: BTreeMap::from([
+                (
+                    "spark-a".into(),
+                    BTreeMap::from([("TotalDPS".into(), number(100.0))]),
+                ),
+                (
+                    "spark-b".into(),
+                    BTreeMap::from([("TotalDPS".into(), number(200.0))]),
+                ),
+                (
+                    "life-c".into(),
+                    BTreeMap::from([("Life".into(), number(1000.0))]),
+                ),
+                (
+                    "mystery-d".into(),
+                    BTreeMap::from([("Armour".into(), number(500.0))]),
+                ),
+            ]),
+        };
+        let after = Snapshot {
+            schema: SCHEMA.into(),
+            runtime_identity: "new-lock".into(),
+            engine_version: "test".into(),
+            builds: BTreeMap::from([
+                (
+                    "spark-a".into(),
+                    BTreeMap::from([("TotalDPS".into(), number(110.0))]),
+                ),
+                (
+                    "spark-b".into(),
+                    BTreeMap::from([("TotalDPS".into(), number(220.0))]),
+                ),
+                (
+                    "life-c".into(),
+                    BTreeMap::from([("Life".into(), number(1010.0))]),
+                ),
+                (
+                    "mystery-d".into(),
+                    BTreeMap::from([("Armour".into(), number(520.0))]),
+                ),
+            ]),
+        };
+
+        let build_refs = BTreeMap::from([
+            (
+                "spark-a".into(),
+                BuildRefs {
+                    skill_ids: BTreeSet::from(["SparkPlayer".into()]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "spark-b".into(),
+                BuildRefs {
+                    skill_ids: BTreeSet::from(["SparkPlayer".into()]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "life-c".into(),
+                BuildRefs {
+                    passive_ids: BTreeSet::from(["notable_alpha".into()]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "mystery-d".into(),
+                BuildRefs {
+                    skill_ids: BTreeSet::from(["ArcPlayer".into()]),
+                    ..Default::default()
+                },
+            ),
+        ]);
+
+        let changed = changes(&before, &after).unwrap();
+        let summary = group_root_causes(&changed, &build_refs, &fact_changes);
+        assert_eq!(summary.groups.len(), 2);
+        assert_eq!(summary.groups[0].domain, "skill_levels");
+        assert_eq!(summary.groups[0].stable_id, "SparkPlayer");
+        assert_eq!(summary.groups[0].changed_fields, vec!["crit_chance"]);
+        assert_eq!(summary.groups[0].builds, vec!["spark-a", "spark-b"]);
+        assert_eq!(summary.groups[1].domain, "passive_tree");
+        assert_eq!(summary.groups[1].stable_id, "notable_alpha");
+        assert_eq!(summary.groups[1].changed_fields, vec!["stats"]);
+        assert_eq!(summary.groups[1].builds, vec!["life-c"]);
+        assert_eq!(summary.unattributed.len(), 1);
+        assert_eq!(summary.unattributed[0].build, "mystery-d");
+        assert_eq!(summary.unattributed[0].stat, "Armour");
+
+        let err = require_unchanged(&before, &after, Some(&summary)).unwrap_err();
+        assert!(
+            err.contains("`skill_levels` `SparkPlayer` (changed: crit_chance)"),
+            "{err}"
+        );
+        assert!(
+            err.contains("`passive_tree` `notable_alpha` (changed: stats)"),
+            "{err}"
+        );
+        assert!(err.contains("Unattributed (1 row(s)"), "{err}");
+        assert!(err.contains("mystery-d / Armour"), "{err}");
+
+        // Without fact-diff evidence, every changed row remains unattributed rather than guessed.
+        let no_facts = group_root_causes(&changed, &build_refs, &[]);
+        assert!(no_facts.groups.is_empty());
+        assert_eq!(no_facts.unattributed.len(), 4);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

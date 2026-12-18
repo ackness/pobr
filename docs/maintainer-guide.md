@@ -200,7 +200,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | 层 | 证据 | 门禁 |
 | --- | --- | --- |
 | L1 机制 | 合成输入和按游戏规则推导的断言；golden / dual-run 固定中间值与配置含义 | 默认执行；仍读游戏数据的夹具尚需逐步去版本化 |
-| L2 输出快照 | [output_snapshot.rs](../crates/pobr-build/tests/parity/output_snapshot.rs) 计算当前赛季语料的 PoBR 原生输出 | 默认 `output_snapshot_matches` 在计算前验证实际加载的 `GameData` 身份与活动锁 / v3 `generated/prepared-receipt.json`（含 `lock_sha256`、`compiler_inputs_sha256` 与 `snapshot_manifest`）一致，并按指标精确比较；所有指标 0 差异时不因 `runtime_identity` 变动而失败，有输出变化时输出差异表与（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时的）事实差异分组根因摘要 |
+| L2 输出快照 | [output_snapshot.rs](../tools/pobr-parity/tests/output_snapshot.rs)（实现见 [snapshot.rs](../tools/pobr-parity/src/snapshot.rs)）计算当前赛季语料的 PoBR 原生输出 | 默认 `output_snapshot_matches` 在计算前验证实际加载的 `GameData` 身份与活动锁 / v3 `generated/prepared-receipt.json`（含 `lock_sha256`、`compiler_inputs_sha256` 与 `snapshot_manifest`）一致，并按指标精确比较；所有指标 0 差异时不因 `runtime_identity` 变动而失败，有输出变化时输出差异表与（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时的）事实差异分组根因摘要 |
 | L3 外部对照 | `reference_agreement_does_not_regress` 比较当前构筑码内的导出值，`triage` 用 PoB2 辅助定位 | 维持构筑数、可比较行数和吻合数下限。PoB2 仅供调查 |
 | L4 线上反馈 | 未计入的词缀和机制、数据版本、玩家报告 | 提供修复线索，不作数值门禁 |
 

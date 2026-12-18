@@ -151,3 +151,18 @@ it.each(['grouped', 'compact', 'game'] as const)('%s shows known crafting and lo
   expect(html).toContain('data-mod-tag="future_mod_tag">Future mod tag');
   expect(html.match(/data-modifier-source=/g)).toHaveLength(2);
 });
+
+it('renders desecrated row gradient in game mode without requiring an art manifest', () => {
+  const desecrated: ItemLineJson[] = [lines[0], lines[1],
+    { kind: 'explicit', text: '+50 to maximum Life', modifier_sources: ['desecrated'] },
+  ];
+  const gameHtml = renderToStaticMarkup(<UiProvider lang="en-US" displayMode="game">
+    <ItemDisplayContent text="Rarity: RARE\nItem\nBase" lang="en-US" lines={desecrated} translated={desecrated.map(line => line.text)} />
+  </UiProvider>);
+  expect(gameHtml).toContain('linear-gradient(90deg, rgba(16, 48, 28, .28)');
+
+  const groupedHtml = renderToStaticMarkup(<UiProvider lang="en-US" displayMode="grouped">
+    <ItemDisplayContent text="Rarity: RARE\nItem\nBase" lang="en-US" lines={desecrated} translated={desecrated.map(line => line.text)} />
+  </UiProvider>);
+  expect(groupedHtml).not.toContain('linear-gradient(90deg, rgba(16, 48, 28, .28)');
+});

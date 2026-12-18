@@ -299,8 +299,8 @@ pub fn skill_edits_update_groups_main_selection_and_full_dps_atomically() {
 
     // Wholesale skill replacement with a main-group selection.
     let groups = json!([
-        {"enabled": true, "gems": [ice_shot]},
-        {"enabled": true, "include_in_full_dps": true, "gems": [fireball]},
+        {"enabled": true, "gems": [ice_shot.clone()]},
+        {"enabled": true, "include_in_full_dps": true, "gems": [fireball.clone()]},
     ]);
     let input = json!({"op":"skills", "socket_groups": groups, "main_socket_group": 1});
     let before = ITEM_PARSE_CALLS.get();
@@ -309,7 +309,47 @@ pub fn skill_edits_update_groups_main_selection_and_full_dps_atomically() {
     assert_eq!(ITEM_PARSE_CALLS.get() - before, 0);
     request["socket_groups"] = groups;
     request["main_socket_group"] = json!(1);
+    let enabled_resp = parsed(&response);
+    assert_eq!(enabled_resp, full(&request));
+    assert!(
+        enabled_resp["full_dps"]["dps"].as_f64().unwrap() > 0.0,
+        "enabled group must contribute to full_dps: {enabled_resp}"
+    );
+
+    // Toggling `enabled` in `apply_patch` while `full_dps: true` must immediately
+    // update `full_dps` during Phase 2 instead of zipping stale `request.socket_groups`.
+    let disabled_groups = json!([
+        {"enabled": true, "gems": [ice_shot.clone()]},
+        {"enabled": false, "include_in_full_dps": true, "gems": [fireball.clone()]},
+    ]);
+    let input = json!({"op":"skills", "socket_groups": disabled_groups});
+    let (next, response) = patch(revision, &input.to_string()).unwrap();
+    revision = next;
+    request["socket_groups"] = disabled_groups;
+    let disabled_resp = parsed(&response);
+    assert_eq!(disabled_resp, full(&request));
+    assert_eq!(
+        disabled_resp["full_dps"]["dps"].as_f64().unwrap(),
+        0.0,
+        "disabling the only Full DPS group must drop full_dps immediately"
+    );
+
+    // Re-enabling restores Full DPS immediately too.
+    let reenabled_groups = json!([
+        {"enabled": true, "gems": [ice_shot]},
+        {"enabled": true, "include_in_full_dps": true, "gems": [fireball]},
+    ]);
+    let input = json!({"op":"skills", "socket_groups": reenabled_groups});
+    let (next, response) = patch(revision, &input.to_string()).unwrap();
+    revision = next;
+    request["socket_groups"] = reenabled_groups;
     assert_eq!(parsed(&response), full(&request));
+
+    // Overflowing `main_socket_group` returns `bad_request` without mutating session state.
+    let overflow_input = json!({"op":"skills", "main_socket_group": usize::MAX});
+    let err = apply_build_patch_json(revision, &overflow_input.to_string()).unwrap_err();
+    let err_json: Value = serde_json::from_str(&err).unwrap();
+    assert_eq!(err_json["code"], "bad_request");
 
     // Null restores the imported build's selection (mainSocketGroup="2").
     let input = json!({"op":"skills", "main_socket_group": null});
@@ -735,5 +775,41 @@ pub fn weapon_swap_compound_issues_retention_and_flask_pruning_stay_consistent()
     assert!(
         patch(revision, &revive_charm.to_string()).is_err(),
         "omitted Charm 1 must be pruned from edit.flasks"
+    );
+
+    // 5. Full DPS parity on active-only weapon swap: omitting `alternate_items`
+    // keeps the positional alternate weapon in `inactive_weapons[First]` so a
+    // Set-1-bound Full DPS skill matches one-shot `calculate_build_json`.
+    let mega_wand =
+        "Rarity: RARE\nMega Wand\nWithered Wand\nImplicits: 0\n500% increased Spell Damage";
+    let mut full_dps_req = json!({
+        "character": {"level": 70, "class_name": "Witch"},
+        "full_dps": true,
+        "items": [{"slot": "weapon1", "text": plain_wand}],
+        "weapon_swap": {
+            "active": 1,
+            "alternate_items": [{"slot": "weapon1", "text": mega_wand}],
+            "exclusive_nodes": [[], []]
+        },
+        "socket_groups": [{
+            "enabled": true,
+            "include_in_full_dps": true,
+            "weapon_set": 1,
+            "gems": [{"enabled": true, "skill_id": "FireballPlayer", "level": 20, "quality": 0}]
+        }],
+        "breakdowns": []
+    });
+    let (fd_rev, fd_initial) = start(&full_dps_req.to_string()).unwrap();
+    let fd_initial = parsed(&fd_initial);
+    assert_eq!(fd_initial, full(&full_dps_req));
+    let (_, fd_swapped) =
+        patch(fd_rev, &json!({"op": "equipment", "active": 2}).to_string()).unwrap();
+    full_dps_req["weapon_swap"]["active"] = json!(2);
+    let fd_swapped = parsed(&fd_swapped);
+    assert_eq!(fd_swapped, full(&full_dps_req));
+    assert!(
+        fd_swapped["full_dps"]["dps"].as_f64().unwrap()
+            > fd_initial["full_dps"]["dps"].as_f64().unwrap() * 2.0,
+        "Set-1 Full DPS skill must see re-keyed alternate_items (Mega Wand) in inactive_weapons[First]"
     );
 }

@@ -5,7 +5,7 @@
  * (pure fixture tests or minimal builds), all resolvers gracefully return `null`.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import type { PassiveNode } from '../api/types';
 import { itemLines, rarityOf } from '../hooks/useLocalizedLines';
 
@@ -58,13 +58,19 @@ export interface ArtManifest {
 }
 
 const MANIFEST_URL = '/data/art/manifest.json';
+/** Retry cooldown after a sheet image fails to load, preventing rAF redraw storms while allowing later recovery. */
+export const SHEET_RETRY_COOLDOWN_MS = 5_000;
 
 let cachedManifest: ArtManifest | null = null;
-let loadStarted = false;
+let manifestPromise: Promise<ArtManifest | null> | null = null;
 const manifestListeners = new Set<() => void>();
 
-/** Pre-sorted base item names (longest first) for matching Magic item titles like "Surgeon's Ultimate Life Flask of Staunching". */
-let sortedBaseNames: { manifest: ArtManifest; names: string[] } | null = null;
+/** Pre-sorted base item names (longest first, pre-lowercased) for matching Magic item titles like "Surgeon's Ultimate Life Flask of Staunching". */
+let sortedBaseNames: { manifest: ArtManifest; entries: { name: string; lower: string }[] } | null = null;
+
+function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
 
 function notifyManifest() {
   for (const listener of manifestListeners) listener();
@@ -72,33 +78,42 @@ function notifyManifest() {
 
 export function setArtManifestForTest(manifest: ArtManifest | null) {
   cachedManifest = manifest;
-  loadStarted = true;
+  manifestPromise = null;
   sortedBaseNames = null;
+  sheetCache.clear();
+  maskedSheetCache.clear();
   notifyManifest();
+  notifySheetLoaded();
 }
 
 export function loadArtManifest(): Promise<ArtManifest | null> {
-  if (loadStarted) return Promise.resolve(cachedManifest);
-  loadStarted = true;
+  if (cachedManifest) return Promise.resolve(cachedManifest);
+  if (manifestPromise) return manifestPromise;
   if (typeof fetch !== 'function' || typeof window === 'undefined') {
     return Promise.resolve(null);
   }
-  return fetch(MANIFEST_URL, { credentials: 'same-origin' })
+  const pending = fetch(MANIFEST_URL, { credentials: 'same-origin' })
     .then(async (response) => {
       if (!response.ok) return null;
       const parsed = (await response.json()) as Partial<ArtManifest>;
       if (parsed?.schema !== 'repoe-art-manifest/v1' || !parsed.sheets) return null;
+      if (manifestPromise !== pending) return cachedManifest;
       cachedManifest = parsed as ArtManifest;
       sortedBaseNames = null;
       notifyManifest();
       return cachedManifest;
     })
-    .catch(() => null);
+    .catch(() => null)
+    .finally(() => {
+      if (manifestPromise === pending) manifestPromise = null;
+    });
+  manifestPromise = pending;
+  return pending;
 }
 
 function subscribeManifest(listener: () => void): () => void {
   manifestListeners.add(listener);
-  if (!loadStarted) void loadArtManifest();
+  if (!cachedManifest && !manifestPromise) void loadArtManifest();
   return () => {
     manifestListeners.delete(listener);
   };
@@ -119,7 +134,7 @@ export function useArtManifest(): ArtManifest | null {
 interface SheetEntry {
   img: HTMLImageElement;
   loaded: boolean;
-  failed: boolean;
+  failedAt: number | null;
 }
 
 const sheetCache = new Map<string, SheetEntry>();
@@ -138,28 +153,60 @@ function notifySheetLoaded() {
 
 /**
  * Returns the loaded `HTMLImageElement` for `sheetId`, or kicks off an async load and returns `null`.
- * Subscribers registered via `subscribeArtSheets` are notified when any sheet finishes decoding.
+ * Subscribers registered via `subscribeArtSheets` are notified when any sheet finishes decoding or fails.
  */
 export function getLoadedSheetImage(manifest: ArtManifest | null, sheetId: string): HTMLImageElement | null {
   if (!manifest || typeof Image === 'undefined') return null;
-  const meta = manifest.sheets[sheetId];
+  const meta = own(manifest.sheets, sheetId);
   if (!meta) return null;
   const existing = sheetCache.get(meta.url);
-  if (existing) return existing.loaded ? existing.img : null;
+  if (existing) {
+    if (existing.loaded) return existing.img;
+    if (existing.failedAt === null || Date.now() - existing.failedAt < SHEET_RETRY_COOLDOWN_MS) {
+      return null;
+    }
+    sheetCache.delete(meta.url);
+  }
 
   const img = new Image();
   img.decoding = 'async';
-  const entry: SheetEntry = { img, loaded: false, failed: false };
+  const entry: SheetEntry = { img, loaded: false, failedAt: null };
   sheetCache.set(meta.url, entry);
   img.onload = () => {
+    img.onload = null;
+    img.onerror = null;
+    if (sheetCache.get(meta.url) !== entry) return;
     entry.loaded = true;
     notifySheetLoaded();
   };
   img.onerror = () => {
-    entry.failed = true;
+    img.onload = null;
+    img.onerror = null;
+    if (sheetCache.get(meta.url) !== entry) return;
+    entry.failedAt = Date.now();
+    notifySheetLoaded();
   };
   img.src = meta.url;
   return null;
+}
+
+/**
+ * React hook reporting whether `sheetId` has finished loading into an `HTMLImageElement`.
+ * Initiates loading when `manifest` supplies the sheet and re-renders when load state changes.
+ */
+export function useArtSheetLoaded(manifest: ArtManifest | null, sheetId: string): boolean {
+  const meta = manifest ? own(manifest.sheets, sheetId) : undefined;
+  const url = meta?.url ?? null;
+  useEffect(() => {
+    if (manifest && url) {
+      getLoadedSheetImage(manifest, sheetId);
+    }
+  }, [manifest, sheetId, url]);
+  return useSyncExternalStore(
+    subscribeArtSheets,
+    () => Boolean(url && sheetCache.get(url)?.loaded),
+    () => false,
+  );
 }
 
 /**
@@ -174,7 +221,7 @@ export function getCircularMaskedSheet(
 ): CanvasImageSource | null {
   const img = getLoadedSheetImage(manifest, sheetId);
   if (!manifest || !img) return null;
-  const meta = manifest.sheets[sheetId];
+  const meta = own(manifest.sheets, sheetId);
   if (!meta) return img;
   const cached = maskedSheetCache.get(meta.url);
   if (cached) return cached;
@@ -210,11 +257,14 @@ export function getCircularMaskedSheet(
 // Item, Unique, Rune, Jewel & Passive Tree Resolvers
 // ---------------------------------------------------------------------------
 
-function baseNamesLongestFirst(manifest: ArtManifest): string[] {
-  if (sortedBaseNames?.manifest === manifest) return sortedBaseNames.names;
-  const names = Object.keys(manifest.items_by_name).sort((a, b) => b.length - a.length);
-  sortedBaseNames = { manifest, names };
-  return names;
+function baseNamesLongestFirst(manifest: ArtManifest): { name: string; lower: string }[] {
+  if (sortedBaseNames?.manifest === manifest) return sortedBaseNames.entries;
+  const entries = Object.keys(manifest.items_by_name)
+    .filter((name) => name.length >= 3)
+    .sort((a, b) => b.length - a.length)
+    .map((name) => ({ name, lower: name.toLowerCase() }));
+  sortedBaseNames = { manifest, entries };
+  return entries;
 }
 
 function stripPoBPrefix(name: string): string {
@@ -227,25 +277,24 @@ function stripPoBPrefix(name: string): string {
 
 function resolveNameEntry(manifest: ArtManifest, entry: ItemSpriteFrame | string | undefined): ItemSpriteFrame | null {
   if (!entry) return null;
-  if (typeof entry === 'string') return manifest.items[entry] ?? null;
+  if (typeof entry === 'string') return own(manifest.items, entry) ?? null;
   return entry;
 }
 
 function matchBaseNameInTitle(manifest: ArtManifest, title: string): ItemSpriteFrame | null {
   const cleaned = stripPoBPrefix(title);
   if (!cleaned) return null;
-  const exact = resolveNameEntry(manifest, manifest.items_by_name[cleaned]);
+  const exact = resolveNameEntry(manifest, own(manifest.items_by_name, cleaned));
   if (exact) return exact;
   // Magic items embed the base type inside prefix/suffix words (e.g. "Surgeon's Ultimate Life Flask of Staunching").
   const lower = cleaned.toLowerCase();
   for (const candidate of baseNamesLongestFirst(manifest)) {
-    if (candidate.length < 3) continue;
-    const idx = lower.indexOf(candidate.toLowerCase());
+    const idx = lower.indexOf(candidate.lower);
     if (idx < 0) continue;
-    const before = idx === 0 || /[\s'’-]/.test(cleaned[idx - 1]);
-    const afterPos = idx + candidate.length;
-    const after = afterPos === cleaned.length || /[\s'’-]/.test(cleaned[afterPos]);
-    if (before && after) return resolveNameEntry(manifest, manifest.items_by_name[candidate]);
+    const before = idx === 0 || /[\s'’-]/.test(lower[idx - 1]);
+    const afterPos = idx + candidate.lower.length;
+    const after = afterPos === lower.length || /[\s'’-]/.test(lower[afterPos]);
+    if (before && after) return resolveNameEntry(manifest, own(manifest.items_by_name, candidate.name));
   }
   return null;
 }
@@ -326,11 +375,12 @@ export function resolveItemArtFromText(manifest: ArtManifest | null, text: strin
   if (!manifest || !text) return null;
   const info = parseItemVisualInfo(text);
   if ((info.rarity === 'unique' || info.rarity === 'relic') && info.name) {
-    const uniqueFrame = manifest.uniques[info.name];
+    const uniqueFrame = own(manifest.uniques, info.name);
     if (uniqueFrame) return uniqueFrame;
   }
-  if (info.baseTypeId && manifest.items[info.baseTypeId]) {
-    return manifest.items[info.baseTypeId];
+  if (info.baseTypeId) {
+    const byId = own(manifest.items, info.baseTypeId);
+    if (byId) return byId;
   }
   if (info.base) {
     const byBase = matchBaseNameInTitle(manifest, info.base);
@@ -349,11 +399,13 @@ export function resolveItemArt(
   query: { id?: string; uniqueName?: string; baseName?: string; name?: string },
 ): ItemSpriteFrame | null {
   if (!manifest) return null;
-  if (query.uniqueName && manifest.uniques[query.uniqueName]) {
-    return manifest.uniques[query.uniqueName];
+  if (query.uniqueName) {
+    const uniqueFrame = own(manifest.uniques, query.uniqueName);
+    if (uniqueFrame) return uniqueFrame;
   }
-  if (query.id && manifest.items[query.id]) {
-    return manifest.items[query.id];
+  if (query.id) {
+    const byId = own(manifest.items, query.id);
+    if (byId) return byId;
   }
   if (query.baseName) {
     const frame = matchBaseNameInTitle(manifest, query.baseName);
@@ -371,15 +423,18 @@ export function resolveJewelSocketArt(manifest: ArtManifest | null, jewelText: s
   if (!manifest || !jewelText) return null;
   const info = parseItemVisualInfo(jewelText);
   if ((info.rarity === 'unique' || info.rarity === 'relic') && info.name) {
-    if (manifest.jewel_sockets[info.name]) return manifest.jewel_sockets[info.name];
+    const uniqueSocket = own(manifest.jewel_sockets, info.name);
+    if (uniqueSocket) return uniqueSocket;
   }
-  if (info.baseTypeId && manifest.jewel_sockets[info.baseTypeId]) {
-    return manifest.jewel_sockets[info.baseTypeId];
+  if (info.baseTypeId) {
+    const byId = own(manifest.jewel_sockets, info.baseTypeId);
+    if (byId) return byId;
   }
   const titleCandidates = [info.base, info.name].filter(Boolean);
   for (const candidate of titleCandidates) {
     const cleaned = stripPoBPrefix(candidate);
-    if (manifest.jewel_sockets[cleaned]) return manifest.jewel_sockets[cleaned];
+    const byTitle = own(manifest.jewel_sockets, cleaned);
+    if (byTitle) return byTitle;
   }
   // Fallback to official skilltree-export jewel.webp orbs based on base jewel colour/type.
   const combined = `${info.name} ${info.base}`.toLowerCase();
@@ -405,9 +460,9 @@ export function resolvePassiveIconFrame(
 ): SpriteFrame | null {
   if (!manifest || !node.icon) return null;
   if (allocated) {
-    return manifest.tree.icons[node.icon] ?? manifest.tree.icons_disabled[node.icon] ?? null;
+    return own(manifest.tree.icons, node.icon) ?? own(manifest.tree.icons_disabled, node.icon) ?? null;
   }
-  return manifest.tree.icons_disabled[node.icon] ?? manifest.tree.icons[node.icon] ?? null;
+  return own(manifest.tree.icons_disabled, node.icon) ?? own(manifest.tree.icons, node.icon) ?? null;
 }
 
 export type PassiveFrameState = 'unallocated' | 'canAllocate' | 'allocated';
@@ -460,15 +515,15 @@ export function resolveMasteryEffectFrame(
   active: boolean,
 ): SpriteFrame | null {
   if (!manifest) return null;
-  const key = manifest.tree.mastery_nodes[String(skill)];
+  const key = own(manifest.tree.mastery_nodes, String(skill));
   if (!key) return null;
-  if (active) return manifest.tree.masteries_active[key] ?? manifest.tree.masteries_disabled[key] ?? null;
-  return manifest.tree.masteries_disabled[key] ?? manifest.tree.masteries_active[key] ?? null;
+  if (active) return own(manifest.tree.masteries_active, key) ?? own(manifest.tree.masteries_disabled, key) ?? null;
+  return own(manifest.tree.masteries_disabled, key) ?? own(manifest.tree.masteries_active, key) ?? null;
 }
 
 /** Resolve a PoE2 UI frame texture (3-slice header, separator, emblem, abyss mod bg, rune socket). */
 export function resolveUiFrame(manifest: ArtManifest | null, key: string): SpriteFrame | null {
-  return manifest?.ui[key] ?? null;
+  return own(manifest?.ui, key) ?? null;
 }
 
 /**
@@ -487,9 +542,9 @@ export function resolveSkillIcon(
   const skills = manifest.skills;
   const gems = manifest.gems;
   if (options?.isSupport) {
-    return (id && gems?.[id]) || (gemId && gems?.[gemId]) || (id && skills?.[id]) || null;
+    return (id && own(gems, id)) || (gemId && own(gems, gemId)) || (id && own(skills, id)) || null;
   }
-  return (id && skills?.[id]) || (id && gems?.[id]) || (gemId && gems?.[gemId]) || null;
+  return (id && own(skills, id)) || (id && own(gems, id)) || (gemId && own(gems, gemId)) || null;
 }
 
 /** Resolve the central class illustration (`class<Name>:Class0`) or ascendancy illustration (`class<Name>:Class<N>`). */
@@ -506,8 +561,9 @@ export function resolveClassBackgroundFrame(
     const match = /^([A-Za-z]+)(\d+)$/.exec(ascendancyId);
     if (match) {
       const key = `class${match[1]}:Class${match[2]}`;
-      if (bgs[key]) return bgs[key];
+      const hit = own(bgs, key);
+      if (hit) return hit;
     }
   }
-  return bgs[`class${normalizedClass}:Class0`] ?? null;
+  return own(bgs, `class${normalizedClass}:Class0`) ?? null;
 }

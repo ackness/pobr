@@ -34,7 +34,7 @@ def fingerprint(path):
     return result
 
 
-PARITY_GATE_TEST = "output_snapshot::output_snapshot_matches"
+PARITY_GATE_TEST = "output_snapshot_matches"
 _CARGO_PASSED_RE = re.compile(r"test result: ok\. ([1-9][0-9]*) passed; 0 failed;")
 
 
@@ -49,7 +49,7 @@ def validate_candidate(data_root, version):
     commands = (
         (["python3", "-m", "devtools", "dev", "versions"], False),
         (["cargo", "test", "--locked", "--quiet", "-p", "pobr-gamedata", "--lib", "--tests"], False),
-        (["cargo", "test", "--locked", "--quiet", "-p", "pobr-build", "--test", "parity",
+        (["cargo", "test", "--locked", "--quiet", "-p", "pobr-parity", "--test", "output_snapshot",
           PARITY_GATE_TEST, "--", "--exact"], True),
     )
     with contextlib.ExitStack() as stack:
@@ -114,7 +114,7 @@ def activate(prepared, data_root, expected_current, validator=None, *,
         require(fingerprint(prepared / "data" / version) == wanted, "Candidate has unlisted or changed files")
         history = [path for path in data_root.iterdir()
                    if path.is_dir() and path.name != version
-                   and re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?", path.name)]
+                   and bundle.PATCH_RE.fullmatch(path.name)]
         watched = {data_root / name for name in (expected_current, version, "overlay-common")} | set(history)
         before = {path: fingerprint(path) for path in watched}
         target_patch = fingerprint(data_root / version / "patch")

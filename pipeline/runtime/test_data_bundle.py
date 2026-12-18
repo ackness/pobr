@@ -114,6 +114,18 @@ class BundleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bundle.relative_path(name)
 
+    def test_shared_patch_regex_is_reused_consistently(self):
+        from devtools import patch_status, patch_sync_pr
+        from pipeline.runtime import v3_lock
+
+        self.assertIs(v3_lock.PATCH_RE, bundle.PATCH_RE)
+        self.assertIs(patch_status.PATCH, bundle.PATCH_RE)
+        for valid in ("0.5", "0.5.5.10", "1.0.0b", "1.0.0.5b"):
+            self.assertIsNotNone(bundle.PATCH_RE.fullmatch(valid), valid)
+            self.assertEqual(patch_sync_pr.parse_owner_tag("facts", f"facts/{valid}-1")[0], valid)
+        for invalid in ("", "1", "1.0a", "1.0.0B", "1.0.0ab", "../1.0.0"):
+            self.assertIsNone(bundle.PATCH_RE.fullmatch(invalid), invalid)
+
     def test_concurrent_common_edits_prevent_output_completion(self):
         original = bundle.verify
 

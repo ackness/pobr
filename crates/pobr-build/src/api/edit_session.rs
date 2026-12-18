@@ -535,7 +535,6 @@ impl EditSession {
         let mut new_issues: Option<BuildOverrideIssues> = None;
         let mut new_equipment: Option<RetainedEquipment> = None;
         let mut new_flasks: Option<Vec<RetainedFlask>> = None;
-        let mut request_socket_groups: Option<Vec<SocketGroupInput>> = None;
         let patch = match prepare(
             input,
             self,
@@ -545,7 +544,6 @@ impl EditSession {
             &mut new_issues,
             &mut new_equipment,
             &mut new_flasks,
-            &mut request_socket_groups,
         ) {
             Ok(patch) => patch,
             Err(error) => {
@@ -556,7 +554,13 @@ impl EditSession {
 
         // Phase 2: calculate. A failure restores the request fields and the
         // build session's own rollback restores everything the mutation touched.
-        let next = next_revision()?;
+        let next = match next_revision() {
+            Ok(next) => next,
+            Err(error) => {
+                self.request = request_snapshot;
+                return Err(error);
+            }
+        };
         let errors = new_issues
             .as_ref()
             .unwrap_or(&self.override_issues)
@@ -590,9 +594,6 @@ impl EditSession {
         if let Some(flasks) = new_flasks {
             self.flasks = Some(flasks);
         }
-        if let Some(groups) = request_socket_groups {
-            self.request.socket_groups = Some(groups);
-        }
         self.revision = next;
         Ok((next, response))
     }
@@ -611,7 +612,6 @@ fn prepare(
     new_issues: &mut Option<BuildOverrideIssues>,
     new_equipment: &mut Option<RetainedEquipment>,
     new_flasks: &mut Option<Vec<RetainedFlask>>,
-    request_socket_groups: &mut Option<Vec<SocketGroupInput>>,
 ) -> Result<BuildPatch, ApiError> {
     Ok(match input {
         BuildPatchInput::Compound { patches } => {
@@ -627,7 +627,6 @@ fn prepare(
                         new_issues,
                         new_equipment,
                         new_flasks,
-                        request_socket_groups,
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -806,6 +805,17 @@ fn prepare(
             main_socket_group,
             full_dps,
         } => {
+            let main_socket_group = main_socket_group
+                .map(|selection| {
+                    selection
+                        .map(|index| {
+                            index
+                                .checked_add(1)
+                                .ok_or_else(|| ApiError::bad_request("main_socket_group overflow"))
+                        })
+                        .transpose()
+                })
+                .transpose()?;
             let groups = socket_groups.as_ref().map(|inputs| {
                 inputs
                     .iter()
@@ -813,15 +823,14 @@ fn prepare(
                     .collect::<Vec<_>>()
             });
             if let Some(inputs) = socket_groups {
-                *request_socket_groups = Some(inputs);
+                edit.request.socket_groups = Some(inputs);
             }
             if let Some(full) = full_dps {
                 edit.request.full_dps = full;
             }
             BuildPatch::Skills {
                 socket_groups: groups,
-                main_socket_group: main_socket_group
-                    .map(|selection| selection.map(|index| index + 1)),
+                main_socket_group,
             }
         }
         BuildPatchInput::Character {

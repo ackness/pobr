@@ -83,20 +83,32 @@ export function allocationRoutes(
   budget = Infinity,
 ): Map<number, number[]> {
   const access = allocationAccess(graph, allocated, root, grants);
-  const sources = new Set([...access.connected, ...access.roots]);
-  const paths = new Map<number, number[]>([...sources].filter(id => graph.has(id)).map(id => [id, []]));
-  const queue = [...paths.keys()].sort((a, b) => a - b);
-  const visited = new Set<number>();
-  while (queue.length) {
-    queue.sort((a, b) => paths.get(a)!.length - paths.get(b)!.length || a - b);
-    const current = queue.shift()!;
-    if (visited.has(current)) continue;
-    visited.add(current);
-    const path = paths.get(current)!;
-    for (const next of graph.get(current) ?? []) {
-      const candidate = allocated.has(next) ? path : [...path, next];
-      if (candidate.length > budget || visited.has(next) || (paths.has(next) && paths.get(next)!.length <= candidate.length)) continue;
-      paths.set(next, candidate); queue.push(next);
+  const sources = [...new Set([...access.connected, ...access.roots])]
+    .filter(id => graph.has(id))
+    .sort((a, b) => a - b);
+  const paths = new Map<number, number[]>();
+  const settled = new Set<number>();
+  const buckets: number[][] = [[]];
+  for (const id of sources) {
+    paths.set(id, []);
+    buckets[0].push(id);
+  }
+  for (let d = 0; d < buckets.length; d++) {
+    const bucket = buckets[d];
+    bucket.sort((a, b) => a - b);
+    for (let i = 0; i < bucket.length; i++) {
+      const current = bucket[i];
+      if (settled.has(current)) continue;
+      settled.add(current);
+      const path = paths.get(current)!;
+      for (const next of graph.get(current) ?? []) {
+        if (settled.has(next)) continue;
+        const nextDist = d + (allocated.has(next) ? 0 : 1);
+        if (nextDist > budget || (paths.has(next) && paths.get(next)!.length <= nextDist)) continue;
+        paths.set(next, allocated.has(next) ? path : [...path, next]);
+        if (!buckets[nextDist]) buckets[nextDist] = [];
+        buckets[nextDist].push(next);
+      }
     }
   }
   for (const id of access.free) {

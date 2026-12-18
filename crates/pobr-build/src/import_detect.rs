@@ -71,43 +71,59 @@ pub fn detect_import(input: &str) -> Option<ImportKind> {
     None
 }
 
-fn detect_share_link(input: &str) -> Option<ImportKind> {
-    let lower = input.to_ascii_lowercase();
-    let is_url = lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("pobb.in/")
-        || lower.starts_with("www.");
-    if !is_url {
-        return None;
+fn strip_http_scheme(input: &str) -> Option<&str> {
+    let bytes = input.as_bytes();
+    if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://") {
+        Some(&input[8..])
+    } else if bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"http://") {
+        Some(&input[7..])
+    } else {
+        None
     }
-
-    if let Some(key) = extract_path_key(input, "pobb.in/") {
-        return Some(ImportKind::ShareLink {
-            service: ShareService::PobbIn,
-            key,
-        });
-    }
-    if let Some(key) = extract_path_key(input, "pastebin.com/") {
-        return Some(ImportKind::ShareLink {
-            service: ShareService::Pastebin,
-            key,
-        });
-    }
-
-    None
 }
 
-/// Extracts the first path segment after `host/` as the key (strips query string /
-/// trailing slash / `raw/` prefix).
-fn extract_path_key(input: &str, host_marker: &str) -> Option<String> {
-    let lower = input.to_ascii_lowercase();
-    let pos = lower.find(host_marker)?;
-    let after = &input[pos + host_marker.len()..];
+fn detect_share_link(input: &str) -> Option<ImportKind> {
+    if input.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    let rest = if let Some(after) = strip_http_scheme(input) {
+        after
+    } else if input.contains("://") {
+        return None;
+    } else {
+        input
+    };
+    let (authority, path_and_tail) = rest.split_once('/')?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = match authority.split_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        Some(_) => return None,
+        None => authority,
+    };
+    let service =
+        if host.eq_ignore_ascii_case("pobb.in") || host.eq_ignore_ascii_case("www.pobb.in") {
+            ShareService::PobbIn
+        } else if host.eq_ignore_ascii_case("pastebin.com")
+            || host.eq_ignore_ascii_case("www.pastebin.com")
+        {
+            ShareService::Pastebin
+        } else {
+            return None;
+        };
+    let key = extract_path_key(path_and_tail)?;
+    Some(ImportKind::ShareLink { service, key })
+}
+
+/// Extracts the first path segment from the URL path (strips query string /
+/// anchor / trailing slashes / `raw/` prefix).
+fn extract_path_key(path_and_tail: &str) -> Option<String> {
     // Strip query string and anchor.
-    let after = after.split(['?', '#']).next().unwrap_or("");
+    let path = path_and_tail.split(['?', '#']).next().unwrap_or("");
     // Common pastebin raw/ prefix.
-    let after = after.trim_prefix("raw/");
-    let key = after.trim_matches('/').split('/').next().unwrap_or("");
+    let path = path.trim_start_matches('/').trim_prefix("raw/");
+    let key = path.trim_matches('/').split('/').next().unwrap_or("");
     if key.is_empty() {
         None
     } else {
@@ -209,5 +225,42 @@ mod tests {
         assert_eq!(detect_import(""), None);
         assert_eq!(detect_import("   "), None);
         assert_eq!(detect_import("!!! @@@ ###"), None);
+    }
+
+    #[test]
+    fn rejects_spoofed_share_hosts_and_accepts_exact_hosts() {
+        for spoofed in [
+            "https://evil.example/pobb.in/abc123",
+            "https://notpobb.in/abc123",
+            "https://pobb.in.evil.example/abc123",
+            "https://pobb.in@evil.example/abc123",
+            "https://evil.example/?redirect=https://pobb.in/abc123",
+            "https://evil.example/pastebin.com/raw/abc123",
+            "https://fakepastebin.com/abc123",
+            "ftp://pobb.in/abc123",
+            "https://pobb.in:badport/abc123",
+            "https://pobb.in/",
+        ] {
+            assert_eq!(
+                detect_import(spoofed),
+                None,
+                "spoofed/invalid URL must not match share service: {spoofed}"
+            );
+        }
+
+        assert_eq!(
+            detect_import("HTTPS://WWW.POBB.IN:443/abcDEF123/"),
+            Some(ImportKind::ShareLink {
+                service: ShareService::PobbIn,
+                key: "abcDEF123".to_string(),
+            })
+        );
+        assert_eq!(
+            detect_import("http://www.pastebin.com/raw/AbC123#frag"),
+            Some(ImportKind::ShareLink {
+                service: ShareService::Pastebin,
+                key: "AbC123".to_string(),
+            })
+        );
     }
 }

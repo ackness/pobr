@@ -295,3 +295,29 @@ fn oisin_native_stat_keeps_both_leech_eligibility_flags() {
         assert!(db.flag(&pobr_calc::CalcConfig::attack(), flag));
     }
 }
+
+#[test]
+fn mod_flag_or_weapon_phrases_fail_closed_in_real_rules() {
+    let rules = real_rules();
+    for line in [
+        "20% increased Damage with Axes or Swords",
+        "20% increased Damage with Claws or Daggers",
+        "Axe or Sword Attacks deal 20% increased Damage",
+        "Claw or Dagger Attacks deal 20% increased Damage",
+    ] {
+        let outcome = parse_mod_engine(line, &rules);
+        assert_eq!(
+            outcome.status,
+            ParseStatus::Unsupported,
+            "{line}: must fail closed instead of dropping ModFlagOr ({outcome:?})"
+        );
+        assert!(outcome.mods.is_empty(), "{line}: {outcome:?}");
+    }
+
+    // Explicitly non-restrictive Global tags in name_map and flag_phrases still parse cleanly.
+    let global_phys = parse_mod_engine("12% increased Global Physical Damage", &rules);
+    assert!(global_phys.is_complete(), "{global_phys:?}");
+    let global_es = parse_mod_engine("+50 to maximum Life, Mana and Global Energy Shield", &rules);
+    assert!(global_es.is_complete(), "{global_es:?}");
+    assert_eq!(global_es.mods.len(), 3);
+}

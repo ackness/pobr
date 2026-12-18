@@ -25,7 +25,7 @@ async function readJson(response, limit = LIMIT) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > limit) throw new Error('Response is too large.');
+      if (size > limit) throw Object.assign(new Error('Response is too large.'), { tooLarge: true });
       text += decoder.decode(value, { stream: true });
     }
     try {
@@ -131,7 +131,10 @@ export async function fetchTradeLeagues(realm, fetcher = fetch) {
     // Identify the same client used for listing requests.
     headers: { accept: 'application/json', 'user-agent': 'PoBR (+https://github.com/ackness/pobr)' },
   });
-  if (!response.ok) throw new Error(`Trade leagues: HTTP ${response.status}.`);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Trade leagues: HTTP ${response.status}.`);
+  }
   const data = await readJson(response, 256 * 1024);
   if (!Array.isArray(data.result)) throw new Error('Invalid league response.');
   const leagues = [...new Set(data.result.filter(entry =>
@@ -152,9 +155,10 @@ const TRADE_CATEGORIES = new Set(['accessory.amulet', 'accessory.ring', 'accesso
   'flask.life', 'flask.mana', 'flask.charm', 'gem']);
 
 export async function fetchTradeMarket(input, fetcher = fetch) {
-  if (!input || typeof input !== 'object') throw Object.assign(new Error('Invalid trade search.'), { status: 400 });
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Object.assign(new Error('Invalid trade search.'), { status: 400 });
   const { realm, league, category, weighted = [], price, gem, maxLevel } = input;
-  if (!Object.hasOwn(TRADE_HOSTS, realm) || typeof league !== 'string' || !league.trim() ||
+  const trimmedLeague = typeof league === 'string' ? league.trim() : '';
+  if (!Object.hasOwn(TRADE_HOSTS, realm) || !trimmedLeague || trimmedLeague === '.' || trimmedLeague === '..' ||
       league.length > 128 || !TRADE_CATEGORIES.has(category) || !Array.isArray(weighted) || weighted.length > 32 ||
       weighted.some(stat => !stat || !/^explicit\.stat_\d+$/.test(stat.id) || !Number.isFinite(stat.weight)) ||
       (price && (!Number.isFinite(price.max) || price.max <= 0 ||
@@ -216,7 +220,7 @@ export async function fetchTradeMarket(input, fetcher = fetch) {
     const data = await upstream(`/api/trade2/fetch/${ids.slice(start, start + 10).join(',')}?query=${encodeURIComponent(search.id)}`);
     for (const entry of Array.isArray(data?.result) ? data.result : []) {
       const price = entry?.listing?.price;
-      if (!entry?.item || !price || !Number.isFinite(price.amount) || !ids.includes(entry.id)) continue;
+      if (!entry?.item || typeof entry.item !== 'object' || Array.isArray(entry.item) || !price || !Number.isFinite(price.amount) || !ids.includes(entry.id)) continue;
       const requiredLevel = Array.isArray(entry.item.requirements)
         ? entry.item.requirements.find(req => req && /^(Level|等级|等級)$/.test(req.name))?.values?.[0]?.[0]
         : undefined;
@@ -272,9 +276,16 @@ export default {
       const headers = API_NO_STORE;
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { ...headers, allow: 'POST' } });
       const origin = request.headers.get('origin');
-      if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403, headers });
+      if (origin !== url.origin) return new Response('Forbidden', { status: 403, headers });
+      let input;
       try {
-        return Response.json(await fetchTradeMarket(await readJson(request, 32768)), { headers });
+        input = await readJson(request, 32768);
+      } catch (error) {
+        if (error?.tooLarge) return Response.json({ error: 'Request body is too large.' }, { status: 413, headers });
+        return Response.json({ error: 'Invalid trade search.' }, { status: 400, headers });
+      }
+      try {
+        return Response.json(await fetchTradeMarket(input), { headers });
       } catch (error) {
         return Response.json({ error: error.message, retry_after: error.retry_after }, {
           status: [400, 401, 403, 429].includes(error.status) ? error.status : UPSTREAM_FAILED,

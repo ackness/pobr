@@ -182,3 +182,61 @@ test('runtime release rollback failure preserves the original backup for recover
   renameSync(backup, options.destRoot);
   assert.equal(readFileSync(join(options.destRoot, 'previous.json'), 'utf8'), '{"keep":true}');
 });
+
+test('runtime release sync resolves art archive using manifest.version instead of CURRENT', (t) => {
+  const { root, write, options } = fixture(t);
+  runtimePackFixture(join(root, 'release'));
+  const packRoot = join(root, 'release/player');
+  const manifest = JSON.parse(readFileSync(join(packRoot, 'manifest.json')));
+  // Point CURRENT to another version while placing a valid art archive under manifest.version.
+  write('source/CURRENT', '9.9\n');
+
+  const sheetBytes = Buffer.from('RIFF-release-art');
+  const sheetHash = createHash('sha256').update(sheetBytes).digest('hex');
+  const artManifest = Buffer.from(JSON.stringify({
+    schema: 'repoe-art-manifest/v1',
+    game_patch: manifest.version,
+    sheets: { 'tree-frames': { file: 'sheets/tree-frames.webp', sha256: sheetHash } },
+  }));
+  const makeZip = (entries) => {
+    const locals = [];
+    const cds = [];
+    let off = 0;
+    for (const [name, data] of entries) {
+      const nameBuf = Buffer.from(name);
+      const local = Buffer.alloc(30 + nameBuf.length);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt32LE(data.length, 18);
+      local.writeUInt32LE(data.length, 22);
+      local.writeUInt16LE(nameBuf.length, 26);
+      nameBuf.copy(local, 30);
+      const cd = Buffer.alloc(46 + nameBuf.length);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt32LE(data.length, 20);
+      cd.writeUInt32LE(data.length, 24);
+      cd.writeUInt16LE(nameBuf.length, 28);
+      cd.writeUInt32LE(off, 42);
+      nameBuf.copy(cd, 46);
+      locals.push(local, data);
+      cds.push(cd);
+      off += local.length + data.length;
+    }
+    const cdBuf = Buffer.concat(cds);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12);
+    eocd.writeUInt32LE(off, 16);
+    return Buffer.concat([...locals, cdBuf, eocd]);
+  };
+
+  writeFileSync(
+    join(options.dataRoot, manifest.version, `repoe-art-${manifest.version}.zip`),
+    makeZip([['art-manifest.json', artManifest], ['sheets/tree-frames.webp', sheetBytes]]),
+  );
+  syncData({ ...options, packRoot, expectedId: manifest.release_id });
+  const publishedArt = JSON.parse(readFileSync(join(options.destRoot, 'art', 'manifest.json'), 'utf8'));
+  assert.equal(publishedArt.game_patch, manifest.version);
+  assert.equal(publishedArt.sheets['tree-frames'].url, `/data/h/${sheetHash.slice(0, 16)}/art/tree-frames.webp`);
+});

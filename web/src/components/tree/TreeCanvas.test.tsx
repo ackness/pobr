@@ -2,10 +2,11 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { PassiveJewelState, PassiveNode } from '../../api/types';
 import type { TreeConnectivityRequest } from '../../api/backend';
 import type { BuildSession } from '../../hooks/useBuildSession';
+import { SHEET_RETRY_COOLDOWN_MS, setArtManifestForTest, type ArtManifest } from '../../lib/artAtlas';
 import { buildPassiveGraph } from '../../lib/passiveGraph';
 import { TreeCanvas } from './TreeCanvas';
 import type { TreeOptimizerState } from './TreeOptimizer';
@@ -13,6 +14,7 @@ import type { TreeOptimizerState } from './TreeOptimizer';
 const ui = vi.hoisted(() => ({
   connectivity: vi.fn<(req: TreeConnectivityRequest) => Promise<{ disconnected: boolean; free_nodes: number[] }>>(),
   onLocate: undefined as ((node: PassiveNode, fromList: boolean) => void) | undefined,
+  passiveTreeEdgesCalls: 0,
 }));
 
 const hooks = await vi.hoisted(async () => {
@@ -35,6 +37,16 @@ vi.mock('../../api/backend', () => ({
     translateNames: async (names: { name: string }[]) => names.map(entry => entry.name),
   }),
 }));
+vi.mock('../../lib/treeGeometry', async original => {
+  const actual = await original<typeof import('../../lib/treeGeometry')>();
+  return {
+    ...actual,
+    passiveTreeEdges: (list: PassiveNode[]) => {
+      ui.passiveTreeEdgesCalls += 1;
+      return actual.passiveTreeEdges(list);
+    },
+  };
+});
 vi.mock('../../hooks/useTreeEditPreview', () => ({ useTreeEditPreview: () => null }));
 vi.mock('../../hooks/useLocalizedLines', async original => ({
   ...await original<typeof import('../../hooks/useLocalizedLines')>(),
@@ -155,8 +167,22 @@ function renderCanvas(session: BuildSession, lang: 'en-US' | 'zh-CN' = 'en-US') 
 
 beforeEach(() => {
   hooks.reset();
+  setArtManifestForTest(null);
   ui.onLocate = undefined;
+  ui.passiveTreeEdgesCalls = 0;
   ui.connectivity.mockReset().mockResolvedValue({ disconnected: false, free_nodes: [] });
+});
+
+afterEach(() => {
+  for (const slot of hooks.slots) {
+    if (slot && typeof slot === 'object' && 'cleanup' in slot && typeof slot.cleanup === 'function') {
+      (slot.cleanup as () => void)();
+    }
+  }
+  hooks.reset();
+  setArtManifestForTest(null);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 test('passes third_exclusive_nodes to checkTreeConnectivity and re-queries when Set 3 exclusive nodes change', async () => {
@@ -189,4 +215,64 @@ test('renders Weapon set 3 in node details for Set 3 exclusive nodes and defines
 
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'tree.css'), 'utf8');
   expect(css).toMatch(/\.node\.node-weapon-3\s*\{[^}]*stroke:/);
+});
+
+test('keeps SVG fallback visible while tree-frames is loading or failed, and enables .has-tree-art only once loaded', () => {
+  vi.useFakeTimers();
+  const images: { src: string; onload: (() => void) | null; onerror: (() => void) | null }[] = [];
+  class FakeImage {
+    src = '';
+    decoding = '';
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor() {
+      images.push(this);
+    }
+  }
+  vi.stubGlobal('Image', FakeImage);
+
+  const manifest: ArtManifest = {
+    schema: 'repoe-art-manifest/v1',
+    game: 'poe2',
+    game_patch: '1.0.0.5',
+    realm: 'international',
+    sheets: {
+      'tree-frames': { file: 'sheets/tree-frames.webp', url: '/data/h/1111111111111111/art/tree-frames.webp', width: 256, height: 256, bytes: 100, sha256: 'a'.repeat(64) },
+    },
+    items: {},
+    items_by_name: {},
+    uniques: {},
+    jewel_sockets: {},
+    tree: { icons: {}, icons_disabled: {}, frames: {}, backgrounds: {}, masteries_active: {}, masteries_disabled: {}, jewels_fallback: {}, mastery_nodes: {} },
+    ui: {},
+  };
+  setArtManifestForTest(manifest);
+
+  const session = makeSession([]);
+  const loadingHtml = renderCanvas(session);
+  expect(loadingHtml).not.toContain('has-tree-art');
+  expect(loadingHtml).not.toContain('tree-art-canvas');
+  expect(images).toHaveLength(1);
+
+  // If tree-frames fails to load, stay cleanly on the SVG fallback.
+  images[0].onerror?.();
+  const failedHtml = renderCanvas(session);
+  expect(failedHtml).not.toContain('has-tree-art');
+  expect(failedHtml).not.toContain('tree-art-canvas');
+
+  // After cooldown, remounting retries loading tree-frames and activates .has-tree-art only on onload.
+  vi.advanceTimersByTime(SHEET_RETRY_COOLDOWN_MS);
+  hooks.reset();
+  ui.passiveTreeEdgesCalls = 0;
+  renderCanvas(session);
+  expect(images).toHaveLength(2);
+  images[1].onload?.();
+  const readyHtml = renderCanvas(session);
+  expect(readyHtml).toContain('has-tree-art');
+  expect(readyHtml).toContain('tree-art-canvas');
+  // Hoisted passiveTreeEdges runs once for both useTreeScene and TreeArtCanvas, and stays memoized across allocation edits.
+  expect(ui.passiveTreeEdgesCalls).toBe(1);
+  const updatedSession = { ...session, allocatedNodes: [1, 2, 3] };
+  renderCanvas(updatedSession);
+  expect(ui.passiveTreeEdgesCalls).toBe(1);
 });

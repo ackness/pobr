@@ -94,7 +94,7 @@ export function snapshotFiles({ dataRoot = process.env.POBR_DATA_ROOT ?? join(re
 
 export function syncData({ dataRoot = process.env.POBR_DATA_ROOT ?? join(repoRoot, 'data'), destRoot = join(webRoot, 'public', 'data'), version,
   packRoot = process.env.POBR_RUNTIME_PACK, expectedId = process.env.POBR_RUNTIME_RELEASE_ID } = {}, rename = renameSync) {
-  if (packRoot) return syncRelease({ packRoot, destRoot, expectedId }, rename);
+  if (packRoot) return syncRelease({ packRoot, destRoot, expectedId, dataRoot }, rename);
   const snapshot = snapshotFiles({ dataRoot, version });
   version = snapshot.version;
   const copies = snapshot.copies;
@@ -146,7 +146,7 @@ export function syncData({ dataRoot = process.env.POBR_DATA_ROOT ?? join(repoRoo
 }
 
 /** Publish only the verified release's four player files; evidence stays offline. */
-export function syncRelease({ packRoot, destRoot, expectedId }, rename = renameSync) {
+export function syncRelease({ packRoot, destRoot, expectedId, dataRoot }, rename = renameSync) {
   const args = ['-m', 'pipeline.runtime.runtime_pack', 'verify', '--pack', resolve(packRoot)];
   if (expectedId) args.push('--expected-id', expectedId);
   const checked = JSON.parse(execFileSync('python3', args, { cwd: repoRoot, encoding: 'utf8' }));
@@ -173,7 +173,7 @@ export function syncRelease({ packRoot, destRoot, expectedId }, rename = renameS
     }
     writeFileSync(join(stagedData, ADDRESSED, '404.html'), NOT_FOUND_PAGE);
     writeFileSync(join(stagedData, 'manifest.json'), manifestRaw);
-    syncArt({ destRoot: stagedData });
+    syncArt({ dataRoot, version: manifest.version, destRoot: stagedData });
     if (statSync(destRoot, { throwIfNoEntry: false })) {
       rename(destRoot, previous);
       movedPrevious = true;

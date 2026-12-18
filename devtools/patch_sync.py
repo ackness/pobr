@@ -25,7 +25,6 @@ from . import ROOT, diff_data
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from pipeline.imports import data_imports as imports
 from pipeline.imports.data_imports import encoded, regular, require, sha, write
 from pipeline.runtime import data_bundle as bundle
 from pipeline.runtime import runtime_pack
@@ -34,6 +33,7 @@ from pipeline.runtime import v3_lock
 
 RECEIPT_SCHEMA = "pobr-patch-sync-receipt/v1"
 DIFF_REPORT_SCHEMA = "pobr-patch-sync-diff/v1"
+COVERAGE_REPORT_FORMAT = "pobr-adapter-coverage/v1"
 
 # Additional base domains beyond diff_data.DOMAINS for richer root-cause grouping.
 EXTRA_SEMANTIC_DOMAINS = {
@@ -163,7 +163,8 @@ def _semantic_diff_domains(old_patch_dir, new_patch_dir, sample_limit=15):
 
 def build_diff_report(candidate_data_dir, patch, candidate_outputs, input_summary,
                       *, baseline_data=None, baseline_config_relevance=None,
-                      candidate_config_relevance=None, verifications=None):
+                      candidate_config_relevance=None, verifications=None,
+                      coverage_issues=None):
     """Build structured JSON and Markdown diff reports grouped by domain/root-cause."""
     verifications = verifications or {}
     report = {
@@ -172,6 +173,7 @@ def build_diff_report(candidate_data_dir, patch, candidate_outputs, input_summar
         "inputs": input_summary,
         "outputs": candidate_outputs,
         "verifications": verifications,
+        "coverage_issues": coverage_issues,
         "baseline": None,
         "classification": "no_baseline",
         "snapshot_byte_identical": None,
@@ -311,18 +313,23 @@ def build_diff_report(candidate_data_dir, patch, candidate_outputs, input_summar
 
 
 def render_diff_markdown(report):
+    cov = report.get("coverage_issues")
     lines = [
         f"# Patch Sync Diff Report (`{report['patch']}`)",
         "",
         f"- **Classification**: `{report['classification']}`",
         f"- **Snapshot byte-identical**: `{report['snapshot_byte_identical']}`",
         f"- **L2 numeric zero-diff**: `{report['l2_zero_diff']}` (only true/false when `--verify-l2` ran)",
+    ]
+    if cov is not None:
+        lines.append(f"- **Compiler coverage issues**: `{cov['total_issues']}` (mode=`{cov['mode']}`)")
+    lines.extend([
         "",
         "## Verified Input Fingerprints",
         "",
         "| Input | Source | Bytes | SHA-256 |",
         "| --- | --- | ---: | --- |",
-    ]
+    ])
     for name in ("facts", "locale", "compat_seed"):
         item = report["inputs"][name]
         lines.append(f"| `{name}` | `{item['source']}` | {item['bytes']} | `{item['sha256']}` |")
@@ -423,7 +430,81 @@ def render_diff_markdown(report):
             lines.append(f"- **`{name}`**: {status}{extra}")
         lines.append("")
 
+    if cov and cov.get("total_issues", 0) > 0:
+        domain_summary = ", ".join(f"`{dom}`={cnt}" for dom, cnt in sorted(cov.get("by_domain", {}).items()))
+        action_summary = ", ".join(
+            f"`{act}`={cnt}" for act, cnt in sorted(cov.get("counts", {}).items()) if cnt > 0
+        )
+        lines.extend([
+            "## Compiler Forward Coverage Issues",
+            "",
+            f"- **Total issues**: `{cov['total_issues']}` (by domain: {domain_summary})",
+        ])
+        if action_summary:
+            lines.append(f"- **By action**: {action_summary}")
+        lines.append("")
+        issues = cov.get("issues", [])
+        for issue in issues[:50]:
+            lines.append(
+                f"- `[{issue['domain']}]` `{issue['action']}` `{issue['kind']}` "
+                f"(`{issue['entity']}`): {issue['message']}"
+            )
+        if len(issues) > 50:
+            lines.append(f"- `...` and {len(issues) - 50} more issues in `coverage-report.json`")
+        lines.append("")
+
     return "\n".join(lines)
+
+
+def read_coverage_report(path, *, strict):
+    """Validate and normalize the structured coverage JSON emitted by `pobr-pack build`."""
+    path = v3_lock.safe_path(path)
+    require(path.is_file(), f"pobr-pack build did not emit coverage report: {path}")
+    doc = bundle.decode(regular(path))
+    require(isinstance(doc, dict) and doc.get("format") == COVERAGE_REPORT_FORMAT,
+            f"Unexpected coverage report format in {path}")
+    expected_mode = "strict" if strict else "forward"
+    require(doc.get("mode") == expected_mode,
+            f"Coverage report mode mismatch: expected {expected_mode!r}, got {doc.get('mode')!r}")
+    total = doc.get("total_issues")
+    require(type(total) is int and total >= 0, "Invalid coverage report total_issues")
+    by_domain = doc.get("by_domain")
+    require(isinstance(by_domain, dict)
+            and all(isinstance(k, str) and bool(k) and type(v) is int and v > 0 for k, v in by_domain.items()),
+            "Invalid coverage report by_domain counts")
+    counts = doc.get("counts")
+    require(isinstance(counts, dict)
+            and all(isinstance(k, str) and bool(k) and type(v) is int and v >= 0 for k, v in counts.items()),
+            "Invalid coverage report action counts")
+    issues = doc.get("issues")
+    require(isinstance(issues, list) and len(issues) == total,
+            "Coverage report issues length differs from total_issues")
+    require(sum(by_domain.values()) == total,
+            "Coverage report by_domain sum differs from total_issues")
+    require(sum(counts.values()) == total,
+            "Coverage report action counts sum differs from total_issues")
+    actual_domains = {}
+    for issue in issues:
+        require(
+            isinstance(issue, dict)
+            and all(isinstance(issue.get(field), str) and bool(issue[field])
+                    for field in ("domain", "kind", "entity", "action", "message")),
+            f"Invalid coverage report issue entry: {issue!r}",
+        )
+        actual_domains[issue["domain"]] = actual_domains.get(issue["domain"], 0) + 1
+    require(actual_domains == by_domain,
+            "Coverage report by_domain counts differ from issue entries")
+    if strict:
+        require(total == 0, f"Strict pobr-pack build reported {total} coverage issues")
+    return {
+        "format": doc["format"],
+        "mode": doc["mode"],
+        "report_json": str(path),
+        "total_issues": total,
+        "by_domain": dict(sorted(by_domain.items())),
+        "counts": dict(sorted(counts.items())),
+        "issues": issues,
+    }
 
 
 STRICT_DISPLAY_RE = re.compile(
@@ -663,6 +744,11 @@ def prepare_pr_files(root, out, document, receipt):
         status = "ZERO_L2_DIFF"
     else:
         status = "VALIDATION_PENDING"
+    cov = receipt.get("coverage_issues") or {}
+    cov_total = cov.get("total_issues", 0)
+    cov_note = "passed" if receipt["strict_pack"] else (
+        f"not run ({cov_total} forward coverage issues)" if cov_total else "not run"
+    )
     lines = [
         f"# Review PoE 2 data for {document['target']['game_patch']}", "",
         f"Status: **{status}**. This patch changes only `{REVIEW_LOCK}`; it does not activate or deploy it.", "",
@@ -672,7 +758,7 @@ def prepare_pr_files(root, out, document, receipt):
         "", f"- Candidate lock SHA-256: `{sha(new)}`",
         f"- Snapshot manifest SHA-256: `{receipt['outputs']['full_snapshot']['manifest']['sha256']}`",
         f"- Web release ID: `{receipt['outputs']['web_pack']['release_id']}`",
-        f"- Strict compiler coverage: {'passed' if receipt['strict_pack'] else 'not run'}",
+        f"- Strict compiler coverage: {cov_note}",
         f"- Strict display: {'passed' if display.get('passed') is True else 'failed' if display['ran'] else 'not run'}",
         f"- L2 report: {'valid' if l2.get('report_valid') else 'invalid' if l2['ran'] else 'not run'}; "
         f"changed stats: {l2.get('changed_stats', 'unknown')}", "",
@@ -689,6 +775,7 @@ RESERVED_OUT_CHILDREN = frozenset({
     "data",
     "web-pack",
     "configGameRelevance.json",
+    "coverage-report.json",
     "build-receipt.json",
     "diff-report.json",
     "diff-report.md",
@@ -883,6 +970,7 @@ def sync_patch(
     out_data = out_dir / "data"
     out_web_pack = out_dir / "web-pack"
     out_config_rel = out_dir / "configGameRelevance.json"
+    out_coverage_report = out_dir / "coverage-report.json"
 
     with tempfile.TemporaryDirectory(prefix=".patch-sync-stage-", dir=out_dir) as temp:
         staged = v3_lock.stage_verified_archives(
@@ -894,11 +982,14 @@ def sync_patch(
             },
         )
         cmd = v3_lock.compiler_command(pobr_pack_bin, staged, rules_dir, owned_config_dir, out_data,
-                                       out_web_pack, web_locale, out_config_rel, strict)
+                                       out_web_pack, web_locale, out_config_rel, strict,
+                                       coverage_report=out_coverage_report)
         proc = runner(cmd, cwd=root, capture_output=True, text=True, check=False)
         (out_dir / "pack.log").write_text((proc.stdout or "") + (proc.stderr or ""), encoding="utf-8")
         require(proc.returncode == 0,
                 f"pobr-pack build failed (exit {proc.returncode}); see {out_dir / 'pack.log'}")
+
+    coverage_issues = read_coverage_report(out_coverage_report, strict=strict)
 
     # Independently verify compiled outputs across every identity layer.
     require(regular(out_data / "CURRENT") == (patch + "\n").encode("utf-8"),
@@ -997,6 +1088,7 @@ def sync_patch(
         baseline_config_relevance=baseline_config_relevance,
         candidate_config_relevance=out_config_rel,
         verifications=verifications,
+        coverage_issues=coverage_issues,
     )
 
     v3_lock.write_lock(lock_path, lock_doc, allow_candidate=allow_candidate, release_base=release_base)
@@ -1023,6 +1115,7 @@ def sync_patch(
         "diff_report_md": str(diff_md_path),
         "inputs": input_summary,
         "outputs": outputs_summary,
+        "coverage_issues": coverage_issues,
         "classification": diff_json["classification"],
         "verifications": verifications,
         "passed": all_passed,
@@ -1136,6 +1229,9 @@ def main(argv=None, root=ROOT, runner=subprocess.run):
         print(f"  snapshot:  manifest={out['full_snapshot']['manifest']['sha256']} runtime_identity={out['full_snapshot']['runtime_identity']}")
         print(f"  web-pack:  [{out['web_pack']['locale']}] runtime_identity={out['web_pack']['runtime_identity']} release_id={out['web_pack']['release_id']}")
         print(f"  relevance: {out['config_relevance']['sha256']} ({out['config_relevance']['bytes']} bytes)")
+        cov = receipt.get("coverage_issues") or {}
+        if cov.get("total_issues"):
+            print(f"  coverage:  {cov['total_issues']} forward issues ({cov['by_domain']})")
     return 0 if receipt["passed"] else 1
 
 

@@ -371,3 +371,72 @@ fn planner_export_clears_stale_attribute_hint_while_keeping_custom_notes_and_bla
     assert!(notes.contains("unknown gems"), "{notes}");
     assert!(notes.contains("jewel body"), "{notes}");
 }
+
+#[test]
+fn planner_export_emits_variant_override_warnings_in_deterministic_node_id_order() {
+    // Multiple VariantOverride entries given in reversed XML order must produce
+    // identically ordered warnings (ascending NodeId via BTreeMap).
+    let xml_rev = r#"<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/>
+<Tree activeSpec="1"><Spec title="A" nodes="3936" treeVersion="1_0">
+<Overrides>
+<VariantOverride nodeId="60287" effectId="37397"/>
+<VariantOverride nodeId="200" effectId="7"/>
+<VariantOverride nodeId="1500" effectId="42"/>
+</Overrides>
+</Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" set3="false"><Gem skillId="IceShotPlayer" level="17" quality="12" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1" useSecondWeaponSet="false"/></Items>
+</PathOfBuilding2>"#;
+    let xml_fwd = r#"<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/>
+<Tree activeSpec="1"><Spec title="A" nodes="3936" treeVersion="1_0">
+<Overrides>
+<VariantOverride nodeId="200" effectId="7"/>
+<VariantOverride nodeId="1500" effectId="42"/>
+<VariantOverride nodeId="60287" effectId="37397"/>
+</Overrides>
+</Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" set3="false"><Gem skillId="IceShotPlayer" level="17" quality="12" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1" useSecondWeaponSet="false"/></Items>
+</PathOfBuilding2>"#;
+
+    let out_rev = export(&encode_pob_code(xml_rev).unwrap(), json!({}));
+    let out_fwd = export(&encode_pob_code(xml_fwd).unwrap(), json!({}));
+    let variant_warnings = |out: &Value| -> Vec<String> {
+        out["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter(|w| w.contains("variant"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let rev_warnings = variant_warnings(&out_rev);
+    let fwd_warnings = variant_warnings(&out_fwd);
+    assert_eq!(rev_warnings, fwd_warnings);
+    assert_eq!(
+        rev_warnings,
+        vec![
+            "Domain export: passive 1500 variant 42 was omitted because planner .build cannot encode it.",
+            "Domain export: passive 200 variant 7 was omitted because planner .build cannot encode it.",
+            "Domain export: passive 60287 variant 37397 was omitted because planner .build cannot encode it.",
+        ]
+    );
+
+    // Direct parsed PassiveTreeSpec preserves deterministic ascending NodeId order via BTreeMap.
+    let parsed_rev = pobr_build::xml_build::parse_build(xml_rev).unwrap();
+    let parsed_fwd = pobr_build::xml_build::parse_build(xml_fwd).unwrap();
+    assert_eq!(
+        parsed_rev
+            .tree
+            .variant_overrides
+            .keys()
+            .map(|n| n.0)
+            .collect::<Vec<_>>(),
+        vec![200, 1500, 60287]
+    );
+    assert_eq!(
+        serde_json::to_string(&parsed_rev.tree).unwrap(),
+        serde_json::to_string(&parsed_fwd.tree).unwrap()
+    );
+}

@@ -28,7 +28,7 @@ import {
   allocationAccess,
   type buildPassiveGraph,
 } from '../../lib/passiveGraph';
-import { isAttributeNode as isAttrNode, treeExtent, type ViewBox } from '../../lib/treeGeometry';
+import { isAttributeNode as isAttrNode, passiveTreeEdges, treeExtent, type ViewBox } from '../../lib/treeGeometry';
 import { diffStats, type DiffEntry } from '../../lib/compare';
 import { nodeUnavailableKey, TreeTooltipBenefit } from './TreeTooltipBenefit';
 import { treeStatDelta } from './treePresentation';
@@ -48,7 +48,7 @@ import { TreeTimelessChoices } from './TreeTimelessChoices';
 import { useTreePanZoom } from './useTreePanZoom';
 import { useTreeScene } from './useTreeScene';
 import { TreeArtCanvas, type TreeArtCanvasHandle } from './TreeArtCanvas';
-import { useArtManifest } from '../../lib/artAtlas';
+import { useArtManifest, useArtSheetLoaded } from '../../lib/artAtlas';
 
 interface RoutePreview { plan: PassivePlan }
 
@@ -209,6 +209,23 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   );
 
   const byId = useMemo(() => new Map(placed.map((n) => [n.skill, n])), [placed]);
+  const treeEdges = useMemo(() => passiveTreeEdges(placed), [placed]);
+
+  // Treat the chosen ascendancy's implicit start medallion as visually active whenever ascendancy nodes exist,
+  // so edges rising from the bottom ascendancy root light up even when importers (e.g. WeGame) omit the start hash.
+  const visualAllocated = useMemo(() => {
+    let ascStart: number | null = null;
+    for (const node of placed) {
+      if (node.kind === 'ascendancy_start') {
+        ascStart = node.skill;
+        break;
+      }
+    }
+    if (ascStart === null || allocated.has(ascStart)) return allocated;
+    const next = new Set(allocated);
+    next.add(ascStart);
+    return next;
+  }, [placed, allocated]);
 
   const localFreeNodes = useMemo(() => allocationAccess(graph, allocated, startSkill, grants).free,
     [graph, allocated, startSkill, grants]);
@@ -368,6 +385,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const allocatedAttrNodes = useMemo(() => allocatedAttributeNodes(session.allocatedNodes, byId), [session.allocatedNodes, byId]);
   const fullExtent = useMemo(() => treeExtent(placed), [placed]);
   const artManifest = useArtManifest();
+  const treeFramesReady = useArtSheetLoaded(artManifest, 'tree-frames');
   const artCanvasRef = useRef<TreeArtCanvasHandle | null>(null);
   const handleArtPanOffset = useCallback((tx: number, ty: number) => {
     artCanvasRef.current?.setPanOffset(tx, ty);
@@ -444,7 +462,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     // Pointer capture keeps sending events to the original node even while hit testing is disabled.
     if (!dragRef.current) hoverPos.set(event.clientX, event.clientY);
   }, [dragRef, hoverPos]);
-  const { edgesEl, previewEdgesEl, nodesEl } = useTreeScene({ placed, allocated, previewNodes,
+  const { edgesEl, previewEdgesEl, nodesEl } = useTreeScene({ placed, edges: treeEdges, allocated, visualAllocated, previewNodes,
     jewels: session.jewels, plannedNodes, searchHits, selectedSkill, freeNodes, treeEffects, owner,
     heatStat, heatData, heatMax, hasCanvas: Boolean(!error && nodes && view), handleNodeClick,
     onNodeEnter, onNodeMove, leaveHover });
@@ -711,7 +729,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     invalidReason={isImportProblem(preview?.reason) ? '' : treeEditError(preview?.reason ?? null, lang)} lang={lang} />;
   const routeScale = Math.min(canvasSize.width / view.w, canvasSize.height / view.h);
   const heatmapActive = Boolean(heatStat && heatData);
-  const hasTreeArt = Boolean(artManifest && !heatmapActive);
+  const hasTreeArt = Boolean(artManifest && treeFramesReady && !heatmapActive);
   const canvasEl = (
     // Drag moves and ends are handled on the canvas: once the shield covers the SVG, or if the captured
     // node is removed mid-drag, the next pointer events reach the shield instead of the SVG.
@@ -720,12 +738,14 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
       onPointerUp={e => finishDrag(e)}
       onPointerCancel={e => finishDrag(e, true)}
       onLostPointerCapture={e => finishDrag(e, true)}>
-        {artManifest && (
+        {artManifest && treeFramesReady && (
           <TreeArtCanvas
             ref={artCanvasRef}
             manifest={artManifest}
             placed={placed}
+            edges={treeEdges}
             allocated={allocated}
+            visualAllocated={visualAllocated}
             jewels={session.jewels}
             owner={owner}
             view={view}

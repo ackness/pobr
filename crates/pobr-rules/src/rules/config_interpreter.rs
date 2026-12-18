@@ -32,7 +32,7 @@ use pobr_data::catalog::config_def::{
     ConfigEffect, ConfigInputType, ConfigOptionDef, ListEffectValue, ListScalar, NestedModDef,
 };
 use pobr_data::catalog::value_expr::{EffectTag, EffectTarget};
-use pobr_data::modifier::{ModFlags, ModType};
+use pobr_data::modifier::{KeywordFlags, ModFlags, ModType};
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 
 use crate::rules::registry::{HandlerCtx, HandlerRegistry};
@@ -373,9 +373,9 @@ fn apply_effect(
         return;
     };
 
-    // Condition:/Multiplier: prefix backfill (only for bare effects with no tag/flag
+    // Condition:/Multiplier: prefix backfill (only for bare effects with no tag/flag/keyword
     // qualifiers — a qualified, conditional effect can't unconditionally land in the global table).
-    if effect.tags.is_empty() && effect.flags.is_empty() {
+    if effect.tags.is_empty() && effect.flags.is_empty() && effect.keyword_flags.is_empty() {
         if mod_type == ModType::Flag
             && let Some(cond) = effect.name.strip_prefix("Condition:")
             && let ModValue::Bool(enabled) = value
@@ -452,6 +452,7 @@ fn apply_nested_mod(
     let Some(modifier) = apply_flags_and_tags(
         modifier,
         &nested.flags,
+        &nested.keyword_flags,
         &nested.tags,
         &def.var,
         bucket,
@@ -487,6 +488,7 @@ fn build_modifier(
     let modifier = apply_flags_and_tags(
         modifier,
         &effect.flags,
+        &effect.keyword_flags,
         &effect.tags,
         &def.var,
         effect.target,
@@ -503,6 +505,7 @@ fn build_modifier(
 fn apply_flags_and_tags(
     mut modifier: Modifier,
     flags: &[String],
+    keyword_flags: &[String],
     tags: &[EffectTag],
     var: &str,
     bucket: EffectTarget,
@@ -510,7 +513,7 @@ fn apply_flags_and_tags(
 ) -> Option<Modifier> {
     let mut mod_flags = ModFlags::NONE;
     for flag in flags {
-        match map_mod_flag(flag) {
+        match super::core_mod_flag_bit(flag) {
             Some(bit) => mod_flags |= bit,
             None => {
                 outcome.diagnostics.push(format!(
@@ -522,6 +525,21 @@ fn apply_flags_and_tags(
         }
     }
     modifier = modifier.with_flags(mod_flags);
+
+    let mut kw_flags = KeywordFlags::NONE;
+    for kw in keyword_flags {
+        match KeywordFlags::from_name(kw) {
+            Some(bit) => kw_flags = kw_flags | bit,
+            None => {
+                outcome.diagnostics.push(format!(
+                    "config.{var}: KeywordFlag `{kw}` has no mapping (unknown KeywordFlags), mod {} skipped",
+                    modifier.name
+                ));
+                return None;
+            }
+        }
+    }
+    modifier = modifier.with_keyword_flags(kw_flags);
 
     for tag in tags {
         match tag {
@@ -591,19 +609,6 @@ fn map_vendor_actor(literal: &str, bucket: EffectTarget) -> Option<ActorRef> {
         "parent" => Some(ActorRef::Parent),
         "minion" => Some(ActorRef::Minion),
         "enemy" if bucket == EffectTarget::Enemy => Some(ActorRef::Player),
-        _ => None,
-    }
-}
-
-/// Vendor ModFlag display name → pobr ModFlags bit (currently a closed set; extend the table
-/// when more bits are added).
-fn map_mod_flag(name: &str) -> Option<ModFlags> {
-    match name {
-        "Attack" => Some(ModFlags::ATTACK),
-        "Spell" => Some(ModFlags::SPELL),
-        "Melee" => Some(ModFlags::MELEE),
-        "Projectile" => Some(ModFlags::PROJECTILE),
-        "Area" => Some(ModFlags::AREA),
         _ => None,
     }
 }
@@ -1154,6 +1159,67 @@ mod tests {
         assert!(outcome.player_mods.is_empty());
         assert_eq!(outcome.diagnostics.len(), 1);
         assert!(outcome.diagnostics[0].contains("Cast"));
+    }
+
+    #[test]
+    fn keyword_flags_mapped_fail_closed_and_block_global_backfill() {
+        // Known keyword flags attach to the modifier and suppress global Condition backfill.
+        let mut def = entry("kw_ok", ConfigInputType::Check);
+        def.effects = vec![ConfigEffect {
+            keyword_flags: vec!["Warcry".to_string(), "Fire".to_string()],
+            ..flag_effect("Condition:ScopedWarcry")
+        }];
+        let inputs = RawConfigInputs::new().with("kw_ok", ConfigInputValue::Bool(true));
+        let outcome = interpret(&[def], &inputs, &HandlerRegistry::new());
+        assert!(outcome.diagnostics.is_empty(), "{:?}", outcome.diagnostics);
+        assert_eq!(outcome.player_mods.len(), 1);
+        assert_eq!(
+            outcome.player_mods[0].keyword_flags,
+            KeywordFlags::WARCRY | KeywordFlags::FIRE
+        );
+        assert!(
+            !outcome.conditions.contains_key("ScopedWarcry"),
+            "keyword-scoped Condition must not backfill global conditions"
+        );
+
+        // Unknown keyword flag fails closed with diagnostic.
+        let mut bad = entry("kw_bad", ConfigInputType::Check);
+        bad.effects = vec![ConfigEffect {
+            keyword_flags: vec!["NonExistentKeyword".to_string()],
+            ..base_effect("Damage", ValueExpr::literal(25.0))
+        }];
+        let bad_inputs = RawConfigInputs::new().with("kw_bad", ConfigInputValue::Bool(true));
+        let bad_outcome = interpret(&[bad], &bad_inputs, &HandlerRegistry::new());
+        assert!(bad_outcome.player_mods.is_empty());
+        assert_eq!(bad_outcome.diagnostics.len(), 1);
+        assert!(bad_outcome.diagnostics[0].contains("NonExistentKeyword"));
+
+        // NestedModDef also enforces keyword_flags fail-closed.
+        let mut nested_bad = entry("nested_kw_bad", ConfigInputType::Check);
+        nested_bad.effects = vec![ConfigEffect {
+            name: "MinionModifier".to_string(),
+            mod_type: "LIST".to_string(),
+            list_value: Some(ListEffectValue::NestedMod {
+                nested: NestedModDef {
+                    name: "Damage".to_string(),
+                    mod_type: "INC".to_string(),
+                    value: Some(ValueExpr::literal(10.0)),
+                    value_bool: None,
+                    value_text: None,
+                    flags: Vec::new(),
+                    keyword_flags: vec!["UnknownNestedKw".to_string()],
+                    tags: Vec::new(),
+                    source: None,
+                },
+            }),
+            ..flag_effect("MinionModifier")
+        }];
+        let nested_inputs =
+            RawConfigInputs::new().with("nested_kw_bad", ConfigInputValue::Bool(true));
+        let nested_outcome = interpret(&[nested_bad], &nested_inputs, &HandlerRegistry::new());
+        assert!(nested_outcome.minion_mods.is_empty());
+        assert_eq!(nested_outcome.diagnostics.len(), 1);
+        assert!(nested_outcome.diagnostics[0].contains("UnknownNestedKw"));
     }
 
     /// strip_escapes shape coverage.

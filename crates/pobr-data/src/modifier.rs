@@ -78,6 +78,10 @@ impl ModFlags {
         self.0 & other.0 == self.0
     }
 
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
     /// Set difference: clears every bit that's set in `other` (PoB2's
     /// `band(self, bnot(other))`). This is dotCfg's flag-stripping
     /// primitive (`CalcOffence.lua:5839-5856`).
@@ -260,44 +264,55 @@ impl BitOrAssign for ModFlags {
 }
 
 impl ModFlags {
+    const NAMED: [(&'static str, ModFlags); 31] = [
+        ("Attack", ModFlags::ATTACK),
+        ("Spell", ModFlags::SPELL),
+        ("Hit", ModFlags::HIT),
+        ("Dot", ModFlags::DOT),
+        ("Cast", ModFlags::CAST),
+        ("Thorns", ModFlags::THORNS),
+        ("Melee", ModFlags::MELEE),
+        ("Area", ModFlags::AREA),
+        ("Projectile", ModFlags::PROJECTILE),
+        ("Ailment", ModFlags::AILMENT),
+        ("MeleeHit", ModFlags::MELEE_HIT),
+        ("Weapon", ModFlags::WEAPON),
+        ("Axe", ModFlags::AXE),
+        ("Bow", ModFlags::BOW),
+        ("Claw", ModFlags::CLAW),
+        ("Dagger", ModFlags::DAGGER),
+        ("Mace", ModFlags::MACE),
+        ("Staff", ModFlags::STAFF),
+        ("Sword", ModFlags::SWORD),
+        ("Wand", ModFlags::WAND),
+        ("Unarmed", ModFlags::UNARMED),
+        ("Fishing", ModFlags::FISHING),
+        ("Crossbow", ModFlags::CROSSBOW),
+        ("Flail", ModFlags::FLAIL),
+        ("Spear", ModFlags::SPEAR),
+        ("Warstaff", ModFlags::WARSTAFF),
+        ("Talisman", ModFlags::TALISMAN),
+        ("WeaponMelee", ModFlags::WEAPON_MELEE),
+        ("WeaponRanged", ModFlags::WEAPON_RANGED),
+        ("Weapon1H", ModFlags::WEAPON_1H),
+        ("Weapon2H", ModFlags::WEAPON_2H),
+    ];
+
+    /// Maps a single canonical `ModFlag` name (`Attack`, `Hit`, `Weapon1H`, `Bow`, …)
+    /// to its bit, or `None` when unknown. Callers that intentionally support only a
+    /// subset filter the returned bit against their allowed mask.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::NAMED
+            .iter()
+            .find(|(named, _)| *named == name)
+            .map(|(_, flag)| *flag)
+    }
+
     /// The names of the single flags set here (`Attack`, `Hit`, `Bow` …), in
     /// bit order, for messages. Bits without a name come last, in hex.
     pub fn names(self) -> Vec<String> {
-        const NAMED: [(&str, ModFlags); 31] = [
-            ("Attack", ModFlags::ATTACK),
-            ("Spell", ModFlags::SPELL),
-            ("Hit", ModFlags::HIT),
-            ("Dot", ModFlags::DOT),
-            ("Cast", ModFlags::CAST),
-            ("Thorns", ModFlags::THORNS),
-            ("Melee", ModFlags::MELEE),
-            ("Area", ModFlags::AREA),
-            ("Projectile", ModFlags::PROJECTILE),
-            ("Ailment", ModFlags::AILMENT),
-            ("MeleeHit", ModFlags::MELEE_HIT),
-            ("Weapon", ModFlags::WEAPON),
-            ("Axe", ModFlags::AXE),
-            ("Bow", ModFlags::BOW),
-            ("Claw", ModFlags::CLAW),
-            ("Dagger", ModFlags::DAGGER),
-            ("Mace", ModFlags::MACE),
-            ("Staff", ModFlags::STAFF),
-            ("Sword", ModFlags::SWORD),
-            ("Wand", ModFlags::WAND),
-            ("Unarmed", ModFlags::UNARMED),
-            ("Fishing", ModFlags::FISHING),
-            ("Crossbow", ModFlags::CROSSBOW),
-            ("Flail", ModFlags::FLAIL),
-            ("Spear", ModFlags::SPEAR),
-            ("Warstaff", ModFlags::WARSTAFF),
-            ("Talisman", ModFlags::TALISMAN),
-            ("WeaponMelee", ModFlags::WEAPON_MELEE),
-            ("WeaponRanged", ModFlags::WEAPON_RANGED),
-            ("Weapon1H", ModFlags::WEAPON_1H),
-            ("Weapon2H", ModFlags::WEAPON_2H),
-        ];
         let mut rest = self.0;
-        let mut names: Vec<String> = NAMED
+        let mut names: Vec<String> = Self::NAMED
             .iter()
             .filter(|(_, flag)| self.0 & flag.0 != 0)
             .map(|(name, flag)| {
@@ -695,6 +710,17 @@ mod modflags_pob2_tests {
         assert!(mod_flags.is_subset_of(cfg_match));
         assert!(!mod_flags.is_subset_of(cfg_miss));
         assert!(ModFlags::NONE.is_subset_of(cfg_miss));
+    }
+
+    #[test]
+    fn from_name_round_trips_every_named_mod_flag_and_rejects_unknowns() {
+        for &(name, bit) in &ModFlags::NAMED {
+            assert_eq!(ModFlags::from_name(name), Some(bit), "flag {name}");
+            assert_eq!(bit.names(), vec![name.to_string()]);
+        }
+        assert_eq!(ModFlags::from_name(""), None);
+        assert_eq!(ModFlags::from_name("UnknownFlag"), None);
+        assert_eq!(ModFlags::from_name("attack"), None);
     }
 }
 

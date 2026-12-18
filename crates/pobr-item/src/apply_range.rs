@@ -15,10 +15,8 @@
 //! reverse lookup through modScalability combinations for multi-value-slot
 //! modifiers, the 30+ `divide_by_*` / `per_minute_to_per_second`-style
 //! format conversions, per-tag catalyst scalar scaling, and corruptedRange.
-//! These are routed through [`apply_range`]'s `scalability` parameter
-//! (currently always `None`, i.e. the linear tier). Once the table is wired
-//! in, this module only needs to add format dispatch — the linear fallback
-//! stays as-is.
+//! Once the table is wired in, this module can add format dispatch alongside
+//! the linear fallback.
 //!
 //! Resolved text carries `approx` semantics (strictly speaking a
 //! midpoint approximation rather than the exact in-game value when no table
@@ -34,16 +32,7 @@
 ///   ItemTools.lua:67-72 `antonymFunc`, applied after range resolution so
 ///   resolved negative values also flip cleanly).
 /// - Text with no range is returned unchanged.
-///
-/// `scalability`: the modScalability table (not consumed yet; reserved for
-/// future use — `None` means the naive linear tier).
-/// `value_scalar`: the modifier magnitude multiplier (not applied by the
-/// current linear tier; reserved).
-pub fn apply_range(line: &str, range: f64, scalability: Option<&()>, value_scalar: f64) -> String {
-    // Before the table is wired in: scalability/value_scalar are ignored
-    // (linear fallback), but the parameters stay in the signature for later
-    // extension.
-    let _ = (scalability, value_scalar);
+pub fn apply_range(line: &str, range: f64) -> String {
     let substituted = substitute_ranges(line, range);
     apply_antonyms(&substituted)
 }
@@ -150,9 +139,12 @@ fn try_range_at(s: &str, range: f64) -> Option<(usize, String)> {
     // body = "min-max" (min/max may include a sign or decimal). Split on the
     // separating hyphen (not min's own leading `-`).
     let (min_str, max_str) = split_range_body(body)?;
-    let min: f64 = min_str.parse().ok()?;
-    let max: f64 = max_str.parse().ok()?;
+    let min = crate::parse_finite_f64(min_str)?;
+    let max = crate::parse_finite_f64(max_str)?;
     let mut value = min + range * (max - min);
+    if !value.is_finite() {
+        return None;
+    }
     if sign == Some('-') {
         value = -value;
     }
@@ -213,7 +205,7 @@ mod tests {
     use super::*;
 
     fn ar(line: &str, range: f64) -> String {
-        apply_range(line, range, None, 1.0)
+        apply_range(line, range)
     }
 
     #[test]
@@ -312,5 +304,13 @@ mod tests {
         // Huge values beyond i64::MAX must not saturate to i64::MAX.
         let huge = 1e25;
         assert_ne!(fmt_value(huge), format!("{}", i64::MAX));
+    }
+
+    #[test]
+    fn non_finite_range_bounds_are_left_unchanged() {
+        assert_eq!(ar("+(NaN-10) to Life", 0.5), "+(NaN-10) to Life");
+        assert_eq!(ar("+(10-inf) to Life", 0.5), "+(10-inf) to Life");
+        assert_eq!(ar("+(-inf-10) to Life", 0.5), "+(-inf-10) to Life");
+        assert_eq!(ar("+(10-20) to Life", f64::NAN), "+(10-20) to Life");
     }
 }

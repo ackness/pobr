@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 import textwrap
 from pathlib import Path
@@ -46,6 +47,15 @@ def extract_jq_gate_expr(workflow_name):
 def extract_data_smoke_script():
     workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     block = workflow.split("- name: Select data-bump smoke\n", 1)[1].split("      - name: Setup tools\n", 1)[0]
+    run_part = block.split("        run: |\n", 1)[1]
+    return textwrap.dedent(run_part)
+
+
+def extract_patch_sync_pr_script():
+    workflow = (WORKFLOWS / "patch-sync-pr.yml").read_text(encoding="utf-8")
+    block = workflow.split("- name: Prepare or open v3 lock review PR\n", 1)[1].split(
+        "      - name: Retain review patch and receipt\n", 1
+    )[0]
     run_part = block.split("        run: |\n", 1)[1]
     return textwrap.dedent(run_part)
 
@@ -142,6 +152,11 @@ class RustShardTests(unittest.TestCase):
             self.assertEqual(command[:3], ["cargo", "test", "--locked"])
             self.assertTrue(all(command[i] == "-p" for i in range(3, len(command), 2)))
 
+    def test_l2_output_snapshot_runs_in_ci_full_gate(self):
+        self.assertIn("pobr-parity", rust_tests.select("libraries-tools", rust_tests.packages()))
+        snapshot_test = (REPO / "tools/pobr-parity/tests/output_snapshot.rs").read_text(encoding="utf-8")
+        self.assertRegex(snapshot_test, r"#\[test\]\s+fn\s+output_snapshot_matches\s*\(")
+
 
 class ExternalDataShardTests(unittest.TestCase):
     def test_final_candidate_consumes_same_run_wasm_and_its_materialized_data(self):
@@ -151,7 +166,10 @@ class ExternalDataShardTests(unittest.TestCase):
         # The compact release is packaged from the prepared owner snapshot only.
         self.assertIn("runtime_pack build --data data --out .cache/ci-runtime-pack", runtime)
         self.assertLess(runtime.index("uses: ./.github/actions/prepare-data"), runtime.index("runtime_pack build"))
-        self.assertNotIn("download-artifact@v8.0.2\n        with:\n          name: ordinary", runtime)
+        self.assertNotRegex(
+            runtime,
+            r"actions/download-artifact@[^\n]+\n\s+with:\n\s+name:\s+ordinary",
+        )
         self.assertIn("name: wasm-release", runtime)
         self.assertNotIn("run-id:", runtime)
         self.assertIn("verify --pack .cache/ci-runtime-pack/player", runtime)
@@ -249,7 +267,7 @@ class ExternalDataShardTests(unittest.TestCase):
         self.assertIn("bash devs/scripts/check-data.sh", steps[prepare_idx])
         self.assertIn("working-directory: ${{ github.workspace }}", steps[prepare_idx])
         self.assertTrue(steps[prepare_idx - 1].startswith("Restore owner data downloads"))
-        self.assertIn("uses: actions/cache@v6", steps[prepare_idx - 1])
+        self.assertRegex(steps[prepare_idx - 1], r"uses: actions/cache@[0-9a-f]{40}\b")
         self.assertIn("path: .cache/data-import-downloads", steps[prepare_idx - 1])
         self.assertIn("pipeline/data.lock.json", steps[prepare_idx - 1])
         for filename, expected_uses in (("pr.yml", 3), ("ci.yml", 7)):
@@ -351,12 +369,12 @@ class ExternalDataShardTests(unittest.TestCase):
         # PR browser jobs only restore the default-branch Playwright shell cache, skip install on hit, and never save.
         for filename, job_name in (("ci.yml", "web-checks"), ("ci.yml", "web-smoke"), ("pr.yml", "web-smoke"), ("pr.yml", "candidate")):
             job = extract_job((WORKFLOWS / filename).read_text(encoding="utf-8"), job_name)
-            self.assertIn("uses: actions/cache/restore@v6", job, f"{filename}:{job_name}")
+            self.assertRegex(job, r"uses: actions/cache/restore@[0-9a-f]{40}\b", f"{filename}:{job_name}")
             self.assertIn(pw_key, job, f"{filename}:{job_name}")
             self.assertIn("steps.pw-cache.outputs.cache-hit != 'true'", job, f"{filename}:{job_name}")
             self.assertIn("pnpm exec playwright install --only-shell chromium", job, f"{filename}:{job_name}")
             self.assertNotIn("--with-deps", job, f"{filename}:{job_name}")
-            self.assertNotIn("uses: actions/cache/save@v6", job, f"{filename}:{job_name}")
+            self.assertNotIn("uses: actions/cache/save@", job, f"{filename}:{job_name}")
         # Default-branch warmer runs on master push or manual default-branch dispatch with read-only token.
         self.assertIn("workflow_dispatch:", warm_workflow)
         self.assertIn("branches: [master]", warm_workflow)
@@ -1239,6 +1257,186 @@ class ActionlintInstallerTests(unittest.TestCase):
                     lock=lock, max_binary_bytes=1024,
                 )
             self.assertEqual(binary.read_bytes(), b"existing")
+
+
+class PatchSyncPrWorkflowTests(unittest.TestCase):
+    def test_patch_sync_pr_workflow_policy_and_fallback_are_clean(self):
+        workflow = (WORKFLOWS / "patch-sync-pr.yml").read_text(encoding="utf-8")
+        self.assertIn("contents: read", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("if: github.ref == 'refs/heads/master'", workflow)
+        self.assertNotIn("devs/scripts/patch_sync_pr.py", workflow)
+        self.assertIn('mise run patch:sync:pr -- "${args[@]}"', workflow)
+        self.assertIn('python3 -B -m devtools.patch_sync_pr "${args[@]}"', workflow)
+
+    def test_patch_sync_pr_workflow_regexes_align_with_v3_lock_and_fallback_without_mise(self):
+        from pipeline.runtime import v3_lock
+
+        script = extract_patch_sync_pr_script()
+        bash_bin = shutil.which("bash")
+        self.assertIsNotNone(bash_bin)
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            with_mise = base / "with-mise"
+            with_mise.mkdir()
+            stub = f"#!{bash_bin}\nprintf '%s\\n' \"$0\" \"$@\"\n"
+            for name in ("mise", "python3"):
+                tool = with_mise / name
+                tool.write_text(stub, encoding="utf-8")
+                tool.chmod(0o755)
+
+            without_mise = base / "without-mise"
+            without_mise.mkdir()
+            py_only = without_mise / "python3"
+            py_only.write_text(stub, encoding="utf-8")
+            py_only.chmod(0o755)
+
+            def run_step(*, patch, facts="", locale="", dry_run="false", path_dir=with_mise, restrict_path=False):
+                env = {
+                    **os.environ,
+                    "PATCH": patch,
+                    "FACTS_TAG": facts,
+                    "LOCALE_TAG": locale,
+                    "DRY_RUN": dry_run,
+                    "OUT_DIR": ".cache/patch-sync-pr/run-1-1",
+                    "PATH": str(path_dir) if restrict_path else f"{path_dir}{os.pathsep}{os.environ['PATH']}",
+                }
+                return subprocess.run(
+                    [bash_bin, "-euo", "pipefail", "-c", script],
+                    cwd=REPO,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+            valid_cases = [
+                ("0.5", "", "", "false"),
+                ("0.5.5.10", "facts/0.5.5.10-1", "locale/0.5.5.10-2", "false"),
+                ("1.0.0b", "facts/1.0.0b-1", "locale/1.0.0b-1", "true"),
+                ("1.0.0.5b", "facts/1.0.0.5b-12", "locale/1.0.0.5b-3", "false"),
+                ("1.0.0.5.2", "facts/1.0.0.5.2-1", "locale/1.0.0.5.2-4", "true"),
+            ]
+            for patch, facts, locale, dry_run in valid_cases:
+                with self.subTest(valid=(patch, facts, locale, dry_run)):
+                    self.assertIsNotNone(v3_lock.PATCH_RE.fullmatch(patch))
+                    proc = run_step(patch=patch, facts=facts, locale=locale, dry_run=dry_run)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    argv = proc.stdout.splitlines()
+                    self.assertEqual(Path(argv[0]).name, "mise")
+                    expected = ["run", "patch:sync:pr", "--", "--patch", patch, "--out", ".cache/patch-sync-pr/run-1-1"]
+                    if facts:
+                        expected.extend(["--facts", facts])
+                    if locale:
+                        expected.extend(["--locale", locale])
+                    if dry_run == "true":
+                        expected.append("--dry-run")
+                    self.assertEqual(argv[1:], expected)
+
+            # Without mise on PATH, the step falls back directly to `python3 -B -m devtools.patch_sync_pr`.
+            proc_py = run_step(
+                patch="1.0.0b", facts="facts/1.0.0b-1", locale="locale/1.0.0b-1",
+                dry_run="true", path_dir=without_mise, restrict_path=True,
+            )
+            self.assertEqual(proc_py.returncode, 0, proc_py.stderr)
+            py_argv = proc_py.stdout.splitlines()
+            self.assertEqual(Path(py_argv[0]).name, "python3")
+            self.assertEqual(
+                py_argv[1:],
+                ["-B", "-m", "devtools.patch_sync_pr", "--patch", "1.0.0b",
+                 "--out", ".cache/patch-sync-pr/run-1-1", "--facts", "facts/1.0.0b-1",
+                 "--locale", "locale/1.0.0b-1", "--dry-run"],
+            )
+
+            invalid_patches = ("", "1", "1.0a", "1.0.0B", "1.0.0ab", "1.0.0.", "1a0a0", "../1.0.0", "1.0.0;id", "1.0.0b\n")
+            for bad in invalid_patches:
+                with self.subTest(bad_patch=bad):
+                    self.assertIsNone(v3_lock.PATCH_RE.fullmatch(bad))
+                    proc = run_step(patch=bad)
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn("Invalid patch:", proc.stderr)
+
+            for bad_facts in ("facts/1.0.0b-0", "facts/1.0a-1", "facts/1.0.0B-1", "locale/1.0.0b-1",
+                              "facts/1.0.0b", "facts/1.0.0b-1/extra", "facts/1x0x0-1"):
+                with self.subTest(bad_facts=bad_facts):
+                    proc = run_step(patch="1.0.0b", facts=bad_facts)
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn("Invalid facts tag:", proc.stderr)
+
+            for bad_locale in ("locale/1.0.0b-0", "locale/1.0a-1", "locale/1.0.0B-1", "facts/1.0.0b-1",
+                               "locale/1.0.0b", "locale/1.0.0b-1/extra", "locale/1x0x0-1"):
+                with self.subTest(bad_locale=bad_locale):
+                    proc = run_step(patch="1.0.0b", locale=bad_locale)
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn("Invalid locale tag:", proc.stderr)
+
+
+class SupplyChainPinningTests(unittest.TestCase):
+    EXTERNAL_USES_RE = re.compile(
+        r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}\s+#\s*v[0-9][^\s]*$"
+    )
+    REQ_PIN_RE = re.compile(
+        r"^(?P<name>[A-Za-z0-9_.-]+)==(?P<version>[0-9]+(?:\.[0-9]+)*)\s+--hash=sha256:(?P<sha>[0-9a-f]{64})$"
+    )
+
+    def test_every_external_github_action_is_pinned_to_40_char_commit_sha(self):
+        files = sorted([
+            *WORKFLOWS.glob("*.yml"),
+            *WORKFLOWS.glob("*.yaml"),
+            *(REPO / ".github/actions").glob("*/action.yml"),
+            *(REPO / ".github/actions").glob("*/action.yaml"),
+        ])
+        self.assertTrue(files, "expected workflow and action YAML files")
+        external_count = 0
+        for path in files:
+            rel = path.relative_to(REPO)
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                match = re.match(r"^\s*(?:-\s*)?uses:\s*(.+?)\s*$", line)
+                if match is None:
+                    continue
+                target = match.group(1)
+                if target.startswith("./"):
+                    continue
+                external_count += 1
+                self.assertRegex(
+                    target,
+                    self.EXTERNAL_USES_RE,
+                    f"{rel}:{lineno} must pin external action to 40-char lowercase commit SHA with version comment: {target!r}",
+                )
+        self.assertGreater(external_count, 0, "expected external GitHub Actions references")
+
+    def test_python_build_dependencies_are_hash_pinned_for_ci_setup_tools(self):
+        action = (REPO / ".github/actions/setup-tools/action.yml").read_text(encoding="utf-8")
+        self.assertIn("--only-binary=:all:", action)
+        self.assertIn("--require-hashes", action)
+        self.assertIn("-r devs/scripts/python-build-requirements.txt", action)
+
+        req_path = REPO / "devs/scripts/python-build-requirements.txt"
+        pinned = {}
+        for lineno, raw in enumerate(req_path.read_text(encoding="utf-8").splitlines(), start=1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            match = self.REQ_PIN_RE.fullmatch(line)
+            self.assertIsNotNone(
+                match,
+                f"{req_path.relative_to(REPO)}:{lineno} must pin exact version and sha256 hash: {line!r}",
+            )
+            pinned[match.group("name").lower()] = match.group("version")
+
+        build_requires = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))[
+            "build-system"
+        ]["requires"]
+        self.assertTrue(build_requires)
+        for req in build_requires:
+            pkg_match = re.match(r"^\s*([A-Za-z0-9_.-]+)(?:>=([0-9]+(?:\.[0-9]+)*))?", req)
+            self.assertIsNotNone(pkg_match, f"unexpected build requirement: {req!r}")
+            name = pkg_match.group(1).lower()
+            self.assertIn(name, pinned, f"build requirement {name!r} missing from {req_path.name}")
+            if pkg_match.group(2):
+                actual = tuple(int(p) for p in pinned[name].split("."))
+                minimum = tuple(int(p) for p in pkg_match.group(2).split("."))
+                self.assertGreaterEqual(actual, minimum, f"{name}=={pinned[name]} must satisfy {req}")
 
 
 if __name__ == "__main__":

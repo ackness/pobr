@@ -98,6 +98,7 @@ struct TierMod {
     level: u32,
     stats: Vec<ModStat>,
     spawn_weights: Vec<SpawnWeight>,
+    unique_stats: bool,
 }
 
 /// The affix-tier reverse-lookup index (built once, queried per line).
@@ -105,6 +106,8 @@ struct TierMod {
 pub struct TierIndex {
     /// Skeleton text -> candidate templates.
     templates: HashMap<String, Vec<TemplateEntry>>,
+    /// First-line skeleton -> multi-line full skeletons (`contains('\n')`) starting with it.
+    multiline_by_first_line: HashMap<String, Vec<String>>,
     /// Stat-set key (sorted stat_ids joined by `\n`) -> candidate mod indices.
     pools: HashMap<String, Vec<usize>>,
     mods: Vec<TierMod>,
@@ -137,6 +140,11 @@ impl TierIndex {
                 continue;
             }
             let key = stat_key(m.stats.iter().map(|s| s.stat_id.as_str()));
+            let unique_stats = m
+                .stats
+                .iter()
+                .enumerate()
+                .all(|(i, stat)| !m.stats[..i].iter().any(|prev| prev.stat_id == stat.stat_id));
             let idx = index.mods.len();
             index.mods.push(TierMod {
                 id: m.id.clone(),
@@ -147,6 +155,7 @@ impl TierIndex {
                 level: m.level,
                 stats: m.stats.clone(),
                 spawn_weights: m.spawn_weights.clone(),
+                unique_stats,
             });
             index.pools.entry(key).or_default().push(idx);
         }
@@ -231,6 +240,19 @@ impl TierIndex {
                     });
             }
         }
+        let mut multiline_by_first_line: HashMap<String, Vec<String>> = HashMap::new();
+        for skeleton in index.templates.keys() {
+            if let Some((first_line, _)) = skeleton.split_once('\n') {
+                multiline_by_first_line
+                    .entry(first_line.to_string())
+                    .or_default()
+                    .push(skeleton.clone());
+            }
+        }
+        for skeletons in multiline_by_first_line.values_mut() {
+            skeletons.sort_unstable();
+        }
+        index.multiline_by_first_line = multiline_by_first_line;
         index
     }
 
@@ -243,7 +265,7 @@ impl TierIndex {
         let (skeleton, exact_captures) = tokenize(line);
         let captures = exact_captures
             .iter()
-            .map(|s| s.parse::<f64>().ok())
+            .map(|s| crate::parse_finite_f64(s))
             .collect::<Option<Vec<_>>>()?;
         let tags: BTreeSet<&str> = base_tags.iter().map(String::as_str).collect();
         let mut best: Option<TierInfo> = None;

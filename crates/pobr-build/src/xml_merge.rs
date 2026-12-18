@@ -18,13 +18,13 @@
 //! across multiple ItemSets. Reuse matching entries and append only missing
 //! copies. Never overwrite or remove originals referenced by other sets.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::loadout::{active_selection, set_tag_attr};
 use crate::xml_build::{attr_value, read_raw_item_text};
 use crate::xml_scan::{
-    attrs, find_start_tag_from, read_attr, remove_attrs_in_open_tag, set_attr_in_element,
-    start_tag_end,
+    attrs, find_end_tag_from, find_last_end_tag_with_prefix, find_start_tag_from, read_attr,
+    remove_attrs_in_open_tag, set_attr_in_element, start_tag_end,
 };
 use quick_xml::{Reader, events::Event};
 
@@ -122,7 +122,7 @@ pub fn merge_active_sets(base: &str, edited: &str) -> String {
             }
             append_child(&mut container, "Items", &payload);
             out.replace_range(items_range, &container);
-        } else if let Some(end) = out.rfind("</PathOfBuilding") {
+        } else if let Some(end) = find_last_end_tag_with_prefix(&out, "</PathOfBuilding") {
             let items_open = nth_element(&renumbered, "Items", 1)
                 .and_then(|r| {
                     let el = &renumbered[r];
@@ -148,11 +148,9 @@ fn merge_active_config(out: &mut String, edited: &str) {
     };
     let base = &out[base_range.clone()];
     let Some(first_set) = nth_element(base, "ConfigSet", 1) else {
-        let start = start_tag_end(base).map_or(base.len(), |at| at + 1);
-        let end = base.rfind("</Config>").unwrap_or(start);
+        let inner = element_inner(base, "Config");
         let wrapped = format!(
-            "<Config activeConfigSet=\"1\"><ConfigSet id=\"1\" title=\"Default\">{}</ConfigSet></Config>",
-            &base[start..end]
+            "<Config activeConfigSet=\"1\"><ConfigSet id=\"1\" title=\"Default\">{inner}</ConfigSet></Config>",
         );
         let wrapped = merge_attrs(base, &wrapped, "Config");
         out.replace_range(base_range, &wrapped);
@@ -180,12 +178,8 @@ fn merge_active_config(out: &mut String, edited: &str) {
             } else {
                 // Existing callers also pass a flat legacy Config. Its Inputs
                 // replace only the selected set, just like a generated set.
-                let start = start_tag_end(config).map_or(config.len(), |at| at + 1);
-                let end = config.rfind("</Config>").unwrap_or(start);
-                format!(
-                    "<ConfigSet id=\"1\" title=\"Default\">{}</ConfigSet>",
-                    &config[start..end]
-                )
+                let inner = element_inner(config, "Config");
+                format!("<ConfigSet id=\"1\" title=\"Default\">{inner}</ConfigSet>")
             }
         })
         .unwrap_or_else(|| "<ConfigSet id=\"1\" title=\"Default\"/>".to_string());
@@ -297,12 +291,31 @@ fn preserve_config_metadata(old: &str, edited: &str) -> String {
     out
 }
 
+/// Returns the inner XML between an element's start tag and its closing tag.
+/// Self-closing or malformed elements safely yield `""` without panicking.
+fn element_inner<'a>(element: &'a str, tag: &str) -> &'a str {
+    let Some(tag_end) = start_tag_end(element) else {
+        return "";
+    };
+    if element[..tag_end].trim_end().ends_with('/') {
+        return "";
+    }
+    let body_start = tag_end + 1;
+    let Some(close) = find_end_tag_from(element, tag, body_start) else {
+        return "";
+    };
+    element.get(body_start..close.start).unwrap_or("")
+}
+
 fn append_child(out: &mut String, tag: &str, child: &str) {
-    if let Some(at) = out.rfind(&format!("</{tag}>")) {
-        out.insert_str(at, child);
-    } else if out.ends_with("/>") {
-        out.truncate(out.len() - 2);
-        out.push_str(&format!(">{child}</{tag}>"));
+    let Some(tag_end) = start_tag_end(out) else {
+        return;
+    };
+    if let Some(before_slash) = out[..tag_end].trim_end().strip_suffix('/') {
+        let slash_pos = before_slash.len();
+        out.replace_range(slash_pos..=tag_end, &format!(">{child}</{tag}>"));
+    } else if let Some(close) = find_end_tag_from(out, tag, tag_end + 1) {
+        out.insert_str(close.start, child);
     }
 }
 
@@ -311,7 +324,7 @@ fn replace_global(out: &mut String, edited: &str, tag: &str) {
     if let Some(old) = nth_element(out, tag, 1) {
         out.replace_range(old, replacement.unwrap_or(""));
     } else if let Some(replacement) = replacement
-        && let Some(end) = out.rfind("</PathOfBuilding")
+        && let Some(end) = find_last_end_tag_with_prefix(out, "</PathOfBuilding")
     {
         out.insert_str(end, &format!("{replacement}\n"));
     }
@@ -323,7 +336,6 @@ fn replace_global(out: &mut String, edited: &str, tag: &str) {
 /// balanced-depth counting; but `</SkillSet>` and `</Skill>` share a prefix, so the
 /// closing tag must match the full name.
 fn nth_element(xml: &str, tag: &str, n: usize) -> Option<std::ops::Range<usize>> {
-    let close = format!("</{tag}>");
     let mut seen = 0;
     let mut from = 0;
     while let Some(start) = find_start_tag_from(xml, tag, from) {
@@ -333,7 +345,7 @@ fn nth_element(xml: &str, tag: &str, n: usize) -> Option<std::ops::Range<usize>>
         let end = if self_closing {
             tag_end + 1
         } else {
-            tag_end + 1 + xml[tag_end + 1..].find(&close)? + close.len()
+            find_end_tag_from(xml, tag, tag_end + 1)?.end
         };
         if seen == n {
             return Some(start..end);
@@ -514,7 +526,8 @@ fn merge_attrs(old_el: &str, new_el: &str, tag: &str) -> String {
         } else {
             value
         };
-        merged.push_str(&format!(" {name}=\"{value}\""));
+        let escaped = value.replace('"', "&quot;");
+        merged.push_str(&format!(" {name}=\"{escaped}\""));
     }
     for (name, value) in &old_attrs {
         if (tag == "ItemSet" && matches!(name.as_str(), "weaponSet" | "pobrWeaponSets"))
@@ -529,7 +542,8 @@ fn merge_attrs(old_el: &str, new_el: &str, tag: &str) -> String {
             continue;
         }
         if !new_attrs.iter().any(|(key, _)| key == name) {
-            merged.push_str(&format!(" {name}=\"{value}\""));
+            let escaped = value.replace('"', "&quot;");
+            merged.push_str(&format!(" {name}=\"{escaped}\""));
         }
     }
     if new_open.trim_end().ends_with('/') {
@@ -539,7 +553,7 @@ fn merge_attrs(old_el: &str, new_el: &str, tag: &str) -> String {
 }
 
 /// Pool ID, decoded item text, and original block including metadata.
-fn pool_items(xml: &str) -> impl Iterator<Item = (usize, String, &str)> {
+fn pool_items(xml: &str) -> impl Iterator<Item = (u32, String, &str)> {
     let mut reader = Reader::from_str(xml);
     std::iter::from_fn(move || {
         loop {
@@ -553,7 +567,7 @@ fn pool_items(xml: &str) -> impl Iterator<Item = (usize, String, &str)> {
                 _ => continue,
             };
             if let Some(id) = attr_value(&tag, b"id")
-                .and_then(|id| id.parse().ok())
+                .and_then(|id| id.parse::<u32>().ok())
                 .filter(|&id| id > 0)
             {
                 return Some((id, text, &xml[start..reader.buffer_position() as usize]));
@@ -569,10 +583,12 @@ fn set_export_attr(xml: &mut String, name: &str, value: &str) {
 /// Match each edited item to one pool entry in document order. Two identical
 /// jewels still need distinct IDs: readers deduplicate socketed items by ID.
 fn merge_item_pool(base: &str, edited: &str) -> (String, String) {
-    let mut available = BTreeMap::<String, VecDeque<usize>>::new();
-    let mut max_id = 0;
+    let mut available = BTreeMap::<String, VecDeque<u32>>::new();
+    let mut used_ids = BTreeSet::<u32>::new();
+    let mut max_id = 0u32;
     for (id, text, _) in pool_items(base) {
         max_id = max_id.max(id);
+        used_ids.insert(id);
         available
             .entry(text.trim().to_owned())
             .or_default()
@@ -585,10 +601,26 @@ fn merge_item_pool(base: &str, edited: &str) -> (String, String) {
             .get_mut(text.trim())
             .and_then(VecDeque::pop_front)
             .unwrap_or_else(|| {
-                max_id += 1;
-                blocks.push_str(&set_tag_attr(block, "<Item", "id", max_id));
+                let next_id = if let Some(next) = max_id.checked_add(1) {
+                    max_id = next;
+                    next
+                } else {
+                    // `max_id` is already at `u32::MAX`; reuse the lowest unused
+                    // positive pool ID so we never overflow or wrap to sentinel `0`.
+                    (1..=u32::MAX)
+                        .find(|candidate| !used_ids.contains(candidate))
+                        .unwrap_or(u32::MAX)
+                };
+                used_ids.insert(next_id);
+                blocks.push_str(&set_attr_in_element(
+                    block,
+                    "Item",
+                    "id",
+                    &next_id.to_string(),
+                    true,
+                ));
                 blocks.push('\n');
-                max_id
+                next_id
             });
         ids.insert(id.to_string(), target);
     }
@@ -663,11 +695,7 @@ pub fn manage_named_set(
         let original = nth_element(&out, container, 1).map(|range| out[range].to_string());
         let inner = original
             .as_deref()
-            .map(|element| {
-                let start = start_tag_end(element).map_or(element.len(), |at| at + 1);
-                let end = element.rfind(&format!("</{container}>")).unwrap_or(start);
-                &element[start..end]
-            })
+            .map(|element| element_inner(element, container))
             .unwrap_or_default();
         let wrapped = format!(
             "<{container} {active_attr}=\"1\"><{tag} id=\"1\" title=\"Default\">{inner}</{tag}></{container}>"
@@ -827,12 +855,13 @@ fn normalize_ids(xml: &str, kind: SetKind) -> String {
     out
 }
 
-/// Escapes an XML attribute value (`&`, `<`, `>`, `"`).
+/// Escapes an XML attribute value (`&`, `<`, `>`, `"`, `'`).
 pub fn escape_xml_attr(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 /// Sets `title` on an element's start tag (replaces it if already present).
@@ -1245,5 +1274,149 @@ Implicits: 0
         assert!(switched.contains(r#"note="1 -> 2""#), "{switched}");
         assert!(switched.contains(r#"myactiveSpec="9""#), "{switched}");
         assert!(switched.contains(r#"activeSpec="1""#), "{switched}");
+    }
+
+    #[test]
+    fn comments_and_cdata_do_not_hijack_elements_or_panic_during_merge_and_manage() {
+        let base = concat!(
+            r#"<PathOfBuilding2><Build level="70" className="Witch"/>"#,
+            r#"<Notes><![CDATA[<Config a="</Config>"/> and </Notes>]]></Notes>"#,
+            r#"<!-- <Config a="</Config>"/> <Spec nodes="999"/> -->"#,
+            r#"<Tree activeSpec="1"><Spec title="Main" nodes="1,2"/></Tree>"#,
+            r#"<Config activeConfigSet="1"><ConfigSet id="1" title="Default"><Input name="conditionMoving" boolean="true"/></ConfigSet></Config>"#,
+            r#"</PathOfBuilding2>"#,
+        );
+        let edited = concat!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch"/>"#,
+            r#"<Notes>Clean notes</Notes>"#,
+            r#"<Tree activeSpec="1"><Spec nodes="3,4"/></Tree>"#,
+            r#"<Config activeConfigSet="1"><ConfigSet id="1" title="Default"><Input name="conditionMoving" boolean="false"/></ConfigSet></Config>"#,
+            r#"</PathOfBuilding2>"#,
+        );
+
+        let merged = merge_active_sets(base, edited);
+        assert!(merged.contains("<Notes>Clean notes</Notes>"), "{merged}");
+        assert!(merged.contains(r#"nodes="3,4""#), "{merged}");
+        assert!(merged.contains(r#"boolean="false""#), "{merged}");
+        assert!(
+            merged.contains(r#"<!-- <Config a="</Config>"/> <Spec nodes="999"/> -->"#),
+            "comment must stay intact: {merged}"
+        );
+        let imported = crate::xml_build::import_build(&merged).expect("merged XML must import");
+        assert_eq!(imported.build.character.level, 80);
+
+        // Even without a real <Config>, CDATA containing `<Config a="</Config>"/>`
+        // must not panic or be matched by merge_active_sets / manage_named_set.
+        let cdata_only = r#"<PathOfBuilding2><Build level="70" className="Witch"/><Notes><![CDATA[<Config a="</Config>"/>]]></Notes></PathOfBuilding2>"#;
+        let merged_cdata = merge_active_sets(cdata_only, edited);
+        assert!(
+            merged_cdata.contains(r#"boolean="false""#),
+            "{merged_cdata}"
+        );
+        let managed = manage_named_set(cdata_only, SetKind::Config, "create", 1, "Boss")
+            .expect("manage_named_set must skip CDATA");
+        assert!(managed.contains(r#"title="Boss""#), "{managed}");
+
+        // Direct self-closing tags with `</Tag>` in an attribute must never panic on inner extraction.
+        let self_closing_cfg = r#"<PathOfBuilding2><Build level="70" className="Witch"/><Config a="</Config>"/><Skills a="</Skills>"/><Items a="</Items>"/></PathOfBuilding2>"#;
+        let merged_sc = merge_active_sets(self_closing_cfg, edited);
+        assert!(merged_sc.contains(r#"boolean="false""#), "{merged_sc}");
+        let managed_cfg = manage_named_set(self_closing_cfg, SetKind::Config, "create", 1, "Next")
+            .expect("manage self-closing Config");
+        assert!(managed_cfg.contains(r#"title="Next""#), "{managed_cfg}");
+        let managed_skill = manage_named_set(self_closing_cfg, SetKind::Skill, "create", 1, "Map")
+            .expect("manage self-closing Skills");
+        assert!(managed_skill.contains(r#"title="Map""#), "{managed_skill}");
+
+        // Self-closing flat <Config> on the edited side must also never panic.
+        let edited_sc = r#"<PathOfBuilding2><Build level="70" className="Witch"/><Config a="</Config>"/></PathOfBuilding2>"#;
+        let merged_edited_sc = merge_active_sets(base, edited_sc);
+        assert!(
+            merged_edited_sc.contains("<ConfigSet"),
+            "{merged_edited_sc}"
+        );
+    }
+
+    #[test]
+    fn single_quoted_attributes_with_quotes_and_apostrophes_roundtrip_safely() {
+        assert_eq!(
+            escape_xml_attr(r#"O'Malley's "Crit" <1> & 2"#),
+            "O&apos;Malley&apos;s &quot;Crit&quot; &lt;1&gt; &amp; 2"
+        );
+
+        let base = concat!(
+            r#"<PathOfBuilding2><Build level="70" className="Witch"/>"#,
+            r#"<Tree activeSpec="1"><Spec title='My "Crit" Build' note='He said "hi"' nodes="1,2"/></Tree>"#,
+            r#"<Config activeConfigSet="1"><ConfigSet id='1' title='Boss "Uber"'><Input name="conditionMoving" boolean="true"/></ConfigSet></Config>"#,
+            r#"</PathOfBuilding2>"#,
+        );
+        let edited = concat!(
+            r#"<PathOfBuilding2><Build level="70" className="Witch"/>"#,
+            r#"<Tree activeSpec="1"><Spec nodes="3,4"/></Tree>"#,
+            r#"<Config activeConfigSet="1"><ConfigSet id="1" title="Default"><Input name="conditionMoving" boolean="false"/></ConfigSet></Config>"#,
+            r#"</PathOfBuilding2>"#,
+        );
+
+        let merged = merge_active_sets(base, edited);
+        let sets = crate::xml_build::parse_build_sets(&merged).expect("merged XML must be valid");
+        assert_eq!(sets.trees[0].title, r#"My "Crit" Build"#);
+        assert_eq!(sets.configs[0].title, r#"Boss "Uber""#);
+        crate::xml_build::import_build(&merged).expect("merged XML must import cleanly");
+
+        let renamed_tree = rename_set(base, SetKind::Tree, 1, r#"Kalandra's "Crit" Build"#)
+            .expect("rename single-quoted Spec");
+        let renamed_sets =
+            crate::xml_build::parse_build_sets(&renamed_tree).expect("renamed XML must be valid");
+        assert_eq!(renamed_sets.trees[0].title, r#"Kalandra's "Crit" Build"#);
+
+        let renamed_cfg = manage_named_set(base, SetKind::Config, "rename", 1, "Boss's Setup")
+            .expect("rename single-quoted ConfigSet");
+        let cfg_sets = crate::xml_build::parse_build_sets(&renamed_cfg)
+            .expect("renamed ConfigSet XML must be valid");
+        assert_eq!(cfg_sets.configs[0].title, "Boss's Setup");
+    }
+
+    #[test]
+    fn merge_item_pool_handles_u32_max_without_wrapping_to_zero() {
+        let base = format!(
+            r#"<PathOfBuilding2><Build level="70" className="Witch"/><Items activeItemSet="1"><Item id="{}">Rarity: RARE
+Old Ring
+Sapphire Ring
+Implicits: 0
++30 to maximum Life</Item><ItemSet id="1"><Slot name="Ring 1" itemId="{}"/></ItemSet></Items></PathOfBuilding2>"#,
+            u32::MAX,
+            u32::MAX,
+        );
+        let edited = r#"<PathOfBuilding2><Build level="70" className="Witch"/><Items activeItemSet="1"><Item id="1">Rarity: RARE
+New Ring
+Sapphire Ring
+Implicits: 0
++50 to maximum Life</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#;
+
+        let out = merge_active_sets(&base, edited);
+        assert!(
+            !out.contains(r#"id="0""#),
+            "item id must never wrap to 0: {out}"
+        );
+        assert!(
+            !out.contains(r#"itemId="0""#),
+            "slot reference must never become empty sentinel 0: {out}"
+        );
+        assert!(
+            out.contains(&format!(r#"<Item id="{}">"#, u32::MAX)),
+            "{out}"
+        );
+        let imported = crate::xml_build::import_build(&out).expect("merged XML must import");
+        let ring = imported
+            .build
+            .items
+            .get(&pobr_data::item::EquipmentSlot::Ring1)
+            .expect("Ring 1 must be equipped");
+        assert!(
+            ring.modifier_texts
+                .iter()
+                .any(|m| m.contains("+50 to maximum Life")),
+            "{ring:?}"
+        );
     }
 }
