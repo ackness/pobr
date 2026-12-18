@@ -42,6 +42,8 @@ export interface ArtManifest {
   items_by_name: Record<string, ItemSpriteFrame | string>;
   uniques: Record<string, ItemSpriteFrame>;
   jewel_sockets: Record<string, SpriteFrame>;
+  skills?: Record<string, SpriteFrame>;
+  gems?: Record<string, SpriteFrame>;
   tree: {
     icons: Record<string, SpriteFrame>;
     icons_disabled: Record<string, SpriteFrame>;
@@ -467,6 +469,27 @@ export function resolveMasteryEffectFrame(
 /** Resolve a PoE2 UI frame texture (3-slice header, separator, emblem, abyss mod bg, rune socket). */
 export function resolveUiFrame(manifest: ArtManifest | null, key: string): SpriteFrame | null {
   return manifest?.ui[key] ?? null;
+}
+
+/**
+ * Resolve a PoE2 skill bar icon or 2D skill/support gem artwork frame by `skill_id` (and optional `gemId`).
+ * Active/meta/inherent skills prefer the crisp square skill bar icon (`skills`); support gems prefer
+ * their 2D gem orb (`gems`) with automatic fallback between both maps.
+ */
+export function resolveSkillIcon(
+  manifest: ArtManifest | null,
+  skillId?: string | null,
+  options?: { isSupport?: boolean; gemId?: string | null },
+): SpriteFrame | null {
+  if (!manifest) return null;
+  const id = skillId?.trim() || '';
+  const gemId = options?.gemId?.trim() || '';
+  const skills = manifest.skills;
+  const gems = manifest.gems;
+  if (options?.isSupport) {
+    return (id && gems?.[id]) || (gemId && gems?.[gemId]) || (id && skills?.[id]) || null;
+  }
+  return (id && skills?.[id]) || (id && gems?.[id]) || (gemId && gems?.[gemId]) || null;
 }
 
 /** Resolve the central class illustration (`class<Name>:Class0`) or ascendancy illustration (`class<Name>:Class<N>`). */

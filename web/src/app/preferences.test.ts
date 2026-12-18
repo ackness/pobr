@@ -11,9 +11,9 @@ it('migrates the equipment preference and lets the new global choice take preced
   for (const itemDisplay of ['grouped', 'compact', 'game']) {
     expect(parsePreferences(JSON.stringify({ itemDisplay })).displayMode).toBe(itemDisplay);
   }
-  expect(parsePreferences('{"theme":"light"}')).toMatchObject({ theme: 'light', displayMode: 'grouped' });
-  expect(parsePreferences('{"itemDisplay":"unknown"}').displayMode).toBe('grouped');
-  expect(parsePreferences(null).displayMode).toBe('grouped');
+  expect(parsePreferences('{"theme":"light"}')).toMatchObject({ theme: 'light', displayMode: 'game' });
+  expect(parsePreferences('{"itemDisplay":"unknown"}').displayMode).toBe('game');
+  expect(parsePreferences(null).displayMode).toBe('game');
   expect(parsePreferences('{"itemDisplay":"game","displayMode":"compact"}').displayMode).toBe('compact');
 });
 it('inherits the global mode, keeps valid page overrides and ignores corrupt saved entries', () => {

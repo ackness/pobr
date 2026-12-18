@@ -102,6 +102,25 @@ it('surfaces structured skipped-item counts in the WeGame receipt across locales
     .toContain('有 2 件物品無法解析，已略過並保留其餘裝備。');
 });
 
+it('highlights omitted WeGame campaign quest choices and Summon Squire gear with direct links', () => {
+  const withOmissions: ImportSummary = {
+    ...summary,
+    importSource: 'wegame',
+    importWarnings: [
+      { kind: 'choice_quests_omitted', target: 'Quest Rewards', message: 'Choice quests omitted' },
+      { kind: 'squire_equipment_omitted', target: 'Squire Equipment', message: 'Squire equipment omitted' },
+    ],
+  };
+  const onOpenItems = vi.fn();
+  const html = renderToStaticMarkup(<ImportReviewNotice {...props('overview', withOmissions)} onOpenItems={onOpenItems} lang="zh-CN" />);
+  expect(html).toContain('多选剧情任务奖励');
+  expect(html).toContain('召唤侍从');
+  expect(html).toContain('href="/items"');
+  elements(ImportReviewNotice({ ...props('overview', withOmissions), onOpenItems, lang: 'zh-CN' }))
+    .find(node => node.type === 'a' && node.props.href === '/items')!.props.onClick({ preventDefault() {} });
+  expect(onOpenItems).toHaveBeenCalledOnce();
+});
+
 it('distinguishes a pending calculation from a calculation error without showing stale diagnostics', () => {
   const waiting = { ...summary, calc: null };
   const pending = renderToStaticMarkup(<ImportReviewNotice {...props('overview', waiting)} modifierCount={2} />);

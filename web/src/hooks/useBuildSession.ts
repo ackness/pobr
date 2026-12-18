@@ -173,6 +173,7 @@ export function useBuildSession(configContextActive = false, lang: Lang = 'en-US
     hasBuildContent: core.hasBuildContent,
     library: persistence.library,
     saveLibraryItem: workspaceActions.saveLibraryItem,
+    updateLibraryItem: workspaceActions.updateLibraryItem,
     removeLibraryItem: workspaceActions.removeLibraryItem,
     saveSkillSet: workspaceActions.saveSkillSet,
     applySkillSet: workspaceActions.applySkillSet,

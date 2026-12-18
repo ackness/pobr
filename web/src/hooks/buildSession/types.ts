@@ -252,6 +252,7 @@ export interface BuildSession {
   /** Reusable library of items, jewels, and skill sets (persisted separately across builds). */
   library: Library;
   saveLibraryItem: (kind: 'item' | 'jewel', text: string, slot?: string) => void;
+  updateLibraryItem: (id: string, text: string) => void;
   removeLibraryItem: (id: string) => void;
   saveSkillSet: (name: string) => void;
   applySkillSet: (id: string) => void;

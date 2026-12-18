@@ -140,6 +140,22 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
 
   const edges = useMemo(() => passiveTreeEdges(placed as PassiveNode[]), [placed]);
 
+  // Treat the chosen ascendancy's implicit start medallion as visually active whenever ascendancy nodes exist,
+  // so edges rising from the bottom ascendancy root light up even when importers (e.g. WeGame) omit the start hash.
+  const visualAllocated = useMemo(() => {
+    let ascStart: number | null = null;
+    for (const node of placed) {
+      if (node.kind === 'ascendancy_start') {
+        ascStart = node.skill;
+        break;
+      }
+    }
+    if (ascStart === null || allocated.has(ascStart)) return allocated;
+    const next = new Set(allocated);
+    next.add(ascStart);
+    return next;
+  }, [placed, allocated]);
+
   const { nodeSpecs, masterySpecs } = useMemo(() => {
     const nodesOut: ResolvedNodeSpec[] = [];
     const masteriesOut: ResolvedMasterySpec[] = [];
@@ -336,7 +352,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
     for (const e of edges) {
       if (Math.max(e.x1, e.x2) < visMinX || Math.min(e.x1, e.x2) > visMaxX) continue;
       if (Math.max(e.y1, e.y2) < visMinY || Math.min(e.y1, e.y2) > visMaxY) continue;
-      if (allocated.has(e.from) && allocated.has(e.to)) {
+      if (visualAllocated.has(e.from) && visualAllocated.has(e.to)) {
         const ws = owner.get(e.from) ?? owner.get(e.to);
         const col = (ws && WEAPON_EDGE_COLOURS[ws]) || '#e3c37b';
         let list = activeByColor.get(col);
@@ -418,7 +434,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
 
       const visibleSpecs: ResolvedNodeSpec[] = [];
       for (const spec of nodeSpecs) {
-        const isAlloc = allocated.has(spec.skill);
+        const isAlloc = visualAllocated.has(spec.skill);
         if (!detailedNodes && !isAlloc && (spec.kind === 'normal' || spec.kind === 'notable')) {
           continue;
         }
@@ -429,7 +445,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
       // Batched circular dark icon backings (unallocated, then allocated)
       ctx.beginPath();
       for (const spec of visibleSpecs) {
-        if (spec.kind === 'jewel_socket' || spec.iconSize <= 0 || allocated.has(spec.skill)) continue;
+        if (spec.kind === 'jewel_socket' || spec.iconSize <= 0 || visualAllocated.has(spec.skill)) continue;
         const r = spec.iconSize * 0.5;
         ctx.moveTo(spec.x + r, spec.y);
         ctx.arc(spec.x, spec.y, r, 0, Math.PI * 2);
@@ -439,7 +455,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
 
       ctx.beginPath();
       for (const spec of visibleSpecs) {
-        if (spec.kind === 'jewel_socket' || spec.iconSize <= 0 || !allocated.has(spec.skill)) continue;
+        if (spec.kind === 'jewel_socket' || spec.iconSize <= 0 || !visualAllocated.has(spec.skill)) continue;
         const r = spec.iconSize * 0.5;
         ctx.moveTo(spec.x + r, spec.y);
         ctx.arc(spec.x, spec.y, r, 0, Math.PI * 2);
@@ -449,7 +465,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
 
       // Draw crisp sprites for all visible detailed nodes (and keystones, jewel sockets, allocated nodes at overview)
       for (const spec of visibleSpecs) {
-        const isAlloc = allocated.has(spec.skill);
+        const isAlloc = visualAllocated.has(spec.skill);
         const isReachable = !isAlloc && reachable.has(spec.skill);
         const frame = isAlloc ? spec.frameAlloc : isReachable ? spec.frameCanAlloc : spec.frameUnalloc;
 
@@ -481,7 +497,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
     }
 
     ctx.restore();
-  }, [manifest, nodeSpecs, masterySpecs, allocated, reachable, activeGroups, jewelFrameBySocket, edges, owner, view, canvasSize, className, ascendancyId, ascExtent, heatmapActive]);
+  }, [manifest, nodeSpecs, masterySpecs, allocated, visualAllocated, reachable, activeGroups, jewelFrameBySocket, edges, owner, view, canvasSize, className, ascendancyId, ascExtent, heatmapActive]);
 
   const scheduleDraw = useCallback(() => {
     if (rafRef.current !== null) return;

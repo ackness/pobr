@@ -28,12 +28,11 @@ describe('responsive layout CSS invariants', () => {
     expect(rule).toContain('.tree-edit-error');
   });
 
-  it('lays out flasks and charms as 2+3 without mid-word character breaks on paper-doll labels', () => {
+  it('lays out flasks and charms in the PoE2 bottom tray without mid-word character breaks on paper-doll labels', () => {
     const pages = readCss('pages.css');
-    expect(pages).toMatch(/\.utility-row\s*\{[^}]*grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
-    expect(pages).toMatch(/\.utility-row\.doll-utility\s*>\s*:nth-child\(-n\s*\+\s*2\)\s*\{\s*grid-column:\s*span\s+3;/);
-    expect(pages).toMatch(/\.utility-row\.doll-utility\s*>\s*:nth-child\(n\s*\+\s*3\)\s*\{\s*grid-column:\s*span\s+2;/);
-    expect(pages).toMatch(/\.utility-row\.doll-utility\s*>\s*\*\s*\{\s*grid-column:\s*auto;/);
+    expect(pages).toMatch(/\.utility-row\.doll-utility\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1\.15fr\)\s+repeat\(3,\s*minmax\(0,\s*1fr\)\)\s+minmax\(0,\s*1\.15fr\)/);
+    expect(pages).toMatch(/\.paper-doll\.doll-figure\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)\s+minmax\(0,\s*1\.32fr\)/);
+    expect(pages).toMatch(/\.squire-doll\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
     expect(pages).not.toMatch(/\.doll-item-(?:name|base)\s*\{[^}]*overflow-wrap:\s*anywhere/);
   });
 

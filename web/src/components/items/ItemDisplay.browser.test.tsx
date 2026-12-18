@@ -53,7 +53,7 @@ describe('ItemDisplay browser workflows', () => {
   it('settings switch all item details immediately, persist and leave the build and editor intact', async () => {
     await page.viewport(1700, 1600);
     const screen = await mountAndImport();
-    await expect.element(detail()).toHaveAttribute('data-item-display', 'grouped');
+    await expect.element(detail()).toHaveAttribute('data-item-display', 'game');
     const before = { saved: localStorage.getItem('pobr-v2-build-state'), calculations: probe.calculations };
 
     for (const [value, name] of [['compact', 'Compact tables'], ['game', 'Game cards'], ['grouped', 'Grouped details']] as const) {

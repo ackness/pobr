@@ -30,9 +30,23 @@ interface SceneProps {
 export function useTreeScene({ placed, allocated, previewNodes, jewels, plannedNodes, searchHits,
   selectedSkill, freeNodes, treeEffects, owner, heatStat, heatData, heatMax, hasCanvas,
   handleNodeClick, onNodeEnter, onNodeMove, leaveHover }: SceneProps) {
+  const visualAllocated = useMemo(() => {
+    let ascStart: number | null = null;
+    for (const node of placed) {
+      if (node.kind === 'ascendancy_start') {
+        ascStart = node.skill;
+        break;
+      }
+    }
+    if (ascStart === null || allocated.has(ascStart)) return allocated;
+    const next = new Set(allocated);
+    next.add(ascStart);
+    return next;
+  }, [placed, allocated]);
+
   const edges = useMemo(() => passiveTreeEdges(placed).map(edge => ({ ...edge,
-    active: allocated.has(edge.from) && allocated.has(edge.to),
-  })), [placed, allocated]);
+    active: visualAllocated.has(edge.from) && visualAllocated.has(edge.to),
+  })), [placed, visualAllocated]);
 
   const plannedEdge = useMemo(() => plannedEdgeClass(plannedNodes, allocated), [plannedNodes, allocated]);
 

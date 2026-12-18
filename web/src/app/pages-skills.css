@@ -64,7 +64,18 @@
   .shell-root .skills-page .skill-group-title:focus-visible::after { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: .3rem; }
   .shell-root .skills-page .skill-group-title .row-caret { display: none; }
   .shell-root .skills-page .skill-group-title .skill-group-main { display: none; }
-  .shell-root .skills-page .skill-group-name { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; min-height: var(--group-line); text-spacing-trim: trim-start; font-size: var(--text-base); font-weight: 600; line-height: 1.4; color: var(--foreground); white-space: normal; overflow-wrap: anywhere; }
+  .shell-root .skills-page .skill-group-name { display: inline-flex; align-items: center; gap: .45rem; min-width: 0; min-height: var(--group-line); text-spacing-trim: trim-start; font-size: var(--text-base); font-weight: 600; line-height: 1.4; color: var(--foreground); white-space: normal; overflow-wrap: anywhere; }
+  .shell-root .skills-page .skill-group-icon,
+  .shell-root .skills-page .skill-detail-icon,
+  .shell-root .skills-page .gem-icon-badge { flex: none; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; background: radial-gradient(circle at 35% 30%, #242029, #0e0c12); border: 1px solid color-mix(in srgb, var(--gem-colour, var(--accent-gold-dim)) 55%, #3d352a); box-shadow: inset 0 0 6px rgba(0, 0, 0, .65); }
+  .shell-root .skills-page .skill-group-icon { width: 1.65rem; height: 1.65rem; border-radius: .3rem; }
+  .shell-root .skills-page .skill-detail-title { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+  .shell-root .skills-page .skill-detail-icon { width: 2.15rem; height: 2.15rem; border-radius: .35rem; }
+  .shell-root .skills-page .gem-icon-badge { width: 1.65rem; height: 1.65rem; border-radius: .3rem; }
+  .shell-root .skills-page .gem-icon-badge.is-support { width: 1.5rem; height: 1.5rem; padding: 1px; border-radius: 50%; }
+  .shell-root .skills-page :is(.skill-group-icon, .skill-detail-icon)[data-colour='str'] { --gem-colour: var(--color-life); }
+  .shell-root .skills-page :is(.skill-group-icon, .skill-detail-icon)[data-colour='dex'] { --gem-colour: var(--color-positive); }
+  .shell-root .skills-page :is(.skill-group-icon, .skill-detail-icon)[data-colour='int'] { --gem-colour: var(--color-mana); }
   .shell-root .skills-page .skill-group.is-selected .skill-group-name { color: var(--foreground); }
   .shell-root .skills-page .skill-group-title :is(.ui-badge, .granted-badge) { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; font-size: .6875rem; letter-spacing: .03em; color: var(--muted-foreground); white-space: normal; }
   .shell-root .skills-page .skill-group-header .skill-group-supports { grid-column: 2 / -1; grid-row: 2; display: block; overflow: visible; white-space: normal; overflow-wrap: anywhere; font-size: var(--text-xs); line-height: 1.45; color: var(--muted-foreground); }
@@ -108,6 +119,7 @@
   .shell-root .skills-page .skill-gem > .gem-name { grid-column: 2; grid-row: 1; flex: none; display: flex; align-items: center; gap: .5rem; min-width: 0; font-size: var(--text-base); font-weight: 400; overflow-wrap: anywhere; }
   .shell-root .skills-page .skill-gem.is-active > .gem-name { font-weight: 600; }
   .shell-root .skills-page .skill-gem > .gem-name::before { content: ''; flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--gem-colour, var(--muted-foreground)); opacity: .9; }
+  .shell-root .skills-page .skill-gem > .gem-name.has-art::before { display: none; }
   .shell-root .skills-page .skill-gem[data-colour='str'] { --gem-colour: var(--color-life); }
   .shell-root .skills-page .skill-gem[data-colour='dex'] { --gem-colour: var(--color-positive); }
   .shell-root .skills-page .skill-gem[data-colour='int'] { --gem-colour: var(--color-mana); }

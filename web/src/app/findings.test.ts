@@ -90,4 +90,22 @@ describe('deriveFindings', () => {
       { kind: 'net-regen', severity: 'warn', route: 'calcs', stat: 'NetManaRegen', value: -249.04 },
     ]);
   });
+
+  it('reminds the player when Summon Squire has no equipment or multi-choice campaign quests are omitted', () => {
+    const squireGroups = [{ enabled: true, gems: [{ skill_id: 'SquireCompanionPlayer', level: 20, quality: 0 }] }];
+    const warnings = [{ kind: 'choice_quests_omitted' as const, target: 'Quest Rewards', message: 'omitted' }];
+    const found = deriveFindings(calc({ FireResist: 73, FireResistMax: 75 }), true, {
+      socketGroups: squireGroups,
+      squireItems: [],
+      importWarnings: warnings,
+      configInputs: {},
+    });
+    expect(found.map(item => item.kind)).toEqual(['resist', 'squire-no-gear', 'choice-quests-unset']);
+    expect(deriveFindings(calc({ FireResist: 75, FireResistMax: 75 }), true, {
+      socketGroups: squireGroups,
+      squireItems: [{ slot: 'Squire Helmet', text: 'Rarity: RARE\nCrown\nGreathelm' }],
+      importWarnings: warnings,
+      configInputs: { 'questInterlude 2QimahSeven Pillars': 'Res' },
+    })).toEqual([]);
+  });
 });

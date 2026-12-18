@@ -26,7 +26,7 @@ import { calculationVersion } from './calculationVersion';
 import { colon } from './text';
 import { calculatedSkillOptions } from './calculatedSkillOptions';
 import { useSkillMetrics } from './pages/skills/useSkillMetrics';
-import { headlineRows, hideDuplicateRow } from './railStats';
+import { headlineRows, hideDuplicateRow, resistanceDetailSuffix } from './railStats';
 
 const COLLAPSED_KEY = uiStorageKey('pobr-rail-collapsed');
 const TIERS: EnemyTier[] = ['none', 'boss', 'pinnacle', 'uber'];
@@ -80,7 +80,15 @@ function Headline({ route, session, view, lang, onStatClick, changes, onNavigate
   const groups = session.socketGroups;
   const selected = session.calcParams.main_socket_group;
   const mainSkill: MainSkillInfo | null = calc && selected !== undefined ? calc.main_skill : null;
-  const findings = useMemo(() => deriveFindings(calc, groups.length > 0), [calc, groups.length]);
+  const findings = useMemo(
+    () => deriveFindings(calc, groups.length > 0, {
+      socketGroups: groups,
+      squireItems: session.squireItems,
+      importWarnings: session.build?.import_warnings,
+      configInputs: session.calcParams.config_inputs,
+    }),
+    [calc, groups, session.squireItems, session.build?.import_warnings, session.calcParams.config_inputs],
+  );
   // A summoner build is judged by its minion: the player's own damage moves to a secondary row.
   const chip = useRecent(changes.get(minion ? MAIN_MINION_DPS : 'CombinedDPS'), CHIP_MS);
   const enemy = resolveEnemyTier(session.calcParams.enemy_tier, session.calcParams.config_inputs);
@@ -185,19 +193,25 @@ export function ResultsRail({ route, session, view, lang, onStatClick, onNavigat
     <p className="rail-empty">{bindT(lang)('sidebar.emptyBuildHint')}</p>
     <button type="button" className="rail-link" onClick={onOpenImport}>{tt('sidebar.importCreate')}<ChevronRight /></button>
   </aside>;
+  const formatRailStat = (id: string) => (shown: number | null | undefined) => {
+    const val = shown ?? null;
+    const base = formatStat(id, val, lang);
+    const extra = resistanceDetailSuffix(id, val, values, v => formatStat(id, v, lang));
+    return extra ? `${base}${extra}` : base;
+  };
   return <aside id="character-stats" className="shell-rail-content" data-stale={view.stale || undefined} aria-label={tt('shell.characterStats')}>
     <ComparisonBaseline session={session} lang={lang} onNavigate={onNavigate} />
     <Headline route={route} session={session} view={view} lang={lang} onStatClick={onStatClick} changes={changes} onNavigate={onNavigate} minion={minion} />
     {essentials.length > 0 && <section className="rail-section rail-essentials">
-      {essentials.map(id => <Row key={id} label={statLabel(lang, id)} color={statColor(id)} change={changes.get(id)}
-        value={<AnimatedNumber value={values?.get(id)} format={shown => formatStat(id, shown, lang)} />}
+      {essentials.map(id => <Row key={id} stat={id} label={statLabel(lang, id)} color={statColor(id)} change={changes.get(id)}
+        value={<AnimatedNumber value={values?.get(id)} format={formatRailStat(id)} />}
         onOpen={calc && detailKind(calc, id) !== 'none' ? () => onStatClick(id) : undefined} />)}
     </section>}
     <Minion lang={lang} onStatClick={onStatClick} main={minion} />
     {calc && <button type="button" className="rail-link" onClick={() => onStatClick('skill-metrics')}>{bindT(lang)('sidebar.skillValuesLink')}<ChevronRight /></button>}
     {pinnedRows.length > 0 && <section className="rail-section rail-pinned"><h3 className="rail-title"><span>{tt('sidebar.pinned')}</span></h3>
-      {pinnedRows.map(id => <Row key={id} label={statLabel(lang, id)} color={statColor(id)} change={changes.get(id)} pin={pinFor(id)}
-        value={<AnimatedNumber value={values?.get(id)} format={shown => formatStat(id, shown, lang)} />}
+      {pinnedRows.map(id => <Row key={id} stat={id} label={statLabel(lang, id)} color={statColor(id)} change={changes.get(id)} pin={pinFor(id)}
+        value={<AnimatedNumber value={values?.get(id)} format={formatRailStat(id)} />}
         onOpen={calc && detailKind(calc, id) !== 'none' ? () => onStatClick(id) : undefined} />)}</section>}
     {STAT_SECTIONS.map(section => {
       if (section.requiresSkill && (session.calcParams.main_socket_group === undefined || !calc?.main_skill)) return null;

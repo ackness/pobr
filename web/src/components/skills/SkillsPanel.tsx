@@ -43,6 +43,8 @@ import './skills.css';
 import { useSpiritReservations } from '../../app/pages/skills/useSpiritReservations';
 import { useConsumedRequest } from '../../hooks/useConsumedRequest';
 import { EnergyTriggerNote } from '../config/EnergyTriggerNote';
+import { resolveSkillIcon, useArtManifest } from '../../lib/artAtlas';
+import { ArtSprite } from '../shared/ArtSprite';
 
 interface Props {
   session: BuildSession;
@@ -125,6 +127,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     openIdx, groups, session.character?.level]),
   [session.socketGroupRevision, session.dataVersion, session.treeVersion, openIdx, groups, session.character?.level]);
   const [compatibleSupports, setCompatibleSupports] = useState<{ key: string; catalog: typeof supportById; gems?: Map<string, GemInput> }>();
+  const artManifest = useArtManifest();
   const pickerResult = compatibleSupports?.key === supportPickerKey && compatibleSupports.catalog === supportById
     ? compatibleSupports : undefined;
   const characterLevel = session.character?.level ?? 1;
@@ -198,6 +201,11 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     const noActiveHint = disabledActive ? 'skills.disabledActiveHint' : unresolvedGem ? 'skills.unrecognisedActiveHint' : 'skills.missingActiveHint';
     const groupTitle = selectedId ? gemName(selectedId) : tt(noActiveTitle);
     const activeGem = selectedEffect ? group.gems[selectedEffect.gemIndex] : undefined;
+    const activeMeta = selectedId ? byId.get(selectedId) ?? (activeGem ? byId.get(activeGem.skill_id) : undefined) : undefined;
+    const groupIconFrame = resolveSkillIcon(artManifest, selectedId ?? activeGem?.skill_id, {
+      isSupport: activeMeta?.is_support,
+      gemId: activeGem?.skill_id,
+    });
     const supportGems = group.gems.filter(gem => gem !== activeGem);
     const pickerState = supportPickerStatus(group, supportCatalog, isOpen ? pickerResult?.gems?.size : undefined,
       catalogError || Boolean(pickerResult && !pickerResult.gems));
@@ -360,10 +368,16 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
       <ul className="skill-gems">
         {group.gems.map((gem, gemIdx) => {
           const meta = byId.get(gem.skill_id);
+          const gemIconFrame = resolveSkillIcon(artManifest, gem.skill_id, { isSupport: meta?.is_support });
           return <li key={gemIdx} className={`skill-gem${gem === activeGem ? ' is-active' : ''}${gem.enabled === false ? ' is-disabled' : ''}`}
             data-gem-kind={meta?.is_support === true ? 'support' : meta?.is_support === false ? 'active' : undefined}
             data-colour={meta?.colour ?? undefined}>
-            <AppTooltip content={gem.skill_id === '' ? tt('skills.unresolvedHint') : undefined}><span className="gem-name" tabIndex={gem.skill_id === '' ? 0 : undefined}>
+            <AppTooltip content={gem.skill_id === '' ? tt('skills.unresolvedHint') : undefined}><span className={`gem-name${gemIconFrame ? ' has-art' : ''}`} tabIndex={gem.skill_id === '' ? 0 : undefined}>
+              {gemIconFrame && (
+                <span className={`gem-icon-badge${meta?.is_support ? ' is-support' : ' is-active'}`} aria-hidden="true">
+                  <ArtSprite manifest={artManifest} frame={gemIconFrame} lazy />
+                </span>
+              )}
               {meta?.colour && ['str', 'dex', 'int'].includes(meta.colour) && <span className="sr-only">{tt(`tree.attr.${meta.colour}`)} · </span>}
               {gemLabel(gem)}
               {meta && <small className="gem-kind-label">{tt(meta.is_support ? 'compare.support' : 'compare.active')}</small>}
@@ -463,6 +477,11 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
           >
             <DisclosureChevron className="row-caret" />
             <span className="skill-group-name">
+              {groupIconFrame && (
+                <span className="skill-group-icon" data-colour={activeMeta?.colour ?? undefined} aria-hidden="true">
+                  <ArtSprite manifest={artManifest} frame={groupIconFrame} lazy />
+                </span>
+              )}
               {groupTitle}
               {Boolean(session.annotations[`skill:${idx}`]?.trim()) && (
                 <span className="note-dot" aria-hidden />
@@ -530,7 +549,13 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     ), detail: isOpen && (
       <div className="skill-detail" key={`${session.socketGroupRevision}:${idx}`}>
         <header className="skill-detail-head">
-          <h3 className="skill-detail-title">{groupTitle}
+          <h3 className="skill-detail-title">
+            {groupIconFrame && (
+              <span className="skill-detail-icon" data-colour={activeMeta?.colour ?? undefined} aria-hidden="true">
+                <ArtSprite manifest={artManifest} frame={groupIconFrame} />
+              </span>
+            )}
+            {groupTitle}
             {selectedId && <GemNameCopy skillId={selectedId} name={gemName(selectedId)} lang={lang} />}</h3>
           {trigger && activeGem !== trigger && <p className="skills-hint">{tt('skills.triggeredBy').replace('{skill}', gemLabel(trigger))}</p>}
           <div className="skill-detail-tags">
