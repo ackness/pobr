@@ -429,7 +429,7 @@ pub(crate) fn expand_one(
         let mut flags = ModFlags::NONE;
         let mut unmapped = None;
         for flag in &template_flags {
-            match map_mod_flag(flag) {
+            match super::core_mod_flag_bit(flag) {
                 Some(bit) => flags |= bit,
                 None => {
                     unmapped = Some(flag.clone());
@@ -511,17 +511,6 @@ fn fold_vendor_speed(name: &str, flags: &[String]) -> (String, Vec<String>) {
         // vendor's unmodified Speed (shared by both attack and cast) →
         // the name shared by both buckets.
         ("SkillSpeed".to_string(), flags.to_vec())
-    }
-}
-
-fn map_mod_flag(name: &str) -> Option<ModFlags> {
-    match name {
-        "Attack" => Some(ModFlags::ATTACK),
-        "Spell" => Some(ModFlags::SPELL),
-        "Melee" => Some(ModFlags::MELEE),
-        "Projectile" => Some(ModFlags::PROJECTILE),
-        "Area" => Some(ModFlags::AREA),
-        _ => None,
     }
 }
 

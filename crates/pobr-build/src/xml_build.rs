@@ -994,8 +994,8 @@ fn parse_node_csv(value: &str) -> Vec<NodeId> {
 
 #[derive(Default)]
 pub(crate) struct PassiveOverrides {
-    pub(crate) attributes: HashMap<NodeId, AttributeChoice>,
-    pub(crate) variants: HashMap<NodeId, u32>,
+    pub(crate) attributes: BTreeMap<NodeId, AttributeChoice>,
+    pub(crate) variants: BTreeMap<NodeId, u32>,
 }
 
 /// Reads choices from the active Spec, using the same index as [`parse_passive_nodes`].

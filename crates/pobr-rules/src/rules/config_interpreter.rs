@@ -513,7 +513,7 @@ fn apply_flags_and_tags(
 ) -> Option<Modifier> {
     let mut mod_flags = ModFlags::NONE;
     for flag in flags {
-        match map_mod_flag(flag) {
+        match super::core_mod_flag_bit(flag) {
             Some(bit) => mod_flags |= bit,
             None => {
                 outcome.diagnostics.push(format!(
@@ -609,19 +609,6 @@ fn map_vendor_actor(literal: &str, bucket: EffectTarget) -> Option<ActorRef> {
         "parent" => Some(ActorRef::Parent),
         "minion" => Some(ActorRef::Minion),
         "enemy" if bucket == EffectTarget::Enemy => Some(ActorRef::Player),
-        _ => None,
-    }
-}
-
-/// Vendor ModFlag display name → pobr ModFlags bit (currently a closed set; extend the table
-/// when more bits are added).
-fn map_mod_flag(name: &str) -> Option<ModFlags> {
-    match name {
-        "Attack" => Some(ModFlags::ATTACK),
-        "Spell" => Some(ModFlags::SPELL),
-        "Melee" => Some(ModFlags::MELEE),
-        "Projectile" => Some(ModFlags::PROJECTILE),
-        "Area" => Some(ModFlags::AREA),
         _ => None,
     }
 }

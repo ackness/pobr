@@ -15,10 +15,8 @@
 //! reverse lookup through modScalability combinations for multi-value-slot
 //! modifiers, the 30+ `divide_by_*` / `per_minute_to_per_second`-style
 //! format conversions, per-tag catalyst scalar scaling, and corruptedRange.
-//! These are routed through [`apply_range`]'s `scalability` parameter
-//! (currently always `None`, i.e. the linear tier). Once the table is wired
-//! in, this module only needs to add format dispatch — the linear fallback
-//! stays as-is.
+//! Once the table is wired in, this module can add format dispatch alongside
+//! the linear fallback.
 //!
 //! Resolved text carries `approx` semantics (strictly speaking a
 //! midpoint approximation rather than the exact in-game value when no table
@@ -34,16 +32,7 @@
 ///   ItemTools.lua:67-72 `antonymFunc`, applied after range resolution so
 ///   resolved negative values also flip cleanly).
 /// - Text with no range is returned unchanged.
-///
-/// `scalability`: the modScalability table (not consumed yet; reserved for
-/// future use — `None` means the naive linear tier).
-/// `value_scalar`: the modifier magnitude multiplier (not applied by the
-/// current linear tier; reserved).
-pub fn apply_range(line: &str, range: f64, scalability: Option<&()>, value_scalar: f64) -> String {
-    // Before the table is wired in: scalability/value_scalar are ignored
-    // (linear fallback), but the parameters stay in the signature for later
-    // extension.
-    let _ = (scalability, value_scalar);
+pub fn apply_range(line: &str, range: f64) -> String {
     let substituted = substitute_ranges(line, range);
     apply_antonyms(&substituted)
 }
@@ -216,7 +205,7 @@ mod tests {
     use super::*;
 
     fn ar(line: &str, range: f64) -> String {
-        apply_range(line, range, None, 1.0)
+        apply_range(line, range)
     }
 
     #[test]

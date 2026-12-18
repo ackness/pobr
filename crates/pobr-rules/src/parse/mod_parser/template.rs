@@ -556,31 +556,9 @@ fn parse_actor(name: Option<&str>) -> Option<ActorRef> {
     }
 }
 
-/// ModFlag name → bit (matches special_mod::flag_bit's coverage). Unknown name → `None`.
+/// ModFlag name → bit (shared with `special_mod::flag_bit`). Unknown name → `None`.
 pub fn flag_bit(name: &str) -> Option<ModFlags> {
-    Some(match name {
-        "Attack" => ModFlags::ATTACK,
-        "Spell" => ModFlags::SPELL,
-        "Hit" => ModFlags::HIT,
-        "Dot" => ModFlags::DOT,
-        "Cast" => ModFlags::CAST,
-        "Melee" => ModFlags::MELEE,
-        "Area" => ModFlags::AREA,
-        "Projectile" => ModFlags::PROJECTILE,
-        "Ailment" => ModFlags::AILMENT,
-        "Weapon" => ModFlags::WEAPON,
-        // Weapon **category** bits (vendor `ModFlag.Weapon1H`/`Weapon2H`/`WeaponMelee`/
-        // `WeaponRanged`, Data/Global.lua). `weapon_type_bit` only recognizes weapon **type**
-        // names (Axe/Bow/Staff…), not these category names — without this, phrases like "with
-        // one handed (melee) weapons" would silently lose their Weapon1H/WeaponMelee bit
-        // (leaving only Hit).
-        "Weapon1H" => ModFlags::WEAPON_1H,
-        "Weapon2H" => ModFlags::WEAPON_2H,
-        "WeaponMelee" => ModFlags::WEAPON_MELEE,
-        "WeaponRanged" => ModFlags::WEAPON_RANGED,
-        "Thorns" => ModFlags::THORNS,
-        other => return ModFlags::weapon_type_bit(other),
-    })
+    crate::rules::rule_mod_flag_bit(name)
 }
 
 /// Flag-name array → bit set, failing closed if any name is unrecognized.

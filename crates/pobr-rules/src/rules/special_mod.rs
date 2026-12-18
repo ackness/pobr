@@ -700,20 +700,7 @@ fn validate_nested_value(
 /// ModFlags name → bit (shared vendor names for damage mode / weapon type).
 /// Unknown names are rejected by validation before compilation.
 fn flag_bit(name: &str) -> Option<ModFlags> {
-    Some(match name {
-        "Attack" => ModFlags::ATTACK,
-        "Spell" => ModFlags::SPELL,
-        "Hit" => ModFlags::HIT,
-        "Dot" => ModFlags::DOT,
-        "Cast" => ModFlags::CAST,
-        "Melee" => ModFlags::MELEE,
-        "Area" => ModFlags::AREA,
-        "Projectile" => ModFlags::PROJECTILE,
-        "Ailment" => ModFlags::AILMENT,
-        "Weapon" => ModFlags::WEAPON,
-        "Thorns" => ModFlags::THORNS,
-        other => return ModFlags::weapon_type_bit(other),
-    })
+    super::rule_mod_flag_bit(name)
 }
 
 fn compile_flags(names: &[String]) -> ModFlags {

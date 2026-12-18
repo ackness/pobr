@@ -121,7 +121,7 @@ fn add(corpus: &mut Corpus, text: &str, source: String) {
     let text = clean_source_text(text);
     // Low/high samples exercise roll boundaries; no template becomes a rule.
     for roll in [0.0, 1.0] {
-        let text = apply_range(&text, roll, None, 1.0);
+        let text = apply_range(&text, roll);
         let lines: Vec<String> = text
             .replace("\\n", "\n")
             .lines()
@@ -159,7 +159,7 @@ fn add_unique(corpus: &mut Corpus, name: &str, raw: &str) -> Result<(), String> 
         .collect::<Vec<_>>()
         .join("\n");
     for roll in [0.0, 1.0] {
-        let rolled = apply_range(&raw, roll, None, 1.0);
+        let rolled = apply_range(&raw, roll);
         let item = parse_pob_xml_item(&format!("Rarity: UNIQUE\n{rolled}"))
             .map_err(|e| format!("invalid unique {name}: {e}"))?;
         for section in [

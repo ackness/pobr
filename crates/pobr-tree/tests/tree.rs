@@ -10,7 +10,7 @@ use pobr_tree::{
     AllocatedNodeMods, ClassContext, PassiveTree, collect_allocated_mods,
     collect_allocated_mods_for_class,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Hand-constructed JSON for a 7-node fixture (an array of `PassiveNodeDef`).
 ///
@@ -370,7 +370,7 @@ fn from_nodes_round_trips_with_positions() {
 fn mastery_with_selection_injects_chosen_effect() {
     // Arrange
     let tree = PassiveTree::from_json(fixture_json()).unwrap();
-    let mut mastery_effects = HashMap::new();
+    let mut mastery_effects = BTreeMap::new();
     mastery_effects.insert(
         NodeId(6),
         MasterySelection {
@@ -380,8 +380,8 @@ fn mastery_with_selection_injects_chosen_effect() {
     let spec = PassiveTreeSpec {
         allocated_nodes: vec![NodeId(1), NodeId(6)],
         mastery_effects,
-        attribute_overrides: HashMap::new(),
-        variant_overrides: HashMap::new(),
+        attribute_overrides: BTreeMap::new(),
+        variant_overrides: BTreeMap::new(),
     };
 
     // Act
@@ -398,7 +398,7 @@ fn mastery_with_selection_injects_chosen_effect() {
 fn mastery_selection_injects_second_effect() {
     // Arrange
     let tree = PassiveTree::from_json(fixture_json()).unwrap();
-    let mut mastery_effects = HashMap::new();
+    let mut mastery_effects = BTreeMap::new();
     mastery_effects.insert(
         NodeId(6),
         MasterySelection {
@@ -408,8 +408,8 @@ fn mastery_selection_injects_second_effect() {
     let spec = PassiveTreeSpec {
         allocated_nodes: vec![NodeId(6)],
         mastery_effects,
-        attribute_overrides: HashMap::new(),
-        variant_overrides: HashMap::new(),
+        attribute_overrides: BTreeMap::new(),
+        variant_overrides: BTreeMap::new(),
     };
 
     // Act
@@ -428,9 +428,9 @@ fn mastery_without_selection_is_still_gated() {
     let tree = PassiveTree::from_json(fixture_json()).unwrap();
     let spec = PassiveTreeSpec {
         allocated_nodes: vec![NodeId(1), NodeId(6)],
-        mastery_effects: HashMap::new(), // no selection at all
-        attribute_overrides: HashMap::new(),
-        variant_overrides: HashMap::new(),
+        mastery_effects: BTreeMap::new(), // no selection at all
+        attribute_overrides: BTreeMap::new(),
+        variant_overrides: BTreeMap::new(),
     };
 
     // Act
@@ -451,7 +451,7 @@ fn multiple_mastery_selections_are_independent() {
     ]"#;
     let tree = PassiveTree::from_json(nodes_json).unwrap();
 
-    let mut mastery_effects = HashMap::new();
+    let mut mastery_effects = BTreeMap::new();
     mastery_effects.insert(
         NodeId(10),
         MasterySelection {
@@ -467,8 +467,8 @@ fn multiple_mastery_selections_are_independent() {
     let spec = PassiveTreeSpec {
         allocated_nodes: vec![NodeId(10), NodeId(11)],
         mastery_effects,
-        attribute_overrides: HashMap::new(),
-        variant_overrides: HashMap::new(),
+        attribute_overrides: BTreeMap::new(),
+        variant_overrides: BTreeMap::new(),
     };
 
     // Act
@@ -487,7 +487,7 @@ fn multiple_mastery_selections_are_independent() {
 fn mastery_selection_source_id_is_passive_node() {
     // Arrange
     let tree = PassiveTree::from_json(fixture_json()).unwrap();
-    let mut mastery_effects = HashMap::new();
+    let mut mastery_effects = BTreeMap::new();
     mastery_effects.insert(
         NodeId(6),
         MasterySelection {
@@ -497,8 +497,8 @@ fn mastery_selection_source_id_is_passive_node() {
     let spec = PassiveTreeSpec {
         allocated_nodes: vec![NodeId(6)],
         mastery_effects,
-        attribute_overrides: HashMap::new(),
-        variant_overrides: HashMap::new(),
+        attribute_overrides: BTreeMap::new(),
+        variant_overrides: BTreeMap::new(),
     };
 
     // Act
@@ -515,7 +515,7 @@ fn mastery_selection_source_id_is_passive_node() {
 #[test]
 fn attribute_choice_node_rewrites_to_selected_attribute() {
     let tree = PassiveTree::from_json(fixture_json()).unwrap();
-    let mut attribute_overrides = HashMap::new();
+    let mut attribute_overrides = BTreeMap::new();
     attribute_overrides.insert(NodeId(7), AttributeChoice::Dexterity);
     let spec = PassiveTreeSpec {
         allocated_nodes: vec![NodeId(7)],

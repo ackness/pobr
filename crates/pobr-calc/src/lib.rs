@@ -16,7 +16,7 @@ pub mod calc;
 pub mod model;
 
 pub use aggregate::mod_db::{
-    HighPrecisionRules, ModContribution, ModDb, ModEvaluation, ModList, ReadSnapshot,
+    HighPrecisionRules, ModContribution, ModDb, ModEvaluation, ReadSnapshot,
 };
 pub use attribute::attribution::{
     AttributionEntry, AttributionGroup, AttributionMode, AttributionReport, AttributionRequest,
