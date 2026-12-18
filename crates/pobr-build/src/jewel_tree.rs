@@ -2,31 +2,38 @@
 
 use crate::{Build, BuildData};
 use pobr_data::catalog::{PassiveNodeDef, PassiveNodeKind};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct PassiveJewelState {
+    #[serde(default)]
     pub class_starts: BTreeMap<String, u32>,
+    #[serde(default)]
     pub allocation_grants: Vec<AllocationGrant>,
+    #[serde(default)]
     #[cfg_attr(feature = "ts-rs", ts(as = "BTreeMap<String, JewelNodeOverride>"))]
     pub nodes: BTreeMap<u32, JewelNodeOverride>,
+    #[serde(default)]
     pub conquered: BTreeSet<u32>,
+    #[serde(default)]
     pub unresolved: BTreeSet<u32>,
+    #[serde(default)]
     pub rings: Vec<JewelRing>,
     /// One catalog per socket. Unallocated notables can be configured before spending a point.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<TimelessJewel>>", optional))]
     pub timeless: Vec<TimelessJewel>,
     #[serde(skip)]
     pub invalid_timeless_choices: Vec<(u32, u32)>,
+    #[serde(default)]
     pub warnings: Vec<String>,
     #[serde(skip)]
     pub handled_modifiers: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct TimelessJewel {
     pub socket_node: u32,
@@ -34,7 +41,7 @@ pub struct TimelessJewel {
     pub candidates: Vec<TimelessCandidate>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct TimelessCandidate {
     pub id: String,
@@ -114,7 +121,7 @@ impl PassiveJewelState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(rename = "PassiveAllocationGrant"))]
 pub struct AllocationGrant {
@@ -125,7 +132,7 @@ pub struct AllocationGrant {
     pub roots: Vec<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct JewelNodeOverride {
     pub name: String,
@@ -133,7 +140,7 @@ pub struct JewelNodeOverride {
     pub replace: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct JewelRing {
     pub source: u32,

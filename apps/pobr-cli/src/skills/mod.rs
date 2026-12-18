@@ -25,17 +25,47 @@ pub const TOPICS: &[SkillTopic] = &[
     },
     SkillTopic {
         name: "build",
-        summary: "Stateful .pobr.json sessions, pobr.win compatibility, notes, and workspaces",
+        summary: "Stateful .pobr.json sessions, import/export, notes, loadouts, and workspaces",
         content: include_str!("build.md"),
     },
     SkillTopic {
         name: "calc",
-        summary: "Full/minimal calculation, breakdowns, line usage, mod anatomy, and item parsing",
+        summary: "Build calc, stat breakdowns, descriptors, attribution, usage, skills, minimal",
         content: include_str!("calc.md"),
     },
     SkillTopic {
+        name: "edit",
+        summary: "Atomic build patch, set-character, config, custom mods, party, optimize, mod, i18n",
+        content: include_str!("edit.md"),
+    },
+    SkillTopic {
+        name: "items",
+        summary: "Equipment, flasks, parse/classify/normalize, runes, uniques, offline trade import",
+        content: include_str!("items.md"),
+    },
+    SkillTopic {
+        name: "tree",
+        summary: "Passive search, preview, allocate/deallocate, attributes, connectivity, jewels, power",
+        content: include_str!("tree.md"),
+    },
+    SkillTopic {
+        name: "skills",
+        summary: "Skill socket groups, gem add/edit/remove, main skill selection, support compatibility",
+        content: include_str!("skills.md"),
+    },
+    SkillTopic {
+        name: "catalog",
+        summary: "All 11 read-only CSV game data catalogs with --search and --limit",
+        content: include_str!("catalog.md"),
+    },
+    SkillTopic {
+        name: "debug",
+        summary: "pobr debug wegame leagues, ladder list, share fetch, privacy rules, and --offline",
+        content: include_str!("debug.md"),
+    },
+    SkillTopic {
         name: "schemas",
-        summary: "JSON shapes for .pobr.json, BuildWorkspace, errors, exit codes, and diagnostics",
+        summary: "CSV columns, .pobr.json/BuildWorkspace JSON shapes, errors, and exit codes",
         content: include_str!("schemas.md"),
     },
 ];
@@ -81,8 +111,8 @@ mod tests {
         let overview = render_skill(None).unwrap();
         let lines = overview.lines().count();
         assert!(
-            lines <= 180,
-            "default `pobr --skill` overview is {lines} lines (budget <= 180)"
+            lines <= 165,
+            "default `pobr --skill` overview is {lines} lines (budget <= 165)"
         );
         assert!(
             lines >= 80,
@@ -92,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn every_topic_in_list_resolves_cleanly() {
+    fn every_topic_in_list_resolves_cleanly_and_obeys_rules() {
         let list = render_skill(Some("list")).unwrap();
         let listed: Vec<&str> = list
             .lines()
@@ -107,6 +137,14 @@ mod tests {
             let content = render_skill(Some(topic))
                 .unwrap_or_else(|e| panic!("topic {topic:?} listed by `--skill list` failed: {e}"));
             assert!(!content.trim().is_empty(), "topic {topic:?} is empty");
+            assert!(
+                !content.contains("pobr-cli"),
+                "topic {topic:?} must say `pobr`, never `pobr-cli`"
+            );
+            assert!(
+                !content.to_ascii_lowercase().contains("mcp"),
+                "topic {topic:?} must never mention MCP"
+            );
         }
         assert_eq!(listed.len(), TOPICS.len());
     }
