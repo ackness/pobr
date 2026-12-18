@@ -157,6 +157,14 @@ fn optimize_supports_and_gems_work_in_csv_and_json() {
         Some("rank,gems,dps,dps_pct,ehp,ehp_pct,feasible")
     );
     assert!(sup_csv.lines().count() >= 2 && sup_csv.lines().count() <= 6);
+    for line in sup_csv.lines().skip(1) {
+        let gems_col = line.split(',').nth(1).unwrap_or("");
+        assert!(!gems_col.is_empty(), "empty gems column: {line}");
+        assert!(
+            !gems_col.contains("Support") && !gems_col.contains("Player"),
+            "expected human support gem names instead of raw skill_id: {line}"
+        );
+    }
 
     // Support beam search (--json + --exclude)
     let sup_json = parse_json_stdout(
@@ -187,6 +195,38 @@ fn optimize_supports_and_gems_work_in_csv_and_json() {
         Some("rank,gems,dps,dps_pct,ehp,ehp_pct,feasible")
     );
     assert!(cmp_csv.lines().count() >= 2, "{cmp_csv}");
+    assert!(
+        cmp_csv.contains("Brutality I"),
+        "expected human gem name in --compare CSV:\n{cmp_csv}"
+    );
+    assert!(
+        !cmp_csv.contains("SupportBrutalityPlayer"),
+        "raw skill_id leaked into --compare CSV:\n{cmp_csv}"
+    );
+
+    // Docs/skill example `--compare "Rapid Attacks,Elemental Armament"` (Text output)
+    let cmp_docs_text = assert_ok(
+        &run_pobr(&[
+            "optimize",
+            "supports",
+            "-b",
+            b,
+            "--compare",
+            "Rapid Attacks,Elemental Armament",
+            "--text",
+        ]),
+        "optimize supports --compare docs example text",
+    );
+    assert!(cmp_docs_text.contains("Rapid Attacks I"), "{cmp_docs_text}");
+    assert!(
+        cmp_docs_text.contains("Elemental Armament I"),
+        "{cmp_docs_text}"
+    );
+    assert!(
+        !cmp_docs_text.contains("SupportRapidAttacksPlayer")
+            && !cmp_docs_text.contains("SupportElementalArmamentPlayer"),
+        "raw skill_id leaked into --compare text:\n{cmp_docs_text}"
+    );
 
     let cmp_json = parse_json_stdout(
         &run_pobr(&[
@@ -399,6 +439,71 @@ fn optimize_affixes_priority_and_offline_trade_commands() {
     assert_eq!(
         aff_csv.lines().next(),
         Some("rank,affixes,dps_pct,ehp_pct,score")
+    );
+    assert!(
+        aff_csv.lines().count() >= 2,
+        "expected non-empty optimize affixes rows:\n{aff_csv}"
+    );
+
+    // `pobr optimize affixes --no-combinations` falls back to single-affix weighted rows (CSV + Text)
+    let aff_no_combo_csv = assert_ok(
+        &run_pobr(&[
+            "--offline",
+            "optimize",
+            "affixes",
+            "-b",
+            b,
+            "--slot",
+            "ring1",
+            "--no-combinations",
+            "--max-evaluations",
+            "20",
+            "--limit",
+            "5",
+        ]),
+        "optimize affixes --no-combinations csv",
+    );
+    assert_eq!(
+        aff_no_combo_csv.lines().next(),
+        Some("rank,affixes,dps_pct,ehp_pct,score")
+    );
+    assert!(
+        aff_no_combo_csv.lines().count() >= 2 && aff_no_combo_csv.lines().count() <= 6,
+        "expected single-affix fallback rows for --no-combinations:\n{aff_no_combo_csv}"
+    );
+    let first_aff_row = aff_no_combo_csv.lines().nth(1).unwrap();
+    assert!(
+        first_aff_row.starts_with("1,")
+            && !first_aff_row.starts_with("1,,")
+            && !first_aff_row.ends_with(','),
+        "expected rank, affix line, and score in fallback row:\n{aff_no_combo_csv}"
+    );
+
+    let aff_no_combo_text = assert_ok(
+        &run_pobr(&[
+            "--offline",
+            "optimize",
+            "affixes",
+            "-b",
+            b,
+            "--slot",
+            "ring1",
+            "--no-combinations",
+            "--max-evaluations",
+            "20",
+            "--limit",
+            "5",
+            "--text",
+        ]),
+        "optimize affixes --no-combinations text",
+    );
+    assert!(
+        aff_no_combo_text.contains("baseline:"),
+        "{aff_no_combo_text}"
+    );
+    assert!(
+        aff_no_combo_text.contains("#1 "),
+        "expected ranked single-affix fallback rows in text output:\n{aff_no_combo_text}"
     );
 
     let aff_json = parse_json_stdout(

@@ -2,7 +2,8 @@
 //! loading, `.pobr.json` / workspace document loading & atomic persistence,
 //! slot normalization, and formatting utilities.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -11,8 +12,9 @@ use std::rc::Rc;
 use pobr_build::BuildData;
 use pobr_build::api::decode;
 use pobr_build::api::request::{CalculateBuildRequest, apply_request_overrides_with};
-use pobr_build::api::web_data::WebDataCache;
+use pobr_build::api::web_data::{self, WebDataCache};
 use pobr_build::locale::LocaleSession;
+use pobr_data::catalog::SkillGemDef;
 use pobr_data::item::{EquipmentSlot, LimbSlot, SquireSlot};
 use pobr_gamedata::{GameData, ResolveOptions, resolve_data_location};
 use serde::Serialize;
@@ -32,6 +34,7 @@ pub struct RuntimeData {
     pub web_cache: RefCell<WebDataCache>,
     pub locale: Option<Locale>,
     pub lang: Option<String>,
+    gem_display_names: OnceCell<BTreeMap<String, String>>,
 }
 
 impl RuntimeData {
@@ -51,6 +54,7 @@ impl RuntimeData {
             web_cache: RefCell::new(WebDataCache::default()),
             locale,
             lang: lang.map(str::to_string),
+            gem_display_names: OnceCell::new(),
         })
     }
 
@@ -88,6 +92,103 @@ impl RuntimeData {
 
     pub fn data_version(&self) -> Option<String> {
         self.game.manifest().ok().map(|m| m.poe_version)
+    }
+
+    /// Resolves a human-readable gem display name via `skill_gems` -> `base_item_names`
+    /// (and the localized gem catalog in `web_cache` when `--lang` requests `zh-CN`/`zh-TW`),
+    /// falling back to `granted_effects.displayed_name` and finally `skill_id`.
+    pub fn gem_display_name(&self, skill_id: &str) -> String {
+        let names = self
+            .gem_display_names
+            .get_or_init(|| self.build_gem_display_names());
+        if let Some(name) = names.get(skill_id) {
+            return name.clone();
+        }
+        self.data
+            .granted_effects
+            .get(skill_id)
+            .and_then(|e| e.displayed_name.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(skill_id)
+            .to_string()
+    }
+
+    fn build_gem_display_names(&self) -> BTreeMap<String, String> {
+        let is_valid = |name: &str| {
+            let trimmed = name.trim();
+            !trimmed.is_empty() && trimmed != "Coming Soon" && !trimmed.starts_with("Metadata/")
+        };
+        let has_display_name = |id: &str| {
+            self.data
+                .base_item_names
+                .get(id)
+                .is_some_and(|name| is_valid(name))
+        };
+        // Mirror `gem_catalog_entries` tie-breaking: prefer public named gems with attribute
+        // requirements over unique/ascendancy/internal copies.
+        let rank = |gem: &SkillGemDef| {
+            let has_attributes = gem.str_pct + gem.dex_pct + gem.int_pct > 0;
+            match (has_display_name(&gem.id), has_attributes) {
+                (true, true) => 0,
+                (true, false) => 1,
+                (false, _) => 2,
+            }
+        };
+        let mut by_skill: BTreeMap<&str, &SkillGemDef> = BTreeMap::new();
+        for gem in self.data.skill_gems.values() {
+            let Some(skill_id) = gem.granted_effect_id.as_deref() else {
+                continue;
+            };
+            by_skill
+                .entry(skill_id)
+                .and_modify(|current| {
+                    if (rank(gem), gem.min_level_req, &gem.id)
+                        < (rank(current), current.min_level_req, &current.id)
+                    {
+                        *current = gem;
+                    }
+                })
+                .or_insert(gem);
+        }
+
+        let mut names = BTreeMap::new();
+        for (skill_id, gem) in by_skill {
+            if let Some(name) = self
+                .data
+                .base_item_names
+                .get(gem.id.as_str())
+                .filter(|n| is_valid(n))
+            {
+                names.insert(skill_id.to_string(), name.clone());
+            }
+        }
+
+        let locale_field = match self.lang.as_deref().map(str::to_ascii_lowercase).as_deref() {
+            Some("zh-cn" | "zh_cn" | "zh-hans") => Some("name_zh_cn"),
+            Some("zh-tw" | "zh_tw" | "zh-hant") => Some("name_zh_tw"),
+            _ => None,
+        };
+        if let Some(field) = locale_field
+            && let Ok(raw) = web_data::localized_gem_catalog_json(
+                &self.game,
+                &self.data,
+                &mut self.web_cache.borrow_mut(),
+            )
+            && let Ok(entries) = serde_json::from_str::<Vec<Value>>(&raw)
+        {
+            for entry in entries {
+                if let (Some(id), Some(loc_name)) = (
+                    entry.get("skill_id").and_then(Value::as_str),
+                    entry
+                        .get(field)
+                        .and_then(Value::as_str)
+                        .filter(|n| is_valid(n)),
+                ) {
+                    names.insert(id.to_string(), loc_name.to_string());
+                }
+            }
+        }
+        names
     }
 
     /// Materializes a [`pobr_build::Build`] from a [`CalculateBuildRequest`] using

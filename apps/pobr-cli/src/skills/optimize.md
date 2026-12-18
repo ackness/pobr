@@ -13,7 +13,7 @@ Objective flag (`--objective <OBJ>`): preset (`dps`, `balanced`, `dpsPerMana`,
 ```sh
 pobr optimize supports -b hero.pobr.json --objective dps --limit 10
 pobr optimize supports -b hero.pobr.json --group 0 --capacity 4 --exclude "Brutality"
-pobr optimize supports -b hero.pobr.json --compare "Martial Tempo,Primal Armament"
+pobr optimize supports -b hero.pobr.json --compare "Rapid Attacks,Elemental Armament"
 ```
 
 - CSV (beam search and `--compare`): `rank,gems,dps,dps_pct,ehp,ehp_pct,feasible`

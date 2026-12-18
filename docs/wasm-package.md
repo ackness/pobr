@@ -187,7 +187,7 @@ const build = engine.openBuild(pobCode, { breakdowns: [] });
 try {
   // Support gem beam search & targeted comparison
   const supports = build.optimizeSupports({ objective_preset: 'dps', capacity: 5 });
-  const cmpSupports = build.compareSupports(['SupportMartialTempoPlayer']);
+  const cmpSupports = build.compareSupports(['SupportRapidAttacksPlayer', 'SupportElementalArmamentPlayer']);
 
   // Connected passive tree & gem upgrade planners
   const passives = build.planPassives({ points: 3, mode: 'allocate', objective_preset: 'balanced' });

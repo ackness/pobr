@@ -209,14 +209,11 @@ pub(crate) fn default_priority_slots(session: &SavedSession) -> Vec<String> {
     slots
 }
 
-/// Formats a gem display name (falling back to `skill_id`).
+/// Formats a human-readable gem display name via `skill_gems` -> `base_items`
+/// (and localized catalog when `--lang` is set), falling back to
+/// `granted_effects.displayed_name`, then `skill_id`.
 pub(crate) fn gem_display_name(skill_id: &str, rt: &RuntimeData) -> String {
-    rt.data
-        .granted_effects
-        .get(skill_id)
-        .and_then(|e| e.displayed_name.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| skill_id.to_string())
+    rt.gem_display_name(skill_id)
 }
 
 /// Splits raw text containing one or more PoB items separated by `===` lines

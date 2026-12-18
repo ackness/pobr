@@ -150,7 +150,7 @@ All `pobr optimize` subcommands run 100% offline and emit ranked CSV by default 
 
 ```sh
 pobr optimize supports -b hero.pobr.json --objective dps --limit 10
-pobr optimize supports -b hero.pobr.json --compare "Martial Tempo,Primal Armament"
+pobr optimize supports -b hero.pobr.json --compare "Rapid Attacks,Elemental Armament"
 pobr optimize passives -b hero.pobr.json --points 3 --objective balanced --limit 10
 pobr optimize passives -b hero.pobr.json --points 3 --refund --objective dps
 pobr optimize jewel-passives -b hero.pobr.json --file jewels.json --points 2

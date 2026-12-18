@@ -1326,7 +1326,7 @@ pub fn optimize_affixes(
         slot,
         category: opts.category.clone(),
         item_level: opts.item_level,
-        objective: Some(objective),
+        objective: Some(objective.clone()),
         objective_preset: None,
         max_evaluations: opts.max_evaluations,
         beam_width: opts.beam_width,
@@ -1344,27 +1344,53 @@ pub fn optimize_affixes(
     let dps_key = dps_stat_key(&res.baseline);
     let base_dps = stat_or_zero(&res.baseline, dps_key);
     let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
+    let is_ehp_only = objective.stat == "TotalEHP" && objective.secondary_stat.is_none();
+    // When `--no-combinations` is passed (or evaluation budget stops before beam combinations),
+    // fall back to single-affix rows from `res.weighted` instead of emitting an empty table.
+    let use_weighted_fallback = res.combinations.is_empty() && !res.weighted.is_empty();
     let combos = apply_limit(res.combinations, opts.limit);
+    let weighted = if use_weighted_fallback {
+        apply_limit(res.weighted, opts.limit)
+    } else {
+        Vec::new()
+    };
 
     match format {
         OutputFormat::Auto | OutputFormat::Csv => {
             let mut csv = CsvBuilder::new(&["rank", "affixes", "dps_pct", "ehp_pct", "score"]);
-            for (i, combo) in combos.iter().enumerate() {
-                let affixes = combo
-                    .mods
-                    .iter()
-                    .filter_map(|m| m.lines.first().map(String::as_str))
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                let dps_p = pct_delta(stat_or_zero(&combo.stats, dps_key), base_dps);
-                let ehp_p = pct_delta(stat_or_zero(&combo.stats, "TotalEHP"), base_ehp);
-                csv.row([
-                    &(i + 1).to_string(),
-                    affixes.as_str(),
-                    &fmt_num(dps_p),
-                    &fmt_num(ehp_p),
-                    &fmt_num(combo.score),
-                ]);
+            if use_weighted_fallback {
+                for (i, row) in weighted.iter().enumerate() {
+                    let (dps_col, ehp_col) = if is_ehp_only {
+                        (String::new(), fmt_num(row.gain_percent))
+                    } else {
+                        (fmt_num(row.gain_percent), String::new())
+                    };
+                    csv.row([
+                        &(i + 1).to_string(),
+                        row.weighted.template.line.as_str(),
+                        dps_col.as_str(),
+                        ehp_col.as_str(),
+                        &fmt_num(row.gain),
+                    ]);
+                }
+            } else {
+                for (i, combo) in combos.iter().enumerate() {
+                    let affixes = combo
+                        .mods
+                        .iter()
+                        .filter_map(|m| m.lines.first().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    let dps_p = pct_delta(stat_or_zero(&combo.stats, dps_key), base_dps);
+                    let ehp_p = pct_delta(stat_or_zero(&combo.stats, "TotalEHP"), base_ehp);
+                    csv.row([
+                        &(i + 1).to_string(),
+                        affixes.as_str(),
+                        &fmt_num(dps_p),
+                        &fmt_num(ehp_p),
+                        &fmt_num(combo.score),
+                    ]);
+                }
             }
             Ok(csv.finish())
         }
@@ -1378,24 +1404,41 @@ pub fn optimize_affixes(
                 res.evaluated,
                 res.limited,
             );
-            for (i, combo) in combos.iter().enumerate() {
-                let affixes = combo
-                    .mods
-                    .iter()
-                    .filter_map(|m| m.lines.first().map(String::as_str))
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                let dps_p = pct_delta(stat_or_zero(&combo.stats, dps_key), base_dps);
-                let ehp_p = pct_delta(stat_or_zero(&combo.stats, "TotalEHP"), base_ehp);
-                let _ = writeln!(
-                    s,
-                    "  #{:<2} [score={}] dps={} ehp={} | {}",
-                    i + 1,
-                    fmt_num(combo.score),
-                    fmt_pct(dps_p),
-                    fmt_pct(ehp_p),
-                    affixes,
-                );
+            if use_weighted_fallback {
+                let _ = writeln!(s, "mode: single-affix weights (no combinations)");
+                let metric = if is_ehp_only { "ehp" } else { "gain" };
+                for (i, row) in weighted.iter().enumerate() {
+                    let _ = writeln!(
+                        s,
+                        "  #{:<2} [score={} w={}] {}={} | {}",
+                        i + 1,
+                        fmt_num(row.gain),
+                        fmt_num(row.weighted.weight),
+                        metric,
+                        fmt_pct(row.gain_percent),
+                        row.weighted.template.line,
+                    );
+                }
+            } else {
+                for (i, combo) in combos.iter().enumerate() {
+                    let affixes = combo
+                        .mods
+                        .iter()
+                        .filter_map(|m| m.lines.first().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    let dps_p = pct_delta(stat_or_zero(&combo.stats, dps_key), base_dps);
+                    let ehp_p = pct_delta(stat_or_zero(&combo.stats, "TotalEHP"), base_ehp);
+                    let _ = writeln!(
+                        s,
+                        "  #{:<2} [score={}] dps={} ehp={} | {}",
+                        i + 1,
+                        fmt_num(combo.score),
+                        fmt_pct(dps_p),
+                        fmt_pct(ehp_p),
+                        affixes,
+                    );
+                }
             }
             Ok(s)
         }
