@@ -5,7 +5,6 @@ import argparse
 from datetime import UTC, datetime
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
