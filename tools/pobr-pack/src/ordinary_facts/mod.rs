@@ -60,7 +60,23 @@ pub(crate) fn validate_policy_doc(name: &str, doc: serde_json::Value) -> Result<
 /// Output bytes emitted by one domain run (paths relative to `data/<patch>/`, e.g. `base/stats.json`).
 pub(crate) struct DomainOutput {
     pub files: BTreeMap<String, Vec<u8>>,
-    pub issue_count: usize,
+    pub issues: Vec<coverage::Issue>,
+}
+
+impl DomainOutput {
+    fn clean(files: BTreeMap<String, Vec<u8>>) -> Self {
+        Self {
+            files,
+            issues: Vec::new(),
+        }
+    }
+
+    fn with_coverage(files: BTreeMap<String, Vec<u8>>, coverage: Coverage) -> Self {
+        Self {
+            files,
+            issues: coverage.into_issues(),
+        }
+    }
 }
 
 pub(crate) fn pretty_bytes(value: &impl Serialize) -> Result<Vec<u8>, String> {
@@ -76,10 +92,7 @@ pub(crate) fn run_stats_mods(facts: &mut VerifiedFacts) -> Result<DomainOutput, 
         ("base/stats.json".into(), pretty_bytes(&converted.stats)?),
         ("base/mods.json".into(), pretty_bytes(&converted.mods)?),
     ]);
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_base_items(
@@ -92,14 +105,7 @@ pub(crate) fn run_base_items(
         .map(|path| base_items::inheritance::convert(facts, &mut bases, path))
         .transpose()?;
     let files = BTreeMap::from([("base/base_items.json".into(), pretty_bytes(&bases)?)]);
-    Ok((
-        DomainOutput {
-            files,
-            issue_count: 0,
-        },
-        bases,
-        inherited.is_some(),
-    ))
+    Ok((DomainOutput::clean(files), bases, inherited.is_some()))
 }
 
 pub(crate) fn run_base_item_overrides(
@@ -122,10 +128,7 @@ pub(crate) fn run_base_item_overrides(
         .into_iter()
         .map(|(name, bytes)| (format!("overlay/{name}"), bytes))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_skills(
@@ -140,10 +143,7 @@ pub(crate) fn run_skills(
         .into_iter()
         .map(|(k, v)| (format!("base/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: coverage.issue_count(),
-    })
+    Ok(DomainOutput::with_coverage(files, coverage))
 }
 
 pub(crate) fn run_gem_quality(
@@ -160,10 +160,7 @@ pub(crate) fn run_gem_quality(
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: coverage.issue_count(),
-    })
+    Ok(DomainOutput::with_coverage(files, coverage))
 }
 
 pub(crate) fn run_stat_set_codec(
@@ -177,10 +174,7 @@ pub(crate) fn run_stat_set_codec(
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_gem_effects(
@@ -196,10 +190,7 @@ pub(crate) fn run_gem_effects(
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: coverage.issue_count(),
-    })
+    Ok(DomainOutput::with_coverage(files, coverage))
 }
 
 pub(crate) fn run_monster_resistances(facts: &mut VerifiedFacts) -> Result<DomainOutput, String> {
@@ -210,10 +201,7 @@ pub(crate) fn run_monster_resistances(facts: &mut VerifiedFacts) -> Result<Domai
         .into_iter()
         .map(|(k, v)| (format!("base/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_totem_varieties(facts: &mut VerifiedFacts) -> Result<DomainOutput, String> {
@@ -224,10 +212,7 @@ pub(crate) fn run_totem_varieties(facts: &mut VerifiedFacts) -> Result<DomainOut
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_monster_scaling(facts: &mut VerifiedFacts) -> Result<DomainOutput, String> {
@@ -238,10 +223,7 @@ pub(crate) fn run_monster_scaling(facts: &mut VerifiedFacts) -> Result<DomainOut
         .into_iter()
         .map(|(k, v)| (format!("base/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_skill_overrides(
@@ -255,10 +237,7 @@ pub(crate) fn run_skill_overrides(
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_minions(
@@ -274,10 +253,7 @@ pub(crate) fn run_minions(
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_spectres(
@@ -293,10 +269,7 @@ pub(crate) fn run_spectres(
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_granted_effect_minions(
@@ -311,10 +284,7 @@ pub(crate) fn run_granted_effect_minions(
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_boss_poise(
@@ -324,10 +294,7 @@ pub(crate) fn run_boss_poise(
     facts.ensure_tables(&boss_poise::TABLES)?;
     let bytes = boss_poise::convert(facts, policy_path)?;
     let files = BTreeMap::from([("overlay/boss_poise_thresholds.json".into(), bytes)]);
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_runtime_constants(
@@ -342,10 +309,7 @@ pub(crate) fn run_runtime_constants(
         .into_iter()
         .map(|(k, v)| (format!("base/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }
 
 pub(crate) fn run_passive_tree(
@@ -372,10 +336,7 @@ pub(crate) fn run_passive_tree(
         .into_iter()
         .map(|(k, v)| (format!("base/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: coverage.issue_count(),
-    })
+    Ok(DomainOutput::with_coverage(files, coverage))
 }
 
 pub(crate) fn run_socketables(
@@ -393,10 +354,7 @@ pub(crate) fn run_socketables(
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: coverage.issue_count(),
-    })
+    Ok(DomainOutput::with_coverage(files, coverage))
 }
 
 pub(crate) fn run_stat_descriptions(
@@ -407,8 +365,5 @@ pub(crate) fn run_stat_descriptions(
 ) -> Result<DomainOutput, String> {
     let bytes = stat_descriptions::convert(facts, policy_path, descriptions, supplement)?;
     let files = BTreeMap::from([("overlay/stat_descriptions.json".into(), bytes)]);
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput::clean(files))
 }

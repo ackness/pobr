@@ -156,7 +156,8 @@ class PatchSyncTests(unittest.TestCase):
         return (facts_path, facts_raw), (locale_path, locale_raw), (seed_path, seed_raw, seed_spec)
 
     def _fake_runner(self, *, mod_stat_val=10, meta_note="v1", contract_version=1,
-                     relevance_extra=None, fail_pack=False,
+                     relevance_extra=None, fail_pack=False, coverage_issues=None,
+                     write_coverage_report=True,
                      display_rc=0, display_override=None, l2_rc=0, l2_diffs=None,
                      l2_write_report=True, l2_schema="pobr-output-diff/v1",
                      l2_override_after_identity=None, recorded=None):
@@ -174,6 +175,23 @@ class PatchSyncTests(unittest.TestCase):
                     mod_stat_val=mod_stat_val, meta_note=meta_note,
                     contract_version=contract_version, relevance_extra=relevance_extra,
                 )
+                if write_coverage_report and "--coverage-report-out" in cmd:
+                    cov_path = Path(cmd[cmd.index("--coverage-report-out") + 1])
+                    issues = list(coverage_issues or [])
+                    by_domain = {}
+                    counts = {"emitted-with-gap": 0, "listed": 0, "quarantined": 0}
+                    for issue in issues:
+                        by_domain[issue["domain"]] = by_domain.get(issue["domain"], 0) + 1
+                        counts[issue["action"]] = counts.get(issue["action"], 0) + 1
+                    report = {
+                        "format": patch_sync.COVERAGE_REPORT_FORMAT,
+                        "mode": "strict" if "--strict" in cmd else "forward",
+                        "total_issues": len(issues),
+                        "by_domain": by_domain,
+                        "counts": counts,
+                        "issues": issues,
+                    }
+                    cov_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
                 return subprocess.CompletedProcess(cmd, 0, "pobr-pack: ok\n", "")
             if cmd and cmd[0] == "node":
                 json_out = Path(cmd[cmd.index("--json") + 1])
@@ -773,6 +791,93 @@ class PatchSyncTests(unittest.TestCase):
             body = Path(receipt["pr"]["body"]).read_text(encoding="utf-8")
             self.assertNotIn("production remains on the v2 path", body)
             self.assertIn("mise run data:adopt", body)
+
+    def test_forward_coverage_issues_captured_in_receipt_and_diff_report_and_missing_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._setup_workspace(tmp)
+            (facts_path, facts_raw), (locale_path, locale_raw), (seed_path, _, seed_spec) = self._make_inputs(root)
+            sample_issues = [
+                {
+                    "domain": "passive-tree",
+                    "kind": "reference-context-changed",
+                    "entity": "official-tree",
+                    "action": "quarantined",
+                    "message": "reference context SHA256 mismatch",
+                    "observed": {"actual_sha256": "abc123"},
+                },
+                {
+                    "domain": "socketables",
+                    "kind": "unused-socketable-exclusion",
+                    "entity": "Metadata/Items/SoulCores/RuneOld",
+                    "action": "listed",
+                    "message": "unused exclusion",
+                },
+            ]
+            with mock_patch.object(v3_lock, "DEFAULT_COMPAT_SEED", seed_spec):
+                out_dir = root / ".cache/patch-sync/forward-cov"
+                receipt, receipt_path = patch_sync.sync_patch(
+                    root=root,
+                    patch="0.5.5.8",
+                    facts=str(facts_path),
+                    facts_sha256=sha(facts_raw),
+                    locale=str(locale_path),
+                    locale_sha256=sha(locale_raw),
+                    compat_seed=seed_path,
+                    out=out_dir,
+                    cache=root / ".cache/downloads",
+                    offline=True,
+                    runner=self._fake_runner(coverage_issues=sample_issues),
+                )
+                self.assertTrue(receipt_path.is_file())
+                self.assertTrue((out_dir / "coverage-report.json").is_file())
+                cov = receipt["coverage_issues"]
+                self.assertEqual(cov["format"], patch_sync.COVERAGE_REPORT_FORMAT)
+                self.assertEqual(cov["mode"], "forward")
+                self.assertEqual(cov["total_issues"], 2)
+                self.assertEqual(cov["by_domain"], {"passive-tree": 1, "socketables": 1})
+                self.assertEqual(cov["counts"], {"emitted-with-gap": 0, "listed": 1, "quarantined": 1})
+                self.assertEqual(cov["issues"], sample_issues)
+
+                diff_json = json.loads(Path(receipt["diff_report_json"]).read_text(encoding="utf-8"))
+                self.assertEqual(diff_json["coverage_issues"], cov)
+                diff_md = Path(receipt["diff_report_md"]).read_text(encoding="utf-8")
+                self.assertIn("- **Compiler coverage issues**: `2` (mode=`forward`)", diff_md)
+                self.assertIn("## Compiler Forward Coverage Issues", diff_md)
+                self.assertIn("`[passive-tree]` `quarantined` `reference-context-changed` (`official-tree`)", diff_md)
+                self.assertIn("`[socketables]` `listed` `unused-socketable-exclusion`", diff_md)
+
+                # Missing coverage report from pobr-pack build must fail closed.
+                with self.assertRaisesRegex(ValueError, "did not emit coverage report"):
+                    patch_sync.sync_patch(
+                        root=root,
+                        patch="0.5.5.8",
+                        facts=str(facts_path),
+                        facts_sha256=sha(facts_raw),
+                        locale=str(locale_path),
+                        locale_sha256=sha(locale_raw),
+                        compat_seed=seed_path,
+                        out=root / ".cache/patch-sync/missing-cov",
+                        cache=root / ".cache/downloads",
+                        offline=True,
+                        runner=self._fake_runner(write_coverage_report=False),
+                    )
+
+                # Strict mode reporting non-zero coverage issues must fail closed.
+                with self.assertRaisesRegex(ValueError, "Strict pobr-pack build reported"):
+                    patch_sync.sync_patch(
+                        root=root,
+                        patch="0.5.5.8",
+                        facts=str(facts_path),
+                        facts_sha256=sha(facts_raw),
+                        locale=str(locale_path),
+                        locale_sha256=sha(locale_raw),
+                        compat_seed=seed_path,
+                        out=root / ".cache/patch-sync/strict-cov-leak",
+                        cache=root / ".cache/downloads",
+                        offline=True,
+                        strict=True,
+                        runner=self._fake_runner(coverage_issues=sample_issues),
+                    )
 
 
 if __name__ == "__main__":

@@ -13,6 +13,8 @@ SCHEMA = "pobr-data-bundle/v1"
 LAYERS = {"base", "overlay", "generated", "i18n"}
 # A language directory name under i18n/ (BCP 47 shape: zh-CN, zh-TW, ja, pt-BR).
 LANGUAGE_TAG = re.compile(r"[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")
+PATCH_PATTERN = r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?"
+PATCH_RE = re.compile(PATCH_PATTERN)
 
 
 def encoded(document):
@@ -108,7 +110,7 @@ def snapshot_inputs(root, version):
 
 def data_inputs(data, version):
     """Verify an explicit data directory, preserving canonical bundle paths."""
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?", version):
+    if not isinstance(version, str) or not PATCH_RE.fullmatch(version):
         raise ValueError(f"Invalid data version: {version!r}")
     data = Path(data)
     source = data / version

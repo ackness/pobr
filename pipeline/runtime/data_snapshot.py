@@ -11,9 +11,10 @@ import fcntl
 import hashlib
 import json
 from pathlib import Path
-import re
 import shutil
 import tempfile
+
+from pipeline.runtime import data_bundle
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +37,7 @@ def digest(path):
 
 
 def patch_version(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?", value):
+    if not isinstance(value, str) or not data_bundle.PATCH_RE.fullmatch(value):
         raise ValueError(f"Invalid data patch: {value!r}")
     return value
 

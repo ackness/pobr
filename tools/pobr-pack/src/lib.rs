@@ -22,6 +22,9 @@ pub(crate) fn is_placeholder(name: &str) -> bool {
     name.is_empty() || name.contains("[DNT") || name.contains("[UNUSED") || name.contains("[OLD")
 }
 
+pub use ordinary_facts::coverage::{
+    Action as CoverageAction, FORMAT as COVERAGE_FORMAT, Issue as CoverageIssue,
+};
 pub use pack::config_relevance::{ConfigRelevanceArgs, ConfigRelevanceMode};
 pub use pack::pipeline::{BuildArgs, BuildSummary};
 

@@ -1,7 +1,6 @@
 """Import pinned, patch-independent API response samples for Web tests."""
 
 from pathlib import Path
-import re
 import tempfile
 
 from pipeline.runtime import data_bundle as bundle
@@ -25,7 +24,7 @@ def prepare(lock_path, cache, offline=False, fetcher=None):
     # records the target they were published for once the lock moves on.
     published = spec.get("target", lock["target"])
     require(isinstance(published, dict) and set(published) == {"game", "game_patch", "realm"}
-            and re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?", str(published["game_patch"])), "Invalid test fixture target")
+            and bundle.PATCH_RE.fullmatch(str(published["game_patch"])), "Invalid test fixture target")
     require("manifest" in spec, "Missing test_fixtures manifest pin")
     validate_pin(spec["manifest"])
     require(type(spec.get("expanded_bytes")) is int and spec["expanded_bytes"] > 0,

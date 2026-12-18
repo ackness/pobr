@@ -15,7 +15,10 @@ use crate::facts::trust::{
     is_safe_game_patch, read_regular, read_regular_under, require, strict_json,
     validate_game_patch, validate_relative_path,
 };
-use crate::ordinary_facts::{self, coverage::AdapterMode};
+use crate::ordinary_facts::{
+    self,
+    coverage::{self, AdapterMode, Issue as CoverageIssue},
+};
 use crate::pack::{config_relevance, jewel_tables, runtime_pack, verify_rules, zip_util::InputDir};
 use crate::projections;
 use crate::raw_source::sha256_hex;
@@ -74,6 +77,7 @@ pub struct BuildArgs {
     pub web_locales: Vec<String>,
     pub config_relevance_out: Option<PathBuf>,
     pub owned_config_options: Option<PathBuf>,
+    pub coverage_report_out: Option<PathBuf>,
     pub strict: bool,
 }
 
@@ -85,6 +89,8 @@ pub struct BuildSummary {
     pub locales: Vec<String>,
     pub web_releases: BTreeMap<String, (String, String)>,
     pub coverage_issues: BTreeMap<String, usize>,
+    pub coverage_issue_details: Vec<CoverageIssue>,
+    pub coverage_report: Value,
 }
 
 pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
@@ -119,7 +125,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
 
     let policies = args.rules.join("policies");
     let mut snapshot: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let mut coverage_issues: BTreeMap<String, usize> = BTreeMap::new();
+    let mut coverage_acc = coverage::Coverage::new(mode, "build");
 
     // 1. Copy the PoBR-owned frozen files from `rules/engine/{base,overlay}/`.
     for name in verify_rules::EXPECTED_ENGINE_BASE {
@@ -147,43 +153,43 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     // 4. Run pure-facts & lightweight ordinary domains first.
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "stats-mods",
         ordinary_facts::run_stats_mods(&mut facts)?,
     )?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "skills",
         ordinary_facts::run_skills(&mut facts, mode)?,
     )?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "monster-resistances",
         ordinary_facts::run_monster_resistances(&mut facts)?,
     )?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "totem-varieties",
         ordinary_facts::run_totem_varieties(&mut facts)?,
     )?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "monster-scaling",
         ordinary_facts::run_monster_scaling(&mut facts)?,
     )?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "gem-quality",
         ordinary_facts::run_gem_quality(&mut facts, &policies.join("gem-quality.json"), mode)?,
     )?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "boss-poise",
         ordinary_facts::run_boss_poise(&mut facts, &policies.join("boss-poise.json"))?,
     )?;
@@ -202,26 +208,26 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         ordinary_facts::run_base_items(&mut facts, inheritance_path.as_deref())?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "base-items",
         base_items_output,
     )?;
 
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "gem-effects",
         ordinary_facts::run_gem_effects(&mut facts, &policies.join("gem-effects.json"), mode)?,
     )?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "stat-set-codec",
         ordinary_facts::run_stat_set_codec(&mut facts, &policies.join("stat-set-codec.json"))?,
     )?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "skill-overrides",
         ordinary_facts::run_skill_overrides(&mut facts, &policies.join("skill-overrides.json"))?,
     )?;
@@ -238,7 +244,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         projections::unarmed_data::load_verified_character_metadata(&facts, &character_metadata)?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "runtime-constants",
         ordinary_facts::run_runtime_constants(
             &mut facts,
@@ -258,7 +264,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
         record_domain(
             &mut snapshot,
-            &mut coverage_issues,
+            &mut coverage_acc,
             "minions",
             ordinary_facts::run_minions(
                 &mut facts,
@@ -276,7 +282,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     )?;
     record_domain(
         &mut snapshot,
-        &mut coverage_issues,
+        &mut coverage_acc,
         "granted-effect-minions",
         minion_links_output,
     )?;
@@ -290,7 +296,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
         record_domain(
             &mut snapshot,
-            &mut coverage_issues,
+            &mut coverage_acc,
             "spectres",
             ordinary_facts::run_spectres(
                 &mut facts,
@@ -329,7 +335,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             )?;
             record_domain(
                 &mut snapshot,
-                &mut coverage_issues,
+                &mut coverage_acc,
                 "passive-tree",
                 ordinary_facts::run_passive_tree(
                     &mut facts,
@@ -382,7 +388,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         // Socketables shares the verified global CSD inside tree-descriptions/descriptions.json.
         record_domain(
             &mut snapshot,
-            &mut coverage_issues,
+            &mut coverage_acc,
             "socketables",
             ordinary_facts::run_socketables(
                 &mut facts,
@@ -409,7 +415,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             ordinary_facts::load_item_descriptions(&facts, &item_descriptions)?;
         record_domain(
             &mut snapshot,
-            &mut coverage_issues,
+            &mut coverage_acc,
             "base-item-overrides",
             ordinary_facts::run_base_item_overrides(
                 &mut facts,
@@ -428,7 +434,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
         record_domain(
             &mut snapshot,
-            &mut coverage_issues,
+            &mut coverage_acc,
             "stat-descriptions",
             ordinary_facts::run_stat_descriptions(
                 &facts,
@@ -638,12 +644,24 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         None
     };
 
-    // 10. Optional `web/src/lib/configGameRelevance.json`, generated in memory before disk writes.
+    // 10. Optional `web/src/lib/configGameRelevance.json` and structured coverage report,
+    // generated in memory before disk writes so snapshot directories stay pure.
     let config_relevance_output: Option<(&Path, Vec<u8>)> =
         if let Some(ref rel_out) = args.config_relevance_out {
             let relevance_bytes =
                 config_relevance::generate(&snapshot, args.owned_config_options.as_deref())?;
             Some((rel_out.as_path(), relevance_bytes))
+        } else {
+            None
+        };
+
+    let coverage_report = coverage_acc.summary();
+    let coverage_issues = coverage_acc.counts_by_domain();
+    let coverage_issue_details = coverage_acc.into_issues();
+    let coverage_report_output: Option<(&Path, Vec<u8>)> =
+        if let Some(ref cov_out) = args.coverage_report_out {
+            let report_bytes = ordinary_facts::pretty_bytes(&coverage_report)?;
+            Some((cov_out.as_path(), report_bytes))
         } else {
             None
         };
@@ -678,6 +696,9 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     if let Some((rel_out, _)) = &config_relevance_output {
         reject_symlink_or_non_file(rel_out)?;
     }
+    if let Some((cov_out, _)) = &coverage_report_output {
+        reject_symlink_or_non_file(cov_out)?;
+    }
 
     write_tree_atomic(&version_dir, &version_tree)?;
     write_tree_atomic(&overlay_common_dir, &common_tree)?;
@@ -686,6 +707,9 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     }
     if let Some((rel_out, relevance_bytes)) = &config_relevance_output {
         write_file_atomic(rel_out, relevance_bytes)?;
+    }
+    if let Some((cov_out, coverage_bytes)) = &coverage_report_output {
+        write_file_atomic(cov_out, coverage_bytes)?;
     }
     write_file_atomic(&current_path, format!("{version}\n").as_bytes())?;
 
@@ -697,6 +721,8 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         locales: locales.into_iter().collect(),
         web_releases,
         coverage_issues,
+        coverage_issue_details,
+        coverage_report,
     })
 }
 
@@ -730,13 +756,15 @@ pub(crate) fn tree_version_for_patch(patch: &str) -> Option<&'static str> {
 
 fn record_domain(
     snapshot: &mut BTreeMap<String, Vec<u8>>,
-    coverage_issues: &mut BTreeMap<String, usize>,
+    coverage_acc: &mut coverage::Coverage,
     name: &str,
     output: ordinary_facts::DomainOutput,
 ) -> Result<(), String> {
-    if output.issue_count > 0 {
-        coverage_issues.insert(name.to_owned(), output.issue_count);
-    }
+    require(
+        output.issues.iter().all(|issue| issue.domain() == name),
+        &format!("coverage issue domain mismatch for {name}"),
+    )?;
+    coverage_acc.extend_issues(output.issues);
     for (rel, bytes) in output.files {
         insert_unique(snapshot, rel, bytes)?;
     }
@@ -2416,5 +2444,96 @@ mod tests {
                 "unexpected: {err}"
             );
         }
+    }
+
+    #[test]
+    fn record_domain_preserves_detailed_forward_coverage_issues_for_report() {
+        let mut snapshot = BTreeMap::new();
+        let mut acc = coverage::Coverage::new(AdapterMode::Forward, "build");
+
+        let mut tree_cov = coverage::Coverage::new(AdapterMode::Forward, "passive-tree");
+        tree_cov
+            .decide(
+                CoverageIssue::new(
+                    "reference-context-changed",
+                    "official-tree",
+                    coverage::Action::Quarantined,
+                    "reference context SHA256 mismatch",
+                )
+                .observed("actual_sha256", "abc123"),
+            )
+            .unwrap();
+        let mut sock_cov = coverage::Coverage::new(AdapterMode::Forward, "socketables");
+        sock_cov
+            .decide(CoverageIssue::new(
+                "excluded-socketable-changed",
+                "Metadata/Items/SoulCores/RuneFoo",
+                coverage::Action::Quarantined,
+                "excluded socketable changed",
+            ))
+            .unwrap();
+        sock_cov.note(CoverageIssue::new(
+            "unused-socketable-exclusion",
+            "Metadata/Items/SoulCores/RuneOld",
+            coverage::Action::Listed,
+            "unused exclusion",
+        ));
+
+        record_domain(
+            &mut snapshot,
+            &mut acc,
+            "passive-tree",
+            ordinary_facts::DomainOutput {
+                files: BTreeMap::from([("base/passive_tree.json".into(), b"{}\n".to_vec())]),
+                issues: tree_cov.into_issues(),
+            },
+        )
+        .unwrap();
+        record_domain(
+            &mut snapshot,
+            &mut acc,
+            "socketables",
+            ordinary_facts::DomainOutput {
+                files: BTreeMap::from([("overlay/runes.json".into(), b"[]\n".to_vec())]),
+                issues: sock_cov.into_issues(),
+            },
+        )
+        .unwrap();
+
+        let report = acc.summary();
+        let by_domain = acc.counts_by_domain();
+        let details = acc.into_issues();
+        assert_eq!(
+            by_domain,
+            BTreeMap::from([
+                ("passive-tree".to_owned(), 1),
+                ("socketables".to_owned(), 2),
+            ])
+        );
+        assert_eq!(details.len(), 3);
+        assert_eq!(report["format"], coverage::FORMAT);
+        assert_eq!(report["mode"], "forward");
+        assert_eq!(report["total_issues"], 3);
+        assert_eq!(report["counts"]["quarantined"], 2);
+        assert_eq!(report["counts"]["listed"], 1);
+        assert_eq!(report["counts"]["emitted-with-gap"], 0);
+        assert_eq!(report["issues"][0]["domain"], "passive-tree");
+        assert_eq!(report["issues"][0]["observed"]["actual_sha256"], "abc123");
+        assert_eq!(report["issues"][1]["domain"], "socketables");
+        assert_eq!(report["issues"][1]["kind"], "excluded-socketable-changed");
+        assert_eq!(report["issues"][2]["kind"], "unused-socketable-exclusion");
+
+        // Snapshot files remain strictly domain outputs (no report leaked into snapshot).
+        assert_eq!(
+            snapshot.keys().cloned().collect::<Vec<_>>(),
+            vec!["base/passive_tree.json", "overlay/runes.json"]
+        );
+
+        let tmp = TempDir::new("cov-report");
+        let report_path = tmp.0.join("coverage-report.json");
+        let bytes = ordinary_facts::pretty_bytes(&report).unwrap();
+        write_file_atomic(&report_path, &bytes).unwrap();
+        let parsed: Value = serde_json::from_slice(&fs::read(&report_path).unwrap()).unwrap();
+        assert_eq!(parsed, report);
     }
 }

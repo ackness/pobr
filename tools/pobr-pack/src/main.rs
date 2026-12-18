@@ -58,6 +58,9 @@ struct BuildCmd {
     /// Optional directory of PoBR-owned `*_config_options.json` files merged into config relevance.
     #[arg(long)]
     owned_config_options: Option<PathBuf>,
+    /// Optional output path for structured forward coverage report JSON.
+    #[arg(long)]
+    coverage_report_out: Option<PathBuf>,
     /// Fail on forward-mode coverage gaps instead of recording them.
     #[arg(long)]
     strict: bool,
@@ -114,6 +117,7 @@ fn main() -> ExitCode {
                 web_locales,
                 config_relevance_out,
                 owned_config_options,
+                coverage_report_out,
                 strict,
             } = *cmd;
             let args = pobr_pack::BuildArgs {
@@ -130,6 +134,7 @@ fn main() -> ExitCode {
                 web_locales,
                 config_relevance_out,
                 owned_config_options,
+                coverage_report_out,
                 strict,
             };
             pobr_pack::run_build(&args).map(|summary| {
@@ -142,7 +147,20 @@ fn main() -> ExitCode {
                     summary.locales
                 );
                 if !summary.coverage_issues.is_empty() {
-                    println!("pobr-pack: forward coverage issues: {:?}", summary.coverage_issues);
+                    println!(
+                        "pobr-pack: forward coverage issues: {:?}",
+                        summary.coverage_issues
+                    );
+                    for issue in &summary.coverage_issue_details {
+                        println!(
+                            "pobr-pack: coverage issue [{}] {} {} ({}): {}",
+                            issue.domain(),
+                            issue.action().name(),
+                            issue.kind(),
+                            issue.entity(),
+                            issue.message(),
+                        );
+                    }
                 }
                 for (locale, (rt_id, rel_id)) in &summary.web_releases {
                     println!(
@@ -184,6 +202,37 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("pobr-pack error: {err}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_cli_accepts_optional_coverage_report_out() {
+        let cli = Cli::try_parse_from([
+            "pobr-pack",
+            "build",
+            "--facts",
+            "facts.zip",
+            "--compat-seed",
+            "seed.zip",
+            "--out",
+            "out-data",
+            "--coverage-report-out",
+            "out/coverage-report.json",
+        ])
+        .expect("build CLI should accept --coverage-report-out");
+        match cli.command {
+            Command::Build(cmd) => {
+                assert_eq!(
+                    cmd.coverage_report_out.as_deref(),
+                    Some(std::path::Path::new("out/coverage-report.json"))
+                );
+            }
+            _ => panic!("expected Build subcommand"),
         }
     }
 }
