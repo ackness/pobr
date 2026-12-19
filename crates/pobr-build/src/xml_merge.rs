@@ -417,7 +417,7 @@ fn preserve_skill_metadata(old: &str, edited: &str) -> String {
             key.extend(identity(&element[range], "Gem"));
             n += 1;
         }
-        key.sort();
+        key.sort_unstable();
         key
     }
     fn merge_children(old: &str, edited: &str, tag: &str, known: &[&str]) -> String {

@@ -30,8 +30,8 @@ pobr-i18n = { path = "crates/pobr-i18n" }
 pobr-tree = { path = "crates/pobr-tree" }
 pobr-item = { path = "crates/pobr-item" }
 pobr-build = { path = "crates/pobr-build" }
-# Omit unused Unicode script/category/age/segment tables to reduce WASM binary size.
-regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+# Omit unused Unicode tables and redundant regex engines (OnePass/Backtrack) to reduce WASM size.
+regex = { version = "1.11", default-features = false, features = ["std", "perf-cache", "perf-dfa", "perf-inline", "perf-literal"] }
 # M6-B data-driven parser engine plain-phrase / literal prefilter index.
 aho-corasick = "1.1"
 serde = { version = "1", features = ["derive"] }

@@ -936,7 +936,7 @@ pub fn plan_passive_upgrades(
         row.error.is_none() && !has_new_unsupported(row) && all_stats_finite(&row.stats)
     };
     let mut sorted: Vec<&VariantEvalRow> = first.results.iter().filter(|r| is_good(r)).collect();
-    sorted.sort_by(|a, b| {
+    sorted.sort_unstable_by(|a, b| {
         compare_objective_stats(&a.stats, &b.stats, objective).then_with(|| a.index.cmp(&b.index))
     });
     let ranked_paths: Vec<&VariantEvalRow> = sorted

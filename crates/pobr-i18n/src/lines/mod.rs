@@ -84,7 +84,7 @@ fn sorted_bases<'a>(
     english_bases: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Vec<(&'a str, &'a str)> {
     let mut bases: Vec<(&str, &str)> = english_bases.into_iter().collect();
-    bases.sort_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)));
+    bases.sort_unstable_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)));
     bases
 }
 

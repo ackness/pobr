@@ -468,7 +468,7 @@ impl MentionIndex {
             }
         }
         for bucket in &mut buckets {
-            bucket.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+            bucket.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
             bucket.dedup();
         }
         Self { buckets }

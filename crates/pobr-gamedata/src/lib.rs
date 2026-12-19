@@ -521,7 +521,7 @@ impl GameData {
                 })
                 .collect(),
         };
-        found.sort();
+        found.sort_unstable();
         found.dedup();
         found
     }

@@ -464,8 +464,9 @@ pub fn diff_stats(before: &[StatInput], after: &[StatInput]) -> Vec<DiffEntry> {
             })
         })
         .collect();
-    entries
-        .sort_by(|a, b| cmp_f64_desc(a.delta.abs(), b.delta.abs()).then_with(|| a.id.cmp(&b.id)));
+    entries.sort_unstable_by(|a, b| {
+        cmp_f64_desc(a.delta.abs(), b.delta.abs()).then_with(|| a.id.cmp(&b.id))
+    });
     entries
 }
 

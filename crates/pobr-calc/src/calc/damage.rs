@@ -110,7 +110,7 @@ impl DamageComponent {
         if !set.contains(&self.damage_type) {
             set.push(self.damage_type);
         }
-        set.sort_by_key(|ty| type_order_index(*ty));
+        set.sort_unstable_by_key(|ty| type_order_index(*ty));
         self.type_path = set;
         self
     }

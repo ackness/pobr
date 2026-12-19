@@ -511,7 +511,7 @@ pub fn judge_support(
         && !skill_type_expr::matches(support.require_skill_types, active.skill_types)
     {
         let mut active_sorted: Vec<String> = active.skill_types.iter().cloned().collect();
-        active_sorted.sort();
+        active_sorted.sort_unstable();
         return Err(SkillGatingError::IncompatibleTypes {
             required: support.require_skill_types.to_vec(),
             active: active_sorted,

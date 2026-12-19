@@ -1151,7 +1151,7 @@ where
         // Fallback without GameData: parse sockets/runes directly from BuildData::augments.
         let runes_def = (!self.data.augments.is_empty()).then(|| {
             let mut runes: Vec<_> = self.data.augments.values().cloned().collect();
-            runes.sort_by(|a, b| a.name.cmp(&b.name));
+            runes.sort_unstable_by(|a, b| a.name.cmp(&b.name));
             pobr_data::catalog::RunesDef { runes }
         });
         let empty = BTreeMap::new();
@@ -1183,7 +1183,7 @@ where
             return Ok(Vec::new());
         }
         let mut runes: Vec<_> = self.data.augments.values().cloned().collect();
-        runes.sort_by(|a, b| a.name.cmp(&b.name));
+        runes.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let runes_def = pobr_data::catalog::RunesDef { runes };
         let empty = BTreeMap::new();
         let entries = pobr_item::augments::rune_catalog_entries(
@@ -1278,7 +1278,7 @@ where
                 }
             })
             .collect();
-        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         out
     }
 

@@ -912,7 +912,7 @@ fn support_set_key(supports: &[GemInput]) -> String {
             )
         })
         .collect();
-    parts.sort();
+    parts.sort_unstable();
     parts.join("|")
 }
 
@@ -1129,7 +1129,7 @@ pub fn optimize_supports_with_hooks(
         &mut evaluated,
         &mut unmodeled,
     )?;
-    removals.sort_by(|a, b| {
+    removals.sort_unstable_by(|a, b| {
         compare_objective_stats(&a.stats, &b.stats, objective)
             .then_with(|| support_set_key(&a.supports).cmp(&support_set_key(&b.supports)))
     });
@@ -1171,7 +1171,7 @@ pub fn optimize_supports_with_hooks(
         &mut evaluated,
         &mut unmodeled,
     )?;
-    singles.sort_by(|a, b| {
+    singles.sort_unstable_by(|a, b| {
         compare_objective_stats(&a.stats, &b.stats, objective)
             .then_with(|| support_set_key(&a.supports).cmp(&support_set_key(&b.supports)))
     });
@@ -1239,7 +1239,7 @@ pub fn optimize_supports_with_hooks(
             .filter(|plan| plan.supports.len() == depth)
             .cloned()
             .collect();
-        depth_rows.sort_by(|a, b| {
+        depth_rows.sort_unstable_by(|a, b| {
             compare_objective_stats(&a.stats, &b.stats, objective)
                 .then_with(|| support_set_key(&a.supports).cmp(&support_set_key(&b.supports)))
         });
@@ -1250,7 +1250,7 @@ pub fn optimize_supports_with_hooks(
         }
     }
 
-    rows.sort_by(|a, b| {
+    rows.sort_unstable_by(|a, b| {
         compare_objective_stats(&a.stats, &b.stats, objective)
             .then_with(|| support_set_key(&a.supports).cmp(&support_set_key(&b.supports)))
     });

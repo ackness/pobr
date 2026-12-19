@@ -510,7 +510,7 @@ pub fn encode_planner_files<E>(
             ),
         });
     }
-    warnings.sort();
+    warnings.sort_unstable();
     warnings.dedup();
     serde_json::to_string(&BuildPlannerExport { files, warnings })
         .map_err(|e| PlannerError::Internal(e.to_string()))

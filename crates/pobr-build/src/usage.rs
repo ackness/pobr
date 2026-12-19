@@ -657,7 +657,7 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
                 reason: None,
             }),
     );
-    gem_stats.sort_by(|a, b| (&a.owner, &a.stat).cmp(&(&b.owner, &b.stat)));
+    gem_stats.sort_unstable_by(|a, b| (&a.owner, &a.stat).cmp(&(&b.owner, &b.stat)));
     let conditions: Vec<ConditionUsage> = diagnosis
         .unset_conditions
         .iter()
@@ -2233,7 +2233,7 @@ fn line_holders(build: &Build) -> Vec<(LineSource, Vec<String>)> {
         (source, lines)
     };
     let mut equipped: Vec<_> = build.items.iter().collect();
-    equipped.sort_by_key(|(slot, _)| slot.id());
+    equipped.sort_unstable_by_key(|(slot, _)| slot.id());
     let mut holders: Vec<(LineSource, Vec<String>)> = equipped
         .into_iter()
         .map(|(slot, item)| holder("Item", slot.id().to_string(), item))

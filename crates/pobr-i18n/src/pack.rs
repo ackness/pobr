@@ -213,7 +213,7 @@ impl LocalePack {
                 pack.unrecognized.push(file.to_string());
             }
         }
-        pack.unrecognized.sort();
+        pack.unrecognized.sort_unstable();
         Ok(pack)
     }
 

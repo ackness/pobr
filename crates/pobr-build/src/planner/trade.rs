@@ -1557,7 +1557,7 @@ pub fn affix_roll_lines(affix: &TradeAffix, roll: f64) -> Result<Vec<String>, Ap
 /// All tiers belonging to the same affix family, ranked strongest (T1) first.
 pub fn affix_family<'a>(affix: &TradeAffix, pool: &'a [TradeAffix]) -> Vec<&'a TradeAffix> {
     let mut key_lines: Vec<String> = affix.lines.iter().map(|l| affix_signature(l)).collect();
-    key_lines.sort();
+    key_lines.sort_unstable();
     let key = key_lines.join("\n");
     let magnitude = |candidate: &TradeAffix| -> f64 {
         let lines = candidate
@@ -1578,7 +1578,7 @@ pub fn affix_family<'a>(affix: &TradeAffix, pool: &'a [TradeAffix]) -> Vec<&'a T
                 return false;
             }
             let mut c_lines: Vec<String> = c.lines.iter().map(|l| affix_signature(l)).collect();
-            c_lines.sort();
+            c_lines.sort_unstable();
             c_lines.join("\n") == key
         })
         .collect();
@@ -1762,7 +1762,7 @@ pub fn affix_pool(catalog: &TradeCatalog, base: &TradeBase, item_level: u32) -> 
         }
     }
     let mut out: Vec<TradeAffix> = strongest.into_values().cloned().collect();
-    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     out
 }
 
@@ -2499,8 +2499,9 @@ pub fn optimize_trade_affixes(
     };
     let legal_pool = options.combination_pool.unwrap_or(options.pool);
     let mut extension_pool: Vec<&TradeAffix> = legal_pool.iter().collect();
-    extension_pool
-        .sort_by(|a, b| cmp_f64_desc(estimate(a), estimate(b)).then_with(|| a.id.cmp(&b.id)));
+    extension_pool.sort_unstable_by(|a, b| {
+        cmp_f64_desc(estimate(a), estimate(b)).then_with(|| a.id.cmp(&b.id))
+    });
     let affix_limit = (base.affix_limit.unwrap_or(3) as usize).min(16);
     let max_depth = affix_limit.saturating_mul(2);
 
@@ -2513,7 +2514,7 @@ pub fn optimize_trade_affixes(
             for &m in &extension_pool {
                 let mut mods_refs: Vec<&TradeAffix> = parent.mods.iter().collect();
                 mods_refs.push(m);
-                mods_refs.sort_by(|a, b| a.id.cmp(&b.id));
+                mods_refs.sort_unstable_by(|a, b| a.id.cmp(&b.id));
                 if !combination_legal(&mods_refs, affix_limit) {
                     continue;
                 }
@@ -2572,7 +2573,7 @@ pub fn optimize_trade_affixes(
                 score,
             });
         }
-        ranked.sort_by(|a, b| {
+        ranked.sort_unstable_by(|a, b| {
             compare_objective_stats(&a.stats, &b.stats, objective).then_with(|| a.text.cmp(&b.text))
         });
         all.extend(ranked.iter().cloned());
@@ -2609,7 +2610,7 @@ pub fn optimize_trade_affixes(
         .into_iter()
         .filter(|entry| feasible_of(&entry.stats, objective))
         .collect();
-    combinations.sort_by(|a, b| {
+    combinations.sort_unstable_by(|a, b| {
         compare_objective_stats(&a.stats, &b.stats, objective).then_with(|| a.text.cmp(&b.text))
     });
     combinations.truncate(5);
@@ -3116,7 +3117,7 @@ pub fn rank_upgrade_positions(
             limited: result.weights.as_ref().is_none_or(|w| w.limited),
         });
     }
-    ranked.sort_by(|a, b| {
+    ranked.sort_unstable_by(|a, b| {
         cmp_f64_asc(a.deficit, b.deficit)
             .then_with(|| cmp_f64_desc(a.gain, b.gain))
             .then_with(|| a.slot.cmp(&b.slot))

@@ -221,12 +221,19 @@ fn is_literal_targets_phrase(text: &str, start: usize, end: usize) -> bool {
             .is_none_or(|b| !b.is_ascii_alphanumeric())
 }
 
+fn ascii_regex(pattern: &str, label: &str) -> regex::Regex {
+    regex::RegexBuilder::new(pattern)
+        .unicode(false)
+        .build()
+        .unwrap_or_else(|err| panic!("invalid {label}: {err}"))
+}
+
 fn rewrite_target_to_enemy(text: &str) -> Option<String> {
     if !contains_ascii_ci(text, b"target") {
         return None;
     }
     static TARGET_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\b(targets|target's|target)\b").expect("valid target regex")
+        ascii_regex(r"(?i)\b(targets|target's|target)\b", "target regex")
     });
     let mut out = String::with_capacity(text.len() + 8);
     let mut last = 0;
@@ -312,14 +319,16 @@ fn rewrite_two_metres_to_close_range(text: &str) -> Option<String> {
         return None;
     }
     static PER_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\bper (?:enemy|target) within 2 ?(?:metres|m)(?: of you)?\b")
-            .expect("valid per-close-range regex")
+        ascii_regex(
+            r"(?i)\bper (?:enemy|target) within 2 ?(?:metres|m)(?: of you)?\b",
+            "per-close-range regex",
+        )
     });
     static AT_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
+        ascii_regex(
             r"(?i)(?:\bagainst (?:enemies|an enemy|targets|a target) )?\bwithin 2 ?(?:metres|m)(?: of you)?\b",
+            "close-range regex",
         )
-        .expect("valid close-range regex")
     });
     let per_replaced = PER_RE.replace_all(text, "per enemy in close range");
     let mut changed = matches!(per_replaced, std::borrow::Cow::Owned(_));
@@ -371,8 +380,10 @@ fn rewrite_have_pierced_to_contracted(text: &str) -> Option<String> {
         return None;
     }
     static HAVE_PIERCED_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\bfor each time they have pierced\b")
-            .expect("valid have-pierced regex")
+        ascii_regex(
+            r"(?i)\bfor each time they have pierced\b",
+            "have-pierced regex",
+        )
     });
     match HAVE_PIERCED_RE.replace_all(text, "for each time they've pierced") {
         std::borrow::Cow::Owned(s) if s != text => Some(s),
@@ -385,14 +396,16 @@ fn match_past_8s_trailing(normalized: &str) -> Option<(&str, &'static str)> {
         return None;
     }
     static PAST_8S_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(concat!(
-            r"(?i)(?:,\s*|\s+)if (?:you(?:'ve| have) (?:",
-            r"consumed an? (?<charge>endurance|frenzy|power) charge",
-            r"|used a (?:(?<flask>life|mana) )?flask",
-            r"|(?<ailment>inflicted a damaging ailment))",
-            r"|(?<impale>your hits have extracted impale)) in the past 8 seconds$",
-        ))
-        .expect("valid past-8s trailing regex")
+        ascii_regex(
+            concat!(
+                r"(?i)(?:,\s*|\s+)if (?:you(?:'ve| have) (?:",
+                r"consumed an? (?<charge>endurance|frenzy|power) charge",
+                r"|used a (?:(?<flask>life|mana) )?flask",
+                r"|(?<ailment>inflicted a damaging ailment))",
+                r"|(?<impale>your hits have extracted impale)) in the past 8 seconds$",
+            ),
+            "past-8s trailing regex",
+        )
     });
     let caps = PAST_8S_RE.captures(normalized)?;
     let whole = caps.get(0)?;
@@ -449,7 +462,7 @@ fn match_per_tribute_trailing(normalized: &str) -> Option<(&str, f64)> {
         return None;
     }
     static PER_TRIBUTE_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\s+per\s+(\d+)\s+tribute$").expect("valid per-tribute regex")
+        ascii_regex(r"(?i)\s+per\s+(\d+)\s+tribute$", "per-tribute regex")
     });
     let caps = PER_TRIBUTE_RE.captures(normalized)?;
     let whole = caps.get(0)?;
@@ -530,9 +543,8 @@ fn rewrite_while_blocking_to_actively_blocking(text: &str) -> Option<String> {
     if !contains_ascii_ci(text, b"while blocking") {
         return None;
     }
-    static WHILE_BLOCKING_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\bwhile blocking\b").expect("valid while-blocking regex")
-    });
+    static WHILE_BLOCKING_RE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| ascii_regex(r"(?i)\bwhile blocking\b", "while-blocking regex"));
     match WHILE_BLOCKING_RE.replace_all(text, "while actively blocking") {
         std::borrow::Cow::Owned(s) if s != text => Some(s),
         _ => None,

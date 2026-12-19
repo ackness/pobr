@@ -458,7 +458,7 @@ pub(crate) fn mark_item_granted_skills(build: &Build, data: &BuildData) -> Optio
         .iter()
         .flat_map(|(&set, weapons)| weapons.iter().map(move |(slot, item)| (set, *slot, item)))
         .collect();
-    inactive_weapons.sort_by_key(|(set, slot, _)| (*set, slot.id()));
+    inactive_weapons.sort_unstable_by_key(|(set, slot, _)| (*set, slot.id()));
     let mut grants: Vec<Grant> = Vec::new();
     let equipped = build.equipped_items().into_iter().map(|(slot, item)| {
         let set = item_weapon_set(build, slot);

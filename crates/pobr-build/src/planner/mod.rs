@@ -36,7 +36,7 @@ pub(crate) fn union_preserving_order(a: &[u32], b: &[u32]) -> Vec<u32> {
 /// Deterministic sorted list of passive tree nodes from [`BuildData`].
 pub fn sorted_passive_nodes(data: &BuildData) -> Vec<PassiveNodeDef> {
     let mut nodes: Vec<PassiveNodeDef> = data.passive_nodes.values().cloned().collect();
-    nodes.sort_by_key(|node| node.skill);
+    nodes.sort_unstable_by_key(|node| node.skill);
     nodes
 }
 
@@ -58,7 +58,7 @@ pub fn jewel_trade_bases(data: &BuildData) -> Vec<trade::TradeBase> {
             radius: None,
         })
         .collect();
-    bases.sort_by(|a, b| a.name.cmp(&b.name));
+    bases.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     bases
 }
 
@@ -97,7 +97,7 @@ pub fn synthesize_trade_catalog(data: &BuildData) -> trade::TradeCatalog {
             })
         })
         .collect();
-    bases.sort_by(|a, b| a.name.cmp(&b.name));
+    bases.sort_unstable_by(|a, b| a.name.cmp(&b.name));
 
     trade::TradeCatalog {
         bases,

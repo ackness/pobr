@@ -60,7 +60,7 @@ pub(super) fn render_lines(
     if groups.is_empty() || covered.contains(&false) {
         return None;
     }
-    groups.sort_by_key(|(first, _, _)| *first);
+    groups.sort_unstable_by_key(|(first, _, _)| *first);
 
     let mut lines = Rendered::default();
     for (_, descriptor, members) in groups {
