@@ -83,7 +83,7 @@ pub(in crate::calc_orchestrator) fn buried_blade_base_limit(
                 .granted_effects
                 .get(origin_id(group, active.gem_index)?)?;
             let host = if origin.is_support {
-                let host = supported_skill(group, scope, active.gem_index).ok()?;
+                let (_, host) = supported_skill(group, scope, active.gem_index).ok()?;
                 data.granted_effects.get(&host.skill_id)?
             } else {
                 origin
@@ -417,10 +417,12 @@ fn level_source<'a>(
     group: &'a SocketGroup,
     effect: &pobr_rules::skill_env::ActiveEffect<'a>,
 ) -> (&'a str, u32, u32) {
-    let (gem_id, gem_level, corrupted, global) = source_gem(scope, group, effect);
+    let (gem_index, gem_id, gem_level, corrupted, global) = source_gem(scope, group, effect);
     let bonus = global
         .unwrap_or_else(|| additional_gem_levels(scope, gem_id, corrupted))
-        .saturating_add(support_granted_gem_levels(group, scope, gem_id));
+        .saturating_add(support_granted_gem_levels_for_gem(
+            group, scope, gem_id, gem_index,
+        ));
     (gem_id, gem_level, bonus)
 }
 
@@ -432,7 +434,7 @@ pub(in crate::calc_orchestrator) fn from_corrupted_gem(
     group: &SocketGroup,
 ) -> bool {
     selected_group_effect(scope.data, group)
-        .is_some_and(|effect| source_gem(scope, group, &effect).2)
+        .is_some_and(|effect| source_gem(scope, group, &effect).3)
 }
 
 /// Only groups built without gem slots use the legacy group-level ID.
@@ -444,12 +446,12 @@ fn origin_id(group: &SocketGroup, gem_index: usize) -> Option<&str> {
     }
 }
 
-/// The gem an effect comes from, including its level and corruption state.
+/// The gem an effect comes from, including its index, level, and corruption state.
 fn source_gem<'a>(
     scope: SelectionScope<'_>,
     group: &'a SocketGroup,
     effect: &pobr_rules::skill_env::ActiveEffect<'a>,
-) -> (&'a str, u32, bool, Option<u32>) {
+) -> (usize, &'a str, u32, bool, Option<u32>) {
     let own = origin_id(group, effect.gem_index).unwrap_or(effect.skill_id);
     let granted_by_support = own != effect.skill_id
         && scope
@@ -466,6 +468,7 @@ fn source_gem<'a>(
         .flatten()
         .map_or(
             (
+                effect.gem_index,
                 own,
                 effect.gem_level,
                 own_corrupted,
@@ -474,8 +477,9 @@ fn source_gem<'a>(
                     .get(effect.gem_index)
                     .and_then(|gem| gem.global_level_bonus),
             ),
-            |host| {
+            |(host_index, host)| {
                 (
+                    host_index,
                     host.skill_id.as_str(),
                     host.gem_level,
                     host.corrupted,
@@ -490,14 +494,14 @@ fn supported_skill<'a>(
     group: &'a SocketGroup,
     scope: SelectionScope<'_>,
     support_index: usize,
-) -> Result<&'a crate::build::GemSkillRef, String> {
+) -> Result<(usize, &'a crate::build::GemSkillRef), String> {
     let gems = group.gem_inputs();
     let index = pobr_rules::skill_env::support_host_index(
         &scope.group(group, &gems),
         scope.data,
         support_index,
     )?;
-    Ok(&group.gem_skills[index])
+    Ok((index, &group.gem_skills[index]))
 }
 
 /// What a calculation is of: the selected effect and the level it runs at.
@@ -661,16 +665,49 @@ pub(in crate::calc_orchestrator) fn support_granted_gem_levels(
     )
 }
 
+fn support_granted_gem_levels_for_gem(
+    group: &SocketGroup,
+    scope: SelectionScope<'_>,
+    skill_id: &str,
+    gem_index: usize,
+) -> u32 {
+    let data = scope.data;
+    if data
+        .granted_effects
+        .get(skill_id)
+        .is_none_or(|e| e.is_support)
+    {
+        return 0;
+    }
+    let gems = group.gem_inputs();
+    pobr_rules::skill_env::support_granted_gem_levels(
+        &pobr_rules::skill_env::gem_judgements_for_gem(
+            &scope.group(group, &gems),
+            data,
+            skill_id,
+            gem_index,
+        ),
+        &gems,
+        data,
+    )
+}
+
 /// The group's support judgement for each effect of the gem whose primary
 /// effect is `skill_id`, the primary first: a support on any of a gem's
 /// effects modifies the gem.
-fn gem_judgements(
+fn gem_judgements_for_gem(
     group: &SocketGroup,
     data: &BuildData,
     skill_id: &str,
+    gem_index: usize,
 ) -> Vec<pobr_rules::skill_env::GroupSupportJudgement> {
     let gems = group.gem_inputs();
-    pobr_rules::skill_env::gem_judgements(&group.enabled_group(&gems), data, skill_id)
+    pobr_rules::skill_env::gem_judgements_for_gem(
+        &group.enabled_group(&gems),
+        data,
+        skill_id,
+        gem_index,
+    )
 }
 
 /// The quality half of [`support_granted_gem_levels`] (same scope and compatibility rules).
@@ -678,6 +715,7 @@ pub(crate) fn support_granted_gem_quality(
     group: &SocketGroup,
     data: &BuildData,
     skill_id: &str,
+    gem_index: usize,
 ) -> u32 {
     if data
         .granted_effects
@@ -688,7 +726,7 @@ pub(crate) fn support_granted_gem_quality(
     }
     let gems = group.gem_inputs();
     pobr_rules::skill_env::support_granted_gem_quality(
-        &gem_judgements(group, data, skill_id),
+        &gem_judgements_for_gem(group, data, skill_id, gem_index),
         &gems,
         data,
     )
@@ -1158,7 +1196,8 @@ pub(crate) fn apply_gem_quality_bonuses(
             group
                 .gem_skills
                 .iter()
-                .map(|gem| {
+                .enumerate()
+                .map(|(gem_index, gem)| {
                     // Exporters also list synthetic damage entries (Thorns,
                     // Enemy Explode) as gems. They have no game skill and
                     // cannot acquire skill quality.
@@ -1173,7 +1212,7 @@ pub(crate) fn apply_gem_quality_bonuses(
                         })
                         .map(|b| b.value)
                         .sum();
-                    from_mods + support_granted_gem_quality(group, data, &gem.skill_id)
+                    from_mods + support_granted_gem_quality(group, data, &gem.skill_id, gem_index)
                 })
                 .collect()
         })

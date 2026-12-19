@@ -17,8 +17,8 @@ use super::objective::{
     parse_api_error_from_str, score_of,
 };
 use super::support::{
-    SupportMetadata, TradeGem, eligible_supports, lineage_available, preserve_skill_selection,
-    same_support_family, support_sets_compatible_with_judge,
+    SupportMetadata, TradeGem, eligible_supports, eligible_supports_with_data, lineage_available,
+    preserve_skill_selection, same_support_family, support_sets_compatible_with_judge,
 };
 use crate::BuildData;
 use crate::api::ApiError;
@@ -2736,6 +2736,29 @@ pub fn plan_gem_upgrades_with_hooks(
     group_index: usize,
     objective: &Objective,
     evaluator: &mut impl VariantEvaluator,
+    judge: impl FnMut(&[SocketGroupInput]) -> Vec<bool>,
+) -> Result<Vec<GemPlan>, ApiError> {
+    plan_gem_upgrades_inner(
+        request,
+        catalog,
+        effect_catalog,
+        None,
+        group_index,
+        objective,
+        evaluator,
+        judge,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_gem_upgrades_inner(
+    request: &CalculateBuildRequest,
+    catalog: &TradeCatalog,
+    effect_catalog: &[crate::api::catalog::GemCatalogEntry],
+    data: Option<&BuildData>,
+    group_index: usize,
+    objective: &Objective,
+    evaluator: &mut impl VariantEvaluator,
     mut judge: impl FnMut(&[SocketGroupInput]) -> Vec<bool>,
 ) -> Result<Vec<GemPlan>, ApiError> {
     let groups = request.socket_groups.as_deref().unwrap_or(&[]);
@@ -2835,7 +2858,11 @@ pub fn plan_gem_upgrades_with_hooks(
         });
     };
 
-    for gem in eligible_supports(current, &gems, character_level, true).gems {
+    let pool = match data {
+        Some(data) => eligible_supports_with_data(current, &gems, data, character_level, true),
+        None => eligible_supports(current, &gems, character_level, true),
+    };
+    for gem in pool.gems {
         if !lineage_available(&gem, groups, group_index, 1) {
             continue;
         }
@@ -2989,10 +3016,11 @@ pub fn plan_gem_upgrades(
     evaluator: &mut impl VariantEvaluator,
 ) -> Result<Vec<GemPlan>, ApiError> {
     let effect_catalog = gem_catalog_entries(data, &BTreeMap::new(), &BTreeMap::new());
-    plan_gem_upgrades_with_hooks(
+    plan_gem_upgrades_inner(
         request,
         catalog,
         &effect_catalog,
+        Some(data),
         group_index,
         objective,
         evaluator,

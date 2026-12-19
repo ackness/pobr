@@ -20,12 +20,12 @@ mod weapon;
 
 pub use buff_specs::{
     BuffEnv, SkillExposure, SupportHost, buff_skill_specs, flame_wall_buff_specs, gem_judgements,
-    group_consumed_charge_benefit_double_chance, group_judgement, group_judgement_with_weapons,
-    group_prevents_infusion, skill_crushing_on_hit, skill_exposures, skill_inflicting_incision,
-    skill_inflicting_withered, strongest_skill_blind, support_buff_specs,
-    support_buff_specs_filtered, support_host_index, support_modifiers,
-    support_modifiers_with_limits, support_modifiers_with_limits_and_weapons, support_targets,
-    supported_gem_index, warcry_skill_specs,
+    gem_judgements_for_gem, group_consumed_charge_benefit_double_chance, group_judgement,
+    group_judgement_with_weapons, group_prevents_infusion, skill_crushing_on_hit, skill_exposures,
+    skill_inflicting_incision, skill_inflicting_withered, skill_judgements_for_gem,
+    strongest_skill_blind, support_buff_specs, support_buff_specs_filtered, support_host_index,
+    support_modifiers, support_modifiers_with_limits, support_modifiers_with_limits_and_weapons,
+    support_targets, supported_gem_index, warcry_skill_specs,
 };
 pub use buffs::{
     ReservationDb, ReservationLookup, buff_skill_name, herald_skill_names,
@@ -51,6 +51,7 @@ pub use lookup::{
 pub use minions::{
     MinionEnv, MinionSession, SQUIRE_SUMMON_ID, SQUIRE_SUPPORT_ID, is_used_by_squire,
     spawn_minions, squire_incompatible_weapon_note, squire_selected_socketed_skill,
+    summoned_minions,
 };
 pub use mods::{
     ActiveEffect, CorruptedJewelEffect, GemInput, GemPropertyBonus, GemPropertyKind,

@@ -499,6 +499,113 @@ pub struct SupportPool {
     pub incompatible: usize,
 }
 
+struct MinionSupportTarget {
+    summon_types: std::collections::HashSet<String>,
+    sub_skill_types: Vec<BTreeSet<String>>,
+}
+
+struct DataSupportTargets {
+    from_gem: bool,
+    direct: Vec<BTreeSet<String>>,
+    minions: Vec<MinionSupportTarget>,
+    group_added_types: BTreeSet<String>,
+}
+
+fn data_support_targets(group: &SocketGroupInput, data: &BuildData) -> DataSupportTargets {
+    let resolved = socket_group_from_input(group, data);
+    let gems: Vec<_> = resolved
+        .gem_inputs()
+        .into_iter()
+        .zip(&resolved.gem_skills)
+        .filter_map(|(gem, slot)| slot.enabled.then_some(gem))
+        .collect();
+    let enabled = resolved.enabled_group(&gems);
+    let mut group_added_types = BTreeSet::new();
+    for gem in &gems {
+        for id in std::iter::once(gem.skill_id.as_str()).chain(
+            data.gem_effects
+                .get(&gem.skill_id)
+                .into_iter()
+                .flat_map(|link| {
+                    link.additional_granted_effect_ids
+                        .iter()
+                        .map(String::as_str)
+                }),
+        ) {
+            if let Some(effect) = data.granted_effects.get(id).filter(|e| e.is_support) {
+                group_added_types.extend(effect.add_skill_types.iter().cloned());
+            }
+        }
+    }
+    let mut direct = Vec::new();
+    let mut minions = Vec::new();
+    for effect in pobr_rules::skill_env::support_targets(&enabled, data) {
+        let Some(def) = data
+            .granted_effects
+            .get(effect.skill_id)
+            .filter(|e| !e.cannot_be_supported)
+        else {
+            continue;
+        };
+        direct.push(def.skill_types.iter().cloned().collect());
+        if !def.skill_types.iter().any(|t| t == "CreatesMinion") {
+            continue;
+        }
+        let summon_types: std::collections::HashSet<String> =
+            def.skill_types.iter().cloned().collect();
+        let chosen = gems.get(effect.gem_index).and_then(|g| g.minion.as_deref());
+        let mut sub_skill_types = Vec::new();
+        for minion in pobr_rules::skill_env::summoned_minions(data, effect.skill_id, chosen) {
+            let Some(mdef) = data.minions.get(minion) else {
+                continue;
+            };
+            for sub_id in &mdef.skill_list {
+                let Some(sub) = data
+                    .granted_effects
+                    .get(sub_id)
+                    .filter(|e| !e.cannot_be_supported)
+                else {
+                    continue;
+                };
+                let mut types: BTreeSet<String> = sub.skill_types.iter().cloned().collect();
+                types.insert("CreatesMinion".into());
+                sub_skill_types.push(types);
+            }
+        }
+        if !sub_skill_types.is_empty() {
+            minions.push(MinionSupportTarget {
+                summon_types,
+                sub_skill_types,
+            });
+        }
+    }
+    DataSupportTargets {
+        from_gem: resolved.from_gem(),
+        direct,
+        minions,
+        group_added_types,
+    }
+}
+
+fn support_effects_for_gem<'a>(
+    gem: &SupportMetadata,
+    data: &'a BuildData,
+) -> Vec<&'a pobr_data::catalog::GrantedEffectDef> {
+    std::iter::once(gem.skill_id.as_str())
+        .chain(
+            data.gem_effects
+                .get(&gem.skill_id)
+                .into_iter()
+                .flat_map(|link| {
+                    link.additional_granted_effect_ids
+                        .iter()
+                        .map(String::as_str)
+                }),
+        )
+        .filter_map(|id| data.granted_effects.get(id).filter(|e| e.is_support))
+        .collect()
+}
+
 /// Permissive type-closure pool; each actual combination is verified by the engine before scoring.
 pub fn eligible_supports(
     group: &SocketGroupInput,
@@ -506,14 +613,31 @@ pub fn eligible_supports(
     character_level: u32,
     include_lineage: bool,
 ) -> SupportPool {
+    eligible_supports_inner(group, catalog, None, character_level, include_lineage)
+}
+
+/// [`eligible_supports`] with [`BuildData`] so direct active targets, secondary effects,
+/// and minion-summoning sub-skills (`minion_list -> skill_list`) all use the engine's own
+/// `granted_effects` skill-type rules.
+pub fn eligible_supports_with_data(
+    group: &SocketGroupInput,
+    catalog: &[SupportMetadata],
+    data: &BuildData,
+    character_level: u32,
+    include_lineage: bool,
+) -> SupportPool {
+    eligible_supports_inner(group, catalog, Some(data), character_level, include_lineage)
+}
+
+fn eligible_supports_inner(
+    group: &SocketGroupInput,
+    catalog: &[SupportMetadata],
+    data: Option<&BuildData>,
+    character_level: u32,
+    include_lineage: bool,
+) -> SupportPool {
     let by_id: BTreeMap<&str, &SupportMetadata> =
         catalog.iter().map(|g| (g.skill_id.as_str(), g)).collect();
-    let active: Vec<&SupportMetadata> = group
-        .gems
-        .iter()
-        .filter_map(|input| by_id.get(input.skill_id.as_str()).copied())
-        .filter(|gem| gem.compatibility_known && !gem.is_support)
-        .collect();
     let all: Vec<&SupportMetadata> = catalog
         .iter()
         .filter(|gem| gem.is_support && (include_lineage || !gem.is_lineage))
@@ -528,32 +652,113 @@ pub fn eligible_supports(
         .copied()
         .filter(|gem| usable_support_level(gem, character_level) > 0)
         .collect();
-    let added: BTreeSet<String> = usable
-        .iter()
-        .flat_map(|gem| gem.add_skill_types.iter().flatten().cloned())
-        .collect();
-    let possible: Vec<SupportMetadata> = usable
-        .iter()
-        .copied()
-        .filter(|gem| {
-            active.iter().any(|skill| {
-                if skill.cannot_be_supported || (gem.support_gems_only && group.source.is_some()) {
+
+    let matches_exprs =
+        |req: &[String], excl: &[String], types: &BTreeSet<String>, added: &BTreeSet<String>| {
+            let req_ok = req.is_empty() || possible_expression(req, types, added).1;
+            let excl_ok = excl.is_empty() || possible_expression(excl, types, added).0;
+            req_ok && excl_ok
+        };
+
+    let possible: Vec<SupportMetadata> = if let Some(d) = data {
+        let targets = data_support_targets(group, d);
+        let mut added: BTreeSet<String> = usable
+            .iter()
+            .flat_map(|gem| {
+                let effects = support_effects_for_gem(gem, d);
+                if effects.is_empty() {
+                    gem.add_skill_types
+                        .iter()
+                        .flatten()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                } else {
+                    effects
+                        .into_iter()
+                        .flat_map(|e| e.add_skill_types.iter().cloned())
+                        .collect()
+                }
+            })
+            .collect();
+        added.extend(targets.group_added_types);
+        usable
+            .iter()
+            .copied()
+            .filter(|gem| {
+                let effects = support_effects_for_gem(gem, d);
+                if effects.is_empty() {
                     return false;
                 }
-                let types: BTreeSet<String> = skill.skill_types.iter().flatten().cloned().collect();
-                let req_ok = gem
-                    .require_skill_types
-                    .as_deref()
-                    .is_none_or(|req| req.is_empty() || possible_expression(req, &types, &added).1);
-                let excl_ok = gem
-                    .exclude_skill_types
-                    .as_deref()
-                    .is_none_or(|excl| possible_expression(excl, &types, &added).0);
-                req_ok && excl_ok
+                effects.iter().any(|effect| {
+                    let direct = !(effect.support_gems_only && !targets.from_gem)
+                        && targets.direct.iter().any(|types| {
+                            matches_exprs(
+                                &effect.require_skill_types,
+                                &effect.exclude_skill_types,
+                                types,
+                                &added,
+                            )
+                        });
+                    if direct {
+                        return true;
+                    }
+                    if targets.minions.is_empty()
+                        || effect.support_gems_only
+                        || effect.ignore_minion_types
+                    {
+                        return false;
+                    }
+                    targets.minions.iter().any(|target| {
+                        !pobr_rules::rules::skill_type_expr::matches(
+                            &effect.exclude_skill_types,
+                            &target.summon_types,
+                        ) && target.sub_skill_types.iter().any(|types| {
+                            matches_exprs(
+                                &effect.require_skill_types,
+                                &effect.exclude_skill_types,
+                                types,
+                                &added,
+                            )
+                        })
+                    })
+                })
             })
-        })
-        .cloned()
-        .collect();
+            .cloned()
+            .collect()
+    } else {
+        let active: Vec<&SupportMetadata> = group
+            .gems
+            .iter()
+            .filter_map(|input| by_id.get(input.skill_id.as_str()).copied())
+            .filter(|gem| gem.compatibility_known && !gem.is_support)
+            .collect();
+        let added: BTreeSet<String> = usable
+            .iter()
+            .flat_map(|gem| gem.add_skill_types.iter().flatten().cloned())
+            .collect();
+        usable
+            .iter()
+            .copied()
+            .filter(|gem| {
+                active.iter().any(|skill| {
+                    if skill.cannot_be_supported
+                        || (gem.support_gems_only && group.source.is_some())
+                    {
+                        return false;
+                    }
+                    let types: BTreeSet<String> =
+                        skill.skill_types.iter().flatten().cloned().collect();
+                    matches_exprs(
+                        gem.require_skill_types.as_deref().unwrap_or(&[]),
+                        gem.exclude_skill_types.as_deref().unwrap_or(&[]),
+                        &types,
+                        &added,
+                    )
+                })
+            })
+            .cloned()
+            .collect()
+    };
     SupportPool {
         level_blocked: with_data.len() - usable.len(),
         incompatible: usable.len() - possible.len(),
@@ -927,6 +1132,62 @@ pub fn optimize_supports_with_hooks(
     include_lineage: bool,
     excluded_skill_ids: &[String],
     evaluator: &mut impl VariantEvaluator,
+    judge: impl FnMut(&[SocketGroupInput]) -> Vec<bool>,
+) -> Result<SupportOptimizationResult, ApiError> {
+    optimize_supports_inner(
+        request,
+        group_index,
+        catalog,
+        None,
+        capacity,
+        objective,
+        include_lineage,
+        excluded_skill_ids,
+        evaluator,
+        judge,
+    )
+}
+
+/// [`optimize_supports_with_hooks`] with [`BuildData`] so minion-summoning groups
+/// include supports targeting their spawned minions' sub-skills.
+#[allow(clippy::too_many_arguments)]
+pub fn optimize_supports_with_data(
+    request: &CalculateBuildRequest,
+    group_index: usize,
+    catalog: &[SupportMetadata],
+    data: &BuildData,
+    capacity: usize,
+    objective: &Objective,
+    include_lineage: bool,
+    excluded_skill_ids: &[String],
+    evaluator: &mut impl VariantEvaluator,
+    judge: impl FnMut(&[SocketGroupInput]) -> Vec<bool>,
+) -> Result<SupportOptimizationResult, ApiError> {
+    optimize_supports_inner(
+        request,
+        group_index,
+        catalog,
+        Some(data),
+        capacity,
+        objective,
+        include_lineage,
+        excluded_skill_ids,
+        evaluator,
+        judge,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn optimize_supports_inner(
+    request: &CalculateBuildRequest,
+    group_index: usize,
+    catalog: &[SupportMetadata],
+    data: Option<&BuildData>,
+    capacity: usize,
+    objective: &Objective,
+    include_lineage: bool,
+    excluded_skill_ids: &[String],
+    evaluator: &mut impl VariantEvaluator,
     mut judge: impl FnMut(&[SocketGroupInput]) -> Vec<bool>,
 ) -> Result<SupportOptimizationResult, ApiError> {
     let groups = request.socket_groups.as_deref().unwrap_or(&[]);
@@ -963,14 +1224,15 @@ pub fn optimize_supports_with_hooks(
         .and_then(|c| c.level)
         .unwrap_or(1);
     let excluded_ids: BTreeSet<&str> = excluded_skill_ids.iter().map(String::as_str).collect();
-    let pool: Vec<SupportMetadata> = eligible_supports(group, catalog, level, include_lineage)
-        .gems
-        .into_iter()
-        .filter(|gem| {
-            !excluded_ids.contains(gem.skill_id.as_str())
-                && lineage_available(gem, groups, group_index, 1)
-        })
-        .collect();
+    let pool: Vec<SupportMetadata> =
+        eligible_supports_inner(group, catalog, data, level, include_lineage)
+            .gems
+            .into_iter()
+            .filter(|gem| {
+                !excluded_ids.contains(gem.skill_id.as_str())
+                    && lineage_available(gem, groups, group_index, 1)
+            })
+            .collect();
     let by_id: BTreeMap<String, SupportMetadata> = catalog
         .iter()
         .map(|g| (g.skill_id.clone(), g.clone()))

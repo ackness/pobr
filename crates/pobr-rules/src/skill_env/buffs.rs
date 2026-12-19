@@ -246,7 +246,7 @@ pub fn spirit_reservation_modifiers(
     let ancestral_bond = db.flag(&crate::CalcConfig::new(), "AncestralBond");
     groups.for_each_enabled_group(&mut |group| {
         group_ordinal += 1;
-        for gem in group.gems {
+        for (gem_index, gem) in group.gems.iter().enumerate() {
             let Some(effect) = data.effect(&gem.skill_id) else {
                 continue;
             };
@@ -273,7 +273,8 @@ pub fn spirit_reservation_modifiers(
             }
             // The level the skill is used at: "+N to Level of all Minion
             // Skills" lowers what a minion skill reserves.
-            let judgements = super::buff_specs::gem_judgements(&group, data, &gem.skill_id);
+            let judgements =
+                super::buff_specs::gem_judgements_for_gem(&group, data, &gem.skill_id, gem_index);
             let level = gem.gem_level
                 + gem.global_levels(gem_level_bonuses, data)
                 + super::resolve::support_granted_gem_levels(&judgements, group.gems, data);

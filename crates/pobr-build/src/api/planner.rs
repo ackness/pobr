@@ -44,7 +44,7 @@ use crate::planner::passive::{
 use crate::planner::support::{
     CompareSupportsResult, SupportComparisonBaseline, SupportOptimizationResult,
     build_support_catalog, compare_support_candidates, engine_judge_groups,
-    optimize_supports_with_hooks, usable_support_level,
+    optimize_supports_with_data, usable_support_level,
 };
 use crate::planner::trade::{
     EquipmentScore, GemPlan, GemTradeFilter, OptimizeTradeAffixesOptions, PositionAnalysis,
@@ -839,10 +839,11 @@ pub fn plan_with_game(
             }
             let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
             let mut evaluator = BuildVariantEvaluator::new(data, localize);
-            let result = optimize_supports_with_hooks(
+            let result = optimize_supports_with_data(
                 &hydrated,
                 group_idx,
                 &support_catalog,
+                data,
                 capacity.unwrap_or(5),
                 &obj,
                 *include_lineage,

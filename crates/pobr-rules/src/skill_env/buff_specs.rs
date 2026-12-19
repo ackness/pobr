@@ -161,6 +161,25 @@ pub fn gem_judgements<'a>(
         .collect()
 }
 
+/// [`gem_judgements`] scoped to the originating gem at `gem_index` so
+/// duplicate summon gems in a group evaluate only their own chosen monster.
+pub fn gem_judgements_for_gem<'a>(
+    group: &EnabledGroup<'a>,
+    data: &'a (impl EffectLookup + MinionLookup + ?Sized),
+    gem_skill_id: &str,
+    gem_index: usize,
+) -> Vec<GroupSupportJudgement> {
+    let secondary = data
+        .additional_effects(gem_skill_id)
+        .iter()
+        .map(String::as_str)
+        .filter(|id| data.effect(id).is_some_and(|e| !e.is_support));
+    std::iter::once(gem_skill_id)
+        .chain(secondary)
+        .flat_map(|id| skill_judgements_for_gem(group, data, id, gem_index, true))
+        .collect()
+}
+
 /// A support can apply to the skill itself or to one of its minion's skills.
 fn skill_judgements(
     group: &EnabledGroup<'_>,
@@ -171,6 +190,26 @@ fn skill_judgements(
     std::iter::once(group_judgement(group, data, skill_id)).chain(
         include_minions
             .then(|| super::minions::minion_support_judgements(group, data, skill_id))
+            .into_iter()
+            .flatten(),
+    )
+}
+
+/// [`skill_judgements`] scoped to the originating gem at `gem_index` so
+/// duplicate summon gems in a group evaluate only their own chosen monster.
+pub fn skill_judgements_for_gem(
+    group: &EnabledGroup<'_>,
+    data: &(impl EffectLookup + MinionLookup + ?Sized),
+    skill_id: &str,
+    gem_index: usize,
+    include_minions: bool,
+) -> impl Iterator<Item = GroupSupportJudgement> {
+    let chosen = group.gems.get(gem_index).and_then(|g| g.minion.as_deref());
+    std::iter::once(group_judgement(group, data, skill_id)).chain(
+        include_minions
+            .then(|| {
+                super::minions::minion_support_judgements_for_chosen(group, data, skill_id, chosen)
+            })
             .into_iter()
             .flatten(),
     )
@@ -217,7 +256,7 @@ pub fn support_host_index(
         if !data.effect(&gem.skill_id).is_some_and(|e| !e.is_support) {
             continue;
         }
-        for judgement in gem_judgements(group, data, &gem.skill_id) {
+        for judgement in gem_judgements_for_gem(group, data, &gem.skill_id, index) {
             if judgement
                 .compatible
                 .iter()
@@ -484,10 +523,14 @@ fn support_modifiers_observed(
             if effect.skill_id != active_skill_id {
                 other_judgements.push(group_judgement(&scoped, data, effect.skill_id));
             }
-            other_judgements.extend(super::minions::minion_support_judgements(
+            other_judgements.extend(super::minions::minion_support_judgements_for_chosen(
                 &scoped,
                 data,
                 effect.skill_id,
+                scoped
+                    .gems
+                    .get(effect.gem_index)
+                    .and_then(|g| g.minion.as_deref()),
             ));
         }
         for rej in &judgement.rejected {
@@ -896,7 +939,7 @@ pub fn buff_skill_specs(
         let group_idx = group_index;
         group_index += 1;
         for (idx, gem) in group.gems.iter().enumerate() {
-            let level_gem = if data
+            let (level_gem_index, level_gem) = if data
                 .effect(&gem.skill_id)
                 .is_some_and(|effect| effect.is_support)
             {
@@ -906,9 +949,9 @@ pub fn buff_skill_specs(
                 let Some(host) = supported_gem_index(&group, data, idx) else {
                     continue;
                 };
-                &group.gems[host]
+                (host, &group.gems[host])
             } else {
-                gem
+                (idx, gem)
             };
             // Primary granted effect + additional granted effects (the
             // overlay/gem_effects.json foreign key; vendor builds an independent
@@ -944,7 +987,7 @@ pub fn buff_skill_specs(
                 let level = level_gem.gem_level
                     + level_gem.global_levels(gem_level_bonuses, data)
                     + support_granted_gem_levels(
-                        &gem_judgements(&group, data, &level_gem.skill_id),
+                        &gem_judgements_for_gem(&group, data, &level_gem.skill_id, level_gem_index),
                         group.gems,
                         data,
                     );
@@ -1329,7 +1372,7 @@ fn skill_with_stat(
         if found.is_some() {
             return;
         }
-        for gem in group.gems {
+        for (gem_idx, gem) in group.gems.iter().enumerate() {
             let effect_ids = std::iter::once(gem.skill_id.as_str()).chain(
                 data.additional_effects(&gem.skill_id)
                     .iter()
@@ -1340,7 +1383,7 @@ fn skill_with_stat(
                     continue;
                 }
                 let by_support = || {
-                    skill_judgements(&group, data, skill_id, include_minions)
+                    skill_judgements_for_gem(&group, data, skill_id, gem_idx, include_minions)
                         .flat_map(|judgement| judgement.compatible)
                         .any(|sup| {
                             let host = &group.gems[sup.gem_index];
@@ -1387,7 +1430,7 @@ pub fn strongest_skill_blind(
     };
     let mut strongest: Option<(String, f64)> = None;
     groups.for_each_enabled_group(&mut |group| {
-        for gem in group.gems {
+        for (gem_idx, gem) in group.gems.iter().enumerate() {
             let effect_ids = std::iter::once(gem.skill_id.as_str()).chain(
                 data.additional_effects(&gem.skill_id)
                     .iter()
@@ -1401,7 +1444,7 @@ pub fn strongest_skill_blind(
                 // Protector, not the non-damaging summoning action. Resolve
                 // each minion skill separately: incompatible support payloads
                 // on different attacks must not be summed into one Blind.
-                for judgement in skill_judgements(&group, data, skill_id, true) {
+                for judgement in skill_judgements_for_gem(&group, data, skill_id, gem_idx, true) {
                     let by_supports: f64 = judgement
                         .compatible
                         .iter()
@@ -1833,7 +1876,7 @@ pub fn skill_exposures(
                 let stats = data.effect_stats(skill_id, gem.gem_level, gem.quality, set_index);
                 let set_key = data.selected_set_key(skill_id, set_index);
                 for (judgement_idx, judgement) in
-                    skill_judgements(&group, data, skill_id, true).enumerate()
+                    skill_judgements_for_gem(&group, data, skill_id, gem_idx, true).enumerate()
                 {
                     // Frost Bomb's pulse leaves an elemental debuff on the enemy.
                     // Unlike ground, that debuff can follow a weapon swap. Do not
