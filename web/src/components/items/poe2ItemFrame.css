@@ -151,6 +151,8 @@
   }
   .poe2-plate-showcase[data-grid='1x1'] { width: 4.75rem; height: 4.75rem; }
   .poe2-plate-showcase[data-grid='1x2'] { width: 4.5rem; height: 7.25rem; }
+  .poe2-plate-showcase[data-grid='1x3'] { width: 4.5rem; height: 9.5rem; }
+  .poe2-plate-showcase[data-grid='1x4'] { width: 4.5rem; height: 11rem; }
   .poe2-plate-showcase[data-grid='2x1'] { width: 7.5rem; height: 4.5rem; }
   .poe2-plate-showcase[data-grid='2x2'] { width: 6.75rem; height: 6.75rem; }
   .poe2-plate-showcase[data-grid='2x3'] { width: 6.75rem; height: 9.5rem; }

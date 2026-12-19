@@ -216,7 +216,7 @@ export function readZipMembers(
     if (method === 0) {
       data = Buffer.from(raw);
     } else if (method === 8) {
-      data = inflateRawSync(raw, { maxOutputLength: uncompSize });
+      data = inflateRawSync(raw, { maxOutputLength: Math.max(1, uncompSize) });
     } else {
       throw new Error(`Unsupported ZIP compression method ${method} for ${name}`);
     }
@@ -277,6 +277,9 @@ function resolveLockedArtSource({ lockPath = DEFAULT_ART_LOCK, cacheDir = DEFAUL
   const cached = join(resolve(cacheDir), lock.release.sha256);
   if (!existsSync(cached)) return null;
   const st = assertRegularFile(cached, 'cached art archive');
+  if (st.size > MAX_ART_ARCHIVE_BYTES) {
+    throw new Error(`Cached art archive exceeds size cap (${st.size} > ${MAX_ART_ARCHIVE_BYTES}): ${cached}`);
+  }
   if (st.size !== lock.release.bytes) {
     throw new Error(
       `Cached art archive corrupted (${cached}): expected ${lock.release.bytes} bytes, got ${st.size} bytes`,
@@ -290,7 +293,7 @@ function resolveLockedArtSource({ lockPath = DEFAULT_ART_LOCK, cacheDir = DEFAUL
       + `got ${bytes.length} bytes / ${digest}`,
     );
   }
-  return { path: cached, expectedPatch: lock.target.game_patch, sourceKind: 'lock' };
+  return { path: cached, bytes, expectedPatch: lock.target.game_patch, sourceKind: 'lock' };
 }
 
 /** Resolve and verify the cached art archive pinned by `lockPath`, or `null` if not cached yet. */
@@ -302,7 +305,7 @@ function resolveArtSource({
   archivePath = process.env.POBR_ART_ARCHIVE,
   dataRoot = process.env.POBR_DATA_ROOT ?? join(repoRoot, 'data'),
   version,
-  lockPath,
+  lockPath = DEFAULT_ART_LOCK,
   cacheDir = DEFAULT_ART_CACHE,
 } = {}) {
   if (archivePath) {
@@ -322,12 +325,8 @@ function resolveArtSource({
       return { path: candidate, expectedPatch: current, sourceKind: 'versioned' };
     }
   }
-  // Only fall back to the repository's `web/art.lock.json` when syncing repo data or when
-  // `lockPath` is explicitly supplied, keeping isolated test fixtures independent of `.cache/`.
-  const effectiveLock = lockPath
-    ?? (resolve(dataRoot) === resolve(join(repoRoot, 'data')) ? DEFAULT_ART_LOCK : null);
-  if (effectiveLock) {
-    return resolveLockedArtSource({ lockPath: effectiveLock, cacheDir });
+  if (lockPath) {
+    return resolveLockedArtSource({ lockPath, cacheDir });
   }
   return null;
 }
@@ -358,11 +357,15 @@ export function syncArt({
     return null;
   }
 
-  const st = assertRegularFile(resolved.path, 'art archive');
-  if (st.size > MAX_ART_ARCHIVE_BYTES) {
-    throw new Error(`Art archive exceeds size cap (${st.size} > ${MAX_ART_ARCHIVE_BYTES}): ${resolved.path}`);
+  let archiveBytes = resolved.bytes;
+  if (!archiveBytes) {
+    const st = assertRegularFile(resolved.path, 'art archive');
+    if (st.size > MAX_ART_ARCHIVE_BYTES) {
+      throw new Error(`Art archive exceeds size cap (${st.size} > ${MAX_ART_ARCHIVE_BYTES}): ${resolved.path}`);
+    }
+    archiveBytes = readFileSync(resolved.path);
   }
-  const { manifest, sheets, totalBytes } = verifyArtArchiveBuffer(readFileSync(resolved.path), {
+  const { manifest, sheets, totalBytes } = verifyArtArchiveBuffer(archiveBytes, {
     expectedPatch: resolved.expectedPatch,
     source: resolved.path,
   });

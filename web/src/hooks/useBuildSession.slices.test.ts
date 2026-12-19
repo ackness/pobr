@@ -220,9 +220,11 @@ describe('worker sync slice', () => {
 });
 
 describe('third weapon set tree and skill actions', () => {
+  const THIRD_SET_NODE = 50042;
+
   it('applyTreeEdit preserves attributeChoices and jewels belonging to exclusive_third nodes', async () => {
     const saved = defaultStarterSession('Witch');
-    saved.state.allocatedNodes = [1, 30];
+    saved.state.allocatedNodes = [1, THIRD_SET_NODE, 30];
     saved.state.attributeChoices = { '30': 'dex' };
     saved.state.jewels = [{ socket_node: 31, text: 'Rarity: RARE\nSet 3 Jewel' }];
     saved.state.weaponSwap = {
@@ -238,7 +240,7 @@ describe('third weapon set tree and skill actions', () => {
     // Allocating a new Set 3 travel attribute node keeps both existing and new Set 3 choices and jewels.
     const addedOk = current.applyTreeEdit(
       {
-        allocation: { shared: [1], exclusive: [[10], []], exclusive_third: [30, 31, 32] },
+        allocation: { shared: [1, THIRD_SET_NODE], exclusive: [[10], []], exclusive_third: [30, 31, 32] },
         added: [32],
         removed: [],
         promoted: [],
@@ -260,7 +262,7 @@ describe('third weapon set tree and skill actions', () => {
     // Editing a shared node afterwards must not wipe Set 3 attributeChoices or jewels either.
     const sharedOk = afterSet3.applyTreeEdit(
       {
-        allocation: { shared: [1, 2], exclusive: [[10], []], exclusive_third: [30, 31, 32] },
+        allocation: { shared: [1, 2, THIRD_SET_NODE], exclusive: [[10], []], exclusive_third: [30, 31, 32] },
         added: [2],
         removed: [],
         promoted: [],
@@ -282,6 +284,7 @@ describe('third weapon set tree and skill actions', () => {
 
   it('auto-switches into a weapon_set_mask skill and lets setWeaponSet move outside or stay inside the mask', async () => {
     const saved = defaultStarterSession('Witch');
+    saved.state.allocatedNodes = [1, THIRD_SET_NODE];
     saved.state.socketGroups = [
       { enabled: true, weapon_set: 2, gems: [{ skill_id: 'FireballPlayer', level: 20, quality: 0 }] },
       { enabled: true, weapon_set: null, weapon_set_mask: [true, false, true], gems: [{ skill_id: 'SparkPlayer', level: 20, quality: 0 }] },
@@ -312,6 +315,50 @@ describe('third weapon set tree and skill actions', () => {
     expect(renderSession().activeWeaponSet).toBe(2);
     expect(renderSession().socketGroups[1].weapon_set).toBe(2);
     expect(renderSession().socketGroups[1].weapon_set_mask).toBeUndefined();
+    cleanups.forEach(cleanup => cleanup?.());
+  });
+
+  it('falls back from Set 3 to Set 1 when Manifold Master (50042) is unallocated and preserves Set 3 gear', async () => {
+    const saved = defaultStarterSession('Witch');
+    saved.state.allocatedNodes = [1, THIRD_SET_NODE, 30];
+    saved.state.items = [{ slot: 'weapon1', text: 'Crossbow 3' }];
+    saved.state.weaponSwap = {
+      active: 3,
+      alternate_items: [{ slot: 'weapon1', text: 'Bow 1' }],
+      third_items: [{ slot: 'weapon1', text: 'Staff 2' }],
+      exclusive_nodes: [[10], [20]],
+      third_exclusive_nodes: [30],
+    };
+    const { cleanups } = await bootStoredSession(saved);
+    const current = renderSession();
+    expect(current.activeWeaponSet).toBe(3);
+
+    // Unallocating Manifold Master forces activeWeaponSet back to 1 (matching Rust) without losing Set 3 items or passives.
+    const ok = current.applyTreeEdit(
+      {
+        allocation: { shared: [1], exclusive: [[10], [20]], exclusive_third: [30] },
+        added: [],
+        removed: [THIRD_SET_NODE],
+        promoted: [],
+        path: [THIRD_SET_NODE],
+        points_used: 2,
+        points_max: 24,
+        weapon_points_used: [1, 1],
+        third_weapon_points_used: 1,
+        weapon_points_max: 24,
+      },
+      current.currentRequest()!,
+    );
+    expect(ok).toBe(true);
+    const afterRefund = renderSession();
+    expect(afterRefund.activeWeaponSet).toBe(1);
+    expect(afterRefund.items).toEqual([{ slot: 'weapon1', text: 'Bow 1' }]);
+    expect(afterRefund.weaponSwap?.third_items).toEqual([{ slot: 'weapon1', text: 'Crossbow 3' }]);
+    expect(afterRefund.weaponSwap?.third_exclusive_nodes).toEqual([30]);
+
+    // Attempting to switch back to Set 3 while locked is ignored.
+    afterRefund.setWeaponSet(3);
+    expect(renderSession().activeWeaponSet).toBe(1);
     cleanups.forEach(cleanup => cleanup?.());
   });
 });

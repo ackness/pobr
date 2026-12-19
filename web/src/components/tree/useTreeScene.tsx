@@ -48,13 +48,34 @@ export function useTreeScene({ placed, edges: rawEdges, allocated, visualAllocat
             y1={e.y1}
             x2={e.x2}
             y2={e.y2}
-            className={`${e.active ? 'edge-active' : 'edge'}${plannedEdge(e.from, e.to)}`}
+            className={e.active ? 'edge-active' : 'edge'}
           />
         ))}
       </g>
     ),
-    [edges, plannedEdge],
+    [edges],
   );
+
+  const planEdgesEl = useMemo(() => {
+    if (!plannedNodes) return null;
+    const lines: ReactNode[] = [];
+    for (let i = 0; i < edges.length; i++) {
+      const e = edges[i];
+      const cls = plannedEdge(e.from, e.to).trim();
+      if (!cls) continue;
+      lines.push(
+        <line
+          key={i}
+          x1={e.x1}
+          y1={e.y1}
+          x2={e.x2}
+          y2={e.y2}
+          className={cls}
+        />,
+      );
+    }
+    return lines.length > 0 ? <g className="tree-edges tree-plan-edges">{lines}</g> : null;
+  }, [edges, plannedNodes, plannedEdge]);
 
   const previewEdgesEl = useMemo(() => {
     if (previewNodes.path.size === 0 && previewNodes.removed.size === 0) return null;
@@ -178,5 +199,5 @@ export function useTreeScene({ placed, edges: rawEdges, allocated, visualAllocat
     mark(previewNodes.removed, 'node-preview-refund');
     previewHighlightedRef.current = next;
   }, [previewNodes, nodesEl, hasCanvas]);
-  return { edgesEl, previewEdgesEl, nodesEl };
+  return { edgesEl, planEdgesEl, previewEdgesEl, nodesEl };
 }

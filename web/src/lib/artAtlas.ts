@@ -8,6 +8,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { PassiveNode } from '../api/types';
 import { itemLines, rarityOf } from '../hooks/useLocalizedLines';
+import { itemHasTitle } from './itemClipboard';
 
 export interface SpriteFrame {
   sheet: string;
@@ -63,7 +64,13 @@ export const SHEET_RETRY_COOLDOWN_MS = 5_000;
 
 let cachedManifest: ArtManifest | null = null;
 let manifestPromise: Promise<ArtManifest | null> | null = null;
+let manifestFailedAt: number | null = null;
 const manifestListeners = new Set<() => void>();
+
+/** Ascendancy IDs whose background sprite key does not follow `class<Name>:Class<N>`. */
+const ASCENDANCY_BACKGROUND_ALIASES: Record<string, string> = {
+  Witch3b: 'classWitch:Class4',
+};
 
 /** Pre-sorted base item names (longest first, pre-lowercased) for matching Magic item titles like "Surgeon's Ultimate Life Flask of Staunching". */
 let sortedBaseNames: { manifest: ArtManifest; entries: { name: string; lower: string }[] } | null = null;
@@ -79,6 +86,7 @@ function notifyManifest() {
 export function setArtManifestForTest(manifest: ArtManifest | null) {
   cachedManifest = manifest;
   manifestPromise = null;
+  manifestFailedAt = null;
   sortedBaseNames = null;
   sheetCache.clear();
   maskedSheetCache.clear();
@@ -89,21 +97,34 @@ export function setArtManifestForTest(manifest: ArtManifest | null) {
 export function loadArtManifest(): Promise<ArtManifest | null> {
   if (cachedManifest) return Promise.resolve(cachedManifest);
   if (manifestPromise) return manifestPromise;
+  if (manifestFailedAt !== null && Date.now() - manifestFailedAt < SHEET_RETRY_COOLDOWN_MS) {
+    return Promise.resolve(null);
+  }
   if (typeof fetch !== 'function' || typeof window === 'undefined') {
     return Promise.resolve(null);
   }
   const pending = fetch(MANIFEST_URL, { credentials: 'same-origin' })
     .then(async (response) => {
-      if (!response.ok) return null;
+      if (!response.ok) {
+        if (manifestPromise === pending) manifestFailedAt = Date.now();
+        return null;
+      }
       const parsed = (await response.json()) as Partial<ArtManifest>;
-      if (parsed?.schema !== 'repoe-art-manifest/v1' || !parsed.sheets) return null;
+      if (parsed?.schema !== 'repoe-art-manifest/v1' || !parsed.sheets) {
+        if (manifestPromise === pending) manifestFailedAt = Date.now();
+        return null;
+      }
       if (manifestPromise !== pending) return cachedManifest;
       cachedManifest = parsed as ArtManifest;
+      manifestFailedAt = null;
       sortedBaseNames = null;
       notifyManifest();
       return cachedManifest;
     })
-    .catch(() => null)
+    .catch(() => {
+      if (manifestPromise === pending) manifestFailedAt = Date.now();
+      return null;
+    })
     .finally(() => {
       if (manifestPromise === pending) manifestPromise = null;
     });
@@ -354,7 +375,7 @@ export function parseItemVisualInfo(text: string): ParsedItemHeader {
   const isMetadataLine = (line: string) =>
     /^(Rarity|Item Level|Quality|Sockets|LevelReq|Implicits|Radius|Rune|Base Type Id|Armour|Evasion|Energy Shield|Ward|Block|Physical Damage|Elemental Damage|Chaos Damage|Critical|Attacks per Second|Weapon Range|Requires|Variant|Selected Variant|Crafted|Prefix|Suffix|Unique ID|Limited to|Corrupted|Mirrored|Sanctified|Unidentified)\b/i.test(line)
     || line.includes(':');
-  const base = maybeBase && !isMetadataLine(maybeBase) ? maybeBase : '';
+  const base = itemHasTitle(rarity.toUpperCase()) && maybeBase && !isMetadataLine(maybeBase) ? maybeBase : '';
 
   return {
     rarity,
@@ -557,6 +578,11 @@ export function resolveClassBackgroundFrame(
   const bgs = manifest.tree.backgrounds;
   const normalizedClass = className.replace(/[^a-z]/gi, '');
   if (ascendancyId) {
+    const alias = own(ASCENDANCY_BACKGROUND_ALIASES, ascendancyId);
+    if (alias) {
+      const hit = own(bgs, alias);
+      if (hit) return hit;
+    }
     // Ascendancy IDs in PoE2 are e.g. "Warrior3", "Witch4", "Huntress1" -> "classWarrior:Class3".
     const match = /^([A-Za-z]+)(\d+)$/.exec(ascendancyId);
     if (match) {

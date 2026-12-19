@@ -7,11 +7,13 @@ import {
   groupEnabledInSet,
   groupEnabledSets,
   hasThirdWeaponSet,
+  hasThirdWeaponSetUnlocked,
   isWeaponSetRestricted,
   migrateLegacyWeaponSwap,
   resolveSkillWeaponSet,
   skillWeaponSet,
   switchWeapons,
+  THIRD_WEAPON_SET_NODE,
   treeAllocationRequest,
   validWeaponSwap,
   weaponSetRequest,
@@ -132,7 +134,7 @@ test('validated tree edits keep inactive allocations and alternate equipment thr
 test('domain helpers collect all equipped items, exclusive nodes, and multi-set mask rules', () => {
   const three: WeaponSetState = {
     items: [{ slot: 'weapon1', text: 'Bow' }, { slot: 'ring1', text: 'Ring' }],
-    allocatedNodes: [10, 11],
+    allocatedNodes: [10, 11, THIRD_WEAPON_SET_NODE],
     socketGroups: [
       { enabled: true, weapon_set: null, weapon_set_mask: [true, false, true], gems: [] },
       { enabled: true, weapon_set: null, weapon_set_mask: [false, false, false], gems: [] },
@@ -151,6 +153,8 @@ test('domain helpers collect all equipped items, exclusive nodes, and multi-set 
   expect(allExclusiveNodes(three.weaponSwap)).toEqual([11, 22, 33]);
   expect(hasThirdWeaponSet({ socketGroups: [three.socketGroups[0]] })).toBe(true);
   expect(hasThirdWeaponSet({ socketGroups: [three.socketGroups[3]] })).toBe(false);
+  expect(hasThirdWeaponSetUnlocked(three)).toBe(true);
+  expect(hasThirdWeaponSetUnlocked({ allocatedNodes: [10, 11] })).toBe(false);
 
   expect(groupEnabledInSet(three.socketGroups[0], 1)).toBe(true);
   expect(groupEnabledInSet(three.socketGroups[0], 2)).toBe(false);
@@ -164,12 +168,25 @@ test('domain helpers collect all equipped items, exclusive nodes, and multi-set 
   expect(formatWeaponSetRestriction(three.socketGroups[3], true, 'Set', 'No weapon set')).toBeNull();
 
   // Active set 2 is disabled in [true, false, true], so resolveSkillWeaponSet selects Set 1;
-  // when Set 3 is active it stays on Set 3 rather than jumping away.
+  // when Set 3 is active and unlocked, it stays on Set 3 rather than jumping away.
   expect(resolveSkillWeaponSet(three, 0)).toBe(1);
   expect(resolveSkillWeaponSet(switchWeapons(three, 3), 0)).toBe(3);
   expect(resolveSkillWeaponSet(three, 1)).toBe(2);
   expect(resolveSkillWeaponSet(three, 2)).toBe(2);
   expect(resolveSkillWeaponSet(three, 3)).toBe(2);
+
+  // Without Manifold Master (50042), Set 3 is locked: active Set 3 clamps to Set 1 and Set-3-only skills never activate Set 3.
+  const locked: WeaponSetState = {
+    ...switchWeapons(three, 3),
+    allocatedNodes: [10, 33],
+    socketGroups: [
+      { enabled: true, weapon_set: 3, gems: [] },
+      { enabled: true, weapon_set: null, weapon_set_mask: [false, true, true], gems: [] },
+    ],
+  };
+  expect(resolveSkillWeaponSet(locked)).toBe(1);
+  expect(resolveSkillWeaponSet(locked, 0)).toBe(1);
+  expect(resolveSkillWeaponSet(locked, 1)).toBe(2);
 });
 
 test('migrates v0.1.3 weaponSwap.source_sets into native 1/2/3 slots and strips zombie keys', () => {

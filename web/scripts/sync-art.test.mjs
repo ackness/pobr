@@ -253,6 +253,14 @@ test('readZipMembers rejects duplicates, symlinks, encryption, ZIP64, multi-disk
   const fakeEocdPayload = Buffer.from([0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00]);
   const trickyZip = buildZip([{ name: 'tricky.bin', data: fakeEocdPayload }]);
   assert.deepEqual(readZipMembers(trickyZip).get('tricky.bin'), fakeEocdPayload);
+
+  // 0-byte DEFLATE member parses cleanly (Node's maxOutputLength requires >= 1), while forged 0-byte size fails.
+  const emptyDeflate = buildZip([{ name: 'empty.txt', data: Buffer.alloc(0), method: 8 }]);
+  assert.deepEqual(readZipMembers(emptyDeflate).get('empty.txt'), Buffer.alloc(0));
+  const forgedEmpty = Buffer.from(buildZip([{ name: 'one.txt', data: Buffer.from('x'), method: 8 }]));
+  const forgedCd = forgedEmpty.readUInt32LE(forgedEmpty.length - 22 + 16);
+  forgedEmpty.writeUInt32LE(0, forgedCd + 24);
+  assert.throws(() => readZipMembers(forgedEmpty), /size mismatch/);
 });
 
 test('syncArt rejects empty or array sheets and mismatched versioned archive patch', (t) => {
@@ -290,4 +298,7 @@ test('syncArt rejects empty or array sheets and mismatched versioned archive pat
     () => syncArt({ dataRoot, version: '1.0.0.6', destRoot: join(root, 'out-mismatch'), required: true }),
     /patch mismatch/,
   );
+
+  // Explicit lockPath: null disables lock fallback for isolated custom dataRoots.
+  assert.equal(resolveArtArchive({ dataRoot: join(root, 'empty-data'), version: '1.0.0.6', lockPath: null }), null);
 });

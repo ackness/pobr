@@ -133,7 +133,11 @@ function makeSession(thirdExclusive: number[]): BuildSession {
   } as unknown as BuildSession;
 }
 
-function renderCanvas(session: BuildSession, lang: 'en-US' | 'zh-CN' = 'en-US') {
+function renderCanvas(
+  session: BuildSession,
+  lang: 'en-US' | 'zh-CN' = 'en-US',
+  routePreview: { plan: { allocate: number[]; deallocate: number[]; goal: string; summary: string; steps: [] } } | null = null,
+) {
   hooks.beginRender();
   const html = renderToStaticMarkup(
     <TreeCanvas
@@ -149,7 +153,7 @@ function renderCanvas(session: BuildSession, lang: 'en-US' | 'zh-CN' = 'en-US') 
       socketLabels={new Map()}
       onSearch={vi.fn()}
       error={null}
-      routePreview={null}
+      routePreview={routePreview as never}
       graph={graph}
       startSkill={1}
       implicitStarts={new Set([1])}
@@ -215,6 +219,10 @@ test('renders Weapon set 3 in node details for Set 3 exclusive nodes and defines
 
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'tree.css'), 'utf8');
   expect(css).toMatch(/\.node\.node-weapon-3\s*\{[^}]*stroke:/);
+  expect(css).toMatch(/\.tree-canvas\.has-tree-art\s+\.node-weapon-1\s*\{[^}]*stroke:/);
+  expect(css).toMatch(/\.tree-canvas\.has-tree-art\s+\.node-weapon-2\s*\{[^}]*stroke:/);
+  expect(css).toMatch(/\.tree-canvas\.has-tree-art\s+\.node-weapon-3\s*\{[^}]*stroke:/);
+  expect(css).toMatch(/\.tree-canvas\.has-tree-art\s+\.tree-edges:not\(\.tree-preview-edges,\s*\.tree-plan-edges\)/);
 });
 
 test('keeps SVG fallback visible while tree-frames is loading or failed, and enables .has-tree-art only once loaded', () => {
@@ -230,6 +238,8 @@ test('keeps SVG fallback visible while tree-frames is loading or failed, and ena
     }
   }
   vi.stubGlobal('Image', FakeImage);
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  vi.stubGlobal('cancelAnimationFrame', () => {});
 
   const manifest: ArtManifest = {
     schema: 'repoe-art-manifest/v1',
@@ -267,9 +277,14 @@ test('keeps SVG fallback visible while tree-frames is loading or failed, and ena
   renderCanvas(session);
   expect(images).toHaveLength(2);
   images[1].onload?.();
-  const readyHtml = renderCanvas(session);
+  const readyHtml = renderCanvas(session, 'en-US', {
+    plan: { allocate: [3], deallocate: [2], goal: 'dps', summary: '', steps: [] },
+  });
   expect(readyHtml).toContain('has-tree-art');
   expect(readyHtml).toContain('tree-art-canvas');
+  expect(readyHtml).toContain('tree-edges tree-plan-edges');
+  expect(readyHtml).toContain('edge-plan-add');
+  expect(readyHtml).toContain('edge-plan-remove');
   // Hoisted passiveTreeEdges runs once for both useTreeScene and TreeArtCanvas, and stays memoized across allocation edits.
   expect(ui.passiveTreeEdgesCalls).toBe(1);
   const updatedSession = { ...session, allocatedNodes: [1, 2, 3] };

@@ -514,7 +514,7 @@ export function materialize(
 /** Each weapon set's rows come from a request that materializes and names that set. */
 export async function skillMetricsForState(state: BuildState): Promise<SkillMetricsResponse> {
   const backend = await getBackend();
-  const active = state.weaponSwap?.active ?? 1;
+  const active = resolveSkillWeaponSet(state);
   const sets = new Set<WeaponSetNumber>([active]);
   state.socketGroups.forEach((group, index) => {
     if (group.enabled) sets.add(resolveSkillWeaponSet(state, index));
