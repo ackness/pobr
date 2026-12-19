@@ -120,19 +120,25 @@ pobr --skill debug      # Public WeGame PoE2 ladder inspection & --offline mode
 
 - **CSV-first by default (`--format auto`)**: tabular, search, catalog, ranking, diff, and list commands output clean RFC-4180 CSV so humans and scripts can scan results immediately without giant nested JSON blobs.
 - **Full structured JSON on demand**: pass `--json` (pretty) or `--compact` (single-line) to any command for full engine payloads; pass `--text` for aligned human summaries or `--csv` to force CSV.
-- **Atomic `.pobr.json` persistence**: builds live in Web-compatible `.pobr.json` (`SavedSession` v1), `pobr-build` export, or `BuildWorkspace` files (`-b <path>` or `POBR_BUILD`). Every mutating command supports `--dry-run` and `-o <path>` and writes atomically while preserving the wrapper shape.
+- **Atomic `.pobr.json` persistence + pinned default**: builds live in Web-compatible `.pobr.json` (`SavedSession` v1), `pobr-build` export, or `BuildWorkspace` files. Pin a default build once with `pobr build use <path>` (or `--use` on import/new/WeGame fetch), inspect it with `pobr build status [--calc]`, and override one-shot with a positional path, `-b <path>`, or `POBR_BUILD` without altering the pinned default. Every mutating command supports `--dry-run` and `-o <path>` and writes atomically while preserving the wrapper shape.
 - **100% offline core + explicit debug network**: every calculation, editing, optimization, and `pobr trade` command runs strictly offline. Only `pobr debug wegame` makes HTTPS calls (strictly PII-stripped, zero cookies/redirects, immediate stop on HTTP 403/429). Global `--offline` hard-blocks all network calls with exit code `5`.
 
 ## Command reference
 
-### Build sessions, calculation, and comparison
+### Build sessions, pinned profiles, calculation, and comparison
 
 ```sh
-# Create or import a build into .pobr.json
-pobr build import share_code.txt -o hero.pobr.json
+# Create or import a build into .pobr.json, pin it as default, and show status
+pobr build import share_code.txt -o hero.pobr.json --use --calc
+pobr build status --calc
 pobr build new --class Ranger --ascendancy Deadeye --level 90 -o starter.pobr.json
 
-# Calculate, break down stats, inspect active skills & line usage
+# Switch or clear the pinned default (passing a path or `-b` overrides one-shot without changing the pin)
+pobr build use starter.pobr.json
+pobr calc run hero.pobr.json        # one-shot override; starter.pobr.json stays pinned
+pobr build unuse
+
+# Calculate, break down stats, inspect active skills & line usage (uses pinned build when `-b` omitted)
 pobr calc run -b hero.pobr.json
 pobr calc breakdown -b hero.pobr.json --stat TotalDPS
 pobr calc skills -b hero.pobr.json
@@ -204,7 +210,7 @@ Inspect public WeGame PoE2 ladder builds directly into `.pobr.json` (strictly PI
 ```sh
 pobr debug wegame leagues --server current --mode normal
 pobr debug wegame build list --limit 10
-pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --calc
+pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --use --calc
 ```
 
 ### Game data discovery order

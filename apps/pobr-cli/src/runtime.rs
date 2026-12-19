@@ -688,7 +688,8 @@ pub fn summarize_item_text(raw: &str) -> (String, String, String, String, usize)
     let mut rarity = String::new();
     let mut header_lines: Vec<&str> = Vec::new();
     let mut ilvl = String::new();
-    let mut runes = 0usize;
+    let mut rune_headers = 0usize;
+    let mut rune_mod_lines = 0usize;
     let mut in_header = true;
 
     for line in raw.lines().map(str::trim) {
@@ -711,6 +712,7 @@ pub fn summarize_item_text(raw: &str) -> (String, String, String, String, usize)
                 && (line.starts_with("Item Level:")
                     || line.starts_with("Quality:")
                     || line.starts_with("Sockets:")
+                    || line.starts_with("Rune:")
                     || line.starts_with("LevelReq:")
                     || line.starts_with("Implicits:")
                     || line.starts_with("Unique ID:")
@@ -739,11 +741,21 @@ pub fn summarize_item_text(raw: &str) -> (String, String, String, String, usize)
         if let Some(rest) = line.strip_prefix("Item Level:") {
             ilvl = rest.trim().to_string();
         }
+        if let Some(rest) = line.strip_prefix("Rune:")
+            && !rest.trim().is_empty()
+        {
+            rune_headers += 1;
+        }
         if line.contains("{rune}") || line.ends_with("(rune)") {
-            runes += 1;
+            rune_mod_lines += 1;
         }
     }
 
+    let runes = if rune_headers > 0 {
+        rune_headers
+    } else {
+        rune_mod_lines
+    };
     let (name, base) = match header_lines.as_slice() {
         [] => (String::new(), String::new()),
         [only] => (String::new(), (*only).to_string()),
@@ -786,5 +798,46 @@ pub fn normalize_or_validate_item_text(
             })?;
             Ok(raw.to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summarize_item_text_counts_rune_headers_over_multi_line_rune_mods() {
+        let with_headers = "\
+Rarity: UNIQUE
+Geofri's Sanctuary
+Revered Vestments
+--------
+Item Level: 62
+Sockets: S S
+Rune: Greater Robust Rune
+Rune: Greater Robust Rune
+--------
+{rune}+24 to Strength
+{rune}Bonded: +40 to maximum Life
+{rune}Bonded: +40 to maximum Mana
+";
+        let (rarity, name, base, ilvl, runes) = summarize_item_text(with_headers);
+        assert_eq!(rarity, "UNIQUE");
+        assert_eq!(name, "Geofri's Sanctuary");
+        assert_eq!(base, "Revered Vestments");
+        assert_eq!(ilvl, "62");
+        assert_eq!(runes, 2);
+
+        let clipboard_without_headers = "\
+Rarity: Rare
+Storm Band
+Iron Ring
+--------
+Item Level: 75
+--------
++20 to Strength (rune)
+";
+        let (_, _, _, _, fallback_runes) = summarize_item_text(clipboard_without_headers);
+        assert_eq!(fallback_runes, 1);
     }
 }

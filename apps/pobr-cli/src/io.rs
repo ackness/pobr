@@ -171,6 +171,102 @@ pub fn read_stdin() -> Result<String, CliFailure> {
         .map_err(|e| CliFailure::decode_error(format!("stdin is not valid UTF-8: {e}")))
 }
 
+/// Returns the persistent state file path storing the pinned default build path:
+/// `POBR_ACTIVE_BUILD_FILE` -> `${XDG_CONFIG_HOME}/pobr/active-build` ->
+/// `%APPDATA%/pobr/active-build` (Windows) -> `${HOME}/.config/pobr/active-build`.
+pub fn active_build_state_path() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("POBR_ACTIVE_BUILD_FILE")
+        && !explicit.is_empty()
+    {
+        return Some(PathBuf::from(explicit));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("pobr").join("active-build"));
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA")
+        && !appdata.is_empty()
+    {
+        return Some(PathBuf::from(appdata).join("pobr").join("active-build"));
+    }
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| {
+        PathBuf::from(h)
+            .join(".config")
+            .join("pobr")
+            .join("active-build")
+    })
+}
+
+/// Reads the pinned default build path if configured and non-empty.
+pub fn read_pinned_build() -> Option<PathBuf> {
+    let state_path = active_build_state_path()?;
+    let raw = fs::read_to_string(state_path).ok()?;
+    let trimmed = raw.lines().next().unwrap_or("").trim();
+    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+}
+
+/// Canonicalizes `build_path` and writes it atomically to [`active_build_state_path`].
+/// Returns `(canonical_build_path, state_file_path)`.
+pub fn write_pinned_build(build_path: &Path) -> Result<(PathBuf, PathBuf), CliFailure> {
+    let canonical = fs::canonicalize(build_path).map_err(|e| {
+        CliFailure::bad_request(format!(
+            "cannot resolve build path {}: {e}",
+            build_path.display()
+        ))
+    })?;
+    let canon_str = canonical.to_str().ok_or_else(|| {
+        CliFailure::bad_request(format!(
+            "cannot pin non-UTF-8 build path: {}",
+            canonical.display()
+        ))
+    })?;
+    if canon_str.contains(['\n', '\r']) {
+        return Err(CliFailure::bad_request(
+            "cannot pin build path containing newline characters",
+        ));
+    }
+    let state_path = active_build_state_path().ok_or_else(|| {
+        CliFailure::bad_request(
+            "cannot locate config directory for pinned build (HOME / XDG_CONFIG_HOME is not set)",
+        )
+    })?;
+    let mut payload = canon_str.to_string();
+    payload.push('\n');
+    atomic_write(&state_path, payload.as_bytes()).map_err(|e| {
+        CliFailure::internal(format!("write pinned build {}: {e}", state_path.display()))
+    })?;
+    Ok((canonical, state_path))
+}
+
+/// Clears the pinned default build file (idempotent).
+/// Returns `(was_cleared, previous_path, state_file_path)`.
+pub fn clear_pinned_build() -> Result<(bool, Option<PathBuf>, Option<PathBuf>), CliFailure> {
+    let Some(state_path) = active_build_state_path() else {
+        return Ok((false, None, None));
+    };
+    let previous = fs::read_to_string(&state_path).ok().and_then(|raw| {
+        let trimmed = raw.lines().next().unwrap_or("").trim();
+        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    });
+    match fs::remove_file(&state_path) {
+        Ok(()) => {
+            if let Some(parent) = state_path.parent()
+                && parent.file_name().is_some_and(|n| n == "pobr")
+            {
+                let _ = fs::remove_dir(parent);
+            }
+            Ok((true, previous, Some(state_path)))
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok((false, None, Some(state_path))),
+        Err(err) => Err(CliFailure::internal(format!(
+            "remove pinned build {}: {err}",
+            state_path.display()
+        ))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

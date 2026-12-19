@@ -38,7 +38,12 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn pobr_cmd() -> Command {
     let mut cmd = Command::new(POBR_BIN);
-    cmd.env_remove("POBR_BUILD");
+    cmd.env_remove("POBR_BUILD")
+        .env_remove("POBR_ACTIVE_BUILD_FILE")
+        .env(
+            "XDG_CONFIG_HOME",
+            std::env::temp_dir().join(format!("pobr-test-empty-xdg-{}", std::process::id())),
+        );
     cmd
 }
 
@@ -307,6 +312,17 @@ fn calc_commands_run_breakdown_descriptors_attribution_usage_skills_and_minimal(
         Some("index,name,slot,enabled,main,dps,hit,crit,speed,mana_cost")
     );
     assert!(skills_csv.lines().count() >= 2);
+    // Crit column must be rendered as 0..100% (e.g. >= 5% for Ice Shot), never 0.05%.
+    let max_crit: f64 = skills_csv
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split(',').nth(7))
+        .filter_map(|cell| cell.strip_suffix('%')?.parse::<f64>().ok())
+        .fold(0.0, f64::max);
+    assert!(
+        max_crit >= 5.0,
+        "expected calc skills crit in percent (>= 5%), got {max_crit}%:\n{skills_csv}"
+    );
 
     // `calc minimal`
     let min_json = parse_json_stdout(

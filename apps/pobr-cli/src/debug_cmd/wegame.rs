@@ -15,16 +15,16 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use clap::ValueEnum;
-use pobr_build::api::{calculate, decode};
+use pobr_build::api::decode;
 use pobr_gamedata::ResolveOptions;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::calc_cmd::{CalcOverrides, session_to_calc_request};
+use crate::calc_cmd::{CalcOverrides, append_quick_calc_kv, compute_quick_calc_summary};
 use crate::error::CliFailure;
-use crate::io::atomic_write;
+use crate::io::{atomic_write, write_pinned_build};
 use crate::output::{CsvBuilder, OutputFormat, render_kv_csv, render_kv_text};
-use crate::runtime::{RuntimeData, fmt_num};
+use crate::runtime::RuntimeData;
 use crate::session::SavedSession;
 
 use super::{ensure_online, http};
@@ -963,6 +963,7 @@ pub struct WeGameFetchOpts {
     pub out: Option<PathBuf>,
     pub raw_out: Option<PathBuf>,
     pub calc: bool,
+    pub pin: bool,
     pub offline: bool,
     pub resolve_opts: ResolveOptions,
     pub lang: Option<String>,
@@ -973,6 +974,11 @@ pub fn debug_wegame_build_fetch(
     endpoints: &WeGameEndpoints,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
+    if opts.pin && opts.out.is_none() {
+        return Err(CliFailure::bad_request(
+            "`--use` requires `-o/--out <PATH>` so the fetched build can be pinned to a file",
+        ));
+    }
     let stripped = fetch_stripped_wegame_share(&opts.url_or_code, endpoints, opts.offline)?;
     let stripped_pretty = {
         let mut s = serde_json::to_string_pretty(&stripped)?;
@@ -995,50 +1001,25 @@ pub fn debug_wegame_build_fetch(
     let (session, import_warnings) =
         SavedSession::from_decoded_json(&decoded_json, None, rt.data_version())?;
 
+    let mut pinned_path: Option<String> = None;
     if let Some(out_path) = &opts.out {
         session.validate()?;
         let mut saved_pretty = serde_json::to_string_pretty(&session)?;
         saved_pretty.push('\n');
         atomic_write(out_path, saved_pretty.as_bytes())
             .map_err(|e| CliFailure::internal(format!("write {}: {e}", out_path.display())))?;
+        if opts.pin {
+            let (canon, _) = write_pinned_build(out_path)?;
+            pinned_path = Some(canon.display().to_string());
+        }
     }
 
-    let calc_summary: Option<Value> = if opts.calc {
-        let mut calc_req = session_to_calc_request(&session, &CalcOverrides::default(), &rt)?;
-        calc_req
-            .as_object_mut()
-            .unwrap()
-            .insert("breakdowns".into(), json!([]));
-        let raw_calc = calculate::calculate_build_json(
-            &calc_req.to_string(),
-            || Ok(Rc::clone(&rt.data)),
-            || Ok(Rc::clone(&rt.game)),
-            env!("CARGO_PKG_VERSION"),
-            |text| rt.localize_input(text),
-        )?;
-        let val: Value = serde_json::from_str(&raw_calc)?;
-        let stat = |id: &str| {
-            val.get("stats")
-                .and_then(Value::as_array)
-                .and_then(|arr| {
-                    arr.iter()
-                        .find(|s| s.get("id").and_then(Value::as_str) == Some(id))
-                        .and_then(|s| s.get("value").and_then(Value::as_f64))
-                })
-                .unwrap_or(0.0)
-        };
-        let player_dps = stat("CombinedDPS").max(stat("TotalDPS"));
-        let minion_dps = stat("MainMinionDPS");
-        Some(json!({
-            "dps": if player_dps > 0.0 { player_dps } else { minion_dps },
-            "hit_dps": stat("TotalDPS"),
-            "minion_dps": minion_dps,
-            "life": stat("Life"),
-            "es": stat("EnergyShield"),
-            "ehp": stat("TotalEHP"),
-            "unsupported_modifiers": val.get("unsupported_modifiers").cloned().unwrap_or_else(|| json!([])),
-            "item_errors": val.get("item_errors").cloned().unwrap_or_else(|| json!([])),
-        }))
+    let calc_summary = if opts.calc {
+        Some(compute_quick_calc_summary(
+            &session,
+            &CalcOverrides::default(),
+            &rt,
+        )?)
     } else {
         None
     };
@@ -1050,11 +1031,14 @@ pub fn debug_wegame_build_fetch(
         "counts": {
             "items": session.state.items.len(),
             "flasks": session.state.flasks.len(),
+            "squire_items": session.state.squire_items.as_ref().map_or(0, Vec::len),
             "skills": session.state.socket_groups.len(),
             "nodes": session.state.allocated_nodes.len(),
             "jewels": session.state.jewels.len(),
         },
         "saved_path": opts.out.as_ref().map(|p| p.display().to_string()),
+        "pinned": pinned_path.is_some(),
+        "pinned_path": pinned_path,
         "raw_path": opts.raw_out.as_ref().map(|p| p.display().to_string()),
         "import_warnings": import_warnings,
         "calc": calc_summary,
@@ -1084,29 +1068,14 @@ pub fn debug_wegame_build_fetch(
     if let Some(p) = &opts.out {
         kv.push(("saved_path", p.display().to_string()));
     }
+    if let Some(p) = &pinned_path {
+        kv.push(("pinned", p.clone()));
+    }
     if let Some(p) = &opts.raw_out {
         kv.push(("raw_path", p.display().to_string()));
     }
     if let Some(c) = &calc_summary {
-        kv.push(("dps", fmt_num(c["dps"].as_f64().unwrap_or(0.0))));
-        let minion_dps = c["minion_dps"].as_f64().unwrap_or(0.0);
-        if minion_dps > 0.0 {
-            kv.push(("minion_dps", fmt_num(minion_dps)));
-        }
-        kv.push(("life", fmt_num(c["life"].as_f64().unwrap_or(0.0))));
-        kv.push(("es", fmt_num(c["es"].as_f64().unwrap_or(0.0))));
-        kv.push(("ehp", fmt_num(c["ehp"].as_f64().unwrap_or(0.0))));
-        kv.push((
-            "unsupported_modifiers",
-            c["unsupported_modifiers"]
-                .as_array()
-                .map_or(0, Vec::len)
-                .to_string(),
-        ));
-        kv.push((
-            "item_errors",
-            c["item_errors"].as_array().map_or(0, Vec::len).to_string(),
-        ));
+        append_quick_calc_kv(&mut kv, c);
     }
 
     match format {

@@ -13,10 +13,17 @@ use pobr_gamedata::{CURRENT_TREE_VERSION, GameData, ResolveOptions, resolve_data
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::calc_cmd::{
+    CalcOverrides, QuickCalcSummary, append_quick_calc_kv, compute_quick_calc_summary,
+    render_quick_calc_lines,
+};
 use crate::error::CliFailure;
-use crate::io::atomic_write;
+use crate::io::{
+    active_build_state_path, atomic_write, clear_pinned_build, read_pinned_build,
+    write_pinned_build,
+};
 use crate::output::{CsvBuilder, OutputFormat, render_kv_csv, render_kv_text};
-use crate::runtime::{BuildDoc, is_pobr_document_json, read_source_input};
+use crate::runtime::{BuildDoc, RuntimeData, is_pobr_document_json, read_source_input};
 use crate::session::{BuildWorkspace, CharacterState, SavedSession, WorkspaceFile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -73,6 +80,32 @@ pub struct BuildShowSummary {
     pub notes_preview: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildTargetSource {
+    Arg,
+    Flag,
+    Env,
+    Pinned,
+    None,
+}
+
+impl BuildTargetSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Arg => "arg",
+            Self::Flag => "flag",
+            Self::Env => "env",
+            Self::Pinned => "pinned",
+            Self::None => "none",
+        }
+    }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BuildWriteReceipt {
     pub ok: bool,
@@ -80,9 +113,59 @@ pub struct BuildWriteReceipt {
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_format: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_path: Option<String>,
     pub summary: BuildShowSummary,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub import_warnings: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calc: Option<QuickCalcSummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BuildUseReceipt {
+    pub ok: bool,
+    pub action: &'static str,
+    pub path: String,
+    pub state_file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env_override: Option<String>,
+    pub summary: BuildShowSummary,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BuildUnuseReceipt {
+    pub ok: bool,
+    pub action: &'static str,
+    pub cleared: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BuildStatusReport {
+    pub active: bool,
+    pub source: BuildTargetSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_path: Option<String>,
+    pub pinned_exists: bool,
+    pub overridden: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_build: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_stage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<BuildShowSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calc: Option<QuickCalcSummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -350,6 +433,23 @@ fn show_kv(summary: &BuildShowSummary) -> Vec<(&'static str, String)> {
     rows
 }
 
+fn format_counts_line(c: &BuildShowCounts) -> String {
+    let mut s = format!(
+        "nodes={} items={} flasks={} jewels={} skills={} config={}",
+        c.allocated_nodes, c.items, c.flasks, c.jewels, c.socket_groups, c.config_inputs
+    );
+    if c.squire_items > 0 {
+        let _ = write!(s, " squire={}", c.squire_items);
+    }
+    if c.limbs > 0 {
+        let _ = write!(s, " limbs={}", c.limbs);
+    }
+    if c.equipment_jewels > 0 {
+        let _ = write!(s, " eq_jewels={}", c.equipment_jewels);
+    }
+    s
+}
+
 pub fn render_show_summary_text(summary: &BuildShowSummary) -> String {
     let mut s = String::new();
     let asc = if summary.character.ascendancy_name.is_empty() {
@@ -369,12 +469,7 @@ pub fn render_show_summary_text(summary: &BuildShowSummary) -> String {
         summary.tree_version.as_deref().unwrap_or("-"),
         summary.active_weapon_set,
     );
-    let c = &summary.counts;
-    let _ = writeln!(
-        s,
-        "counts: nodes={} items={} flasks={} jewels={} skills={} config={}",
-        c.allocated_nodes, c.items, c.flasks, c.jewels, c.socket_groups, c.config_inputs
-    );
+    let _ = writeln!(s, "counts: {}", format_counts_line(&summary.counts));
     if !summary.equipped_slots.is_empty() {
         let _ = writeln!(s, "slots: {}", summary.equipped_slots.join(", "));
     }
@@ -407,6 +502,7 @@ pub struct BuildNewOpts {
     pub level: u32,
     pub notes: Option<String>,
     pub out: Option<PathBuf>,
+    pub pin: bool,
     pub dry_run: bool,
     pub resolve_opts: ResolveOptions,
 }
@@ -416,6 +512,11 @@ pub fn build_new(
     format: OutputFormat,
     is_tty: bool,
 ) -> Result<String, CliFailure> {
+    if opts.pin && opts.out.is_none() {
+        return Err(CliFailure::bad_request(
+            "`--use` requires `-o/--out <PATH>` so the new build can be pinned to a file",
+        ));
+    }
     if !(1..=100).contains(&opts.level) {
         return Err(CliFailure::bad_request(format!(
             "character level must be between 1 and 100, got {}",
@@ -475,9 +576,11 @@ pub fn build_new(
     emit_or_write_session(
         &session,
         opts.out.as_deref(),
+        opts.pin,
         opts.dry_run,
         None,
         Vec::new(),
+        None,
         format,
         is_tty,
     )
@@ -490,6 +593,8 @@ pub fn build_new(
 pub struct BuildImportOpts {
     pub source: String,
     pub out: Option<PathBuf>,
+    pub pin: bool,
+    pub calc: bool,
     pub dry_run: bool,
     pub resolve_opts: ResolveOptions,
     pub lang: Option<String>,
@@ -500,6 +605,16 @@ pub fn build_import(
     format: OutputFormat,
     is_tty: bool,
 ) -> Result<String, CliFailure> {
+    if opts.pin && opts.out.is_none() {
+        return Err(CliFailure::bad_request(
+            "`--use` requires `-o/--out <PATH>` so the imported build can be pinned to a file",
+        ));
+    }
+    if opts.calc && opts.out.is_none() {
+        return Err(CliFailure::bad_request(
+            "`--calc` requires `-o/--out <PATH>` (without `-o`, stdout emits the raw `.pobr.json` document)",
+        ));
+    }
     let (raw, _) = read_source_input(&opts.source)?;
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -572,23 +687,39 @@ pub fn build_import(
         (session, "code", warnings)
     };
 
+    let calc_summary = if opts.calc {
+        let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+        Some(compute_quick_calc_summary(
+            &session,
+            &CalcOverrides::default(),
+            &rt,
+        )?)
+    } else {
+        None
+    };
+
     emit_or_write_session(
         &session,
         opts.out.as_deref(),
+        opts.pin,
         opts.dry_run,
         Some(source_format.to_string()),
         import_warnings,
+        calc_summary,
         format,
         is_tty,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_or_write_session(
     session: &SavedSession,
     out: Option<&Path>,
+    pin: bool,
     dry_run: bool,
     source_format: Option<String>,
     import_warnings: Vec<Value>,
+    calc: Option<QuickCalcSummary>,
     format: OutputFormat,
     is_tty: bool,
 ) -> Result<String, CliFailure> {
@@ -599,13 +730,22 @@ fn emit_or_write_session(
             atomic_write(out_path, content.as_bytes())
                 .map_err(|e| CliFailure::internal(format!("write {}: {e}", out_path.display())))?;
         }
+        let (pinned, pinned_path) = if pin && !dry_run {
+            let (canon, _) = write_pinned_build(out_path)?;
+            (true, Some(canon.display().to_string()))
+        } else {
+            (false, None)
+        };
         let receipt = BuildWriteReceipt {
             ok: true,
             dry_run,
             path: out_path.display().to_string(),
             source_format,
+            pinned,
+            pinned_path,
             summary,
             import_warnings,
+            calc,
         };
         return format_write_receipt(&receipt, format);
     }
@@ -623,6 +763,9 @@ fn write_receipt_kv(receipt: &BuildWriteReceipt) -> Vec<(&'static str, String)> 
         ),
         ("path", receipt.path.clone()),
     ];
+    if let Some(pinned) = &receipt.pinned_path {
+        rows.push(("pinned", pinned.clone()));
+    }
     if let Some(src) = &receipt.source_format {
         rows.push(("source_format", src.clone()));
     }
@@ -639,6 +782,9 @@ fn write_receipt_kv(receipt: &BuildWriteReceipt) -> Vec<(&'static str, String)> 
     }
     if !receipt.import_warnings.is_empty() {
         rows.push(("import_warnings", receipt.import_warnings.len().to_string()));
+    }
+    if let Some(c) = &receipt.calc {
+        append_quick_calc_kv(&mut rows, c);
     }
     rows
 }
@@ -968,6 +1114,372 @@ pub fn build_show(
         OutputFormat::Csv => Ok(render_kv_csv(show_kv(&summary))),
         OutputFormat::Auto | OutputFormat::Text => Ok(render_show_summary_text(&summary)),
     }
+}
+
+// ---------------------------------------------------------------------------
+// 4b. `pobr build use`, `pobr build unuse`, `pobr build status`
+// ---------------------------------------------------------------------------
+
+pub fn build_use(path: &Path, format: OutputFormat) -> Result<String, CliFailure> {
+    if path.is_dir() {
+        return Err(CliFailure::bad_request(format!(
+            "{} is a directory; pass an editable build file (`.pobr.json`, `pobr-build`, or `BuildWorkspace`)",
+            path.display()
+        )));
+    }
+    if !path.is_file() {
+        return Err(CliFailure::bad_request(format!(
+            "build file not found: {}",
+            path.display()
+        )));
+    }
+    let canonical = fs::canonicalize(path)
+        .map_err(|e| CliFailure::bad_request(format!("cannot resolve {}: {e}", path.display())))?;
+    let canon_str = canonical.to_str().ok_or_else(|| {
+        CliFailure::bad_request(format!(
+            "cannot pin non-UTF-8 build path: {}",
+            canonical.display()
+        ))
+    })?;
+    let doc = BuildDoc::open_editable(canon_str)?;
+    let summary = summarize_session(doc.session()?);
+    let (pinned_canon, state_file) = write_pinned_build(&canonical)?;
+    let env_override = std::env::var("POBR_BUILD")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+
+    let receipt = BuildUseReceipt {
+        ok: true,
+        action: "pinned",
+        path: pinned_canon.display().to_string(),
+        state_file: state_file.display().to_string(),
+        env_override,
+        summary,
+    };
+    if format.is_json() {
+        return format.format_json(&receipt);
+    }
+    let asc = if receipt.summary.character.ascendancy_name.is_empty() {
+        "Unascended"
+    } else {
+        receipt.summary.character.ascendancy_name.as_str()
+    };
+    let mut rows = vec![
+        ("status", "ok".to_string()),
+        ("action", "pinned".to_string()),
+        ("path", receipt.path.clone()),
+        ("state_file", receipt.state_file.clone()),
+        (
+            "character",
+            format!(
+                "Lv{} {} ({asc})",
+                receipt.summary.character.level, receipt.summary.character.class_name
+            ),
+        ),
+        ("counts", format_counts_line(&receipt.summary.counts)),
+    ];
+    if let Some(env_val) = &receipt.env_override {
+        rows.push((
+            "note",
+            format!("POBR_BUILD={env_val} is set in this shell and takes precedence over the pinned default"),
+        ));
+    }
+    match format {
+        OutputFormat::Csv => Ok(render_kv_csv(rows)),
+        OutputFormat::Auto | OutputFormat::Text => Ok(render_kv_text(rows)),
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+pub fn build_unuse(format: OutputFormat) -> Result<String, CliFailure> {
+    let (cleared, previous_path, state_file) = clear_pinned_build()?;
+    let receipt = BuildUnuseReceipt {
+        ok: true,
+        action: if cleared { "unpinned" } else { "already_unset" },
+        cleared,
+        previous_path: previous_path.map(|p| p.display().to_string()),
+        state_file: state_file.map(|p| p.display().to_string()),
+    };
+    if format.is_json() {
+        return format.format_json(&receipt);
+    }
+    let mut rows = vec![
+        ("status", "ok".to_string()),
+        ("action", receipt.action.to_string()),
+    ];
+    if let Some(prev) = &receipt.previous_path {
+        rows.push(("previous_path", prev.clone()));
+    }
+    if let Some(sf) = &receipt.state_file {
+        rows.push(("state_file", sf.clone()));
+    }
+    match format {
+        OutputFormat::Csv => Ok(render_kv_csv(rows)),
+        OutputFormat::Auto | OutputFormat::Text => Ok(render_kv_text(rows)),
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+pub struct BuildStatusOpts {
+    pub explicit_source: Option<(String, BuildTargetSource)>,
+    pub calc: bool,
+    pub overrides: CalcOverrides,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+fn extract_workspace_selection_readonly(target: &str) -> (Option<String>, Option<String>) {
+    if target == "-" || !Path::new(target).is_file() {
+        return (None, None);
+    }
+    let Ok(raw) = fs::read_to_string(target) else {
+        return (None, None);
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return (None, None);
+    };
+    let is_ws = val.as_object().is_some_and(|o| {
+        o.contains_key("workspace") || (o.contains_key("builds") && o.contains_key("activeBuild"))
+    });
+    if !is_ws {
+        return (None, None);
+    }
+    let Ok(ws) = WorkspaceFile::from_json_value(&val) else {
+        return (None, None);
+    };
+    let build_name = ws.workspace.active_build().ok().map(|b| {
+        if b.name.trim().is_empty() {
+            b.id.clone()
+        } else {
+            b.name.clone()
+        }
+    });
+    let stage_name = ws.workspace.active_stage().ok().map(|s| {
+        if s.name.trim().is_empty() {
+            s.id.clone()
+        } else {
+            s.name.clone()
+        }
+    });
+    (build_name, stage_name)
+}
+
+pub fn build_status(opts: &BuildStatusOpts, format: OutputFormat) -> Result<String, CliFailure> {
+    let state_file = active_build_state_path().map(|p| p.display().to_string());
+    let pinned_pb = read_pinned_build();
+    let pinned_exists = pinned_pb.as_ref().is_some_and(|p| p.is_file());
+    let pinned_path = pinned_pb.as_ref().map(|p| p.display().to_string());
+
+    let (target, source) = match &opts.explicit_source {
+        Some((t, src)) => (Some(t.clone()), *src),
+        None => match &pinned_path {
+            Some(p) => (Some(p.clone()), BuildTargetSource::Pinned),
+            None => (None, BuildTargetSource::None),
+        },
+    };
+    let overridden = source != BuildTargetSource::Pinned
+        && source != BuildTargetSource::None
+        && pinned_path.is_some();
+
+    let Some(target_str) = target else {
+        if opts.calc {
+            return Err(CliFailure::bad_request(
+                "no active build to calculate; pass a build path, `-b <PATH>`, or pin one with `pobr build use <PATH>`",
+            ));
+        }
+        let report = BuildStatusReport {
+            active: false,
+            source: BuildTargetSource::None,
+            target: None,
+            pinned_path: None,
+            pinned_exists: false,
+            overridden: false,
+            state_file: state_file.clone(),
+            workspace_build: None,
+            workspace_stage: None,
+            summary: None,
+            calc: None,
+        };
+        if format.is_json() {
+            return format.format_json(&report);
+        }
+        let mut rows = vec![("active", "none".to_string())];
+        if let Some(sf) = state_file {
+            rows.push(("state_file", sf));
+        }
+        if format.is_csv() {
+            rows.push(("source", "none".to_string()));
+            return Ok(render_kv_csv(rows));
+        }
+        rows.push((
+            "hint",
+            "pin a build with `pobr build use <path>` (or pass `-b <path>` / set POBR_BUILD)"
+                .to_string(),
+        ));
+        return Ok(render_kv_text(rows));
+    };
+
+    if source == BuildTargetSource::Pinned && !pinned_exists {
+        if opts.calc {
+            return Err(CliFailure::bad_request(format!(
+                "pinned build file no longer exists: {target_str}; run `pobr build unuse` to clear or `pobr build use <PATH>` to switch"
+            )));
+        }
+        let report = BuildStatusReport {
+            active: false,
+            source: BuildTargetSource::Pinned,
+            target: Some(target_str.clone()),
+            pinned_path: Some(target_str.clone()),
+            pinned_exists: false,
+            overridden: false,
+            state_file: state_file.clone(),
+            workspace_build: None,
+            workspace_stage: None,
+            summary: None,
+            calc: None,
+        };
+        if format.is_json() {
+            return format.format_json(&report);
+        }
+        let mut rows = vec![
+            ("active", "missing".to_string()),
+            ("source", "pinned".to_string()),
+            ("path", target_str),
+            ("exists", "false".to_string()),
+        ];
+        if let Some(sf) = state_file {
+            rows.push(("state_file", sf));
+        }
+        if format.is_csv() {
+            return Ok(render_kv_csv(rows));
+        }
+        rows.push((
+            "hint",
+            "pinned file no longer exists; run `pobr build unuse` or `pobr build use <path>`"
+                .to_string(),
+        ));
+        return Ok(render_kv_text(rows));
+    }
+
+    let (session, calc_summary) = if opts.calc {
+        let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+        let session = BuildDoc::load_readonly(&target_str, Some(&rt))?;
+        let calc = compute_quick_calc_summary(&session, &opts.overrides, &rt)?;
+        (session, Some(calc))
+    } else {
+        let session = match BuildDoc::load_readonly(&target_str, None) {
+            Ok(s) => s,
+            Err(_) => {
+                let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+                BuildDoc::load_readonly(&target_str, Some(&rt))?
+            }
+        };
+        (session, None)
+    };
+    let (workspace_build, workspace_stage) = extract_workspace_selection_readonly(&target_str);
+    let summary = summarize_session(&session);
+
+    let report = BuildStatusReport {
+        active: true,
+        source,
+        target: Some(target_str.clone()),
+        pinned_path: pinned_path.clone(),
+        pinned_exists,
+        overridden,
+        state_file: state_file.clone(),
+        workspace_build: workspace_build.clone(),
+        workspace_stage: workspace_stage.clone(),
+        summary: Some(summary.clone()),
+        calc: calc_summary.clone(),
+    };
+    if format.is_json() {
+        return format.format_json(&report);
+    }
+
+    if format.is_csv() {
+        let mut rows = vec![
+            ("active", "true".to_string()),
+            ("source", source.as_str().to_string()),
+            ("target", target_str),
+        ];
+        if let Some(pinned) = &pinned_path {
+            rows.push(("pinned_path", pinned.clone()));
+            rows.push(("overridden", overridden.to_string()));
+        }
+        if let (Some(wb), Some(ws)) = (&workspace_build, &workspace_stage) {
+            rows.push(("workspace", format!("{wb} / {ws}")));
+        }
+        rows.extend(show_kv(&summary));
+        if let Some(c) = &calc_summary {
+            append_quick_calc_kv(&mut rows, c);
+        }
+        return Ok(render_kv_csv(rows));
+    }
+
+    let mut out = String::new();
+    let _ = writeln!(out, "active: {target_str} (source: {})", source.as_str());
+    if overridden && let Some(pinned) = &pinned_path {
+        let state = if pinned_exists {
+            "unchanged"
+        } else {
+            "missing"
+        };
+        let _ = writeln!(out, "pinned: {pinned} ({state})");
+    }
+    if let (Some(wb), Some(ws)) = (&workspace_build, &workspace_stage) {
+        let _ = writeln!(out, "workspace: {wb} / {ws}");
+    }
+    let asc = if summary.character.ascendancy_name.is_empty() {
+        "Unascended"
+    } else {
+        summary.character.ascendancy_name.as_str()
+    };
+    let _ = writeln!(
+        out,
+        "character: Lv{} {} ({asc})",
+        summary.character.level, summary.character.class_name
+    );
+    let _ = writeln!(
+        out,
+        "data_version: {} · tree_version: {} · weapon_set: {} · enemy_tier: {}",
+        summary.data_version.as_deref().unwrap_or("-"),
+        summary.tree_version.as_deref().unwrap_or("-"),
+        summary.active_weapon_set,
+        summary.enemy_tier.as_deref().unwrap_or("pinnacle"),
+    );
+    let _ = writeln!(out, "counts: {}", format_counts_line(&summary.counts));
+    if calc_summary.is_none()
+        && let Some(main_skill) = summary
+            .skills
+            .iter()
+            .find(|s| s.main)
+            .or_else(|| summary.skills.first())
+    {
+        let state = if main_skill.enabled {
+            ""
+        } else {
+            " [disabled]"
+        };
+        let _ = writeln!(
+            out,
+            "main_skill: [{}] {}{state}",
+            main_skill.index,
+            main_skill.gems.join(" + ")
+        );
+    }
+    if !summary.notes_preview.is_empty() {
+        let _ = writeln!(out, "notes: {}", summary.notes_preview);
+    }
+    if let Some(c) = &calc_summary {
+        out.push_str(&render_quick_calc_lines(c));
+        if c.dps == 0.0 && summary.counts.socket_groups > 1 {
+            let _ = writeln!(
+                out,
+                "hint: main skill has 0 DPS; run `pobr calc skills` and `pobr skill set-main <group>`"
+            );
+        }
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------

@@ -5,9 +5,12 @@ from the command line using PoBR's Rust engine and verified game data.
 
 ## Mental model
 
-- **Stateful `.pobr.json` files (Web-compatible).** Store builds in `.pobr.json`
-  (`SavedSession` v1, lossless round-trip with `pobr.win`), `pobr-build` exports,
-  or `BuildWorkspace` files. Pass `-b <path>` or set `POBR_BUILD=<path>`. Every
+- **Stateful `.pobr.json` files (Web-compatible) + pinned default.** Store
+  builds in `.pobr.json` (`SavedSession` v1, lossless round-trip with
+  `pobr.win`), `pobr-build` exports, or `BuildWorkspace` files. Pin a default
+  with `pobr build use <path>` (or `--use` on `build import`/`build new`/`debug wegame build fetch`),
+  check it with `pobr build status [--calc]`, or override one-shot with a
+  positional path, `-b <path>`, or `POBR_BUILD` without changing the pin. Every
   mutating command writes atomically (temp file + rename) and supports `-o <path>`
   and `--dry-run`.
 - **CSV-first & concise output by default (`--format auto`).**
@@ -35,34 +38,35 @@ from the command line using PoBR's Rust engine and verified game data.
 # 1. Verify game data (exits 4 if missing or corrupt)
 pobr data verify
 
-# 2. Import an offline build (or create a blank one) into .pobr.json
-pobr build import share_code.txt -o hero.pobr.json
+# 2. Import an offline build (or create a blank one), pin it, and check status
+pobr build import share_code.txt -o hero.pobr.json --use --calc
+pobr build status --calc
 pobr build new --class Ranger --ascendancy Deadeye --level 90 -o starter.pobr.json
 
-# 3. Calculate, compare builds, inspect breakdown, skills, and line usage
-pobr calc run -b hero.pobr.json
+# 3. Calculate, compare builds, inspect breakdown, skills, and line usage (uses pinned build)
+pobr calc run
 pobr calc compare hero.pobr.json upgraded.pobr.json --basis own
-pobr calc breakdown -b hero.pobr.json --stat TotalDPS
-pobr calc skills -b hero.pobr.json
-pobr calc usage -b hero.pobr.json --only-issues
+pobr calc breakdown --stat TotalDPS
+pobr calc skills
+pobr calc usage --only-issues
 
 # 4. Edit gear, item lines, skills, tree, and relevant config atomically
-pobr item list -b hero.pobr.json
-pobr item fit ring.txt -b hero.pobr.json
-pobr item edit-lines ring1 --add "+50 to maximum Life" -b hero.pobr.json --dry-run
-pobr config list -b hero.pobr.json --relevant
+pobr item list
+pobr item fit ring.txt
+pobr item edit-lines ring1 --add "+50 to maximum Life" --dry-run
+pobr config list --relevant
 
 # 5. Optimize supports, passives, gear, gems, and offline trade searches (CSV)
-pobr optimize supports -b hero.pobr.json --objective dps --limit 10
-pobr optimize passives -b hero.pobr.json --points 3 --objective balanced
-pobr optimize priority -b hero.pobr.json --objective balanced
-pobr trade weights -b hero.pobr.json --slot ring1 --objective dps
-pobr trade url -b hero.pobr.json --slot ring1 --realm intl
+pobr optimize supports --objective dps --limit 10
+pobr optimize passives --points 3 --objective balanced
+pobr optimize priority --objective balanced
+pobr trade weights --slot ring1 --objective dps
+pobr trade url --slot ring1 --realm intl
 
 # 6. Debug a public WeGame PoE2 ladder build (strictly PII-stripped)
 pobr debug wegame leagues --server current --mode normal
 pobr debug wegame build list --limit 10
-pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --calc
+pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --use --calc
 ```
 
 ## Global options
@@ -74,7 +78,7 @@ pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --calc
 --format <auto|csv|json|text>   Output format (default: auto; pass before or on subcommands)
 --csv | --json | --compact | --text   Shorthand overrides (`--text` avoids `-t` clash with subcommands)
 --offline                       Hard-block all network calls (exit 5)
--b, --build <TARGET>            Build file, share code, or '-' (env: POBR_BUILD)
+-b, --build <TARGET>            One-shot build target (overrides POBR_BUILD & pinned default)
 --skill [TOPIC]                 Print this guide or a topic (works without data)
 ```
 
@@ -85,7 +89,7 @@ Data discovery: `--data-pack` / `--data-dir` -> `POBR_DATA_ROOT` ->
 ## Command groups
 
 - `pobr data <info|locales|path|verify>` — data location, locales (CSV), integrity
-- `pobr build <new|import|export|show|notes|patch|set-character|loadout|workspace>`
+- `pobr build <new|import|export|show|use|unuse|status|notes|patch|set-character|loadout|workspace>`
 - `pobr calc <run|compare|breakdown|descriptors|attribution|usage|skills|minimal>`
 - `pobr tree <show|search|preview|allocate|deallocate|set-attr|connectivity|jewel|power>`
 - `pobr item <list|get|equip|unequip|fit|craft-base|edit-lines|flask|parse|classify|normalize|augment-info|runes|reforge-runes|unique|import-trade>`

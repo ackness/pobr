@@ -43,7 +43,12 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn pobr_cmd() -> Command {
     let mut cmd = Command::new(POBR_BIN);
-    cmd.env_remove("POBR_BUILD");
+    cmd.env_remove("POBR_BUILD")
+        .env_remove("POBR_ACTIVE_BUILD_FILE")
+        .env(
+            "XDG_CONFIG_HOME",
+            std::env::temp_dir().join(format!("pobr-test-empty-xdg-{}", std::process::id())),
+        );
     cmd
 }
 

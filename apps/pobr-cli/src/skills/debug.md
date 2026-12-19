@@ -27,10 +27,11 @@ pobr debug wegame leagues --server current --mode normal
 pobr debug wegame build list --limit 20
 pobr debug wegame build list --league auto --class Ranger --ascendancy Deadeye --limit 10
 
-# 3. Fetch, privacy-strip, decode, save, and optionally calculate a share
-pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --raw wg.raw.json --calc
+# 3. Fetch, privacy-strip, decode, save, optionally pin (`--use`), and calculate a share
+pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --use --raw wg.raw.json --calc
 pobr debug wegame build fetch "https://www.wegame.com.cn/helper/poe2/#/share/AbCdEfGh12345678" --calc --json
 ```
 
-`build fetch --calc` reports character, item/skill/node counts, DPS/Life/ES/EHP,
-`import_warnings`, `unsupported_modifiers`, and `item_errors`.
+`build fetch --calc` reports character, item/skill/node counts, DPS/`minion_dps`/Life/ES/EHP/resists,
+`import_warnings`, `unsupported_modifiers`, and `item_errors`. Pass `--use` with `-o <PATH>` to pin
+the saved build as your default target (`pobr build status`).

@@ -314,11 +314,28 @@ run_uninstall() {
     fi
   fi
 
+  _config_file=""
+  if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+    _config_file="$(strip_trailing_slashes "$XDG_CONFIG_HOME")/pobr/active-build"
+  elif [ -n "${HOME:-}" ]; then
+    _config_file="$(strip_trailing_slashes "$HOME")/.config/pobr/active-build"
+  fi
+  _config_status=""
+  if [ -n "$_config_file" ] && { [ -e "$_config_file" ] || [ -L "$_config_file" ]; }; then
+    rm -f "$_config_file" || die "failed to remove $_config_file"
+    _config_dir="$(dirname "$_config_file")"
+    rmdir "$_config_dir" 2>/dev/null || true
+    _config_status="removed (${_config_file})"
+  fi
+
   _cleaned="$(clean_leftovers "$_bin_dir" "$_data_dir" "$_tmp_root" "")"
   say ""
   say "Uninstalled pobr"
   say "  Binary: ${_bin_status}"
   say "  Data:   ${_data_status}"
+  if [ -n "$_config_status" ]; then
+    say "  Config: ${_config_status}"
+  fi
   if [ "$_cleaned" -gt 0 ]; then
     say "  Temp:   cleaned ${_cleaned} leftover item(s)"
   fi

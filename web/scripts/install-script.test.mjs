@@ -446,9 +446,17 @@ test('--clean removes leftover temp/backup/lock files without touching active in
   const dataDir = join(pobrParent, 'data');
   const isoTmp = join(fx.root, 'iso-tmp');
   const isoRuntime = join(fx.root, 'iso-runtime');
+  const isoConfig = join(fx.root, 'iso-config');
   mkdirSync(isoTmp, { recursive: true });
   mkdirSync(isoRuntime, { recursive: true });
-  const env = { TMPDIR: isoTmp, XDG_RUNTIME_DIR: isoRuntime, USER: 'testuser' };
+  mkdirSync(join(isoConfig, 'pobr'), { recursive: true });
+  writeFileSync(join(isoConfig, 'pobr', 'active-build'), '/tmp/hero.pobr.json\n');
+  const env = {
+    TMPDIR: isoTmp,
+    XDG_RUNTIME_DIR: isoRuntime,
+    XDG_CONFIG_HOME: isoConfig,
+    USER: 'testuser',
+  };
 
   const inst = runInstaller(
     ['--from-dir', fx.fromDir, '--bin-dir', binDir, '--data-dir', dataDir],
@@ -470,6 +478,11 @@ test('--clean removes leftover temp/backup/lock files without touching active in
   assert.match(cleaned.stdout, /Cleaned 7 leftover temporary item/);
   assert.equal(existsSync(join(binDir, 'pobr')), true, '--clean must keep active binary');
   assert.equal(existsSync(join(dataDir, 'CURRENT')), true, '--clean must keep active data');
+  assert.equal(
+    existsSync(join(isoConfig, 'pobr', 'active-build')),
+    true,
+    '--clean must keep pinned active-build config',
+  );
   assert.equal(existsSync(join(binDir, '.pobr.tmp.abc123')), false);
   assert.equal(existsSync(join(binDir, '.pobr.bak.def456')), false);
   assert.equal(existsSync(join(pobrParent, '.pobr-data.stage.111111')), false);
@@ -500,6 +513,8 @@ test('--clean removes leftover temp/backup/lock files without touching active in
   assert.equal(fullUninstall.status, 0, fullUninstall.stdout + fullUninstall.stderr);
   assert.equal(existsSync(dataDir), false);
   assert.equal(existsSync(pobrParent), false, 'empty pobr parent dir is removed');
+  assert.equal(existsSync(join(isoConfig, 'pobr', 'active-build')), false, '--uninstall removes pinned active-build');
+  assert.equal(existsSync(join(isoConfig, 'pobr')), false, 'empty pobr config dir is removed');
   assert.equal(existsSync(join(isoRuntime, 'pobr-locks')), false);
 
   // Idempotent second uninstall exits 0 cleanly.

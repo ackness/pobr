@@ -34,7 +34,12 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn pobr_cmd() -> Command {
     let mut cmd = Command::new(POBR_BIN);
-    cmd.env_remove("POBR_BUILD");
+    cmd.env_remove("POBR_BUILD")
+        .env_remove("POBR_ACTIVE_BUILD_FILE")
+        .env(
+            "XDG_CONFIG_HOME",
+            std::env::temp_dir().join(format!("pobr-test-empty-xdg-{}", std::process::id())),
+        );
     cmd
 }
 
@@ -858,4 +863,270 @@ fn all_seven_legacy_subcommands_work_end_to_end() {
     let help_text = stdout_str(&help);
     assert!(help_text.contains("Usage: pobr"), "{help_text}");
     assert!(!help_text.contains("pobr-cli"), "{help_text}");
+}
+
+// ---------------------------------------------------------------------------
+// 7. Pinned default build profile (`use`, `unuse`, `status`, `--use`, `--calc`)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pinned_build_profile_use_status_override_and_unuse() {
+    let dir = temp_dir("pinned");
+    let xdg_dir = dir.join("xdg-config");
+    let work_dir = dir.join("subdir");
+    fs::create_dir_all(&work_dir).unwrap();
+
+    let run_with_xdg = |args: &[&str]| -> Output {
+        pobr_cmd()
+            .env("XDG_CONFIG_HOME", &xdg_dir)
+            .args(args)
+            .output()
+            .expect("run pobr")
+    };
+
+    // 1. Fresh state: `build status` succeeds with active=false / source=none.
+    let status_none = run_with_xdg(&["build", "status", "--json"]);
+    assert_eq!(
+        status_none.status.code(),
+        Some(0),
+        "{}",
+        stderr_str(&status_none)
+    );
+    let status_none_val: Value = serde_json::from_str(&stdout_str(&status_none)).unwrap();
+    assert_eq!(status_none_val["active"], false);
+    assert_eq!(status_none_val["source"], "none");
+
+    let status_none_txt = run_with_xdg(&["build", "status"]);
+    assert_eq!(status_none_txt.status.code(), Some(0));
+    assert!(stdout_str(&status_none_txt).contains("active: none"));
+
+    // 2. Guardrails: `--use` and `--calc` on `build import` require `-o/--out`.
+    let code_file = dir.join("ice.code");
+    fs::write(&code_file, ICE_SHOT_CODE.trim()).unwrap();
+    let bad_use = run_with_xdg(&["build", "import", code_file.to_str().unwrap(), "--use"]);
+    assert_eq!(bad_use.status.code(), Some(2));
+    let bad_calc = run_with_xdg(&["build", "import", code_file.to_str().unwrap(), "--calc"]);
+    assert_eq!(bad_calc.status.code(), Some(2));
+
+    // `--dry-run --use` must NOT create or modify the pinned state file.
+    let hero_path = dir.join("hero.pobr.json");
+    let dry_imp = run_with_xdg(&[
+        "build",
+        "import",
+        code_file.to_str().unwrap(),
+        "-o",
+        hero_path.to_str().unwrap(),
+        "--use",
+        "--dry-run",
+        "--json",
+    ]);
+    assert_eq!(dry_imp.status.code(), Some(0), "{}", stderr_str(&dry_imp));
+    let dry_val: Value = serde_json::from_str(&stdout_str(&dry_imp)).unwrap();
+    assert_eq!(dry_val["dry_run"], true);
+    assert!(dry_val.get("pinned").is_none());
+    assert!(!xdg_dir.join("pobr").join("active-build").exists());
+
+    // 3. `build import --use --calc -o hero.pobr.json` writes, pins, and reports calc metrics.
+    let imp = run_with_xdg(&[
+        "build",
+        "import",
+        code_file.to_str().unwrap(),
+        "-o",
+        hero_path.to_str().unwrap(),
+        "--use",
+        "--calc",
+        "--json",
+    ]);
+    assert_eq!(imp.status.code(), Some(0), "{}", stderr_str(&imp));
+    let imp_val: Value = serde_json::from_str(&stdout_str(&imp)).unwrap();
+    assert_eq!(imp_val["pinned"], true);
+    let canon_hero = fs::canonicalize(&hero_path).unwrap();
+    assert_eq!(imp_val["pinned_path"], canon_hero.to_str().unwrap());
+    assert!(imp_val["calc"]["life"].as_f64().unwrap() > 100.0);
+
+    // 4. Subsequent commands work from ANY directory without `-b` or `POBR_BUILD`.
+    let status_calc = pobr_cmd()
+        .current_dir(&work_dir)
+        .env("XDG_CONFIG_HOME", &xdg_dir)
+        .args(["build", "status", "--calc"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        status_calc.status.code(),
+        Some(0),
+        "{}",
+        stderr_str(&status_calc)
+    );
+    let status_calc_txt = stdout_str(&status_calc);
+    assert!(
+        status_calc_txt.contains("(source: pinned)"),
+        "{status_calc_txt}"
+    );
+    assert!(status_calc_txt.contains("Shadow"), "{status_calc_txt}");
+    assert!(status_calc_txt.contains("dps:"), "{status_calc_txt}");
+    assert!(status_calc_txt.contains("resists:"), "{status_calc_txt}");
+
+    let calc_pinned = pobr_cmd()
+        .current_dir(&work_dir)
+        .env("XDG_CONFIG_HOME", &xdg_dir)
+        .args(["calc", "run"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        calc_pinned.status.code(),
+        Some(0),
+        "{}",
+        stderr_str(&calc_pinned)
+    );
+    assert!(stdout_str(&calc_pinned).contains("Shadow"));
+
+    let items_pinned = pobr_cmd()
+        .current_dir(&work_dir)
+        .env("XDG_CONFIG_HOME", &xdg_dir)
+        .args(["item", "list"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        items_pinned.status.code(),
+        Some(0),
+        "{}",
+        stderr_str(&items_pinned)
+    );
+    assert!(stdout_str(&items_pinned).contains("slot,rarity,name,base,ilvl,runes"));
+
+    // 5. Create a second build WITHOUT `--use`; one-shot overrides must NOT overwrite pinned default.
+    let alt_path = dir.join("alt.pobr.json");
+    let new_alt = run_with_xdg(&[
+        "build",
+        "new",
+        "--class",
+        "Warrior",
+        "--level",
+        "42",
+        "-o",
+        alt_path.to_str().unwrap(),
+    ]);
+    assert_eq!(new_alt.status.code(), Some(0), "{}", stderr_str(&new_alt));
+
+    // Positional one-shot override on `calc run`
+    let calc_override_pos = run_with_xdg(&["calc", "run", alt_path.to_str().unwrap()]);
+    assert_eq!(
+        calc_override_pos.status.code(),
+        Some(0),
+        "{}",
+        stderr_str(&calc_override_pos)
+    );
+    assert!(stdout_str(&calc_override_pos).contains("Lv42 Warrior"));
+
+    // `-b` one-shot override on `build status`
+    let status_override = run_with_xdg(&[
+        "build",
+        "status",
+        "-b",
+        alt_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        status_override.status.code(),
+        Some(0),
+        "{}",
+        stderr_str(&status_override)
+    );
+    let ov_val: Value = serde_json::from_str(&stdout_str(&status_override)).unwrap();
+    assert_eq!(ov_val["active"], true);
+    assert_eq!(ov_val["source"], "flag");
+    assert_eq!(ov_val["overridden"], true);
+    assert_eq!(ov_val["pinned_path"], canon_hero.to_str().unwrap());
+    assert_eq!(ov_val["summary"]["character"]["class_name"], "Warrior");
+
+    // `POBR_BUILD` per-shell override
+    let status_env = pobr_cmd()
+        .env("XDG_CONFIG_HOME", &xdg_dir)
+        .env("POBR_BUILD", alt_path.to_str().unwrap())
+        .args(["build", "status", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        status_env.status.code(),
+        Some(0),
+        "{}",
+        stderr_str(&status_env)
+    );
+    let env_val: Value = serde_json::from_str(&stdout_str(&status_env)).unwrap();
+    assert_eq!(env_val["source"], "env");
+    assert_eq!(env_val["overridden"], true);
+    assert_eq!(env_val["pinned_path"], canon_hero.to_str().unwrap());
+
+    // Confirm pinned default is STILL `hero.pobr.json`!
+    let status_still_hero = run_with_xdg(&["build", "status", "--json"]);
+    let still_val: Value = serde_json::from_str(&stdout_str(&status_still_hero)).unwrap();
+    assert_eq!(still_val["source"], "pinned");
+    assert_eq!(still_val["target"], canon_hero.to_str().unwrap());
+    assert_eq!(still_val["summary"]["character"]["class_name"], "Shadow");
+
+    // 6. Switch pinned default via `pobr build use alt.pobr.json`.
+    let switched = run_with_xdg(&["build", "use", alt_path.to_str().unwrap(), "--json"]);
+    assert_eq!(switched.status.code(), Some(0), "{}", stderr_str(&switched));
+    let sw_val: Value = serde_json::from_str(&stdout_str(&switched)).unwrap();
+    let canon_alt = fs::canonicalize(&alt_path).unwrap();
+    assert_eq!(sw_val["path"], canon_alt.to_str().unwrap());
+
+    let calc_after_switch = run_with_xdg(&["calc", "run"]);
+    assert_eq!(
+        calc_after_switch.status.code(),
+        Some(0),
+        "{}",
+        stderr_str(&calc_after_switch)
+    );
+    assert!(stdout_str(&calc_after_switch).contains("Lv42 Warrior"));
+
+    // 7. Stale/deleted pinned file handling.
+    fs::remove_file(&alt_path).unwrap();
+    let stale_status = run_with_xdg(&["build", "status", "--json"]);
+    assert_eq!(
+        stale_status.status.code(),
+        Some(0),
+        "{}",
+        stderr_str(&stale_status)
+    );
+    let stale_val: Value = serde_json::from_str(&stdout_str(&stale_status)).unwrap();
+    assert_eq!(stale_val["active"], false);
+    assert_eq!(stale_val["source"], "pinned");
+    assert_eq!(stale_val["pinned_exists"], false);
+
+    let stale_calc = run_with_xdg(&["calc", "run"]);
+    assert_eq!(stale_calc.status.code(), Some(2));
+    let stale_err = parse_stderr_error(&stale_calc);
+    assert_eq!(stale_err["code"], "bad_request");
+    assert!(
+        stale_err["message"]
+            .as_str()
+            .unwrap()
+            .contains("pobr build unuse"),
+        "{stale_err}"
+    );
+
+    // Optional-target commands (e.g. `trade url --gem`, `config list`) stay healthy on stale pin.
+    let gem_url = run_with_xdg(&["trade", "url", "--gem", "Ice Shot"]);
+    assert_eq!(gem_url.status.code(), Some(0), "{}", stderr_str(&gem_url));
+    let cfg_all = run_with_xdg(&["config", "list", "--limit", "3"]);
+    assert_eq!(cfg_all.status.code(), Some(0), "{}", stderr_str(&cfg_all));
+    // While `config list --relevant` properly reports the stale pin.
+    let cfg_rel = run_with_xdg(&["config", "list", "--relevant"]);
+    assert_eq!(cfg_rel.status.code(), Some(2));
+
+    // 8. `pobr build unuse` clears pin and is idempotent.
+    let unuse1 = run_with_xdg(&["build", "unuse", "--json"]);
+    assert_eq!(unuse1.status.code(), Some(0), "{}", stderr_str(&unuse1));
+    let u1_val: Value = serde_json::from_str(&stdout_str(&unuse1)).unwrap();
+    assert_eq!(u1_val["cleared"], true);
+    assert_eq!(u1_val["action"], "unpinned");
+
+    let unuse2 = run_with_xdg(&["build", "unuse", "--json"]);
+    assert_eq!(unuse2.status.code(), Some(0), "{}", stderr_str(&unuse2));
+    let u2_val: Value = serde_json::from_str(&stdout_str(&unuse2)).unwrap();
+    assert_eq!(u2_val["cleared"], false);
+    assert_eq!(u2_val["action"], "already_unset");
+
+    let _ = fs::remove_dir_all(&dir);
 }

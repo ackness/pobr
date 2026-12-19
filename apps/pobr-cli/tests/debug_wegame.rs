@@ -467,12 +467,32 @@ fn fetch_performs_5_rpcs_retries_transient_8000014_strips_pii_decodes_and_calcs(
     let share_url = "https://www.wegame.com.cn/helper/poe2/#/share/AbCdEfGh1234567890";
     assert_eq!(parse_share_key(share_url).unwrap(), "AbCdEfGh1234567890");
 
+    // Guardrail: `--use` without `-o/--out` fails before hitting the network.
+    let bad_pin = debug_wegame_build_fetch(
+        &WeGameFetchOpts {
+            url_or_code: share_url.to_string(),
+            out: None,
+            raw_out: None,
+            calc: false,
+            pin: true,
+            offline: false,
+            resolve_opts: ResolveOptions::default(),
+            lang: None,
+        },
+        &server.endpoints(),
+        OutputFormat::JsonPretty,
+    )
+    .unwrap_err();
+    assert_eq!(bad_pin.code, "bad_request");
+    assert_eq!(server.hit_count("/Profile/GetRoleInfo"), 0);
+
     let output = debug_wegame_build_fetch(
         &WeGameFetchOpts {
             url_or_code: share_url.to_string(),
             out: Some(out_pobr.clone()),
             raw_out: Some(out_raw.clone()),
             calc: true,
+            pin: false,
             offline: false,
             resolve_opts: ResolveOptions::default(),
             lang: None,

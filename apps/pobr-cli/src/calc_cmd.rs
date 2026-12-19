@@ -316,6 +316,189 @@ fn format_dps_line(
     format!("dps: {} ({})", fmt_num(headline), parts.join(" "))
 }
 
+/// Compact calculated build summary shared by `build status --calc`,
+/// `build import --calc`, and `debug wegame build fetch --calc`.
+#[derive(Debug, Clone, Serialize)]
+pub struct QuickCalcSummary {
+    pub main_skill: String,
+    pub dps: f64,
+    pub hit_dps: f64,
+    pub minion_dps: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_dps: Option<f64>,
+    pub life: f64,
+    pub es: f64,
+    pub mana: f64,
+    pub spirit: f64,
+    pub ehp: f64,
+    pub armour: f64,
+    pub evasion: f64,
+    pub fire_res: f64,
+    pub cold_res: f64,
+    pub lightning_res: f64,
+    pub chaos_res: f64,
+    pub unsupported_modifiers: Vec<Value>,
+    pub item_errors: Vec<Value>,
+}
+
+fn format_main_skill_label(calc: &Value, rt: &RuntimeData) -> String {
+    calc.get("main_skill")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("skill_id").and_then(Value::as_str))
+        .filter(|id| !id.is_empty())
+        .map(|id| {
+            let name = rt.gem_display_name(id);
+            if !name.is_empty() && name != id {
+                format!("{name} ({id})")
+            } else {
+                id.to_string()
+            }
+        })
+        .unwrap_or_else(|| "-".to_string())
+}
+
+/// Runs calculation (skipping breakdowns) and extracts a compact [`QuickCalcSummary`].
+pub fn compute_quick_calc_summary(
+    session: &SavedSession,
+    overrides: &CalcOverrides,
+    rt: &RuntimeData,
+) -> Result<QuickCalcSummary, CliFailure> {
+    let mut calc_req = session_to_calc_request(session, overrides, rt)?;
+    calc_req
+        .as_object_mut()
+        .unwrap()
+        .insert("breakdowns".into(), json!([]));
+    let raw_calc = calculate::calculate_build_json(
+        &calc_req.to_string(),
+        || Ok(Rc::clone(&rt.data)),
+        || Ok(Rc::clone(&rt.game)),
+        env!("CARGO_PKG_VERSION"),
+        |text| rt.localize_input(text),
+    )?;
+    let val: Value = serde_json::from_str(&raw_calc)?;
+    let combined_dps = stat_val(&val, "CombinedDPS");
+    let hit_dps = stat_val(&val, "TotalDPS");
+    let minion_dps = stat_val(&val, "MainMinionDPS");
+    let player_dps = combined_dps.max(hit_dps);
+    let dps = if player_dps > 0.0 {
+        player_dps
+    } else {
+        minion_dps
+    };
+    let full_dps = overrides
+        .full_dps
+        .then(|| stat_val(&val, "FullDPS"))
+        .filter(|&v| v > 0.0);
+
+    Ok(QuickCalcSummary {
+        main_skill: format_main_skill_label(&val, rt),
+        dps,
+        hit_dps,
+        minion_dps,
+        full_dps,
+        life: stat_val(&val, "Life"),
+        es: stat_val(&val, "EnergyShield"),
+        mana: stat_val(&val, "Mana"),
+        spirit: stat_val(&val, "Spirit"),
+        ehp: stat_val(&val, "TotalEHP"),
+        armour: stat_val(&val, "Armour"),
+        evasion: stat_val(&val, "Evasion"),
+        fire_res: stat_val(&val, "FireResist"),
+        cold_res: stat_val(&val, "ColdResist"),
+        lightning_res: stat_val(&val, "LightningResist"),
+        chaos_res: stat_val(&val, "ChaosResist"),
+        unsupported_modifiers: val
+            .get("unsupported_modifiers")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+        item_errors: val
+            .get("item_errors")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+    })
+}
+
+/// Appends [`QuickCalcSummary`] fields onto a key-value row list for concise receipts/CSV.
+pub fn append_quick_calc_kv(rows: &mut Vec<(&'static str, String)>, c: &QuickCalcSummary) {
+    if c.main_skill != "-" {
+        rows.push(("main_skill", c.main_skill.clone()));
+    }
+    rows.push(("dps", fmt_num(c.dps)));
+    if c.minion_dps > 0.0 {
+        rows.push(("minion_dps", fmt_num(c.minion_dps)));
+    }
+    if let Some(full) = c.full_dps {
+        rows.push(("full_dps", fmt_num(full)));
+    }
+    rows.push(("life", fmt_num(c.life)));
+    rows.push(("es", fmt_num(c.es)));
+    rows.push(("ehp", fmt_num(c.ehp)));
+    rows.push((
+        "resists",
+        format!(
+            "fire={} cold={} lightning={} chaos={}",
+            fmt_pct(c.fire_res),
+            fmt_pct(c.cold_res),
+            fmt_pct(c.lightning_res),
+            fmt_pct(c.chaos_res)
+        ),
+    ));
+    rows.push((
+        "unsupported_modifiers",
+        c.unsupported_modifiers.len().to_string(),
+    ));
+    rows.push(("item_errors", c.item_errors.len().to_string()));
+}
+
+/// Renders multi-line human-readable calc metrics for `pobr build status --calc`.
+pub fn render_quick_calc_lines(c: &QuickCalcSummary) -> String {
+    let mut s = String::new();
+    let _ = writeln!(s, "main_skill: {}", c.main_skill);
+    let _ = writeln!(
+        s,
+        "{}",
+        format_dps_line(
+            c.dps,
+            c.hit_dps,
+            c.minion_dps,
+            c.full_dps.unwrap_or(0.0),
+            c.full_dps.is_some(),
+        )
+    );
+    let _ = writeln!(
+        s,
+        "pools: life={} es={} mana={} spirit={}",
+        fmt_num(c.life),
+        fmt_num(c.es),
+        fmt_num(c.mana),
+        fmt_num(c.spirit)
+    );
+    let _ = writeln!(
+        s,
+        "defence: ehp={} armour={} evasion={}",
+        fmt_num(c.ehp),
+        fmt_num(c.armour),
+        fmt_num(c.evasion)
+    );
+    let _ = writeln!(
+        s,
+        "resists: fire={} cold={} lightning={} chaos={}",
+        fmt_pct(c.fire_res),
+        fmt_pct(c.cold_res),
+        fmt_pct(c.lightning_res),
+        fmt_pct(c.chaos_res)
+    );
+    let _ = writeln!(
+        s,
+        "diagnostics: unsupported_modifiers={} item_errors={}",
+        c.unsupported_modifiers.len(),
+        c.item_errors.len()
+    );
+    s
+}
+
 pub fn render_calc_summary(
     session: &SavedSession,
     calc: &Value,
@@ -328,20 +511,7 @@ pub fn render_calc_summary(
     } else {
         ch.ascendancy_name.as_str()
     };
-    let main_skill = calc
-        .get("main_skill")
-        .and_then(Value::as_object)
-        .and_then(|m| m.get("skill_id").and_then(Value::as_str))
-        .filter(|id| !id.is_empty())
-        .map(|id| {
-            let name = rt.gem_display_name(id);
-            if !name.is_empty() && name != id {
-                format!("{name} ({id})")
-            } else {
-                id.to_string()
-            }
-        })
-        .unwrap_or_else(|| "-".to_string());
+    let main_skill = format_main_skill_label(calc, rt);
 
     let combined_dps = stat_val(calc, "CombinedDPS");
     let total_dps = stat_val(calc, "TotalDPS");
@@ -1135,6 +1305,16 @@ pub fn calc_skills(opts: &CalcSkillsOpts, format: OutputFormat) -> Result<String
                     }
                 }
             }
+            skills_arr.sort_by_key(|s| {
+                (
+                    s.get("group_index")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(u64::MAX),
+                    s.get("active_skill_index")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(u64::MAX),
+                )
+            });
         }
         return format.format_json(&val);
     }
@@ -1174,6 +1354,9 @@ pub fn calc_skills(opts: &CalcSkillsOpts, format: OutputFormat) -> Result<String
             }
         }
     }
+    report
+        .skills
+        .sort_by_key(|s| (s.group_index, s.active_skill_index));
 
     let main_group = base_req.main_socket_group.unwrap_or(0);
     let main_part = session
@@ -1205,7 +1388,7 @@ pub fn calc_skills(opts: &CalcSkillsOpts, format: OutputFormat) -> Result<String
                 (
                     fmt_num(effective_dps),
                     fmt_num(o.total_hit_avg),
-                    fmt_pct(o.crit_chance),
+                    fmt_pct(o.crit_chance * 100.0),
                     fmt_num(o.effective_action_rate),
                     fmt_num(o.mana_cost),
                 )
