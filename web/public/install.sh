@@ -8,10 +8,13 @@ REPO_URL="https://github.com/ackness/pobr"
 TMP_DIR=""
 BIN_TMP=""
 BIN_BACKUP=""
+BIN_BACKUP_TMP=""
 BIN_TARGET=""
+BIN_INSTALLED=0
 DATA_STAGE=""
 DATA_BACKUP_DIR=""
 DATA_TARGET=""
+DATA_INSTALLED=0
 
 say() {
   printf '%s\n' "$*"
@@ -28,19 +31,31 @@ cleanup() {
       rm -rf "$DATA_TARGET" 2>/dev/null || true
     fi
     mv "${DATA_BACKUP_DIR}/prev" "$DATA_TARGET" 2>/dev/null || true
+  elif [ "${DATA_INSTALLED:-0}" -eq 1 ] && [ -n "${DATA_TARGET:-}" ]; then
+    rm -rf "$DATA_TARGET" 2>/dev/null || true
   fi
   if [ -n "${DATA_BACKUP_DIR:-}" ] && [ -d "$DATA_BACKUP_DIR" ]; then
     rm -rf "$DATA_BACKUP_DIR" 2>/dev/null || true
   fi
+  DATA_INSTALLED=0
   DATA_BACKUP_DIR=""
   DATA_TARGET=""
-  if [ -n "${BIN_BACKUP:-}" ] && { [ -e "$BIN_BACKUP" ] || [ -L "$BIN_BACKUP" ]; } && [ -n "${BIN_TARGET:-}" ]; then
-    mv -f "$BIN_BACKUP" "$BIN_TARGET" 2>/dev/null || true
+  if [ "${BIN_INSTALLED:-0}" -eq 1 ] && [ -n "${BIN_TARGET:-}" ]; then
+    if [ -n "${BIN_BACKUP:-}" ] && { [ -e "$BIN_BACKUP" ] || [ -L "$BIN_BACKUP" ]; }; then
+      mv -f "$BIN_BACKUP" "$BIN_TARGET" 2>/dev/null || true
+    else
+      rm -f "$BIN_TARGET" 2>/dev/null || true
+    fi
   fi
   if [ -n "${BIN_BACKUP:-}" ] && { [ -e "$BIN_BACKUP" ] || [ -L "$BIN_BACKUP" ]; }; then
     rm -f "$BIN_BACKUP" 2>/dev/null || true
   fi
+  if [ -n "${BIN_BACKUP_TMP:-}" ] && { [ -e "$BIN_BACKUP_TMP" ] || [ -L "$BIN_BACKUP_TMP" ]; }; then
+    rm -f "$BIN_BACKUP_TMP" 2>/dev/null || true
+  fi
+  BIN_INSTALLED=0
   BIN_BACKUP=""
+  BIN_BACKUP_TMP=""
   BIN_TARGET=""
   if [ -n "${DATA_STAGE:-}" ] && [ -d "$DATA_STAGE" ]; then
     rm -rf "$DATA_STAGE" 2>/dev/null || true
@@ -511,15 +526,21 @@ main() {
   mkdir -p "$BIN_DIR"
   BIN_TARGET="${BIN_DIR}/pobr"
   if [ -e "$BIN_TARGET" ] || [ -L "$BIN_TARGET" ]; then
-    BIN_BACKUP="$(mktemp "${BIN_DIR}/.pobr.bak.XXXXXX")"
-    rm -f "$BIN_BACKUP"
-    cp -P "$BIN_TARGET" "$BIN_BACKUP"
+    BIN_BACKUP_TMP="$(mktemp "${BIN_DIR}/.pobr.bak.XXXXXX")"
+    rm -f "$BIN_BACKUP_TMP"
+    cp -pP "$BIN_TARGET" "$BIN_BACKUP_TMP"
+    BIN_BACKUP="$BIN_BACKUP_TMP"
+    BIN_BACKUP_TMP=""
   fi
   BIN_TMP="$(mktemp "${BIN_DIR}/.pobr.tmp.XXXXXX")"
   cp "$EXTRACTED_BIN" "$BIN_TMP"
   chmod 0755 "$BIN_TMP"
-  mv -f "$BIN_TMP" "$BIN_TARGET"
-  BIN_TMP=""
+  if mv -f "$BIN_TMP" "$BIN_TARGET"; then
+    BIN_TMP=""
+    BIN_INSTALLED=1
+  else
+    die "failed to install pobr binary into $BIN_TARGET"
+  fi
 
   # Atomically swap staged game data into DATA_DIR, keeping backup until verification succeeds.
   if [ "$INSTALL_DATA" -eq 1 ]; then
@@ -530,6 +551,7 @@ main() {
     fi
     if mv "$DATA_STAGE" "$DATA_DIR"; then
       DATA_STAGE=""
+      DATA_INSTALLED=1
     else
       die "failed to install game data into $DATA_DIR"
     fi
@@ -545,11 +567,13 @@ main() {
   fi
 
   # Verification succeeded: commit by discarding backups.
+  DATA_INSTALLED=0
   if [ -n "$DATA_BACKUP_DIR" ]; then
     rm -rf "$DATA_BACKUP_DIR"
     DATA_BACKUP_DIR=""
   fi
   DATA_TARGET=""
+  BIN_INSTALLED=0
   if [ -n "$BIN_BACKUP" ]; then
     rm -f "$BIN_BACKUP"
     BIN_BACKUP=""

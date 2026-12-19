@@ -50,23 +50,51 @@ impl GameData {
     /// into an in-memory [`GameData`] loader and validates its manifest and digests.
     pub fn from_pack_file(path: impl AsRef<Path>) -> Result<Self, LoadError> {
         let path = path.as_ref();
-        let file = fs::File::open(path).map_err(|source| LoadError::Io {
+        let mut file = fs::File::open(path).map_err(|source| LoadError::Io {
             path: path.to_path_buf(),
             source,
         })?;
-        let mut bytes = Vec::new();
-        file.take(MAX_PACK_COMPRESSED_BYTES + 1)
+        let mut prefix = [0u8; 2];
+        let mut prefix_len = 0;
+        while prefix_len < prefix.len() {
+            match file.read(&mut prefix[prefix_len..]) {
+                Ok(0) => break,
+                Ok(n) => prefix_len += n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(source) => {
+                    return Err(LoadError::Io {
+                        path: path.to_path_buf(),
+                        source,
+                    });
+                }
+            }
+        }
+        let is_gzip = (prefix_len == GZIP_MAGIC.len() && prefix == GZIP_MAGIC)
+            || path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"));
+        let max_bytes = if is_gzip {
+            MAX_PACK_COMPRESSED_BYTES
+        } else {
+            MAX_PACK_UNCOMPRESSED_BYTES
+        };
+        let mut bytes = Vec::from(&prefix[..prefix_len]);
+        let remaining_limit = max_bytes.saturating_sub(prefix_len as u64);
+        file.take(remaining_limit + 1)
             .read_to_end(&mut bytes)
             .map_err(|source| LoadError::Io {
                 path: path.to_path_buf(),
                 source,
             })?;
-        if bytes.len() as u64 > MAX_PACK_COMPRESSED_BYTES {
+        if bytes.len() as u64 > max_bytes {
+            let kind = if is_gzip {
+                "compressed"
+            } else {
+                "uncompressed"
+            };
             return Err(LoadError::Integrity {
                 path: path.to_path_buf(),
-                message: format!(
-                    "data pack exceeds maximum compressed size ({MAX_PACK_COMPRESSED_BYTES} bytes)"
-                ),
+                message: format!("data pack exceeds maximum {kind} size ({max_bytes} bytes)"),
             });
         }
         Self::from_pack_bytes(path, &bytes)
@@ -360,8 +388,34 @@ mod tests {
         assert!(loaded.stats().unwrap().is_empty());
         assert_eq!(
             loaded.identity().unwrap(),
-            GameData::from_memory(files).identity().unwrap()
+            GameData::from_memory(files.clone()).identity().unwrap()
         );
+
+        // `from_pack_file` handles both gzipped (.json.gz) and plain uncompressed (.json) packs.
+        let dir = std::env::temp_dir().join(format!("pobr-pack-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let gz_path = dir.join("pobr-data.json.gz");
+        fs::write(&gz_path, &gz).unwrap();
+        let from_gz_file = GameData::from_pack_file(&gz_path).unwrap();
+        assert_eq!(from_gz_file.identity().unwrap(), loaded.identity().unwrap());
+
+        let plain_envelope = DataPackEnvelope {
+            version: "1.0.0.5.3".to_string(),
+            files: files
+                .iter()
+                .map(|(k, v)| (k.clone(), String::from_utf8(v.clone()).unwrap()))
+                .collect(),
+            digests: None,
+        };
+        let json_path = dir.join("pobr-data.json");
+        fs::write(&json_path, serde_json::to_vec(&plain_envelope).unwrap()).unwrap();
+        let from_json_file = GameData::from_pack_file(&json_path).unwrap();
+        assert_eq!(
+            from_json_file.identity().unwrap(),
+            loaded.identity().unwrap()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

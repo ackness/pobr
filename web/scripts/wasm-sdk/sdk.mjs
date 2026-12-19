@@ -9,10 +9,8 @@ const CALC_OPT_FIELDS = ['mode_effective', 'full_dps', 'breakdown_actor', 'inclu
 const DOLL_SLOTS = 'weapon1 weapon2 helmet bodyarmour gloves boots amulet ring1 ring2 belt'.split(' ');
 const SLOT_CAT = { helmet: 'armour.helmet', bodyarmour: 'armour.chest', gloves: 'armour.gloves', boots: 'armour.boots', amulet: 'accessory.amulet', ring1: 'accessory.ring', ring2: 'accessory.ring', ring3: 'accessory.ring', belt: 'accessory.belt' };
 const REQUEST_KEYS = new Set([
-  'pob_code', 'character', 'allocated_nodes', 'attribute_choices', 'variant_overrides',
-  'socket_groups', 'items', 'flasks', 'limbs', 'squire_items', 'jewels', 'equipment_jewels',
-  'tattoo_runes', 'beast_companion', 'weapon_swap', 'config_inputs', 'tree_version',
-  'breakdowns', 'notes', 'base_code', ...PARAM_FIELDS, ...CALC_OPT_FIELDS,
+  ...'pob_code character allocated_nodes attribute_choices variant_overrides socket_groups items flasks limbs squire_items jewels equipment_jewels tattoo_runes beast_companion weapon_swap config_inputs tree_version breakdowns notes base_code'.split(' '),
+  ...PARAM_FIELDS, ...CALC_OPT_FIELDS,
 ]);
 
 const initQueues = new WeakMap();
@@ -31,6 +29,8 @@ const mapFlasks = list => (list ?? []).map(({ slot, text, active }) => ({ slot, 
 const nodeMod = name => import(/* @vite-ignore */ `node:${name}`);
 const assignNonNull = (dst, src, keys) => { for (const k of keys) if (src[k] != null) dst[k] = src[k]; return dst; };
 const assignDef = (dst, src, keys, xform = v => v) => { for (const k of keys) if (src[k] !== undefined) dst[k] = xform(src[k]); return dst; };
+const utf8 = b => new TextDecoder().decode(b);
+const EQUIP_TARGETS = [['items', 'active'], ['alternate_items', 'alternate'], ['third_items', 'third']];
 
 export class PobrApiError extends Error {
   constructor({ code = 'internal', message, slot, raw, exportName, cause }) {
@@ -122,7 +122,7 @@ export async function parseDataPack(input, baseUrl = new URL('./', import.meta.u
     return { version: typeof input.version === 'string' ? input.version : null, files: { ...input.files } };
   }
   const raw = await readBinary(input, baseUrl);
-  const parsed = JSON.parse(new TextDecoder().decode(isGzipBytes(raw) ? await gunzip(raw) : raw));
+  const parsed = JSON.parse(utf8(isGzipBytes(raw) ? await gunzip(raw) : raw));
   if (!isObj(parsed) || !isObj(parsed.files)) throw new Error('Invalid PoBR data pack: expected object with "files" map');
   return { version: typeof parsed.version === 'string' ? parsed.version : null, files: parsed.files };
 }
@@ -148,7 +148,7 @@ export async function verifyDataFilesIntegrity(files, digestFn) {
   let manifest;
   try {
     const raw = files['manifest.json'];
-    manifest = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(toBytes(raw)));
+    manifest = JSON.parse(typeof raw === 'string' ? raw : utf8(toBytes(raw)));
   } catch { return { verified: false, encodedBytes }; }
   if (!isObj(manifest) || typeof manifest.schema_version !== 'number' || manifest.schema_version < 3 || !isObj(manifest.files)) {
     return { verified: false, encodedBytes };
@@ -209,7 +209,7 @@ async function stageData(wasm, options, baseUrl) {
     if (cached && typeof wasm.stageDataBytes === 'function') wasm.stageDataBytes(path, cached);
     else if (typeof content === 'string') wasm.stageDataFile(path, content);
     else if (typeof wasm.stageDataBytes === 'function') wasm.stageDataBytes(path, toBytes(content));
-    else wasm.stageDataFile(path, new TextDecoder().decode(toBytes(content)));
+    else wasm.stageDataFile(path, utf8(toBytes(content)));
   }
   const useVerified = (!verify || verified) && typeof wasm.initStagedDataVerified === 'function';
   try { if (useVerified) wasm.initStagedDataVerified(); else wasm.initStagedData(); }
@@ -228,8 +228,7 @@ function extractParams(rawInputs = {}, overrides = {}) {
   const params = { ...overrides, config_inputs };
   if ((enemy_tier ?? overrides.enemy_tier) !== undefined) params.enemy_tier = enemy_tier ?? overrides.enemy_tier;
   if (overrides.custom_modifier_blocks !== undefined) {
-    if (overrides.extra_modifiers !== undefined) params.extra_modifiers = overrides.extra_modifiers;
-    else delete params.extra_modifiers;
+    if (overrides.extra_modifiers === undefined) delete params.extra_modifiers;
   } else if (legacyMods || overrides.extra_modifiers !== undefined) {
     params.extra_modifiers = legacyMods ? [...legacyMods, ...(overrides.extra_modifiers ?? [])] : overrides.extra_modifiers;
   }
@@ -280,13 +279,7 @@ export function buildJsonToState(decoded, options = {}) {
   };
 }
 
-const STATE_REQ_FIELDS = [
-  ['allocated_nodes', 'allocatedNodes'], ['attribute_choices', 'attributeChoices'],
-  ['variant_overrides', 'variantOverrides'], ['weapon_swap', 'weaponSwap'],
-  ['socket_groups', 'socketGroups'], ['items', 'items'], ['limbs', 'limbs'],
-  ['squire_items', 'squireItems'], ['jewels', 'jewels'], ['equipment_jewels', 'equipmentJewels'],
-  ['tattoo_runes', 'tattooRunes'], ['beast_companion', 'beastCompanion'],
-];
+const STATE_REQ_FIELDS = 'allocated_nodes attribute_choices variant_overrides weapon_swap socket_groups items limbs squire_items jewels equipment_jewels tattoo_runes beast_companion'.split(' ');
 
 const blankState = () => ({
   sourceBackfillComplete: true, treeVersion: null, pobCode: null,
@@ -299,10 +292,11 @@ function overlayRequest(baseState, req = {}) {
   const s = clone(baseState);
   if (req.tree_version !== undefined) s.treeVersion = req.tree_version;
   if (req.character) s.character = { ...s.character, ...req.character };
-  for (const [src, dst] of STATE_REQ_FIELDS) if (req[src] !== undefined) s[dst] = clone(req[src]);
+  for (const src of STATE_REQ_FIELDS) if (req[src] !== undefined) s[src.replace(/_([a-z])/g, (_, c) => c.toUpperCase())] = clone(req[src]);
   if (req.flasks !== undefined) s.flasks = mapFlasks(req.flasks);
   const nextInputs = req.config_inputs !== undefined ? { ...s.params.config_inputs, ...req.config_inputs } : s.params.config_inputs;
   const overrides = assignDef({ ...s.params }, req, PARAM_FIELDS, clone);
+  if (req.custom_modifier_blocks !== undefined && req.extra_modifiers === undefined) delete overrides.extra_modifiers;
   s.params = extractParams(nextInputs, overrides);
   return s;
 }
@@ -364,6 +358,8 @@ const diffRows = (prev, next) => {
   return next.map(({ slot, text }) => (bySlot.get(slot) === text ? { slot } : { slot, text }));
 };
 
+const setOrDel = (dst, key, val) => (val === null ? delete dst[key] : (dst[key] = val));
+
 export function applyPatchToBuildState(prevState, patch, prevCalcOptions = {}, baselineChar = prevState.character) {
   let state = clone(prevState);
   let calcOptions = { ...prevCalcOptions };
@@ -374,7 +370,7 @@ export function applyPatchToBuildState(prevState, patch, prevCalcOptions = {}, b
       break;
     case 'config_input': {
       const inputs = { ...state.params.config_inputs };
-      if (patch.value === null) delete inputs[patch.key]; else inputs[patch.key] = patch.value;
+      setOrDel(inputs, patch.key, patch.value);
       state.params.config_inputs = inputs;
       break;
     }
@@ -386,15 +382,9 @@ export function applyPatchToBuildState(prevState, patch, prevCalcOptions = {}, b
       break;
     }
     case 'equipment':
-      if (patch.items !== undefined) state.items = mergeRows(state.items, patch.items);
-      if (patch.alternate_items !== undefined || patch.third_items !== undefined || patch.active !== undefined
-        || patch.exclusive_nodes !== undefined || patch.third_exclusive_nodes !== undefined) {
-        const swap = ensureSwap(state);
-        if (patch.alternate_items !== undefined) swap.alternate_items = mergeRows(swap.alternate_items, patch.alternate_items);
-        if (patch.third_items !== undefined) swap.third_items = mergeRows(swap.third_items ?? [], patch.third_items);
-        if (patch.active !== undefined) swap.active = patch.active;
-        if (patch.exclusive_nodes !== undefined) swap.exclusive_nodes = clone(patch.exclusive_nodes);
-        if (patch.third_exclusive_nodes !== undefined) swap.third_exclusive_nodes = [...patch.third_exclusive_nodes];
+      for (const [k, t] of EQUIP_TARGETS) if (patch[k] !== undefined) setTargetList(state, t, mergeRows(targetList(state, t), patch[k]));
+      if (patch.active !== undefined || patch.exclusive_nodes !== undefined || patch.third_exclusive_nodes !== undefined) {
+        assignDef(ensureSwap(state), patch, ['active', 'exclusive_nodes', 'third_exclusive_nodes'], clone);
       }
       if (patch.allocated_nodes !== undefined) state.allocatedNodes = [...patch.allocated_nodes];
       if (patch.attribute_choices !== undefined) state.attributeChoices = { ...patch.attribute_choices };
@@ -405,9 +395,7 @@ export function applyPatchToBuildState(prevState, patch, prevCalcOptions = {}, b
       break;
     case 'skills':
       if (patch.socket_groups !== undefined) state.socketGroups = clone(patch.socket_groups);
-      if (Object.hasOwn(patch, 'main_socket_group')) {
-        if (patch.main_socket_group === null) delete state.params.main_socket_group; else state.params.main_socket_group = patch.main_socket_group;
-      }
+      if (has(patch, 'main_socket_group')) setOrDel(state.params, 'main_socket_group', patch.main_socket_group);
       if (patch.full_dps !== undefined) calcOptions.full_dps = patch.full_dps;
       break;
     case 'character':
@@ -418,12 +406,8 @@ export function applyPatchToBuildState(prevState, patch, prevCalcOptions = {}, b
       else { state.params.custom_modifier_blocks = clone(patch.blocks); delete state.params.extra_modifiers; }
       break;
     case 'calc_options':
-      if (has(patch, 'mode_effective')) {
-        if (patch.mode_effective === null) delete calcOptions.mode_effective; else calcOptions.mode_effective = patch.mode_effective;
-      }
-      if (has(patch, 'enemy_tier')) {
-        if (patch.enemy_tier === null) delete state.params.enemy_tier; else state.params.enemy_tier = patch.enemy_tier;
-      }
+      if (has(patch, 'mode_effective')) setOrDel(calcOptions, 'mode_effective', patch.mode_effective);
+      if (has(patch, 'enemy_tier')) setOrDel(state.params, 'enemy_tier', patch.enemy_tier);
       break;
     case 'flask_active': {
       const bySlot = new Map(state.flasks.map(f => [f.slot, f]));
@@ -458,7 +442,7 @@ function normalizeState(raw) {
 }
 
 const encodeNames = reqs => JSON.stringify(reqs.map(r => (
-  r?.kind === 'itemClass' && Object.hasOwn(r, 'id') && r.id === undefined ? { ...r, id: null } : r
+  r?.kind === 'itemClass' && has(r, 'id') && r.id === undefined ? { ...r, id: null } : r
 )));
 
 export class PobrBuild {
@@ -530,10 +514,10 @@ export class PobrBuild {
   }
 
   setConfig(key, value) {
-    if (key === 'enemyIsBoss' && typeof value === 'string' && ENEMY_TIERS.has(value.toLowerCase())) {
-      return this.#patchCalcOpts({ op: 'calc_options', enemy_tier: value.toLowerCase() });
+    if (key === 'enemyIsBoss' && (value == null || (typeof value === 'string' && ENEMY_TIERS.has(value.toLowerCase())))) {
+      return this.#patchCalcOpts({ op: 'calc_options', enemy_tier: value?.toLowerCase() ?? null });
     }
-    return this.patch({ op: 'config_input', key, value: value === undefined ? null : value });
+    return this.patch({ op: 'config_input', key, value: value ?? null });
   }
 
   equipItem(slot, itemTextOrDraft, options = {}) {
@@ -563,12 +547,8 @@ export class PobrBuild {
     if (Array.isArray(equipment)) return this.patch({ op: 'equipment', items: diffRows(this.#state.items, equipment) });
     if (!isObj(equipment)) throw badReq('Expected equipment array or equipment patch object');
     const patch = { op: 'equipment' };
-    if (equipment.items !== undefined) patch.items = diffRows(this.#state.items, equipment.items);
-    if (equipment.alternate_items !== undefined) patch.alternate_items = diffRows(this.#state.weaponSwap?.alternate_items ?? [], equipment.alternate_items);
-    if (equipment.third_items !== undefined) patch.third_items = diffRows(this.#state.weaponSwap?.third_items ?? [], equipment.third_items);
-    for (const k of ['active', 'exclusive_nodes', 'third_exclusive_nodes', 'allocated_nodes', 'attribute_choices']) {
-      if (equipment[k] !== undefined) patch[k] = equipment[k];
-    }
+    for (const [k, t] of EQUIP_TARGETS) if (equipment[k] !== undefined) patch[k] = diffRows(targetList(this.#state, t), equipment[k]);
+    assignDef(patch, equipment, ['active', 'exclusive_nodes', 'third_exclusive_nodes', 'allocated_nodes', 'attribute_choices']);
     return this.patch(patch);
   }
 
@@ -662,8 +642,15 @@ export class PobrBuild {
     const eq = (sq ? this.#state.squireItems : this.#state.items)?.find(i => i.slot === slot)?.text;
     const bases = eq && this.#engine.tradeCatalog()?.bases;
     if (Array.isArray(bases)) {
-      const lines = new Set(eq.split(/\r?\n/).map(l => l.trim()));
-      const hit = bases.find(b => (b.category.startsWith('weapon.') || (base === 'weapon2' && /^armour\.(?:shield|focus|quiver)$/.test(b.category))) && lines.has(b.name));
+      const rows = eq.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const pool = bases.filter(b => b.category.startsWith('weapon.') || (base === 'weapon2' && /^armour\.(?:shield|focus|quiver)$/.test(b.category)));
+      const ri = rows.findIndex(l => /^Rarity:/i.test(l));
+      const hdr = ri < 0 || /NORMAL|MAGIC/i.test(rows[ri]) ? (rows[ri + 1] ?? '') : '';
+      let hit = pool.find(b => rows.includes(b.name));
+      if (!hit && hdr) for (const b of pool) {
+        const i = hdr.indexOf(b.name), e = i + b.name.length;
+        if (i >= 0 && (!i || hdr[i - 1] === ' ') && (e === hdr.length || hdr.startsWith(' of ', e)) && (!hit || b.name.length > hit.name.length)) hit = b;
+      }
       if (hit) return hit.category;
     }
     return base === 'weapon2' ? 'armour.shield' : 'weapon';
@@ -902,18 +889,12 @@ for (const [m, w] of [
 for (const name of ['dataInfo', 'availableLocales']) {
   PobrEngine.prototype[name] = { [name]() { return this.callRawJson(name); } }[name];
 }
-for (const name of [
-  'breakdownDescriptors', 'uniqueCatalog', 'itemCraftingCatalog', 'displayCatalog', 'gemCatalog',
-  'minionCatalog', 'tradeCatalog', 'jewelBases', 'passiveTreeMeta', 'configOptions', 'enemyPresets',
-  'classNames', 'gemDescriptions',
-]) PobrEngine.prototype[name] = { [name]() { return this.callRawJson(`${name}Json`); } }[name];
-for (const name of [
-  'decodeBuild', 'importPartyMember', 'classifyItemLines', 'itemAugmentInfo', 'normalizeItemDraft',
-  'decodeBuildLoadout', 'manageLoadout', 'encodeBuildFile', 'importTradeItems', 'calculate',
-  'calculateBuild', 'startBuildSession', 'skillMetrics', 'attribution', 'lineUsage', 'nodePower',
-  'optimizeVariants', 'plan', 'reforgeRunes', 'uniqueItemDraft', 'previewTreeEdit',
-  'reconcileJewelAllocation', 'checkTreeConnectivity',
-]) PobrEngine.prototype[name] = { [name](arg) { return this.callRawJson(`${name}Json`, arg); } }[name];
+for (const name of 'breakdownDescriptors uniqueCatalog itemCraftingCatalog displayCatalog gemCatalog minionCatalog tradeCatalog jewelBases passiveTreeMeta configOptions enemyPresets classNames gemDescriptions'.split(' ')) {
+  PobrEngine.prototype[name] = { [name]() { return this.callRawJson(`${name}Json`); } }[name];
+}
+for (const name of 'decodeBuild importPartyMember classifyItemLines itemAugmentInfo normalizeItemDraft decodeBuildLoadout manageLoadout encodeBuildFile importTradeItems calculate calculateBuild startBuildSession skillMetrics attribution lineUsage nodePower optimizeVariants plan reforgeRunes uniqueItemDraft previewTreeEdit reconcileJewelAllocation checkTreeConnectivity'.split(' ')) {
+  PobrEngine.prototype[name] = { [name](arg) { return this.callRawJson(`${name}Json`, arg); } }[name];
+}
 for (const name of 'optimizeSupports compareSupports planPassives planJewelPassives planEquipment fitEquipment tradeWeights optimizeTradeAffixes scoreTradeItems tradePriority planGemUpgrades buildTradeUrl craftBaseText editItemLines resolveConfig'.split(' ')) {
   const kind = name.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);
   PobrEngine.prototype[name] = { [name](p = {}) { return this.plan({ ...p, kind }); } }[name];

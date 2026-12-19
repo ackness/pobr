@@ -431,7 +431,7 @@ pub fn config_set(
             "check" => {
                 parse_config_value(&opts.value, opts.value_type.as_deref().or(Some("bool")))?
             }
-            "count" | "countAllowZero" | "integer" | "float" | "number" => {
+            "count" | "count_allow_zero" | "countAllowZero" | "integer" | "float" | "number" => {
                 parse_config_value(&opts.value, opts.value_type.as_deref().or(Some("number")))?
             }
             "list" if !spec.list_options.is_empty() => {
@@ -443,10 +443,23 @@ pub fn config_set(
                             .value
                             .as_str()
                             .is_some_and(|s| s.eq_ignore_ascii_case(raw_trimmed))
+                        || opt.number.is_some_and(|n| {
+                            candidate.as_f64().is_some_and(|c| (n - c).abs() < 1e-9)
+                        })
                         || (!opt.label.is_empty() && opt.label.eq_ignore_ascii_case(raw_trimmed))
                 });
                 match matched {
-                    Some(opt) => opt.value.clone(),
+                    Some(opt) => match opt.number.filter(|n| n.is_finite()) {
+                        Some(num)
+                            if num.fract() == 0.0
+                                && num >= i64::MIN as f64
+                                && num <= i64::MAX as f64 =>
+                        {
+                            json!(num as i64)
+                        }
+                        Some(num) => json!(num),
+                        None => opt.value.clone(),
+                    },
                     None => {
                         let allowed: Vec<String> = spec
                             .list_options

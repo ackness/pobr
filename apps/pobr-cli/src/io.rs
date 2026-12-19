@@ -12,9 +12,9 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Maximum UTF-8 input accepted from stdin (64 MiB).
 pub const MAX_CLI_INPUT_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Acquires an exclusive advisory lock scoped to `path` in a shared temp directory so
-/// concurrent read-modify-write commands serialize without polluting target directories.
-pub fn acquire_file_lock(path: &Path) -> Option<File> {
+/// Returns a deterministic key for the canonicalized target path so lock acquisition
+/// treats equivalent relative, absolute, and symlink paths identically.
+pub fn file_lock_key(path: &Path) -> u64 {
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| {
         let abs = if path.is_absolute() {
             path.to_path_buf()
@@ -36,8 +36,52 @@ pub fn acquire_file_lock(path: &Path) -> Option<File> {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }
-    let lock_dir = std::env::temp_dir().join("pobr-cli-locks");
-    fs::create_dir_all(&lock_dir).ok()?;
+    hash
+}
+
+fn lock_dir_path() -> PathBuf {
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        && !runtime_dir.is_empty()
+    {
+        let dir = PathBuf::from(runtime_dir);
+        if dir.is_dir() {
+            return dir.join("pobr-cli-locks");
+        }
+    }
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_default();
+    let sanitized: String = user
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    let suffix = if sanitized.is_empty() {
+        "default"
+    } else {
+        sanitized.as_str()
+    };
+    std::env::temp_dir().join(format!("pobr-cli-locks-{suffix}"))
+}
+
+fn create_lock_dir(lock_dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(lock_dir)
+}
+
+/// Acquires an exclusive advisory lock scoped to `path` in a per-user runtime/temp directory so
+/// concurrent read-modify-write commands serialize without polluting target directories.
+pub fn acquire_file_lock(path: &Path) -> Option<(u64, File)> {
+    let hash = file_lock_key(path);
+    let lock_dir = lock_dir_path();
+    create_lock_dir(&lock_dir).ok()?;
     let lock_path = lock_dir.join(format!("{hash:016x}.lock"));
     let file = OpenOptions::new()
         .read(true)
@@ -47,7 +91,7 @@ pub fn acquire_file_lock(path: &Path) -> Option<File> {
         .open(lock_path)
         .ok()?;
     file.lock().ok()?;
-    Some(file)
+    Some((hash, file))
 }
 
 /// Atomically writes `bytes` to `path` via a sibling temp file and rename.
@@ -145,6 +189,29 @@ mod tests {
             .filter_map(|e| e.ok())
             .collect();
         assert_eq!(leftovers.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_lock_key_matches_equivalent_path_spellings() {
+        let dir = std::env::temp_dir().join(format!("pobr-cli-lockkey-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let sub = dir.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let file = dir.join("hero.pobr.json");
+        fs::write(&file, "{}\n").unwrap();
+
+        let non_canonical = sub.join("../hero.pobr.json");
+        let canonical = fs::canonicalize(&file).unwrap();
+        assert_eq!(file_lock_key(&non_canonical), file_lock_key(&canonical));
+
+        #[cfg(unix)]
+        {
+            let link = dir.join("alias.pobr.json");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert_eq!(file_lock_key(&link), file_lock_key(&canonical));
+        }
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

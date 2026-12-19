@@ -329,12 +329,30 @@ test('rolls back previous binary and data when post-install data verify fails, a
   assert.notEqual(failed.status, 0);
   assert.match(failed.stderr, /data verify failed/);
   assert.equal(readFileSync(join(binDir, 'pobr'), 'utf8'), '#!/bin/sh\necho old-binary\n');
+  assert.notEqual(statSync(join(binDir, 'pobr')).mode & 0o111, 0, 'restored binary preserves executable mode');
   assert.equal(readFileSync(join(dataDir, 'CURRENT'), 'utf8'), '0.9.9\n');
   assert.equal(
     readdirSync(dirname(dataDir)).some(name => name.startsWith('.pobr-data.')),
     false,
     'rollback cleanup removes temporary staging/backup dirs',
   );
+
+  // Fresh install rollback: failed smoke-check leaves neither unverified binary nor data behind.
+  const freshBinDir = join(fx.root, 'fresh-rollback-bin');
+  const freshDataDir = join(fx.root, 'fresh-rollback-data');
+  const freshFailed = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', freshBinDir, '--data-dir', freshDataDir,
+  ]);
+  assert.notEqual(freshFailed.status, 0);
+  assert.equal(existsSync(join(freshBinDir, 'pobr')), false, 'fresh rollback removes unverified binary');
+  assert.equal(existsSync(freshDataDir), false, 'fresh rollback removes unverified data dir');
+
+  const freshNoDataBinDir = join(fx.root, 'fresh-nodata-bin');
+  const freshNoDataFailed = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', freshNoDataBinDir, '--no-data',
+  ]);
+  assert.notEqual(freshNoDataFailed.status, 0);
+  assert.equal(existsSync(join(freshNoDataBinDir, 'pobr')), false, 'fresh --no-data rollback removes unverified binary');
 
   // Archive containing a symlink entry is rejected before extraction.
   const symStage = join(fx.root, 'sym-stage');

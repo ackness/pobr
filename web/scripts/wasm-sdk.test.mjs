@@ -620,6 +620,9 @@ test('PobrEngine and PobrBuild expose typed convenience methods for all 17 plann
   extraBuild.setConfig('enemyIsBoss', 'Pinnacle');
   assert.equal(extraBuild.state.params.enemy_tier, 'pinnacle');
   assert.equal(extraBuild.state.params.config_inputs.enemyIsBoss, undefined);
+  extraBuild.setConfig('enemyIsBoss', null);
+  assert.equal(extraBuild.state.params.enemy_tier, undefined);
+  assert.equal(extraBuild.state.params.config_inputs.enemyIsBoss, undefined);
   extraBuild.setCalcOptions({ enemy_tier: 'boss' });
   assert.equal(extraBuild.state.params.enemy_tier, 'boss');
   assert.equal(extraBuild.state.params.config_inputs.enemyIsBoss, undefined);
@@ -631,6 +634,11 @@ test('PobrEngine and PobrBuild expose typed convenience methods for all 17 plann
   assert.equal(resetPatch[0], 'applyBuildPatchJson');
   assert.equal(resetPatch[2].level, 90);
   assert.equal(extraBuild.state.character.level, 90);
+  // Overriding a pob_code that has legacy customMods with custom_modifier_blocks: [] clears extra_modifiers.
+  const clearedImported = engine.openBuild({ pob_code: 'CODE', custom_modifier_blocks: [] });
+  assert.deepEqual(clearedImported.toRequest().custom_modifier_blocks, []);
+  assert.equal(clearedImported.toRequest().extra_modifiers, undefined);
+  clearedImported.dispose();
   // Explicit extra_modifiers alongside custom_modifier_blocks is preserved.
   const combined = engine.openBuild({
     character: { class_name: 'Warrior', level: 90 },
@@ -638,7 +646,8 @@ test('PobrEngine and PobrBuild expose typed convenience methods for all 17 plann
     extra_modifiers: ['+50 to maximum Life'],
   });
   assert.deepEqual(combined.toRequest().extra_modifiers, ['+50 to maximum Life']);
-  // #slotCategory avoids substring collisions (Ring Flail / Emerald Song) and handles Charm / Squire slots.
+  // #slotCategory avoids substring collisions (Ring Flail / Emerald Song), supports Magic/Superior
+  // weapons & offhands, and handles Charm / Squire slots.
   wasm.tradeCatalogJson = () => JSON.stringify({
     bases: [
       { name: 'Emerald', category: 'jewel' },
@@ -646,6 +655,8 @@ test('PobrEngine and PobrBuild expose typed convenience methods for all 17 plann
       { name: 'Ring Flail', category: 'weapon.flail' },
       { name: 'Ringed Buckler', category: 'armour.shield' },
       { name: 'Gemini Bow', category: 'weapon.bow' },
+      { name: 'Volant Quiver', category: 'armour.quiver' },
+      { name: 'Tasalian Focus', category: 'armour.focus' },
     ],
   });
   const catBuild = engine.openBuild({
@@ -660,6 +671,15 @@ test('PobrEngine and PobrBuild expose typed convenience methods for all 17 plann
   assert.equal(wasm.calls.at(-1)[1].options.category, 'weapon.bow');
   catBuild.buildTradeUrl('weapon2');
   assert.equal(wasm.calls.at(-1)[1].options.category, 'armour.shield');
+  catBuild.equipItem('weapon1', 'Rarity: MAGIC\nHeavy Gemini Bow of Speed');
+  catBuild.equipItem('weapon2', 'Rarity: MAGIC\nVicious Volant Quiver of Skill');
+  catBuild.buildTradeUrl('weapon1');
+  assert.equal(wasm.calls.at(-1)[1].options.category, 'weapon.bow');
+  catBuild.buildTradeUrl('weapon2');
+  assert.equal(wasm.calls.at(-1)[1].options.category, 'armour.quiver');
+  catBuild.equipItem('weapon2', 'Rarity: NORMAL\nSuperior Tasalian Focus');
+  catBuild.buildTradeUrl('weapon2');
+  assert.equal(wasm.calls.at(-1)[1].options.category, 'armour.focus');
   catBuild.buildTradeUrl('Charm 1');
   assert.equal(wasm.calls.at(-1)[1].options.category, 'flask.charm');
   catBuild.buildTradeUrl('Flask 1');

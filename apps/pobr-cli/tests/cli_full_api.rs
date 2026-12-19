@@ -1155,7 +1155,8 @@ fn cli_v019_audit_regressions_breakdown_item_tree_config_catalog_and_pobr_build(
         "must pick regular gem over UniqueWitheringPresencePlayer"
     );
 
-    // #25b: `config set` rejects invalid enemyIsBoss and unknown keys.
+    // #25b: `config set` rejects invalid enemyIsBoss, unknown keys, and non-numeric `count_allow_zero`,
+    // while storing numeric `list` options (e.g. EHPUnluckyWorstOf) as JSON numbers.
     assert_eq!(
         run_pobr(&["-b", b, "config", "set", "enemyIsBoss", "not_a_tier"])
             .status
@@ -1167,6 +1168,121 @@ fn cli_v019_audit_regressions_breakdown_item_tree_config_catalog_and_pobr_build(
             .status
             .code(),
         Some(2)
+    );
+    assert_eq!(
+        run_pobr(&["-b", b, "config", "set", "enemyPhysicalDamage", "bogus"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_ok(
+        &run_pobr(&["-b", b, "config", "set", "EHPUnluckyWorstOf", "Unlucky"]),
+        "config set numeric list option by label",
+    );
+    let ehp_doc: Value = serde_json::from_str(&fs::read_to_string(&build_path).unwrap()).unwrap();
+    assert_eq!(
+        ehp_doc["state"]["params"]["config_inputs"]["EHPUnluckyWorstOf"],
+        json!(2),
+        "numeric list option must be stored as JSON number, not string"
+    );
+
+    // Pre-push lock regression: `-b` and `-o` referring to the same file via different path spellings
+    // must not self-deadlock.
+    let sub_dir = dir.join("nested");
+    fs::create_dir_all(&sub_dir).unwrap();
+    let alt_path = sub_dir.join("../hero.pobr.json");
+    let canon_path = fs::canonicalize(&build_path).unwrap();
+    assert_ok(
+        &run_pobr(&[
+            "-b",
+            alt_path.to_str().unwrap(),
+            "build",
+            "notes",
+            "--set",
+            "Same File Lock OK",
+            "-o",
+            canon_path.to_str().unwrap(),
+        ]),
+        "same-file different-path write must not deadlock",
+    );
+    let after_same: Value =
+        serde_json::from_str(&fs::read_to_string(&build_path).unwrap()).unwrap();
+    assert_eq!(after_same["notes"], "Same File Lock OK");
+
+    // Pre-push `calc skills --skill` regression: evaluating multi-weapon-set builds with `--skill 4`
+    // (Set 1 Ice Shot) or `--skill <set2>` (Set 2 Ice Shot) must evaluate each skill on its own set.
+    let ws_path = import_ice_shot(&dir, "ws_skills.pobr.json");
+    let mut ws_doc: Value = serde_json::from_str(&fs::read_to_string(&ws_path).unwrap()).unwrap();
+    let set1_idx = 4usize; // IceShotPlayer on Set 1
+    let mut set2_group = ws_doc["state"]["socketGroups"][set1_idx].clone();
+    set2_group["weapon_set"] = json!(2);
+    set2_group["weapon_set_mask"] = json!([false, true, false]);
+    ws_doc["state"]["socketGroups"]
+        .as_array_mut()
+        .unwrap()
+        .push(set2_group);
+    ws_doc["state"]["weaponSwap"] = json!({
+        "active": 1,
+        "alternate_items": [
+            {
+                "slot": "weapon1",
+                "text": "Rarity: NORMAL\nCrude Bow\n--------\nPhysical Damage: 5-8\nAttacks per Second: 1.20"
+            }
+        ],
+        "exclusive_nodes": [[], []]
+    });
+    fs::write(&ws_path, serde_json::to_string_pretty(&ws_doc).unwrap()).unwrap();
+    let set2_idx = ws_doc["state"]["socketGroups"].as_array().unwrap().len() - 1;
+    let ws_b = ws_path.to_str().unwrap();
+    let skills_base = parse_json_stdout(
+        &run_pobr(&["calc", "skills", ws_b, "--json"]),
+        "calc skills baseline",
+    );
+    let skills_with_set1 = parse_json_stdout(
+        &run_pobr(&[
+            "calc",
+            "skills",
+            ws_b,
+            "--skill",
+            &set1_idx.to_string(),
+            "--json",
+        ]),
+        "calc skills --skill set1",
+    );
+    let skills_with_set2 = parse_json_stdout(
+        &run_pobr(&[
+            "calc",
+            "skills",
+            ws_b,
+            "--skill",
+            &set2_idx.to_string(),
+            "--json",
+        ]),
+        "calc skills --skill set2",
+    );
+    let find_dps = |v: &Value, idx: usize| -> f64 {
+        v["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["group_index"].as_u64() == Some(idx as u64))
+            .unwrap()["metrics"]["combined_dps"]
+            .as_f64()
+            .unwrap()
+    };
+    let set1_dps_base = find_dps(&skills_base, set1_idx);
+    let set2_dps_base = find_dps(&skills_base, set2_idx);
+    assert!(
+        (set1_dps_base - set2_dps_base).abs() > 100.0,
+        "Set 1 ({set1_dps_base}) and Set 2 ({set2_dps_base}) weapons should yield distinct DPS"
+    );
+    assert!(
+        (find_dps(&skills_with_set1, set2_idx) - set2_dps_base).abs() < 1e-3,
+        "`--skill set1` must not switch Set 2 skill back to Set 1"
+    );
+    assert!(
+        (find_dps(&skills_with_set2, set1_idx) - set1_dps_base).abs() < 1e-3,
+        "`--skill set2` must still evaluate Set 1 skill on Set 1"
     );
 
     // #25d: `catalog classes` / `enemies` / `gem-descriptions` honor `--search` and `--limit` in JSON.

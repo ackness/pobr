@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use crate::Locale;
 use crate::error::CliFailure;
-use crate::io::{acquire_file_lock, atomic_write, read_stdin};
+use crate::io::{acquire_file_lock, atomic_write, file_lock_key, read_stdin};
 use crate::output::{OutputFormat, render_kv_csv, render_kv_text};
 use crate::session::{LocalBuildFile, SavedSession, WorkspaceFile};
 
@@ -301,6 +301,7 @@ pub fn is_pobr_document_json(val: &Value) -> bool {
 pub struct BuildDoc {
     pub source_path: Option<PathBuf>,
     kind: BuildDocKind,
+    lock_key: Option<u64>,
     _lock: Option<fs::File>,
 }
 
@@ -313,10 +314,13 @@ enum BuildDocKind {
 impl BuildDoc {
     /// Opens an editable `.pobr.json`, `pobr-build`, or `BuildWorkspace` JSON target.
     pub fn open_editable(target: &str) -> Result<Self, CliFailure> {
-        let lock = if target != "-" && Path::new(target).is_file() {
-            acquire_file_lock(Path::new(target))
+        let (lock_key, lock) = if target != "-" && Path::new(target).is_file() {
+            match acquire_file_lock(Path::new(target)) {
+                Some((key, file)) => (Some(key), Some(file)),
+                None => (None, None),
+            }
         } else {
-            None
+            (None, None)
         };
         let (raw, source_path) = read_source_input(target)?;
         let val: Value = serde_json::from_str(&raw)
@@ -338,6 +342,7 @@ impl BuildDoc {
         Ok(Self {
             source_path,
             kind,
+            lock_key,
             _lock: lock,
         })
     }
@@ -430,7 +435,7 @@ impl BuildDoc {
         if let Some(path) = &dest
             && !dry_run
         {
-            let _out_lock = if self.source_path.as_deref() != Some(path.as_path()) {
+            let _out_lock = if self.lock_key != Some(file_lock_key(path)) {
                 acquire_file_lock(path)
             } else {
                 None

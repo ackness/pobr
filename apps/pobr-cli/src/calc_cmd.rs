@@ -1059,9 +1059,15 @@ pub fn calc_skills(opts: &CalcSkillsOpts, format: OutputFormat) -> Result<String
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
     let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
 
-    // Collect every weapon set needed to evaluate enabled socket groups (e.g. Set 2/3 skills).
-    let active_set = session.active_weapon_set();
-    let mut needed_sets = vec![active_set];
+    // Collect every weapon set needed to evaluate enabled socket groups (e.g. Set 2/3 skills),
+    // starting from the weapon set used by the base request (accounting for `--skill` overrides).
+    let base_set = if let Some(skill_sel) = &opts.overrides.skill {
+        let group_idx = resolve_socket_group_selector(&session, skill_sel, &rt)?;
+        session.resolve_skill_weapon_set(group_idx)
+    } else {
+        session.active_weapon_set()
+    };
+    let mut needed_sets = vec![base_set];
     for (idx, group) in session.state.socket_groups.iter().enumerate() {
         if group.enabled {
             let target = session.resolve_skill_weapon_set(idx);
@@ -1070,6 +1076,9 @@ pub fn calc_skills(opts: &CalcSkillsOpts, format: OutputFormat) -> Result<String
             }
         }
     }
+    let mut alt_overrides = opts.overrides.clone();
+    alt_overrides.skill = None;
+    alt_overrides.part = None;
 
     if format.is_json() {
         let base_req = session_to_calc_request(&session, &opts.overrides, &rt)?;
@@ -1085,7 +1094,7 @@ pub fn calc_skills(opts: &CalcSkillsOpts, format: OutputFormat) -> Result<String
             for &ws in &needed_sets[1..] {
                 let mut alt_session = session.clone();
                 alt_session.switch_weapon_set(ws);
-                let alt_req = session_to_calc_request(&alt_session, &opts.overrides, &rt)?;
+                let alt_req = session_to_calc_request(&alt_session, &alt_overrides, &rt)?;
                 let alt_raw = calculate::skill_metrics_json(
                     &alt_req.to_string(),
                     || Ok(Rc::clone(&rt.data)),
@@ -1131,7 +1140,7 @@ pub fn calc_skills(opts: &CalcSkillsOpts, format: OutputFormat) -> Result<String
     for &ws in &needed_sets[1..] {
         let mut alt_session = session.clone();
         alt_session.switch_weapon_set(ws);
-        let alt_req_val = session_to_calc_request(&alt_session, &opts.overrides, &rt)?;
+        let alt_req_val = session_to_calc_request(&alt_session, &alt_overrides, &rt)?;
         let alt_req: CalculateBuildRequest = serde_json::from_str(&alt_req_val.to_string())
             .map_err(|e| CliFailure::bad_request(format!("invalid calc request: {e}")))?;
         let alt_build = rt.build_from_request(&alt_req)?;
