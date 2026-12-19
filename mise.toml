@@ -85,6 +85,10 @@ run = "python3 -m pipeline.runtime.data_snapshot verify-bundle"
 description = "Temporarily import pinned RePoE/language packages for builds and real-data tests"
 run = "python3 -m pipeline.runtime.build_data --install data"
 
+[tasks."art:prepare"]
+description = "Download and verify the pinned RePoE visual art archive for Web builds"
+run = "node web/scripts/prepare-art.mjs"
+
 [tasks."data:check"]
 description = "Offline check: tracked-data ownership and a clean worktree; no network or import"
 run = "bash devs/scripts/check-data.sh"

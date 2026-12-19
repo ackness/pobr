@@ -195,5 +195,13 @@ export function syncRelease({ packRoot, destRoot, expectedId, dataRoot }, rename
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { version, files } = syncData();
-  console.log(`synced ${files.length} runtime files for ${version}`);
+  const artManifestPath = join(webRoot, 'public', 'data', 'art', 'manifest.json');
+  let artNote = '';
+  if (statSync(artManifestPath, { throwIfNoEntry: false })?.isFile()) {
+    const art = JSON.parse(readFileSync(artManifestPath, 'utf8'));
+    const sheets = Object.values(art.sheets ?? {});
+    const totalBytes = sheets.reduce((sum, s) => sum + (s.bytes ?? 0), 0);
+    artNote = ` + ${sheets.length} art sheets (${(totalBytes / 1048576).toFixed(2)} MiB)`;
+  }
+  console.log(`synced ${files.length} runtime files${artNote} for ${version}`);
 }
