@@ -14,14 +14,24 @@ pub mod passive;
 pub mod support;
 pub mod trade;
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use pobr_data::catalog::{BaseItemDef, PassiveNodeDef};
-use pobr_gamedata::GameData;
+use pobr_gamedata::{GameData, LoadError};
 
 use crate::BuildData;
 use crate::api::ApiError;
-use crate::api::catalog::gem_catalog_entries;
+
+pub(crate) fn union_preserving_order(a: &[u32], b: &[u32]) -> Vec<u32> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    for &id in a.iter().chain(b) {
+        if seen.insert(id) {
+            out.push(id);
+        }
+    }
+    out
+}
 
 /// Deterministic sorted list of passive tree nodes from [`BuildData`].
 pub fn sorted_passive_nodes(data: &BuildData) -> Vec<PassiveNodeDef> {
@@ -53,38 +63,14 @@ pub fn jewel_trade_bases(data: &BuildData) -> Vec<trade::TradeBase> {
 }
 
 fn trade_category_for_base(base: &BaseItemDef) -> Option<(&'static str, &'static str)> {
+    if let Some(category) = item_text::equipment_category(base.item_class.as_str()) {
+        return Some((category, "equipment"));
+    }
     let cat = match base.item_class.as_str() {
-        "Helmet" => ("armour.helmet", "equipment"),
-        "Body Armour" => ("armour.chest", "equipment"),
-        "Gloves" => ("armour.gloves", "equipment"),
-        "Boots" => ("armour.boots", "equipment"),
-        "Shield" | "Buckler" => ("armour.shield", "equipment"),
-        "Focus" => ("armour.focus", "equipment"),
-        "Quiver" => ("armour.quiver", "equipment"),
-        "Amulet" => ("accessory.amulet", "equipment"),
-        "Ring" => ("accessory.ring", "equipment"),
-        "Belt" => ("accessory.belt", "equipment"),
-        "Bow" => ("weapon.bow", "equipment"),
-        "Crossbow" => ("weapon.crossbow", "equipment"),
-        "Flail" => ("weapon.flail", "equipment"),
-        "One Hand Mace" => ("weapon.onemace", "equipment"),
-        "Two Hand Mace" => ("weapon.twomace", "equipment"),
-        "Sceptre" => ("weapon.sceptre", "equipment"),
-        "Spear" => ("weapon.spear", "equipment"),
-        "Staff" => ("weapon.staff", "equipment"),
-        "Talisman" => ("weapon.talisman", "equipment"),
-        "Wand" => ("weapon.wand", "equipment"),
-        "Quarterstaff" | "Warstaff" => ("weapon.warstaff", "equipment"),
-        "One Hand Sword" => ("weapon.onesword", "equipment"),
-        "Two Hand Sword" => ("weapon.twosword", "equipment"),
-        "One Hand Axe" => ("weapon.oneaxe", "equipment"),
-        "Two Hand Axe" => ("weapon.twoaxe", "equipment"),
-        "Claw" => ("weapon.claw", "equipment"),
-        "Dagger" => ("weapon.dagger", "equipment"),
         "Jewel" => ("jewel", "jewel"),
-        "Life Flask" => ("flask.life", "flask"),
-        "Mana Flask" => ("flask.mana", "flask"),
-        "Charm" => ("flask.charm", "charm"),
+        "LifeFlask" | "Life Flask" => ("flask.life", "flask"),
+        "ManaFlask" | "Mana Flask" => ("flask.mana", "flask"),
+        "UtilityFlask" | "Charm" => ("flask.charm", "charm"),
         _ => return None,
     };
     Some(cat)
@@ -113,42 +99,18 @@ pub fn synthesize_trade_catalog(data: &BuildData) -> trade::TradeCatalog {
         .collect();
     bases.sort_by(|a, b| a.name.cmp(&b.name));
 
-    let empty = BTreeMap::new();
-    let gems: Vec<support::TradeGem> = gem_catalog_entries(data, &empty, &empty)
-        .into_iter()
-        .map(|entry| {
-            let effect = data.granted_effects.get(&entry.skill_id);
-            support::TradeGem {
-                skill_id: entry.skill_id.clone(),
-                name: entry.name.clone(),
-                family: entry.name.clone(),
-                is_support: entry.is_support,
-                max_level: if entry.is_support { 1 } else { 20 },
-                level_requirements: entry.support_level_requirement.map(|lvl| vec![lvl]),
-                description: None,
-                is_lineage: Some(entry.is_lineage),
-                skill_types: effect.map(|e| e.skill_types.clone()),
-                require_skill_types: effect.map(|e| e.require_skill_types.clone()),
-                exclude_skill_types: effect.map(|e| e.exclude_skill_types.clone()),
-                add_skill_types: effect.map(|e| e.add_skill_types.clone()),
-                support_gems_only: effect.map(|e| e.support_gems_only),
-                cannot_be_supported: effect.map(|e| e.cannot_be_supported),
-                compatibility_known: Some(effect.is_some()),
-                families: None,
-            }
-        })
-        .collect();
-
     trade::TradeCatalog {
         bases,
         mods: Vec::new(),
         search_mods: None,
-        gems: Some(gems),
+        // Leave `gems` as `None` so `build_support_catalog` uses its native `strip_roman_tier`
+        // family grouping and `is_unique_only` / level-requirement gating.
+        gems: None,
     }
 }
 
 /// Loads `overlay/trade_catalog.json` from [`GameData`] when available, falling back
-/// to [`synthesize_trade_catalog`] if `game` is absent or lacks the trade catalog overlay.
+/// to [`synthesize_trade_catalog`] only when `game` is absent or the overlay file is missing.
 pub fn load_trade_catalog(
     data: &BuildData,
     game: Option<&GameData>,
@@ -157,11 +119,17 @@ pub fn load_trade_catalog(
     if let Some(catalog) = explicit {
         return Ok(catalog.clone());
     }
-    if let Some(game) = game
-        && let Ok(json) = game.trade_catalog_json()
-    {
-        return serde_json::from_str(&json)
-            .map_err(|e| ApiError::from(format!("parse trade_catalog.json: {e}")));
+    if let Some(game) = game {
+        match game.trade_catalog_json() {
+            Ok(json) => {
+                return serde_json::from_str(&json)
+                    .map_err(|e| ApiError::from(format!("parse trade_catalog.json: {e}")));
+            }
+            Err(LoadError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(ApiError::from(format!("load trade_catalog.json: {err}")));
+            }
+        }
     }
     Ok(synthesize_trade_catalog(data))
 }

@@ -163,17 +163,6 @@ pub fn objective_preset(id: &str) -> Option<Objective> {
         })
 }
 
-/// Resolves the damage objective for summoner builds (`MainMinionDPS` replaces `TotalDPS`).
-pub fn resolve_damage_objective(objective: &Objective, has_main_minion: bool) -> Objective {
-    if has_main_minion && objective.stat == "TotalDPS" {
-        let mut resolved = objective.clone();
-        resolved.stat = "MainMinionDPS".to_owned();
-        resolved
-    } else {
-        objective.clone()
-    }
-}
-
 #[inline]
 fn max_zero(value: f64) -> f64 {
     if value.is_nan() {
@@ -310,10 +299,95 @@ pub trait VariantEvaluator {
     ) -> Result<VariantEvalBatch, ApiError>;
 }
 
+/// Collects `COLLECT_STATS` plus any custom stats referenced by `objective`
+/// (`stat`, `per`, `secondary_stat`, `constraints`, `soft_minimums`) without duplicates.
+pub fn objective_collect_stats<'a>(objective: &'a Objective) -> Vec<&'a str> {
+    let mut out: Vec<&'a str> = Vec::with_capacity(COLLECT_STATS.len() + 8);
+    let mut push = |id: &'a str| {
+        if !id.is_empty() && !out.contains(&id) {
+            out.push(id);
+        }
+    };
+    for &id in COLLECT_STATS {
+        push(id);
+    }
+    push(objective.stat.as_str());
+    if let Some(per) = objective.per.as_deref() {
+        push(per);
+    }
+    if let Some(sec) = objective.secondary_stat.as_deref() {
+        push(sec);
+    }
+    for c in &objective.constraints {
+        push(c.stat.as_str());
+    }
+    for s in &objective.soft_minimums {
+        push(s.stat.as_str());
+    }
+    out
+}
+
+/// Parses an already-serialized `ApiError` JSON string back into a typed [`ApiError`],
+/// preventing double-encoded `code: "internal"` envelopes when propagating variant errors.
+pub fn parse_api_error_from_str(err: String) -> ApiError {
+    if err.starts_with('{')
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&err)
+        && let (Some(code_str), Some(message)) = (
+            val.get("code").and_then(serde_json::Value::as_str),
+            val.get("message").and_then(serde_json::Value::as_str),
+        )
+    {
+        let code: &'static str = match code_str {
+            "not_initialized" => "not_initialized",
+            "bad_request" => "bad_request",
+            "decode_error" => "decode_error",
+            "unknown_tree_version" => "unknown_tree_version",
+            "tree_version_mismatch" => "tree_version_mismatch",
+            _ => "internal",
+        };
+        return ApiError {
+            code,
+            message: message.to_owned(),
+            slot: val
+                .get("slot")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        };
+    }
+    ApiError::from(err)
+}
+
+/// Builds a stat map for `stat_ids` from a full [`PlannerBuildSnapshot`].
+pub fn collect_snapshot_stats(
+    snapshot: &PlannerBuildSnapshot,
+    stat_ids: &[&str],
+) -> BTreeMap<String, f64> {
+    let mut out = BTreeMap::new();
+    for &id in stat_ids {
+        if let Some(&v) = snapshot.stats.get(id) {
+            out.insert(id.to_owned(), v);
+        } else if let Some(found) = snapshot.display_stats.iter().find(|s| s.id.as_str() == id) {
+            out.insert(id.to_owned(), found.value);
+        } else {
+            out.insert(id.to_owned(), 0.0);
+        }
+    }
+    out
+}
+
 /// Direct in-memory variant evaluator backed by [`BuildData`].
+/// Caches the prepared base build and baseline stats across consecutive batches
+/// sharing the same request and collected stat set.
 pub struct BuildVariantEvaluator<'a, F> {
     data: &'a BuildData,
     localize: F,
+    cached_base: Option<(
+        String,
+        Vec<String>,
+        Build,
+        DataOrchestratorOptions,
+        BTreeMap<String, f64>,
+    )>,
 }
 
 impl<'a, F> BuildVariantEvaluator<'a, F>
@@ -321,7 +395,11 @@ where
     F: Fn(&str) -> String + Copy,
 {
     pub fn new(data: &'a BuildData, localize: F) -> Self {
-        Self { data, localize }
+        Self {
+            data,
+            localize,
+            cached_base: None,
+        }
     }
 }
 
@@ -361,10 +439,21 @@ where
         } else {
             stats
         };
-        let (base_build, base_opts) = prepare_base_build(request, self.data, self.localize)?;
-        let baseline_calc = calculate_build(&base_build, self.data, &base_opts)
-            .map_err(|e| ApiError::from(format!("calculate baseline: {e}")))?;
-        let baseline = collect_calculated_stats(&baseline_calc, stat_ids);
+        let req_key = format!("{request:?}");
+        let stat_keys: Vec<String> = stat_ids.iter().map(|s| (*s).to_owned()).collect();
+        let cache_hit = self
+            .cached_base
+            .as_ref()
+            .is_some_and(|(k, s, _, _, _)| !req_key.is_empty() && *k == req_key && *s == stat_keys);
+        if !cache_hit {
+            let (base_build, base_opts) = prepare_base_build(request, self.data, self.localize)?;
+            let baseline_calc = calculate_build(&base_build, self.data, &base_opts)
+                .map_err(|e| ApiError::from(format!("calculate baseline: {e}")))?;
+            let baseline = collect_calculated_stats(&baseline_calc, stat_ids);
+            self.cached_base = Some((req_key, stat_keys, base_build, base_opts, baseline));
+        }
+        let (_, _, base_build, base_opts, baseline) = self.cached_base.as_ref().unwrap();
+        let baseline = baseline.clone();
 
         let mut results = Vec::with_capacity(variants.len());
         let mut imported_xml = None;
@@ -432,7 +521,7 @@ pub fn calculate_planner_snapshot(
         &mut build, request, data, localize,
     )?);
     let options = orchestrator_options_with(request, localize)?;
-    let (session, prepared) = if request.config_context {
+    let (mut session, prepared) = if request.config_context {
         let (session, prepared) =
             crate::calc_orchestrator::calculate_with_data_session_tracked(&build, data, &options)
                 .map_err(|e| ApiError::from(format!("calculate: {e}")))?;
@@ -446,6 +535,10 @@ pub fn calculate_planner_snapshot(
     let collected_context = request
         .config_context
         .then(|| config_context::collect(&prepared, data, &session));
+    if request.full_dps {
+        let full = crate::api::request::full_dps_for_build(&build, data, request, localize)?;
+        session = session.with_full_dps(full);
+    }
     let calculated = CalculatedBuild::new(session, &prepared, data);
     let display_stats = calculated.display_values().to_vec();
     let stats = collect_calculated_stats(&calculated, COLLECT_STATS);

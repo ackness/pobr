@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use super::item_text::{ClassifiedLineInput, classify_and_build_edit_rows};
 use super::objective::{
     COLLECT_STATS, Objective, PlannerBuildSnapshot, VARIANT_TOTAL_CAP, VariantEvaluator,
-    all_stats_finite, calculate_planner_snapshot, compare_objective_stats,
+    all_stats_finite, calculate_planner_snapshot, compare_objective_stats, objective_collect_stats,
+    parse_api_error_from_str,
 };
 use super::trade::{
     TradeBase, TradeCatalog, bases_for_slot, is_squire_slot, split_colon_pair, trade_item_variant,
@@ -60,14 +61,16 @@ pub fn charm_slot_cap(stats: &[(String, Option<f64>)]) -> usize {
         .iter()
         .find(|(id, _)| id == "CharmSlotCap")
         .and_then(|(_, v)| *v)
-        .map_or(3, |v| v.max(0.0) as usize)
+        .filter(|v| v.is_finite())
+        .map_or(3, |v| (v.clamp(0.0, UTILITY_SLOTS.len() as f64)) as usize)
 }
 
 pub fn utility_slots_for(cap: usize, stored_slots: &[&str]) -> Vec<&'static str> {
+    let limit = 2usize.saturating_add(cap);
     UTILITY_SLOTS
         .iter()
         .enumerate()
-        .filter(|&(i, slot)| i < 2 + cap || stored_slots.contains(slot))
+        .filter(|&(i, slot)| i < limit || stored_slots.contains(slot))
         .map(|(_, &slot)| slot)
         .collect()
 }
@@ -777,6 +780,88 @@ pub fn plan_replacement_augments(
 // Base lookup & replacement validation (itemReplacement.ts + equipmentFitting.ts)
 // ---------------------------------------------------------------------------
 
+/// Pre-indexed base-item lookup avoiding O(|catalog|) map rebuilds across candidates.
+struct BaseLookup<'a, 'b> {
+    exact: BTreeMap<&'b str, &'a TradeBase>,
+    aliases_desc: Vec<(&'b str, &'a TradeBase)>,
+}
+
+impl<'a, 'b> BaseLookup<'a, 'b>
+where
+    'a: 'b,
+{
+    fn new(catalog: &'a TradeCatalog, aliases: &'b BTreeMap<String, Vec<String>>) -> Self {
+        let mut exact: BTreeMap<&'b str, &'a TradeBase> = BTreeMap::new();
+        let mut aliases_desc: Vec<(&'b str, &'a TradeBase)> = Vec::new();
+        for base in &catalog.bases {
+            exact.entry(base.name.as_str()).or_insert(base);
+            aliases_desc.push((base.name.as_str(), base));
+            if let Some(names) = aliases.get(&base.name) {
+                for alias in names {
+                    if !alias.is_empty() {
+                        exact.entry(alias.as_str()).or_insert(base);
+                        aliases_desc.push((alias.as_str(), base));
+                    }
+                }
+            }
+        }
+        aliases_desc.sort_by(|(a, _), (b, _)| {
+            b.chars()
+                .count()
+                .cmp(&a.chars().count())
+                .then_with(|| a.cmp(b))
+        });
+        Self {
+            exact,
+            aliases_desc,
+        }
+    }
+
+    fn find(&self, raw: &str) -> Option<&'a TradeBase> {
+        let lines: Vec<&str> = raw
+            .split('\n')
+            .map(|l| l.strip_suffix('\r').unwrap_or(l).trim())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let start = lines.iter().position(|line| {
+            split_colon_pair(line)
+                .is_some_and(|(k, _)| k.eq_ignore_ascii_case("Rarity") || k == "稀有度")
+        })?;
+        let rarity = item_rarity(lines[start])?;
+        let magic = rarity == ItemRarity::Magic;
+        let mut header = vec![
+            lines
+                .get(start + if item_has_title(rarity) { 2 } else { 1 })
+                .copied()
+                .unwrap_or(""),
+        ];
+        if magic && lines.get(start + 3).copied() == Some("--------") {
+            header.push(lines.get(start + 2).copied().unwrap_or(""));
+        }
+
+        for &line in &header {
+            if let Some(&base) = self.exact.get(line) {
+                return Some(base);
+            }
+        }
+        if !magic {
+            return None;
+        }
+        self.aliases_desc.iter().find_map(|&(name, base)| {
+            let is_cjk = contains_cjk(name);
+            header
+                .iter()
+                .any(|line| {
+                    line.ends_with(&format!(" {name}"))
+                        || line.starts_with(&format!("{name} of "))
+                        || line.contains(&format!(" {name} of "))
+                        || (is_cjk && line.contains(name))
+                })
+                .then_some(base)
+        })
+    }
+}
+
 /// Matches an item's base header against `catalog` and optional localized aliases.
 /// Exact header match wins first; magic affixed titles match longest alias.
 pub fn find_base_in_catalog<'a>(
@@ -784,67 +869,7 @@ pub fn find_base_in_catalog<'a>(
     catalog: &'a TradeCatalog,
     aliases: &BTreeMap<String, Vec<String>>,
 ) -> Option<&'a TradeBase> {
-    let lines: Vec<&str> = raw
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l).trim())
-        .filter(|l| !l.is_empty())
-        .collect();
-    let start = lines.iter().position(|line| {
-        split_colon_pair(line)
-            .is_some_and(|(k, _)| k.eq_ignore_ascii_case("Rarity") || k == "稀有度")
-    })?;
-    let rarity = item_rarity(lines[start])?;
-    let magic = rarity == ItemRarity::Magic;
-    let mut header = vec![
-        lines
-            .get(start + if item_has_title(rarity) { 2 } else { 1 })
-            .copied()
-            .unwrap_or(""),
-    ];
-    if magic && lines.get(start + 3).copied() == Some("--------") {
-        header.push(lines.get(start + 2).copied().unwrap_or(""));
-    }
-
-    let mut exact: BTreeMap<&str, &'a TradeBase> = BTreeMap::new();
-    let mut all_aliases: Vec<(&str, &'a TradeBase)> = Vec::new();
-    for base in &catalog.bases {
-        exact.entry(base.name.as_str()).or_insert(base);
-        all_aliases.push((base.name.as_str(), base));
-        if let Some(names) = aliases.get(&base.name) {
-            for alias in names {
-                if !alias.is_empty() {
-                    exact.entry(alias.as_str()).or_insert(base);
-                    all_aliases.push((alias.as_str(), base));
-                }
-            }
-        }
-    }
-    for &line in &header {
-        if let Some(&base) = exact.get(line) {
-            return Some(base);
-        }
-    }
-    if !magic {
-        return None;
-    }
-    all_aliases.sort_by(|(a, _), (b, _)| {
-        b.chars()
-            .count()
-            .cmp(&a.chars().count())
-            .then_with(|| a.cmp(b))
-    });
-    all_aliases.into_iter().find_map(|(name, base)| {
-        let is_cjk = contains_cjk(name);
-        header
-            .iter()
-            .any(|line| {
-                line.ends_with(&format!(" {name}"))
-                    || line.starts_with(&format!("{name} of "))
-                    || line.contains(&format!(" {name} of "))
-                    || (is_cjk && line.contains(name))
-            })
-            .then_some(base)
-    })
+    BaseLookup::new(catalog, aliases).find(raw)
 }
 
 fn is_unidentified_item(text: &str) -> bool {
@@ -854,16 +879,15 @@ fn is_unidentified_item(text: &str) -> bool {
     })
 }
 
-pub fn validate_replacement_base<'a>(
+fn validate_replacement_base_with_lookup<'a>(
     request: &CalculateBuildRequest,
     text: &str,
-    catalog: &'a TradeCatalog,
-    aliases: &BTreeMap<String, Vec<String>>,
+    lookup: &BaseLookup<'a, '_>,
 ) -> Result<(&'a TradeBase, u32), ApiError> {
     if is_unidentified_item(text) {
         return Err(ApiError::bad_request("unidentified-item"));
     }
-    let Some(base) = find_base_in_catalog(text, catalog, aliases) else {
+    let Some(base) = lookup.find(text) else {
         return Err(ApiError::bad_request("unknown-base"));
     };
     if base.requirement_known == Some(false) {
@@ -883,12 +907,40 @@ pub fn validate_replacement_base<'a>(
     Ok((base, required_level))
 }
 
-pub fn validate_slot_for_base(
+pub fn validate_replacement_base<'a>(
+    request: &CalculateBuildRequest,
+    text: &str,
+    catalog: &'a TradeCatalog,
+    aliases: &BTreeMap<String, Vec<String>>,
+) -> Result<(&'a TradeBase, u32), ApiError> {
+    validate_replacement_base_with_lookup(request, text, &BaseLookup::new(catalog, aliases))
+}
+
+fn weapon_pair_context<'a>(
+    request: &'a CalculateBuildRequest,
+    slot: &str,
+) -> Option<(&'a [SlotItemInput], &'static str, &'static str)> {
+    match slot {
+        "weapon1" | "weapon2" => Some((
+            request.items.as_deref().unwrap_or(&[]),
+            "weapon1",
+            "weapon2",
+        )),
+        "squire_weapon1" | "squire_weapon2" => Some((
+            request.squire_items.as_deref().unwrap_or(&[]),
+            "squire_weapon1",
+            "squire_weapon2",
+        )),
+        _ => None,
+    }
+}
+
+fn validate_slot_for_base_with_lookup(
     request: &CalculateBuildRequest,
     slot: &str,
     base: &TradeBase,
     catalog: &TradeCatalog,
-    aliases: &BTreeMap<String, Vec<String>>,
+    lookup: &BaseLookup<'_, '_>,
 ) -> Result<(), ApiError> {
     if let Some(node_str) = slot.strip_prefix("Jewel@") {
         let Ok(node_id) = node_str.parse::<u32>() else {
@@ -906,13 +958,12 @@ pub fn validate_slot_for_base(
     if !bases_for_slot(catalog, slot).contains(&base) {
         return Err(ApiError::bad_request("wrong-slot"));
     }
-    if slot == "weapon1" || slot == "weapon2" {
-        let items = request.items.as_deref().unwrap_or(&[]);
+    if let Some((items, main_slot, off_slot)) = weapon_pair_context(request, slot) {
         let current = items
             .iter()
             .find(|i| i.slot == slot)
             .map(|i| i.text.as_str());
-        let old_base = current.and_then(|t| find_base_in_catalog(t, catalog, aliases));
+        let old_base = current.and_then(|t| lookup.find(t));
         if let Some(old) = old_base
             && base.category != old.category
         {
@@ -920,11 +971,11 @@ pub fn validate_slot_for_base(
         }
         let main_text = items
             .iter()
-            .find(|i| i.slot == "weapon1")
+            .find(|i| i.slot == main_slot)
             .map(|i| i.text.as_str())
             .unwrap_or("");
-        let main = find_base_in_catalog(main_text, catalog, aliases);
-        if slot == "weapon2"
+        let main = lookup.find(main_text);
+        if slot == off_slot
             && ((base.category == "armour.quiver"
                 && main.is_none_or(|m| m.category != "weapon.bow"))
                 || (main.is_some_and(|m| m.category == "weapon.bow")
@@ -936,6 +987,34 @@ pub fn validate_slot_for_base(
     Ok(())
 }
 
+pub fn validate_slot_for_base(
+    request: &CalculateBuildRequest,
+    slot: &str,
+    base: &TradeBase,
+    catalog: &TradeCatalog,
+    aliases: &BTreeMap<String, Vec<String>>,
+) -> Result<(), ApiError> {
+    validate_slot_for_base_with_lookup(
+        request,
+        slot,
+        base,
+        catalog,
+        &BaseLookup::new(catalog, aliases),
+    )
+}
+
+fn validate_replacement_with_lookup<'a>(
+    request: &CalculateBuildRequest,
+    slot: &str,
+    text: &str,
+    catalog: &'a TradeCatalog,
+    lookup: &BaseLookup<'a, '_>,
+) -> Result<&'a TradeBase, ApiError> {
+    let (base, _) = validate_replacement_base_with_lookup(request, text, lookup)?;
+    validate_slot_for_base_with_lookup(request, slot, base, catalog, lookup)?;
+    Ok(base)
+}
+
 pub fn validate_replacement<'a>(
     request: &CalculateBuildRequest,
     slot: &str,
@@ -943,9 +1022,13 @@ pub fn validate_replacement<'a>(
     catalog: &'a TradeCatalog,
     aliases: &BTreeMap<String, Vec<String>>,
 ) -> Result<&'a TradeBase, ApiError> {
-    let (base, _) = validate_replacement_base(request, text, catalog, aliases)?;
-    validate_slot_for_base(request, slot, base, catalog, aliases)?;
-    Ok(base)
+    validate_replacement_with_lookup(
+        request,
+        slot,
+        text,
+        catalog,
+        &BaseLookup::new(catalog, aliases),
+    )
 }
 
 /// Conservative main/off-hand check for inline try-on without breaking Giant's Blood setups.
@@ -956,26 +1039,26 @@ pub fn validate_fit_weapon_pair(
     catalog: &TradeCatalog,
     aliases: &BTreeMap<String, Vec<String>>,
 ) -> Result<(), ApiError> {
-    if slot != "weapon1" && slot != "weapon2" {
+    let Some((items, main_slot, off_slot)) = weapon_pair_context(request, slot) else {
         return Ok(());
-    }
-    let items = request.items.as_deref().unwrap_or(&[]);
+    };
+    let lookup = BaseLookup::new(catalog, aliases);
     let current_text = items
         .iter()
         .find(|i| i.slot == slot)
         .map(|i| i.text.as_str());
-    let old_base = current_text.and_then(|t| find_base_in_catalog(t, catalog, aliases));
-    let other_slot = if slot == "weapon1" {
-        "weapon2"
+    let old_base = current_text.and_then(|t| lookup.find(t));
+    let other_slot = if slot == main_slot {
+        off_slot
     } else {
-        "weapon1"
+        main_slot
     };
     let other_text = items
         .iter()
         .find(|i| i.slot == other_slot)
         .map(|i| i.text.as_str());
-    let other = other_text.and_then(|t| find_base_in_catalog(t, catalog, aliases));
-    let (main, off) = if slot == "weapon1" {
+    let other = other_text.and_then(|t| lookup.find(t));
+    let (main, off) = if slot == main_slot {
         (Some(base), other)
     } else {
         (other, Some(base))
@@ -1285,9 +1368,8 @@ pub fn compare_replacement_positions(
             .unwrap_or(&[])
             .iter()
             .any(|i| contains_cjk(&i.text));
-    let base_names: Vec<String> = catalog.bases.iter().map(|b| b.name.clone()).collect();
     let aliases = if localized {
-        services.base_aliases(&base_names)
+        services.base_aliases(&[])
     } else {
         BTreeMap::new()
     };
@@ -1510,7 +1592,7 @@ pub fn compare_replacement_positions(
         if let Some(error) = row.error {
             rejected.push(RejectedSlot {
                 slot: item.slot.clone(),
-                reason: error,
+                reason: parse_api_error_from_str(error).message,
             });
             continue;
         }
@@ -2022,12 +2104,17 @@ pub fn plan_equipment_upgrades(
             .unwrap_or(&[])
             .iter()
             .any(|i| contains_cjk(&i.text));
-    let base_names: Vec<String> = catalog.bases.iter().map(|b| b.name.clone()).collect();
     let aliases = if localized {
-        services.base_aliases(&base_names)
+        services.base_aliases(&[])
     } else {
         BTreeMap::new()
     };
+    let lookup = BaseLookup::new(catalog, &aliases);
+    let char_level = request
+        .character
+        .as_ref()
+        .and_then(|c| c.level)
+        .unwrap_or(1);
 
     struct InitialCheck {
         error: Option<String>,
@@ -2042,19 +2129,55 @@ pub fn plan_equipment_upgrades(
             });
             continue;
         }
-        match validate_replacement(request, &candidate.slot, &candidate.text, catalog, &aliases)
-            .and_then(|_| services.augment_info(&candidate.text))
+        if candidate.text.chars().count() > 50_000 {
+            initial.push(InitialCheck {
+                error: Some("item-too-long".to_owned()),
+                info: None,
+            });
+            continue;
+        }
+        match validate_replacement_with_lookup(
+            request,
+            &candidate.slot,
+            &candidate.text,
+            catalog,
+            &lookup,
+        )
+        .and_then(|_| services.augment_info(&candidate.text))
         {
-            Ok(info) => initial.push(InitialCheck {
-                error: None,
-                info: Some(info),
-            }),
+            Ok(info) => {
+                let augment_level = info
+                    .runes
+                    .iter()
+                    .filter_map(|name| {
+                        info.options
+                            .iter()
+                            .find(|opt| opt.name == *name)
+                            .and_then(|opt| opt.required_level)
+                    })
+                    .max()
+                    .unwrap_or(0);
+                if augment_level > char_level {
+                    initial.push(InitialCheck {
+                        error: Some("item-level".to_owned()),
+                        info: None,
+                    });
+                } else {
+                    initial.push(InitialCheck {
+                        error: None,
+                        info: Some(info),
+                    });
+                }
+            }
             Err(err) => initial.push(InitialCheck {
                 error: Some(err.message),
                 info: None,
             }),
         }
     }
+
+    let collect_stats: Vec<&str> =
+        objective.map_or_else(|| COLLECT_STATS.to_vec(), objective_collect_stats);
 
     let mut plans: Vec<EquipmentPlan> = Vec::new();
     let mut evaluated = 0usize;
@@ -2097,12 +2220,12 @@ pub fn plan_equipment_upgrades(
                 let validation = (|| -> Result<(), String> {
                     for &idx in group {
                         let cand = &candidates[idx];
-                        validate_replacement(
+                        validate_replacement_with_lookup(
                             &final_request,
                             &cand.slot,
                             &cand.text,
                             catalog,
-                            &aliases,
+                            &lookup,
                         )
                         .map_err(|e| e.message)?;
                         let info = initial[idx].info.as_ref().unwrap();
@@ -2138,12 +2261,12 @@ pub fn plan_equipment_upgrades(
                     if group.iter().any(|&idx| candidates[idx].slot == "weapon1")
                         && let Some(offhand) = final_items.iter().find(|i| i.slot == "weapon2")
                     {
-                        validate_replacement(
+                        validate_replacement_with_lookup(
                             &final_request,
                             &offhand.slot,
                             &offhand.text,
                             catalog,
-                            &aliases,
+                            &lookup,
                         )
                         .map_err(|e| e.message)?;
                     }
@@ -2174,7 +2297,7 @@ pub fn plan_equipment_upgrades(
             })
             .collect();
         let prev_evaluated = *evaluated;
-        let eval = evaluator.evaluate(request, &variants, COLLECT_STATS)?;
+        let eval = evaluator.evaluate(request, &variants, &collect_stats)?;
         if prev_evaluated == 0 {
             if !all_stats_finite(&eval.baseline) {
                 return Err(ApiError::from("non-finite-baseline".to_owned()));

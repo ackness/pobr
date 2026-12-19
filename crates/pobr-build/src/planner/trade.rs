@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use super::item_text::{clean_line_text, strip_brace_tags};
 use super::objective::{
     COLLECT_STATS, Objective, VariantEvaluator, all_stats_finite, cmp_f64_asc, cmp_f64_desc,
-    compare_objective_stats, feasible_of, minimum_deficit, score_of,
+    compare_objective_stats, feasible_of, minimum_deficit, objective_collect_stats,
+    parse_api_error_from_str, score_of,
 };
 use super::support::{
     SupportMetadata, TradeGem, eligible_supports, lineage_available, preserve_skill_selection,
@@ -45,7 +46,52 @@ pub fn is_squire_slot(slot: &str) -> bool {
 }
 
 pub fn squire_base_slot(slot: &str) -> &str {
-    slot.strip_prefix("squire_").unwrap_or(slot)
+    if is_squire_slot(slot) {
+        slot.strip_prefix("squire_").unwrap_or(slot)
+    } else {
+        slot
+    }
+}
+
+/// Returns the raw equipped item text for any player, flask/charm, jewel, or squire slot.
+pub(crate) fn equipped_text_for_slot<'a>(
+    request: &'a CalculateBuildRequest,
+    slot: &str,
+) -> Option<&'a str> {
+    if let Some(node_str) = slot.strip_prefix("Jewel@") {
+        let socket_node = node_str.parse::<u32>().ok()?;
+        request
+            .jewels
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .find(|j| j.socket_node == socket_node)
+            .map(|j| j.text.as_str())
+    } else if slot.starts_with("Flask ") || slot.starts_with("Charm ") {
+        request
+            .flasks
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .find(|f| f.slot == slot)
+            .map(|f| f.text.as_str())
+    } else if is_squire_slot(slot) {
+        request
+            .squire_items
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .find(|i| i.slot == slot)
+            .map(|i| i.text.as_str())
+    } else {
+        request
+            .items
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .find(|i| i.slot == slot)
+            .map(|i| i.text.as_str())
+    }
 }
 
 /// Updates an existing utility slot in place while keeping its `active` flag,
@@ -353,8 +399,10 @@ pub fn line_value(line: &str) -> Option<f64> {
             && let Some((first, end1)) = scan_signed_number(&clean, i)
         {
             if let Some(after_to) = clean[end1..].strip_prefix(" to ").or_else(|| {
-                (clean.len() >= end1 + 4 && clean[end1..end1 + 4].eq_ignore_ascii_case(" to "))
-                    .then(|| &clean[end1 + 4..])
+                clean
+                    .get(end1..end1 + 4)
+                    .filter(|s| s.eq_ignore_ascii_case(" to "))
+                    .map(|_| &clean[end1 + 4..])
             }) && let Some((second, _)) = scan_signed_number(after_to, 0)
             {
                 return Some((first + second) / 2.0);
@@ -379,8 +427,9 @@ pub fn trade_query_weights(weighted: &[WeightedStat]) -> Vec<WeightedStat> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for stat in weighted {
+        let id = stat.template.id.trim();
         let weight = round_3(stat.weight);
-        if !weight.is_finite() || weight == 0.0 || !seen.insert(stat.template.id.as_str()) {
+        if id.is_empty() || !weight.is_finite() || weight == 0.0 || !seen.insert(id) {
             continue;
         }
         out.push(WeightedStat {
@@ -431,9 +480,13 @@ pub fn build_trade_query(
         let mut group = serde_json::Map::new();
         group.insert("type".into(), json!("weight"));
         if let Some(min_w) = options.minimum_weight
+            && min_w.is_finite()
             && min_w > 0.0
         {
-            group.insert("value".into(), json!({ "min": round_3(min_w) }));
+            let rounded = round_3(min_w);
+            if rounded.is_finite() && rounded > 0.0 {
+                group.insert("value".into(), json!({ "min": rounded }));
+            }
         }
         let filters: Vec<Value> = weights
             .iter()
@@ -449,10 +502,13 @@ pub fn build_trade_query(
         let filters: Vec<Value> = options
             .required_stats
             .iter()
-            .filter(|id| seen.insert(id.as_str()))
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty() && seen.insert(*id))
             .map(|id| json!({ "id": id }))
             .collect();
-        stats_groups.push(json!({ "type": "and", "filters": filters }));
+        if !filters.is_empty() {
+            stats_groups.push(json!({ "type": "and", "filters": filters }));
+        }
     }
 
     let mut type_inner = serde_json::Map::new();
@@ -466,6 +522,7 @@ pub fn build_trade_query(
         json!({ "filters": Value::Object(type_inner) }),
     );
     if let Some(price) = &options.price
+        && price.max.is_finite()
         && price.max > 0.0
     {
         let mut price_obj = serde_json::Map::new();
@@ -510,25 +567,49 @@ pub fn build_trade_query(
     }))
 }
 
+fn validate_league_segment(league: &str) -> Result<&str, ApiError> {
+    let trimmed = league.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains(['/', '\\', '?', '#'])
+    {
+        return Err(ApiError::bad_request(format!(
+            "invalid trade league: {league:?}"
+        )));
+    }
+    Ok(trimmed)
+}
+
+pub(crate) fn encode_trade_url_from_query(
+    league: &str,
+    query: &Value,
+    realm: TradeRealm,
+) -> Result<String, ApiError> {
+    let league = validate_league_segment(league)?;
+    let mut payload = query.clone();
+    payload
+        .as_object_mut()
+        .ok_or_else(|| ApiError::bad_request("trade query must be an object"))?
+        .insert("engine".into(), json!("new"));
+    let encoded_query = serde_json::to_string(&payload)
+        .map_err(|e| ApiError::from(format!("serialize trade query: {e}")))?;
+    Ok(format!(
+        "{}/trade2/search/poe2/{}?q={}",
+        realm.host(),
+        encode_uri_component(league),
+        encode_uri_component(&encoded_query)
+    ))
+}
+
 /// Builds a trade2 search URL with encoded `?q=` payload.
 pub fn build_trade_url(
     league: &str,
     weighted: &[WeightedStat],
     options: &TradeQueryOptions,
 ) -> Result<String, ApiError> {
-    let mut query = build_trade_query(weighted, options)?;
-    query
-        .as_object_mut()
-        .expect("query object")
-        .insert("engine".into(), json!("new"));
-    let encoded_query = serde_json::to_string(&query)
-        .map_err(|e| ApiError::from(format!("serialize trade query: {e}")))?;
-    Ok(format!(
-        "{}/trade2/search/poe2/{}?q={}",
-        options.realm.host(),
-        encode_uri_component(league),
-        encode_uri_component(&encoded_query)
-    ))
+    let query = build_trade_query(weighted, options)?;
+    encode_trade_url_from_query(league, &query, options.realm)
 }
 
 /// Builds a gem trade2 search URL with exact gem name, level, and quality filters.
@@ -537,6 +618,10 @@ pub fn gem_trade_url(
     gem: &GemTradeFilter,
     options: &TradeQueryOptions,
 ) -> Result<String, ApiError> {
+    let league = validate_league_segment(league)?;
+    if gem.name.trim().is_empty() {
+        return Err(ApiError::bad_request("gem name must not be empty"));
+    }
     let mut query = build_trade_query(&[], options)?;
     let root = query.as_object_mut().expect("query root");
     root.insert("engine".into(), json!("new"));
@@ -544,7 +629,7 @@ pub fn gem_trade_url(
         .get_mut("query")
         .and_then(Value::as_object_mut)
         .expect("query inner");
-    inner.insert("type".into(), json!(gem.name));
+    inner.insert("type".into(), json!(gem.name.trim()));
     let filters = inner
         .get_mut("filters")
         .and_then(Value::as_object_mut)
@@ -761,10 +846,14 @@ fn is_metadata_line(raw: &str) -> bool {
     {
         return true;
     }
-    if METADATA_FLAGS.iter().any(|flag| {
-        trimmed
-            .get(..flag.len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(flag))
+    if METADATA_FLAGS.iter().any(|&flag| {
+        if flag.eq_ignore_ascii_case("Has Alt Variant") {
+            trimmed
+                .get(..flag.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(flag))
+        } else {
+            trimmed.eq_ignore_ascii_case(flag)
+        }
     }) {
         return true;
     }
@@ -987,31 +1076,49 @@ fn numeric_value(line: &str, template: &TradeStatTemplate, reference_line: &str)
             return None;
         }
     }
-    let sum: f64 = indices.iter().map(|&idx| numbers[idx]).sum();
+    let mut sum = 0.0;
+    for &idx in indices {
+        sum += *numbers.get(idx)?;
+    }
     Some(sum / indices.len() as f64)
 }
 
-fn match_stat(
-    line: &str,
-    namespace: &str,
-    templates: &[TradeStatTemplate],
-) -> Option<(String, f64)> {
-    if has_unresolved_roll_range(line) {
-        return None;
-    }
-    let signature = normalize_trade_line(line).to_ascii_lowercase();
-    let prefix = format!("{namespace}.");
-    let mut matched_id: Option<&str> = None;
-    let mut first_match: Option<(&TradeStatTemplate, &str)> = None;
-    for stat in templates {
-        if !stat.id.starts_with(&prefix) {
-            continue;
+/// Pre-indexed trade stat template lookup keyed by `(namespace, normalized_signature)`.
+struct TemplateIndex<'a> {
+    by_sig: BTreeMap<(&'a str, String), Vec<(&'a TradeStatTemplate, &'a str)>>,
+    max_lines: usize,
+}
+
+impl<'a> TemplateIndex<'a> {
+    fn build(templates: &'a [TradeStatTemplate]) -> Self {
+        let mut by_sig: BTreeMap<(&'a str, String), Vec<(&'a TradeStatTemplate, &'a str)>> =
+            BTreeMap::new();
+        let mut max_lines = 1usize;
+        for stat in templates {
+            if let Some(lines) = &stat.source_lines {
+                max_lines = max_lines.max(lines.len());
+            }
+            let Some((ns, _)) = stat.id.split_once('.') else {
+                continue;
+            };
+            for candidate in std::iter::once(stat.line.as_str()).chain(stat.trade_line.as_deref()) {
+                let sig = normalize_trade_line(&clean_score_line(candidate)).to_ascii_lowercase();
+                by_sig.entry((ns, sig)).or_default().push((stat, candidate));
+            }
         }
-        let candidates = std::iter::once(stat.line.as_str()).chain(stat.trade_line.as_deref());
-        for candidate in candidates {
-            if normalize_trade_line(&clean_score_line(candidate)).to_ascii_lowercase() == signature
-                && numeric_value(line, stat, candidate).is_some()
-            {
+        Self { by_sig, max_lines }
+    }
+
+    fn match_stat(&self, line: &str, namespace: &str) -> Option<(String, f64)> {
+        if has_unresolved_roll_range(line) {
+            return None;
+        }
+        let signature = normalize_trade_line(line).to_ascii_lowercase();
+        let candidates = self.by_sig.get(&(namespace, signature))?;
+        let mut matched_id: Option<&str> = None;
+        let mut first_match: Option<(&TradeStatTemplate, &str)> = None;
+        for &(stat, candidate) in candidates {
+            if numeric_value(line, stat, candidate).is_some() {
                 if let Some(prev_id) = matched_id {
                     if prev_id != stat.id {
                         return None;
@@ -1022,14 +1129,14 @@ fn match_stat(
                 }
             }
         }
+        let (template, candidate) = first_match?;
+        let value = numeric_value(line, template, candidate)?;
+        let reference = numeric_value(candidate, template, candidate)?;
+        if reference == 0.0 {
+            return None;
+        }
+        Some((template.id.clone(), value * template.value / reference))
     }
-    let (template, candidate) = first_match?;
-    let value = numeric_value(line, template, candidate)?;
-    let reference = numeric_value(candidate, template, candidate)?;
-    if reference == 0.0 {
-        return None;
-    }
-    Some((template.id.clone(), value * template.value / reference))
 }
 
 struct MatchedLineGroup {
@@ -1043,6 +1150,7 @@ fn matched_item_stats(
     namespaces: &BTreeSet<String>,
     templates: &[TradeStatTemplate],
 ) -> Vec<MatchedLineGroup> {
+    let index_table = TemplateIndex::build(templates);
     let lines: Vec<ParsedItemLine> = item_lines(text)
         .into_iter()
         .filter(|row| {
@@ -1054,12 +1162,7 @@ fn matched_item_stats(
                         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Allocates ")))
         })
         .collect();
-    let max_lines = templates
-        .iter()
-        .filter_map(|stat| stat.source_lines.as_ref().map(Vec::len))
-        .max()
-        .unwrap_or(1)
-        .max(1);
+    let max_lines = index_table.max_lines;
     let mut groups = Vec::new();
     let mut index = 0;
     while index < lines.len() {
@@ -1082,7 +1185,7 @@ fn matched_item_stats(
                 .map(|r| r.line.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
-            if let Some(m) = match_stat(&joined, slice[0].namespace, templates) {
+            if let Some(m) = index_table.match_stat(&joined, slice[0].namespace) {
                 chosen_count = count;
                 chosen_line = joined;
                 chosen_match = Some(m);
@@ -1368,10 +1471,6 @@ pub fn situational_affix(
     None
 }
 
-pub fn affix_required_level(mod_level: u32) -> u32 {
-    ((mod_level as f64) * 0.8).floor() as u32
-}
-
 pub fn max_affix_item_level(character_level: u32) -> u32 {
     let raw = (((character_level as f64 + 1.0) / 0.8).ceil() as u32).saturating_sub(1);
     raw.min(100)
@@ -1492,13 +1591,6 @@ pub fn affix_family<'a>(affix: &TradeAffix, pool: &'a [TradeAffix]) -> Vec<&'a T
     matches
 }
 
-pub fn affix_tier(affix: &TradeAffix, pool: &[TradeAffix]) -> Option<usize> {
-    affix_family(affix, pool)
-        .iter()
-        .position(|c| c.id == affix.id)
-        .map(|i| i + 1)
-}
-
 // ---------------------------------------------------------------------------
 // Catalog slot/base/affix pool filters (tradeOptimizer.ts)
 // ---------------------------------------------------------------------------
@@ -1545,13 +1637,16 @@ const WEAPON2_CATEGORIES: &[&str] = &[
 
 pub fn bases_for_slot<'a>(catalog: &'a TradeCatalog, slot: &str) -> Vec<&'a TradeBase> {
     let is_squire = is_squire_slot(slot);
+    if slot.starts_with("squire_") && !is_squire {
+        return Vec::new();
+    }
     let normalized = squire_base_slot(slot);
     catalog
         .bases
         .iter()
         .filter(|base| {
-            if normalized.starts_with("Jewel@") {
-                return base.category == "jewel";
+            if let Some(node_str) = normalized.strip_prefix("Jewel@") {
+                return node_str.parse::<u32>().is_ok() && base.category == "jewel";
             }
             if normalized == "Flask 1" {
                 return base.category == "flask.life";
@@ -1559,7 +1654,7 @@ pub fn bases_for_slot<'a>(catalog: &'a TradeCatalog, slot: &str) -> Vec<&'a Trad
             if normalized == "Flask 2" {
                 return base.category == "flask.mana";
             }
-            if normalized.starts_with("Charm ") {
+            if pobr_calc::calc::utility::CHARM_SLOTS.contains(&normalized) {
                 return base.domain.as_deref() == Some("charm");
             }
             if normalized == "weapon1" {
@@ -1678,6 +1773,7 @@ pub fn category_affix_pool(
     max_level: u32,
     jewel_type: Option<JewelSearchType>,
 ) -> Vec<TradeAffix> {
+    let mut seen_profiles: BTreeSet<(Option<&str>, &[String])> = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for base in catalog.bases.iter().filter(|base| {
@@ -1685,6 +1781,9 @@ pub fn category_affix_pool(
             && base.level <= max_level
             && jewel_type.is_none_or(|jt| jewel_search_type(base) == jt)
     }) {
+        if !seen_profiles.insert((base.domain.as_deref(), base.tags.as_slice())) {
+            continue;
+        }
         for affix in affix_pool(catalog, base, item_level) {
             if seen.insert(affix.id.clone()) {
                 out.push(affix);
@@ -1700,6 +1799,7 @@ pub fn category_affix_tiers(
     max_level: u32,
     jewel_type: Option<JewelSearchType>,
 ) -> Vec<TradeAffix> {
+    let mut seen_profiles: BTreeSet<(Option<&str>, &[String])> = BTreeSet::new();
     let bases: Vec<&TradeBase> = catalog
         .bases
         .iter()
@@ -1707,6 +1807,7 @@ pub fn category_affix_tiers(
             base.category == category
                 && base.level <= max_level
                 && jewel_type.is_none_or(|jt| jewel_search_type(base) == jt)
+                && seen_profiles.insert((base.domain.as_deref(), base.tags.as_slice()))
         })
         .collect();
     catalog
@@ -1918,6 +2019,7 @@ pub fn optimize_trade_affixes(
     let mut limited = false;
     let mut baseline = BTreeMap::new();
 
+    let collect_stats = objective_collect_stats(objective);
     let mut run_variants = |variants: &[VariantInput],
                             evaluated: &mut usize,
                             baseline: &mut BTreeMap<String, f64>|
@@ -1925,7 +2027,7 @@ pub fn optimize_trade_affixes(
         let mut results = Vec::with_capacity(variants.len());
         for (chunk_idx, chunk) in variants.chunks(512).enumerate() {
             let start = chunk_idx * 512;
-            let batch = evaluator.evaluate(request, chunk, COLLECT_STATS)?;
+            let batch = evaluator.evaluate(request, chunk, &collect_stats)?;
             if *evaluated == 0 {
                 *baseline = batch.baseline;
             }
@@ -2073,41 +2175,7 @@ pub fn optimize_trade_affixes(
         }
     };
 
-    let raw_current_text: Option<&str> = if let Some(node_str) = slot.strip_prefix("Jewel@") {
-        node_str.parse::<u32>().ok().and_then(|socket_node| {
-            request
-                .jewels
-                .as_deref()
-                .unwrap_or(&[])
-                .iter()
-                .find(|j| j.socket_node == socket_node)
-                .map(|j| j.text.as_str())
-        })
-    } else if slot.starts_with("Flask ") || slot.starts_with("Charm ") {
-        request
-            .flasks
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .find(|f| f.slot == slot)
-            .map(|f| f.text.as_str())
-    } else if is_squire_slot(slot) {
-        request
-            .squire_items
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .find(|i| i.slot == slot)
-            .map(|i| i.text.as_str())
-    } else {
-        request
-            .items
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .find(|i| i.slot == slot)
-            .map(|i| i.text.as_str())
-    };
+    let raw_current_text = equipped_text_for_slot(request, slot);
 
     let current_text: Option<String> = raw_current_text.map(|raw| {
         if raw
@@ -2204,7 +2272,14 @@ pub fn optimize_trade_affixes(
     if separate_passive_reference && let Some(ref pref) = passive_reference {
         probe_variants.push(trade_item_variant(request, slot, pref));
     }
-    cap = cap.max(probe_variants.len());
+    // When `combinations` is requested, ensure the combination search receives a positive
+    // budget even on large affix pools (e.g. body armour with ~940 probes) unless the caller
+    // passed a tight cap below the probe count.
+    if options.combinations {
+        cap = cap.max(probe_variants.len().saturating_add(cap.min(256)));
+    } else {
+        cap = cap.max(probe_variants.len());
+    }
     let probe_results = run_variants(&probe_variants, &mut evaluated, &mut baseline)?;
 
     let probe_by_row: BTreeMap<usize, &super::objective::VariantEvalRow> =
@@ -2213,7 +2288,7 @@ pub fn optimize_trade_affixes(
         return Err(ApiError::from("Unable to evaluate item base".to_owned()));
     };
     if let Some(err) = &empty.error {
-        return Err(ApiError::from(err.clone()));
+        return Err(parse_api_error_from_str(err.clone()));
     }
     let empty_score = score_of(&empty.stats, objective);
     let baseline_score = score_of(&baseline, objective);
@@ -2426,12 +2501,15 @@ pub fn optimize_trade_affixes(
     let mut extension_pool: Vec<&TradeAffix> = legal_pool.iter().collect();
     extension_pool
         .sort_by(|a, b| cmp_f64_desc(estimate(a), estimate(b)).then_with(|| a.id.cmp(&b.id)));
-    let affix_limit = base.affix_limit.unwrap_or(3) as usize;
-    let max_depth = affix_limit * 2;
+    let affix_limit = (base.affix_limit.unwrap_or(3) as usize).min(16);
+    let max_depth = affix_limit.saturating_mul(2);
 
     for depth in 1..=max_depth {
+        let remaining = cap.saturating_sub(evaluated);
+        let allowance = (remaining / (max_depth + 1 - depth)).max(1);
+        let limit = remaining.min(allowance);
         let mut candidates: Vec<Vec<TradeAffix>> = Vec::new();
-        for parent in &beam {
+        'outer: for parent in &beam {
             for &m in &extension_pool {
                 let mut mods_refs: Vec<&TradeAffix> = parent.mods.iter().collect();
                 mods_refs.push(m);
@@ -2445,6 +2523,10 @@ pub fn optimize_trade_affixes(
                     .collect::<Vec<_>>()
                     .join("|");
                 if seen.insert(key) {
+                    if candidates.len() >= limit {
+                        limited = true;
+                        break 'outer;
+                    }
                     candidates.push(mods_refs.into_iter().cloned().collect());
                 }
             }
@@ -2452,18 +2534,7 @@ pub fn optimize_trade_affixes(
         if candidates.is_empty() {
             break;
         }
-        let remaining = cap.saturating_sub(evaluated);
-        let allowance = (remaining / (max_depth + 1 - depth)).max(1);
-        if candidates.len() > allowance {
-            limited = true;
-        }
-        let selected: Vec<Vec<TradeAffix>> = candidates
-            .into_iter()
-            .take(remaining.min(allowance))
-            .collect();
-        if selected.is_empty() {
-            break;
-        }
+        let selected = candidates;
         let texts: Vec<String> = selected
             .iter()
             .map(|mods| {
@@ -2808,7 +2879,10 @@ pub fn plan_gem_upgrades_with_hooks(
         if entry.quality < 20 {
             add(meta, position, entry.level, 20);
         }
-        let level = (meta.max_level + 1).min(usable_gem_level(trade_gem, character_level));
+        let level = meta
+            .max_level
+            .saturating_add(1)
+            .min(usable_gem_level(trade_gem, character_level));
         if !meta.is_support && entry.level < level {
             add(meta, position, level, entry.quality.max(20));
         }

@@ -107,4 +107,25 @@ fn plan_json_executes_planner_operations_via_wasm_host_api() {
     assert_eq!(cfg["kind"], "resolve_config");
     assert_eq!(cfg["enemy_tier"], "pinnacle");
     assert!(!cfg["options"].as_array().unwrap().is_empty());
+
+    // 4. Planner validation errors stay single-layer bad_request (never double-wrapped internal).
+    let bad_slot_err = pobr_wasm::plan_json(
+        &json!({
+            "kind": "trade_weights",
+            "request": { "pob_code": code },
+            "slot": "Charm 99",
+            "max_evaluations": 16
+        })
+        .to_string(),
+    )
+    .expect_err("invalid slot should fail");
+    let parsed_err: Value = serde_json::from_str(&bad_slot_err).expect("single ApiError JSON");
+    assert_eq!(parsed_err["code"], "bad_request");
+    assert!(
+        !parsed_err["message"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with('{'),
+        "error message must not contain double-encoded ApiError JSON: {parsed_err}"
+    );
 }

@@ -72,14 +72,18 @@ pub fn equipment_category(item_class: &str) -> Option<&'static str> {
     match item_class {
         "One Hand Sword" => Some("weapon.onesword"),
         "Two Hand Sword" => Some("weapon.twosword"),
+        "One Hand Axe" => Some("weapon.oneaxe"),
+        "Two Hand Axe" => Some("weapon.twoaxe"),
+        "Claw" => Some("weapon.claw"),
         "Dagger" => Some("weapon.dagger"),
+        "Flail" => Some("weapon.flail"),
         "TrapTool" => Some("weapon.traptool"),
         "Spear" => Some("weapon.spear"),
         "One Hand Mace" => Some("weapon.onemace"),
         "Two Hand Mace" => Some("weapon.twomace"),
         "Crossbow" => Some("weapon.crossbow"),
         "Bow" => Some("weapon.bow"),
-        "Warstaff" => Some("weapon.warstaff"),
+        "Quarterstaff" | "Warstaff" => Some("weapon.warstaff"),
         "Wand" => Some("weapon.wand"),
         "Staff" => Some("weapon.staff"),
         "Sceptre" => Some("weapon.sceptre"),
@@ -382,18 +386,16 @@ pub fn is_fractured_line(line: Option<&ClassifiedLineInput>, source: &str) -> bo
         return true;
     }
     let trimmed = source.trim_end();
-    for suffix in [
-        "(fractured)",
-        "（fractured）",
-        "(已分裂)",
-        "（已分裂）",
-        "(分裂)",
-        "（分裂）",
-    ] {
-        if trimmed.len() >= suffix.len()
-            && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
-        {
-            return true;
+    if let Some(close) = trimmed.chars().next_back()
+        && matches!(close, ')' | '）')
+    {
+        let without_close = &trimmed[..trimmed.len() - close.len_utf8()];
+        if let Some(open_idx) = without_close.rfind(['(', '（']) {
+            let open_char = without_close[open_idx..].chars().next().unwrap();
+            let inner = without_close[open_idx + open_char.len_utf8()..].trim();
+            if inner.eq_ignore_ascii_case("fractured") || matches!(inner, "已分裂" | "分裂") {
+                return true;
+            }
         }
     }
     false
