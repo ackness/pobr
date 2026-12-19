@@ -4,6 +4,31 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.10] - 2026-12-19
+
+This release hardens the standalone `pobr` CLI, shared planner engine, Developer WASM SDK, and `install.sh` installer after a full post-`v0.1.9` audit and live WeGame workflow testing. It adds persistent pinned default build profiles and `pobr build status`, installer lifecycle commands (`--upgrade`, `--clean`, `--uninstall`), and fixes across minion DPS surfacing, skill crit/sorting, live WeGame schemas, trade category inference, and session/tree/lock safety.
+
+### Breaking changes
+
+- None.
+
+### Added
+
+- Add persistent pinned default build profiles (`pobr build use <PATH>`, `pobr build unuse`, and `--use` on `build import`, `build new`, and `debug wegame build fetch`), plus `pobr build status [BUILD] [--calc]` and `pobr build import --calc` so subsequent CLI commands work from any directory without repeating `-b` while positional arguments, `-b`, and `POBR_BUILD` override one-shot without changing the pinned default. (#576)
+- Surface `MainMinionDPS` across `pobr calc run`, `pobr calc skills`, `pobr build status --calc`, `pobr build import --calc`, and `pobr debug wegame build fetch --calc` so minion builds display minion DPS alongside player hit DPS. (#576)
+- Add `--upgrade`, `--clean`, and `--uninstall` lifecycle modes to `install.sh` (`https://pobr.win/install.sh`) with version/data-marker freshness checks, fresh-install rollback on failed verification, physical protected-path guards, and cleanup of temporary staging/lock/config artifacts. (#576)
+
+### Fixed
+
+- Fix `pobr calc skills` crit chance scaling (`0..100%` instead of `0..1%`), Weapon Set 2 skill sorting, and `pobr item list` rune counts for multi-line `{rune}` modifiers (`Rune:` headers take precedence). (#576)
+- Fix live WeGame PoE2 `poe2_leagueid` (`iLeagueID`, `LeagueNameCHS`, `LeagueNameEN`) and `GetRank` (`entries`, `role_class_name`, `skills[].total_dps`) schema parsing, and infer slot trade categories from `BuildData::base_items` when an equipped base item (such as `Chronal Sceptre`) is absent from `overlay/trade_catalog.json`. (#576)
+- Fix `pobr` CLI breakdown/item parse/classify/config list-option handling, named loadout copy/rename session synchronization, forced cross-weapon-set passive disjointness in `pobr tree allocate`, and canonical private per-user advisory file locking (`BuildDoc::persist`). (#576)
+- Harden `pobr-gamedata` uncompressed pack limits (including a 256 MiB `.json` cap), planner safety/scoping/performance, and tar/static-server validation. (#576)
+
+### For developers
+
+- Fix Developer WASM SDK (`sdk.mjs`) session synchronization edge cases (`custom_modifier_blocks`, clearing `enemyIsBoss`, and Magic/Superior `#slotCategory`) while keeping `sdk.mjs` + `sdk.d.ts` under the 20 KiB gzipped budget, and align built-in `pobr --skill` guides and `docs/cli.md` / `docs/wasm-package.md` with all v0.1.10 changes. (#576)
+
 ## [0.1.9] - 2026-12-18
 
 PoBR now ships standalone cross-platform native `pobr` CLI binaries, an all-locales offline game data package, and a one-line installer at `https://pobr.win/install.sh` with full browser-parity build management, offline planning and optimization, and a zero-dependency Developer WASM SDK backed by a shared deterministic Rust planner engine.
@@ -836,6 +861,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.10]: https://github.com/ackness/pobr/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/ackness/pobr/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/ackness/pobr/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/ackness/pobr/compare/v0.1.6...v0.1.7
