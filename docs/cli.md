@@ -36,21 +36,34 @@ Pass flags to `install.sh` via `sh -s -- ...` or set the corresponding environme
 
 | Flag | Environment variable | Default | Purpose |
 | --- | --- | --- | --- |
-| `--version <vX.Y.Z>` | `POBR_VERSION` | Latest GitHub release | Install a specific `v*` release tag |
+| `--upgrade` | — | Off | Upgrade an existing `pobr` installation (skips download if already up to date) |
+| `--clean` | — | Off | Remove leftover temporary staging, backup, and lock files without uninstalling |
+| `--uninstall` | — | Off | Remove installed `pobr` binary, game data (unless `--no-data`), and leftover temp/lock files |
+| `--force` | — | Off | Force reinstall during `--upgrade`, or force data directory removal during `--uninstall` |
+| `--version <vX.Y.Z>` | `POBR_VERSION` | Latest GitHub release | Install or upgrade to a specific `v*` release tag |
 | `--bin-dir <dir>` | `POBR_INSTALL_DIR` | `~/.local/bin` | Destination directory for the `pobr` binary |
 | `--data-dir <dir>` | `POBR_DATA_DIR` | `${XDG_DATA_HOME:-~/.local/share}/pobr/data` | Destination directory for game data |
-| `--no-data` | — | Off | Install or upgrade only the `pobr` binary without touching game data |
-| `--from-dir <dir>` | — | — | Offline install from a local directory holding `SHA256SUMS` and release tarballs |
+| `--no-data` | — | Off | Skip game data during install/upgrade, or keep game data during `--uninstall` |
+| `--from-dir <dir>` | — | — | Offline install/upgrade from a local directory holding `SHA256SUMS` and release tarballs |
 | `-h`, `--help` | — | — | Show installer usage |
 
 Examples:
 
 ```sh
+# Upgrade an existing installation to the latest release
+curl -fsSL https://pobr.win/install.sh | sh -s -- --upgrade
+
 # Pin a specific version
 curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.9
 
 # Upgrade only the binary in a custom directory
-curl -fsSL https://pobr.win/install.sh | sh -s -- --no-data --bin-dir /usr/local/bin
+curl -fsSL https://pobr.win/install.sh | sh -s -- --upgrade --no-data --bin-dir /usr/local/bin
+
+# Clean up leftover temporary staging, backup, and lock files
+curl -fsSL https://pobr.win/install.sh | sh -s -- --clean
+
+# Uninstall pobr and its game data (add --no-data to keep game data)
+curl -fsSL https://pobr.win/install.sh | sh -s -- --uninstall
 
 # Offline / air-gapped install from previously downloaded release assets
 sh install.sh --from-dir ./pobr-release

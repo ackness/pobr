@@ -45,7 +45,7 @@ fn lock_dir_path() -> PathBuf {
     {
         let dir = PathBuf::from(runtime_dir);
         if dir.is_dir() {
-            return dir.join("pobr-cli-locks");
+            return dir.join("pobr-locks");
         }
     }
     let user = std::env::var("USER")
@@ -62,7 +62,7 @@ fn lock_dir_path() -> PathBuf {
     } else {
         sanitized.as_str()
     };
-    std::env::temp_dir().join(format!("pobr-cli-locks-{suffix}"))
+    std::env::temp_dir().join(format!("pobr-locks-{suffix}"))
 }
 
 fn create_lock_dir(lock_dir: &Path) -> io::Result<()> {

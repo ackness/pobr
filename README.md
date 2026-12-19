@@ -106,7 +106,7 @@ pobr --skill
 pobr data verify
 ```
 
-See the [CLI installation & usage guide](docs/cli.md) for installer flags (`--version`, `--bin-dir`, `--data-dir`, `--no-data`, `--from-dir`), checksum verification, and offline installs.
+See the [CLI installation & usage guide](docs/cli.md) for installer flags (`--upgrade`, `--clean`, `--uninstall`, `--version`, `--bin-dir`, `--data-dir`, `--no-data`, `--from-dir`), checksum verification, and offline installs.
 
 ## Contribute and follow along
 

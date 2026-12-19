@@ -85,7 +85,7 @@ pobr --skill
 pobr data verify
 ```
 
-更多安装参数（`--version`、`--bin-dir`、`--data-dir`、`--no-data`、`--from-dir`）、校验和验证与离线安装步骤见 [CLI 安装与使用指南](docs/cli.md)。
+更多安装、升级与清理参数（`--upgrade`、`--clean`、`--uninstall`、`--version`、`--bin-dir`、`--data-dir`、`--no-data`、`--from-dir`）、校验和验证与离线安装步骤见 [CLI 安装与使用指南](docs/cli.md)。
 
 ## 参与改进与关注更新
 
