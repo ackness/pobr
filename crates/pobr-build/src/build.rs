@@ -197,7 +197,7 @@ impl SocketGroup {
     /// evaluation (`weapon_set` takes precedence when a `selected != held`
     /// projection retains the XML-declared `weapon_set_mask` for export).
     pub fn weapon_set_availability(&self) -> [bool; 3] {
-        if let Some(number @ 1..=3) = self.weapon_set {
+        if let Some(number) = self.weapon_set {
             return [1, 2, 3].map(|set| set == number);
         }
         if let Some(mask) = self.weapon_set_mask {

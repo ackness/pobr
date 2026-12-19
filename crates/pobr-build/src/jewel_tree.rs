@@ -213,7 +213,7 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
     };
     let bands = bands(data, build.tree_version.as_deref()).unwrap_or_default();
     let mut jewels: Vec<_> = build.radius_jewels.iter().collect();
-    jewels.sort_unstable_by_key(|jewel| jewel.socket_node);
+    jewels.sort_by_key(|jewel| jewel.socket_node);
     for jewel in jewels {
         let lines: Vec<_> = jewel
             .tree_texts

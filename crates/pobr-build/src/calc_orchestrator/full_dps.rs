@@ -129,8 +129,7 @@ pub(super) fn calculate_prepared(
                     editable.enabled
                         && editable.include_in_full_dps
                         && editable.from_gem()
-                        && editable.weapon_set.unwrap_or(build.weapon_set.number())
-                            == group.weapon_set.unwrap_or(build.weapon_set.number())
+                        && target_set_for(editable) == Some(target_set)
                         && group_active_effects(data, editable).any(|other| {
                             other.skill_id == effect.skill_id
                                 && editable

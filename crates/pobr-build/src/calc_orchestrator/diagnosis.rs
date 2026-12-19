@@ -1806,7 +1806,9 @@ pub fn diagnose(
                 .into(),
         });
     }
-    unmapped_stats.sort_unstable_by(|a, b| (&a.owner, &a.stat).cmp(&(&b.owner, &b.stat)));
+    unmapped_stats.sort_unstable_by(|a, b| {
+        (&a.owner, &a.stat, &a.reason).cmp(&(&b.owner, &b.stat, &b.reason))
+    });
     unmapped_stats.dedup();
     let mut unknown_stats: Vec<(String, String)> = context
         .compare_records

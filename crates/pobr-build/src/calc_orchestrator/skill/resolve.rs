@@ -860,6 +860,7 @@ pub(in crate::calc_orchestrator) fn group_effect_incompatibility(
 pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Option<Build> {
     use crate::build::WeaponSet;
     use pobr_data::item::EquipmentSlot::Weapon1;
+    let third_unlocked = super::super::additional_weapon_set_unlocked(build, data);
     let class = |items: &std::collections::HashMap<_, _>| {
         items
             .get(&Weapon1)
@@ -873,6 +874,7 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
         .weapon_set
         .others()
         .into_iter()
+        .filter(|&set| set != WeaponSet::Third || third_unlocked)
         .filter_map(|set| {
             let weapons = build.inactive_weapons.get(&set)?;
             Some((set, class(weapons)))
@@ -880,9 +882,10 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
         .collect();
     let mut adjusted = None;
     for (index, group) in build.socket_groups.iter().enumerate() {
-        if group.weapon_set.is_some() || group.weapon_set_mask.is_some() {
+        if group.weapon_set.is_some() {
             continue;
         }
+        let avail = group.weapon_set_availability();
         // An unrestricted selection is authoritative. The group's fallback
         // ID can belong to a different gem in a multi-skill import.
         // Skip skills delegated to Summon Squire: Squire uses its own equipped
@@ -912,10 +915,12 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
                 .and_then(required_weapon_classes)
         };
         let Some(required) = required else { continue };
-        if !here.is_some_and(|class| required.contains(&class)) {
-            let mut matching = others
-                .iter()
-                .filter(|(_, other)| other.is_some_and(|class| required.contains(&class)));
+        let active_allowed = avail[build.weapon_set.index()]
+            && (build.weapon_set != WeaponSet::Third || third_unlocked);
+        if !(active_allowed && here.is_some_and(|class| required.contains(&class))) {
+            let mut matching = others.iter().filter(|(set, other)| {
+                avail[set.index()] && other.is_some_and(|class| required.contains(&class))
+            });
             if let Some(&(set, _)) = matching.next()
                 && matching.next().is_none()
             {

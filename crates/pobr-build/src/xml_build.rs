@@ -480,7 +480,7 @@ pub(crate) fn import_build_with_classes(
             Some((socket.node, item, socket.radius(text)))
         })
         .collect();
-    granted_socket_jewels.sort_unstable_by_key(|(node, _, _)| *node);
+    granted_socket_jewels.sort_by_key(|(node, _, _)| *node);
     // Inactive weapon sets' weapons: a group bound to one of those sets uses them.
     let mut inactive_weapons = BTreeMap::new();
     let mut inactive_weapon_set_nodes = BTreeMap::new();
@@ -1406,7 +1406,7 @@ fn assign_imported_items(
             out.push((slot, item.clone()));
         }
     }
-    out.sort_unstable_by_key(|(slot, _)| slot.id());
+    out.sort_by_key(|(slot, _)| slot.id());
 
     // Tree jewels live in `<Tree><Spec><Sockets><Socket nodeId itemId/>` (not ItemSet),
     // collected per allocated passive socket (matching PoB2 `CalcSetup.lua` and

@@ -401,7 +401,7 @@ pub fn calculate_skill_metrics(
     clear_primary_skill_snapshot_inputs(&mut scoped);
     let mut skills = Vec::new();
     for (group_index, group) in prepared.socket_groups.iter().enumerate() {
-        if !group.enabled || !group.active_in_weapon_set(build.weapon_set) {
+        if !group.enabled || !group.active_in_weapon_set(prepared.weapon_set) {
             continue;
         }
         let group_snapshot = snapshot.as_ref().filter(|s| s.group_index == group_index);
@@ -1099,7 +1099,8 @@ fn stage_build_view_inner<'a>(
         }
     }
 
-    if !additional_weapon_set_unlocked(&build, data) {
+    let third_unlocked = additional_weapon_set_unlocked(&build, data);
+    if !third_unlocked {
         if build.weapon_set == crate::build::WeaponSet::Third {
             build = Cow::Owned(build.with_weapon_set(crate::build::WeaponSet::First));
         }
@@ -1114,6 +1115,21 @@ fn stage_build_view_inner<'a>(
             m.inactive_weapons.remove(&crate::build::WeaponSet::Third);
             m.inactive_weapon_set_nodes
                 .remove(&crate::build::WeaponSet::Third);
+        }
+    }
+    // Disable groups with no enabled & unlocked weapon set in the calculation view so
+    // locked Set 3 or all-disabled masks never inject buffs/reservations or inherit Set 1 levels.
+    let active_set = build.weapon_set;
+    if build.socket_groups.iter().any(|group| {
+        group.enabled && effective_group_weapon_set(group, active_set, third_unlocked).is_none()
+    }) {
+        let m = build.to_mut();
+        for group in &mut m.socket_groups {
+            if group.enabled
+                && effective_group_weapon_set(group, active_set, third_unlocked).is_none()
+            {
+                group.enabled = false;
+            }
         }
     }
 
@@ -1686,7 +1702,7 @@ pub(crate) fn effective_group_weapon_set(
     active: crate::WeaponSet,
     third_unlocked: bool,
 ) -> Option<crate::WeaponSet> {
-    if group.active_in_weapon_set(active) {
+    if (active != crate::WeaponSet::Third || third_unlocked) && group.active_in_weapon_set(active) {
         return Some(active);
     }
     let avail = group.weapon_set_availability();

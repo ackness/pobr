@@ -944,10 +944,10 @@ pub fn optimize_supports_with_hooks(
         .weapon_swap
         .as_ref()
         .map_or(1u8, |swap| swap.active.clamp(1, 3));
-    let active_in_set = if let Some(mask) = group.weapon_set_mask {
-        mask[usize::from(active_weapon_set - 1)]
-    } else if let Some(ws) = group.weapon_set {
+    let active_in_set = if let Some(ws) = group.weapon_set {
         ws == active_weapon_set
+    } else if let Some(mask) = group.weapon_set_mask {
+        mask[usize::from(active_weapon_set - 1)]
     } else {
         true
     };

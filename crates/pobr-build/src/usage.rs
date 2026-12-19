@@ -657,7 +657,9 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
                 reason: None,
             }),
     );
-    gem_stats.sort_unstable_by(|a, b| (&a.owner, &a.stat).cmp(&(&b.owner, &b.stat)));
+    gem_stats.sort_unstable_by(|a, b| {
+        (&a.owner, &a.stat, a.status, &a.reason).cmp(&(&b.owner, &b.stat, b.status, &b.reason))
+    });
     let conditions: Vec<ConditionUsage> = diagnosis
         .unset_conditions
         .iter()
