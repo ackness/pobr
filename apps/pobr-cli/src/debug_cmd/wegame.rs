@@ -986,9 +986,12 @@ pub fn debug_wegame_build_fetch(
                 })
                 .unwrap_or(0.0)
         };
+        let player_dps = stat("CombinedDPS").max(stat("TotalDPS"));
+        let minion_dps = stat("MainMinionDPS");
         Some(json!({
-            "dps": stat("CombinedDPS").max(stat("TotalDPS")),
+            "dps": if player_dps > 0.0 { player_dps } else { minion_dps },
             "hit_dps": stat("TotalDPS"),
+            "minion_dps": minion_dps,
             "life": stat("Life"),
             "es": stat("EnergyShield"),
             "ehp": stat("TotalEHP"),
@@ -1045,6 +1048,10 @@ pub fn debug_wegame_build_fetch(
     }
     if let Some(c) = &calc_summary {
         kv.push(("dps", fmt_num(c["dps"].as_f64().unwrap_or(0.0))));
+        let minion_dps = c["minion_dps"].as_f64().unwrap_or(0.0);
+        if minion_dps > 0.0 {
+            kv.push(("minion_dps", fmt_num(minion_dps)));
+        }
         kv.push(("life", fmt_num(c["life"].as_f64().unwrap_or(0.0))));
         kv.push(("es", fmt_num(c["es"].as_f64().unwrap_or(0.0))));
         kv.push(("ehp", fmt_num(c["ehp"].as_f64().unwrap_or(0.0))));

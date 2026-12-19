@@ -293,6 +293,29 @@ pub(crate) fn stat_val(calc: &Value, id: &str) -> f64 {
     stat_val_opt(calc, id).unwrap_or(0.0)
 }
 
+fn format_dps_line(
+    combined_dps: f64,
+    total_dps: f64,
+    minion_dps: f64,
+    full_dps: f64,
+    show_full_dps: bool,
+) -> String {
+    let player_dps = combined_dps.max(total_dps);
+    let headline = if player_dps > 0.0 {
+        player_dps
+    } else {
+        minion_dps
+    };
+    let mut parts = vec![format!("hit_dps={}", fmt_num(total_dps))];
+    if minion_dps > 0.0 {
+        parts.push(format!("minion_dps={}", fmt_num(minion_dps)));
+    }
+    if show_full_dps && full_dps > 0.0 {
+        parts.push(format!("full_dps={}", fmt_num(full_dps)));
+    }
+    format!("dps: {} ({})", fmt_num(headline), parts.join(" "))
+}
+
 pub fn render_calc_summary(
     session: &SavedSession,
     calc: &Value,
@@ -322,6 +345,7 @@ pub fn render_calc_summary(
 
     let combined_dps = stat_val(calc, "CombinedDPS");
     let total_dps = stat_val(calc, "TotalDPS");
+    let minion_dps = stat_val(calc, "MainMinionDPS");
     let full_dps = stat_val(calc, "FullDPS");
     let hit_avg = stat_val(calc, "TotalHitAvg");
     let crit_chance = stat_val(calc, "CritChance");
@@ -354,22 +378,11 @@ pub fn render_calc_summary(
     let mut s = String::new();
     let _ = writeln!(s, "character: Lv{} {} ({asc})", ch.level, ch.class_name);
     let _ = writeln!(s, "main_skill: {main_skill}");
-    if show_full_dps && full_dps > 0.0 {
-        let _ = writeln!(
-            s,
-            "dps: {} (hit_dps={} full_dps={})",
-            fmt_num(combined_dps.max(total_dps)),
-            fmt_num(total_dps),
-            fmt_num(full_dps)
-        );
-    } else {
-        let _ = writeln!(
-            s,
-            "dps: {} (hit_dps={})",
-            fmt_num(combined_dps.max(total_dps)),
-            fmt_num(total_dps)
-        );
-    }
+    let _ = writeln!(
+        s,
+        "{}",
+        format_dps_line(combined_dps, total_dps, minion_dps, full_dps, show_full_dps)
+    );
     let _ = writeln!(
         s,
         "offence: hit={} crit={}/{}x speed={}/s mana_cost={}",
@@ -1182,15 +1195,23 @@ pub fn calc_skills(opts: &CalcSkillsOpts, format: OutputFormat) -> Result<String
         let is_main = skill.group_index == main_group && skill.active_skill_index == main_part;
         let name = rt.gem_display_name(&skill.skill_id);
         let (dps, hit, crit, speed, mana) = match &skill.output {
-            Some(o) => (
-                fmt_num(o.combined_dps.max(o.dps)),
-                fmt_num(o.total_hit_avg),
-                fmt_pct(o.crit_chance),
-                fmt_num(o.effective_action_rate),
-                fmt_num(o.mana_cost),
-            ),
+            Some(o) => {
+                let player_dps = o.combined_dps.max(o.dps);
+                let effective_dps = if player_dps > 0.0 {
+                    player_dps
+                } else {
+                    skill.minion_dps.unwrap_or(0.0)
+                };
+                (
+                    fmt_num(effective_dps),
+                    fmt_num(o.total_hit_avg),
+                    fmt_pct(o.crit_chance),
+                    fmt_num(o.effective_action_rate),
+                    fmt_num(o.mana_cost),
+                )
+            }
             None => (
-                String::new(),
+                skill.minion_dps.map(fmt_num).unwrap_or_default(),
                 String::new(),
                 String::new(),
                 String::new(),
@@ -1547,5 +1568,26 @@ pub fn calc_compare(opts: &CalcCompareOpts, format: OutputFormat) -> Result<Stri
             Ok(s)
         }
         OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_dps_line_surfaces_minion_dps_without_changing_player_format() {
+        assert_eq!(
+            format_dps_line(55301.0, 55301.0, 0.0, 0.0, false),
+            "dps: 55301 (hit_dps=55301)"
+        );
+        assert_eq!(
+            format_dps_line(0.0, 0.0, 17251.7, 0.0, false),
+            "dps: 17251.7 (hit_dps=0 minion_dps=17251.7)"
+        );
+        assert_eq!(
+            format_dps_line(5000.0, 4200.0, 17251.7, 25000.0, true),
+            "dps: 5000 (hit_dps=4200 minion_dps=17251.7 full_dps=25000)"
+        );
     }
 }
