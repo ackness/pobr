@@ -88,7 +88,7 @@ assert.ok(Number.isInteger(initialRev) && initialRev >= 1);
 assert.ok(initialLife > 0);
 
 // Config & calc options
-build.setConfig('enemyIsBoss', 'Pinnacle');
+build.setCalcOptions({ enemy_tier: 'pinnacle', mode_effective: true });
 assert.ok(build.revision > initialRev);
 build.setCalcOptions({ enemy_tier: 'boss', mode_effective: true });
 

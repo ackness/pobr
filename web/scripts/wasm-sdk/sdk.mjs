@@ -1,23 +1,24 @@
-// Zero-dependency universal ESM Developer SDK for `pobr-wasm`
-// (Node 22+, Bun, Deno, Browser, Web Workers, Cloudflare Workers).
+// Zero-dependency universal ESM SDK for pobr-wasm.
 
 const ENEMY_TIERS = new Set(['none', 'boss', 'pinnacle', 'uber']);
 const DEFAULT_OPT_STATS = ['TotalDPS', 'CombinedDPS', 'Life', 'TotalEHP'];
 const DEFAULT_LOCALE = 'en-US';
+const CHAR_FIELDS = ['level', 'class_name', 'ascendancy_name'];
+const PARAM_FIELDS = ['main_socket_group', 'enemy_tier', 'extra_modifiers', 'custom_modifier_blocks', 'party'];
+const CALC_OPT_FIELDS = ['mode_effective', 'full_dps', 'breakdown_actor', 'include_descriptors', 'config_context'];
 const DOLL_SLOTS = 'weapon1 weapon2 helmet bodyarmour gloves boots amulet ring1 ring2 belt'.split(' ');
 const SLOT_CAT = { helmet: 'armour.helmet', bodyarmour: 'armour.chest', gloves: 'armour.gloves', boots: 'armour.boots', amulet: 'accessory.amulet', ring1: 'accessory.ring', ring2: 'accessory.ring', ring3: 'accessory.ring', belt: 'accessory.belt' };
 const REQUEST_KEYS = new Set([
   'pob_code', 'character', 'allocated_nodes', 'attribute_choices', 'variant_overrides',
   'socket_groups', 'items', 'flasks', 'limbs', 'squire_items', 'jewels', 'equipment_jewels',
-  'tattoo_runes', 'beast_companion', 'weapon_swap', 'main_socket_group', 'mode_effective',
-  'enemy_tier', 'extra_modifiers', 'custom_modifier_blocks', 'party', 'config_inputs',
-  'tree_version', 'full_dps', 'breakdowns', 'notes', 'base_code',
+  'tattoo_runes', 'beast_companion', 'weapon_swap', 'config_inputs', 'tree_version',
+  'breakdowns', 'notes', 'base_code', ...PARAM_FIELDS, ...CALC_OPT_FIELDS,
 ]);
 
-// Rust owns one thread-local staging map; serialize init per WASM module.
 const initQueues = new WeakMap();
 let nextSessionId = 1;
 
+const has = Object.hasOwn;
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const clone = v => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
 const isBuf = v => v instanceof ArrayBuffer || ArrayBuffer.isView(v);
@@ -29,6 +30,7 @@ const mapSlots = list => (list ?? []).map(({ slot, text }) => ({ slot, text }));
 const mapFlasks = list => (list ?? []).map(({ slot, text, active }) => ({ slot, text, active: active ?? true }));
 const nodeMod = name => import(/* @vite-ignore */ `node:${name}`);
 const assignNonNull = (dst, src, keys) => { for (const k of keys) if (src[k] != null) dst[k] = src[k]; return dst; };
+const assignDef = (dst, src, keys, xform = v => v) => { for (const k of keys) if (src[k] !== undefined) dst[k] = xform(src[k]); return dst; };
 
 export class PobrApiError extends Error {
   constructor({ code = 'internal', message, slot, raw, exportName, cause }) {
@@ -69,7 +71,6 @@ export const getStat = (result, id) => result?.stats?.find(s => s.id === id)?.va
 export const isGzipBytes = b => b instanceof Uint8Array && b.length >= 2 && b[0] === 0x1f && b[1] === 0x8b;
 
 function toBytes(input) {
-  if (input instanceof Uint8Array) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   if (input instanceof ArrayBuffer) return new Uint8Array(input);
   if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   throw new TypeError('Expected Uint8Array, ArrayBuffer, or ArrayBufferView');
@@ -143,7 +144,7 @@ export async function verifyDataFilesIntegrity(files, digestFn) {
     if (!b) encodedBytes.set(rel, b = typeof files[rel] === 'string' ? enc.encode(files[rel]) : toBytes(files[rel]));
     return b;
   };
-  if (!digestFn || !Object.hasOwn(files, 'manifest.json')) return { verified: false, encodedBytes };
+  if (!digestFn || !has(files, 'manifest.json')) return { verified: false, encodedBytes };
   let manifest;
   try {
     const raw = files['manifest.json'];
@@ -153,7 +154,7 @@ export async function verifyDataFilesIntegrity(files, digestFn) {
     return { verified: false, encodedBytes };
   }
   for (const [rel, expected] of Object.entries(manifest.files)) {
-    if (!Object.hasOwn(files, rel)) throw new Error(`Missing data file listed in manifest: ${rel}`);
+    if (!has(files, rel)) throw new Error(`Missing data file listed in manifest: ${rel}`);
     if (typeof expected !== 'string' || await digestFn(bytesOf(rel)) !== expected) {
       throw new Error(`SHA-256 mismatch for data file: ${rel}`);
     }
@@ -188,14 +189,15 @@ async function stageData(wasm, options, baseUrl) {
   const skip = options.dataPack === null || options.dataPack === false;
   if ((skip && !hasFiles && !hasOverlay) || (!hasPack && !hasFiles && !hasOverlay && !options.forceReload && wasm.isDataReady?.())) return;
 
-  let files = {};
+  const files = Object.create(null);
   if (hasPack || (!skip && !hasFiles)) {
-    files = { ...(await parseDataPack(hasPack ? options.dataPack : new URL('pobr-data.json.gz', baseUrl), baseUrl)).files };
+    Object.assign(files, (await parseDataPack(hasPack ? options.dataPack : new URL('pobr-data.json.gz', baseUrl), baseUrl)).files);
   }
   if (hasFiles) Object.assign(files, options.dataFiles);
   if (hasOverlay) Object.assign(files, options.dataOverlay);
   const entries = Object.entries(files);
   if (!entries.length) throw badReq('No data files provided to stage');
+  for (const [, v] of entries) if (typeof v !== 'string' && !isBuf(v)) toBytes(v);
 
   const verify = options.verifyIntegrity !== false;
   const { verified, encodedBytes } = verify
@@ -214,10 +216,6 @@ async function stageData(wasm, options, baseUrl) {
   catch (err) { throw PobrApiError.from(err, useVerified ? 'initStagedDataVerified' : 'initStagedData'); }
 }
 
-// ---------------------------------------------------------------------------
-// BuildState / CalculateBuildRequest / BuildPatch helpers
-// ---------------------------------------------------------------------------
-
 function extractParams(rawInputs = {}, overrides = {}) {
   const config_inputs = { ...rawInputs };
   const tier = typeof config_inputs.enemyIsBoss === 'string' ? config_inputs.enemyIsBoss.toLowerCase() : '';
@@ -229,8 +227,10 @@ function extractParams(rawInputs = {}, overrides = {}) {
   if (legacyMods) delete config_inputs.customMods;
   const params = { ...overrides, config_inputs };
   if ((enemy_tier ?? overrides.enemy_tier) !== undefined) params.enemy_tier = enemy_tier ?? overrides.enemy_tier;
-  if (overrides.custom_modifier_blocks !== undefined) delete params.extra_modifiers;
-  else if (legacyMods || overrides.extra_modifiers !== undefined) {
+  if (overrides.custom_modifier_blocks !== undefined) {
+    if (overrides.extra_modifiers !== undefined) params.extra_modifiers = overrides.extra_modifiers;
+    else delete params.extra_modifiers;
+  } else if (legacyMods || overrides.extra_modifiers !== undefined) {
     params.extra_modifiers = legacyMods ? [...legacyMods, ...(overrides.extra_modifiers ?? [])] : overrides.extra_modifiers;
   }
   return params;
@@ -302,10 +302,7 @@ function overlayRequest(baseState, req = {}) {
   for (const [src, dst] of STATE_REQ_FIELDS) if (req[src] !== undefined) s[dst] = clone(req[src]);
   if (req.flasks !== undefined) s.flasks = mapFlasks(req.flasks);
   const nextInputs = req.config_inputs !== undefined ? { ...s.params.config_inputs, ...req.config_inputs } : s.params.config_inputs;
-  const overrides = { ...s.params };
-  for (const k of ['main_socket_group', 'enemy_tier', 'extra_modifiers', 'custom_modifier_blocks', 'party']) {
-    if (req[k] !== undefined) overrides[k] = clone(req[k]);
-  }
+  const overrides = assignDef({ ...s.params }, req, PARAM_FIELDS, clone);
   s.params = extractParams(nextInputs, overrides);
   return s;
 }
@@ -337,9 +334,7 @@ export function buildStateToRequest(state, overrides = {}) {
     ...(state.beastCompanion !== undefined ? { beast_companion: state.beastCompanion ?? '' } : {}),
     config_inputs: { ...state.params.config_inputs },
   };
-  for (const k of ['main_socket_group', 'enemy_tier', 'extra_modifiers', 'custom_modifier_blocks', 'party']) {
-    if (state.params[k] !== undefined) req[k] = clone(state.params[k]);
-  }
+  assignDef(req, state.params, PARAM_FIELDS, clone);
   for (const [k, v] of Object.entries(overrides)) if (v !== undefined) req[k] = v;
   return req;
 }
@@ -416,19 +411,17 @@ export function applyPatchToBuildState(prevState, patch, prevCalcOptions = {}, b
       if (patch.full_dps !== undefined) calcOptions.full_dps = patch.full_dps;
       break;
     case 'character':
-      for (const f of ['level', 'class_name', 'ascendancy_name']) {
-        if (Object.hasOwn(patch, f)) state.character[f] = patch[f] === null ? baselineChar[f] : patch[f];
-      }
+      for (const f of CHAR_FIELDS) if (has(patch, f)) state.character[f] = patch[f] === null ? baselineChar[f] : patch[f];
       break;
     case 'custom_modifier_blocks':
       if (patch.blocks === null) delete state.params.custom_modifier_blocks;
       else { state.params.custom_modifier_blocks = clone(patch.blocks); delete state.params.extra_modifiers; }
       break;
     case 'calc_options':
-      if (Object.hasOwn(patch, 'mode_effective')) {
+      if (has(patch, 'mode_effective')) {
         if (patch.mode_effective === null) delete calcOptions.mode_effective; else calcOptions.mode_effective = patch.mode_effective;
       }
-      if (Object.hasOwn(patch, 'enemy_tier')) {
+      if (has(patch, 'enemy_tier')) {
         if (patch.enemy_tier === null) delete state.params.enemy_tier; else state.params.enemy_tier = patch.enemy_tier;
       }
       break;
@@ -468,10 +461,6 @@ const encodeNames = reqs => JSON.stringify(reqs.map(r => (
   r?.kind === 'itemClass' && Object.hasOwn(r, 'id') && r.id === undefined ? { ...r, id: null } : r
 )));
 
-// ---------------------------------------------------------------------------
-// PobrBuild — stateful incremental build session
-// ---------------------------------------------------------------------------
-
 export class PobrBuild {
   #engine; #sessionId; #state; #baselineChar; #calcOptions; #notes;
   #revision = null; #lastResult = null; #disposed = false;
@@ -510,12 +499,27 @@ export class PobrBuild {
     return this.#commit(nextState, nextOpts, s);
   }
 
+  #resolvePatchForRust(p) {
+    if (p.op === 'compound') return { ...p, patches: (p.patches ?? []).map(sub => this.#resolvePatchForRust(sub)) };
+    if (p.op !== 'character') return p;
+    const out = { ...p };
+    for (const f of CHAR_FIELDS) if (out[f] === null) out[f] = this.#baselineChar[f];
+    return out;
+  }
+
+  #patchCalcOpts(payload) {
+    return has(payload, 'enemy_tier') && this.#state.params.config_inputs?.enemyIsBoss !== undefined
+      ? this.patch({ op: 'compound', patches: [{ op: 'config_input', key: 'enemyIsBoss', value: null }, payload] })
+      : this.patch(payload);
+  }
+
   patch(buildPatch) {
     this.#open();
     const { state: nextState, calcOptions: nextOpts } = applyPatchToBuildState(this.#state, buildPatch, this.#calcOptions, this.#baselineChar);
-    if (this.#revision !== null && this.#engine._isActiveSession(this.#sessionId)) {
+    const droppedExtra = this.#state.params.extra_modifiers !== undefined && nextState.params.extra_modifiers === undefined;
+    if (!droppedExtra && this.#revision !== null && this.#engine._isActiveSession(this.#sessionId)) {
       try {
-        return this.#commit(nextState, nextOpts, this.#engine.applyBuildPatch(this.#revision, buildPatch));
+        return this.#commit(nextState, nextOpts, this.#engine.applyBuildPatch(this.#revision, this.#resolvePatchForRust(buildPatch)));
       } catch (err) {
         const e = PobrApiError.from(err, 'applyBuildPatchJson');
         if (e.code === 'bad_request' && /stale build session revision/i.test(e.message)) return this.#rebase(nextState, nextOpts);
@@ -525,7 +529,12 @@ export class PobrBuild {
     return this.#rebase(nextState, nextOpts);
   }
 
-  setConfig(key, value) { return this.patch({ op: 'config_input', key, value: value === undefined ? null : value }); }
+  setConfig(key, value) {
+    if (key === 'enemyIsBoss' && typeof value === 'string' && ENEMY_TIERS.has(value.toLowerCase())) {
+      return this.#patchCalcOpts({ op: 'calc_options', enemy_tier: value.toLowerCase() });
+    }
+    return this.patch({ op: 'config_input', key, value: value === undefined ? null : value });
+  }
 
   equipItem(slot, itemTextOrDraft, options = {}) {
     this.#open();
@@ -576,7 +585,7 @@ export class PobrBuild {
 
   setCharacter(patch) {
     const payload = { op: 'character' };
-    for (const f of ['level', 'class_name', 'ascendancy_name']) if (Object.hasOwn(patch, f)) payload[f] = patch[f] ?? null;
+    for (const f of CHAR_FIELDS) if (has(patch, f)) payload[f] = patch[f] ?? null;
     return this.patch(payload);
   }
 
@@ -590,8 +599,8 @@ export class PobrBuild {
 
   setCalcOptions(opts) {
     const payload = { op: 'calc_options' };
-    for (const k of ['mode_effective', 'enemy_tier']) if (Object.hasOwn(opts, k)) payload[k] = opts[k] ?? null;
-    return this.patch(payload);
+    for (const k of ['mode_effective', 'enemy_tier']) if (has(opts, k)) payload[k] = opts[k] ?? null;
+    return this.#patchCalcOpts(payload);
   }
 
   setFlaskActive(indexOrSlot, active) {
@@ -645,13 +654,19 @@ export class PobrBuild {
   }
 
   #slotCategory(slot) {
-    if (SLOT_CAT[slot]) return SLOT_CAT[slot];
     if (slot.startsWith('Jewel@')) return 'jewel';
-    if (/^(?:Flask|Charm) /.test(slot)) return 'flask';
-    const eq = this.#state.items.find(i => i.slot === slot)?.text;
+    if (slot === 'Flask 1' || slot === 'Flask 2') return slot === 'Flask 1' ? 'flask.life' : 'flask.mana';
+    if (slot.startsWith('Charm ')) return 'flask.charm';
+    const sq = slot.startsWith('squire_'), base = sq ? slot.slice(7) : slot;
+    if (SLOT_CAT[base]) return SLOT_CAT[base];
+    const eq = (sq ? this.#state.squireItems : this.#state.items)?.find(i => i.slot === slot)?.text;
     const bases = eq && this.#engine.tradeCatalog()?.bases;
-    const hit = Array.isArray(bases) && bases.find(b => eq.includes(b.name));
-    return hit?.category || (slot === 'weapon2' ? 'armour.shield' : 'weapon');
+    if (Array.isArray(bases)) {
+      const lines = new Set(eq.split(/\r?\n/).map(l => l.trim()));
+      const hit = bases.find(b => (b.category.startsWith('weapon.') || (base === 'weapon2' && /^armour\.(?:shield|focus|quiver)$/.test(b.category))) && lines.has(b.name));
+      if (hit) return hit.category;
+    }
+    return base === 'weapon2' ? 'armour.shield' : 'weapon';
   }
 
   _plan(m, p = {}) { this.#open(); return this.#engine[m]({ ...p, request: this.toRequest() }); }
@@ -750,10 +765,6 @@ for (const [name, key] of [
   ['tradeWeights', 'slot'], ['optimizeTradeAffixes', 'slot'],
 ]) PobrBuild.prototype[name] = { [name](first, options) { return this._planArg(name, key, first, options); } }[name];
 
-// ---------------------------------------------------------------------------
-// PobrEngine — wraps all 56 WASM exports + openBuild / inspectBuild
-// ---------------------------------------------------------------------------
-
 export class PobrEngine {
   #wasm; #baseUrl; #defaultLocale; #activeSessionId = null;
 
@@ -800,10 +811,6 @@ export class PobrEngine {
   supportGroupsCompatible(input) { return this.callRawJson('supportGroupsCompatibleJson', Array.isArray(input) ? { groups: input } : input); }
 
   gameName(kind, id, lang = this.#defaultLocale) { return this.#call('gameName', lang, kind, id); }
-  translateLines(lines, lang = this.#defaultLocale) { return this.#json('translateLines', lang, JSON.stringify(lines)); }
-  translateLinesDetailed(lines, lang = this.#defaultLocale) { return this.#json('translateLinesDetailed', lang, JSON.stringify(lines)); }
-  parseLocalizedLines(lines, lang = this.#defaultLocale) { return this.#json('parseLocalizedLines', lang, JSON.stringify(lines)); }
-  localizeLinesDetailed(lines, lang = this.#defaultLocale) { return this.#json('localizeLinesDetailedJson', lang, JSON.stringify(lines)); }
   localizeNamesDetailed(requests, lang = this.#defaultLocale) { return this.#json('localizeNamesDetailedJson', lang, encodeNames(requests)); }
 
   #resolveSource(source) {
@@ -824,9 +831,7 @@ export class PobrEngine {
     if (isBuildState(source)) return { state: normalizeState(source), decoded: null, notes: '', calcOptions: {} };
     if (isBuildJson(source)) return fromDecoded(source);
     if (isRequestLike(source)) {
-      const calcOptions = {};
-      if (source.mode_effective !== undefined) calcOptions.mode_effective = source.mode_effective;
-      if (source.full_dps !== undefined) calcOptions.full_dps = source.full_dps;
+      const calcOptions = assignDef({}, source, CALC_OPT_FIELDS);
       if (source.breakdowns !== undefined) calcOptions.breakdowns = [...source.breakdowns];
       if (typeof source.pob_code === 'string' && source.pob_code.trim()) {
         const code = source.pob_code.trim();
@@ -859,10 +864,8 @@ export class PobrEngine {
 
   openBuild(source, options = {}) {
     const resolved = this.#resolveSource(source);
-    const calcOptions = { ...resolved.calcOptions };
+    const calcOptions = assignDef({ ...resolved.calcOptions }, options, ['mode_effective', 'full_dps']);
     if (options.breakdowns !== undefined) calcOptions.breakdowns = [...options.breakdowns];
-    if (options.mode_effective !== undefined) calcOptions.mode_effective = options.mode_effective;
-    if (options.full_dps !== undefined) calcOptions.full_dps = options.full_dps;
     if (options.enemy_tier !== undefined) resolved.state.params.enemy_tier = options.enemy_tier;
     return new PobrBuild(this, resolved.state, {
       notes: options.notes !== undefined ? options.notes : resolved.notes,
@@ -892,6 +895,10 @@ export class PobrEngine {
   }
 }
 
+for (const [m, w] of [
+  ['translateLines', 'translateLines'], ['translateLinesDetailed', 'translateLinesDetailed'],
+  ['parseLocalizedLines', 'parseLocalizedLines'], ['localizeLinesDetailed', 'localizeLinesDetailedJson'],
+]) PobrEngine.prototype[m] = { [m](lines, lang = this.defaultLocale) { return this.callRawJson(w, lang, JSON.stringify(lines)); } }[m];
 for (const name of ['dataInfo', 'availableLocales']) {
   PobrEngine.prototype[name] = { [name]() { return this.callRawJson(name); } }[name];
 }

@@ -47,7 +47,7 @@ Examples:
 
 ```sh
 # Pin a specific version
-curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.8
+curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.9
 
 # Upgrade only the binary in a custom directory
 curl -fsSL https://pobr.win/install.sh | sh -s -- --no-data --bin-dir /usr/local/bin

@@ -129,7 +129,6 @@ reusing already-parsed items and passive trees across tweaks:
 ```js
 const build = engine.openBuild(pobCode, { breakdowns: [] });
 try {
-  build.setConfig('enemyIsBoss', 'Pinnacle');
   build.setCalcOptions({ enemy_tier: 'pinnacle', mode_effective: true });
   build.equipItem('ring1', [
     'Rarity: RARE',

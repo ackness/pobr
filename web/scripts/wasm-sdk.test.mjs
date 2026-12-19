@@ -600,6 +600,83 @@ test('PobrEngine and PobrBuild expose typed convenience methods for all 17 plann
 
   assert.equal(buildA.resolveConfig({ all_options: false }).kind, 'resolve_config');
 
+  // Audit regression checks: extra_modifiers rebase, enemyIsBoss/enemy_tier sync, post-rebase char reset,
+  // REQUEST_KEYS completeness, slot category exact matching, and atomic stageData validation.
+  const extraBuild = engine.openBuild({
+    character: { class_name: 'Warrior', level: 90 },
+    extra_modifiers: ['+100 to maximum Life'],
+    breakdown_actor: 'player',
+    include_descriptors: true,
+    config_context: true,
+  });
+  assert.equal(extraBuild.toRequest().breakdown_actor, 'player');
+  assert.equal(extraBuild.toRequest().include_descriptors, true);
+  assert.equal(extraBuild.toRequest().config_context, true);
+  // Clearing extra_modifiers via setCustomModifiers must rebase Rust session.
+  extraBuild.setCustomModifiers([]);
+  assert.equal(wasm.calls.at(-1)[0], 'startBuildSessionJson');
+  assert.equal(extraBuild.toRequest().extra_modifiers, undefined);
+  // setConfig('enemyIsBoss') and setCalcOptions({ enemy_tier }) stay single-channel.
+  extraBuild.setConfig('enemyIsBoss', 'Pinnacle');
+  assert.equal(extraBuild.state.params.enemy_tier, 'pinnacle');
+  assert.equal(extraBuild.state.params.config_inputs.enemyIsBoss, undefined);
+  extraBuild.setCalcOptions({ enemy_tier: 'boss' });
+  assert.equal(extraBuild.state.params.enemy_tier, 'boss');
+  assert.equal(extraBuild.state.params.config_inputs.enemyIsBoss, undefined);
+  // setCharacter({ level: null }) after rebase sends original baseline level (90), not null.
+  extraBuild.setCharacter({ level: 95 });
+  extraBuild.calculate();
+  extraBuild.setCharacter({ level: null });
+  const resetPatch = wasm.calls.at(-1);
+  assert.equal(resetPatch[0], 'applyBuildPatchJson');
+  assert.equal(resetPatch[2].level, 90);
+  assert.equal(extraBuild.state.character.level, 90);
+  // Explicit extra_modifiers alongside custom_modifier_blocks is preserved.
+  const combined = engine.openBuild({
+    character: { class_name: 'Warrior', level: 90 },
+    custom_modifier_blocks: [{ title: 'A', enabled: true, text: '+10 to Strength' }],
+    extra_modifiers: ['+50 to maximum Life'],
+  });
+  assert.deepEqual(combined.toRequest().extra_modifiers, ['+50 to maximum Life']);
+  // #slotCategory avoids substring collisions (Ring Flail / Emerald Song) and handles Charm / Squire slots.
+  wasm.tradeCatalogJson = () => JSON.stringify({
+    bases: [
+      { name: 'Emerald', category: 'jewel' },
+      { name: 'Ring', category: 'accessory.ring' },
+      { name: 'Ring Flail', category: 'weapon.flail' },
+      { name: 'Ringed Buckler', category: 'armour.shield' },
+      { name: 'Gemini Bow', category: 'weapon.bow' },
+    ],
+  });
+  const catBuild = engine.openBuild({
+    character: { class_name: 'Ranger', level: 90 },
+    items: [
+      { slot: 'weapon1', text: 'Rarity: RARE\nEmerald Song\nGemini Bow\n--------\n+10% increased Attack Speed' },
+      { slot: 'weapon2', text: 'Rarity: RARE\nDoom Guard\nRinged Buckler' },
+    ],
+    squire_items: [{ slot: 'squire_helmet', text: 'Rarity: NORMAL\nIron Circlet' }],
+  });
+  catBuild.buildTradeUrl('weapon1');
+  assert.equal(wasm.calls.at(-1)[1].options.category, 'weapon.bow');
+  catBuild.buildTradeUrl('weapon2');
+  assert.equal(wasm.calls.at(-1)[1].options.category, 'armour.shield');
+  catBuild.buildTradeUrl('Charm 1');
+  assert.equal(wasm.calls.at(-1)[1].options.category, 'flask.charm');
+  catBuild.buildTradeUrl('Flask 1');
+  assert.equal(wasm.calls.at(-1)[1].options.category, 'flask.life');
+  catBuild.buildTradeUrl('squire_helmet');
+  assert.equal(wasm.calls.at(-1)[1].options.category, 'armour.helmet');
+  // stageData rejects invalid entries before mutating wasm staged files.
+  const badWasm = makeMockWasm();
+  await assert.rejects(
+    () => createPobrEngine({ wasmModule: badWasm, dataPack: null, dataFiles: { 'a.json': '{}', 'b.json': 123 } }),
+    TypeError,
+  );
+  assert.equal(badWasm.staged.size, 0, 'failed stageData must not leak partial staged files');
+
+  extraBuild.dispose();
+  combined.dispose();
+  catBuild.dispose();
   buildA.dispose();
   buildB.dispose();
 });

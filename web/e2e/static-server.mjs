@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -49,10 +49,11 @@ function loadDist(distDir) {
   const files = new Map();
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
       const full = join(dir, entry.name);
       const real = realpathSync(full);
       const rel = relative(realRoot, real);
-      if (rel.startsWith('..') || isAbsolute(rel)) continue;
+      if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) continue;
       if (entry.isDirectory()) {
         walk(full);
       } else if (entry.isFile()) {

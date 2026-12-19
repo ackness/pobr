@@ -47,8 +47,10 @@ test('static server serves uncompressed assets with expected MIME types, caching
     writeFile(join(dist, 'data/h/0123456789abcdef/base/mods.json'), json),
     writeFile(join(dist, 'data/h/404.html'), data404),
     writeFile(join(root, 'secret.txt'), 'do-not-serve'),
+    writeFile(join(dist, '..leading-dots.txt'), 'dotfile-ok'),
   ]);
   await symlink(join(root, 'secret.txt'), join(dist, 'escaped.txt'));
+  await symlink(join(root, 'does-not-exist.txt'), join(dist, 'dangling.txt'));
 
   const server = await startStaticServer({ distDir: dist, port: 0 });
   t.after(() => server.close());
@@ -140,9 +142,12 @@ test('static server serves uncompressed assets with expected MIME types, caching
     assert.deepEqual(await apiRes.json(), { error: 'Not found' });
   }
 
-  // Symlink escaping dist is ignored (never loaded).
+  // Symlink escaping dist is ignored (never loaded), while `..` prefixed regular files still serve.
   const escapedRes = await fetch(`${server.url}/escaped.txt`);
   assert.equal(await escapedRes.text(), html);
+  const dotPrefixRes = await fetch(`${server.url}/..leading-dots.txt`);
+  assert.equal(dotPrefixRes.status, 200);
+  assert.equal(await dotPrefixRes.text(), 'dotfile-ok');
 
   // Path traversal attempts (raw, percent-encoded, backslash, null byte) return 400.
   for (const malicious of ['/../secret.txt', '/assets/../../secret.txt', '/assets/%2e%2e/index.html', '/%5csecret.txt', '/%00index.html']) {

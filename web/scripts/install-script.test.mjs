@@ -297,3 +297,62 @@ test('rejects unknown options and unsafe version strings', t => {
   assert.notEqual(badVersion.status, 0);
   assert.match(badVersion.stderr, /invalid release version/);
 });
+
+test('rolls back previous binary and data when post-install data verify fails, and rejects symlinked tar entries', t => {
+  const fx = buildReleaseFixture(t);
+  const binDir = join(fx.root, 'rollback-bin');
+  const dataDir = join(fx.root, 'rollback-data');
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(binDir, 'pobr'), '#!/bin/sh\necho old-binary\n');
+  chmodSync(join(binDir, 'pobr'), 0o755);
+  writeFileSync(join(dataDir, 'CURRENT'), '0.9.9\n');
+
+  // Replace binary archive with a stub that fails `data verify`.
+  const failingStage = join(fx.root, 'failing-bin-stage');
+  mkdirSync(failingStage, { recursive: true });
+  writeFileSync(join(failingStage, 'pobr'), '#!/bin/sh\nexit 4\n');
+  chmodSync(join(failingStage, 'pobr'), 0o755);
+  copyFileSync(join(repoRoot, 'LICENSE'), join(failingStage, 'LICENSE'));
+  execFileSync('tar', ['-czf', fx.binArchive, '-C', failingStage, 'pobr', 'LICENSE'], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
+  const updatedSums = [
+    `${sha256(readFileSync(fx.binArchive))}  ${fx.binAsset}`,
+    `${sha256(readFileSync(fx.dataArchive))}  ${fx.dataAsset}`,
+  ].sort();
+  writeFileSync(join(fx.fromDir, 'SHA256SUMS'), `${updatedSums.join('\n')}\n`);
+
+  const failed = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /data verify failed/);
+  assert.equal(readFileSync(join(binDir, 'pobr'), 'utf8'), '#!/bin/sh\necho old-binary\n');
+  assert.equal(readFileSync(join(dataDir, 'CURRENT'), 'utf8'), '0.9.9\n');
+  assert.equal(
+    readdirSync(dirname(dataDir)).some(name => name.startsWith('.pobr-data.')),
+    false,
+    'rollback cleanup removes temporary staging/backup dirs',
+  );
+
+  // Archive containing a symlink entry is rejected before extraction.
+  const symStage = join(fx.root, 'sym-stage');
+  mkdirSync(symStage, { recursive: true });
+  writeFileSync(join(symStage, 'pobr'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(symStage, 'pobr'), 0o755);
+  execFileSync('ln', ['-s', '/etc/passwd', join(symStage, 'evil-link')]);
+  execFileSync('tar', ['-czf', fx.binArchive, '-C', symStage, 'pobr', 'evil-link'], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
+  const symSums = [
+    `${sha256(readFileSync(fx.binArchive))}  ${fx.binAsset}`,
+    `${sha256(readFileSync(fx.dataArchive))}  ${fx.dataAsset}`,
+  ].sort();
+  writeFileSync(join(fx.fromDir, 'SHA256SUMS'), `${symSums.join('\n')}\n`);
+  const symRes = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.notEqual(symRes.status, 0);
+  assert.match(symRes.stderr, /symlink|hardlink/i);
+});

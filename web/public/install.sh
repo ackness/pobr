@@ -7,6 +7,8 @@ REPO_URL="https://github.com/ackness/pobr"
 
 TMP_DIR=""
 BIN_TMP=""
+BIN_BACKUP=""
+BIN_TARGET=""
 DATA_STAGE=""
 DATA_BACKUP_DIR=""
 DATA_TARGET=""
@@ -21,13 +23,25 @@ die() {
 }
 
 cleanup() {
-  if [ -n "${DATA_BACKUP_DIR:-}" ] && [ -e "${DATA_BACKUP_DIR}/prev" ] && [ -n "${DATA_TARGET:-}" ] && [ ! -e "$DATA_TARGET" ]; then
+  if [ -n "${DATA_BACKUP_DIR:-}" ] && { [ -e "${DATA_BACKUP_DIR}/prev" ] || [ -L "${DATA_BACKUP_DIR}/prev" ]; } && [ -n "${DATA_TARGET:-}" ]; then
+    if [ -e "$DATA_TARGET" ] || [ -L "$DATA_TARGET" ]; then
+      rm -rf "$DATA_TARGET" 2>/dev/null || true
+    fi
     mv "${DATA_BACKUP_DIR}/prev" "$DATA_TARGET" 2>/dev/null || true
   fi
   if [ -n "${DATA_BACKUP_DIR:-}" ] && [ -d "$DATA_BACKUP_DIR" ]; then
     rm -rf "$DATA_BACKUP_DIR" 2>/dev/null || true
   fi
   DATA_BACKUP_DIR=""
+  DATA_TARGET=""
+  if [ -n "${BIN_BACKUP:-}" ] && { [ -e "$BIN_BACKUP" ] || [ -L "$BIN_BACKUP" ]; } && [ -n "${BIN_TARGET:-}" ]; then
+    mv -f "$BIN_BACKUP" "$BIN_TARGET" 2>/dev/null || true
+  fi
+  if [ -n "${BIN_BACKUP:-}" ] && { [ -e "$BIN_BACKUP" ] || [ -L "$BIN_BACKUP" ]; }; then
+    rm -f "$BIN_BACKUP" 2>/dev/null || true
+  fi
+  BIN_BACKUP=""
+  BIN_TARGET=""
   if [ -n "${DATA_STAGE:-}" ] && [ -d "$DATA_STAGE" ]; then
     rm -rf "$DATA_STAGE" 2>/dev/null || true
   fi
@@ -59,7 +73,7 @@ Options:
 
 Examples:
   curl -fsSL https://pobr.win/install.sh | sh
-  curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.8
+  curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.9
   curl -fsSL https://pobr.win/install.sh | sh -s -- --no-data --bin-dir /usr/local/bin
 EOF
 }
@@ -299,6 +313,12 @@ check_tar_paths() {
     /^\// { exit 1 }
     /(^|\/)\.\.(\/|$)/ { exit 1 }
   ' || die "refusing to extract unsafe path from $_archive"
+  _listing="$(tar -tvzf "$_archive")" || die "failed to inspect archive $_archive"
+  printf '%s\n' "$_listing" | awk '
+    /^[[:space:]]*$/ { next }
+    !/^[-d]/ { exit 1 }
+    / link to / { exit 1 }
+  ' || die "refusing to extract symlink, hardlink, or special file from $_archive"
 }
 
 main() {
@@ -487,15 +507,21 @@ main() {
     chmod 0755 "$DATA_STAGE"
   fi
 
-  # Atomically install the binary in BIN_DIR.
+  # Atomically install the binary in BIN_DIR, keeping a backup until verification succeeds.
   mkdir -p "$BIN_DIR"
+  BIN_TARGET="${BIN_DIR}/pobr"
+  if [ -e "$BIN_TARGET" ] || [ -L "$BIN_TARGET" ]; then
+    BIN_BACKUP="$(mktemp "${BIN_DIR}/.pobr.bak.XXXXXX")"
+    rm -f "$BIN_BACKUP"
+    cp -P "$BIN_TARGET" "$BIN_BACKUP"
+  fi
   BIN_TMP="$(mktemp "${BIN_DIR}/.pobr.tmp.XXXXXX")"
   cp "$EXTRACTED_BIN" "$BIN_TMP"
   chmod 0755 "$BIN_TMP"
-  mv -f "$BIN_TMP" "${BIN_DIR}/pobr"
+  mv -f "$BIN_TMP" "$BIN_TARGET"
   BIN_TMP=""
 
-  # Atomically swap staged game data into DATA_DIR with rollback on error.
+  # Atomically swap staged game data into DATA_DIR, keeping backup until verification succeeds.
   if [ "$INSTALL_DATA" -eq 1 ]; then
     DATA_TARGET="$DATA_DIR"
     if [ -e "$DATA_DIR" ] || [ -L "$DATA_DIR" ]; then
@@ -504,24 +530,31 @@ main() {
     fi
     if mv "$DATA_STAGE" "$DATA_DIR"; then
       DATA_STAGE=""
-      if [ -n "$DATA_BACKUP_DIR" ]; then
-        rm -rf "$DATA_BACKUP_DIR"
-        DATA_BACKUP_DIR=""
-      fi
-      DATA_TARGET=""
     else
       die "failed to install game data into $DATA_DIR"
     fi
   fi
 
-  # Smoke-check the installed binary (and game data when installed).
+  # Smoke-check the installed binary (and game data when installed) before discarding backups.
   if [ "$INSTALL_DATA" -eq 1 ]; then
-    "${BIN_DIR}/pobr" --data-dir "$DATA_DIR" data verify >/dev/null \
+    "$BIN_TARGET" --data-dir "$DATA_DIR" data verify >/dev/null \
       || die "pobr data verify failed for installed data at $DATA_DIR"
   else
-    "${BIN_DIR}/pobr" --skill >/dev/null \
+    "$BIN_TARGET" --skill >/dev/null \
       || die "installed pobr binary failed smoke check (--skill)"
   fi
+
+  # Verification succeeded: commit by discarding backups.
+  if [ -n "$DATA_BACKUP_DIR" ]; then
+    rm -rf "$DATA_BACKUP_DIR"
+    DATA_BACKUP_DIR=""
+  fi
+  DATA_TARGET=""
+  if [ -n "$BIN_BACKUP" ]; then
+    rm -f "$BIN_BACKUP"
+    BIN_BACKUP=""
+  fi
+  BIN_TARGET=""
 
   say ""
   say "Installed pobr ${VERSION} (${TARGET})"
