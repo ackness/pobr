@@ -163,12 +163,6 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
   const compressedData = gzipSync(data, { level: 9 });
   const build = verifyBuildReceipt(root, pkgRoot);
   const schemaVersion = build.schemaVersion;
-  const baseline = json(join(root, 'devs/ci/pob-web-wasm-size-baseline.json'));
-  const baselineBytes = baseline.files.reduce((sum, file) => sum + file.bytes, 0);
-  const baselineGzipBytes = baseline.files.reduce((sum, file) => sum + file.gzipBytes, 0);
-  if (![baselineBytes, baselineGzipBytes].every(bytes => Number.isSafeInteger(bytes) && bytes > 0)) {
-    throw new Error('Invalid measured reference sizes');
-  }
   const temp = mkdtempSync(join(tmpdir(), 'pobr-wasm-release-'));
   try {
     const stage = join(temp, name);
@@ -265,10 +259,7 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
     const gzipBytes = runtime.reduce((sum, file) => sum + file.gzipBytes, compressedData.length);
     const report = { ...manifest, archive: { name: `${name}.tar.gz`, bytes: archiveBytes.length, sha256: sha256(archiveBytes) },
       data: { bytes: data.length, gzipBytes: compressedData.length },
-      totals: { wasmJsCompressedDataBytes: hybridBytes, gzipTransferEstimateBytes: gzipBytes },
-      reference: { ...baseline, totalBytes: baselineBytes, gzipTransferEstimateBytes: baselineGzipBytes },
-      ratioToReference: hybridBytes / baselineBytes,
-      gzipRatioToReference: gzipBytes / baselineGzipBytes };
+      totals: { wasmJsCompressedDataBytes: hybridBytes, gzipTransferEstimateBytes: gzipBytes } };
     const markdown = [
       `# PoBR WASM v${pkg.version}`, '',
       `Data: ${version}; JSON schema: ${schemaVersion}; source commit: ${commit}${build.dirty ? ' (with local changes)' : ''}.`,
@@ -276,19 +267,11 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
       '| Component | Raw bytes | gzip bytes (level 9) |', '| --- | ---: | ---: |',
       ...runtime.map(file => `| ${file.name} | ${file.bytes} | ${file.gzipBytes} |`),
       `| Data bundle (${dataManifest.files.length} files) | ${data.length} | ${compressedData.length} |`, '',
-      '| Disk / transfer comparison | MiB |', '| --- | ---: |',
+      '| Summary | MiB |', '| --- | ---: |',
       `| PoBR WASM + JS + compressed data | ${mib(hybridBytes)} |`,
-      `| pob-web measured reference (same compression convention) | ${mib(baselineBytes)} |`,
       `| PoBR gzip transfer estimate (WASM + JS + data) | ${mib(gzipBytes)} |`,
-      `| pob-web gzip transfer estimate (WASM + JS + data) | ${mib(baselineGzipBytes)} |`,
       `| Complete release archive (also includes types, docs, example) | ${mib(archiveBytes.length)} |`, '',
-      `PoBR / measured reference: ${(hybridBytes / baselineBytes).toFixed(2)}x; gzip transfer: ${(gzipBytes / baselineGzipBytes).toFixed(2)}x.`, '',
-      `Reference: [${baseline.project}](${baseline.source}). ${baseline.provenance}`, '',
-      'The reference is Lua WASM + JS + compressed PoB Lua code/data; PoBR compiles calculation code into WASM.',
-      'PoBR includes every JSON from the Web data manifest, including catalogs, localization and derived data.',
-      'These scopes and supported mechanics differ. This is a size report, not a performance or parity gate.',
-      'gzip estimates assume server compression for JS/WASM; the data file is already compressed.',
-      'Disk and compressed transfer sizes do not measure runtime memory.', '',
+      'gzip estimates assume server compression for JS/WASM; the data file is already compressed.', '',
     ].join('\n');
     writeFileSync(join(outDir, 'wasm-size.json'), pretty(report));
     writeFileSync(join(outDir, 'wasm-size.md'), markdown);
