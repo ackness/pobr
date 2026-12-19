@@ -87,7 +87,7 @@ pub fn node_power_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: NodePowerRequest = serde_json::from_str(request_json)
+    let req: NodePowerRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let max_depth = req.max_depth.unwrap_or(5).min(12);
     if req.nodes.as_ref().is_some_and(|nodes| nodes.len() > 16) {
@@ -541,7 +541,7 @@ pub fn optimize_variants_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: OptimizeVariantsRequest = serde_json::from_str(request_json)
+    let req: OptimizeVariantsRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     if req.stats.is_empty() {
         return Err(ApiError::bad_request("stats must not be empty"));
@@ -676,7 +676,7 @@ pub fn attribution_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: AttributionRequest = serde_json::from_str(request_json)
+    let req: AttributionRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let fields: Vec<String> = if req.fields.is_empty() {
         DEFAULT_ATTRIBUTION_FIELDS

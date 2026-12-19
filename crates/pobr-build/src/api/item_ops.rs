@@ -69,8 +69,8 @@ where
     if request.len() > pobr_item::augments::MAX_ITEM_BYTES * 2 {
         return Err(ApiError::bad_request("item_too_large"));
     }
-    let req: ReforgeRequest =
-        serde_json::from_str(request).map_err(|_| ApiError::bad_request("invalid_request"))?;
+    let req: ReforgeRequest = serde_json::from_slice(request.as_bytes())
+        .map_err(|_| ApiError::bad_request("invalid_request"))?;
     let game = get_game()?;
     let data = get_data()?;
     let draft =
@@ -155,8 +155,8 @@ where
     if request.len() > 131_072 {
         return Err(ApiError::bad_request("invalid_request"));
     }
-    let req: UniqueRequest =
-        serde_json::from_str(request).map_err(|_| ApiError::bad_request("invalid_request"))?;
+    let req: UniqueRequest = serde_json::from_slice(request.as_bytes())
+        .map_err(|_| ApiError::bad_request("invalid_request"))?;
     let game = get_game()?;
     let data = get_data()?;
     let selection = UniqueSelection {
@@ -193,8 +193,8 @@ pub fn support_groups_compatible_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let request: SupportGroupsRequest =
-        serde_json::from_str(input).map_err(|err| ApiError::bad_request(err.to_string()))?;
+    let request: SupportGroupsRequest = serde_json::from_slice(input.as_bytes())
+        .map_err(|err| ApiError::bad_request(err.to_string()))?;
     let data = get_data()?;
     let compatible: Vec<_> = request
         .groups

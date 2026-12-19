@@ -270,7 +270,7 @@ pub fn decode_build_loadout_json_with_classes(
     request_json: &str,
     classes: &[PassiveClass],
 ) -> Result<String, ApiError> {
-    let req: LoadoutRequest = serde_json::from_str(request_json)
+    let req: LoadoutRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("parse request: {e}")))?;
     let (build, xml) = decode_selected(
         &req.code,
@@ -311,7 +311,7 @@ pub struct ManageRequest {
 }
 
 pub fn manage_loadout_json(request_json: &str) -> Result<String, ApiError> {
-    let req: ManageRequest = serde_json::from_str(request_json)
+    let req: ManageRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("parse request: {e}")))?;
     let xml = decode_pob_code(req.code.trim())
         .map_err(|e| ApiError::decode_error(format!("decode build code: {e}")))?;
@@ -467,7 +467,7 @@ pub fn import_trade_items_json(
     get_game: impl Fn() -> Option<std::rc::Rc<GameData>>,
     translate_line: impl Fn(&str) -> Option<String>,
 ) -> Result<String, ApiError> {
-    let items: Vec<serde_json::Value> = serde_json::from_str(input)
+    let items: Vec<serde_json::Value> = serde_json::from_slice(input.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("parse request: {e}")))?;
     let result = crate::wegame::import_trade_items(&items, get_game, translate_line)
         .map_err(ApiError::bad_request)?;

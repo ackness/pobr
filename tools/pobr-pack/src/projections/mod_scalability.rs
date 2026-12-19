@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::facts::trust::require;
-use crate::ordinary_facts::{VerifiedDescriptions, pretty_bytes};
+use crate::ordinary_facts::{VerifiedDescriptions, compact_bytes};
 use crate::raw_source::sha256_hex;
 
 const SCHEMA: &str = "mod_scalability/v1";
@@ -53,7 +53,7 @@ pub(crate) fn project(
         }),
         entries,
     };
-    pretty_bytes(&doc)
+    compact_bytes(&doc)
 }
 
 fn read_stat_scalability(tables: &Tables<'_>) -> Result<BTreeMap<String, bool>, String> {
@@ -465,7 +465,7 @@ mod tests {
         ];
 
         let entries = project_records(&records, &stats).unwrap();
-        let bytes = pretty_bytes(&ModScalabilityDocument {
+        let bytes = compact_bytes(&ModScalabilityDocument {
             _meta: json!({"schema": SCHEMA}),
             entries: entries.clone(),
         })

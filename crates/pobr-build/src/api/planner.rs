@@ -331,7 +331,7 @@ impl<'de> Deserialize<'de> for PlanRequest {
             .to_owned();
         let mut wrapped = serde_json::Map::with_capacity(1);
         wrapped.insert(kind_str, Value::Object(obj));
-        serde_json::from_value::<PlanRequestWire>(Value::Object(wrapped))
+        crate::from_json_value::<PlanRequestWire>(&Value::Object(wrapped))
             .map(PlanRequest::from)
             .map_err(serde::de::Error::custom)
     }
@@ -1511,7 +1511,7 @@ where
     D: std::ops::Deref<Target = BuildData>,
     G: std::ops::Deref<Target = GameData>,
 {
-    let req: PlanRequest = serde_json::from_str(request_json)
+    let req: PlanRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid plan request json: {e}")))?;
     let data = get_data()?;
     let game = get_game()?;

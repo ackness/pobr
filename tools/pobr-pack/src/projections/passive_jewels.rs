@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts, selected};
 use crate::facts::trust::{read_regular, require, strict_json};
-use crate::ordinary_facts::{CsdRenderer, VerifiedDescriptions, check_column, pretty_bytes};
+use crate::ordinary_facts::{CsdRenderer, VerifiedDescriptions, check_column, compact_bytes};
 use crate::raw_source::sha256_hex;
 use crate::schema_id;
 
@@ -139,7 +139,7 @@ pub(crate) fn project(
         ring_sizes: projected.ring_sizes,
         tree_version: tree_version.to_owned(),
     };
-    pretty_bytes(&doc)
+    compact_bytes(&doc)
 }
 
 struct ProjectedData {

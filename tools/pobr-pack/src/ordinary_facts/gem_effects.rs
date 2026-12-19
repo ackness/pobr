@@ -78,7 +78,7 @@ pub(super) fn convert(
         },"gems":gems
     });
     Ok(Converted {
-        overlay: BTreeMap::from([("gem_effects.json".into(), super::pretty_bytes(&overlay)?)]),
+        overlay: BTreeMap::from([("gem_effects.json".into(), super::compact_bytes(&overlay)?)]),
     })
 }
 

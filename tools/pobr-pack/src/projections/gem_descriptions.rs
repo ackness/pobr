@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::facts::trust::{require, strict_json};
-use crate::ordinary_facts::pretty_bytes;
+use crate::ordinary_facts::compact_bytes;
 use crate::raw_source::sha256_hex;
 
 const SCHEMA: &str = "repoe-gem-descriptions/v1";
@@ -148,7 +148,7 @@ pub(crate) fn project(
         },
         "scopes": Value::Object(scopes),
     });
-    pretty_bytes(&doc)
+    compact_bytes(&doc)
 }
 
 fn checked_text<'a>(

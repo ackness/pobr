@@ -371,10 +371,10 @@ pub(super) fn convert_with_descriptions(
 
     Ok(Converted {
         base: BTreeMap::from([
-            ("passive_tree.json".into(), super::pretty_bytes(&nodes)?),
+            ("passive_tree.json".into(), super::compact_bytes(&nodes)?),
             (
                 "passive_tree_meta.json".into(),
-                super::pretty_bytes(&metadata)?,
+                super::compact_bytes(&metadata)?,
             ),
         ]),
     })

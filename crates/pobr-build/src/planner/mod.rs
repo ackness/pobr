@@ -122,7 +122,7 @@ pub fn load_trade_catalog(
     if let Some(game) = game {
         match game.trade_catalog_json() {
             Ok(json) => {
-                return serde_json::from_str(&json)
+                return serde_json::from_slice(json.as_bytes())
                     .map_err(|e| ApiError::from(format!("parse trade_catalog.json: {e}")));
             }
             Err(LoadError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {}

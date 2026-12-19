@@ -168,7 +168,7 @@ pub fn localized_gem_catalog_json(
     if catalogs.is_empty() || build.skill_gems.is_empty() {
         return Ok(raw);
     }
-    let mut entries: Vec<Value> = serde_json::from_str(&raw)
+    let mut entries: Vec<Value> = serde_json::from_slice(raw.as_bytes())
         .map_err(|e| ApiError::from(format!("parse gem catalog: {e}")))?;
     apply_native_gem_names(&mut entries, build, &catalogs);
     to_json(&entries)
@@ -185,7 +185,7 @@ pub fn localized_item_crafting_catalog_json(
     if catalogs.is_empty() {
         return Ok(raw);
     }
-    let mut value: Value = serde_json::from_str(&raw)
+    let mut value: Value = serde_json::from_slice(raw.as_bytes())
         .map_err(|e| ApiError::from(format!("parse item crafting catalog: {e}")))?;
     apply_native_craft_base_names(&mut value, &catalogs);
     to_json(&value)
@@ -207,7 +207,7 @@ where
     D: std::ops::Deref<Target = BuildData>,
     G: std::ops::Deref<Target = GameData>,
 {
-    let lines: Vec<String> = serde_json::from_str(lines_json)
+    let lines: Vec<String> = serde_json::from_slice(lines_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("parse lines: {e}")))?;
     let game = get_game()?;
     if lang == SOURCE_LANGUAGE || lines.is_empty() {
@@ -246,7 +246,7 @@ where
     D: std::ops::Deref<Target = BuildData>,
     G: std::ops::Deref<Target = GameData>,
 {
-    let requests: Vec<GameNameRequest> = serde_json::from_str(requests_json)
+    let requests: Vec<GameNameRequest> = serde_json::from_slice(requests_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("parse name requests: {e}")))?;
     let game = get_game()?;
     if lang == SOURCE_LANGUAGE || requests.is_empty() {
@@ -276,7 +276,7 @@ pub fn reconcile_jewel_allocation_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: ReconcileJewelAllocationRequest = serde_json::from_str(request_json)
+    let req: ReconcileJewelAllocationRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("parse reconcile request: {e}")))?;
     let build = get_data()?;
     let res = reconcile_jewel_allocation(&build, &req).map_err(map_web_data_error)?;
@@ -292,7 +292,7 @@ pub fn check_tree_connectivity_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: TreeConnectivityRequest = serde_json::from_str(request_json)
+    let req: TreeConnectivityRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("parse connectivity request: {e}")))?;
     let build = get_data()?;
     let res = check_tree_connectivity(&build, &req).map_err(map_web_data_error)?;

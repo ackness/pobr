@@ -1559,7 +1559,7 @@ fn parse_socket_node_items(xml: &str) -> Result<Vec<SocketItem>, XmlError> {
         .map(|(node, item, choices)| {
             let timeless_choices = choices
                 .as_deref()
-                .map(serde_json::from_str)
+                .map(|s| serde_json::from_slice(s.as_bytes()))
                 .transpose()
                 .map_err(|e| XmlError::Parse(format!("Jewel@{node}: invalid pobrTimeless: {e}")))?
                 .unwrap_or_default();

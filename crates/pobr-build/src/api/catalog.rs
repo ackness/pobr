@@ -710,7 +710,7 @@ fn map_lines<T: Serialize>(
     lines_json: &str,
     map: impl FnOnce(Vec<String>) -> Vec<T>,
 ) -> Result<String, ApiError> {
-    let lines: Vec<String> = serde_json::from_str(lines_json)
+    let lines: Vec<String> = serde_json::from_slice(lines_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid lines json: {e}")))?;
     Ok(serde_json::to_string(&map(lines)).map_err(|e| format!("serialize: {e}"))?)
 }

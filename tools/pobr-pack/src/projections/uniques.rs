@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts, selected};
 use crate::facts::trust::{read_regular, require, strict_json};
-use crate::ordinary_facts::{CsdRenderer, VerifiedDescriptions, pretty_bytes};
+use crate::ordinary_facts::{CsdRenderer, VerifiedDescriptions, compact_bytes};
 use crate::raw_source::sha256_hex;
 use crate::schema_id;
 
@@ -285,7 +285,7 @@ pub(crate) fn project(
     });
     let _: UniquesDef = serde_json::from_value(output.clone())
         .map_err(|e| format!("uniques: output DTO validation failed: {e}"))?;
-    pretty_bytes(&output)
+    compact_bytes(&output)
 }
 
 fn build_from_nothing(

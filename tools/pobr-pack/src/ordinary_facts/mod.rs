@@ -85,12 +85,18 @@ pub(crate) fn pretty_bytes(value: &impl Serialize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+pub(crate) fn compact_bytes(value: &impl Serialize) -> Result<Vec<u8>, String> {
+    let mut bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
 pub(crate) fn run_stats_mods(facts: &mut VerifiedFacts) -> Result<DomainOutput, String> {
     facts.ensure_tables(&convert::TABLES)?;
     let converted = convert::convert(facts)?;
     let files = BTreeMap::from([
-        ("base/stats.json".into(), pretty_bytes(&converted.stats)?),
-        ("base/mods.json".into(), pretty_bytes(&converted.mods)?),
+        ("base/stats.json".into(), compact_bytes(&converted.stats)?),
+        ("base/mods.json".into(), compact_bytes(&converted.mods)?),
     ]);
     Ok(DomainOutput::clean(files))
 }
@@ -104,7 +110,7 @@ pub(crate) fn run_base_items(
     let inherited = inheritance
         .map(|path| base_items::inheritance::convert(facts, &mut bases, path))
         .transpose()?;
-    let files = BTreeMap::from([("base/base_items.json".into(), pretty_bytes(&bases)?)]);
+    let files = BTreeMap::from([("base/base_items.json".into(), compact_bytes(&bases)?)]);
     Ok((DomainOutput::clean(files), bases, inherited.is_some()))
 }
 

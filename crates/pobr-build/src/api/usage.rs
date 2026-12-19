@@ -30,7 +30,7 @@ pub fn line_usage_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: CalculateBuildRequest = serde_json::from_str(request_json)
+    let req: CalculateBuildRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let data = get_data()?;
     let (mut build, mut item_errors) =

@@ -58,7 +58,7 @@ pub fn calculate_build_json(request_json: &str) -> Result<String, String> {
 }
 
 fn calculate_build_impl(request_json: &str) -> Result<String, ApiError> {
-    let req: CalculateBuildRequest = serde_json::from_str(request_json)
+    let req: CalculateBuildRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let data = state::build_data().map_err(ApiError::not_initialized)?;
     let snapshot = cached_snapshot(selection_cache_key(request_json, true, true), || {
@@ -83,7 +83,7 @@ fn calculate_build_impl(request_json: &str) -> Result<String, ApiError> {
                             .map_err(|e| ApiError::from(format!("serialize Full DPS: {e}")))
                     },
                 )?;
-                serde_json::from_str(&encoded)
+                serde_json::from_slice(encoded.as_bytes())
                     .map_err(|e| ApiError::from(format!("read cached Full DPS: {e}")))
             },
         )

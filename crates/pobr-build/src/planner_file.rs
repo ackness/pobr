@@ -146,7 +146,7 @@ pub struct PlannerFile {
 
 /// Validates a planner document: schema, weapon-set range and level intervals.
 pub fn parse_planner_file<E>(value: &Value) -> Result<PlannerFile, PlannerError<E>> {
-    let file: PlannerFile = serde_json::from_value(value.clone())
+    let file: PlannerFile = crate::from_json_value(value)
         .map_err(|e| PlannerError::Decode(format!("invalid planner .build: {e}")))?;
     if !file
         .passives
@@ -422,12 +422,12 @@ pub fn encode_planner_files<E>(
     data: impl Fn() -> Result<Rc<BuildData>, E>,
     game: impl Fn() -> Result<Rc<GameData>, E>,
 ) -> Result<String, PlannerError<E>> {
-    let req: ExportRequest =
-        serde_json::from_str(request).map_err(|e| PlannerError::BadRequest(e.to_string()))?;
+    let req: ExportRequest = serde_json::from_slice(request.as_bytes())
+        .map_err(|e| PlannerError::BadRequest(e.to_string()))?;
     let source = req
         .source
         .as_ref()
-        .map(|s| serde_json::from_str::<Value>(s))
+        .map(|s| serde_json::from_slice::<Value>(s.as_bytes()))
         .transpose()
         .map_err(|e| PlannerError::BadRequest(e.to_string()))?;
     if let Some(source) = &source {

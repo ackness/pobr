@@ -60,7 +60,7 @@ where
     D: std::ops::Deref<Target = BuildData>,
     G: std::ops::Deref<Target = GameData>,
 {
-    let req: CalculateBuildRequest = serde_json::from_str(request_json)
+    let req: CalculateBuildRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     ApiError::validate_tree(req.tree_version.as_deref())?;
     let data = get_data()?;

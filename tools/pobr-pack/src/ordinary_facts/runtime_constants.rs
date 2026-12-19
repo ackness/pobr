@@ -194,7 +194,7 @@ fn assemble_documents(
             ),
         )?;
         validate_dto(file, document)?;
-        base.insert(file.to_owned(), super::pretty_bytes(document)?);
+        base.insert(file.to_owned(), super::compact_bytes(document)?);
     }
 
     Ok(base)

@@ -62,6 +62,6 @@ opt-level = 3
 # Size-focused cross-crate optimization for the shipped WASM engine, independent of local tests.
 [profile.wasm-release]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1

@@ -575,7 +575,7 @@ pub fn decode_build_file<E>(
     game: impl Fn() -> Result<Rc<GameData>, E>,
     translate_line: impl Fn(&str) -> Option<String>,
 ) -> Result<String, BuildFileError<E>> {
-    let value: Value = serde_json::from_str(content)
+    let value: Value = serde_json::from_slice(content.as_bytes())
         .map_err(|e| BuildFileError::Decode(format!("invalid build json: {e}")))?;
     if !value.is_object() {
         return Err(BuildFileError::Decode(

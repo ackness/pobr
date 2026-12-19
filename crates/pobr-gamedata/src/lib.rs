@@ -51,6 +51,15 @@ pub use manifest::sha256_hex;
 pub use overlay::{MergeError, merge};
 pub use ruleset::RuleSet;
 
+/// Deserialize a JSON value via `SliceRead` so `serde_json::Value`'s `Deserializer`
+/// is not monomorphized alongside `from_slice` in WASM builds.
+pub(crate) fn from_json_value<T: serde::de::DeserializeOwned>(
+    value: &serde_json::Value,
+) -> Result<T, serde_json::Error> {
+    let bytes = serde_json::to_vec(value)?;
+    serde_json::from_slice(&bytes)
+}
+
 /// The refusal for a pack without `base/active_skill_types.json`.
 pub const MISSING_SKILL_TYPES: &str =
     "data contract 1.1 package required: base/active_skill_types.json";
@@ -422,7 +431,7 @@ impl GameData {
                     path: patch_path,
                     message: e.to_string(),
                 })?;
-                return serde_json::from_value(merged)
+                return from_json_value(&merged)
                     .map_err(|source| LoadError::Parse { path, source });
             }
         }

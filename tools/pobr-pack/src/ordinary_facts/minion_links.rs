@@ -146,7 +146,7 @@ pub(super) fn convert(
         .map_err(|e| format!("converted minion-links DTO: {e}"))?;
 
     Ok(Converted {
-        overlay: BTreeMap::from([(FILE.into(), super::pretty_bytes(&document)?)]),
+        overlay: BTreeMap::from([(FILE.into(), super::compact_bytes(&document)?)]),
     })
 }
 

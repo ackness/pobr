@@ -107,6 +107,15 @@ pub use xml_merge::{
 };
 pub use xml_serde::{ParsedBuildHeader, is_pob_xml, parse_build_header};
 
+/// Deserialize a JSON value via `SliceRead` so `serde_json::Value`'s `Deserializer`
+/// is not monomorphized alongside `from_slice` in WASM builds.
+pub(crate) fn from_json_value<T: serde::de::DeserializeOwned>(
+    value: &serde_json::Value,
+) -> Result<T, serde_json::Error> {
+    let bytes = serde_json::to_vec(value)?;
+    serde_json::from_slice(&bytes)
+}
+
 #[cfg(test)]
 fn synthetic_game() -> pobr_gamedata::GameData {
     pobr_gamedata::GameData::new(pobr_rules::parse::mod_parser::synthetic_pack_dir())

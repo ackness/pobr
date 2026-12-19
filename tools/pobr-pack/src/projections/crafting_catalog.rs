@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::VerifiedFacts;
 use crate::facts::trust::{read_regular_under, require, strict_json};
-use crate::ordinary_facts::pretty_bytes;
+use crate::ordinary_facts::compact_bytes;
 use crate::raw_source::sha256_hex;
 
 const FORMAT: &str = "repoe-native-crafting-facts/v1";
@@ -388,7 +388,7 @@ fn project_doc(
         },
         "mods": recipes,
     });
-    pretty_bytes(&doc)
+    compact_bytes(&doc)
 }
 
 #[cfg(test)]

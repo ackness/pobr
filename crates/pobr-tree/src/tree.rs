@@ -36,7 +36,7 @@ impl PassiveTree {
     /// Builds a passive tree from JSON (an array of [`PassiveNodeDef`]), without coordinates.
     pub fn from_json(json: &str) -> Result<Self, TreeError> {
         let list: Vec<PassiveNodeDef> =
-            serde_json::from_str(json).map_err(|e| TreeError::Json(e.to_string()))?;
+            serde_json::from_slice(json.as_bytes()).map_err(|e| TreeError::Json(e.to_string()))?;
         Ok(Self::from_nodes(list))
     }
 
