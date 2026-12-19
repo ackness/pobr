@@ -708,6 +708,42 @@ struct TradeSlotParams<'a> {
     combinations: bool,
 }
 
+/// Infers the trade category of `item_text` from `BuildData::base_items` when its base name
+/// is not present in `catalog.bases` (for example, newer PoE2 bases like `Chronal Sceptre`),
+/// preserving exact catalog categories (such as `armour.buckler`) for known bases.
+pub fn infer_slot_trade_category(
+    data: &BuildData,
+    catalog: &TradeCatalog,
+    item_text: &str,
+) -> Option<&'static str> {
+    if item_text.trim().is_empty() {
+        return None;
+    }
+    let lines: BTreeSet<&str> = item_text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l).trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    // Keep exact catalog matches untouched (e.g. `armour.buckler` vs `armour.shield`).
+    if catalog
+        .bases
+        .iter()
+        .any(|b| lines.contains(b.name.as_str()))
+    {
+        return None;
+    }
+    if let Ok(parsed) = pobr_rules::ingest::item_text::parse_item_text(item_text)
+        && let Some(def) = data.base_items.get(&parsed.base.to_string())
+        && let Some(cat) = crate::planner::item_text::equipment_category(&def.item_class)
+    {
+        return Some(cat);
+    }
+    lines
+        .iter()
+        .find_map(|line| data.base_items.get(*line))
+        .and_then(|def| crate::planner::item_text::equipment_category(&def.item_class))
+}
+
 fn run_trade_slot(
     data: &BuildData,
     hydrated: &CalculateBuildRequest,
@@ -726,11 +762,15 @@ fn run_trade_slot(
         .unwrap_or_else(|| max_affix_item_level(char_level));
     let equipped_text = equipped_text_for_slot(hydrated, slot);
     let normalized_equipped = equipped_text.map(localize);
+    let item_text = normalized_equipped.as_deref().unwrap_or("");
+    let inferred_category = params
+        .category
+        .or_else(|| infer_slot_trade_category(data, catalog, item_text));
     let base = reference_base(
         catalog,
         slot,
-        normalized_equipped.as_deref().unwrap_or(""),
-        params.category,
+        item_text,
+        inferred_category,
         char_level,
         None,
     )

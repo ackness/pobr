@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use pobr_build::api::planner::{PlanRequest, PlanResponse};
+use pobr_build::api::planner::{PlanRequest, PlanResponse, infer_slot_trade_category};
 use pobr_build::planner::load_trade_catalog;
 use pobr_build::planner::objective::{BuildVariantEvaluator, VariantEvaluator};
 use pobr_build::planner::trade::{
@@ -577,11 +577,12 @@ pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, Cl
                 (String::new(), None)
             };
             let cat = opts.category.clone().or_else(|| {
+                let fallback_cat = infer_slot_trade_category(&rt.data, &catalog, &equipped_text);
                 reference_base(
                     &catalog,
                     &slot,
                     &equipped_text,
-                    None,
+                    fallback_cat,
                     char_level.unwrap_or(80),
                     None,
                 )
@@ -617,11 +618,12 @@ pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, Cl
             let catalog = load_trade_catalog(&rt.data, Some(&rt.game), None)?;
             let equipped_text = equipped_slot_text(&session, &slot, &rt);
             let cat = opts.category.clone().or_else(|| {
+                let fallback_cat = infer_slot_trade_category(&rt.data, &catalog, &equipped_text);
                 reference_base(
                     &catalog,
                     &slot,
                     &equipped_text,
-                    opts.category.as_deref(),
+                    fallback_cat,
                     char_level,
                     None,
                 )

@@ -968,6 +968,15 @@ fn planner_trade_priority_scoping_and_catalog_synthesis_regressions() {
         scores[0]
     );
 
+    // Newer PoE2 bases present in BuildData::base_items but absent from trade_catalog.bases
+    // (such as `Chronal Sceptre`) must infer their exact weapon category instead of falling back
+    // to the first weapon entry in trade_catalog (`weapon.flail`).
+    let chronal_sceptre = "Rarity: RARE\nGlory Crusher\nChronal Sceptre\nItem Level: 67\nImplicits: 0\n+2 to Level of all Minion Skills";
+    assert_eq!(
+        pobr_build::api::planner::infer_slot_trade_category(&data.build, &catalog, chronal_sceptre),
+        Some("weapon.sceptre")
+    );
+
     // #9: TradePriority in live mode must run combinations so equipment slots appear in positions.
     let PlanResponse::TradePriority { positions, .. } = plan_with_game(
         &data.build,
