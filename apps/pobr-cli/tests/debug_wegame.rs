@@ -657,3 +657,96 @@ fn endpoint_validation_rejects_userinfo_and_bad_ports_and_getrank_fails_closed()
     .unwrap_err();
     assert_eq!(miss.code, "network_error");
 }
+
+#[test]
+fn real_wegame_league_and_rank_schema_parses_and_strips_pii() {
+    let leagues_payload = json!({
+        "list": [
+            {
+                "iLeagueID": "1152921504606849985",
+                "LeagueNameEN": "Conquerors of Wraeclast",
+                "LeagueNameCHS": "瓦尔克拉斯征服者",
+                "serverType": "current",
+                "modeType": "normal"
+            }
+        ]
+    })
+    .to_string();
+
+    let server = MockServer::start(
+        3,
+        Box::new(move |_method, path, _body| {
+            if path == "/poe2_leagueid" {
+                return (200, leagues_payload.clone(), vec![]);
+            }
+            if path == "/Profile/GetRank" {
+                return (
+                    200,
+                    json!({
+                        "result": { "error_code": 0, "error_message": "success" },
+                        "entries": [
+                            {
+                                "rank": 1,
+                                "account_name": "SENSITIVE_ACC",
+                                "role_id": "SENSITIVE_RID",
+                                "role_name": "SENSITIVE_RNAME",
+                                "role_class_name": "Acolyte of Chayula",
+                                "level": 100,
+                                "share_code": "AbCdEfGh12345678_-IjKlMnOpQrStUvWxYz0123456789abcdefghijKLMN",
+                                "skills": [
+                                    { "name": "flame_wall", "total_dps": "6468" },
+                                    { "name": "spark", "total_dps": "212069" }
+                                ]
+                            }
+                        ],
+                        "offset": 1,
+                        "has_next": 0
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            (404, "{}".to_string(), vec![])
+        }),
+    );
+
+    let ep = server.endpoints();
+    let leagues_csv = debug_wegame_leagues(
+        Some(WeGameServer::Current),
+        Some(WeGameMode::Normal),
+        false,
+        &ep,
+        OutputFormat::Auto,
+    )
+    .unwrap();
+    assert!(
+        leagues_csv.contains(
+            "1152921504606849985,瓦尔克拉斯征服者,Conquerors of Wraeclast,current,normal"
+        ),
+        "{leagues_csv}"
+    );
+
+    let list_csv = debug_wegame_build_list(
+        &WeGameBuildListOpts {
+            league: Some("auto".to_string()),
+            server: Some(WeGameServer::Current),
+            mode: Some(WeGameMode::Normal),
+            base_class: None,
+            ascendancy: None,
+            limit: 5,
+            offset: 0,
+            offline: false,
+        },
+        &ep,
+        OutputFormat::Auto,
+    )
+    .unwrap();
+    assert!(
+        list_csv.contains("1,Acolyte of Chayula,100,spark,212069,"),
+        "{list_csv}"
+    );
+    assert!(list_csv.contains("Lv100 Acolyte of Chayula | spark (212069 DPS)"));
+    for pii in ["SENSITIVE_ACC", "SENSITIVE_RID", "SENSITIVE_RNAME"] {
+        assert!(!list_csv.contains(pii), "PII leaked: {pii}");
+    }
+}

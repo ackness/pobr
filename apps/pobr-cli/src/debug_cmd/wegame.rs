@@ -232,7 +232,7 @@ fn json_scalar_string(v: Option<&Value>) -> String {
 }
 
 fn parse_league_entry(obj: &Map<String, Value>, fallback_id: Option<&str>) -> Option<WeGameLeague> {
-    let league_id = ["league_id", "leagueId", "id", "value", "code"]
+    let league_id = ["iLeagueID", "league_id", "leagueId", "id", "value", "code"]
         .into_iter()
         .map(|k| json_scalar_string(obj.get(k)))
         .find(|s| !s.is_empty())
@@ -243,6 +243,7 @@ fn parse_league_entry(obj: &Map<String, Value>, fallback_id: Option<&str>) -> Op
     }
 
     let name_zh = [
+        "LeagueNameCHS",
         "name_zh",
         "nameZh",
         "zh_name",
@@ -257,6 +258,7 @@ fn parse_league_entry(obj: &Map<String, Value>, fallback_id: Option<&str>) -> Op
     .unwrap_or_default();
 
     let name_en = [
+        "LeagueNameEN",
         "name_en",
         "nameEn",
         "en_name",
@@ -466,13 +468,21 @@ fn call_profile_rpc(
 }
 
 fn extract_rank_items(resp: &Value) -> &[Value] {
-    for key in ["rank_list", "ranks", "list", "items", "roles", "data"] {
+    for key in [
+        "entries",
+        "rank_list",
+        "ranks",
+        "list",
+        "items",
+        "roles",
+        "data",
+    ] {
         if let Some(arr) = resp.get(key).and_then(Value::as_array) {
             return arr.as_slice();
         }
     }
     if let Some(data) = resp.get("data").and_then(Value::as_object) {
-        for key in ["rank_list", "ranks", "list", "items", "roles"] {
+        for key in ["entries", "rank_list", "ranks", "list", "items", "roles"] {
             if let Some(arr) = data.get(key).and_then(Value::as_array) {
                 return arr.as_slice();
             }
@@ -481,32 +491,69 @@ fn extract_rank_items(resp: &Value) -> &[Value] {
     &[]
 }
 
-fn extract_main_skill(item: &Value) -> String {
-    for key in ["main_skill", "main_skill_name", "skill_name", "skill"] {
-        if let Some(s) = item.get(key).and_then(Value::as_str)
-            && !s.trim().is_empty()
-        {
-            return s.trim().to_string();
-        }
-    }
+fn parse_dps_scalar(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_f64().map(|f| f.round().max(0.0) as u64))
+        .or_else(|| {
+            v.as_str().and_then(|s| {
+                let t = s.trim();
+                t.parse::<u64>()
+                    .ok()
+                    .or_else(|| t.parse::<f64>().ok().map(|f| f.round().max(0.0) as u64))
+            })
+        })
+}
+
+fn extract_main_skill_and_dps(item: &Value) -> (String, u64) {
+    let explicit_skill = ["main_skill", "main_skill_name", "skill_name", "skill"]
+        .into_iter()
+        .filter_map(|k| item.get(k).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(str::to_string);
+    let explicit_dps = item
+        .get("dps")
+        .or_else(|| item.get("main_skill_dps"))
+        .or_else(|| item.get("panel_dps"))
+        .and_then(parse_dps_scalar);
+
+    let mut best_skill: Option<(String, u64)> = None;
     if let Some(skills) = item.get("skills").and_then(Value::as_array) {
         for s in skills {
-            if let Some(name) = s.as_str()
-                && !name.trim().is_empty()
-            {
-                return name.trim().to_string();
+            if let Some(name) = s.as_str().map(str::trim).filter(|n| !n.is_empty()) {
+                if best_skill.is_none() {
+                    best_skill = Some((name.to_string(), 0));
+                }
+                continue;
             }
-            if let Some(name) = s
+            let name = s
                 .get("name")
                 .or_else(|| s.get("skill_name"))
                 .and_then(Value::as_str)
-                && !name.trim().is_empty()
+                .map(str::trim)
+                .unwrap_or("");
+            let dps = s
+                .get("total_dps")
+                .or_else(|| s.get("dps"))
+                .and_then(parse_dps_scalar)
+                .unwrap_or(0);
+            if !name.is_empty()
+                && best_skill
+                    .as_ref()
+                    .is_none_or(|(_, best_dps)| dps > *best_dps)
             {
-                return name.trim().to_string();
+                best_skill = Some((name.to_string(), dps));
             }
         }
     }
-    String::new()
+
+    let skill = explicit_skill
+        .or_else(|| best_skill.as_ref().map(|(n, _)| n.clone()))
+        .unwrap_or_default();
+    let dps = explicit_dps
+        .or_else(|| best_skill.map(|(_, d)| d))
+        .unwrap_or(0);
+    (skill, dps)
 }
 
 fn parse_rank_row(item: &Value, fallback_rank: u64) -> WeGameRankRow {
@@ -517,6 +564,7 @@ fn parse_rank_row(item: &Value, fallback_rank: u64) -> WeGameRankRow {
         .filter(|&r| r > 0)
         .unwrap_or(fallback_rank);
     let class = [
+        "role_class_name",
         "ascendancy_class",
         "ascendancy",
         "class_name",
@@ -534,17 +582,7 @@ fn parse_rank_row(item: &Value, fallback_rank: u64) -> WeGameRankRow {
         .or_else(|| item.get("role_level"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let main_skill = extract_main_skill(item);
-    let dps = item
-        .get("dps")
-        .or_else(|| item.get("main_skill_dps"))
-        .or_else(|| item.get("panel_dps"))
-        .and_then(|v| {
-            v.as_u64()
-                .or_else(|| v.as_f64().map(|f| f.round().max(0.0) as u64))
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
-        })
-        .unwrap_or(0);
+    let (main_skill, dps) = extract_main_skill_and_dps(item);
     let share_code = ["share_code", "share_key", "shareCode"]
         .into_iter()
         .filter_map(|k| item.get(k).and_then(Value::as_str))
@@ -699,7 +737,10 @@ pub fn debug_wegame_build_list(
             let fallback_rank = (offset as u64).saturating_add(i as u64).saturating_add(1);
             rows.push(parse_rank_row(item, fallback_rank));
         }
-        if page.len() < RANK_PAGE_SIZE {
+        if page.len() < RANK_PAGE_SIZE
+            || resp.get("has_next").and_then(Value::as_i64) == Some(0)
+            || resp.get("has_next").and_then(Value::as_bool) == Some(false)
+        {
             break;
         }
         offset = match offset.checked_add(page.len()) {
