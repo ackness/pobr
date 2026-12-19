@@ -6,6 +6,14 @@
 
 ## Quick install
 
+### Try with an AI agent
+
+`pobr` ships a built-in guide (`pobr --skill`) and CSV-first output so AI agents (Claude Code, Codex, Cursor, etc.) can install and drive it directly. Paste a prompt like this into your agent:
+
+> Install `pobr` via `https://pobr.win/install.sh`, run `pobr --skill` and `pobr data verify`, then import my PoE2 build `<PoB2 code, .build file, or WeGame share code>` with `--use --calc` and suggest support gem and passive upgrades.
+
+### Install manually
+
 Install the latest `pobr` release binary together with the matching all-locales game data snapshot:
 
 ```sh
