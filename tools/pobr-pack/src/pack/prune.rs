@@ -1,0 +1,652 @@
+//! Reachability pruning for the emitted runtime snapshot.
+//!
+//! Runs at the end of `pobr-pack` after all domain projections have consumed the
+//! full upstream facts, trimming non-player mod domains, unreachable monster/NPC
+//! skills, and unreferenced stat-registry / stat-description entries while
+//! keeping every player, item, jewel, flask, charm, minion, spectre, totem,
+//! rule, and transitive reference intact.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::ordinary_facts::compact_bytes;
+
+/// Mod domains that can appear on player-equippable items, flasks, charms,
+/// jewels, crafted/desecrated/conqueror/reforged/incursion-limb/assassin gear.
+const PLAYER_MOD_DOMAINS: &[u32] = &[1, 2, 10, 11, 22, 27, 28, 29, 30, 39, 40];
+
+/// Fallback/default engine effect IDs kept unconditionally even if absent from
+/// `skill_gems.json` or `rules/`.
+const BUILTIN_EFFECT_IDS: &[&str] = &[
+    "Melee",
+    "PlayerMelee",
+    "DefaultAttack",
+    "WeaponAttack",
+    "UnarmedAttack",
+];
+
+const DERIVED_SKILL_FILES: &[&str] = &[
+    "base/granted_effects.json",
+    "base/granted_effect_stat_sets.json",
+    "base/granted_effect_levels.json",
+    "overlay/skill_overrides.json",
+    "overlay/stat_set_labels.json",
+];
+
+/// Prunes unreachable monster/NPC skills, non-player mod domains, and
+/// unreferenced stat/description records from `snapshot` in place.
+pub(crate) fn prune_snapshot(
+    snapshot: &mut BTreeMap<String, Vec<u8>>,
+    common_files: &BTreeMap<String, Vec<u8>>,
+    rules_dir: &Path,
+) -> Result<(), String> {
+    // 1. Collect all string tokens from non-i18n, non-pruned snapshot tables,
+    //    `overlay-common/*`, and evergreen `rules/**/*.json`.
+    let mut base_strings = HashSet::new();
+    for (rel, bytes) in snapshot.iter() {
+        if rel.starts_with("i18n/")
+            || rel == "base/mods.json"
+            || rel == "base/stats.json"
+            || rel == "overlay/stat_descriptions.json"
+            || DERIVED_SKILL_FILES.contains(&rel.as_str())
+        {
+            continue;
+        }
+        collect_json_bytes(bytes, rel, &mut base_strings)?;
+    }
+    for (rel, bytes) in common_files {
+        collect_json_bytes(bytes, rel, &mut base_strings)?;
+    }
+    collect_rules_json(rules_dir, &mut base_strings)?;
+
+    // 2. Prune `base/mods.json` to player mod domains + explicitly referenced mod IDs.
+    if let Some(mods_bytes) = snapshot.get("base/mods.json") {
+        let mut mods_val = parse_json(mods_bytes, "base/mods.json")?;
+        if let Some(arr) = mods_val.as_array_mut() {
+            arr.retain(|entry| {
+                let domain_ok = entry
+                    .get("domain")
+                    .and_then(Value::as_u64)
+                    .and_then(|d| u32::try_from(d).ok())
+                    .is_some_and(|d| PLAYER_MOD_DOMAINS.contains(&d));
+                let id_ok = entry
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.ends_with("Player") || base_strings.contains(id));
+                domain_ok || id_ok
+            });
+            collect_value_strings(&mods_val, &mut base_strings);
+            snapshot.insert("base/mods.json".into(), compact_bytes(&mods_val)?);
+        }
+    }
+
+    // 3. Prune the 5 derived skill files via transitive reachability closure.
+    let mut stat_universe = base_strings;
+    prune_skill_family(snapshot, &mut stat_universe)?;
+
+    // 4. Prune `overlay/stat_descriptions.json` to stats present in `stat_universe`,
+    //    then extend `stat_universe` with every retained descriptor/stat key.
+    prune_stat_descriptions(snapshot, &mut stat_universe)?;
+
+    // 5. Prune `base/stats.json` to `stat_universe`.
+    if let Some(stats_bytes) = snapshot.get("base/stats.json") {
+        let mut stats_val = parse_json(stats_bytes, "base/stats.json")?;
+        if let Some(arr) = stats_val.as_array_mut() {
+            arr.retain(|entry| {
+                entry
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| stat_universe.contains(id))
+            });
+            snapshot.insert("base/stats.json".into(), compact_bytes(&stats_val)?);
+        }
+    }
+
+    Ok(())
+}
+
+fn prune_skill_family(
+    snapshot: &mut BTreeMap<String, Vec<u8>>,
+    roots: &mut HashSet<String>,
+) -> Result<(), String> {
+    let mut ge_val = snapshot
+        .get("base/granted_effects.json")
+        .map(|b| parse_json(b, "base/granted_effects.json"))
+        .transpose()?;
+    let mut gess_val = snapshot
+        .get("base/granted_effect_stat_sets.json")
+        .map(|b| parse_json(b, "base/granted_effect_stat_sets.json"))
+        .transpose()?;
+    let mut gel_val = snapshot
+        .get("base/granted_effect_levels.json")
+        .map(|b| parse_json(b, "base/granted_effect_levels.json"))
+        .transpose()?;
+
+    // Build indices of known granted effect IDs -> positions for transitive traversal.
+    let mut ge_index: HashMap<String, usize> = HashMap::new();
+    let mut always_keep_ids: Vec<String> = Vec::new();
+    if let Some(arr) = ge_val.as_ref().and_then(Value::as_array) {
+        for (idx, item) in arr.iter().enumerate() {
+            if let Some(id) = item.get("id").and_then(Value::as_str) {
+                ge_index.insert(id.to_owned(), idx);
+                // Keep all support gems and `*Player` effects (covers engine-referenced
+                // player skills like `DodgeRollPlayer`, weapon default melee attacks,
+                // and player-skill fixtures not linked from `skill_gems.json`).
+                if item.get("is_support").and_then(Value::as_bool) == Some(true)
+                    || id.ends_with("Player")
+                {
+                    always_keep_ids.push(id.to_owned());
+                }
+            }
+        }
+    }
+    let mut gess_index: HashMap<String, usize> = HashMap::new();
+    if let Some(arr) = gess_val.as_ref().and_then(Value::as_array) {
+        for (idx, item) in arr.iter().enumerate() {
+            if let Some(id) = item.get("effect_id").and_then(Value::as_str) {
+                gess_index.insert(id.to_owned(), idx);
+            }
+        }
+    }
+
+    let mut reachable: HashSet<String> = HashSet::new();
+    let mut queue: Vec<String> = Vec::new();
+    let mut enqueue = |id: &str| {
+        if (ge_index.contains_key(id) || gess_index.contains_key(id))
+            && reachable.insert(id.to_owned())
+        {
+            queue.push(id.to_owned());
+        }
+    };
+
+    for &builtin in BUILTIN_EFFECT_IDS {
+        enqueue(builtin);
+    }
+    for id in &always_keep_ids {
+        enqueue(id);
+    }
+    for id in ge_index.keys() {
+        if roots.contains(id) {
+            enqueue(id);
+        }
+    }
+    for id in gess_index.keys() {
+        if roots.contains(id) {
+            enqueue(id);
+        }
+    }
+
+    // Transitive closure across granted_effects, granted_effect_stat_sets, and levels.
+    let mut scratch = HashSet::new();
+    while let Some(effect_id) = queue.pop() {
+        scratch.clear();
+        if let Some(&idx) = ge_index.get(&effect_id)
+            && let Some(item) = ge_val
+                .as_ref()
+                .and_then(Value::as_array)
+                .and_then(|a| a.get(idx))
+        {
+            collect_value_strings(item, &mut scratch);
+        }
+        if let Some(&idx) = gess_index.get(&effect_id)
+            && let Some(item) = gess_val
+                .as_ref()
+                .and_then(Value::as_array)
+                .and_then(|a| a.get(idx))
+        {
+            collect_value_strings(item, &mut scratch);
+        }
+        if let Some(item) = gel_val
+            .as_ref()
+            .and_then(Value::as_object)
+            .and_then(|m| m.get(&effect_id))
+        {
+            collect_value_strings(item, &mut scratch);
+        }
+        for token in scratch.drain() {
+            if (ge_index.contains_key(&token) || gess_index.contains_key(&token))
+                && reachable.insert(token.clone())
+            {
+                queue.push(token.clone());
+            }
+            roots.insert(token);
+        }
+    }
+
+    if let Some(mut val) = ge_val.take()
+        && let Some(arr) = val.as_array_mut()
+    {
+        arr.retain(|item| {
+            item.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| reachable.contains(id))
+        });
+        snapshot.insert("base/granted_effects.json".into(), compact_bytes(&val)?);
+    }
+
+    if let Some(mut val) = gess_val.take()
+        && let Some(arr) = val.as_array_mut()
+    {
+        arr.retain(|item| {
+            item.get("effect_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| reachable.contains(id))
+        });
+        snapshot.insert(
+            "base/granted_effect_stat_sets.json".into(),
+            compact_bytes(&val)?,
+        );
+    }
+
+    if let Some(mut val) = gel_val.take()
+        && let Some(map) = val.as_object_mut()
+    {
+        map.retain(|k, _| reachable.contains(k));
+        snapshot.insert(
+            "base/granted_effect_levels.json".into(),
+            compact_bytes(&val)?,
+        );
+    }
+
+    if let Some(so_bytes) = snapshot.get("overlay/skill_overrides.json") {
+        let mut val = parse_json(so_bytes, "overlay/skill_overrides.json")?;
+        if let Some(arr) = val.get_mut("overrides").and_then(Value::as_array_mut) {
+            arr.retain(|entry| {
+                entry
+                    .get("skill")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| reachable.contains(id))
+            });
+            collect_value_strings(&val, roots);
+            snapshot.insert("overlay/skill_overrides.json".into(), compact_bytes(&val)?);
+        }
+    }
+
+    if let Some(ssl_bytes) = snapshot.get("overlay/stat_set_labels.json") {
+        let mut val = parse_json(ssl_bytes, "overlay/stat_set_labels.json")?;
+        if let Some(arr) = val.get_mut("labels").and_then(Value::as_array_mut) {
+            arr.retain(|entry| {
+                entry
+                    .get("skill")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| reachable.contains(id))
+            });
+            collect_value_strings(&val, roots);
+            snapshot.insert("overlay/stat_set_labels.json".into(), compact_bytes(&val)?);
+        }
+    }
+
+    Ok(())
+}
+
+fn prune_stat_descriptions(
+    snapshot: &mut BTreeMap<String, Vec<u8>>,
+    stat_universe: &mut HashSet<String>,
+) -> Result<(), String> {
+    let Some(bytes) = snapshot.get("overlay/stat_descriptions.json") else {
+        return Ok(());
+    };
+    let mut doc = parse_json(bytes, "overlay/stat_descriptions.json")?;
+    let Some(scopes) = doc.get_mut("scopes").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+
+    let mut retained_stats = Vec::new();
+    for scope in scopes.values_mut() {
+        let Some(scope_obj) = scope.as_object_mut() else {
+            continue;
+        };
+
+        let mut used_lookups: HashSet<String> = HashSet::new();
+        if let Some(descriptors) = scope_obj
+            .get_mut("descriptors")
+            .and_then(Value::as_object_mut)
+        {
+            descriptors.retain(|key, desc| {
+                let keep = stat_universe.contains(key)
+                    || desc
+                        .get("member_stats")
+                        .and_then(Value::as_array)
+                        .is_some_and(|members| {
+                            members
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .any(|m| stat_universe.contains(m))
+                        });
+                if keep {
+                    retained_stats.push(key.clone());
+                    if let Some(members) = desc.get("member_stats").and_then(Value::as_array) {
+                        for m in members.iter().filter_map(Value::as_str) {
+                            retained_stats.push(m.to_owned());
+                        }
+                    }
+                    if let Some(branches) = desc.get("branches").and_then(Value::as_array) {
+                        for branch in branches {
+                            if let Some(lookups) = branch.get("lookups").and_then(Value::as_array) {
+                                for handler in lookups.iter().filter_map(Value::as_str) {
+                                    used_lookups.insert(handler.to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+                keep
+            });
+        }
+
+        if let Some(single) = scope_obj.get_mut("single").and_then(Value::as_object_mut) {
+            single.retain(|key, _| stat_universe.contains(key));
+        }
+
+        if let Some(compound) = scope_obj.get_mut("compound").and_then(Value::as_object_mut) {
+            compound.retain(|key, entry| {
+                let keep = stat_universe.contains(key)
+                    || entry
+                        .get("member_stats")
+                        .and_then(Value::as_array)
+                        .is_some_and(|members| {
+                            members
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .any(|m| stat_universe.contains(m))
+                        });
+                if keep {
+                    retained_stats.push(key.clone());
+                    if let Some(members) = entry.get("member_stats").and_then(Value::as_array) {
+                        for m in members.iter().filter_map(Value::as_str) {
+                            retained_stats.push(m.to_owned());
+                        }
+                    }
+                }
+                keep
+            });
+        }
+
+        if let Some(unrendered) = scope_obj
+            .get_mut("unrendered")
+            .and_then(Value::as_array_mut)
+        {
+            unrendered.retain(|item| item.as_str().is_some_and(|s| stat_universe.contains(s)));
+        }
+
+        if let Some(lookup_values) = scope_obj
+            .get_mut("lookup_values")
+            .and_then(Value::as_object_mut)
+        {
+            lookup_values.retain(|k, _| used_lookups.contains(k));
+        }
+    }
+
+    for stat in retained_stats {
+        stat_universe.insert(stat);
+    }
+
+    snapshot.insert(
+        "overlay/stat_descriptions.json".into(),
+        compact_bytes(&doc)?,
+    );
+    Ok(())
+}
+
+fn parse_json(bytes: &[u8], label: &str) -> Result<Value, String> {
+    serde_json::from_slice(bytes).map_err(|e| format!("prune {label}: {e}"))
+}
+
+fn collect_json_bytes(bytes: &[u8], label: &str, out: &mut HashSet<String>) -> Result<(), String> {
+    let val = parse_json(bytes, label)?;
+    collect_value_strings(&val, out);
+    Ok(())
+}
+
+fn collect_value_strings(val: &Value, out: &mut HashSet<String>) {
+    match val {
+        Value::String(s) => {
+            if !s.is_empty() {
+                out.insert(s.clone());
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_value_strings(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                if k == "_meta" {
+                    continue;
+                }
+                if !k.is_empty() {
+                    out.insert(k.clone());
+                }
+                collect_value_strings(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_rules_json(dir: &Path, out: &mut HashSet<String>) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| format!("prune read rules dir {}: {e}", dir.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("prune read rules entry {}: {e}", dir.display()))?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| format!("prune stat {}: {e}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_rules_json(&path, out)?;
+        } else if path.extension().and_then(|s| s.to_str()) == Some("json") {
+            let bytes =
+                fs::read(&path).map_err(|e| format!("prune read {}: {e}", path.display()))?;
+            collect_json_bytes(&bytes, &path.display().to_string(), out)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn prunes_non_player_mods_unreachable_monster_skills_and_dead_stats() {
+        let mut snap = BTreeMap::new();
+        snap.insert(
+            "base/skill_gems.json".into(),
+            compact_bytes(&json!([
+                {"id": "GemFireball", "granted_effect_id": "FireballPlayer"}
+            ]))
+            .unwrap(),
+        );
+        snap.insert(
+            "base/base_items.json".into(),
+            compact_bytes(&json!([
+                {"id": "Ring1", "implicits": ["MapImplicitReferenced"]}
+            ]))
+            .unwrap(),
+        );
+        snap.insert(
+            "base/mods.json".into(),
+            compact_bytes(&json!([
+                {"id": "PlayerItemMod", "domain": 1, "level": 1, "stats": [{"stat_id": "base_maximum_life", "min": 10, "max": 20}]},
+                {"id": "SpiritPossessedPlayer", "domain": 3, "level": 1, "stats": [{"stat_id": "spirit_buff_stat", "min": 1, "max": 1}]},
+                {"id": "MonsterOnlyMod", "domain": 3, "level": 1, "stats": [{"stat_id": "monster_only_stat", "min": 1, "max": 1}]},
+                {"id": "MapImplicitReferenced", "domain": 6, "level": 1, "stats": [{"stat_id": "referenced_map_stat", "min": 1, "max": 1}]}
+            ]))
+            .unwrap(),
+        );
+        snap.insert(
+            "base/granted_effects.json".into(),
+            compact_bytes(&json!([
+                {"id": "FireballPlayer", "is_support": false, "stat_set": "FireballSecondary"},
+                {"id": "FireballSecondary", "is_support": false},
+                {"id": "DodgeRollPlayer", "is_support": false},
+                {"id": "SupportAny", "is_support": true},
+                {"id": "BossSkyBeam", "is_support": false}
+            ]))
+            .unwrap(),
+        );
+        snap.insert(
+            "base/granted_effect_stat_sets.json".into(),
+            compact_bytes(&json!([
+                {"effect_id": "FireballPlayer", "sets": [{"stats": ["fireball_stat"]}]},
+                {"effect_id": "FireballSecondary", "sets": [{"stats": ["secondary_stat"]}]},
+                {"effect_id": "BossSkyBeam", "sets": [{"stats": ["boss_only_stat"]}]}
+            ]))
+            .unwrap(),
+        );
+        snap.insert(
+            "base/granted_effect_levels.json".into(),
+            compact_bytes(&json!({
+                "FireballPlayer": [{"level": 1}],
+                "BossSkyBeam": [{"level": 1}]
+            }))
+            .unwrap(),
+        );
+        snap.insert(
+            "overlay/skill_overrides.json".into(),
+            compact_bytes(&json!({
+                "overrides": [
+                    {"skill": "FireballPlayer", "stat": "base_multiplier"},
+                    {"skill": "BossSkyBeam", "stat": "base_multiplier"}
+                ]
+            }))
+            .unwrap(),
+        );
+        snap.insert(
+            "overlay/stat_set_labels.json".into(),
+            compact_bytes(&json!({
+                "labels": [
+                    {"skill": "FireballPlayer", "label": "Fireball"},
+                    {"skill": "BossSkyBeam", "label": "Beam"}
+                ]
+            }))
+            .unwrap(),
+        );
+        snap.insert(
+            "overlay/stat_descriptions.json".into(),
+            compact_bytes(&json!({
+                "scopes": {
+                    "stat_descriptions": {
+                        "descriptors": {
+                            "base_maximum_life": {
+                                "member_stats": ["base_maximum_life"],
+                                "branches": [{"template": "+{0} Life", "conditions": [{}], "formats": [{}], "lookups": ["used_lu"]}]
+                            },
+                            "boss_only_stat": {
+                                "member_stats": ["boss_only_stat"],
+                                "branches": [{"template": "Boss", "conditions": [{}], "formats": [{}], "lookups": ["dead_lu"]}]
+                            }
+                        },
+                        "single": {
+                            "base_maximum_life": ["+1 Life"],
+                            "boss_only_stat": ["Boss"]
+                        },
+                        "compound": {},
+                        "unrendered": ["secondary_stat", "monster_only_stat"],
+                        "lookup_values": {
+                            "used_lu": {"1": "A"},
+                            "dead_lu": {"1": "B"}
+                        }
+                    }
+                }
+            }))
+            .unwrap(),
+        );
+        snap.insert(
+            "base/stats.json".into(),
+            compact_bytes(&json!([
+                {"id": "base_maximum_life"},
+                {"id": "spirit_buff_stat"},
+                {"id": "referenced_map_stat"},
+                {"id": "fireball_stat"},
+                {"id": "secondary_stat"},
+                {"id": "monster_only_stat"},
+                {"id": "boss_only_stat"}
+            ]))
+            .unwrap(),
+        );
+
+        prune_snapshot(&mut snap, &BTreeMap::new(), Path::new("/nonexistent")).unwrap();
+
+        let mods: Value = serde_json::from_slice(&snap["base/mods.json"]).unwrap();
+        let mod_ids: Vec<&str> = mods
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            mod_ids,
+            vec![
+                "PlayerItemMod",
+                "SpiritPossessedPlayer",
+                "MapImplicitReferenced"
+            ]
+        );
+
+        let ge: Value = serde_json::from_slice(&snap["base/granted_effects.json"]).unwrap();
+        let ge_ids: Vec<&str> = ge
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ge_ids,
+            vec![
+                "FireballPlayer",
+                "FireballSecondary",
+                "DodgeRollPlayer",
+                "SupportAny"
+            ]
+        );
+
+        let gel: Value = serde_json::from_slice(&snap["base/granted_effect_levels.json"]).unwrap();
+        assert!(gel.get("FireballPlayer").is_some());
+        assert!(gel.get("BossSkyBeam").is_none());
+
+        let so: Value = serde_json::from_slice(&snap["overlay/skill_overrides.json"]).unwrap();
+        assert_eq!(so["overrides"].as_array().unwrap().len(), 1);
+        let ssl: Value = serde_json::from_slice(&snap["overlay/stat_set_labels.json"]).unwrap();
+        assert_eq!(ssl["labels"].as_array().unwrap().len(), 1);
+
+        let sd: Value = serde_json::from_slice(&snap["overlay/stat_descriptions.json"]).unwrap();
+        let scope = &sd["scopes"]["stat_descriptions"];
+        assert!(scope["descriptors"].get("base_maximum_life").is_some());
+        assert!(scope["descriptors"].get("boss_only_stat").is_none());
+        assert!(scope["lookup_values"].get("used_lu").is_some());
+        assert!(scope["lookup_values"].get("dead_lu").is_none());
+        assert_eq!(scope["unrendered"], json!(["secondary_stat"]));
+
+        let stats: Value = serde_json::from_slice(&snap["base/stats.json"]).unwrap();
+        let stat_ids: Vec<&str> = stats
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            stat_ids,
+            vec![
+                "base_maximum_life",
+                "spirit_buff_stat",
+                "referenced_map_stat",
+                "fireball_stat",
+                "secondary_stat"
+            ]
+        );
+    }
+}

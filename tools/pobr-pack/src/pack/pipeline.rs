@@ -20,7 +20,7 @@ use crate::ordinary_facts::{
     coverage::{self, AdapterMode, Issue as CoverageIssue},
 };
 use crate::pack::{
-    config_relevance, jewel_tables, lossless, runtime_pack, verify_rules, zip_util::InputDir,
+    config_relevance, jewel_tables, lossless, prune, runtime_pack, verify_rules, zip_util::InputDir,
 };
 use crate::projections;
 use crate::raw_source::sha256_hex;
@@ -595,6 +595,10 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             &mut locales,
         )?;
     }
+
+    // 7b. Prune unreachable monster/NPC skills, non-player mod domains, and
+    // unreferenced stat/description entries from the emitted runtime snapshot.
+    prune::prune_snapshot(&mut snapshot, &common_files, &args.rules)?;
 
     // 8. Build `data/<patch>/manifest.json` in memory.
     let manifest_bytes = build_snapshot_manifest(&version, &snapshot, &locales)?;

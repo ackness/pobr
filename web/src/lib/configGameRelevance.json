@@ -29,6 +29,38 @@
       ],
       "sources": []
     },
+    "buffFanaticism": {
+      "class": "not_in_game",
+      "reason": "mechanic_absent",
+      "queries": [
+        "Condition:CanGainFanaticism"
+      ],
+      "sources": []
+    },
+    "conditionConvergence": {
+      "class": "not_in_game",
+      "reason": "mechanic_absent",
+      "queries": [
+        "Condition:CanGainConvergence"
+      ],
+      "sources": []
+    },
+    "conditionEnemyUnnerved": {
+      "class": "not_in_game",
+      "reason": "mechanic_absent",
+      "queries": [
+        "Condition:Unnerved"
+      ],
+      "sources": []
+    },
+    "conditionInsane": {
+      "class": "not_in_game",
+      "reason": "mechanic_absent",
+      "queries": [
+        "Insane"
+      ],
+      "sources": []
+    },
     "enemySizePreset": {
       "class": "not_in_game",
       "reason": "required_skill_absent",
@@ -52,6 +84,22 @@
       "reason": "mechanic_absent",
       "queries": [
         "Condition:CanCorrode"
+      ],
+      "sources": []
+    },
+    "overrideChallengerCharges": {
+      "class": "not_in_game",
+      "reason": "mechanic_absent",
+      "queries": [
+        "ChallengerCharges"
+      ],
+      "sources": []
+    },
+    "useChallengerCharges": {
+      "class": "not_in_game",
+      "reason": "mechanic_absent",
+      "queries": [
+        "ChallengerCharge"
       ],
       "sources": []
     }
