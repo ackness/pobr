@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use super::request::{
     CalculateBuildRequest, CalculatedBuild, GemInput, JewelInput, SlotItemInput, SocketGroupInput,
-    UtilitySlotInput, apply_request_overrides_with, calculate_build, orchestrator_options_with,
-    parse_build_from_request_with_data, run_session_for_build,
+    UtilitySlotInput, apply_legacy_full_dps_enabled, apply_request_overrides_with,
+    calculate_build_with_full_dps, has_legacy_full_dps_enabled, orchestrator_options_with,
+    parse_build_from_request_with_data, requests_full_dps, sync_inactive_weapon_set_nodes,
 };
 use super::{ApiError, slot_from_id};
 use crate::build::GemSkillRef;
@@ -101,8 +102,19 @@ where
     // Degraded records don't go into this response — the main panel's
     // calculate already reports the same item_errors.
     let _ = apply_request_overrides_with(&mut base_build, &req.request, &data, localize)?;
-    let base =
-        run_session_for_build(&base_build, &data, &req.request, localize)?.stat(&req.power_stat);
+    let base_opts = orchestrator_options_with(&req.request, localize)?;
+    let want_full_dps = requests_full_dps([req.power_stat.as_str()]);
+    let base_groups = req.request.socket_groups.as_deref();
+    let base = calculate_build_with_full_dps(
+        &base_build,
+        &data,
+        &base_opts,
+        want_full_dps,
+        base_groups,
+        None,
+    )
+    .map_err(|e| format!("calculate: {e}"))?
+    .stat(&req.power_stat);
 
     // Topology: skill id -> node definition plus undirected adjacency.
     let mut by_skill: BTreeMap<u32, &pobr_data::catalog::PassiveNodeDef> = BTreeMap::new();
@@ -154,8 +166,14 @@ where
 
     // Node identity matters: radius grants and transformations can distinguish
     // nodes with identical original text, so every candidate is recalculated,
-    // except where nothing in the build can tell two nodes apart.
-    let interchangeable = nodes_are_interchangeable(&base_build, &data);
+    // except where nothing in the build can tell two nodes apart. When Full DPS
+    // evaluates an included group bound to an inactive weapon set, exclusive
+    // allocations or inactive-set radius jewels can also distinguish twins.
+    let evaluates_inactive_full_dps = want_full_dps
+        && !base_build.inactive_weapon_set_nodes.is_empty()
+        && has_inactive_set_full_dps_group(&base_build, &data, &base_opts, base_groups);
+    let interchangeable =
+        !evaluates_inactive_full_dps && nodes_are_interchangeable(&base_build, &data);
     struct Candidate {
         skill: u32,
         distance: u32,
@@ -214,8 +232,24 @@ where
             None => {
                 let mut variant = base_build.clone();
                 variant.tree.allocated_nodes.push(NodeId(candidate.skill));
-                let delta = run_session_for_build(&variant, &data, &req.request, localize)?
-                    .stat(&req.power_stat)
+                if want_full_dps {
+                    sync_inactive_weapon_set_nodes(
+                        &mut variant,
+                        req.request.weapon_swap.as_ref(),
+                        &[candidate.skill],
+                        &[],
+                    );
+                }
+                let delta = calculate_build_with_full_dps(
+                    &variant,
+                    &data,
+                    &base_opts,
+                    want_full_dps,
+                    base_groups,
+                    None,
+                )
+                .map_err(|e| format!("calculate: {e}"))?
+                .stat(&req.power_stat)
                     - base;
                 if let Some(key) = candidate.definition {
                     by_definition.insert(key, delta);
@@ -239,6 +273,45 @@ where
         total: req.window.is_some().then_some(total),
     })
     .map_err(|e| format!("serialize: {e}"))?)
+}
+
+/// Whether Full DPS evaluation will inspect any inactive weapon set
+/// (`target != prepared.weapon_set`), evaluated against the prepared build view
+/// so item-bound groups and `Third -> First` fallback are already resolved.
+/// Checks both the current unlock state and `third_unlocked = true` so a group
+/// bound to Weapon Set 3 stays conservative even when a trial passive unlocks
+/// the third weapon set.
+pub(crate) fn has_inactive_set_full_dps_group(
+    build: &Build,
+    data: &BuildData,
+    opts: &DataOrchestratorOptions,
+    socket_groups: Option<&[SocketGroupInput]>,
+) -> bool {
+    let mut legacy_build;
+    let source = if has_legacy_full_dps_enabled(socket_groups) {
+        legacy_build = build.clone();
+        apply_legacy_full_dps_enabled(&mut legacy_build, socket_groups, None);
+        &legacy_build
+    } else {
+        build
+    };
+    let prepared = crate::calc_orchestrator::prepared_build_view(source, data, opts);
+    if prepared.weapon_set != build.weapon_set {
+        return true;
+    }
+    let third_unlocked = crate::calc_orchestrator::additional_weapon_set_unlocked(&prepared, data);
+    let touches_inactive = |groups: &[crate::SocketGroup], active: crate::WeaponSet| {
+        groups.iter().any(|group| {
+            group.enabled
+                && group.include_in_full_dps
+                && [third_unlocked, true].into_iter().any(|unlocked| {
+                    crate::calc_orchestrator::effective_group_weapon_set(group, active, unlocked)
+                        .is_some_and(|target| target != active)
+                })
+        })
+    };
+    touches_inactive(&source.socket_groups, source.weapon_set)
+        || touches_inactive(&prepared.socket_groups, prepared.weapon_set)
 }
 
 /// Whether trial-allocating a node gives the same result for any two nodes with the
@@ -405,14 +478,26 @@ pub fn apply_variant(
                     node.kind == pobr_data::catalog::PassiveNodeKind::JewelSocket
                 })
         });
+    let tree_changed = !variant.allocate_nodes.is_empty() || !variant.deallocate_nodes.is_empty();
+    let actually_added: Vec<u32> = final_nodes
+        .iter()
+        .copied()
+        .filter(|id| !previously_allocated.contains(id))
+        .collect();
+    let actually_removed: Vec<u32> = previously_allocated
+        .iter()
+        .copied()
+        .filter(|id| !final_set.contains(id))
+        .collect();
+    let allocation_changed = !actually_added.is_empty() || !actually_removed.is_empty();
     // Imported active socket jewels lose their socket identity in Build.jewels.
     // Reparse the original XML against the final allocation only when a socket
     // changed; this also retains ItemSet jewels and shared item IDs exactly.
-    if socket_changed
+    let rebuilt_from_xml = socket_changed
         && variant.jewels.is_none()
         && baseline_request.jewels.is_none()
-        && !baseline_request.pob_code.trim().is_empty()
-    {
+        && !baseline_request.pob_code.trim().is_empty();
+    if rebuilt_from_xml {
         let xml = if let Some(xml) = imported_xml.as_deref() {
             xml
         } else {
@@ -431,7 +516,29 @@ pub fn apply_variant(
         final_request.allocated_nodes = Some(final_nodes);
         apply_request_overrides_with(&mut rebuilt, &final_request, data, localize)
             .map_err(ApiError::into_json)?;
+        // Without an explicit `weapon_swap` override, `import_build_with_classes`
+        // copies `final_nodes` into every inactive set; preserve the imported
+        // inactive weapon-set allocations and apply only the net delta.
+        if baseline_request.weapon_swap.is_none() && !build.inactive_weapon_set_nodes.is_empty() {
+            rebuilt.inactive_weapon_set_nodes =
+                std::mem::take(&mut build.inactive_weapon_set_nodes);
+            if allocation_changed {
+                sync_inactive_weapon_set_nodes(
+                    &mut rebuilt,
+                    None,
+                    &actually_added,
+                    &actually_removed,
+                );
+            }
+        }
         *build = rebuilt;
+    } else if allocation_changed {
+        sync_inactive_weapon_set_nodes(
+            build,
+            baseline_request.weapon_swap.as_ref(),
+            &actually_added,
+            &actually_removed,
+        );
     }
     if variant.flasks.is_some() || variant.socket_groups.is_some() {
         let overrides = CalculateBuildRequest {
@@ -507,7 +614,6 @@ pub fn apply_variant(
     // Socket jewels are gated by the final allocation, not the baseline tree.
     // Reapply the complete list when points change so an existing jewel is
     // activated or deactivated along with its socket.
-    let tree_changed = !variant.allocate_nodes.is_empty() || !variant.deallocate_nodes.is_empty();
     let jewels = variant.jewels.as_deref().or(if tree_changed {
         baseline_request.jewels.as_deref()
     } else {
@@ -559,10 +665,22 @@ where
     // calculate already reports the same item_errors.
     let _ = apply_request_overrides_with(&mut base_build, &req.request, &data, localize)?;
     let base_opts = orchestrator_options_with(&req.request, localize)?;
+    let want_full_dps = requests_full_dps(req.stats.iter().map(String::as_str));
 
+    let calculate_baseline = || {
+        calculate_build_with_full_dps(
+            &base_build,
+            &data,
+            &base_opts,
+            want_full_dps,
+            req.request.socket_groups.as_deref(),
+            None,
+        )
+    };
+    let mut baseline_errors = None;
     let baseline = if req.include_baseline.unwrap_or(true) {
-        let calculated = calculate_build(&base_build, &data, &base_opts)
-            .map_err(|e| format!("calculate baseline: {e}"))?;
+        let calculated = calculate_baseline().map_err(|e| format!("calculate baseline: {e}"))?;
+        baseline_errors = Some(calculated.full_dps_errors().collect::<Vec<_>>());
         Some(collect_stats(&calculated, &req.stats))
     } else {
         None
@@ -573,6 +691,10 @@ where
     for (index, variant) in req.variants.iter().enumerate() {
         let mut build = base_build.clone();
         let mut opts = base_opts.clone();
+        let variant_groups = variant
+            .socket_groups
+            .as_deref()
+            .or(req.request.socket_groups.as_deref());
         let calculation = apply_variant(
             &mut build,
             &mut opts,
@@ -583,16 +705,34 @@ where
             localize,
         )
         .and_then(|()| {
-            calculate_build(&build, &data, &opts).map_err(|e| format!("calculate: {e}"))
+            calculate_build_with_full_dps(&build, &data, &opts, want_full_dps, variant_groups, None)
+                .map_err(|e| format!("calculate: {e}"))
         });
         variants.push(match calculation {
-            Ok(calculated) => VariantStatsJson {
-                index,
-                label: variant.label.clone(),
-                stats: collect_stats(&calculated, &req.stats),
-                error: None,
-                unsupported: calculated.session.unsupported_modifier_texts().to_vec(),
-            },
+            Ok(calculated) => {
+                // A hidden baseline is needed only to identify pre-existing failures.
+                // If it cannot be calculated, keep the error local to the variant.
+                if baseline_errors.is_none() && calculated.full_dps_errors().next().is_some() {
+                    baseline_errors = Some(
+                        calculate_baseline()
+                            .map(|base| base.full_dps_errors().collect())
+                            .unwrap_or_default(),
+                    );
+                }
+                let error =
+                    calculated.new_full_dps_error(baseline_errors.as_deref().unwrap_or_default());
+                VariantStatsJson {
+                    index,
+                    label: variant.label.clone(),
+                    stats: if error.is_some() {
+                        BTreeMap::new()
+                    } else {
+                        collect_stats(&calculated, &req.stats)
+                    },
+                    error,
+                    unsupported: calculated.variant_unsupported(),
+                }
+            }
             Err(error) => VariantStatsJson {
                 index,
                 label: variant.label.clone(),
@@ -693,8 +833,12 @@ where
     // calculate already reports the same item_errors.
     let _ = apply_request_overrides_with(&mut build, calc_req, &data, localize)?;
 
+    let base_opts = orchestrator_options_with(calc_req, localize)?;
+    let want_full_dps = requests_full_dps(fields.iter().map(String::as_str));
+    let base_groups = calc_req.socket_groups.as_deref();
     let baseline = display_values_map(
-        &run_session_for_build(&build, &data, calc_req, localize)?,
+        &calculate_build_with_full_dps(&build, &data, &base_opts, want_full_dps, base_groups, None)
+            .map_err(|e| format!("calculate: {e}"))?,
         &fields,
     );
 
@@ -702,43 +846,56 @@ where
     // groups (disable them) / flask slots and limbs (remove them). Jewels aren't
     // individually attributed yet (radius jewels are geometrically coupled
     // to tree sockets, skipped for v1).
-    let mut variants: Vec<(&'static str, String, Build)> = Vec::new();
+    let mut variants: Vec<(&'static str, String, Build, Option<usize>)> = Vec::new();
     let mut slots: Vec<_> = build.items.keys().copied().collect();
     slots.sort_unstable_by_key(|s| s.id());
     for slot in slots {
         let mut v = build.clone();
         v.items.remove(&slot);
-        variants.push(("item", slot.id().to_string(), v));
+        variants.push(("item", slot.id().to_string(), v, None));
     }
     for (idx, group) in build.socket_groups.iter().enumerate() {
-        if !group.enabled {
+        let legacy_full_dps = want_full_dps
+            && base_groups
+                .and_then(|gs| gs.get(idx))
+                .and_then(|g| g.full_dps_enabled)
+                .unwrap_or(false);
+        if !group.enabled && !legacy_full_dps {
             continue;
         }
         let mut v = build.clone();
         v.socket_groups[idx].enabled = false;
-        variants.push(("socket_group", idx.to_string(), v));
+        variants.push(("socket_group", idx.to_string(), v, Some(idx)));
     }
     for (idx, (slot_name, _)) in build.utility_slots.iter().enumerate() {
         let mut v = build.clone();
         v.utility_slots.remove(idx);
-        variants.push(("flask", slot_name.clone(), v));
+        variants.push(("flask", slot_name.clone(), v, None));
     }
     for slot in build.limbs.keys() {
         let mut v = build.clone();
         v.limbs.remove(slot);
-        variants.push(("limb", slot.id().to_string(), v));
+        variants.push(("limb", slot.id().to_string(), v, None));
     }
     for slot in build.squire_items.keys() {
         let mut v = build.clone();
         v.squire_items.remove(slot);
-        variants.push(("item", slot.id().to_string(), v));
+        variants.push(("item", slot.id().to_string(), v, None));
     }
 
     let entries = variants
         .into_iter()
-        .map(|(kind, id, variant)| {
+        .map(|(kind, id, variant, disabled_group)| {
             let without = display_values_map(
-                &run_session_for_build(&variant, &data, calc_req, localize)?,
+                &calculate_build_with_full_dps(
+                    &variant,
+                    &data,
+                    &base_opts,
+                    want_full_dps,
+                    base_groups,
+                    disabled_group,
+                )
+                .map_err(|e| format!("calculate: {e}"))?,
                 &fields,
             );
             let deltas = fields
@@ -755,4 +912,119 @@ where
 
     let response = AttributionResponse { baseline, entries };
     Ok(serde_json::to_string(&response).map_err(|e| format!("serialize: {e}"))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::request::CharacterOverride;
+
+    #[test]
+    fn node_power_twin_dedup_stays_enabled_for_xml_builds_without_inactive_set_full_dps() {
+        let data = BuildData::empty();
+        let opts = DataOrchestratorOptions::default();
+        let xml = r#"<PathOfBuilding2>
+            <Build level="90" className="Witch"/>
+            <Tree activeSpec="1"><Spec nodes="54447" treeVersion="1_0"/></Tree>
+        </PathOfBuilding2>"#;
+        let code = crate::encode_pob_code(xml).unwrap();
+        let make_req = |groups: Vec<SocketGroupInput>| CalculateBuildRequest {
+            pob_code: code.clone(),
+            character: Some(CharacterOverride {
+                class_name: Some("Witch".into()),
+                level: Some(90),
+                ..Default::default()
+            }),
+            socket_groups: Some(groups),
+            ..Default::default()
+        };
+
+        let build_from = |req: &CalculateBuildRequest| {
+            let mut build = parse_build_from_request_with_data(req, &data).unwrap();
+            apply_request_overrides_with(&mut build, req, &data, str::to_owned).unwrap();
+            build
+        };
+
+        // 1. Imported XML populates `inactive_weapon_set_nodes`, but an active-set
+        // FullDPS group (or a non-FullDPS / disabled Set 2 group) keeps twin dedup on.
+        let active_only = make_req(vec![
+            SocketGroupInput {
+                enabled: true,
+                weapon_set: Some(1),
+                include_in_full_dps: true,
+                ..Default::default()
+            },
+            SocketGroupInput {
+                enabled: true,
+                weapon_set: Some(2),
+                include_in_full_dps: false,
+                ..Default::default()
+            },
+            SocketGroupInput {
+                enabled: false,
+                weapon_set: Some(2),
+                include_in_full_dps: true,
+                ..Default::default()
+            },
+        ]);
+        let build = build_from(&active_only);
+        assert!(!build.inactive_weapon_set_nodes.is_empty());
+        assert!(
+            !has_inactive_set_full_dps_group(
+                &build,
+                &data,
+                &opts,
+                active_only.socket_groups.as_deref()
+            ),
+            "common XML build without an inactive-set FullDPS group must keep twin dedup enabled"
+        );
+        assert!(nodes_are_interchangeable(&build, &data));
+
+        // 2. An enabled included group on Set 2 disables twin dedup.
+        let set2 = make_req(vec![SocketGroupInput {
+            enabled: true,
+            weapon_set: Some(2),
+            include_in_full_dps: true,
+            ..Default::default()
+        }]);
+        let build = build_from(&set2);
+        assert!(has_inactive_set_full_dps_group(
+            &build,
+            &data,
+            &opts,
+            set2.socket_groups.as_deref()
+        ));
+
+        // 3. A legacy `full_dps_enabled: true` group masked off on Set 2 disables twin dedup.
+        let legacy_set2 = make_req(vec![SocketGroupInput {
+            enabled: false,
+            full_dps_enabled: Some(true),
+            weapon_set: Some(2),
+            include_in_full_dps: true,
+            ..Default::default()
+        }]);
+        let build = build_from(&legacy_set2);
+        assert!(has_inactive_set_full_dps_group(
+            &build,
+            &data,
+            &opts,
+            legacy_set2.socket_groups.as_deref()
+        ));
+
+        // 4. An included group on Set 3 conservatively disables twin dedup even before
+        // the third-set keystone is allocated.
+        let set3 = make_req(vec![SocketGroupInput {
+            enabled: true,
+            weapon_set: Some(3),
+            include_in_full_dps: true,
+            ..Default::default()
+        }]);
+        let build = build_from(&set3);
+        assert!(has_inactive_set_full_dps_group(
+            &build,
+            &data,
+            &opts,
+            set3.socket_groups.as_deref()
+        ));
+    }
 }

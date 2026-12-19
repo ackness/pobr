@@ -102,6 +102,17 @@ pub(crate) fn pct_delta(after: f64, before: f64) -> f64 {
     }
 }
 
+pub(crate) fn objective_dps_key<'a>(
+    baseline: &BTreeMap<String, f64>,
+    objective: &'a Objective,
+) -> &'a str {
+    if pobr_build::api::request::is_full_dps_stat(&objective.stat) {
+        &objective.stat
+    } else {
+        dps_stat_key(baseline)
+    }
+}
+
 /// Selects the primary DPS stat key (`MainMinionDPS` for summoner builds when `TotalDPS` is zero).
 pub(crate) fn dps_stat_key(baseline: &BTreeMap<String, f64>) -> &'static str {
     let total = baseline.get("TotalDPS").copied().unwrap_or(0.0);

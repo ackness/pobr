@@ -15,7 +15,7 @@ use super::ApiError;
 use super::decode::build_to_json;
 use super::request::{
     CalculateBuildRequest, CharacterOverride, GemInput, JewelInput, SlotItemInput,
-    SocketGroupInput, UtilitySlotInput, WeaponSwapInput,
+    SocketGroupInput, UtilitySlotInput, WeaponSwapInput, is_full_dps_stat,
 };
 use crate::BuildData;
 use crate::decode_pob_code;
@@ -52,8 +52,8 @@ use crate::planner::trade::{
     TradeStatTemplate, WeightedStat, affix_pool, build_trade_query, category_affix_pool,
     category_affix_tiers, category_search_mods, encode_trade_url_from_query,
     equipped_text_for_slot, gem_trade_url, jewel_search_type, max_affix_item_level,
-    optimize_trade_affixes, plan_gem_upgrades, rank_upgrade_positions, reference_base,
-    score_equipment,
+    optimize_trade_affixes_with_stats, plan_gem_upgrades, plan_gem_upgrades_with_stats,
+    rank_upgrade_positions, reference_base, score_equipment,
 };
 use crate::planner::{jewel_trade_bases, load_trade_catalog, sorted_passive_nodes};
 
@@ -619,6 +619,14 @@ fn hydrate_request_impl(
             exclusive_nodes: swap.exclusive_nodes,
             third_exclusive_nodes: swap.third_exclusive_nodes,
         });
+        // An explicit allocation replaces every set on import. The decoded
+        // XML still carries the original exclusives alongside its weapons.
+        if req.allocated_nodes.is_some()
+            && let Some(swap) = &mut out.weapon_swap
+        {
+            swap.exclusive_nodes = Default::default();
+            swap.third_exclusive_nodes = None;
+        }
     }
     if include_config {
         let mut merged_inputs = decoded.config_inputs;
@@ -703,6 +711,7 @@ struct TradeSlotParams<'a> {
     category: Option<&'a str>,
     item_level: Option<u32>,
     objective: &'a Objective,
+    extra_stats: &'a [&'a str],
     max_evaluations: usize,
     beam_width: usize,
     combinations: bool,
@@ -802,7 +811,8 @@ fn run_trade_slot(
         special_tier_pool: Some(&catalog.mods),
         search_tier_pool: Some(&search_tier_pool),
     };
-    let result = optimize_trade_affixes(&options, &mut evaluator, localize)?;
+    let result =
+        optimize_trade_affixes_with_stats(&options, params.extra_stats, &mut evaluator, localize)?;
     Ok((base.category.clone(), result))
 }
 
@@ -834,10 +844,10 @@ pub fn plan_with_game(
             let support_catalog =
                 build_support_catalog(data, trade_catalog.gems.as_deref().unwrap_or(&[]));
             let group_idx = resolve_group_index(data, &hydrated, *group_index, localize);
-            if group_index.is_some() && !hydrated.full_dps {
+            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
+            if group_index.is_some() && !is_full_dps_stat(&obj.stat) {
                 hydrated.main_socket_group = Some(group_idx);
             }
-            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
             let mut evaluator = BuildVariantEvaluator::new(data, localize);
             let result = optimize_supports_with_data(
                 &hydrated,
@@ -864,7 +874,8 @@ pub fn plan_with_game(
         } => {
             let mut hydrated = hydrate_request(data, request)?;
             let group_idx = resolve_group_index(data, &hydrated, *group_index, localize);
-            if group_index.is_some() && !hydrated.full_dps {
+            let dmg_stat = damage_stat.as_deref().unwrap_or("TotalDPS");
+            if group_index.is_some() && !is_full_dps_stat(dmg_stat) {
                 hydrated.main_socket_group = Some(group_idx);
             }
             let (effective_ids, gems) = match candidate_gems {
@@ -915,7 +926,7 @@ pub fn plan_with_game(
                 group_idx,
                 &effective_ids,
                 &gems,
-                damage_stat.as_deref().unwrap_or("TotalDPS"),
+                dmg_stat,
                 baseline.clone(),
                 &mut evaluator,
             )?;
@@ -1117,6 +1128,7 @@ pub fn plan_with_game(
                     category: category.as_deref(),
                     item_level: *item_level,
                     objective: &obj,
+                    extra_stats: &[],
                     max_evaluations: max_evals,
                     beam_width: 6,
                     combinations: false,
@@ -1161,6 +1173,7 @@ pub fn plan_with_game(
                     category: category.as_deref(),
                     item_level: *item_level,
                     objective: &obj,
+                    extra_stats: &[],
                     max_evaluations: max_evals,
                     beam_width: width,
                     combinations: *combinations,
@@ -1262,17 +1275,23 @@ pub fn plan_with_game(
                 }
                 let hydrated = hydrate_request(data, build_req)?;
                 let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
+                let extra_stats: Vec<&str> = damage_stat
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .into_iter()
+                    .collect();
                 let mut map = BTreeMap::new();
                 for slot in unique_slots {
                     if slot == "gems" {
                         let group_idx = resolve_group_index(data, &hydrated, None, localize);
                         let mut evaluator = BuildVariantEvaluator::new(data, localize);
-                        match plan_gem_upgrades(
+                        match plan_gem_upgrades_with_stats(
                             data,
                             &hydrated,
                             &trade_catalog,
                             group_idx,
                             &obj,
+                            &extra_stats,
                             &mut evaluator,
                         ) {
                             Ok(plans) => {
@@ -1314,6 +1333,7 @@ pub fn plan_with_game(
                                 category: None,
                                 item_level: None,
                                 objective: &obj,
+                                extra_stats: &extra_stats,
                                 max_evaluations: eval_cap,
                                 beam_width: 6,
                                 combinations: true,
@@ -1381,10 +1401,10 @@ pub fn plan_with_game(
             let mut hydrated = hydrate_request(data, request)?;
             let trade_catalog = load_trade_catalog(data, game, catalog.as_ref())?;
             let group_idx = resolve_group_index(data, &hydrated, *group_index, localize);
-            if group_index.is_some() && !hydrated.full_dps {
+            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
+            if group_index.is_some() && !is_full_dps_stat(&obj.stat) {
                 hydrated.main_socket_group = Some(group_idx);
             }
-            let obj = resolve_objective(objective.as_ref(), preset.as_deref())?;
             let mut evaluator = BuildVariantEvaluator::new(data, localize);
             let plans = plan_gem_upgrades(
                 data,
