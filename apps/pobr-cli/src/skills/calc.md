@@ -1,7 +1,7 @@
 # pobr calc: full calculation, breakdowns, attribution, usage, and skills
 
-All `pobr calc` subcommands accept `.pobr.json`, `BuildWorkspace`, a PoB2 share
-code, or `-` stdin via positional `[SOURCE]`, `-b/--build`, or `POBR_BUILD`.
+All `pobr calc` subcommands accept `.pobr.json`, `pobr-build`, `BuildWorkspace`,
+a PoB2 share code, or `-` stdin via positional `[SOURCE]`, `-b/--build`, or `POBR_BUILD`.
 
 ## Full calculation (`pobr calc run`)
 

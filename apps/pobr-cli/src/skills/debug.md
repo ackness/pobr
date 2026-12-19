@@ -11,9 +11,10 @@ import warnings, unsupported modifiers, and item errors.
 - **Strict PII stripping:** `account_name`, `role_id`, and `role_name` are never
   emitted in CSV, text, JSON, or `--raw` output. Equipment/skill items are
   filtered through the exact calculation-only field allowlist.
-- **Transport safety:** HTTPS-only, 15s timeout, redirects disabled, zero
-  cookies, strict size caps (512 KiB leagues / 4 MiB Profile RPCs), and
-  immediate stop on HTTP 403/429 without retrying.
+- **Transport safety:** HTTPS-only (custom `--endpoint` overrides also allow
+  loopback `http://127.0.0.1` / `localhost` / `[::1]` for local tests), 15s
+  timeout, redirects disabled, zero cookies, strict size caps (512 KiB leagues /
+  4 MiB Profile RPCs), and immediate stop on HTTP 403/429 without retrying.
 
 ## Commands
 

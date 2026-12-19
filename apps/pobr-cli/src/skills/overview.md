@@ -6,9 +6,10 @@ from the command line using PoBR's Rust engine and verified game data.
 ## Mental model
 
 - **Stateful `.pobr.json` files (Web-compatible).** Store builds in `.pobr.json`
-  (`SavedSession` v1, lossless round-trip with `pobr.win`) or `BuildWorkspace`
-  files. Pass `-b <path>` or set `POBR_BUILD=<path>`. Every mutating command
-  writes atomically (temp file + rename) and supports `-o <path>` and `--dry-run`.
+  (`SavedSession` v1, lossless round-trip with `pobr.win`), `pobr-build` exports,
+  or `BuildWorkspace` files. Pass `-b <path>` or set `POBR_BUILD=<path>`. Every
+  mutating command writes atomically (temp file + rename) and supports `-o <path>`
+  and `--dry-run`.
 - **CSV-first & concise output by default (`--format auto`).**
   - Tabular, list, catalog, search, ranking, and debug-list commands default to
     clean RFC-4180 CSV (`col1,col2,...`) for human and AI low-token scanning.

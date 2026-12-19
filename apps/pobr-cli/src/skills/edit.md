@@ -30,7 +30,7 @@ pobr config party import aurabot.code.txt --name Aurabot -b hero.pobr.json
 pobr config party remove 1 -b hero.pobr.json
 ```
 
-`config list` defaults to CSV `key,value,default,label,section,applicable` (uses `resolve_config` when a build is provided; pass `--relevant` to show only applicable/visible options).
+`config list` defaults to CSV `key,value,default,label,section,applicable` (uses `resolve_config` when a build is provided; pass `--relevant` to show only applicable/visible options). `config set` validates keys and value types (`check`, `count`/`count_allow_zero`, `list`) against game config metadata, storing numeric list options (such as `EHPUnluckyWorstOf` and `resistancePenalty`) as JSON numbers.
 
 ## Planners & offline trade
 

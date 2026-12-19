@@ -75,8 +75,14 @@ Before modifying `--bin-dir` or `--data-dir`, `install.sh`:
 
 1. Downloads (or reads from `--from-dir`) `SHA256SUMS`, `pobr-<tag>-<target>.tar.gz`, and `pobr-data-<tag>.tar.gz` (unless `--no-data`).
 2. Verifies SHA-256 digests for every required archive against `SHA256SUMS` and aborts immediately on a missing entry or mismatch.
-3. Validates tar entry paths and extracts into temporary staging directories before performing an atomic binary move and atomic data-directory swap with rollback on failure.
+3. Validates tar entry paths (rejecting absolute paths, `..`, symlinks, and hardlinks) and extracts into temporary staging directories before performing an atomic binary move and atomic data-directory swap with rollback on failure (restoring prior files on upgrade, or removing unverified files on failed fresh install).
 4. Runs `pobr --data-dir <dir> data verify` (or `pobr --skill` when `--no-data`) to verify the installed executable and data integrity.
+
+For lifecycle maintenance:
+
+- `--upgrade` checks the installed `pobr --version` and data `.pobr-release` marker, skips downloads when both match and pass verification (unless `--force`), and rolls back cleanly if upgrade verification fails.
+- `--clean` works offline and removes only leftover temporary staging, backup, and lock directories without touching the active binary or game data.
+- `--uninstall` works offline, is idempotent, refuses to delete directories that do not look like a PoBR data directory (unless `--force`), and always refuses `HOME`, `XDG_DATA_HOME`, or `/`.
 
 ## Offline / manual installation
 
@@ -114,7 +120,7 @@ pobr --skill debug      # Public WeGame PoE2 ladder inspection & --offline mode
 
 - **CSV-first by default (`--format auto`)**: tabular, search, catalog, ranking, diff, and list commands output clean RFC-4180 CSV so humans and scripts can scan results immediately without giant nested JSON blobs.
 - **Full structured JSON on demand**: pass `--json` (pretty) or `--compact` (single-line) to any command for full engine payloads; pass `--text` for aligned human summaries or `--csv` to force CSV.
-- **Atomic `.pobr.json` persistence**: builds live in Web-compatible `.pobr.json` (`SavedSession` v1) or `BuildWorkspace` files (`-b <path>` or `POBR_BUILD`). Every mutating command supports `--dry-run` and `-o <path>` and writes atomically.
+- **Atomic `.pobr.json` persistence**: builds live in Web-compatible `.pobr.json` (`SavedSession` v1), `pobr-build` export, or `BuildWorkspace` files (`-b <path>` or `POBR_BUILD`). Every mutating command supports `--dry-run` and `-o <path>` and writes atomically while preserving the wrapper shape.
 - **100% offline core + explicit debug network**: every calculation, editing, optimization, and `pobr trade` command runs strictly offline. Only `pobr debug wegame` makes HTTPS calls (strictly PII-stripped, zero cookies/redirects, immediate stop on HTTP 403/429). Global `--offline` hard-blocks all network calls with exit code `5`.
 
 ## Command reference

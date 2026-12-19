@@ -39,7 +39,7 @@ Package entry points in `package.json` (`"type": "module"`):
 | --- | --- | --- |
 | `.` / `./sdk` | `./sdk.mjs` + `./sdk.d.ts` | Universal Developer SDK (`createPobrEngine`, `PobrEngine`, `PobrBuild`, `PobrApiError`) |
 | `./raw` / `./pobr_wasm.js` | `./pobr_wasm.js` + `./pobr_wasm.d.ts` | Raw `wasm-pack --target web` bindings (100% backward-compatible) |
-| `./data` / `./pobr-data.json.gz` | `./pobr-data.json.gz` | Matching compressed game data snapshot |
+| `./data` / `./pobr-data.json.gz` | `./pobr-data.json.gz` | Matching compressed game data snapshot (`{ version, files, digests }`) |
 | `./types` / `./api-types.ts` | `./api-types.ts` | Generated TypeScript JSON contract types |
 | `./manifest.json` | `./manifest.json` | Package, schema, and file integrity manifest |
 
@@ -361,7 +361,8 @@ reports) and never rebuilds or downloads automatically.
   `codegen-units = 1`) and skips recompilation when source fingerprints, tool versions, Cargo
   config, binding hashes, and compiled schema are unchanged (`--force` rebuilds cleanly).
 - `package-wasm` re-verifies the build receipt, generated bindings, compiled schema, synced data
-  bytes (including v3 `prepared-receipt.json` freshness), and every exported file declared in the
+  bytes (including v3 `prepared-receipt.json` freshness), root-relative pack paths and outer
+  `digests` SHA-256 entries inside `pobr-data.json.gz`, and every exported file declared in the
   tarball's `package.json`.
 - `smoke-wasm-package` verifies `SHA256SUMS`, `manifest.json` file digests, `package.json`
   exports, raw `example.mjs` / `demo.mjs`, and an isolated end-to-end Developer SDK test suite.

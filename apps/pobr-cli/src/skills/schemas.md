@@ -20,6 +20,7 @@
 - `pobr item fit`: `slot,fits,dps_pct,ehp_pct,reason`
 - `pobr item edit-lines` (inspect): `index,end,kind,text`
 - `pobr item flask list`: `index,active,name,base`
+- `pobr item parse --csv`: `section,line,status`
 - `pobr item classify`: `line,kind,sources,affix,tier,text`
 - `pobr item unique list`: `name,base,category`
 - `pobr skill list`: `group,slot,enabled,main,gems`

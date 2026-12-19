@@ -1,8 +1,9 @@
 # pobr build: stateful .pobr.json sessions, loadouts, and workspaces
 
-`pobr build` manages `.pobr.json` (`SavedSession` v1) and `BuildWorkspace` JSON
-files using the exact schema of `pobr.win`. All in-place writes are atomic
-(temp file + rename) and support `-o/--out <PATH>` and `--dry-run`.
+`pobr build` manages `.pobr.json` (`SavedSession` v1), `pobr-build` exports,
+and `BuildWorkspace` JSON files using the exact schema of `pobr.win`. All
+in-place writes are atomic (temp file + rename) and preserve the document's
+wrapper shape, with `-o/--out <PATH>` and `--dry-run` support.
 
 Target order: positional `[BUILD]` -> `-b/--build <TARGET>` -> `POBR_BUILD`.
 
