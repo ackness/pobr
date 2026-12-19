@@ -938,20 +938,25 @@ pub(crate) fn weapon_set_view(
     super::super::item::bonded::resolve_bonded_modifiers(&swapped, data).unwrap_or(swapped)
 }
 
-/// A group bound to an inactive weapon set ([`SocketGroup::weapon_set`]), such
-/// as a Sigil of Power a staff of that set grants, is used with that set's
-/// weapons ([`Build::inactive_weapons`]): their "+N to Level of all Spell Skills"
-/// count for it and the levels and quality the weapons in use give don't. Store
-/// its global level bonus separately: subtracting a weapon bonus from a low base
-/// gem level would clamp too early. Quality is already prepared, so apply its
-/// difference.
+/// A group bound to an inactive weapon set (via [`SocketGroup::weapon_set`] or
+/// [`SocketGroup::weapon_set_mask`]), such as a Sigil of Power a staff of that
+/// set grants or a multi-set skill inactive in the current set, is used with its
+/// resolved weapon set ([`Build::inactive_weapons`]): those weapons'
+/// "+N to Level of all Spell Skills" count for it and the levels and quality
+/// the currently active weapons give don't. Store its global level bonus
+/// separately: subtracting a weapon bonus from a low base gem level would clamp
+/// too early. Quality is already prepared, so apply its difference.
 ///
-/// Returns `None` when no group is bound to an inactive set.
+/// Returns `None` when no group resolves to an inactive set.
 pub(crate) fn apply_other_weapon_set_gem_bonuses(
     build: &Build,
     data: &BuildData,
     affinities: bool,
 ) -> Option<Build> {
+    let third_unlocked = super::super::additional_weapon_set_unlocked(build, data);
+    let target_set_for = |group: &crate::SocketGroup| {
+        super::super::effective_group_weapon_set(group, build.weapon_set, third_unlocked)
+    };
     let inactive_sets: Vec<_> = build
         .weapon_set
         .others()
@@ -960,7 +965,7 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(
             build
                 .socket_groups
                 .iter()
-                .any(|group| group.weapon_set == Some(set.number()))
+                .any(|group| target_set_for(group) == Some(set))
         })
         .collect();
     if inactive_sets.is_empty() {
@@ -977,7 +982,7 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(
         for group in adjusted
             .socket_groups
             .iter_mut()
-            .filter(|group| group.weapon_set == Some(other_set.number()))
+            .filter(|group| target_set_for(group) == Some(other_set))
         {
             if group.gem_requirement_levels.is_empty() {
                 group.gem_requirement_levels =

@@ -738,13 +738,12 @@ pub(crate) fn scale_granted_skills(
                     .all(|(required, has)| f64::from(*required) <= has)
             })
     };
+    let third_unlocked = super::additional_weapon_set_unlocked(build, data);
     let mut scaled = build.clone();
     let mut any = false;
     for (index, def, level) in granted {
         let group = &mut scaled.socket_groups[index];
-        let target_set = group
-            .weapon_set
-            .and_then(crate::build::WeaponSet::from_number)
+        let target_set = super::effective_group_weapon_set(group, build.weapon_set, third_unlocked)
             .unwrap_or(build.weapon_set);
         let attributes = if def
             .attribute_requirements(level)

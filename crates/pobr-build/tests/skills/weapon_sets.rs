@@ -2408,3 +2408,91 @@ Attuned Wand
     );
     assert!((locked_session.output().dps - set1_dps).abs() < 1e-3);
 }
+
+#[test]
+fn inactive_multi_set_mask_uses_enabled_weapon_set_gem_bonuses() {
+    let data = data();
+    let options = DataOrchestratorOptions::default();
+    let make_xml = |sigil_attrs: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="50042"/></Tree>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <Input name="buffSigilOfPower" boolean="true"/>
+  <Input name="sigilOfPowerStages" number="4"/>
+</ConfigSet></Config>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" set1="true" set2="false" set3="false">
+    <Gem skillId="SparkPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" {sigil_attrs}>
+    <Gem skillId="SigilOfPowerPlayer" level="10" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Wand One
+Attuned Wand
++1 to Level of all Spell Skills
+</Item>
+  <Item id="2">Rarity: RARE
+Wand Two
+Attuned Wand
++6 to Level of all Spell Skills
+</Item>
+  <Item id="3">Rarity: RARE
+Wand Three
+Attuned Wand
++6 to Level of all Spell Skills
+</Item>
+  <ItemSet id="1" weaponSet="1">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+    <Slot name="Weapon 1 Set 3" itemId="3"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#
+        )
+    };
+
+    let active_set_sigil = import_build(&make_xml(r#"set1="true" set2="false" set3="false""#))
+        .unwrap()
+        .build;
+    let single_inactive = import_build(&make_xml(r#"set1="false" set2="true" set3="false""#))
+        .unwrap()
+        .build;
+    let multi_inactive = import_build(&make_xml(r#"set1="false" set2="true" set3="true""#))
+        .unwrap()
+        .build;
+    assert_eq!(multi_inactive.socket_groups[1].weapon_set, None);
+    assert_eq!(
+        multi_inactive.socket_groups[1].weapon_set_mask,
+        Some([false, true, true])
+    );
+
+    let dps_active_sigil = calculate_with_data_session(&active_set_sigil, data, &options)
+        .unwrap()
+        .output()
+        .dps;
+    let dps_single_inactive = calculate_with_data_session(&single_inactive, data, &options)
+        .unwrap()
+        .output()
+        .dps;
+    let dps_multi_inactive = calculate_with_data_session(&multi_inactive, data, &options)
+        .unwrap()
+        .output()
+        .dps;
+
+    // Set 2's +6 Spell wand boosts Sigil of Power's level above Set 1's +1 Spell wand;
+    // a 2-of-3 mask ([false, true, true]) inactive in Set 1 must receive the same
+    // Set 2 gem bonus as single-set [false, true, false].
+    assert!(
+        dps_single_inactive > dps_active_sigil,
+        "expected Set 2 +6 wand to strengthen Sigil of Power: single={dps_single_inactive} active={dps_active_sigil}"
+    );
+    assert!(
+        (dps_multi_inactive - dps_single_inactive).abs() < 1e-6,
+        "multi-set mask should match single-set inactive bonus: multi={dps_multi_inactive} single={dps_single_inactive}"
+    );
+}

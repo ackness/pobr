@@ -1678,6 +1678,23 @@ pub fn main_skill_minion_in_view<'a>(
         })
 }
 
+/// Weapon set used to evaluate `group`: the build's active set when `group` is enabled
+/// there, otherwise its first enabled (and unlocked) weapon set, or `None` if disabled
+/// in every unlocked set.
+pub(crate) fn effective_group_weapon_set(
+    group: &crate::SocketGroup,
+    active: crate::WeaponSet,
+    third_unlocked: bool,
+) -> Option<crate::WeaponSet> {
+    if group.active_in_weapon_set(active) {
+        return Some(active);
+    }
+    let avail = group.weapon_set_availability();
+    crate::WeaponSet::ALL
+        .into_iter()
+        .find(|&set| avail[set.index()] && (set != crate::WeaponSet::Third || third_unlocked))
+}
+
 /// enable_third_weapon_set (Manifold Master, base/passive_tree.json node 50042).
 /// Only a passive carrying "Gain an additional Weapon Set" unlocks the third
 /// weapon set in the calculation view.
