@@ -1,5 +1,7 @@
 //! Forward rendering of complete item descriptions in source stat units.
 
+use std::collections::HashMap;
+
 use pobr_data::catalog::mods::{ModDef, ModStat};
 use pobr_data::catalog::stat_descriptions::{
     DescriptionBranch, ScopeDescriptions, StatCondition, StatDescriptionsDef, StatDescriptor,
@@ -12,74 +14,107 @@ pub(super) struct Rendered {
     pub steps: Vec<Vec<String>>,
 }
 
-/// Manual base drafts start at the upper displayed implicit roll. A hidden
-/// weapon property must not swallow a separate, visible stat on the same mod.
-pub(super) fn implicit_lines(
-    value: &ModDef,
-    descriptions: &StatDescriptionsDef,
-) -> (Vec<String>, bool) {
-    let mut visible = value.clone();
-    visible
-        .stats
-        .retain(|s| !s.stat_id.starts_with("local_weapon_implicit_hidden_"));
-    let incomplete = visible.stats.len() != value.stats.len();
-    match render_lines(&visible, descriptions, true) {
-        Some(lines) => (lines.text, incomplete),
-        None => (Vec::new(), true),
+pub(super) struct Renderer<'a> {
+    scope: &'a ScopeDescriptions,
+    owners: HashMap<&'a str, Option<&'a StatDescriptor>>,
+}
+
+impl<'a> Renderer<'a> {
+    pub(super) fn new(descriptions: &'a StatDescriptionsDef) -> Option<Self> {
+        let scope = descriptions.scopes.get("stat_descriptions")?;
+        let mut owners: HashMap<&'a str, Option<&'a StatDescriptor>> = HashMap::new();
+        for descriptor in scope.descriptors.values() {
+            for member in &descriptor.member_stats {
+                owners
+                    .entry(member.as_str())
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(descriptor));
+            }
+        }
+        Some(Self { scope, owners })
+    }
+
+    /// Manual base drafts start at the upper displayed implicit roll. A hidden
+    /// weapon property must not swallow a separate, visible stat on the same mod.
+    pub(super) fn implicit_lines(&self, value: &ModDef) -> (Vec<String>, bool) {
+        let mut visible = value.clone();
+        visible
+            .stats
+            .retain(|s| !s.stat_id.starts_with("local_weapon_implicit_hidden_"));
+        let incomplete = visible.stats.len() != value.stats.len();
+        match self.render_lines(&visible, true) {
+            Some(lines) => (lines.text, incomplete),
+            None => (Vec::new(), true),
+        }
+    }
+
+    pub(super) fn render_lines(&self, value: &ModDef, upper: bool) -> Option<Rendered> {
+        let stats = &value.stats;
+        for (i, stat) in stats.iter().enumerate() {
+            if stat.min > stat.max || stats[..i].iter().any(|s| s.stat_id == stat.stat_id) {
+                return None;
+            }
+        }
+        let mut groups = Vec::new();
+        let mut covered = vec![false; stats.len()];
+        for (i, stat) in stats.iter().enumerate() {
+            if covered[i] {
+                continue;
+            }
+            let Some(descriptor) = self.owners.get(stat.stat_id.as_str()).copied().flatten() else {
+                continue;
+            };
+            if descriptor
+                .member_stats
+                .iter()
+                .any(|id| self.owners.get(id.as_str()).copied().flatten().is_none())
+            {
+                return None;
+            }
+            let members: Vec<Option<usize>> = descriptor
+                .member_stats
+                .iter()
+                .map(|id| stats.iter().position(|s| s.stat_id == *id))
+                .collect();
+            let mut first = None;
+            for member in members.iter().flatten().copied() {
+                if std::mem::replace(&mut covered[member], true) {
+                    return None;
+                }
+                first = Some(first.map_or(member, |cur: usize| cur.min(member)));
+            }
+            groups.push((first?, descriptor, members));
+        }
+        if groups.is_empty() || covered.contains(&false) {
+            return None;
+        }
+        groups.sort_unstable_by_key(|(first, _, _)| *first);
+
+        let mut lines = Rendered::default();
+        for (_, descriptor, members) in groups {
+            let members: Vec<Option<&ModStat>> =
+                members.iter().map(|idx| idx.map(|i| &stats[i])).collect();
+            let Some(branch) = covering_branch(descriptor, &members).ok()? else {
+                // Some source mods include a zero-valued stat whose CSD has no
+                // matching ordinary branch. It contributes no display line.
+                continue;
+            };
+            let (line, roll_line) =
+                render_branch(self.scope, branch, &members, upper, &mut lines.steps)?;
+            for (line, roll_line) in line.lines().zip(roll_line.lines()) {
+                if line.trim().is_empty() {
+                    return None;
+                }
+                lines.text.push(line.to_owned());
+                lines.ranges.push(roll_line.to_owned());
+            }
+        }
+        (!lines.text.is_empty()).then_some(lines)
     }
 }
 
-pub(super) fn render_lines(
-    value: &ModDef,
-    descriptions: &StatDescriptionsDef,
-    upper: bool,
-) -> Option<Rendered> {
-    let scope = descriptions.scopes.get("stat_descriptions")?;
-    let stats = &value.stats;
-    let mut groups = Vec::new();
-    let mut covered = vec![false; stats.len()];
-    for (i, stat) in stats.iter().enumerate() {
-        if stat.min > stat.max || stats[..i].iter().any(|s| s.stat_id == stat.stat_id) {
-            return None;
-        }
-        let Some(descriptor) = scope.descriptors.get(&stat.stat_id) else {
-            continue;
-        };
-        let members = descriptor
-            .member_stats
-            .iter()
-            .map(|id| stats.iter().position(|s| s.stat_id == *id))
-            .collect::<Option<Vec<_>>>()?;
-        for &member in &members {
-            if std::mem::replace(&mut covered[member], true) {
-                return None;
-            }
-        }
-        groups.push((*members.iter().min()?, descriptor, members));
-    }
-    if groups.is_empty() || covered.contains(&false) {
-        return None;
-    }
-    groups.sort_unstable_by_key(|(first, _, _)| *first);
-
-    let mut lines = Rendered::default();
-    for (_, descriptor, members) in groups {
-        let members: Vec<_> = members.iter().map(|&i| &stats[i]).collect();
-        let Some(branch) = covering_branch(descriptor, &members).ok()? else {
-            // Some source mods include a zero-valued stat whose CSD has no
-            // matching ordinary branch. It contributes no display line.
-            continue;
-        };
-        let (line, roll_line) = render_branch(scope, branch, &members, upper, &mut lines.steps)?;
-        for (line, roll_line) in line.lines().zip(roll_line.lines()) {
-            if line.trim().is_empty() {
-                return None;
-            }
-            lines.text.push(line.to_owned());
-            lines.ranges.push(roll_line.to_owned());
-        }
-    }
-    (!lines.text.is_empty()).then_some(lines)
+fn stat_bounds(stat: Option<&ModStat>) -> (i64, i64) {
+    stat.map_or((0, 0), |s| (s.min, s.max))
 }
 
 // A displayed range such as 0.1–0.2 may come from integer sixtieths.
@@ -110,7 +145,7 @@ fn slider_steps(
 
 fn covering_branch<'a>(
     descriptor: &'a StatDescriptor,
-    stats: &[&ModStat],
+    stats: &[Option<&ModStat>],
 ) -> Result<Option<&'a DescriptionBranch>, ()> {
     if descriptor.branches.is_empty() {
         return Err(());
@@ -126,9 +161,10 @@ fn covering_branch<'a>(
             return conditions
                 .clone()
                 .all(|(c, s)| {
-                    c.min.is_none_or(|lo| lo <= s.min)
-                        && c.max.is_none_or(|hi| s.max <= hi)
-                        && c.not.is_none_or(|n| n < s.min || s.max < n)
+                    let (min, max) = stat_bounds(s);
+                    c.min.is_none_or(|lo| lo <= min)
+                        && c.max.is_none_or(|hi| max <= hi)
+                        && c.not.is_none_or(|n| n < min || max < n)
                 })
                 .then_some(Some(branch))
                 .ok_or(());
@@ -136,21 +172,22 @@ fn covering_branch<'a>(
     }
     stats
         .iter()
-        .all(|stat| stat.min == 0 && stat.max == 0)
+        .all(|stat| stat_bounds(*stat) == (0, 0))
         .then_some(None)
         .ok_or(())
 }
 
-fn intersects(condition: &StatCondition, stat: &ModStat) -> bool {
-    let lo = stat.min.max(condition.min.unwrap_or(i64::MIN));
-    let hi = stat.max.min(condition.max.unwrap_or(i64::MAX));
+fn intersects(condition: &StatCondition, stat: Option<&ModStat>) -> bool {
+    let (min, max) = stat_bounds(stat);
+    let lo = min.max(condition.min.unwrap_or(i64::MIN));
+    let hi = max.min(condition.max.unwrap_or(i64::MAX));
     lo < hi || (lo == hi && condition.not != Some(lo))
 }
 
 fn render_branch(
     scope: &ScopeDescriptions,
     branch: &DescriptionBranch,
-    stats: &[&ModStat],
+    stats: &[Option<&ModStat>],
     upper: bool,
     steps: &mut Vec<Vec<String>>,
 ) -> Option<(String, String)> {
@@ -177,7 +214,9 @@ fn render_branch(
         }
         text.push_str(before);
         rolls.push_str(before);
-        let stat = stats.get(index)?;
+        // Omitted compound members default to zero for branch selection,
+        // but formatting an absent member would fabricate a placeholder value.
+        let stat = (*stats.get(index)?)?;
         let format = branch.formats.get(index)?;
         if let Some(handler) = branch.lookups.get(index).and_then(Option::as_ref) {
             if stat.min != stat.max || positive_sign || *format != Default::default() {
@@ -309,12 +348,210 @@ mod tests {
             min: 1,
             max: 9,
         };
-        assert!(covering_branch(&descriptor, &[&stat]).is_err());
+        assert!(covering_branch(&descriptor, &[Some(&stat)]).is_err());
         stat.min = 5;
         stat.max = 5;
         assert_eq!(
-            covering_branch(&descriptor, &[&stat]).unwrap(),
+            covering_branch(&descriptor, &[Some(&stat)]).unwrap(),
             Some(&descriptor.branches[1])
+        );
+    }
+
+    fn scope_with(descriptors: Vec<(&str, StatDescriptor)>) -> StatDescriptionsDef {
+        let mut scope = ScopeDescriptions::default();
+        for (key, descriptor) in descriptors {
+            scope.descriptors.insert(key.into(), descriptor);
+        }
+        let mut descriptions = StatDescriptionsDef::default();
+        descriptions
+            .scopes
+            .insert("stat_descriptions".into(), scope);
+        descriptions
+    }
+
+    fn mod_with(stats: Vec<(&str, i64, i64)>) -> ModDef {
+        ModDef {
+            id: "TestMod".into(),
+            name: None,
+            mod_type: None,
+            domain: 1,
+            generation_type: Some(1),
+            level: 1,
+            stats: stats
+                .into_iter()
+                .map(|(stat_id, min, max)| ModStat {
+                    stat_id: stat_id.into(),
+                    min,
+                    max,
+                })
+                .collect(),
+            tags: Vec::new(),
+            implicit_tags: Vec::new(),
+            group: Some("TestGroup".into()),
+            families: None,
+            spawn_weights: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn compound_descriptor_defaults_omitted_companion_members_to_zero() {
+        let descriptions = scope_with(vec![(
+            "local_physical_damage_+%",
+            StatDescriptor {
+                member_stats: vec![
+                    "local_physical_damage_+%".into(),
+                    "local_weapon_no_physical_damage".into(),
+                ],
+                branches: vec![
+                    DescriptionBranch {
+                        conditions: vec![
+                            StatCondition::default(),
+                            StatCondition {
+                                min: Some(1),
+                                ..StatCondition::default()
+                            },
+                        ],
+                        formats: vec![Default::default(), Default::default()],
+                        template: "No Physical Damage".into(),
+                        ..DescriptionBranch::default()
+                    },
+                    DescriptionBranch {
+                        conditions: vec![
+                            StatCondition {
+                                min: Some(1),
+                                ..StatCondition::default()
+                            },
+                            StatCondition {
+                                min: Some(0),
+                                max: Some(0),
+                                ..StatCondition::default()
+                            },
+                        ],
+                        formats: vec![Default::default(), Default::default()],
+                        template: "{0}% increased Physical Damage".into(),
+                        ..DescriptionBranch::default()
+                    },
+                ],
+            },
+        )]);
+        let renderer = Renderer::new(&descriptions).unwrap();
+        let rendered = renderer
+            .render_lines(&mod_with(vec![("local_physical_damage_+%", 40, 49)]), false)
+            .unwrap();
+        assert_eq!(rendered.text, ["44% increased Physical Damage"]);
+        assert_eq!(rendered.ranges, ["(40-49)% increased Physical Damage"]);
+    }
+
+    #[test]
+    fn compound_descriptor_renders_when_only_a_non_first_member_is_present() {
+        let descriptions = scope_with(vec![(
+            "bleed_on_hit_with_attacks_%",
+            StatDescriptor {
+                member_stats: vec![
+                    "bleed_on_hit_with_attacks_%".into(),
+                    "cannot_cause_bleeding".into(),
+                ],
+                branches: vec![
+                    DescriptionBranch {
+                        conditions: vec![
+                            StatCondition::default(),
+                            StatCondition {
+                                not: Some(0),
+                                ..StatCondition::default()
+                            },
+                        ],
+                        formats: vec![Default::default(), Default::default()],
+                        template: "Attacks cannot inflict Bleeding".into(),
+                        ..DescriptionBranch::default()
+                    },
+                    DescriptionBranch {
+                        conditions: vec![
+                            StatCondition {
+                                min: Some(1),
+                                ..StatCondition::default()
+                            },
+                            StatCondition {
+                                min: Some(0),
+                                max: Some(0),
+                                ..StatCondition::default()
+                            },
+                        ],
+                        formats: vec![Default::default(), Default::default()],
+                        template: "Attacks have {0}% chance to inflict Bleeding".into(),
+                        ..DescriptionBranch::default()
+                    },
+                ],
+            },
+        )]);
+        let renderer = Renderer::new(&descriptions).unwrap();
+        let rendered = renderer
+            .render_lines(&mod_with(vec![("cannot_cause_bleeding", 1, 1)]), false)
+            .unwrap();
+        assert_eq!(rendered.text, ["Attacks cannot inflict Bleeding"]);
+        assert_eq!(rendered.ranges, ["Attacks cannot inflict Bleeding"]);
+    }
+
+    #[test]
+    fn compound_descriptor_rejects_formatting_an_omitted_member_placeholder() {
+        let descriptions = scope_with(vec![(
+            "min_phys",
+            StatDescriptor {
+                member_stats: vec!["min_phys".into(), "max_phys".into()],
+                branches: vec![DescriptionBranch {
+                    conditions: vec![
+                        StatCondition {
+                            min: Some(1),
+                            ..StatCondition::default()
+                        },
+                        StatCondition::default(),
+                    ],
+                    formats: vec![Default::default(), Default::default()],
+                    template: "Adds {0} to {1} Physical Damage".into(),
+                    ..DescriptionBranch::default()
+                }],
+            },
+        )]);
+        let renderer = Renderer::new(&descriptions).unwrap();
+        assert!(
+            renderer
+                .render_lines(&mod_with(vec![("min_phys", 5, 10)]), false)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn compound_descriptor_rejects_ambiguous_shared_member_ownership() {
+        let descriptions = scope_with(vec![
+            (
+                "stat_a",
+                StatDescriptor {
+                    member_stats: vec!["stat_a".into(), "shared".into()],
+                    branches: vec![DescriptionBranch {
+                        conditions: vec![StatCondition::default(), StatCondition::default()],
+                        formats: vec![Default::default(), Default::default()],
+                        template: "{0} A".into(),
+                        ..DescriptionBranch::default()
+                    }],
+                },
+            ),
+            (
+                "stat_c",
+                StatDescriptor {
+                    member_stats: vec!["stat_c".into(), "shared".into()],
+                    branches: vec![DescriptionBranch {
+                        conditions: vec![StatCondition::default(), StatCondition::default()],
+                        formats: vec![Default::default(), Default::default()],
+                        template: "{0} C".into(),
+                        ..DescriptionBranch::default()
+                    }],
+                },
+            ),
+        ]);
+        let renderer = Renderer::new(&descriptions).unwrap();
+        assert!(
+            renderer
+                .render_lines(&mod_with(vec![("stat_a", 5, 5), ("shared", 1, 1)]), false)
+                .is_none()
         );
     }
 }

@@ -18,6 +18,7 @@ pub fn crafting_catalog(game: &GameData) -> Result<CraftCatalog, ItemEditError> 
     let descriptions = game
         .stat_descriptions()
         .map_err(|e| ItemEditError::DataLoad(e.to_string()))?;
+    let renderer = descriptions.as_ref().and_then(render::Renderer::new);
     let pool = game
         .mods()
         .map_err(|e| ItemEditError::DataLoad(e.to_string()))?;
@@ -34,8 +35,8 @@ pub fn crafting_catalog(game: &GameData) -> Result<CraftCatalog, ItemEditError> 
                 let mut lines = Vec::new();
                 let mut missing = 0;
                 for id in ids {
-                    let (rendered, incomplete) = match (by_id.get(id.as_str()), &descriptions) {
-                        (Some(value), Some(desc)) => render::implicit_lines(value, desc),
+                    let (rendered, incomplete) = match (by_id.get(id.as_str()), &renderer) {
+                        (Some(value), Some(renderer)) => renderer.implicit_lines(value),
                         _ => (Vec::new(), true),
                     };
                     lines.extend(rendered);
@@ -53,9 +54,9 @@ pub fn crafting_catalog(game: &GameData) -> Result<CraftCatalog, ItemEditError> 
             if !matches!(value.generation_type, Some(1 | 2)) || value.group.is_none() {
                 return None;
             }
-            let rendered = descriptions
+            let rendered = renderer
                 .as_ref()
-                .and_then(|desc| render::render_lines(&value, desc, false));
+                .and_then(|renderer| renderer.render_lines(&value, false));
             let mut projected = CraftMod::from_game(value)?;
             if let Some(lines) = rendered {
                 projected.lines = Some(lines.text);
