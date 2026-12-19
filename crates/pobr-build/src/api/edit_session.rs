@@ -380,7 +380,7 @@ impl EditSession {
     where
         G: std::ops::Deref<Target = GameData>,
     {
-        let mut request: CalculateBuildRequest = serde_json::from_str(request_json)
+        let mut request: CalculateBuildRequest = serde_json::from_slice(request_json.as_bytes())
             .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
         let (mut build, imported_issues) =
             import_build_from_request_with_classes(&request, &data.passive_classes)?;
@@ -644,7 +644,7 @@ fn prepare(
                 None
             } else {
                 Some(
-                    serde_json::from_value(blocks)
+                    crate::from_json_value(&blocks)
                         .map_err(|e| ApiError::bad_request(format!("invalid blocks: {e}")))?,
                 )
             };

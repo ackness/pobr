@@ -157,7 +157,7 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
     Ok(Converted {
         overlay: BTreeMap::from([(
             "totem_varieties.json".into(),
-            super::pretty_bytes(&document)?,
+            super::compact_bytes(&document)?,
         )]),
     })
 }

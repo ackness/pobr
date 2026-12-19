@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::facts::trust::{read_regular, read_regular_under, require, strict_json};
-use crate::ordinary_facts::pretty_bytes;
+use crate::ordinary_facts::compact_bytes;
 use crate::raw_source::sha256_hex;
 
 const TABLE: &str = "Characters";
@@ -79,7 +79,7 @@ pub(crate) fn project(
     facts.ensure_tables(&[TABLE])?;
     let tables = Tables::selected(facts, &[TABLE])?;
     let entries = project_entries(&tables, crit_chance, &policy)?;
-    pretty_bytes(&entries)
+    compact_bytes(&entries)
 }
 
 fn validate_policy(policy: &Policy) -> Result<(), String> {
@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(entries[2].class_name, "Scion");
         assert_eq!(entries[2].attack_rate, 1.65);
 
-        let bytes = pretty_bytes(&entries).unwrap();
+        let bytes = compact_bytes(&entries).unwrap();
         let decoded: Vec<UnarmedWeaponDef> = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(decoded, entries);
     }

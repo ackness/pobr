@@ -52,7 +52,7 @@ pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Vec<u
         "selection_statement":policy.statement});
     let mut document = serde_json::to_value(output).map_err(|e| e.to_string())?;
     document["_meta"] = meta;
-    super::pretty_bytes(&document)
+    super::compact_bytes(&document)
 }
 
 fn project(input: &VerifiedFacts, policy: &Policy) -> Result<BossPoiseThresholdsDef, String> {

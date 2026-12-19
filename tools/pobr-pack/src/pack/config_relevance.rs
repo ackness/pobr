@@ -98,6 +98,8 @@ const GRAMMAR: &[&str] = &[
     "no",
     "uses",
     "average",
+    "overlap",
+    "paused",
 ];
 
 const EVIDENCE_FILES: [&str; 7] = [

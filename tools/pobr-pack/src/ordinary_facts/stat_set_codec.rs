@@ -83,7 +83,7 @@ pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Conve
     });
     let _: StatSetLabelsDef = serde_json::from_value(document.clone())
         .map_err(|e| format!("stat_set_labels: output DTO validation failed: {e}"))?;
-    let bytes = super::pretty_bytes(&document)?;
+    let bytes = super::compact_bytes(&document)?;
     Ok(Converted {
         overlay: BTreeMap::from([("stat_set_labels.json".into(), bytes)]),
     })

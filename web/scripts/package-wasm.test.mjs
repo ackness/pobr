@@ -40,7 +40,7 @@ function fixture(t) {
   write('data/1.2.3/base/items.json', [{ name: '测试 item' }]);
   write('data/overlay-common/special_mods.json', { test: true });
   syncData({ dataRoot: join(root, 'data'), destRoot: join(root, 'web/public/data') });
-  for (const file of ['devs/ci/pob-web-wasm-size-baseline.json', 'docs/wasm-package.md', 'LICENSE', 'web/src/api/types.ts']) {
+  for (const file of ['docs/wasm-package.md', 'LICENSE', 'web/src/api/types.ts']) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     cpSync(join(repo, file), join(root, file));
   }
@@ -283,26 +283,18 @@ test('build wrapper reuses verified inputs and rebuilds only changed build input
   assert.equal(existsSync(receiptPath), false);
 });
 
-test('size ratios use separate measured runtime and gzip totals, including already-compressed data once', t => {
-  const { root, write } = fixture(t);
-  write('devs/ci/pob-web-wasm-size-baseline.json', {
-    project: 'reference', source: 'https://example.invalid', provenance: 'Controlled measured byte counts',
-    files: [
-      { name: 'lua.wasm', bytes: 1000, gzipBytes: 100 },
-      { name: 'lua.mjs', bytes: 200, gzipBytes: 50 },
-      { name: 'pob-lua.json.gz', bytes: 300, gzipBytes: 300 },
-    ],
-  });
-  const { report } = packageWasm({ root });
-  assert.equal(report.reference.totalBytes, 1500);
-  assert.equal(report.reference.gzipTransferEstimateBytes, 450);
-  assert.equal(report.ratioToReference, report.totals.wasmJsCompressedDataBytes / 1500);
-  assert.equal(report.gzipRatioToReference, report.totals.gzipTransferEstimateBytes / 450);
-  assert.notEqual(report.ratioToReference, report.gzipRatioToReference);
-  write('devs/ci/pob-web-wasm-size-baseline.json', {
-    files: [{ name: 'invalid', bytes: 100, gzipBytes: null }],
-  });
-  assert.throws(() => packageWasm({ root }), /Invalid measured reference sizes/);
+test('size report computes self runtime and gzip totals without external reference comparison', t => {
+  const { root } = fixture(t);
+  const { report, markdown } = packageWasm({ root });
+  const runtimeRaw = report.files.filter(f => f.name !== 'pobr-data.json.gz').reduce((sum, f) => sum + f.bytes, 0);
+  const runtimeGzip = report.files.filter(f => f.name !== 'pobr-data.json.gz').reduce((sum, f) => sum + f.gzipBytes, 0);
+  assert.equal(report.totals.wasmJsCompressedDataBytes, runtimeRaw + report.data.gzipBytes);
+  assert.equal(report.totals.gzipTransferEstimateBytes, runtimeGzip + report.data.gzipBytes);
+  assert.notEqual(report.totals.wasmJsCompressedDataBytes, report.totals.gzipTransferEstimateBytes);
+  assert.equal('reference' in report, false);
+  assert.equal('ratioToReference' in report, false);
+  assert.equal('gzipRatioToReference' in report, false);
+  assert.equal(markdown.includes('pob-web'), false);
 });
 
 test('excludes orphan patches from dataRuntimeIdentity and enforces v3 prepared-receipt freshness', t => {

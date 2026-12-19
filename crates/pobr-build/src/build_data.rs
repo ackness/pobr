@@ -507,7 +507,7 @@ impl BuildData {
                             .is_some_and(|id| self.granted_effects.contains_key(id))
                 })
                 .collect();
-            supports.sort_by(|a, b| a.id.cmp(&b.id));
+            supports.sort_unstable_by(|a, b| a.id.cmp(&b.id));
             for gem in supports {
                 let Some(effect_id) = gem.granted_effect_id.as_deref() else {
                     continue;
@@ -704,7 +704,7 @@ impl BuildData {
         // snapshot adapted before the adapter joined the game's `GemEffects` table, and
         // where it lists an effect its gem stands for it.
         let mut linked_gems: Vec<&SkillGemDef> = skill_gems.values().collect();
-        linked_gems.sort_by(|a, b| a.id.cmp(&b.id));
+        linked_gems.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         let mut gem_effects: HashMap<String, GemEffectDef> = HashMap::new();
         for gem in linked_gems {
             let Some(effect_id) = &gem.granted_effect_id else {

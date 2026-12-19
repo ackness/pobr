@@ -252,7 +252,17 @@ jobs:
         run: pnpm test:real-data
       - name: Typecheck E2E specs
         run: pnpm exec tsc -p tsconfig.e2e.json --noEmit
+      - name: Restore visual art archive cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/art-downloads
+          key: art-pack-${{ hashFiles('web/art.lock.json') }}
+          restore-keys: art-pack-
+      - name: Prepare visual art archive
+        run: pnpm prepare-art
       - name: Sync game data
+        env:
+          POBR_REQUIRE_ART: '1'
         run: pnpm sync-data
       - name: Real WASM request contract
         run: pnpm test:wasm-contract

@@ -158,7 +158,18 @@ jobs:
         run: node scripts/build-wasm.mjs
       - name: Typecheck E2E specs
         run: pnpm exec tsc -p tsconfig.e2e.json --noEmit
-      - run: pnpm sync-data
+      - name: Restore visual art archive cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/art-downloads
+          key: art-pack-${{ hashFiles('web/art.lock.json') }}
+          restore-keys: art-pack-
+      - name: Prepare visual art archive
+        run: pnpm prepare-art
+      - name: Sync game data
+        env:
+          POBR_REQUIRE_ART: '1'
+        run: pnpm sync-data
       - run: pnpm test:wasm-contract
       - run: pnpm exec vite build
       - name: Check bundle sizes

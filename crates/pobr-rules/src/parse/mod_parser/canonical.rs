@@ -15,7 +15,7 @@ use pobr_calc::model::modifier::ModValue;
 /// Canonicalizes one line's parse result into a comparable string.
 pub fn canonical_outcome(outcome: &ParseOutcome) -> String {
     let mut lines: Vec<String> = outcome.mods.iter().map(canonical_mod).collect();
-    lines.sort();
+    lines.sort_unstable();
     let status = match outcome.status {
         ParseStatus::Parsed => "parsed",
         ParseStatus::Unsupported => "unsupported",
@@ -49,7 +49,7 @@ fn canonical_value(v: &ModValue) -> String {
         ModValue::Text(s) => format!("text:{s}"),
         ModValue::NestedMods(mods) => {
             let mut inner: Vec<String> = mods.iter().map(canonical_mod).collect();
-            inner.sort();
+            inner.sort_unstable();
             format!("nested:[{}]", inner.join(","))
         }
     }
@@ -78,7 +78,7 @@ fn fmt_f64(n: f64) -> String {
 /// stat_id_map template's single-source tag serialization).
 pub fn canonical_tags(tags: &[ModTag]) -> String {
     let mut out: Vec<String> = tags.iter().map(canonical_tag).collect();
-    out.sort();
+    out.sort_unstable();
     format!("[{}]", out.join(","))
 }
 

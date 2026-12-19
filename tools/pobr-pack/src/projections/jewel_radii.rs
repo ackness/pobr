@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts, selected};
 use crate::facts::trust::{read_regular, require, strict_json};
-use crate::ordinary_facts::pretty_bytes;
+use crate::ordinary_facts::compact_bytes;
 
 const POLICY_SCHEMA: &str = "pobr-jewel-radii-policy/v1";
 const FACTS_TABLES: [&str; 1] = ["GameConstants"];
@@ -76,7 +76,7 @@ pub(crate) fn project(
     let facts_tables = Tables::selected(facts, &FACTS_TABLES)?;
     let supp_tables = supplement.tables(&SUPP_TABLES)?;
     let radii = project_tables(&facts_tables, &supp_tables, &policy)?;
-    pretty_bytes(&radii)
+    compact_bytes(&radii)
 }
 
 fn validate_colour(colour: &str, context: &str) -> Result<(), String> {

@@ -72,6 +72,19 @@ PoBR 是以 [Path of Building for PoE2](https://github.com/PathOfBuildingCommuni
 
 ## 命令行工具（`pobr`）
 
+### 直接交给 AI Agent 安装并试用
+
+`pobr` 内置了结构化指南（`pobr --skill`），默认输出精简 CSV，可以直接交给
+AI Agent（如 Claude Code、Codex、Cursor 等）安装并操作。把下面这句话发给你的
+Agent 就能直接上手试算：
+
+> 请通过 `https://pobr.win/install.sh` 安装 `pobr` CLI，运行 `pobr --skill` 和
+> `pobr data verify`，然后导入我的流放之路 2 构筑 `<粘贴 PoB2 分享码、.build
+> 文件路径或 WeGame 分享码>`（加 `--use --calc` 设为默认并试算），帮我分析当前属性，
+> 给出辅助宝石与天赋树的提升建议。
+
+### 手动安装
+
 一行命令即可安装独立的 `pobr` 命令行工具及校验过的 PoE2 游戏数据包（支持 Linux `x86_64`/`aarch64`、macOS Apple Silicon/Intel）：
 
 ```sh

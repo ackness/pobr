@@ -145,7 +145,7 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
             {
                 types.push("Invocation".to_string());
             }
-            types.sort();
+            types.sort_unstable();
             types
         })
         .unwrap_or_default();

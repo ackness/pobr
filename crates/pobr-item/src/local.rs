@@ -443,8 +443,12 @@ pub fn strip_during_effect(text: &str) -> &str {
 /// Regeneration percentages use per-minute integers in Mods (e.g. 0.5%/s
 /// is 30 per minute), then display at two decimal places. Thorns has two rolls.
 pub(crate) fn scale_magnitude(line: &str, percent: u32) -> String {
-    static NUMBER: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\d+(?:\.\d+)?").unwrap());
+    static NUMBER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::RegexBuilder::new(r"\d+(?:\.\d+)?")
+            .unicode(false)
+            .build()
+            .unwrap()
+    });
     if percent == 0 {
         return line.to_string();
     }

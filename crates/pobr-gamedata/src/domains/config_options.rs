@@ -100,7 +100,7 @@ fn calculation_options(compatibility: Vec<ConfigOptionDef>, poe_1_0: bool) -> Ve
         .collect();
     if poe_1_0 {
         let patch: ConfigOptionsDef =
-            serde_json::from_str(include_str!("config_options/poe_1_0.json"))
+            serde_json::from_slice(include_str!("config_options/poe_1_0.json").as_bytes())
                 .expect("bundled 1.0 config options are valid");
         for option in patch.options {
             options.entry(option.var.clone()).or_insert(option);
@@ -111,7 +111,7 @@ fn calculation_options(compatibility: Vec<ConfigOptionDef>, poe_1_0: bool) -> Ve
         if poe_1_0 && file_name == "volatility_config_options.json" {
             continue;
         }
-        let owned: ConfigOptionsDef = serde_json::from_str(text)
+        let owned: ConfigOptionsDef = serde_json::from_slice(text.as_bytes())
             .unwrap_or_else(|err| panic!("bundled {name} is invalid: {err}"));
         for option in owned.options {
             if file_name == "enemy_encounter_config_options.json" {
@@ -227,7 +227,7 @@ impl GameData {
                 tooltips: BTreeMap<String, String>,
             }
             let patch: PatchOptions =
-                serde_json::from_str(include_str!("config_options/poe_1_0.json"))
+                serde_json::from_slice(include_str!("config_options/poe_1_0.json").as_bytes())
                     .expect("bundled 1.0 config options are valid");
             for option in patch.options {
                 if !rows.iter().any(|row| row["var"] == option["var"]) {
@@ -317,7 +317,7 @@ impl GameData {
             if poe_1_0 && name == "volatility_config_options.json" {
                 continue;
             }
-            let bundled: BundledOptions = serde_json::from_str(text)
+            let bundled: BundledOptions = serde_json::from_slice(text.as_bytes())
                 .unwrap_or_else(|err| panic!("bundled {name} is invalid: {err}"));
             for option in bundled.options {
                 if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"]) {
@@ -342,12 +342,12 @@ impl GameData {
         let catalog: ConfigOptionsDef = if poe_1_0 {
             let rows = self.effective_config_rows()?;
             ConfigOptionsDef {
-                options: serde_json::from_value(rows.into()).map_err(|source| {
-                    LoadError::Parse {
+                options: crate::from_json_value(&serde_json::Value::Array(rows)).map_err(
+                    |source| LoadError::Parse {
                         path: self.overlay_path("config_options.json"),
                         source,
-                    }
-                })?,
+                    },
+                )?,
             }
         } else {
             self.load_json_at(self.overlay_path("config_options.json"))?

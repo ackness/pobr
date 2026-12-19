@@ -759,7 +759,7 @@ fn by_type(damage: &TypedDamage) -> [f64; 5] {
 /// separately, so two equal minima give that value.
 pub fn second_minimal_maximum_hit(max_hits: [f64; 5]) -> f64 {
     let mut sorted = max_hits;
-    sorted.sort_by(f64::total_cmp);
+    sorted.sort_unstable_by(f64::total_cmp);
     sorted[1]
 }
 

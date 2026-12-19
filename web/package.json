@@ -17,6 +17,7 @@
     "test:real-data": "vitest run --mode real-data",
     "test:wasm-contract": "POBR_WASM_CONTRACT=1 vitest run src/hooks/useBuildSession.wasm.test.ts",
     "test:worker": "node --test worker-tests/*.test.mjs",
+    "prepare-art": "node scripts/prepare-art.mjs",
     "sync-data": "node scripts/sync-data.mjs",
     "package-wasm": "node scripts/package-wasm.mjs",
     "smoke-wasm-package": "node scripts/smoke-wasm-package.mjs",

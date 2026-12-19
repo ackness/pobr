@@ -179,7 +179,7 @@ impl SkillTypeTable {
                 )
             })
             .collect();
-        diagnostics.sort();
+        diagnostics.sort_unstable();
         Ok(Self(Some(Arc::new(PackageTypes {
             by_name,
             by_index,

@@ -19,7 +19,9 @@ use crate::ordinary_facts::{
     self,
     coverage::{self, AdapterMode, Issue as CoverageIssue},
 };
-use crate::pack::{config_relevance, jewel_tables, runtime_pack, verify_rules, zip_util::InputDir};
+use crate::pack::{
+    config_relevance, jewel_tables, lossless, prune, runtime_pack, verify_rules, zip_util::InputDir,
+};
 use crate::projections;
 use crate::raw_source::sha256_hex;
 use crate::special_derived;
@@ -127,19 +129,27 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     let mut snapshot: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut coverage_acc = coverage::Coverage::new(mode, "build");
 
-    // 1. Copy the PoBR-owned frozen files from `rules/engine/{base,overlay}/`.
+    // 1. Copy and compact the PoBR-owned frozen files from `rules/engine/{base,overlay}/`.
     for name in verify_rules::EXPECTED_ENGINE_BASE {
-        let bytes = read_regular(&args.rules.join("engine/base").join(name))?;
-        insert_unique(&mut snapshot, format!("base/{name}"), bytes)?;
+        let rel = format!("base/{name}");
+        let bytes = compact_copied_json(
+            &read_regular(&args.rules.join("engine/base").join(name))?,
+            &rel,
+        )?;
+        insert_unique(&mut snapshot, rel, bytes)?;
     }
     for name in verify_rules::EXPECTED_ENGINE_OVERLAY {
-        let bytes = read_regular(&args.rules.join("engine/overlay").join(name))?;
-        insert_unique(&mut snapshot, format!("overlay/{name}"), bytes)?;
+        let rel = format!("overlay/{name}");
+        let bytes = compact_copied_json(
+            &read_regular(&args.rules.join("engine/overlay").join(name))?,
+            &rel,
+        )?;
+        insert_unique(&mut snapshot, rel, bytes)?;
     }
-    // 2. Copy the 2 remaining frozen compatibility files from `--compat-seed`
-    // (verified against compat-seed manifest digest/size).
+    // 2. Copy and compact the 2 remaining frozen compatibility files from `--compat-seed`
+    // (verified against compat-seed manifest digest/size before compacting).
     for rel in COMPAT_SEED_FROZEN {
-        let bytes = legacy.read_verified(rel)?;
+        let bytes = compact_copied_json(&legacy.read_verified(rel)?, rel)?;
         insert_unique(&mut snapshot, rel.to_owned(), bytes)?;
     }
 
@@ -586,6 +596,10 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
     }
 
+    // 7b. Prune unreachable monster/NPC skills, non-player mod domains, and
+    // unreferenced stat/description entries from the emitted runtime snapshot.
+    prune::prune_snapshot(&mut snapshot, &common_files, &args.rules)?;
+
     // 8. Build `data/<patch>/manifest.json` in memory.
     let manifest_bytes = build_snapshot_manifest(&version, &snapshot, &locales)?;
 
@@ -769,6 +783,12 @@ fn record_domain(
         insert_unique(snapshot, rel, bytes)?;
     }
     Ok(())
+}
+
+fn compact_copied_json(bytes: &[u8], label: &str) -> Result<Vec<u8>, String> {
+    lossless::LosslessValue::parse(bytes)
+        .map(|value| value.to_compact_bytes())
+        .map_err(|e| format!("{label}: {e}"))
 }
 
 fn insert_unique(
@@ -1342,7 +1362,9 @@ fn collect_locale_files(
                 )?;
                 has_display_texts = true;
             }
-            insert_unique(snapshot, format!("i18n/{lang}/{name}"), bytes)?;
+            let rel = format!("i18n/{lang}/{name}");
+            let compact = compact_copied_json(&bytes, &rel)?;
+            insert_unique(snapshot, rel, compact)?;
         }
         require(
             has_display_texts,

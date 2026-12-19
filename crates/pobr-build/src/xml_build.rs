@@ -480,7 +480,7 @@ pub(crate) fn import_build_with_classes(
             Some((socket.node, item, socket.radius(text)))
         })
         .collect();
-    granted_socket_jewels.sort_by_key(|(node, _, _)| *node);
+    granted_socket_jewels.sort_unstable_by_key(|(node, _, _)| *node);
     // Inactive weapon sets' weapons: a group bound to one of those sets uses them.
     let mut inactive_weapons = BTreeMap::new();
     let mut inactive_weapon_set_nodes = BTreeMap::new();
@@ -1406,7 +1406,7 @@ fn assign_imported_items(
             out.push((slot, item.clone()));
         }
     }
-    out.sort_by_key(|(slot, _)| slot.id());
+    out.sort_unstable_by_key(|(slot, _)| slot.id());
 
     // Tree jewels live in `<Tree><Spec><Sockets><Socket nodeId itemId/>` (not ItemSet),
     // collected per allocated passive socket (matching PoB2 `CalcSetup.lua` and
@@ -1559,7 +1559,7 @@ fn parse_socket_node_items(xml: &str) -> Result<Vec<SocketItem>, XmlError> {
         .map(|(node, item, choices)| {
             let timeless_choices = choices
                 .as_deref()
-                .map(serde_json::from_str)
+                .map(|s| serde_json::from_slice(s.as_bytes()))
                 .transpose()
                 .map_err(|e| XmlError::Parse(format!("Jewel@{node}: invalid pobrTimeless: {e}")))?
                 .unwrap_or_default();

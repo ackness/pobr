@@ -3,6 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// A stat registry entry (from `Stats.dat`).
 ///
 /// `id` is GGG's stable string stat key (e.g. `additional_strength`) — the
@@ -15,6 +19,7 @@ pub struct StatDef {
     /// Stable stat ID, i.e. `Stats.dat`'s `Id` (e.g. `additional_strength`).
     pub id: String,
     /// Whether this is a local stat (only affects the item it's on).
+    #[serde(default, skip_serializing_if = "is_false")]
     pub is_local: bool,
     /// Raw GGG `Semantic` enum value (display semantics like sign /
     /// percentage / duration).
@@ -85,8 +90,10 @@ pub struct ModDef {
     pub level: u32,
     /// This mod's stat slots (the Stat foreign key plus its roll range
     /// already merged in, empty slots skipped).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stats: Vec<ModStat>,
     /// Tags (resolves `Mods.Tags` → `Tags.Id`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// Implicit classification tags (resolves `Mods.ImplicitTags` → `Tags.Id`),
     /// distinct from `tags`. Used to count equipped items carrying tagged

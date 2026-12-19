@@ -183,6 +183,6 @@ pub(super) fn convert_with_prepared(
         .map_err(|e| format!("converted actor catalog: {e}"))?;
 
     Ok(Converted {
-        overlay: BTreeMap::from([(catalog.file().into(), super::pretty_bytes(&document)?)]),
+        overlay: BTreeMap::from([(catalog.file().into(), super::compact_bytes(&document)?)]),
     })
 }

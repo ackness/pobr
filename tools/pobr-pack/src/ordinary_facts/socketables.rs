@@ -105,7 +105,7 @@ pub(super) fn convert_with_descriptions(
         "facts_manifest_sha256":sha256_hex(&input.manifest_bytes),"source_identity":input.manifest["source_identity"],
         "policy_sha256":policy_sha256},"runes":runes});
     Ok(Converted {
-        overlay: BTreeMap::from([("runes.json".into(), super::pretty_bytes(&document)?)]),
+        overlay: BTreeMap::from([("runes.json".into(), super::compact_bytes(&document)?)]),
     })
 }
 

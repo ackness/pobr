@@ -331,7 +331,7 @@ pub fn objective_collect_stats<'a>(objective: &'a Objective) -> Vec<&'a str> {
 /// preventing double-encoded `code: "internal"` envelopes when propagating variant errors.
 pub fn parse_api_error_from_str(err: String) -> ApiError {
     if err.starts_with('{')
-        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&err)
+        && let Ok(val) = serde_json::from_slice::<serde_json::Value>(err.as_bytes())
         && let (Some(code_str), Some(message)) = (
             val.get("code").and_then(serde_json::Value::as_str),
             val.get("message").and_then(serde_json::Value::as_str),

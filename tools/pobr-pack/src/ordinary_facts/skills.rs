@@ -130,23 +130,26 @@ pub(super) fn convert(input: &VerifiedFacts, coverage: &mut Coverage) -> Result<
     }
     let types = active_skill_types(&source.tables)?;
     let base = BTreeMap::from([
-        ("skill_gems.json".into(), super::pretty_bytes(&bundle.gems)?),
+        (
+            "skill_gems.json".into(),
+            super::compact_bytes(&bundle.gems)?,
+        ),
         (
             "granted_effects.json".into(),
-            super::pretty_bytes(&bundle.effects)?,
+            super::compact_bytes(&bundle.effects)?,
         ),
         (
             "granted_effect_levels.json".into(),
-            super::pretty_bytes(&bundle.levels)?,
+            super::compact_bytes(&bundle.levels)?,
         ),
         (
             "granted_effect_stat_sets.json".into(),
-            super::pretty_bytes(&sets.sets)?,
+            super::compact_bytes(&sets.sets)?,
         ),
-        ("cost_types.json".into(), super::pretty_bytes(&costs)?),
+        ("cost_types.json".into(), super::compact_bytes(&costs)?),
         (
             "active_skill_types.json".into(),
-            super::pretty_bytes(&types)?,
+            super::compact_bytes(&types)?,
         ),
     ]);
     Ok(Converted { base })

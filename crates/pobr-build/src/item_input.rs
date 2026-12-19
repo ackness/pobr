@@ -66,14 +66,14 @@ impl InputNameIndex {
             .values()
             .map(|base| (base.id.as_str(), base.name.as_str()))
             .collect();
-        bases.sort_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)));
+        bases.sort_unstable_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)));
 
         let english_bases: HashSet<String> =
             bases.iter().map(|&(_, name)| name.to_string()).collect();
         let english_base_chars: HashSet<char> =
             english_bases.iter().flat_map(|name| name.chars()).collect();
         let mut english_bases_desc: Vec<String> = english_bases.iter().cloned().collect();
-        english_bases_desc.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        english_bases_desc.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
 
         let mut base_by_localized: HashMap<String, String> = HashMap::new();
         for code in locales {
@@ -142,7 +142,7 @@ impl InputNameIndex {
                 ))
             })
             .collect();
-        effects.sort_by(|a, b| a.2.cmp(b.2).then(a.0.cmp(b.0)));
+        effects.sort_unstable_by(|a, b| a.2.cmp(b.2).then(a.0.cmp(b.0)));
 
         let mut english_skills = HashSet::new();
         let mut english_skills_ci: HashMap<String, Option<String>> = HashMap::new();

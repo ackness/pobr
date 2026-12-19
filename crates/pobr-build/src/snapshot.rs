@@ -343,14 +343,14 @@ fn collect_config_keys(build: &Build) -> Vec<String> {
         .iter()
         .map(|(k, v)| format!("c:{k}={v}"))
         .collect();
-    conds.sort();
+    conds.sort_unstable();
     keys.extend(conds);
     let mut mults: Vec<String> = cfg
         .multipliers
         .iter()
         .map(|(k, v)| format!("m:{k}={}", v.to_bits()))
         .collect();
-    mults.sort();
+    mults.sort_unstable();
     keys.extend(mults);
     // Raw config input (the primary data source): the interpreter consumes raw_inputs
     // to drive behavior beyond conditions/multipliers (enemy overrides / customMods,

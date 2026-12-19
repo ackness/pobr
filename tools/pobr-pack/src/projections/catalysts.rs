@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts, selected};
 use crate::facts::trust::{read_regular, require, strict_json};
-use crate::ordinary_facts::pretty_bytes;
+use crate::ordinary_facts::compact_bytes;
 use crate::raw_source::sha256_hex;
 
 const SCHEMA: &str = "catalysts/v1";
@@ -74,7 +74,7 @@ pub(crate) fn project(
         }),
         catalysts,
     };
-    pretty_bytes(&doc)
+    compact_bytes(&doc)
 }
 
 fn validate_policy(policy: &Policy) -> Result<(), String> {
@@ -442,7 +442,7 @@ mod tests {
         validate_policy(&policy).unwrap();
 
         let catalysts = project_tables(&facts_tables, &supp_tables, &policy).unwrap();
-        let bytes = pretty_bytes(&CatalystsDocument {
+        let bytes = compact_bytes(&CatalystsDocument {
             _meta: json!({"schema": SCHEMA}),
             catalysts: catalysts.clone(),
         })

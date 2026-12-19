@@ -93,6 +93,19 @@ item before buying.
 
 ## Command-line interface (`pobr`)
 
+### Try it with an AI agent
+
+`pobr` ships a built-in guide (`pobr --skill`) and concise CSV-first output so AI
+agents (Claude Code, Codex, Cursor, etc.) can install and drive it directly.
+Paste a prompt like this into your agent to try it out:
+
+> Install the `pobr` CLI via `https://pobr.win/install.sh`, run `pobr --skill`
+> and `pobr data verify`, then import my PoE2 build `<paste your PoB2 code,
+> .build file path, or WeGame share code>` (pin it with `--use --calc`) and
+> suggest the best support gem and passive upgrades.
+
+### Install manually
+
 Install the standalone `pobr` CLI with verified PoE2 game data (Linux `x86_64`/`aarch64`, macOS Apple Silicon/Intel):
 
 ```sh

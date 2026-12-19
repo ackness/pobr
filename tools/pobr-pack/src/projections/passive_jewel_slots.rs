@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts, selected};
 use crate::facts::trust::require;
-use crate::ordinary_facts::pretty_bytes;
+use crate::ordinary_facts::compact_bytes;
 use crate::raw_source::sha256_hex;
 use crate::schema_id;
 
@@ -50,7 +50,7 @@ pub(crate) fn project(
         }),
         slots,
     };
-    pretty_bytes(&doc)
+    compact_bytes(&doc)
 }
 
 fn validate_supplement_columns(supplement: &selected::Input) -> Result<(), String> {

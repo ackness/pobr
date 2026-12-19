@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts, selected::Input};
 use crate::facts::validated_rows;
-use crate::ordinary_facts::pretty_bytes;
+use crate::ordinary_facts::compact_bytes;
 
 pub(super) const PATH: &str = "base/jewel_tables.json";
 pub(super) const AFFINITY_TABLES: &[&str] = &[
@@ -65,7 +65,7 @@ pub(super) fn encode(
         .transpose()?;
     let affinities = resolve_affinities(tables, facts, descriptions.as_ref())?;
     // Keep raw tables with physical row ordinals alongside the resolved affinity catalog.
-    pretty_bytes(&json!({
+    compact_bytes(&json!({
         "schema": "jewel_tables/v1",
         "seed_tables": "unavailable",
         "affinities": affinities,

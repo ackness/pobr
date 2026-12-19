@@ -4,6 +4,7 @@ pub(crate) mod config_relevance;
 mod jewel_tables;
 pub(crate) mod lossless;
 pub(crate) mod pipeline;
+mod prune;
 pub(crate) mod runtime_pack;
 pub(crate) mod verify_rules;
 pub(crate) mod zip_util;

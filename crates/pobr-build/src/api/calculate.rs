@@ -239,7 +239,9 @@ pub fn selection_cache_key(
 ) -> String {
     /// Request fields that shape the response without changing the calculation.
     const DETAIL_FIELDS: [&str; 3] = ["breakdowns", "breakdown_actor", "include_descriptors"];
-    let Ok(serde_json::Value::Object(mut request)) = serde_json::from_str(request_json) else {
+    let Ok(serde_json::Value::Object(mut request)) =
+        serde_json::from_slice(request_json.as_bytes())
+    else {
         return request_json.to_string();
     };
     // A request with no detail fields to drop stays keyed by its exact text, as
@@ -467,7 +469,7 @@ where
     D: std::ops::Deref<Target = BuildData>,
     G: std::ops::Deref<Target = GameData>,
 {
-    let req: CalculateBuildRequest = serde_json::from_str(request_json)
+    let req: CalculateBuildRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let data = get_data()?;
     let (mut build, mut item_errors) =
@@ -541,7 +543,7 @@ pub fn skill_metrics_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: CalculateBuildRequest = serde_json::from_str(request_json)
+    let req: CalculateBuildRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let data = get_data()?;
     let (mut build, mut item_errors) =

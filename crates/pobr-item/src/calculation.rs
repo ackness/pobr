@@ -644,7 +644,10 @@ pub fn strip_pob_annotations(text: &str) -> String {
     //    `(%-?%d+%.?%d*)%(%-?%d+%.?%d*%-%-?%d+%.?%d*%)` → `"%1"` (Item.lua:1232).
     static DISPLAYED_ROLL: LazyLock<Regex> = LazyLock::new(|| {
         const NUM: &str = r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)";
-        Regex::new(&format!(r"({NUM})\({NUM}-{NUM}\)")).expect("constant displayed-roll pattern")
+        ascii_regex(
+            &format!(r"({NUM})\({NUM}-{NUM}\)"),
+            "constant displayed-roll pattern",
+        )
     });
     DISPLAYED_ROLL.replace_all(s.trim(), "$1").into_owned()
 }
@@ -727,10 +730,19 @@ fn strip_enchant_marker(line: &str) -> (&str, bool) {
     (body.trim_start(), is_enchant)
 }
 
+fn ascii_regex(pattern: &str, label: &str) -> Regex {
+    regex::RegexBuilder::new(pattern)
+        .unicode(false)
+        .build()
+        .unwrap_or_else(|err| panic!("invalid {label}: {err}"))
+}
+
 fn is_loreweave_rarity(first: &str, second: &str) -> bool {
     static RARITY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^[+-]?\d+(?:\.\d+)?% increased rarity of items found$")
-            .expect("literal Loreweave rarity pattern")
+        ascii_regex(
+            r"(?i)^[+-]?\d+(?:\.\d+)?% increased rarity of items found$",
+            "literal Loreweave rarity pattern",
+        )
     });
     second.eq_ignore_ascii_case("Your other Modifiers to Rarity of Items found do not apply")
         && RARITY.is_match(first)
@@ -738,16 +750,16 @@ fn is_loreweave_rarity(first: &str, second: &str) -> bool {
 
 fn is_exclusive_movement_speed(first: &str, second: &str) -> bool {
     static AMANAMU: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+        ascii_regex(
             r"(?i)^[+-]?\d+(?:\.\d+)?% increased movement speed per 15 spirit, up to a maximum of 40%$",
+            "literal Amanamu's Gaze movement speed pattern",
         )
-        .expect("literal Amanamu's Gaze movement speed pattern")
     });
     static QUEEN_OF_THE_FOREST: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+        ascii_regex(
             r"(?i)^increases movement speed by \d+(?:\.\d+)?%, plus \d+(?:\.\d+)?% per \d+(?:\.\d+)? evasion rating, up to a maximum of \d+(?:\.\d+)?%$",
+            "literal Queen of the Forest movement speed pattern",
         )
-        .expect("literal Queen of the Forest movement speed pattern")
     });
     second
         .eq_ignore_ascii_case("Other Modifiers to Movement Speed except for Sprinting do not apply")
@@ -756,8 +768,10 @@ fn is_exclusive_movement_speed(first: &str, second: &str) -> bool {
 
 fn is_ignite_spread_on_stay(first: &str, second: &str) -> bool {
     static STAY_TAIL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^stay within \d+(?:\.\d+)? metres? for \d+(?:\.\d+)? seconds?$")
-            .expect("literal From the Ashes second line pattern")
+        ascii_regex(
+            r"(?i)^stay within \d+(?:\.\d+)? metres? for \d+(?:\.\d+)? seconds?$",
+            "literal From the Ashes second line pattern",
+        )
     });
     first.eq_ignore_ascii_case("Ignites you inflict spread to other Enemies that")
         && STAY_TAIL.is_match(second)
@@ -771,65 +785,88 @@ pub fn join_known_wrapped_modifiers(
     use pobr_data::text::strip_display_markup;
 
     static GLORY_START: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^skills which require glory generate \d+(?:\.\d+)? glory every$")
-            .expect("Life Flask Glory first line")
+        ascii_regex(
+            r"(?i)^skills which require glory generate \d+(?:\.\d+)? glory every$",
+            "Life Flask Glory first line",
+        )
     });
     static GLORY_END_ZH: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^需要荣耀的技能每秒产生 \d+(?:\.\d+)? 点荣耀$")
-            .expect("Life Flask Glory WeGame second line")
+        ascii_regex(
+            r"^需要荣耀的技能每秒产生 \d+(?:\.\d+)? 点荣耀$",
+            "Life Flask Glory WeGame second line",
+        )
     });
     static RUNE_GAIN_START: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^gain \d+(?:\.\d+)?% of damage as extra damage of a random element per$")
-            .expect("Emergent Possibility first line")
+        ascii_regex(
+            r"(?i)^gain \d+(?:\.\d+)?% of damage as extra damage of a random element per$",
+            "Emergent Possibility first line",
+        )
     });
     static CROSSBOW_AMMO_START: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^bolts fired by crossbow attacks have \d+(?:\.\d+)?% chance to not$")
-            .expect("Rampart Raptor / Reusable Ammunition first line")
+        ascii_regex(
+            r"(?i)^bolts fired by crossbow attacks have \d+(?:\.\d+)?% chance to not$",
+            "Rampart Raptor / Reusable Ammunition first line",
+        )
     });
     static YOKE_START: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+        ascii_regex(
             r"(?i)^enemies take \d+(?:\.\d+)?% (?:increased|reduced) damage for each elemental ailment type among$",
+            "Yoke of Suffering first line",
         )
-        .expect("Yoke of Suffering first line")
     });
     static BLOODBARRIER_START: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+        ascii_regex(
             r"(?i)^inflict (?:\d+ (?:stacks? of )?)?corrupted blood for \d+(?:\.\d+)? seconds? on block, dealing \d+(?:\.\d+)?% of$",
+            "Bloodbarrier first line",
         )
-        .expect("Bloodbarrier first line")
     });
     static DOUBLE_VISION_END: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^gain \d+ cold surges? or \d+ fire surges?$")
-            .expect("Double Vision second line")
+        ascii_regex(
+            r"(?i)^gain \d+ cold surges? or \d+ fire surges?$",
+            "Double Vision second line",
+        )
     });
     static OLROVASARA_END: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^the enemy's power for \d+ seconds?, up to a total of \d+$")
-            .expect("Olrovasara second line")
+        ascii_regex(
+            r"(?i)^the enemy's power for \d+ seconds?, up to a total of \d+$",
+            "Olrovasara second line",
+        )
     });
-    static WIND_GROUND_END: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^as being boosted by .+ ground$").expect("Berek's Wind Skills second line")
+    static WIND_GROUND_END: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+        regex::bytes::RegexBuilder::new(r"(?i)^as being boosted by .+ ground$")
+            .unicode(false)
+            .build()
+            .expect("Berek's Wind Skills second line")
     });
     static ALTERNATING_HEAD: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^alternating every \d+(?:\.\d+)? seconds?:$")
-            .expect("Keeper of the Arc alternating heading")
+        ascii_regex(
+            r"(?i)^alternating every \d+(?:\.\d+)? seconds?:$",
+            "Keeper of the Arc alternating heading",
+        )
     });
     static ALTERNATING_HITS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^take \d+(?:\.\d+)?% (?:less|more) damage from hits$")
-            .expect("Keeper of the Arc hits phase line")
+        ascii_regex(
+            r"(?i)^take \d+(?:\.\d+)?% (?:less|more) damage from hits$",
+            "Keeper of the Arc hits phase line",
+        )
     });
     static ALTERNATING_DOT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^take \d+(?:\.\d+)?% (?:less|more) damage over time$")
-            .expect("Keeper of the Arc DoT phase line")
+        ascii_regex(
+            r"(?i)^take \d+(?:\.\d+)?% (?:less|more) damage over time$",
+            "Keeper of the Arc DoT phase line",
+        )
     });
     static ABYSSAL_WASTING_KILL_START: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+        ascii_regex(
             r"(?i)^\d+(?:\.\d+)?% chance to (?:revive one of your persistent minions|gain onslaught for 3 seconds) when you kill an$",
+            "Grip of Kulemak wrapped kill-trigger first line",
         )
-        .expect("Grip of Kulemak wrapped kill-trigger first line")
     });
     static ABYSSAL_WASTING_FLASK_END: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^grant \d+(?:\.\d+)?% increased flask charges$")
-            .expect("Grip of Kulemak wrapped flask-charges second line")
+        ascii_regex(
+            r"(?i)^grant \d+(?:\.\d+)?% increased flask charges$",
+            "Grip of Kulemak wrapped flask-charges second line",
+        )
     });
 
     let matches_pair = |first: &str, second: &str| {
@@ -866,7 +903,7 @@ pub fn join_known_wrapped_modifiers(
             // Berek's Grip / Pass / Respite.
             || (first.eq_ignore_ascii_case(
                 "Wind Skills which can be boosted by Elemental Ground Surfaces count",
-            ) && WIND_GROUND_END.is_match(second))
+            ) && WIND_GROUND_END.is_match(second.as_bytes()))
             // Bloodbarrier.
             || (second.eq_ignore_ascii_case("your maximum Life as Physical damage per second")
                 && BLOODBARRIER_START.is_match(first))

@@ -1806,7 +1806,7 @@ pub fn diagnose(
                 .into(),
         });
     }
-    unmapped_stats.sort_by(|a, b| (&a.owner, &a.stat).cmp(&(&b.owner, &b.stat)));
+    unmapped_stats.sort_unstable_by(|a, b| (&a.owner, &a.stat).cmp(&(&b.owner, &b.stat)));
     unmapped_stats.dedup();
     let mut unknown_stats: Vec<(String, String)> = context
         .compare_records
@@ -1814,7 +1814,7 @@ pub fn diagnose(
         .filter(|record| record.classification == "unknown")
         .map(|record| (record.label.clone(), record.stat.clone()))
         .collect();
-    unknown_stats.sort();
+    unknown_stats.sort_unstable();
     unknown_stats.dedup();
 
     // A condition or multiplier modifier is consumed through the config's

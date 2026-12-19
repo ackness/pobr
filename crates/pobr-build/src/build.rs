@@ -658,7 +658,7 @@ impl Build {
             .iter()
             .map(|(slot, item)| (*slot, item))
             .collect();
-        entries.sort_by_key(|(slot, _)| slot.id());
+        entries.sort_unstable_by_key(|(slot, _)| slot.id());
         entries
     }
 

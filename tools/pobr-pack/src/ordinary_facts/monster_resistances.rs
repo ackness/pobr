@@ -62,7 +62,7 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
     Ok(Converted {
         base: BTreeMap::from([(
             "monster_resistances.json".into(),
-            super::pretty_bytes(&document)?,
+            super::compact_bytes(&document)?,
         )]),
     })
 }

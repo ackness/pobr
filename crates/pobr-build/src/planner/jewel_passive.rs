@@ -661,7 +661,7 @@ pub fn plan_jewel_passive_upgrades(
                 }
                 rows.push((plans[row.index].clone(), row.stats));
             }
-            rows.sort_by(|(pa, sa), (pb, sb)| {
+            rows.sort_unstable_by(|(pa, sa), (pb, sb)| {
                 compare_objective_stats(sa, sb, options.objective)
                     .then_with(|| plan_key(pa).cmp(&plan_key(pb)))
             });
@@ -724,7 +724,7 @@ pub fn plan_jewel_passive_upgrades(
                     && compare_objective_stats(stats, &result.baseline, options.objective).is_lt()
             })
             .collect();
-        ranked.sort_by(|(pa, sa), (pb, sb)| {
+        ranked.sort_unstable_by(|(pa, sa), (pb, sb)| {
             compare_objective_stats(sa, sb, options.objective)
                 .then_with(|| plan_key(pa).cmp(&plan_key(pb)))
         });

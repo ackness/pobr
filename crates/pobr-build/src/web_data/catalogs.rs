@@ -154,7 +154,7 @@ pub fn passive_tree(
     }
     let table = &build.passive_nodes;
     let mut nodes: Vec<PassiveNodeView> = table.values().map(PassiveNodeView::from).collect();
-    nodes.sort_by_key(|node| node.skill);
+    nodes.sort_unstable_by_key(|node| node.skill);
     Ok(nodes)
 }
 
@@ -331,7 +331,7 @@ pub fn gem_descriptions(
 
     // `BuildData.skill_gems` already reflects `overlay/gem_effects.json` overrides.
     let mut sorted_gems: Vec<_> = build.skill_gems.values().collect();
-    sorted_gems.sort_by(|a, b| a.id.cmp(&b.id));
+    sorted_gems.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     let mut requirements: BTreeMap<String, Option<Vec<&'static str>>> = BTreeMap::new();
     for gem in sorted_gems {
         let Some(effect) = &gem.granted_effect_id else {

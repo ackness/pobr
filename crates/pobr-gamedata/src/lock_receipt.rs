@@ -64,7 +64,7 @@ fn walk_matching_files(
         .map(|entry| entry.map(|item| item.path()))
         .collect::<Result<_, _>>()
         .map_err(|e| format!("read {}: {e}", dir.display()))?;
-    children.sort();
+    children.sort_unstable();
     let mut count = 0usize;
     for path in children {
         let meta = std::fs::symlink_metadata(&path)
