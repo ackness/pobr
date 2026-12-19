@@ -822,7 +822,7 @@ pub fn import_trade_items_json(
     game: impl Fn() -> Option<Rc<GameData>>,
     translate_line: impl Fn(&str) -> Option<String>,
 ) -> Result<String, String> {
-    let items: Vec<Value> = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    let items: Vec<Value> = serde_json::from_slice(input.as_bytes()).map_err(|e| e.to_string())?;
     let result = import_trade_items(&items, game, translate_line)?;
     serde_json::to_string(&result).map_err(|e| e.to_string())
 }
@@ -1316,7 +1316,7 @@ pub fn decode_wegame_share<E>(
     game: impl Fn() -> Result<Rc<GameData>, E>,
     translate_line: impl Fn(&str) -> Option<String>,
 ) -> Result<DecodedBuild, BuildFileError<E>> {
-    let file: Share = serde_json::from_value(value)
+    let file: Share = crate::from_json_value(&value)
         .map_err(|e| BuildFileError::Decode(format!("invalid WeGame share: {e}")))?;
     if file.format != "wegame" || file.version != 1 || !(1..=100).contains(&file.role.level) {
         return Err(BuildFileError::Decode(
@@ -1711,8 +1711,8 @@ pub fn decode_wegame_share<E>(
     });
     // WeGame returns an extra quote-escape layer without outer JSON quotes.
     // Try ordinary JSON first so escaped backslashes in valid JSON stay intact.
-    let jewels: Vec<Value> = serde_json::from_str(&file.jewel_data)
-        .or_else(|_| serde_json::from_str(&file.jewel_data.replace("\\\"", "\"")))
+    let jewels: Vec<Value> = serde_json::from_slice(file.jewel_data.as_bytes())
+        .or_else(|_| serde_json::from_slice(file.jewel_data.replace("\\\"", "\"").as_bytes()))
         .map_err(|e| BuildFileError::Decode(format!("invalid WeGame jewel data: {e}")))?;
     let jewel_slots = game.passive_jewel_slots().ok();
     let mut socket_jewels = Vec::new();

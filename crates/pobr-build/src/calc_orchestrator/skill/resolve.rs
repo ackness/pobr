@@ -860,6 +860,7 @@ pub(in crate::calc_orchestrator) fn group_effect_incompatibility(
 pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Option<Build> {
     use crate::build::WeaponSet;
     use pobr_data::item::EquipmentSlot::Weapon1;
+    let third_unlocked = super::super::additional_weapon_set_unlocked(build, data);
     let class = |items: &std::collections::HashMap<_, _>| {
         items
             .get(&Weapon1)
@@ -873,6 +874,7 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
         .weapon_set
         .others()
         .into_iter()
+        .filter(|&set| set != WeaponSet::Third || third_unlocked)
         .filter_map(|set| {
             let weapons = build.inactive_weapons.get(&set)?;
             Some((set, class(weapons)))
@@ -880,9 +882,10 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
         .collect();
     let mut adjusted = None;
     for (index, group) in build.socket_groups.iter().enumerate() {
-        if group.weapon_set.is_some() || group.weapon_set_mask.is_some() {
+        if group.weapon_set.is_some() {
             continue;
         }
+        let avail = group.weapon_set_availability();
         // An unrestricted selection is authoritative. The group's fallback
         // ID can belong to a different gem in a multi-skill import.
         // Skip skills delegated to Summon Squire: Squire uses its own equipped
@@ -912,10 +915,12 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
                 .and_then(required_weapon_classes)
         };
         let Some(required) = required else { continue };
-        if !here.is_some_and(|class| required.contains(&class)) {
-            let mut matching = others
-                .iter()
-                .filter(|(_, other)| other.is_some_and(|class| required.contains(&class)));
+        let active_allowed = avail[build.weapon_set.index()]
+            && (build.weapon_set != WeaponSet::Third || third_unlocked);
+        if !(active_allowed && here.is_some_and(|class| required.contains(&class))) {
+            let mut matching = others.iter().filter(|(set, other)| {
+                avail[set.index()] && other.is_some_and(|class| required.contains(&class))
+            });
             if let Some(&(set, _)) = matching.next()
                 && matching.next().is_none()
             {
@@ -938,20 +943,25 @@ pub(crate) fn weapon_set_view(
     super::super::item::bonded::resolve_bonded_modifiers(&swapped, data).unwrap_or(swapped)
 }
 
-/// A group bound to an inactive weapon set ([`SocketGroup::weapon_set`]), such
-/// as a Sigil of Power a staff of that set grants, is used with that set's
-/// weapons ([`Build::inactive_weapons`]): their "+N to Level of all Spell Skills"
-/// count for it and the levels and quality the weapons in use give don't. Store
-/// its global level bonus separately: subtracting a weapon bonus from a low base
-/// gem level would clamp too early. Quality is already prepared, so apply its
-/// difference.
+/// A group bound to an inactive weapon set (via [`SocketGroup::weapon_set`] or
+/// [`SocketGroup::weapon_set_mask`]), such as a Sigil of Power a staff of that
+/// set grants or a multi-set skill inactive in the current set, is used with its
+/// resolved weapon set ([`Build::inactive_weapons`]): those weapons'
+/// "+N to Level of all Spell Skills" count for it and the levels and quality
+/// the currently active weapons give don't. Store its global level bonus
+/// separately: subtracting a weapon bonus from a low base gem level would clamp
+/// too early. Quality is already prepared, so apply its difference.
 ///
-/// Returns `None` when no group is bound to an inactive set.
+/// Returns `None` when no group resolves to an inactive set.
 pub(crate) fn apply_other_weapon_set_gem_bonuses(
     build: &Build,
     data: &BuildData,
     affinities: bool,
 ) -> Option<Build> {
+    let third_unlocked = super::super::additional_weapon_set_unlocked(build, data);
+    let target_set_for = |group: &crate::SocketGroup| {
+        super::super::effective_group_weapon_set(group, build.weapon_set, third_unlocked)
+    };
     let inactive_sets: Vec<_> = build
         .weapon_set
         .others()
@@ -960,7 +970,7 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(
             build
                 .socket_groups
                 .iter()
-                .any(|group| group.weapon_set == Some(set.number()))
+                .any(|group| target_set_for(group) == Some(set))
         })
         .collect();
     if inactive_sets.is_empty() {
@@ -977,7 +987,7 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(
         for group in adjusted
             .socket_groups
             .iter_mut()
-            .filter(|group| group.weapon_set == Some(other_set.number()))
+            .filter(|group| target_set_for(group) == Some(other_set))
         {
             if group.gem_requirement_levels.is_empty() {
                 group.gem_requirement_levels =

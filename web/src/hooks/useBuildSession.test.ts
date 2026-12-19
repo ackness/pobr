@@ -137,6 +137,7 @@ describe('skill overview across weapon sets', () => {
     engine.requests.length = 0;
     const activeOnSet3: SavedSession['state'] = {
       ...maskedState,
+      allocatedNodes: [...maskedState.allocatedNodes, 50042],
       items: [{ slot: 'weapon1', text: 'Crossbow' }, { slot: 'ring1', text: 'Ring' }],
       socketGroups: [maskedState.socketGroups[0]],
       weaponSwap: {

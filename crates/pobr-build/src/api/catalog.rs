@@ -568,7 +568,7 @@ pub fn gem_catalog_entries(
                 }
             })
             .unwrap_or_default();
-        tags.sort();
+        tags.sort_unstable();
         tags.dedup();
         let mut additional_skill_ids = data
             .gem_effects
@@ -582,7 +582,7 @@ pub fn gem_catalog_entries(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_else(|| gem.additional_granted_effect_ids.clone());
-        additional_skill_ids.sort();
+        additional_skill_ids.sort_unstable();
         additional_skill_ids.dedup();
         let active_effect_ids: Vec<String> = pobr_rules::skill_env::group_active_effects(
             std::iter::once((skill_id, 1, 0, None)),
@@ -619,7 +619,7 @@ pub fn gem_catalog_entries(
             tags,
         });
     }
-    entries.sort_by(|a, b| a.name.cmp(&b.name).then(a.skill_id.cmp(&b.skill_id)));
+    entries.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.skill_id.cmp(&b.skill_id)));
     entries
 }
 
@@ -710,7 +710,7 @@ fn map_lines<T: Serialize>(
     lines_json: &str,
     map: impl FnOnce(Vec<String>) -> Vec<T>,
 ) -> Result<String, ApiError> {
-    let lines: Vec<String> = serde_json::from_str(lines_json)
+    let lines: Vec<String> = serde_json::from_slice(lines_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid lines json: {e}")))?;
     Ok(serde_json::to_string(&map(lines)).map_err(|e| format!("serialize: {e}"))?)
 }
@@ -784,7 +784,7 @@ where
                 .collect(),
         })
         .collect();
-    monsters.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    monsters.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     let mut summoners: Vec<_> = data
         .granted_effects
         .values()
@@ -801,7 +801,7 @@ where
             })
         })
         .collect();
-    summoners.sort_by(|a, b| a.skill_id.cmp(&b.skill_id));
+    summoners.sort_unstable_by(|a, b| a.skill_id.cmp(&b.skill_id));
     serde_json::to_string(&MinionCatalog {
         monsters,
         summoners,

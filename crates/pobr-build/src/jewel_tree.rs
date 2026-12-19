@@ -281,7 +281,7 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
                         })
                 })
                 .collect();
-            centers.sort_by_key(|node| node.skill);
+            centers.sort_unstable_by_key(|node| node.skill);
             centers
         } else {
             nodes.get(&jewel.socket_node).into_iter().collect()
@@ -351,7 +351,7 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
                         .filter(eligible)
                         .filter(|n| n.skill != center.skill && in_ring(n, center, inner, outer))
                         .collect();
-                    affected.sort_by_key(|n| n.skill);
+                    affected.sort_unstable_by_key(|n| n.skill);
                     if free || !from_keystones.is_empty() {
                         grant.nodes.extend(affected.iter().map(|n| n.skill));
                         for (raw, line) in jewel.tree_texts.iter().zip(&lines) {
@@ -497,7 +497,7 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
         }
     }
     result.rings.sort_by_key(|ring| (ring.source, ring.center));
-    result.handled_modifiers.sort();
+    result.handled_modifiers.sort_unstable();
     result.handled_modifiers.dedup();
     result
 }

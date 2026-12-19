@@ -1,0 +1,16 @@
+{
+  "schema": "pobr-art-lock/v1",
+  "target": {
+    "game": "poe2",
+    "game_patch": "1.0.0.5.3",
+    "realm": "international"
+  },
+  "release": {
+    "repository": "ackness/repoe",
+    "tag": "art/1.0.0.5.3-1",
+    "asset": "repoe-art-1.0.0.5.3.zip",
+    "url": "https://github.com/ackness/repoe/releases/download/art/1.0.0.5.3-1/repoe-art-1.0.0.5.3.zip",
+    "bytes": 19531610,
+    "sha256": "bf3d2c98df133062401243a4eb333d7f188aa46a9e19f64381d7f20f09152fea"
+  }
+}

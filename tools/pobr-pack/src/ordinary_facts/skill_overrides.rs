@@ -67,7 +67,7 @@ pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Conve
     Ok(Converted {
         overlay: BTreeMap::from([(
             "skill_overrides.json".into(),
-            super::pretty_bytes(&document)?,
+            super::compact_bytes(&document)?,
         )]),
     })
 }

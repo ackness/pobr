@@ -12,8 +12,8 @@ use pobr_data::skill::SkillTypes;
 
 use super::{
     CalculationContext, DataOrchestratorOptions, SelectionMemo, StatMapMode,
-    additional_weapon_set_unlocked, calculate_prepared_in_scope, group_active_effects,
-    prepared_build_view,
+    additional_weapon_set_unlocked, calculate_prepared_in_scope, effective_group_weapon_set,
+    group_active_effects, prepared_build_view,
 };
 use crate::calc_cache::TriggerMemo;
 use crate::{Build, BuildData, BuildError, WeaponSet};
@@ -38,14 +38,8 @@ pub(super) fn calculate_prepared(
     trigger_memo: Option<Rc<RefCell<TriggerMemo>>>,
 ) -> Result<FullDpsOutput, BuildError> {
     let third_unlocked = additional_weapon_set_unlocked(prepared, data);
-    let target_set_for = |group: &crate::SocketGroup| -> Option<WeaponSet> {
-        if group.active_in_weapon_set(prepared.weapon_set) {
-            return Some(prepared.weapon_set);
-        }
-        let avail = group.weapon_set_availability();
-        WeaponSet::ALL
-            .into_iter()
-            .find(|&set| avail[set.index()] && (set != WeaponSet::Third || third_unlocked))
+    let target_set_for = |group: &crate::SocketGroup| {
+        effective_group_weapon_set(group, prepared.weapon_set, third_unlocked)
     };
     let mut other_views: BTreeMap<WeaponSet, Build> = BTreeMap::new();
     for group in &prepared.socket_groups {
@@ -135,8 +129,7 @@ pub(super) fn calculate_prepared(
                     editable.enabled
                         && editable.include_in_full_dps
                         && editable.from_gem()
-                        && editable.weapon_set.unwrap_or(build.weapon_set.number())
-                            == group.weapon_set.unwrap_or(build.weapon_set.number())
+                        && target_set_for(editable) == Some(target_set)
                         && group_active_effects(data, editable).any(|other| {
                             other.skill_id == effect.skill_id
                                 && editable

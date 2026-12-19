@@ -357,8 +357,8 @@ Outputs are written to `.cache/wasm-release/` (`pobr-wasm-v<ver>-web.tar.gz`, `w
 (including shared overlays and i18n, excluding UI assets, art, reference builds, and audit
 reports) and never rebuilds or downloads automatically.
 
-- `build-wasm` compiles with the `wasm-release` profile (`opt-level = "s"`, full LTO,
-  `codegen-units = 1`) and skips recompilation when source fingerprints, tool versions, Cargo
+- `build-wasm` compiles with the `wasm-release` profile (`opt-level = "z"`, full LTO,
+  `codegen-units = 1`, `wasm-opt -Oz`) and skips recompilation when source fingerprints, tool versions, Cargo
   config, binding hashes, and compiled schema are unchanged (`--force` rebuilds cleanly).
 - `package-wasm` re-verifies the build receipt, generated bindings, compiled schema, synced data
   bytes (including v3 `prepared-receipt.json` freshness), root-relative pack paths and outer
@@ -376,9 +376,8 @@ node web/scripts/smoke-runtime-candidate.mjs --package <wasm-release-dir> --data
 - Pushing a `v*` tag triggers [release.yml](https://github.com/ackness/pobr/blob/master/.github/workflows/release.yml),
   which attaches `pobr-wasm-v<ver>-web.tar.gz`, `wasm-size.json`, `wasm-size.md`, and `SHA256SUMS`
   to the GitHub Release after all Rust, Web, and smoke gates pass.
-- Size reports compare WASM + JS + compressed data against the pinned historical snapshot in
-  `devs/ci/pob-web-wasm-size-baseline.json` (disk/transfer sizes only, not runtime memory or
-  numerical parity). Run unit tests with:
+- `wasm-size.json` and `wasm-size.md` record the package's own component sizes, data runtime
+  identity, and archive digests. Run unit tests with:
 
 ```bash
 mise exec -- node --test web/scripts/package-wasm.test.mjs web/scripts/wasm-sdk.test.mjs

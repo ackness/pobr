@@ -46,7 +46,7 @@ fn start(request_json: &str) -> Result<(u32, String), ApiError> {
 }
 
 fn patch(revision: u32, patch_json: &str) -> Result<(u32, String), ApiError> {
-    let input: BuildPatchInput = serde_json::from_str(patch_json)
+    let input: BuildPatchInput = serde_json::from_slice(patch_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid build patch: {e}")))?;
     ACTIVE.with_borrow_mut(|active| {
         let edit = active

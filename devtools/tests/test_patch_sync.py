@@ -879,6 +879,24 @@ class PatchSyncTests(unittest.TestCase):
                         runner=self._fake_runner(coverage_issues=sample_issues),
                     )
 
+    def test_keyed_diff_normalizes_omitted_compact_defaults(self):
+        from devtools import diff_data
+
+        old_stats = {"a": {"id": "a", "is_local": False}, "b": {"id": "b", "is_local": True}}
+        new_stats = {"a": {"id": "a"}, "b": {"id": "b", "is_local": True}}
+        added, removed, changed = diff_data.keyed_diff(old_stats, new_stats, ["is_local"])
+        self.assertEqual((added, removed, changed), ([], [], []))
+
+        old_mods = {"m1": {"id": "m1", "stats": [], "tags": []}}
+        new_mods = {"m1": {"id": "m1"}}
+        added, removed, changed = diff_data.keyed_diff(old_mods, new_mods, ["stats", "tags"])
+        self.assertEqual((added, removed, changed), ([], [], []))
+
+        # Non-default change still diffs.
+        changed_stats = {"a": {"id": "a", "is_local": True}}
+        _, _, changed = diff_data.keyed_diff(new_stats, {"a": changed_stats["a"], "b": new_stats["b"]}, ["is_local"])
+        self.assertEqual(changed, [("a", ["is_local"])])
+
 
 if __name__ == "__main__":
     unittest.main()

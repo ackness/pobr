@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::facts::trust::{read_regular, require, strict_json};
-use crate::ordinary_facts::{check_column, pretty_bytes};
+use crate::ordinary_facts::{check_column, compact_bytes};
 
 const POLICY_SCHEMA: &str = "pobr-weapon-types-policy/v1";
 const TABLES: [&str; 3] = ["ItemClasses", "WeaponClasses", "WieldableClasses"];
@@ -96,7 +96,7 @@ pub(crate) fn project(facts: &mut VerifiedFacts, policy_path: &Path) -> Result<V
 
     let tables = Tables::selected(facts, &TABLES)?;
     let entries = project_tables(&tables, &policy)?;
-    pretty_bytes(&entries)
+    compact_bytes(&entries)
 }
 
 fn validate_columns(facts: &VerifiedFacts) -> Result<(), String> {

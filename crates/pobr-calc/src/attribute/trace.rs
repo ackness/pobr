@@ -408,7 +408,7 @@ impl TraceGraph {
                 stack.extend(self.incoming(current));
             }
         }
-        violations.sort();
+        violations.sort_unstable();
         violations.dedup();
         violations
     }

@@ -244,10 +244,8 @@ jobs:
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${sorted_assets[@]}" SHA256SUMS --clobber
           else
-            # Notes: the tag's CHANGELOG.md section, then the WASM size report.
+            # Notes: the tag's CHANGELOG.md section.
             python3 ../policy/devs/scripts/release-policy.py notes "$RELEASE_TAG" "$RUNNER_TEMP/notes.md"
-            printf '\n---\n\n' >> "$RUNNER_TEMP/notes.md"
-            cat wasm-size.md >> "$RUNNER_TEMP/notes.md"
             flags=()
             if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
             gh release create "$RELEASE_TAG" "${sorted_assets[@]}" SHA256SUMS \

@@ -236,7 +236,7 @@ pub fn apply_stat_set_overrides(
     // Restore sorting by effect id after appending (matches the base
     // domain's sort-order contract, for deterministic consumption).
     if appended {
-        sets.sort_by(|a, b| a.effect_id.cmp(&b.effect_id));
+        sets.sort_unstable_by(|a, b| a.effect_id.cmp(&b.effect_id));
     }
     Ok(())
 }
@@ -352,7 +352,7 @@ pub fn apply_implicit_stat_overrides(
         };
         if !set.implicit_stats.iter().any(|s| s == stat_id) {
             set.implicit_stats.push(stat_id.clone());
-            set.implicit_stats.sort();
+            set.implicit_stats.sort_unstable();
         }
     }
     Ok(())

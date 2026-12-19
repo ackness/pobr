@@ -7,6 +7,7 @@ import { useTreeEditPreview } from '../../hooks/useTreeEditPreview';
 import { t, type Lang } from '../../lib/i18n';
 import { buildPassiveGraph, classStartSkill, implicitClassStarts } from '../../lib/passiveGraph';
 import type { PassivePlan } from '../../lib/passivePlanner';
+import { hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
 import { jewelSocketNames } from './jewelSocketNames';
 import { passivePointSummary } from './treePresentation';
 import { useTreeOptimizer } from './TreeOptimizer';
@@ -34,8 +35,14 @@ export function TreePanel(props: Props) {
 /** Retain planner inputs and complete receipts, never the interactive canvas. */
 function EditableTreePanel({ session, lang, active, settledCalc, focusPlanner, onJewelSearch }: Props) {
   const [allocationMode, setAllocationMode] = useState<TreeAllocationMode>(0);
-  const mode = allocationMode === 0 ? 0 : session.activeWeaponSet;
+  const thirdUnlocked = hasThirdWeaponSetUnlocked(session);
+  const mode: TreeAllocationMode = allocationMode === 0
+    ? 0
+    : session.activeWeaponSet === 3 && !thirdUnlocked
+      ? 0
+      : session.activeWeaponSet;
   const changeMode = (next: TreeAllocationMode) => {
+    if (next === 3 && !thirdUnlocked) return;
     setAllocationMode(next);
     if (next !== 0) session.setWeaponSet(next);
   };
@@ -92,11 +99,12 @@ function EditableTreePanel({ session, lang, active, settledCalc, focusPlanner, o
       .catch(err => { if (!cancelled) setError(formatApiError(err)); });
     return () => { cancelled = true; };
   }, []);
-  if (!active) return null;
   const activeBuild = session.workspace?.builds.find(build => build.id === session.workspace?.activeBuild);
   const canvasContext = JSON.stringify([activeBuild?.id, activeBuild?.activeStage,
-    session.activeLoadout, session.activeWeaponSet, session.socketGroupRevision,
+    session.activeLoadout, session.socketGroupRevision,
     session.character?.class_name, session.character?.ascendancy_name]);
+  useEffect(() => { setAllocationMode(0); }, [canvasContext]);
+  if (!active) return null;
   return <TreeCanvas key={canvasContext} session={session} lang={lang} settledCalc={settledCalc} onJewelSearch={onJewelSearch}
     consumedLocation={consumedLocation} ascendancyFocus={ascendancyFocus} socketLabels={socketLabels} onSearch={setNameSearch}
     graph={graph} startSkill={startSkill} implicitStarts={implicitStarts} grants={grants} allocated={allocated} pointSummary={pointSummary}

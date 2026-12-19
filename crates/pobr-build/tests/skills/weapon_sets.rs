@@ -2408,3 +2408,234 @@ Attuned Wand
     );
     assert!((locked_session.output().dps - set1_dps).abs() < 1e-3);
 }
+
+#[test]
+fn inactive_multi_set_mask_uses_enabled_weapon_set_gem_bonuses() {
+    let data = data();
+    let options = DataOrchestratorOptions::default();
+    let make_xml = |sigil_attrs: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="50042"/></Tree>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <Input name="buffSigilOfPower" boolean="true"/>
+  <Input name="sigilOfPowerStages" number="4"/>
+</ConfigSet></Config>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" set1="true" set2="false" set3="false">
+    <Gem skillId="SparkPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" {sigil_attrs}>
+    <Gem skillId="SigilOfPowerPlayer" level="10" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Wand One
+Attuned Wand
++1 to Level of all Spell Skills
+</Item>
+  <Item id="2">Rarity: RARE
+Wand Two
+Attuned Wand
++6 to Level of all Spell Skills
+</Item>
+  <Item id="3">Rarity: RARE
+Wand Three
+Attuned Wand
++6 to Level of all Spell Skills
+</Item>
+  <ItemSet id="1" weaponSet="1">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+    <Slot name="Weapon 1 Set 3" itemId="3"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#
+        )
+    };
+
+    let active_set_sigil = import_build(&make_xml(r#"set1="true" set2="false" set3="false""#))
+        .unwrap()
+        .build;
+    let single_inactive = import_build(&make_xml(r#"set1="false" set2="true" set3="false""#))
+        .unwrap()
+        .build;
+    let multi_inactive = import_build(&make_xml(r#"set1="false" set2="true" set3="true""#))
+        .unwrap()
+        .build;
+    assert_eq!(multi_inactive.socket_groups[1].weapon_set, None);
+    assert_eq!(
+        multi_inactive.socket_groups[1].weapon_set_mask,
+        Some([false, true, true])
+    );
+
+    let dps_active_sigil = calculate_with_data_session(&active_set_sigil, data, &options)
+        .unwrap()
+        .output()
+        .dps;
+    let dps_single_inactive = calculate_with_data_session(&single_inactive, data, &options)
+        .unwrap()
+        .output()
+        .dps;
+    let dps_multi_inactive = calculate_with_data_session(&multi_inactive, data, &options)
+        .unwrap()
+        .output()
+        .dps;
+
+    // Set 2's +6 Spell wand boosts Sigil of Power's level above Set 1's +1 Spell wand;
+    // a 2-of-3 mask ([false, true, true]) inactive in Set 1 must receive the same
+    // Set 2 gem bonus as single-set [false, true, false].
+    assert!(
+        dps_single_inactive > dps_active_sigil,
+        "expected Set 2 +6 wand to strengthen Sigil of Power: single={dps_single_inactive} active={dps_active_sigil}"
+    );
+    assert!(
+        (dps_multi_inactive - dps_single_inactive).abs() < 1e-6,
+        "multi-set mask should match single-set inactive bonus: multi={dps_multi_inactive} single={dps_single_inactive}"
+    );
+}
+
+#[test]
+fn locked_set3_and_all_disabled_groups_do_not_inject_buffs_or_break_skill_metrics() {
+    let data = data();
+    let options = DataOrchestratorOptions::default();
+    let make_xml = |sigil_group: &str, active_set: u8| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes=""/></Tree>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <Input name="buffSigilOfPower" boolean="true"/>
+  <Input name="sigilOfPowerStages" number="4"/>
+</ConfigSet></Config>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" set1="true" set2="false" set3="false">
+    <Gem skillId="SparkPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+  {sigil_group}
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Wand One
+Attuned Wand
++6 to Level of all Spell Skills
+</Item>
+  <ItemSet id="1" weaponSet="{active_set}">
+    <Slot name="Weapon 1" itemId="1"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#
+        )
+    };
+
+    let no_sigil = import_build(&make_xml("", 1)).unwrap().build;
+    let locked_set3_sigil = import_build(&make_xml(
+        r#"<Skill enabled="true" set1="false" set2="false" set3="true">
+             <Gem skillId="SigilOfPowerPlayer" level="20" quality="0" enabled="true"/>
+           </Skill>"#,
+        1,
+    ))
+    .unwrap()
+    .build;
+    let mut all_disabled_sigil = locked_set3_sigil.clone();
+    all_disabled_sigil.socket_groups[1].weapon_set = None;
+    all_disabled_sigil.socket_groups[1].weapon_set_mask = Some([false, false, false]);
+
+    let base_dps = calculate_with_data_session(&no_sigil, data, &options)
+        .unwrap()
+        .output()
+        .dps;
+    let locked_dps = calculate_with_data_session(&locked_set3_sigil, data, &options)
+        .unwrap()
+        .output()
+        .dps;
+    let disabled_mask_dps = calculate_with_data_session(&all_disabled_sigil, data, &options)
+        .unwrap()
+        .output()
+        .dps;
+    assert!(
+        (locked_dps - base_dps).abs() < 1e-6,
+        "locked Set 3 Sigil of Power must not buff Set 1: locked={locked_dps} base={base_dps}"
+    );
+    assert!(
+        (disabled_mask_dps - base_dps).abs() < 1e-6,
+        "all-disabled weapon_set_mask must not buff Set 1: disabled={disabled_mask_dps} base={base_dps}"
+    );
+
+    // When active weapon set is 3 without Manifold Master, calculate_skill_metrics must use
+    // the clamped Set 1 view so Set 1 Spark is still reported cleanly.
+    let locked_active3 = import_build(&make_xml("", 3)).unwrap().build;
+    let metrics =
+        pobr_build::calc_orchestrator::calculate_skill_metrics(&locked_active3, data, &options)
+            .unwrap()
+            .skills;
+    assert_eq!(metrics.len(), 1);
+    assert_eq!(metrics[0].skill_id, "SparkPlayer");
+    assert!(metrics[0].output.as_ref().is_some_and(|o| o.dps > 0.0));
+
+    // Out-of-range weapon_set must not fall through to [true, true, true].
+    let mut bad_group = no_sigil.socket_groups[0].clone();
+    bad_group.weapon_set = Some(4);
+    bad_group.weapon_set_mask = None;
+    assert_eq!(bad_group.weapon_set_availability(), [false, false, false]);
+}
+
+#[test]
+fn multi_set_mask_autobinds_weapon_restricted_skill_to_compatible_set() {
+    let data = data();
+    let options = DataOrchestratorOptions::default();
+    let xml = r#"<PathOfBuilding2>
+<Build level="90" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="50042"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" includeInFullDPS="true" set1="true" set2="false" set3="false">
+    <Gem skillId="SparkPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" includeInFullDPS="true" set1="false" set2="true" set3="true">
+    <Gem skillId="LightningArrowPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Wand One
+Attuned Wand
+</Item>
+  <Item id="2">Rarity: RARE
+Sword Two
+Shortsword
+</Item>
+  <Item id="3">Rarity: RARE
+Bow Three
+Shortbow
+</Item>
+  <ItemSet id="1" weaponSet="1">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+    <Slot name="Weapon 1 Set 3" itemId="3"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#;
+
+    let build = import_build(xml).unwrap().build;
+    assert_eq!(build.socket_groups[1].weapon_set, None);
+    assert_eq!(
+        build.socket_groups[1].weapon_set_mask,
+        Some([false, true, true])
+    );
+
+    // Set 2 holds a Shortsword (incompatible with Lightning Arrow) while Set 3 holds a Shortbow.
+    // Full DPS must auto-bind the [false, true, true] bow skill to Set 3 and produce non-zero DPS.
+    let full = pobr_build::calc_orchestrator::full_dps::calculate(&build, data, &options).unwrap();
+    let la = full
+        .skills
+        .iter()
+        .find(|s| s.skill_id == "LightningArrowPlayer")
+        .expect("LightningArrowPlayer in full DPS");
+    assert!(
+        la.hit_dps > 0.0,
+        "expected Lightning Arrow on [false, true, true] mask to bind to Set 3 bow, got hit_dps={}",
+        la.hit_dps
+    );
+}

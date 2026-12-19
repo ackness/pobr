@@ -175,11 +175,13 @@ test('readZipMembers throws clean errors on truncated ZIP archives', () => {
   // Too short to hold an EOCD record.
   assert.throws(() => readZipMembers(Buffer.from('PK')), /Invalid ZIP archive: truncated file/);
 
-  // EOCD points central directory past end of buffer (`cursor + 46 > buf.length`).
-  const badCd = Buffer.alloc(22);
-  badCd.writeUInt32LE(0x06054b50, 0);
-  badCd.writeUInt16LE(1, 10);
-  badCd.writeUInt32LE(20, 16);
+  // EOCD declares a central directory too short to hold one 46-byte header (`cursor + 46 > cdEnd`).
+  const badCd = Buffer.alloc(32);
+  badCd.writeUInt32LE(0x06054b50, 10);
+  badCd.writeUInt16LE(1, 18);
+  badCd.writeUInt16LE(1, 20);
+  badCd.writeUInt32LE(10, 22);
+  badCd.writeUInt32LE(0, 26);
   assert.throws(() => readZipMembers(badCd), /Invalid ZIP archive: truncated central directory header/);
 
   // Valid archive mutated so CD entry name/extra extends past buffer.
@@ -200,4 +202,103 @@ test('readZipMembers throws clean errors on truncated ZIP archives', () => {
   const truncData = Buffer.from(baseZip);
   truncData.writeUInt32LE(baseZip.length + 100, cdAt + 20);
   assert.throws(() => readZipMembers(truncData), /Invalid ZIP archive: truncated entry data/);
+});
+
+test('readZipMembers rejects duplicates, symlinks, encryption, ZIP64, multi-disk, and decompression bombs', () => {
+  const dupZip = buildZip([
+    { name: 'art-manifest.json', data: '{}' },
+    { name: 'art-manifest.json', data: '{"evil":true}' },
+  ]);
+  assert.throws(() => readZipMembers(dupZip), /duplicate member/);
+
+  const baseZip = buildZip([{ name: 'a.txt', data: 'hello world' }]);
+  const eocdAt = baseZip.length - 22;
+  const cdAt = baseZip.readUInt32LE(eocdAt + 16);
+
+  // Unix symlink mode (0120777) in external attributes.
+  const symlinkZip = Buffer.from(baseZip);
+  symlinkZip.writeUInt32LE((0o120777 << 16) >>> 0, cdAt + 38);
+  assert.throws(() => readZipMembers(symlinkZip), /non-regular member/);
+
+  // Encrypted general-purpose flag bit 0.
+  const encryptedZip = Buffer.from(baseZip);
+  encryptedZip.writeUInt16LE(1, cdAt + 8);
+  assert.throws(() => readZipMembers(encryptedZip), /encrypted entries are not supported/);
+
+  // Multi-disk EOCD field.
+  const multiDiskZip = Buffer.from(baseZip);
+  multiDiskZip.writeUInt16LE(1, eocdAt + 4);
+  assert.throws(() => readZipMembers(multiDiskZip), /multi-disk/);
+
+  // ZIP64 entry-count sentinel.
+  const zip64 = Buffer.from(baseZip);
+  zip64.writeUInt16LE(0xffff, eocdAt + 8);
+  zip64.writeUInt16LE(0xffff, eocdAt + 10);
+  assert.throws(() => readZipMembers(zip64), /ZIP64/);
+
+  // Oversized uncompressed output blocked by maxTotalBytes / maxOutputLength.
+  const big = Buffer.alloc(2048, 0x41);
+  const deflatedZip = buildZip([{ name: 'big.webp', data: big, method: 8 }]);
+  assert.throws(
+    () => readZipMembers(deflatedZip, { maxEntryBytes: 512 }),
+    /exceeds entry size limit/,
+  );
+  // Forged smaller uncompSize header caught by inflateRawSync maxOutputLength.
+  const bombZip = Buffer.from(deflatedZip);
+  const bombCd = bombZip.readUInt32LE(bombZip.length - 22 + 16);
+  bombZip.writeUInt32LE(16, bombCd + 24);
+  assert.throws(() => readZipMembers(bombZip), /Cannot create a Buffer larger|maxOutputLength|size mismatch/i);
+
+  // Valid ZIP containing EOCD signature bytes inside a member payload still parses via comment length check.
+  const fakeEocdPayload = Buffer.from([0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00]);
+  const trickyZip = buildZip([{ name: 'tricky.bin', data: fakeEocdPayload }]);
+  assert.deepEqual(readZipMembers(trickyZip).get('tricky.bin'), fakeEocdPayload);
+
+  // 0-byte DEFLATE member parses cleanly (Node's maxOutputLength requires >= 1), while forged 0-byte size fails.
+  const emptyDeflate = buildZip([{ name: 'empty.txt', data: Buffer.alloc(0), method: 8 }]);
+  assert.deepEqual(readZipMembers(emptyDeflate).get('empty.txt'), Buffer.alloc(0));
+  const forgedEmpty = Buffer.from(buildZip([{ name: 'one.txt', data: Buffer.from('x'), method: 8 }]));
+  const forgedCd = forgedEmpty.readUInt32LE(forgedEmpty.length - 22 + 16);
+  forgedEmpty.writeUInt32LE(0, forgedCd + 24);
+  assert.throws(() => readZipMembers(forgedEmpty), /size mismatch/);
+});
+
+test('syncArt rejects empty or array sheets and mismatched versioned archive patch', (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pobr-sync-art-strict-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  for (const [label, sheets, pattern] of [
+    ['empty-object', {}, /declares zero sheets/],
+    ['array', [], /Unsupported art manifest schema/],
+  ]) {
+    const zipPath = join(root, `${label}.zip`);
+    writeFileSync(zipPath, buildZip([
+      { name: 'art-manifest.json', data: JSON.stringify({ schema: 'repoe-art-manifest/v1', game_patch: '1.0.0.5', sheets }) },
+    ]));
+    assert.throws(() => syncArt({ archivePath: zipPath, destRoot: join(root, `out-${label}`), required: true }), pattern, label);
+  }
+
+  // Versioned data/<patch>/repoe-art-<patch>.zip must declare matching game_patch.
+  const sheetBytes = Buffer.from('RIFF-patch-mismatch');
+  const dataRoot = join(root, 'data');
+  const patchDir = join(dataRoot, '1.0.0.6');
+  mkdirSync(patchDir, { recursive: true });
+  writeFileSync(join(patchDir, 'repoe-art-1.0.0.6.zip'), buildZip([
+    {
+      name: 'art-manifest.json',
+      data: JSON.stringify({
+        schema: 'repoe-art-manifest/v1',
+        game_patch: '1.0.0.5',
+        sheets: { 'tree-frames': { file: 'sheets/tree-frames.webp', sha256: sha256Hex(sheetBytes) } },
+      }),
+    },
+    { name: 'sheets/tree-frames.webp', data: sheetBytes },
+  ]));
+  assert.throws(
+    () => syncArt({ dataRoot, version: '1.0.0.6', destRoot: join(root, 'out-mismatch'), required: true }),
+    /patch mismatch/,
+  );
+
+  // Explicit lockPath: null disables lock fallback for isolated custom dataRoots.
+  assert.equal(resolveArtArchive({ dataRoot: join(root, 'empty-data'), version: '1.0.0.6', lockPath: null }), null);
 });

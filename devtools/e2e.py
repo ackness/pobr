@@ -415,7 +415,20 @@ class Inputs:
             return None
         parts = [sha256(lock_bytes), sha256(manifest.read_bytes()),
                  tree_digest(self.root, ["data/overlay-common", f"data/{version}/patch"]),
-                 tree_digest(self.web, ["scripts/sync-data.mjs"])]
+                 tree_digest(self.web, ["scripts/sync-data.mjs", "scripts/sync-art.mjs", "art.lock.json"])]
+        art_lock_path = self.web / "art.lock.json"
+        if art_lock_path.is_file():
+            try:
+                art_lock = json.loads(art_lock_path.read_text(encoding="utf-8"))
+                art_sha = art_lock.get("release", {}).get("sha256", "")
+                if isinstance(art_sha, str) and art_sha:
+                    cached_art = self.root / ".cache/art-downloads" / art_sha
+                    parts.append(
+                        f"art-cache:{art_sha}:{cached_art.stat().st_size}"
+                        if cached_art.is_file() else "art-cache:absent"
+                    )
+            except (OSError, ValueError):
+                parts.append("art-lock:invalid")
         if lock.get("schema") == "pobr-data-lock/v3":
             if str(ROOT) not in sys.path:
                 sys.path.insert(0, str(ROOT))
@@ -437,14 +450,18 @@ class Inputs:
     def data(self):
         key = self.data_key()
         manifest = self.web / "public/data/manifest.json"
+        art_manifest = self.web / "public/data/art/manifest.json"
+        art_digest = sha256(art_manifest.read_bytes()) if art_manifest.is_file() else None
         if (key and key == self.state.get("data") and manifest.is_file()
-                and sha256(manifest.read_bytes()) == self.state.get("data_manifest")):
+                and sha256(manifest.read_bytes()) == self.state.get("data_manifest")
+                and art_digest == self.state.get("art_manifest")):
             return key
         self.install_locked_data()
         key = self.data_key()
         if not key or not self.call(["pnpm", "sync-data"], cwd=self.web, quiet=True) or not manifest.is_file():
             raise Stop("syncing browser data failed: run `pnpm --dir web sync-data` for details")
-        self.save(data=key, data_manifest=sha256(manifest.read_bytes()), dist=None)
+        art_digest = sha256(art_manifest.read_bytes()) if art_manifest.is_file() else None
+        self.save(data=key, data_manifest=sha256(manifest.read_bytes()), art_manifest=art_digest, dist=None)
         return key
 
     def wasm(self):

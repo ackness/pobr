@@ -53,7 +53,7 @@
   background: radial-gradient(ellipse at center, #151820 0%, #090b0f 78%);
 }
 
-.tree-canvas.has-tree-art .tree-edges:not(.tree-preview-edges) {
+.tree-canvas.has-tree-art .tree-edges:not(.tree-preview-edges, .tree-plan-edges) {
   opacity: 0;
   pointer-events: none;
 }
@@ -68,6 +68,21 @@
 .tree-canvas.has-tree-art .node {
   fill: transparent;
   stroke: transparent;
+}
+
+.tree-canvas.has-tree-art .node-weapon-1 {
+  stroke: #64b5f6;
+  stroke-width: 22;
+}
+
+.tree-canvas.has-tree-art .node-weapon-2 {
+  stroke: #ce93d8;
+  stroke-width: 22;
+}
+
+.tree-canvas.has-tree-art .node-weapon-3 {
+  stroke: #fb923c;
+  stroke-width: 22;
 }
 
 .tree-canvas.has-tree-art .node:hover {

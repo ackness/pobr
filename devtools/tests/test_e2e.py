@@ -346,6 +346,26 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(run.ran("sync-data"))
         self.assertTrue(run.ran("vite build"))
 
+    def test_art_lock_and_cache_changes_resync_data_and_rebuild_dist(self):
+        self.prepared()
+        art_sha = "a" * 64
+        (self.root / "web/art.lock.json").write_text(
+            json.dumps({"release": {"sha256": art_sha}}), encoding="utf-8",
+        )
+        run = self.prepared()
+        self.assertTrue(run.ran("pnpm sync-data"))
+        self.assertTrue(run.ran("vite build"))
+        self.assertFalse(self.prepared().ran("pnpm sync-data"))
+
+        # Populating the locked cached art archive invalidates data_key and re-syncs.
+        cached = self.root / ".cache/art-downloads" / art_sha
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(b"zip-bytes")
+        run = self.prepared()
+        self.assertTrue(run.ran("pnpm sync-data"))
+        self.assertTrue(run.ran("vite build"))
+        self.assertFalse(self.prepared().ran("pnpm sync-data"))
+
     def test_missing_or_replaced_synced_data_manifest_resyncs_data_and_rebuilds_dist(self):
         self.prepared()
         manifest = self.root / "web/public/data/manifest.json"

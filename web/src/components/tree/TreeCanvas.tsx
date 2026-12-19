@@ -33,7 +33,7 @@ import { diffStats, type DiffEntry } from '../../lib/compare';
 import { nodeUnavailableKey, TreeTooltipBenefit } from './TreeTooltipBenefit';
 import { treeStatDelta } from './treePresentation';
 import { AppSelect } from '../shared/AppSelect';
-import { exclusiveNodesBySet, hasThirdWeaponSet } from '../../lib/weaponSets';
+import { exclusiveNodesBySet, hasThirdWeaponSet, hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
 import { TreeOptimizer, type TreeOptimizerState } from './TreeOptimizer';
 import type { PassivePlan } from '../../lib/passivePlanner';
 import { NodePowerTable } from './NodePowerTable';
@@ -307,6 +307,10 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   );
   const activeHoverOutcome = hoverCalcKey && hoverOutcome?.key === hoverCalcKey ? hoverOutcome : null;
   useLayoutEffect(() => { setEditError(null); }, [session.stateVersion]);
+  useEffect(() => {
+    setAttrPicker(null);
+    setAttributeDraft(null);
+  }, [session.activeWeaponSet]);
   const selectedPath = selectedPreview?.result?.added ?? [];
   const previewNode = hover ?? (jewelSocket === null ? selectedNode : null);
   const opensJewelEditor = previewNode?.kind === 'jewel_socket' && allocated.has(previewNode.skill);
@@ -462,7 +466,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     // Pointer capture keeps sending events to the original node even while hit testing is disabled.
     if (!dragRef.current) hoverPos.set(event.clientX, event.clientY);
   }, [dragRef, hoverPos]);
-  const { edgesEl, previewEdgesEl, nodesEl } = useTreeScene({ placed, edges: treeEdges, allocated, visualAllocated, previewNodes,
+  const { edgesEl, planEdgesEl, previewEdgesEl, nodesEl } = useTreeScene({ placed, edges: treeEdges, allocated, visualAllocated, previewNodes,
     jewels: session.jewels, plannedNodes, searchHits, selectedSkill, freeNodes, treeEffects, owner,
     heatStat, heatData, heatMax, hasCanvas: Boolean(!error && nodes && view), handleNodeClick,
     onNodeEnter, onNodeMove, leaveHover });
@@ -659,7 +663,9 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
             <option value={0}>{tt('tree.shared')}</option>
             <option value={1}>{tt('tree.set1')}</option>
             <option value={2}>{tt('tree.set2')}</option>
-            {(hasThirdWeaponSet(session) || allocationMode === 3) && <option value={3}>{tt('tree.set3')}</option>}
+            {(hasThirdWeaponSet(session) || allocationMode === 3) && (
+              <option value={3} disabled={!hasThirdWeaponSetUnlocked(session)}>{tt('tree.set3')}</option>
+            )}
           </AppSelectControl>
         </label>
   );
@@ -782,6 +788,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
               fillRule="evenodd" d={`${circle(ring.outer)} ${ring.inner > 0 ? circle(ring.inner) : ''}`} />;
           })}
           {edgesEl}
+          {planEdgesEl}
           {previewEdgesEl}
           {nodesEl}
           <TreeLandmarks placed={placed} classStarts={classStarts} selected={selectedNode} scale={routeScale}

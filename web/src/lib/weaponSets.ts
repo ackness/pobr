@@ -92,13 +92,19 @@ export function formatWeaponSetRestriction(
   return enabled.length > 0 ? `${setPrefix} ${enabled.join(' / ')}` : noneLabel;
 }
 
+export function hasThirdWeaponSetUnlocked(state: {
+  allocatedNodes?: readonly number[];
+}): boolean {
+  return Boolean(state.allocatedNodes?.includes(THIRD_WEAPON_SET_NODE));
+}
+
 export function hasThirdWeaponSet(state: {
   allocatedNodes?: readonly number[];
   weaponSwap?: WeaponSwap | null;
   socketGroups?: readonly SocketGroupInput[];
 }): boolean {
   return Boolean(
-    state.allocatedNodes?.includes(THIRD_WEAPON_SET_NODE)
+    hasThirdWeaponSetUnlocked(state)
     || state.weaponSwap?.active === 3
     || (state.weaponSwap?.third_items?.length ?? 0) > 0
     || (state.weaponSwap?.third_exclusive_nodes?.length ?? 0) > 0
@@ -146,10 +152,13 @@ export function switchWeapons<T extends WeaponSetState>(state: T, target: Weapon
 }
 
 export function resolveSkillWeaponSet(state: WeaponSetState, index?: number): WeaponSetNumber {
-  const active = state.weaponSwap?.active ?? 1;
+  const thirdUnlocked = hasThirdWeaponSetUnlocked(state);
+  const rawActive = state.weaponSwap?.active ?? 1;
+  const active: WeaponSetNumber = rawActive === 3 && !thirdUnlocked ? 1 : rawActive;
   const group = index === undefined ? undefined : state.socketGroups[index];
   if (!group || groupEnabledInSet(group, active)) return active;
-  return groupEnabledSets(group, true)[0] ?? active;
+  const allowed = groupEnabledSets(group, thirdUnlocked).filter(set => set !== 3 || thirdUnlocked);
+  return allowed[0] ?? active;
 }
 
 export const skillWeaponSet = resolveSkillWeaponSet;

@@ -211,8 +211,8 @@ CHANGELOG 的一节用英文写，读者依次是 pobr.win 的玩家、使用 WA
 - 若 `origin/master` 在合并前前进导致合并树变化，`git switch --detach <合并提交>` 后重跑 `mise run e2e release`，通过后再打 tag。
 - tag 触发 [release.yml](.github/workflows/release.yml)：`release identity` 核对 tag 等于 workspace 版本、
   `Cargo.lock` 一致、CHANGELOG 有本版一节且 tag 指向该提交；`release validation` 对该提交运行完整 CI；
-  `publish standalone WASM` 创建 GitHub Release `v0.x.y`，附上同次构建的 WASM 包、体积报告和 `SHA256SUMS`，
-  说明是 CHANGELOG 本版一节、对比链接和体积报告；
+  `publish standalone WASM` 创建 GitHub Release `v0.x.y`，附上同次构建的 WASM 包、CLI 包、数据包、元数据报告和 `SHA256SUMS`，
+  说明是 CHANGELOG 本版一节与对比链接；
   `deploy stable v0 to Cloudflare Pages` 把同次的 `web-dist` 部署到 Pages 项目 `pobr-web` 的 `master`
   分支，即 [pobr.win](https://pobr.win) 与 [pobr-web.pages.dev](https://pobr-web.pages.dev)。
 - 只有稳定的 `v0.x.y`、且是 origin 上最高的稳定 v0 tag 才部署；带 prerelease 后缀的版本只发布为 prerelease。

@@ -118,14 +118,41 @@ pub struct DescriptionBranch {
     pub lookups: Vec<Option<String>>,
 }
 
+fn is_one_i64(value: &i64) -> bool {
+    *value == 1
+}
+
+fn is_one_u64(value: &u64) -> bool {
+    *value == 1
+}
+
+fn is_zero_i64(value: &i64) -> bool {
+    *value == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn default_one_i64() -> i64 {
+    1
+}
+
+fn default_one_u64() -> u64 {
+    1
+}
+
 /// Inclusive signed-integer limits; absent bounds are unbounded.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatCondition {
     /// Inclusive lower bound in source units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<i64>,
     /// Inclusive upper bound in source units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<i64>,
     /// A single excluded value (`!n` in CSD).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not: Option<i64>,
 }
 
@@ -135,14 +162,19 @@ pub struct StatCondition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatValueFormat {
     /// Signed source-value coefficient.
+    #[serde(default = "default_one_i64", skip_serializing_if = "is_one_i64")]
     pub multiplier: i64,
     /// Positive display-unit denominator.
+    #[serde(default = "default_one_u64", skip_serializing_if = "is_one_u64")]
     pub divisor: u64,
     /// Numerator offset, in the same units as `raw * multiplier`.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub offset: i64,
     /// Decimal places from the last handler; no handler uses exact integers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub precision: Option<u8>,
     /// Keep trailing decimal zeroes.
+    #[serde(default, skip_serializing_if = "is_false")]
     pub fixed: bool,
 }
 
@@ -225,4 +257,50 @@ fn general(value: f64) -> String {
         out = out.trim_end_matches('0').trim_end_matches('.').to_owned();
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stat_condition_and_format_omit_defaults_and_deserialize_both_forms() {
+        let default_cond = StatCondition::default();
+        assert_eq!(serde_json::to_string(&default_cond).unwrap(), "{}");
+        assert_eq!(
+            serde_json::from_str::<StatCondition>("{}").unwrap(),
+            default_cond
+        );
+        assert_eq!(
+            serde_json::from_str::<StatCondition>(r#"{"min":null,"max":null,"not":null}"#).unwrap(),
+            default_cond
+        );
+
+        let default_fmt = StatValueFormat::default();
+        assert_eq!(serde_json::to_string(&default_fmt).unwrap(), "{}");
+        assert_eq!(
+            serde_json::from_str::<StatValueFormat>("{}").unwrap(),
+            default_fmt
+        );
+        assert_eq!(
+            serde_json::from_str::<StatValueFormat>(
+                r#"{"multiplier":1,"divisor":1,"offset":0,"precision":null,"fixed":false}"#
+            )
+            .unwrap(),
+            default_fmt
+        );
+
+        let custom_fmt = StatValueFormat {
+            multiplier: -1,
+            divisor: 100,
+            offset: 5,
+            precision: Some(2),
+            fixed: true,
+        };
+        let encoded = serde_json::to_string(&custom_fmt).unwrap();
+        assert_eq!(
+            serde_json::from_str::<StatValueFormat>(&encoded).unwrap(),
+            custom_fmt
+        );
+    }
 }

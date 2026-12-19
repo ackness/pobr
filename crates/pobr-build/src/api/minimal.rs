@@ -89,8 +89,8 @@ pub fn calculate_minimal_json(
     input_json: &str,
     data: Result<&BuildData, &str>,
 ) -> Result<String, String> {
-    let request: CalculateRequest =
-        serde_json::from_str(input_json).map_err(|err| format!("invalid input json: {err}"))?;
+    let request: CalculateRequest = serde_json::from_slice(input_json.as_bytes())
+        .map_err(|err| format!("invalid input json: {err}"))?;
 
     let input = MinimalInput::from(&request);
     let mut session = CalculationSession::new(input);

@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::facts::trust::require;
-use crate::ordinary_facts::pretty_bytes;
+use crate::ordinary_facts::compact_bytes;
 
 const SCHEMA: &str = "repoe-item-class-names/v1";
 const TABLE: &str = "ItemClasses";
@@ -59,7 +59,7 @@ pub(crate) fn project(facts: &mut VerifiedFacts) -> Result<Vec<u8>, String> {
         },
         "scopes": Value::Object(scope_map),
     });
-    pretty_bytes(&doc)
+    compact_bytes(&doc)
 }
 
 #[cfg(test)]

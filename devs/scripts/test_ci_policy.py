@@ -1438,6 +1438,17 @@ class SupplyChainPinningTests(unittest.TestCase):
                 minimum = tuple(int(p) for p in pkg_match.group(2).split("."))
                 self.assertGreaterEqual(actual, minimum, f"{name}=={pinned[name]} must satisfy {req}")
 
+    def test_web_dist_builds_prepare_and_require_pinned_visual_art(self):
+        for filename, job_name in (("ci.yml", "web-build"), ("pr.yml", "web")):
+            job = extract_job((WORKFLOWS / filename).read_text(encoding="utf-8"), job_name)
+            self.assertIn("path: .cache/art-downloads", job, f"{filename}:{job_name}")
+            self.assertIn("hashFiles('web/art.lock.json')", job, f"{filename}:{job_name}")
+            self.assertIn("run: pnpm prepare-art", job, f"{filename}:{job_name}")
+            self.assertIn("POBR_REQUIRE_ART: '1'", job, f"{filename}:{job_name}")
+            self.assertLess(job.index("pnpm prepare-art"), job.index("POBR_REQUIRE_ART: '1'"))
+            self.assertLess(job.index("POBR_REQUIRE_ART: '1'"), job.index("pnpm sync-data"))
+            self.assertLess(job.index("pnpm sync-data"), job.index("vite build"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,7 +26,7 @@ function fixture(t) {
   } };
   write('source/9.1/manifest.json', manifest);
   write('public/data/previous.json', '{"keep":true}');
-  return { root, write, manifest, options: { dataRoot: join(root, 'source'), destRoot: join(root, 'public/data') } };
+  return { root, write, manifest, options: { dataRoot: join(root, 'source'), destRoot: join(root, 'public/data'), artLockPath: null } };
 }
 
 test('sync uses sealed runtime files and preserves patch/common layers', (t) => {
@@ -64,10 +64,10 @@ test('an explicit external data root is used and never falls back to repository 
     else process.env.POBR_DATA_ROOT = previous;
   });
   process.env.POBR_DATA_ROOT = options.dataRoot;
-  const result = syncData({ destRoot: options.destRoot });
+  const result = syncData({ destRoot: options.destRoot, artLockPath: null });
   assert.equal(result.version, '9.1');
   process.env.POBR_DATA_ROOT = join(root, 'missing');
-  assert.throws(() => syncData({ destRoot: options.destRoot }), /ENOENT/);
+  assert.throws(() => syncData({ destRoot: options.destRoot, artLockPath: null }), /ENOENT/);
 });
 
 test('sync rejects domain and language declarations missing from the inventory', (t) => {

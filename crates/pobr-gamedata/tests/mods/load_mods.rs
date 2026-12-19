@@ -19,8 +19,8 @@ fn manifest_lists_mods_and_stats_domains() {
 fn stats_registry_loads_with_stable_ids() {
     let stats = game_data().stats().expect("stats should load");
     assert!(
-        stats.len() > 10000,
-        "the stat registry should have tens of thousands of entries, got {}",
+        stats.len() > 5000,
+        "the pruned reachable stat registry should have thousands of entries, got {}",
         stats.len()
     );
 

@@ -17,7 +17,7 @@
 //!
 //! **byte-stable discipline**: entries are sorted lexicographically by
 //! keystone name, and serialization goes through the uniform pretty writer
-//! (`ordinary_facts::pretty_bytes`); rerunning with the same input produces zero byte-diff.
+//! (`ordinary_facts::compact_bytes`); rerunning with the same input produces zero byte-diff.
 //!
 //! **Downstream note**: when this step's output migrates into
 //! `tools/precompile-mods`, the keystone segment must stay byte-equivalent.
@@ -150,7 +150,7 @@ pub(crate) fn project(tree_bytes: &[u8]) -> Result<Vec<u8>, String> {
         entries,
     };
 
-    crate::ordinary_facts::pretty_bytes(&doc)
+    crate::ordinary_facts::compact_bytes(&doc)
 }
 
 #[cfg(test)]

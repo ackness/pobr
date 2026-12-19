@@ -162,7 +162,7 @@ pub(super) fn convert(
     }
     let _: StatDescriptionsDef = serde_json::from_value(document.clone())
         .map_err(|e| format!("stat_descriptions: output DTO validation failed: {e}"))?;
-    super::pretty_bytes(&document)
+    super::compact_bytes(&document)
 }
 
 fn validate_policy(policy: &Policy) -> Result<(), String> {

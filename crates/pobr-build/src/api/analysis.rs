@@ -87,7 +87,7 @@ pub fn node_power_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: NodePowerRequest = serde_json::from_str(request_json)
+    let req: NodePowerRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let max_depth = req.max_depth.unwrap_or(5).min(12);
     if req.nodes.as_ref().is_some_and(|nodes| nodes.len() > 16) {
@@ -195,7 +195,7 @@ where
     if let Some(window) = &req.window {
         // Twins sit next to each other, so each window shares what it can. The order
         // is by definition, then by node: the same for every window of one request.
-        candidates.sort_by(|a, b| (&a.definition, a.skill).cmp(&(&b.definition, b.skill)));
+        candidates.sort_unstable_by(|a, b| (&a.definition, a.skill).cmp(&(&b.definition, b.skill)));
         let end = window.offset.saturating_add(window.limit).min(total);
         candidates = candidates
             .drain(window.offset.min(end)..end)
@@ -230,7 +230,7 @@ where
         });
     }
     if req.window.is_some() {
-        entries.sort_by_key(|entry| entry.skill);
+        entries.sort_unstable_by_key(|entry| entry.skill);
     }
 
     Ok(serde_json::to_string(&NodePowerResponse {
@@ -541,7 +541,7 @@ pub fn optimize_variants_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: OptimizeVariantsRequest = serde_json::from_str(request_json)
+    let req: OptimizeVariantsRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     if req.stats.is_empty() {
         return Err(ApiError::bad_request("stats must not be empty"));
@@ -676,7 +676,7 @@ pub fn attribution_json<D>(
 where
     D: std::ops::Deref<Target = BuildData>,
 {
-    let req: AttributionRequest = serde_json::from_str(request_json)
+    let req: AttributionRequest = serde_json::from_slice(request_json.as_bytes())
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let fields: Vec<String> = if req.fields.is_empty() {
         DEFAULT_ATTRIBUTION_FIELDS
@@ -704,7 +704,7 @@ where
     // to tree sockets, skipped for v1).
     let mut variants: Vec<(&'static str, String, Build)> = Vec::new();
     let mut slots: Vec<_> = build.items.keys().copied().collect();
-    slots.sort_by_key(|s| s.id());
+    slots.sort_unstable_by_key(|s| s.id());
     for slot in slots {
         let mut v = build.clone();
         v.items.remove(&slot);

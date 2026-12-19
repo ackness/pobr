@@ -40,7 +40,7 @@ use pobr_data::constants::DamageType;
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::{KeywordFlags, ModFlags, ModType};
 use pobr_data::skill::{SkillTypeTable, SkillTypes};
-use regex::{Regex, RegexSet};
+use regex::bytes::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 
 use crate::parse::mod_parser::template::{
     normalize_attribute_var, normalize_enemy_cond_var, normalize_perstat_slot_suffix,
@@ -256,7 +256,10 @@ impl LazyRegex {
 
     fn get(&self) -> &Regex {
         self.compiled.get_or_init(|| {
-            Regex::new(&self.pattern).expect("a special pattern that parsed at load compiles")
+            RegexBuilder::new(&self.pattern)
+                .unicode(false)
+                .build()
+                .expect("a special pattern that parsed at load compiles")
         })
     }
 }
@@ -335,13 +338,16 @@ impl SpecialModRules {
             let anchored = anchor_pattern(&def.pattern);
             // Parsed with the syntax the `regex` crate itself uses, which checks the
             // pattern and counts its groups without building a matcher.
-            let parsed = regex_syntax::Parser::new().parse(&anchored).map_err(|e| {
-                SpecialCompileError::BadPattern {
+            let parsed = regex_syntax::ParserBuilder::new()
+                .unicode(false)
+                .utf8(false)
+                .build()
+                .parse(&anchored)
+                .map_err(|e| SpecialCompileError::BadPattern {
                     entry_id: def.id.clone(),
                     pattern: def.pattern.clone(),
                     reason: e.to_string(),
-                }
-            })?;
+                })?;
             if let Err(err) = validate::entry(
                 def,
                 parsed.properties().explicit_captures_len(),
@@ -392,7 +398,8 @@ impl SpecialModRules {
             });
         }
 
-        let set = regex::RegexSetBuilder::new(&patterns)
+        let set = RegexSetBuilder::new(&patterns)
+            .unicode(false)
             .dfa_size_limit(SET_DFA_CACHE_BYTES)
             .build()
             .map_err(|e| SpecialCompileError::BadPattern {
@@ -431,7 +438,7 @@ impl SpecialModRules {
     /// Matching IDs in actual first-match priority order, for overlap diagnostics.
     pub fn matching_entry_ids(&self, line: &str) -> Vec<&str> {
         self.set
-            .matches(line)
+            .matches(line.as_bytes())
             .iter()
             .map(|i| self.entries[i].id.as_str())
             .collect()
@@ -445,7 +452,7 @@ impl SpecialModRules {
     /// mutually exclusive per line; overlap is a curation issue (the gate
     /// test C-4 checks pattern uniqueness).
     pub fn try_match(&self, line: &str, registry: &HandlerRegistry) -> Option<SpecialMatch> {
-        let matches = self.set.matches(line);
+        let matches = self.set.matches(line.as_bytes());
         if !matches.matched_any() {
             return None;
         }
@@ -453,13 +460,17 @@ impl SpecialModRules {
             let entry = &self.entries[idx];
             // RegexSet only prefilters; grab the capture groups with the
             // per-entry Regex (RegexSet itself produces no captures).
-            let Some(caps) = entry.regex.get().captures(line) else {
+            let Some(caps) = entry.regex.get().captures(line.as_bytes()) else {
                 continue;
             };
             let captures: Vec<String> = caps
                 .iter()
                 .skip(1)
-                .map(|m| m.map(|m| m.as_str().to_string()).unwrap_or_default())
+                .map(|m| {
+                    m.and_then(|m| std::str::from_utf8(m.as_bytes()).ok())
+                        .unwrap_or_default()
+                        .to_string()
+                })
                 .collect();
 
             // Handler path.
@@ -1445,9 +1456,12 @@ mod tests {
         assert_eq!(ascii_digits(r"(\d+)% more"), "([0-9]+)% more");
         assert_eq!(ascii_digits(r"([\d.]+) metres"), "([0-9.]+) metres");
         assert_eq!(ascii_digits(r"a\\d []\d] \[\d"), r"a\\d []0-9] \[[0-9]");
-        let rule = Regex::new(&anchor_pattern(r"(\d+)% more")).unwrap();
-        assert!(rule.is_match("25% more"));
-        assert!(!rule.is_match("٢٥% more"));
+        let rule = RegexBuilder::new(&anchor_pattern(r"(\d+)% more"))
+            .unicode(false)
+            .build()
+            .unwrap();
+        assert!(rule.is_match(b"25% more"));
+        assert!(!rule.is_match("٢٥% more".as_bytes()));
     }
 
     /// Numeric capture + operator chain: `(\d+)% increased X` → INC,

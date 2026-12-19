@@ -133,3 +133,20 @@ test('settledCalc retains transformed tree display during recalculation and clea
   expect(failed.nodes[0].stats).toEqual(['10% increased Critical Hit Chance']);
 });
 
+test('switching active weapon set keeps TreeCanvas mounted while loadout switches remount it', () => {
+  const renderElement = (current: BuildSession) => render(() => {
+    const element = TreePanel({ session: current, lang: 'en-US', active: true })!;
+    const Editable = element.type as (props: ComponentProps<typeof TreePanel>) => ReactElement<CanvasProps>;
+    return Editable(element.props);
+  });
+
+  const set1 = renderElement({ ...session, activeWeaponSet: 1, activeLoadout: 0 });
+  const set2 = renderElement({ ...session, activeWeaponSet: 2, activeLoadout: 0 });
+  const set3 = renderElement({ ...session, activeWeaponSet: 3, activeLoadout: 0 });
+  const otherLoadout = renderElement({ ...session, activeWeaponSet: 1, activeLoadout: 1 });
+
+  expect(set2.key).toBe(set1.key);
+  expect(set3.key).toBe(set1.key);
+  expect(otherLoadout.key).not.toBe(set1.key);
+});
+

@@ -63,7 +63,10 @@ const SAMPLE_MANIFEST: ArtManifest = {
       NotableFrameAllocated: { sheet: 'tree-frames', x: 108, y: 0, w: 80, h: 80 },
       KeystoneFrameUnallocated: { sheet: 'tree-frames', x: 188, y: 0, w: 120, h: 120 },
     },
-    backgrounds: {},
+    backgrounds: {
+      'classWitch:Class0': { sheet: 'tree-frames', x: 0, y: 120, w: 120, h: 120 },
+      'classWitch:Class4': { sheet: 'tree-frames', x: 120, y: 120, w: 120, h: 120 },
+    },
     masteries_active: {},
     masteries_disabled: {},
     jewels_fallback: { JewelSocketActiveGreen: { sheet: 'jewel-sockets', x: 160, y: 0, w: 80, h: 80 } },
@@ -90,6 +93,14 @@ describe('artAtlas resolvers', () => {
 
     const magicFlask = "Rarity: MAGIC\nSurgeon's Ultimate Life Flask of Staunching\nQuality: 20";
     expect(resolveItemArtFromText(SAMPLE_MANIFEST, magicFlask)?.x).toBe(64);
+    expect(parseItemVisualInfo('Rarity: NORMAL\nCrimson Amulet\n+20 to maximum Life').base).toBe('');
+    expect(parseItemVisualInfo("Rarity: MAGIC\nSurgeon's Ultimate Life Flask\n+20 to maximum Life").base).toBe('');
+    expect(parseItemVisualInfo('Rarity: RARE\nDoom Choker\nCrimson Amulet\n+20 to maximum Life').base).toBe('Crimson Amulet');
+  });
+
+  it('resolves Abyssal Lich (Witch3b) ascendancy background via explicit alias', () => {
+    expect(resolveClassBackgroundFrame(SAMPLE_MANIFEST, 'Witch', 'Witch3b')?.x).toBe(120);
+    expect(resolveClassBackgroundFrame(SAMPLE_MANIFEST, 'Witch', null)?.x).toBe(0);
   });
 
   it('resolves socketed jewel icons for uniques, bases, and colour fallbacks', () => {
@@ -138,15 +149,15 @@ describe('artAtlas loading & retry', () => {
     vi.unstubAllGlobals();
   });
 
-  it('deduplicates concurrent loadArtManifest calls and clears failure so later retries succeed', async () => {
+  it('deduplicates concurrent loadArtManifest calls, throttles retries after failure, and succeeds after cooldown', async () => {
+    vi.useFakeTimers();
     vi.stubGlobal('window', {});
     let resolveFirst!: (value: Response) => void;
     const fetchMock = vi.fn()
-      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }))
-      .mockResolvedValueOnce(new Response(JSON.stringify(SAMPLE_MANIFEST), { status: 200 }));
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }));
     vi.stubGlobal('fetch', fetchMock);
 
-    // Two concurrent calls share one fetch; when it fails (503), both resolve to null and clear in-flight state.
+    // Two concurrent calls share one fetch; when it fails (503), both resolve to null and start cooldown.
     const firstA = loadArtManifest();
     const firstB = loadArtManifest();
     expect(firstA).toBe(firstB);
@@ -154,7 +165,12 @@ describe('artAtlas loading & retry', () => {
     resolveFirst(new Response('error', { status: 503 }));
     expect(await Promise.all([firstA, firstB])).toEqual([null, null]);
 
-    // A later retry starts a new fetch, deduplicates concurrent callers, and caches the manifest.
+    // Immediate calls during cooldown do not repeat failed HTTP requests.
+    expect(await loadArtManifest()).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // After cooldown, a later retry starts a new fetch, deduplicates concurrent callers, and caches the manifest.
+    vi.advanceTimersByTime(SHEET_RETRY_COOLDOWN_MS);
     let resolveSecond!: (value: Response) => void;
     fetchMock.mockReset().mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecond = resolve; }));
     const retryA = loadArtManifest();

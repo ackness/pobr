@@ -72,3 +72,6 @@ required-features = ["diagnostics"]
 
 [lints]
 workspace = true
+
+[package.metadata.wasm-pack.profile.custom]
+wasm-opt = ["-Oz"]

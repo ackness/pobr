@@ -28,9 +28,15 @@ pub const EXCLUDED_GAME_CONFIG_VARS: &[&str] = &[
     "ActiveBrands",
     "ConcPathBypassCD",
     "VigilantStrikeBypassCD",
+    "buffFanaticism",
+    "conditionConvergence",
+    "conditionEnemyUnnerved",
+    "conditionInsane",
     "enemySizePreset",
     "multiplierBoltsReloadedPer6Seconds",
     "multiplierCorrosionStackCount",
+    "overrideChallengerCharges",
+    "useChallengerCharges",
 ];
 
 /// Config parameters that inherit values from the selected enemy preset rather than catalog examples.

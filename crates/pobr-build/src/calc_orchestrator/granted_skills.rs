@@ -458,7 +458,7 @@ pub(crate) fn mark_item_granted_skills(build: &Build, data: &BuildData) -> Optio
         .iter()
         .flat_map(|(&set, weapons)| weapons.iter().map(move |(slot, item)| (set, *slot, item)))
         .collect();
-    inactive_weapons.sort_by_key(|(set, slot, _)| (*set, slot.id()));
+    inactive_weapons.sort_unstable_by_key(|(set, slot, _)| (*set, slot.id()));
     let mut grants: Vec<Grant> = Vec::new();
     let equipped = build.equipped_items().into_iter().map(|(slot, item)| {
         let set = item_weapon_set(build, slot);
@@ -738,14 +738,16 @@ pub(crate) fn scale_granted_skills(
                     .all(|(required, has)| f64::from(*required) <= has)
             })
     };
+    let third_unlocked = super::additional_weapon_set_unlocked(build, data);
     let mut scaled = build.clone();
     let mut any = false;
     for (index, def, level) in granted {
         let group = &mut scaled.socket_groups[index];
-        let target_set = group
-            .weapon_set
-            .and_then(crate::build::WeaponSet::from_number)
-            .unwrap_or(build.weapon_set);
+        let Some(target_set) =
+            super::effective_group_weapon_set(group, build.weapon_set, third_unlocked)
+        else {
+            continue;
+        };
         let attributes = if def
             .attribute_requirements(level)
             .is_some_and(|required| required.iter().any(|r| *r > 0))
@@ -1017,9 +1019,36 @@ mod tests {
     /// current set can only use level 12, whose Intelligence requirement is 64.
     #[test]
     fn granted_skill_requirements_use_the_granting_weapon_set() {
-        let data = with_requirements(data());
+        let mut data = with_requirements(data());
+        data.passive_nodes.insert(
+            50042,
+            pobr_data::catalog::PassiveNodeDef {
+                skill: 50042,
+                id: "AscendancyDuelist1ThreeWeaponSetsNode_".into(),
+                name: Some("Manifold Master".into()),
+                kind: pobr_data::catalog::PassiveNodeKind::Notable,
+                stats: vec!["Gain an additional Weapon Set".into()],
+                native_stats: None,
+                group: None,
+                orbit: None,
+                orbit_index: None,
+                x: None,
+                y: None,
+                connections: vec![],
+                ascendancy_id: None,
+                unlock_constraint: None,
+                variants: vec![],
+                variant_effects: vec![],
+                icon: None,
+                apply_to_armour: false,
+            },
+        );
         let mut build = Build::new();
         build.character.level = 100;
+        build
+            .tree
+            .allocated_nodes
+            .push(pobr_data::passive_tree::NodeId(50042));
         for set in [1, 2, 3] {
             let mut group = SocketGroup::new()
                 .with_active_skill(SKILL_ID, 18)

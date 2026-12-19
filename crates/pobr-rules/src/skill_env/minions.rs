@@ -1842,7 +1842,7 @@ fn build_squire_context(input: SquireContextInput<'_>) -> SquireContext {
             .iter()
             .cloned()
             .collect();
-        types.sort();
+        types.sort_unstable();
         types
     };
     let hit_flags_override = data

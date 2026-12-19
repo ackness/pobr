@@ -56,8 +56,8 @@ where
     D: std::ops::Deref<Target = BuildData>,
     G: std::ops::Deref<Target = GameData>,
 {
-    let req: EditRequest =
-        serde_json::from_str(input).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let req: EditRequest = serde_json::from_slice(input.as_bytes())
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
     if req.quest_points > 24 {
         return Err(ApiError::bad_request(
             "quest_points must be between 0 and 24",
