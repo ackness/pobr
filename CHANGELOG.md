@@ -4,6 +4,32 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.11] - 2026-12-19
+
+This release deploys the verified 217-sheet RePoE visual art atlas to [pobr.win](https://pobr.win), cuts WASM and game data bundle sizes by roughly 24% gzipped (and 54% raw data), and removes the external `pob-web` size comparison from release packaging. It also ships a comprehensive hardening pass across three-weapon-set calculation and UI gating, passive tree art overlays, `pobr-pack` reachability pruning, and AI-agent CLI installation guides.
+
+### Breaking changes
+
+- None.
+
+### Added
+
+- Lock and deploy the verified 217-sheet RePoE visual art atlas (`web/art.lock.json`, `art/1.0.0.5.3-1`) automatically during Web builds and Cloudflare Pages deployments via `mise run art:prepare` and `POBR_REQUIRE_ART=1 pnpm --dir web sync-data`, enabling PoE 2 item artwork, skill and gem icons, socketed jewel icons, and passive tree canvas sprites on `pobr.win` with SHA-256 verification and immutable content-addressed caching. (#578)
+- Add copy-pasteable AI-agent quick-start prompts in `README.md`, `README.zh-CN.md`, and `docs/cli.md` guiding users to install and try the standalone `pobr` CLI directly through an AI coding agent. (#578)
+
+### Changed
+
+- Shrink the standalone WASM binary and game data bundles (`pobr_wasm_bg.wasm` from 8.23 MiB to 6.20 MiB raw and 3.07 MiB to 2.38 MiB gzip; 67-file runtime data bundle from 91.08 MiB to 41.87 MiB raw and 6.89 MiB to 5.18 MiB gzip; `pobr-wasm-web.tar.gz` from 9.98 MiB to 7.60 MiB) using `opt-level = "z"`, `wasm-opt -Oz`, `serde_json::from_slice`, slimmed `regex` features, compact JSON default-field omission, and reachability pruning of unreachable skills, non-player mods, and dead stats in `pobr-pack`. (#578)
+- Remove the external `pob-web` size comparison from standalone WASM release packaging (`package-wasm.mjs`, `release.yml`, and docs), keeping PoBR's own component breakdown and transfer estimates. (#578)
+- Keep passive tree pan/zoom, search, and heatmap state intact when switching weapon sets in `TreePanel`, and add `1x3` (wands/daggers) and `1x4` (spears) inventory plate dimensions to Game-mode item showcases. (#578)
+
+### Fixed
+
+- Fix three-weapon-set calculation and UI gating: handle `weapon_set_mask` across inactive-set gem bonuses, granted skill requirements, `InbuiltTrigger` Full DPS deduplication, support planner resolution, and weapon-restricted auto-binding; disable locked Set 3 or all-disabled mask groups during calculation; align `calculate_skill_metrics` with the clamped active set; and automatically fall back from Set 3 to Set 1 in the Web UI (preserving Set 3 gear and passives while locking Set 3 controls) when Manifold Master (`50042`) is unallocated. (#578)
+- Fix passive tree art overlays and sprite resolution: render planned route edges (`edge-plan-add`/`edge-plan-remove`) and Weapon Set 1/2/3 node highlights above `.has-tree-art`, map Abyssal Lich (`Witch3b`) to `classWitch:Class4`, stop treating Normal/Magic modifier lines as base item names in `parseItemVisualInfo`, and throttle failed `/data/art/manifest.json` requests with a retry cooldown. (#578)
+- Harden `pobr-pack` pruning, art ZIP sync, and developer tooling: retain policy-declared virtual skill overrides (`EnemyExplode`), fail closed on malformed tables/non-player mod domains/unsafe ZIP archives, support 0-byte DEFLATE ZIP entries without double-reading locked archives, normalize omitted default fields in `devtools/diff_data.py`, and include art lock/cache state in `devtools/e2e.py` cache keys and custom `dataRoot` preview syncs. (#578)
+- Restore deterministic full-key ordering in diagnosis and usage reports and stable XML/jewel socket ordering after adopting `sort_unstable*` on safe paths. (#578)
+
 ## [0.1.10] - 2026-12-19
 
 This release hardens the standalone `pobr` CLI, shared planner engine, Developer WASM SDK, and `install.sh` installer after a full post-`v0.1.9` audit and live WeGame workflow testing. It adds persistent pinned default build profiles and `pobr build status`, installer lifecycle commands (`--upgrade`, `--clean`, `--uninstall`), and fixes across minion DPS surfacing, skill crit/sorting, live WeGame schemas, trade category inference, and session/tree/lock safety.
@@ -861,6 +887,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.11]: https://github.com/ackness/pobr/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/ackness/pobr/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/ackness/pobr/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/ackness/pobr/compare/v0.1.7...v0.1.8
