@@ -6,14 +6,18 @@ import { parseArgs } from 'node:util';
 import {
   DEFAULT_ART_CACHE,
   DEFAULT_ART_LOCK,
+  assertRegularFile,
   readArtLock,
   verifyArtArchiveBuffer,
 } from './sync-art.mjs';
 import { sha256 } from './wasm-build-inputs.mjs';
 
+const FETCH_TIMEOUT_MS = 120_000;
+
 async function defaultFetchArchive(url, maxBytes) {
   const response = await fetch(url, {
     redirect: 'follow',
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     headers: { 'user-agent': 'pobr-art-prepare' },
   });
   if (!response.ok) {
@@ -73,27 +77,34 @@ export async function prepareArt({
   const cachedPath = join(resolvedCache, release.sha256);
 
   if (!archivePath && existsSync(cachedPath)) {
-    const existing = readFileSync(cachedPath);
-    const digest = sha256(existing);
-    if (existing.length === release.bytes && digest === release.sha256) {
-      const verified = verifyArtArchiveBuffer(existing, {
-        expectedPatch: target.game_patch,
-        source: cachedPath,
-      });
-      return {
-        status: 'cached',
-        path: cachedPath,
-        patch: target.game_patch,
-        tag: release.tag,
-        bytes: existing.length,
-        sha256: digest,
-        sheetCount: verified.sheets.length,
-      };
-    }
-    if (offline) {
+    const cachedStat = assertRegularFile(cachedPath, 'cached art archive');
+    if (cachedStat.size === release.bytes) {
+      const existing = readFileSync(cachedPath);
+      const digest = sha256(existing);
+      if (existing.length === release.bytes && digest === release.sha256) {
+        const verified = verifyArtArchiveBuffer(existing, {
+          expectedPatch: target.game_patch,
+          source: cachedPath,
+        });
+        return {
+          status: 'cached',
+          path: cachedPath,
+          patch: target.game_patch,
+          tag: release.tag,
+          bytes: existing.length,
+          sha256: digest,
+          sheetCount: verified.sheets.length,
+        };
+      }
+      if (offline) {
+        throw new Error(
+          `Cached art archive mismatch (${cachedPath}): expected ${release.bytes} bytes / ${release.sha256}, `
+          + `got ${existing.length} bytes / ${digest}`,
+        );
+      }
+    } else if (offline) {
       throw new Error(
-        `Cached art archive mismatch (${cachedPath}): expected ${release.bytes} bytes / ${release.sha256}, `
-        + `got ${existing.length} bytes / ${digest}`,
+        `Cached art archive mismatch (${cachedPath}): expected ${release.bytes} bytes, got ${cachedStat.size} bytes`,
       );
     }
   }
@@ -104,6 +115,12 @@ export async function prepareArt({
     const resolvedInput = resolve(archivePath);
     if (!existsSync(resolvedInput)) {
       throw new Error(`Local art archive not found: ${resolvedInput}`);
+    }
+    const inputStat = assertRegularFile(resolvedInput, 'local art archive');
+    if (inputStat.size !== release.bytes) {
+      throw new Error(
+        `Art archive pin mismatch for ${release.asset}: expected ${release.bytes} bytes, got ${inputStat.size} bytes`,
+      );
     }
     bytes = readFileSync(resolvedInput);
     status = 'imported';

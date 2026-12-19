@@ -257,7 +257,6 @@ jobs:
         with:
           path: .cache/art-downloads
           key: art-pack-${{ hashFiles('web/art.lock.json') }}
-          restore-keys: art-pack-
       - name: Prepare visual art archive
         run: pnpm prepare-art
       - name: Sync game data

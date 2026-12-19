@@ -6,7 +6,7 @@
 //! keeping every player, item, jewel, flask, charm, minion, spectre, totem,
 //! rule, and transitive reference intact.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -17,6 +17,15 @@ use crate::ordinary_facts::compact_bytes;
 /// Mod domains that can appear on player-equippable items, flasks, charms,
 /// jewels, crafted/desecrated/conqueror/reforged/incursion-limb/assassin gear.
 const PLAYER_MOD_DOMAINS: &[u32] = &[1, 2, 10, 11, 22, 27, 28, 29, 30, 39, 40];
+
+/// Known non-player mod domains (monster, chest, strongbox, area/map, sanctum,
+/// atlas, leaguestone, scarab, dummy, delve, synthesis, heist, expedition,
+/// memory, tower, ultimatum, vault key). Any domain outside the union of
+/// `PLAYER_MOD_DOMAINS` and `NON_PLAYER_MOD_DOMAINS` fails closed so future
+/// PoE2 patches cannot silently drop new player gear domains.
+const NON_PLAYER_MOD_DOMAINS: &[u32] = &[
+    3, 4, 5, 6, 8, 12, 13, 15, 16, 18, 19, 20, 21, 23, 24, 25, 31, 33, 34, 36, 37, 38,
+];
 
 /// Fallback/default engine effect IDs kept unconditionally even if absent from
 /// `skill_gems.json` or `rules/`.
@@ -62,10 +71,35 @@ pub(crate) fn prune_snapshot(
     }
     collect_rules_json(rules_dir, &mut base_strings)?;
 
-    // 2. Prune `base/mods.json` to player mod domains + explicitly referenced mod IDs.
+    // 2. Prune `base/mods.json` to player mod domains + explicitly referenced mod IDs,
+    //    failing closed on any unclassified mod domain from a future game patch.
     if let Some(mods_bytes) = snapshot.get("base/mods.json") {
         let mut mods_val = parse_json(mods_bytes, "base/mods.json")?;
         if let Some(arr) = mods_val.as_array_mut() {
+            let mut unknown_domains: BTreeSet<u32> = BTreeSet::new();
+            for entry in arr.iter() {
+                let Some(domain) = entry
+                    .get("domain")
+                    .and_then(Value::as_u64)
+                    .and_then(|d| u32::try_from(d).ok())
+                else {
+                    return Err(format!(
+                        "prune base/mods.json: mod {:?} missing valid integer domain",
+                        entry.get("id")
+                    ));
+                };
+                if !PLAYER_MOD_DOMAINS.contains(&domain)
+                    && !NON_PLAYER_MOD_DOMAINS.contains(&domain)
+                {
+                    unknown_domains.insert(domain);
+                }
+            }
+            if !unknown_domains.is_empty() {
+                return Err(format!(
+                    "prune base/mods.json: unclassified mod domain(s) {unknown_domains:?}; \
+                     classify in PLAYER_MOD_DOMAINS or NON_PLAYER_MOD_DOMAINS in prune.rs"
+                ));
+            }
             arr.retain(|entry| {
                 let domain_ok = entry
                     .get("domain")
@@ -294,7 +328,48 @@ fn prune_stat_descriptions(
         return Ok(());
     };
 
-    let mut retained_stats = Vec::new();
+    // Pass 1: fixed-point expansion across all scopes so any sibling stat pulled in by
+    // a retained compound/descriptor entry is visible to `single`, `unrendered`, and all
+    // other scopes before pruning.
+    loop {
+        let mut added = false;
+        for scope in scopes.values() {
+            let Some(scope_obj) = scope.as_object() else {
+                continue;
+            };
+            for section in ["descriptors", "compound"] {
+                let Some(map) = scope_obj.get(section).and_then(Value::as_object) else {
+                    continue;
+                };
+                for (key, entry) in map {
+                    let members = entry.get("member_stats").and_then(Value::as_array);
+                    let matched = stat_universe.contains(key)
+                        || members.is_some_and(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .any(|m| stat_universe.contains(m))
+                        });
+                    if matched {
+                        if stat_universe.insert(key.clone()) {
+                            added = true;
+                        }
+                        if let Some(arr) = members {
+                            for m in arr.iter().filter_map(Value::as_str) {
+                                if stat_universe.insert(m.to_owned()) {
+                                    added = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+
+    // Pass 2: uniformly prune every section in every scope against the closed universe.
     for scope in scopes.values_mut() {
         let Some(scope_obj) = scope.as_object_mut() else {
             continue;
@@ -316,19 +391,11 @@ fn prune_stat_descriptions(
                                 .filter_map(Value::as_str)
                                 .any(|m| stat_universe.contains(m))
                         });
-                if keep {
-                    retained_stats.push(key.clone());
-                    if let Some(members) = desc.get("member_stats").and_then(Value::as_array) {
-                        for m in members.iter().filter_map(Value::as_str) {
-                            retained_stats.push(m.to_owned());
-                        }
-                    }
-                    if let Some(branches) = desc.get("branches").and_then(Value::as_array) {
-                        for branch in branches {
-                            if let Some(lookups) = branch.get("lookups").and_then(Value::as_array) {
-                                for handler in lookups.iter().filter_map(Value::as_str) {
-                                    used_lookups.insert(handler.to_owned());
-                                }
+                if keep && let Some(branches) = desc.get("branches").and_then(Value::as_array) {
+                    for branch in branches {
+                        if let Some(lookups) = branch.get("lookups").and_then(Value::as_array) {
+                            for handler in lookups.iter().filter_map(Value::as_str) {
+                                used_lookups.insert(handler.to_owned());
                             }
                         }
                     }
@@ -343,7 +410,7 @@ fn prune_stat_descriptions(
 
         if let Some(compound) = scope_obj.get_mut("compound").and_then(Value::as_object_mut) {
             compound.retain(|key, entry| {
-                let keep = stat_universe.contains(key)
+                stat_universe.contains(key)
                     || entry
                         .get("member_stats")
                         .and_then(Value::as_array)
@@ -352,16 +419,7 @@ fn prune_stat_descriptions(
                                 .iter()
                                 .filter_map(Value::as_str)
                                 .any(|m| stat_universe.contains(m))
-                        });
-                if keep {
-                    retained_stats.push(key.clone());
-                    if let Some(members) = entry.get("member_stats").and_then(Value::as_array) {
-                        for m in members.iter().filter_map(Value::as_str) {
-                            retained_stats.push(m.to_owned());
-                        }
-                    }
-                }
-                keep
+                        })
             });
         }
 
@@ -378,10 +436,6 @@ fn prune_stat_descriptions(
         {
             lookup_values.retain(|k, _| used_lookups.contains(k));
         }
-    }
-
-    for stat in retained_stats {
-        stat_universe.insert(stat);
     }
 
     snapshot.insert(
@@ -429,8 +483,17 @@ fn collect_value_strings(val: &Value, out: &mut HashSet<String>) {
 }
 
 fn collect_rules_json(dir: &Path, out: &mut HashSet<String>) -> Result<(), String> {
-    if !dir.is_dir() {
-        return Ok(());
+    let dir_meta = fs::symlink_metadata(dir).map_err(|e| {
+        format!(
+            "prune missing or unreadable rules dir {}: {e}",
+            dir.display()
+        )
+    })?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return Err(format!(
+            "prune rules dir must be a real directory (not symlink): {}",
+            dir.display()
+        ));
     }
     let mut entries: Vec<_> = fs::read_dir(dir)
         .map_err(|e| format!("prune read rules dir {}: {e}", dir.display()))?
@@ -442,7 +505,10 @@ fn collect_rules_json(dir: &Path, out: &mut HashSet<String>) -> Result<(), Strin
         let meta = fs::symlink_metadata(&path)
             .map_err(|e| format!("prune stat {}: {e}", path.display()))?;
         if meta.file_type().is_symlink() {
-            continue;
+            return Err(format!(
+                "prune symlink not allowed in rules dir: {}",
+                path.display()
+            ));
         }
         if meta.is_dir() {
             collect_rules_json(&path, out)?;
@@ -459,6 +525,30 @@ fn collect_rules_json(dir: &Path, out: &mut HashSet<String>) -> Result<(), Strin
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TempRulesDir(PathBuf);
+
+    impl TempRulesDir {
+        fn new(label: &str) -> Self {
+            let id = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "pobr-pack-prune-{label}-{}-{id}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).expect("create temp rules dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempRulesDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn prunes_non_player_mods_unreachable_monster_skills_and_dead_stats() {
@@ -579,7 +669,8 @@ mod tests {
             .unwrap(),
         );
 
-        prune_snapshot(&mut snap, &BTreeMap::new(), Path::new("/nonexistent")).unwrap();
+        let rules = TempRulesDir::new("basic");
+        prune_snapshot(&mut snap, &BTreeMap::new(), &rules.0).unwrap();
 
         let mods: Value = serde_json::from_slice(&snap["base/mods.json"]).unwrap();
         let mod_ids: Vec<&str> = mods
@@ -648,5 +739,104 @@ mod tests {
                 "secondary_stat"
             ]
         );
+    }
+
+    #[test]
+    fn fails_closed_on_unknown_mod_domain_and_missing_rules_dir() {
+        let rules = TempRulesDir::new("unknown-domain");
+        let mut snap = BTreeMap::new();
+        snap.insert(
+            "base/mods.json".into(),
+            compact_bytes(&json!([
+                {"id": "FutureSeasonMod", "domain": 999, "level": 1}
+            ]))
+            .unwrap(),
+        );
+        let err = prune_snapshot(&mut snap, &BTreeMap::new(), &rules.0).unwrap_err();
+        assert!(err.contains("unclassified mod domain"), "got: {err}");
+
+        let missing_err = prune_snapshot(
+            &mut BTreeMap::new(),
+            &BTreeMap::new(),
+            &rules.0.join("missing"),
+        )
+        .unwrap_err();
+        assert!(
+            missing_err.contains("missing or unreadable rules dir"),
+            "got: {missing_err}"
+        );
+    }
+
+    #[test]
+    fn stat_descriptions_two_pass_retains_compound_sibling_across_sections_and_scopes() {
+        let rules = TempRulesDir::new("two-pass");
+        let mut snap = BTreeMap::new();
+        snap.insert(
+            "base/mods.json".into(),
+            compact_bytes(&json!([
+                {"id": "PlayerMod", "domain": 1, "level": 1, "stats": [{"stat_id": "stat_b", "min": 1, "max": 2}]}
+            ]))
+            .unwrap(),
+        );
+        snap.insert(
+            "overlay/stat_descriptions.json".into(),
+            compact_bytes(&json!({
+                "scopes": {
+                    "scope_a": {
+                        "descriptors": {
+                            "stat_a": {
+                                "member_stats": ["stat_a", "stat_b"],
+                                "branches": [{"template": "{0}-{1}", "conditions": [{}, {}], "formats": [{}, {}]}]
+                            }
+                        },
+                        "single": {
+                            "stat_a": ["A"],
+                            "stat_b": ["B"],
+                            "dead_stat": ["Dead"]
+                        },
+                        "compound": {},
+                        "unrendered": ["stat_a", "dead_stat"],
+                        "lookup_values": {}
+                    },
+                    "scope_b": {
+                        "descriptors": {
+                            "stat_a": {
+                                "member_stats": ["stat_a"],
+                                "branches": [{"template": "{0}", "conditions": [{}], "formats": [{}]}]
+                            }
+                        },
+                        "single": {
+                            "stat_a": ["A in B"]
+                        },
+                        "compound": {},
+                        "unrendered": [],
+                        "lookup_values": {}
+                    }
+                }
+            }))
+            .unwrap(),
+        );
+        snap.insert(
+            "base/stats.json".into(),
+            compact_bytes(&json!([
+                {"id": "stat_a"},
+                {"id": "stat_b"},
+                {"id": "dead_stat"}
+            ]))
+            .unwrap(),
+        );
+
+        prune_snapshot(&mut snap, &BTreeMap::new(), &rules.0).unwrap();
+
+        let sd: Value = serde_json::from_slice(&snap["overlay/stat_descriptions.json"]).unwrap();
+        assert!(sd["scopes"]["scope_a"]["single"].get("stat_a").is_some());
+        assert!(sd["scopes"]["scope_a"]["single"].get("dead_stat").is_none());
+        assert_eq!(sd["scopes"]["scope_a"]["unrendered"], json!(["stat_a"]));
+        assert!(
+            sd["scopes"]["scope_b"]["descriptors"]
+                .get("stat_a")
+                .is_some()
+        );
+        assert!(sd["scopes"]["scope_b"]["single"].get("stat_a").is_some());
     }
 }

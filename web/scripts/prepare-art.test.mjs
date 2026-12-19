@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -198,5 +198,19 @@ test('prepareArt supports local import and fails closed on mismatched digest or 
   assert.throws(
     () => resolveArtArchive({ dataRoot: join(root, 'data'), lockPath, cacheDir }),
     /Cached art archive corrupted/,
+  );
+
+  // Symlink lock or local archive inputs are refused before reading.
+  const symlinkArchive = join(root, 'link.zip');
+  symlinkSync(localZip, symlinkArchive);
+  await assert.rejects(
+    () => prepareArt({ lockPath, cacheDir, archivePath: symlinkArchive }),
+    /non-regular or symlink/,
+  );
+  const symlinkLock = join(root, 'link.lock.json');
+  symlinkSync(lockPath, symlinkLock);
+  await assert.rejects(
+    () => prepareArt({ lockPath: symlinkLock, cacheDir, offline: true }),
+    /non-regular or symlink/,
   );
 });
