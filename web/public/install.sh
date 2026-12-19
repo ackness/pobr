@@ -178,10 +178,26 @@ read_data_release() {
 
 is_pobr_data_dir() {
   _dir="$1"
-  [ -f "${_dir}/CURRENT" ] \
-    || [ -f "${_dir}/manifest.json" ] \
-    || [ -d "${_dir}/overlay-common" ] \
-    || [ -f "${_dir}/.pobr-release" ]
+  if [ -f "${_dir}/.pobr-release" ] && [ ! -L "${_dir}/.pobr-release" ]; then
+    return 0
+  fi
+  if [ -f "${_dir}/CURRENT" ] && [ ! -L "${_dir}/CURRENT" ] && [ -d "${_dir}/overlay-common" ]; then
+    return 0
+  fi
+  if [ -f "${_dir}/manifest.json" ] && [ ! -L "${_dir}/manifest.json" ] \
+    && grep -q '"poe_version"' "${_dir}/manifest.json" 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+resolve_dir_physical() {
+  _dir="$1"
+  if [ -d "$_dir" ]; then
+    (cd -P -- "$_dir" 2>/dev/null && pwd -P) || printf '%s\n' "$_dir"
+  else
+    printf '%s\n' "$_dir"
+  fi
 }
 
 sanitized_user_suffix() {
@@ -252,6 +268,19 @@ clean_leftovers() {
     fi
   fi
 
+  _lock_cache=""
+  if [ -n "${XDG_CACHE_HOME:-}" ]; then
+    _lock_cache="$(strip_trailing_slashes "$XDG_CACHE_HOME")/pobr/locks"
+  elif [ -n "${HOME:-}" ]; then
+    _lock_cache="$(strip_trailing_slashes "$HOME")/.cache/pobr/locks"
+  fi
+  if [ -n "$_lock_cache" ] && [ -d "$_lock_cache" ] && [ ! -L "$_lock_cache" ]; then
+    if rm -rf "$_lock_cache" 2>/dev/null; then
+      _removed=$((_removed + 1))
+      rmdir "$(dirname "$_lock_cache")" 2>/dev/null || true
+    fi
+  fi
+
   printf '%s\n' "$_removed"
 }
 
@@ -284,16 +313,36 @@ run_uninstall() {
   _data_status="kept (--no-data)"
   if [ "$_remove_data" -eq 1 ]; then
     validate_dir_path "--data-dir" "$_data_dir"
-    if [ -n "${HOME:-}" ] && [ "$_data_dir" = "$(strip_trailing_slashes "$HOME")" ]; then
+    _home_norm=""
+    _home_phys=""
+    if [ -n "${HOME:-}" ]; then
+      _home_norm="$(strip_trailing_slashes "$HOME")"
+      _home_phys="$(resolve_dir_physical "$_home_norm")"
+    fi
+    _xdg_norm=""
+    _xdg_phys=""
+    if [ -n "${XDG_DATA_HOME:-}" ]; then
+      _xdg_norm="$(strip_trailing_slashes "$XDG_DATA_HOME")"
+      _xdg_phys="$(resolve_dir_physical "$_xdg_norm")"
+    fi
+    if [ -n "$_home_norm" ] && [ "$_data_dir" = "$_home_norm" ]; then
       die "refusing to remove HOME directory: $_data_dir"
     fi
-    if [ -n "${XDG_DATA_HOME:-}" ] && [ "$_data_dir" = "$(strip_trailing_slashes "$XDG_DATA_HOME")" ]; then
+    if [ -n "$_xdg_norm" ] && [ "$_data_dir" = "$_xdg_norm" ]; then
       die "refusing to remove XDG_DATA_HOME directory: $_data_dir"
     fi
     if [ -L "$_data_dir" ]; then
       rm -f "$_data_dir" || die "failed to remove symlink $_data_dir"
       _data_status="removed symlink (${_data_dir})"
     elif [ -d "$_data_dir" ]; then
+      _data_phys="$(resolve_dir_physical "$_data_dir")"
+      validate_dir_path "--data-dir" "$_data_phys"
+      if [ -n "$_home_phys" ] && [ "$_data_phys" = "$_home_phys" ]; then
+        die "refusing to remove HOME directory: $_data_dir"
+      fi
+      if [ -n "$_xdg_phys" ] && [ "$_data_phys" = "$_xdg_phys" ]; then
+        die "refusing to remove XDG_DATA_HOME directory: $_data_dir"
+      fi
       if [ "$_force" -ne 1 ] && ! is_pobr_data_dir "$_data_dir"; then
         die "refusing to remove $_data_dir: does not look like a pobr data directory (pass --force to override)"
       fi

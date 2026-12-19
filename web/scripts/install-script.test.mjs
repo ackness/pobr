@@ -447,14 +447,17 @@ test('--clean removes leftover temp/backup/lock files without touching active in
   const isoTmp = join(fx.root, 'iso-tmp');
   const isoRuntime = join(fx.root, 'iso-runtime');
   const isoConfig = join(fx.root, 'iso-config');
+  const isoCache = join(fx.root, 'iso-cache');
   mkdirSync(isoTmp, { recursive: true });
   mkdirSync(isoRuntime, { recursive: true });
   mkdirSync(join(isoConfig, 'pobr'), { recursive: true });
+  mkdirSync(join(isoCache, 'pobr', 'locks'), { recursive: true });
   writeFileSync(join(isoConfig, 'pobr', 'active-build'), '/tmp/hero.pobr.json\n');
   const env = {
     TMPDIR: isoTmp,
     XDG_RUNTIME_DIR: isoRuntime,
     XDG_CONFIG_HOME: isoConfig,
+    XDG_CACHE_HOME: isoCache,
     USER: 'testuser',
   };
 
@@ -475,7 +478,7 @@ test('--clean removes leftover temp/backup/lock files without touching active in
 
   const cleaned = runInstaller(['--clean', '--bin-dir', binDir, '--data-dir', dataDir], { env });
   assert.equal(cleaned.status, 0, cleaned.stdout + cleaned.stderr);
-  assert.match(cleaned.stdout, /Cleaned 7 leftover temporary item/);
+  assert.match(cleaned.stdout, /Cleaned 8 leftover temporary item/);
   assert.equal(existsSync(join(binDir, 'pobr')), true, '--clean must keep active binary');
   assert.equal(existsSync(join(dataDir, 'CURRENT')), true, '--clean must keep active data');
   assert.equal(
@@ -483,6 +486,7 @@ test('--clean removes leftover temp/backup/lock files without touching active in
     true,
     '--clean must keep pinned active-build config',
   );
+  assert.equal(existsSync(join(isoCache, 'pobr', 'locks')), false);
   assert.equal(existsSync(join(binDir, '.pobr.tmp.abc123')), false);
   assert.equal(existsSync(join(binDir, '.pobr.bak.def456')), false);
   assert.equal(existsSync(join(pobrParent, '.pobr-data.stage.111111')), false);
@@ -525,10 +529,11 @@ test('--clean removes leftover temp/backup/lock files without touching active in
   assert.equal(idempotent.status, 0, idempotent.stdout + idempotent.stderr);
   assert.match(idempotent.stdout, /not installed/);
 
-  // Safety guard: --uninstall refuses to delete an unrelated non-pobr directory unless --force.
+  // Safety guard: --uninstall refuses to delete an unrelated non-pobr directory (even with a generic manifest.json) unless --force.
   const unrelatedDir = join(fx.root, 'my-important-files');
   mkdirSync(unrelatedDir, { recursive: true });
   writeFileSync(join(unrelatedDir, 'notes.txt'), 'keep me\n');
+  writeFileSync(join(unrelatedDir, 'manifest.json'), '{"name":"unrelated-web-app"}\n');
   const refused = runInstaller(
     ['--uninstall', '--bin-dir', binDir, '--data-dir', unrelatedDir],
     { env },
@@ -536,6 +541,30 @@ test('--clean removes leftover temp/backup/lock files without touching active in
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /does not look like a pobr data directory/);
   assert.equal(existsSync(join(unrelatedDir, 'notes.txt')), true);
+
+  // Safety guard: --uninstall resolves physical paths and refuses alternate spellings of HOME / XDG_DATA_HOME even with --force.
+  const fakeHome = join(fx.root, 'fake-home');
+  const fakeHomeSub = join(fakeHome, 'sub');
+  const fakeXdgData = join(fx.root, 'fake-xdg-data');
+  const fakeXdgSub = join(fakeXdgData, 'sub');
+  mkdirSync(fakeHomeSub, { recursive: true });
+  mkdirSync(fakeXdgSub, { recursive: true });
+  writeFileSync(join(fakeHome, '.pobr-release'), 'v0.1.9\n');
+  writeFileSync(join(fakeXdgData, '.pobr-release'), 'v0.1.9\n');
+  const refusedHome = runInstaller(
+    ['--uninstall', '--force', '--bin-dir', binDir, '--data-dir', `${fakeHomeSub}/..`],
+    { env: { ...env, HOME: fakeHome, XDG_DATA_HOME: fakeXdgData } },
+  );
+  assert.notEqual(refusedHome.status, 0);
+  assert.match(refusedHome.stderr, /refusing to remove HOME directory/);
+  assert.equal(existsSync(join(fakeHome, '.pobr-release')), true);
+  const refusedXdg = runInstaller(
+    ['--uninstall', '--force', '--bin-dir', binDir, '--data-dir', `${fakeXdgSub}/..`],
+    { env: { ...env, HOME: fakeHome, XDG_DATA_HOME: fakeXdgData } },
+  );
+  assert.notEqual(refusedXdg.status, 0);
+  assert.match(refusedXdg.stderr, /refusing to remove XDG_DATA_HOME directory/);
+  assert.equal(existsSync(join(fakeXdgData, '.pobr-release')), true);
 
   // Conflicting mode/option flags exit 2.
   assert.equal(runInstaller(['--upgrade', '--uninstall']).status, 2);

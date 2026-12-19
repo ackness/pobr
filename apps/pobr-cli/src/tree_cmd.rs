@@ -709,6 +709,19 @@ pub fn tree_allocate(
                         exclusive_nodes: [Vec::new(), Vec::new()],
                         third_exclusive_nodes: None,
                     });
+                // Preserve weapon-set disjointness (`AllocationTree::validate_nodes`):
+                // remove `id` from every other exclusive set before adding to `opts.mode`.
+                if opts.mode != 1 {
+                    swap.exclusive_nodes[0].retain(|&n| n != id);
+                }
+                if opts.mode != 2 {
+                    swap.exclusive_nodes[1].retain(|&n| n != id);
+                }
+                if opts.mode != 3
+                    && let Some(third) = &mut swap.third_exclusive_nodes
+                {
+                    third.retain(|&n| n != id);
+                }
                 let target_list = match opts.mode {
                     1 => &mut swap.exclusive_nodes[0],
                     2 => &mut swap.exclusive_nodes[1],
@@ -718,8 +731,12 @@ pub fn tree_allocate(
                     target_list.push(id);
                     added.push(id);
                 }
-                if opts.mode == active_set && !session.state.allocated_nodes.contains(&id) {
-                    session.state.allocated_nodes.push(id);
+                if opts.mode == active_set {
+                    if !session.state.allocated_nodes.contains(&id) {
+                        session.state.allocated_nodes.push(id);
+                    }
+                } else {
+                    session.state.allocated_nodes.retain(|&n| n != id);
                 }
             }
         }

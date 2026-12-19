@@ -48,6 +48,25 @@ fn lock_dir_path() -> PathBuf {
             return dir.join("pobr-locks");
         }
     }
+    if let Some(cache_dir) = std::env::var_os("XDG_CACHE_HOME")
+        && !cache_dir.is_empty()
+    {
+        return PathBuf::from(cache_dir).join("pobr").join("locks");
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        && !home.is_empty()
+    {
+        return PathBuf::from(home)
+            .join(".cache")
+            .join("pobr")
+            .join("locks");
+    }
+    #[cfg(windows)]
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA")
+        && !local_app_data.is_empty()
+    {
+        return PathBuf::from(local_app_data).join("pobr").join("locks");
+    }
     let user = std::env::var("USER")
         .or_else(|_| std::env::var("LOGNAME"))
         .or_else(|_| std::env::var("USERNAME"))
@@ -65,6 +84,52 @@ fn lock_dir_path() -> PathBuf {
     std::env::temp_dir().join(format!("pobr-locks-{suffix}"))
 }
 
+#[cfg(unix)]
+fn current_unix_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    if let Ok(meta) = fs::metadata("/proc/self") {
+        return Some(meta.uid());
+    }
+    // Fallback for non-procfs Unix (e.g. macOS): probe UID via a newly created private temp file.
+    let probe = std::env::temp_dir().join(format!(
+        ".pobr-uid-probe.{}.{}",
+        std::process::id(),
+        TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .ok()?;
+    let uid = file.metadata().ok().map(|m| m.uid());
+    drop(file);
+    let _ = fs::remove_file(&probe);
+    uid
+}
+
+#[cfg(unix)]
+fn is_trusted_lock_dir(lock_dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = fs::symlink_metadata(lock_dir) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return false;
+    }
+    if (meta.mode() & 0o077) != 0 {
+        return false;
+    }
+    match current_unix_uid() {
+        Some(uid) => meta.uid() == uid,
+        None => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn is_trusted_lock_dir(lock_dir: &Path) -> bool {
+    fs::symlink_metadata(lock_dir).is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_dir())
+}
+
 fn create_lock_dir(lock_dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -76,13 +141,18 @@ fn create_lock_dir(lock_dir: &Path) -> io::Result<()> {
     builder.create(lock_dir)
 }
 
-/// Acquires an exclusive advisory lock scoped to `path` in a per-user runtime/temp directory so
-/// concurrent read-modify-write commands serialize without polluting target directories.
-pub fn acquire_file_lock(path: &Path) -> Option<(u64, File)> {
+fn acquire_file_lock_in(path: &Path, lock_dir: &Path) -> Option<(u64, File)> {
     let hash = file_lock_key(path);
-    let lock_dir = lock_dir_path();
-    create_lock_dir(&lock_dir).ok()?;
+    create_lock_dir(lock_dir).ok()?;
+    if !is_trusted_lock_dir(lock_dir) {
+        return None;
+    }
     let lock_path = lock_dir.join(format!("{hash:016x}.lock"));
+    if fs::symlink_metadata(&lock_path)
+        .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_file())
+    {
+        return None;
+    }
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -92,6 +162,14 @@ pub fn acquire_file_lock(path: &Path) -> Option<(u64, File)> {
         .ok()?;
     file.lock().ok()?;
     Some((hash, file))
+}
+
+/// Acquires an exclusive advisory lock scoped to `path` in a private per-user runtime/cache
+/// directory so concurrent read-modify-write commands serialize without polluting target
+/// directories or trusting attacker-controlled directories in shared temp roots.
+pub fn acquire_file_lock(path: &Path) -> Option<(u64, File)> {
+    let lock_dir = lock_dir_path();
+    acquire_file_lock_in(path, &lock_dir)
 }
 
 /// Atomically writes `bytes` to `path` via a sibling temp file and rename.
@@ -307,6 +385,35 @@ mod tests {
             std::os::unix::fs::symlink(&file, &link).unwrap();
             assert_eq!(file_lock_key(&link), file_lock_key(&canonical));
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn acquire_file_lock_in_rejects_symlink_and_group_writable_lock_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("pobr-cli-locksec-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("hero.pobr.json");
+        fs::write(&target, "{}\n").unwrap();
+
+        // Private 0700 directory owned by current user succeeds.
+        let good_dir = dir.join("good-locks");
+        assert!(acquire_file_lock_in(&target, &good_dir).is_some());
+
+        // Group/world-writable directory is rejected.
+        let open_dir = dir.join("open-locks");
+        fs::create_dir_all(&open_dir).unwrap();
+        fs::set_permissions(&open_dir, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(acquire_file_lock_in(&target, &open_dir).is_none());
+
+        // Symlinked lock directory is rejected.
+        let sym_dir = dir.join("sym-locks");
+        std::os::unix::fs::symlink(&good_dir, &sym_dir).unwrap();
+        assert!(acquire_file_lock_in(&target, &sym_dir).is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1356,6 +1356,143 @@ fn cli_v019_audit_regressions_breakdown_item_tree_config_catalog_and_pobr_build(
         .expect("missing subcommand with --format json emits JSON error");
     assert_eq!(err_json["code"], "bad_request");
 
+    // PR #576 review regression 1: named loadout copy/rename syncs active session from returned code.
+    let loadout_build = dir.join("loadout_sync.pobr.json");
+    let lb = loadout_build.to_str().unwrap();
+    assert_ok(
+        &run_pobr(&["build", "import", ICE_SHOT_CODE.trim(), "-o", lb]),
+        "import loadout regression build",
+    );
+    assert_ok(
+        &run_pobr(&["config", "set", "usePowerCharges", "true", "-b", lb]),
+        "set mapping power charges true",
+    );
+    assert_ok(
+        &run_pobr(&[
+            "build",
+            "loadout",
+            "copy",
+            "BossConfig",
+            "--kind",
+            "config",
+            "-b",
+            lb,
+        ]),
+        "copy config set to BossConfig",
+    );
+    assert_ok(
+        &run_pobr(&["config", "set", "usePowerCharges", "false", "-b", lb]),
+        "set BossConfig power charges false",
+    );
+    // Switch back to Default config set (power charges = true) while BossConfig is inactive (false).
+    assert_ok(
+        &run_pobr(&["build", "loadout", "switch", "0", "--config", "1", "-b", lb]),
+        "switch back to Default config set",
+    );
+    let mapping_val = parse_json_stdout(
+        &run_pobr(&["config", "get", "usePowerCharges", "-b", lb, "--json"]),
+        "verify Default config set still has true",
+    );
+    assert_eq!(mapping_val["value"], json!(true));
+    // Copy the INACTIVE BossConfig set (id 2, power charges = false), then rename the new copy.
+    assert_ok(
+        &run_pobr(&[
+            "build",
+            "loadout",
+            "copy",
+            "BossCopy",
+            "--from",
+            "BossConfig",
+            "--kind",
+            "config",
+            "-b",
+            lb,
+        ]),
+        "copy inactive BossConfig set",
+    );
+    assert_ok(
+        &run_pobr(&[
+            "build",
+            "loadout",
+            "rename",
+            "BossCopyRenamed",
+            "--target",
+            "BossCopy",
+            "--kind",
+            "config",
+            "-b",
+            lb,
+        ]),
+        "rename BossCopy set",
+    );
+    // BossCopyRenamed must retain BossConfig's `false`, NOT be overwritten with Default's `true`.
+    let copy_val = parse_json_stdout(
+        &run_pobr(&["config", "get", "usePowerCharges", "-b", lb, "--json"]),
+        "verify BossCopyRenamed kept false",
+    );
+    assert_eq!(copy_val["value"], json!(false));
+
+    // PR #576 review regression 2: forced cross-weapon-set allocation keeps exclusive sets disjoint.
+    let tree_build = dir.join("tree_disjoint.pobr.json");
+    let tb = tree_build.to_str().unwrap();
+    assert_ok(
+        &run_pobr(&["build", "import", ICE_SHOT_CODE.trim(), "-o", tb]),
+        "import tree disjoint regression build",
+    );
+    let tree_json = parse_json_stdout(
+        &run_pobr(&["tree", "show", tb, "--json"]),
+        "tree show for disjoint check",
+    );
+    let existing_node = tree_json["nodes"][0]["id"].as_u64().unwrap().to_string();
+    assert_ok(
+        &run_pobr(&[
+            "tree",
+            "allocate",
+            &existing_node,
+            "--force",
+            "--mode",
+            "1",
+            "-b",
+            tb,
+        ]),
+        "force allocate into weapon set 1",
+    );
+    assert_ok(
+        &run_pobr(&[
+            "tree",
+            "allocate",
+            &existing_node,
+            "--force",
+            "--mode",
+            "2",
+            "-b",
+            tb,
+        ]),
+        "force reassign into weapon set 2",
+    );
+    let after_raw: Value = serde_json::from_str(&fs::read_to_string(&tree_build).unwrap()).unwrap();
+    let ex0 = after_raw["state"]["weaponSwap"]["exclusive_nodes"][0]
+        .as_array()
+        .unwrap();
+    let ex1 = after_raw["state"]["weaponSwap"]["exclusive_nodes"][1]
+        .as_array()
+        .unwrap();
+    let existing_u64 = existing_node.parse::<u64>().unwrap();
+    assert!(
+        !ex0.iter().any(|v| v.as_u64() == Some(existing_u64)),
+        "node must be removed from set 1 when forced into set 2"
+    );
+    assert!(
+        ex1.iter().any(|v| v.as_u64() == Some(existing_u64)),
+        "node must exist in set 2"
+    );
+    // Subsequent normal tree preview must NOT fail with an overlapping-sets validation error.
+    let conn = parse_json_stdout(
+        &run_pobr(&["tree", "connectivity", tb, "--json"]),
+        "connectivity check after cross-set forced edit",
+    );
+    assert!(conn.is_object());
+
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -921,7 +921,7 @@ pub fn build_loadout(
             };
             let new_code_json = decode::manage_loadout_json(&req.to_string())?;
             let new_code: String = serde_json::from_str(&new_code_json)?;
-            doc.session_mut()?.state.pob_code = Some(new_code);
+            refresh_session_from_pob_code(&mut doc, new_code, &rt)?;
             finish_mutation(
                 &doc,
                 receipt_op,
@@ -998,15 +998,7 @@ pub fn build_loadout(
             };
             let new_code_json = decode::manage_loadout_json(&req.to_string())?;
             let new_code: String = serde_json::from_str(&new_code_json)?;
-            let decoded =
-                decode::decode_build_json_with_classes(&new_code, &rt.data.passive_classes)?;
-            let data_ver = doc
-                .session()?
-                .data_version
-                .clone()
-                .or_else(|| rt.data_version());
-            let (updated, _) = SavedSession::from_decoded_json(&decoded, Some(new_code), data_ver)?;
-            *doc.session_mut()? = updated;
+            refresh_session_from_pob_code(&mut doc, new_code, &rt)?;
             finish_mutation(
                 &doc,
                 "loadout-delete",
@@ -1018,4 +1010,27 @@ pub fn build_loadout(
             )
         }
     }
+}
+
+/// Synchronizes `doc`'s active session state with an updated multi-set PoB code
+/// so active skills/config/tree/items match the set selected by `manage_loadout_json`.
+fn refresh_session_from_pob_code(
+    doc: &mut BuildDoc,
+    new_code: String,
+    rt: &RuntimeData,
+) -> Result<(), CliFailure> {
+    let decoded = decode::decode_build_json_with_classes(&new_code, &rt.data.passive_classes)?;
+    let (data_ver, prev_annotations) = {
+        let prev = doc.session()?;
+        (
+            prev.data_version.clone().or_else(|| rt.data_version()),
+            prev.state.annotations.clone(),
+        )
+    };
+    let (mut updated, _) = SavedSession::from_decoded_json(&decoded, Some(new_code), data_ver)?;
+    if updated.state.annotations.is_empty() && !prev_annotations.is_empty() {
+        updated.state.annotations = prev_annotations;
+    }
+    *doc.session_mut()? = updated;
+    Ok(())
 }
