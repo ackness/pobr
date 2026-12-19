@@ -172,10 +172,16 @@ pub fn config_list(opts: &ConfigListOpts, format: OutputFormat) -> Result<String
         let catalog_opts: Vec<Value> = serde_json::from_str(&opts_raw)?;
         for opt in &catalog_opts {
             let key = opt.get("var").and_then(Value::as_str).unwrap_or("");
-            if key.is_empty() || only_set {
+            if key.is_empty()
+                || only_set
+                || pobr_build::planner::config::EXCLUDED_GAME_CONFIG_VARS.contains(&key)
+            {
                 continue;
             }
-            let default = format_config_val(opt.get("default"));
+            let resolved_default = pobr_build::planner::config::config_option_from_value(opt)
+                .and_then(|spec| pobr_build::planner::config::config_default_value(&spec));
+            let default =
+                format_config_val(resolved_default.as_ref().or_else(|| opt.get("default")));
             let label = opt.get("label").and_then(Value::as_str).unwrap_or("");
             let section = opt.get("section").and_then(Value::as_str).unwrap_or("");
             if matches_search(search, &[key, label, section, "unknown"]) {
@@ -264,7 +270,8 @@ pub fn config_get(
     resolve_opts: &ResolveOptions,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
-    let session = BuildDoc::load_readonly(build_source, None)?;
+    let rt = RuntimeData::load(resolve_opts, None).ok();
+    let session = BuildDoc::load_readonly(build_source, rt.as_ref())?;
     let val = session
         .state
         .params
@@ -276,28 +283,38 @@ pub fn config_get(
                 .then(|| session.state.params.enemy_tier.clone().map(Value::String))
                 .flatten()
         });
-    let meta = RuntimeData::load_game_only(resolve_opts)
-        .ok()
-        .and_then(|g| web_data::config_options_json(&g).ok())
+    let meta = rt
+        .as_ref()
+        .map(|r| &*r.game)
+        .and_then(|g| web_data::config_options_json(g).ok())
+        .or_else(|| {
+            RuntimeData::load_game_only(resolve_opts)
+                .ok()
+                .and_then(|g| web_data::config_options_json(&g).ok())
+        })
         .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
         .and_then(|arr| {
             arr.into_iter()
                 .find(|o| o.get("var").and_then(Value::as_str) == Some(key))
         });
+    let resolved_default = meta
+        .as_ref()
+        .and_then(pobr_build::planner::config::config_option_from_value)
+        .and_then(|spec| pobr_build::planner::config::config_default_value(&spec));
 
     if format.is_json() {
         return format.format_json(&json!({
             "key": key,
             "set": val.is_some(),
             "value": val.unwrap_or(Value::Null),
-            "default": meta.as_ref().and_then(|m| m.get("default")).cloned().unwrap_or(Value::Null),
+            "default": resolved_default.unwrap_or(Value::Null),
             "label": meta.as_ref().and_then(|m| m.get("label")).cloned().unwrap_or(Value::Null),
             "section": meta.as_ref().and_then(|m| m.get("section")).cloned().unwrap_or(Value::Null),
         }));
     }
 
     let val_str = format_config_val(val.as_ref());
-    let def_str = format_config_val(meta.as_ref().and_then(|m| m.get("default")));
+    let def_str = format_config_val(resolved_default.as_ref());
     let label = meta
         .as_ref()
         .and_then(|m| m.get("label"))
@@ -324,6 +341,7 @@ pub struct ConfigSetOpts {
     pub value_type: Option<String>,
     pub out: Option<PathBuf>,
     pub dry_run: bool,
+    pub resolve_opts: ResolveOptions,
 }
 
 pub fn config_set(
@@ -335,23 +353,138 @@ pub fn config_set(
     if trimmed_key.is_empty() {
         return Err(CliFailure::bad_request("config key must not be empty"));
     }
-    let parsed = parse_config_value(&opts.value, opts.value_type.as_deref())?;
+
     let mut doc = BuildDoc::open_editable(&opts.build_source)?;
-    let params = &mut doc.session_mut()?.state.params;
-    if trimmed_key == "enemyIsBoss"
-        && let Value::String(s) = &parsed
-        && matches!(
-            s.to_ascii_lowercase().as_str(),
-            "none" | "boss" | "pinnacle" | "uber"
-        )
-    {
+    if trimmed_key == "enemyIsBoss" {
+        let lower = opts.value.trim().to_ascii_lowercase();
+        if !matches!(lower.as_str(), "none" | "boss" | "pinnacle" | "uber") {
+            return Err(CliFailure::bad_request(format!(
+                "invalid enemyIsBoss value {:?}; expected none, boss, pinnacle, or uber",
+                opts.value
+            )));
+        }
+        let params = &mut doc.session_mut()?.state.params;
         params.config_inputs.remove("enemyIsBoss");
-        params.enemy_tier = Some(s.to_ascii_lowercase());
-    } else {
-        params
-            .config_inputs
-            .insert(trimmed_key.to_string(), parsed.clone());
+        params.enemy_tier = Some(lower.clone());
+        return finish_mutation(
+            &doc,
+            "config-set",
+            Some(format!("enemyIsBoss={lower:?}")),
+            opts.out.as_deref(),
+            opts.dry_run,
+            format,
+            is_tty,
+        );
     }
+
+    if trimmed_key == "customMods" {
+        let params = &mut doc.session_mut()?.state.params;
+        if params.custom_modifier_blocks.is_some() {
+            return Err(CliFailure::bad_request(
+                "build uses custom_modifier_blocks; use `pobr config custom-mods` instead of setting `customMods`",
+            ));
+        }
+        params.config_inputs.remove("customMods");
+        let lines: Vec<String> = opts
+            .value
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect();
+        params.extra_modifiers = (!lines.is_empty()).then_some(lines);
+        return finish_mutation(
+            &doc,
+            "config-set",
+            Some(format!("customMods={:?}", opts.value)),
+            opts.out.as_deref(),
+            opts.dry_run,
+            format,
+            is_tty,
+        );
+    }
+
+    // Validate against config_options metadata when game data is available.
+    let explicit_data =
+        opts.resolve_opts.data_dir.is_some() || opts.resolve_opts.data_pack.is_some();
+    let game = match RuntimeData::load_game_only(&opts.resolve_opts) {
+        Ok(g) => Some(g),
+        Err(err) if explicit_data => return Err(err),
+        Err(_) => None,
+    };
+
+    let parsed = if pobr_build::planner::config::ENEMY_PRESET_PARAMETERS.contains(&trimmed_key) {
+        parse_config_value(&opts.value, opts.value_type.as_deref().or(Some("number")))?
+    } else if let Some(game) = &game {
+        let opts_raw = web_data::config_options_json(game)?;
+        let catalog_opts: Vec<Value> = serde_json::from_str(&opts_raw)?;
+        let spec = catalog_opts
+            .iter()
+            .filter_map(pobr_build::planner::config::config_option_from_value)
+            .find(|o| o.var == trimmed_key)
+            .ok_or_else(|| {
+                CliFailure::bad_request(format!(
+                    "unknown config key {trimmed_key:?}; run `pobr config list` to see valid keys"
+                ))
+            })?;
+        match spec.input_type.as_str() {
+            "check" => {
+                parse_config_value(&opts.value, opts.value_type.as_deref().or(Some("bool")))?
+            }
+            "count" | "count_allow_zero" | "countAllowZero" | "integer" | "float" | "number" => {
+                parse_config_value(&opts.value, opts.value_type.as_deref().or(Some("number")))?
+            }
+            "list" if !spec.list_options.is_empty() => {
+                let raw_trimmed = opts.value.trim();
+                let candidate = parse_config_value(&opts.value, opts.value_type.as_deref())?;
+                let matched = spec.list_options.iter().find(|opt| {
+                    opt.value == candidate
+                        || opt
+                            .value
+                            .as_str()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(raw_trimmed))
+                        || opt.number.is_some_and(|n| {
+                            candidate.as_f64().is_some_and(|c| (n - c).abs() < 1e-9)
+                        })
+                        || (!opt.label.is_empty() && opt.label.eq_ignore_ascii_case(raw_trimmed))
+                });
+                match matched {
+                    Some(opt) => match opt.number.filter(|n| n.is_finite()) {
+                        Some(num)
+                            if num.fract() == 0.0
+                                && num >= i64::MIN as f64
+                                && num <= i64::MAX as f64 =>
+                        {
+                            json!(num as i64)
+                        }
+                        Some(num) => json!(num),
+                        None => opt.value.clone(),
+                    },
+                    None => {
+                        let allowed: Vec<String> = spec
+                            .list_options
+                            .iter()
+                            .map(|o| format_config_val(Some(&o.value)))
+                            .collect();
+                        return Err(CliFailure::bad_request(format!(
+                            "invalid value {:?} for list config {trimmed_key:?}; allowed: {}",
+                            opts.value,
+                            allowed.join(", ")
+                        )));
+                    }
+                }
+            }
+            _ => parse_config_value(&opts.value, opts.value_type.as_deref())?,
+        }
+    } else {
+        parse_config_value(&opts.value, opts.value_type.as_deref())?
+    };
+
+    doc.session_mut()?
+        .state
+        .params
+        .config_inputs
+        .insert(trimmed_key.to_string(), parsed.clone());
     finish_mutation(
         &doc,
         "config-set",
@@ -415,6 +548,7 @@ pub struct CustomModOpts {
     pub op: CustomModOp,
     pub out: Option<PathBuf>,
     pub dry_run: bool,
+    pub resolve_opts: ResolveOptions,
 }
 
 pub fn config_custom_mod(
@@ -424,7 +558,8 @@ pub fn config_custom_mod(
 ) -> Result<String, CliFailure> {
     match &opts.op {
         CustomModOp::List => {
-            let session = BuildDoc::load_readonly(&opts.build_source, None)?;
+            let rt = RuntimeData::load(&opts.resolve_opts, None).ok();
+            let session = BuildDoc::load_readonly(&opts.build_source, rt.as_ref())?;
             let blocks = session
                 .state
                 .params
@@ -535,10 +670,30 @@ pub fn config_custom_mod(
         }
         CustomModOp::Remove { index } => {
             let mut doc = BuildDoc::open_editable(&opts.build_source)?;
-            let blocks = doc
-                .session_mut()?
-                .state
-                .params
+            let params = &mut doc.session_mut()?.state.params;
+            if params.custom_modifier_blocks.is_none()
+                && params
+                    .extra_modifiers
+                    .as_ref()
+                    .is_some_and(|e| !e.is_empty())
+            {
+                if *index != 0 {
+                    return Err(CliFailure::bad_request(format!(
+                        "custom modifier block index {index} out of range (count=1)"
+                    )));
+                }
+                params.extra_modifiers = None;
+                return finish_mutation(
+                    &doc,
+                    "custom-mod-remove",
+                    Some("removed custom modifier block [0] \"Default\"".to_string()),
+                    opts.out.as_deref(),
+                    opts.dry_run,
+                    format,
+                    is_tty,
+                );
+            }
+            let blocks = params
                 .custom_modifier_blocks
                 .as_mut()
                 .ok_or_else(|| CliFailure::bad_request("build has no custom modifier blocks"))?;
@@ -610,7 +765,8 @@ pub fn config_party(
 ) -> Result<String, CliFailure> {
     match &opts.op {
         PartyOp::List => {
-            let session = BuildDoc::load_readonly(&opts.build_source, None)?;
+            let rt = RuntimeData::load(&opts.resolve_opts, None).ok();
+            let session = BuildDoc::load_readonly(&opts.build_source, rt.as_ref())?;
             let party = session.state.params.party.unwrap_or_default();
             if format.is_json() {
                 return format.format_json(&party);
@@ -662,10 +818,21 @@ pub fn config_party(
                 .params
                 .party
                 .get_or_insert_with(Party::default);
-            // Ensure unique member id.
-            let next_id = (party.members.len() + 1).to_string();
-            if member.id.is_empty() || party.members.iter().any(|m| m.id == member.id) {
-                member.id = next_id;
+            // Ensure unique non-numeric member id that never collides with 0-based indices
+            // or previously deleted members.
+            if member.id.is_empty()
+                || member.id.parse::<usize>().is_ok()
+                || party.members.iter().any(|m| m.id == member.id)
+            {
+                let mut seq = 1usize;
+                loop {
+                    let candidate = format!("member-{seq}");
+                    if !party.members.iter().any(|m| m.id == candidate) {
+                        member.id = candidate;
+                        break;
+                    }
+                    seq += 1;
+                }
             }
             let detail = format!("imported party member [{}] {}", member.id, member.name);
             party.members.push(member);

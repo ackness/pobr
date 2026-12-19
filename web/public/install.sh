@@ -7,9 +7,14 @@ REPO_URL="https://github.com/ackness/pobr"
 
 TMP_DIR=""
 BIN_TMP=""
+BIN_BACKUP=""
+BIN_BACKUP_TMP=""
+BIN_TARGET=""
+BIN_INSTALLED=0
 DATA_STAGE=""
 DATA_BACKUP_DIR=""
 DATA_TARGET=""
+DATA_INSTALLED=0
 
 say() {
   printf '%s\n' "$*"
@@ -21,13 +26,37 @@ die() {
 }
 
 cleanup() {
-  if [ -n "${DATA_BACKUP_DIR:-}" ] && [ -e "${DATA_BACKUP_DIR}/prev" ] && [ -n "${DATA_TARGET:-}" ] && [ ! -e "$DATA_TARGET" ]; then
+  if [ -n "${DATA_BACKUP_DIR:-}" ] && { [ -e "${DATA_BACKUP_DIR}/prev" ] || [ -L "${DATA_BACKUP_DIR}/prev" ]; } && [ -n "${DATA_TARGET:-}" ]; then
+    if [ -e "$DATA_TARGET" ] || [ -L "$DATA_TARGET" ]; then
+      rm -rf "$DATA_TARGET" 2>/dev/null || true
+    fi
     mv "${DATA_BACKUP_DIR}/prev" "$DATA_TARGET" 2>/dev/null || true
+  elif [ "${DATA_INSTALLED:-0}" -eq 1 ] && [ -n "${DATA_TARGET:-}" ]; then
+    rm -rf "$DATA_TARGET" 2>/dev/null || true
   fi
   if [ -n "${DATA_BACKUP_DIR:-}" ] && [ -d "$DATA_BACKUP_DIR" ]; then
     rm -rf "$DATA_BACKUP_DIR" 2>/dev/null || true
   fi
+  DATA_INSTALLED=0
   DATA_BACKUP_DIR=""
+  DATA_TARGET=""
+  if [ "${BIN_INSTALLED:-0}" -eq 1 ] && [ -n "${BIN_TARGET:-}" ]; then
+    if [ -n "${BIN_BACKUP:-}" ] && { [ -e "$BIN_BACKUP" ] || [ -L "$BIN_BACKUP" ]; }; then
+      mv -f "$BIN_BACKUP" "$BIN_TARGET" 2>/dev/null || true
+    else
+      rm -f "$BIN_TARGET" 2>/dev/null || true
+    fi
+  fi
+  if [ -n "${BIN_BACKUP:-}" ] && { [ -e "$BIN_BACKUP" ] || [ -L "$BIN_BACKUP" ]; }; then
+    rm -f "$BIN_BACKUP" 2>/dev/null || true
+  fi
+  if [ -n "${BIN_BACKUP_TMP:-}" ] && { [ -e "$BIN_BACKUP_TMP" ] || [ -L "$BIN_BACKUP_TMP" ]; }; then
+    rm -f "$BIN_BACKUP_TMP" 2>/dev/null || true
+  fi
+  BIN_INSTALLED=0
+  BIN_BACKUP=""
+  BIN_BACKUP_TMP=""
+  BIN_TARGET=""
   if [ -n "${DATA_STAGE:-}" ] && [ -d "$DATA_STAGE" ]; then
     rm -rf "$DATA_STAGE" 2>/dev/null || true
   fi
@@ -44,23 +73,31 @@ cleanup() {
 
 usage() {
   cat <<'EOF'
-Install `pobr` (Path of Building in Rust CLI) and verified PoE2 game data.
+Install, upgrade, clean up, or uninstall `pobr` (Path of Building in Rust CLI)
+and verified PoE2 game data.
 
 Usage:
   install.sh [options]
 
 Options:
-  --version <vX.Y.Z>   Release tag to install (default: latest release; env: POBR_VERSION)
+  --upgrade            Upgrade an existing `pobr` installation (skips download if up to date)
+  --clean              Remove leftover temporary staging, backup, and lock files only
+  --uninstall          Uninstall `pobr` binary, game data (unless --no-data), and temp files
+  --force              Force reinstall during --upgrade, or force data removal during --uninstall
+  --version <vX.Y.Z>   Release tag to install or upgrade to (default: latest release; env: POBR_VERSION)
   --bin-dir <dir>      Directory for the `pobr` binary (default: ~/.local/bin; env: POBR_INSTALL_DIR)
   --data-dir <dir>     Directory for game data (default: ${XDG_DATA_HOME:-~/.local/share}/pobr/data; env: POBR_DATA_DIR)
-  --no-data            Install or upgrade only the `pobr` binary (skip game data)
-  --from-dir <dir>     Offline install from a local directory with SHA256SUMS and release tarballs
+  --no-data            Skip game data during install/upgrade, or keep game data during --uninstall
+  --from-dir <dir>     Offline install/upgrade from a local directory with SHA256SUMS and tarballs
   -h, --help           Show this help message and exit
 
 Examples:
   curl -fsSL https://pobr.win/install.sh | sh
-  curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.8
+  curl -fsSL https://pobr.win/install.sh | sh -s -- --upgrade
+  curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.9
   curl -fsSL https://pobr.win/install.sh | sh -s -- --no-data --bin-dir /usr/local/bin
+  curl -fsSL https://pobr.win/install.sh | sh -s -- --clean
+  curl -fsSL https://pobr.win/install.sh | sh -s -- --uninstall
 EOF
 }
 
@@ -97,6 +134,260 @@ validate_patch() {
       die "invalid patch version in CURRENT: $_patch"
       ;;
   esac
+}
+
+validate_dir_path() {
+  _flag="$1"
+  _dir="$2"
+  case "$_dir" in
+    "" | / | . | ..)
+      die "refusing unsafe ${_flag} path: ${_dir}"
+      ;;
+  esac
+}
+
+detect_installed_version() {
+  _bin="$1"
+  [ -x "$_bin" ] || return 1
+  _out="$("$_bin" --version 2>/dev/null || true)"
+  _ver="$(printf '%s\n' "$_out" | awk 'NR == 1 { print $2; exit }')"
+  case "$_ver" in
+    [0-9]*) _ver="v${_ver}" ;;
+  esac
+  case "$_ver" in
+    *[!0-9A-Za-z._+-]* | *..* | "" | v)
+      return 1
+      ;;
+    v[0-9]*.[0-9]*.[0-9]*)
+      printf '%s\n' "$_ver"
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+read_data_release() {
+  _dir="$1"
+  _marker="${_dir}/.pobr-release"
+  if [ -f "$_marker" ] && [ ! -L "$_marker" ]; then
+    awk 'NR == 1 { sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, ""); print; exit }' "$_marker"
+  fi
+}
+
+is_pobr_data_dir() {
+  _dir="$1"
+  if [ -f "${_dir}/.pobr-release" ] && [ ! -L "${_dir}/.pobr-release" ]; then
+    return 0
+  fi
+  if [ -f "${_dir}/CURRENT" ] && [ ! -L "${_dir}/CURRENT" ] && [ -d "${_dir}/overlay-common" ]; then
+    return 0
+  fi
+  if [ -f "${_dir}/manifest.json" ] && [ ! -L "${_dir}/manifest.json" ] \
+    && grep -q '"poe_version"' "${_dir}/manifest.json" 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+resolve_dir_physical() {
+  _dir="$1"
+  if [ -d "$_dir" ]; then
+    (cd -P -- "$_dir" 2>/dev/null && pwd -P) || printf '%s\n' "$_dir"
+  else
+    printf '%s\n' "$_dir"
+  fi
+}
+
+sanitized_user_suffix() {
+  _raw="${USER:-${LOGNAME:-${USERNAME:-}}}"
+  _clean="$(printf '%s' "$_raw" | LC_ALL=C tr -cd 'A-Za-z0-9_-' | cut -c1-32)"
+  if [ -n "$_clean" ]; then
+    printf '%s\n' "$_clean"
+  else
+    printf '%s\n' "default"
+  fi
+}
+
+clean_leftovers() {
+  _bin_dir="$1"
+  _data_dir="$2"
+  _tmp_root="$3"
+  _active_tmp="${4:-}"
+  _removed=0
+
+  if [ -n "$_bin_dir" ] && [ -d "$_bin_dir" ]; then
+    for _item in "$_bin_dir"/.pobr.tmp.* "$_bin_dir"/.pobr.bak.*; do
+      if [ -e "$_item" ] || [ -L "$_item" ]; then
+        if rm -f "$_item" 2>/dev/null; then
+          _removed=$((_removed + 1))
+        fi
+      fi
+    done
+  fi
+
+  if [ -n "$_data_dir" ]; then
+    _data_parent="$(dirname "$_data_dir")"
+    if [ -d "$_data_parent" ]; then
+      for _item in "$_data_parent"/.pobr-data.stage.* "$_data_parent"/.pobr-data.bak.*; do
+        if [ -d "$_item" ] && [ ! -L "$_item" ]; then
+          if rm -rf "$_item" 2>/dev/null; then
+            _removed=$((_removed + 1))
+          fi
+        fi
+      done
+    fi
+  fi
+
+  if [ -n "$_tmp_root" ] && [ -d "$_tmp_root" ]; then
+    for _item in "$_tmp_root"/pobr-install.*; do
+      if [ -n "$_active_tmp" ] && [ "$_item" = "$_active_tmp" ]; then
+        continue
+      fi
+      if [ -d "$_item" ] && [ ! -L "$_item" ]; then
+        if rm -rf "$_item" 2>/dev/null; then
+          _removed=$((_removed + 1))
+        fi
+      fi
+    done
+    _lock_tmp="${_tmp_root}/pobr-locks-$(sanitized_user_suffix)"
+    if [ -d "$_lock_tmp" ] && [ ! -L "$_lock_tmp" ]; then
+      if rm -rf "$_lock_tmp" 2>/dev/null; then
+        _removed=$((_removed + 1))
+      fi
+    fi
+  fi
+
+  if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+    _lock_rt="$(strip_trailing_slashes "$XDG_RUNTIME_DIR")/pobr-locks"
+    if [ -d "$_lock_rt" ] && [ ! -L "$_lock_rt" ]; then
+      if rm -rf "$_lock_rt" 2>/dev/null; then
+        _removed=$((_removed + 1))
+      fi
+    fi
+  fi
+
+  _lock_cache=""
+  if [ -n "${XDG_CACHE_HOME:-}" ]; then
+    _lock_cache="$(strip_trailing_slashes "$XDG_CACHE_HOME")/pobr/locks"
+  elif [ -n "${HOME:-}" ]; then
+    _lock_cache="$(strip_trailing_slashes "$HOME")/.cache/pobr/locks"
+  fi
+  if [ -n "$_lock_cache" ] && [ -d "$_lock_cache" ] && [ ! -L "$_lock_cache" ]; then
+    if rm -rf "$_lock_cache" 2>/dev/null; then
+      _removed=$((_removed + 1))
+      rmdir "$(dirname "$_lock_cache")" 2>/dev/null || true
+    fi
+  fi
+
+  printf '%s\n' "$_removed"
+}
+
+run_clean() {
+  _bin_dir="$1"
+  _data_dir="$2"
+  _tmp_root="$3"
+  _count="$(clean_leftovers "$_bin_dir" "$_data_dir" "$_tmp_root" "")"
+  if [ "$_count" -gt 0 ]; then
+    say "Cleaned ${_count} leftover temporary item(s)."
+  else
+    say "Nothing to clean."
+  fi
+}
+
+run_uninstall() {
+  _bin_dir="$1"
+  _data_dir="$2"
+  _remove_data="$3"
+  _force="$4"
+  _tmp_root="$5"
+
+  _bin_target="${_bin_dir}/pobr"
+  _bin_status="not installed"
+  if [ -e "$_bin_target" ] || [ -L "$_bin_target" ]; then
+    rm -f "$_bin_target" || die "failed to remove $_bin_target"
+    _bin_status="removed (${_bin_target})"
+  fi
+
+  _data_status="kept (--no-data)"
+  if [ "$_remove_data" -eq 1 ]; then
+    validate_dir_path "--data-dir" "$_data_dir"
+    _home_norm=""
+    _home_phys=""
+    if [ -n "${HOME:-}" ]; then
+      _home_norm="$(strip_trailing_slashes "$HOME")"
+      _home_phys="$(resolve_dir_physical "$_home_norm")"
+    fi
+    _xdg_norm=""
+    _xdg_phys=""
+    if [ -n "${XDG_DATA_HOME:-}" ]; then
+      _xdg_norm="$(strip_trailing_slashes "$XDG_DATA_HOME")"
+      _xdg_phys="$(resolve_dir_physical "$_xdg_norm")"
+    fi
+    if [ -n "$_home_norm" ] && [ "$_data_dir" = "$_home_norm" ]; then
+      die "refusing to remove HOME directory: $_data_dir"
+    fi
+    if [ -n "$_xdg_norm" ] && [ "$_data_dir" = "$_xdg_norm" ]; then
+      die "refusing to remove XDG_DATA_HOME directory: $_data_dir"
+    fi
+    if [ -L "$_data_dir" ]; then
+      rm -f "$_data_dir" || die "failed to remove symlink $_data_dir"
+      _data_status="removed symlink (${_data_dir})"
+    elif [ -d "$_data_dir" ]; then
+      _data_phys="$(resolve_dir_physical "$_data_dir")"
+      validate_dir_path "--data-dir" "$_data_phys"
+      if [ -n "$_home_phys" ] && [ "$_data_phys" = "$_home_phys" ]; then
+        die "refusing to remove HOME directory: $_data_dir"
+      fi
+      if [ -n "$_xdg_phys" ] && [ "$_data_phys" = "$_xdg_phys" ]; then
+        die "refusing to remove XDG_DATA_HOME directory: $_data_dir"
+      fi
+      if [ "$_force" -ne 1 ] && ! is_pobr_data_dir "$_data_dir"; then
+        die "refusing to remove $_data_dir: does not look like a pobr data directory (pass --force to override)"
+      fi
+      rm -rf "$_data_dir" || die "failed to remove $_data_dir"
+      _data_parent="$(dirname "$_data_dir")"
+      if [ "$(basename "$_data_dir")" = "data" ] && [ "$(basename "$_data_parent")" = "pobr" ]; then
+        rmdir "$_data_parent" 2>/dev/null || true
+      fi
+      _data_status="removed (${_data_dir})"
+    elif [ -e "$_data_dir" ]; then
+      if [ "$_force" -ne 1 ]; then
+        die "refusing to remove non-directory path $_data_dir (pass --force to override)"
+      fi
+      rm -f "$_data_dir" || die "failed to remove $_data_dir"
+      _data_status="removed (${_data_dir})"
+    else
+      _data_status="not installed"
+    fi
+  fi
+
+  _config_file=""
+  if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+    _config_file="$(strip_trailing_slashes "$XDG_CONFIG_HOME")/pobr/active-build"
+  elif [ -n "${HOME:-}" ]; then
+    _config_file="$(strip_trailing_slashes "$HOME")/.config/pobr/active-build"
+  fi
+  _config_status=""
+  if [ -n "$_config_file" ] && { [ -e "$_config_file" ] || [ -L "$_config_file" ]; }; then
+    rm -f "$_config_file" || die "failed to remove $_config_file"
+    _config_dir="$(dirname "$_config_file")"
+    rmdir "$_config_dir" 2>/dev/null || true
+    _config_status="removed (${_config_file})"
+  fi
+
+  _cleaned="$(clean_leftovers "$_bin_dir" "$_data_dir" "$_tmp_root" "")"
+  say ""
+  say "Uninstalled pobr"
+  say "  Binary: ${_bin_status}"
+  say "  Data:   ${_data_status}"
+  if [ -n "$_config_status" ]; then
+    say "  Config: ${_config_status}"
+  fi
+  if [ "$_cleaned" -gt 0 ]; then
+    say "  Temp:   cleaned ${_cleaned} leftover item(s)"
+  fi
 }
 
 detect_target() {
@@ -299,6 +590,12 @@ check_tar_paths() {
     /^\// { exit 1 }
     /(^|\/)\.\.(\/|$)/ { exit 1 }
   ' || die "refusing to extract unsafe path from $_archive"
+  _listing="$(tar -tvzf "$_archive")" || die "failed to inspect archive $_archive"
+  printf '%s\n' "$_listing" | awk '
+    /^[[:space:]]*$/ { next }
+    !/^[-d]/ { exit 1 }
+    / link to / { exit 1 }
+  ' || die "refusing to extract symlink, hardlink, or special file from $_archive"
 }
 
 main() {
@@ -307,30 +604,73 @@ main() {
   trap 'cleanup; exit 130' INT
   trap 'cleanup; exit 143' TERM
 
+  MODE="install"
+  MODE_SET=0
+  FORCE=0
   VERSION="${POBR_VERSION:-}"
+  VERSION_FLAG_SET=0
   BIN_DIR="${POBR_INSTALL_DIR:-}"
+  BIN_DIR_EXPLICIT=0
+  if [ -n "$BIN_DIR" ]; then
+    BIN_DIR_EXPLICIT=1
+  fi
   DATA_DIR="${POBR_DATA_DIR:-}"
   INSTALL_DATA=1
   FROM_DIR=""
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --upgrade)
+        if [ "$MODE_SET" -eq 1 ] && [ "$MODE" != "upgrade" ]; then
+          printf 'error: cannot combine --upgrade with --%s\n' "$MODE" >&2
+          exit 2
+        fi
+        MODE="upgrade"
+        MODE_SET=1
+        shift
+        ;;
+      --clean)
+        if [ "$MODE_SET" -eq 1 ] && [ "$MODE" != "clean" ]; then
+          printf 'error: cannot combine --clean with --%s\n' "$MODE" >&2
+          exit 2
+        fi
+        MODE="clean"
+        MODE_SET=1
+        shift
+        ;;
+      --uninstall)
+        if [ "$MODE_SET" -eq 1 ] && [ "$MODE" != "uninstall" ]; then
+          printf 'error: cannot combine --uninstall with --%s\n' "$MODE" >&2
+          exit 2
+        fi
+        MODE="uninstall"
+        MODE_SET=1
+        shift
+        ;;
+      --force)
+        FORCE=1
+        shift
+        ;;
       --version)
         [ "$#" -ge 2 ] || { printf 'error: --version requires a value\n' >&2; exit 2; }
         VERSION="$2"
+        VERSION_FLAG_SET=1
         shift 2
         ;;
       --version=*)
         VERSION="${1#--version=}"
+        VERSION_FLAG_SET=1
         shift
         ;;
       --bin-dir)
         [ "$#" -ge 2 ] || { printf 'error: --bin-dir requires a value\n' >&2; exit 2; }
         BIN_DIR="$2"
+        BIN_DIR_EXPLICIT=1
         shift 2
         ;;
       --bin-dir=*)
         BIN_DIR="${1#--bin-dir=}"
+        BIN_DIR_EXPLICIT=1
         shift
         ;;
       --data-dir)
@@ -367,10 +707,15 @@ main() {
     esac
   done
 
-  command -v tar >/dev/null 2>&1 || die "tar is required"
-  command -v awk >/dev/null 2>&1 || die "awk is required"
-  if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
-    die "neither sha256sum nor shasum is installed"
+  if [ "$MODE" = "clean" ] || [ "$MODE" = "uninstall" ]; then
+    if [ "$VERSION_FLAG_SET" -eq 1 ]; then
+      printf 'error: --version cannot be used with --%s\n' "$MODE" >&2
+      exit 2
+    fi
+    if [ -n "$FROM_DIR" ]; then
+      printf 'error: --from-dir cannot be used with --%s\n' "$MODE" >&2
+      exit 2
+    fi
   fi
 
   if [ -z "$BIN_DIR" ]; then
@@ -378,22 +723,56 @@ main() {
     BIN_DIR="${HOME}/.local/bin"
   fi
   BIN_DIR="$(strip_trailing_slashes "$BIN_DIR")"
+  validate_dir_path "--bin-dir" "$BIN_DIR"
 
-  if [ "$INSTALL_DATA" -eq 1 ]; then
-    if [ -z "$DATA_DIR" ]; then
-      if [ -n "${XDG_DATA_HOME:-}" ]; then
-        DATA_DIR="${XDG_DATA_HOME}/pobr/data"
-      else
-        [ -n "${HOME:-}" ] || die "HOME is not set; pass --data-dir <dir> or set POBR_DATA_DIR"
-        DATA_DIR="${HOME}/.local/share/pobr/data"
-      fi
+  if [ -z "$DATA_DIR" ]; then
+    if [ -n "${XDG_DATA_HOME:-}" ]; then
+      DATA_DIR="${XDG_DATA_HOME}/pobr/data"
+    elif [ -n "${HOME:-}" ]; then
+      DATA_DIR="${HOME}/.local/share/pobr/data"
+    elif [ "$INSTALL_DATA" -eq 1 ] && [ "$MODE" != "clean" ]; then
+      die "HOME is not set; pass --data-dir <dir> or set POBR_DATA_DIR"
     fi
+  fi
+  if [ -n "$DATA_DIR" ]; then
     DATA_DIR="$(strip_trailing_slashes "$DATA_DIR")"
-    case "$DATA_DIR" in
-      "" | / | . | ..)
-        die "refusing unsafe --data-dir path: $DATA_DIR"
-        ;;
-    esac
+    if [ "$INSTALL_DATA" -eq 1 ] || [ "$MODE" = "clean" ]; then
+      validate_dir_path "--data-dir" "$DATA_DIR"
+    fi
+  fi
+
+  TMP_ROOT="$(strip_trailing_slashes "${TMPDIR:-/tmp}")"
+
+  if [ "$MODE" = "clean" ]; then
+    run_clean "$BIN_DIR" "$DATA_DIR" "$TMP_ROOT"
+    exit 0
+  fi
+
+  if [ "$MODE" = "uninstall" ]; then
+    run_uninstall "$BIN_DIR" "$DATA_DIR" "$INSTALL_DATA" "$FORCE" "$TMP_ROOT"
+    exit 0
+  fi
+
+  command -v tar >/dev/null 2>&1 || die "tar is required"
+  command -v awk >/dev/null 2>&1 || die "awk is required"
+  if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+    die "neither sha256sum nor shasum is installed"
+  fi
+
+  EXISTING_BIN="${BIN_DIR}/pobr"
+  INSTALLED_VERSION=""
+  if [ "$MODE" = "upgrade" ]; then
+    if [ ! -e "$EXISTING_BIN" ] && [ ! -L "$EXISTING_BIN" ]; then
+      _path_bin=""
+      if [ "$BIN_DIR_EXPLICIT" -eq 0 ]; then
+        _path_bin="$(command -v pobr 2>/dev/null || true)"
+      fi
+      if [ -n "$_path_bin" ]; then
+        die "pobr is not installed at ${EXISTING_BIN} (found ${_path_bin} on PATH; pass --bin-dir $(dirname "$_path_bin"))"
+      fi
+      die "pobr is not installed at ${EXISTING_BIN} (run without --upgrade to install)"
+    fi
+    INSTALLED_VERSION="$(detect_installed_version "$EXISTING_BIN" || true)"
   fi
 
   TARGET="$(detect_target)"
@@ -405,17 +784,47 @@ main() {
     validate_version "$VERSION"
   fi
 
-  TMP_ROOT="$(strip_trailing_slashes "${TMPDIR:-/tmp}")"
-  TMP_DIR="$(mktemp -d "${TMP_ROOT}/pobr-install.XXXXXX")"
-
+  DOWNLOADER=""
   if [ -n "$FROM_DIR" ]; then
     [ -d "$FROM_DIR" ] || die "local directory does not exist: $FROM_DIR"
     FROM_DIR="$(strip_trailing_slashes "$FROM_DIR")"
     if [ -z "$VERSION" ]; then
       VERSION="$(resolve_from_dir_version "$FROM_DIR" "$TARGET")"
     fi
-    BIN_ASSET="pobr-${VERSION}-${TARGET}.tar.gz"
-    DATA_ASSET="pobr-data-${VERSION}.tar.gz"
+  else
+    DOWNLOADER="$(detect_downloader)"
+    if [ -z "$VERSION" ]; then
+      VERSION="$(resolve_latest_version "$DOWNLOADER")"
+    fi
+  fi
+
+  if [ "$MODE" = "upgrade" ] && [ "$FORCE" -ne 1 ] && [ -n "$INSTALLED_VERSION" ] && [ "$INSTALLED_VERSION" = "$VERSION" ]; then
+    _up_to_date=0
+    if [ "$INSTALL_DATA" -eq 0 ]; then
+      if "$EXISTING_BIN" --skill >/dev/null 2>&1; then
+        _up_to_date=1
+      fi
+    else
+      _data_release="$(read_data_release "$DATA_DIR")"
+      if [ -n "$_data_release" ] && [ "$_data_release" = "$VERSION" ] \
+        && "$EXISTING_BIN" --data-dir "$DATA_DIR" data verify >/dev/null 2>&1; then
+        _up_to_date=1
+      fi
+    fi
+    if [ "$_up_to_date" -eq 1 ]; then
+      say "pobr ${VERSION} is already up to date (${EXISTING_BIN})"
+      if [ "$INSTALL_DATA" -eq 1 ]; then
+        say "  Data: ${DATA_DIR} (verified)"
+      fi
+      exit 0
+    fi
+  fi
+
+  TMP_DIR="$(mktemp -d "${TMP_ROOT}/pobr-install.XXXXXX")"
+
+  BIN_ASSET="pobr-${VERSION}-${TARGET}.tar.gz"
+  DATA_ASSET="pobr-data-${VERSION}.tar.gz"
+  if [ -n "$FROM_DIR" ]; then
     SUMS_PATH="${FROM_DIR}/SHA256SUMS"
     BIN_ARCHIVE="${FROM_DIR}/${BIN_ASSET}"
     DATA_ARCHIVE="${FROM_DIR}/${DATA_ASSET}"
@@ -425,18 +834,16 @@ main() {
       [ -f "$DATA_ARCHIVE" ] || die "missing ${DATA_ARCHIVE}"
     fi
   else
-    DOWNLOADER="$(detect_downloader)"
-    if [ -z "$VERSION" ]; then
-      VERSION="$(resolve_latest_version "$DOWNLOADER")"
-    fi
-    BIN_ASSET="pobr-${VERSION}-${TARGET}.tar.gz"
-    DATA_ASSET="pobr-data-${VERSION}.tar.gz"
     RELEASE_BASE="${REPO_URL}/releases/download/${VERSION}"
     SUMS_PATH="${TMP_DIR}/SHA256SUMS"
     BIN_ARCHIVE="${TMP_DIR}/${BIN_ASSET}"
     DATA_ARCHIVE="${TMP_DIR}/${DATA_ASSET}"
 
-    say "Downloading pobr ${VERSION} (${TARGET})..."
+    if [ "$MODE" = "upgrade" ]; then
+      say "Upgrading pobr ${INSTALLED_VERSION:-unknown} -> ${VERSION} (${TARGET})..."
+    else
+      say "Downloading pobr ${VERSION} (${TARGET})..."
+    fi
     download_file "$DOWNLOADER" "${RELEASE_BASE}/SHA256SUMS" "$SUMS_PATH"
     download_file "$DOWNLOADER" "${RELEASE_BASE}/${BIN_ASSET}" "$BIN_ARCHIVE"
     if [ "$INSTALL_DATA" -eq 1 ]; then
@@ -484,18 +891,31 @@ main() {
     if [ ! -d "${DATA_STAGE}/overlay-common" ] || [ -L "${DATA_STAGE}/overlay-common" ]; then
       die "archive $DATA_ASSET is missing overlay-common/"
     fi
+    printf '%s\n' "$VERSION" > "${DATA_STAGE}/.pobr-release"
     chmod 0755 "$DATA_STAGE"
   fi
 
-  # Atomically install the binary in BIN_DIR.
+  # Atomically install the binary in BIN_DIR, keeping a backup until verification succeeds.
   mkdir -p "$BIN_DIR"
+  BIN_TARGET="${BIN_DIR}/pobr"
+  if [ -e "$BIN_TARGET" ] || [ -L "$BIN_TARGET" ]; then
+    BIN_BACKUP_TMP="$(mktemp "${BIN_DIR}/.pobr.bak.XXXXXX")"
+    rm -f "$BIN_BACKUP_TMP"
+    cp -pP "$BIN_TARGET" "$BIN_BACKUP_TMP"
+    BIN_BACKUP="$BIN_BACKUP_TMP"
+    BIN_BACKUP_TMP=""
+  fi
   BIN_TMP="$(mktemp "${BIN_DIR}/.pobr.tmp.XXXXXX")"
   cp "$EXTRACTED_BIN" "$BIN_TMP"
   chmod 0755 "$BIN_TMP"
-  mv -f "$BIN_TMP" "${BIN_DIR}/pobr"
-  BIN_TMP=""
+  if mv -f "$BIN_TMP" "$BIN_TARGET"; then
+    BIN_TMP=""
+    BIN_INSTALLED=1
+  else
+    die "failed to install pobr binary into $BIN_TARGET"
+  fi
 
-  # Atomically swap staged game data into DATA_DIR with rollback on error.
+  # Atomically swap staged game data into DATA_DIR, keeping backup until verification succeeds.
   if [ "$INSTALL_DATA" -eq 1 ]; then
     DATA_TARGET="$DATA_DIR"
     if [ -e "$DATA_DIR" ] || [ -L "$DATA_DIR" ]; then
@@ -504,27 +924,41 @@ main() {
     fi
     if mv "$DATA_STAGE" "$DATA_DIR"; then
       DATA_STAGE=""
-      if [ -n "$DATA_BACKUP_DIR" ]; then
-        rm -rf "$DATA_BACKUP_DIR"
-        DATA_BACKUP_DIR=""
-      fi
-      DATA_TARGET=""
+      DATA_INSTALLED=1
     else
       die "failed to install game data into $DATA_DIR"
     fi
   fi
 
-  # Smoke-check the installed binary (and game data when installed).
+  # Smoke-check the installed binary (and game data when installed) before discarding backups.
   if [ "$INSTALL_DATA" -eq 1 ]; then
-    "${BIN_DIR}/pobr" --data-dir "$DATA_DIR" data verify >/dev/null \
+    "$BIN_TARGET" --data-dir "$DATA_DIR" data verify >/dev/null \
       || die "pobr data verify failed for installed data at $DATA_DIR"
   else
-    "${BIN_DIR}/pobr" --skill >/dev/null \
+    "$BIN_TARGET" --skill >/dev/null \
       || die "installed pobr binary failed smoke check (--skill)"
   fi
 
+  # Verification succeeded: commit by discarding backups and cleaning stale artifacts.
+  DATA_INSTALLED=0
+  if [ -n "$DATA_BACKUP_DIR" ]; then
+    rm -rf "$DATA_BACKUP_DIR"
+    DATA_BACKUP_DIR=""
+  fi
+  DATA_TARGET=""
+  BIN_INSTALLED=0
+  if [ -n "$BIN_BACKUP" ]; then
+    rm -f "$BIN_BACKUP"
+    BIN_BACKUP=""
+  fi
+  BIN_TARGET=""
+
   say ""
-  say "Installed pobr ${VERSION} (${TARGET})"
+  if [ "$MODE" = "upgrade" ]; then
+    say "Upgraded pobr ${INSTALLED_VERSION:-unknown} -> ${VERSION} (${TARGET})"
+  else
+    say "Installed pobr ${VERSION} (${TARGET})"
+  fi
   say "  Binary: ${BIN_DIR}/pobr"
   if [ "$INSTALL_DATA" -eq 1 ]; then
     say "  Data:   ${DATA_DIR} (patch ${INSTALLED_PATCH}, verified)"

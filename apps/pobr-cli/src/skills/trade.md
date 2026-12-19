@@ -37,4 +37,4 @@ pobr trade url --gem "Ice Shot" --level 20 --quality 20 --realm cn --json
 
 - `--slot` generates a weighted-sum search URL (`intl`: `pathofexile.com`, `cn`: `poe.game.qq.com`).
 - `--gem` generates a gem filter search URL with `--level` and `--quality`.
-- Default output is concise key-value lines (`realm`, `league`, `url`); `--json` includes the full trade query payload (`url`, `query`).
+- Default output is concise key-value lines (`realm`, `league`, `url`); `--json` returns `{kind, url, query}` for `--slot` and `{kind, url}` for `--gem`.

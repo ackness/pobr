@@ -99,7 +99,10 @@ fn parse_annotation_header(line: &str) -> Option<&str> {
 
 /// PoB `<Notes>` text -> `(overview, annotations)`.
 pub fn split_notes(notes: &str) -> (String, BTreeMap<String, String>) {
-    let lines: Vec<&str> = notes.split('\n').collect();
+    let lines: Vec<&str> = notes
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r'))
+        .collect();
     let Some(marker_idx) = lines.iter().position(|l| l.trim() == ANNOTATION_MARKER) else {
         return (notes.to_string(), BTreeMap::new());
     };
@@ -524,23 +527,9 @@ impl SavedSession {
                 "expected a JSON object for .pobr.json session",
             ));
         };
-        if obj.get("format").and_then(Value::as_str) == Some("pobr-build")
-            && obj.get("version").and_then(Value::as_u64) == Some(1)
-        {
-            let build: LocalBuild = serde_json::from_value(
-                obj.get("build")
-                    .cloned()
-                    .ok_or_else(|| CliFailure::decode_error("pobr-build missing build field"))?,
-            )
-            .map_err(|e| CliFailure::decode_error(format!("invalid pobr-build: {e}")))?;
-            let stage = build
-                .stages
-                .iter()
-                .find(|s| s.id == build.active_stage)
-                .or_else(|| build.stages.first())
-                .ok_or_else(|| CliFailure::decode_error("pobr-build has no stages"))?;
-            stage.saved.validate()?;
-            return Ok(stage.saved.clone());
+        if obj.get("format").and_then(Value::as_str) == Some("pobr-build") {
+            let local = LocalBuildFile::from_json_value(value)?;
+            return Ok(local.active_stage()?.saved.clone());
         }
         if obj.contains_key("workspace") {
             let ws_file = WorkspaceFile::from_json_value(value)?;
@@ -796,11 +785,137 @@ impl SavedSession {
         }
         Value::Object(req)
     }
+
+    /// Returns the active weapon set (`1`, `2`, or `3`).
+    pub fn active_weapon_set(&self) -> u8 {
+        self.state
+            .weapon_swap
+            .as_ref()
+            .map_or(1, |s| s.active.clamp(1, 3))
+    }
+
+    /// Resolves which weapon set (`1..=3`) enables socket group `group_idx`, matching
+    /// `web/src/lib/weaponSets.ts::resolveSkillWeaponSet`.
+    pub fn resolve_skill_weapon_set(&self, group_idx: usize) -> u8 {
+        let active = self.active_weapon_set();
+        let Some(group) = self.state.socket_groups.get(group_idx) else {
+            return active;
+        };
+        if group_enabled_in_weapon_set(group, active) {
+            return active;
+        }
+        for set in [1u8, 2, 3] {
+            if group_enabled_in_weapon_set(group, set) {
+                return set;
+            }
+        }
+        active
+    }
+
+    /// Switches active weapon set (`1`, `2`, or `3`), swapping weapon items and weapon-set
+    /// exclusive passive nodes identically to `web/src/lib/weaponSets.ts::switchWeapons`.
+    pub fn switch_weapon_set(&mut self, target: u8) {
+        let target = target.clamp(1, 3);
+        let cur = self.active_weapon_set();
+        if cur == target {
+            return;
+        }
+        let swap = self
+            .state
+            .weapon_swap
+            .get_or_insert_with(|| WeaponSwapInput {
+                active: 1,
+                alternate_items: Vec::new(),
+                third_items: None,
+                exclusive_nodes: [Vec::new(), Vec::new()],
+                third_exclusive_nodes: None,
+            });
+        let is_weapon = |item: &SlotItemInput| item.slot == "weapon1" || item.slot == "weapon2";
+        let (old_alt, old_third) = other_weapon_sets(cur);
+        let mut weapons_by_set: [Vec<SlotItemInput>; 3] = Default::default();
+        let mut shared_items = Vec::with_capacity(self.state.items.len());
+        for item in self.state.items.drain(..) {
+            if is_weapon(&item) {
+                weapons_by_set[(cur - 1) as usize].push(item);
+            } else {
+                shared_items.push(item);
+            }
+        }
+        let mut opaque_alt = Vec::new();
+        for item in swap.alternate_items.drain(..) {
+            if is_weapon(&item) {
+                weapons_by_set[(old_alt - 1) as usize].push(item);
+            } else {
+                opaque_alt.push(item);
+            }
+        }
+        let had_third = swap.third_items.is_some();
+        let mut opaque_third = Vec::new();
+        if let Some(third) = swap.third_items.take() {
+            for item in third {
+                if is_weapon(&item) {
+                    weapons_by_set[(old_third - 1) as usize].push(item);
+                } else {
+                    opaque_third.push(item);
+                }
+            }
+        }
+
+        let (new_alt, new_third) = other_weapon_sets(target);
+        shared_items.extend(std::mem::take(&mut weapons_by_set[(target - 1) as usize]));
+        self.state.items = shared_items;
+
+        swap.active = target;
+        let mut next_alt = std::mem::take(&mut weapons_by_set[(new_alt - 1) as usize]);
+        next_alt.extend(opaque_alt);
+        swap.alternate_items = next_alt;
+
+        let mut next_third = std::mem::take(&mut weapons_by_set[(new_third - 1) as usize]);
+        next_third.extend(opaque_third);
+        if target == 3 || had_third || !next_third.is_empty() {
+            swap.third_items = Some(next_third);
+        }
+
+        let old_excl: &[u32] = match cur {
+            1 => &swap.exclusive_nodes[0],
+            2 => &swap.exclusive_nodes[1],
+            _ => swap.third_exclusive_nodes.as_deref().unwrap_or(&[]),
+        };
+        let new_excl: &[u32] = match target {
+            1 => &swap.exclusive_nodes[0],
+            2 => &swap.exclusive_nodes[1],
+            _ => swap.third_exclusive_nodes.as_deref().unwrap_or(&[]),
+        };
+        self.state.allocated_nodes.retain(|n| !old_excl.contains(n));
+        for &node in new_excl {
+            if !self.state.allocated_nodes.contains(&node) {
+                self.state.allocated_nodes.push(node);
+            }
+        }
+    }
+}
+
+pub(crate) fn other_weapon_sets(active: u8) -> (u8, u8) {
+    match active {
+        1 => (2, 3),
+        2 => (1, 3),
+        _ => (1, 2),
+    }
+}
+
+pub(crate) fn group_enabled_in_weapon_set(group: &SavedSocketGroup, set: u8) -> bool {
+    if let Some(mask) = &group.weapon_set_mask {
+        return mask
+            .get((set.saturating_sub(1)) as usize)
+            .copied()
+            .unwrap_or(false);
+    }
+    group.weapon_set.is_none_or(|ws| ws == set)
 }
 
 /// Normalizes `enemyIsBoss` and `customMods` in `config_inputs` into dedicated `CalcParams`
 /// lanes, matching `web/src/hooks/buildSession/serialization.ts::paramsFromConfigInputs`.
-fn normalize_calc_params(params: &mut CalcParams) {
+pub(crate) fn normalize_calc_params(params: &mut CalcParams) {
     if let Some(raw_tier) = params
         .config_inputs
         .get("enemyIsBoss")
@@ -935,6 +1050,79 @@ pub struct BuildWorkspace {
     pub restore_epoch: Option<u64>,
 }
 
+/// Standalone single-build export file (`{ format: "pobr-build", version: 1, build }`),
+/// preserving all stages, drafts, and baseline across CLI edits.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalBuildFile {
+    pub format: String,
+    pub version: u32,
+    pub build: LocalBuild,
+}
+
+impl LocalBuildFile {
+    pub fn from_json_value(value: &Value) -> Result<Self, CliFailure> {
+        let mut parsed: Self = serde_json::from_value(value.clone())
+            .map_err(|e| CliFailure::decode_error(format!("invalid pobr-build: {e}")))?;
+        if parsed.format != "pobr-build" {
+            return Err(CliFailure::decode_error(format!(
+                "unsupported pobr-build format: {:?}",
+                parsed.format
+            )));
+        }
+        if parsed.version != 1 {
+            return Err(CliFailure::decode_error(format!(
+                "unsupported pobr-build version: {} (expected 1)",
+                parsed.version
+            )));
+        }
+        for stage in &mut parsed.build.stages {
+            normalize_calc_params(&mut stage.saved.state.params);
+        }
+        parsed.validate()?;
+        Ok(parsed)
+    }
+
+    pub fn validate(&self) -> Result<(), CliFailure> {
+        if self.build.stages.is_empty() {
+            return Err(CliFailure::decode_error("pobr-build has no stages"));
+        }
+        for stage in &self.build.stages {
+            stage.saved.validate()?;
+        }
+        Ok(())
+    }
+
+    pub fn active_stage(&self) -> Result<&BuildStage, CliFailure> {
+        self.build
+            .stages
+            .iter()
+            .find(|s| s.id == self.build.active_stage)
+            .or_else(|| self.build.stages.first())
+            .ok_or_else(|| CliFailure::decode_error("pobr-build has no stages"))
+    }
+
+    pub fn active_stage_mut(&mut self) -> Result<&mut BuildStage, CliFailure> {
+        let active_id = self.build.active_stage.clone();
+        let idx = self
+            .build
+            .stages
+            .iter()
+            .position(|s| s.id == active_id)
+            .unwrap_or(0);
+        self.build
+            .stages
+            .get_mut(idx)
+            .ok_or_else(|| CliFailure::decode_error("pobr-build has no stages"))
+    }
+
+    pub fn to_pretty_json(&self) -> Result<String, CliFailure> {
+        self.validate()?;
+        let mut out = serde_json::to_string_pretty(self)?;
+        out.push('\n');
+        Ok(out)
+    }
+}
+
 /// Preserves whether an on-disk workspace file is a bare `BuildWorkspace` or a
 /// Web `workspaceEnvelope` (`{ ...activeStage.saved, workspace }`).
 #[derive(Debug, Clone)]
@@ -959,8 +1147,13 @@ impl WorkspaceFile {
         } else {
             (value.clone(), false)
         };
-        let workspace: BuildWorkspace = serde_json::from_value(ws_val)
+        let mut workspace: BuildWorkspace = serde_json::from_value(ws_val)
             .map_err(|e| CliFailure::decode_error(format!("invalid BuildWorkspace: {e}")))?;
+        for build in &mut workspace.builds {
+            for stage in &mut build.stages {
+                normalize_calc_params(&mut stage.saved.state.params);
+            }
+        }
         workspace.validate()?;
         Ok(Self {
             workspace,

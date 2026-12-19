@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::objective::{
-    COLLECT_STATS, Objective, VariantEvalRow, VariantEvaluator, all_stats_finite,
-    compare_objective_stats, feasible_of, score_of,
+    Objective, VariantEvalRow, VariantEvaluator, all_stats_finite, compare_objective_stats,
+    feasible_of, objective_collect_stats, score_of,
 };
 use crate::BuildData;
 use crate::api::ApiError;
@@ -576,25 +576,20 @@ pub fn engine_judge_groups(data: &BuildData, groups: &[SocketGroupInput]) -> Vec
         .collect()
 }
 
-/// Batch authoritative group judgement preserving candidate order.
-pub fn support_sets_compatible_with_judge(
+fn support_sets_compatible_with_index(
     group: &SocketGroupInput,
     sets: &[Vec<GemInput>],
-    catalog: &[SupportMetadata],
+    by_id: &BTreeMap<String, SupportMetadata>,
     mut judge: impl FnMut(&[SocketGroupInput]) -> Vec<bool>,
 ) -> Vec<bool> {
     let mut result = vec![false; sets.len()];
-    let by_id: BTreeMap<String, SupportMetadata> = catalog
-        .iter()
-        .map(|g| (g.skill_id.clone(), g.clone()))
-        .collect();
     let mut eligible_candidates = Vec::new();
     let mut eligible_indices = Vec::new();
     for (index, gems) in sets.iter().enumerate() {
-        if !support_set_allowed(gems, &by_id) {
+        if !support_set_allowed(gems, by_id) {
             continue;
         }
-        if let Some(candidate) = group_with_supports(group, gems, &by_id) {
+        if let Some(candidate) = group_with_supports(group, gems, by_id) {
             eligible_candidates.push(candidate);
             eligible_indices.push(index);
         }
@@ -616,6 +611,20 @@ pub fn support_sets_compatible_with_judge(
         }
     }
     result
+}
+
+/// Batch authoritative group judgement preserving candidate order.
+pub fn support_sets_compatible_with_judge(
+    group: &SocketGroupInput,
+    sets: &[Vec<GemInput>],
+    catalog: &[SupportMetadata],
+    judge: impl FnMut(&[SocketGroupInput]) -> Vec<bool>,
+) -> Vec<bool> {
+    let by_id: BTreeMap<String, SupportMetadata> = catalog
+        .iter()
+        .map(|g| (g.skill_id.clone(), g.clone()))
+        .collect();
+    support_sets_compatible_with_index(group, sets, &by_id, judge)
 }
 
 pub fn support_sets_compatible(
@@ -805,21 +814,16 @@ pub struct SupportOptimizationResult {
     pub unmodeled: usize,
 }
 
-/// Builds a variant replacing supports in `group_index` while preserving the active effect.
-pub fn support_variant(
+fn support_variant_with_index(
     request: &CalculateBuildRequest,
     group_index: usize,
     supports: &[GemInput],
-    catalog: &[SupportMetadata],
+    by_id: &BTreeMap<String, SupportMetadata>,
 ) -> Result<VariantInput, ApiError> {
-    let by_id: BTreeMap<String, SupportMetadata> = catalog
-        .iter()
-        .map(|g| (g.skill_id.clone(), g.clone()))
-        .collect();
     let groups = request.socket_groups.as_deref().unwrap_or(&[]);
     let source = groups.get(group_index);
     let candidate = source
-        .and_then(|s| group_with_supports(s, supports, &by_id))
+        .and_then(|s| group_with_supports(s, supports, by_id))
         .ok_or_else(|| {
             ApiError::bad_request(
                 "The support plan removes the inspected active effect. Select another skill before optimizing.",
@@ -840,6 +844,20 @@ pub fn support_variant(
         socket_groups: Some(next_groups),
         ..Default::default()
     })
+}
+
+/// Builds a variant replacing supports in `group_index` while preserving the active effect.
+pub fn support_variant(
+    request: &CalculateBuildRequest,
+    group_index: usize,
+    supports: &[GemInput],
+    catalog: &[SupportMetadata],
+) -> Result<VariantInput, ApiError> {
+    let by_id: BTreeMap<String, SupportMetadata> = catalog
+        .iter()
+        .map(|g| (g.skill_id.clone(), g.clone()))
+        .collect();
+    support_variant_with_index(request, group_index, supports, &by_id)
 }
 
 /// Applies an evaluated support plan onto `groups`, preserving inactive weapon-group metadata.
@@ -922,6 +940,22 @@ pub fn optimize_supports_with_hooks(
             "Select an enabled skill before optimizing supports.",
         ));
     }
+    let active_weapon_set = request
+        .weapon_swap
+        .as_ref()
+        .map_or(1u8, |swap| swap.active.clamp(1, 3));
+    let active_in_set = if let Some(mask) = group.weapon_set_mask {
+        mask[usize::from(active_weapon_set - 1)]
+    } else if let Some(ws) = group.weapon_set {
+        ws == active_weapon_set
+    } else {
+        true
+    };
+    if !active_in_set {
+        return Err(ApiError::bad_request(format!(
+            "Target skill group {group_index} is inactive in weapon set {active_weapon_set}."
+        )));
+    }
     let capacity = capacity.min(5);
     let level = request
         .character
@@ -966,11 +1000,17 @@ pub fn optimize_supports_with_hooks(
             })
     };
 
-    let identity = evaluator.evaluate(request, &[VariantInput::default()], COLLECT_STATS)?;
+    let collect_stats = objective_collect_stats(objective);
+    let identity = evaluator.evaluate(request, &[VariantInput::default()], &collect_stats)?;
     if let Some(err) = identity.results.first().and_then(|r| r.error.as_ref()) {
         return Err(ApiError::from(err.clone()));
     }
     let baseline = identity.baseline;
+    if !all_stats_finite(&baseline) {
+        return Err(ApiError::from(
+            "Support baseline calculation contains non-finite stats".to_owned(),
+        ));
+    }
     let baseline_unsupported = identity
         .results
         .first()
@@ -1012,7 +1052,7 @@ pub fn optimize_supports_with_hooks(
             seen.insert(key);
             proposed.push(supports);
         }
-        let compatible = support_sets_compatible_with_judge(group, &proposed, catalog, &mut judge);
+        let compatible = support_sets_compatible_with_index(group, &proposed, &by_id, &mut judge);
         let candidates: Vec<Vec<GemInput>> = proposed
             .into_iter()
             .zip(compatible)
@@ -1023,9 +1063,9 @@ pub fn optimize_supports_with_hooks(
         for chunk in candidates.chunks(512) {
             let variants: Vec<VariantInput> = chunk
                 .iter()
-                .map(|supports| support_variant(request, group_index, supports, catalog))
+                .map(|supports| support_variant_with_index(request, group_index, supports, &by_id))
                 .collect::<Result<_, _>>()?;
-            let batch = evaluator.evaluate(request, &variants, COLLECT_STATS)?;
+            let batch = evaluator.evaluate(request, &variants, &collect_stats)?;
             *evaluated += chunk.len();
             for row in batch.results {
                 let unsupported: Vec<String> = row

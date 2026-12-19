@@ -28,11 +28,7 @@ use crate::runtime::{
     matches_search, read_text_or_file, summarize_item_text,
 };
 
-fn no_deref<U>() -> Option<&'static U> {
-    None
-}
-
-fn extract_item_text(raw: &str) -> Result<String, CliFailure> {
+pub(crate) fn extract_item_text(raw: &str) -> Result<String, CliFailure> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(CliFailure::bad_request("item input is empty"));
@@ -61,6 +57,20 @@ fn find_slot_item<'a>(
         .chain(&session.state.limbs)
         .chain(session.state.squire_items.iter().flatten())
         .chain(session.state.equipment_jewels.iter().flatten())
+        .find(|i| i.slot.eq_ignore_ascii_case(slot_id))
+}
+
+fn find_slot_item_mut<'a>(
+    session: &'a mut crate::session::SavedSession,
+    slot_id: &str,
+) -> Option<&'a mut SlotItemInput> {
+    session
+        .state
+        .items
+        .iter_mut()
+        .chain(&mut session.state.limbs)
+        .chain(session.state.squire_items.iter_mut().flatten())
+        .chain(session.state.equipment_jewels.iter_mut().flatten())
         .find(|i| i.slot.eq_ignore_ascii_case(slot_id))
 }
 
@@ -242,6 +252,20 @@ pub fn item_equip(
         )?;
     }
 
+    if let Some(ws) = opts.weapon_set {
+        if !matches!(ws, 1..=3) {
+            return Err(CliFailure::bad_request(format!(
+                "--set must be 1, 2, or 3, got {ws}"
+            )));
+        }
+        if !matches!(slot_id.as_str(), "weapon1" | "weapon2") {
+            return Err(
+                CliFailure::bad_request("--set is only valid for weapon1 or weapon2")
+                    .with_slot(&slot_id),
+            );
+        }
+    }
+
     let mut doc = BuildDoc::open_editable(&opts.build_source)?;
     let session = doc.session_mut()?;
     let target_list: &mut Vec<SlotItemInput> =
@@ -250,19 +274,8 @@ pub fn item_equip(
         } else if pobr_build::api::squire_slot_from_id(&slot_id).is_ok() {
             session.state.squire_items.get_or_insert_with(Vec::new)
         } else if let Some(ws) = opts.weapon_set
-            && ws != session.state.weapon_swap.as_ref().map_or(1, |w| w.active)
+            && ws != session.active_weapon_set()
         {
-            if !matches!(ws, 1..=3) {
-                return Err(CliFailure::bad_request(format!(
-                    "--set must be 1, 2, or 3, got {ws}"
-                )));
-            }
-            if !matches!(slot_id.as_str(), "weapon1" | "weapon2") {
-                return Err(CliFailure::bad_request(
-                    "inactive weapon set slots must be weapon1 or weapon2",
-                )
-                .with_slot(&slot_id));
-            }
             let swap = session
                 .state
                 .weapon_swap
@@ -273,8 +286,7 @@ pub fn item_equip(
                     exclusive_nodes: [Vec::new(), Vec::new()],
                     third_exclusive_nodes: None,
                 });
-            let active = swap.active;
-            let alt_set = if active == 1 { 2 } else { 1 };
+            let (alt_set, _) = crate::session::other_weapon_sets(swap.active);
             if ws == alt_set {
                 &mut swap.alternate_items
             } else {
@@ -284,7 +296,11 @@ pub fn item_equip(
             &mut session.state.items
         };
 
-    if let Some(existing) = target_list.iter_mut().find(|i| i.slot == slot_id) {
+    if let Some(existing) = target_list
+        .iter_mut()
+        .find(|i| i.slot.eq_ignore_ascii_case(&slot_id))
+    {
+        existing.slot = slot_id.clone();
         existing.text = item_text;
     } else {
         target_list.push(SlotItemInput {
@@ -314,41 +330,55 @@ pub fn item_unequip(
     is_tty: bool,
 ) -> Result<String, CliFailure> {
     let slot_id = canonical_slot_id(slot_raw)?;
-    let mut doc = BuildDoc::open_editable(build_source)?;
-    let session = doc.session_mut()?;
-
-    let removed = if pobr_build::api::limb_slot_from_id(&slot_id).is_ok() {
-        let n = session.state.limbs.len();
-        session.state.limbs.retain(|i| i.slot != slot_id);
-        session.state.limbs.len() != n
-    } else if pobr_build::api::squire_slot_from_id(&slot_id).is_ok() {
-        session.state.squire_items.as_mut().is_some_and(|list| {
-            let n = list.len();
-            list.retain(|i| i.slot != slot_id);
-            list.len() != n
-        })
-    } else if let Some(ws) = weapon_set
-        && ws != session.state.weapon_swap.as_ref().map_or(1, |w| w.active)
-    {
+    if let Some(ws) = weapon_set {
         if !matches!(ws, 1..=3) {
             return Err(CliFailure::bad_request(format!(
                 "--set must be 1, 2, or 3, got {ws}"
             )));
         }
+        if !matches!(slot_id.as_str(), "weapon1" | "weapon2") {
+            return Err(
+                CliFailure::bad_request("--set is only valid for weapon1 or weapon2")
+                    .with_slot(&slot_id),
+            );
+        }
+    }
+    let mut doc = BuildDoc::open_editable(build_source)?;
+    let session = doc.session_mut()?;
+
+    let removed = if pobr_build::api::limb_slot_from_id(&slot_id).is_ok() {
+        let n = session.state.limbs.len();
+        session
+            .state
+            .limbs
+            .retain(|i| !i.slot.eq_ignore_ascii_case(&slot_id));
+        session.state.limbs.len() != n
+    } else if pobr_build::api::squire_slot_from_id(&slot_id).is_ok() {
+        session.state.squire_items.as_mut().is_some_and(|list| {
+            let n = list.len();
+            list.retain(|i| !i.slot.eq_ignore_ascii_case(&slot_id));
+            list.len() != n
+        })
+    } else if let Some(ws) = weapon_set
+        && ws != session.active_weapon_set()
+    {
         session.state.weapon_swap.as_mut().is_some_and(|swap| {
-            let alt_set = if swap.active == 1 { 2 } else { 1 };
+            let (alt_set, _) = crate::session::other_weapon_sets(swap.active);
             let list = if ws == alt_set {
                 &mut swap.alternate_items
             } else {
                 swap.third_items.get_or_insert_with(Vec::new)
             };
             let n = list.len();
-            list.retain(|i| i.slot != slot_id);
+            list.retain(|i| !i.slot.eq_ignore_ascii_case(&slot_id));
             list.len() != n
         })
     } else {
         let n = session.state.items.len();
-        session.state.items.retain(|i| i.slot != slot_id);
+        session
+            .state
+            .items
+            .retain(|i| !i.slot.eq_ignore_ascii_case(&slot_id));
         session.state.items.len() != n
     };
 
@@ -434,16 +464,21 @@ fn canonical_utility_slot(raw: &str) -> Result<String, CliFailure> {
 
 fn resolve_flask_index(flasks: &[UtilitySlotInput], target: &str) -> Result<usize, CliFailure> {
     let trimmed = target.trim();
+    if let Ok(idx) = trimmed.parse::<usize>() {
+        if idx >= 1 && idx <= flasks.len() {
+            return Ok(idx - 1);
+        }
+        return Err(CliFailure::bad_request(format!(
+            "flask/charm index {idx} out of range (build has {} equipped)",
+            flasks.len()
+        )));
+    }
     if let Ok(slot_name) = canonical_utility_slot(trimmed)
-        && let Some(pos) = flasks.iter().position(|f| f.slot == slot_name)
+        && let Some(pos) = flasks
+            .iter()
+            .position(|f| f.slot.eq_ignore_ascii_case(&slot_name))
     {
         return Ok(pos);
-    }
-    if let Ok(idx) = trimmed.parse::<usize>()
-        && idx >= 1
-        && idx <= flasks.len()
-    {
-        return Ok(idx - 1);
     }
     Err(CliFailure::bad_request(format!(
         "flask/charm {target:?} not found in build"
@@ -519,10 +554,20 @@ pub fn item_flask(
         } => {
             let slot_name = canonical_utility_slot(slot)?;
             let raw = read_text_or_file(file_or_dash.as_deref(), text.as_deref())?;
-            let item_text = extract_item_text(&raw)?;
+            let extracted = extract_item_text(&raw)?;
+            let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+            let item_text = crate::runtime::normalize_or_validate_item_text(
+                &extracted,
+                &rt,
+                Some(slot_name.as_str()),
+            )?;
             let mut doc = BuildDoc::open_editable(&opts.build_source)?;
             let flasks = &mut doc.session_mut()?.state.flasks;
-            if let Some(existing) = flasks.iter_mut().find(|f| f.slot == slot_name) {
+            if let Some(existing) = flasks
+                .iter_mut()
+                .find(|f| f.slot.eq_ignore_ascii_case(&slot_name))
+            {
+                existing.slot = slot_name.clone();
                 existing.text = item_text;
                 existing.active = !inactive;
             } else {
@@ -585,23 +630,30 @@ pub fn item_parse(
     }
     if format.is_csv() {
         let mut csv = CsvBuilder::new(&["section", "line", "status"]);
-        if let Some(sections) = val.get("sections").and_then(Value::as_array) {
-            for sec in sections {
-                let sec_name = sec.get("section").and_then(Value::as_str).unwrap_or("");
-                if let Some(lines) = sec.get("lines").and_then(Value::as_array) {
-                    for line in lines {
-                        let txt = line.get("text").and_then(Value::as_str).unwrap_or("");
-                        let status = line.get("status").and_then(Value::as_str).unwrap_or("");
-                        csv.row([sec_name, txt, status]);
-                    }
+        if let Some(mods) = val.get("modifiers").and_then(Value::as_array) {
+            for m in mods {
+                let section = m.get("section").and_then(Value::as_str).unwrap_or("");
+                let name = m.get("name").and_then(Value::as_str).unwrap_or("");
+                let mod_type = m.get("mod_type").and_then(Value::as_str).unwrap_or("");
+                let desc = match m.get("value").and_then(Value::as_f64) {
+                    Some(v) => format!("{name} ({mod_type} {})", fmt_num(v)),
+                    None => format!("{name} ({mod_type})"),
+                };
+                csv.row([section, desc.as_str(), "parsed"]);
+            }
+        }
+        if let Some(unsup) = val.get("unsupported").and_then(Value::as_array) {
+            for line in unsup {
+                if let Some(txt) = line.as_str() {
+                    csv.row(["unsupported", txt, "unsupported"]);
                 }
             }
         }
         return Ok(csv.finish());
     }
-    let name = val.get("name").and_then(Value::as_str).unwrap_or("");
-    let base = val.get("base_type").and_then(Value::as_str).unwrap_or("");
+    let base = val.get("base").and_then(Value::as_str).unwrap_or("");
     let rarity = val.get("rarity").and_then(Value::as_str).unwrap_or("");
+    let quality = val.get("quality").and_then(Value::as_u64).unwrap_or(0);
     let mod_count = val
         .get("modifiers")
         .and_then(Value::as_array)
@@ -612,8 +664,8 @@ pub fn item_parse(
         .map_or(0, Vec::len);
     Ok(render_kv_text(vec![
         ("rarity", rarity.to_string()),
-        ("name", name.to_string()),
         ("base", base.to_string()),
+        ("quality", quality.to_string()),
         ("modifiers", mod_count.to_string()),
         ("unsupported", unsupported.to_string()),
     ]))
@@ -628,36 +680,38 @@ pub fn item_classify(
 ) -> Result<String, CliFailure> {
     let raw = read_text_or_file(file_or_dash, text)?;
     let item_text = extract_item_text(&raw)?;
-    let rt = RuntimeData::load(resolve_opts, lang).ok();
+    let rt = RuntimeData::load(resolve_opts, lang)?;
 
-    let normalized = rt.as_ref().map(|r| {
-        let mut session = r.locale_session.borrow_mut();
+    let normalized = {
+        let mut session = rt.locale_session.borrow_mut();
         session.normalize_input(&item_text)
-    });
-    let text_in = normalized
-        .as_ref()
-        .map_or(item_text.as_str(), |n| n.text.as_str());
-    let spans = normalized.as_ref().map(|n| n.line_spans.as_slice());
+    };
+    let text_in = normalized.text.as_str();
+    let spans = Some(normalized.line_spans.as_slice());
 
-    let catalyst_data: Option<Rc<CatalystDisplayData>> = rt.as_ref().and_then(|r| {
+    let tier_index: Option<catalog::TierIndex> = (|| {
+        let mods = rt.game.mods().ok()?;
+        let descriptions = rt.game.stat_descriptions().ok().flatten()?;
+        let idx = catalog::TierIndex::build(&mods, &descriptions);
+        (!idx.is_empty()).then_some(idx)
+    })();
+
+    let catalyst_data: Option<Rc<CatalystDisplayData>> = (|| {
         Some(Rc::new((
-            r.game.catalysts().ok().flatten()?,
-            r.game.mod_scalability().ok().flatten()?,
+            rt.game.catalysts().ok().flatten()?,
+            rt.game.mod_scalability().ok().flatten()?,
         )))
-    });
+    })();
     let classified_json = catalog::classify_item_lines_json(
         text_in,
         spans,
-        no_deref,
+        || tier_index.as_ref(),
         |base_name| {
-            let def = rt.as_ref()?.data.base_items.get(base_name)?;
+            let def = rt.data.base_items.get(base_name)?;
             Some((def.tags.clone(), def.mod_domain))
         },
         |base_name| -> Result<BTreeMap<String, BTreeSet<String>>, String> {
-            let Some(r) = rt.as_ref() else {
-                return Ok(BTreeMap::new());
-            };
-            let pools = r
+            let pools = rt
                 .game
                 .special_affix_pools()
                 .map_err(|e| format!("load special affix pools: {e}"))?;
@@ -996,14 +1050,9 @@ pub fn item_reforge_runes(
         .to_string();
 
     let session = doc.session_mut()?;
-    let target = session
-        .state
-        .items
-        .iter_mut()
-        .chain(&mut session.state.limbs)
-        .chain(session.state.squire_items.iter_mut().flatten())
-        .find(|i| i.slot == slot_id)
-        .expect("slot verified above");
+    let target = find_slot_item_mut(session, &slot_id).ok_or_else(|| {
+        CliFailure::bad_request(format!("no item equipped in slot {slot_id}")).with_slot(&slot_id)
+    })?;
     target.text = rewritten;
 
     finish_mutation(
@@ -1105,22 +1154,46 @@ pub fn item_unique_draft(
     let cat_raw = item_ops::unique_catalog_json(&rt.data, &rt.game)?;
     let entries: Vec<Value> = serde_json::from_str(&cat_raw)?;
 
-    let id = if let Ok(num) = opts.name_or_id.trim().parse::<usize>() {
+    let trimmed = opts.name_or_id.trim();
+    if trimmed.is_empty() {
+        return Err(CliFailure::bad_request(
+            "unique item name or id must not be empty",
+        ));
+    }
+    let id = if let Ok(num) = trimmed.parse::<usize>() {
         num
     } else {
-        let needle = opts.name_or_id.trim().to_ascii_lowercase();
+        let needle = trimmed.to_ascii_lowercase();
         let exact = entries.iter().find(|e| {
             e.get("name")
                 .and_then(Value::as_str)
                 .is_some_and(|n| n.to_ascii_lowercase() == needle)
         });
-        let found = exact.or_else(|| {
-            entries.iter().find(|e| {
-                e.get("name")
-                    .and_then(Value::as_str)
-                    .is_some_and(|n| n.to_ascii_lowercase().contains(&needle))
-            })
-        });
+        let found = if let Some(hit) = exact {
+            Some(hit)
+        } else {
+            let partials: Vec<&Value> = entries
+                .iter()
+                .filter(|e| {
+                    e.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| n.to_ascii_lowercase().contains(&needle))
+                })
+                .collect();
+            if partials.len() > 1 {
+                let preview: Vec<&str> = partials
+                    .iter()
+                    .take(6)
+                    .filter_map(|e| e.get("name").and_then(Value::as_str))
+                    .collect();
+                return Err(CliFailure::bad_request(format!(
+                    "ambiguous unique item {:?}; matches: {}",
+                    opts.name_or_id,
+                    preview.join(", ")
+                )));
+            }
+            partials.into_iter().next()
+        };
         found
             .and_then(|e| e.get("id"))
             .and_then(Value::as_u64)
@@ -1460,7 +1533,22 @@ fn parse_line_edits(
     if let Some(raw_json) = edits_json {
         let val: Value = serde_json::from_str(raw_json.trim())
             .map_err(|e| CliFailure::bad_request(format!("invalid --edits-json: {e}")))?;
-        if let Some(map) = val.get("edits").and_then(Value::as_object) {
+        let obj = val.as_object().ok_or_else(|| {
+            CliFailure::bad_request(
+                "--edits-json must be a JSON object with `edits` and/or `added`",
+            )
+        })?;
+        for key in obj.keys() {
+            if !matches!(key.as_str(), "edits" | "added") {
+                return Err(CliFailure::bad_request(format!(
+                    "unknown key {key:?} in --edits-json; expected `edits` and/or `added`"
+                )));
+            }
+        }
+        if let Some(edits_val) = obj.get("edits") {
+            let map = edits_val.as_object().ok_or_else(|| {
+                CliFailure::bad_request("`edits` in --edits-json must be a JSON object")
+            })?;
             for (k, v) in map {
                 let idx: usize = k.parse().map_err(|_| {
                     CliFailure::bad_request(format!("invalid line index in --edits-json: {k:?}"))
@@ -1480,7 +1568,10 @@ fn parse_line_edits(
                 }
             }
         }
-        if let Some(arr) = val.get("added").and_then(Value::as_array) {
+        if let Some(added_val) = obj.get("added") {
+            let arr = added_val.as_array().ok_or_else(|| {
+                CliFailure::bad_request("`added` in --edits-json must be a JSON array")
+            })?;
             for item in arr {
                 let line = item.as_str().ok_or_else(|| {
                     CliFailure::bad_request("`added` entries in --edits-json must be strings")
@@ -1560,6 +1651,14 @@ pub fn item_edit_lines(
             })?
             .text
             .clone();
+        let line_count = current_text.split('\n').count();
+        for &idx in edits.keys() {
+            if idx >= line_count {
+                return Err(CliFailure::bad_request(format!(
+                    "line index {idx} out of range (item has {line_count} lines)"
+                )));
+            }
+        }
         let resp = run_plan(
             &rt,
             &PlanRequest::EditItemLines {
@@ -1576,15 +1675,10 @@ pub fn item_edit_lines(
             return Err(CliFailure::internal("unexpected plan response kind"));
         };
         let session = doc.session_mut()?;
-        let target = session
-            .state
-            .items
-            .iter_mut()
-            .chain(&mut session.state.limbs)
-            .chain(session.state.squire_items.iter_mut().flatten())
-            .chain(session.state.equipment_jewels.iter_mut().flatten())
-            .find(|i| i.slot.eq_ignore_ascii_case(slot_id))
-            .expect("slot verified above");
+        let target = find_slot_item_mut(session, slot_id).ok_or_else(|| {
+            CliFailure::bad_request(format!("no item equipped in slot {slot_id}"))
+                .with_slot(slot_id)
+        })?;
         target.text = next_text;
 
         return finish_mutation(
@@ -1604,6 +1698,14 @@ pub fn item_edit_lines(
         opts.build_source.as_deref(),
         &rt,
     )?;
+    let line_count = item_text.split('\n').count();
+    for &idx in edits.keys() {
+        if idx >= line_count {
+            return Err(CliFailure::bad_request(format!(
+                "line index {idx} out of range (item has {line_count} lines)"
+            )));
+        }
+    }
     let resp = run_plan(
         &rt,
         &PlanRequest::EditItemLines {

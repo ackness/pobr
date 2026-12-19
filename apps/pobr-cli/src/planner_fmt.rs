@@ -35,6 +35,37 @@ pub(crate) fn session_to_typed_calc_request(
         .map_err(|e| CliFailure::bad_request(format!("build calc request: {e}")))
 }
 
+fn validate_display_stat_id(id: &str) -> Result<(), CliFailure> {
+    let valid = id == pobr_build::api::request::MAIN_MINION_DPS
+        || pobr_build::display_catalog_ref()
+            .iter()
+            .any(|d| d.id.as_str() == id);
+    if valid {
+        Ok(())
+    } else {
+        Err(CliFailure::bad_request(format!(
+            "unknown display stat ID {id:?} in --objective; run `pobr catalog display-stats` to see valid IDs"
+        )))
+    }
+}
+
+fn validate_objective(obj: &Objective) -> Result<(), CliFailure> {
+    validate_display_stat_id(&obj.stat)?;
+    if let Some(per) = &obj.per {
+        validate_display_stat_id(per)?;
+    }
+    if let Some(sec) = &obj.secondary_stat {
+        validate_display_stat_id(sec)?;
+    }
+    for c in &obj.constraints {
+        validate_display_stat_id(&c.stat)?;
+    }
+    for s in &obj.soft_minimums {
+        validate_display_stat_id(&s.stat)?;
+    }
+    Ok(())
+}
+
 /// Parses `--objective`:
 /// - `None` -> default (`TotalDPS`)
 /// - JSON object `{...}` -> full [`Objective`] with custom `per`/`secondary_stat`/`constraints`/`soft_minimums`
@@ -45,17 +76,21 @@ pub(crate) fn parse_objective(raw: Option<&str>) -> Result<Objective, CliFailure
         return Ok(Objective::default());
     };
     if text.starts_with('{') {
-        return serde_json::from_str::<Objective>(text)
-            .map_err(|e| CliFailure::bad_request(format!("invalid --objective JSON: {e}")));
+        let obj = serde_json::from_str::<Objective>(text)
+            .map_err(|e| CliFailure::bad_request(format!("invalid --objective JSON: {e}")))?;
+        validate_objective(&obj)?;
+        return Ok(obj);
     }
     let normalized = text.replace(['-', '_'], "");
     if let Some(preset) = objective_preset(&normalized).or_else(|| objective_preset(text)) {
         return Ok(preset);
     }
-    Ok(Objective {
+    let obj = Objective {
         stat: text.to_string(),
         ..Default::default()
-    })
+    };
+    validate_objective(&obj)?;
+    Ok(obj)
 }
 
 /// Percentage delta `(after - before) / before * 100`, returning `0.0` when `before` is zero/non-finite.
@@ -97,13 +132,11 @@ pub(crate) fn format_node_list(ids: &[u32], rt: &RuntimeData) -> String {
         .join("; ")
 }
 
-/// Normalizes planner/trade slot names including `Jewel@<node>`, `Flask 1..2`,
-/// `Charm 1..6`, `gems`, and all standard/limb/squire equipment slot IDs.
+/// Normalizes equipment/utility/jewel planner/trade slot names (`Jewel@<node>`, `Flask 1..2`,
+/// `Charm 1..6`, and all standard/limb/squire equipment slot IDs). Rejects `"gems"`; use
+/// [`canonical_priority_slot`] for `pobr optimize priority`.
 pub(crate) fn canonical_planner_slot(raw: &str) -> Result<String, CliFailure> {
     let trimmed = raw.trim();
-    if trimmed.eq_ignore_ascii_case("gems") {
-        return Ok("gems".to_string());
-    }
     if let Some(rest) = trimmed
         .strip_prefix("Jewel@")
         .or_else(|| trimmed.strip_prefix("jewel@"))
@@ -126,6 +159,14 @@ pub(crate) fn canonical_planner_slot(raw: &str) -> Result<String, CliFailure> {
         _ => {}
     }
     canonical_slot_id(trimmed)
+}
+
+/// Normalizes slot selectors for `pobr optimize priority`, which additionally accepts `"gems"`.
+pub(crate) fn canonical_priority_slot(raw: &str) -> Result<String, CliFailure> {
+    if raw.trim().eq_ignore_ascii_case("gems") {
+        return Ok("gems".to_string());
+    }
+    canonical_planner_slot(raw)
 }
 
 /// Derives all candidate equipment/utility/jewel/limb slots for `pobr item fit`
@@ -209,15 +250,26 @@ pub(crate) fn default_priority_slots(session: &SavedSession) -> Vec<String> {
     slots
 }
 
-/// Formats a human-readable gem display name via `skill_gems` -> `base_items`
-/// (and localized catalog when `--lang` is set), falling back to
-/// `granted_effects.displayed_name`, then `skill_id`.
-pub(crate) fn gem_display_name(skill_id: &str, rt: &RuntimeData) -> String {
-    rt.gem_display_name(skill_id)
+fn is_item_class_header(trimmed: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "Item Class:",
+        "物品类别:",
+        "物品类别：",
+        "物品類別:",
+        "物品類別：",
+        "物品種類:",
+        "物品種類：",
+    ];
+    PREFIXES.iter().any(|p| trimmed.starts_with(p))
+}
+
+fn is_item_rarity_header(trimmed: &str) -> bool {
+    const PREFIXES: &[&str] = &["Rarity:", "稀有度:", "稀有度："];
+    PREFIXES.iter().any(|p| trimmed.starts_with(p))
 }
 
 /// Splits raw text containing one or more PoB items separated by `===` lines
-/// or consecutive pasted `Item Class:` / `Rarity:` headers.
+/// or consecutive pasted `Item Class:` / `Rarity:` (EN or ZH) headers.
 pub(crate) fn split_raw_items(raw: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut current: Vec<&str> = Vec::new();
@@ -236,15 +288,33 @@ pub(crate) fn split_raw_items(raw: &str) -> Vec<String> {
             flush(&mut items, &mut current, &mut seen_rarity);
             continue;
         }
-        let is_header = trimmed.starts_with("Item Class:") || trimmed.starts_with("Rarity:");
+        let is_header = is_item_class_header(trimmed) || is_item_rarity_header(trimmed);
         if is_header && seen_rarity {
             flush(&mut items, &mut current, &mut seen_rarity);
         }
-        if trimmed.starts_with("Rarity:") {
+        if is_item_rarity_header(trimmed) {
             seen_rarity = true;
         }
         current.push(line);
     }
     flush(&mut items, &mut current, &mut seen_rarity);
     items
+}
+
+/// Classifies an [`Objective`] as pure-DPS, pure-EHP, or other (used to avoid mislabeling
+/// non-DPS/non-EHP `gain_percent` values in `dps_pct`/`ehp_pct` CSV columns).
+pub(crate) fn single_affix_gain_columns(
+    objective: &Objective,
+    gain_percent: f64,
+) -> (String, String) {
+    if objective.secondary_stat.is_some() || objective.per.is_some() {
+        return (String::new(), String::new());
+    }
+    match objective.stat.as_str() {
+        "TotalDPS" | "CombinedDPS" | "MainMinionDPS" | "FullDPS" => {
+            (crate::runtime::fmt_num(gain_percent), String::new())
+        }
+        "TotalEHP" => (String::new(), crate::runtime::fmt_num(gain_percent)),
+        _ => (String::new(), String::new()),
+    }
 }

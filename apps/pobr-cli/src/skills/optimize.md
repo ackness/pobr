@@ -5,7 +5,8 @@ for rapid scanning, and accept `--json` / `--compact` for full structured result
 or `--text` for aligned summaries.
 
 Objective flag (`--objective <OBJ>`): preset (`dps`, `balanced`, `dpsPerMana`,
-`life`, `ehp`), any display stat ID (e.g. `Life`, `TotalEHP`), or a JSON
+`life`, `ehp`), any display stat ID (e.g. `CombinedDPS` for pure DoT builds,
+`MainMinionDPS` for pure minion builds, `Life`, `TotalEHP`), or a JSON
 `Objective` object.
 
 ## Support gems (`pobr optimize supports`)
@@ -27,7 +28,7 @@ pobr optimize jewel-passives -b hero.pobr.json --file jewels.json --points 2 --l
 ```
 
 - `passives` CSV: `rank,action,add_nodes,remove_nodes,points,dps_pct,life_pct,ehp_pct,feasible`
-- `jewel-passives` CSV: `rank,socket,jewel,add_nodes,points,dps_pct,ehp_pct,feasible`
+- `jewel-passives` CSV: `rank,socket,jewel,add_nodes,remove_nodes,points,dps_pct,ehp_pct,feasible`
 - Candidate jewels accept JSON array (`[{id,label,jewel:{socket_node,text}}]`) or raw item text (with `--socket <NODE_ID>`).
 
 ## Equipment & gem upgrades (`equipment`, `gems`)

@@ -443,18 +443,68 @@ pub fn catalog_classes(q: &CatalogQuery, format: OutputFormat) -> Result<String,
     let rt = RuntimeData::load(&q.resolve_opts, q.lang.as_deref())?;
     let meta_raw = web_data::passive_tree_meta_json(&rt.game)?;
     let names_raw = web_data::class_names_json(&rt.game, &mut rt.web_cache.borrow_mut())?;
-    let meta: Value = serde_json::from_str(&meta_raw)?;
+    let mut meta: Value = serde_json::from_str(&meta_raw)?;
     let names: Value = serde_json::from_str(&names_raw)?;
 
+    let cls_zh = names.get("classes").and_then(Value::as_object);
+    let asc_zh = names.get("ascendancies").and_then(Value::as_object);
+
     if format.is_json() {
+        if (q.search.is_some() || q.limit > 0)
+            && let Some(classes) = meta.get_mut("classes").and_then(Value::as_array_mut)
+        {
+            let mut filtered_classes = Vec::new();
+            for mut c in std::mem::take(classes) {
+                let cname = c
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let cid = c
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&cname)
+                    .to_string();
+                let zh = cls_zh
+                    .and_then(|m| m.get(&cname))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let class_match = matches_search(q.search.as_deref(), &["class", &cid, &cname, zh]);
+                let mut matching_ascs = Vec::new();
+                if let Some(ascs) = c.get("ascendancies").and_then(Value::as_array) {
+                    for a in ascs {
+                        let aname = a.get("name").and_then(Value::as_str).unwrap_or("");
+                        let aid = a.get("id").and_then(Value::as_str).unwrap_or(aname);
+                        let azh = asc_zh
+                            .and_then(|m| m.get(aname))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if class_match
+                            || matches_search(
+                                q.search.as_deref(),
+                                &["ascendancy", aid, aname, &cname, azh],
+                            )
+                        {
+                            matching_ascs.push(a.clone());
+                        }
+                    }
+                }
+                if class_match || !matching_ascs.is_empty() {
+                    if q.search.is_some()
+                        && let Some(obj) = c.as_object_mut()
+                    {
+                        obj.insert("ascendancies".to_string(), Value::Array(matching_ascs));
+                    }
+                    filtered_classes.push(c);
+                }
+            }
+            *classes = apply_limit(filtered_classes, q.limit);
+        }
         return format.format_json(&json!({
             "meta": meta,
             "names": names,
         }));
     }
-
-    let cls_zh = names.get("classes").and_then(Value::as_object);
-    let asc_zh = names.get("ascendancies").and_then(Value::as_object);
     let mut rows: Vec<Vec<String>> = Vec::new();
 
     if let Some(classes) = meta.get("classes").and_then(Value::as_array) {
@@ -511,10 +561,7 @@ pub fn catalog_classes(q: &CatalogQuery, format: OutputFormat) -> Result<String,
 pub fn catalog_enemies(q: &CatalogQuery, format: OutputFormat) -> Result<String, CliFailure> {
     let game = RuntimeData::load_game_only(&q.resolve_opts)?;
     let raw = web_data::enemy_presets_json(&game)?;
-    let val: Value = serde_json::from_str(&raw)?;
-    if format.is_json() {
-        return format.format_json(&val);
-    }
+    let mut val: Value = serde_json::from_str(&raw)?;
     let tiers = val
         .get("tiers")
         .and_then(Value::as_array)
@@ -531,6 +578,12 @@ pub fn catalog_enemies(q: &CatalogQuery, format: OutputFormat) -> Result<String,
             .collect(),
         q.limit,
     );
+    if format.is_json() {
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("tiers".to_string(), Value::Array(filtered));
+        }
+        return format.format_json(&val);
+    }
     render_rows(
         format,
         &[
@@ -568,28 +621,42 @@ pub fn catalog_gem_descriptions(
 ) -> Result<String, CliFailure> {
     let rt = RuntimeData::load(&q.resolve_opts, q.lang.as_deref())?;
     let raw = web_data::gem_descriptions_json(&rt.game, &rt.data, &mut rt.web_cache.borrow_mut())?;
-    let val: Value = serde_json::from_str(&raw)?;
-    if format.is_json() {
-        return format.format_json(&val);
-    }
+    let mut val: Value = serde_json::from_str(&raw)?;
     let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut filtered_scopes = serde_json::Map::new();
+    let mut emitted = 0usize;
     if let Some(scopes) = val.get("scopes").and_then(Value::as_object) {
         for (scope_name, entries) in scopes {
+            let mut scope_out = serde_json::Map::new();
             if let Some(map) = entries.as_object() {
                 for (id, desc_val) in map {
                     let desc = desc_val.as_str().unwrap_or("");
-                    if matches_search(q.search.as_deref(), &[id, scope_name, desc]) {
+                    if matches_search(q.search.as_deref(), &[id, scope_name, desc])
+                        && (q.limit == 0 || emitted < q.limit)
+                    {
                         rows.push(vec![
                             id.clone(),
                             scope_name.clone(),
                             desc.replace('\n', " "),
                         ]);
+                        scope_out.insert(id.clone(), desc_val.clone());
+                        emitted += 1;
                     }
                 }
             }
+            if !scope_out.is_empty() || (q.search.is_none() && q.limit == 0) {
+                filtered_scopes.insert(scope_name.clone(), Value::Object(scope_out));
+            }
         }
     }
-    rows = apply_limit(rows, q.limit);
+    if format.is_json() {
+        if (q.search.is_some() || q.limit > 0)
+            && let Some(obj) = val.as_object_mut()
+        {
+            obj.insert("scopes".to_string(), Value::Object(filtered_scopes));
+        }
+        return format.format_json(&val);
+    }
     render_rows(format, &["skill_id", "scope", "description"], rows)
 }
 

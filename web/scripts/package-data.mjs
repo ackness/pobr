@@ -1,42 +1,18 @@
 #!/usr/bin/env node
 // Package an all-locales, verified game-data archive (`pobr-data-<tag>.tar.gz`)
 // matching the standalone layout expected by `crates/pobr-gamedata/src/resolve.rs`.
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
-import { compilerInputsSha256 } from './package-wasm.mjs';
+import { computeDataRuntimeIdentity, readInput, safeRelative, verifyPreparedV3Receipt } from './package-wasm.mjs';
 import { snapshotFiles } from './sync-data.mjs';
 import { sha256 } from './wasm-build-inputs.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const asciiCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-function safeRelative(path) {
-  if (
-    typeof path !== 'string'
-    || !path
-    || /[\\:]/.test(path)
-    || path.split('/').some(part => !part || part === '.' || part === '..')
-  ) {
-    throw new Error(`Unsafe package path: ${path}`);
-  }
-  return path;
-}
-
-function readInput(root, relative) {
-  safeRelative(relative);
-  let current = root;
-  for (const part of relative.split('/')) {
-    current = join(current, part);
-    if (lstatSync(current).isSymbolicLink()) {
-      throw new Error(`Symlink in package input: ${relative}`);
-    }
-  }
-  return readFileSync(current);
-}
 
 function readWorkspaceVersion(root) {
   const cargoPath = join(root, 'Cargo.toml');
@@ -46,47 +22,18 @@ function readWorkspaceVersion(root) {
   return match?.[1] ?? null;
 }
 
-function verifyPreparedV3Receipt(root, patch, manifestBytes, manifestSha256, runtimeIdentity) {
-  const lockPath = join(root, 'pipeline/data.lock.json');
-  if (!existsSync(lockPath)) return;
-  const lockRaw = readInput(root, 'pipeline/data.lock.json');
-  const lock = JSON.parse(lockRaw.toString('utf8'));
-  if (lock.schema !== 'pobr-data-lock/v3') return;
-  if (lock.target?.game_patch !== patch) {
-    throw new Error(`Stale game data: active v3 lock targets ${lock.target?.game_patch}, not ${patch}`);
-  }
-  const receiptRel = `data/${patch}/generated/prepared-receipt.json`;
-  if (!existsSync(join(root, receiptRel))) {
-    throw new Error('Missing v3 prepared data receipt: run mise run data:prepare');
-  }
-  const receipt = JSON.parse(readInput(root, receiptRel).toString('utf8'));
-  if (receipt.schema !== 'pobr-prepared-data/v1' || receipt.data_version !== patch) {
-    throw new Error('Invalid v3 prepared data receipt: run mise run data:prepare');
-  }
-  if (receipt.lock_sha256 !== sha256(lockRaw)) {
-    throw new Error('Prepared data is stale relative to pipeline/data.lock.json: run mise run data:prepare');
-  }
-  if (receipt.compiler_inputs_sha256 !== compilerInputsSha256(root)) {
-    throw new Error('Prepared data is stale relative to rules/ or pobr-pack: run mise run data:prepare');
-  }
-  if (receipt.snapshot_manifest?.bytes !== manifestBytes || receipt.snapshot_manifest?.sha256 !== manifestSha256) {
-    throw new Error('Prepared data manifest differs from its prepared receipt: run mise run data:prepare');
-  }
-  if (receipt.runtime_identity !== runtimeIdentity) {
-    throw new Error('Prepared data differs from its prepared receipt (local edits or patches?): run mise run data:prepare');
-  }
-}
-
 function splitUstarName(entryPath) {
   const bytes = Buffer.from(entryPath, 'utf8');
   if (bytes.length <= 100) return { prefix: '', name: entryPath };
-  const slash = entryPath.lastIndexOf('/');
-  if (slash > 0) {
+  const searchEnd = entryPath.endsWith('/') ? entryPath.length - 1 : entryPath.length;
+  let slash = entryPath.lastIndexOf('/', searchEnd - 1);
+  while (slash > 0) {
     const prefix = entryPath.slice(0, slash);
     const name = entryPath.slice(slash + 1);
-    if (Buffer.byteLength(prefix, 'utf8') <= 155 && Buffer.byteLength(name, 'utf8') <= 100) {
+    if (name.length > 0 && Buffer.byteLength(prefix, 'utf8') <= 155 && Buffer.byteLength(name, 'utf8') <= 100) {
       return { prefix, name };
     }
+    slash = entryPath.lastIndexOf('/', slash - 1);
   }
   throw new Error(`Tar entry path exceeds POSIX ustar limit: ${entryPath}`);
 }
@@ -189,15 +136,13 @@ export function packageData({
   packaged.set('CURRENT', currentBytes);
 
   const snapshotFileBytes = new Map();
-  const snapshotFileDigests = new Map();
+  const snapshotFileDigests = {};
   for (const rel of [...snapshot.copies.keys()].sort(asciiCompare)) {
     safeRelative(rel);
-    const bytes = rel.startsWith('overlay-common/')
-      ? readInput(dataRoot, rel)
-      : readInput(join(dataRoot, patch), rel);
-    snapshotFileBytes.set(rel, bytes);
-    snapshotFileDigests.set(rel, sha256(bytes));
     const archivePath = rel.startsWith('overlay-common/') ? rel : `${patch}/${rel}`;
+    const bytes = readInput(dataRoot, archivePath);
+    snapshotFileBytes.set(rel, bytes);
+    snapshotFileDigests[rel] = sha256(bytes);
     packaged.set(archivePath, bytes);
   }
 
@@ -205,30 +150,7 @@ export function packageData({
   if (!snapshotManifestBytes) throw new Error(`Missing data/${patch}/manifest.json`);
   const snapshotManifest = JSON.parse(snapshotManifestBytes.toString('utf8'));
   const snapshotManifestSha256 = sha256(snapshotManifestBytes);
-
-  // Match Rust `GameData::identity()` / `package-wasm.mjs` `dataRuntimeIdentity`.
-  const isSchema3 = snapshotManifest.schema_version >= 3
-    && snapshotManifest.files && typeof snapshotManifest.files === 'object';
-  const baseFiles = isSchema3
-    ? new Set(Object.keys(snapshotManifest.files))
-    : new Set([...snapshotFileDigests.keys()].filter(file =>
-      file !== 'manifest.json' && !file.startsWith('patch/') && !file.startsWith('overlay-common/'),
-    ));
-  const runtimeHashes = Object.fromEntries(
-    [...snapshotFileDigests.keys()]
-      .filter(file => {
-        if (file === 'manifest.json') return false;
-        if (file.startsWith('overlay-common/')) return true;
-        if (file.startsWith('patch/')) return baseFiles.has(file.slice('patch/'.length));
-        return baseFiles.has(file);
-      })
-      .sort(asciiCompare)
-      .map(file => [file, snapshotFileDigests.get(file)]),
-  );
-  const dataSha256 = sha256(Buffer.from(
-    JSON.stringify(['pobr-data-pack-v1', snapshotManifest.schema_version ?? null, patch, runtimeHashes]),
-    'utf8',
-  ));
+  const dataSha256 = computeDataRuntimeIdentity(patch, snapshotManifest, snapshotFileDigests);
 
   if (resolve(dataRoot) === resolve(join(root, 'data'))) {
     verifyPreparedV3Receipt(root, patch, snapshotManifestBytes.length, snapshotManifestSha256, dataSha256);

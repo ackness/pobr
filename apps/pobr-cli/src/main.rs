@@ -11,8 +11,8 @@ use std::process::ExitCode;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use pobr_calc::calc::MinimalInput;
 use pobr_cli::build_cmd::{
-    BuildExportOpts, BuildImportOpts, BuildNewOpts, BuildNotesOpts, ExportFormat, WorkspaceOp,
-    WorkspaceOpts,
+    BuildExportOpts, BuildImportOpts, BuildNewOpts, BuildNotesOpts, BuildStatusOpts,
+    BuildTargetSource, ExportFormat, WorkspaceOp, WorkspaceOpts,
 };
 use pobr_cli::build_edit_cmd::{
     BuildPatchOpts, LoadoutOp, LoadoutOpts, SetCharacterOpts, build_loadout, build_patch,
@@ -96,7 +96,7 @@ struct Cli {
     offline: bool,
 
     /// Build target (`.pobr.json`, workspace file, share code, or `-` for stdin).
-    /// Falls back to the `POBR_BUILD` environment variable.
+    /// Overrides `POBR_BUILD` and the pinned default (`pobr build use`) for this command only.
     #[arg(short = 'b', long, global = true, value_name = "TARGET")]
     build: Option<String>,
 
@@ -258,13 +258,19 @@ enum BuildCommand {
     Export(BuildExportArgs),
     /// Show a structured summary (or `--full` raw `.pobr.json`) of a build.
     Show(BuildShowArgs),
+    /// Pin an editable build file as the default target across commands (`pobr build unuse` clears).
+    Use(BuildUseArgs),
+    /// Clear the pinned default build profile (idempotent).
+    Unuse(BuildUnuseArgs),
+    /// Show the active build target, pinned default, summary, and optional `--calc` metrics.
+    Status(BuildStatusArgs),
     /// Read or update build notes (preserves per-entity annotations).
     Notes(BuildNotesArgs),
     /// Manage multi-build / multi-stage `BuildWorkspace` JSON files.
     Workspace(WorkspaceArgs),
     /// Apply a `BuildPatchInput` JSON patch atomically to a `.pobr.json` build.
     Patch(BuildPatchArgs),
-    /// Update character level, class, ascendancy, bandit, or pantheon on a `.pobr.json` build.
+    /// Update character level, class, or ascendancy on a `.pobr.json` build.
     SetCharacter(BuildSetCharacterArgs),
     /// List, switch, copy, rename, or delete PoB2 loadouts embedded in a build.
     Loadout(BuildLoadoutArgs),
@@ -289,6 +295,9 @@ struct BuildNewArgs {
     /// Write `.pobr.json` atomically to this path instead of printing to stdout.
     #[arg(short = 'o', long = "out", value_name = "PATH")]
     out: Option<PathBuf>,
+    /// Pin the saved build file as the default target (requires `-o/--out`; skipped on `--dry-run`).
+    #[arg(long = "use")]
+    use_pinned: bool,
     /// Validate without writing to disk.
     #[arg(long)]
     dry_run: bool,
@@ -303,9 +312,42 @@ struct BuildImportArgs {
     /// Write resulting `.pobr.json` atomically to this path instead of printing to stdout.
     #[arg(short = 'o', long = "out", value_name = "PATH")]
     out: Option<PathBuf>,
+    /// Pin the saved `.pobr.json` as the default target (requires `-o/--out`; skipped on `--dry-run`).
+    #[arg(long = "use")]
+    use_pinned: bool,
+    /// Also calculate the imported build and include DPS/Life/ES/EHP/resists & diagnostics (requires `-o/--out`).
+    #[arg(long)]
+    calc: bool,
     /// Validate and decode without writing to disk.
     #[arg(long)]
     dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+struct BuildUseArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    /// Path to an editable build file (`.pobr.json`, `pobr-build`, or `BuildWorkspace`) to pin.
+    path: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct BuildUnuseArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+}
+
+#[derive(Debug, Args)]
+struct BuildStatusArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    /// Optional build target to inspect (one-shot override; does not modify the pinned default).
+    source: Option<String>,
+    /// Also run calculation and include DPS, defences, resists, and diagnostics.
+    #[arg(long)]
+    calc: bool,
+    #[command(flatten)]
+    overrides: CalcOverrideArgs,
 }
 
 #[derive(Debug, Args)]
@@ -367,9 +409,10 @@ struct BuildPatchArgs {
     #[command(flatten)]
     fmt: SubFormatArgs,
     /// Inline `BuildPatchInput` JSON string (or pass `--file` / stdin `-`).
+    #[arg(conflicts_with = "file")]
     patch: Option<String>,
     /// Read `BuildPatchInput` JSON from a file (or `-` for stdin).
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", conflicts_with = "patch")]
     file: Option<String>,
     /// Write updated `.pobr.json` to this path instead of updating in place.
     #[arg(short = 'o', long = "out", value_name = "PATH")]
@@ -394,12 +437,6 @@ struct BuildSetCharacterArgs {
     /// Ascendancy name (`none` or `""` clears ascendancy).
     #[arg(long = "ascendancy", value_name = "NAME")]
     ascendancy_name: Option<String>,
-    /// Bandit reward choice (stored in `config_inputs.bandit`; `none` clears).
-    #[arg(long)]
-    bandit: Option<String>,
-    /// Pantheon choice (stored in `config_inputs.pantheon`; `none` clears).
-    #[arg(long)]
-    pantheon: Option<String>,
     /// Write updated file to this path instead of updating in place.
     #[arg(short = 'o', long = "out", value_name = "PATH")]
     out: Option<PathBuf>,
@@ -1890,10 +1927,13 @@ enum DebugWegameBuildCommand {
         /// Write decoded `.pobr.json` atomically to this path.
         #[arg(short = 'o', long = "out", value_name = "PATH")]
         out: Option<PathBuf>,
+        /// Pin the saved `.pobr.json` as the default target (requires `-o/--out`).
+        #[arg(long = "use")]
+        use_pinned: bool,
         /// Write privacy-stripped WeGame JSON atomically to this path.
         #[arg(long, value_name = "PATH")]
         raw: Option<PathBuf>,
-        /// Also calculate the decoded build and include DPS/Life/ES/EHP & diagnostics.
+        /// Also calculate the decoded build and include DPS/Life/ES/EHP/resists & diagnostics.
         #[arg(long)]
         calc: bool,
     },
@@ -2075,7 +2115,7 @@ fn main() -> ExitCode {
     }
 
     let Some(command) = cli.command else {
-        if cli.json || cli.compact {
+        if cli.json || cli.compact || matches!(cli.format, Some(OutputFormatArg::Json)) {
             let failure =
                 CliFailure::bad_request("missing subcommand (run `pobr --help` or `pobr --skill`)");
             eprintln!("{}", failure.to_json_string());
@@ -2135,13 +2175,22 @@ fn main() -> ExitCode {
 }
 
 fn print_output(output: &str) {
+    use std::io::Write;
     if output.is_empty() {
         return;
     }
-    if output.ends_with('\n') {
-        print!("{output}");
-    } else {
-        println!("{output}");
+    let mut stdout = std::io::stdout().lock();
+    let res = stdout.write_all(output.as_bytes()).and_then(|()| {
+        if output.ends_with('\n') {
+            Ok(())
+        } else {
+            stdout.write_all(b"\n")
+        }
+    });
+    if let Err(err) = res
+        && err.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        eprintln!("write stdout: {err}");
     }
 }
 
@@ -2170,24 +2219,47 @@ impl GlobalOpts {
         )
     }
 
-    fn optional_build_target(&self, positional: Option<String>) -> Option<String> {
+    fn explicit_build_target(
+        &self,
+        positional: Option<String>,
+    ) -> Option<(String, BuildTargetSource)> {
         if let Some(pos) = positional {
-            return Some(pos);
+            return Some((pos, BuildTargetSource::Arg));
         }
         if let Some(flag) = &self.build {
-            return Some(flag.clone());
+            return Some((flag.clone(), BuildTargetSource::Flag));
         }
         std::env::var("POBR_BUILD")
             .ok()
             .filter(|v| !v.trim().is_empty())
+            .map(|v| (v, BuildTargetSource::Env))
+    }
+
+    fn optional_build_target(&self, positional: Option<String>) -> Option<String> {
+        if let Some((target, _)) = self.explicit_build_target(positional) {
+            return Some(target);
+        }
+        pobr_cli::io::read_pinned_build()
+            .filter(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned())
     }
 
     fn resolve_build_target(&self, positional: Option<String>) -> Result<String, CliFailure> {
-        self.optional_build_target(positional).ok_or_else(|| {
-            CliFailure::bad_request(
-                "missing build target; pass a path, `-b/--build <TARGET>`, `-` for stdin, or set POBR_BUILD",
-            )
-        })
+        if let Some((target, _)) = self.explicit_build_target(positional) {
+            return Ok(target);
+        }
+        if let Some(pinned) = pobr_cli::io::read_pinned_build() {
+            if pinned.is_file() {
+                return Ok(pinned.to_string_lossy().into_owned());
+            }
+            return Err(CliFailure::bad_request(format!(
+                "pinned build file no longer exists: {}; run `pobr build unuse` to clear or `pobr build use <PATH>` to switch",
+                pinned.display()
+            )));
+        }
+        Err(CliFailure::bad_request(
+            "missing build target; pass a path, `-b/--build <TARGET>`, `-` for stdin, set POBR_BUILD, or pin one with `pobr build use <PATH>`",
+        ))
     }
 
     fn load_game_data(&self) -> Result<(GameData, PathBuf), CliFailure> {
@@ -2270,6 +2342,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                         level: a.level,
                         notes: a.notes,
                         out: a.out,
+                        pin: a.use_pinned,
                         dry_run: a.dry_run,
                         resolve_opts: globals.resolve,
                     },
@@ -2292,6 +2365,8 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                     &BuildImportOpts {
                         source,
                         out: a.out,
+                        pin: a.use_pinned,
+                        calc: a.calc,
                         dry_run: a.dry_run,
                         resolve_opts: globals.resolve,
                         lang: globals.lang,
@@ -2322,6 +2397,28 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                 let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
                 let build_source = globals.resolve_build_target(a.source)?;
                 pobr_cli::build_cmd::build_show(&build_source, a.full, fmt, globals.is_tty)
+            }
+            BuildCommand::Use(a) => {
+                let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
+                pobr_cli::build_cmd::build_use(&a.path, fmt)
+            }
+            BuildCommand::Unuse(a) => {
+                let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
+                pobr_cli::build_cmd::build_unuse(fmt)
+            }
+            BuildCommand::Status(a) => {
+                let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
+                let explicit_source = globals.explicit_build_target(a.source);
+                pobr_cli::build_cmd::build_status(
+                    &BuildStatusOpts {
+                        explicit_source,
+                        calc: a.calc,
+                        overrides: a.overrides.into_overrides(false),
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                )
             }
             BuildCommand::Notes(a) => {
                 let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
@@ -2364,8 +2461,6 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                         level: a.level,
                         class_name: a.class_name,
                         ascendancy_name: a.ascendancy_name,
-                        bandit: a.bandit,
-                        pantheon: a.pantheon,
                         out: a.out,
                         dry_run: a.dry_run,
                         resolve_opts: globals.resolve,
@@ -3415,7 +3510,11 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                     only_set,
                     relevant,
                 } => {
-                    let build_source = globals.optional_build_target(source);
+                    let build_source = if relevant {
+                        Some(globals.resolve_build_target(source)?)
+                    } else {
+                        globals.optional_build_target(source)
+                    };
                     config_cmd::config_list(
                         &config_cmd::ConfigListOpts {
                             build_source,
@@ -3449,6 +3548,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                             value_type,
                             out,
                             dry_run,
+                            resolve_opts: globals.resolve,
                         },
                         fmt,
                         globals.is_tty,
@@ -3512,6 +3612,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                             op,
                             out,
                             dry_run,
+                            resolve_opts: globals.resolve,
                         },
                         fmt,
                         globals.is_tty,
@@ -4061,6 +4162,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                         DebugWegameBuildCommand::Fetch {
                             url_or_share_code,
                             out,
+                            use_pinned,
                             raw,
                             calc,
                         } => wegame::debug_wegame_build_fetch(
@@ -4069,6 +4171,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                                 out,
                                 raw_out: raw,
                                 calc,
+                                pin: use_pinned,
                                 offline: globals.offline,
                                 resolve_opts: globals.resolve,
                                 lang: globals.lang,

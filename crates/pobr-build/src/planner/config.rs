@@ -204,6 +204,10 @@ pub fn config_option_from_value(value: &Value) -> Option<ConfigOptionSpec> {
     })
 }
 
+/// The most recent PoE2 data patch whose `EXCLUDED_GAME_CONFIG_VARS` table has been audited.
+/// Unaudited newer patches leave excluded options visible until audited.
+const AUDITED_CONFIG_DATA_VERSION: &str = "1.0.0.5.3";
+
 /// Resolves the catalog default matching `web/src/lib/configDefaults.ts` and the Rust config interpreter.
 pub fn config_default_value(option: &ConfigOptionSpec) -> Option<Value> {
     if let Some(default) = &option.default
@@ -225,7 +229,8 @@ pub fn config_default_value(option: &ConfigOptionSpec) -> Option<Value> {
             .and_then(|map| map.get("index"))
             .and_then(Value::as_u64)
             .unwrap_or(1)
-            .saturating_sub(1) as usize;
+            .checked_sub(1)
+            .and_then(|i| usize::try_from(i).ok())?;
         return option
             .list_options
             .get(idx)
@@ -613,7 +618,14 @@ pub fn resolve_config_options(
     let mut energy_trigger = None;
     let mut snapshot_level = None;
 
-    if let Some(build_req) = &req.request
+    let hydrated_req = match &req.request {
+        Some(build_req) if !build_req.pob_code.trim().is_empty() => Some(
+            crate::api::planner::hydrate_request_with_config(data, build_req)?,
+        ),
+        other => other.clone(),
+    };
+
+    if let Some(build_req) = &hydrated_req
         && context.is_none()
     {
         let mut calc_req = build_req.clone();
@@ -634,15 +646,15 @@ pub fn resolve_config_options(
     let inputs = req
         .config_inputs
         .clone()
-        .or_else(|| req.request.as_ref().map(|r| r.config_inputs.clone()))
+        .or_else(|| hydrated_req.as_ref().map(|r| r.config_inputs.clone()))
         .unwrap_or_default();
     let tier_input = req
         .enemy_tier
         .as_deref()
-        .or_else(|| req.request.as_ref().and_then(|r| r.enemy_tier.as_deref()));
+        .or_else(|| hydrated_req.as_ref().and_then(|r| r.enemy_tier.as_deref()));
     let enemy_tier = resolve_enemy_tier(tier_input, &inputs);
     let character_level = req.character_level.or(snapshot_level).or_else(|| {
-        req.request
+        hydrated_req
             .as_ref()
             .and_then(|r| r.character.as_ref())
             .and_then(|c| c.level)
@@ -661,7 +673,7 @@ pub fn resolve_config_options(
     let audited_data_version = req
         .audited_data_version
         .as_deref()
-        .or(data.native_data_version.as_deref());
+        .or(Some(AUDITED_CONFIG_DATA_VERSION));
 
     let mut resolved = Vec::with_capacity(options.len());
     let mut visible_vars = Vec::new();
@@ -691,8 +703,7 @@ pub fn resolve_config_options(
         });
     }
 
-    let groups = req
-        .request
+    let groups = hydrated_req
         .as_ref()
         .and_then(|r| r.socket_groups.as_deref())
         .unwrap_or(&[]);

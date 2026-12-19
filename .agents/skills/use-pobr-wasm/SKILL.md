@@ -22,7 +22,7 @@ import { createPobrEngine, getStat, PobrApiError } from './sdk.mjs';
 const engine = await createPobrEngine();
 const build = engine.openBuild(pobCode, { breakdowns: [] });
 try {
-  build.setConfig('enemyIsBoss', 'Pinnacle');
+  build.setCalcOptions({ enemy_tier: 'pinnacle', mode_effective: true });
   build.setCustomModifiers(['+100 to maximum Life']);
   console.log({
     life: build.stat('Life'),

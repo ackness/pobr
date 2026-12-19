@@ -15,14 +15,15 @@ use super::equipment::{
     validate_replacement,
 };
 use super::objective::{
-    COLLECT_STATS, Objective, PlannerBuildSnapshot, VariantEvaluator, all_stats_finite,
-    compare_objective_stats, feasible_of,
+    Objective, PlannerBuildSnapshot, VariantEvaluator, all_stats_finite, collect_snapshot_stats,
+    compare_objective_stats, feasible_of, objective_collect_stats,
 };
 use super::passive::{
     PASSIVE_POINT_LIMIT, PassivePlan, PassivePlanMode, allocation_paths, allocation_routes,
     connected_allocation, passive_planning_context, plan_key, refundable_branches,
 };
 use super::trade::{TradeBase, TradeCatalog};
+use super::union_preserving_order;
 use crate::api::ApiError;
 use crate::api::analysis::VariantInput;
 use crate::api::request::{CalculateBuildRequest, JewelInput};
@@ -88,17 +89,6 @@ fn parse_limited_to(text: &str) -> Option<&str> {
     None
 }
 
-fn union_preserving_order(a: &[u32], b: &[u32]) -> Vec<u32> {
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::with_capacity(a.len() + b.len());
-    for &id in a.iter().chain(b) {
-        if seen.insert(id) {
-            out.push(id);
-        }
-    }
-    out
-}
-
 pub struct JewelPassivePlannerOptions<'a> {
     pub request: &'a CalculateBuildRequest,
     pub nodes: &'a [PassiveNodeDef],
@@ -155,9 +145,10 @@ pub fn plan_jewel_passive_upgrades(
         }
     }
 
+    let collect_stats = objective_collect_stats(options.objective);
     let before = services.calculate_build(options.request)?;
     result.evaluated += 1;
-    result.baseline = before.stats.clone();
+    result.baseline = collect_snapshot_stats(&before, &collect_stats);
     if !all_stats_finite(&result.baseline) {
         return Err(ApiError::from(
             "Current build calculation contains non-finite stats".to_owned(),
@@ -642,7 +633,7 @@ pub fn plan_jewel_passive_upgrades(
                     ..Default::default()
                 })
                 .collect();
-            let response = evaluator.evaluate(&seed_request, &variants, COLLECT_STATS)?;
+            let response = evaluator.evaluate(&seed_request, &variants, &collect_stats)?;
             result.evaluated += response.results.len();
             let mut rows = Vec::new();
             for row in response.results {
@@ -765,9 +756,12 @@ pub fn plan_jewel_passive_upgrades(
             let mut verify_req = options.request.clone();
             verify_req.jewels = Some(jewels.clone());
             verify_req.allocated_nodes = Some(allocated_nodes.clone());
-            verify_req.attribute_choices = Some(attribute_choices.clone());
+            if options.request.attribute_choices.is_some() {
+                verify_req.attribute_choices = Some(attribute_choices.clone());
+            }
             let final_snap = match services.calculate_build(&verify_req) {
-                Ok(snap) => {
+                Ok(mut snap) => {
+                    snap.stats = collect_snapshot_stats(&snap, &collect_stats);
                     result.evaluated += 1;
                     snap
                 }

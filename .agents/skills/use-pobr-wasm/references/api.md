@@ -9,7 +9,7 @@ and all **56 `#[wasm_bindgen]` exports** shipped in `pobr_wasm.js` + `pobr_wasm.
 | --- | --- | --- |
 | `.` / `./sdk` | `sdk.mjs` / `sdk.d.ts` | Recommended Developer SDK (`createPobrEngine`, `PobrEngine`, `PobrBuild`, `PobrApiError`, `getStat`) |
 | `./raw` / `./pobr_wasm.js` | `pobr_wasm.js` / `pobr_wasm.d.ts` | Raw `wasm-pack --target web` exports (100% backward-compatible) |
-| `./data` / `./pobr-data.json.gz` | `pobr-data.json.gz` | Matching compressed game data snapshot (`{ version, files }`) |
+| `./data` / `./pobr-data.json.gz` | `pobr-data.json.gz` | Matching compressed game data snapshot (`{ version, files, digests }`) |
 | `./types` / `./api-types.ts` | `api-types.ts` + `generated/*.ts` | Generated JSON contract TypeScript types (`import type`) |
 
 `sdk.d.ts` re-exports every type from `api-types.ts` and `generated/*.ts`.
@@ -93,7 +93,7 @@ Mutators execute incrementally via `applyBuildPatchJson` (rolling back local sta
 and transparently rebasing if another `PobrBuild` handle becomes active):
 
 - `patch(buildPatch)` — apply any atomic or `compound` `BuildPatch`
-- `setConfig(key, value)` — set or clear (`null`/`undefined`) one `<Config>` input
+- `setConfig(key, value)` — set or clear (`null`/`undefined`) one `<Config>` input (`enemyIsBoss` tiers and `null`/`undefined` sync automatically with `enemy_tier`)
 - `equipItem(slot, itemTextOrDraft, { target? })` — accepts raw text or `{ text }` draft (`active` | `alternate` | `third`)
 - `unequipItem(slot, { target? })` — remove one equipped slot
 - `setEquipment(itemsOrPatch)` — wholesale active/alternate/third slots & weapon swap (omits unchanged slot text so Rust reuses parsed items)

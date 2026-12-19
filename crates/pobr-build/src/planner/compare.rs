@@ -11,15 +11,14 @@ use serde::{Deserialize, Serialize};
 
 use super::objective::{calculate_planner_snapshot, cmp_f64_desc};
 use super::passive::implicit_class_starts;
+use crate::BuildData;
 use crate::api::ApiError;
-use crate::api::decode::build_to_json;
 use crate::api::request::{
     CalculateBuildRequest, JewelInput, SlotItemInput, SocketGroupInput, UtilitySlotInput,
     WeaponSwapInput,
 };
 use crate::breakdown::MainSkillBreakdown;
 use crate::jewel_tree::PassiveJewelState;
-use crate::{BuildData, decode_pob_code};
 
 /// Passive node ID for Manifold Master (`enable_third_weapon_set`).
 pub const THIRD_WEAPON_SET_NODE: u32 = 50042;
@@ -589,13 +588,14 @@ pub fn switch_weapons(state: &CompareBuildState, target: u8) -> CompareBuildStat
         exclusive_nodes: [Vec::new(), Vec::new()],
         third_exclusive_nodes: None,
     });
-    if swap.active == target {
+    let active = swap.active.clamp(1, 3);
+    if active == target {
         return state.clone();
     }
-    let (old_alt, old_third) = other_weapon_sets(swap.active);
+    let (old_alt, old_third) = other_weapon_sets(active);
     let mut weapons_by_set: [Vec<SlotItemInput>; 4] =
         [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    weapons_by_set[usize::from(swap.active.clamp(1, 3))] = state
+    weapons_by_set[usize::from(active)] = state
         .items
         .iter()
         .filter(|item| is_weapon_slot(&item.slot))
@@ -1046,162 +1046,21 @@ pub fn materialize_compare_state(
     req: &CalculateBuildRequest,
     data: &BuildData,
 ) -> Result<CompareBuildState, ApiError> {
-    let mut state = if !req.pob_code.trim().is_empty() {
-        let xml = decode_pob_code(&req.pob_code)
-            .map_err(|e| ApiError::decode_error(format!("decode pob_code: {e}")))?;
-        let (build, _) = crate::api::request::import_build_from_request_with_classes(
-            req,
-            &data.passive_classes,
-        )?;
-        let decoded = build_to_json(&build, &xml).map_err(ApiError::decode_error)?;
-        CompareBuildState {
-            items: decoded
-                .items
-                .equipped
-                .into_iter()
-                .map(|i| SlotItemInput {
-                    slot: i.slot,
-                    text: i.text,
-                })
-                .collect(),
-            flasks: decoded
-                .items
-                .flasks
-                .into_iter()
-                .map(|f| UtilitySlotInput {
-                    slot: f.slot,
-                    text: f.text,
-                    active: f.active,
-                })
-                .collect(),
-            limbs: decoded
-                .items
-                .limbs
-                .into_iter()
-                .map(|i| SlotItemInput {
-                    slot: i.slot,
-                    text: i.text,
-                })
-                .collect(),
-            weapon_swap: decoded.weapon_swap.map(|swap| WeaponSwapInput {
-                active: swap.active,
-                alternate_items: swap
-                    .alternate_items
-                    .into_iter()
-                    .map(|i| SlotItemInput {
-                        slot: i.slot,
-                        text: i.text,
-                    })
-                    .collect(),
-                third_items: swap.third_items.map(|items| {
-                    items
-                        .into_iter()
-                        .map(|i| SlotItemInput {
-                            slot: i.slot,
-                            text: i.text,
-                        })
-                        .collect()
-                }),
-                exclusive_nodes: swap.exclusive_nodes,
-                third_exclusive_nodes: swap.third_exclusive_nodes,
-            }),
-            socket_groups: decoded
-                .socket_groups
-                .into_iter()
-                .map(|g| SocketGroupInput {
-                    full_dps_enabled: None,
-                    include_in_full_dps: g.include_in_full_dps,
-                    group_count: g.group_count,
-                    weapon_set: g.weapon_set,
-                    weapon_set_mask: g.weapon_set_mask,
-                    slot: g.slot,
-                    enabled: g.enabled,
-                    main_active_skill: g.main_active_skill,
-                    source: g.source,
-                    gems: g
-                        .gems
-                        .into_iter()
-                        .map(|gem| crate::api::request::GemInput {
-                            enabled: gem.enabled,
-                            count: gem.count,
-                            enable_global_1: gem.enable_global_1,
-                            enable_global_2: gem.enable_global_2,
-                            skill_id: gem.skill_id,
-                            level: gem.level,
-                            quality: gem.quality,
-                            stat_set_index: gem.stat_set_index,
-                            stat_set_indexes: gem.stat_set_indexes,
-                            name_spec: gem.name_spec,
-                            corrupted: gem.corrupted,
-                            minion: gem.minion,
-                            minion_skill: gem.minion_skill,
-                        })
-                        .collect(),
-                })
-                .collect(),
-            main_socket_group: decoded.main_socket_group,
-            allocated_nodes: decoded.tree.allocated_nodes,
-            attribute_choices: decoded
-                .tree
-                .attribute_choices
-                .into_iter()
-                .map(|(k, v)| (k, v.to_owned()))
-                .collect(),
-            jewels: decoded
-                .items
-                .socket_jewels
-                .into_iter()
-                .map(|j| JewelInput {
-                    socket_node: j.socket_node,
-                    text: j.text,
-                    timeless_choices: j.timeless_choices,
-                })
-                .collect(),
-            config_inputs: decoded.config_inputs,
-            enemy_tier: None,
-            extra_modifiers: Vec::new(),
-        }
-    } else {
-        CompareBuildState::default()
-    };
-
-    if let Some(items) = &req.items {
-        state.items = items.clone();
-    }
-    if let Some(flasks) = &req.flasks {
-        state.flasks = flasks.clone();
-    }
-    if let Some(limbs) = &req.limbs {
-        state.limbs = limbs.clone();
-    }
-    if let Some(swap) = &req.weapon_swap {
-        state.weapon_swap = Some(swap.clone());
-    }
-    if let Some(groups) = &req.socket_groups {
-        state.socket_groups = groups.clone();
-    }
-    if let Some(main) = req.main_socket_group {
-        state.main_socket_group = Some(main);
-    }
-    if let Some(nodes) = &req.allocated_nodes {
-        state.allocated_nodes = nodes.clone();
-    }
-    if let Some(choices) = &req.attribute_choices {
-        state.attribute_choices = choices.clone();
-    }
-    if let Some(jewels) = &req.jewels {
-        state.jewels = jewels.clone();
-    }
-    for (k, v) in &req.config_inputs {
-        state.config_inputs.insert(k.clone(), v.clone());
-    }
-    if let Some(tier) = &req.enemy_tier {
-        state.enemy_tier = Some(tier.clone());
-    }
-    if !req.extra_modifiers.is_empty() {
-        state.extra_modifiers = req.extra_modifiers.clone();
-    }
-    Ok(state)
+    let hydrated = crate::api::planner::hydrate_request_with_config(data, req)?;
+    Ok(CompareBuildState {
+        items: hydrated.items.unwrap_or_default(),
+        flasks: hydrated.flasks.unwrap_or_default(),
+        limbs: hydrated.limbs.unwrap_or_default(),
+        weapon_swap: hydrated.weapon_swap,
+        socket_groups: hydrated.socket_groups.unwrap_or_default(),
+        main_socket_group: hydrated.main_socket_group,
+        allocated_nodes: hydrated.allocated_nodes.unwrap_or_default(),
+        attribute_choices: hydrated.attribute_choices.unwrap_or_default(),
+        jewels: hydrated.jewels.unwrap_or_default(),
+        config_inputs: hydrated.config_inputs,
+        enemy_tier: hydrated.enemy_tier,
+        extra_modifiers: hydrated.extra_modifiers,
+    })
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1255,7 +1114,16 @@ pub fn compare_builds(
     req: &CompareBuildsRequest,
     localize: impl Fn(&str) -> String + Copy,
 ) -> Result<CompareBuildsResponse, ApiError> {
-    let (mut req_a, mut req_b) = comparison_requests(&req.a, &req.b, req.basis);
+    // Hydrate original requests once so structural diff reflects real config differences
+    // and `ConfigBasis::A` never leaks B's XML `<Config>` / `<Custom>` / `<Party>`.
+    let orig_a = crate::api::planner::hydrate_request_with_config(data, &req.a)?;
+    let orig_b = crate::api::planner::hydrate_request_with_config(data, &req.b)?;
+    let (mut req_a, mut req_b) = comparison_requests(&orig_a, &orig_b, req.basis);
+    if req.basis == ConfigBasis::A {
+        // B is already fully hydrated into explicit fields; clearing `pob_code` prevents
+        // B's XML `<Config>`/`<Custom>`/`<Party>` from merging underneath A's config.
+        req_b.pob_code.clear();
+    }
     req_a.breakdowns = Some(Vec::new());
     req_b.breakdowns = Some(Vec::new());
 
@@ -1267,8 +1135,8 @@ pub fn compare_builds(
     let stats = compare_stats(&stats_a, &stats_b);
     let diffs = diff_stats(&stats_a, &stats_b);
 
-    let state_a = materialize_compare_state(&req_a, data)?;
-    let state_b = materialize_compare_state(&req_b, data)?;
+    let state_a = materialize_compare_state(&orig_a, data)?;
+    let state_b = materialize_compare_state(&orig_b, data)?;
     let totals_a = tree_allocation_totals(
         &state_a,
         data.passive_nodes.values(),

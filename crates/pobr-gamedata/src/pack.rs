@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use crate::{GameData, LoadError, sha256_hex};
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+const MAX_PACK_COMPRESSED_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_PACK_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct DataPackEnvelope {
@@ -48,10 +50,53 @@ impl GameData {
     /// into an in-memory [`GameData`] loader and validates its manifest and digests.
     pub fn from_pack_file(path: impl AsRef<Path>) -> Result<Self, LoadError> {
         let path = path.as_ref();
-        let bytes = fs::read(path).map_err(|source| LoadError::Io {
+        let mut file = fs::File::open(path).map_err(|source| LoadError::Io {
             path: path.to_path_buf(),
             source,
         })?;
+        let mut prefix = [0u8; 2];
+        let mut prefix_len = 0;
+        while prefix_len < prefix.len() {
+            match file.read(&mut prefix[prefix_len..]) {
+                Ok(0) => break,
+                Ok(n) => prefix_len += n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(source) => {
+                    return Err(LoadError::Io {
+                        path: path.to_path_buf(),
+                        source,
+                    });
+                }
+            }
+        }
+        let is_gzip = (prefix_len == GZIP_MAGIC.len() && prefix == GZIP_MAGIC)
+            || path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"));
+        let max_bytes = if is_gzip {
+            MAX_PACK_COMPRESSED_BYTES
+        } else {
+            MAX_PACK_UNCOMPRESSED_BYTES
+        };
+        let mut bytes = Vec::from(&prefix[..prefix_len]);
+        let remaining_limit = max_bytes.saturating_sub(prefix_len as u64);
+        file.take(remaining_limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|source| LoadError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        if bytes.len() as u64 > max_bytes {
+            let kind = if is_gzip {
+                "compressed"
+            } else {
+                "uncompressed"
+            };
+            return Err(LoadError::Integrity {
+                path: path.to_path_buf(),
+                message: format!("data pack exceeds maximum {kind} size ({max_bytes} bytes)"),
+            });
+        }
         Self::from_pack_bytes(path, &bytes)
     }
 
@@ -65,16 +110,33 @@ impl GameData {
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"));
 
         let json_bytes: std::borrow::Cow<'_, [u8]> = if is_gzip {
-            let mut decoder = GzDecoder::new(bytes);
+            let decoder = GzDecoder::new(bytes);
             let mut out = Vec::new();
             decoder
+                .take(MAX_PACK_UNCOMPRESSED_BYTES + 1)
                 .read_to_end(&mut out)
                 .map_err(|source| LoadError::Io {
                     path: path.to_path_buf(),
                     source,
                 })?;
+            if out.len() as u64 > MAX_PACK_UNCOMPRESSED_BYTES {
+                return Err(LoadError::Integrity {
+                    path: path.to_path_buf(),
+                    message: format!(
+                        "data pack exceeds maximum uncompressed size ({MAX_PACK_UNCOMPRESSED_BYTES} bytes)"
+                    ),
+                });
+            }
             std::borrow::Cow::Owned(out)
         } else {
+            if bytes.len() as u64 > MAX_PACK_UNCOMPRESSED_BYTES {
+                return Err(LoadError::Integrity {
+                    path: path.to_path_buf(),
+                    message: format!(
+                        "data pack exceeds maximum uncompressed size ({MAX_PACK_UNCOMPRESSED_BYTES} bytes)"
+                    ),
+                });
+            }
             std::borrow::Cow::Borrowed(bytes)
         };
 
@@ -110,29 +172,39 @@ impl GameData {
         }
 
         if let Some(digests) = envelope.digests {
-            for (rel, expected) in digests {
-                if !is_valid_pack_path(&rel) {
+            for (rel, expected) in &digests {
+                if !is_valid_pack_path(rel) {
                     return Err(LoadError::Integrity {
                         path: path.to_path_buf(),
                         message: format!("unsafe data pack digest path: {rel}"),
                     });
                 }
-                if !is_hex64(&expected) {
+                if !is_hex64(expected) {
                     return Err(LoadError::Integrity {
                         path: path.to_path_buf(),
                         message: format!("invalid SHA-256 digest in pack for {rel}"),
                     });
                 }
-                let Some(file_bytes) = memory_files.get(&rel) else {
+                let Some(file_bytes) = memory_files.get(rel) else {
                     return Err(LoadError::Integrity {
                         path: path.to_path_buf(),
                         message: format!("data pack missing file declared in digests: {rel}"),
                     });
                 };
-                if sha256_hex(file_bytes) != expected {
+                if sha256_hex(file_bytes) != *expected {
                     return Err(LoadError::Integrity {
                         path: path.to_path_buf(),
                         message: format!("data pack SHA-256 mismatch: {rel}"),
+                    });
+                }
+            }
+            for rel in memory_files.keys() {
+                if (rel.starts_with("overlay-common/") || rel.starts_with("patch/"))
+                    && !digests.contains_key(rel)
+                {
+                    return Err(LoadError::Integrity {
+                        path: path.to_path_buf(),
+                        message: format!("data pack outer digests missing entry: {rel}"),
                     });
                 }
             }
@@ -253,9 +325,15 @@ fn collect_dir_json(
             path: path.clone(),
             source,
         })?;
+        if file_type.is_symlink() {
+            return Err(LoadError::Integrity {
+                path,
+                message: "refusing symlink while packing data directory".into(),
+            });
+        }
         if file_type.is_dir() {
             collect_dir_json(root, &path, prefix, out)?;
-        } else if path.extension().is_some_and(|ext| ext == "json") {
+        } else if file_type.is_file() && path.extension().is_some_and(|ext| ext == "json") {
             let rel = path
                 .strip_prefix(root)
                 .expect("child path is inside root")
@@ -310,8 +388,34 @@ mod tests {
         assert!(loaded.stats().unwrap().is_empty());
         assert_eq!(
             loaded.identity().unwrap(),
-            GameData::from_memory(files).identity().unwrap()
+            GameData::from_memory(files.clone()).identity().unwrap()
         );
+
+        // `from_pack_file` handles both gzipped (.json.gz) and plain uncompressed (.json) packs.
+        let dir = std::env::temp_dir().join(format!("pobr-pack-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let gz_path = dir.join("pobr-data.json.gz");
+        fs::write(&gz_path, &gz).unwrap();
+        let from_gz_file = GameData::from_pack_file(&gz_path).unwrap();
+        assert_eq!(from_gz_file.identity().unwrap(), loaded.identity().unwrap());
+
+        let plain_envelope = DataPackEnvelope {
+            version: "1.0.0.5.3".to_string(),
+            files: files
+                .iter()
+                .map(|(k, v)| (k.clone(), String::from_utf8(v.clone()).unwrap()))
+                .collect(),
+            digests: None,
+        };
+        let json_path = dir.join("pobr-data.json");
+        fs::write(&json_path, serde_json::to_vec(&plain_envelope).unwrap()).unwrap();
+        let from_json_file = GameData::from_pack_file(&json_path).unwrap();
+        assert_eq!(
+            from_json_file.identity().unwrap(),
+            loaded.identity().unwrap()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -361,6 +465,43 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("unsafe"), "{err}");
+
+        // Outer digests present must also cover overlay-common/* files.
+        let missing_overlay_digest = serde_json::json!({
+            "version": "1.0.0.5.3",
+            "files": {
+                "manifest.json": String::from_utf8(sample_pack_files()["manifest.json"].clone()).unwrap(),
+                "base/stats.json": "[]",
+                "overlay-common/local_mods.json": "{}"
+            },
+            "digests": {
+                "base/stats.json": sha256_hex(b"[]")
+            }
+        });
+        let err = GameData::from_pack_bytes(
+            "pobr-data.json",
+            serde_json::to_vec(&missing_overlay_digest)
+                .unwrap()
+                .as_slice(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("missing entry"), "{err}");
+    }
+
+    #[test]
+    fn pack_rejects_gzip_bomb_over_uncompressed_limit() {
+        // Compress >256 MiB of zeros into a small gzip stream (~260 KiB) and verify fail-closed.
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        let chunk = vec![b'0'; 1024 * 1024];
+        for _ in 0..257 {
+            encoder.write_all(&chunk).unwrap();
+        }
+        let bomb = encoder.finish().unwrap();
+        let err = GameData::from_pack_bytes("bomb.json.gz", &bomb).unwrap_err();
+        assert!(
+            err.to_string().contains("maximum uncompressed size"),
+            "{err}"
+        );
     }
 
     #[test]

@@ -829,3 +829,377 @@ fn plan_json_direct_and_error_envelopes() {
             .contains("Rarity: RARE\nRuby Ring\nRuby Ring")
     );
 }
+
+#[test]
+fn planner_utf8_bounds_and_overflow_safety_regressions() {
+    use pobr_build::planner::equipment::{charm_slot_cap, utility_slots_for};
+    use pobr_build::planner::item_text::is_fractured_line;
+    use pobr_build::planner::trade::{
+        TradeStatTemplate, WeightedStat, line_value, score_equipment,
+    };
+
+    // #1: UTF-8 multi-byte chars must never panic on char boundary slicing.
+    assert_eq!(line_value("+10% 火焰抗性"), Some(10.0));
+    assert_eq!(line_value("Adds 5 to 15 火焰伤害"), Some(10.0));
+    assert!(!is_fractured_line(None, "+20 最大生命"));
+    assert!(is_fractured_line(None, "+20 最大生命 (已分裂)"));
+    assert!(is_fractured_line(None, "+20 最大生命 (已分裂）"));
+    assert!(is_fractured_line(None, "{fractured}+20 最大生命"));
+
+    // #2: Out-of-bounds value_indices on zero-value stat lines must not panic.
+    let template = TradeStatTemplate {
+        id: "explicit.stat_cannot_freeze".into(),
+        line: "Cannot be Frozen".into(),
+        value: 1.0,
+        value_indices: Some(vec![0, 5]),
+        ..Default::default()
+    };
+    let item = "Rarity: RARE\nSafe Ring\nRuby Ring\nItem Level: 80\nImplicits: 0\nCannot be Frozen";
+    let scored = score_equipment(
+        item,
+        &[WeightedStat {
+            template: template.clone(),
+            weight: 2.5,
+        }],
+        &[template],
+    );
+    assert!(scored.score.is_finite());
+
+    // #3: Extreme or non-finite CharmSlotCap values must not overflow or wrap around.
+    assert_eq!(charm_slot_cap(&[("CharmSlotCap".into(), Some(1e30))]), 8);
+    assert_eq!(
+        charm_slot_cap(&[("CharmSlotCap".into(), Some(f64::NAN))]),
+        3
+    );
+    assert_eq!(
+        charm_slot_cap(&[("CharmSlotCap".into(), Some(f64::INFINITY))]),
+        3
+    );
+    assert_eq!(charm_slot_cap(&[("CharmSlotCap".into(), Some(-5.0))]), 0);
+    assert_eq!(utility_slots_for(usize::MAX, &[]).len(), 8);
+
+    // #17: Metadata flag stripping must not swallow real mod lines starting with "Corrupted",
+    // while still ignoring the standalone "Corrupted" flag line itself.
+    let cb_template = TradeStatTemplate {
+        id: "implicit.stat_cb".into(),
+        line: "Corrupted Blood cannot be inflicted on you".into(),
+        value: 1.0,
+        value_indices: Some(vec![]),
+        ..Default::default()
+    };
+    let corrupted_item = "Rarity: RARE\nCorrupted Ring\nRuby Ring\nItem Level: 80\nImplicits: 1\nCorrupted Blood cannot be inflicted on you\nCorrupted";
+    let cb_scored = score_equipment(
+        corrupted_item,
+        &[WeightedStat {
+            template: cb_template.clone(),
+            weight: 3.0,
+        }],
+        &[cb_template],
+    );
+    assert!(
+        cb_scored.score > 0.0 && cb_scored.total_lines == 1 && cb_scored.matched_lines == 1,
+        "Corrupted Blood mod line must score and standalone Corrupted flag must be ignored: {cb_scored:?}"
+    );
+}
+
+#[test]
+fn planner_trade_priority_scoping_and_catalog_synthesis_regressions() {
+    let data = shared_data();
+
+    // #12: Synthesized trade catalog maps PoE2 Shield/Flask/Charm bases and clears gems: None.
+    let synth = pobr_build::planner::synthesize_trade_catalog(&data.build);
+    assert!(
+        synth.gems.is_none(),
+        "synthesized catalog must leave gems: None so support family metadata is preserved"
+    );
+    let categories: std::collections::BTreeSet<&str> =
+        synth.bases.iter().map(|b| b.category.as_str()).collect();
+    for expected in [
+        "armour.shield",
+        "flask.life",
+        "flask.mana",
+        "flask.charm",
+        "jewel",
+    ] {
+        assert!(
+            categories.contains(expected),
+            "synthesized catalog missing category {expected}; got {:?}",
+            categories
+        );
+    }
+
+    // #10: ScoreTradeItems without explicit templates scopes to the item's category so
+    // global ring Evasion Rating (`explicit.stat_2144192055`) is not shadowed by local armour
+    // Evasion Rating (`explicit.stat_53045048`).
+    let catalog = pobr_build::planner::load_trade_catalog(&data.build, Some(&data.game), None)
+        .expect("load real trade catalog");
+    let ring_ev = pobr_build::planner::trade::category_affix_tiers(
+        &catalog,
+        "accessory.ring",
+        u32::MAX,
+        None,
+    )
+    .into_iter()
+    .flat_map(|m| m.stats)
+    .find(|t| t.line.ends_with("to Evasion Rating"))
+    .expect("ring evasion rating template");
+    let ring_item =
+        "Rarity: RARE\nSwift Band\nRuby Ring\nItem Level: 80\nImplicits: 0\n+100 to Evasion Rating";
+    let PlanResponse::ScoreTradeItems { scores } = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::ScoreTradeItems {
+            items: vec![ring_item.into()],
+            weighted: vec![WeightedStat {
+                template: ring_ev,
+                weight: 10.0,
+            }],
+            templates: None,
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .expect("score_trade_items") else {
+        panic!("unexpected response variant");
+    };
+    assert!(
+        scores[0].score > 0.0,
+        "ring Evasion Rating must score > 0 with category-scoped templates, got {:?}",
+        scores[0]
+    );
+
+    // Newer PoE2 bases present in BuildData::base_items but absent from trade_catalog.bases
+    // (such as `Chronal Sceptre`) must infer their exact weapon category instead of falling back
+    // to the first weapon entry in trade_catalog (`weapon.flail`).
+    let chronal_sceptre = "Rarity: RARE\nGlory Crusher\nChronal Sceptre\nItem Level: 67\nImplicits: 0\n+2 to Level of all Minion Skills";
+    assert_eq!(
+        pobr_build::api::planner::infer_slot_trade_category(&data.build, &catalog, chronal_sceptre),
+        Some("weapon.sceptre")
+    );
+
+    // #9: TradePriority in live mode must run combinations so equipment slots appear in positions.
+    let PlanResponse::TradePriority { positions, .. } = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::TradePriority {
+            results: None,
+            request: Some(ref_request(ICE_SHOT)),
+            slots: vec!["ring1".into(), "gems".into()],
+            objective: Some(Objective::default()),
+            objective_preset: None,
+            damage_stat: None,
+            max_evaluations_per_slot: Some(48),
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .expect("live trade_priority") else {
+        panic!("unexpected response variant");
+    };
+    assert!(
+        positions.iter().any(|p| p.slot == "ring1"),
+        "live trade_priority must include ring1 position, got {:?}",
+        positions.iter().map(|p| &p.slot).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn planner_hydration_objective_config_and_validation_regressions() {
+    use pobr_build::api::request::CharacterOverride;
+
+    let data = shared_data();
+
+    // #11: Custom objective stats (e.g. EnergyShield / Armour) must be collected during evaluation.
+    let es_ring = "Rarity: RARE\nAegis Loop\nRuby Ring\nItem Level: 80\nImplicits: 0\n+120 to maximum Energy Shield";
+    let PlanResponse::PlanEquipment(eq) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::PlanEquipment {
+            request: ref_request(ICE_SHOT),
+            candidates: vec![EquipmentCandidate {
+                id: "es-ring".into(),
+                item_id: "es-ring".into(),
+                slot: "ring1".into(),
+                label: "Aegis Loop".into(),
+                text: es_ring.into(),
+            }],
+            max_replacements: Some(1),
+            objective: Some(Objective {
+                stat: "EnergyShield".into(),
+                ..Default::default()
+            }),
+            objective_preset: None,
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .expect("plan_equipment EnergyShield") else {
+        panic!("unexpected response variant");
+    };
+    assert!(
+        eq.plans
+            .iter()
+            .any(|p| p.stats.get("EnergyShield").copied().unwrap_or(0.0) > 0.0),
+        "EnergyShield must be collected in planner evaluation: {:?}",
+        eq.plans
+    );
+
+    // #13: Partial CharacterOverride with pob_code must preserve the build's real level.
+    let mut partial_char_req = ref_request(ICE_SHOT);
+    partial_char_req.character = Some(CharacterOverride {
+        level: None,
+        class_name: None,
+        ascendancy_name: Some("Deadeye".into()),
+    });
+    let PlanResponse::PlanPassives(passives) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::PlanPassives {
+            request: partial_char_req,
+            points: 1,
+            mode: PassivePlanMode::Allocate,
+            objective: Some(Objective::default()),
+            objective_preset: None,
+            exclusive_nodes: None,
+            tree_effects: None,
+        },
+        str::to_owned,
+    )
+    .expect("plan_passives with partial CharacterOverride") else {
+        panic!("unexpected response variant");
+    };
+    assert!(
+        passives.baseline.get("Life").copied().unwrap_or(0.0) > 500.0,
+        "partial CharacterOverride must preserve build level instead of dropping to Lv1: {:?}",
+        passives.baseline
+    );
+
+    // #14: CompareBuilds with ConfigBasis::A must isolate B's XML config & keep structural diff.
+    let PlanResponse::CompareBuilds(cmp_ab) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::CompareBuilds(Box::new(CompareBuildsRequest {
+            a: ref_request(ICE_SHOT),
+            b: ref_request(FROST_BOMB),
+            basis: ConfigBasis::A,
+            include_structural_diff: true,
+        })),
+        str::to_owned,
+    )
+    .expect("compare_builds ICE_SHOT vs FROST_BOMB basis A") else {
+        panic!("unexpected response variant");
+    };
+    assert!(
+        cmp_ab.structural.is_some(),
+        "structural diff must still be reported under ConfigBasis::A"
+    );
+
+    // #15: ResolveConfig on bare pob_code keeps XML config and does not hide ActiveBrands on
+    // unaudited future versions.
+    let PlanResponse::ResolveConfig(future_cfg) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::ResolveConfig(Box::new(ResolveConfigRequest {
+            request: Some(ref_request(FROST_BOMB)),
+            data_version: Some("1.0.99.0".into()),
+            all_options: true,
+            ..Default::default()
+        })),
+        str::to_owned,
+    )
+    .expect("resolve_config unaudited version") else {
+        panic!("unexpected response variant");
+    };
+    if let Some(brand) = future_cfg.options.iter().find(|o| o.var == "ActiveBrands") {
+        assert!(
+            brand.exists_in_game,
+            "ActiveBrands exclusion must only apply to the audited data version"
+        );
+    }
+
+    // #16: CompareSupports skips unusable level == 0 supports on low-level characters.
+    let mut lv1_req = ref_request(ICE_SHOT);
+    lv1_req.character = Some(CharacterOverride {
+        level: Some(1),
+        class_name: None,
+        ascendancy_name: None,
+    });
+    let high_lvl_support = data
+        .build
+        .skill_gems
+        .values()
+        .filter(|g| g.is_support && g.min_level_req > 30)
+        .find_map(|g| {
+            g.granted_effect_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        });
+    if let Some(sup_id) = high_lvl_support {
+        let PlanResponse::CompareSupports(cmp_lv1) = plan_with_game(
+            &data.build,
+            Some(&data.game),
+            &PlanRequest::CompareSupports {
+                request: lv1_req,
+                group_index: None,
+                skill_ids: vec![sup_id],
+                candidate_gems: None,
+                damage_stat: None,
+                baseline: None,
+                catalog: None,
+            },
+            str::to_owned,
+        )
+        .expect("compare_supports lv1") else {
+            panic!("unexpected response variant");
+        };
+        assert!(
+            cmp_lv1.results.is_empty(),
+            "level 0 support candidate must be filtered out for Lv1 character"
+        );
+    }
+
+    // #30: Out-of-range passive points must fail with bad_request instead of silently clamping.
+    for invalid_points in [0usize, 99] {
+        let err = plan_with_game(
+            &data.build,
+            Some(&data.game),
+            &PlanRequest::PlanPassives {
+                request: ref_request(ICE_SHOT),
+                points: invalid_points,
+                mode: PassivePlanMode::Allocate,
+                objective: Some(Objective::default()),
+                objective_preset: None,
+                exclusive_nodes: None,
+                tree_effects: None,
+            },
+            str::to_owned,
+        )
+        .expect_err("out-of-range passive points must return bad_request");
+        assert_eq!(err.code, "bad_request");
+    }
+
+    // #17: Invalid slots must return a clean bad_request error (not silently succeed).
+    for invalid_slot in ["Charm 99", "squire_ring1", "Jewel@bad"] {
+        let err = plan_with_game(
+            &data.build,
+            Some(&data.game),
+            &PlanRequest::TradeWeights {
+                request: ref_request(ICE_SHOT),
+                slot: invalid_slot.into(),
+                category: None,
+                item_level: Some(80),
+                objective: Some(Objective::default()),
+                objective_preset: None,
+                max_evaluations: Some(16),
+                catalog: None,
+            },
+            str::to_owned,
+        )
+        .expect_err("invalid trade slot must fail");
+        assert_eq!(
+            err.code, "bad_request",
+            "expected bad_request for slot {invalid_slot}, got {err:?}"
+        );
+    }
+}

@@ -177,7 +177,6 @@ export interface ReloadDataOptions {
   dataPack?: DataPackSource | null | false;
   dataFiles?: Record<string, string | Uint8Array>;
   dataOverlay?: Record<string, string | Uint8Array>;
-  /** Verify schema-3 `manifest.json` SHA-256 digests (default `true`; uses native crypto + `initStagedDataVerified`, else `initStagedData`). */
   verifyIntegrity?: boolean;
   digest?: DigestFn | null;
   forceReload?: boolean;
@@ -257,7 +256,6 @@ export interface OptimizeBuildVariantsOptions {
 export interface EncodeBuildOptions { includeBaseCode?: boolean; notes?: string; }
 export interface EncodeBuildFileOptions extends EncodeBuildOptions { all_loadouts?: boolean; source?: string; }
 
-// Planner API types (all 17 `PlanRequest` / `PlanResponse` kinds)
 export type ObjectivePresetId = 'balanced' | 'dps' | 'dpsPerMana' | 'life' | 'ehp';
 export type PassivePlanMode = 'allocate' | 'reallocate';
 export type TradeRealm = 'intl' | 'cn';
@@ -280,6 +278,7 @@ export interface TradeQueryOptions { category: string; realm?: TradeRealm; price
 export interface GemTradeFilter { name: string; level: number; quality: number; }
 export interface EquipmentScore { score: number; complete: boolean; matched_lines: number; total_lines: number; contributions: Array<WeightedStat & { score: number }>; unscored_lines: string[]; }
 export interface TradeOptimizationData {
+  situational?: Array<Record<string, unknown>>;
   baseline: StatsMap; weighted: WeightedAffixResult[]; combinations: Array<{ mods: Array<Record<string, unknown>>; text: string; stats: StatsMap; score: number }>;
   evaluated: number; limited: boolean; minimum_weight: number; unsupported: string[]; current_item_score: EquipmentScore | null; score_warnings: string[];
 }
@@ -287,7 +286,7 @@ export interface TradeOptimizationData {
 export interface OptimizeSupportsParams extends ReqOpts, ObjOpts { group_index?: number; capacity?: number; include_lineage?: boolean; excluded_skill_ids?: string[]; }
 export interface OptimizeSupportsResult { kind: 'optimize_supports'; baseline: StatsMap; baseline_unsupported: string[]; plans: Array<{ supports: Api.GemInput[]; variant: Api.VariantInput; stats: StatsMap }>; excluded: Array<Record<string, unknown>>; candidates: number; evaluated: number; unmodeled: number; }
 export interface CompareSupportsParams extends ReqOpts { group_index?: number; skill_ids: string[]; candidate_gems?: Record<string, Api.GemInput>; damage_stat?: string; baseline?: { stats: StatsMap; unsupported: string[] }; catalog?: TradeCatalog; }
-export interface CompareSupportsResult { kind: 'compare_supports'; baseline: { stats: StatsMap; unsupported: string[] }; results: Record<string, { skill_id: string; status: 'gain' | 'flat' | 'no-metric' | 'unmodeled' | 'error'; before?: number; after?: number; delta?: number; percent?: number; ehp_after?: number; ehp_percent?: number; new_unsupported: string[]; error?: string }>; }
+export interface CompareSupportsResult { kind: 'compare_supports'; baseline: { stats: StatsMap; unsupported: string[] }; results: Record<string, { skill_id: string; status: 'gain' | 'flat' | 'no-metric' | 'unmodeled' | 'error'; before?: number; after?: number; delta?: number; percent?: number; ehp_before?: number; ehp_after?: number; ehp_percent?: number; mana_before?: number; mana_after?: number; new_unsupported: string[]; error?: string }>; }
 export interface PlanPassivesParams extends ReqOpts, Omit<ObjOpts, 'catalog'> { points?: number; mode?: PassivePlanMode; exclusive_nodes?: number[]; tree_effects?: Api.PassiveJewelState; }
 export interface PlanPassivesResult extends EvalMeta { kind: 'plan_passives'; baseline_unsupported: string[]; excluded: Array<{ plan: NodeDelta; unsupported: string[]; error?: string }>; plans: Array<NodeDelta & { stats: StatsMap }>; }
 export interface JewelPassiveCandidate { id: string; label: string; jewel: Api.JewelInput; }
@@ -310,7 +309,7 @@ export interface PlanGemUpgradesParams extends ReqOpts, ObjOpts { group_index?: 
 export interface PlanGemUpgradesResult { kind: 'plan_gem_upgrades'; plans: GemPlan[]; }
 export interface PositionAnalysis { category?: string; weights?: TradeOptimizationData; gems?: GemPlan[]; error?: string; }
 export interface TradePriorityParams extends ObjOpts { results?: Record<string, PositionAnalysis>; request?: Api.CalculateBuildRequest; slots?: string[]; damage_stat?: string; max_evaluations_per_slot?: number; }
-export interface TradePriorityResult { kind: 'trade_priority'; positions: Array<{ slot: string; gain: number; gain_percent?: number; dps_percent?: number; ehp_percent?: number; life_delta: number; dps_delta: number; ehp_delta: number; deficit: number; reference: string; limited: boolean }>; analyses: Record<string, PositionAnalysis>; }
+export interface TradePriorityResult { kind: 'trade_priority'; positions: Array<{ slot: string; gain: number; gain_percent?: number; dps_percent?: number; ehp_percent?: number; balanced_percent?: number; life_delta: number; dps_delta: number; ehp_delta: number; deficit: number; reference: string; limited: boolean }>; analyses: Record<string, PositionAnalysis>; }
 export interface BuildTradeUrlParams { league: string; weighted: WeightedStat[]; options?: TradeQueryOptions; }
 export interface BuildTradeUrlResult { kind: 'build_trade_url'; url: string; query: Record<string, unknown>; }
 export interface BuildGemTradeUrlParams { league: string; gem: GemTradeFilter; options?: Partial<TradeQueryOptions>; }
@@ -366,8 +365,6 @@ export declare class PobrBuild {
   skillMetrics(): Api.SkillMetricsResponse;
   nodePower(powerStat?: string | NodePowerBuildOptions, options?: NodePowerBuildOptions): Api.NodePowerResponse;
   optimizeVariants(variants: Api.VariantInput[], statsOrOptions?: string[] | OptimizeBuildVariantsOptions): Api.OptimizeVariantsResponse;
-
-  // Stateful Planner Helpers (auto-injecting live `this.toRequest()`)
   optimizeSupports(options?: PlanOf<OptimizeSupportsParams>): OptimizeSupportsResult;
   compareSupports(skillIdsOrOptions: readonly string[] | PlanOf<CompareSupportsParams>, options?: PlanOf<CompareSupportsParams, 'skill_ids'>): CompareSupportsResult;
   planPassives(options?: PlanOf<PlanPassivesParams>): PlanPassivesResult;
@@ -400,13 +397,9 @@ export declare class PobrEngine {
 
   callRawJson<T = unknown>(exportName: string, ...args: unknown[]): T;
   reloadData(options?: ReloadDataOptions): Promise<void>;
-
-  // Meta / Lifecycle
   dataInfo(): Api.DataInfo;
   isDataReady(): boolean;
   availableLocales(): Api.LocaleInfo[];
-
-  // Decode / Encode / Import / Loadouts
   decodeBuild(code: string): Api.BuildJson;
   encodeBuild(request: Api.CalculateBuildRequest): string;
   decodeBuildLoadout(request: Api.LoadoutRequest): Api.SelectedLoadoutJson;
@@ -415,8 +408,6 @@ export declare class PobrEngine {
   encodeBuildFile(request: Api.BuildPlannerExportRequest): Api.BuildPlannerExport;
   importTradeItems(items: unknown[]): Api.TradeItemImportResult[];
   importPartyMember(code: string): Api.PartyMember;
-
-  // Calculation, Incremental Session & Analysis
   calculate(input: MinimalCalculateRequest): MinimalCalculateResponse;
   calculateBuild(request: Api.CalculateBuildRequest): Api.CalculateBuildResponse;
   startBuildSession(request: Api.CalculateBuildRequest): Api.BuildSessionResponse;
@@ -428,8 +419,6 @@ export declare class PobrEngine {
   nodePower(request: Api.NodePowerRequest): Api.NodePowerResponse;
   optimizeVariants(request: Api.OptimizeVariantsRequest): Api.OptimizeVariantsResponse;
   plan<T = PlanResponse>(request: PlanRequest | (Record<string, unknown> & { kind: string })): T;
-
-  // Typed Planners (17 operations backed by `planJson`)
   optimizeSupports(params: OptimizeSupportsParams): OptimizeSupportsResult;
   compareSupports(params: CompareSupportsParams): CompareSupportsResult;
   planPassives(params: PlanPassivesParams): PlanPassivesResult;
@@ -447,8 +436,6 @@ export declare class PobrEngine {
   craftBaseText(params: CraftBaseTextParams): CraftBaseTextResult;
   editItemLines(params: EditItemLinesParams): EditItemLinesResult;
   resolveConfig(params?: ResolveConfigParams): ResolveConfigResult;
-
-  // Items / Crafting / Runes / Supports
   classifyItemLines(text: string): Api.ItemLineJson[];
   runeCatalog(itemText?: string): Api.RuneCatalogEntry[];
   itemAugmentInfo(itemText: string): Api.ItemAugmentInfo;
@@ -458,13 +445,9 @@ export declare class PobrEngine {
   itemCraftingCatalog(): CraftingCatalog;
   normalizeItemDraft(text: string): Api.ItemTextResponse;
   supportGroupsCompatible(input: Api.SocketGroupInput[] | Api.SupportGroupsRequest): boolean[];
-
-  // Passive Tree
   previewTreeEdit(request: Api.TreeEditRequest): Api.TreeEditResponse;
   reconcileJewelAllocation(request: ReconcileJewelAllocationRequest): ReconcileJewelAllocationResult;
   checkTreeConnectivity(request: Api.TreeConnectivityRequest): Api.TreeConnectivityResult;
-
-  // Catalogs
   displayCatalog(): Api.DisplayCatalogEntry[];
   gemCatalog(): Api.GemCatalogEntry[];
   minionCatalog(): Api.MinionCatalog;
@@ -476,16 +459,12 @@ export declare class PobrEngine {
   enemyPresets(): EnemyPresets | null;
   classNames(): Api.ClassNames;
   gemDescriptions(): GemDescriptionIndex | null;
-
-  // i18n
   gameName(kind: GameNameKind, id: string, lang?: string): string | undefined;
   translateLines(lines: readonly string[], lang?: string): string[];
   translateLinesDetailed(lines: readonly string[], lang?: string): Api.DetailedLine[];
   parseLocalizedLines(lines: readonly string[], lang?: string): string[];
   localizeLinesDetailed(lines: readonly string[], lang?: string): WasmLocalizedText[];
   localizeNamesDetailed(requests: readonly GameNameRequest[], lang?: string): WasmLocalizedText[];
-
-  // High-level Developer Helpers
   openBuild(source?: BuildSource, options?: OpenBuildOptions): PobrBuild;
   inspectBuild(source: BuildSource, options?: InspectBuildOptions): InspectBuildResult;
 }

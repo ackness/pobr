@@ -9,9 +9,10 @@ use pobr_data::catalog::{PassiveNodeDef, PassiveNodeKind};
 use serde::{Deserialize, Serialize};
 
 use super::objective::{
-    COLLECT_STATS, Objective, VariantEvalRow, VariantEvaluator, all_stats_finite,
-    compare_objective_stats, feasible_of,
+    Objective, VariantEvalRow, VariantEvaluator, all_stats_finite, compare_objective_stats,
+    feasible_of, objective_collect_stats,
 };
+use super::union_preserving_order;
 use crate::api::ApiError;
 use crate::api::analysis::VariantInput;
 use crate::api::request::CalculateBuildRequest;
@@ -334,36 +335,6 @@ pub fn connected_allocation(
         }
     }
     result
-}
-
-/// Revokes only allocations whose known jewel dependency was removed or changed.
-pub fn reconcile_jewel_allocation<'a>(
-    nodes: impl IntoIterator<Item = &'a PassiveNodeDef>,
-    allocated: &[u32],
-    class_name: &str,
-    before: Option<&PassiveJewelState>,
-    after: Option<&PassiveJewelState>,
-    remaining: &[u32],
-) -> Vec<u32> {
-    let (Some(before), Some(after)) = (before, after) else {
-        return remaining.to_vec();
-    };
-    if before.allocation_grants.is_empty() {
-        return remaining.to_vec();
-    }
-    let Some(root) = class_start_skill(Some(before), Some(class_name)) else {
-        return remaining.to_vec();
-    };
-    let graph = build_passive_graph(nodes);
-    let alloc_set: BTreeSet<u32> = allocated.iter().copied().collect();
-    let rem_set: BTreeSet<u32> = remaining.iter().copied().collect();
-    let previous = connected_allocation(&graph, &alloc_set, Some(root), &before.allocation_grants);
-    let reachable = connected_allocation(&graph, &rem_set, Some(root), &after.allocation_grants);
-    remaining
-        .iter()
-        .copied()
-        .filter(|id| !previous.contains(id) || reachable.contains(id))
-        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -852,17 +823,6 @@ fn variant_of(plan: &PassivePlan) -> VariantInput {
     }
 }
 
-fn union_preserving_order(a: &[u32], b: &[u32]) -> Vec<u32> {
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::with_capacity(a.len() + b.len());
-    for &id in a.iter().chain(b) {
-        if seen.insert(id) {
-            out.push(id);
-        }
-    }
-    out
-}
-
 /// Bounded full-build passive upgrade search (connected paths, then interacting unions
 /// or legal branch swaps). Mirrors `web/src/lib/passivePlanner.ts::planPassiveUpgrades`.
 pub fn plan_passive_upgrades(
@@ -873,7 +833,12 @@ pub fn plan_passive_upgrades(
     objective: &Objective,
     evaluator: &mut impl VariantEvaluator,
 ) -> Result<PassivePlannerResult, ApiError> {
-    let budget = points.clamp(1, PASSIVE_POINT_LIMIT);
+    if !(1..=PASSIVE_POINT_LIMIT).contains(&points) {
+        return Err(ApiError::bad_request(format!(
+            "Passive point budget must be between 1 and {PASSIVE_POINT_LIMIT}"
+        )));
+    }
+    let budget = points;
     let paths = allocation_paths(context, &context.allocated, budget);
     let refunds = match mode {
         PassivePlanMode::Reallocate => refundable_branches(context, budget),
@@ -913,9 +878,10 @@ pub fn plan_passive_upgrades(
         });
     }
 
+    let collect_stats = objective_collect_stats(objective);
     let mut limited = paths.len() > path_cap || refunds.len() > 64;
     let first_variants: Vec<VariantInput> = probes.iter().map(variant_of).collect();
-    let first = evaluator.evaluate(request, &first_variants, COLLECT_STATS)?;
+    let first = evaluator.evaluate(request, &first_variants, &collect_stats)?;
     let mut count = first.results.len();
 
     let identity = first.results.iter().find(|row| row.index == 0);
@@ -926,6 +892,11 @@ pub fn plan_passive_upgrades(
     };
     if let Some(error) = &identity.error {
         return Err(ApiError::from(error.clone()));
+    }
+    if !all_stats_finite(&first.baseline) {
+        return Err(ApiError::from(
+            "Passive baseline calculation contains non-finite stats".to_owned(),
+        ));
     }
     let baseline_unsupported = identity.unsupported.clone();
     let baseline_limits: BTreeSet<&str> = baseline_unsupported.iter().map(String::as_str).collect();
@@ -1084,7 +1055,7 @@ pub fn plan_passive_upgrades(
         None
     } else {
         let variants: Vec<VariantInput> = combinations.iter().map(variant_of).collect();
-        let batch = evaluator.evaluate(request, &variants, COLLECT_STATS)?;
+        let batch = evaluator.evaluate(request, &variants, &collect_stats)?;
         count += batch.results.len();
         collect_excluded(&batch.results, &combinations, &mut excluded);
         Some(batch)

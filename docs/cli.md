@@ -36,21 +36,34 @@ Pass flags to `install.sh` via `sh -s -- ...` or set the corresponding environme
 
 | Flag | Environment variable | Default | Purpose |
 | --- | --- | --- | --- |
-| `--version <vX.Y.Z>` | `POBR_VERSION` | Latest GitHub release | Install a specific `v*` release tag |
+| `--upgrade` | — | Off | Upgrade an existing `pobr` installation (skips download if already up to date) |
+| `--clean` | — | Off | Remove leftover temporary staging, backup, and lock files without uninstalling |
+| `--uninstall` | — | Off | Remove installed `pobr` binary, game data (unless `--no-data`), and leftover temp/lock files |
+| `--force` | — | Off | Force reinstall during `--upgrade`, or force data directory removal during `--uninstall` |
+| `--version <vX.Y.Z>` | `POBR_VERSION` | Latest GitHub release | Install or upgrade to a specific `v*` release tag |
 | `--bin-dir <dir>` | `POBR_INSTALL_DIR` | `~/.local/bin` | Destination directory for the `pobr` binary |
 | `--data-dir <dir>` | `POBR_DATA_DIR` | `${XDG_DATA_HOME:-~/.local/share}/pobr/data` | Destination directory for game data |
-| `--no-data` | — | Off | Install or upgrade only the `pobr` binary without touching game data |
-| `--from-dir <dir>` | — | — | Offline install from a local directory holding `SHA256SUMS` and release tarballs |
+| `--no-data` | — | Off | Skip game data during install/upgrade, or keep game data during `--uninstall` |
+| `--from-dir <dir>` | — | — | Offline install/upgrade from a local directory holding `SHA256SUMS` and release tarballs |
 | `-h`, `--help` | — | — | Show installer usage |
 
 Examples:
 
 ```sh
+# Upgrade an existing installation to the latest release
+curl -fsSL https://pobr.win/install.sh | sh -s -- --upgrade
+
 # Pin a specific version
-curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.8
+curl -fsSL https://pobr.win/install.sh | sh -s -- --version v0.1.9
 
 # Upgrade only the binary in a custom directory
-curl -fsSL https://pobr.win/install.sh | sh -s -- --no-data --bin-dir /usr/local/bin
+curl -fsSL https://pobr.win/install.sh | sh -s -- --upgrade --no-data --bin-dir /usr/local/bin
+
+# Clean up leftover temporary staging, backup, and lock files
+curl -fsSL https://pobr.win/install.sh | sh -s -- --clean
+
+# Uninstall pobr and its game data (add --no-data to keep game data)
+curl -fsSL https://pobr.win/install.sh | sh -s -- --uninstall
 
 # Offline / air-gapped install from previously downloaded release assets
 sh install.sh --from-dir ./pobr-release
@@ -62,8 +75,14 @@ Before modifying `--bin-dir` or `--data-dir`, `install.sh`:
 
 1. Downloads (or reads from `--from-dir`) `SHA256SUMS`, `pobr-<tag>-<target>.tar.gz`, and `pobr-data-<tag>.tar.gz` (unless `--no-data`).
 2. Verifies SHA-256 digests for every required archive against `SHA256SUMS` and aborts immediately on a missing entry or mismatch.
-3. Validates tar entry paths and extracts into temporary staging directories before performing an atomic binary move and atomic data-directory swap with rollback on failure.
+3. Validates tar entry paths (rejecting absolute paths, `..`, symlinks, and hardlinks) and extracts into temporary staging directories before performing an atomic binary move and atomic data-directory swap with rollback on failure (restoring prior files on upgrade, or removing unverified files on failed fresh install).
 4. Runs `pobr --data-dir <dir> data verify` (or `pobr --skill` when `--no-data`) to verify the installed executable and data integrity.
+
+For lifecycle maintenance:
+
+- `--upgrade` checks the installed `pobr --version` and data `.pobr-release` marker, skips downloads when both match and pass verification (unless `--force`), and rolls back cleanly if upgrade verification fails.
+- `--clean` works offline and removes only leftover temporary staging, backup, and lock directories without touching the active binary or game data.
+- `--uninstall` works offline, is idempotent, refuses to delete directories that do not look like a PoBR data directory (unless `--force`), and always refuses `HOME`, `XDG_DATA_HOME`, or `/`.
 
 ## Offline / manual installation
 
@@ -101,19 +120,25 @@ pobr --skill debug      # Public WeGame PoE2 ladder inspection & --offline mode
 
 - **CSV-first by default (`--format auto`)**: tabular, search, catalog, ranking, diff, and list commands output clean RFC-4180 CSV so humans and scripts can scan results immediately without giant nested JSON blobs.
 - **Full structured JSON on demand**: pass `--json` (pretty) or `--compact` (single-line) to any command for full engine payloads; pass `--text` for aligned human summaries or `--csv` to force CSV.
-- **Atomic `.pobr.json` persistence**: builds live in Web-compatible `.pobr.json` (`SavedSession` v1) or `BuildWorkspace` files (`-b <path>` or `POBR_BUILD`). Every mutating command supports `--dry-run` and `-o <path>` and writes atomically.
+- **Atomic `.pobr.json` persistence + pinned default**: builds live in Web-compatible `.pobr.json` (`SavedSession` v1), `pobr-build` export, or `BuildWorkspace` files. Pin a default build once with `pobr build use <path>` (or `--use` on import/new/WeGame fetch), inspect it with `pobr build status [--calc]`, and override one-shot with a positional path, `-b <path>`, or `POBR_BUILD` without altering the pinned default. Every mutating command supports `--dry-run` and `-o <path>` and writes atomically while preserving the wrapper shape.
 - **100% offline core + explicit debug network**: every calculation, editing, optimization, and `pobr trade` command runs strictly offline. Only `pobr debug wegame` makes HTTPS calls (strictly PII-stripped, zero cookies/redirects, immediate stop on HTTP 403/429). Global `--offline` hard-blocks all network calls with exit code `5`.
 
 ## Command reference
 
-### Build sessions, calculation, and comparison
+### Build sessions, pinned profiles, calculation, and comparison
 
 ```sh
-# Create or import a build into .pobr.json
-pobr build import share_code.txt -o hero.pobr.json
+# Create or import a build into .pobr.json, pin it as default, and show status
+pobr build import share_code.txt -o hero.pobr.json --use --calc
+pobr build status --calc
 pobr build new --class Ranger --ascendancy Deadeye --level 90 -o starter.pobr.json
 
-# Calculate, break down stats, inspect active skills & line usage
+# Switch or clear the pinned default (passing a path or `-b` overrides one-shot without changing the pin)
+pobr build use starter.pobr.json
+pobr calc run hero.pobr.json        # one-shot override; starter.pobr.json stays pinned
+pobr build unuse
+
+# Calculate, break down stats, inspect active skills & line usage (uses pinned build when `-b` omitted)
 pobr calc run -b hero.pobr.json
 pobr calc breakdown -b hero.pobr.json --stat TotalDPS
 pobr calc skills -b hero.pobr.json
@@ -185,7 +210,7 @@ Inspect public WeGame PoE2 ladder builds directly into `.pobr.json` (strictly PI
 ```sh
 pobr debug wegame leagues --server current --mode normal
 pobr debug wegame build list --limit 10
-pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --calc
+pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --use --calc
 ```
 
 ### Game data discovery order

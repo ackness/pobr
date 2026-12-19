@@ -15,16 +15,16 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use clap::ValueEnum;
-use pobr_build::api::{calculate, decode};
+use pobr_build::api::decode;
 use pobr_gamedata::ResolveOptions;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::calc_cmd::{CalcOverrides, session_to_calc_request};
+use crate::calc_cmd::{CalcOverrides, append_quick_calc_kv, compute_quick_calc_summary};
 use crate::error::CliFailure;
-use crate::io::atomic_write;
+use crate::io::{atomic_write, write_pinned_build};
 use crate::output::{CsvBuilder, OutputFormat, render_kv_csv, render_kv_text};
-use crate::runtime::{RuntimeData, fmt_num};
+use crate::runtime::RuntimeData;
 use crate::session::SavedSession;
 
 use super::{ensure_online, http};
@@ -232,7 +232,7 @@ fn json_scalar_string(v: Option<&Value>) -> String {
 }
 
 fn parse_league_entry(obj: &Map<String, Value>, fallback_id: Option<&str>) -> Option<WeGameLeague> {
-    let league_id = ["league_id", "leagueId", "id", "value", "code"]
+    let league_id = ["iLeagueID", "league_id", "leagueId", "id", "value", "code"]
         .into_iter()
         .map(|k| json_scalar_string(obj.get(k)))
         .find(|s| !s.is_empty())
@@ -243,6 +243,7 @@ fn parse_league_entry(obj: &Map<String, Value>, fallback_id: Option<&str>) -> Op
     }
 
     let name_zh = [
+        "LeagueNameCHS",
         "name_zh",
         "nameZh",
         "zh_name",
@@ -257,6 +258,7 @@ fn parse_league_entry(obj: &Map<String, Value>, fallback_id: Option<&str>) -> Op
     .unwrap_or_default();
 
     let name_en = [
+        "LeagueNameEN",
         "name_en",
         "nameEn",
         "en_name",
@@ -466,13 +468,21 @@ fn call_profile_rpc(
 }
 
 fn extract_rank_items(resp: &Value) -> &[Value] {
-    for key in ["rank_list", "ranks", "list", "items", "roles", "data"] {
+    for key in [
+        "entries",
+        "rank_list",
+        "ranks",
+        "list",
+        "items",
+        "roles",
+        "data",
+    ] {
         if let Some(arr) = resp.get(key).and_then(Value::as_array) {
             return arr.as_slice();
         }
     }
     if let Some(data) = resp.get("data").and_then(Value::as_object) {
-        for key in ["rank_list", "ranks", "list", "items", "roles"] {
+        for key in ["entries", "rank_list", "ranks", "list", "items", "roles"] {
             if let Some(arr) = data.get(key).and_then(Value::as_array) {
                 return arr.as_slice();
             }
@@ -481,32 +491,69 @@ fn extract_rank_items(resp: &Value) -> &[Value] {
     &[]
 }
 
-fn extract_main_skill(item: &Value) -> String {
-    for key in ["main_skill", "main_skill_name", "skill_name", "skill"] {
-        if let Some(s) = item.get(key).and_then(Value::as_str)
-            && !s.trim().is_empty()
-        {
-            return s.trim().to_string();
-        }
-    }
+fn parse_dps_scalar(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_f64().map(|f| f.round().max(0.0) as u64))
+        .or_else(|| {
+            v.as_str().and_then(|s| {
+                let t = s.trim();
+                t.parse::<u64>()
+                    .ok()
+                    .or_else(|| t.parse::<f64>().ok().map(|f| f.round().max(0.0) as u64))
+            })
+        })
+}
+
+fn extract_main_skill_and_dps(item: &Value) -> (String, u64) {
+    let explicit_skill = ["main_skill", "main_skill_name", "skill_name", "skill"]
+        .into_iter()
+        .filter_map(|k| item.get(k).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(str::to_string);
+    let explicit_dps = item
+        .get("dps")
+        .or_else(|| item.get("main_skill_dps"))
+        .or_else(|| item.get("panel_dps"))
+        .and_then(parse_dps_scalar);
+
+    let mut best_skill: Option<(String, u64)> = None;
     if let Some(skills) = item.get("skills").and_then(Value::as_array) {
         for s in skills {
-            if let Some(name) = s.as_str()
-                && !name.trim().is_empty()
-            {
-                return name.trim().to_string();
+            if let Some(name) = s.as_str().map(str::trim).filter(|n| !n.is_empty()) {
+                if best_skill.is_none() {
+                    best_skill = Some((name.to_string(), 0));
+                }
+                continue;
             }
-            if let Some(name) = s
+            let name = s
                 .get("name")
                 .or_else(|| s.get("skill_name"))
                 .and_then(Value::as_str)
-                && !name.trim().is_empty()
+                .map(str::trim)
+                .unwrap_or("");
+            let dps = s
+                .get("total_dps")
+                .or_else(|| s.get("dps"))
+                .and_then(parse_dps_scalar)
+                .unwrap_or(0);
+            if !name.is_empty()
+                && best_skill
+                    .as_ref()
+                    .is_none_or(|(_, best_dps)| dps > *best_dps)
             {
-                return name.trim().to_string();
+                best_skill = Some((name.to_string(), dps));
             }
         }
     }
-    String::new()
+
+    let skill = explicit_skill
+        .or_else(|| best_skill.as_ref().map(|(n, _)| n.clone()))
+        .unwrap_or_default();
+    let dps = explicit_dps
+        .or_else(|| best_skill.map(|(_, d)| d))
+        .unwrap_or(0);
+    (skill, dps)
 }
 
 fn parse_rank_row(item: &Value, fallback_rank: u64) -> WeGameRankRow {
@@ -517,6 +564,7 @@ fn parse_rank_row(item: &Value, fallback_rank: u64) -> WeGameRankRow {
         .filter(|&r| r > 0)
         .unwrap_or(fallback_rank);
     let class = [
+        "role_class_name",
         "ascendancy_class",
         "ascendancy",
         "class_name",
@@ -534,17 +582,7 @@ fn parse_rank_row(item: &Value, fallback_rank: u64) -> WeGameRankRow {
         .or_else(|| item.get("role_level"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let main_skill = extract_main_skill(item);
-    let dps = item
-        .get("dps")
-        .or_else(|| item.get("main_skill_dps"))
-        .or_else(|| item.get("panel_dps"))
-        .and_then(|v| {
-            v.as_u64()
-                .or_else(|| v.as_f64().map(|f| f.round().max(0.0) as u64))
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
-        })
-        .unwrap_or(0);
+    let (main_skill, dps) = extract_main_skill_and_dps(item);
     let share_code = ["share_code", "share_key", "shareCode"]
         .into_iter()
         .filter_map(|k| item.get(k).and_then(Value::as_str))
@@ -597,24 +635,31 @@ pub fn debug_wegame_build_list(
             let want_server = opts.server.unwrap_or(WeGameServer::Current).as_str();
             let want_mode = opts.mode.unwrap_or(WeGameMode::Normal).as_str();
             let leagues = fetch_leagues(endpoints, opts.offline)?;
-            leagues
+            let matched = leagues
                 .iter()
                 .find(|l| {
                     l.server.eq_ignore_ascii_case(want_server)
                         && l.mode.eq_ignore_ascii_case(want_mode)
                 })
                 .or_else(|| {
-                    leagues
-                        .iter()
-                        .find(|l| l.server.eq_ignore_ascii_case(want_server))
+                    (opts.mode.is_none())
+                        .then(|| {
+                            leagues
+                                .iter()
+                                .find(|l| l.server.eq_ignore_ascii_case(want_server))
+                        })
+                        .flatten()
                 })
-                .or_else(|| leagues.first())
-                .map(|l| l.league_id.clone())
-                .ok_or_else(|| {
-                    CliFailure::network_error(format!(
-                        "no WeGame league found matching server={want_server} mode={want_mode}"
-                    ))
-                })?
+                .or_else(|| {
+                    (opts.server.is_none() && opts.mode.is_none())
+                        .then(|| leagues.first())
+                        .flatten()
+                });
+            matched.map(|l| l.league_id.clone()).ok_or_else(|| {
+                CliFailure::network_error(format!(
+                    "no WeGame league found matching server={want_server} mode={want_mode}"
+                ))
+            })?
         }
         Some(explicit) => explicit.to_string(),
     };
@@ -662,18 +707,22 @@ pub fn debug_wegame_build_list(
             "from_src": "poe2_helper"
         });
         let mut resp = call_profile_rpc(endpoints, "GetRank", &payload)?;
-        if let Some(res) = resp.get("result")
+        if let Some(res) = resp.get("result").filter(|v| v.is_object())
             && res.get("error_code").and_then(Value::as_i64) != Some(0)
             && is_wegame_upstream_error(res, false)
         {
             resp = call_profile_rpc(endpoints, "GetRank", &payload)?;
         }
-        if let Some(res) = resp.get("result")
-            && let Some(code) = res.get("error_code").and_then(Value::as_i64)
-            && code != 0
-        {
+        let Some(res) = resp.get("result").filter(|v| v.is_object()) else {
+            return Err(CliFailure::network_error(
+                "WeGame GetRank returned malformed response (missing result object)",
+            ));
+        };
+        let code = res.get("error_code").and_then(Value::as_i64);
+        if code != Some(0) {
             return Err(CliFailure::network_error(format!(
-                "WeGame GetRank failed (error_code={code})"
+                "WeGame GetRank failed (error_code={})",
+                code.map_or_else(|| "missing".to_string(), |c| c.to_string())
             )));
         }
 
@@ -685,13 +734,19 @@ pub fn debug_wegame_build_list(
             if rows.len() >= target_limit {
                 break;
             }
-            let fallback_rank = (offset + i + 1) as u64;
+            let fallback_rank = (offset as u64).saturating_add(i as u64).saturating_add(1);
             rows.push(parse_rank_row(item, fallback_rank));
         }
-        if page.len() < RANK_PAGE_SIZE {
+        if page.len() < RANK_PAGE_SIZE
+            || resp.get("has_next").and_then(Value::as_i64) == Some(0)
+            || resp.get("has_next").and_then(Value::as_bool) == Some(false)
+        {
             break;
         }
-        offset += page.len();
+        offset = match offset.checked_add(page.len()) {
+            Some(next) => next,
+            None => break,
+        };
     }
 
     if format.is_json() {
@@ -908,6 +963,7 @@ pub struct WeGameFetchOpts {
     pub out: Option<PathBuf>,
     pub raw_out: Option<PathBuf>,
     pub calc: bool,
+    pub pin: bool,
     pub offline: bool,
     pub resolve_opts: ResolveOptions,
     pub lang: Option<String>,
@@ -918,6 +974,11 @@ pub fn debug_wegame_build_fetch(
     endpoints: &WeGameEndpoints,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
+    if opts.pin && opts.out.is_none() {
+        return Err(CliFailure::bad_request(
+            "`--use` requires `-o/--out <PATH>` so the fetched build can be pinned to a file",
+        ));
+    }
     let stripped = fetch_stripped_wegame_share(&opts.url_or_code, endpoints, opts.offline)?;
     let stripped_pretty = {
         let mut s = serde_json::to_string_pretty(&stripped)?;
@@ -940,47 +1001,25 @@ pub fn debug_wegame_build_fetch(
     let (session, import_warnings) =
         SavedSession::from_decoded_json(&decoded_json, None, rt.data_version())?;
 
+    let mut pinned_path: Option<String> = None;
     if let Some(out_path) = &opts.out {
         session.validate()?;
         let mut saved_pretty = serde_json::to_string_pretty(&session)?;
         saved_pretty.push('\n');
         atomic_write(out_path, saved_pretty.as_bytes())
             .map_err(|e| CliFailure::internal(format!("write {}: {e}", out_path.display())))?;
+        if opts.pin {
+            let (canon, _) = write_pinned_build(out_path)?;
+            pinned_path = Some(canon.display().to_string());
+        }
     }
 
-    let calc_summary: Option<Value> = if opts.calc {
-        let mut calc_req = session_to_calc_request(&session, &CalcOverrides::default(), &rt)?;
-        calc_req
-            .as_object_mut()
-            .unwrap()
-            .insert("breakdowns".into(), json!([]));
-        let raw_calc = calculate::calculate_build_json(
-            &calc_req.to_string(),
-            || Ok(Rc::clone(&rt.data)),
-            || Ok(Rc::clone(&rt.game)),
-            env!("CARGO_PKG_VERSION"),
-            |text| rt.localize_input(text),
-        )?;
-        let val: Value = serde_json::from_str(&raw_calc)?;
-        let stat = |id: &str| {
-            val.get("stats")
-                .and_then(Value::as_array)
-                .and_then(|arr| {
-                    arr.iter()
-                        .find(|s| s.get("id").and_then(Value::as_str) == Some(id))
-                        .and_then(|s| s.get("value").and_then(Value::as_f64))
-                })
-                .unwrap_or(0.0)
-        };
-        Some(json!({
-            "dps": stat("CombinedDPS").max(stat("TotalDPS")),
-            "hit_dps": stat("TotalDPS"),
-            "life": stat("Life"),
-            "es": stat("EnergyShield"),
-            "ehp": stat("TotalEHP"),
-            "unsupported_modifiers": val.get("unsupported_modifiers").cloned().unwrap_or_else(|| json!([])),
-            "item_errors": val.get("item_errors").cloned().unwrap_or_else(|| json!([])),
-        }))
+    let calc_summary = if opts.calc {
+        Some(compute_quick_calc_summary(
+            &session,
+            &CalcOverrides::default(),
+            &rt,
+        )?)
     } else {
         None
     };
@@ -992,11 +1031,14 @@ pub fn debug_wegame_build_fetch(
         "counts": {
             "items": session.state.items.len(),
             "flasks": session.state.flasks.len(),
+            "squire_items": session.state.squire_items.as_ref().map_or(0, Vec::len),
             "skills": session.state.socket_groups.len(),
             "nodes": session.state.allocated_nodes.len(),
             "jewels": session.state.jewels.len(),
         },
         "saved_path": opts.out.as_ref().map(|p| p.display().to_string()),
+        "pinned": pinned_path.is_some(),
+        "pinned_path": pinned_path,
         "raw_path": opts.raw_out.as_ref().map(|p| p.display().to_string()),
         "import_warnings": import_warnings,
         "calc": calc_summary,
@@ -1026,25 +1068,14 @@ pub fn debug_wegame_build_fetch(
     if let Some(p) = &opts.out {
         kv.push(("saved_path", p.display().to_string()));
     }
+    if let Some(p) = &pinned_path {
+        kv.push(("pinned", p.clone()));
+    }
     if let Some(p) = &opts.raw_out {
         kv.push(("raw_path", p.display().to_string()));
     }
     if let Some(c) = &calc_summary {
-        kv.push(("dps", fmt_num(c["dps"].as_f64().unwrap_or(0.0))));
-        kv.push(("life", fmt_num(c["life"].as_f64().unwrap_or(0.0))));
-        kv.push(("es", fmt_num(c["es"].as_f64().unwrap_or(0.0))));
-        kv.push(("ehp", fmt_num(c["ehp"].as_f64().unwrap_or(0.0))));
-        kv.push((
-            "unsupported_modifiers",
-            c["unsupported_modifiers"]
-                .as_array()
-                .map_or(0, Vec::len)
-                .to_string(),
-        ));
-        kv.push((
-            "item_errors",
-            c["item_errors"].as_array().map_or(0, Vec::len).to_string(),
-        ));
+        append_quick_calc_kv(&mut kv, c);
     }
 
     match format {

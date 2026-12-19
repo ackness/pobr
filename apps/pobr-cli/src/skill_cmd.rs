@@ -16,6 +16,51 @@ use crate::output::{CsvBuilder, OutputFormat};
 use crate::runtime::{BuildDoc, RuntimeData, finish_mutation};
 use crate::session::{SavedGem, SavedSocketGroup};
 
+fn gem_entry_matches_exact(entry: &Value, needle: &str) -> bool {
+    ["skill_id", "name", "name_zh_cn", "name_zh_tw"]
+        .into_iter()
+        .any(|k| {
+            entry
+                .get(k)
+                .and_then(Value::as_str)
+                .is_some_and(|v| v.to_ascii_lowercase() == needle)
+        })
+}
+
+fn gem_entry_is_support(entry: &Value, rt: &RuntimeData) -> bool {
+    if let Some(flag) = entry.get("is_support").and_then(Value::as_bool) {
+        return flag;
+    }
+    entry
+        .get("skill_id")
+        .and_then(Value::as_str)
+        .and_then(|id| rt.data.granted_effects.get(id))
+        .is_some_and(|e| e.is_support)
+}
+
+fn gem_entry_is_unique_only(entry: &Value) -> bool {
+    entry
+        .get("is_unique_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn gem_entry_matches_family_tier(entry: &Value, needle: &str) -> bool {
+    const ROMAN_TIERS: &[&str] = &[" i", " ii", " iii", " iv", " v", " vi"];
+    ["name", "name_zh_cn", "name_zh_tw"].into_iter().any(|k| {
+        let Some(val) = entry.get(k).and_then(Value::as_str) else {
+            return false;
+        };
+        let lower = val.to_ascii_lowercase();
+        lower == needle
+            || lower
+                .strip_prefix(needle)
+                .is_some_and(|suffix| ROMAN_TIERS.contains(&suffix))
+    })
+}
+
+/// Resolves a gem name or `skill_id` to `(skill_id, display_name)`, preferring exact `skill_id`
+/// and non-unique-only gems before falling back to unique-only gems or unique substring hits.
 pub(crate) fn resolve_gem_skill_id(
     name_or_id: &str,
     rt: &RuntimeData,
@@ -34,15 +79,11 @@ pub(crate) fn resolve_gem_skill_id(
     let entries: Vec<Value> = serde_json::from_str(&raw)?;
     let needle = trimmed.to_ascii_lowercase();
 
-    // Exact match on skill_id, name, name_zh_cn, or name_zh_tw.
+    // 1. Exact `skill_id` match (case-insensitive).
     if let Some(entry) = entries.iter().find(|e| {
-        ["skill_id", "name", "name_zh_cn", "name_zh_tw"]
-            .into_iter()
-            .any(|k| {
-                e.get(k)
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| v.to_ascii_lowercase() == needle)
-            })
+        e.get("skill_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.to_ascii_lowercase() == needle)
     }) && let Some(id) = entry.get("skill_id").and_then(Value::as_str)
     {
         let display = entry
@@ -53,13 +94,54 @@ pub(crate) fn resolve_gem_skill_id(
         return Ok((id.to_string(), display));
     }
 
-    // Fallback: unique substring match on English/Chinese name.
+    // 2. Exact name match: prefer regular (non-unique-only) gems first.
+    let exact_regular: Vec<&Value> = entries
+        .iter()
+        .filter(|e| !gem_entry_is_unique_only(e) && gem_entry_matches_exact(e, &needle))
+        .collect();
+    if exact_regular.len() == 1 {
+        let entry = exact_regular[0];
+        let id = entry["skill_id"].as_str().unwrap_or(trimmed).to_string();
+        let display = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        return Ok((id, display));
+    }
+    if exact_regular.len() > 1 {
+        let preview: Vec<&str> = exact_regular
+            .iter()
+            .take(6)
+            .filter_map(|e| e.get("skill_id").and_then(Value::as_str))
+            .collect();
+        return Err(CliFailure::bad_request(format!(
+            "ambiguous gem {name_or_id:?}; specify exact skill_id: {}",
+            preview.join(", ")
+        )));
+    }
+
+    // 3. Exact match on unique-only gems if no regular gem matched.
+    let exact_unique: Vec<&Value> = entries
+        .iter()
+        .filter(|e| gem_entry_is_unique_only(e) && gem_entry_matches_exact(e, &needle))
+        .collect();
+    if exact_unique.len() == 1 {
+        let entry = exact_unique[0];
+        let id = entry["skill_id"].as_str().unwrap_or(trimmed).to_string();
+        let display = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        return Ok((id, display));
+    }
+
+    // 4. Fallback: unique substring match on regular English/Chinese name.
     let partials: Vec<(&str, Option<&str>)> = entries
         .iter()
         .filter(|e| {
-            !e.get("is_unique_only")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
+            !gem_entry_is_unique_only(e)
                 && ["name", "name_zh_cn", "name_zh_tw"].into_iter().any(|k| {
                     e.get(k)
                         .and_then(Value::as_str)
@@ -91,9 +173,11 @@ pub(crate) fn resolve_gem_skill_id(
 }
 
 /// Resolves a gem name or `skill_id` to one or more matching `skill_id`s
-/// (exact match returns a single ID; family names like `"Brutality"` expand to all matching tiers).
+/// (exact `skill_id` returns that ID; base family names like `"Pin"` or `"Brutality"` expand to
+/// their Roman-numeral tiers `I`/`II`/`III` without matching unrelated active skills).
 pub(crate) fn resolve_gem_skill_ids(
     name_or_id: &str,
+    support_only: bool,
     rt: &RuntimeData,
 ) -> Result<Vec<String>, CliFailure> {
     let trimmed = name_or_id.trim();
@@ -102,7 +186,12 @@ pub(crate) fn resolve_gem_skill_ids(
             "gem name or skill_id must not be empty",
         ));
     }
-    if rt.data.granted_effects.contains_key(trimmed) {
+    if let Some(def) = rt.data.granted_effects.get(trimmed) {
+        if support_only && !def.is_support {
+            return Err(CliFailure::bad_request(format!(
+                "{name_or_id:?} ({trimmed}) is an active skill, not a support gem"
+            )));
+        }
         return Ok(vec![trimmed.to_string()]);
     }
     let raw =
@@ -110,31 +199,57 @@ pub(crate) fn resolve_gem_skill_ids(
     let entries: Vec<Value> = serde_json::from_str(&raw)?;
     let needle = trimmed.to_ascii_lowercase();
 
-    if let Some(id) = entries.iter().find_map(|e| {
-        let exact = ["skill_id", "name", "name_zh_cn", "name_zh_tw"]
-            .into_iter()
-            .any(|k| {
-                e.get(k)
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| v.to_ascii_lowercase() == needle)
-            });
-        exact
-            .then(|| {
-                e.get("skill_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-            .flatten()
-    }) {
-        return Ok(vec![id]);
+    let eligible = |e: &&Value| !support_only || gem_entry_is_support(e, rt);
+
+    // 1. Exact skill_id match (case-insensitive).
+    if let Some(id) = entries
+        .iter()
+        .filter(eligible)
+        .find(|e| {
+            e.get("skill_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.to_ascii_lowercase() == needle)
+        })
+        .and_then(|e| e.get("skill_id").and_then(Value::as_str))
+    {
+        return Ok(vec![id.to_string()]);
     }
 
+    // 2. Exact name or Roman-numeral tier family match (prefer non-unique-only).
+    let family_regular: Vec<String> = entries
+        .iter()
+        .filter(eligible)
+        .filter(|e| !gem_entry_is_unique_only(e) && gem_entry_matches_family_tier(e, &needle))
+        .filter_map(|e| {
+            e.get("skill_id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    if !family_regular.is_empty() {
+        return Ok(family_regular);
+    }
+
+    let exact_unique: Vec<String> = entries
+        .iter()
+        .filter(eligible)
+        .filter(|e| gem_entry_is_unique_only(e) && gem_entry_matches_exact(e, &needle))
+        .filter_map(|e| {
+            e.get("skill_id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    if !exact_unique.is_empty() {
+        return Ok(exact_unique);
+    }
+
+    // 3. Substring fallback on regular entries within the allowed kind.
     let matches: Vec<String> = entries
         .iter()
+        .filter(eligible)
         .filter(|e| {
-            !e.get("is_unique_only")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
+            !gem_entry_is_unique_only(e)
                 && ["name", "name_zh_cn", "name_zh_tw"].into_iter().any(|k| {
                     e.get(k)
                         .and_then(Value::as_str)
@@ -148,8 +263,9 @@ pub(crate) fn resolve_gem_skill_ids(
         })
         .collect();
     if matches.is_empty() {
+        let kind_label = if support_only { "support gem" } else { "gem" };
         return Err(CliFailure::bad_request(format!(
-            "unknown gem {name_or_id:?}; run `pobr catalog gems --search <query>` to find valid IDs"
+            "unknown {kind_label} {name_or_id:?}; run `pobr catalog gems --search <query>` to find valid IDs"
         )));
     }
     Ok(matches)
@@ -299,6 +415,9 @@ pub fn skill_add_group(
     }
     let mut gems = Vec::with_capacity(opts.gems.len());
     if !opts.gems.is_empty() {
+        if opts.level == 0 {
+            return Err(CliFailure::bad_request("gem level must be >= 1"));
+        }
         let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
         for name in &opts.gems {
             let (skill_id, display_name) = resolve_gem_skill_id(name, &rt)?;

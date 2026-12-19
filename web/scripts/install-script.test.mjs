@@ -70,6 +70,10 @@ function buildReleaseFixture(t, { version = '0.1.8', patch = '1.0.0.5' } = {}) {
     'if [ -n "${POBR_STUB_LOG:-}" ]; then',
     '  printf \'%s\\n\' "$*" >> "$POBR_STUB_LOG"',
     'fi',
+    'if [ "${1:-}" = "--version" ]; then',
+    `  printf 'pobr %s\\n' '${version}'`,
+    '  exit 0',
+    'fi',
     'if [ "${1:-}" = "--skill" ]; then',
     '  printf \'# pobr: CLI guide\\n\'',
     '  exit 0',
@@ -148,7 +152,7 @@ test('--help prints clean pobr usage and exits 0', () => {
   const res = runInstaller(['--help']);
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /\bpobr\b/);
-  for (const flag of ['--version', '--bin-dir', '--data-dir', '--no-data', '--from-dir']) {
+  for (const flag of ['--upgrade', '--clean', '--uninstall', '--force', '--version', '--bin-dir', '--data-dir', '--no-data', '--from-dir']) {
     assert.ok(res.stdout.includes(flag), `missing ${flag} in --help`);
   }
   assert.doesNotMatch(res.stdout, /pobr-cli/i);
@@ -296,4 +300,275 @@ test('rejects unknown options and unsafe version strings', t => {
   const badVersion = runInstaller(['--from-dir', fx.fromDir, '--version', '../evil']);
   assert.notEqual(badVersion.status, 0);
   assert.match(badVersion.stderr, /invalid release version/);
+});
+
+test('rolls back previous binary and data when post-install data verify fails, and rejects symlinked tar entries', t => {
+  const fx = buildReleaseFixture(t);
+  const binDir = join(fx.root, 'rollback-bin');
+  const dataDir = join(fx.root, 'rollback-data');
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(binDir, 'pobr'), '#!/bin/sh\necho old-binary\n');
+  chmodSync(join(binDir, 'pobr'), 0o755);
+  writeFileSync(join(dataDir, 'CURRENT'), '0.9.9\n');
+
+  // Replace binary archive with a stub that fails `data verify`.
+  const failingStage = join(fx.root, 'failing-bin-stage');
+  mkdirSync(failingStage, { recursive: true });
+  writeFileSync(join(failingStage, 'pobr'), '#!/bin/sh\nexit 4\n');
+  chmodSync(join(failingStage, 'pobr'), 0o755);
+  copyFileSync(join(repoRoot, 'LICENSE'), join(failingStage, 'LICENSE'));
+  execFileSync('tar', ['-czf', fx.binArchive, '-C', failingStage, 'pobr', 'LICENSE'], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
+  const updatedSums = [
+    `${sha256(readFileSync(fx.binArchive))}  ${fx.binAsset}`,
+    `${sha256(readFileSync(fx.dataArchive))}  ${fx.dataAsset}`,
+  ].sort();
+  writeFileSync(join(fx.fromDir, 'SHA256SUMS'), `${updatedSums.join('\n')}\n`);
+
+  const failed = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /data verify failed/);
+  assert.equal(readFileSync(join(binDir, 'pobr'), 'utf8'), '#!/bin/sh\necho old-binary\n');
+  assert.notEqual(statSync(join(binDir, 'pobr')).mode & 0o111, 0, 'restored binary preserves executable mode');
+  assert.equal(readFileSync(join(dataDir, 'CURRENT'), 'utf8'), '0.9.9\n');
+  assert.equal(
+    readdirSync(dirname(dataDir)).some(name => name.startsWith('.pobr-data.')),
+    false,
+    'rollback cleanup removes temporary staging/backup dirs',
+  );
+
+  // Fresh install rollback: failed smoke-check leaves neither unverified binary nor data behind.
+  const freshBinDir = join(fx.root, 'fresh-rollback-bin');
+  const freshDataDir = join(fx.root, 'fresh-rollback-data');
+  const freshFailed = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', freshBinDir, '--data-dir', freshDataDir,
+  ]);
+  assert.notEqual(freshFailed.status, 0);
+  assert.equal(existsSync(join(freshBinDir, 'pobr')), false, 'fresh rollback removes unverified binary');
+  assert.equal(existsSync(freshDataDir), false, 'fresh rollback removes unverified data dir');
+
+  const freshNoDataBinDir = join(fx.root, 'fresh-nodata-bin');
+  const freshNoDataFailed = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', freshNoDataBinDir, '--no-data',
+  ]);
+  assert.notEqual(freshNoDataFailed.status, 0);
+  assert.equal(existsSync(join(freshNoDataBinDir, 'pobr')), false, 'fresh --no-data rollback removes unverified binary');
+
+  // Archive containing a symlink entry is rejected before extraction.
+  const symStage = join(fx.root, 'sym-stage');
+  mkdirSync(symStage, { recursive: true });
+  writeFileSync(join(symStage, 'pobr'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(symStage, 'pobr'), 0o755);
+  execFileSync('ln', ['-s', '/etc/passwd', join(symStage, 'evil-link')]);
+  execFileSync('tar', ['-czf', fx.binArchive, '-C', symStage, 'pobr', 'evil-link'], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
+  const symSums = [
+    `${sha256(readFileSync(fx.binArchive))}  ${fx.binAsset}`,
+    `${sha256(readFileSync(fx.dataArchive))}  ${fx.dataAsset}`,
+  ].sort();
+  writeFileSync(join(fx.fromDir, 'SHA256SUMS'), `${symSums.join('\n')}\n`);
+  const symRes = runInstaller([
+    '--from-dir', fx.fromDir, '--version', fx.tag, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.notEqual(symRes.status, 0);
+  assert.match(symRes.stderr, /symlink|hardlink/i);
+});
+
+test('--upgrade upgrades existing installs, skips up-to-date versions unless --force, and handles stale data', t => {
+  const fxOld = buildReleaseFixture(t, { version: '0.1.8', patch: '1.0.0.5' });
+  const fxNew = buildReleaseFixture(t, { version: '0.1.9', patch: '1.0.0.6' });
+  const binDir = join(fxOld.root, 'upgrade-bin');
+  const dataDir = join(fxOld.root, 'xdg', 'pobr', 'data');
+
+  // --upgrade fails cleanly when pobr is not installed yet.
+  const notInstalled = runInstaller([
+    '--upgrade', '--from-dir', fxOld.fromDir, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.notEqual(notInstalled.status, 0);
+  assert.match(notInstalled.stderr, /not installed/);
+
+  // Install v0.1.8 first.
+  const inst = runInstaller([
+    '--from-dir', fxOld.fromDir, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.equal(inst.status, 0, inst.stdout + inst.stderr);
+  assert.equal(readFileSync(join(dataDir, '.pobr-release'), 'utf8').trim(), 'v0.1.8');
+
+  // --upgrade to same version (v0.1.8) skips redundant reinstall.
+  const same = runInstaller([
+    '--upgrade', '--from-dir', fxOld.fromDir, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.equal(same.status, 0, same.stdout + same.stderr);
+  assert.match(same.stdout, /already up to date/);
+
+  // --upgrade --force reinstalls even at the same version.
+  const forced = runInstaller([
+    '--upgrade', '--force', '--from-dir', fxOld.fromDir, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.equal(forced.status, 0, forced.stdout + forced.stderr);
+  assert.match(forced.stdout, /Upgraded pobr v0\.1\.8 -> v0\.1\.8/);
+
+  // Binary-only upgrade to v0.1.9 updates binary while leaving data at v0.1.8.
+  const binOnly = runInstaller([
+    '--upgrade', '--no-data', '--from-dir', fxNew.fromDir, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.equal(binOnly.status, 0, binOnly.stdout + binOnly.stderr);
+  assert.match(binOnly.stdout, /Upgraded pobr v0\.1\.8 -> v0\.1\.9/);
+  assert.equal(execFileSync(join(binDir, 'pobr'), ['--version'], { encoding: 'utf8' }).trim(), 'pobr 0.1.9');
+  assert.equal(readFileSync(join(dataDir, '.pobr-release'), 'utf8').trim(), 'v0.1.8');
+  assert.equal(readFileSync(join(dataDir, 'CURRENT'), 'utf8').trim(), '1.0.0.5');
+
+  // Full --upgrade to v0.1.9 detects stale data (.pobr-release v0.1.8 != v0.1.9) and upgrades data too.
+  const syncData = runInstaller([
+    '--upgrade', '--from-dir', fxNew.fromDir, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.equal(syncData.status, 0, syncData.stdout + syncData.stderr);
+  assert.equal(readFileSync(join(dataDir, '.pobr-release'), 'utf8').trim(), 'v0.1.9');
+  assert.equal(readFileSync(join(dataDir, 'CURRENT'), 'utf8').trim(), '1.0.0.6');
+
+  // Now both binary and data are at v0.1.9 -> --upgrade reports up to date.
+  const upToDate = runInstaller([
+    '--upgrade', '--from-dir', fxNew.fromDir, '--bin-dir', binDir, '--data-dir', dataDir,
+  ]);
+  assert.equal(upToDate.status, 0, upToDate.stdout + upToDate.stderr);
+  assert.match(upToDate.stdout, /already up to date/);
+});
+
+test('--clean removes leftover temp/backup/lock files without touching active install, and --uninstall removes safely', t => {
+  const fx = buildReleaseFixture(t, { version: '0.1.9', patch: '1.0.0.6' });
+  const binDir = join(fx.root, 'clean-bin');
+  const pobrParent = join(fx.root, 'xdg-data', 'pobr');
+  const dataDir = join(pobrParent, 'data');
+  const isoTmp = join(fx.root, 'iso-tmp');
+  const isoRuntime = join(fx.root, 'iso-runtime');
+  const isoConfig = join(fx.root, 'iso-config');
+  const isoCache = join(fx.root, 'iso-cache');
+  mkdirSync(isoTmp, { recursive: true });
+  mkdirSync(isoRuntime, { recursive: true });
+  mkdirSync(join(isoConfig, 'pobr'), { recursive: true });
+  mkdirSync(join(isoCache, 'pobr', 'locks'), { recursive: true });
+  writeFileSync(join(isoConfig, 'pobr', 'active-build'), '/tmp/hero.pobr.json\n');
+  const env = {
+    TMPDIR: isoTmp,
+    XDG_RUNTIME_DIR: isoRuntime,
+    XDG_CONFIG_HOME: isoConfig,
+    XDG_CACHE_HOME: isoCache,
+    USER: 'testuser',
+  };
+
+  const inst = runInstaller(
+    ['--from-dir', fx.fromDir, '--bin-dir', binDir, '--data-dir', dataDir],
+    { env },
+  );
+  assert.equal(inst.status, 0, inst.stdout + inst.stderr);
+
+  // Seed leftover temporary files, backups, staging dirs, and lock dirs.
+  writeFileSync(join(binDir, '.pobr.tmp.abc123'), 'stale\n');
+  writeFileSync(join(binDir, '.pobr.bak.def456'), 'stale\n');
+  mkdirSync(join(pobrParent, '.pobr-data.stage.111111'), { recursive: true });
+  mkdirSync(join(pobrParent, '.pobr-data.bak.222222'), { recursive: true });
+  mkdirSync(join(isoTmp, 'pobr-install.333333'), { recursive: true });
+  mkdirSync(join(isoTmp, 'pobr-locks-testuser'), { recursive: true });
+  mkdirSync(join(isoRuntime, 'pobr-locks'), { recursive: true });
+
+  const cleaned = runInstaller(['--clean', '--bin-dir', binDir, '--data-dir', dataDir], { env });
+  assert.equal(cleaned.status, 0, cleaned.stdout + cleaned.stderr);
+  assert.match(cleaned.stdout, /Cleaned 8 leftover temporary item/);
+  assert.equal(existsSync(join(binDir, 'pobr')), true, '--clean must keep active binary');
+  assert.equal(existsSync(join(dataDir, 'CURRENT')), true, '--clean must keep active data');
+  assert.equal(
+    existsSync(join(isoConfig, 'pobr', 'active-build')),
+    true,
+    '--clean must keep pinned active-build config',
+  );
+  assert.equal(existsSync(join(isoCache, 'pobr', 'locks')), false);
+  assert.equal(existsSync(join(binDir, '.pobr.tmp.abc123')), false);
+  assert.equal(existsSync(join(binDir, '.pobr.bak.def456')), false);
+  assert.equal(existsSync(join(pobrParent, '.pobr-data.stage.111111')), false);
+  assert.equal(existsSync(join(pobrParent, '.pobr-data.bak.222222')), false);
+  assert.equal(existsSync(join(isoTmp, 'pobr-install.333333')), false);
+  assert.equal(existsSync(join(isoTmp, 'pobr-locks-testuser')), false);
+  assert.equal(existsSync(join(isoRuntime, 'pobr-locks')), false);
+
+  const cleanedAgain = runInstaller(['--clean', '--bin-dir', binDir, '--data-dir', dataDir], { env });
+  assert.equal(cleanedAgain.status, 0);
+  assert.match(cleanedAgain.stdout, /Nothing to clean/);
+
+  // --uninstall --no-data removes binary only and keeps data.
+  const keepData = runInstaller(
+    ['--uninstall', '--no-data', '--bin-dir', binDir, '--data-dir', dataDir],
+    { env },
+  );
+  assert.equal(keepData.status, 0, keepData.stdout + keepData.stderr);
+  assert.equal(existsSync(join(binDir, 'pobr')), false);
+  assert.equal(existsSync(join(dataDir, 'CURRENT')), true);
+
+  // Full --uninstall removes remaining data and empty `pobr/` parent directory.
+  mkdirSync(join(isoRuntime, 'pobr-locks'), { recursive: true });
+  const fullUninstall = runInstaller(
+    ['--uninstall', '--bin-dir', binDir, '--data-dir', dataDir],
+    { env },
+  );
+  assert.equal(fullUninstall.status, 0, fullUninstall.stdout + fullUninstall.stderr);
+  assert.equal(existsSync(dataDir), false);
+  assert.equal(existsSync(pobrParent), false, 'empty pobr parent dir is removed');
+  assert.equal(existsSync(join(isoConfig, 'pobr', 'active-build')), false, '--uninstall removes pinned active-build');
+  assert.equal(existsSync(join(isoConfig, 'pobr')), false, 'empty pobr config dir is removed');
+  assert.equal(existsSync(join(isoRuntime, 'pobr-locks')), false);
+
+  // Idempotent second uninstall exits 0 cleanly.
+  const idempotent = runInstaller(
+    ['--uninstall', '--bin-dir', binDir, '--data-dir', dataDir],
+    { env },
+  );
+  assert.equal(idempotent.status, 0, idempotent.stdout + idempotent.stderr);
+  assert.match(idempotent.stdout, /not installed/);
+
+  // Safety guard: --uninstall refuses to delete an unrelated non-pobr directory (even with a generic manifest.json) unless --force.
+  const unrelatedDir = join(fx.root, 'my-important-files');
+  mkdirSync(unrelatedDir, { recursive: true });
+  writeFileSync(join(unrelatedDir, 'notes.txt'), 'keep me\n');
+  writeFileSync(join(unrelatedDir, 'manifest.json'), '{"name":"unrelated-web-app"}\n');
+  const refused = runInstaller(
+    ['--uninstall', '--bin-dir', binDir, '--data-dir', unrelatedDir],
+    { env },
+  );
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /does not look like a pobr data directory/);
+  assert.equal(existsSync(join(unrelatedDir, 'notes.txt')), true);
+
+  // Safety guard: --uninstall resolves physical paths and refuses alternate spellings of HOME / XDG_DATA_HOME even with --force.
+  const fakeHome = join(fx.root, 'fake-home');
+  const fakeHomeSub = join(fakeHome, 'sub');
+  const fakeXdgData = join(fx.root, 'fake-xdg-data');
+  const fakeXdgSub = join(fakeXdgData, 'sub');
+  mkdirSync(fakeHomeSub, { recursive: true });
+  mkdirSync(fakeXdgSub, { recursive: true });
+  writeFileSync(join(fakeHome, '.pobr-release'), 'v0.1.9\n');
+  writeFileSync(join(fakeXdgData, '.pobr-release'), 'v0.1.9\n');
+  const refusedHome = runInstaller(
+    ['--uninstall', '--force', '--bin-dir', binDir, '--data-dir', `${fakeHomeSub}/..`],
+    { env: { ...env, HOME: fakeHome, XDG_DATA_HOME: fakeXdgData } },
+  );
+  assert.notEqual(refusedHome.status, 0);
+  assert.match(refusedHome.stderr, /refusing to remove HOME directory/);
+  assert.equal(existsSync(join(fakeHome, '.pobr-release')), true);
+  const refusedXdg = runInstaller(
+    ['--uninstall', '--force', '--bin-dir', binDir, '--data-dir', `${fakeXdgSub}/..`],
+    { env: { ...env, HOME: fakeHome, XDG_DATA_HOME: fakeXdgData } },
+  );
+  assert.notEqual(refusedXdg.status, 0);
+  assert.match(refusedXdg.stderr, /refusing to remove XDG_DATA_HOME directory/);
+  assert.equal(existsSync(join(fakeXdgData, '.pobr-release')), true);
+
+  // Conflicting mode/option flags exit 2.
+  assert.equal(runInstaller(['--upgrade', '--uninstall']).status, 2);
+  assert.equal(runInstaller(['--clean', '--uninstall']).status, 2);
+  assert.equal(runInstaller(['--clean', '--version', 'v0.1.9']).status, 2);
+  assert.equal(runInstaller(['--uninstall', '--from-dir', fx.fromDir]).status, 2);
 });

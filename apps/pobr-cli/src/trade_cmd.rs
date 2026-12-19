@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use pobr_build::api::planner::{PlanRequest, PlanResponse};
+use pobr_build::api::planner::{PlanRequest, PlanResponse, infer_slot_trade_category};
 use pobr_build::planner::load_trade_catalog;
 use pobr_build::planner::objective::{BuildVariantEvaluator, VariantEvaluator};
 use pobr_build::planner::trade::{
@@ -21,7 +21,7 @@ use crate::error::CliFailure;
 use crate::output::{CsvBuilder, OutputFormat, render_kv_csv, render_kv_text};
 use crate::planner_fmt::{
     canonical_planner_slot, dps_stat_key, parse_objective, pct_delta, run_plan,
-    session_to_typed_calc_request, split_raw_items,
+    session_to_typed_calc_request, single_affix_gain_columns, split_raw_items,
 };
 use crate::runtime::{
     BuildDoc, RuntimeData, apply_limit, fmt_num, fmt_pct, read_text_or_file, summarize_item_text,
@@ -46,6 +46,9 @@ pub struct TradeWeightsOpts {
 
 pub fn trade_weights(opts: &TradeWeightsOpts, format: OutputFormat) -> Result<String, CliFailure> {
     let slot = canonical_planner_slot(&opts.slot)?;
+    if opts.max_evaluations == Some(0) {
+        return Err(CliFailure::bad_request("--max-evaluations must be >= 1"));
+    }
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
     let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
     let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
@@ -69,7 +72,6 @@ pub fn trade_weights(opts: &TradeWeightsOpts, format: OutputFormat) -> Result<St
         return Err(CliFailure::internal("unexpected plan response kind"));
     };
 
-    let is_ehp_only = objective.stat == "TotalEHP" && objective.secondary_stat.is_none();
     let rows = apply_limit(res.weighted, opts.limit);
 
     match format {
@@ -77,11 +79,7 @@ pub fn trade_weights(opts: &TradeWeightsOpts, format: OutputFormat) -> Result<St
             let mut csv =
                 CsvBuilder::new(&["rank", "stat_id", "affix", "weight", "dps_pct", "ehp_pct"]);
             for (i, row) in rows.iter().enumerate() {
-                let (dps_col, ehp_col) = if is_ehp_only {
-                    (String::new(), fmt_num(row.gain_percent))
-                } else {
-                    (fmt_num(row.gain_percent), String::new())
-                };
+                let (dps_col, ehp_col) = single_affix_gain_columns(&objective, row.gain_percent);
                 csv.row([
                     &(i + 1).to_string(),
                     row.weighted.template.id.as_str(),
@@ -146,24 +144,68 @@ pub struct TradeScoreOpts {
     pub lang: Option<String>,
 }
 
-fn parse_weights_json(raw: &str) -> Result<Vec<WeightedStat>, CliFailure> {
+fn parse_weights_json_with_meta(raw: &str) -> Result<(Vec<WeightedStat>, Option<f64>), CliFailure> {
     let val: Value = serde_json::from_str(raw.trim())
         .map_err(|e| CliFailure::bad_request(format!("invalid weights JSON: {e}")))?;
-    let arr = match val {
-        Value::Array(items) => Value::Array(items),
-        Value::Object(mut obj) => obj.remove("weighted").ok_or_else(|| {
-            CliFailure::bad_request(
-                "weights JSON object must contain a `weighted` array (from `pobr trade weights --json`)",
-            )
-        })?,
+    let (arr, min_weight) = match val {
+        Value::Array(items) => (Value::Array(items), None),
+        Value::Object(mut obj) => {
+            let min_w = obj
+                .get("minimum_weight")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite());
+            let weighted = obj.remove("weighted").ok_or_else(|| {
+                CliFailure::bad_request(
+                    "weights JSON object must contain a `weighted` array (from `pobr trade weights --json`)",
+                )
+            })?;
+            (weighted, min_w)
+        }
         _ => {
             return Err(CliFailure::bad_request(
                 "weights JSON must be an array of WeightedStat or a `trade weights --json` output",
             ));
         }
     };
-    serde_json::from_value(arr)
-        .map_err(|e| CliFailure::bad_request(format!("invalid weighted stat entries: {e}")))
+    let parsed: Vec<WeightedStat> = serde_json::from_value(arr)
+        .map_err(|e| CliFailure::bad_request(format!("invalid weighted stat entries: {e}")))?;
+    Ok((parsed, min_weight))
+}
+
+fn equipped_slot_text(
+    session: &crate::session::SavedSession,
+    slot: &str,
+    rt: &RuntimeData,
+) -> String {
+    if let Some(rest) = slot.strip_prefix("Jewel@")
+        && let Ok(node_id) = rest.parse::<u32>()
+    {
+        return session
+            .state
+            .jewels
+            .iter()
+            .find(|j| j.socket_node == node_id)
+            .map(|j| rt.localize_input(&j.text))
+            .unwrap_or_default();
+    }
+    if let Some(flask) = session
+        .state
+        .flasks
+        .iter()
+        .find(|f| f.slot.eq_ignore_ascii_case(slot))
+    {
+        return rt.localize_input(&flask.text);
+    }
+    session
+        .state
+        .items
+        .iter()
+        .chain(&session.state.limbs)
+        .chain(session.state.squire_items.iter().flatten())
+        .chain(session.state.equipment_jewels.iter().flatten())
+        .find(|i| i.slot.eq_ignore_ascii_case(slot))
+        .map(|i| rt.localize_input(&i.text))
+        .unwrap_or_default()
 }
 
 fn parse_item_texts(raw: &str) -> Result<Vec<String>, CliFailure> {
@@ -190,15 +232,26 @@ fn parse_item_texts(raw: &str) -> Result<Vec<String>, CliFailure> {
             }
         };
         let mut texts = Vec::with_capacity(arr.len());
-        for entry in arr {
+        for (idx, entry) in arr.into_iter().enumerate() {
             match entry {
-                Value::String(s) => texts.push(s),
+                Value::String(s) if !s.trim().is_empty() => texts.push(s),
                 Value::Object(obj) => {
-                    if let Some(t) = obj.get("text").and_then(Value::as_str) {
-                        texts.push(t.to_string());
-                    }
+                    let Some(t) = obj
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                    else {
+                        return Err(CliFailure::bad_request(format!(
+                            "items JSON entry #{idx} object must contain a non-empty string `text`"
+                        )));
+                    };
+                    texts.push(t.to_string());
                 }
-                _ => {}
+                _ => {
+                    return Err(CliFailure::bad_request(format!(
+                        "items JSON entry #{idx} must be a non-empty string or `{{text}}` object"
+                    )));
+                }
             }
         }
         if texts.is_empty() {
@@ -229,7 +282,9 @@ pub fn trade_score(opts: &TradeScoreOpts, format: OutputFormat) -> Result<String
     let mut typed_calc_req = None;
     let weighted: Vec<WeightedStat> = if let Some(weights_path) = &opts.weights_file {
         let raw_w = read_text_or_file(Some(weights_path.as_str()), None)?;
-        if let Some(build_src) = opts.build_source.as_deref() {
+        if canonical_slot.is_some()
+            && let Some(build_src) = opts.build_source.as_deref()
+        {
             let session = BuildDoc::load_readonly(build_src, Some(&rt))?;
             typed_calc_req = Some(session_to_typed_calc_request(
                 &session,
@@ -237,7 +292,7 @@ pub fn trade_score(opts: &TradeScoreOpts, format: OutputFormat) -> Result<String
                 &rt,
             )?);
         }
-        parse_weights_json(&raw_w)?
+        parse_weights_json_with_meta(&raw_w)?.0
     } else {
         let build_src = opts.build_source.as_deref().ok_or_else(|| {
             CliFailure::bad_request(
@@ -309,28 +364,29 @@ pub fn trade_score(opts: &TradeScoreOpts, format: OutputFormat) -> Result<String
             .map(|(_, text, _)| trade_item_variant(calc_req, slot, text))
             .collect();
         let mut evaluator = BuildVariantEvaluator::new(&rt.data, |text| rt.localize_input(text));
-        if let Ok(batch) = evaluator.evaluate(
-            calc_req,
-            &variants,
-            &["TotalDPS", "MainMinionDPS", "TotalEHP"],
-        ) {
-            let dps_key = dps_stat_key(&batch.baseline);
-            let base_dps = batch.baseline.get(dps_key).copied().unwrap_or(0.0);
-            let base_ehp = batch.baseline.get("TotalEHP").copied().unwrap_or(0.0);
-            for row in batch.results {
-                if row.index < deltas.len() && row.error.is_none() {
-                    let dp = row
-                        .stats
-                        .get(dps_key)
-                        .copied()
-                        .map(|n| pct_delta(n, base_dps));
-                    let ep = row
-                        .stats
-                        .get("TotalEHP")
-                        .copied()
-                        .map(|n| pct_delta(n, base_ehp));
-                    deltas[row.index] = (dp, ep);
-                }
+        let batch = evaluator
+            .evaluate(
+                calc_req,
+                &variants,
+                &["TotalDPS", "MainMinionDPS", "TotalEHP"],
+            )
+            .map_err(CliFailure::from)?;
+        let dps_key = dps_stat_key(&batch.baseline);
+        let base_dps = batch.baseline.get(dps_key).copied().unwrap_or(0.0);
+        let base_ehp = batch.baseline.get("TotalEHP").copied().unwrap_or(0.0);
+        for row in batch.results {
+            if row.index < deltas.len() && row.error.is_none() {
+                let dp = row
+                    .stats
+                    .get(dps_key)
+                    .copied()
+                    .map(|n| pct_delta(n, base_dps));
+                let ep = row
+                    .stats
+                    .get("TotalEHP")
+                    .copied()
+                    .map(|n| pct_delta(n, base_ehp));
+                deltas[row.index] = (dp, ep);
             }
         }
     }
@@ -422,16 +478,31 @@ pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, Cl
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| realm.default_league().to_string());
-    let price = opts
-        .max_price
-        .filter(|&p| p > 0.0)
-        .map(|max| TradePriceCap {
-            max,
-            currency: opts.currency.clone(),
-        });
+    if let Some(p) = opts.max_price
+        && (!p.is_finite() || p <= 0.0)
+    {
+        return Err(CliFailure::bad_request(format!(
+            "--max-price must be a finite positive number, got {p}"
+        )));
+    }
+    if let Some(w) = opts.min_weight
+        && (!w.is_finite() || w < 0.0)
+    {
+        return Err(CliFailure::bad_request(format!(
+            "--min-weight must be a finite non-negative number, got {w}"
+        )));
+    }
+    let price = opts.max_price.map(|max| TradePriceCap {
+        max,
+        currency: opts.currency.clone(),
+    });
 
     // Gem trade URL mode (`--gem <NAME>`)
     if let Some(gem_name) = &opts.gem {
+        let trimmed_gem = gem_name.trim();
+        if trimmed_gem.is_empty() {
+            return Err(CliFailure::bad_request("--gem must not be empty"));
+        }
         let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
         let category = opts
             .category
@@ -443,7 +514,7 @@ pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, Cl
             &PlanRequest::BuildGemTradeUrl {
                 league: league.clone(),
                 gem: GemTradeFilter {
-                    name: gem_name.clone(),
+                    name: trimmed_gem.to_string(),
                     level: opts.gem_level,
                     quality: opts.gem_quality,
                 },
@@ -469,7 +540,10 @@ pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, Cl
             ("league", league),
             (
                 "gem",
-                format!("{} (Lv{}/Q{}%)", gem_name, opts.gem_level, opts.gem_quality),
+                format!(
+                    "{} (Lv{}/Q{}%)",
+                    trimmed_gem, opts.gem_level, opts.gem_quality
+                ),
             ),
             ("url", url),
         ];
@@ -490,12 +564,31 @@ pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, Cl
     let (weighted, inferred_min_weight, inferred_category, inferred_max_level) =
         if let Some(weights_path) = &opts.weights_file {
             let raw_w = read_text_or_file(Some(weights_path.as_str()), None)?;
-            let weighted = parse_weights_json(&raw_w)?;
+            let (weighted, saved_min_weight) = parse_weights_json_with_meta(&raw_w)?;
             let catalog = load_trade_catalog(&rt.data, Some(&rt.game), None)?;
+            let (equipped_text, char_level) = if let Some(build_src) = opts.build_source.as_deref()
+            {
+                let session = BuildDoc::load_readonly(build_src, Some(&rt))?;
+                (
+                    equipped_slot_text(&session, &slot, &rt),
+                    Some(session.state.character.level),
+                )
+            } else {
+                (String::new(), None)
+            };
             let cat = opts.category.clone().or_else(|| {
-                reference_base(&catalog, &slot, "", None, 80, None).map(|b| b.category.clone())
+                let fallback_cat = infer_slot_trade_category(&rt.data, &catalog, &equipped_text);
+                reference_base(
+                    &catalog,
+                    &slot,
+                    &equipped_text,
+                    fallback_cat,
+                    char_level.unwrap_or(80),
+                    None,
+                )
+                .map(|b| b.category.clone())
             });
-            (weighted, None, cat, None)
+            (weighted, saved_min_weight, cat, char_level)
         } else {
             let build_src = opts.build_source.as_deref().ok_or_else(|| {
                 CliFailure::bad_request(
@@ -523,19 +616,14 @@ pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, Cl
                 return Err(CliFailure::internal("unexpected plan response kind"));
             };
             let catalog = load_trade_catalog(&rt.data, Some(&rt.game), None)?;
-            let equipped_text = session
-                .state
-                .items
-                .iter()
-                .find(|i| i.slot == slot)
-                .map(|i| rt.localize_input(&i.text))
-                .unwrap_or_default();
+            let equipped_text = equipped_slot_text(&session, &slot, &rt);
             let cat = opts.category.clone().or_else(|| {
+                let fallback_cat = infer_slot_trade_category(&rt.data, &catalog, &equipped_text);
                 reference_base(
                     &catalog,
                     &slot,
                     &equipped_text,
-                    opts.category.as_deref(),
+                    fallback_cat,
                     char_level,
                     None,
                 )

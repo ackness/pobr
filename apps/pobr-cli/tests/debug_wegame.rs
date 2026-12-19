@@ -467,12 +467,32 @@ fn fetch_performs_5_rpcs_retries_transient_8000014_strips_pii_decodes_and_calcs(
     let share_url = "https://www.wegame.com.cn/helper/poe2/#/share/AbCdEfGh1234567890";
     assert_eq!(parse_share_key(share_url).unwrap(), "AbCdEfGh1234567890");
 
+    // Guardrail: `--use` without `-o/--out` fails before hitting the network.
+    let bad_pin = debug_wegame_build_fetch(
+        &WeGameFetchOpts {
+            url_or_code: share_url.to_string(),
+            out: None,
+            raw_out: None,
+            calc: false,
+            pin: true,
+            offline: false,
+            resolve_opts: ResolveOptions::default(),
+            lang: None,
+        },
+        &server.endpoints(),
+        OutputFormat::JsonPretty,
+    )
+    .unwrap_err();
+    assert_eq!(bad_pin.code, "bad_request");
+    assert_eq!(server.hit_count("/Profile/GetRoleInfo"), 0);
+
     let output = debug_wegame_build_fetch(
         &WeGameFetchOpts {
             url_or_code: share_url.to_string(),
             out: Some(out_pobr.clone()),
             raw_out: Some(out_raw.clone()),
             calc: true,
+            pin: false,
             offline: false,
             resolve_opts: ResolveOptions::default(),
             lang: None,
@@ -581,4 +601,172 @@ fn redirect_302_and_oversized_response_are_rejected() {
     .unwrap_err();
     assert_eq!(err.code, "network_error");
     assert!(err.message.contains("limit"), "{}", err.message);
+}
+
+#[test]
+fn endpoint_validation_rejects_userinfo_and_bad_ports_and_getrank_fails_closed() {
+    use pobr_cli::debug_cmd::validate_endpoint_url;
+    use pobr_cli::debug_cmd::wegame::{
+        WeGameBuildListOpts, WeGameMode, WeGameServer, debug_wegame_build_list,
+    };
+
+    // #6: Reject `@` userinfo bypass, invalid ports, and non-loopback HTTP.
+    for bad in [
+        "http://127.0.0.1@evil.example/api",
+        "http://localhost@evil.example:80/api",
+        "https://user:pass@www.wegame.com.cn/api",
+        "http://127.0.0.1:99999/api",
+        "http://127.0.0.1:0/api",
+        "http://example.com/api",
+    ] {
+        let err = validate_endpoint_url(bad, true).unwrap_err();
+        assert_eq!(err.code, "network_error", "should reject {bad}");
+    }
+    assert!(validate_endpoint_url("http://127.0.0.1:8080/api", true).is_ok());
+    assert!(validate_endpoint_url("https://www.wegame.com.cn/api", false).is_ok());
+
+    // #25g: GetRank response missing `result` object must fail closed.
+    let bad_rank_server = MockServer::start(
+        1,
+        Box::new(|_m, _p, _b| (200, r#"{"rank_list":[]}"#.to_string(), vec![])),
+    );
+    let err = debug_wegame_build_list(
+        &WeGameBuildListOpts {
+            league: Some("l1".to_string()),
+            server: None,
+            mode: None,
+            base_class: None,
+            ascendancy: None,
+            limit: 5,
+            offset: 0,
+            offline: false,
+        },
+        &bad_rank_server.endpoints(),
+        OutputFormat::Auto,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "network_error");
+    assert!(err.message.contains("result"), "{}", err.message);
+
+    // #25g: Explicit `--server` / `--mode` that matches no league must fail instead of falling
+    // back to `leagues[0]`.
+    let leagues_server = MockServer::start(
+        1,
+        Box::new(|_m, _p, _b| {
+            (
+                200,
+                r#"[{"league_id":"l1","name_zh":"测试","name_en":"Test","server":"current","mode":"normal"}]"#.to_string(),
+                vec![],
+            )
+        }),
+    );
+    let miss = debug_wegame_build_list(
+        &WeGameBuildListOpts {
+            league: None,
+            server: Some(WeGameServer::Permanent),
+            mode: Some(WeGameMode::HardcoreSsf),
+            base_class: None,
+            ascendancy: None,
+            limit: 5,
+            offset: 0,
+            offline: false,
+        },
+        &leagues_server.endpoints(),
+        OutputFormat::Auto,
+    )
+    .unwrap_err();
+    assert_eq!(miss.code, "network_error");
+}
+
+#[test]
+fn real_wegame_league_and_rank_schema_parses_and_strips_pii() {
+    let leagues_payload = json!({
+        "list": [
+            {
+                "iLeagueID": "1152921504606849985",
+                "LeagueNameEN": "Conquerors of Wraeclast",
+                "LeagueNameCHS": "瓦尔克拉斯征服者",
+                "serverType": "current",
+                "modeType": "normal"
+            }
+        ]
+    })
+    .to_string();
+
+    let server = MockServer::start(
+        3,
+        Box::new(move |_method, path, _body| {
+            if path == "/poe2_leagueid" {
+                return (200, leagues_payload.clone(), vec![]);
+            }
+            if path == "/Profile/GetRank" {
+                return (
+                    200,
+                    json!({
+                        "result": { "error_code": 0, "error_message": "success" },
+                        "entries": [
+                            {
+                                "rank": 1,
+                                "account_name": "SENSITIVE_ACC",
+                                "role_id": "SENSITIVE_RID",
+                                "role_name": "SENSITIVE_RNAME",
+                                "role_class_name": "Acolyte of Chayula",
+                                "level": 100,
+                                "share_code": "AbCdEfGh12345678_-IjKlMnOpQrStUvWxYz0123456789abcdefghijKLMN",
+                                "skills": [
+                                    { "name": "flame_wall", "total_dps": "6468" },
+                                    { "name": "spark", "total_dps": "212069" }
+                                ]
+                            }
+                        ],
+                        "offset": 1,
+                        "has_next": 0
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            (404, "{}".to_string(), vec![])
+        }),
+    );
+
+    let ep = server.endpoints();
+    let leagues_csv = debug_wegame_leagues(
+        Some(WeGameServer::Current),
+        Some(WeGameMode::Normal),
+        false,
+        &ep,
+        OutputFormat::Auto,
+    )
+    .unwrap();
+    assert!(
+        leagues_csv.contains(
+            "1152921504606849985,瓦尔克拉斯征服者,Conquerors of Wraeclast,current,normal"
+        ),
+        "{leagues_csv}"
+    );
+
+    let list_csv = debug_wegame_build_list(
+        &WeGameBuildListOpts {
+            league: Some("auto".to_string()),
+            server: Some(WeGameServer::Current),
+            mode: Some(WeGameMode::Normal),
+            base_class: None,
+            ascendancy: None,
+            limit: 5,
+            offset: 0,
+            offline: false,
+        },
+        &ep,
+        OutputFormat::Auto,
+    )
+    .unwrap();
+    assert!(
+        list_csv.contains("1,Acolyte of Chayula,100,spark,212069,"),
+        "{list_csv}"
+    );
+    assert!(list_csv.contains("Lv100 Acolyte of Chayula | spark (212069 DPS)"));
+    for pii in ["SENSITIVE_ACC", "SENSITIVE_RID", "SENSITIVE_RNAME"] {
+        assert!(!list_csv.contains(pii), "PII leaked: {pii}");
+    }
 }

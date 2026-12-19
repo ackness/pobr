@@ -11,7 +11,7 @@ use pobr_build::api::request::JewelInput;
 use pobr_build::planner::equipment::EquipmentCandidate;
 use pobr_build::planner::jewel_passive::JewelPassiveCandidate;
 use pobr_build::planner::objective::feasible_of;
-use pobr_build::planner::passive::PassivePlanMode;
+use pobr_build::planner::passive::{PASSIVE_POINT_LIMIT, PassivePlanMode};
 use pobr_build::planner::support::SupportComparisonStatus;
 use pobr_data::catalog::PassiveNodeKind;
 use pobr_gamedata::ResolveOptions;
@@ -21,9 +21,9 @@ use crate::calc_cmd::{CalcOverrides, resolve_socket_group_selector, session_to_c
 use crate::error::CliFailure;
 use crate::output::{CsvBuilder, OutputFormat};
 use crate::planner_fmt::{
-    canonical_planner_slot, default_priority_slots, dps_stat_key, format_node_list,
-    gem_display_name, parse_objective, pct_delta, run_plan, session_to_typed_calc_request,
-    split_raw_items, stat_or_zero,
+    canonical_planner_slot, canonical_priority_slot, default_priority_slots, dps_stat_key,
+    format_node_list, parse_objective, pct_delta, run_plan, session_to_typed_calc_request,
+    single_affix_gain_columns, split_raw_items, stat_or_zero,
 };
 use crate::runtime::{
     BuildDoc, RuntimeData, apply_limit, fmt_num, fmt_pct, read_text_or_file, summarize_item_text,
@@ -214,14 +214,26 @@ pub fn optimize_variants(
         .collect();
 
     let sort_key = opts.sort_by.trim().to_ascii_lowercase();
+    if !matches!(
+        sort_key.as_str(),
+        "" | "dps" | "totaldps" | "ehp" | "totalehp" | "life" | "es" | "energyshield"
+    ) {
+        return Err(CliFailure::bad_request(format!(
+            "unknown --sort key {:?}; expected dps, ehp, life, or es",
+            opts.sort_by
+        )));
+    }
     rows.sort_by(|a, b| {
-        let primary = match sort_key.as_str() {
-            "ehp" | "totalehp" => b.ehp.total_cmp(&a.ehp),
-            "life" => b.life.total_cmp(&a.life),
-            "es" | "energyshield" => b.es.total_cmp(&a.es),
-            _ => b.dps.total_cmp(&a.dps),
-        };
-        primary.then(a.label.cmp(&b.label))
+        a.error
+            .is_some()
+            .cmp(&b.error.is_some())
+            .then_with(|| match sort_key.as_str() {
+                "ehp" | "totalehp" => b.ehp.total_cmp(&a.ehp),
+                "life" => b.life.total_cmp(&a.life),
+                "es" | "energyshield" => b.es.total_cmp(&a.es),
+                _ => b.dps.total_cmp(&a.dps),
+            })
+            .then_with(|| a.label.cmp(&b.label))
     });
     rows = apply_limit(rows, opts.limit);
 
@@ -231,16 +243,30 @@ pub fn optimize_variants(
                 "rank", "label", "dps", "dps_pct", "ehp", "ehp_pct", "life", "es",
             ]);
             for (idx, r) in rows.iter().enumerate() {
-                csv.row([
-                    &(idx + 1).to_string(),
-                    r.label.as_str(),
-                    &fmt_num(r.dps),
-                    &fmt_num(r.dps_pct),
-                    &fmt_num(r.ehp),
-                    &fmt_num(r.ehp_pct),
-                    &fmt_num(r.life),
-                    &fmt_num(r.es),
-                ]);
+                if let Some(err) = &r.error {
+                    let err_label = format!("{} [error: {err}]", r.label);
+                    csv.row([
+                        &(idx + 1).to_string(),
+                        err_label.as_str(),
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                    ]);
+                } else {
+                    csv.row([
+                        &(idx + 1).to_string(),
+                        r.label.as_str(),
+                        &fmt_num(r.dps),
+                        &fmt_num(r.dps_pct),
+                        &fmt_num(r.ehp),
+                        &fmt_num(r.ehp_pct),
+                        &fmt_num(r.life),
+                        &fmt_num(r.es),
+                    ]);
+                }
             }
             Ok(csv.finish())
         }
@@ -308,23 +334,53 @@ pub struct OptimizeSupportsOpts {
     pub lang: Option<String>,
 }
 
+fn prepare_group_calc_request(
+    session: &mut crate::session::SavedSession,
+    group_sel: Option<&str>,
+    overrides: &CalcOverrides,
+    rt: &RuntimeData,
+) -> Result<
+    (
+        pobr_build::api::request::CalculateBuildRequest,
+        Option<usize>,
+    ),
+    CliFailure,
+> {
+    let group_index = group_sel
+        .map(|sel| resolve_socket_group_selector(session, sel, rt))
+        .transpose()?;
+    if let Some(idx) = group_index
+        && overrides.skill.is_none()
+        && !overrides.full_dps
+    {
+        let target_set = session.resolve_skill_weapon_set(idx);
+        if target_set != session.active_weapon_set() {
+            session.switch_weapon_set(target_set);
+        }
+    }
+    let mut calc_req = session_to_typed_calc_request(session, overrides, rt)?;
+    if let Some(idx) = group_index
+        && overrides.skill.is_none()
+        && !overrides.full_dps
+    {
+        calc_req.main_socket_group = Some(idx);
+    }
+    Ok((calc_req, group_index))
+}
+
 pub fn optimize_supports(
     opts: &OptimizeSupportsOpts,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
-    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
-    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
-    let group_index = opts
-        .group
-        .as_deref()
-        .map(|sel| resolve_socket_group_selector(&session, sel, &rt))
-        .transpose()?;
+    let mut session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let (calc_req, group_index) =
+        prepare_group_calc_request(&mut session, opts.group.as_deref(), &opts.overrides, &rt)?;
 
     if !opts.compare.is_empty() {
         let mut skill_ids = Vec::with_capacity(opts.compare.len());
         for raw in &opts.compare {
-            for id in resolve_gem_skill_ids(raw, &rt)? {
+            for id in resolve_gem_skill_ids(raw, true, &rt)? {
                 if !skill_ids.contains(&id) {
                     skill_ids.push(id);
                 }
@@ -362,7 +418,7 @@ pub fn optimize_supports(
                 ]);
                 for (i, entry) in entries.iter().enumerate() {
                     let rank = (i + 1).to_string();
-                    let name = gem_display_name(&entry.skill_id, &rt);
+                    let name = rt.gem_display_name(&entry.skill_id);
                     let dps = entry.after.map(fmt_num).unwrap_or_default();
                     let dps_p = entry.percent.map(fmt_num).unwrap_or_default();
                     let ehp = entry.ehp_after.map(fmt_num).unwrap_or_default();
@@ -396,7 +452,7 @@ pub fn optimize_supports(
                     fmt_num(stat_or_zero(&res.baseline.stats, "TotalEHP")),
                 );
                 for (i, entry) in entries.iter().enumerate() {
-                    let name = gem_display_name(&entry.skill_id, &rt);
+                    let name = rt.gem_display_name(&entry.skill_id);
                     let _ = writeln!(
                         s,
                         "  #{:<2} {} [{:?}] dps={} ({}) ehp={} ({})",
@@ -418,7 +474,7 @@ pub fn optimize_supports(
     let objective = parse_objective(opts.objective.as_deref())?;
     let mut excluded_skill_ids = Vec::with_capacity(opts.exclude.len());
     for raw in &opts.exclude {
-        for id in resolve_gem_skill_ids(raw, &rt)? {
+        for id in resolve_gem_skill_ids(raw, true, &rt)? {
             if !excluded_skill_ids.contains(&id) {
                 excluded_skill_ids.push(id);
             }
@@ -456,7 +512,7 @@ pub fn optimize_supports(
                 let gems = plan
                     .supports
                     .iter()
-                    .map(|g| gem_display_name(&g.skill_id, &rt))
+                    .map(|g| rt.gem_display_name(&g.skill_id))
                     .collect::<Vec<_>>()
                     .join(" + ");
                 let dps = stat_or_zero(&plan.stats, dps_key);
@@ -493,7 +549,7 @@ pub fn optimize_supports(
                 let gems = plan
                     .supports
                     .iter()
-                    .map(|g| gem_display_name(&g.skill_id, &rt))
+                    .map(|g| rt.gem_display_name(&g.skill_id))
                     .collect::<Vec<_>>()
                     .join(" + ");
                 let dps = stat_or_zero(&plan.stats, dps_key);
@@ -534,6 +590,12 @@ pub fn optimize_passives(
     opts: &OptimizePassivesOpts,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
+    if !(1..=PASSIVE_POINT_LIMIT).contains(&opts.points) {
+        return Err(CliFailure::bad_request(format!(
+            "--points must be between 1 and {PASSIVE_POINT_LIMIT}, got {}",
+            opts.points
+        )));
+    }
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
     let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
     let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
@@ -678,11 +740,7 @@ pub struct OptimizeJewelPassivesOpts {
     pub lang: Option<String>,
 }
 
-fn parse_jewel_candidates(
-    file: Option<&str>,
-    inline: &[String],
-    default_socket: Option<u32>,
-) -> Result<Vec<JewelPassiveCandidate>, CliFailure> {
+fn read_candidate_chunks(file: Option<&str>, inline: &[String]) -> Result<Vec<String>, CliFailure> {
     let mut raw_chunks: Vec<String> = Vec::new();
     if let Some(src) = file {
         raw_chunks.push(read_text_or_file(Some(src), None)?);
@@ -691,7 +749,47 @@ fn parse_jewel_candidates(
     if raw_chunks.is_empty() {
         raw_chunks.push(read_text_or_file(None, None)?);
     }
+    Ok(raw_chunks)
+}
 
+fn parse_candidate_json_array(trimmed: &str, kind: &str) -> Result<Vec<Value>, CliFailure> {
+    let val: Value = serde_json::from_str(trimmed)
+        .map_err(|e| CliFailure::bad_request(format!("invalid {kind} candidate JSON: {e}")))?;
+    match val {
+        Value::Array(items) => Ok(items),
+        Value::Object(mut obj) => {
+            if let Some(Value::Array(items)) = obj.remove("candidates") {
+                Ok(items)
+            } else {
+                Ok(vec![Value::Object(obj)])
+            }
+        }
+        _ => Err(CliFailure::bad_request(format!(
+            "{kind} candidates JSON must be an object or array"
+        ))),
+    }
+}
+
+fn optional_str_field(
+    obj: &serde_json::Map<String, Value>,
+    key: &str,
+    kind: &str,
+) -> Result<Option<String>, CliFailure> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(CliFailure::bad_request(format!(
+            "{kind} candidate `{key}` must be a string"
+        ))),
+    }
+}
+
+fn parse_jewel_candidates(
+    file: Option<&str>,
+    inline: &[String],
+    default_socket: Option<u32>,
+) -> Result<Vec<JewelPassiveCandidate>, CliFailure> {
+    let raw_chunks = read_candidate_chunks(file, inline)?;
     let mut out = Vec::new();
     for chunk in raw_chunks {
         let trimmed = chunk.trim();
@@ -699,25 +797,7 @@ fn parse_jewel_candidates(
             continue;
         }
         if trimmed.starts_with('[') || trimmed.starts_with('{') {
-            let val: Value = serde_json::from_str(trimmed).map_err(|e| {
-                CliFailure::bad_request(format!("invalid jewel candidate JSON: {e}"))
-            })?;
-            let arr = match val {
-                Value::Array(items) => items,
-                Value::Object(mut obj) => {
-                    if let Some(Value::Array(items)) = obj.remove("candidates") {
-                        items
-                    } else {
-                        vec![Value::Object(obj)]
-                    }
-                }
-                _ => {
-                    return Err(CliFailure::bad_request(
-                        "jewel candidates JSON must be an object or array",
-                    ));
-                }
-            };
-            for item in arr {
+            for item in parse_candidate_json_array(trimmed, "jewel")? {
                 if let Ok(full) = serde_json::from_value::<JewelPassiveCandidate>(item.clone()) {
                     out.push(full);
                     continue;
@@ -734,26 +814,29 @@ fn parse_jewel_candidates(
                         )
                     })?
                     .to_string();
-                let socket_node = obj
-                    .get("socket_node")
-                    .and_then(Value::as_u64)
-                    .map(|n| n as u32)
-                    .or(default_socket)
-                    .ok_or_else(|| {
+                let socket_node = match obj.get("socket_node") {
+                    Some(v) => {
+                        let raw_u64 = v.as_u64().ok_or_else(|| {
+                            CliFailure::bad_request(
+                                "jewel candidate `socket_node` must be a non-negative integer",
+                            )
+                        })?;
+                        u32::try_from(raw_u64).map_err(|_| {
+                            CliFailure::bad_request(format!(
+                                "jewel candidate `socket_node` out of u32 range: {raw_u64}"
+                            ))
+                        })?
+                    }
+                    None => default_socket.ok_or_else(|| {
                         CliFailure::bad_request(
                             "jewel candidate missing `socket_node`; pass `--socket <NODE_ID>` or include `socket_node`",
                         )
-                    })?;
+                    })?,
+                };
                 let (_, name, base, _, _) = summarize_item_text(&text);
-                let label = obj
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| if name.is_empty() { base } else { name });
-                let id = obj
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
+                let label = optional_str_field(obj, "label", "jewel")?
+                    .unwrap_or(if name.is_empty() { base } else { name });
+                let id = optional_str_field(obj, "id", "jewel")?
                     .unwrap_or_else(|| format!("jewel-{}", out.len() + 1));
                 out.push(JewelPassiveCandidate {
                     id,
@@ -800,6 +883,12 @@ pub fn optimize_jewel_passives(
     opts: &OptimizeJewelPassivesOpts,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
+    if !(1..=PASSIVE_POINT_LIMIT).contains(&opts.points) {
+        return Err(CliFailure::bad_request(format!(
+            "--points must be between 1 and {PASSIVE_POINT_LIMIT}, got {}",
+            opts.points
+        )));
+    }
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
     let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
     let default_socket = opts.socket.or_else(|| {
@@ -865,6 +954,7 @@ pub fn optimize_jewel_passives(
                 "socket",
                 "jewel",
                 "add_nodes",
+                "remove_nodes",
                 "points",
                 "dps_pct",
                 "ehp_pct",
@@ -878,6 +968,7 @@ pub fn optimize_jewel_passives(
                     .map(|id| id.to_string())
                     .unwrap_or_default();
                 let add_nodes = format_node_list(&plan.allocate, &rt);
+                let remove_nodes = format_node_list(&plan.deallocate, &rt);
                 let dps_p = pct_delta(stat_or_zero(&plan.stats, dps_key), base_dps);
                 let ehp_p = pct_delta(stat_or_zero(&plan.stats, "TotalEHP"), base_ehp);
                 let feasible = feasible_of(&plan.stats, &objective);
@@ -890,6 +981,7 @@ pub fn optimize_jewel_passives(
                     socket.as_str(),
                     plan.candidate_label.as_str(),
                     add_nodes.as_str(),
+                    remove_nodes.as_str(),
                     pts_s.as_str(),
                     dps_s.as_str(),
                     ehp_s.as_str(),
@@ -910,18 +1002,33 @@ pub fn optimize_jewel_passives(
             );
             for (i, plan) in plans.iter().enumerate() {
                 let add_nodes = format_node_list(&plan.allocate, &rt);
+                let remove_nodes = format_node_list(&plan.deallocate, &rt);
                 let dps_p = pct_delta(stat_or_zero(&plan.stats, dps_key), base_dps);
                 let ehp_p = pct_delta(stat_or_zero(&plan.stats, "TotalEHP"), base_ehp);
-                let _ = writeln!(
-                    s,
-                    "  #{:<2} {} +[{}] ({}pt) dps={} ehp={}",
-                    i + 1,
-                    plan.candidate_label,
-                    add_nodes,
-                    plan.allocate.len(),
-                    fmt_pct(dps_p),
-                    fmt_pct(ehp_p),
-                );
+                if remove_nodes.is_empty() {
+                    let _ = writeln!(
+                        s,
+                        "  #{:<2} {} +[{}] ({}pt) dps={} ehp={}",
+                        i + 1,
+                        plan.candidate_label,
+                        add_nodes,
+                        plan.allocate.len(),
+                        fmt_pct(dps_p),
+                        fmt_pct(ehp_p),
+                    );
+                } else {
+                    let _ = writeln!(
+                        s,
+                        "  #{:<2} {} +[{}] -[{}] ({}pt) dps={} ehp={}",
+                        i + 1,
+                        plan.candidate_label,
+                        add_nodes,
+                        remove_nodes,
+                        plan.allocate.len(),
+                        fmt_pct(dps_p),
+                        fmt_pct(ehp_p),
+                    );
+                }
             }
             Ok(s)
         }
@@ -952,15 +1059,7 @@ fn parse_equipment_candidates(
     default_slot: Option<&str>,
 ) -> Result<Vec<EquipmentCandidate>, CliFailure> {
     let default_slot_id = default_slot.map(canonical_planner_slot).transpose()?;
-    let mut raw_chunks: Vec<String> = Vec::new();
-    if let Some(src) = file {
-        raw_chunks.push(read_text_or_file(Some(src), None)?);
-    }
-    raw_chunks.extend(inline.iter().cloned());
-    if raw_chunks.is_empty() {
-        raw_chunks.push(read_text_or_file(None, None)?);
-    }
-
+    let raw_chunks = read_candidate_chunks(file, inline)?;
     let mut out = Vec::new();
     for chunk in raw_chunks {
         let trimmed = chunk.trim();
@@ -968,25 +1067,7 @@ fn parse_equipment_candidates(
             continue;
         }
         if trimmed.starts_with('[') || trimmed.starts_with('{') {
-            let val: Value = serde_json::from_str(trimmed).map_err(|e| {
-                CliFailure::bad_request(format!("invalid equipment candidate JSON: {e}"))
-            })?;
-            let arr = match val {
-                Value::Array(items) => items,
-                Value::Object(mut obj) => {
-                    if let Some(Value::Array(items)) = obj.remove("candidates") {
-                        items
-                    } else {
-                        vec![Value::Object(obj)]
-                    }
-                }
-                _ => {
-                    return Err(CliFailure::bad_request(
-                        "equipment candidates JSON must be an object or array",
-                    ));
-                }
-            };
-            for item in arr {
+            for item in parse_candidate_json_array(trimmed, "equipment")? {
                 let obj = item.as_object().ok_or_else(|| {
                     CliFailure::bad_request("each equipment candidate must be a JSON object")
                 })?;
@@ -997,8 +1078,8 @@ fn parse_equipment_candidates(
                         CliFailure::bad_request("equipment candidate requires a `text` string")
                     })?
                     .to_string();
-                let slot = match obj.get("slot").and_then(Value::as_str) {
-                    Some(raw_slot) => canonical_planner_slot(raw_slot)?,
+                let slot = match optional_str_field(obj, "slot", "equipment")? {
+                    Some(raw_slot) => canonical_planner_slot(&raw_slot)?,
                     None => default_slot_id.clone().ok_or_else(|| {
                         CliFailure::bad_request(
                             "equipment candidate missing `slot`; pass `--slot <SLOT>` or include `slot`",
@@ -1006,22 +1087,13 @@ fn parse_equipment_candidates(
                     })?,
                 };
                 let (_, name, base, _, _) = summarize_item_text(&text);
-                let label = obj
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| if name.is_empty() { base } else { name });
+                let label = optional_str_field(obj, "label", "equipment")?
+                    .unwrap_or(if name.is_empty() { base } else { name });
                 let idx = out.len() + 1;
-                let id = obj
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
+                let id = optional_str_field(obj, "id", "equipment")?
                     .unwrap_or_else(|| format!("cand-{idx}"));
-                let item_id = obj
-                    .get("item_id")
-                    .or_else(|| obj.get("itemId"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
+                let item_id = optional_str_field(obj, "item_id", "equipment")?
+                    .or(optional_str_field(obj, "itemId", "equipment")?)
                     .unwrap_or_else(|| format!("item-{idx}"));
                 out.push(EquipmentCandidate {
                     id,
@@ -1163,17 +1235,26 @@ pub fn optimize_equipment(
                     .filter_map(|id| by_id.get(id).map(|(sl, lb)| format!("{sl}={lb}")))
                     .collect::<Vec<_>>()
                     .join("; ");
+                if let Some(err) = &plan.error {
+                    let _ = writeln!(s, "  #{:<2} {} [error: {err}]", i + 1, desc);
+                    continue;
+                }
                 let dps_p = pct_delta(stat_or_zero(&plan.stats, dps_key), base_dps);
                 let ehp_p = pct_delta(stat_or_zero(&plan.stats, "TotalEHP"), base_ehp);
                 let life_d = stat_or_zero(&plan.stats, "Life") - base_life;
+                let sign = if life_d > 0.0 && life_d.is_finite() {
+                    "+"
+                } else {
+                    ""
+                };
                 let _ = writeln!(
                     s,
-                    "  #{:<2} {} | dps={} ehp={} life={:+}",
+                    "  #{:<2} {} | dps={} ehp={} life={sign}{}",
                     i + 1,
                     desc,
                     fmt_pct(dps_p),
                     fmt_pct(ehp_p),
-                    life_d,
+                    fmt_num(life_d),
                 );
             }
             Ok(s)
@@ -1198,13 +1279,9 @@ pub struct OptimizeGemsOpts {
 
 pub fn optimize_gems(opts: &OptimizeGemsOpts, format: OutputFormat) -> Result<String, CliFailure> {
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
-    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
-    let calc_req = session_to_typed_calc_request(&session, &opts.overrides, &rt)?;
-    let group_index = opts
-        .group
-        .as_deref()
-        .map(|sel| resolve_socket_group_selector(&session, sel, &rt))
-        .transpose()?;
+    let mut session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let (calc_req, group_index) =
+        prepare_group_calc_request(&mut session, opts.group.as_deref(), &opts.overrides, &rt)?;
     let objective = parse_objective(opts.objective.as_deref())?;
 
     let plan_req = PlanRequest::PlanGemUpgrades {
@@ -1235,7 +1312,7 @@ pub fn optimize_gems(opts: &OptimizeGemsOpts, format: OutputFormat) -> Result<St
                     .and_then(|g| g.gems.get(plan.position));
                 let (from_lvl, to_lvl) = match current_gem {
                     Some(cur) if cur.skill_id == plan.gem.skill_id => {
-                        if cur.level == plan.level && cur.quality != plan.quality {
+                        if cur.quality != plan.quality {
                             (
                                 format!("{}/{}%", cur.level, cur.quality),
                                 format!("{}/{}%", plan.level, plan.quality),
@@ -1244,7 +1321,14 @@ pub fn optimize_gems(opts: &OptimizeGemsOpts, format: OutputFormat) -> Result<St
                             (cur.level.to_string(), plan.level.to_string())
                         }
                     }
-                    _ => ("0".to_string(), plan.level.to_string()),
+                    _ => (
+                        "0".to_string(),
+                        if plan.quality > 0 {
+                            format!("{}/{}%", plan.level, plan.quality)
+                        } else {
+                            plan.level.to_string()
+                        },
+                    ),
                 };
                 let dps_p = match (&plan.stats, &plan.baseline) {
                     (Some(st), Some(base)) => {
@@ -1253,10 +1337,11 @@ pub fn optimize_gems(opts: &OptimizeGemsOpts, format: OutputFormat) -> Result<St
                     }
                     _ => plan.gain_percent.unwrap_or(0.0),
                 };
+                let gem_label = rt.gem_display_name(&plan.gem.skill_id);
                 csv.row([
                     &(i + 1).to_string(),
                     &plan.group.to_string(),
-                    plan.gem.name.as_str(),
+                    gem_label.as_str(),
                     from_lvl.as_str(),
                     to_lvl.as_str(),
                     &fmt_num(dps_p),
@@ -1274,12 +1359,13 @@ pub fn optimize_gems(opts: &OptimizeGemsOpts, format: OutputFormat) -> Result<St
                     }
                     _ => plan.gain_percent.unwrap_or(0.0),
                 };
+                let gem_label = rt.gem_display_name(&plan.gem.skill_id);
                 let _ = writeln!(
                     s,
                     "  #{:<2} [group {}] {} Lv{}/Q{}% ({:?}) dps={}",
                     i + 1,
                     plan.group,
-                    plan.gem.name,
+                    gem_label,
                     plan.level,
                     plan.quality,
                     plan.acquisition,
@@ -1344,7 +1430,9 @@ pub fn optimize_affixes(
     let dps_key = dps_stat_key(&res.baseline);
     let base_dps = stat_or_zero(&res.baseline, dps_key);
     let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
-    let is_ehp_only = objective.stat == "TotalEHP" && objective.secondary_stat.is_none();
+    let is_ehp_only = objective.stat == "TotalEHP"
+        && objective.secondary_stat.is_none()
+        && objective.per.is_none();
     // When `--no-combinations` is passed (or evaluation budget stops before beam combinations),
     // fall back to single-affix rows from `res.weighted` instead of emitting an empty table.
     let use_weighted_fallback = res.combinations.is_empty() && !res.weighted.is_empty();
@@ -1360,11 +1448,8 @@ pub fn optimize_affixes(
             let mut csv = CsvBuilder::new(&["rank", "affixes", "dps_pct", "ehp_pct", "score"]);
             if use_weighted_fallback {
                 for (i, row) in weighted.iter().enumerate() {
-                    let (dps_col, ehp_col) = if is_ehp_only {
-                        (String::new(), fmt_num(row.gain_percent))
-                    } else {
-                        (fmt_num(row.gain_percent), String::new())
-                    };
+                    let (dps_col, ehp_col) =
+                        single_affix_gain_columns(&objective, row.gain_percent);
                     csv.row([
                         &(i + 1).to_string(),
                         row.weighted.template.line.as_str(),
@@ -1475,7 +1560,7 @@ pub fn optimize_priority(
     } else {
         opts.slots
             .iter()
-            .map(|s| canonical_planner_slot(s))
+            .map(|s| canonical_priority_slot(s))
             .collect::<Result<Vec<_>, _>>()?
     };
 

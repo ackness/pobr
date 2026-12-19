@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { packageData } from './package-data.mjs';
+import { buildDeterministicTarGz, packageData } from './package-data.mjs';
 import { compilerInputsSha256 } from './package-wasm.mjs';
 
 const scriptPath = fileURLToPath(new URL('./package-data.mjs', import.meta.url));
@@ -200,4 +200,27 @@ test('fails closed on mismatched tag, corrupted snapshot, symlinks, and stale v3
   // Mutating rules invalidates packaging until data:prepare reruns.
   write('rules/common/special_mods.json', '{"mutated":true}\n');
   assert.throws(() => packageData({ root, tag: `v${version}` }), /stale relative to rules\/ or pobr-pack/);
+
+  // Long (>100-byte) directory paths split cleanly into POSIX ustar prefix + non-empty name,
+  // while an unsplittable >100-byte single segment fails closed.
+  const longDir = `1.0.0/${'a'.repeat(55)}/${'b'.repeat(55)}`;
+  const longFile = `${longDir}/data.json`;
+  assert.ok(Buffer.byteLength(`${longDir}/`, 'utf8') > 100);
+  const gz = buildDeterministicTarGz(new Map([[longFile, Buffer.from('{}\n')]]));
+  const tarPath = join(root, 'long-dir.tar.gz');
+  writeFileSync(tarPath, gz);
+  const listed = execFileSync('tar', ['-tzf', tarPath], { encoding: 'utf8' }).trim().split('\n');
+  assert.ok(listed.includes(`${longDir}/`), `expected long dir entry in ${listed.join(', ')}`);
+  assert.ok(listed.includes(longFile), `expected long file entry in ${listed.join(', ')}`);
+  assert.throws(
+    () => buildDeterministicTarGz(new Map([[`1.0.0/${'x'.repeat(105)}/data.json`, Buffer.from('{}\n')]])),
+    /exceeds POSIX ustar limit/,
+  );
+
+  // Symlinked <patch> root directory itself is rejected fail-closed.
+  const symFix = createSchema3Fixture(t, { version, patch: '1.0.0.6' });
+  const movedPatch = join(symFix.root, 'external-patch');
+  execFileSync('mv', [join(symFix.root, 'data/1.0.0.6'), movedPatch]);
+  symlinkSync(movedPatch, join(symFix.root, 'data/1.0.0.6'));
+  assert.throws(() => packageData({ root: symFix.root, tag: `v${version}` }), /Symlink in package input/);
 });

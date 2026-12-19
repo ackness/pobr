@@ -13,13 +13,13 @@ const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const pretty = value => JSON.stringify(value, null, 2) + '\n';
 const mib = bytes => (bytes / 1024 ** 2).toFixed(3);
 
-function safeRelative(path) {
+export function safeRelative(path) {
   if (typeof path !== 'string' || !path || path.split('/').some(part => !part || part === '.' || part === '..')
       || /[\\:]/.test(path)) throw new Error(`Unsafe package path: ${path}`);
   return path;
 }
 
-function readInput(root, relative) {
+export function readInput(root, relative) {
   safeRelative(relative);
   let path = root;
   for (const part of relative.split('/')) {
@@ -27,6 +27,33 @@ function readInput(root, relative) {
     if (lstatSync(path).isSymbolicLink()) throw new Error(`Symlink in package input: ${relative}`);
   }
   return readFileSync(path);
+}
+
+/** Matches Rust `GameData::identity()`: manifest/base files + overlay-common + non-orphan patches. */
+export function computeDataRuntimeIdentity(version, snapshotManifest, fileDigests) {
+  const isSchema3 = snapshotManifest.schema_version >= 3
+    && snapshotManifest.files && typeof snapshotManifest.files === 'object';
+  const keys = Object.keys(fileDigests);
+  const baseFiles = isSchema3
+    ? new Set(Object.keys(snapshotManifest.files))
+    : new Set(keys.filter(file =>
+      file !== 'manifest.json' && !file.startsWith('patch/') && !file.startsWith('overlay-common/'),
+    ));
+  const runtimeHashes = Object.fromEntries(
+    keys
+      .filter(file => {
+        if (file === 'manifest.json') return false;
+        if (file.startsWith('overlay-common/')) return true;
+        if (file.startsWith('patch/')) return baseFiles.has(file.slice('patch/'.length));
+        return baseFiles.has(file);
+      })
+      .sort()
+      .map(file => [file, fileDigests[file]]),
+  );
+  return sha256(Buffer.from(
+    JSON.stringify(['pobr-data-pack-v1', snapshotManifest.schema_version ?? null, version, runtimeHashes]),
+    'utf8',
+  ));
 }
 
 function walkCompilerInputs(root, relDir, suffix, hashes) {
@@ -74,7 +101,7 @@ export function compilerInputsSha256(root) {
   return sha256(Buffer.from(JSON.stringify(['pobr-v3-inputs-v1', sorted]), 'utf8'));
 }
 
-function verifyPreparedV3Receipt(root, version, manifestBytes, manifestSha256, runtimeIdentity) {
+export function verifyPreparedV3Receipt(root, version, manifestBytes, manifestSha256, runtimeIdentity) {
   const lockPath = join(root, 'pipeline/data.lock.json');
   if (!existsSync(lockPath)) return;
   const lockRaw = readInput(root, 'pipeline/data.lock.json');
@@ -123,7 +150,7 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
       || new Set(dataManifest.files).size !== dataManifest.files.length) throw new Error('Invalid data manifest');
   const dataFiles = {};
   for (const file of [...dataManifest.files].sort()) {
-    const content = readInput(join(dataRoot, version), file).toString('utf8');
+    const content = readInput(dataRoot, `${version}/${file}`).toString('utf8');
     JSON.parse(content);
     Object.defineProperty(dataFiles, file, { value: content, enumerable: true });
   }
@@ -207,30 +234,10 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
     cpSync(join(root, '.agents/skills/use-pobr-wasm'), join(stage, 'skills/use-pobr-wasm'), { recursive: true });
     const commit = build.commit;
     const snapshotManifest = JSON.parse(dataFiles['manifest.json']);
-    const isSchema3 = snapshotManifest.schema_version >= 3
-      && snapshotManifest.files && typeof snapshotManifest.files === 'object';
-    const baseFiles = isSchema3
-      ? new Set(Object.keys(snapshotManifest.files))
-      : new Set(Object.keys(dataFiles).filter(file =>
-          file !== 'manifest.json' && !file.startsWith('patch/') && !file.startsWith('overlay-common/')
-        ));
-    // Match Rust `GameData::identity()`: include manifest/base files, shared overlay-common
-    // rules, and patches of present snapshot files, excluding orphan `patch/*` files.
-    const runtimeHashes = Object.fromEntries(
-      Object.keys(dataFiles)
-        .filter(file => {
-          if (file === 'manifest.json') return false;
-          if (file.startsWith('overlay-common/')) return true;
-          if (file.startsWith('patch/')) return baseFiles.has(file.slice('patch/'.length));
-          return baseFiles.has(file);
-        })
-        .sort()
-        .map(file => [file, sha256(Buffer.from(dataFiles[file], 'utf8'))]),
+    const dataFileDigests = Object.fromEntries(
+      Object.keys(dataFiles).map(file => [file, sha256(Buffer.from(dataFiles[file], 'utf8'))]),
     );
-    const dataRuntimeIdentity = sha256(Buffer.from(
-      JSON.stringify(['pobr-data-pack-v1', snapshotManifest.schema_version ?? null, version, runtimeHashes]),
-      'utf8',
-    ));
+    const dataRuntimeIdentity = computeDataRuntimeIdentity(version, snapshotManifest, dataFileDigests);
     const manifestBuffer = Buffer.from(dataFiles['manifest.json'], 'utf8');
     const dataManifestSha256 = sha256(manifestBuffer);
     verifyPreparedV3Receipt(root, version, manifestBuffer.length, dataManifestSha256, dataRuntimeIdentity);

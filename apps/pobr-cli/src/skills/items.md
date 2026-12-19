@@ -35,7 +35,8 @@ pobr item classify ring.txt
 pobr item normalize ring.txt
 ```
 
-`classify` defaults to CSV `line,kind,sources,affix,tier,text`.
+- `parse` expects in-game clipboard item text (`--------` separators); `--csv` emits `section,line,status`.
+- `classify` handles both PoB and clipboard formats and defaults to CSV `line,kind,sources,affix,tier,text`.
 
 ## Fit check, base crafting, and lossless line editing (`fit`, `craft-base`, `edit-lines`)
 

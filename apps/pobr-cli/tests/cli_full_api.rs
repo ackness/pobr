@@ -38,7 +38,12 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn pobr_cmd() -> Command {
     let mut cmd = Command::new(POBR_BIN);
-    cmd.env_remove("POBR_BUILD");
+    cmd.env_remove("POBR_BUILD")
+        .env_remove("POBR_ACTIVE_BUILD_FILE")
+        .env(
+            "XDG_CONFIG_HOME",
+            std::env::temp_dir().join(format!("pobr-test-empty-xdg-{}", std::process::id())),
+        );
     cmd
 }
 
@@ -135,7 +140,7 @@ fn build_patch_set_character_and_loadouts() {
     );
     assert_ok(&patched, "build patch stdin");
 
-    // `set-character` updates level, bandit, and pantheon.
+    // `set-character` updates level and ascendancy, and rejects removed PoE1 `--bandit`/`--pantheon`.
     let sc = run_pobr(&[
         "-b",
         b,
@@ -143,10 +148,8 @@ fn build_patch_set_character_and_loadouts() {
         "set-character",
         "--level",
         "97",
-        "--bandit",
-        "oak",
-        "--pantheon",
-        "solaris",
+        "--ascendancy",
+        "none",
     ]);
     assert_ok(&sc, "build set-character");
 
@@ -155,26 +158,10 @@ fn build_patch_set_character_and_loadouts() {
         "build show --full",
     );
     assert_eq!(show["state"]["character"]["level"], 97);
-    assert_eq!(show["state"]["params"]["config_inputs"]["bandit"], "oak");
-    assert_eq!(
-        show["state"]["params"]["config_inputs"]["pantheon"],
-        "solaris"
-    );
+    assert_eq!(show["state"]["character"]["ascendancy_name"], "");
 
-    // Clear bandit with `none`.
-    assert_ok(
-        &run_pobr(&["-b", b, "build", "set-character", "--bandit", "none"]),
-        "clear bandit",
-    );
-    let show2 = parse_json_stdout(
-        &run_pobr(&["build", "show", b, "--full", "--json"]),
-        "build show 2",
-    );
-    assert!(
-        show2["state"]["params"]["config_inputs"]
-            .get("bandit")
-            .is_none()
-    );
+    let poe1_flag = run_pobr(&["-b", b, "build", "set-character", "--bandit", "oak"]);
+    assert_eq!(poe1_flag.status.code(), Some(2));
 
     // Loadout lifecycle: list -> copy -> rename -> switch -> delete.
     let list_csv = assert_ok(&run_pobr(&["build", "loadout", "list", b]), "loadout list");
@@ -325,6 +312,17 @@ fn calc_commands_run_breakdown_descriptors_attribution_usage_skills_and_minimal(
         Some("index,name,slot,enabled,main,dps,hit,crit,speed,mana_cost")
     );
     assert!(skills_csv.lines().count() >= 2);
+    // Crit column must be rendered as 0..100% (e.g. >= 5% for Ice Shot), never 0.05%.
+    let max_crit: f64 = skills_csv
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split(',').nth(7))
+        .filter_map(|cell| cell.strip_suffix('%')?.parse::<f64>().ok())
+        .fold(0.0, f64::max);
+    assert!(
+        max_crit >= 5.0,
+        "expected calc skills crit in percent (>= 5%), got {max_crit}%:\n{skills_csv}"
+    );
 
     // `calc minimal`
     let min_json = parse_json_stdout(
@@ -970,10 +968,532 @@ fn all_eleven_catalogs_and_mod_i18n_commands() {
     assert!(parsed_back.contains("+50 to maximum Life"), "{parsed_back}");
 
     let name_out = assert_ok(
-        &run_pobr(&["--lang", "zh-CN", "i18n", "name", "base_item", "Iron Ring"]),
+        &run_pobr(&[
+            "--lang",
+            "zh-CN",
+            "i18n",
+            "name",
+            "base_item",
+            "Metadata/Items/Amulets/FourAmulet1",
+        ]),
         "i18n name",
     );
-    assert!(!name_out.trim().is_empty());
+    assert_eq!(name_out.trim(), "赤红项链");
+
+    // Unknown locale fails with bad_request (exit 2).
+    let bad_locale = run_pobr(&["i18n", "translate", "+50 to maximum Life", "--to", "xx-YY"]);
+    assert_eq!(bad_locale.status.code(), Some(2));
+}
+
+#[test]
+fn cli_v019_audit_regressions_breakdown_item_tree_config_catalog_and_pobr_build() {
+    let dir = temp_dir("v019-audit-regressions");
+    let build_path = import_ice_shot(&dir, "hero.pobr.json");
+    let b = build_path.to_str().unwrap();
+
+    // #18: `calc breakdown --stat TotalDPS` emits non-empty formula step rows in CSV.
+    let bd_csv = assert_ok(
+        &run_pobr(&["calc", "breakdown", "-b", b, "--stat", "TotalDPS"]),
+        "calc breakdown TotalDPS",
+    );
+    assert_eq!(bd_csv.lines().next(), Some("source,category,value,note"));
+    assert!(
+        bd_csv.lines().count() >= 3,
+        "TotalDPS breakdown CSV must include formula steps: {bd_csv}"
+    );
+
+    // #19: `item parse --csv` and `item classify` emit populated modifier/tier rows.
+    let clipboard_ring = "Rarity: Rare\nDoom Loop\nRuby Ring\n--------\nItem Level: 82\n--------\n+30% to Fire Resistance (implicit)\n--------\n+85 to maximum Life\n+40% to Cold Resistance";
+    let pob_ring = "Rarity: RARE\nDoom Loop\nRuby Ring\nItem Level: 82\nImplicits: 1\n+30% to Fire Resistance\n+85 to maximum Life\n+40% to Cold Resistance";
+    let parse_csv = assert_ok(
+        &run_pobr(&["item", "parse", "--inline", clipboard_ring, "--csv"]),
+        "item parse csv",
+    );
+    assert_eq!(parse_csv.lines().next(), Some("section,line,status"));
+    assert!(
+        parse_csv.lines().count() >= 4
+            && parse_csv.contains("MaximumLife")
+            && parse_csv.contains("parsed"),
+        "item parse CSV must list parsed modifiers: {parse_csv}"
+    );
+
+    let cls_csv = assert_ok(
+        &run_pobr(&["item", "classify", "--inline", pob_ring]),
+        "item classify",
+    );
+    assert_eq!(
+        cls_csv.lines().next(),
+        Some("line,kind,sources,affix,tier,text")
+    );
+    assert!(
+        cls_csv.contains("prefix") || cls_csv.contains("suffix"),
+        "item classify must populate affix/tier via TierIndex: {cls_csv}"
+    );
+
+    // #20: `tree jewel reconcile` actually prunes a force-added disconnected island node.
+    let tree_copy = import_ice_shot(&dir, "reconcile.pobr.json");
+    let tb = tree_copy.to_str().unwrap();
+    let conn_before = parse_json_stdout(
+        &run_pobr(&["tree", "connectivity", "-b", tb, "--json"]),
+        "connectivity before",
+    );
+    assert_eq!(conn_before["disconnected"], false);
+    // Find an unallocated main-tree node far from allocated nodes using `tree search`.
+    let search_json = parse_json_stdout(
+        &run_pobr(&["tree", "search", "Keystone", "--kind", "keystone", "--json"]),
+        "tree search keystone",
+    );
+    let show_before = parse_json_stdout(
+        &run_pobr(&["build", "show", tb, "--full", "--json"]),
+        "show before",
+    );
+    let allocated_before: Vec<u64> = show_before["state"]["allocatedNodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_u64)
+        .collect();
+    let far_node = search_json
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["skill"].as_u64())
+        .find(|id| !allocated_before.contains(id))
+        .expect("unallocated keystone");
+    let far_str = far_node.to_string();
+    assert_ok(
+        &run_pobr(&["-b", tb, "tree", "allocate", &far_str, "--force"]),
+        "force allocate disconnected keystone",
+    );
+    let conn_mid = parse_json_stdout(
+        &run_pobr(&["tree", "connectivity", "-b", tb, "--json"]),
+        "connectivity after force",
+    );
+    assert_eq!(conn_mid["disconnected"], true);
+    assert_ok(
+        &run_pobr(&["-b", tb, "tree", "jewel", "reconcile"]),
+        "tree jewel reconcile",
+    );
+    let show_after = parse_json_stdout(
+        &run_pobr(&["build", "show", tb, "--full", "--json"]),
+        "show after reconcile",
+    );
+    let allocated_after: Vec<u64> = show_after["state"]["allocatedNodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_u64)
+        .collect();
+    assert!(
+        !allocated_after.contains(&far_node),
+        "tree jewel reconcile must prune disconnected node {far_node}"
+    );
+
+    // #22: Editing a `format: "pobr-build"` multi-stage file preserves wrapper & other stages.
+    let saved_val: Value = serde_json::from_str(&fs::read_to_string(&build_path).unwrap()).unwrap();
+    let pobr_build_doc = json!({
+        "format": "pobr-build",
+        "version": 1,
+        "build": {
+            "id": "b1",
+            "name": "Hero",
+            "activeStage": "s1",
+            "stages": [
+                { "id": "s1", "name": "League Start", "saved": saved_val, "drafts": {} },
+                { "id": "s2", "name": "Endgame", "saved": saved_val, "drafts": {} }
+            ]
+        }
+    });
+    let pb_path = dir.join("multi.pobr-build.json");
+    fs::write(
+        &pb_path,
+        serde_json::to_string_pretty(&pobr_build_doc).unwrap(),
+    )
+    .unwrap();
+    let pbp = pb_path.to_str().unwrap();
+    assert_ok(
+        &run_pobr(&["-b", pbp, "build", "notes", "--set", "Preserved Stage 1"]),
+        "build notes on pobr-build",
+    );
+    let pb_after: Value = serde_json::from_str(&fs::read_to_string(&pb_path).unwrap()).unwrap();
+    assert_eq!(pb_after["format"], "pobr-build");
+    assert_eq!(
+        pb_after["build"]["stages"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(
+        pb_after["build"]["stages"][0]["saved"]["notes"],
+        "Preserved Stage 1"
+    );
+
+    // #24: `skill add-group` rejects level 0 and resolves regular gem before unique-only.
+    let bad_lvl = run_pobr(&[
+        "-b",
+        b,
+        "skill",
+        "add-group",
+        "--gem",
+        "Ice Shot",
+        "--level",
+        "0",
+    ]);
+    assert_eq!(bad_lvl.status.code(), Some(2));
+
+    let wp_copy = import_ice_shot(&dir, "wp.pobr.json");
+    assert_ok(
+        &run_pobr(&[
+            "-b",
+            wp_copy.to_str().unwrap(),
+            "skill",
+            "add-group",
+            "--gem",
+            "Withering Presence",
+        ]),
+        "add Withering Presence",
+    );
+    let wp_show = parse_json_stdout(
+        &run_pobr(&[
+            "build",
+            "show",
+            wp_copy.to_str().unwrap(),
+            "--full",
+            "--json",
+        ]),
+        "show wp",
+    );
+    let last_group = wp_show["state"]["socketGroups"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(
+        last_group["gems"][0]["skill_id"], "WitheringPresencePlayer",
+        "must pick regular gem over UniqueWitheringPresencePlayer"
+    );
+
+    // #25b: `config set` rejects invalid enemyIsBoss, unknown keys, and non-numeric `count_allow_zero`,
+    // while storing numeric `list` options (e.g. EHPUnluckyWorstOf) as JSON numbers.
+    assert_eq!(
+        run_pobr(&["-b", b, "config", "set", "enemyIsBoss", "not_a_tier"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        run_pobr(&["-b", b, "config", "set", "definitelyNotAConfigKey", "true"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        run_pobr(&["-b", b, "config", "set", "enemyPhysicalDamage", "bogus"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_ok(
+        &run_pobr(&["-b", b, "config", "set", "EHPUnluckyWorstOf", "Unlucky"]),
+        "config set numeric list option by label",
+    );
+    let ehp_doc: Value = serde_json::from_str(&fs::read_to_string(&build_path).unwrap()).unwrap();
+    assert_eq!(
+        ehp_doc["state"]["params"]["config_inputs"]["EHPUnluckyWorstOf"],
+        json!(2),
+        "numeric list option must be stored as JSON number, not string"
+    );
+
+    // Pre-push lock regression: `-b` and `-o` referring to the same file via different path spellings
+    // must not self-deadlock.
+    let sub_dir = dir.join("nested");
+    fs::create_dir_all(&sub_dir).unwrap();
+    let alt_path = sub_dir.join("../hero.pobr.json");
+    let canon_path = fs::canonicalize(&build_path).unwrap();
+    assert_ok(
+        &run_pobr(&[
+            "-b",
+            alt_path.to_str().unwrap(),
+            "build",
+            "notes",
+            "--set",
+            "Same File Lock OK",
+            "-o",
+            canon_path.to_str().unwrap(),
+        ]),
+        "same-file different-path write must not deadlock",
+    );
+    let after_same: Value =
+        serde_json::from_str(&fs::read_to_string(&build_path).unwrap()).unwrap();
+    assert_eq!(after_same["notes"], "Same File Lock OK");
+
+    // Pre-push `calc skills --skill` regression: evaluating multi-weapon-set builds with `--skill 4`
+    // (Set 1 Ice Shot) or `--skill <set2>` (Set 2 Ice Shot) must evaluate each skill on its own set.
+    let ws_path = import_ice_shot(&dir, "ws_skills.pobr.json");
+    let mut ws_doc: Value = serde_json::from_str(&fs::read_to_string(&ws_path).unwrap()).unwrap();
+    let set1_idx = 4usize; // IceShotPlayer on Set 1
+    let mut set2_group = ws_doc["state"]["socketGroups"][set1_idx].clone();
+    set2_group["weapon_set"] = json!(2);
+    set2_group["weapon_set_mask"] = json!([false, true, false]);
+    ws_doc["state"]["socketGroups"]
+        .as_array_mut()
+        .unwrap()
+        .push(set2_group);
+    ws_doc["state"]["weaponSwap"] = json!({
+        "active": 1,
+        "alternate_items": [
+            {
+                "slot": "weapon1",
+                "text": "Rarity: NORMAL\nCrude Bow\n--------\nPhysical Damage: 5-8\nAttacks per Second: 1.20"
+            }
+        ],
+        "exclusive_nodes": [[], []]
+    });
+    fs::write(&ws_path, serde_json::to_string_pretty(&ws_doc).unwrap()).unwrap();
+    let set2_idx = ws_doc["state"]["socketGroups"].as_array().unwrap().len() - 1;
+    let ws_b = ws_path.to_str().unwrap();
+    let skills_base = parse_json_stdout(
+        &run_pobr(&["calc", "skills", ws_b, "--json"]),
+        "calc skills baseline",
+    );
+    let skills_with_set1 = parse_json_stdout(
+        &run_pobr(&[
+            "calc",
+            "skills",
+            ws_b,
+            "--skill",
+            &set1_idx.to_string(),
+            "--json",
+        ]),
+        "calc skills --skill set1",
+    );
+    let skills_with_set2 = parse_json_stdout(
+        &run_pobr(&[
+            "calc",
+            "skills",
+            ws_b,
+            "--skill",
+            &set2_idx.to_string(),
+            "--json",
+        ]),
+        "calc skills --skill set2",
+    );
+    let find_dps = |v: &Value, idx: usize| -> f64 {
+        v["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["group_index"].as_u64() == Some(idx as u64))
+            .unwrap()["metrics"]["combined_dps"]
+            .as_f64()
+            .unwrap()
+    };
+    let set1_dps_base = find_dps(&skills_base, set1_idx);
+    let set2_dps_base = find_dps(&skills_base, set2_idx);
+    assert!(
+        (set1_dps_base - set2_dps_base).abs() > 100.0,
+        "Set 1 ({set1_dps_base}) and Set 2 ({set2_dps_base}) weapons should yield distinct DPS"
+    );
+    assert!(
+        (find_dps(&skills_with_set1, set2_idx) - set2_dps_base).abs() < 1e-3,
+        "`--skill set1` must not switch Set 2 skill back to Set 1"
+    );
+    assert!(
+        (find_dps(&skills_with_set2, set1_idx) - set1_dps_base).abs() < 1e-3,
+        "`--skill set2` must still evaluate Set 1 skill on Set 1"
+    );
+
+    // #25d: `catalog classes` / `enemies` / `gem-descriptions` honor `--search` and `--limit` in JSON.
+    let cls_json = parse_json_stdout(
+        &run_pobr(&[
+            "catalog", "classes", "--search", "Ranger", "--limit", "1", "--json",
+        ]),
+        "catalog classes --search --limit --json",
+    );
+    assert_eq!(
+        cls_json["meta"]["classes"].as_array().map(Vec::len),
+        Some(1)
+    );
+    let en_json = parse_json_stdout(
+        &run_pobr(&[
+            "catalog", "enemies", "--search", "uber", "--limit", "1", "--json",
+        ]),
+        "catalog enemies --search --limit --json",
+    );
+    assert_eq!(en_json["tiers"].as_array().map(Vec::len), Some(1));
+    let gd_json = parse_json_stdout(
+        &run_pobr(&[
+            "catalog",
+            "gem-descriptions",
+            "--search",
+            "Ice",
+            "--limit",
+            "2",
+            "--json",
+        ]),
+        "catalog gem-descriptions --limit --json",
+    );
+    let gd_count: usize = gd_json["scopes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(Value::as_object)
+        .map(serde_json::Map::len)
+        .sum();
+    assert!(
+        gd_count <= 2,
+        "expected <= 2 gem descriptions, got {gd_count}"
+    );
+
+    // #33: `calc minimal --data-dir /nonexistent` exits 4; missing subcommand with `--format json` emits JSON.
+    let min_bad = pobr_cmd()
+        .args(["--data-dir", "/nonexistent/pobr-data", "calc", "minimal"])
+        .output()
+        .unwrap();
+    assert_eq!(min_bad.status.code(), Some(4));
+
+    let missing_sub = pobr_cmd().args(["--format", "json"]).output().unwrap();
+    assert_eq!(missing_sub.status.code(), Some(2));
+    let err_json: Value = serde_json::from_str(&String::from_utf8_lossy(&missing_sub.stderr))
+        .expect("missing subcommand with --format json emits JSON error");
+    assert_eq!(err_json["code"], "bad_request");
+
+    // PR #576 review regression 1: named loadout copy/rename syncs active session from returned code.
+    let loadout_build = dir.join("loadout_sync.pobr.json");
+    let lb = loadout_build.to_str().unwrap();
+    assert_ok(
+        &run_pobr(&["build", "import", ICE_SHOT_CODE.trim(), "-o", lb]),
+        "import loadout regression build",
+    );
+    assert_ok(
+        &run_pobr(&["config", "set", "usePowerCharges", "true", "-b", lb]),
+        "set mapping power charges true",
+    );
+    assert_ok(
+        &run_pobr(&[
+            "build",
+            "loadout",
+            "copy",
+            "BossConfig",
+            "--kind",
+            "config",
+            "-b",
+            lb,
+        ]),
+        "copy config set to BossConfig",
+    );
+    assert_ok(
+        &run_pobr(&["config", "set", "usePowerCharges", "false", "-b", lb]),
+        "set BossConfig power charges false",
+    );
+    // Switch back to Default config set (power charges = true) while BossConfig is inactive (false).
+    assert_ok(
+        &run_pobr(&["build", "loadout", "switch", "0", "--config", "1", "-b", lb]),
+        "switch back to Default config set",
+    );
+    let mapping_val = parse_json_stdout(
+        &run_pobr(&["config", "get", "usePowerCharges", "-b", lb, "--json"]),
+        "verify Default config set still has true",
+    );
+    assert_eq!(mapping_val["value"], json!(true));
+    // Copy the INACTIVE BossConfig set (id 2, power charges = false), then rename the new copy.
+    assert_ok(
+        &run_pobr(&[
+            "build",
+            "loadout",
+            "copy",
+            "BossCopy",
+            "--from",
+            "BossConfig",
+            "--kind",
+            "config",
+            "-b",
+            lb,
+        ]),
+        "copy inactive BossConfig set",
+    );
+    assert_ok(
+        &run_pobr(&[
+            "build",
+            "loadout",
+            "rename",
+            "BossCopyRenamed",
+            "--target",
+            "BossCopy",
+            "--kind",
+            "config",
+            "-b",
+            lb,
+        ]),
+        "rename BossCopy set",
+    );
+    // BossCopyRenamed must retain BossConfig's `false`, NOT be overwritten with Default's `true`.
+    let copy_val = parse_json_stdout(
+        &run_pobr(&["config", "get", "usePowerCharges", "-b", lb, "--json"]),
+        "verify BossCopyRenamed kept false",
+    );
+    assert_eq!(copy_val["value"], json!(false));
+
+    // PR #576 review regression 2: forced cross-weapon-set allocation keeps exclusive sets disjoint.
+    let tree_build = dir.join("tree_disjoint.pobr.json");
+    let tb = tree_build.to_str().unwrap();
+    assert_ok(
+        &run_pobr(&["build", "import", ICE_SHOT_CODE.trim(), "-o", tb]),
+        "import tree disjoint regression build",
+    );
+    let tree_json = parse_json_stdout(
+        &run_pobr(&["tree", "show", tb, "--json"]),
+        "tree show for disjoint check",
+    );
+    let existing_node = tree_json["nodes"][0]["id"].as_u64().unwrap().to_string();
+    assert_ok(
+        &run_pobr(&[
+            "tree",
+            "allocate",
+            &existing_node,
+            "--force",
+            "--mode",
+            "1",
+            "-b",
+            tb,
+        ]),
+        "force allocate into weapon set 1",
+    );
+    assert_ok(
+        &run_pobr(&[
+            "tree",
+            "allocate",
+            &existing_node,
+            "--force",
+            "--mode",
+            "2",
+            "-b",
+            tb,
+        ]),
+        "force reassign into weapon set 2",
+    );
+    let after_raw: Value = serde_json::from_str(&fs::read_to_string(&tree_build).unwrap()).unwrap();
+    let ex0 = after_raw["state"]["weaponSwap"]["exclusive_nodes"][0]
+        .as_array()
+        .unwrap();
+    let ex1 = after_raw["state"]["weaponSwap"]["exclusive_nodes"][1]
+        .as_array()
+        .unwrap();
+    let existing_u64 = existing_node.parse::<u64>().unwrap();
+    assert!(
+        !ex0.iter().any(|v| v.as_u64() == Some(existing_u64)),
+        "node must be removed from set 1 when forced into set 2"
+    );
+    assert!(
+        ex1.iter().any(|v| v.as_u64() == Some(existing_u64)),
+        "node must exist in set 2"
+    );
+    // Subsequent normal tree preview must NOT fail with an overlapping-sets validation error.
+    let conn = parse_json_stdout(
+        &run_pobr(&["tree", "connectivity", tb, "--json"]),
+        "connectivity check after cross-set forced edit",
+    );
+    assert!(conn.is_object());
+
+    let _ = fs::remove_dir_all(&dir);
 }
 
 // ---------------------------------------------------------------------------
