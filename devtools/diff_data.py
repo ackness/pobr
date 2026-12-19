@@ -159,6 +159,20 @@ def extract(obj, mode, container, key_field):
     return {}
 
 
+# Omitted default values for compact runtime snapshot fields (StatDef::is_local, ModDef::{stats,tags}).
+OMITTED_FIELD_DEFAULTS = {
+    "is_local": False,
+    "stats": [],
+    "tags": [],
+}
+
+
+def _field_value(entry, field):
+    if field in entry:
+        return entry[field]
+    return OMITTED_FIELD_DEFAULTS.get(field)
+
+
 def keyed_diff(old, new, fields):
     ok, nk = set(old), set(new)
     added = sorted(nk - ok)
@@ -170,7 +184,7 @@ def keyed_diff(old, new, fields):
             if oe != ne:
                 changed.append((k, None))
         elif isinstance(oe, dict) and isinstance(ne, dict):
-            diff = [f for f in fields if oe.get(f) != ne.get(f)]
+            diff = [f for f in fields if _field_value(oe, f) != _field_value(ne, f)]
             if diff:
                 changed.append((k, diff))
         elif oe != ne:

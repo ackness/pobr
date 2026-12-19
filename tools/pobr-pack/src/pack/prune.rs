@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::facts::trust::read_regular;
 use crate::ordinary_facts::compact_bytes;
 
 /// Mod domains that can appear on player-equippable items, flasks, charms,
@@ -75,46 +76,48 @@ pub(crate) fn prune_snapshot(
     //    failing closed on any unclassified mod domain from a future game patch.
     if let Some(mods_bytes) = snapshot.get("base/mods.json") {
         let mut mods_val = parse_json(mods_bytes, "base/mods.json")?;
-        if let Some(arr) = mods_val.as_array_mut() {
-            let mut unknown_domains: BTreeSet<u32> = BTreeSet::new();
-            for entry in arr.iter() {
-                let Some(domain) = entry
-                    .get("domain")
-                    .and_then(Value::as_u64)
-                    .and_then(|d| u32::try_from(d).ok())
-                else {
-                    return Err(format!(
-                        "prune base/mods.json: mod {:?} missing valid integer domain",
-                        entry.get("id")
-                    ));
-                };
-                if !PLAYER_MOD_DOMAINS.contains(&domain)
-                    && !NON_PLAYER_MOD_DOMAINS.contains(&domain)
-                {
-                    unknown_domains.insert(domain);
-                }
-            }
-            if !unknown_domains.is_empty() {
+        let arr = mods_val
+            .as_array_mut()
+            .ok_or("prune base/mods.json: expected root JSON array")?;
+        let mut unknown_domains: BTreeSet<u32> = BTreeSet::new();
+        for entry in arr.iter() {
+            let id = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or("prune base/mods.json: mod entry missing string `id`")?;
+            let Some(domain) = entry
+                .get("domain")
+                .and_then(Value::as_u64)
+                .and_then(|d| u32::try_from(d).ok())
+            else {
                 return Err(format!(
-                    "prune base/mods.json: unclassified mod domain(s) {unknown_domains:?}; \
-                     classify in PLAYER_MOD_DOMAINS or NON_PLAYER_MOD_DOMAINS in prune.rs"
+                    "prune base/mods.json: mod {id:?} missing valid integer domain"
                 ));
+            };
+            if !PLAYER_MOD_DOMAINS.contains(&domain) && !NON_PLAYER_MOD_DOMAINS.contains(&domain) {
+                unknown_domains.insert(domain);
             }
-            arr.retain(|entry| {
-                let domain_ok = entry
-                    .get("domain")
-                    .and_then(Value::as_u64)
-                    .and_then(|d| u32::try_from(d).ok())
-                    .is_some_and(|d| PLAYER_MOD_DOMAINS.contains(&d));
-                let id_ok = entry
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| id.ends_with("Player") || base_strings.contains(id));
-                domain_ok || id_ok
-            });
-            collect_value_strings(&mods_val, &mut base_strings);
-            snapshot.insert("base/mods.json".into(), compact_bytes(&mods_val)?);
         }
+        if !unknown_domains.is_empty() {
+            return Err(format!(
+                "prune base/mods.json: unclassified mod domain(s) {unknown_domains:?}; \
+                 classify in PLAYER_MOD_DOMAINS or NON_PLAYER_MOD_DOMAINS in prune.rs"
+            ));
+        }
+        arr.retain(|entry| {
+            let domain_ok = entry
+                .get("domain")
+                .and_then(Value::as_u64)
+                .and_then(|d| u32::try_from(d).ok())
+                .is_some_and(|d| PLAYER_MOD_DOMAINS.contains(&d));
+            let id_ok = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.ends_with("Player") || base_strings.contains(id));
+            domain_ok || id_ok
+        });
+        collect_value_strings(&mods_val, &mut base_strings);
+        snapshot.insert("base/mods.json".into(), compact_bytes(&mods_val)?);
     }
 
     // 3. Prune the 5 derived skill files via transitive reachability closure.
@@ -128,15 +131,21 @@ pub(crate) fn prune_snapshot(
     // 5. Prune `base/stats.json` to `stat_universe`.
     if let Some(stats_bytes) = snapshot.get("base/stats.json") {
         let mut stats_val = parse_json(stats_bytes, "base/stats.json")?;
-        if let Some(arr) = stats_val.as_array_mut() {
-            arr.retain(|entry| {
-                entry
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| stat_universe.contains(id))
-            });
-            snapshot.insert("base/stats.json".into(), compact_bytes(&stats_val)?);
+        let arr = stats_val
+            .as_array_mut()
+            .ok_or("prune base/stats.json: expected root JSON array")?;
+        for entry in arr.iter() {
+            if entry.get("id").and_then(Value::as_str).is_none() {
+                return Err("prune base/stats.json: stat entry missing string `id`".into());
+            }
         }
+        arr.retain(|entry| {
+            entry
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| stat_universe.contains(id))
+        });
+        snapshot.insert("base/stats.json".into(), compact_bytes(&stats_val)?);
     }
 
     Ok(())
@@ -250,9 +259,17 @@ fn prune_skill_family(
         }
     }
 
-    if let Some(mut val) = ge_val.take()
-        && let Some(arr) = val.as_array_mut()
-    {
+    if let Some(mut val) = ge_val.take() {
+        let arr = val
+            .as_array_mut()
+            .ok_or("prune base/granted_effects.json: expected root JSON array")?;
+        for item in arr.iter() {
+            if item.get("id").and_then(Value::as_str).is_none() {
+                return Err(
+                    "prune base/granted_effects.json: effect entry missing string `id`".into(),
+                );
+            }
+        }
         arr.retain(|item| {
             item.get("id")
                 .and_then(Value::as_str)
@@ -261,9 +278,18 @@ fn prune_skill_family(
         snapshot.insert("base/granted_effects.json".into(), compact_bytes(&val)?);
     }
 
-    if let Some(mut val) = gess_val.take()
-        && let Some(arr) = val.as_array_mut()
-    {
+    if let Some(mut val) = gess_val.take() {
+        let arr = val
+            .as_array_mut()
+            .ok_or("prune base/granted_effect_stat_sets.json: expected root JSON array")?;
+        for item in arr.iter() {
+            if item.get("effect_id").and_then(Value::as_str).is_none() {
+                return Err(
+                    "prune base/granted_effect_stat_sets.json: entry missing string `effect_id`"
+                        .into(),
+                );
+            }
+        }
         arr.retain(|item| {
             item.get("effect_id")
                 .and_then(Value::as_str)
@@ -275,9 +301,10 @@ fn prune_skill_family(
         );
     }
 
-    if let Some(mut val) = gel_val.take()
-        && let Some(map) = val.as_object_mut()
-    {
+    if let Some(mut val) = gel_val.take() {
+        let map = val
+            .as_object_mut()
+            .ok_or("prune base/granted_effect_levels.json: expected root JSON object")?;
         map.retain(|k, _| reachable.contains(k));
         snapshot.insert(
             "base/granted_effect_levels.json".into(),
@@ -287,30 +314,51 @@ fn prune_skill_family(
 
     if let Some(so_bytes) = snapshot.get("overlay/skill_overrides.json") {
         let mut val = parse_json(so_bytes, "overlay/skill_overrides.json")?;
-        if let Some(arr) = val.get_mut("overrides").and_then(Value::as_array_mut) {
-            arr.retain(|entry| {
-                entry
-                    .get("skill")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| reachable.contains(id))
-            });
-            collect_value_strings(&val, roots);
-            snapshot.insert("overlay/skill_overrides.json".into(), compact_bytes(&val)?);
+        let arr = val
+            .get_mut("overrides")
+            .and_then(Value::as_array_mut)
+            .ok_or("prune overlay/skill_overrides.json: missing `overrides` array")?;
+        for entry in arr.iter() {
+            if entry.get("skill").and_then(Value::as_str).is_none() {
+                return Err(
+                    "prune overlay/skill_overrides.json: override entry missing string `skill`"
+                        .into(),
+                );
+            }
         }
+        // Keep reachable skills as well as explicitly policy-declared virtual skills
+        // (such as `EnemyExplode` in `rules/policies/skill-overrides.json`) present in `roots`.
+        arr.retain(|entry| {
+            entry
+                .get("skill")
+                .and_then(Value::as_str)
+                .is_some_and(|id| reachable.contains(id) || roots.contains(id))
+        });
+        collect_value_strings(&val, roots);
+        snapshot.insert("overlay/skill_overrides.json".into(), compact_bytes(&val)?);
     }
 
     if let Some(ssl_bytes) = snapshot.get("overlay/stat_set_labels.json") {
         let mut val = parse_json(ssl_bytes, "overlay/stat_set_labels.json")?;
-        if let Some(arr) = val.get_mut("labels").and_then(Value::as_array_mut) {
-            arr.retain(|entry| {
-                entry
-                    .get("skill")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| reachable.contains(id))
-            });
-            collect_value_strings(&val, roots);
-            snapshot.insert("overlay/stat_set_labels.json".into(), compact_bytes(&val)?);
+        let arr = val
+            .get_mut("labels")
+            .and_then(Value::as_array_mut)
+            .ok_or("prune overlay/stat_set_labels.json: missing `labels` array")?;
+        for entry in arr.iter() {
+            if entry.get("skill").and_then(Value::as_str).is_none() {
+                return Err(
+                    "prune overlay/stat_set_labels.json: label entry missing string `skill`".into(),
+                );
+            }
         }
+        arr.retain(|entry| {
+            entry
+                .get("skill")
+                .and_then(Value::as_str)
+                .is_some_and(|id| reachable.contains(id))
+        });
+        collect_value_strings(&val, roots);
+        snapshot.insert("overlay/stat_set_labels.json".into(), compact_bytes(&val)?);
     }
 
     Ok(())
@@ -324,9 +372,10 @@ fn prune_stat_descriptions(
         return Ok(());
     };
     let mut doc = parse_json(bytes, "overlay/stat_descriptions.json")?;
-    let Some(scopes) = doc.get_mut("scopes").and_then(Value::as_object_mut) else {
-        return Ok(());
-    };
+    let scopes = doc
+        .get_mut("scopes")
+        .and_then(Value::as_object_mut)
+        .ok_or("prune overlay/stat_descriptions.json: missing `scopes` object")?;
 
     // Pass 1: fixed-point expansion across all scopes so any sibling stat pulled in by
     // a retained compound/descriptor entry is visible to `single`, `unrendered`, and all
@@ -380,17 +429,9 @@ fn prune_stat_descriptions(
             .get_mut("descriptors")
             .and_then(Value::as_object_mut)
         {
+            // Pass 1 already inserted every matched descriptor's key into `stat_universe`.
             descriptors.retain(|key, desc| {
-                let keep = stat_universe.contains(key)
-                    || desc
-                        .get("member_stats")
-                        .and_then(Value::as_array)
-                        .is_some_and(|members| {
-                            members
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .any(|m| stat_universe.contains(m))
-                        });
+                let keep = stat_universe.contains(key);
                 if keep && let Some(branches) = desc.get("branches").and_then(Value::as_array) {
                     for branch in branches {
                         if let Some(lookups) = branch.get("lookups").and_then(Value::as_array) {
@@ -409,18 +450,7 @@ fn prune_stat_descriptions(
         }
 
         if let Some(compound) = scope_obj.get_mut("compound").and_then(Value::as_object_mut) {
-            compound.retain(|key, entry| {
-                stat_universe.contains(key)
-                    || entry
-                        .get("member_stats")
-                        .and_then(Value::as_array)
-                        .is_some_and(|members| {
-                            members
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .any(|m| stat_universe.contains(m))
-                        })
-            });
+            compound.retain(|key, _| stat_universe.contains(key));
         }
 
         if let Some(unrendered) = scope_obj
@@ -513,8 +543,7 @@ fn collect_rules_json(dir: &Path, out: &mut HashSet<String>) -> Result<(), Strin
         if meta.is_dir() {
             collect_rules_json(&path, out)?;
         } else if path.extension().and_then(|s| s.to_str()) == Some("json") {
-            let bytes =
-                fs::read(&path).map_err(|e| format!("prune read {}: {e}", path.display()))?;
+            let bytes = read_regular(&path)?;
             collect_json_bytes(&bytes, &path.display().to_string(), out)?;
         }
     }
@@ -838,5 +867,51 @@ mod tests {
                 .is_some()
         );
         assert!(sd["scopes"]["scope_b"]["single"].get("stat_a").is_some());
+    }
+
+    #[test]
+    fn retains_policy_declared_virtual_skill_overrides_and_rejects_malformed_tables() {
+        let rules = TempRulesDir::new("virtual-override");
+        fs::write(
+            rules.0.join("skill-overrides.json"),
+            r#"{"retained_entries":[{"skill":"EnemyExplode","virtual_skill":true}]}"#,
+        )
+        .unwrap();
+        let mut snap = BTreeMap::new();
+        snap.insert(
+            "base/granted_effects.json".into(),
+            compact_bytes(&json!([{"id": "FireballPlayer", "is_support": false}])).unwrap(),
+        );
+        snap.insert(
+            "overlay/skill_overrides.json".into(),
+            compact_bytes(&json!({
+                "overrides": [
+                    {"skill": "FireballPlayer", "stat": "base_multiplier"},
+                    {"skill": "EnemyExplode", "stat": "explode_corpse"},
+                    {"skill": "BossSkyBeam", "stat": "base_multiplier"}
+                ]
+            }))
+            .unwrap(),
+        );
+
+        prune_snapshot(&mut snap, &BTreeMap::new(), &rules.0).unwrap();
+
+        let so: Value = serde_json::from_slice(&snap["overlay/skill_overrides.json"]).unwrap();
+        let kept: Vec<&str> = so["overrides"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["skill"].as_str().unwrap())
+            .collect();
+        assert_eq!(kept, vec!["FireballPlayer", "EnemyExplode"]);
+
+        // Malformed container / missing primary key must fail closed rather than silently dropping rows.
+        let mut bad = BTreeMap::new();
+        bad.insert(
+            "base/stats.json".into(),
+            compact_bytes(&json!([{"not_id": "x"}])).unwrap(),
+        );
+        let err = prune_snapshot(&mut bad, &BTreeMap::new(), &rules.0).unwrap_err();
+        assert!(err.contains("missing string `id`"), "got: {err}");
     }
 }
