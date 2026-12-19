@@ -5,7 +5,7 @@
 ```sh
 pobr build patch -b hero.pobr.json '{"op":"config_input","key":"enemyIsBoss","value":"Uber"}'
 pobr build patch -b hero.pobr.json --file patch.json --dry-run
-pobr build set-character -b hero.pobr.json --level 98 --bandit none --pantheon none
+pobr build set-character -b hero.pobr.json --level 98 --class Ranger --ascendancy Deadeye
 ```
 
 `build patch` validates via the shared `EditSession` calculation engine before

@@ -375,19 +375,21 @@ pub fn collect_snapshot_stats(
     out
 }
 
+struct CachedBase {
+    req_key: String,
+    stat_keys: Vec<String>,
+    build: Build,
+    opts: DataOrchestratorOptions,
+    baseline: BTreeMap<String, f64>,
+}
+
 /// Direct in-memory variant evaluator backed by [`BuildData`].
 /// Caches the prepared base build and baseline stats across consecutive batches
 /// sharing the same request and collected stat set.
 pub struct BuildVariantEvaluator<'a, F> {
     data: &'a BuildData,
     localize: F,
-    cached_base: Option<(
-        String,
-        Vec<String>,
-        Build,
-        DataOrchestratorOptions,
-        BTreeMap<String, f64>,
-    )>,
+    cached_base: Option<CachedBase>,
 }
 
 impl<'a, F> BuildVariantEvaluator<'a, F>
@@ -441,19 +443,26 @@ where
         };
         let req_key = format!("{request:?}");
         let stat_keys: Vec<String> = stat_ids.iter().map(|s| (*s).to_owned()).collect();
-        let cache_hit = self
-            .cached_base
-            .as_ref()
-            .is_some_and(|(k, s, _, _, _)| !req_key.is_empty() && *k == req_key && *s == stat_keys);
+        let cache_hit = self.cached_base.as_ref().is_some_and(|c| {
+            !req_key.is_empty() && c.req_key == req_key && c.stat_keys == stat_keys
+        });
         if !cache_hit {
-            let (base_build, base_opts) = prepare_base_build(request, self.data, self.localize)?;
-            let baseline_calc = calculate_build(&base_build, self.data, &base_opts)
+            let (build, opts) = prepare_base_build(request, self.data, self.localize)?;
+            let baseline_calc = calculate_build(&build, self.data, &opts)
                 .map_err(|e| ApiError::from(format!("calculate baseline: {e}")))?;
             let baseline = collect_calculated_stats(&baseline_calc, stat_ids);
-            self.cached_base = Some((req_key, stat_keys, base_build, base_opts, baseline));
+            self.cached_base = Some(CachedBase {
+                req_key,
+                stat_keys,
+                build,
+                opts,
+                baseline,
+            });
         }
-        let (_, _, base_build, base_opts, baseline) = self.cached_base.as_ref().unwrap();
-        let baseline = baseline.clone();
+        let cached = self.cached_base.as_ref().unwrap();
+        let base_build = &cached.build;
+        let base_opts = &cached.opts;
+        let baseline = cached.baseline.clone();
 
         let mut results = Vec::with_capacity(variants.len());
         let mut imported_xml = None;

@@ -17,6 +17,8 @@ use serde::Serialize;
 use super::{ApiError, LocaleInfo};
 use crate::BuildData;
 
+pub use pobr_item::TierIndex;
+
 pub type CatalystDisplayData = (
     pobr_data::catalog::CatalystsDef,
     pobr_data::catalog::ModScalabilityDef,

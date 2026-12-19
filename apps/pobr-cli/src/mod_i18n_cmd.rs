@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::error::CliFailure;
 use crate::output::{CsvBuilder, OutputFormat, render_kv_text};
-use crate::runtime::{BuildDoc, RuntimeData, read_source_input, read_text_or_file};
+use crate::runtime::{BuildDoc, RuntimeData, read_text_or_file};
 
 // ---------------------------------------------------------------------------
 // 1. `pobr mod parse` & `pobr mod explain`
@@ -122,23 +122,15 @@ pub fn mod_explain(opts: &ModExplainOpts, format: OutputFormat) -> Result<String
 
     if let Some(build_src) = &opts.build_source {
         let session = BuildDoc::load_readonly(build_src, Some(&rt))?;
-        let build_code = if let Some(code) = session
-            .state
-            .pob_code
-            .as_deref()
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-        {
-            code.to_string()
-        } else {
-            let req_json = session.to_encode_request_json().to_string();
-            encode::encode_build_json(
-                &req_json,
-                || Ok(Rc::clone(&rt.data)),
-                || Ok(Rc::clone(&rt.game)),
-                |t| rt.localize_input(t),
-            )?
-        };
+        // Always encode the live session (preserving multi-set XML via `base_code`) so local
+        // `.pobr.json` edits are never ignored in favor of a stale cached `pob_code`.
+        let req_json = session.to_encode_request_json().to_string();
+        let build_code = encode::encode_build_json(
+            &req_json,
+            || Ok(Rc::clone(&rt.data)),
+            || Ok(Rc::clone(&rt.game)),
+            |t| rt.localize_input(t),
+        )?;
         let req = crate::MarginalRequest {
             build_code,
             data_dir,
@@ -216,7 +208,7 @@ pub fn mod_explain(opts: &ModExplainOpts, format: OutputFormat) -> Result<String
 fn collect_lines(inline: &[String], file: Option<&str>) -> Result<Vec<String>, CliFailure> {
     let mut lines = inline.to_vec();
     if let Some(f) = file {
-        let (raw, _) = read_source_input(f)?;
+        let raw = read_text_or_file(Some(f), None)?;
         lines.extend(raw.lines().map(str::to_string));
     }
     if lines.is_empty() {
@@ -227,6 +219,55 @@ fn collect_lines(inline: &[String], file: Option<&str>) -> Result<Vec<String>, C
         return Err(CliFailure::bad_request("no input lines provided"));
     }
     Ok(lines)
+}
+
+fn validate_locale_code(lang: &str, rt: &RuntimeData) -> Result<(), CliFailure> {
+    let trimmed = lang.trim();
+    if trimmed.is_empty() {
+        return Err(CliFailure::bad_request("locale code must not be empty"));
+    }
+    if trimmed.eq_ignore_ascii_case("en") || trimmed.eq_ignore_ascii_case("en-US") {
+        return Ok(());
+    }
+    let available = rt.game.languages();
+    if available.iter().any(|l| l.eq_ignore_ascii_case(trimmed)) {
+        return Ok(());
+    }
+    Err(CliFailure::bad_request(format!(
+        "unknown locale {lang:?}; available: en-US{}{}",
+        if available.is_empty() { "" } else { ", " },
+        available.join(", ")
+    )))
+}
+
+fn render_translated_lines(
+    lines: &[String],
+    items: &[Value],
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    match format {
+        OutputFormat::Auto | OutputFormat::Csv => {
+            let mut csv = CsvBuilder::new(&["input", "translated", "origin"]);
+            for (inp, out) in lines.iter().zip(items) {
+                let translated = out.get("text").and_then(Value::as_str).unwrap_or("");
+                let origin = out.get("origin").and_then(Value::as_str).unwrap_or("");
+                csv.row([inp.as_str(), translated, origin]);
+            }
+            Ok(csv.finish())
+        }
+        OutputFormat::Text => {
+            let mut s = String::new();
+            for out in items {
+                let _ = writeln!(
+                    s,
+                    "{}",
+                    out.get("text").and_then(Value::as_str).unwrap_or("")
+                );
+            }
+            Ok(s)
+        }
+        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
 }
 
 pub fn i18n_translate(
@@ -240,50 +281,27 @@ pub fn i18n_translate(
     let lines = collect_lines(inline, file)?;
     let lines_json = serde_json::to_string(&lines)?;
     let rt = RuntimeData::load(resolve_opts, None)?;
+    validate_locale_code(target_lang, &rt)?;
 
-    if detailed {
-        let raw = web_data::localize_lines_detailed_json(
+    let raw = if detailed {
+        web_data::localize_lines_detailed_json(
             target_lang,
             &lines_json,
             || Ok(Rc::clone(&rt.game)),
             || Ok(Rc::clone(&rt.data)),
             &mut rt.web_cache.borrow_mut(),
             |f| Some(f(&mut rt.locale_session.borrow_mut())),
-        )?;
-        let items: Vec<Value> = serde_json::from_str(&raw)?;
-        if format.is_json() {
-            return format.format_json(&items);
-        }
-        return match format {
-            OutputFormat::Auto | OutputFormat::Csv => {
-                let mut csv = CsvBuilder::new(&["input", "translated", "origin"]);
-                for (inp, out) in lines.iter().zip(&items) {
-                    let translated = out.get("text").and_then(Value::as_str).unwrap_or("");
-                    let origin = out.get("origin").and_then(Value::as_str).unwrap_or("");
-                    csv.row([inp.as_str(), translated, origin]);
-                }
-                Ok(csv.finish())
-            }
-            OutputFormat::Text => {
-                let mut s = String::new();
-                for out in &items {
-                    let _ = writeln!(
-                        s,
-                        "{}",
-                        out.get("text").and_then(Value::as_str).unwrap_or("")
-                    );
-                }
-                Ok(s)
-            }
-            OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
-        };
-    }
-
-    let raw = catalog::translate_lines_detailed_json(&lines_json, || {
-        rt.locale_session.borrow_mut().line_renderer(target_lang)
-    })?;
+        )?
+    } else {
+        catalog::translate_lines_detailed_json(&lines_json, || {
+            rt.locale_session.borrow_mut().line_renderer(target_lang)
+        })?
+    };
     let items: Vec<Value> = serde_json::from_str(&raw)?;
     if format.is_json() {
+        if detailed {
+            return format.format_json(&items);
+        }
         let simple: Vec<String> = items
             .iter()
             .map(|o| {
@@ -295,29 +313,7 @@ pub fn i18n_translate(
             .collect();
         return format.format_json(&simple);
     }
-    match format {
-        OutputFormat::Auto | OutputFormat::Csv => {
-            let mut csv = CsvBuilder::new(&["input", "translated", "origin"]);
-            for (inp, out) in lines.iter().zip(&items) {
-                let translated = out.get("text").and_then(Value::as_str).unwrap_or("");
-                let origin = out.get("origin").and_then(Value::as_str).unwrap_or("");
-                csv.row([inp.as_str(), translated, origin]);
-            }
-            Ok(csv.finish())
-        }
-        OutputFormat::Text => {
-            let mut s = String::new();
-            for out in &items {
-                let _ = writeln!(
-                    s,
-                    "{}",
-                    out.get("text").and_then(Value::as_str).unwrap_or("")
-                );
-            }
-            Ok(s)
-        }
-        OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
-    }
+    render_translated_lines(&lines, &items, format)
 }
 
 pub fn i18n_parse(
@@ -330,6 +326,7 @@ pub fn i18n_parse(
     let lines = collect_lines(inline, file)?;
     let lines_json = serde_json::to_string(&lines)?;
     let rt = RuntimeData::load(resolve_opts, None)?;
+    validate_locale_code(source_lang, &rt)?;
     let raw = catalog::parse_localized_lines_json(&lines_json, || {
         rt.locale_session.borrow_mut().line_parser(source_lang)
     })?;
@@ -366,6 +363,7 @@ pub fn i18n_name(
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
     let rt = RuntimeData::load(resolve_opts, None)?;
+    validate_locale_code(target_lang, &rt)?;
     if detailed || matches!(kind, "passive" | "base" | "itemClass" | "monster") {
         let req_item = match kind {
             "passive" => {

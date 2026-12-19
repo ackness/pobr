@@ -21,26 +21,78 @@ pub fn ensure_online(offline: bool) -> Result<(), CliFailure> {
 }
 
 /// Validates that a production endpoint URL uses HTTPS (allowing plain HTTP ONLY
-/// for explicit loopback `127.0.0.1` / `localhost` test servers).
+/// for explicit loopback `127.0.0.1` / `localhost` / `[::1]` test servers), and
+/// rejects userinfo (`@`), invalid ports, or control characters.
 pub fn validate_endpoint_url(url: &str, allow_insecure_loopback: bool) -> Result<(), CliFailure> {
-    if url.starts_with("https://") {
-        return Ok(());
+    if url.bytes().any(|b| b.is_ascii_control() || b == b' ') {
+        return Err(CliFailure::network_error(format!(
+            "refusing malformed debug endpoint URL: {url}"
+        )));
     }
-    if allow_insecure_loopback
-        && (url.starts_with("http://127.0.0.1:")
-            || url.starts_with("http://127.0.0.1/")
-            || url.starts_with("http://localhost:")
-            || url.starts_with("http://localhost/"))
-    {
-        return Ok(());
+    let (is_http, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (false, r)
+    } else if allow_insecure_loopback && let Some(r) = url.strip_prefix("http://") {
+        (true, r)
+    } else {
+        return Err(CliFailure::network_error(format!(
+            "refusing non-HTTPS debug endpoint URL: {url}"
+        )));
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.contains('@') {
+        return Err(CliFailure::network_error(format!(
+            "refusing debug endpoint URL with empty authority or credentials: {url}"
+        )));
     }
-    Err(CliFailure::network_error(format!(
-        "refusing non-HTTPS debug endpoint URL: {url}"
-    )))
+    let (host, port_opt) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let Some((ipv6, tail)) = after_bracket.split_once(']') else {
+            return Err(CliFailure::network_error(format!(
+                "refusing debug endpoint URL with malformed IPv6 host: {url}"
+            )));
+        };
+        let port = if tail.is_empty() {
+            None
+        } else if let Some(p) = tail.strip_prefix(':') {
+            Some(p)
+        } else {
+            return Err(CliFailure::network_error(format!(
+                "refusing debug endpoint URL with malformed host/port: {url}"
+            )));
+        };
+        (format!("[{ipv6}]"), port)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        (h.to_string(), Some(p))
+    } else {
+        (authority.to_string(), None)
+    };
+    if host.is_empty() {
+        return Err(CliFailure::network_error(format!(
+            "refusing debug endpoint URL with empty host: {url}"
+        )));
+    }
+    if let Some(port_str) = port_opt {
+        let parsed = port_str.parse::<u16>().ok().filter(|&p| p > 0);
+        if parsed.is_none() {
+            return Err(CliFailure::network_error(format!(
+                "refusing debug endpoint URL with invalid port: {url}"
+            )));
+        }
+    }
+    if is_http {
+        let host_lower = host.to_ascii_lowercase();
+        if !matches!(host_lower.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
+            return Err(CliFailure::network_error(format!(
+                "refusing non-loopback HTTP debug endpoint URL: {url}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "debug-net")]
 pub(crate) mod http {
+    use std::sync::OnceLock;
     use std::time::Duration;
 
     use crate::error::CliFailure;
@@ -49,14 +101,24 @@ pub(crate) mod http {
 
     const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
-    fn build_agent() -> ureq::Agent {
-        let config = ureq::Agent::config_builder()
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .timeout_global(Some(REQUEST_TIMEOUT))
-            .http_status_as_error(false)
-            .build();
-        ureq::Agent::new_with_config(config)
+    fn shared_agent(allow_insecure_loopback: bool) -> &'static ureq::Agent {
+        static HTTPS_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+        static LOOPBACK_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+        let build = |https_only: bool| {
+            let config = ureq::Agent::config_builder()
+                .https_only(https_only)
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .timeout_global(Some(REQUEST_TIMEOUT))
+                .http_status_as_error(false)
+                .build();
+            ureq::Agent::new_with_config(config)
+        };
+        if allow_insecure_loopback {
+            LOOPBACK_AGENT.get_or_init(|| build(false))
+        } else {
+            HTTPS_AGENT.get_or_init(|| build(true))
+        }
     }
 
     pub fn get_text(
@@ -66,7 +128,7 @@ pub(crate) mod http {
         label: &str,
     ) -> Result<String, CliFailure> {
         validate_endpoint_url(url, allow_insecure_loopback)?;
-        let agent = build_agent();
+        let agent = shared_agent(allow_insecure_loopback);
         let mut resp = agent
             .get(url)
             .header("accept", "application/json")
@@ -84,7 +146,7 @@ pub(crate) mod http {
         label: &str,
     ) -> Result<String, CliFailure> {
         validate_endpoint_url(url, allow_insecure_loopback)?;
-        let agent = build_agent();
+        let agent = shared_agent(allow_insecure_loopback);
         let mut resp = agent
             .post(url)
             .header("content-type", "application/json")

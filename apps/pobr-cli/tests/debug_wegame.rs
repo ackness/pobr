@@ -582,3 +582,78 @@ fn redirect_302_and_oversized_response_are_rejected() {
     assert_eq!(err.code, "network_error");
     assert!(err.message.contains("limit"), "{}", err.message);
 }
+
+#[test]
+fn endpoint_validation_rejects_userinfo_and_bad_ports_and_getrank_fails_closed() {
+    use pobr_cli::debug_cmd::validate_endpoint_url;
+    use pobr_cli::debug_cmd::wegame::{
+        WeGameBuildListOpts, WeGameMode, WeGameServer, debug_wegame_build_list,
+    };
+
+    // #6: Reject `@` userinfo bypass, invalid ports, and non-loopback HTTP.
+    for bad in [
+        "http://127.0.0.1@evil.example/api",
+        "http://localhost@evil.example:80/api",
+        "https://user:pass@www.wegame.com.cn/api",
+        "http://127.0.0.1:99999/api",
+        "http://127.0.0.1:0/api",
+        "http://example.com/api",
+    ] {
+        let err = validate_endpoint_url(bad, true).unwrap_err();
+        assert_eq!(err.code, "network_error", "should reject {bad}");
+    }
+    assert!(validate_endpoint_url("http://127.0.0.1:8080/api", true).is_ok());
+    assert!(validate_endpoint_url("https://www.wegame.com.cn/api", false).is_ok());
+
+    // #25g: GetRank response missing `result` object must fail closed.
+    let bad_rank_server = MockServer::start(
+        1,
+        Box::new(|_m, _p, _b| (200, r#"{"rank_list":[]}"#.to_string(), vec![])),
+    );
+    let err = debug_wegame_build_list(
+        &WeGameBuildListOpts {
+            league: Some("l1".to_string()),
+            server: None,
+            mode: None,
+            base_class: None,
+            ascendancy: None,
+            limit: 5,
+            offset: 0,
+            offline: false,
+        },
+        &bad_rank_server.endpoints(),
+        OutputFormat::Auto,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "network_error");
+    assert!(err.message.contains("result"), "{}", err.message);
+
+    // #25g: Explicit `--server` / `--mode` that matches no league must fail instead of falling
+    // back to `leagues[0]`.
+    let leagues_server = MockServer::start(
+        1,
+        Box::new(|_m, _p, _b| {
+            (
+                200,
+                r#"[{"league_id":"l1","name_zh":"测试","name_en":"Test","server":"current","mode":"normal"}]"#.to_string(),
+                vec![],
+            )
+        }),
+    );
+    let miss = debug_wegame_build_list(
+        &WeGameBuildListOpts {
+            league: None,
+            server: Some(WeGameServer::Permanent),
+            mode: Some(WeGameMode::HardcoreSsf),
+            base_class: None,
+            ascendancy: None,
+            limit: 5,
+            offset: 0,
+            offline: false,
+        },
+        &leagues_server.endpoints(),
+        OutputFormat::Auto,
+    )
+    .unwrap_err();
+    assert_eq!(miss.code, "network_error");
+}

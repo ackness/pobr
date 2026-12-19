@@ -70,8 +70,8 @@ pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --calc
 --data-dir <PATH>               Explicit data root or version dir (source: flag)
 --data-pack <PATH>              Single-file pobr-data.json.gz (source: pack)
 --lang <LOCALE>                 Input/display locale (e.g. zh-CN, en-US)
---format <auto|csv|json|text>   Output format (default: auto)
---csv | --json | --compact | --text   Shorthand output overrides
+--format <auto|csv|json|text>   Output format (default: auto; pass before or on subcommands)
+--csv | --json | --compact | --text   Shorthand overrides (`--text` avoids `-t` clash with subcommands)
 --offline                       Hard-block all network calls (exit 5)
 -b, --build <TARGET>            Build file, share code, or '-' (env: POBR_BUILD)
 --skill [TOPIC]                 Print this guide or a topic (works without data)

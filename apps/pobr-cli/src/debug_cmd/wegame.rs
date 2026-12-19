@@ -597,24 +597,31 @@ pub fn debug_wegame_build_list(
             let want_server = opts.server.unwrap_or(WeGameServer::Current).as_str();
             let want_mode = opts.mode.unwrap_or(WeGameMode::Normal).as_str();
             let leagues = fetch_leagues(endpoints, opts.offline)?;
-            leagues
+            let matched = leagues
                 .iter()
                 .find(|l| {
                     l.server.eq_ignore_ascii_case(want_server)
                         && l.mode.eq_ignore_ascii_case(want_mode)
                 })
                 .or_else(|| {
-                    leagues
-                        .iter()
-                        .find(|l| l.server.eq_ignore_ascii_case(want_server))
+                    (opts.mode.is_none())
+                        .then(|| {
+                            leagues
+                                .iter()
+                                .find(|l| l.server.eq_ignore_ascii_case(want_server))
+                        })
+                        .flatten()
                 })
-                .or_else(|| leagues.first())
-                .map(|l| l.league_id.clone())
-                .ok_or_else(|| {
-                    CliFailure::network_error(format!(
-                        "no WeGame league found matching server={want_server} mode={want_mode}"
-                    ))
-                })?
+                .or_else(|| {
+                    (opts.server.is_none() && opts.mode.is_none())
+                        .then(|| leagues.first())
+                        .flatten()
+                });
+            matched.map(|l| l.league_id.clone()).ok_or_else(|| {
+                CliFailure::network_error(format!(
+                    "no WeGame league found matching server={want_server} mode={want_mode}"
+                ))
+            })?
         }
         Some(explicit) => explicit.to_string(),
     };
@@ -662,18 +669,22 @@ pub fn debug_wegame_build_list(
             "from_src": "poe2_helper"
         });
         let mut resp = call_profile_rpc(endpoints, "GetRank", &payload)?;
-        if let Some(res) = resp.get("result")
+        if let Some(res) = resp.get("result").filter(|v| v.is_object())
             && res.get("error_code").and_then(Value::as_i64) != Some(0)
             && is_wegame_upstream_error(res, false)
         {
             resp = call_profile_rpc(endpoints, "GetRank", &payload)?;
         }
-        if let Some(res) = resp.get("result")
-            && let Some(code) = res.get("error_code").and_then(Value::as_i64)
-            && code != 0
-        {
+        let Some(res) = resp.get("result").filter(|v| v.is_object()) else {
+            return Err(CliFailure::network_error(
+                "WeGame GetRank returned malformed response (missing result object)",
+            ));
+        };
+        let code = res.get("error_code").and_then(Value::as_i64);
+        if code != Some(0) {
             return Err(CliFailure::network_error(format!(
-                "WeGame GetRank failed (error_code={code})"
+                "WeGame GetRank failed (error_code={})",
+                code.map_or_else(|| "missing".to_string(), |c| c.to_string())
             )));
         }
 
@@ -685,13 +696,16 @@ pub fn debug_wegame_build_list(
             if rows.len() >= target_limit {
                 break;
             }
-            let fallback_rank = (offset + i + 1) as u64;
+            let fallback_rank = (offset as u64).saturating_add(i as u64).saturating_add(1);
             rows.push(parse_rank_row(item, fallback_rank));
         }
         if page.len() < RANK_PAGE_SIZE {
             break;
         }
-        offset += page.len();
+        offset = match offset.checked_add(page.len()) {
+            Some(next) => next,
+            None => break,
+        };
     }
 
     if format.is_json() {

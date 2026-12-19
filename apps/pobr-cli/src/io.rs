@@ -1,6 +1,6 @@
-//! Atomic file I/O and stdin helpers.
+//! Atomic file I/O, advisory file locking, and bounded stdin helpers.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,6 +8,47 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::error::CliFailure;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Maximum UTF-8 input accepted from stdin (64 MiB).
+pub const MAX_CLI_INPUT_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Acquires an exclusive advisory lock scoped to `path` in a shared temp directory so
+/// concurrent read-modify-write commands serialize without polluting target directories.
+pub fn acquire_file_lock(path: &Path) -> Option<File> {
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| {
+        let abs = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        };
+        if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name()) {
+            fs::canonicalize(parent)
+                .map(|p| p.join(name))
+                .unwrap_or(abs)
+        } else {
+            abs
+        }
+    });
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in canonical.as_os_str().as_encoded_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let lock_dir = std::env::temp_dir().join("pobr-cli-locks");
+    fs::create_dir_all(&lock_dir).ok()?;
+    let lock_path = lock_dir.join(format!("{hash:016x}.lock"));
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
 
 /// Atomically writes `bytes` to `path` via a sibling temp file and rename.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -21,16 +62,12 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("pobr-out");
 
     let mut tmp_path: Option<PathBuf> = None;
     let mut file = None;
     for _ in 0..32 {
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
+        let candidate = parent.join(format!(".pobr.tmp.{}.{seq}", std::process::id()));
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -73,13 +110,21 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Reads all UTF-8 text from stdin.
+/// Reads UTF-8 text from stdin up to [`MAX_CLI_INPUT_BYTES`].
 pub fn read_stdin() -> Result<String, CliFailure> {
-    let mut buf = String::new();
+    let mut bytes = Vec::new();
     io::stdin()
-        .read_to_string(&mut buf)
+        .take(MAX_CLI_INPUT_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|e| CliFailure::internal(format!("read stdin: {e}")))?;
-    Ok(buf)
+    if bytes.len() as u64 > MAX_CLI_INPUT_BYTES {
+        return Err(CliFailure::bad_request(format!(
+            "stdin input exceeds maximum allowed size ({} MiB)",
+            MAX_CLI_INPUT_BYTES / (1024 * 1024)
+        )));
+    }
+    String::from_utf8(bytes)
+        .map_err(|e| CliFailure::decode_error(format!("stdin is not valid UTF-8: {e}")))
 }
 
 #[cfg(test)]

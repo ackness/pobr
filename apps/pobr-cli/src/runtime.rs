@@ -22,9 +22,9 @@ use serde_json::Value;
 
 use crate::Locale;
 use crate::error::CliFailure;
-use crate::io::{atomic_write, read_stdin};
+use crate::io::{acquire_file_lock, atomic_write, read_stdin};
 use crate::output::{OutputFormat, render_kv_csv, render_kv_text};
-use crate::session::{SavedSession, WorkspaceFile};
+use crate::session::{LocalBuildFile, SavedSession, WorkspaceFile};
 
 /// Loaded game + build data alongside locale and Web catalog caches.
 pub struct RuntimeData {
@@ -284,38 +284,66 @@ pub fn read_text_or_file(
     ))
 }
 
-/// Editable build document preserving standalone `.pobr.json` vs `BuildWorkspace`
-/// wrapper shape on atomic saves.
+/// Returns `true` when `val` carries top-level keys of a PoBR session, workspace, or
+/// `pobr-build` export file (regardless of `version`), so validation errors are never masked by
+/// falling back to PoB2 / WeGame file decoding.
+pub fn is_pobr_document_json(val: &Value) -> bool {
+    val.as_object().is_some_and(|o| {
+        o.contains_key("state")
+            || o.contains_key("workspace")
+            || (o.contains_key("builds") && o.contains_key("activeBuild"))
+            || o.get("format").and_then(Value::as_str) == Some("pobr-build")
+    })
+}
+
+/// Editable build document preserving standalone `.pobr.json`, `pobr-build`, and
+/// `BuildWorkspace` wrapper shapes on atomic saves.
 pub struct BuildDoc {
     pub source_path: Option<PathBuf>,
     kind: BuildDocKind,
+    _lock: Option<fs::File>,
 }
 
 enum BuildDocKind {
     Session(Box<SavedSession>),
+    LocalBuild(Box<LocalBuildFile>),
     Workspace(Box<WorkspaceFile>),
 }
 
 impl BuildDoc {
-    /// Opens an editable `.pobr.json` or `BuildWorkspace` JSON target.
+    /// Opens an editable `.pobr.json`, `pobr-build`, or `BuildWorkspace` JSON target.
     pub fn open_editable(target: &str) -> Result<Self, CliFailure> {
+        let lock = if target != "-" && Path::new(target).is_file() {
+            acquire_file_lock(Path::new(target))
+        } else {
+            None
+        };
         let (raw, source_path) = read_source_input(target)?;
         let val: Value = serde_json::from_str(&raw)
             .map_err(|e| CliFailure::decode_error(format!("invalid JSON build file: {e}")))?;
-        let is_workspace = val.as_object().is_some_and(|o| {
+        let obj = val.as_object();
+        let is_workspace = obj.is_some_and(|o| {
             o.contains_key("workspace")
                 || (o.contains_key("builds") && o.contains_key("activeBuild"))
         });
+        let is_local_build =
+            obj.is_some_and(|o| o.get("format").and_then(Value::as_str) == Some("pobr-build"));
         let kind = if is_workspace {
             BuildDocKind::Workspace(Box::new(WorkspaceFile::from_json_value(&val)?))
+        } else if is_local_build {
+            BuildDocKind::LocalBuild(Box::new(LocalBuildFile::from_json_value(&val)?))
         } else {
             BuildDocKind::Session(Box::new(SavedSession::from_json_value(&val)?))
         };
-        Ok(Self { source_path, kind })
+        Ok(Self {
+            source_path,
+            kind,
+            _lock: lock,
+        })
     }
 
-    /// Loads any read-only build target: `.pobr.json`, `BuildWorkspace`, PoB2 share code,
-    /// WeGame JSON, or Build Planner `.build`.
+    /// Loads any read-only build target: `.pobr.json`, `pobr-build`, `BuildWorkspace`,
+    /// PoB2 share code, WeGame JSON, or Build Planner `.build`.
     pub fn load_readonly(
         target: &str,
         rt: Option<&RuntimeData>,
@@ -328,6 +356,9 @@ impl BuildDoc {
         if trimmed.starts_with('{') {
             let val: Value = serde_json::from_str(trimmed)
                 .map_err(|e| CliFailure::decode_error(format!("invalid JSON build input: {e}")))?;
+            if is_pobr_document_json(&val) {
+                return SavedSession::from_json_value(&val);
+            }
             if let Ok(session) = SavedSession::from_json_value(&val) {
                 return Ok(session);
             }
@@ -356,6 +387,7 @@ impl BuildDoc {
     pub fn session(&self) -> Result<&SavedSession, CliFailure> {
         match &self.kind {
             BuildDocKind::Session(s) => Ok(s),
+            BuildDocKind::LocalBuild(b) => Ok(&b.active_stage()?.saved),
             BuildDocKind::Workspace(w) => Ok(&w.workspace.active_stage()?.saved),
         }
     }
@@ -363,6 +395,7 @@ impl BuildDoc {
     pub fn session_mut(&mut self) -> Result<&mut SavedSession, CliFailure> {
         match &mut self.kind {
             BuildDocKind::Session(s) => Ok(s),
+            BuildDocKind::LocalBuild(b) => Ok(&mut b.active_stage_mut()?.saved),
             BuildDocKind::Workspace(w) => Ok(&mut w.workspace.active_stage_mut()?.saved),
         }
     }
@@ -375,6 +408,7 @@ impl BuildDoc {
                 out.push('\n');
                 Ok(out)
             }
+            BuildDocKind::LocalBuild(b) => b.to_pretty_json(),
             BuildDocKind::Workspace(w) => {
                 w.workspace.validate()?;
                 w.to_pretty_json()
@@ -396,6 +430,11 @@ impl BuildDoc {
         if let Some(path) = &dest
             && !dry_run
         {
+            let _out_lock = if self.source_path.as_deref() != Some(path.as_path()) {
+                acquire_file_lock(path)
+            } else {
+                None
+            };
             atomic_write(path, serialized.as_bytes())
                 .map_err(|e| CliFailure::internal(format!("write {}: {e}", path.display())))?;
         }
@@ -466,8 +505,11 @@ pub fn parse_config_value(raw: &str, kind: Option<&str>) -> Result<Value, CliFai
             ))),
         },
         Some("number" | "num" | "float" | "int") => {
-            let n: f64 = raw
-                .trim()
+            let trimmed = raw.trim();
+            if let Ok(i) = trimmed.parse::<i64>() {
+                return Ok(Value::from(i));
+            }
+            let n: f64 = trimmed
                 .parse()
                 .map_err(|_| CliFailure::bad_request(format!("invalid number value: {raw:?}")))?;
             if !n.is_finite() {
@@ -475,7 +517,7 @@ pub fn parse_config_value(raw: &str, kind: Option<&str>) -> Result<Value, CliFai
                     "config number must be finite: {raw:?}"
                 )));
             }
-            if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
+            if n.fract() == 0.0 && n >= i64::MIN as f64 && n < i64::MAX as f64 {
                 Ok(Value::from(n as i64))
             } else {
                 Ok(Value::from(n))
@@ -598,24 +640,40 @@ pub fn apply_limit<T>(mut items: Vec<T>, limit: usize) -> Vec<T> {
 
 /// Formats a floating point number concisely (no trailing `.0` noise for whole numbers).
 pub fn fmt_num(v: f64) -> String {
-    if !v.is_finite() {
-        return "0".to_string();
+    if v.is_nan() {
+        return "NaN".to_string();
+    }
+    if v.is_infinite() {
+        return if v.is_sign_positive() {
+            "∞".to_string()
+        } else {
+            "-∞".to_string()
+        };
     }
     let rounded = if v.abs() >= 1000.0 {
         format!("{v:.1}")
     } else {
         format!("{v:.2}")
     };
-    rounded
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_string()
+    let trimmed = rounded.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" || trimmed.is_empty() {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// Formats a percentage value concisely (e.g. `12.34%`).
 pub fn fmt_pct(v: f64) -> String {
-    if !v.is_finite() {
-        return "0%".to_string();
+    if v.is_nan() {
+        return "NaN".to_string();
+    }
+    if v.is_infinite() {
+        return if v.is_sign_positive() {
+            "∞%".to_string()
+        } else {
+            "-∞%".to_string()
+        };
     }
     format!("{}%", fmt_num(v))
 }

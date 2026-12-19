@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::error::CliFailure;
-use crate::io::{atomic_write, read_stdin};
+use crate::io::atomic_write;
 use crate::output::{CsvBuilder, OutputFormat, render_kv_csv, render_kv_text};
+use crate::runtime::{BuildDoc, is_pobr_document_json, read_source_input};
 use crate::session::{BuildWorkspace, CharacterState, SavedSession, WorkspaceFile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -160,43 +161,58 @@ pub struct WorkspaceMutationReceipt {
 // Input resolution helpers
 // ---------------------------------------------------------------------------
 
-/// Reads raw input text from `"-"` (stdin), an existing file path, or inline content.
-fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliFailure> {
-    if source == "-" {
-        return Ok((read_stdin()?, None));
-    }
-    let path = Path::new(source);
-    if path.is_file() {
-        let content = fs::read_to_string(path)
-            .map_err(|e| CliFailure::bad_request(format!("read {}: {e}", path.display())))?;
-        return Ok((content, Some(path.to_path_buf())));
-    }
-    if path.is_dir() {
-        return Err(CliFailure::bad_request(format!(
-            "{} is a directory, expected a build file or code",
-            path.display()
-        )));
-    }
-    let trimmed = source.trim();
-    let looks_like_path = !trimmed.starts_with('{')
-        && (trimmed.contains('/')
-            || trimmed.contains('\\')
-            || trimmed.ends_with(".json")
-            || trimmed.ends_with(".build")
-            || trimmed.ends_with(".txt"));
-    if looks_like_path {
-        return Err(CliFailure::bad_request(format!(
-            "build file not found: {}",
-            path.display()
-        )));
-    }
-    Ok((source.to_string(), None))
-}
-
 fn read_session_input(source: &str) -> Result<(SavedSession, Option<PathBuf>), CliFailure> {
     let (raw, path) = read_source_input(source)?;
     let session = SavedSession::parse_json(&raw)?;
     Ok((session, path))
+}
+
+fn resolve_class_and_ascendancy(
+    game: &GameData,
+    requested_class: Option<&str>,
+    requested_asc: Option<&str>,
+) -> Result<(String, String), CliFailure> {
+    let meta = game.passive_tree_meta()?;
+    let chosen_class = match requested_class.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(requested) => meta
+            .classes
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(requested))
+            .ok_or_else(|| {
+                let valid: Vec<&str> = meta.classes.iter().map(|c| c.name.as_str()).collect();
+                CliFailure::bad_request(format!(
+                    "unknown class {requested:?}; available: {}",
+                    valid.join(", ")
+                ))
+            })?,
+        None => meta.classes.first().ok_or_else(|| {
+            CliFailure::not_initialized("passive_tree_meta has no character classes")
+        })?,
+    };
+    let chosen_asc = match requested_asc.map(str::trim) {
+        None | Some("") => String::new(),
+        Some(req) if req.eq_ignore_ascii_case("none") => String::new(),
+        Some(requested) => chosen_class
+            .ascendancies
+            .iter()
+            .find(|a| {
+                a.name.eq_ignore_ascii_case(requested) || a.id.eq_ignore_ascii_case(requested)
+            })
+            .map(|a| a.name.clone())
+            .ok_or_else(|| {
+                let valid: Vec<&str> = chosen_class
+                    .ascendancies
+                    .iter()
+                    .map(|a| a.name.as_str())
+                    .collect();
+                CliFailure::bad_request(format!(
+                    "unknown ascendancy {requested:?} for class {}; available: {}",
+                    chosen_class.name,
+                    valid.join(", ")
+                ))
+            })?,
+    };
+    Ok((chosen_class.name.clone(), chosen_asc))
 }
 
 fn load_game_data_optional(resolve_opts: &ResolveOptions) -> Result<Option<GameData>, CliFailure> {
@@ -409,7 +425,6 @@ pub fn build_new(
 
     let game = load_game_data_optional(&opts.resolve_opts)?;
     let (class_name, ascendancy_name, tree_version, data_version) = if let Some(game) = &game {
-        let meta = game.passive_tree_meta()?;
         let data_ver = game.manifest().ok().map(|m| m.poe_version);
         let tree_ver = game
             .tree_version()
@@ -417,46 +432,12 @@ pub fn build_new(
             .map(str::to_string)
             .or_else(|| Some(CURRENT_TREE_VERSION.to_string()));
 
-        let chosen_class = match opts.class_name.as_deref() {
-            Some(requested) => meta
-                .classes
-                .iter()
-                .find(|c| c.name.eq_ignore_ascii_case(requested.trim()))
-                .ok_or_else(|| {
-                    let valid: Vec<&str> = meta.classes.iter().map(|c| c.name.as_str()).collect();
-                    CliFailure::bad_request(format!(
-                        "unknown class {requested:?}; available: {}",
-                        valid.join(", ")
-                    ))
-                })?,
-            None => meta.classes.first().ok_or_else(|| {
-                CliFailure::not_initialized("passive_tree_meta has no character classes")
-            })?,
-        };
-
-        let chosen_asc = match opts.ascendancy_name.as_deref().map(str::trim) {
-            None | Some("") | Some("None") => String::new(),
-            Some(requested) => chosen_class
-                .ascendancies
-                .iter()
-                .find(|a| {
-                    a.name.eq_ignore_ascii_case(requested) || a.id.eq_ignore_ascii_case(requested)
-                })
-                .map(|a| a.name.clone())
-                .ok_or_else(|| {
-                    let valid: Vec<&str> = chosen_class
-                        .ascendancies
-                        .iter()
-                        .map(|a| a.name.as_str())
-                        .collect();
-                    CliFailure::bad_request(format!(
-                        "unknown ascendancy {requested:?} for class {}; available: {}",
-                        chosen_class.name,
-                        valid.join(", ")
-                    ))
-                })?,
-        };
-        (chosen_class.name.clone(), chosen_asc, tree_ver, data_ver)
+        let (chosen_class, chosen_asc) = resolve_class_and_ascendancy(
+            game,
+            opts.class_name.as_deref(),
+            opts.ascendancy_name.as_deref(),
+        )?;
+        (chosen_class, chosen_asc, tree_ver, data_ver)
     } else {
         let Some(class_name) = opts
             .class_name
@@ -532,12 +513,7 @@ pub fn build_import(
             .as_object()
             .ok_or_else(|| CliFailure::decode_error("JSON build input must be a JSON object"))?;
 
-        let is_saved_or_ws = (obj.get("version").and_then(Value::as_u64) == Some(1)
-            && (obj.contains_key("state")
-                || obj.contains_key("workspace")
-                || (obj.contains_key("builds") && obj.contains_key("activeBuild"))
-                || obj.get("format").and_then(Value::as_str) == Some("pobr-build")))
-            || obj.contains_key("workspace");
+        let is_saved_or_ws = is_pobr_document_json(&value);
 
         if is_saved_or_ws {
             let mut session = SavedSession::from_json_value(&value)?;
@@ -1011,13 +987,6 @@ pub fn build_notes(
     format: OutputFormat,
     is_tty: bool,
 ) -> Result<String, CliFailure> {
-    let (raw, source_path) = read_source_input(&opts.build_source)?;
-    let raw_val: Value = serde_json::from_str(&raw)
-        .map_err(|e| CliFailure::decode_error(format!("invalid JSON build input: {e}")))?;
-    let is_workspace = raw_val.as_object().is_some_and(|o| {
-        o.contains_key("workspace") || (o.contains_key("builds") && o.contains_key("activeBuild"))
-    });
-
     let new_notes = match (&opts.set_text, &opts.set_file) {
         (Some(text), None) => Some(text.clone()),
         (None, Some(path)) => Some(
@@ -1033,7 +1002,8 @@ pub fn build_notes(
     };
 
     let Some(updated_notes) = new_notes else {
-        let session = SavedSession::from_json_value(&raw_val)?;
+        let (raw, _) = read_source_input(&opts.build_source)?;
+        let session = SavedSession::parse_json(&raw)?;
         return match format {
             OutputFormat::JsonPretty | OutputFormat::JsonCompact => {
                 format.format_json(&NotesReadOutput {
@@ -1053,26 +1023,15 @@ pub fn build_notes(
         };
     };
 
-    let target_path = opts.out.clone().or(source_path);
-    let serialized = if is_workspace {
-        let mut ws_file = WorkspaceFile::from_json_value(&raw_val)?;
-        ws_file.workspace.active_stage_mut()?.saved.notes = updated_notes.clone();
-        ws_file.to_pretty_json()?
-    } else {
-        let mut session = SavedSession::from_json_value(&raw_val)?;
-        session.notes = updated_notes.clone();
-        format_pretty_file(&session)?
-    };
+    let mut doc = BuildDoc::open_editable(&opts.build_source)?;
+    doc.session_mut()?.notes = updated_notes.clone();
+    let (dest, serialized) = doc.persist(opts.out.as_deref(), opts.dry_run)?;
 
-    if let Some(dest) = &target_path {
-        if !opts.dry_run {
-            atomic_write(dest, serialized.as_bytes())
-                .map_err(|e| CliFailure::internal(format!("write {}: {e}", dest.display())))?;
-        }
+    if let Some(path) = dest {
         let receipt = NotesWriteReceipt {
             ok: true,
             dry_run: opts.dry_run,
-            path: Some(dest.display().to_string()),
+            path: Some(path.display().to_string()),
             notes: updated_notes,
         };
         let rows = vec![
@@ -1081,7 +1040,7 @@ pub fn build_notes(
                 "action",
                 if opts.dry_run { "dry_run" } else { "updated" }.to_string(),
             ),
-            ("path", dest.display().to_string()),
+            ("path", path.display().to_string()),
             ("bytes", receipt.notes.len().to_string()),
         ];
         return match format {
@@ -1283,8 +1242,19 @@ pub fn build_workspace(
                     .active_stage()
                     .map(|s| s.saved.state.character.class_name.clone())
                     .unwrap_or_else(|_| "Warrior".to_string());
-                let chosen_class = class_name.clone().unwrap_or(fallback_class);
                 let game = load_game_data_optional(resolve_opts)?;
+                let (chosen_class, chosen_asc) = if let Some(g) = &game {
+                    let cls_req = class_name.as_deref().or(Some(fallback_class.as_str()));
+                    resolve_class_and_ascendancy(g, cls_req, ascendancy_name.as_deref())?
+                } else {
+                    let asc = ascendancy_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+                        .unwrap_or("")
+                        .to_string();
+                    (class_name.clone().unwrap_or(fallback_class), asc)
+                };
                 let data_ver = game
                     .as_ref()
                     .and_then(|g| g.manifest().ok())
@@ -1293,14 +1263,7 @@ pub fn build_workspace(
                     .as_ref()
                     .and_then(|g| g.tree_version().ok())
                     .map(str::to_string);
-                SavedSession::new_blank(
-                    chosen_class,
-                    ascendancy_name.as_deref().unwrap_or(""),
-                    *level,
-                    tree_ver,
-                    data_ver,
-                    "",
-                )?
+                SavedSession::new_blank(chosen_class, chosen_asc, *level, tree_ver, data_ver, "")?
             };
             let (bid, sid) = ws_file.workspace.add_build(name, saved)?;
             WorkspaceMutation {

@@ -77,25 +77,18 @@ pub fn build_patch(
         || Ok(2),
     )?;
 
-    // Mirror the validated patch onto the persisted `SavedSession`.
-    let baseline = doc
-        .session()?
-        .state
-        .pob_code
-        .as_deref()
-        .and_then(|code| {
-            decode::decode_build_json_with_classes(code, &rt.data.passive_classes).ok()
-        })
-        .and_then(|raw| SavedSession::from_decoded_json(&raw, None, rt.data_version()).ok())
-        .map(|(s, _)| s);
-    apply_patch_to_session(doc.session_mut()?, state_patch, baseline.as_ref())?;
+    // Mirror the validated patch onto the persisted `SavedSession` using the pre-patch
+    // session as the reset baseline (matching `EditSession::start`).
+    let baseline = doc.session()?.clone();
+    apply_patch_to_session(doc.session_mut()?, state_patch, Some(&baseline))?;
+    crate::session::normalize_calc_params(&mut doc.session_mut()?.state.params);
     doc.session()?.validate()?;
 
     let (dest, serialized) = doc.persist(opts.out.as_deref(), opts.dry_run)?;
     let calc_val: Value = serde_json::from_str(&calc_json)?;
-    let dps = stat_from_calc_value(&calc_val, "TotalDPS");
-    let life = stat_from_calc_value(&calc_val, "Life");
-    let ehp = stat_from_calc_value(&calc_val, "TotalEHP");
+    let dps = crate::calc_cmd::stat_val(&calc_val, "TotalDPS");
+    let life = crate::calc_cmd::stat_val(&calc_val, "Life");
+    let ehp = crate::calc_cmd::stat_val(&calc_val, "TotalEHP");
 
     if let Some(path) = dest {
         let receipt = json!({
@@ -129,17 +122,6 @@ pub fn build_patch(
 
     let val: Value = serde_json::from_str(&serialized)?;
     format.format_json_document(&val, is_tty)
-}
-
-fn stat_from_calc_value(val: &Value, id: &str) -> f64 {
-    val.get("stats")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter()
-                .find(|s| s.get("id").and_then(Value::as_str) == Some(id))
-                .and_then(|s| s.get("value").and_then(Value::as_f64))
-        })
-        .unwrap_or(0.0)
 }
 
 fn socket_group_input_to_saved(input: SocketGroupInput) -> SavedSocketGroup {
@@ -420,8 +402,6 @@ pub struct SetCharacterOpts {
     pub level: Option<u32>,
     pub class_name: Option<String>,
     pub ascendancy_name: Option<String>,
-    pub bandit: Option<String>,
-    pub pantheon: Option<String>,
     pub out: Option<PathBuf>,
     pub dry_run: bool,
     pub resolve_opts: ResolveOptions,
@@ -432,14 +412,9 @@ pub fn build_set_character(
     format: OutputFormat,
     is_tty: bool,
 ) -> Result<String, CliFailure> {
-    if opts.level.is_none()
-        && opts.class_name.is_none()
-        && opts.ascendancy_name.is_none()
-        && opts.bandit.is_none()
-        && opts.pantheon.is_none()
-    {
+    if opts.level.is_none() && opts.class_name.is_none() && opts.ascendancy_name.is_none() {
         return Err(CliFailure::bad_request(
-            "specify at least one of --level, --class, --ascendancy, --bandit, or --pantheon",
+            "specify at least one of --level, --class, or --ascendancy",
         ));
     }
 
@@ -534,31 +509,6 @@ pub fn build_set_character(
         }
     }
 
-    if let Some(bandit) = &opts.bandit {
-        let trimmed = bandit.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
-            session.state.params.config_inputs.remove("bandit");
-        } else {
-            session
-                .state
-                .params
-                .config_inputs
-                .insert("bandit".to_string(), Value::String(trimmed.to_string()));
-        }
-    }
-    if let Some(pantheon) = &opts.pantheon {
-        let trimmed = pantheon.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
-            session.state.params.config_inputs.remove("pantheon");
-        } else {
-            session
-                .state
-                .params
-                .config_inputs
-                .insert("pantheon".to_string(), Value::String(trimmed.to_string()));
-        }
-    }
-
     let detail = {
         let ch = &doc.session()?.state.character;
         let asc = if ch.ascendancy_name.is_empty() {
@@ -637,16 +587,9 @@ pub struct LoadoutOpts {
     pub lang: Option<String>,
 }
 
+/// Encodes the live session (preserving multi-set XML via `base_code`) so local edits
+/// are never lost before loadout switching or management.
 fn ensure_pob_code(session: &SavedSession, rt: &RuntimeData) -> Result<String, CliFailure> {
-    if let Some(code) = session
-        .state
-        .pob_code
-        .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-    {
-        return Ok(code.to_string());
-    }
     let req_json = session.to_encode_request_json().to_string();
     let code = encode::encode_build_json(
         &req_json,
@@ -655,6 +598,86 @@ fn ensure_pob_code(session: &SavedSession, rt: &RuntimeData) -> Result<String, C
         |text| rt.localize_input(text),
     )?;
     Ok(code)
+}
+
+#[derive(Debug, Clone)]
+struct NamedSetEntry {
+    id: usize,
+    title: String,
+    active: bool,
+}
+
+fn decode_named_sets_from_code(
+    code: &str,
+    classes: &[pobr_data::catalog::tree::PassiveClass],
+    kind: &str,
+) -> Result<Vec<NamedSetEntry>, CliFailure> {
+    let (sets_key, active_key) = match kind {
+        "config" => ("config_sets", "active_config_set"),
+        "skill" => ("skill_sets", "active_skill_set"),
+        other => {
+            return Err(CliFailure::bad_request(format!(
+                "unknown set kind {other:?}; expected `config` or `skill`"
+            )));
+        }
+    };
+    let raw = decode::decode_build_json_with_classes(code, classes)?;
+    let val: Value = serde_json::from_str(&raw)?;
+    let active_id = val.get(active_key).and_then(Value::as_u64).unwrap_or(1) as usize;
+    let raw_sets = val
+        .get(sets_key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut sets = Vec::with_capacity(raw_sets.len().max(1));
+    for item in raw_sets {
+        let id = item.get("id").and_then(Value::as_u64).unwrap_or(1) as usize;
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Default")
+            .to_string();
+        sets.push(NamedSetEntry {
+            id,
+            title,
+            active: id == active_id,
+        });
+    }
+    if sets.is_empty() {
+        sets.push(NamedSetEntry {
+            id: 1,
+            title: "Default".to_string(),
+            active: true,
+        });
+    }
+    Ok(sets)
+}
+
+fn resolve_named_set<'a>(
+    sets: &'a [NamedSetEntry],
+    selector: &str,
+    kind: &str,
+) -> Result<&'a NamedSetEntry, CliFailure> {
+    let trimmed = selector.trim();
+    if let Some(found) = sets.iter().find(|s| s.title.eq_ignore_ascii_case(trimmed)) {
+        return Ok(found);
+    }
+    if let Ok(num) = trimmed.parse::<usize>() {
+        if let Some(found) = sets.iter().find(|s| s.id == num) {
+            return Ok(found);
+        }
+        if let Some(found) = sets.get(num) {
+            return Ok(found);
+        }
+    }
+    let names: Vec<String> = sets
+        .iter()
+        .map(|s| format!("{}:{}", s.id, s.title))
+        .collect();
+    Err(CliFailure::bad_request(format!(
+        "{kind} set {selector:?} not found; available: {}",
+        names.join(", ")
+    )))
 }
 
 fn decode_loadouts_from_code(
@@ -842,64 +865,67 @@ pub fn build_loadout(
                 is_tty,
             )
         }
-        LoadoutOp::Copy { name, from, kind } => {
+        LoadoutOp::Copy { name, from, kind }
+        | LoadoutOp::Rename {
+            name,
+            target: from,
+            kind,
+        } => {
+            let is_copy = matches!(opts.op, LoadoutOp::Copy { .. });
+            let (op_name, receipt_op, detail) = if is_copy {
+                (
+                    "duplicate",
+                    "loadout-copy",
+                    format!("copied loadout as {name:?}"),
+                )
+            } else {
+                (
+                    "rename",
+                    "loadout-rename",
+                    format!("renamed loadout to {name:?}"),
+                )
+            };
             let mut doc = BuildDoc::open_editable(&opts.build_source)?;
             let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
             let code = ensure_pob_code(doc.session()?, &rt)?;
-            let report = decode_loadouts_from_code(&code, &rt.data.passive_classes)?;
-            let chosen = match from.as_deref() {
-                Some(sel) => Some(resolve_loadout(&report.loadouts, sel)?),
-                None => report.loadouts.iter().find(|l| l.active),
+            let req = if let Some(kind_str) = kind.as_deref() {
+                let sets = decode_named_sets_from_code(&code, &rt.data.passive_classes, kind_str)?;
+                let chosen = match from.as_deref() {
+                    Some(sel) => Some(resolve_named_set(&sets, sel, kind_str)?),
+                    None => sets.iter().find(|s| s.active).or_else(|| sets.first()),
+                };
+                json!({
+                    "kind": kind_str,
+                    "code": code,
+                    "op": op_name,
+                    "name": name,
+                    "skill": (kind_str == "skill").then(|| chosen.map(|c| c.id)).flatten(),
+                    "config": (kind_str == "config").then(|| chosen.map(|c| c.id)).flatten(),
+                })
+            } else {
+                let report = decode_loadouts_from_code(&code, &rt.data.passive_classes)?;
+                let chosen = match from.as_deref() {
+                    Some(sel) => Some(resolve_loadout(&report.loadouts, sel)?),
+                    None => report.loadouts.iter().find(|l| l.active),
+                };
+                json!({
+                    "kind": kind,
+                    "code": code,
+                    "op": op_name,
+                    "name": name,
+                    "tree": chosen.map(|c| c.tree),
+                    "item": chosen.and_then(|c| c.item),
+                    "skill": chosen.and_then(|c| c.skill),
+                    "config": chosen.and_then(|c| c.config),
+                })
             };
-            let req = json!({
-                "kind": kind,
-                "code": code,
-                "op": "duplicate",
-                "name": name,
-                "tree": chosen.map(|c| c.tree),
-                "item": chosen.and_then(|c| c.item),
-                "skill": chosen.and_then(|c| c.skill),
-                "config": chosen.and_then(|c| c.config),
-            });
             let new_code_json = decode::manage_loadout_json(&req.to_string())?;
             let new_code: String = serde_json::from_str(&new_code_json)?;
             doc.session_mut()?.state.pob_code = Some(new_code);
             finish_mutation(
                 &doc,
-                "loadout-copy",
-                Some(format!("copied loadout as {name:?}")),
-                opts.out.as_deref(),
-                opts.dry_run,
-                format,
-                is_tty,
-            )
-        }
-        LoadoutOp::Rename { name, target, kind } => {
-            let mut doc = BuildDoc::open_editable(&opts.build_source)?;
-            let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
-            let code = ensure_pob_code(doc.session()?, &rt)?;
-            let report = decode_loadouts_from_code(&code, &rt.data.passive_classes)?;
-            let chosen = match target.as_deref() {
-                Some(sel) => Some(resolve_loadout(&report.loadouts, sel)?),
-                None => report.loadouts.iter().find(|l| l.active),
-            };
-            let req = json!({
-                "kind": kind,
-                "code": code,
-                "op": "rename",
-                "name": name,
-                "tree": chosen.map(|c| c.tree),
-                "item": chosen.and_then(|c| c.item),
-                "skill": chosen.and_then(|c| c.skill),
-                "config": chosen.and_then(|c| c.config),
-            });
-            let new_code_json = decode::manage_loadout_json(&req.to_string())?;
-            let new_code: String = serde_json::from_str(&new_code_json)?;
-            doc.session_mut()?.state.pob_code = Some(new_code);
-            finish_mutation(
-                &doc,
-                "loadout-rename",
-                Some(format!("renamed loadout to {name:?}")),
+                receipt_op,
+                Some(detail),
                 opts.out.as_deref(),
                 opts.dry_run,
                 format,
@@ -910,30 +936,66 @@ pub fn build_loadout(
             let mut doc = BuildDoc::open_editable(&opts.build_source)?;
             let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
             let code = ensure_pob_code(doc.session()?, &rt)?;
-            let report = decode_loadouts_from_code(&code, &rt.data.passive_classes)?;
-            if report.loadouts.len() < 2 && kind.is_none() {
-                return Err(CliFailure::bad_request(
-                    "cannot delete the only remaining loadout",
-                ));
-            }
-            let chosen = match target.as_deref() {
-                Some(sel) => resolve_loadout(&report.loadouts, sel)?,
-                None => report
-                    .loadouts
-                    .iter()
-                    .find(|l| l.active)
-                    .or_else(|| report.loadouts.first())
-                    .ok_or_else(|| CliFailure::bad_request("no loadouts available to delete"))?,
+            let (req, detail) = if let Some(kind_str) = kind.as_deref() {
+                let sets = decode_named_sets_from_code(&code, &rt.data.passive_classes, kind_str)?;
+                if sets.len() < 2 {
+                    return Err(CliFailure::bad_request(format!(
+                        "cannot delete the only remaining {kind_str} set"
+                    )));
+                }
+                let chosen = match target.as_deref() {
+                    Some(sel) => resolve_named_set(&sets, sel, kind_str)?,
+                    None => sets
+                        .iter()
+                        .find(|s| s.active)
+                        .or_else(|| sets.first())
+                        .ok_or_else(|| {
+                            CliFailure::bad_request(format!(
+                                "no {kind_str} sets available to delete"
+                            ))
+                        })?,
+                };
+                (
+                    json!({
+                        "kind": kind_str,
+                        "code": code,
+                        "op": "remove",
+                        "skill": (kind_str == "skill").then_some(chosen.id),
+                        "config": (kind_str == "config").then_some(chosen.id),
+                    }),
+                    format!("deleted {kind_str} set [{}] {}", chosen.id, chosen.title),
+                )
+            } else {
+                let report = decode_loadouts_from_code(&code, &rt.data.passive_classes)?;
+                if report.loadouts.len() < 2 {
+                    return Err(CliFailure::bad_request(
+                        "cannot delete the only remaining loadout",
+                    ));
+                }
+                let chosen = match target.as_deref() {
+                    Some(sel) => resolve_loadout(&report.loadouts, sel)?,
+                    None => report
+                        .loadouts
+                        .iter()
+                        .find(|l| l.active)
+                        .or_else(|| report.loadouts.first())
+                        .ok_or_else(|| {
+                            CliFailure::bad_request("no loadouts available to delete")
+                        })?,
+                };
+                (
+                    json!({
+                        "kind": kind,
+                        "code": code,
+                        "op": "remove",
+                        "tree": chosen.tree,
+                        "item": chosen.item,
+                        "skill": chosen.skill,
+                        "config": chosen.config,
+                    }),
+                    format!("deleted loadout [{}] {}", chosen.index, chosen.name),
+                )
             };
-            let req = json!({
-                "kind": kind,
-                "code": code,
-                "op": "remove",
-                "tree": chosen.tree,
-                "item": chosen.item,
-                "skill": chosen.skill,
-                "config": chosen.config,
-            });
             let new_code_json = decode::manage_loadout_json(&req.to_string())?;
             let new_code: String = serde_json::from_str(&new_code_json)?;
             let decoded =
@@ -948,10 +1010,7 @@ pub fn build_loadout(
             finish_mutation(
                 &doc,
                 "loadout-delete",
-                Some(format!(
-                    "deleted loadout [{}] {}",
-                    chosen.index, chosen.name
-                )),
+                Some(detail),
                 opts.out.as_deref(),
                 opts.dry_run,
                 format,

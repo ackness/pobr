@@ -338,7 +338,7 @@ Emerald
     );
     assert_eq!(
         jewel_csv.lines().next(),
-        Some("rank,socket,jewel,add_nodes,points,dps_pct,ehp_pct,feasible")
+        Some("rank,socket,jewel,add_nodes,remove_nodes,points,dps_pct,ehp_pct,feasible")
     );
     let jewel_json = parse_json_stdout(
         &run_pobr(&[
@@ -544,7 +544,89 @@ fn optimize_affixes_priority_and_offline_trade_commands() {
         pri_csv.lines().next(),
         Some("rank,slot,gain_pct,top_affix,note")
     );
-    assert!(pri_csv.lines().count() >= 2, "{pri_csv}");
+    assert!(
+        pri_csv.lines().any(|l| l.contains(",ring1,")),
+        "optimize priority must include ring1 position, got:\n{pri_csv}"
+    );
+
+    // Regression checks (#11, #24, #25e, #25f, #30, #32):
+    // Unknown display stat typo in --objective fails with bad_request (exit 2).
+    assert_eq!(
+        run_pobr(&[
+            "trade",
+            "weights",
+            "-b",
+            b,
+            "--slot",
+            "ring1",
+            "--objective",
+            "eph"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+    // `"gems"` is accepted only in `optimize priority`, not in `trade weights`.
+    assert_eq!(
+        run_pobr(&["trade", "weights", "-b", b, "--slot", "gems"])
+            .status
+            .code(),
+        Some(2)
+    );
+    // Active skill name in `optimize supports --compare` is rejected (support-only).
+    assert_eq!(
+        run_pobr(&["optimize", "supports", "-b", b, "--compare", "Ice Shot"])
+            .status
+            .code(),
+        Some(2)
+    );
+    // Out-of-range `--points` fails cleanly with exit 2 instead of silently clamping.
+    assert_eq!(
+        run_pobr(&["optimize", "passives", "-b", b, "--points", "0"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        run_pobr(&["optimize", "passives", "-b", b, "--points", "99"])
+            .status
+            .code(),
+        Some(2)
+    );
+    // Invalid `--sort` on `optimize variants` fails with exit 2.
+    assert_eq!(
+        run_pobr(&[
+            "optimize",
+            "variants",
+            "-b",
+            b,
+            "--mod",
+            "+50 to maximum Life",
+            "--sort",
+            "bogus"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+    // Negative `--max-price` and empty `--gem` fail with exit 2.
+    assert_eq!(
+        run_pobr(&["trade", "url", "--gem", "Ice Shot", "--max-price", "-5"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        run_pobr(&["trade", "url", "--gem", "   "]).status.code(),
+        Some(2)
+    );
+    // Invalid JSON array entry in `trade score` fails with exit 2 instead of silently skipping.
+    assert_eq!(
+        run_pobr_stdin(&["trade", "score", "--weights", "[]", "-"], "[123]")
+            .status
+            .code(),
+        Some(2)
+    );
 
     // `pobr trade weights` (100% offline — works with `--offline`)
     let w_csv = assert_ok(

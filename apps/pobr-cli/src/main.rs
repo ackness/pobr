@@ -264,7 +264,7 @@ enum BuildCommand {
     Workspace(WorkspaceArgs),
     /// Apply a `BuildPatchInput` JSON patch atomically to a `.pobr.json` build.
     Patch(BuildPatchArgs),
-    /// Update character level, class, ascendancy, bandit, or pantheon on a `.pobr.json` build.
+    /// Update character level, class, or ascendancy on a `.pobr.json` build.
     SetCharacter(BuildSetCharacterArgs),
     /// List, switch, copy, rename, or delete PoB2 loadouts embedded in a build.
     Loadout(BuildLoadoutArgs),
@@ -367,9 +367,10 @@ struct BuildPatchArgs {
     #[command(flatten)]
     fmt: SubFormatArgs,
     /// Inline `BuildPatchInput` JSON string (or pass `--file` / stdin `-`).
+    #[arg(conflicts_with = "file")]
     patch: Option<String>,
     /// Read `BuildPatchInput` JSON from a file (or `-` for stdin).
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", conflicts_with = "patch")]
     file: Option<String>,
     /// Write updated `.pobr.json` to this path instead of updating in place.
     #[arg(short = 'o', long = "out", value_name = "PATH")]
@@ -394,12 +395,6 @@ struct BuildSetCharacterArgs {
     /// Ascendancy name (`none` or `""` clears ascendancy).
     #[arg(long = "ascendancy", value_name = "NAME")]
     ascendancy_name: Option<String>,
-    /// Bandit reward choice (stored in `config_inputs.bandit`; `none` clears).
-    #[arg(long)]
-    bandit: Option<String>,
-    /// Pantheon choice (stored in `config_inputs.pantheon`; `none` clears).
-    #[arg(long)]
-    pantheon: Option<String>,
     /// Write updated file to this path instead of updating in place.
     #[arg(short = 'o', long = "out", value_name = "PATH")]
     out: Option<PathBuf>,
@@ -2075,7 +2070,7 @@ fn main() -> ExitCode {
     }
 
     let Some(command) = cli.command else {
-        if cli.json || cli.compact {
+        if cli.json || cli.compact || matches!(cli.format, Some(OutputFormatArg::Json)) {
             let failure =
                 CliFailure::bad_request("missing subcommand (run `pobr --help` or `pobr --skill`)");
             eprintln!("{}", failure.to_json_string());
@@ -2135,13 +2130,22 @@ fn main() -> ExitCode {
 }
 
 fn print_output(output: &str) {
+    use std::io::Write;
     if output.is_empty() {
         return;
     }
-    if output.ends_with('\n') {
-        print!("{output}");
-    } else {
-        println!("{output}");
+    let mut stdout = std::io::stdout().lock();
+    let res = stdout.write_all(output.as_bytes()).and_then(|()| {
+        if output.ends_with('\n') {
+            Ok(())
+        } else {
+            stdout.write_all(b"\n")
+        }
+    });
+    if let Err(err) = res
+        && err.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        eprintln!("write stdout: {err}");
     }
 }
 
@@ -2364,8 +2368,6 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                         level: a.level,
                         class_name: a.class_name,
                         ascendancy_name: a.ascendancy_name,
-                        bandit: a.bandit,
-                        pantheon: a.pantheon,
                         out: a.out,
                         dry_run: a.dry_run,
                         resolve_opts: globals.resolve,
@@ -3449,6 +3451,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                             value_type,
                             out,
                             dry_run,
+                            resolve_opts: globals.resolve,
                         },
                         fmt,
                         globals.is_tty,
@@ -3512,6 +3515,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                             op,
                             out,
                             dry_run,
+                            resolve_opts: globals.resolve,
                         },
                         fmt,
                         globals.is_tty,

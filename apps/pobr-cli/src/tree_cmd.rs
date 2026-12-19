@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use pobr_build::api::analysis;
-use pobr_build::api::request::{CalculateBuildRequest, WeaponSwapInput};
+use pobr_build::api::request::{
+    CalculateBuildRequest, WeaponSwapInput, calculate_build, orchestrator_options_with,
+};
 use pobr_build::api::tree as api_tree;
 use pobr_build::api::web_data;
 use pobr_gamedata::ResolveOptions;
@@ -66,6 +68,133 @@ fn check_session_connectivity(
     });
     let raw = web_data::check_tree_connectivity_json(&req.to_string(), || Ok(Rc::clone(&rt.data)))?;
     Ok(serde_json::from_str(&raw)?)
+}
+
+/// Prunes stale `attribute_choices` and `variant_overrides` entries whose node IDs are no
+/// longer allocated in any weapon set (shared or exclusive).
+fn prune_orphaned_tree_metadata(session: &mut SavedSession) {
+    let mut kept: BTreeSet<u32> = session.state.allocated_nodes.iter().copied().collect();
+    if let Some(swap) = &session.state.weapon_swap {
+        kept.extend(&swap.exclusive_nodes[0]);
+        kept.extend(&swap.exclusive_nodes[1]);
+        if let Some(third) = &swap.third_exclusive_nodes {
+            kept.extend(third);
+        }
+    }
+    session
+        .state
+        .attribute_choices
+        .retain(|id, _| kept.contains(id));
+    if let Some(variants) = &mut session.state.variant_overrides {
+        variants.retain(|id, _| kept.contains(id));
+    }
+}
+
+/// Applies reconciled active-set `retained` nodes, keeping the active weapon-set exclusive
+/// list and tree metadata (`attribute_choices` / `variant_overrides`) in sync. Returns count pruned.
+fn apply_reconciled_nodes(session: &mut SavedSession, retained: Vec<u32>) -> usize {
+    let retained_set: BTreeSet<u32> = retained.iter().copied().collect();
+    let pruned = session
+        .state
+        .allocated_nodes
+        .len()
+        .saturating_sub(retained.len());
+    let active_set = session.active_weapon_set();
+    session.state.allocated_nodes = retained;
+    if let Some(swap) = &mut session.state.weapon_swap {
+        let active_excl = match active_set {
+            1 => Some(&mut swap.exclusive_nodes[0]),
+            2 => Some(&mut swap.exclusive_nodes[1]),
+            _ => swap.third_exclusive_nodes.as_mut(),
+        };
+        if let Some(list) = active_excl {
+            list.retain(|id| retained_set.contains(id));
+        }
+    }
+    prune_orphaned_tree_metadata(session);
+    pruned
+}
+
+/// Computes the set of currently allocated nodes that remain reachable from the class start
+/// root plus active jewel allocation grants (preserving ascendancy allocations).
+fn reachable_allocated_nodes(
+    session: &SavedSession,
+    rt: &RuntimeData,
+    root: u32,
+) -> Result<Vec<u32>, CliFailure> {
+    let calc_req_val = session_to_calc_request(session, &CalcOverrides::default(), rt)?;
+    let calc_req: CalculateBuildRequest = serde_json::from_value(calc_req_val)
+        .map_err(|e| CliFailure::bad_request(format!("build request: {e}")))?;
+    let build = rt.build_from_request(&calc_req)?;
+    let effects = pobr_build::calc_orchestrator::passive_jewel_state(&build, &rt.data);
+
+    let nodes = &rt.data.passive_nodes;
+    let mut adj: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    for node in nodes.values() {
+        adj.entry(node.skill).or_default();
+        for &other in &node.connections {
+            if let Some(target) = nodes.get(&other)
+                && target.ascendancy_id == node.ascendancy_id
+            {
+                adj.entry(node.skill).or_default().insert(other);
+                adj.entry(other).or_default().insert(node.skill);
+            }
+        }
+    }
+
+    let allocated_set: BTreeSet<u32> = session.state.allocated_nodes.iter().copied().collect();
+    let mut roots = BTreeSet::new();
+    if adj.contains_key(&root) {
+        roots.insert(root);
+    }
+    let mut connected = BTreeSet::new();
+    loop {
+        let before = roots.len();
+        let mut queue: std::collections::VecDeque<u32> = roots.iter().copied().collect();
+        let mut seen = roots.clone();
+        while let Some(id) = queue.pop_front() {
+            if allocated_set.contains(&id) {
+                connected.insert(id);
+            }
+            if let Some(neighbors) = adj.get(&id) {
+                for &next in neighbors {
+                    if allocated_set.contains(&next) && seen.insert(next) {
+                        queue.push_back(next);
+                    }
+                }
+            }
+        }
+        for grant in &effects.allocation_grants {
+            if connected.contains(&grant.source) {
+                for &start in &grant.roots {
+                    if adj.contains_key(&start) {
+                        roots.insert(start);
+                    }
+                }
+            }
+        }
+        if roots.len() == before {
+            break;
+        }
+    }
+    for grant in &effects.allocation_grants {
+        if connected.contains(&grant.source) {
+            for &id in &grant.nodes {
+                if allocated_set.contains(&id) {
+                    connected.insert(id);
+                }
+            }
+        }
+    }
+    Ok(session
+        .state
+        .allocated_nodes
+        .iter()
+        .copied()
+        .filter(|id| {
+            connected.contains(id) || nodes.get(id).is_some_and(|n| n.ascendancy_id.is_some())
+        })
+        .collect())
 }
 
 fn apply_allocation_json(session: &mut SavedSession, allocation: &Value) {
@@ -547,12 +676,51 @@ pub fn tree_allocate(
     }
 
     let detail = if opts.force {
+        if opts.mode > 3 {
+            return Err(CliFailure::bad_request(format!(
+                "tree edit --mode must be 0..=3, got {}",
+                opts.mode
+            )));
+        }
         let session = doc.session_mut()?;
+        let active_set = session.active_weapon_set();
         let mut added = Vec::new();
         for &id in &opts.add {
-            if !session.state.allocated_nodes.contains(&id) {
-                session.state.allocated_nodes.push(id);
-                added.push(id);
+            if opts.mode == 0 {
+                if let Some(swap) = &mut session.state.weapon_swap {
+                    swap.exclusive_nodes[0].retain(|&n| n != id);
+                    swap.exclusive_nodes[1].retain(|&n| n != id);
+                    if let Some(third) = &mut swap.third_exclusive_nodes {
+                        third.retain(|&n| n != id);
+                    }
+                }
+                if !session.state.allocated_nodes.contains(&id) {
+                    session.state.allocated_nodes.push(id);
+                    added.push(id);
+                }
+            } else {
+                let swap = session
+                    .state
+                    .weapon_swap
+                    .get_or_insert_with(|| WeaponSwapInput {
+                        active: 1,
+                        alternate_items: Vec::new(),
+                        third_items: None,
+                        exclusive_nodes: [Vec::new(), Vec::new()],
+                        third_exclusive_nodes: None,
+                    });
+                let target_list = match opts.mode {
+                    1 => &mut swap.exclusive_nodes[0],
+                    2 => &mut swap.exclusive_nodes[1],
+                    _ => swap.third_exclusive_nodes.get_or_insert_with(Vec::new),
+                };
+                if !target_list.contains(&id) {
+                    target_list.push(id);
+                    added.push(id);
+                }
+                if opts.mode == active_set && !session.state.allocated_nodes.contains(&id) {
+                    session.state.allocated_nodes.push(id);
+                }
             }
         }
         format!(
@@ -610,19 +778,50 @@ pub fn tree_deallocate(
     let mut doc = BuildDoc::open_editable(&opts.build_source)?;
 
     let detail = if opts.force {
+        if opts.mode > 3 {
+            return Err(CliFailure::bad_request(format!(
+                "tree edit --mode must be 0..=3, got {}",
+                opts.mode
+            )));
+        }
         let session = doc.session_mut()?;
-        let before = session.state.allocated_nodes.len();
-        session
-            .state
-            .allocated_nodes
-            .retain(|id| !opts.remove.contains(id));
-        for id in &opts.remove {
-            session.state.attribute_choices.remove(id);
-            if let Some(variants) = &mut session.state.variant_overrides {
-                variants.remove(id);
+        let active_set = session.active_weapon_set();
+        let mut removed = 0usize;
+        if opts.mode == 0 {
+            let before = session.state.allocated_nodes.len();
+            session
+                .state
+                .allocated_nodes
+                .retain(|id| !opts.remove.contains(id));
+            removed = before.saturating_sub(session.state.allocated_nodes.len());
+            if let Some(swap) = &mut session.state.weapon_swap {
+                swap.exclusive_nodes[0].retain(|id| !opts.remove.contains(id));
+                swap.exclusive_nodes[1].retain(|id| !opts.remove.contains(id));
+                if let Some(third) = &mut swap.third_exclusive_nodes {
+                    third.retain(|id| !opts.remove.contains(id));
+                }
+            }
+        } else if let Some(swap) = &mut session.state.weapon_swap {
+            let target_list = match opts.mode {
+                1 => Some(&mut swap.exclusive_nodes[0]),
+                2 => Some(&mut swap.exclusive_nodes[1]),
+                _ => swap.third_exclusive_nodes.as_mut(),
+            };
+            if let Some(list) = target_list {
+                let before = list.len();
+                list.retain(|id| !opts.remove.contains(id));
+                removed = before.saturating_sub(list.len());
+            }
+            if opts.mode == active_set {
+                let before = session.state.allocated_nodes.len();
+                session
+                    .state
+                    .allocated_nodes
+                    .retain(|id| !opts.remove.contains(id));
+                removed = removed.max(before.saturating_sub(session.state.allocated_nodes.len()));
             }
         }
-        let removed = before.saturating_sub(session.state.allocated_nodes.len());
+        prune_orphaned_tree_metadata(session);
         format!(
             "deallocated {removed} node(s) (forced; total={})",
             session.state.allocated_nodes.len()
@@ -646,10 +845,7 @@ pub fn tree_deallocate(
         if let Some(alloc) = &preview.final_allocation {
             apply_allocation_json(doc.session_mut()?, alloc);
         }
-        let session = doc.session_mut()?;
-        for id in &preview.removed {
-            session.state.attribute_choices.remove(id);
-        }
+        prune_orphaned_tree_metadata(doc.session_mut()?);
         format!(
             "deallocated {} node(s) (points={}/{})",
             preview.removed.len(),
@@ -694,9 +890,8 @@ pub fn tree_set_attr(
             opts.choice
         )));
     }
-    if let Ok(rt) = RuntimeData::load(&opts.resolve_opts, None)
-        && !rt.data.passive_nodes.contains_key(&opts.node_id)
-    {
+    let rt = RuntimeData::load(&opts.resolve_opts, None)?;
+    if !rt.data.passive_nodes.contains_key(&opts.node_id) {
         return Err(CliFailure::bad_request(format!(
             "unknown passive node ID: {}",
             opts.node_id
@@ -836,8 +1031,14 @@ pub fn tree_jewel(
             text,
         } => {
             let raw = read_text_or_file(file_or_dash.as_deref(), text.as_deref())?;
+            let extracted = crate::item_cmd::extract_item_text(&raw)?;
             let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
-            let item_text = crate::runtime::normalize_or_validate_item_text(&raw, &rt, None)?;
+            if !rt.data.passive_nodes.contains_key(socket_node) {
+                return Err(CliFailure::bad_request(format!(
+                    "unknown passive jewel socket node ID: {socket_node}"
+                )));
+            }
+            let item_text = crate::runtime::normalize_or_validate_item_text(&extracted, &rt, None)?;
             let mut doc = BuildDoc::open_editable(&opts.build_source)?;
             let jewels = &mut doc.session_mut()?.state.jewels;
             jewels.retain(|j| j.socket_node != *socket_node);
@@ -899,13 +1100,7 @@ pub fn tree_jewel(
                         .filter_map(Value::as_u64)
                         .map(|n| n as u32)
                         .collect();
-                    let pruned = doc
-                        .session()?
-                        .state
-                        .allocated_nodes
-                        .len()
-                        .saturating_sub(next.len());
-                    doc.session_mut()?.state.allocated_nodes = next;
+                    let pruned = apply_reconciled_nodes(doc.session_mut()?, next);
                     extra = format!(" (reconciled, pruned {pruned} node(s))");
                 }
             }
@@ -922,42 +1117,19 @@ pub fn tree_jewel(
         TreeJewelOp::Reconcile => {
             let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
             let mut doc = BuildDoc::open_editable(&opts.build_source)?;
-            let (root, grants) = tree_root_and_grants(doc.session()?, &rt)?;
+            let (root, _) = tree_root_and_grants(doc.session()?, &rt)?;
             let Some(root) = root else {
                 return Err(CliFailure::bad_request(
                     "class start node unavailable for jewel reconciliation",
                 ));
             };
-            let req = json!({
-                "tree_version": doc.session()?.state.tree_version,
-                "allocated": doc.session()?.state.allocated_nodes,
-                "remaining": doc.session()?.state.allocated_nodes,
-                "root": root,
-                "before_grants": grants,
-                "after_grants": grants,
-            });
-            let raw = web_data::reconcile_jewel_allocation_json(&req.to_string(), || {
-                Ok(Rc::clone(&rt.data))
-            })?;
-            let res: Value = serde_json::from_str(&raw)?;
-            let retained: Vec<u32> = res
-                .get("retained")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_u64)
-                .map(|n| n as u32)
-                .collect();
-            let before = doc.session()?.state.allocated_nodes.len();
-            doc.session_mut()?.state.allocated_nodes = retained.clone();
-            let pruned = before.saturating_sub(retained.len());
+            let retained = reachable_allocated_nodes(doc.session()?, &rt, root)?;
+            let retained_len = retained.len();
+            let pruned = apply_reconciled_nodes(doc.session_mut()?, retained);
             finish_mutation(
                 &doc,
                 "tree-jewel-reconcile",
-                Some(format!(
-                    "retained {} node(s), pruned {pruned}",
-                    retained.len()
-                )),
+                Some(format!("retained {retained_len} node(s), pruned {pruned}")),
                 opts.out.as_deref(),
                 opts.dry_run,
                 format,
@@ -992,40 +1164,64 @@ fn metric_to_stat_id(metric: &str) -> String {
     }
 }
 
-fn probe_node_power_pcts(
-    calc_req: &Value,
-    stat_id: &str,
+struct TopNodeMetrics {
+    dps: BTreeMap<u32, f64>,
+    life: BTreeMap<u32, f64>,
+    ehp: BTreeMap<u32, f64>,
+}
+
+/// Evaluates each candidate node once on top of the base build to collect `TotalDPS`,
+/// `Life`, and `TotalEHP` percentage deltas simultaneously (avoiding 3 redundant passes).
+fn probe_top_node_metrics(
+    calc_req_val: &Value,
     node_ids: &[u32],
     rt: &RuntimeData,
-) -> Result<BTreeMap<u32, f64>, CliFailure> {
-    let mut out = BTreeMap::new();
-    for chunk in node_ids.chunks(16) {
-        let req = json!({
-            "request": calc_req,
-            "power_stat": stat_id,
-            "nodes": chunk,
+) -> Result<TopNodeMetrics, CliFailure> {
+    let mut dps_pcts = BTreeMap::new();
+    let mut life_pcts = BTreeMap::new();
+    let mut ehp_pcts = BTreeMap::new();
+    if node_ids.is_empty() {
+        return Ok(TopNodeMetrics {
+            dps: dps_pcts,
+            life: life_pcts,
+            ehp: ehp_pcts,
         });
-        let raw = analysis::node_power_json(
-            &req.to_string(),
-            || Ok(Rc::clone(&rt.data)),
-            |text| rt.localize_input(text),
-        )?;
-        let val: Value = serde_json::from_str(&raw)?;
-        let base = val.get("base").and_then(Value::as_f64).unwrap_or(0.0);
-        if let Some(entries) = val.get("entries").and_then(Value::as_array) {
-            for e in entries {
-                let skill = e.get("skill").and_then(Value::as_u64).unwrap_or(0) as u32;
-                let delta = e.get("delta").and_then(Value::as_f64).unwrap_or(0.0);
-                let pct = if base.abs() > f64::EPSILON {
-                    (delta / base) * 100.0
-                } else {
-                    0.0
-                };
-                out.insert(skill, pct);
-            }
-        }
     }
-    Ok(out)
+    let req: CalculateBuildRequest = serde_json::from_value(calc_req_val.clone())
+        .map_err(|e| CliFailure::bad_request(format!("invalid calc request: {e}")))?;
+    let localize = |text: &str| rt.localize_input(text);
+    let base_build = rt.build_from_request(&req)?;
+    let options = orchestrator_options_with(&req, localize)?;
+    let base_calc = calculate_build(&base_build, &rt.data, &options)
+        .map_err(|e| CliFailure::internal(format!("calculate build: {e}")))?;
+    let base_dps = base_calc.stat("TotalDPS");
+    let base_life = base_calc.stat("Life");
+    let base_ehp = base_calc.stat("TotalEHP");
+    let pct = |after: f64, before: f64| {
+        if before.is_finite() && before.abs() > f64::EPSILON && after.is_finite() {
+            ((after - before) / before) * 100.0
+        } else {
+            0.0
+        }
+    };
+    let mut variant = base_build;
+    for &id in node_ids {
+        variant
+            .tree
+            .allocated_nodes
+            .push(pobr_data::passive_tree::NodeId(id));
+        let calc = calculate_build(&variant, &rt.data, &options)
+            .map_err(|e| CliFailure::internal(format!("calculate node {id}: {e}")))?;
+        dps_pcts.insert(id, pct(calc.stat("TotalDPS"), base_dps));
+        life_pcts.insert(id, pct(calc.stat("Life"), base_life));
+        ehp_pcts.insert(id, pct(calc.stat("TotalEHP"), base_ehp));
+        variant.tree.allocated_nodes.pop();
+    }
+    Ok(TopNodeMetrics {
+        dps: dps_pcts,
+        life: life_pcts,
+        ehp: ehp_pcts,
+    })
 }
 
 pub fn tree_power(opts: &TreePowerOpts, format: OutputFormat) -> Result<String, CliFailure> {
@@ -1064,33 +1260,11 @@ pub fn tree_power(opts: &TreePowerOpts, format: OutputFormat) -> Result<String, 
     ranked = apply_limit(ranked, opts.limit);
 
     let top_ids: Vec<u32> = ranked.iter().map(|(id, _, _)| *id).collect();
-    let primary_pct: BTreeMap<u32, f64> = ranked
-        .iter()
-        .map(|&(id, delta, _)| {
-            let pct = if base.abs() > f64::EPSILON {
-                (delta / base) * 100.0
-            } else {
-                0.0
-            };
-            (id, pct)
-        })
-        .collect();
-
-    let dps_pcts = if power_stat == "TotalDPS" {
-        primary_pct.clone()
-    } else {
-        probe_node_power_pcts(&calc_req, "TotalDPS", &top_ids, &rt)?
-    };
-    let life_pcts = if power_stat == "Life" {
-        primary_pct.clone()
-    } else {
-        probe_node_power_pcts(&calc_req, "Life", &top_ids, &rt)?
-    };
-    let ehp_pcts = if power_stat == "TotalEHP" {
-        primary_pct.clone()
-    } else {
-        probe_node_power_pcts(&calc_req, "TotalEHP", &top_ids, &rt)?
-    };
+    let TopNodeMetrics {
+        dps: dps_pcts,
+        life: life_pcts,
+        ehp: ehp_pcts,
+    } = probe_top_node_metrics(&calc_req, &top_ids, &rt)?;
 
     if format.is_json() {
         let entries: Vec<Value> = ranked

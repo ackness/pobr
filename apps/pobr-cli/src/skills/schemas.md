@@ -27,7 +27,7 @@
 - `pobr config list`: `key,value,default,label,section,applicable`
 - `pobr optimize supports`: `rank,gems,dps,dps_pct,ehp,ehp_pct,feasible`
 - `pobr optimize passives`: `rank,action,add_nodes,remove_nodes,points,dps_pct,life_pct,ehp_pct,feasible`
-- `pobr optimize jewel-passives`: `rank,socket,jewel,add_nodes,points,dps_pct,ehp_pct,feasible`
+- `pobr optimize jewel-passives`: `rank,socket,jewel,add_nodes,remove_nodes,points,dps_pct,ehp_pct,feasible`
 - `pobr optimize equipment`: `rank,slots,items,dps_pct,ehp_pct,life_delta,feasible`
 - `pobr optimize gems`: `rank,group,gem,from_lvl,to_lvl,dps_pct`
 - `pobr optimize affixes`: `rank,affixes,dps_pct,ehp_pct,score`
