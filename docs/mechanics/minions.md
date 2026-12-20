@@ -60,7 +60,7 @@ Gigantic 召唤生物（“Your Minions are Gigantic”、Tangmazu's Thurible �
 
 ### 同伴与数量快照
 
-召唤阶段按预处理后仍存在的启用组创建召唤生物。已经识别为同一个物品／天赋授予技能的普通组，先由授予技能预处理合并。若不同组仍各提供同类召唤生物，则继续沿用按组创建的约定（项目所有者 2026-10-14 决定）：同一种怪物在第二个组里出现时照常创建、计入同伴生命并保留精魂（同伴和灵体按组与怪物计保留，其他技能放在几个组里都只保留一次），但不增加角色的召唤生物数量（`Multiplier:SummonedMinion`）。精魂保留效率按角色的计数读取，例如 “2% increased Reservation Efficiency of Skills per Idol in your Equipment” 按装备里的偶像数。
+召唤阶段按预处理后仍存在的启用组创建召唤生物。已经识别为同一个物品／天赋授予技能的普通组，先由授予技能预处理合并。若不同组仍各提供同类召唤生物，则继续沿用按组创建的约定（项目所有者 2026-10-14 决定）：同一种怪物在第二个组里出现时照常创建、计入同伴生命并保留精魂（同伴按组计保留，灵体等带 `MultipleReservation` 的召唤技能[逐颗宝石计保留](../calc-outputs.md#精魂保留)，其他技能放在几个组里都只保留一次），但不增加角色的召唤生物数量（`Multiplier:SummonedMinion`）。精魂保留效率按角色的计数读取，例如 “2% increased Reservation Efficiency of Skills per Idol in your Equipment” 按装备里的偶像数。
 
 辅助宝石给出的 buff 是它所辅助的每个技能的 buff，以该技能命名，选了怪物的同伴 / 灵体再按怪物区分（`buff_specs::supported_skill_buff_name`）。同名 buff 的同类词条只保留较强的一条。stat 映射自带 buff 名（`effectName`，例如 Refraction 的 “Refractive Plating”）的 payload 不论辅助哪个技能都是同一个 buff（`stat_map_engine::player_buff_effect_name`）。
 

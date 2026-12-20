@@ -181,38 +181,6 @@ impl ReservationDb for crate::ModDb {
     }
 }
 
-/// Aggregates the Spirit reservation of every **enabled persistent-reservation effect**
-/// into a `SkillSpiritReservationBase` BASE modifier (one per effect, SkillGem
-/// attributed), summed by perform's `fill_skill_mechanics` into
-/// [`crate::OutputTable`]'s `spirit_reserved`. Overload is only **reported, not
-/// blocked**: the requested total is not capped at the Spirit pool. PoB2 caps
-/// its displayed `SpiritReserved`, while retaining the uncapped skill rows
-/// and a negative `SpiritUnreserved`.
-///
-/// Semantics (matching PoB2's `CalcDefence.lua:192-249` Reservation section):
-/// - Selected = `skill_types` includes `HasReservation` and excludes
-///   `ReservationBecomesCost` (`CalcDefence.lua:194`; the latter covers cases like
-///   Divine Blessing's "reservation becomes cost");
-/// - `flat_total` = the effect's own per-level `spirit_reservation_flat` + the same
-///   group's supports' `spirit_reservation_flat` (PoB2's support side injects
-///   `ExtraSpirit` BASE, `CalcActiveSkill.lua:698-700`; `CalcDefence.lua:213-214` folds
-///   it into baseFlat);
-/// - Multiplier = Π(1 + reservation_multiplier/100), covering both the effect's own
-///   (`CalcActiveSkill.lua:754-756`) and the same group's supports' (`:692-694`)
-///   `ReservationMultiplier` MORE, with the product **truncated to 4 decimal places**
-///   (`CalcDefence.lua:197`'s `floor(More("ReservationMultiplier"), 4)`);
-/// - Per effect: `reserved = max(round(flat_total × multiplier), 0)` (a subset of
-///   `CalcDefence.lua:246-249` — the `Reserved`/`ReservationEfficiency` inc/more mod
-///   family and the Spirit pool's own value/unreserved are handled elsewhere, decided
-///   §4-12).
-///
-/// The same effect appearing in multiple groups is deduplicated by id (matching
-/// `aura_buff_modifiers`'s semantics). A group's
-/// [`crate::skill_env::EnabledGroup::reservation_free_skill`] is left out before that: it reserves
-/// nothing, and a gem of the same skill in another group still reserves. Support
-/// contributions are currently taken in
-/// full per group (to be tightened along with `support_modifiers`'s semantics once the
-/// T3.6 compatible-list merge lands).
 /// The lookup surface [`spirit_reservation_modifiers`] needs.
 pub trait ReservationLookup:
     StatSetLookup + EffectLookup + GemPropertyLookup + MinionLookup
@@ -220,6 +188,10 @@ pub trait ReservationLookup:
 }
 impl<T: StatSetLookup + EffectLookup + GemPropertyLookup + MinionLookup> ReservationLookup for T {}
 
+/// Each `MultipleReservation` gem (including Spectres) reserves its rounded
+/// flat cost per paid minion, using `group_count` or the gem's own `count`.
+/// Companions reserve once per monster per group. Other skills reserve once
+/// per skill ID across groups. Free grants never hide a paying gem.
 ///
 /// `character` holds the character's conditions, multipliers and stats, under
 /// which each gem's lines are read ("2% increased Reservation Efficiency of
@@ -234,9 +206,6 @@ pub fn spirit_reservation_modifiers(
 ) -> Vec<Modifier> {
     use std::collections::HashSet;
     let mut mods = Vec::new();
-    // A skill reserves once however many groups hold it. A Companion or a
-    // Spectre reserves once per group and monster: each group's summons its
-    // own (`spawn_minions`).
     let mut seen: HashSet<(String, Option<String>, Option<usize>)> = HashSet::new();
     let mut group_ordinal = 0usize;
     // Ancestral Bond (tree node 45202, "Totems reserve N Spirit each", produces an
@@ -297,11 +266,38 @@ pub fn spirit_reservation_modifiers(
             {
                 continue;
             }
-            if !seen.insert((
-                gem.skill_id.clone(),
-                gem.minion.clone(),
-                picks_a_monster.then_some(group_ordinal),
-            )) {
+            // A `MultipleReservation` minion skill reserves its per-instance
+            // rounded Spirit cost once per paid minion: `group_count`/`gem.count`
+            // when set, otherwise `skill_desired_initial_amount` (or 1 when
+            // absent). "First {0} minions summoned have no base spirit
+            // reservation" (`first_X_minions_have_0_base_spirit_reservation`)
+            // subtracts free minions before multiplying (Skeletal Warriors
+            // default to 2 and exempt 2, so 2 reserve nothing while 5 reserve
+            // for 3).
+            let multiple_reservation = has("MultipleReservation");
+            let paid_instances = if multiple_reservation {
+                let stat =
+                    |id: &str| -> f64 { es.all().filter(|s| s.stat == id).map(|s| s.value).sum() };
+                let default_count = stat("skill_desired_initial_amount").max(1.0);
+                let active_count = gem
+                    .count
+                    .filter(|c| c.is_finite())
+                    .map_or(default_count, |c| c.max(0.0));
+                let exempt = stat("first_X_minions_have_0_base_spirit_reservation");
+                (active_count - exempt).max(0.0)
+            } else {
+                1.0
+            };
+            if paid_instances <= 0.0 {
+                continue;
+            }
+            if !multiple_reservation
+                && !seen.insert((
+                    gem.skill_id.clone(),
+                    gem.minion.clone(),
+                    picks_a_monster.then_some(group_ordinal),
+                ))
+            {
                 continue;
             }
             let own = data.effect_level_row(&gem.skill_id, level);
@@ -452,21 +448,6 @@ pub fn spirit_reservation_modifiers(
                 &gem_cfg,
                 &[pobr_data::prelude::ModName::from("ExtraSpirit")],
             );
-            // A skill whose minions each reserve (`MultipleReservation`)
-            // reserves its base amount once per minion it keeps:
-            // `skill_desired_initial_amount` of them, one when the skill does
-            // not say. "First {0} minions summoned have no base spirit
-            // reservation" (`first_X_minions_have_0_base_spirit_reservation`)
-            // takes that many out: Skeletal Warriors keep two and exempt two,
-            // so they reserve nothing. The Spirit that supports add is taken
-            // as part of the base.
-            if has("MultipleReservation") {
-                let stat =
-                    |id: &str| -> f64 { es.all().filter(|s| s.stat == id).map(|s| s.value).sum() };
-                let minions = stat("skill_desired_initial_amount").max(1.0);
-                let exempt = stat("first_X_minions_have_0_base_spirit_reservation");
-                flat *= (minions - exempt).max(0.0);
-            }
             // PoB2 truncates the reservation multiplier product to 4 decimal places before multiplying by base (floor(x, 4)).
             let mult = (mult * 10000.0).floor() / 10000.0;
             // Spirit→Life conversion branch (vendor CalcDefence.lua:248-254 + the
@@ -534,18 +515,24 @@ pub fn spirit_reservation_modifiers(
                         .with_origin(origin),
                 );
             }
-            let reserved = (flat * mult * res_factor / eff_divisor).round().max(0.0);
+            let single = (flat * mult * res_factor / eff_divisor).round().max(0.0);
+            let reserved = single * paid_instances;
             if !reserved.is_finite() || reserved <= 0.0 {
                 continue;
             }
+            let raw_text = if (paid_instances - 1.0).abs() < f64::EPSILON {
+                format!("spirit reservation {} ({flat} × {mult})", gem.skill_id)
+            } else {
+                format!(
+                    "spirit reservation {} ({flat} × {mult} × {paid_instances})",
+                    gem.skill_id
+                )
+            };
             let origin = ModifierSource::new(SourceId::new(
                 SourceKind::SkillGem,
                 format!("spirit.{}", gem.skill_id),
             ))
-            .with_raw_text(format!(
-                "spirit reservation {} ({flat} × {mult})",
-                gem.skill_id
-            ));
+            .with_raw_text(raw_text);
             mods.push(
                 Modifier::number("SkillSpiritReservationBase", ModType::Base, reserved)
                     .with_origin(origin),
@@ -695,6 +682,7 @@ mod tests {
             minion: minion.map(str::to_owned),
             minion_skill: None,
             global_level_bonus: None,
+            count: None,
         }
     }
 
@@ -839,5 +827,171 @@ mod tests {
             &[],
         );
         assert!(zero_mods.is_empty(), "expected no mods, got {zero_mods:?}");
+    }
+
+    #[test]
+    fn multiple_reservation_scales_by_count_with_per_instance_rounding() {
+        let mut lookup = TestLookup {
+            effects: BTreeMap::new(),
+            levels: BTreeMap::new(),
+            stats: BTreeMap::new(),
+            minions: BTreeMap::new(),
+            skill_types: SkillTypeTable::default(),
+        };
+        for (id, types, flat) in [
+            (
+                "Sniper",
+                vec!["HasReservation", "MultipleReservation"],
+                Some(30.0),
+            ),
+            (
+                "Warrior",
+                vec!["HasReservation", "MultipleReservation"],
+                Some(20.0),
+            ),
+            ("Aura", vec!["HasReservation"], Some(30.0)),
+        ] {
+            lookup.effects.insert(
+                id.into(),
+                serde_json::from_value(serde_json::json!({
+                    "id": id,
+                    "is_support": false,
+                    "cast_time": null,
+                    "skill_types": types,
+                }))
+                .unwrap(),
+            );
+            lookup.levels.insert(id.into(), level_row(flat));
+        }
+        let mut spectre = aura_effect("Spectre", Some("summon_spectre"), false);
+        spectre.skill_types.push("MultipleReservation".into());
+        lookup.effects.insert("Spectre".into(), spectre);
+        for (id, cost) in [("Porcupine Crab", 38.0), ("Quadrilla", 84.0)] {
+            lookup.minions.insert(
+                id.into(),
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "name": id, "spectre_reservation": cost
+                }))
+                .unwrap(),
+            );
+        }
+        lookup.stats.insert(
+            "Warrior".into(),
+            vec![
+                SkillDamageStat {
+                    stat: "skill_desired_initial_amount".into(),
+                    value: 2.0,
+                },
+                SkillDamageStat {
+                    stat: "first_X_minions_have_0_base_spirit_reservation".into(),
+                    value: 2.0,
+                },
+            ],
+        );
+
+        let cfg = CalcConfig::new();
+        let with_count = |id: &str, count: Option<f64>| {
+            let mut g = gem(id, None);
+            g.count = count;
+            g
+        };
+        let reserved_groups = |db: &ModDb, groups: Vec<Vec<GemInput>>| -> f64 {
+            spirit_reservation_modifiers(
+                &TestGroups(groups),
+                &lookup,
+                db as &dyn ReservationDb,
+                &cfg,
+                false,
+                &[],
+            )
+            .iter()
+            .filter(|m| m.name.as_str() == "SkillSpiritReservationBase")
+            .filter_map(|m| m.value.as_number())
+            .sum()
+        };
+        let reserved = |db: &ModDb, g: GemInput| -> f64 { reserved_groups(db, vec![vec![g]]) };
+
+        // Per-instance rounding under 10% Reservation Efficiency: round(30 / 1.1) = 27,
+        // so 10 Snipers reserve 27 * 10 = 270 (not round(300 / 1.1) = 273).
+        let mut eff_db = ModDb::new();
+        eff_db.add_list(vec![Modifier::number(
+            "SpiritReservationEfficiency",
+            ModType::Inc,
+            10.0,
+        )]);
+        assert_eq!(reserved(&eff_db, with_count("Sniper", None)), 27.0);
+        assert_eq!(reserved(&eff_db, with_count("Sniper", Some(10.0))), 270.0);
+        assert_eq!(reserved(&eff_db, with_count("Sniper", Some(0.0))), 0.0);
+        assert_eq!(reserved(&eff_db, with_count("Sniper", Some(-3.0))), 0.0);
+        assert_eq!(
+            reserved(&eff_db, with_count("Sniper", Some(f64::NAN))),
+            27.0
+        );
+
+        // Exempt minions (first 2 Warriors free) subtract before multiplying.
+        let empty_db = ModDb::new();
+        assert_eq!(reserved(&empty_db, with_count("Warrior", None)), 0.0);
+        assert_eq!(reserved(&empty_db, with_count("Warrior", Some(2.0))), 0.0);
+        assert_eq!(reserved(&empty_db, with_count("Warrior", Some(5.0))), 60.0);
+
+        // Multiple groups of a MultipleReservation skill each reserve for their
+        // own paid instances regardless of order; zero-paid groups never hide others.
+        assert_eq!(
+            reserved_groups(
+                &empty_db,
+                vec![
+                    vec![with_count("Sniper", Some(0.0))],
+                    vec![with_count("Sniper", Some(5.0))],
+                ],
+            ),
+            150.0
+        );
+        assert_eq!(
+            reserved_groups(
+                &empty_db,
+                vec![
+                    vec![with_count("Sniper", Some(5.0))],
+                    vec![with_count("Sniper", Some(0.0))],
+                ],
+            ),
+            150.0
+        );
+        assert_eq!(
+            reserved_groups(
+                &empty_db,
+                vec![
+                    vec![with_count("Sniper", Some(2.0))],
+                    vec![with_count("Sniper", Some(5.0))],
+                ],
+            ),
+            210.0
+        );
+
+        for counts in [[2.0, 5.0], [5.0, 2.0]] {
+            let gems = counts.map(|count| with_count("Sniper", Some(count)));
+            assert_eq!(reserved_groups(&empty_db, vec![gems.into()]), 210.0);
+        }
+        let spectre = |monster, count| GemInput {
+            count: Some(count),
+            ..gem("Spectre", Some(monster))
+        };
+        for (first, expected) in [("Porcupine Crab", 190.0), ("Quadrilla", 282.0)] {
+            let gems = vec![spectre(first, 2.0), spectre("Porcupine Crab", 3.0)];
+            assert_eq!(reserved_groups(&empty_db, vec![gems]), expected);
+        }
+
+        // Ordinary non-MultipleReservation aura ignores gem.count and deduplicates
+        // across groups.
+        assert_eq!(reserved(&empty_db, with_count("Aura", Some(5.0))), 30.0);
+        assert_eq!(
+            reserved_groups(
+                &empty_db,
+                vec![
+                    vec![with_count("Aura", Some(1.0))],
+                    vec![with_count("Aura", Some(1.0))],
+                ],
+            ),
+            30.0
+        );
     }
 }

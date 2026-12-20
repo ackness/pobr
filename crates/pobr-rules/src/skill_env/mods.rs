@@ -611,6 +611,8 @@ pub struct GemInput {
     /// Which of its monster's skills the minion uses, counting from 1;
     /// `None` is the first.
     pub minion_skill: Option<u32>,
+    /// Instance count override from the socket group (`group_count`) or this gem (`count`).
+    pub count: Option<f64>,
 }
 
 /// Crossbow reload data channel (matching vendor `CalcOffence.lua:1118-1122`'s

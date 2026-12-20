@@ -360,6 +360,8 @@ melee_attack_number_of_spirit_strikes 的额外附近目标不乘单目标 DPS�
 SpiritReserved 显示启用技能请求的全部保留量，即使超过资源池。
 SpiritUnreserved = Spirit − SpiritReserved 可以为负，计算器不会自动停技能以适配容量。
 这是超用 BD 的报告方式，不表示游戏允许超额保留。
+带 `MultipleReservation` 的召唤技能逐颗宝石计算，数量优先取 `groupCount`，否则取宝石的 `count`。
+单只精魂保留量先四舍五入，再乘以扣除免费召唤生物后的数量，合计保留小数。
 
 PoB2 显示的 SpiritReserved 截到 Spirit，但剩余值和逐技能分解未截。
 （旧赛季历史案例：tuned Bonestorm be0d16c86268 两边逐技能均为 100 + 54 + 60 + 30 = 244，
