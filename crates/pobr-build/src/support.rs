@@ -148,9 +148,10 @@ pub fn support_stat_set_index(sup: &CompatibleSupport, group: &SocketGroup) -> O
     gem.stat_set_index_for_exact(&sup.effect_id)
 }
 
-/// Tests each explicit support against all active skills in the group. A support
-/// must be accepted by at least one active skill. Search budgets, family conflicts,
-/// lineage copy limits and level requirements belong to the caller.
+/// Tests each explicit support against all active skills (and their summoned
+/// minions' skills) in the group. A support must be accepted by at least one
+/// target skill. Search budgets, family conflicts, lineage copy limits and
+/// level requirements belong to the caller.
 /// Unknown effects are rejected rather than guessed compatible.
 pub fn support_group_compatible(group: &SocketGroup, data: &BuildData) -> bool {
     if group
@@ -175,8 +176,15 @@ pub fn support_group_compatible(group: &SocketGroup, data: &BuildData) -> bool {
     let enabled = group.enabled_group(&gems);
     let accepted: HashSet<_> = pobr_rules::skill_env::support_targets(&enabled, data)
         .flat_map(|effect| {
-            pobr_rules::skill_env::group_judgement(&enabled, data, effect.skill_id).compatible
+            pobr_rules::skill_env::skill_judgements_for_gem(
+                &enabled,
+                data,
+                effect.skill_id,
+                effect.gem_index,
+                true,
+            )
         })
+        .flat_map(|judgement| judgement.compatible)
         .map(|support| support.gem_index)
         .collect();
     gems.iter().enumerate().all(|(index, gem)| {
@@ -268,5 +276,79 @@ mod tests {
                 .with_gem_skill("Unknown", 1),
             &data
         ));
+    }
+
+    #[test]
+    fn minion_sub_skills_expand_compatibility_while_preserving_minion_restrictions() {
+        let mut data = data();
+        for value in [
+            json!({"id":"Summon", "is_support":false, "skill_types":["CreatesMinion", "Minion"], "minion_list":["Archer"]}),
+            json!({"id":"SummonBeast", "is_support":false, "active_skill":"summon_beast", "skill_types":["CreatesMinion", "Minion"]}),
+            json!({"id":"MinionShot", "is_support":false, "skill_types":["Attack", "Projectile"]}),
+            json!({"id":"BeastMaul", "is_support":false, "skill_types":["Attack", "Melee"]}),
+            json!({"id":"MinionOnly", "is_support":true, "require_skill_types":["Minion"]}),
+            json!({"id":"IgnoreMinion", "is_support":true, "require_skill_types":["Attack"], "ignore_minion_types":true}),
+            json!({"id":"ExcludeMinion", "is_support":true, "require_skill_types":["Attack"], "exclude_skill_types":["Minion"]}),
+            json!({"id":"GemOnlyAttack", "is_support":true, "require_skill_types":["Attack"], "support_gems_only":true}),
+            json!({"id":"AddFire", "is_support":true, "require_skill_types":["Attack"], "add_skill_types":["Fire"]}),
+            json!({"id":"NoFire", "is_support":true, "require_skill_types":["Attack"], "exclude_skill_types":["Fire"]}),
+        ] {
+            let effect: pobr_data::catalog::GrantedEffectDef =
+                serde_json::from_value(value).unwrap();
+            data.granted_effects.insert(effect.id.clone(), effect);
+        }
+        data.minions.insert(
+            "Archer".into(),
+            serde_json::from_value(
+                json!({"id":"Archer", "name":"Archer", "skill_list":["MinionShot"]}),
+            )
+            .unwrap(),
+        );
+        data.minions.insert(
+            "Bear".into(),
+            serde_json::from_value(json!({"id":"Bear", "name":"Bear", "skill_list":["BeastMaul"]}))
+                .unwrap(),
+        );
+
+        // Support targeting the summoned minion's attack sub-skill is accepted alongside a parent support.
+        let valid = SocketGroup::new()
+            .with_gem_skill("Summon", 1)
+            .with_gem_skill("MinionOnly", 1)
+            .with_gem_skill("AttackOnly", 1);
+        assert!(support_group_compatible(&valid, &data));
+
+        // Restrictions on borrowing minion types still reject invalid supports.
+        for bad in ["IgnoreMinion", "ExcludeMinion", "GemOnlyAttack"] {
+            let group = SocketGroup::new()
+                .with_gem_skill("Summon", 1)
+                .with_gem_skill(bad, 1);
+            assert!(
+                !support_group_compatible(&group, &data),
+                "{bad} must not match minion sub-skill"
+            );
+        }
+
+        // Mutual exclusions on the minion sub-skill itself are still enforced.
+        let conflicting = SocketGroup::new()
+            .with_gem_skill("Summon", 1)
+            .with_gem_skill("AddFire", 1)
+            .with_gem_skill("NoFire", 1);
+        assert!(!support_group_compatible(&conflicting, &data));
+
+        // Chosen monster (Tamed Beast / Spectre) expands via `gem.minion`,
+        // regardless of gem order when multiple summon gems share a skill ID.
+        let mut beast = SocketGroup::new()
+            .with_gem_skill("SummonBeast", 1)
+            .with_gem_skill("AttackOnly", 1);
+        assert!(!support_group_compatible(&beast, &data));
+        beast.gem_skills[0].minion = Some("Bear".into());
+        assert!(support_group_compatible(&beast, &data));
+
+        let mut dup_none_first = SocketGroup::new()
+            .with_gem_skill("SummonBeast", 1)
+            .with_gem_skill("SummonBeast", 1)
+            .with_gem_skill("AttackOnly", 1);
+        dup_none_first.gem_skills[1].minion = Some("Bear".into());
+        assert!(support_group_compatible(&dup_none_first, &data));
     }
 }

@@ -495,7 +495,8 @@ pub fn spawn_minions(
                 .gems
                 .get(gem_index)
                 .map_or(skill_id.as_str(), |gem| gem.skill_id.as_str());
-            let judgements = super::buff_specs::gem_judgements(&group, data, gem_skill_id);
+            let judgements =
+                super::buff_specs::gem_judgements_for_gem(&group, data, gem_skill_id, gem_index);
             let judgement = group_judgement(&group, data, &skill_id);
             let effective_gem_level = gem_level
                 .saturating_add(global_level_bonus.unwrap_or_else(|| {
@@ -1141,14 +1142,6 @@ pub(super) fn minion_support_judgements(
     data: &(impl MinionLookup + EffectLookup + ?Sized),
     skill_id: &str,
 ) -> Vec<crate::skill_env::GroupSupportJudgement> {
-    use std::collections::HashSet;
-
-    let Some(summon) = data.effect(skill_id).filter(|effect| {
-        !effect.cannot_be_supported && effect.skill_types.iter().any(|t| t == "CreatesMinion")
-    }) else {
-        return Vec::new();
-    };
-    let summon_types: HashSet<_> = summon.skill_types.iter().cloned().collect();
     let chosen = group
         .gems
         .iter()
@@ -1160,6 +1153,26 @@ pub(super) fn minion_support_judgements(
                     .any(|id| id == skill_id)
         })
         .and_then(|gem| gem.minion.as_deref());
+    minion_support_judgements_for_chosen(group, data, skill_id, chosen)
+}
+
+/// [`minion_support_judgements`] scoped to a single originating gem's chosen
+/// monster (`chosen`), so duplicate summon gems in one group never leak their
+/// monsters into each other.
+pub(super) fn minion_support_judgements_for_chosen(
+    group: &crate::skill_env::EnabledGroup<'_>,
+    data: &(impl MinionLookup + EffectLookup + ?Sized),
+    skill_id: &str,
+    chosen: Option<&str>,
+) -> Vec<crate::skill_env::GroupSupportJudgement> {
+    use std::collections::HashSet;
+
+    let Some(summon) = data.effect(skill_id).filter(|effect| {
+        !effect.cannot_be_supported && effect.skill_types.iter().any(|t| t == "CreatesMinion")
+    }) else {
+        return Vec::new();
+    };
+    let summon_types: HashSet<_> = summon.skill_types.iter().cloned().collect();
     let mut candidates: Vec<_> = group
         .gems
         .iter()
@@ -1240,7 +1253,7 @@ fn picks_a_monster(data: &(impl EffectLookup + ?Sized), skill_id: &str) -> bool 
 /// gem summons the monster the player chose for it (`chosen`, PoB's `<Gem
 /// skillMinion>`), as does a skill with no minions of its own. Pack skills
 /// require a catalog mapping to their own actors.
-fn summoned_minions<'a>(
+pub fn summoned_minions<'a>(
     data: &'a (impl MinionLookup + EffectLookup + ?Sized),
     skill_id: &str,
     chosen: Option<&'a str>,

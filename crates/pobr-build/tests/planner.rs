@@ -1203,3 +1203,443 @@ fn planner_hydration_objective_config_and_validation_regressions() {
         );
     }
 }
+
+#[test]
+fn minion_sub_skill_supports_pass_group_gate_and_support_optimizer_real_data() {
+    use pobr_build::api::request::{CharacterOverride, GemInput, SocketGroupInput};
+    use pobr_build::planner::load_trade_catalog;
+    use pobr_build::planner::support::{build_support_catalog, eligible_supports_with_data};
+    use pobr_build::support::support_group_compatible;
+
+    let data = shared_data();
+    let check_group = |active: &str, minion: Option<&str>, support: &str| {
+        let mut group = pobr_build::SocketGroup::new()
+            .with_gem_skill(active, 20)
+            .with_gem_skill(support, 20);
+        group.gem_skills[0].minion = minion.map(str::to_owned);
+        support_group_compatible(&group, &data.build)
+    };
+
+    for support in [
+        "SupportAddedFireDamagePlayer",
+        "SupportRapidAttacksPlayer",
+        "SupportMultishotPlayer",
+        "SupportPiercePlayer",
+    ] {
+        assert!(
+            check_group("SummonSkeletalSnipersPlayer", None, support),
+            "SummonSkeletalSnipersPlayer should accept {support}"
+        );
+    }
+    for support in ["SupportBurstingPlaguePlayer", "SupportClashPlayer"] {
+        assert!(
+            !check_group("SummonSkeletalSnipersPlayer", None, support),
+            "SummonSkeletalSnipersPlayer must reject {support}"
+        );
+    }
+    for support in ["SupportAddedFireDamagePlayer", "SupportRapidAttacksPlayer"] {
+        assert!(
+            check_group("WildProtectorPlayer", None, support),
+            "WildProtectorPlayer should accept {support}"
+        );
+        assert!(
+            check_group(
+                "SummonBeastPlayer",
+                Some("Metadata/Monsters/Quadrilla/Quadrilla"),
+                support
+            ),
+            "SummonBeastPlayer (Quadrilla) should accept {support}"
+        );
+        assert!(
+            check_group(
+                "SummonSpectrePlayer",
+                Some("Metadata/Monsters/Quadrilla/Quadrilla"),
+                support
+            ),
+            "SummonSpectrePlayer (Quadrilla) should accept {support}"
+        );
+        assert!(
+            !check_group("SummonBeastPlayer", None, support),
+            "SummonBeastPlayer without chosen monster must reject {support}"
+        );
+    }
+    // BindSpectrePlayer lacks CreatesMinion and does not apply minion-only supports.
+    assert!(
+        !check_group(
+            "BindSpectrePlayer",
+            Some("Metadata/Monsters/Quadrilla/Quadrilla"),
+            "SupportFeedingFrenzyPlayer"
+        ),
+        "BindSpectrePlayer must not accept SupportFeedingFrenzyPlayer"
+    );
+    assert!(
+        check_group(
+            "SummonSpectrePlayer",
+            Some("Metadata/Monsters/Quadrilla/Quadrilla"),
+            "SupportFeedingFrenzyPlayer"
+        ),
+        "SummonSpectrePlayer should accept SupportFeedingFrenzyPlayer"
+    );
+
+    let trade_catalog =
+        load_trade_catalog(&data.build, Some(&data.game), None).expect("load trade_catalog");
+    let catalog = build_support_catalog(&data.build, trade_catalog.gems.as_deref().unwrap_or(&[]));
+
+    // Exhaustive superset check: eligible_supports_with_data must never drop any single
+    // support accepted by support_group_compatible, including parent summon supports on
+    // skills with `compatibility_known: false` in trade_catalog and Strike/command supports.
+    let usable_supports: Vec<&str> = catalog
+        .iter()
+        .filter(|g| {
+            g.is_support
+                && g.compatibility_known
+                && pobr_build::planner::support::usable_support_level(g, 90) > 0
+        })
+        .map(|g| g.skill_id.as_str())
+        .collect();
+    for (label, group) in [
+        (
+            "SummonSkeletalSnipersPlayer",
+            SocketGroupInput {
+                enabled: true,
+                gems: vec![GemInput {
+                    skill_id: "SummonSkeletalSnipersPlayer".into(),
+                    level: 20,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ),
+        (
+            "WildProtectorPlayer",
+            SocketGroupInput {
+                enabled: true,
+                gems: vec![GemInput {
+                    skill_id: "WildProtectorPlayer".into(),
+                    level: 20,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ),
+        (
+            "SummonBeastPlayer(Quadrilla)",
+            SocketGroupInput {
+                enabled: true,
+                gems: vec![GemInput {
+                    skill_id: "SummonBeastPlayer".into(),
+                    level: 20,
+                    minion: Some("Metadata/Monsters/Quadrilla/Quadrilla".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ),
+        (
+            "SummonSpectrePlayer(Quadrilla)",
+            SocketGroupInput {
+                enabled: true,
+                gems: vec![GemInput {
+                    skill_id: "SummonSpectrePlayer".into(),
+                    level: 20,
+                    minion: Some("Metadata/Monsters/Quadrilla/Quadrilla".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ),
+        (
+            "DemonMagusPlayer+FireballPlayer",
+            SocketGroupInput {
+                enabled: true,
+                gems: vec![
+                    GemInput {
+                        skill_id: "DemonMagusPlayer".into(),
+                        level: 20,
+                        ..Default::default()
+                    },
+                    GemInput {
+                        skill_id: "FireballPlayer".into(),
+                        level: 20,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+        ),
+        (
+            "SummonFireDjinnPlayer",
+            SocketGroupInput {
+                enabled: true,
+                gems: vec![GemInput {
+                    skill_id: "SummonFireDjinnPlayer".into(),
+                    level: 20,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ),
+        (
+            "FireballPlayer+SupportLivingLightningPlayer",
+            SocketGroupInput {
+                enabled: true,
+                gems: vec![
+                    GemInput {
+                        skill_id: "FireballPlayer".into(),
+                        level: 20,
+                        ..Default::default()
+                    },
+                    GemInput {
+                        skill_id: "SupportLivingLightningPlayer".into(),
+                        level: 20,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+        ),
+    ] {
+        let pool: std::collections::BTreeSet<String> =
+            eligible_supports_with_data(&group, &catalog, &data.build, 90, true)
+                .gems
+                .into_iter()
+                .map(|g| g.skill_id)
+                .collect();
+        let mut missed = Vec::new();
+        for &sup in &usable_supports {
+            if group.gems.iter().any(|g| g.skill_id == sup) {
+                continue;
+            }
+            let mut probe = group.clone();
+            probe.gems.push(GemInput {
+                skill_id: sup.into(),
+                level: 20,
+                ..Default::default()
+            });
+            let resolved = pobr_build::api::request::socket_group_from_input(&probe, &data.build);
+            if support_group_compatible(&resolved, &data.build) && !pool.contains(sup) {
+                missed.push(sup);
+            }
+        }
+        assert!(
+            missed.is_empty(),
+            "{label}: eligible_supports_with_data missed compatible supports: {missed:?}"
+        );
+    }
+
+    let sniper_group = SocketGroupInput {
+        enabled: true,
+        gems: vec![GemInput {
+            skill_id: "SummonSkeletalSnipersPlayer".into(),
+            level: 20,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let sniper_pool: std::collections::BTreeSet<String> =
+        eligible_supports_with_data(&sniper_group, &catalog, &data.build, 90, true)
+            .gems
+            .into_iter()
+            .map(|g| g.skill_id)
+            .collect();
+    for expected in [
+        "SupportAddedFireDamagePlayer",
+        "SupportRapidAttacksPlayer",
+        "SupportMultishotPlayer",
+        "SupportPiercePlayer",
+    ] {
+        assert!(
+            sniper_pool.contains(expected),
+            "eligible_supports_with_data should include {expected}"
+        );
+    }
+    assert!(
+        !sniper_pool.contains("SupportClashPlayer"),
+        "eligible_supports_with_data must exclude SupportClashPlayer"
+    );
+
+    let protector_group = SocketGroupInput {
+        enabled: true,
+        gems: vec![GemInput {
+            skill_id: "WildProtectorPlayer".into(),
+            level: 20,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let protector_pool: std::collections::BTreeSet<String> =
+        eligible_supports_with_data(&protector_group, &catalog, &data.build, 90, true)
+            .gems
+            .into_iter()
+            .map(|g| g.skill_id)
+            .collect();
+    for expected in [
+        "SupportAddedFireDamagePlayer",
+        "SupportRapidAttacksPlayer",
+        "SupportHulkingMinionsPlayer",
+        "SupportMinionMasteryPlayer",
+        "SupportMinionMeleeSplashPlayer",
+    ] {
+        assert!(
+            protector_pool.contains(expected),
+            "WildProtectorPlayer pool should include {expected}"
+        );
+    }
+    assert!(!protector_pool.contains("SupportClashPlayer"));
+
+    let req = PlanRequest::OptimizeSupports {
+        request: CalculateBuildRequest {
+            character: Some(CharacterOverride {
+                class_name: Some("Witch".into()),
+                level: Some(90),
+                ..Default::default()
+            }),
+            socket_groups: Some(vec![sniper_group]),
+            main_socket_group: Some(0),
+            ..Default::default()
+        },
+        group_index: Some(0),
+        capacity: Some(1),
+        objective: Some(Objective {
+            stat: "MainMinionDPS".into(),
+            ..Objective::default()
+        }),
+        objective_preset: None,
+        include_lineage: false,
+        excluded_skill_ids: Vec::new(),
+        catalog: None,
+    };
+    let PlanResponse::OptimizeSupports(result) =
+        plan_with_game(&data.build, Some(&data.game), &req, str::to_owned)
+            .expect("optimize_supports on SummonSkeletalSnipersPlayer")
+    else {
+        panic!("unexpected response variant");
+    };
+    let baseline = result.baseline.get("MainMinionDPS").copied().unwrap_or(0.0);
+    assert!(baseline > 0.0, "expected positive baseline MainMinionDPS");
+    let fire_attunement = result
+        .plans
+        .iter()
+        .find(|p| {
+            p.supports
+                .iter()
+                .any(|g| g.skill_id == "SupportAddedFireDamagePlayer")
+        })
+        .expect("optimize_supports should include SupportAddedFireDamagePlayer for Snipers");
+    assert!(
+        fire_attunement
+            .stats
+            .get("MainMinionDPS")
+            .copied()
+            .unwrap_or(0.0)
+            > baseline,
+        "Fire Attunement should raise Sniper MainMinionDPS"
+    );
+
+    // Duplicate summon gems in one group must resolve support-granted gem levels
+    // per gem_index in both gem orders: Quadrilla stays unboosted while Twilight
+    // Order Sorcerer receives the Fire Mastery level bonus, and FullDPS/Spirit
+    // match across both orders.
+    let quadrilla_id = "Metadata/Monsters/Quadrilla/Quadrilla";
+    let twilight_id = "Metadata/Monsters/TwilightOrderSorceror/TwilightOrderSorcerer";
+    let run_dual_spectres =
+        |first: &str, second: &str, main_active_skill: usize, with_fire_mastery: bool| {
+            let mut group = pobr_build::SocketGroup::new()
+                .with_gem_skill("SummonSpectrePlayer", 20)
+                .with_gem_skill("SummonSpectrePlayer", 20);
+            group.include_in_full_dps = true;
+            group.main_active_skill = Some(main_active_skill);
+            group.gem_skills[0].minion = Some(first.into());
+            group.gem_skills[1].minion = Some(second.into());
+            if with_fire_mastery {
+                group = group.with_gem_skill("SupportFireMasteryPlayer", 20);
+            }
+            let build = pobr_build::Build::new()
+                .with_character(pobr_build::CharacterIdentity {
+                    class_name: "Witch".into(),
+                    level: 90,
+                    ..Default::default()
+                })
+                .add_socket_group(group);
+            let opts = pobr_build::DataOrchestratorOptions {
+                full_dps: true,
+                ..Default::default()
+            };
+            let session = pobr_build::calculate_with_data_session(&build, &data.build, &opts)
+                .expect("calculate dual spectres");
+            let output = session.output();
+            let quad = output
+                .minions
+                .iter()
+                .find(|m| m.minion_id == quadrilla_id)
+                .expect("Quadrilla minion output");
+            let twilight = output
+                .minions
+                .iter()
+                .find(|m| m.minion_id == twilight_id)
+                .expect("Twilight Order Sorcerer minion output");
+            let full_dps = output.full_dps.as_ref().expect("full_dps output").dps;
+            (
+                output.gem_level,
+                quad.level,
+                quad.dps,
+                twilight.level,
+                twilight.dps,
+                full_dps,
+                output.spirit_reserved,
+            )
+        };
+    let (_, q_lvl_base, q_dps_base, t_lvl_base, t_dps_base, _, _) =
+        run_dual_spectres(quadrilla_id, twilight_id, 1, false);
+    let (qt_gem1, q_lvl_qt, q_dps_qt, t_lvl_qt, t_dps_qt, full_qt, spirit_qt) =
+        run_dual_spectres(quadrilla_id, twilight_id, 1, true);
+    let (qt_gem2, _, _, _, _, _, _) = run_dual_spectres(quadrilla_id, twilight_id, 2, true);
+    let (tq_gem1, q_lvl_tq, q_dps_tq, t_lvl_tq, t_dps_tq, full_tq, spirit_tq) =
+        run_dual_spectres(twilight_id, quadrilla_id, 1, true);
+    let (tq_gem2, _, _, _, _, _, _) = run_dual_spectres(twilight_id, quadrilla_id, 2, true);
+    assert_eq!(
+        qt_gem1, 20.0,
+        "Quadrilla selected first must stay gem level 20"
+    );
+    assert_eq!(
+        qt_gem2, 21.0,
+        "Twilight selected second must get gem level 21"
+    );
+    assert_eq!(
+        tq_gem1, 21.0,
+        "Twilight selected first must get gem level 21"
+    );
+    assert_eq!(
+        tq_gem2, 20.0,
+        "Quadrilla selected second must stay gem level 20"
+    );
+    assert!(q_dps_base > 0.0 && t_dps_base > 0.0);
+    assert_eq!(
+        q_lvl_qt, q_lvl_base,
+        "Quadrilla level must not change (Q,T)"
+    );
+    assert_eq!(
+        q_lvl_tq, q_lvl_base,
+        "Quadrilla level must not change (T,Q)"
+    );
+    assert!(
+        (q_dps_qt - q_dps_base).abs() < 1e-6 && (q_dps_tq - q_dps_base).abs() < 1e-6,
+        "Quadrilla DPS must stay unchanged in both orders: base={q_dps_base}, qt={q_dps_qt}, tq={q_dps_tq}"
+    );
+    assert!(
+        t_lvl_qt > t_lvl_base && t_lvl_tq == t_lvl_qt,
+        "Twilight must receive Fire Mastery gem levels in both orders: base={t_lvl_base}, qt={t_lvl_qt}, tq={t_lvl_tq}"
+    );
+    assert!(
+        t_dps_qt > t_dps_base && (t_dps_tq - t_dps_qt).abs() < 1e-6,
+        "Twilight DPS must rise identically in both orders: base={t_dps_base}, qt={t_dps_qt}, tq={t_dps_tq}"
+    );
+    assert!(
+        (full_qt - full_tq).abs() < 1e-6,
+        "FullDPS must match across both gem orders: qt={full_qt}, tq={full_tq}"
+    );
+    assert!(
+        (spirit_qt - spirit_tq).abs() < 1e-6,
+        "Spirit reserved must match across both gem orders: qt={spirit_qt}, tq={spirit_tq}"
+    );
+}
