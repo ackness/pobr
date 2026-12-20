@@ -7,6 +7,7 @@ import {
   resolveClassBackgroundFrame,
   resolveItemArt,
   resolveItemArtFromText,
+  resolveItemVisualFromLines,
   resolveJewelSocketArt,
   resolveMasteryEffectFrame,
   resolvePassiveIconFrame,
@@ -34,14 +35,19 @@ const SAMPLE_MANIFEST: ArtManifest = {
   items: {
     'Metadata/Items/Amulets/FourAmulet1': { sheet: 'items-0', x: 0, y: 0, w: 64, h: 64, gw: 1, gh: 1 },
     'Metadata/Items/Flasks/LifeFlask12': { sheet: 'items-0', x: 64, y: 0, w: 64, h: 128, gw: 1, gh: 2 },
+    'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword9': { sheet: 'items-0', x: 384, y: 0, w: 128, h: 256, gw: 2, gh: 4 },
+    'Metadata/Items/SoulCores/RuneOlrothsLegacyMjölner': { sheet: 'items-0', x: 0, y: 128, w: 64, h: 64, gw: 1, gh: 1 },
   },
   items_by_name: {
     'Crimson Amulet': 'Metadata/Items/Amulets/FourAmulet1',
     'Ultimate Life Flask': 'Metadata/Items/Flasks/LifeFlask12',
+    'Arming Longsword': 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword9',
+    'Legacy of Mjölner': 'Metadata/Items/SoulCores/RuneOlrothsLegacyMjölner',
     'Heavy Belt': { sheet: 'items-0', x: 128, y: 0, w: 128, h: 64, gw: 2, gh: 1 },
   },
   uniques: {
     Headhunter: { sheet: 'items-0', x: 256, y: 0, w: 128, h: 64, gw: 2, gh: 1 },
+    Mjölner: { sheet: 'items-0', x: 64, y: 128, w: 128, h: 192, gw: 2, gh: 3 },
   },
   jewel_sockets: {
     'Against the Darkness': { sheet: 'jewel-sockets', x: 0, y: 0, w: 80, h: 80 },
@@ -121,6 +127,37 @@ describe('artAtlas resolvers', () => {
     expect(resolveSkillIcon(SAMPLE_MANIFEST, 'SupportBrutalityPlayer', { isSupport: true })?.sheet).toBe('gems-0');
     expect(resolveSkillIcon(SAMPLE_MANIFEST, 'UnknownSkill', { gemId: 'SquireCompanionPlayer' })?.sheet).toBe('gems-0');
     expect(resolveSkillIcon(SAMPLE_MANIFEST, 'MissingSkill')).toBeNull();
+  });
+
+  it('resolves diacritic-folded names and Chinese items via classified canonical lines', () => {
+    expect(resolveItemArt(SAMPLE_MANIFEST, { name: 'Legacy of Mjolner' })?.y).toBe(128);
+    expect(resolveItemArt(SAMPLE_MANIFEST, { uniqueName: 'Mjolner' })?.x).toBe(64);
+
+    const chineseText = '稀有度: 稀有\n巨龙 锐刃\n护身长剑\n插槽: S S\n符文: 次级钢铁符文\n已腐化';
+    const raw = parseItemVisualInfo(chineseText);
+    expect(raw.sockets).toBe(2);
+    expect(raw.runes).toEqual(['次级钢铁符文']);
+    expect(raw.corrupted).toBe(true);
+    expect(resolveItemArtFromText(SAMPLE_MANIFEST, chineseText)).toBeNull();
+
+    const classified = resolveItemVisualFromLines(SAMPLE_MANIFEST, chineseText, [
+      { kind: 'name', text: '巨龙 锐刃' },
+      { kind: 'base', text: 'Arming Longsword' },
+      { kind: 'struct', text: 'Sockets: S S' },
+      { kind: 'struct', text: 'Rune: Lesser Iron Rune' },
+      { kind: 'struct', text: 'Corrupted' },
+    ]);
+    expect(classified.frame?.x).toBe(384);
+    expect(classified.visual.runes).toEqual(['Lesser Iron Rune']);
+    expect(classified.visual.sockets).toBe(2);
+    expect(classified.visual.corrupted).toBe(true);
+  });
+
+  it('clamps oversized numeric or token socket headers to the PoE2 display cap', () => {
+    expect(parseItemVisualInfo('Rarity: RARE\nItem\nCrimson Amulet\nSockets: 999999999').sockets).toBe(6);
+    expect(parseItemVisualInfo('Rarity: RARE\nItem\nCrimson Amulet\n插槽: 1000000').sockets).toBe(6);
+    expect(parseItemVisualInfo('Rarity: RARE\nItem\nCrimson Amulet\nSockets: S S S S S S S S').sockets).toBe(6);
+    expect(parseItemVisualInfo('Rarity: RARE\nItem\nCrimson Amulet\nSockets: 0').sockets).toBe(0);
   });
 
   it('ignores Object.prototype keys in every manifest table lookup', () => {

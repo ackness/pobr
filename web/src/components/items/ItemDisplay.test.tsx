@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { ItemLineJson } from '../../api/types';
 import { UiProvider } from '../shared/UiContext';
+import { resolveItemVisualFromLines, type ArtManifest } from '../../lib/artAtlas';
+import { ItemArtFrame } from './Poe2ItemFrame';
 import { ItemDisplayContent, useItemLineTexts } from './ItemDisplay';
 
 const hooks = vi.hoisted(() => ({
@@ -165,4 +167,86 @@ it('renders desecrated row gradient in game mode without requiring an art manife
     <ItemDisplayContent text="Rarity: RARE\nItem\nBase" lang="en-US" lines={desecrated} translated={desecrated.map(line => line.text)} />
   </UiProvider>);
   expect(groupedHtml).not.toContain('linear-gradient(90deg, rgba(16, 48, 28, .28)');
+});
+
+it('renders interactive socket buttons with augment artwork and resolves Chinese-text items from classified lines', () => {
+  const manifest: ArtManifest = {
+    schema: 'repoe-art-manifest/v1',
+    game: 'poe2',
+    game_patch: '1.0.0.5.3',
+    realm: 'international',
+    sheets: { 'items-0': { file: 'sheets/items-0.webp', url: '/data/art/items-0.webp', width: 256, height: 256, bytes: 100, sha256: 'a'.repeat(64) } },
+    items: {
+      sword: { sheet: 'items-0', x: 0, y: 0, w: 128, h: 256, gw: 2, gh: 4 },
+      rune: { sheet: 'items-0', x: 128, y: 0, w: 64, h: 64, gw: 1, gh: 1 },
+    },
+    items_by_name: { 'Arming Longsword': 'sword', 'Perfect Iron Rune': 'rune' },
+    uniques: {},
+    jewel_sockets: {},
+    tree: { icons: {}, icons_disabled: {}, frames: {}, backgrounds: {}, masteries_active: {}, masteries_disabled: {}, jewels_fallback: {}, mastery_nodes: {} },
+    ui: {},
+  };
+  const cnLines: ItemLineJson[] = [
+    { kind: 'name', text: '巨龙 锐刃' },
+    { kind: 'base', text: 'Arming Longsword' },
+    { kind: 'struct', text: 'Sockets: S S' },
+    { kind: 'struct', text: 'Rune: Perfect Iron Rune' },
+  ];
+  const resolved = resolveItemVisualFromLines(
+    manifest,
+    '稀有度: 稀有\n巨龙 锐刃\n护身长剑\n插槽: S S\n符文: 完美钢铁符文',
+    cnLines,
+  );
+  expect(resolved.frame?.x).toBe(0);
+  expect(resolved.visual.runes).toEqual(['Perfect Iron Rune']);
+
+  const html = renderToStaticMarkup(
+    <ItemArtFrame
+      manifest={manifest}
+      frame={resolved.frame}
+      rarity={resolved.visual.rarity}
+      size="showcase"
+      sockets={resolved.visual.sockets}
+      filledSockets={resolved.visual.runes.length}
+      runeNames={resolved.visual.runes}
+      socketItems={[
+        { index: 0, label: '插槽 1', runeName: 'Perfect Iron Rune', displayName: '完美钢铁符文', effects: ['护甲提高 20%'], hint: '点击更换或移除', interactive: true },
+        { index: 1, label: '插槽 2', emptyLabel: '（空槽）', hint: '点击镶嵌增幅器', interactive: true },
+      ]}
+    />,
+  );
+  expect(html).toContain('poe2-plate-showcase');
+  expect(html).toContain('poe2-socket-rune-art');
+  expect(html).toContain('aria-label="插槽 1: 完美钢铁符文"');
+  expect(html).toContain('aria-label="插槽 2: （空槽）"');
+  expect(html).toContain('poe2-socket-plus');
+
+  // Sparse socket holes (e.g. [filled, empty, filled]) must not treat the middle empty slot as filled via `idx < filledSockets`.
+  const sparseHtml = renderToStaticMarkup(
+    <ItemArtFrame
+      manifest={manifest}
+      frame={resolved.frame}
+      rarity="rare"
+      size="showcase"
+      sockets={999999999}
+      filledSockets={2}
+      socketItems={[
+        { index: 0, label: 'Socket 1', runeName: 'Perfect Iron Rune', displayName: 'Perfect Iron Rune', interactive: true },
+        { index: 1, label: 'Socket 2', emptyLabel: '(empty socket)', interactive: true },
+        { index: 2, label: 'Socket 3', runeName: 'Perfect Iron Rune', displayName: 'Perfect Iron Rune', interactive: true },
+      ]}
+    />,
+  );
+  const buttons = sparseHtml.match(/<button[^>]*class="poe2-socket-pip[^"]*"[^>]*>/g) ?? [];
+  expect(buttons).toHaveLength(3);
+  expect(buttons[0]).toContain('is-filled');
+  expect(buttons[1]).toContain('is-empty');
+  expect(buttons[1]).not.toContain('is-filled');
+  expect(buttons[2]).toContain('is-filled');
+
+  // Unbounded `Sockets: 999999999` without explicit socketItems clamps safely to 6 sockets.
+  const hugeHtml = renderToStaticMarkup(
+    <ItemArtFrame manifest={manifest} frame={resolved.frame} rarity="rare" size="showcase" sockets={999999999} filledSockets={0} />,
+  );
+  expect(hugeHtml.match(/class="poe2-socket-pip/g)).toHaveLength(6);
 });

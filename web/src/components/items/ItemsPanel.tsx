@@ -1,7 +1,6 @@
 import { searchMatcher } from '../../lib/searchMatch';
 import { useSearchAliases } from '../../hooks/useSearchAliases';
 import { DisclosureChevron } from '../shared/DisclosureChevron';
-import { localizedName } from '../../lib/chinese';
 import { replaceUtility } from '../../lib/utilityItems';
 import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
 import { AppButton, AppInput } from '../shared/controls';
@@ -14,24 +13,19 @@ import { craftT } from '../../lib/itemCraftingText';
 import { WeaponSetControl } from '../shared/WeaponSetControl';
 import { SlotSymbol } from '../shared/SlotSymbol';
 import { PageHeader } from '../shared/PageHeader';
-import { formatApiError } from '../../api/error';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
-import { getBackend } from '../../api/backend';
-import type { ItemAugmentInfo, MinionOutput, RuneCatalogEntry, SlotItemInput } from '../../api/types';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
+import type { MinionOutput, SlotItemInput } from '../../api/types';
 import type { BuildSession, LibraryItem } from '../../hooks/useBuildSession';
 import {
   cleanLine,
   itemLines,
   rarityOf,
   useItemDisplayNames,
-  useLocalizedLines,
 } from '../../hooks/useLocalizedLines';
 import { bindT, slotLabel, statNameLabel, type Lang } from '../../lib/i18n';
-import { shownLines } from '../../lib/continuedLines';
 import { upgradeT } from '../../lib/upgradeText';
 import { tradeAnalysisText } from '../../lib/tradeAnalysisText';
-import { applyEquippedAugmentLimits, planReplacementAugments } from '../../lib/replacementAugments';
 import { charmSlotCap, COIN_SLOTS, coinSlotsFor, DOLL_SLOTS, isSquireSlot, LIMB_SLOTS, SQUIRE_SKILL_ID, squireBaseSlot, squireSlotsFor, utilitySlotsFor } from '../../lib/equipmentSlots';
 import { otherWeaponSets } from '../../lib/weaponSets';
 import { ItemFit } from './ItemFit';
@@ -41,13 +35,16 @@ import { ItemContribution } from './ItemContribution';
 import { CopyButton } from '../shared/CopyButton';
 import { NoteEditor } from '../shared/NoteEditor';
 import { AppSelect } from '../shared/AppSelect';
-import { RuneSocketPicker, type RuneChoice } from './RuneSocketPicker';
+import { RuneSocketPicker } from './RuneSocketPicker';
+import { useSlotAugments } from './useSlotAugments';
 import { ItemOptimizer } from './ItemOptimizer';
 import { PaperDoll } from './PaperDoll';
 import { ItemDisplay } from './ItemDisplay';
 import { ItemArtFrame } from './Poe2ItemFrame';
+import { EquipmentHoverCard } from './EquipmentHoverCard';
 import { ArtSprite } from '../shared/ArtSprite';
-import { parseItemVisualInfo, resolveItemArtFromText, resolveSkillIcon, useArtManifest } from '../../lib/artAtlas';
+import { resolveSkillIcon, useArtManifest, useResolvedItemVisual, useResolvedItemVisuals } from '../../lib/artAtlas';
+import { readPreference, uiStorageKey, writePreference } from '../../lib/sessionStorage';
 import { useUi } from '../shared/UiContext';
 import { usePreview } from '../shared/PreviewContext';
 import { formatStat, formatStatValue } from '../../lib/statDisplay';
@@ -184,9 +181,8 @@ function SquireStatsPanel({ minion, lang }: { minion: MinionOutput; lang: Lang }
 
 function ItemRowArt({ text }: { text: string }) {
   const manifest = useArtManifest();
-  const frame = useMemo(() => resolveItemArtFromText(manifest, text), [manifest, text]);
+  const { visual, frame } = useResolvedItemVisual(manifest, text);
   if (!manifest || !frame) return null;
-  const visual = parseItemVisualInfo(text);
   return (
     <ItemArtFrame
       manifest={manifest}
@@ -195,12 +191,15 @@ function ItemRowArt({ text }: { text: string }) {
       size="mini"
       sockets={visual.sockets}
       filledSockets={visual.runes.length}
+      runeNames={visual.runes}
       corrupted={visual.corrupted}
       lazy
       className="library-row-art"
     />
   );
 }
+
+const HOVER_PREVIEW_KEY = uiStorageKey('pobr-item-hover-preview');
 
 const ITEM_TEMPLATE = 'Rarity: RARE\nNew Item\nSapphire Ring\n+50 to maximum Life';
 const SQUIRE_TEMPLATES: Record<string, string> = {
@@ -329,135 +328,34 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   const noteKey = (slot: string) => `${isUtilitySlot(slot) ? 'flask' : 'item'}:${slot}`;
   const hasNote = (slot: string) => Boolean(session.annotations[noteKey(slot)]?.trim());
 
-  // Metadata belongs to an exact item selection; never display stale options
-  // while an asynchronous request for a different item is pending.
-  const [augmentResult, setAugmentResult] = useState<{
-    slot: string; text: string; info: ItemAugmentInfo; catalog: RuneCatalogEntry[];
-  } | null>(null);
-  const [runeError, setRuneError] = useState<{ slot: string; text: string; message: string } | null>(null);
-  const [runePending, setRunePending] = useState<{ slot: string; text: string } | null>(null);
-  const reforgeSequence = useRef(0);
-  const currentEdit = useRef({ selected, selectedText, editing, session });
-  currentEdit.current = { selected, selectedText, editing, session };
-  useEffect(() => {
-    let cancelled = false;
-    setAugmentResult(null);
-    setRuneError(null);
-    if (!selected || !selectedText || !isEquipmentSlot(selected)) return;
-    const slot = selected;
-    const text = selectedText;
-    getBackend()
-      .then(async backend => ({ info: await backend.itemAugmentInfo(text), catalog: await backend.runeCatalog() }))
-      .then(({ info, catalog }) => {
-        if (!cancelled) setAugmentResult({ slot, text, info, catalog });
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setRuneError({ slot, text, message: formatApiError(error) });
-      });
-    return () => { cancelled = true; };
-  }, [selected, selectedText]);
-  useEffect(() => () => { reforgeSequence.current++; }, []);
-  const rawAugmentInfo = augmentResult?.slot === selected && augmentResult.text === selectedText
-    ? augmentResult.info : null;
-  const augmentUsage = useMemo(() => ({
-    catalog: augmentResult?.catalog ?? [],
-    items: isSquireSlot(selected ?? '') ? (session.squireItems ?? []) : session.items,
-    slot: selected ?? '',
-  }), [augmentResult, session.items, session.squireItems, selected]);
-  const limitedAugments = useMemo(() => rawAugmentInfo ? applyEquippedAugmentLimits(rawAugmentInfo, augmentUsage) : null,
-    [rawAugmentInfo, augmentUsage]);
-  const augmentInfo = limitedAugments?.info ?? null;
-  const runeBusy = runePending?.slot === selected && runePending.text === selectedText;
-  const visibleRuneError = runeError?.slot === selected && runeError.text === selectedText
-    ? runeError.message : null;
-  const characterLevel = session.character?.level ?? 1;
-  const runeCatalog = useMemo(() => (augmentInfo?.options ?? [])
-    .filter(entry => (entry.required_level ?? 0) <= characterLevel), [augmentInfo, characterLevel]);
-  const showAugments = augmentInfo && isEquipmentSlot(selected ?? '')
-    && (augmentInfo.sockets > 0 || augmentInfo.max_sockets > 0
-      || (!augmentInfo.editable && !['unsupported_item_type', 'no_augment_sockets'].includes(augmentInfo.reason ?? '')));
-
-  const runeLines = useMemo(() => (augmentInfo?.options ?? []).map(entry => entry.lines.map(cleanLine)), [augmentInfo]);
-  const runeEffectLines = useLocalizedLines(runeLines.flat(), lang);
-  const scriptVersion = useChineseScriptVersion();
-  const runeOptions = useMemo(() => {
-    void scriptVersion;
-    const groups = { Rune: upgradeT(lang, 'augmentRune'), SoulCore: upgradeT(lang, 'augmentCore'), Idol: upgradeT(lang, 'augmentIdol') };
-    let offset = 0;
-    const options = (augmentInfo?.options ?? []).map((entry, index): RuneChoice => {
-      const lines = runeLines[index];
-      const effects = shownLines(lines, runeEffectLines.slice(offset, offset + lines.length));
-      offset += lines.length;
-      const label = localizedName(lang, entry.name, entry.name_zh_cn, entry.name_zh_tw);
-      const group = groups[entry.kind ?? (entry.is_soul_core ? 'SoulCore' : 'Rune')];
-      return { value: entry.name, label, group, effects, aliasLines: lines,
-        searchText: [entry.name, entry.name_zh_cn, entry.name_zh_tw, group, ...lines, ...effects].join(' ').toLowerCase() };
-    });
-    return Object.values(groups).flatMap(group => options.filter(option => option.group === group));
-  }, [augmentInfo, runeLines, runeEffectLines, lang, scriptVersion]);
-
-  const runeAllowedAt = useCallback((index: number, name: string) => {
-    if (!name) return true;
-    const entry = runeCatalog.find(candidate => candidate.name === name);
-    return entry != null && (entry.limit == null
-      || (augmentInfo?.runes.filter((rune, slot) => slot !== index &&
-        (augmentInfo.options.find(option => option.name === rune)?.limit_id ?? rune) === (entry.limit_id ?? name)).length ?? 0) < entry.limit);
-  }, [runeCatalog, augmentInfo]);
-  // Stable per-socket choices, so each picker's search aliases are not rebuilt on every render.
-  const emptySocketLabel = tt('items.emptySocket');
-  const emptyRuneChoice = useMemo((): RuneChoice => ({ value: '', label: emptySocketLabel, effects: [], aliasLines: [],
-    searchText: emptySocketLabel.toLowerCase() }), [emptySocketLabel]);
-  const socketRuneOptions = useMemo(() => Array.from({ length: augmentInfo?.sockets ?? 0 }, (_, index) =>
-    [emptyRuneChoice, ...runeOptions.filter(option => runeAllowedAt(index, option.value))]),
-  [augmentInfo?.sockets, emptyRuneChoice, runeOptions, runeAllowedAt]);
-
-  const reforge = async (runes: string[], sockets: number) => {
-    if (!selected || !selectedText || !augmentInfo?.editable || !isEquipmentSlot(selected) || runeBusy) return;
-    if (!Number.isInteger(sockets) || sockets < 0 || sockets > augmentInfo.max_sockets) return;
-    const origin = { slot: selected, text: selectedText, version: session.stateVersion };
-    const sequence = ++reforgeSequence.current;
-    const stillCurrent = () => {
-      const current = currentEdit.current;
-      return sequence === reforgeSequence.current && current.selected === origin.slot
-        && current.selectedText === origin.text && !current.editing
-        && current.session.stateVersion === origin.version;
-    };
-    setRunePending(origin);
-    setRuneError(null);
-    try {
-      planReplacementAugments(rawAugmentInfo!, undefined, characterLevel, { mode: 'custom', runes, sockets }, augmentUsage);
-      const backend = await getBackend();
-      if (!stillCurrent()) return;
-      const text = await backend.reforgeRunes(origin.text, runes, sockets);
-      if (!stillCurrent()) return;
-      const current = currentEdit.current.session;
-      if (isSquireSlot(origin.slot)) {
-        current.setSquireItems([...(current.squireItems ?? []).filter(item => item.slot !== origin.slot), { slot: origin.slot, text }]);
-      } else {
-        current.setItems([...current.items.filter(item => item.slot !== origin.slot), { slot: origin.slot, text }]);
-      }
+  const selectDetailSocketRef = useRef<(index: number) => void>(() => {});
+  const onSelectDetailSocket = useCallback((index: number) => selectDetailSocketRef.current(index), []);
+  const {
+    augmentInfo,
+    limitedAugments,
+    showAugments,
+    runeBusy,
+    visibleRuneError,
+    runeOptions,
+    emptyRuneChoice,
+    socketRuneOptions,
+    socketItems: detailSocketItems,
+    resocketRune,
+    setSocketCount,
+  } = useSlotAugments({
+    slot: selected,
+    text: selectedText,
+    enabled: Boolean(selected && selectedText && isEquipmentSlot(selected)),
+    editing,
+    session,
+    lang,
+    onReforged: (slot, text) => {
+      equip(slot, text);
       setDraft(text);
       setEditing(false);
-    } catch (error) {
-      if (stillCurrent()) setRuneError({ ...origin, message: error instanceof Error && error.message === 'augment-limit'
-        ? upgradeT(lang, 'augmentLimit') : formatApiError(error) });
-    } finally {
-      if (sequence === reforgeSequence.current) setRunePending(null);
-    }
-  };
-
-  const resocketRune = (index: number, name: string) => {
-    if (!augmentInfo || index < 0 || index >= augmentInfo.sockets) return;
-    if (!runeAllowedAt(index, name)) return;
-    const runes = Array.from({ length: augmentInfo.sockets }, (_, i) => augmentInfo.runes[i] ?? '');
-    runes[index] = name;
-    void reforge(runes, augmentInfo.sockets);
-  };
-  const setSocketCount = (sockets: number) => {
-    if (!augmentInfo || !Number.isInteger(sockets) || sockets < 0 || sockets > augmentInfo.max_sockets) return;
-    const runes = Array.from({ length: sockets }, (_, i) => augmentInfo.runes[i] ?? '');
-    void reforge(runes, sockets);
-  };
+    },
+    onSelectSocket: onSelectDetailSocket,
+  });
 
   // Slot swap candidates: collect library items with a matching slot, plus current-build gear for Squire slots.
   // Legacy entries lacking a recorded slot are skipped here (still usable via Try on); re-importing backfills slots.
@@ -555,11 +453,113 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   };
 
   const artManifest = useArtManifest();
+  const slotTexts = useMemo(() => allSlots.map(slot => textOf(slot)), [allSlots, items, session.flasks, session.limbs, session.squireItems]);
+  const slotVisuals = useResolvedItemVisuals(artManifest, slotTexts);
+  const slotVisualMap = useMemo(() => new Map(allSlots.map((slot, idx) => [slot, slotVisuals[idx]])), [allSlots, slotVisuals]);
+
+  const [activeSocket, setActiveSocket] = useState<number | null>(null);
+  selectDetailSocketRef.current = setActiveSocket;
+  useEffect(() => { setActiveSocket(null); }, [selected, selectedText]);
+
+  const [hoverPreview, setHoverPreview] = useState(() => readPreference(HOVER_PREVIEW_KEY) !== '0');
+  const [hoverTarget, setHoverTarget] = useState<{ slot: string; anchor: HTMLElement } | null>(null);
+  const hoverOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverPinnedRef = useRef(false);
+  const pointerSlotRef = useRef<{ slot: string; anchor: HTMLElement } | null>(null);
+  const pointerInCardRef = useRef(false);
+  const hoverTargetRef = useRef(hoverTarget);
+  hoverTargetRef.current = hoverTarget;
+
+  const clearHoverTimers = useCallback(() => {
+    if (hoverOpenTimer.current !== null) { clearTimeout(hoverOpenTimer.current); hoverOpenTimer.current = null; }
+    if (hoverCloseTimer.current !== null) { clearTimeout(hoverCloseTimer.current); hoverCloseTimer.current = null; }
+  }, []);
+  useEffect(() => clearHoverTimers, [clearHoverTimers]);
+
+  const closeHoverCard = useCallback(() => {
+    clearHoverTimers();
+    hoverPinnedRef.current = false;
+    pointerInCardRef.current = false;
+    setHoverTarget(null);
+  }, [clearHoverTimers]);
+
+  const setHoverPreviewEnabled = useCallback((next: boolean) => {
+    setHoverPreview(next);
+    writePreference(HOVER_PREVIEW_KEY, next ? '1' : '0');
+    if (!next) {
+      pointerSlotRef.current = null;
+      closeHoverCard();
+    }
+  }, [closeHoverCard]);
+
+  const scheduleHoverOpen = useCallback((slot: string, anchor: HTMLElement) => {
+    if (hoverPinnedRef.current) return;
+    if (hoverCloseTimer.current !== null) { clearTimeout(hoverCloseTimer.current); hoverCloseTimer.current = null; }
+    if (hoverOpenTimer.current !== null) { clearTimeout(hoverOpenTimer.current); hoverOpenTimer.current = null; }
+    const delay = hoverTargetRef.current ? 90 : 200;
+    hoverOpenTimer.current = setTimeout(() => {
+      hoverOpenTimer.current = null;
+      if (!hoverPinnedRef.current && anchor.isConnected) setHoverTarget({ slot, anchor });
+    }, delay);
+  }, []);
+
+  const scheduleHoverClose = useCallback(() => {
+    if (hoverOpenTimer.current !== null) { clearTimeout(hoverOpenTimer.current); hoverOpenTimer.current = null; }
+    if (hoverPinnedRef.current) return;
+    if (hoverCloseTimer.current !== null) clearTimeout(hoverCloseTimer.current);
+    hoverCloseTimer.current = setTimeout(() => {
+      hoverCloseTimer.current = null;
+      if (!hoverPinnedRef.current) setHoverTarget(null);
+    }, 220);
+  }, []);
+
+  const handleHoverPinnedChange = useCallback((pinned: boolean) => {
+    const wasPinned = hoverPinnedRef.current;
+    hoverPinnedRef.current = pinned;
+    if (pinned) {
+      if (hoverCloseTimer.current !== null) { clearTimeout(hoverCloseTimer.current); hoverCloseTimer.current = null; }
+      return;
+    }
+    if (!wasPinned || pointerInCardRef.current) return;
+    const hovered = pointerSlotRef.current;
+    if (hovered && hovered.anchor.isConnected) {
+      if (hovered.slot !== hoverTargetRef.current?.slot) scheduleHoverOpen(hovered.slot, hovered.anchor);
+    } else if (hoverTargetRef.current) {
+      scheduleHoverClose();
+    }
+  }, [scheduleHoverOpen, scheduleHoverClose]);
+
+  const handleCardPointerEnter = useCallback(() => {
+    pointerInCardRef.current = true;
+    if (hoverCloseTimer.current !== null) { clearTimeout(hoverCloseTimer.current); hoverCloseTimer.current = null; }
+  }, []);
+
+  const handleCardPointerLeave = useCallback(() => {
+    pointerInCardRef.current = false;
+    scheduleHoverClose();
+  }, [scheduleHoverClose]);
+
   const slotButton = (slot: string) => {
     const text = textOf(slot);
     const name = text ? slotName(slot) : null;
-    const visual = text ? parseItemVisualInfo(text) : null;
-    const artFrame = text ? resolveItemArtFromText(artManifest, text) : null;
+    const resolved = text ? slotVisualMap.get(slot) : null;
+    const visual = resolved?.visual ?? null;
+    const artFrame = resolved?.frame ?? null;
+    const onPointerEnter = hoverPreview && text
+      ? (event: ReactPointerEvent<HTMLButtonElement>) => {
+          if (event.pointerType !== 'mouse') return;
+          pointerSlotRef.current = { slot, anchor: event.currentTarget };
+          scheduleHoverOpen(slot, event.currentTarget);
+        }
+      : undefined;
+    const onPointerLeave = hoverPreview && text
+      ? (event: ReactPointerEvent<HTMLButtonElement>) => {
+          if (event.pointerType !== 'mouse') return;
+          if (pointerSlotRef.current?.slot === slot) pointerSlotRef.current = null;
+          scheduleHoverClose();
+        }
+      : undefined;
     return (
       <AppButton
         key={slot}
@@ -568,7 +568,12 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
         }${visual?.corrupted ? ' is-corrupted' : ''}${
           selected === slot ? ' is-selected' : ''
         }`}
-        onClick={() => select(slot)}
+        onClick={() => {
+          closeHoverCard();
+          select(slot);
+        }}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
         aria-pressed={selected === slot}
       >
         {shown.current && text && <span key={text} className="doll-pulse" aria-hidden="true" />}
@@ -587,6 +592,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
               size="slot"
               sockets={visual.sockets}
               filledSockets={visual.runes.length}
+              runeNames={visual.runes}
               corrupted={visual.corrupted}
             />
           </span>
@@ -636,11 +642,45 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       {crafting && <ItemCrafter selectedSlot={selected} session={session} lang={lang} />}
       <div className="items-workspace">
       <article className="items-equipped items-doll">
-      <PaperDoll slot={slotButton} utilitySlots={utilitySlots} coinSlots={coinSlots} squireSlots={squireSlots}
+      <PaperDoll
+        slot={slotButton}
+        toolbar={
+          <AppButton
+            className="doll-hover-toggle"
+            aria-pressed={hoverPreview}
+            title={tt('items.hoverPreviewHint')}
+            onClick={() => setHoverPreviewEnabled(!hoverPreview)}
+          >
+            {hoverPreview ? <Eye className="size-3.5" aria-hidden="true" /> : <EyeOff className="size-3.5" aria-hidden="true" />}
+            {tt('items.hoverPreview')}
+          </AppButton>
+        }
+        utilitySlots={utilitySlots}
+        coinSlots={coinSlots}
+        squireSlots={squireSlots}
         squireHeader={squireHeader}
         squireStats={squireMinion ? <SquireStatsPanel minion={squireMinion} lang={lang} /> : undefined}
         limbSlots={LIMB_SLOTS}
         limbsInUse={session.limbs.length > 0} labels={{ body: tt('items.title'), utility: tt('items.flasks'), coins: tt('items.coins'), squire: tt('items.squire'), squireHint: tt('items.squireHint'), limbs: tt('items.limbs'), limbsHint: tt('items.limbsHint') }} />
+      {hoverTarget && hoverPreview && (
+        <EquipmentHoverCard
+          slot={hoverTarget.slot}
+          anchor={hoverTarget.anchor}
+          text={textOf(hoverTarget.slot)}
+          selectedSlot={selected}
+          isEquipment={isEquipmentSlot(hoverTarget.slot)}
+          isUtility={isUtilitySlot(hoverTarget.slot)}
+          session={session}
+          lang={lang}
+          onEquip={equip}
+          onSelectSlot={select}
+          onClose={closeHoverCard}
+          onDisableHoverPreview={() => setHoverPreviewEnabled(false)}
+          onPointerEnter={handleCardPointerEnter}
+          onPointerLeave={handleCardPointerLeave}
+          onPinnedChange={handleHoverPinnedChange}
+        />
+      )}
       </article>
       <div className="items-collection">
       {selected && (
@@ -762,6 +802,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
                         ?? { ...emptyRuneChoice, value: equipped, label: equipped || emptyRuneChoice.label }}
                       disabled={session.busy || runeBusy || !augmentInfo.editable}
                       options={socketRuneOptions[index] ?? [emptyRuneChoice]}
+                      open={activeSocket === index}
+                      onOpenChange={next => setActiveSocket(prev => next ? index : (prev === index ? null : prev))}
                       onApply={value => resocketRune(index, value)} />;
                   })}
                   {!augmentInfo.editable ? (
@@ -791,7 +833,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
               )}
               {limitedAugments?.limitWarning && <p className="items-hint">{upgradeT(lang, 'augmentLimitUnknown')}</p>}
               {visibleRuneError && <p className="calc-error" role="alert">{visibleRuneError}</p>}
-              <ItemDisplay text={selectedText} lang={lang} />
+              <ItemDisplay text={selectedText} lang={lang} socketItems={detailSocketItems} />
               <NoteEditor
                 value={session.annotations[noteKey(selected)] ?? ''}
                 onCommit={(text) => session.setAnnotation(noteKey(selected), text)}

@@ -5,13 +5,14 @@ import { itemLines, rarityOf, useLocalizedLines, useLocalizedNames } from '../..
 import { isContinuation } from '../../lib/continuedLines';
 import { itemBaseRequest } from '../../lib/itemLineLocalization.mjs';
 import { bindT, messages, originKindLabel, t, type Lang } from '../../lib/i18n';
+import { upgradeT } from '../../lib/upgradeText';
 import { itemAttributeType, itemDamageType, itemDisplaySections, itemModTagLabel, itemValueParts, type DisplayItemLine } from '../../lib/itemDisplay';
-import { parseItemVisualInfo, resolveItemArtFromText, useArtManifest } from '../../lib/artAtlas';
+import { MAX_DISPLAY_SOCKETS, resolveItemVisualFromLines, useArtManifest } from '../../lib/artAtlas';
 import { useUi } from '../shared/UiContext';
 import { AppTooltip } from '../shared/controls';
 import { Badge } from '../ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
-import { ItemArtFrame, Poe2HeaderFrame, Poe2Separator } from './Poe2ItemFrame';
+import { ItemArtFrame, Poe2HeaderFrame, Poe2Separator, type SocketSlotView } from './Poe2ItemFrame';
 import './itemDisplay.css';
 
 /** Key asynchronous results by input as well as cancelling them when the selection changes. */
@@ -38,14 +39,19 @@ export function useItemLineTexts(lines: readonly ItemLineJson[], lang: Lang): st
   return lines.map((line, index) => isBase(line) ? bases[base++] ?? line.text : translated[index] ?? line.text);
 }
 
-export function ItemDisplay({ text, lang, rawDetails = false }: { text: string; lang: Lang; rawDetails?: boolean }) {
+export function ItemDisplay({ text, lang, rawDetails = false, socketItems }: {
+  text: string;
+  lang: Lang;
+  rawDetails?: boolean;
+  socketItems?: readonly SocketSlotView[];
+}) {
   const classified = useClassifiedLines(text);
   const fallback = useMemo<ItemLineJson[]>(() => itemLines(text).map((line, index) => ({
     text: line, kind: index === 0 ? 'name' : 'struct',
   })), [text]);
   const lines = classified ?? fallback;
   const translated = useItemLineTexts(lines, lang);
-  return <ItemDisplayContent text={text} lang={lang} lines={lines} translated={translated} rawDetails={rawDetails} />;
+  return <ItemDisplayContent text={text} lang={lang} lines={lines} translated={translated} rawDetails={rawDetails} socketItems={socketItems} />;
 }
 
 export function ItemValues({ text }: { text: string }) {
@@ -54,13 +60,20 @@ export function ItemValues({ text }: { text: string }) {
 }
 
 /** All three layouts share one projection; no layout edits the imported item or invents missing data. */
-export function ItemDisplayContent({ text, lang, lines, translated, rawDetails = false }: {
-  text: string; lang: Lang; lines: readonly ItemLineJson[]; translated: readonly string[]; rawDetails?: boolean;
+export function ItemDisplayContent({ text, lang, lines, translated, rawDetails = false, socketItems }: {
+  text: string;
+  lang: Lang;
+  lines: readonly ItemLineJson[];
+  translated: readonly string[];
+  rawDetails?: boolean;
+  socketItems?: readonly SocketSlotView[];
 }) {
   const { displayMode: style } = useUi();
   const manifest = useArtManifest();
-  const visual = useMemo(() => parseItemVisualInfo(text), [text]);
-  const artFrame = useMemo(() => resolveItemArtFromText(manifest, text), [manifest, text]);
+  const { visual, frame: artFrame } = useMemo(
+    () => resolveItemVisualFromLines(manifest, text, lines),
+    [manifest, text, lines],
+  );
   // A line a multi-line description translated into the line above shows no row.
   const shown = lines.flatMap((line, index) => isContinuation(line.text, translated[index]) ? [] : [index]);
   const model = itemDisplaySections(shown.map(index => lines[index]), shown.map(index => translated[index]));
@@ -124,9 +137,31 @@ export function ItemDisplayContent({ text, lang, lines, translated, rawDetails =
   const hasMutated = visual.mutated || model.explicit.some(l => l.modifier_sources?.includes('mutated')) || model.effects.some(l => l.modifier_sources?.includes('mutated'));
   const hasFractured = visual.fractured || model.explicit.some(l => l.modifier_sources?.includes('fractured'));
   const isCorrupted = visual.corrupted || model.states.some(l => /Corrupted$/i.test(l.original));
-  const filledSockets = visual.runes.length;
-  const totalSockets = Math.max(visual.sockets, filledSockets);
+  const filledSockets = Math.min(visual.runes.length, MAX_DISPLAY_SOCKETS);
+  const totalSockets = Math.min(Math.max(visual.sockets, filledSockets, socketItems?.length ?? 0), MAX_DISPLAY_SOCKETS);
   const isGame = style === 'game';
+  const resolvedSocketItems = useMemo<readonly SocketSlotView[] | undefined>(() => {
+    if (socketItems?.length) return socketItems;
+    if (totalSockets <= 0) return undefined;
+    const runeEffects = model.effects.filter(line => line.kind === 'rune').map(line => line.text);
+    const socketWord = upgradeT(lang, 'augmentSocket');
+    const emptyLabel = tt('items.emptySocket');
+    return Array.from({ length: totalSockets }, (_, index): SocketSlotView => {
+      const runeName = visual.runes[index] ?? '';
+      const localizedRuneLine = model.runes[index]?.text ?? '';
+      const displayName = localizedRuneLine
+        ? localizedRuneLine.replace(/^(?:Rune|Soul Core|符文|灵核|靈魂核心)\s*[:：]\s*/i, '').trim()
+        : (runeName || undefined);
+      return {
+        index,
+        label: `${socketWord} ${index + 1}`,
+        runeName: runeName || undefined,
+        displayName,
+        emptyLabel,
+        effects: runeName && filledSockets === 1 && runeEffects.length > 0 ? runeEffects : undefined,
+      };
+    });
+  }, [socketItems, totalSockets, model.effects, model.runes, visual.runes, filledSockets, lang, tt]);
 
   function modifier(line: DisplayItemLine, showSide = true) {
     const effect = effectLabels[line.kind];
@@ -172,6 +207,8 @@ export function ItemDisplayContent({ text, lang, lines, translated, rawDetails =
               size="showcase"
               sockets={totalSockets}
               filledSockets={filledSockets}
+              runeNames={visual.runes}
+              socketItems={resolvedSocketItems}
               corrupted={isCorrupted}
             />
           </div>
@@ -191,6 +228,8 @@ export function ItemDisplayContent({ text, lang, lines, translated, rawDetails =
               size="thumb"
               sockets={totalSockets}
               filledSockets={filledSockets}
+              runeNames={visual.runes}
+              socketItems={resolvedSocketItems}
               corrupted={isCorrupted}
               className="item-header-art"
             />

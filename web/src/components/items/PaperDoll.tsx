@@ -6,6 +6,8 @@ const BODY_SLOTS = ['weapon1', 'helmet', 'weapon2', 'amulet', 'ring1', 'bodyarmo
 interface Props {
   /** Renders the button for one slot; the page owns selection, names and drafts. */
   slot: (id: string) => ReactNode;
+  /** Optional compact control strip above the equipment grid (e.g. hover preview toggle). */
+  toolbar?: ReactNode;
   utilitySlots: readonly string[];
   /** Prospero's Coin slots: shown on demand when unlocked or occupied. */
   coinSlots?: readonly string[];
@@ -21,8 +23,9 @@ interface Props {
 }
 
 /** PoE2 proportional equipment screen: body grid, integrated flask/charm tray, coins, dedicated Summon Squire panel, and limbs. */
-export function PaperDoll({ slot, utilitySlots, coinSlots, squireSlots, squireHeader, squireStats, limbSlots, limbsInUse, labels }: Props) {
+export function PaperDoll({ slot, toolbar, utilitySlots, coinSlots, squireSlots, squireHeader, squireStats, limbSlots, limbsInUse, labels }: Props) {
   return <div className="doll">
+    {toolbar && <div className="doll-toolbar">{toolbar}</div>}
     <div className="paper-doll doll-figure" role="group" aria-label={labels.body}>
       {BODY_SLOTS.map(id => <div key={id} className="doll-cell" data-slot={id}>{slot(id)}</div>)}
     </div>

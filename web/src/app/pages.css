@@ -8,7 +8,7 @@
   .shell-root .rarity-gem { --rc: var(--rarity-gem); }
 
   .shell-root .items-page .weapon-set-hint { margin: 0 0 1.25rem; font-size: var(--text-xs); color: var(--muted-foreground); line-height: 1.6; }
-  .shell-root .items-page .items-workspace { display: grid; grid-template-columns: clamp(23rem, 38%, 29rem) minmax(0, 1fr); gap: clamp(1.25rem, 3cqi, 2.25rem); align-items: start; }
+  .shell-root .items-page .items-workspace { display: grid; grid-template-columns: clamp(25rem, 39%, 30.5rem) minmax(0, 1fr); gap: clamp(1.25rem, 3cqi, 2.25rem); align-items: start; }
   .shell-root .items-page :is(.items-equipped, .items-library, .item-detail) { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   .shell-root .items-page .items-collection { display: grid; gap: 2rem; min-width: 0; }
   .shell-root .items-page .item-detail { padding-top: 1rem; border-top: 2px solid var(--rc, var(--border)); }
@@ -38,13 +38,29 @@
   .item-fit .item-editor-actions { margin: 0; flex-wrap: wrap; }
   .shell-root .items-page .item-detail-header .item-actions [data-slot='button'][aria-expanded='true'] { border-color: var(--primary); }
 
-  .doll { display: grid; gap: 1rem; }
-  /* PoE2 proportional equipment grid (8x7 inventory units): 2x4 weapons, 2x2 helmet/gloves/boots, 2x3 body, 1x1 jewelry, 2x1 belt. */
+  .doll { display: grid; gap: .85rem; }
+  .doll-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; }
+  @media (hover: none) and (pointer: coarse) { .doll-toolbar { display: none; } }
+  .shell-root .doll-hover-toggle {
+    min-height: 1.85rem;
+    height: 1.85rem;
+    padding-inline: .6rem;
+    gap: .35rem;
+    font-size: var(--text-xs);
+    color: var(--muted-foreground);
+    border-color: var(--border);
+  }
+  .shell-root .doll-hover-toggle[aria-pressed='true'] {
+    color: var(--primary);
+    border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+    background: color-mix(in srgb, var(--primary) 10%, var(--card));
+  }
+  /* PoE2 proportional equipment grid (8x7 inventory units): balanced 2x4 weapons, 2x2 helm/gloves/boots, 2x3 chest, 1x1 jewelry, 2x1 belt. */
   .shell-root .paper-doll.doll-figure {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.32fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.32fr) repeat(2, minmax(0, 1fr));
-    grid-template-rows: 3rem 3rem 3.15rem 3.15rem 2.65rem 3.35rem 2.7rem;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr) minmax(0, 1.45fr) minmax(0, 1.12fr) minmax(0, 1.12fr) minmax(0, 1.45fr) minmax(0, .95fr) minmax(0, 1.05fr);
+    grid-template-rows: 2.95rem 2.95rem 3.8rem 3.8rem 1.85rem 3.85rem 2.25rem;
     gap: .38rem;
     padding: .65rem;
     border-radius: .5rem;
@@ -105,14 +121,11 @@
   .doll .doll-slot-has-art .doll-symbol { display: none; }
   .doll .doll-slot-label { grid-area: 1 / 2; display: flex; align-items: center; gap: .25rem; min-width: 0; font-size: .62rem; letter-spacing: .03em; text-transform: uppercase; color: var(--muted-foreground); z-index: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .doll .doll-slot-has-art .doll-slot-label { grid-column: 1 / -1; color: rgba(212, 204, 190, .74); text-shadow: 0 1px 2px rgba(0, 0, 0, .9); }
-  .doll .doll-art-stage { grid-area: 2 / 1 / 3 / -1; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-height: 2.2rem; padding: .08rem; z-index: 1; }
+  .doll .doll-art-stage { grid-area: 2 / 1 / 3 / -1; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-height: 0; overflow: hidden; padding: .06rem; z-index: 1; }
   .doll-cell[data-slot='amulet'] .doll-slot,
   .doll-cell[data-slot='ring1'] .doll-slot,
-  .doll-cell[data-slot='ring2'] .doll-slot { padding: .18rem .24rem; }
-  .doll-cell[data-slot='amulet'] .doll-art-stage,
-  .doll-cell[data-slot='ring1'] .doll-art-stage,
-  .doll-cell[data-slot='ring2'] .doll-art-stage { min-height: 1.75rem; }
-  .doll-cell[data-slot='belt'] .doll-art-stage { min-height: 1.75rem; }
+  .doll-cell[data-slot='ring2'] .doll-slot { padding: .16rem .22rem; row-gap: .06rem; }
+  .doll-cell[data-slot='belt'] .doll-slot { padding: .2rem .3rem; row-gap: .08rem; }
   .doll-cell[data-slot='amulet'] .doll-item-base,
   .doll-cell[data-slot='ring1'] .doll-item-base,
   .doll-cell[data-slot='ring2'] .doll-item-base,
@@ -120,7 +133,7 @@
   .doll-cell[data-slot='amulet'] .doll-item-name,
   .doll-cell[data-slot='ring1'] .doll-item-name,
   .doll-cell[data-slot='ring2'] .doll-item-name,
-  .doll-cell[data-slot='belt'] .doll-item-name { font-size: .65rem; -webkit-line-clamp: 1; line-clamp: 1; }
+  .doll-cell[data-slot='belt'] .doll-item-name { font-size: .66rem; -webkit-line-clamp: 1; line-clamp: 1; }
   .doll .doll-art-stage .poe2-item-plate { width: 100%; height: 100%; }
   .doll .doll-art-stage svg.poe2-item-sprite { width: 100%; height: 100%; }
   .doll .doll-caption { grid-area: 3 / 1 / 4 / -1; display: grid; gap: .06rem; min-width: 0; z-index: 2; }
@@ -139,24 +152,30 @@
 
   .doll-group { display: grid; gap: .45rem; }
   .doll-group-title { font-size: .6875rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--muted-foreground); }
-  /* Integrated PoE2 bottom utility tray: tall Life Flask | 3 compact Charms | tall Mana Flask. */
+  /* Integrated PoE2 bottom utility tray: proportional 1x2 flasks flanking compact 1x1 charms (bounded heights prevent SVG stretch). */
   .shell-root .doll .utility-row { display: grid; gap: .38rem; }
   .shell-root .doll .utility-row.doll-utility {
-    grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.15fr);
-    grid-auto-rows: minmax(4.5rem, auto);
-    align-items: stretch;
+    grid-template-columns: minmax(0, 1.05fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.05fr);
+    grid-template-rows: 7.15rem;
+    grid-auto-rows: 4.35rem;
+    align-items: center;
+    padding: .5rem;
+    border-radius: .5rem;
+    border: 1px solid color-mix(in srgb, var(--primary) 20%, var(--border));
+    background: color-mix(in srgb, var(--card) 92%, #07080b);
   }
-  .doll-utility-cell { display: grid; min-width: 0; }
-  .doll-utility-cell[data-slot='flask1'] { grid-column: 1; grid-row: 1; min-height: 6.2rem; }
-  .doll-utility-cell[data-slot='charm1'] { grid-column: 2; grid-row: 1; align-self: center; min-height: 4.9rem; }
-  .doll-utility-cell[data-slot='charm2'] { grid-column: 3; grid-row: 1; align-self: center; min-height: 4.9rem; }
-  .doll-utility-cell[data-slot='charm3'] { grid-column: 4; grid-row: 1; align-self: center; min-height: 4.9rem; }
-  .doll-utility-cell[data-slot='flask2'] { grid-column: 5; grid-row: 1; min-height: 6.2rem; }
-  .doll-utility-cell[data-slot='charm4'] { grid-column: 2; grid-row: 2; min-height: 4.5rem; }
-  .doll-utility-cell[data-slot='charm5'] { grid-column: 3; grid-row: 2; min-height: 4.5rem; }
-  .doll-utility-cell[data-slot='charm6'] { grid-column: 4; grid-row: 2; min-height: 4.5rem; }
-  .doll-utility-cell[data-slot^='charm'] .doll-item-base { display: none; }
-  .doll-utility-cell[data-slot^='charm'] .doll-item-name { font-size: .65rem; -webkit-line-clamp: 1; line-clamp: 1; }
+  .doll-utility-cell { display: grid; min-width: 0; height: 100%; }
+  .doll-utility-cell[data-slot='flask1'] { grid-column: 1; grid-row: 1; height: 7.15rem; }
+  .doll-utility-cell[data-slot='charm1'] { grid-column: 2; grid-row: 1; height: 4.85rem; }
+  .doll-utility-cell[data-slot='charm2'] { grid-column: 3; grid-row: 1; height: 4.85rem; }
+  .doll-utility-cell[data-slot='charm3'] { grid-column: 4; grid-row: 1; height: 4.85rem; }
+  .doll-utility-cell[data-slot='flask2'] { grid-column: 5; grid-row: 1; height: 7.15rem; }
+  .doll-utility-cell[data-slot='charm4'] { grid-column: 2; grid-row: 2; height: 4.35rem; }
+  .doll-utility-cell[data-slot='charm5'] { grid-column: 3; grid-row: 2; height: 4.35rem; }
+  .doll-utility-cell[data-slot='charm6'] { grid-column: 4; grid-row: 2; height: 4.35rem; }
+  .doll-utility-cell .doll-slot { padding: .22rem .28rem; row-gap: .1rem; }
+  .doll-utility-cell .doll-item-base { display: none; }
+  .doll-utility-cell .doll-item-name { font-size: .66rem; -webkit-line-clamp: 1; line-clamp: 1; }
   .shell-root .doll .limb-row { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: .35rem; }
   .shell-root .doll .limb-row .doll-slot { min-height: 4.5rem; }
   .doll-limbs > summary { cursor: pointer; font-size: var(--text-sm); color: var(--muted-foreground); }
@@ -237,8 +256,11 @@
   .shell-root .items-page .library-search { width: 100%; margin-bottom: .75rem; }
 
   @container doll (max-width: 24rem) {
-    .shell-root .paper-doll.doll-figure { grid-template-rows: 2.65rem 2.65rem 2.75rem 2.75rem 2.3rem 2.85rem 2.4rem; gap: .3rem; padding: .48rem; }
-    .shell-root .doll .doll-slot { padding: .24rem .3rem; }
+    .shell-root .paper-doll.doll-figure { grid-template-rows: 2.55rem 2.55rem 3.25rem 3.25rem 1.65rem 3.35rem 2rem; gap: .3rem; padding: .48rem; }
+    .shell-root .doll .utility-row.doll-utility { grid-template-rows: 6.1rem; grid-auto-rows: 4rem; padding: .4rem; }
+    .doll-utility-cell[data-slot='flask1'], .doll-utility-cell[data-slot='flask2'] { height: 6.1rem; }
+    .doll-utility-cell[data-slot='charm1'], .doll-utility-cell[data-slot='charm2'], .doll-utility-cell[data-slot='charm3'] { height: 4.35rem; }
+    .shell-root .doll .doll-slot { padding: .22rem .26rem; }
     .doll .doll-item-name { font-size: .68rem; }
   }
   @container doll (max-width: 22rem) {
@@ -249,8 +271,8 @@
   @container doll (max-width: 20rem) {
     .shell-root .paper-doll.doll-figure { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: minmax(4.5rem, auto); }
     .paper-doll .doll-cell { grid-column: auto !important; grid-row: auto !important; }
-    .shell-root .doll .utility-row.doll-utility { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .doll-utility-cell { grid-column: auto !important; grid-row: auto !important; min-height: 4.5rem !important; }
+    .shell-root .doll .utility-row.doll-utility { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; }
+    .doll-utility-cell { grid-column: auto !important; grid-row: auto !important; height: auto !important; min-height: 4.5rem !important; }
     .squire-doll { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: minmax(4.5rem, auto); }
     .squire-doll .doll-cell { grid-column: auto !important; grid-row: auto !important; }
   }
