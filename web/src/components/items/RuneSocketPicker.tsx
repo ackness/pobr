@@ -4,10 +4,12 @@ import { Fragment, useId, useMemo, useState } from 'react';
 import { bindT, type Lang } from '../../lib/i18n';
 import { upgradeT } from '../../lib/upgradeText';
 import { AppButton, AppInput } from '../shared/controls';
+import { usePanelActive } from '../shared/UiContext';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '../ui/dialog';
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { resolveItemArt, useArtManifest } from '../../lib/artAtlas';
-import { ItemArtFrame } from './Poe2ItemFrame';
+import { ItemArtFrame, SocketTooltipBody } from './Poe2ItemFrame';
 
 export interface RuneChoice {
   value: string;
@@ -19,16 +21,57 @@ export interface RuneChoice {
   searchText: string;
 }
 
-export function RuneSocketPicker({ lang, socket, destination, current, options, disabled, onApply }: {
-  lang: Lang; socket: string; destination: string; current: RuneChoice; options: RuneChoice[];
-  disabled: boolean; onApply: (name: string) => void;
+export function RuneSocketPicker({
+  lang,
+  socket,
+  destination,
+  current,
+  options,
+  disabled,
+  onApply,
+  open: controlledOpen,
+  onOpenChange,
+  showTrigger = true,
+}: {
+  lang: Lang;
+  socket: string;
+  destination: string;
+  current: RuneChoice;
+  options: RuneChoice[];
+  disabled: boolean;
+  onApply: (name: string) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  showTrigger?: boolean;
 }) {
   const tt = bindT(lang);
+  const active = usePanelActive();
   const manifest = useArtManifest();
   const pickerId = useId();
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : uncontrolledOpen;
   const [query, setQuery] = useState('');
   const [value, setValue] = useState(current.value);
+  const [lastOpen, setLastOpen] = useState(false);
+
+  if (open && !lastOpen) {
+    setLastOpen(true);
+    setQuery('');
+    setValue(current.value);
+  } else if (!open && lastOpen) {
+    setLastOpen(false);
+  }
+
+  const setOpen = (next: boolean) => {
+    if (next) {
+      setQuery('');
+      setValue(current.value);
+    }
+    if (!isControlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
+
   const currentArt = current.value ? resolveItemArt(manifest, { name: current.value }) : null;
   const entries = useMemo(() => options.map(option => [option.value, ...option.aliasLines]), [options]);
   const alternate = useSearchAliases(entries, query, lang);
@@ -37,17 +80,40 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
   const candidate = options.find(option => option.value === value);
   const changed = candidate && candidate.value !== current.value;
   const searchLabel = tt('items.augmentSearch');
+  const triggerHint = disabled ? undefined : tt(current.value ? 'items.socketClickEdit' : 'items.socketClickInsert');
 
-  return <div className="app-select rune-socket">
-    <Dialog open={open} onOpenChange={next => {
-      if (next) { setQuery(''); setValue(current.value); }
-      setOpen(next);
-    }}>
-      <DialogTrigger render={<AppButton role="combobox" aria-label={socket} aria-expanded={open} aria-controls={pickerId} disabled={disabled} />}>
-        <span className="rune-socket-number" aria-hidden="true">{socket}</span>
-        {currentArt && <ItemArtFrame manifest={manifest} frame={currentArt} size="mini" className="rune-socket-art" />}
-        {current.label}
-      </DialogTrigger>
+  const triggerButton = (
+    <AppButton role="combobox" aria-label={socket} aria-expanded={open} aria-controls={pickerId} disabled={disabled}>
+      <span className="rune-socket-number" aria-hidden="true">{socket}</span>
+      {currentArt && <ItemArtFrame manifest={manifest} frame={currentArt} size="mini" className="rune-socket-art" />}
+      <span className="rune-socket-label">{current.label}</span>
+    </AppButton>
+  );
+
+  const dialog = (
+    <Dialog open={open} onOpenChange={setOpen}>
+      {showTrigger && (
+        active && !open ? (
+          <TooltipProvider delayDuration={180}>
+            <Tooltip>
+              <TooltipTrigger render={<DialogTrigger render={triggerButton} />} />
+              <TooltipContent className="poe2-socket-tooltip" side="top" sideOffset={6}>
+                <SocketTooltipBody
+                  manifest={manifest}
+                  runeArt={currentArt}
+                  slotLabel={socket}
+                  title={current.label}
+                  isFilled={Boolean(current.value)}
+                  effects={current.effects}
+                  hint={triggerHint}
+                />
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        ) : (
+          <DialogTrigger render={triggerButton} />
+        )
+      )}
       {open && <DialogContent className="rune-picker" showCloseButton={false}>
         <DialogTitle>{destination}</DialogTitle>
         <DialogDescription>
@@ -68,13 +134,18 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
           {visible.map((option, index) => {
             const optionArt = option.value ? resolveItemArt(manifest, { name: option.value }) : null;
             return <Fragment key={option.value}>
-            {option.group && option.group !== visible[index - 1]?.group && <p className="rune-picker-group">{option.group}</p>}
-            <label className="rune-picker-option">
-              <RadioGroupItem value={option.value} />
-              {optionArt && <ItemArtFrame manifest={manifest} frame={optionArt} size="mini" lazy className="rune-picker-art" />}
-              <span>{option.label}{option.effects[0] && <small>{option.effects[0]}</small>}</span>
-            </label>
-          </Fragment>;
+              {option.group && option.group !== visible[index - 1]?.group && <p className="rune-picker-group">{option.group}</p>}
+              <label className="rune-picker-option">
+                <RadioGroupItem value={option.value} />
+                {optionArt
+                  ? <ItemArtFrame manifest={manifest} frame={optionArt} size="mini" lazy className="rune-picker-art" />
+                  : (manifest ? <span className="rune-picker-empty-art" aria-hidden="true" /> : null)}
+                <span className="rune-picker-option-text">
+                  <span className="rune-picker-option-name">{option.label}</span>
+                  {option.effects[0] && <small>{option.effects[0]}</small>}
+                </span>
+              </label>
+            </Fragment>;
           })}
         </RadioGroup>
         {changed && <div className="rune-picker-preview" aria-live="polite">
@@ -85,11 +156,13 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
           <DialogClose render={<AppButton />}>{tt('items.cancel')}</DialogClose>
           <AppButton className="button-primary" disabled={disabled || !changed} onClick={() => {
             if (!changed) return;
-            setOpen(false);
             onApply(candidate.value);
+            setOpen(false);
           }}>{tt(current.value ? (candidate?.value ? 'items.augmentReplace' : 'items.augmentRemove') : 'items.augmentInsert')}</AppButton>
         </div>
       </DialogContent>}
     </Dialog>
-  </div>;
+  );
+
+  return showTrigger ? <div className="app-select rune-socket">{dialog}</div> : dialog;
 }

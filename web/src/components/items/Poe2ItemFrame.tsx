@@ -1,11 +1,74 @@
 import type { ReactNode } from 'react';
+import type { ItemAugmentInfo } from '../../api/types';
+import { bindT, type Lang } from '../../lib/i18n';
+import { upgradeT } from '../../lib/upgradeText';
 import {
+  MAX_DISPLAY_SOCKETS,
+  resolveItemArt,
   resolveUiFrame,
   type ArtManifest,
   type ItemSpriteFrame,
 } from '../../lib/artAtlas';
 import { ArtSprite } from '../shared/ArtSprite';
+import { usePanelActive } from '../shared/UiContext';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import './poe2ItemFrame.css';
+
+export interface SocketSlotView {
+  index: number;
+  label: string;
+  runeName?: string;
+  displayName?: string;
+  emptyLabel?: string;
+  effects?: readonly string[];
+  hint?: string;
+  interactive?: boolean;
+  disabled?: boolean;
+  onSelect?: () => void;
+}
+
+export function buildSocketSlotViews({
+  augmentInfo,
+  lang,
+  runeOptions,
+  emptyRuneChoice,
+  disabled,
+  onSelect,
+}: {
+  augmentInfo: ItemAugmentInfo;
+  lang: Lang;
+  runeOptions: readonly { value: string; label: string; effects: readonly string[] }[];
+  emptyRuneChoice: { value: string; label: string; effects: readonly string[] };
+  disabled: boolean;
+  onSelect: (index: number) => void;
+}): SocketSlotView[] {
+  const tt = bindT(lang);
+  const socketWord = upgradeT(lang, 'augmentSocket');
+  const readOnlyHint = !augmentInfo.editable
+    ? upgradeT(lang, augmentInfo.reason === 'unknown_base'
+      ? 'unknownBase'
+      : augmentInfo.reason === 'invalid_sockets' ? 'augmentInvalid' : 'augmentReadOnly')
+    : undefined;
+  return Array.from({ length: augmentInfo.sockets }, (_, index): SocketSlotView => {
+    const equipped = augmentInfo.runes[index] ?? '';
+    const choice = runeOptions.find(option => option.value === equipped)
+      ?? { ...emptyRuneChoice, value: equipped, label: equipped || emptyRuneChoice.label };
+    return {
+      index,
+      label: `${socketWord} ${index + 1}`,
+      runeName: equipped || undefined,
+      displayName: equipped ? choice.label : undefined,
+      emptyLabel: emptyRuneChoice.label,
+      effects: choice.effects.length > 0 ? choice.effects : undefined,
+      hint: augmentInfo.editable
+        ? tt(equipped ? 'items.socketClickEdit' : 'items.socketClickInsert')
+        : readOnlyHint,
+      interactive: augmentInfo.editable,
+      disabled: disabled || !augmentInfo.editable,
+      onSelect: () => onSelect(index),
+    };
+  });
+}
 
 function uiRarityKey(rarity: string): 'normal' | 'magic' | 'rare' | 'unique' | 'relic' | 'gem' {
   if (rarity === 'magic' || rarity === 'rare' || rarity === 'unique' || rarity === 'relic' || rarity === 'gem') {
@@ -105,34 +168,137 @@ export function Poe2Separator({ manifest, rarity }: { manifest: ArtManifest | nu
   );
 }
 
-/** PoE2 in-game rune socket pips (filled client texture vs recessed empty ring) overlaid on item artwork. */
+export function SocketTooltipBody({
+  manifest,
+  runeArt,
+  slotLabel,
+  title,
+  isFilled,
+  effects,
+  hint,
+}: {
+  manifest: ArtManifest | null;
+  runeArt: ItemSpriteFrame | null;
+  slotLabel: string;
+  title: string;
+  isFilled: boolean;
+  effects?: readonly string[];
+  hint?: string;
+}) {
+  return (
+    <>
+      <div className="poe2-socket-tooltip-head">
+        {runeArt && (
+          <span className="poe2-socket-tooltip-icon" aria-hidden="true">
+            <ArtSprite manifest={manifest} frame={runeArt} className="size-full" />
+          </span>
+        )}
+        <div className="poe2-socket-tooltip-titles">
+          <span className="poe2-socket-tooltip-slot">{slotLabel}</span>
+          <strong className={isFilled ? 'poe2-socket-tooltip-name' : 'poe2-socket-tooltip-empty'}>
+            {title}
+          </strong>
+        </div>
+      </div>
+      {effects && effects.length > 0 && (
+        <ul className="poe2-socket-tooltip-effects">
+          {effects.map((effect, effectIdx) => (
+            <li key={effectIdx}>{effect}</li>
+          ))}
+        </ul>
+      )}
+      {hint && <span className="poe2-socket-tooltip-hint">{hint}</span>}
+    </>
+  );
+}
+
+/** PoE2 in-game rune sockets overlaid on item artwork; supports hover inspection and direct click-to-edit. */
 export function Poe2RuneSockets({
   manifest,
   sockets,
   filled,
+  runeNames,
+  socketItems,
   corrupted = false,
   compact = false,
 }: {
   manifest: ArtManifest | null;
   sockets: number;
   filled: number;
+  runeNames?: readonly string[];
+  socketItems?: readonly SocketSlotView[];
   corrupted?: boolean;
   compact?: boolean;
 }) {
-  if (sockets <= 0) return null;
-  const count = Math.min(sockets, 6);
+  const active = usePanelActive();
+  const count = Math.min(Math.max(sockets, socketItems?.length ?? 0), MAX_DISPLAY_SOCKETS);
+  if (count <= 0) return null;
   const filledFrame =
     resolveUiFrame(manifest, corrupted ? 'rune_socket_corrupted' : 'rune_socket_filled')
     ?? resolveUiFrame(manifest, 'rune_socket_filled');
+  const hasInteractive = Boolean(socketItems?.length);
 
   return (
-    <span className={`poe2-sockets${compact ? ' is-compact' : ''}`} aria-hidden="true">
+    <span
+      className={`poe2-sockets${compact ? ' is-compact' : ''}${count >= 4 ? ' is-dense' : ''}${hasInteractive ? ' has-socket-ui' : ''}`}
+      aria-hidden={hasInteractive ? undefined : 'true'}
+    >
       {Array.from({ length: count }, (_, idx) => {
-        const isFilled = idx < filled;
-        return (
-          <span key={idx} className={`poe2-socket-pip${isFilled ? ' is-filled' : ' is-empty'}${corrupted ? ' is-corrupted' : ''}`}>
-            {isFilled && filledFrame ? <ArtSprite manifest={manifest} frame={filledFrame} className="poe2-socket-img" /> : null}
+        const item = socketItems?.[idx];
+        const runeName = item ? (item.runeName ?? '') : (runeNames?.[idx] ?? '');
+        const isFilled = item ? Boolean(runeName) : (Boolean(runeName) || idx < filled);
+        const runeArt = runeName ? resolveItemArt(manifest, { name: runeName }) : null;
+        const pipClass = `poe2-socket-pip${isFilled ? ' is-filled' : ' is-empty'}${runeArt ? ' has-rune-art' : ''}${corrupted ? ' is-corrupted' : ''}${item?.interactive ? ' is-interactive' : ''}`;
+        const inner = isFilled
+          ? (runeArt
+            ? <ArtSprite manifest={manifest} frame={runeArt} className="poe2-socket-rune-art" />
+            : (filledFrame ? <ArtSprite manifest={manifest} frame={filledFrame} className="poe2-socket-img" /> : null))
+          : (item?.interactive && !item.disabled ? <span className="poe2-socket-plus" aria-hidden="true">+</span> : null);
+
+        if (!item) {
+          return <span key={idx} className={pipClass}>{inner}</span>;
+        }
+
+        const title = item.displayName || item.runeName || item.emptyLabel || '';
+        const ariaLabel = title ? `${item.label}: ${title}` : item.label;
+        const trigger = item.interactive ? (
+          <button
+            type="button"
+            className={pipClass}
+            disabled={item.disabled}
+            aria-label={ariaLabel}
+            onClick={(event) => {
+              event.stopPropagation();
+              item.onSelect?.();
+            }}
+          >
+            {inner}
+          </button>
+        ) : (
+          <span className={pipClass} tabIndex={0} role="img" aria-label={ariaLabel}>
+            {inner}
           </span>
+        );
+
+        if (!active) return <span key={idx}>{trigger}</span>;
+
+        return (
+          <TooltipProvider key={idx} delayDuration={120}>
+            <Tooltip>
+              <TooltipTrigger render={trigger} />
+              <TooltipContent className="poe2-socket-tooltip" side="top" sideOffset={6}>
+                <SocketTooltipBody
+                  manifest={manifest}
+                  runeArt={runeArt}
+                  slotLabel={item.label}
+                  title={title}
+                  isFilled={isFilled}
+                  effects={item.effects}
+                  hint={item.hint}
+                />
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         );
       })}
     </span>
@@ -141,7 +307,7 @@ export function Poe2RuneSockets({
 
 /**
  * Recessed PoE2 inventory grid plate displaying an item/jewel/rune's 2D WebP sprite
- * with rarity backlight and optional overlaid rune socket pips.
+ * with rarity backlight and optional overlaid rune sockets.
  */
 export function ItemArtFrame({
   manifest,
@@ -150,6 +316,8 @@ export function ItemArtFrame({
   size = 'thumb',
   sockets = 0,
   filledSockets = 0,
+  runeNames,
+  socketItems,
   corrupted = false,
   lazy = false,
   className = '',
@@ -160,23 +328,29 @@ export function ItemArtFrame({
   size?: 'mini' | 'thumb' | 'slot' | 'showcase';
   sockets?: number;
   filledSockets?: number;
+  runeNames?: readonly string[];
+  socketItems?: readonly SocketSlotView[];
   corrupted?: boolean;
   lazy?: boolean;
   className?: string;
 }) {
   if (!manifest || !frame) return null;
+  const totalSockets = Math.max(sockets, socketItems?.length ?? 0);
+  const hasInteractiveSockets = Boolean(socketItems?.length);
   return (
     <span
       className={`poe2-item-plate poe2-plate-${size} rarity-${rarity}${corrupted ? ' is-corrupted' : ''}${className ? ` ${className}` : ''}`}
       data-grid={`${frame.gw}x${frame.gh}`}
-      aria-hidden="true"
+      aria-hidden={hasInteractiveSockets ? undefined : 'true'}
     >
       <ArtSprite manifest={manifest} frame={frame} lazy={lazy} className="poe2-item-sprite" />
-      {sockets > 0 && (
+      {totalSockets > 0 && (
         <Poe2RuneSockets
           manifest={manifest}
-          sockets={sockets}
+          sockets={totalSockets}
           filled={filledSockets}
+          runeNames={runeNames}
+          socketItems={socketItems}
           corrupted={corrupted}
           compact={size !== 'showcase'}
         />

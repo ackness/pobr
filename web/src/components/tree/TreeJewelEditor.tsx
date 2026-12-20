@@ -9,7 +9,7 @@ import { NoteEditor } from '../shared/NoteEditor';
 import { JewelDraftSources } from './JewelDraftSources';
 import { ItemArtFrame } from '../items/Poe2ItemFrame';
 import { ArtSprite } from '../shared/ArtSprite';
-import { parseItemVisualInfo, resolveItemArtFromText, resolveJewelSocketArt, useArtManifest } from '../../lib/artAtlas';
+import { resolveJewelSocketArt, useArtManifest, useResolvedItemVisual } from '../../lib/artAtlas';
 
 const JEWEL_TEMPLATE = 'Rarity: RARE\nMy Jewel\nEmerald\n+50 to maximum Life';
 
@@ -37,8 +37,8 @@ export function TreeJewelEditor({ session, lang, jewelEdit, socketText, socketLa
   const tt = bindT(lang);
   const manifest = useArtManifest();
   const previewText = jewelEdit.draft || socketText;
-  const jewelVisual = previewText ? parseItemVisualInfo(previewText) : null;
-  const jewelItemArt = resolveItemArtFromText(manifest, previewText);
+  const { visual: resolvedJewelVisual, frame: jewelItemArt } = useResolvedItemVisual(manifest, previewText);
+  const jewelVisual = previewText ? resolvedJewelVisual : null;
   const jewelOrbArt = resolveJewelSocketArt(manifest, previewText);
   const jewelRef = useRef<HTMLDivElement>(null);
   const applyJewelRef = useRef<HTMLButtonElement>(null);

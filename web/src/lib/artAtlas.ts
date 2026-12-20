@@ -5,8 +5,9 @@
  * (pure fixture tests or minimal builds), all resolvers gracefully return `null`.
  */
 
-import { useEffect, useSyncExternalStore } from 'react';
-import type { PassiveNode } from '../api/types';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { getBackend } from '../api/backend';
+import type { ItemLineJson, PassiveNode } from '../api/types';
 import { itemLines, rarityOf } from '../hooks/useLocalizedLines';
 import { itemHasTitle } from './itemClipboard';
 
@@ -72,8 +73,13 @@ const ASCENDANCY_BACKGROUND_ALIASES: Record<string, string> = {
   Witch3b: 'classWitch:Class4',
 };
 
-/** Pre-sorted base item names (longest first, pre-lowercased) for matching Magic item titles like "Surgeon's Ultimate Life Flask of Staunching". */
-let sortedBaseNames: { manifest: ArtManifest; entries: { name: string; lower: string }[] } | null = null;
+/** Pre-sorted base item names (longest first, diacritic-folded) for matching Magic item titles like "Surgeon's Ultimate Life Flask of Staunching". */
+let sortedBaseNames: {
+  manifest: ArtManifest;
+  entries: { name: string; folded: string }[];
+  byFolded: Map<string, string>;
+  uniquesByFolded: Map<string, string>;
+} | null = null;
 
 function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
   return record && Object.hasOwn(record, key) ? record[key] : undefined;
@@ -278,21 +284,32 @@ export function getCircularMaskedSheet(
 // Item, Unique, Rune, Jewel & Passive Tree Resolvers
 // ---------------------------------------------------------------------------
 
-function baseNamesLongestFirst(manifest: ArtManifest): { name: string; lower: string }[] {
-  if (sortedBaseNames?.manifest === manifest) return sortedBaseNames.entries;
-  const entries = Object.keys(manifest.items_by_name)
-    .filter((name) => name.length >= 3)
-    .sort((a, b) => b.length - a.length)
-    .map((name) => ({ name, lower: name.toLowerCase() }));
-  sortedBaseNames = { manifest, entries };
-  return entries;
+function foldLookupKey(name: string): string {
+  return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function manifestNameIndex(manifest: ArtManifest) {
+  if (sortedBaseNames?.manifest === manifest) return sortedBaseNames;
+  const byFolded = new Map<string, string>();
+  const entries: { name: string; folded: string }[] = [];
+  for (const name of Object.keys(manifest.items_by_name)) {
+    const folded = foldLookupKey(name);
+    if (!byFolded.has(folded)) byFolded.set(folded, name);
+    if (name.length >= 3) entries.push({ name, folded });
+  }
+  entries.sort((a, b) => b.name.length - a.name.length);
+  const uniquesByFolded = new Map<string, string>();
+  for (const name of Object.keys(manifest.uniques)) {
+    const folded = foldLookupKey(name);
+    if (!uniquesByFolded.has(folded)) uniquesByFolded.set(folded, name);
+  }
+  sortedBaseNames = { manifest, entries, byFolded, uniquesByFolded };
+  return sortedBaseNames;
 }
 
 function stripPoBPrefix(name: string): string {
   return name
-    .replace(/^Superior\s+/i, '')
-    .replace(/^Exceptional\s+/i, '')
-    .replace(/^Synthesised\s+/i, '')
+    .replace(/^(?:Superior|Exceptional|Synthesised|精良的|卓越的)\s+/i, '')
     .trim();
 }
 
@@ -302,19 +319,34 @@ function resolveNameEntry(manifest: ArtManifest, entry: ItemSpriteFrame | string
   return entry;
 }
 
+function resolveUniqueByName(manifest: ArtManifest, name: string): ItemSpriteFrame | null {
+  const cleaned = name.trim();
+  if (!cleaned) return null;
+  const exact = own(manifest.uniques, cleaned);
+  if (exact) return exact;
+  const canonical = manifestNameIndex(manifest).uniquesByFolded.get(foldLookupKey(cleaned));
+  return canonical ? own(manifest.uniques, canonical) ?? null : null;
+}
+
 function matchBaseNameInTitle(manifest: ArtManifest, title: string): ItemSpriteFrame | null {
   const cleaned = stripPoBPrefix(title);
   if (!cleaned) return null;
   const exact = resolveNameEntry(manifest, own(manifest.items_by_name, cleaned));
   if (exact) return exact;
+  const index = manifestNameIndex(manifest);
+  const folded = foldLookupKey(cleaned);
+  const foldedKey = index.byFolded.get(folded);
+  if (foldedKey) {
+    const foldedHit = resolveNameEntry(manifest, own(manifest.items_by_name, foldedKey));
+    if (foldedHit) return foldedHit;
+  }
   // Magic items embed the base type inside prefix/suffix words (e.g. "Surgeon's Ultimate Life Flask of Staunching").
-  const lower = cleaned.toLowerCase();
-  for (const candidate of baseNamesLongestFirst(manifest)) {
-    const idx = lower.indexOf(candidate.lower);
+  for (const candidate of index.entries) {
+    const idx = folded.indexOf(candidate.folded);
     if (idx < 0) continue;
-    const before = idx === 0 || /[\s'’-]/.test(lower[idx - 1]);
-    const afterPos = idx + candidate.lower.length;
-    const after = afterPos === lower.length || /[\s'’-]/.test(lower[afterPos]);
+    const before = idx === 0 || /[\s'’-]/.test(folded[idx - 1]);
+    const afterPos = idx + candidate.folded.length;
+    const after = afterPos === folded.length || /[\s'’-]/.test(folded[afterPos]);
     if (before && after) return resolveNameEntry(manifest, own(manifest.items_by_name, candidate.name));
   }
   return null;
@@ -333,6 +365,19 @@ export interface ParsedItemHeader {
   fractured: boolean;
 }
 
+/** Maximum rune sockets any PoE2 item can display; bounds untrusted `Sockets:` headers before array allocation. */
+export const MAX_DISPLAY_SOCKETS = 6;
+
+function parseSocketsValue(val: string): number {
+  const trimmed = val.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(MAX_DISPLAY_SOCKETS, parsed) : 0;
+  }
+  const tokens = trimmed.match(/\b[SJRGBWA]\b/gi);
+  return tokens ? Math.min(MAX_DISPLAY_SOCKETS, tokens.length) : 0;
+}
+
 /** Extract visual header facts (rarity, name, base, baseTypeId, sockets, runes, special flags) from raw PoB item text. */
 export function parseItemVisualInfo(text: string): ParsedItemHeader {
   const rarity = rarityOf(text);
@@ -348,16 +393,15 @@ export function parseItemVisualInfo(text: string): ParsedItemHeader {
   for (const raw of rawLines) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
-    if (/^Base Type Id:/i.test(trimmed)) {
+    if (/^Base Type Id\s*:/i.test(trimmed)) {
       baseTypeId = trimmed.slice(trimmed.indexOf(':') + 1).trim();
-    } else if (/^Sockets:/i.test(trimmed)) {
-      const val = trimmed.slice(trimmed.indexOf(':') + 1).trim();
-      const tokens = val.match(/\b[SJRGBWA]\b/gi);
-      if (tokens) sockets = Math.max(sockets, tokens.length);
-    } else if (/^Rune:/i.test(trimmed)) {
-      const rune = trimmed.slice(trimmed.indexOf(':') + 1).trim();
-      if (rune && !/^none$/i.test(rune)) runes.push(rune);
-    } else if (/^(Twice\s+)?Corrupted$/i.test(trimmed)) {
+    } else if (/^(?:Sockets|插槽)\s*[:：]/i.test(trimmed)) {
+      const val = trimmed.slice(trimmed.search(/[:：]/) + 1).trim();
+      sockets = Math.max(sockets, parseSocketsValue(val));
+    } else if (/^(?:Rune|Soul Core|符文|灵核|靈魂核心)\s*[:：]/i.test(trimmed)) {
+      const rune = trimmed.slice(trimmed.search(/[:：]/) + 1).trim();
+      if (rune && !/^(?:none|无|無)$/i.test(rune)) runes.push(rune);
+    } else if (/^(?:(?:Twice\s+)?Corrupted|已腐化|二次腐化|已汙染|二次汙染)$/i.test(trimmed)) {
       corrupted = true;
     } else if (/\{desecrated\}/i.test(trimmed)) {
       desecrated = true;
@@ -373,8 +417,9 @@ export function parseItemVisualInfo(text: string): ParsedItemHeader {
   // Rare and Unique items carry 2 title lines (custom/unique name + base type); Normal/Magic have 1.
   const maybeBase = lines[1] ?? '';
   const isMetadataLine = (line: string) =>
-    /^(Rarity|Item Level|Quality|Sockets|LevelReq|Implicits|Radius|Rune|Base Type Id|Armour|Evasion|Energy Shield|Ward|Block|Physical Damage|Elemental Damage|Chaos Damage|Critical|Attacks per Second|Weapon Range|Requires|Variant|Selected Variant|Crafted|Prefix|Suffix|Unique ID|Limited to|Corrupted|Mirrored|Sanctified|Unidentified)\b/i.test(line)
-    || line.includes(':');
+    /^-{3,}$/.test(line)
+    || /^(Rarity|Item Level|Quality|Sockets|LevelReq|Implicits|Radius|Rune|Soul Core|Base Type Id|Armour|Evasion|Energy Shield|Ward|Block|Physical Damage|Elemental Damage|Chaos Damage|Critical|Attacks per Second|Weapon Range|Requires|Variant|Selected Variant|Crafted|Prefix|Suffix|Unique ID|Limited to|Corrupted|Mirrored|Sanctified|Unidentified|稀有度|物品等[级級]|品[质質]|插槽|需求|符文|灵核|靈魂核心|已腐化|已汙染)\b/i.test(line)
+    || /[:：]/.test(line);
   const base = itemHasTitle(rarity.toUpperCase()) && maybeBase && !isMetadataLine(maybeBase) ? maybeBase : '';
 
   return {
@@ -391,12 +436,10 @@ export function parseItemVisualInfo(text: string): ParsedItemHeader {
   };
 }
 
-/** Resolve the 2D item sprite frame for a raw PoB item text (equipment, flask, charm, jewel, rune, unique). */
-export function resolveItemArtFromText(manifest: ArtManifest | null, text: string | undefined): ItemSpriteFrame | null {
-  if (!manifest || !text) return null;
-  const info = parseItemVisualInfo(text);
+function resolveArtFromHeader(manifest: ArtManifest | null, info: ParsedItemHeader): ItemSpriteFrame | null {
+  if (!manifest) return null;
   if ((info.rarity === 'unique' || info.rarity === 'relic') && info.name) {
-    const uniqueFrame = own(manifest.uniques, info.name);
+    const uniqueFrame = resolveUniqueByName(manifest, info.name);
     if (uniqueFrame) return uniqueFrame;
   }
   if (info.baseTypeId) {
@@ -414,6 +457,171 @@ export function resolveItemArtFromText(manifest: ArtManifest | null, text: strin
   return null;
 }
 
+/** Merge raw item visual metadata with canonical English classified lines (handles Chinese clipboard/library items). */
+export function resolveItemVisualFromLines(
+  manifest: ArtManifest | null,
+  text: string | undefined,
+  classifiedLines?: readonly ItemLineJson[] | null,
+): { visual: ParsedItemHeader; frame: ItemSpriteFrame | null } {
+  const rawVisual = parseItemVisualInfo(text ?? '');
+  if (!classifiedLines?.length) {
+    return { visual: rawVisual, frame: resolveArtFromHeader(manifest, rawVisual) };
+  }
+  let name = rawVisual.name;
+  let base = rawVisual.base;
+  let baseTypeId = rawVisual.baseTypeId;
+  let sockets = rawVisual.sockets;
+  const classifiedRunes: string[] = [];
+  let corrupted = rawVisual.corrupted;
+  for (const line of classifiedLines) {
+    const trimmed = line.text.trim();
+    if (!trimmed) continue;
+    if (line.kind === 'name') {
+      name = trimmed;
+    } else if (line.kind === 'base') {
+      base = trimmed;
+    } else if (line.kind === 'struct') {
+      if (/^Base Type Id\s*:/i.test(trimmed)) {
+        baseTypeId = trimmed.slice(trimmed.indexOf(':') + 1).trim();
+      } else if (/^Sockets\s*:/i.test(trimmed)) {
+        sockets = Math.max(sockets, parseSocketsValue(trimmed.slice(trimmed.indexOf(':') + 1)));
+      } else if (/^(?:Rune|Soul Core)\s*:/i.test(trimmed)) {
+        const rune = trimmed.slice(trimmed.indexOf(':') + 1).trim();
+        if (rune && !/^none$/i.test(rune)) classifiedRunes.push(rune);
+      } else if (/^(?:Twice\s+)?Corrupted$/i.test(trimmed)) {
+        corrupted = true;
+      }
+    }
+  }
+  const runes = classifiedRunes.length > 0 ? classifiedRunes : rawVisual.runes;
+  const visual: ParsedItemHeader = {
+    ...rawVisual,
+    name,
+    base,
+    baseTypeId,
+    sockets: Math.max(sockets, runes.length),
+    runes,
+    corrupted,
+  };
+  const frame = resolveArtFromHeader(manifest, visual) ?? resolveArtFromHeader(manifest, rawVisual);
+  return { visual, frame };
+}
+
+/** Resolve the 2D item sprite frame for a raw PoB item text (equipment, flask, charm, jewel, rune, unique). */
+export function resolveItemArtFromText(manifest: ArtManifest | null, text: string | undefined): ItemSpriteFrame | null {
+  if (!manifest || !text) return null;
+  return resolveArtFromHeader(manifest, parseItemVisualInfo(text));
+}
+
+const MAX_CLASSIFIED_CACHE = 256;
+const classifiedCacheByBackend = new WeakMap<object, Map<string, Promise<ItemLineJson[]>>>();
+
+function hasNonAscii(value: string): boolean {
+  return /[^\u0020-\u007e]/.test(value);
+}
+
+function needsCanonicalClassification(manifest: ArtManifest | null, text: string | undefined): boolean {
+  if (!manifest || !text?.trim()) return false;
+  const info = parseItemVisualInfo(text);
+  if (!resolveArtFromHeader(manifest, info)) return true;
+  return info.runes.some(hasNonAscii);
+}
+
+function getBoundedCacheEntry<V>(cache: Map<string, V>, key: string): V | undefined {
+  const hit = cache.get(key);
+  if (hit === undefined) return undefined;
+  cache.delete(key);
+  cache.set(key, hit);
+  return hit;
+}
+
+function setBoundedCacheEntry<V>(cache: Map<string, V>, key: string, value: V, limit: number): void {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+async function classifyItemLinesCached(text: string): Promise<ItemLineJson[]> {
+  const backend = await getBackend();
+  if (typeof backend?.classifyItemLines !== 'function') return [];
+  let cache = classifiedCacheByBackend.get(backend);
+  if (!cache) {
+    cache = new Map();
+    classifiedCacheByBackend.set(backend, cache);
+  }
+  const existing = getBoundedCacheEntry(cache, text);
+  if (existing) return existing;
+  const pending = backend.classifyItemLines(text).catch(() => {
+    cache!.delete(text);
+    return [] as ItemLineJson[];
+  });
+  setBoundedCacheEntry(cache, text, pending, MAX_CLASSIFIED_CACHE);
+  return pending;
+}
+
+/** Resolve item artwork and canonical socket metadata for raw item text, falling back to cached WASM classification for Chinese items. */
+export function useResolvedItemVisual(
+  manifest: ArtManifest | null,
+  text: string | undefined,
+): { visual: ParsedItemHeader; frame: ItemSpriteFrame | null } {
+  const shouldClassify = needsCanonicalClassification(manifest, text);
+  const [classified, setClassified] = useState<{ text: string; lines: ItemLineJson[] } | null>(null);
+  useEffect(() => {
+    if (!shouldClassify || !text) return;
+    let cancelled = false;
+    void classifyItemLinesCached(text).then((lines) => {
+      if (!cancelled && lines.length > 0) setClassified({ text, lines });
+    });
+    return () => { cancelled = true; };
+  }, [shouldClassify, text]);
+  const lines = classified && classified.text === text ? classified.lines : null;
+  return useMemo(() => resolveItemVisualFromLines(manifest, text, lines), [manifest, text, lines]);
+}
+
+/** Batch-resolve item visuals (used by the Paper Doll where slots are mapped dynamically). */
+export function useResolvedItemVisuals(
+  manifest: ArtManifest | null,
+  texts: readonly (string | undefined)[],
+): { visual: ParsedItemHeader; frame: ItemSpriteFrame | null }[] {
+  const missingTexts = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const text of texts) {
+      if (!text || seen.has(text) || !needsCanonicalClassification(manifest, text)) continue;
+      seen.add(text);
+      out.push(text);
+    }
+    return out;
+  }, [manifest, texts]);
+  const missingKey = missingTexts.join('\0');
+  const [resolvedMap, setResolvedMap] = useState<ReadonlyMap<string, ItemLineJson[]>>(() => new Map());
+  useEffect(() => {
+    if (missingTexts.length === 0) return;
+    let cancelled = false;
+    void Promise.all(missingTexts.map(async (text) => [text, await classifyItemLinesCached(text)] as const))
+      .then((entries) => {
+        if (cancelled) return;
+        const populated = entries.filter(([, lines]) => lines.length > 0);
+        if (populated.length === 0) return;
+        setResolvedMap((prev) => {
+          const next = new Map(prev);
+          for (const [text, lines] of populated) next.set(text, lines);
+          return next;
+        });
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingKey]);
+  return useMemo(
+    () => texts.map((text) => resolveItemVisualFromLines(manifest, text, text ? resolvedMap.get(text) : null)),
+    [manifest, texts, resolvedMap],
+  );
+}
+
 /** Resolve 2D artwork for catalog entries (UniqueCatalog, ItemCrafter, RuneSocketPicker). */
 export function resolveItemArt(
   manifest: ArtManifest | null,
@@ -421,7 +629,7 @@ export function resolveItemArt(
 ): ItemSpriteFrame | null {
   if (!manifest) return null;
   if (query.uniqueName) {
-    const uniqueFrame = own(manifest.uniques, query.uniqueName);
+    const uniqueFrame = resolveUniqueByName(manifest, query.uniqueName);
     if (uniqueFrame) return uniqueFrame;
   }
   if (query.id) {

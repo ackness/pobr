@@ -108,12 +108,32 @@ test('imported equipment has native bases, slot candidates and editable rune soc
   await expect(picker).toContainText('当前增幅器');
   const search = picker.getByRole('searchbox');
   await expect(search).toBeFocused();
+  // Option rows stay on one horizontal line with no horizontal scrollbar or vertical overlap.
+  const pickerGeometry = await picker.evaluate(root => {
+    const list = root.querySelector('.rune-picker-options');
+    const rows = [...root.querySelectorAll('.rune-picker-option')].slice(0, 5);
+    const rowOverlaps = rows.some((row, i) => i > 0 && row.getBoundingClientRect().top < rows[i - 1].getBoundingClientRect().bottom - 1);
+    return {
+      overflowX: list ? list.scrollWidth > list.clientWidth + 1 : true,
+      rowOverlaps,
+    };
+  });
+  expect(pickerGeometry).toEqual({ overflowX: false, rowOverlaps: false });
   await search.fill('高级钢铁');
   await picker.getByRole('radio', { name: /^高级钢铁符文/ }).check();
   await expect(picker.locator('.rune-picker-preview')).toContainText('高级钢铁符文');
   await picker.getByRole('button', { name: '取消', exact: true }).click();
   await expect(picker).toBeHidden();
   await expect(socket).toContainText('完美钢铁符文');
+
+  // Clicking a socket directly on the item showcase artwork opens the same picker.
+  const showcaseSocket = page.locator('.item-detail .item-art-showcase .poe2-socket-pip').first();
+  if (await showcaseSocket.count() > 0) {
+    await showcaseSocket.click();
+    await expect(picker).toBeVisible();
+    await picker.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(picker).toBeHidden();
+  }
 
   await socket.click();
   await search.fill('高级钢铁');
@@ -127,6 +147,16 @@ test('imported equipment has native bases, slot candidates and editable rune soc
   await page.locator('.socket-count-controls').getByRole('button', { name: '减少插槽', exact: true }).click();
   await expect(runes).toHaveCount(3, { timeout: 30_000 });
   await expect(page.locator('.rune-editor .calc-error')).toHaveCount(0);
+
+  // Hovering an equipped Paper Doll slot opens the editable floating preview card and can be toggled off.
+  await amulet.hover();
+  const hoverCard = page.locator('.equipment-hover-popover');
+  await expect(hoverCard).toBeVisible();
+  await hoverCard.getByRole('button', { name: '编辑物品', exact: true }).click();
+  await expect(hoverCard.locator('.equipment-hover-editor')).toBeVisible();
+  await hoverCard.getByRole('button', { name: '关闭悬浮预览', exact: true }).click();
+  await expect(hoverCard).toBeHidden();
+  await expect(page.locator('.doll-hover-toggle')).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('equipment details show a tagged catalyst roll from the real engine', async ({ page }, testInfo) => {

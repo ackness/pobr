@@ -125,22 +125,22 @@
     border-radius: .25rem;
   }
   .poe2-plate-thumb {
-    width: 3.5rem;
-    height: 3.5rem;
-    padding: .25rem;
+    width: 4.5rem;
+    height: 4.5rem;
+    padding: .28rem;
   }
   .poe2-plate-thumb[data-grid='2x3'],
   .poe2-plate-thumb[data-grid='2x4'],
   .poe2-plate-thumb[data-grid='1x3'],
   .poe2-plate-thumb[data-grid='1x4'] {
-    height: 4.5rem;
+    height: 5.5rem;
   }
   .poe2-plate-showcase {
     padding: .5rem;
-    min-width: 4.5rem;
-    min-height: 4.5rem;
-    max-width: 9.5rem;
-    max-height: 11.5rem;
+    min-width: 5.25rem;
+    min-height: 5.25rem;
+    max-width: min(100%, 10.5rem);
+    max-height: 13rem;
     /* Subtle PoE2 inventory grid squares behind showcased artwork */
     background-image:
       linear-gradient(rgba(255, 240, 210, .035) 1px, transparent 1px),
@@ -149,14 +149,14 @@
       linear-gradient(180deg, #111319 0%, #08090c 100%);
     background-size: 2.25rem 2.25rem, 2.25rem 2.25rem, 100% 100%, 100% 100%;
   }
-  .poe2-plate-showcase[data-grid='1x1'] { width: 4.75rem; height: 4.75rem; }
-  .poe2-plate-showcase[data-grid='1x2'] { width: 4.5rem; height: 7.25rem; }
-  .poe2-plate-showcase[data-grid='1x3'] { width: 4.5rem; height: 9.5rem; }
-  .poe2-plate-showcase[data-grid='1x4'] { width: 4.5rem; height: 11rem; }
-  .poe2-plate-showcase[data-grid='2x1'] { width: 7.5rem; height: 4.5rem; }
-  .poe2-plate-showcase[data-grid='2x2'] { width: 6.75rem; height: 6.75rem; }
-  .poe2-plate-showcase[data-grid='2x3'] { width: 6.75rem; height: 9.5rem; }
-  .poe2-plate-showcase[data-grid='2x4'] { width: 6.75rem; height: 11rem; }
+  .poe2-plate-showcase[data-grid='1x1'] { width: 5.5rem; height: 5.5rem; }
+  .poe2-plate-showcase[data-grid='1x2'] { width: 5.5rem; height: 8.5rem; }
+  .poe2-plate-showcase[data-grid='1x3'] { width: 5.5rem; height: 10.5rem; }
+  .poe2-plate-showcase[data-grid='1x4'] { width: 5.5rem; height: 12rem; }
+  .poe2-plate-showcase[data-grid='2x1'] { width: 8.5rem; height: 5.25rem; }
+  .poe2-plate-showcase[data-grid='2x2'] { width: 8.25rem; height: 8.25rem; }
+  .poe2-plate-showcase[data-grid='2x3'] { width: 8.25rem; height: 11.25rem; }
+  .poe2-plate-showcase[data-grid='2x4'] { width: 8.25rem; height: 12.75rem; }
 
   .poe2-plate-slot {
     width: 100%;
@@ -165,11 +165,11 @@
     border: 0;
     box-shadow: none;
     border-radius: 0;
-    padding: .1rem;
+    padding: .08rem;
   }
 
   /* -------------------------------------------------------------------------
-   * PoE2 Rune Socket Pips (overlaid vertically/centered over item artwork)
+   * PoE2 Rune Sockets (overlaid cleanly over item artwork)
    * ------------------------------------------------------------------------- */
   .poe2-sockets {
     position: absolute;
@@ -179,44 +179,187 @@
     align-items: center;
     justify-content: center;
     align-content: center;
-    gap: .22rem;
-    padding: .25rem;
+    gap: .4rem;
+    padding: .35rem;
     pointer-events: none;
   }
+  .poe2-sockets.has-socket-ui .poe2-socket-pip {
+    pointer-events: auto;
+  }
   .poe2-socket-pip {
-    width: 1.05rem;
-    height: 1.05rem;
+    position: relative;
+    width: 2.25rem;
+    height: 2.25rem;
+    min-height: 0;
+    padding: .18rem;
     border-radius: 50%;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: radial-gradient(circle at 38% 35%, #2c2a26, #09090b 75%);
-    border: 1.5px solid #8a7756;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, .92), inset 0 1px 3px rgba(0, 0, 0, .9);
+    overflow: hidden;
+    background: radial-gradient(circle at 38% 32%, #24211c, #070709 76%);
+    border: 2px solid #96815c;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .92), inset 0 2px 5px rgba(0, 0, 0, .9);
+    transition: transform var(--dur-fast, 120ms) ease-out, border-color var(--dur-fast, 120ms) linear, box-shadow var(--dur-fast, 120ms) linear;
+  }
+  .poe2-sockets.is-dense .poe2-socket-pip {
+    width: 1.9rem;
+    height: 1.9rem;
+    padding: .14rem;
   }
   .poe2-socket-pip.is-empty {
-    background: radial-gradient(circle at 50% 50%, #090a0d 55%, #23201b 100%);
-    border-color: rgba(154, 134, 98, .72);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, .95), inset 0 2px 5px rgba(0, 0, 0, .95);
+    background: radial-gradient(circle at 50% 50%, rgba(8, 9, 12, .88) 52%, rgba(36, 32, 26, .92) 100%);
+    border: 2px dashed rgba(182, 158, 114, .78);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .9), inset 0 2px 7px rgba(0, 0, 0, .95);
   }
   .poe2-socket-pip.is-filled {
-    border-color: #d9bd82;
-    background: radial-gradient(circle, #382e1e, #0d0c0a);
+    border-color: #e1c487;
+    background: radial-gradient(circle at 45% 40%, #2a241a, #0a0b0f 80%);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .92), 0 0 8px rgba(216, 182, 111, .22), inset 0 1px 4px rgba(0, 0, 0, .85);
   }
   .poe2-socket-pip.is-corrupted.is-filled {
     border-color: #df525f;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .92), 0 0 8px rgba(223, 82, 95, .28), inset 0 1px 4px rgba(0, 0, 0, .85);
+  }
+  button.poe2-socket-pip.is-interactive {
+    cursor: pointer;
+  }
+  button.poe2-socket-pip.is-interactive:hover:not(:disabled),
+  button.poe2-socket-pip.is-interactive:focus-visible {
+    transform: scale(1.1);
+    border-color: #f3d799;
+    box-shadow: 0 0 0 2px rgba(216, 182, 111, .35), 0 4px 12px rgba(0, 0, 0, .95);
+    outline: none;
+  }
+  button.poe2-socket-pip.is-interactive:active:not(:disabled) {
+    transform: scale(1.02);
+  }
+  button.poe2-socket-pip.is-interactive:disabled {
+    opacity: .65;
+    cursor: default;
+  }
+  .poe2-socket-plus {
+    font-size: .95rem;
+    font-weight: 600;
+    line-height: 1;
+    color: rgba(218, 194, 146, .75);
+    transition: color var(--dur-fast, 120ms) linear;
+  }
+  button.poe2-socket-pip.is-interactive:hover:not(:disabled) .poe2-socket-plus {
+    color: #f5dda3;
+  }
+  .poe2-sockets.is-compact {
+    gap: .24rem;
+    padding: .2rem;
   }
   .poe2-sockets.is-compact .poe2-socket-pip {
-    width: .82rem;
-    height: .82rem;
-    border-width: 1px;
+    width: 1.45rem;
+    height: 1.45rem;
+    padding: .1rem;
+    border-width: 1.5px;
+  }
+  .poe2-sockets.is-compact.is-dense .poe2-socket-pip {
+    width: 1.2rem;
+    height: 1.2rem;
+    padding: .08rem;
+  }
+  .poe2-plate-slot .poe2-sockets.is-compact .poe2-socket-pip {
+    width: 1.32rem;
+    height: 1.32rem;
+    padding: .08rem;
+  }
+  .poe2-plate-slot .poe2-sockets.is-compact.is-dense .poe2-socket-pip {
+    width: 1.1rem;
+    height: 1.1rem;
+  }
+  .poe2-sockets.is-compact .poe2-socket-plus {
+    font-size: .75rem;
   }
   .poe2-plate-mini .poe2-sockets {
     display: none;
   }
-  .poe2-socket-img {
+  .poe2-socket-img,
+  .poe2-socket-rune-art {
     width: 100%;
     height: 100%;
     display: block;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .9));
+  }
+}
+
+/* Socket hover card tooltip lives in @layer app so it cleanly overrides Tailwind tooltip utilities. */
+@layer app {
+  .poe2-socket-tooltip {
+    display: grid;
+    gap: .4rem;
+    min-width: 11.5rem;
+    max-width: min(22rem, calc(100vw - 1.5rem));
+    padding: .65rem .75rem;
+    border-radius: .5rem;
+    border: 1px solid color-mix(in srgb, var(--primary) 42%, var(--border));
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+    text-align: left;
+    white-space: normal;
+  }
+  .poe2-socket-tooltip [data-slot='tooltip-arrow'] {
+    background: var(--popover);
+    fill: var(--popover);
+  }
+  .poe2-socket-tooltip-head {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-width: 0;
+  }
+  .poe2-socket-tooltip-icon {
+    width: 2rem;
+    height: 2rem;
+    flex: none;
+    padding: .15rem;
+    border-radius: .3rem;
+    border: 1px solid color-mix(in srgb, var(--primary) 45%, #3a342a);
+    background: #0c0e13;
+  }
+  .poe2-socket-tooltip-titles {
+    display: grid;
+    gap: .08rem;
+    min-width: 0;
+  }
+  .poe2-socket-tooltip-slot {
+    font-size: .6875rem;
+    color: var(--muted-foreground);
+    line-height: 1.2;
+  }
+  .poe2-socket-tooltip-name {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--primary);
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .poe2-socket-tooltip-empty {
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--muted-foreground);
+    line-height: 1.25;
+  }
+  .poe2-socket-tooltip-effects {
+    margin: 0;
+    padding: .35rem 0 0;
+    border-top: 1px solid var(--border);
+    list-style: none;
+    display: grid;
+    gap: .2rem;
+    font-size: var(--text-xs);
+    line-height: 1.45;
+    color: var(--foreground);
+  }
+  .poe2-socket-tooltip-hint {
+    font-size: .6875rem;
+    color: var(--muted-foreground);
+    padding-top: .25rem;
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   }
 }
