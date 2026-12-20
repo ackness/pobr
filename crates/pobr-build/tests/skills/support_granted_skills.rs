@@ -49,6 +49,54 @@ fn dark_consequences_is_used_at_the_rate_witchtoads_spawn() {
     assert_eq!(faster.dps, output.dps);
 }
 
+#[test]
+fn a_meta_trigger_does_not_override_the_witchtoad_spawn_rate() {
+    let build = pobr_build::Build::new()
+        .add_socket_group(
+            pobr_build::SocketGroup::new()
+                .with_gem_skill("MetaCastOnCritPlayer", 20)
+                .with_gem_skill("ElementalWeaknessPlayer", 20)
+                .with_gem_skill("SupportDoedresUndoingPlayer", 1)
+                .with_main_active_skill(3),
+        )
+        .with_main_socket_group(1);
+    let session =
+        pobr_build::calculate_with_data_session(&build, data(), &Default::default()).unwrap();
+    assert_eq!(session.output().action_rate, 8.0);
+    assert_eq!(session.output().skill_trigger_rate, 0.0);
+    assert!(!session.has_flag("SkillIsTriggered"));
+    assert!(!session.has_flag("TriggerOnCrit"));
+}
+
+/// A directly imported additional effect still needs its granting event.
+/// Its base use time cannot replace a missing source calculation.
+#[test]
+fn a_support_granted_attack_cannot_supply_a_trigger_source_rate() {
+    for (source, expected) in [
+        ("AxeChopPlayer", true),
+        ("TriggeredPoisonSporesPustulePlayer", false),
+        ("TriggeredSoulbreakerPlayer", false),
+    ] {
+        let build = pobr_build::Build::new()
+            .add_socket_group(
+                pobr_build::SocketGroup::new()
+                    .with_gem_skill("MetaCastWhileChannellingPlayer", 20)
+                    .with_gem_skill("FireballPlayer", 20)
+                    .with_gem_skill(source, 1)
+                    .with_main_active_skill(2),
+            )
+            .with_main_socket_group(1);
+        let session =
+            pobr_build::calculate_with_data_session(&build, data(), &Default::default()).unwrap();
+        assert!(session.has_flag("SkillIsTriggered"));
+        assert_eq!(
+            !session.mods_named("TriggerSourceRate").is_empty(),
+            expected,
+            "{source}"
+        );
+    }
+}
+
 /// The curse the support applies to is still cast by the character.
 #[test]
 fn the_supported_curse_keeps_the_characters_cast_rate() {
@@ -358,4 +406,29 @@ fn living_lightning_spawns_only_when_support_applies_to_primary_active_skill() {
         compatible.dps,
         bare.dps
     );
+}
+
+/// The active debuff or ground has damage per minute independent of the
+/// frequency of the events that apply it.
+#[test]
+fn support_granted_dot_keeps_one_instance_without_a_trigger_rate() {
+    use pobr_build::{Build, SocketGroup};
+    for (host, support) in [
+        ("ElementalWeaknessPlayer", "SupportWastingHexPlayer"),
+        ("FrostWallPlayer", "SupportCreepingChillPlayer"),
+    ] {
+        let build = Build::new()
+            .add_socket_group(
+                SocketGroup::new()
+                    .with_gem_skill(host, 20)
+                    .with_gem_skill(support, 1)
+                    .with_main_active_skill(2),
+            )
+            .with_main_socket_group(1);
+        let out = calculate_with_data(&build, data(), &Default::default()).unwrap();
+        assert_eq!(out.action_rate, 0.0, "{support}");
+        assert!(out.skill_dot_instance > 0.0, "{support}");
+        assert_eq!(out.skill_total_dot, out.skill_dot_instance, "{support}");
+        assert_eq!(out.combined_dps, out.skill_total_dot, "{support}");
+    }
 }

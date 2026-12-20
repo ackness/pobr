@@ -862,6 +862,23 @@ pub(in crate::calc_orchestrator) fn group_effect_incompatibility(
     group: &SocketGroup,
     active: &pobr_rules::skill_env::ActiveEffect<'_>,
 ) -> Option<String> {
+    effect_incompatibility(scope, group, active, true)
+}
+
+pub(in crate::calc_orchestrator) fn full_dps_effect_incompatibility(
+    scope: SelectionScope<'_>,
+    group: &SocketGroup,
+    active: &pobr_rules::skill_env::ActiveEffect<'_>,
+) -> Option<String> {
+    effect_incompatibility(scope, group, active, false)
+}
+
+fn effect_incompatibility(
+    scope: SelectionScope<'_>,
+    group: &SocketGroup,
+    active: &pobr_rules::skill_env::ActiveEffect<'_>,
+    allow_standalone: bool,
+) -> Option<String> {
     let (build, data) = (scope.build, scope.data);
     if let Some(reason) = data
         .granted_effects
@@ -877,13 +894,15 @@ pub(in crate::calc_orchestrator) fn group_effect_incompatibility(
     }
     // A standalone preview such as Doom Blast keeps its own level. An
     // attached support needs a compatible host before its child can trigger.
-    let has_host = group.gem_skills.iter().any(|g| {
-        data.granted_effects
-            .get(&g.skill_id)
-            .is_some_and(|e| !e.is_support)
-    });
-    if !has_host && origin.support_weapon_restrictions.is_empty() {
-        return None;
+    if allow_standalone && origin.support_weapon_restrictions.is_empty() {
+        let has_host = group.gem_skills.iter().any(|g| {
+            data.granted_effects
+                .get(&g.skill_id)
+                .is_some_and(|e| !e.is_support)
+        });
+        if !has_host {
+            return None;
+        }
     }
     if group.gem_skills.is_empty() {
         return Some(format!(

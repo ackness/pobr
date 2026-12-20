@@ -108,6 +108,7 @@ pub(super) fn calculate_prepared(
             super::clear_primary_skill_snapshot_inputs(scoped);
             saved
         });
+        let mut granted = std::collections::BTreeSet::new();
         for effect in group_active_effects(data, &view.socket_groups[group_index]) {
             // An item's InbuiltTrigger is one intrinsic ability. Exports can retain
             // its generated Item: row beside the editable group holding its supports.
@@ -190,12 +191,29 @@ pub(super) fn calculate_prepared(
                 selection.resolve_grip(options)?;
                 // Preserve the selectable row without counting the fallback
                 // character hit when its granting link is inactive.
-                if let Some(reason) = super::skill::resolve::group_effect_incompatibility(
+                if let Some(reason) = super::skill::resolve::full_dps_effect_incompatibility(
                     selection,
                     &scoped.socket_groups[group_index],
                     &effect,
                 ) {
                     row.unsupported_modifiers.push(reason);
+                    result.skills.push(row);
+                    continue;
+                }
+                // Multiple copies of a support share one source of each granted effect.
+                if let Some(gem) = view.socket_groups[group_index]
+                    .gem_skills
+                    .get(effect.gem_index)
+                    && data
+                        .granted_effects
+                        .get(&gem.skill_id)
+                        .is_some_and(|origin| origin.is_support)
+                    && !granted.insert((&gem.skill_id, effect.skill_id))
+                {
+                    row.unsupported_modifiers.push(format!(
+                        "Support:{}: duplicate granting support in this group",
+                        gem.skill_id
+                    ));
                     result.skills.push(row);
                     continue;
                 }

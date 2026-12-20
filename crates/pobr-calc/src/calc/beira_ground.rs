@@ -239,7 +239,8 @@ fn fill_totals(env: &mut Env, active: bool, strongest: f64) {
     };
     // Different supported-skill multi-Ignite rules do not establish a shared
     // cross-source stack budget. Keep that unresolved case independent.
-    let can_merge = out.ignite_max_stacks <= 1.0;
+    // Full DPS still counts the charm independently when this skill never triggers.
+    let can_merge = out.ignite_max_stacks <= 1.0 && !super::perform::no_trigger_events(env);
     let combined = if can_merge { main.max(current) } else { main };
     write(
         env,
