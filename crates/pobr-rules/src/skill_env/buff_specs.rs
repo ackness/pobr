@@ -573,20 +573,38 @@ fn support_modifiers_observed(
             mods.push(modifier);
         }
     }
-    for sup in &judgement.compatible {
+    let throw = trap_throw_host_effect(
+        group.gems.iter().map(|gem| gem.skill_id.as_str()),
+        data,
+        active_skill_id,
+    )
+    .map(|id| group_judgement_with_weapons(group, data, id, equipped_weapon_classes));
+    let throw_only = throw
+        .iter()
+        .flat_map(|j| &j.compatible)
+        .filter(|sup| !judgement.compatible.contains(sup));
+    for (sup, via_throw) in judgement
+        .compatible
+        .iter()
+        .map(|s| (s, false))
+        .chain(throw_only.map(|s| (s, true)))
+    {
         let gem = &group.gems[sup.gem_index];
         let set_index = support_stat_set_index(sup, group.gems);
-        ctx.record_quality_issues(
-            &sup.effect_id,
-            gem.quality,
-            data.quality_applicability_issues(&sup.effect_id, gem.quality, use_alt_quality),
-        );
         let mut stats = data.effect_stats_with_quality(
             &sup.effect_id,
             gem.gem_level,
             gem.quality,
             set_index,
             use_alt_quality,
+        );
+        if via_throw && !stats.all().any(|row| shared_trap_stat(&row.stat)) {
+            continue;
+        }
+        ctx.record_quality_issues(
+            &sup.effect_id,
+            gem.quality,
+            data.quality_applicability_issues(&sup.effect_id, gem.quality, use_alt_quality),
         );
         // A support's set_key is taken from its own selected set (per-set overrides are
         // located by the support's effect id). Note: vendor doesn't pass a statSet for
@@ -617,8 +635,9 @@ fn support_modifiers_observed(
                 }
             }
         } else {
-            if let Some((long_fuse_value, quality_value)) =
-                take_long_fuse_detonation_damage(&mut stats)
+            if !via_throw
+                && let Some((long_fuse_value, quality_value)) =
+                    take_long_fuse_detonation_damage(&mut stats)
                 && long_fuse_value != 0.0
             {
                 let host_set_key = host_set_key.get_or_insert_with(|| {
@@ -678,8 +697,13 @@ fn support_modifiers_observed(
                     );
                     limits.push(limit);
                 }
+                // Report downsides of the full support, but only apply shared stats.
+                !via_throw || shared_trap_stat(&stat.stat)
             },
             ));
+        }
+        if via_throw {
+            continue;
         }
         // A compatible support's per-level cost multiplier → `SupportManaMultiplier`
         // MORE (matching PoB2's `CalcActiveSkill.lua:689-691`:
@@ -696,51 +720,24 @@ fn support_modifiers_observed(
             mods.push(m);
         }
     }
-    if let Some(throw_host_id) = trap_throw_host_effect(group, data, active_skill_id) {
-        let throw_judgement =
-            group_judgement_with_weapons(group, data, throw_host_id, equipped_weapon_classes);
-        for sup in &throw_judgement.compatible {
-            if judgement
-                .compatible
-                .iter()
-                .any(|c| c.gem_index == sup.gem_index && c.effect_id == sup.effect_id)
-            {
-                continue;
-            }
-            let gem = &group.gems[sup.gem_index];
-            let set_index = support_stat_set_index(sup, group.gems);
-            let mut stats = data.effect_stats_with_quality(
-                &sup.effect_id,
-                gem.gem_level,
-                gem.quality,
-                set_index,
-                use_alt_quality,
-            );
-            for segment in [&mut stats.base, &mut stats.quality] {
-                segment.retain(|row| row.stat == "support_clustertrap_damage_+%_final");
-            }
-            if stats.base.is_empty() && stats.quality.is_empty() {
-                continue;
-            }
-            let set_key = data.selected_set_key(&sup.effect_id, set_index);
-            mods.extend(mapped_effect_stat_modifiers_observed(
-                ctx,
-                &stats,
-                SourceId::new(SourceKind::SupportGem, &sup.effect_id),
-                &sup.effect_id,
-                set_key.as_deref(),
-                gem.quality,
-                |_, _| {},
-            ));
-        }
-    }
     ctx.consumed_charge_benefit_double_chance = prev_double_chance;
     mods
 }
 
-fn trap_throw_host_effect<'a>(
-    group: &EnabledGroup<'a>,
-    data: &dyn BuffEnv,
+fn shared_trap_stat(stat: &str) -> bool {
+    matches!(
+        stat,
+        "support_clustertrap_damage_+%_final"
+            | "support_cooldown_reduction_cooldown_recovery_+%"
+            | "base_cooldown_speed_+%"
+            | "base_cooldown_speed_+%_final"
+    )
+}
+
+/// The throw that grants this trap payload, excluding unrelated triggered effects.
+pub fn trap_throw_host_effect<'a>(
+    gem_ids: impl IntoIterator<Item = &'a str>,
+    data: &(impl EffectLookup + ?Sized),
     active_skill_id: &str,
 ) -> Option<&'a str> {
     let active_effect = data.effect(active_skill_id)?;
@@ -751,18 +748,15 @@ fn trap_throw_host_effect<'a>(
     {
         return None;
     }
-    group.gems.iter().find_map(|gem| {
-        if gem.skill_id == active_skill_id {
-            return None;
-        }
-        let host = data.effect(&gem.skill_id)?;
-        (!host.is_support
-            && host.skill_types.iter().any(|t| t == "ThrowsTrap")
+    gem_ids.into_iter().find(|&id| {
+        id != active_skill_id
+            && data.effect(id).is_some_and(|host| {
+                !host.is_support && host.skill_types.iter().any(|t| t == "ThrowsTrap")
+            })
             && data
-                .additional_effects(&gem.skill_id)
+                .additional_effects(id)
                 .iter()
-                .any(|id| id == active_skill_id))
-        .then_some(gem.skill_id.as_str())
+                .any(|effect| effect == active_skill_id)
     })
 }
 
