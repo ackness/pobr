@@ -648,6 +648,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
           <AppButton
             className="doll-hover-toggle"
             aria-pressed={hoverPreview}
+            aria-label={tt('items.hoverPreview')}
             title={tt('items.hoverPreviewHint')}
             onClick={() => setHoverPreviewEnabled(!hoverPreview)}
           >
