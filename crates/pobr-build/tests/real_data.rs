@@ -52,6 +52,33 @@ fn crafting_catalog_uses_native_explicit_rolls() {
             &["Charms gain 0.1 charges per Second"],
             &["Charms gain 0.1 charges per Second"],
         ),
+        (
+            "LocalIncreasedPhysicalDamagePercent1",
+            1,
+            &["44% increased Physical Damage"],
+            &["(40-49)% increased Physical Damage"],
+        ),
+        (
+            "LocalIncreasedPhysicalDamagePercentAndAccuracyRating8",
+            81,
+            &["77% increased Physical Damage", "+187 to Accuracy Rating"],
+            &[
+                "(75-79)% increased Physical Damage",
+                "+(175-200) to Accuracy Rating",
+            ],
+        ),
+        (
+            "FlaskChargesUsed1",
+            1,
+            &["16% reduced Charges per use"],
+            &["(15-17)% reduced Charges per use"],
+        ),
+        (
+            "AdditionalAmmo1",
+            55,
+            &["Loads an additional bolt"],
+            &["Loads an additional bolt"],
+        ),
     ] {
         let affix = catalog.mods.iter().find(|affix| affix.id == id).unwrap();
         assert_eq!(affix.level, level, "{id}");
@@ -62,6 +89,17 @@ fn crafting_catalog_uses_native_explicit_rolls() {
             "{id}"
         );
     }
+
+    let crossbow = catalog
+        .bases
+        .iter()
+        .find(|base| base.name == "Varnished Crossbow")
+        .unwrap();
+    assert_eq!(
+        crossbow.implicits.as_deref().unwrap_or_default(),
+        ["Loads an additional bolt"]
+    );
+    assert_eq!(crossbow.missing_implicits, None);
 
     let incomplete = catalog
         .mods
