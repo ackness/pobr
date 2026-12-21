@@ -1727,6 +1727,8 @@ fn fit_limbs(
     {
         return Err(ApiError::bad_request("item-level"));
     }
+    let want_full_dps =
+        crate::api::request::requests_full_dps(before.iter().map(|s| s.id.as_str()));
     let mut positions = Vec::with_capacity(targets.len());
     for slot in targets {
         let mut limbs: Vec<SlotItemInput> = request
@@ -1742,6 +1744,7 @@ fn fit_limbs(
             text: copied.source.clone(),
         });
         let mut next_req = request.clone();
+        next_req.full_dps |= want_full_dps;
         next_req.limbs = Some(limbs);
         next_req.breakdowns = Some(Vec::new());
         let snap = services.calculate_build(&next_req)?;

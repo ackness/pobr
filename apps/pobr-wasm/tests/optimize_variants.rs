@@ -338,3 +338,534 @@ Implicits: 0
         }
     }
 }
+
+#[test]
+fn what_if_endpoints_evaluate_full_dps_and_legacy_full_dps_enabled() {
+    setup();
+    let request = json!({
+        "character": { "class_name": "Witch", "level": 90 },
+        "allocated_nodes": [54447],
+        "full_dps": true,
+        "socket_groups": [
+            {
+                "enabled": true,
+                "include_in_full_dps": true,
+                "gems": [{ "skill_id": "SummonSkeletalSnipersPlayer", "level": 20, "count": 5.0 }]
+            },
+            {
+                "enabled": true,
+                "include_in_full_dps": true,
+                "gems": [{ "skill_id": "FireballPlayer", "level": 20 }]
+            }
+        ],
+        "main_socket_group": 0,
+    });
+    let calc: Value =
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
+            .unwrap();
+    let expected_full_dps = calc["stats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "FullDPS")
+        .unwrap()["value"]
+        .as_f64()
+        .unwrap();
+    assert!(expected_full_dps > 0.0);
+
+    // 1. optimizeVariantsJson evaluates FullDPS / FullDotDPS matching calculateBuildJson.
+    let variants_resp: Value = serde_json::from_str(
+        &pobr_wasm::optimize_variants_json(
+            &json!({
+                "request": request,
+                "stats": ["FullDPS", "FullDotDPS", "MainMinionDPS"],
+                "variants": [
+                    { "label": "boost_minions", "extra_modifiers": ["Minions deal 100% increased Damage"] }
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let base_full = variants_resp["baseline"]["FullDPS"].as_f64().unwrap();
+    let boost_full = variants_resp["variants"][0]["stats"]["FullDPS"]
+        .as_f64()
+        .unwrap();
+    assert!((base_full - expected_full_dps).abs() < 1e-6);
+    assert!(boost_full > base_full);
+
+    // 2. nodePowerJson measures FullDPS delta on unallocated nodes.
+    let node_power: Value = serde_json::from_str(
+        &pobr_wasm::node_power_json(
+            &json!({
+                "request": request,
+                "power_stat": "FullDPS",
+                "max_depth": 2,
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!((node_power["base"].as_f64().unwrap() - expected_full_dps).abs() < 1e-6);
+    assert!(
+        node_power["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["delta"].as_f64().unwrap() > 0.0),
+        "expected at least one positive FullDPS node delta: {node_power}"
+    );
+
+    // 3. attributionJson populates baseline.FullDPS and positive socket_group deltas.
+    let attribution: Value = serde_json::from_str(
+        &pobr_wasm::attribution_json(
+            &json!({
+                "request": request,
+                "fields": ["FullDPS", "MainMinionDPS"],
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        (attribution["baseline"]["FullDPS"].as_f64().unwrap() - expected_full_dps).abs() < 1e-6
+    );
+    let group_deltas: Vec<f64> = attribution["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "socket_group")
+        .map(|e| e["deltas"]["FullDPS"].as_f64().unwrap())
+        .collect();
+    assert_eq!(group_deltas.len(), 2);
+    assert!(
+        group_deltas.iter().all(|&d| d > 0.0),
+        "both included groups should contribute positive FullDPS delta: {group_deltas:?}"
+    );
+
+    // 4. Legacy `full_dps_enabled: true` on a masked inactive weapon-set group matches calculateBuildJson.
+    let legacy_request = json!({
+        "character": { "class_name": "Witch", "level": 90 },
+        "full_dps": true,
+        "weapon_swap": { "active": 1, "alternate_items": [], "exclusive_nodes": [[], []] },
+        "socket_groups": [
+            {
+                "enabled": true,
+                "weapon_set": 1,
+                "include_in_full_dps": true,
+                "gems": [{ "skill_id": "FireballPlayer", "level": 20 }]
+            },
+            {
+                "enabled": false,
+                "full_dps_enabled": true,
+                "weapon_set": 2,
+                "include_in_full_dps": true,
+                "gems": [{ "skill_id": "SparkPlayer", "level": 20 }]
+            }
+        ],
+    });
+    let legacy_calc: Value = serde_json::from_str(
+        &pobr_wasm::calculate_build_json(&legacy_request.to_string()).unwrap(),
+    )
+    .unwrap();
+    let legacy_expected = legacy_calc["stats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "FullDPS")
+        .unwrap()["value"]
+        .as_f64()
+        .unwrap();
+    let legacy_variants: Value = serde_json::from_str(
+        &pobr_wasm::optimize_variants_json(
+            &json!({
+                "request": legacy_request,
+                "stats": ["FullDPS"],
+                "variants": [{ "label": "noop" }],
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        (legacy_variants["baseline"]["FullDPS"].as_f64().unwrap() - legacy_expected).abs() < 1e-6
+    );
+    let legacy_attr: Value = serde_json::from_str(
+        &pobr_wasm::attribution_json(
+            &json!({
+                "request": legacy_request,
+                "fields": ["FullDPS"],
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let legacy_group1_delta = legacy_attr["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "socket_group" && e["id"] == "1")
+        .expect("legacy full_dps_enabled group should be attributed")["deltas"]["FullDPS"]
+        .as_f64()
+        .unwrap();
+    assert!(legacy_group1_delta > 0.0);
+}
+
+#[test]
+fn what_if_endpoints_sync_inactive_weapon_set_passives_and_full_dot_dps() {
+    setup();
+    // 1. Passive allocation on an active weapon set must propagate to shared nodes
+    // on inactive weapon sets evaluated by FullDPS in optimizeVariantsJson and nodePowerJson.
+    let swap_request = json!({
+        "character": { "class_name": "Witch", "level": 90 },
+        "allocated_nodes": [54447],
+        "full_dps": false,
+        "weapon_swap": { "active": 1, "alternate_items": [], "exclusive_nodes": [[], []] },
+        "socket_groups": [
+            {
+                "enabled": true,
+                "weapon_set": 2,
+                "include_in_full_dps": true,
+                "gems": [{ "skill_id": "FireballPlayer", "level": 20 }]
+            }
+        ],
+    });
+    let mut calc_base_req = swap_request.clone();
+    calc_base_req["full_dps"] = json!(true);
+    let calc_base: Value =
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&calc_base_req.to_string()).unwrap())
+            .unwrap();
+    let expected_base = calc_base["stats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "FullDPS")
+        .unwrap()["value"]
+        .as_f64()
+        .unwrap();
+    let mut calc_with_node_req = calc_base_req;
+    calc_with_node_req["allocated_nodes"] = json!([54447, 64379]);
+    let calc_with_node: Value = serde_json::from_str(
+        &pobr_wasm::calculate_build_json(&calc_with_node_req.to_string()).unwrap(),
+    )
+    .unwrap();
+    let expected_with_node = calc_with_node["stats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "FullDPS")
+        .unwrap()["value"]
+        .as_f64()
+        .unwrap();
+    assert!(expected_with_node > expected_base);
+
+    let swap_variants: Value = serde_json::from_str(
+        &pobr_wasm::optimize_variants_json(
+            &json!({
+                "request": swap_request,
+                "stats": ["FullDPS"],
+                "variants": [{ "label": "alloc_64379", "allocate_nodes": [64379] }],
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!((swap_variants["baseline"]["FullDPS"].as_f64().unwrap() - expected_base).abs() < 1e-6);
+    assert!(
+        (swap_variants["variants"][0]["stats"]["FullDPS"]
+            .as_f64()
+            .unwrap()
+            - expected_with_node)
+            .abs()
+            < 1e-6
+    );
+
+    let swap_power: Value = serde_json::from_str(
+        &pobr_wasm::node_power_json(
+            &json!({
+                "request": swap_request,
+                "power_stat": "FullDPS",
+                "nodes": [64379],
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let power_delta = swap_power["entries"][0]["delta"].as_f64().unwrap();
+    assert!((power_delta - (expected_with_node - expected_base)).abs() < 1e-6);
+
+    // 2. FullDotDPS is evaluated and responds to DoT modifiers even when request.full_dps is false.
+    let dot_request = json!({
+        "character": { "class_name": "Witch", "level": 90 },
+        "full_dps": false,
+        "socket_groups": [
+            {
+                "enabled": true,
+                "include_in_full_dps": true,
+                "gems": [{ "skill_id": "EssenceDrainPlayer", "level": 20, "stat_set_index": 2 }]
+            }
+        ],
+    });
+    let mut dot_calc_req = dot_request.clone();
+    dot_calc_req["full_dps"] = json!(true);
+    let dot_calc: Value =
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&dot_calc_req.to_string()).unwrap())
+            .unwrap();
+    let expected_dot = dot_calc["stats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "FullDotDPS")
+        .unwrap()["value"]
+        .as_f64()
+        .unwrap();
+    assert!(expected_dot > 0.0);
+
+    let dot_variants: Value = serde_json::from_str(
+        &pobr_wasm::optimize_variants_json(
+            &json!({
+                "request": dot_request,
+                "stats": ["FullDotDPS"],
+                "variants": [
+                    { "label": "chaos", "extra_modifiers": ["100% increased Chaos Damage"] }
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let base_dot = dot_variants["baseline"]["FullDotDPS"].as_f64().unwrap();
+    let boosted_dot = dot_variants["variants"][0]["stats"]["FullDotDPS"]
+        .as_f64()
+        .unwrap();
+    assert!((base_dot - expected_dot).abs() < 1e-6);
+    assert!(boosted_dot > base_dot);
+
+    // 3. Imported XML weapon sets without an explicit `weapon_swap` override keep
+    // inactive-set exclusive nodes across jewel-socket XML rebuilds and do not leak
+    // already-allocated active-set exclusive nodes when re-requested.
+    let xml = r#"<PathOfBuilding2>
+        <Build level="90" className="Witch"/>
+        <Tree activeSpec="1">
+            <Spec nodes="54447,4739,64379" treeVersion="1_0">
+                <WeaponSet1 nodes="4739"/>
+                <WeaponSet2 nodes="64379"/>
+            </Spec>
+        </Tree>
+    </PathOfBuilding2>"#;
+    let code = pobr_build::encode_pob_code(xml).unwrap();
+    let xml_request = json!({
+        "pob_code": code,
+        "full_dps": false,
+        "socket_groups": [
+            {
+                "enabled": true,
+                "weapon_set": 2,
+                "include_in_full_dps": true,
+                "gems": [{ "skill_id": "FireballPlayer", "level": 20 }]
+            }
+        ],
+    });
+    let xml_variants: Value = serde_json::from_str(
+        &pobr_wasm::optimize_variants_json(
+            &json!({
+                "request": xml_request,
+                "stats": ["FullDPS"],
+                "variants": [
+                    { "label": "alloc_empty_socket", "allocate_nodes": [2491] },
+                    { "label": "realloc_set1_exclusive", "allocate_nodes": [4739] },
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let xml_base = xml_variants["baseline"]["FullDPS"].as_f64().unwrap();
+    let after_socket = xml_variants["variants"][0]["stats"]["FullDPS"]
+        .as_f64()
+        .unwrap();
+    let after_realloc = xml_variants["variants"][1]["stats"]["FullDPS"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        xml_base > expected_base,
+        "Set 2 exclusive node 64379 should raise XML baseline FullDPS ({xml_base} vs {expected_base})"
+    );
+    assert!(
+        (after_socket - xml_base).abs() < 1e-6,
+        "allocating empty socket 2491 must preserve Set 2 exclusive node 64379 ({after_socket} vs {xml_base})"
+    );
+    assert!(
+        (after_realloc - xml_base).abs() < 1e-6,
+        "re-allocating already-active Set 1 exclusive node 4739 must not leak onto Set 2 ({after_realloc} vs {xml_base})"
+    );
+}
+
+#[test]
+fn full_dps_variants_isolate_secondary_skill_errors() {
+    setup();
+    let main =
+        json!({"include_in_full_dps": true, "gems":[{"skill_id":"FireballPlayer","level":20}]});
+    let broken =
+        json!({"include_in_full_dps": true, "gems":[{"skill_id":"UnknownPlayer","level":1}]});
+    let result: Value = serde_json::from_str(&pobr_wasm::optimize_variants_json(&json!({
+        "request": {"character":{"class_name":"Witch","level":90}, "socket_groups":[main], "main_socket_group":0},
+        "stats":["FullDPS"],
+        "variants":[{"socket_groups":[main, broken]}, {}]
+    }).to_string()).unwrap()).unwrap();
+    let rows = &result["variants"];
+    assert!(rows[0]["error"].as_str().unwrap().contains("UnknownPlayer"));
+    assert_eq!(rows[0]["stats"], json!({}));
+    assert!(rows[1]["error"].is_null());
+    assert_eq!(rows[1]["stats"], result["baseline"]);
+}
+
+fn partial_full_dps_request() -> Value {
+    json!({
+        "character": {"class_name":"Witch","level":90},
+        "allocated_nodes":[54447], "main_socket_group":0, "full_dps":true,
+        "socket_groups":[
+            {"include_in_full_dps":true,"gems":[{"skill_id":"FireballPlayer","level":20}]},
+            {"include_in_full_dps":true,"gems":[{"skill_id":"SparkPlayer","level":20}]},
+            {"include_in_full_dps":true,"gems":[{"skill_id":"UnknownPlayer","level":1}]}
+        ]
+    })
+}
+
+#[test]
+fn partial_full_dps_variants_reject_only_new_row_errors() {
+    setup();
+    let request = partial_full_dps_request();
+    let mut groups = request["socket_groups"].as_array().unwrap().clone();
+    let mut changed = groups.clone();
+    changed[2]["gems"][0]["skill_id"] = json!("AnotherUnknownPlayer");
+    groups.push(groups[2].clone());
+    for include in [true, false] {
+        let input = json!({
+            "request":request, "stats":["FullDPS"], "include_baseline":include,
+            "variants":[{}, {"socket_groups":groups}, {"socket_groups":changed}]
+        });
+        let result: Value =
+            serde_json::from_str(&pobr_wasm::optimize_variants_json(&input.to_string()).unwrap())
+                .unwrap();
+        let rows = &result["variants"];
+        assert!(rows[0]["error"].is_null(), "{rows}");
+        assert!(rows[0]["stats"]["FullDPS"].as_f64().unwrap() > 0.0);
+        if include {
+            assert_eq!(rows[0]["stats"], result["baseline"]);
+        } else {
+            assert!(result["baseline"].is_null());
+        }
+        for (index, skill) in [(1, "UnknownPlayer"), (2, "AnotherUnknownPlayer")] {
+            assert_eq!(rows[index]["stats"], json!({}));
+            assert_eq!(
+                rows[index]["error"],
+                format!("calculation error: Cannot resolve included effect {skill}")
+            );
+        }
+    }
+}
+
+#[test]
+fn partial_full_dps_keeps_healthy_groups_available_to_planners() {
+    setup();
+    let request = partial_full_dps_request();
+    let plan = |input: Value| -> Value {
+        serde_json::from_str(&pobr_wasm::plan_json(&input.to_string()).unwrap()).unwrap()
+    };
+    let opt = plan(json!({
+        "kind":"optimize_supports", "request":request, "group_index":1,
+        "capacity":1, "objective":{"stat":"FullDPS"}
+    }));
+    let full = opt["baseline"]["FullDPS"].as_f64().unwrap();
+    assert!(full > 0.0);
+    assert!(opt["plans"][0]["stats"]["FullDPS"].as_f64().unwrap() > full);
+
+    let cmp = plan(json!({
+        "kind":"compare_supports", "request":request, "group_index":1,
+        "skill_ids":["SupportRapidCastingPlayer"], "damage_stat":"FullDPS"
+    }));
+    assert_eq!(cmp["baseline"]["stats"]["FullDPS"], full);
+    assert!(
+        cmp["results"]["SupportRapidCastingPlayer"]["delta"]
+            .as_f64()
+            .unwrap()
+            > 0.0
+    );
+
+    let passives = plan(json!({
+        "kind":"plan_passives", "request":request, "points":1, "objective":{"stat":"TotalDPS"}
+    }));
+    assert!(passives["baseline"]["TotalDPS"].as_f64().unwrap() > 0.0);
+    assert!(!passives["plans"].as_array().unwrap().is_empty());
+
+    let mut healthy = request.clone();
+    healthy["socket_groups"].as_array_mut().unwrap().pop();
+    let builds = plan(json!({"kind":"compare_builds", "a":request, "b":healthy, "basis":"own"}));
+    let row = builds["stats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "FullDPS")
+        .unwrap();
+    assert_eq!(row["before"], full);
+    assert_eq!(row["delta"], 0.0);
+}
+
+#[test]
+fn full_dps_planners_respect_explicit_allocations_across_xml_weapon_sets() {
+    setup();
+    for (set, nodes) in [(1, vec![54447, 4739]), (2, vec![54447])] {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+            <Build level="90" className="Witch"/>
+            <Tree activeSpec="1"><Spec nodes="54447,4739" treeVersion="1_0">
+                <WeaponSet{set} nodes="4739"/>
+            </Spec></Tree>
+        </PathOfBuilding2>"#
+        );
+        let request = json!({
+            "pob_code": pobr_build::encode_pob_code(&xml).unwrap(),
+            "allocated_nodes": nodes,
+            "full_dps": true,
+            "socket_groups": [{"weapon_set":2, "include_in_full_dps":true, "gems":[{"skill_id":"FireballPlayer","level":20}]}]
+        });
+        let calc: Value =
+            serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
+                .unwrap();
+        let full = calc["stats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "FullDPS")
+            .unwrap()["value"]
+            .as_f64()
+            .unwrap();
+        assert!(full > 0.0);
+        let variants: Value = serde_json::from_str(
+            &pobr_wasm::optimize_variants_json(
+                &json!({
+                    "request":request,"stats":["FullDPS"],"variants":[{}]
+                })
+                .to_string(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let passives: Value = serde_json::from_str(&pobr_wasm::plan_json(&json!({
+            "kind":"plan_passives","request":request,"points":1,"objective":{"stat":"FullDPS"}
+        }).to_string()).unwrap()).unwrap();
+        for response in [variants, passives] {
+            assert_eq!(response["baseline"]["FullDPS"], full, "Set {set}");
+        }
+    }
+}

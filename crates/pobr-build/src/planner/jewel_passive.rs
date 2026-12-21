@@ -146,7 +146,10 @@ pub fn plan_jewel_passive_upgrades(
     }
 
     let collect_stats = objective_collect_stats(options.objective);
-    let before = services.calculate_build(options.request)?;
+    let want_full_dps = crate::api::request::requests_full_dps(collect_stats.iter().copied());
+    let mut baseline_req = options.request.clone();
+    baseline_req.full_dps |= want_full_dps;
+    let before = services.calculate_build(&baseline_req)?;
     result.evaluated += 1;
     result.baseline = collect_snapshot_stats(&before, &collect_stats);
     if !all_stats_finite(&result.baseline) {
@@ -754,6 +757,7 @@ pub fn plan_jewel_passive_upgrades(
                 })
                 .unwrap_or_default();
             let mut verify_req = options.request.clone();
+            verify_req.full_dps |= want_full_dps;
             verify_req.jewels = Some(jewels.clone());
             verify_req.allocated_nodes = Some(allocated_nodes.clone());
             if options.request.attribute_choices.is_some() {
