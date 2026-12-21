@@ -22,8 +22,8 @@ use crate::error::CliFailure;
 use crate::output::{CsvBuilder, OutputFormat};
 use crate::planner_fmt::{
     canonical_planner_slot, canonical_priority_slot, default_priority_slots, dps_stat_key,
-    format_node_list, parse_objective, pct_delta, run_plan, session_to_typed_calc_request,
-    single_affix_gain_columns, split_raw_items, stat_or_zero,
+    format_node_list, objective_dps_key, parse_objective, pct_delta, run_plan,
+    session_to_typed_calc_request, single_affix_gain_columns, split_raw_items, stat_or_zero,
 };
 use crate::runtime::{
     BuildDoc, RuntimeData, apply_limit, fmt_num, fmt_pct, read_text_or_file, summarize_item_text,
@@ -337,6 +337,7 @@ pub struct OptimizeSupportsOpts {
 fn prepare_group_calc_request(
     session: &mut crate::session::SavedSession,
     group_sel: Option<&str>,
+    primary_stat: &str,
     overrides: &CalcOverrides,
     rt: &RuntimeData,
 ) -> Result<
@@ -349,20 +350,17 @@ fn prepare_group_calc_request(
     let group_index = group_sel
         .map(|sel| resolve_socket_group_selector(session, sel, rt))
         .transpose()?;
-    if let Some(idx) = group_index
-        && overrides.skill.is_none()
-        && !overrides.full_dps
-    {
+    let local_group = group_index.filter(|_| {
+        overrides.skill.is_none() && !pobr_build::api::request::is_full_dps_stat(primary_stat)
+    });
+    if let Some(idx) = local_group {
         let target_set = session.resolve_skill_weapon_set(idx);
         if target_set != session.active_weapon_set() {
             session.switch_weapon_set(target_set);
         }
     }
     let mut calc_req = session_to_typed_calc_request(session, overrides, rt)?;
-    if let Some(idx) = group_index
-        && overrides.skill.is_none()
-        && !overrides.full_dps
-    {
+    if let Some(idx) = local_group {
         calc_req.main_socket_group = Some(idx);
     }
     Ok((calc_req, group_index))
@@ -374,10 +372,15 @@ pub fn optimize_supports(
 ) -> Result<String, CliFailure> {
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
     let mut session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
-    let (calc_req, group_index) =
-        prepare_group_calc_request(&mut session, opts.group.as_deref(), &opts.overrides, &rt)?;
 
     if !opts.compare.is_empty() {
+        let (calc_req, group_index) = prepare_group_calc_request(
+            &mut session,
+            opts.group.as_deref(),
+            opts.damage_stat.as_deref().unwrap_or("TotalDPS"),
+            &opts.overrides,
+            &rt,
+        )?;
         let mut skill_ids = Vec::with_capacity(opts.compare.len());
         for raw in &opts.compare {
             for id in resolve_gem_skill_ids(raw, true, &rt)? {
@@ -472,6 +475,13 @@ pub fn optimize_supports(
     }
 
     let objective = parse_objective(opts.objective.as_deref())?;
+    let (calc_req, group_index) = prepare_group_calc_request(
+        &mut session,
+        opts.group.as_deref(),
+        &objective.stat,
+        &opts.overrides,
+        &rt,
+    )?;
     let mut excluded_skill_ids = Vec::with_capacity(opts.exclude.len());
     for raw in &opts.exclude {
         for id in resolve_gem_skill_ids(raw, true, &rt)? {
@@ -498,7 +508,7 @@ pub fn optimize_supports(
         return Err(CliFailure::internal("unexpected plan response kind"));
     };
 
-    let dps_key = dps_stat_key(&res.baseline);
+    let dps_key = objective_dps_key(&res.baseline, &objective);
     let base_dps = stat_or_zero(&res.baseline, dps_key);
     let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
     let plans = apply_limit(res.plans, opts.limit);
@@ -623,7 +633,7 @@ pub fn optimize_passives(
         return Err(CliFailure::internal("unexpected plan response kind"));
     };
 
-    let dps_key = dps_stat_key(&res.baseline);
+    let dps_key = objective_dps_key(&res.baseline, &objective);
     let base_dps = stat_or_zero(&res.baseline, dps_key);
     let base_life = stat_or_zero(&res.baseline, "Life");
     let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
@@ -942,7 +952,7 @@ pub fn optimize_jewel_passives(
         return Err(CliFailure::internal("unexpected plan response kind"));
     };
 
-    let dps_key = dps_stat_key(&res.baseline);
+    let dps_key = objective_dps_key(&res.baseline, &objective);
     let base_dps = stat_or_zero(&res.baseline, dps_key);
     let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
     let plans = apply_limit(res.plans, opts.limit);
@@ -1167,7 +1177,7 @@ pub fn optimize_equipment(
         return Err(CliFailure::internal("unexpected plan response kind"));
     };
 
-    let dps_key = dps_stat_key(&res.baseline);
+    let dps_key = objective_dps_key(&res.baseline, &objective);
     let base_dps = stat_or_zero(&res.baseline, dps_key);
     let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
     let base_life = stat_or_zero(&res.baseline, "Life");
@@ -1280,14 +1290,19 @@ pub struct OptimizeGemsOpts {
 pub fn optimize_gems(opts: &OptimizeGemsOpts, format: OutputFormat) -> Result<String, CliFailure> {
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
     let mut session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
-    let (calc_req, group_index) =
-        prepare_group_calc_request(&mut session, opts.group.as_deref(), &opts.overrides, &rt)?;
     let objective = parse_objective(opts.objective.as_deref())?;
+    let (calc_req, group_index) = prepare_group_calc_request(
+        &mut session,
+        opts.group.as_deref(),
+        &objective.stat,
+        &opts.overrides,
+        &rt,
+    )?;
 
     let plan_req = PlanRequest::PlanGemUpgrades {
         request: calc_req,
         group_index,
-        objective: Some(objective),
+        objective: Some(objective.clone()),
         objective_preset: None,
         catalog: None,
     };
@@ -1332,7 +1347,7 @@ pub fn optimize_gems(opts: &OptimizeGemsOpts, format: OutputFormat) -> Result<St
                 };
                 let dps_p = match (&plan.stats, &plan.baseline) {
                     (Some(st), Some(base)) => {
-                        let key = dps_stat_key(base);
+                        let key = objective_dps_key(base, &objective);
                         pct_delta(stat_or_zero(st, key), stat_or_zero(base, key))
                     }
                     _ => plan.gain_percent.unwrap_or(0.0),
@@ -1354,7 +1369,7 @@ pub fn optimize_gems(opts: &OptimizeGemsOpts, format: OutputFormat) -> Result<St
             for (i, plan) in plans.iter().enumerate() {
                 let dps_p = match (&plan.stats, &plan.baseline) {
                     (Some(st), Some(base)) => {
-                        let key = dps_stat_key(base);
+                        let key = objective_dps_key(base, &objective);
                         pct_delta(stat_or_zero(st, key), stat_or_zero(base, key))
                     }
                     _ => plan.gain_percent.unwrap_or(0.0),
@@ -1427,7 +1442,7 @@ pub fn optimize_affixes(
         return Err(CliFailure::internal("unexpected plan response kind"));
     };
 
-    let dps_key = dps_stat_key(&res.baseline);
+    let dps_key = objective_dps_key(&res.baseline, &objective);
     let base_dps = stat_or_zero(&res.baseline, dps_key);
     let base_ehp = stat_or_zero(&res.baseline, "TotalEHP");
     let is_ehp_only = objective.stat == "TotalEHP"
@@ -1648,5 +1663,45 @@ pub fn optimize_priority(
             Ok(s)
         }
         OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_dps_group_target_preserves_main_skill_and_weapon_set() {
+        let rt = RuntimeData::load(
+            &ResolveOptions {
+                data_dir: Some(pobr_gamedata::current_data_dir()),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        let mut session =
+            crate::session::SavedSession::new_blank("Witch", "", 90, None, None, "").unwrap();
+        session.state.params.main_socket_group = Some(0);
+        session.state.socket_groups = serde_json::from_value(json!([
+            {"include_in_full_dps":true, "gems":[{"skill_id":"FireballPlayer","level":20,"quality":0}]},
+            {"include_in_full_dps":true, "weapon_set":2, "gems":[{"skill_id":"SparkPlayer","level":20,"quality":0}]}
+        ])).unwrap();
+        for stat in ["FullDPS", "FullDotDPS", "TotalDPS"] {
+            let objective = parse_objective(Some(stat)).unwrap();
+            let (request, target) = prepare_group_calc_request(
+                &mut session,
+                Some("1"),
+                &objective.stat,
+                &CalcOverrides::default(),
+                &rt,
+            )
+            .unwrap();
+            assert_eq!(target, Some(1));
+            let local = stat == "TotalDPS";
+            assert_eq!(request.main_socket_group, Some(usize::from(local)));
+            assert_eq!(session.active_weapon_set(), if local { 2 } else { 1 });
+            assert_eq!(objective_dps_key(&BTreeMap::new(), &objective), stat);
+        }
     }
 }
