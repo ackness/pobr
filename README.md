@@ -148,16 +148,18 @@ Stable IDs separate calculation from translated display text. PoB2 parity tests
 guard the recorded regression baseline; they do not imply complete mechanic
 coverage.
 
-Game and language data are not stored in this repository. Two companion
-repositories publish them as versioned GitHub Releases:
+Game, visual art, and language data are not stored in this repository. Two
+companion repositories publish them as versioned GitHub Releases:
 [ackness/repoe](https://github.com/ackness/repoe) publishes neutral game facts
 (`facts/*`) decoded from the PoE2 client (including English and Traditional
-Chinese text), and
+Chinese text) plus WebP visual art atlases (`art/*`), and
 [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats)
 publishes the Simplified and Traditional Chinese language package (`locale/*`).
-PoBR pins both in `pipeline/data.lock.json` and compiles the runtime snapshot
-locally with `mise run data:prepare` (using `tools/pobr-pack` and `rules/`;
-see [data architecture](docs/data-architecture.md)).
+PoBR pins facts and locale in `pipeline/data.lock.json` (compiled locally with
+`mise run data:prepare` via `tools/pobr-pack` and `rules/`) and visual art in
+`web/art.lock.json` (`mise run art:prepare`). See the
+[three-repository guide](docs/cross-repo-guide.md) and
+[data architecture](docs/data-architecture.md).
 
 Calculation runs locally in the browser; WeGame and market HTTP adapters use a
 Pages Worker. The WASM/JSON API and CLI are still evolving and may change
@@ -195,8 +197,8 @@ The eight internal libraries keep independent versions.
 | Find a guide | [Documentation index](docs/README.md) |
 | Install and use the CLI | [CLI guide](docs/cli.md) |
 | Understand the folders | [Source, data and local artifacts](docs/development-workflow.md#repository-layout) |
-| Contribute code | [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), [maintainer guide](docs/maintainer-guide.md) |
-| Update game data or ship a release | [Release runbook](RELEASING.md) (Chinese) |
+| Contribute code | [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), [three-repository guide](docs/cross-repo-guide.md), [maintainer guide](docs/maintainer-guide.md) |
+| Update game data or ship a release | [Release runbook](RELEASING.md) |
 | Add or fix a modifier | [Modifier guide](docs/contributing-mods.md), [change recipes](docs/recipes.md) |
 | Understand the API | [Build model](docs/build-model.md), [calculation outputs](docs/calc-outputs.md), [WASM package](docs/wasm-package.md) |
 | Check mechanics | [Mechanics](docs/mechanics/README.md), [deliberate differences](docs/pob2-differences.md) |

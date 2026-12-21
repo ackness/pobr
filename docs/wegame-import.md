@@ -1,77 +1,48 @@
-# WeGame 分享导入
+# WeGame Share Import
 
-在顶栏“BD 库”的导入框粘贴
-`https://www.wegame.com.cn/helper/poe2/#/share/<code>`。
-导入后可使用现有装备编辑器、技能组、天赋树、物品库和规划器，也可导出 PoBR 存档或 PoB2 构筑码。
-各格式携带的信息见[导入格式](import-formats.md)。
+Paste `https://www.wegame.com.cn/helper/poe2/#/share/<code>` into the **Build Library** import box in the top bar. After import, you can use the equipment editor, skill groups, passive tree, item library, and planners, or export PoBR saves and PoB2 build codes. See [Import Formats](import-formats.md) for a cross-format feature matrix.
 
-## 请求与部署
+## Request Path and Deployment
 
-页面向同源的 `POST /api/import/wegame` 发送 `{ "url": "..." }`。
-服务只读取分享页使用的五个公开 Profile 接口：`GetRoleInfo`、`GetEquipments`、
-`GetTalentTree`、`GetJewels`、`GetSkills`。请求不需要登录，不转发 Cookie 或凭据。
-返回包不包含账号 id、角色名或分享令牌，响应不缓存。
+The page posts `{ "url": "..." }` to same-origin `POST /api/import/wegame`. The Worker reads only the five public profile endpoints used by the share page (`GetRoleInfo`, `GetEquipments`, `GetTalentTree`, `GetJewels`, `GetSkills`) without login, cookies, credentials, or response caching, and strips account IDs, character names, and share tokens from the returned bundle.
 
-分享过期、任一接口失败或数据格式错误都会使导入失败，当前 BD 不会被残缺结果替换。
-返回的 `{ "format": "wegame", "version": 1, ... }` JSON 也可保存到本地，再从 JSON／文件入口导入。
+Expired shares, any failed upstream endpoint, or malformed payloads fail cleanly without replacing the current build. The returned `{ "format": "wegame", "version": 1, ... }` JSON can also be saved locally and re-imported via the JSON/file entry.
 
-`web/public/_worker.js` 是 Cloudflare Pages 的 advanced-mode Worker。
-Vite 会把它复制到 `dist/`；本地 `mise run web dev`、`mise run web preview` 与 `mise run web:preview`（含公网 `--tunnel` 默认模式；可用 `--no-wegame` 关闭）
-也使用同一处理器。其他静态托管服务需另行提供这个接口。计算仍由浏览器中的 WASM 执行。
+`web/public/_worker.js` is a Cloudflare Pages advanced-mode Worker copied into `dist/` by Vite and reused locally by `mise run web dev`, `mise run web preview`, and `mise run web:preview` (including public `--tunnel` mode by default; pass `--no-wegame` to disable). Other static hosts must provide an equivalent endpoint; calculation still runs locally in browser WASM.
 
-## 保留的输入
+## Preserved Inputs
 
-Rust 导入器与 `.build` 共用 `decode_build_file_json` 入口，读取：
+The Rust importer shares `decode_build_file_json` with `.build` and reads:
 
-- 角色等级、职业和升华。
-- 装备基底、词条、已掷出的防御值（含护甲、闪避、能量护盾、精魂 `type: 25`、符文结界 `type: 54`）、品质、符文插槽以及物品状态（双重腐化、复制、圣化）。识别到的催化类型随品质保留，词条沿用导入的数值；多行词条先整段翻译再分行，避免无根之源、永恒珠宝和传奇多行效果被拆散。工艺、破裂、亵渎和异化来源（含珠宝 `mod_descriptions[].type`）保留在对应词条上。
-- 装备栏位支持第三戒指（`Ring3`）、符文经络纹身符文（`Chakra` → `tattoo_runes`）、最多 6 枚咒符（`Charm 1`–`6`，按槽位顺序排列且咒符默认关闭以贴合常规面板），以及仅配备副武器组时自动激活对应武器组。
-- 技能组及宝石等级、品质、腐化状态；辅助宝石追加等级（如「由辅助宝石增加 N 等级」）会从面板等级中扣除以避免重复计入，腐化 `+1` 等级则原样保留；物品授予技能与默认攻击会关联来源装备与武器组；捕捉野兽（`伙伴：`）、灵体（`灵体：`）和灵魂水晶（`灵魂水晶：`）前缀自动映射到对应召唤技能。
-- 天赋属性选择、升华多选变体（`variant_overrides`）、追猎者「行者智慧」替代属性点、最多三组武器（`Weapon`／`Weapon2`／`Weapon3`）及专属天赋（`set1`–`set3`）、树上珠宝（含 `talent_tree.jewel_data` 半径与 Affinity 词缀）和活跃装备插槽中的已插珠宝。
-- PoE2 1.0 剧情固定任务天赋节点（9 项固定奖励）与终局航海日志祝福节点（沃拉娜、乌崔德、梅德韦德）会从普通天赋点中剥离并写入对应配置／任务奖励，替代默认剧情配置；旧版显式 `quest_stats` 仍向下兼容。
+- Character level, class, and ascendancy.
+- Item bases, affixes, rolled defences (Armour, Evasion, Energy Shield, Spirit `type: 25`, Runic Ward `type: 54`), quality, rune sockets, and item states (double-corrupted, mirrored, sanctified). Recognized catalyst types preserve quality and imported rolls; multiline affixes translate as whole blocks before line splitting so `From Nothing`, timeless jewels, and multiline uniques stay intact; crafted, fractured, desecrated, and mutated provenance (including jewel `mod_descriptions[].type`) stays attached.
+- Equipment slots including third ring (`Ring3`), Runic Meridians tattoo runes (`Chakra` -> `tattoo_runes`), up to 6 charms (`Charm 1`–`6`, ordered by slot and unchecked by default to match standard panels), and auto-activating the alternate weapon set when only it has weapons equipped.
+- Socket groups with gem level, quality, and corruption: support-granted bonus levels (e.g. `由辅助宝石增加 N 等级`) are subtracted from panel level to avoid double-counting while corruption `+1` stays intact; item-granted skills and default attacks link to their source slot and weapon set; captured beast (`伙伴：`), spectre (`灵体：`), and soul crystal (`灵魂水晶：`) prefixes map to their summoning skills.
+- Passive attribute choices, ascendancy branch choices (`variant_overrides`), Pathfinder "Traveller's Wisdom" alternate attributes, up to three weapon sets (`Weapon`/`Weapon2`/`Weapon3`) and exclusive passives (`set1`–`set3`), tree jewels (including `talent_tree.jewel_data` radius and Affinity mods), and active socketed gear jewels.
+- PoE2 1.0 fixed campaign quest passive nodes (9 fixed rewards) and endgame logbook blessings (Vorana, Uhtred, Medved) strip out of normal passives into config/quest rewards, superseding default campaign settings (legacy explicit `quest_stats` remains supported).
 
-宝石和装备基底优先使用简中语言包中按 ID 记录、英文名与当前游戏数据一致的名称，找不到时再查旧字典。
-导入器按每颗宝石的辅助标记匹配，因此「召唤侍从」里嵌入的主动技能也会保留。
-同名时优先选普通宝石。单件物品缺基底类型或解析失败时会跳过该件并保留其余装备；所有非致命问题
-（跳过物品、无法消除歧义的宝石或装备基底、未知天赋、未支持栏位等）同时写入结构化 `import_warnings`
-与 `[import]` 笔记。
-`PassiveJewel_<n>` 按游戏插槽表的行号映射，不能按第 n 个插槽猜测。
+Gems and item bases resolve first via zh-CN locale entries keyed by ID whose English name matches current game data, falling back to legacy dictionaries. Matching respects each gem's support flag so active skills socketed inside Summon Squire stay intact, and prefers ordinary gems over item-granted variants on name collisions. Single items missing a base type or failing item parse skip individually; all non-fatal issues write to both structured `import_warnings` and `[import]` notes. `PassiveJewel_<n>` maps by `PassiveJewelSlots` row index, never guessed by visual order.
 
-## 导入后要检查什么
+## What to Review After Import
 
-WeGame 不提供 PoB 战斗配置、主技能选择或技能与武器组的绑定。
-请确认主技能、抗性惩罚和战斗条件，并在技能页分配武器组。
-第二、第三组武器与专属天赋会保留，可在页面切换；来源顺序不能证明技能属于哪一组。
+WeGame omits PoB combat configuration, main skill selection, and skill weapon-set bindings: verify main skill, campaign resistance penalties, combat toggles, and per-group weapon sets on the **Skills** page (weapon sets 2 and 3 plus their passives are preserved and switchable).
 
-活跃装备与肢体插槽中的珠宝会导入到 `equipment_jewels` 并参与计算；萨满专用的 `Bonded:` 符文／神像词缀现会原样保留并交由引擎按天赋或狐狸神像条件自动启用。
-WeGame 接口本身不导出以下数据，导入后需在对应页面人工核对或补充：
-- **7 项剧情多选任务**（部落圣物、毒液药剂、卡鲁教诲、第四章三项纹身、正义女神，WeGame 在 `skill_overrides` 中返回 `null`）——请在配置页勾选。
-- **召唤侍从专属装备**（6 槽位）——请在装备页的「侍从装备」区域手动配置。
-- **「妄想症」珠宝词条**（WeGame 返回空的 `mod_descriptions`）与 **永恒珠宝征服核心**——请在天赋树珠宝槽补充。
-- **非活动武器组装备中的珠宝**及**同时配备双武器组时的主副手归属**。
-词典缺少的 1.0 新增宝石／底材名会在解析失败时报告；未支持的词条保留现有计算诊断。
-导入成功不代表每个游戏机制都已支持。旧存档若曾丢失另一组武器或物品结构，需要重新导入来源。
+Active gear/limb jewels import into `equipment_jewels` and participate in calculations; `Bonded:` rune/idol lines stay intact and activate automatically via engine passive/Fox Idol rules. The following fields are absent from WeGame API responses and must be filled in manually after import:
+- **7 choice campaign quests** (Tribal Relics, Venom Draught, Karui Teachings, Act 4's three tattoos, Goddess of Justice—WeGame returns `null` in `skill_overrides`): select on **Config**.
+- **Squire companion gear** (6 slots): configure under **Squire Equipment** on **Items**.
+- **Megalomaniac jewel mods** (WeGame returns empty `mod_descriptions`) and **timeless jewel conquered notables**: complete on **Tree**.
+- **Jewels socketed in inactive weapon-set gear** and **main/off-hand ownership when both weapon sets are equipped**.
 
-## 旧国服 `.build` 与 PoBR 存档
+New 1.0 gems/bases absent from dictionaries report parse failures; unsupported lines keep normal calculation diagnostics.
 
-旧版国服装备 `.build` JSON（含顶层 `items`）已停止支持，`decode_build_file` 会直接返回不支持错误；无关 JSON 或格式错误会在修改当前 BD、阶段或物品库前失败。
-显式 `format` 字段选择 WeGame 解码器，再执行版本与角色检查；无 `items` 且含 `name` 的对象走游戏 Build Planner v1 `.build` 解码器。
+## Legacy CN `.build` and PoBR Saves
 
-PoBR 单阶段存档、全部阶段文件和工作区备份请使用“从文件导入”，不要粘贴到 `.build` 输入框。
-完整工作区备份恢复前会确认替换范围。
+Legacy CN gear `.build` JSON (top-level `items`) is retired and rejected by `decode_build_file`; unrelated or malformed JSON fails before mutating workspace state. Explicit `format` selects WeGame; objects without `items` and with `name` select Planner v1 `.build`. Use **Import from file** for PoBR single-stage saves, all-stages files, and workspace backups.
 
-## 箭袋换装示例
+## Quiver Upgrade Example
 
-先选定弓技能，再把候选箭袋按副手（`weapon2`）存入物品库，以 DPS 为目标运行物品优化。
-优化器会实际装备每件候选并完整重算。主手与副手候选分开保存，导入弓不会使它成为箭袋栏候选。
+Select a bow skill, save candidate quivers into the item library as off-hand (`weapon2`), and optimize for DPS—the optimizer equips each candidate and runs a full recalculation (main-hand and off-hand libraries stay separate so bows never enter quiver slots). Weighted trade links on **Upgrades** shortlist candidates only and never scrape listings or guarantee a market-wide optimum.
 
-提升页的加权市集链接用于初步筛选。它不自动抓取商品，也不能证明在预算内找到了整个市场的最优解。
+## Reference and Test Scope
 
-## 依据与验证范围
-
-协议参考为公开的 [WeGame PoE2 助手](https://www.wegame.com.cn/helper/poe2/) 和
-[PoB2 ImportTab.lua](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/ce566eac45ea8a86477f513c7ee65a1ebe60014e/src/Classes/ImportTab.lua)，原核对日期为 2026-09-11。
-实现见 `crates/pobr-build/src/wegame.rs` 与 `web/public/_worker.js`。
-测试见 `apps/pobr-wasm/tests/wegame.rs`、`web/e2e/wegame-import.spec.ts`，使用合成数据。
-本地可设置 `POBR_WEGAME_FILE` 指向私有样本，单独运行 `wegame_live_bundle_calculates` 检查宝石识别、计算和构筑码往返。
-`wegame_live_quiver_upgrades` 另需配有箭袋的冰霜射击样本。两项测试默认跳过，玩家导出不提交到仓库。
+Protocol references: public [WeGame PoE2 Helper](https://www.wegame.com.cn/helper/poe2/) and [PoB2 ImportTab.lua](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/ce566eac45ea8a86477f513c7ee65a1ebe60014e/src/Classes/ImportTab.lua) (verified 2026-09-11). Implementation: `crates/pobr-build/src/wegame.rs`, `web/public/_worker.js`. Synthetic tests: `apps/pobr-wasm/tests/wegame.rs`, `web/e2e/wegame-import.spec.ts`. Locally, set `POBR_WEGAME_FILE` to a private sample to run `wegame_live_bundle_calculates` (and `wegame_live_quiver_upgrades` with a quiver Ice Shot build); both skip by default and private captures are never committed.

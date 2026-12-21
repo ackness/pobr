@@ -1,65 +1,50 @@
-# 加权交易搜索中的特殊词缀
+# Special Affixes in Weighted Trade Search
 
-市场搜索的分数是官方交易查询的加权总和（Sum），不是 DPS。PoBR 通过替换词缀重算构筑，估计各交易属性的权重，再用同一组权重给当前装备评分。购买前仍应把完整商品放入换装比较。
+Trade search scores represent the official trade query's weighted Sum—not raw DPS. PoBR estimates each trade stat weight by swapping affixes and recalculating the build, then scores your current item with the exact same weights. Always paste the full listing into item comparison before purchasing.
 
-## 数据来源
+## Data Sources
 
-`overlay/trade_catalog.json` 随固定 `compat_seed` 保留（其与 `rules/engine/overlay/mod_parser_rules.json` 的来源版本均记录在 `_meta.vendor_commit`）。首次实现对照 `ce566eac45ea8a86477f513c7ee65a1ebe60014e` 的以下文件；这个旧 hash 不表示现在的上游 HEAD：
+`overlay/trade_catalog.json` currently stays on the pinned `compat_seed` (its source revision is recorded in `_meta.vendor_commit`; originally implemented against `ce566eac45ea8a86477f513c7ee65a1ebe60014e` `TradeQueryGenerator.lua`, `ModItem.lua`, `ModVeiled.lua`, `ModCorrupted.lua`, `ModJewel.lua`, `Essence.lua`, and `TradeSiteStats.lua`).
 
-- `TradeQueryGenerator.lua`：`InitMods`、`ProcessMod`、`canModSpawnForItemCategory`、`GenerateModWeights`。
-- `ModItem.lua`、`ModVeiled.lua`（亵渎）、`ModCorrupted.lua`、`ModJewel.lua`、`Essence.lua`、`TradeSiteStats.lua`。
+Alongside normal spawn weights, PoB2 covers Perfect Essences, Genesis Tree crafts, and rune/influence pools, but lacks Alloy category overrides. PoBR reads game `EssenceMods`, `Essences`, and `EssenceTargetItemCategories` (including real `OutcomeMods` replacements and corrupted essences) published by RePoE, preserving modifier ID, source kind, item classes, required level, stat IDs, and value ranges in `trade_crafting_sources.json`; game recipe classes supersede PoB2 essence fallbacks.
 
-PoB2 除普通生成权重外，还补完美精华、Genesis Tree 制作和符文影响类别，但其初始化没有提供 Alloy 类别覆盖。PoBR 从同版本游戏 `EssenceMods`、`Essences`、`EssenceTargetItemCategories` 读取配方，包括 `OutcomeMods` 中真实的替代结果及腐化精华。表由 RePoE 获取并发布，`trade_crafting_sources.json` 保留 modifier ID、来源种类、物品类别、需求等级、stat ID 和取值范围；游戏配方类别优先于 PoB2 精华回退。
+For example, `AlloyCastSpeedDamageAsExtraColdHybridOneHand1` belongs to Wand/Focus while `AlloyCastSpeedDamageAsExtraColdHybrid1` belongs to Staff—both have zero normal spawn weight yet appear in item search, and categories are never guessed from names or applied to all weapons.
 
-例如 `AlloyCastSpeedDamageAsExtraColdHybridOneHand1` 属于 Wand/Focus，更强的 `AlloyCastSpeedDamageAsExtraColdHybrid1` 属于 Staff。它们普通生成权重为零，仍可出现在成品搜索中。不能凭名字猜类别，也不能给所有武器。
+## Search and Scoring Rules
 
-## 搜索与评分规则
+- `mods` holds the normal affix pool; optional `search_mods` appends alloy, essence, desecrated, breach, influence, and corrupted sources with category limits (legacy catalogs lacking `search_mods` still load).
+- Each official trade hash recalculates once and emits one weight. Distinct hashes on a hybrid mod are independent stats; multiline exports sharing one hash merge and count once (`source_lines` also matches wrapped lines on equipped items).
+- One variable placeholder uses its value, two use their mean, and zero uses presence `1`; fixed condition numbers are excluded via `value_indices`. Templates with `>2` variable placeholders or mismatched numeric shapes are excluded rather than guessed.
+- `trade_line` retains official wording (including inverted wording/signs relative to PoB exports), matching both forms to the same ID and value. `|<option>` suffixes denote discrete options—never aliases—so queries and scoring preserve full IDs (e.g. Medium/Large/Very Large jewel radii match separately).
+- Crafted, fractured, and desecrated explicits all map to `explicit.stat_*` without duplicate per-source entries; corruptions map to `enchant.stat_*`; rune enchants stay separate from ordinary implicits; passive-allocating enchants use their own trade IDs.
+- Removing a hybrid stat deletes all associated lines, and deleting an implicit-counted enchant updates `Implicits:` so the next explicit never shifts into an implicit.
 
-- `mods` 是普通词缀池。可选 `search_mods` 追加 alloy、essence、desecrated、breach、influence、corrupted 来源，并保留类别限制；没有该字段的旧目录仍可加载。
-- 一个官方交易 hash 只重算一次、只得一个查询系数。复合词缀的不同 hash 是独立属性；同 hash 的多行导出文本先合并、只计一次，`source_lines` 也用于匹配当前装备的换行文本。
-- 一个可变占位符用该值，两个用均值，没有占位符则按存在标志取 1。条件说明中的固定数字不参与均值，位置由 `value_indices` 记录。超过两个可变占位符或数值模板不一致时排除，不猜值。
-- `trade_line` 保留官方措辞，包括与 PoB 导出相反的描述／符号；两种写法匹配同一 ID 与数值。ID 的 `|选项` 后缀是离散选项，不是别名；查询和评分保留完整 ID，Medium/Large/Very Large 珠宝半径分别匹配。
-- 制作、破裂、亵渎的显式词缀统一用 `explicit.stat_*`，不按来源另造重复项；腐化用 `enchant.stat_*`，符文增强和普通隐式分开。分配天赋附魔有独立交易 ID，不混入这一类。
-- 删除复合属性时删除全部关联行；删除计入隐式数量的附魔时同步 `Implicits:`，避免下一条显式词缀变成隐式。
+The current item's minimum score uses the **final emitted query weights** (after rounding and the 32-filter cap). When only part of the equipped item's lines match, PoBR still sets the minimum score from the recognized subset and displays a `partial-current-score` warning: because all emitted weights are positive, the recognized sum is a valid lower bound on the full matchable score (formula: `max(0, ceil((score - 1e-9) * 1000) / 1000)`, shipped in [#170](https://github.com/ackness/pobr/pull/170); see [tradeOptimizer.ts](../web/src/lib/tradeOptimizer.ts)).
 
-当前装备最低分使用**最终发出的查询系数**，包括舍入和最多 32 个过滤器。只识别一部分相关文本时，仍保留已识别部分的 Sum 作为最低分，并显示 `partial-current-score` 提醒。所有入选权重为正，因此已识别分数是完整可匹配分数的下界；不能因为剩余行未知就撤掉最低分，也不能把部分分数说成完整装备价值。当前实现为 `max(0, ceil((score − 1e-9) × 1000) / 1000)`。这是 [#170](https://github.com/ackness/pobr/pull/170) 合并后的行为，见 [tradeOptimizer.ts](../web/src/lib/tradeOptimizer.ts) 与其测试。
+Like PoB2, PoBR leaves PoE2 pseudo-stat mappings empty (pseudo totals can mix socketable contributions) and keeps namespaced hashes directly.
 
-PoB2 的 PoE2 pseudo-stat 映射有意留空，因为伪属性可能混入镶嵌物贡献。PoBR 同样保留实际带命名空间的 hash，不用伪总量替换复合属性。
+## Calculation Support Boundaries
 
-## 计算支持边界
+Special affixes probe by adding/removing lines on blank and current items just like ordinary affixes. If unsupported-modifier diagnostics change during a probe—or removing an unknown line suddenly lets remaining lines inject—that probe is rejected to prevent inflated weights. Parsing alone never proves impact; zero weight does not prove an affix is useless in game, and trigger rates/stacks are never fabricated to force positive scores.
 
-特殊属性和普通属性一样，分别在空装备、当前装备环境中添加／移除，比较目标变化。如果未支持效果诊断发生变化，就拒绝该次评分；移除未知部分后使其余词条突然能注入的情况也拒绝，防止产生虚高权重。
+Pinned vendor `ModItem.lua` lacks `AlloyPuppetMasterChance1` and `EssenceGrantedPassive`, which PoBR resolves via unambiguous GGG stat IDs and official trade entries (unknown composite transforms remain unmapped; the current recipe pack has zero unmapped modifier IDs):
 
-文本能解析仍不代表效果生效，还要有计算读取者并满足当前条件。零分不证明该词条在游戏中无用；不能为凑正分推算触发频率或层数。
+| Source | Search Mode and Limits |
+| --- | --- |
+| `AlloyPuppetMasterChance1` | Sceptre, level 25, 30–50% Surpassing Chance for Puppet Master stack on Command (`explicit.stat_2840930496`). Neither engine simulates trigger/stack uptime—exposed only as an optional required filter clearly labeled unmodelled, with no DPS weight |
+| `EssenceGrantedPassive` | Body Armour, level 1; `[0, 0]` is a dynamic passive reference, not zero value. The `0.5.5.4.2` `compat_seed` catalog validates 875 historical `Allocates <name>` candidates (`explicit.stat_2954116742|<node>`, value 1) against `TreeData/0_5/tree.lua`—a trade candidate list, not crafting odds or full-support certification |
 
-固定 vendor 的 `ModItem.lua` 缺 `AlloyPuppetMasterChance1` / `EssenceGrantedPassive`，但其 stat 描述和官方交易条目仍有定义。回退用 GGG stat ID 选描述，并要求官方条目无歧义。未知复合描述、变换和限制继续保留未映射；当前配方包没有未映射 modifier ID。
+Passive-allocation probes use `GrantedPassive` (deduplicating already allocated/granted notables, replacing only the target slot's grant while preserving anoints on other slots), completing required single-stat probes before budgeted combination searches while preserving batching, progress, and cancellation. Reference combination search and the manual affix editor still use only base-compatible ordinary prefix/suffix pools—special catalogs are not crafting simulators and never certify multi-craft legality, cost, or market optimality.
 
-| 来源 | 搜索方式与限制 |
-|---|---|
-| `AlloyPuppetMasterChance1` | Sceptre、等级 25，使用 Command 时 30–50% Surpassing Chance 获得 Puppet Master 层，交易 ID `explicit.stat_2840930496`。两边引擎都未模拟触发／层数覆盖，只提供明确标为未建模的可选必需过滤器，不生成 DPS 系数 |
-| `EssenceGrantedPassive` | 胸甲、等级 1；`[0, 0]` 是动态天赋引用，不是零收益。冻结在 `0.5.5.4.2` `compat_seed` 的目录按 `TreeData/0_5/tree.lua` 校验官方 `Allocates <name>` 的 ID 与名字，共 875 个历史候选，每项值为 1，ID 为 `explicit.stat_2954116742|<node>`。这是交易候选清单，不是制作概率或所有节点均已支持的证明 |
+## Data Import and Verification
 
-分配天赋的重算走 `GrantedPassive`，已分配／已授予的显著天赋不重复。候选替换当前装备的授予，其他装备涂油保留。先完成全部必需单属性重算，再进行有预算的组合搜索；必要时把组合预算至少提高到这些必需项数量，同时保留分批、进度和取消。当前装备文本只匹配一次，供全部移除比较共用。
+`ackness/repoe` publishes neutral `crafting.json` (`repoe-native-crafting-facts/v1`) from client `BaseItemTypes`, `ItemClasses`, `Mods` (`Stat1`–`Stat8`, `StatNMin/Max`, hardmode channel), `Stats`, `Essences`, `EssenceTargetItemCategories`, and `EssenceMods` inside `facts/<patch>-<n>`. Under v3, `tools/pobr-pack` (`tools/pobr-pack/src/projections/crafting_catalog.rs`, implementing the policy in [RePoE's crafting catalog contract](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)) projects `overlay/trade_crafting_sources.json` (`pobr-trade-crafting-catalog/v1`) into the runtime snapshot.
 
-同类普通数值配方可复用描述回退，无需每条新增代码；新效果或新描述变换仍需各自支持与回归。刷新 `trade_catalog.json` 兼容目录时，需同步更新回退使用的树源。
-
-参考组合搜索和手动词缀编辑器仍只使用与基底兼容的普通前／后缀池。特殊来源目录不是制作模拟器：不证明多种制作可共存、不估成本或成功率，也不保证搜索结果就是最优购买。
-
-## 数据导入与检查
-
-游戏事实由 RePoE 独立保存并发布为 `facts/<patch>-<n>`；v3 路径下由 PoBR 的 `tools/pobr-pack`（`tools/pobr-pack/src/projections/crafting_catalog.rs`，对应原 RePoE 的[目录投影](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)）读取 `facts` 归档中的 `crafting.json`（`repoe-native-crafting-facts/v1`），按 `pobr-trade-crafting-catalog/v1` 政策产出 `overlay/trade_crafting_sources.json` 并写入快照 manifest（历史 v2 路径由 RePoE 投影后放入游戏 part）。
-
-RePoE 从对应补丁客户端事实中的 `BaseItemTypes`、`ItemClasses`、`Mods`、`Stats`、`Essences`、`EssenceTargetItemCategories`、`EssenceMods` 导出中立关系（历史迁源基线采用 `0.5.5.5` F77 快照，当前活动锁 `1.0.0.4.3` 已动态继承同一投影管线），保留七表原字节、schema／decoder／producer 与原输入 manifest。原生 Mods 使用 `Stat1`–`Stat8`、`StatNMin/Max` 及 hardmode 通道，不使用旧四槽 `StatNValue` 视图。缺失的语言声明保持未知，不默认 English；物理 ID／数值关联不推断来源语言。
-
-`Mod`、`DisplayMod`、有序 `OutcomeMods` 与原权重分别保留。仅在 PoBR 目录政策中，非空 `OutcomeMods` 优先于非空 `Mod`，不使用 `DisplayMod` 替代。目录保留八槽已识别 stat 的零／负数区间；null stat 的非零原值和 hardmode 未投影记入投影诊断，源诊断留在制作事实包。它不是完整效果包、制作概率或全部适用性认证，见[详细契约](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)。
-
-在 `0.5.5.5` F77 历史迁源基线的有界对比中，89 个源行得到 92 条目录记录，业务字段与旧基线一致；7 处权重不齐位于未选取的普通精华，仍保留源诊断，`AlloyBallistaLimit1` 的 null stat 槽带 `-20/-20` 原值，保持未表达诊断，不补 ID／0 或宣称 effectless。新版本快照使用对应 `facts` 元数据与身份，不强留旧生成命令。
-
-历史输出的 31,192 bytes／SHA-256 `6153ccd3eee148312fac673c9669896c66c8ab1cf712167a5e836544821a4202` 及旧提取器 SHA-256 `9cd3a04aa6a703312b55fb8c93b606cbbc0370ebd7fbf5ade64a5349fc51c7f2` 只固定旧身份；原始执行输入、补丁与服别仍未知。新目标业务相等不能证明恢复旧执行或全部游戏语义。旧 raw 提取器已删除，不再把它当成构建回退。
+`Mod`, `DisplayMod`, ordered `OutcomeMods`, and original weights stay distinct; PoBR's policy prefers non-empty `OutcomeMods` over `Mod` (never substituting `DisplayMod`), retains zero/negative bounds on recognized slots, and records null-stat non-zero raw values and unprojected hardmode entries in diagnostics (e.g. `AlloyBallistaLimit1` `-20/-20` stays explicitly unexpressed rather than faked as effectless). Legacy raw extractors have been removed.
 
 ```sh
 mise run data:prepare
 mise run web test src/lib/tradeCatalog.test.ts src/lib/equipmentScore.test.ts src/lib/tradeOptimizer.test.ts
 ```
 
-`trade_catalog.json`（来自固定 `compat_seed`）是从固定 PoB2 转换的兼容数据；其文本／交易 hash 关联尚未从客户端事实再生。投影产出的 `trade_crafting_sources.json` 不证明 catalog 已消费全部制作事实。完整数据只留在独立来源仓库或临时构建／测试目录。
+Note that `trade_catalog.json` (from `compat_seed`) is still PoB2-derived compatibility data whose text-to-trade-hash mapping is not yet regenerated purely from client facts.

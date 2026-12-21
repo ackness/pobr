@@ -108,13 +108,13 @@
 
 ### 必然暴击 (Inevitable Critical Hits)
 
-带"必然暴击"的击中如果本可暴击但没滚出暴击，会**反复重投暴击几率直到成功**——因此**每次击中都暴击**[^poe2wiki-inevitable]。代价：0.5.0 规则下每多重投一次，该击中**减少 30% 爆伤 (30% less Critical Damage Bonus per reroll)**（注意：1.0 起已改为每次重投 50% less，重掷 2 次及以上为 0，见 [offence.md](../offence.md#10-技能使用频率与冻结消耗)）。
+带"必然暴击"的击中如果本可暴击但没滚出暴击，会**反复重投暴击几率直到成功**——因此**每次击中都暴击**[^poe2wiki-inevitable]。代价：0.5.0 规则下每多重投一次，该击中**减少 30% 爆伤 (30% less Critical Damage Bonus per reroll)**（注意：1.0 起已改为每次重投 50% less，重掷 2 次及以上为 0，见 [offence.md](../offence.md#10-skill-use-rates-and-frozen-costs)）。
 
 PoB2 用几何级数计算期望爆伤倍率（第 N 次才暴击的概率 × 对应的爆伤档：100% / 70% / 40% / 10% …），并把结果折成一条 `CritMultiplier MORE` 负值，同时把暴击几率视为 100%。`Inevitable Criticals` 辅助宝石还提供"距上次必然暴击每秒 +暴击几率（有上限）"的递增。
 
 ## 暴击弱点 (Critical Weakness)
 
-**可叠加的 debuff**：0.5.0 规则下使对被影响目标的击中获得 **+0.5% 基础暴击几率/层**，最多 **20 层 = +10% 基础暴击几率**[^poe2db-critweakness][^poe2wiki-critweakness]（注意：1.0 起改为在 inc/more 之后每层加 +1 个百分点，上限 10 层，见 [ailments.md](../ailments.md#10-敌方减益与旧版兼容)）。
+**可叠加的 debuff**：0.5.0 规则下使对被影响目标的击中获得 **+0.5% 基础暴击几率/层**，最多 **20 层 = +10% 基础暴击几率**[^poe2db-critweakness][^poe2wiki-critweakness]（注意：1.0 起改为在 inc/more 之后每层加 +1 个百分点，上限 10 层，见 [ailments.md](../ailments.md#10-enemy-debuffs-and-legacy-compatibility)）。
 
 - 该加成作用于**基础暴击几率**，在任何 increased/reduced 或倍率**之前**结算（与上文"固定基础暴击率加成"同一阶段）。
 - 默认每层持续 **4 秒**；0.2.0 起每层**独立计时**（不再因新层刷新全部层），整体被削弱。

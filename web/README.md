@@ -215,7 +215,7 @@ VITE_POBR_BACKEND=mock mise run web dev
 
 ## Development and validation
 
-Follow [scoped validation](../docs/maintainer-guide.md#验证分层). Choose relevant Vitest,
+Follow [scoped validation](../docs/maintainer-guide.md#validation-tiers). Choose relevant Vitest,
 typecheck or Playwright by risk and cost; prose needs diff/link review. Report
 deferred checks to the coordinator for integration CI.
 
@@ -235,7 +235,7 @@ clearing Cargo caches.
 | `mise run web test:real-data` | Frontend tests against prepared real game data. |
 | `mise run web test:wasm-contract` | Frontend request conversion against prepared real WASM/data. |
 | `mise run web test:worker` | HTTP Worker tests in workerd. |
-| `mise run e2e [smoke\|affected\|default\|release]` | Browser tests in tiers; first rebuilds stale WASM/data/dist and binds a per-worktree port ([tiers](../docs/development-workflow.md#浏览器测试)). |
+| `mise run e2e [smoke\|affected\|default\|release]` | Browser tests in tiers; first rebuilds stale WASM/data/dist and binds a per-worktree port ([tiers](../docs/development-workflow.md#browser-tests)). |
 | `mise run web exec playwright test e2e/build-roundtrip.spec.ts` | Focused browser regression with current dist/WASM/data. |
 | `POBR_E2E_ALL=1 mise run web exec playwright test` | Also run the `@extended` tests the default run leaves out (tags in `e2e/tags.ts`; `@quarantine` is defined but no test uses it now); `POBR_E2E_TRACE=1` records failure traces locally. |
 | `mise run web build-wasm` / `mise run web sync-data` | Prepare WASM / copy versioned data into public. |
@@ -284,6 +284,6 @@ and Config requests `config_context` only while open. Attribution removes and
 recalculates each source on demand (one baseline plus one calculation per source).
 Tree display uses the current tree from the active data snapshot. The Pages Worker
 handles restricted import/market HTTP requests and never runs Rust calculations.
-See [runtime details](../docs/build-model.md#web-运行时与天赋树规划),
+See [runtime details](../docs/build-model.md#web-runtime-and-passive-tree-planning),
 [development workflow](../docs/development-workflow.md) and
 [standalone WASM packages](../docs/wasm-package.md).

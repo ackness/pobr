@@ -213,7 +213,7 @@ PoE2 用**Spirit（精魂）**而非 PoE1 的法力百分比来驱动持久效�
 | 权杖的 Skeletal Warrior | 每级有 `spirit_reservation_flat`（16–21，每个召唤物一份） | 正常保留 |
 | Lament / Portent / Absent Amulet 授予的技能（Herald、Time of Need、Wolf Pack、Cast on Critical、Archmage、Trinity、Eternal Rage 等，作为宝石分别保留 30 / 60 / 100） | 物品授予技能表 `ItemInherentSkills` 给这三个基底标了 `NoReservation` | 由项链授予的那一份不保留；同名的宝石照常保留[^ggg-forum-amulet] |
 
-- 这三个免保留基底现由 `tools/pobr-pack`（`projections/item_granted_skills.rs` + `rules/policies/item-granted-skills.json`）直接从客户端 `ItemInherentSkills.NoReservation` 投影至 `overlay/item_granted_skills.json`；现行授予技能与精魂免保留契约见 [items.md](../items.md#宝石等级品质与授予技能) 与 [pob2-differences.md](../../pob2-differences.md#不保留精魂的物品授予)。
+- 这三个免保留基底现由 `tools/pobr-pack`（`projections/item_granted_skills.rs` + `rules/policies/item-granted-skills.json`）直接从客户端 `ItemInherentSkills.NoReservation` 投影至 `overlay/item_granted_skills.json`；现行授予技能与精魂免保留契约见 [items.md](../items.md#gem-levels-quality-and-granted-skills) 与 [pob2-differences.md](../../pob2-differences.md#reservation-free-item-granted-skills)。
 - 从游戏导入的角色（PoB2 的角色导入、poe.ninja 的构筑码）会把物品授予的技能再列成一个普通宝石组，用来放它的辅助宝石；它和物品自己的那一组是同一个技能。PoB2 只对“仅物品可授予”的技能做这种合并，项链授予的是普通宝石技能，于是被当成第二颗宝石计入保留，导出的 `SpiritUnreserved` 常为负数（游戏里不可能）。PoBR 的判断：普通组的第一颗宝石与授予的技能相同、等级等于授予等级、品质 0、未腐化，就是被授予的那一份；每条授予只认一个组。
 - 没有游戏内实测的一点：项链授予的技能上，辅助宝石追加的精魄是否也免除。PoBR 按上表第一行的类推处理为免除；PoB2 仍计入。
 - 构筑码无法表达“哪些持久技能在游戏里处于开启状态”，导入的角色默认全部开启，所以去掉上面的重复计数后仍可能出现负的未保留精魄。

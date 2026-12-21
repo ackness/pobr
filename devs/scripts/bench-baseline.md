@@ -1,6 +1,6 @@
-# 可选 Rust 性能测量
+# Optional Rust Performance Benchmarks
 
-仅在调查性能或验证性能改动时运行，不是每个 PR 的固定门槛：
+Run only when investigating performance or validating performance changes—not as a routine per-PR gate:
 
 ```bash
 mise exec -- cargo bench -p pobr-build --features benchmarks --bench perform_bench
@@ -8,9 +8,6 @@ mise exec -- cargo bench -p pobr-calc --features benchmarks --bench mod_db_bench
 mise exec -- cargo bench -p pobr-rules --features benchmarks --bench mod_parser_bench
 ```
 
-Criterion 将同一 checkout 的历史结果保存在 `target/criterion/`。比较时保留相同工具链、
-profile、features、输入和机器条件；计时与编译分开观察，不为测量清空构建缓存。
-行为保持的优化还应使用相关断言或完整输出比较，耗时下降不能证明结果等价。
+Criterion saves per-checkout history under `target/criterion/`. Compare under identical toolchain, profile, features, inputs, and host conditions; observe compile time separately from benchmark time, and never clear build caches just to measure. Behavior-preserving optimizations must also verify output equivalence via assertions or full output comparisons—lower latency alone does not prove correctness.
 
-真实 WASM 与构筑语料测量见[开发工作流](../../docs/development-workflow.md#慢构建与按需报告)，
-包体积测量见[WASM 包](../../docs/wasm-package.md)。原始样本和本机报告保存在忽略的 `.cache/`。
+For real WASM and build-corpus measurements see [Development and CI Workflow](../../docs/development-workflow.md#slow-builds-and-on-demand-reports); for bundle-size measurements see [WASM Package](../../docs/wasm-package.md). Keep raw samples and local reports in gitignored `.cache/`.

@@ -1,14 +1,12 @@
-# 开发与验证工具
+# Development and Verification Scripts
 
-本目录只保留开发命令和参考来源声明。
-命令从仓库根目录通过 [mise](../mise.toml) 执行；用法和验证范围见
-[开发与 CI 工作流](../docs/development-workflow.md)。
+This directory holds CI/release policy scripts, Git hooks, and pinned test reference declarations.
+Run commands from the repository root via [mise.toml](../mise.toml); see [Development and CI Workflow](../docs/development-workflow.md) for usage and validation scope.
 
-| 路径 | 职责 |
+| Path | Responsibility |
 | --- | --- |
-| `scripts/` | CI／发布策略与测试、Rust 测试分片、工具安装、数据归属检查、workflow 校验、LuaJIT 构建与已知差异登记（日常开发命令已迁入 `devtools/`） |
-| `hooks/` | 可选的 pre-push 本地检查；安装与跳过方法见开发工作流 |
-| [reference-sources.json](reference-sources.json) | 独立固定 PoB2 测试参考来源（LuaJIT 源码 pin 在 `scripts/pob2-luajit.sh`） |
+| `scripts/` | CI/release policy and tests, Rust test sharding, tool setup, data ownership checks, workflow validation, LuaJIT build, and known-differences registry (routine dev commands live in `devtools/`) |
+| `hooks/` | Optional local pre-push hook; see the development workflow guide for installation and skipping |
+| [reference-sources.json](reference-sources.json) | Independently pinned PoB2 test reference source (the LuaJIT source pin lives in `scripts/pob2-luajit.sh`) |
 
-运行生成的审计、性能、诊断和抓取结果放在忽略的 `.cache/`，不在 `devs/` 新建报告目录。
-例如 triage、显示审计或性能报告默认写入 `.cache/` 下的对应子目录。
+Write runtime audit, performance, diagnostic, and fetch outputs under the gitignored `.cache/` directory—never create new report directories inside `devs/`.

@@ -163,7 +163,7 @@ VITE_POBR_BACKEND=mock mise run web dev
 
 ## 开发与验证
 
-遵循[按改动选择验证](../docs/maintainer-guide.md#验证分层)的规则。
+遵循[按改动选择验证](../docs/maintainer-guide.md#validation-tiers)的规则。
 按风险和成本选择相关 Vitest、typecheck 或 Playwright；文档只审阅 diff 和链接。
 未运行项交给协调者统一验收，不要求每个 worker 都进行本地构建。
 
@@ -181,7 +181,7 @@ E2E 使用当前生产 `dist`，`build` 已包含 typecheck。
 | `mise run web test:real-data` | 使用已准备的真实游戏数据运行前端测试。 |
 | `mise run web test:wasm-contract` | 用已准备的真实 WASM／数据检查前端请求转换。 |
 | `mise run web test:worker` | 在 workerd 中检查 HTTP Worker。 |
-| `mise run e2e [smoke\|affected\|default\|release]` | 分层浏览器测试；先按需重建过期的 WASM／数据／dist，并使用本 worktree 的端口（[层级](../docs/development-workflow.md#浏览器测试)）。 |
+| `mise run e2e [smoke\|affected\|default\|release]` | 分层浏览器测试；先按需重建过期的 WASM／数据／dist，并使用本 worktree 的端口（[层级](../docs/development-workflow.md#browser-tests)）。 |
 | `mise run web exec playwright test e2e/build-roundtrip.spec.ts` | 使用当前 dist／WASM／数据的定向浏览器回归。 |
 | `POBR_E2E_ALL=1 mise run web exec playwright test` | 同时运行默认跳过的 `@extended` 用例（标签见 `e2e/tags.ts`；`@quarantine` 已定义，目前没有用例使用）；`POBR_E2E_TRACE=1` 在本地记录失败 trace。 |
 | `mise run web build-wasm` / `mise run web sync-data` | 准备 WASM／复制版本数据到 public。 |
@@ -219,5 +219,5 @@ WASM／mock 后端，`src/lib/` 放工具，`src/fixtures/` 放 mock 数据，`s
 普通编辑请求 `breakdowns: []`，打开属性才请求一项明细；配置页打开时才请求 `config_context`。
 逐来源贡献按需移除来源并重算，成本为一次基准加每个来源一次计算。
 天赋显示只读取当前树。Pages Worker 只适配受限的导入／市集 HTTP 请求，不运行 Rust 计算。
-详见[运行时说明](../docs/build-model.md#web-运行时与天赋树规划)、
+详见[运行时说明](../docs/build-model.md#web-runtime-and-passive-tree-planning)、
 [开发工作流](../docs/development-workflow.md)与[独立 WASM 包](../docs/wasm-package.md)。

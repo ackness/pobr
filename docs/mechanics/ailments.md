@@ -1,155 +1,127 @@
-# 机制约定：异常、晕眩与敌人减益
+# Mechanics: Ailments, Stun, and Enemy Debuffs
 
-本文说明伤害型异常、冰缓、感电、冻结、晕眩、钉住及命中效果。索引见[机制约定](README.md)，参考工具的差异见 [pob2-differences.md](../pob2-differences.md)。本文的数值视图描述一次计算，不表示引擎已经模拟了施加、消耗和再次施加的完整过程。
+Damaging ailments, Chill/Shock/Freeze, Stun, Pin, poise, Armour Break, and on-hit effect views. See [Mechanics Contracts](README.md) for the index and [pob2-differences.md](../pob2-differences.md) for PoB2 differences. These views describe a single calculation snapshot rather than a timeline simulation of application, consumption, and re-application.
 
-## 伤害型异常
+## Damaging Ailments
 
-流血、点燃和毒的潜在同时层数按“命中率 × 施加几率 × 持续时间 × 每秒攻击／命中机会数”估计。持续时间先应用持续时间加成（包括 `EnemyAilmentDuration`）和敌人减益过期速度，再除以伤害加速倍率。“Damaging Ailments deal damage #% faster”让同一份伤害更快结束，不增加该份伤害总量。实现见 `calc/perform.rs`，明细中的除数标为 `faster /N`。
+Potential simultaneous stacks for Bleed, Ignite, and Poison are estimated as `hit_chance * inflict_chance * duration * hits_per_second`. Duration applies duration scaling (including `EnemyAilmentDuration`) and enemy debuff expiration rate first, then divides by ailment-faster multiplier: "Damaging Ailments deal damage #% faster" finishes the same total damage sooner without increasing total damage (`calc/perform.rs`, labeled `faster /N` in breakdowns).
 
-Calcs 直接读取异常计算阶段留下的输入，不另算一遍伤害：
+Calcs reads inputs emitted directly by the ailment pass without recalculating damage:
 
-- 几率：`IgniteChancePerHit`、`BleedChance`、`PoisonChance`、`ShockChance`，单位为百分比。点燃取叠层筛选前的几率；流血和毒取各手别加权后的最终几率，不能施加的手别贡献零。
-- 每种伤害型异常的 `Duration`、`EffMult`、`MagnitudeEffect`、`RollAverage`、`StacksMax`、`StackPotentialPercent`。持续时间用秒，效果与减免用倍率，取值分位和潜在层数比例用百分比。潜在层数不封顶；缺少命中频率估计时沿用满层回退。
-- 来源区间：`Ignite{Fire,Cold,Lightning}{Min,Max}`、`BleedPhysical{Min,Max}`、`Poison{Physical,Chaos}{Min,Max}`。这些是非暴击命中伤害经过对应异常累积倍率后、选择高伤害实例前的值。
+- Chances (`%`): `IgniteChancePerHit`, `BleedChance`, `PoisonChance`, `ShockChance`. Ignite reports pre-stack-filtering chance; Bleed and Poison report hit-weighted final chance across hands (ineligible hands contribute 0).
+- Per damaging ailment: `Duration` (seconds), `EffMult` and `MagnitudeEffect` (multipliers), `RollAverage` (percentile `%`), `StacksMax`, and `StackPotentialPercent` (uncapped `%`; falls back to max stacks when hit rate is absent).
+- Source ranges: `Ignite{Fire,Cold,Lightning}{Min,Max}`, `BleedPhysical{Min,Max}`, `Poison{Physical,Chaos}{Min,Max}`—non-crit hit damage after ailment buildup scaling, before high-roll stack selection.
 
-除几率和层数上限外，全局异常视图沿用最后一个可施加手别的输入；`StacksMax` 读取合并后的上限，DPS 读取各手实际贡献。这些口径不能混为一谈。没有该异常时，数值及倍率均报零。派生明细复用同一组输入和敌人减免项，必须能还原展示值。`ShockChance` 仍采用非暴击来源近似；`FreezeBuildupPct` 是每点伤害的冻结累积百分比，不是 `FreezeBuildupAvg` 的别名。
+Except for chance and max stacks, global ailment views use the last eligible hand's inputs while `StacksMax` reads the merged cap and DPS reads each hand's real contribution. Absent ailments report 0. Derived breakdowns reuse the exact same inputs and enemy mitigation terms and must reproduce the displayed value. `ShockChance` still uses the non-crit source approximation; `FreezeBuildupPct` is Freeze buildup `%` per point of damage (not an alias for `FreezeBuildupAvg`).
 
-### 武器保证中毒与无限层
+### Guaranteed Weapon Poison and Unlimited Stacks
 
-Splinter of Lorrata 的 `local_poison_on_hit` 保证这把武器击中时中毒，按 `PoisonChance OVERRIDE 100` 处理；`local_hits_with_this_weapon_ignore_poison_limit` 让这把武器施加的毒不受层数上限限制。两条均只读实际来源手，不作用于法术、非武器攻击、另一手或召唤生物。禁止施毒优先；保证中毒也不允许本来不符合条件的伤害类型施毒。依据为[物品原文](https://poe2db.tw/us/Splinter_of_Lorrata)和游戏原生 stat。
+Splinter of Lorrata's `local_poison_on_hit` forces 100% poison chance on hits with that weapon (`PoisonChance OVERRIDE 100`), and `local_hits_with_this_weapon_ignore_poison_limit` removes the poison stack cap for that weapon. Both read only the originating hand (never spells, non-weapon attacks, the other hand, or minions). `CannotPoison` still wins, and guaranteed poison never enables ineligible damage types ([item text](https://poe2db.tw/us/Splinter_of_Lorrata) and native stats).
 
-无限层仍按应用频率与持续时间估计实例数，但全部实例生效，因此使用平均伤害掷值和原有暴击占比，不做有限层溢出时的强实例筛选。缺少频率输入只回退单实例。交替攻击各手各占一半应用频率，同时双手命中则各用完整频率。无限来源与有限来源相加，后者仍受自己的上限约束；Full DPS 按手拆分并保留跨技能的有限共享池，最终仍受总 DoT 上限限制。
+Unlimited stacks still estimate active instances from application rate and duration, but because every instance applies, they use average damage rolls and normal crit weighting without high-roll overflow filtering (falling back to 1 instance when hit rate is missing). Alternating attacks split application rate 50/50 per hand; simultaneous dual-wield uses full rate per hand. Unlimited sources add onto capped sources (which keep their own cap); Full DPS splits by hand, preserves the cross-skill finite cap pool, and still respects the global DoT cap.
 
-JSON 的 `max_stacks`／`PoisonStacksMax` 用有限数值 0 表示已有异常没有上限，Calcs 显示 `∞`；没有异常时的默认零不表示无限层。Arakaali 的逐敌人毒层命中增伤仍保留未支持诊断，不把本次估计的毒层反向灌入自身命中。
+In JSON, `max_stacks` / `PoisonStacksMax` uses finite `0` for an active uncapped ailment (rendered as `∞` in Calcs); default `0` with no ailment does not mean unlimited. Arakaali's hit damage per poison on the enemy stays unsupported rather than feeding estimated poison stacks back into hits.
 
 ### Incision
 
-[Incision 的游戏关键词](https://poe2db.tw/us/Incision)说明：每层使目标被命中时增加 10% 被施加流血的几率，最多 10 层；施加流血后清除全部层数。页面的 `incision_debuff` 也列出 `MaxStacks = 10`。因此，不能把它当作永久流血几率或自动满层。
+Per the [Incision keyword](https://poe2db.tw/us/Incision) (`incision_debuff`, `MaxStacks = 10`), each stack grants +10% chance to be inflicted with Bleeding on hit (up to 10 stacks) and all stacks clear when Bleeding is inflicted—never permanent Bleed chance or auto-max stacks.
 
-PoBR 在有效模式读取 `multiplierIncisionStackCount`，写入敌人的 `Multiplier:IncisionStack`，上限 10。`calc::setup_env::apply_enemy_incision` 只有在角色拥有 `Condition:CanInflictIncision` 时，才把 `10 × 层数 × max(0, 1 + IncisionEffect INC / 100)` 加入敌人的 `SelfBleedChance`；最终施加几率仍受 100% 上限限制。移除来源后，导入配置中残留的层数不会生效。
+In effective mode, PoBR reads `multiplierIncisionStackCount` into enemy `Multiplier:IncisionStack` (max 10). `calc::setup_env::apply_enemy_incision` adds `10 * stacks * max(0, 1 + IncisionEffect_INC / 100)` to enemy `SelfBleedChance` (capped at 100%) only when the player has `Condition:CanInflictIncision`; removing the source ignores leftover config stacks. `apply_X_incision_on_hit` maps to inflict capability and `incision_effect_+%` scales per-stack chance (matching pinned PoB2, so no `exporter` flag; scaling behavior has **no in-game test**). Thousand Cuts' 2% Physical damage taken per stack and Bleed magnitude vs. Incised enemies read the same stack count without `IncisionEffect`. Config represents stacks *already present before this hit* (see [limits_reservation.rs](../../crates/pobr-build/tests/skills/limits_reservation.rs)).
 
-`apply_X_incision_on_hit` 由 `skill_stats` 映射为施加能力；`incision_effect_+%` 放大每层几率。钉定 PoB2 的读法相同，因此这条规则不需要 `exporter` 标记。效果如何缩放每层几率尚无游戏内实测。Thousand Cuts 的每层 2% 物理承伤，以及“对受 Incision 影响敌人”的流血幅度，仍读同一层数或敌人 `MultiplierThreshold`，不再乘 `IncisionEffect`。
+Crimson Assault overrides base Bleed duration to 1 second before duration INC/MORE and faster-damage scaling across single-instance DPS, retained inputs, and source views. Shattering Spite's `active_skill_damaging_ailment_effect_+%_final` applies `-50%` via ailment effect without inferring Bloodstone Lance count or conditional leech (omitted in the pinned exporter, so disabled on reference basis).
 
-配置表示**这次命中前已经存在的层数**。引擎不推算积层、清层时机，也不由流血几率推算 `incisionConsumedRecently`。现有 worked 构筑没有 Incision；验证依据是 [Incision 构筑测试](../../crates/pobr-build/tests/skills/limits_reservation.rs)。
+## Chill, Shock, and Freeze
 
-Crimson Assault 先把流血基础持续时间改为 1 秒，再应用持续时间 INC/MORE 和伤害加速。单实例伤害、保留输入与来源视图共用这一基础值。Shattering Spite 的 `active_skill_damaging_ailment_effect_+%_final` 通过异常效果施加 −50%，不会推算 Bloodstone Lance 数量或条件偷取。后者在钉定导出器中缺失，只在参考口径关闭；这两项不能解释所有存档中的 `BleedDPS` 差异。
+When the user marks the enemy Shocked in effective mode without an explicit magnitude source, PoBR applies the game's default 20% increased damage taken scaled by attacker and target magnitude modifiers (e.g. Power Conduction 25% increased -> 25%), representing a player-applied snapshot (external Shocks should set final magnitude). Explicit `ShockVal` (including `0`), `ShockBase`, `ShockOverride`, or `ShockMinimum` suppress the default. Enemy Shock uses `EnemyShocked` (never player `Shocked`), and recent events/chances/stacks never auto-declare an enemy Shocked (`base/game_constants.json`, [Shock keyword](https://poe2db.tw/us/Keywords)).
 
-## 冰缓、感电与冻结
+Non-player base durations (`GameMechanicsConstantsDef`, [game keywords](https://poe2db.tw/us/Keywords)) are 8 s for `ShockDuration` and `ChillDuration`, and 4 s for `FreezeDuration`. `calc::ailment::ailment_duration_terms` computes `base * (1 + duration_INC / 100) * MORE * enemy_debuff_duration_mult`, summing attacker `Enemy<X>Duration` / `EnemyAilmentDuration` / `EnemyElementalAilmentDuration` and target `Self*` equivalents (`shock_duration_+%`, `chill_duration_+%`, `lightning_ailment_duration_+%`, `cold_ailment_duration_+%`, `freeze_duration_+%`, `chill_and_freeze_duration_+%`, with `support_pure_shock_shock_duration_+%_final` and `active_skill_freeze_duration_+%_final` as MORE). Durations display only when the selected hit can inflict the ailment (non-zero Shock chance; Cold hit without `CannotChill`; `FreezeBuildupAvg > 0` or direct opening-blow Freeze). PoB2 has no `FreezeDuration` output.
 
-有效模式明确选择敌人感电、且没有幅度来源时，采用游戏默认 20% 承伤增加，再按角色与目标的幅度修正缩放，例如 Power Conduction 的 25% increased 得到 25%。这是由角色施加的选定快照；外部感电应提供最终幅度。已有 `ShockVal`（包括原生零值）、`ShockBase`／`ShockOverride`／`ShockMinimum` 时不补默认值。敌人感电使用 `EnemyShocked`，不激活玩家自身 `Shocked` 的词条；近期事件、几率和层数不自动声明目标已感电。来源为 `base/game_constants.json`（`GameConstants` 非伤害异常常量）和 [Shock 关键词](https://poe2db.tw/us/Keywords)。
+Chill and Shock magnitude multiply attacker and target factors (`calc::ailment::effect_mod_factors`: attacker `Enemy<X>Magnitude`/`AilmentMagnitude` × target `Self<X>Magnitude`/`AilmentMagnitude`, each floored at 0; displayed as `ChillEffectMod` / `ShockEffectMod`, neutral 1). The attacker factor blends by crit fraction `c`: `(1 - c) * factor + c * factor_with_CriticalStrike` (`c = 0` under `AilmentsAreNeverFromCrit`), so crit-only magnitude mods scale only the crit share. Source damage keeps the single non-crit/crit average approximation (**no in-game test**).
 
-`ShockDuration`、`ChillDuration` 对非玩家目标取 8 秒基础时间（`GameMechanicsConstantsDef::shock_base_duration` / `chill_base_duration`），`FreezeDuration` 取 4 秒（`freeze_base_duration`）。依据是[游戏关键词](https://poe2db.tw/us/Keywords)。统一公式在 `calc::ailment::ailment_duration_terms`：基础时间 × (1 + 持续时间 INC / 100) × MORE × 敌人减益持续倍率。
+`FreezeBuildupAvg` is average `%` of Freeze threshold built per landed hit: crit-weighted post-mitigation freezable damage × `FreezeBuildupPct` × target `FreezeBuildup` / `ImmobilisationBuildup` multipliers (default Cold; `<Type>CanFreeze` adds types like Pinnacle of Power; `calc::ailment::freeze_buildup_terms`, sharing Heavy Stun's post-mitigation damage; 0 if non-hit or `CannotFreeze`).
 
-INC 合计攻击者的 `Enemy<X>Duration`、`EnemyAilmentDuration`、`EnemyElementalAilmentDuration` 与目标的 `Self<X>Duration`、`SelfAilmentDuration`、`SelfElementalAilmentDuration`。映射包括 `shock_duration_+%`、`chill_duration_+%`、`lightning_ailment_duration_+%`、`cold_ailment_duration_+%`、`freeze_duration_+%`、`chill_and_freeze_duration_+%`；`support_pure_shock_shock_duration_+%_final` 和 `active_skill_freeze_duration_+%_final` 走 MORE。
+"Freezes targets with Opening Blows" (`local_always_freeze_on_opening_strike` and hand aliases) evaluates against Full Life enemies, weighting landed hits by hand into `EffectTerms.opening_blow_freeze_chance`, using `GameConstants.FreezeDuration` (4 s) + standard duration modifiers while keeping Freeze buildup and enemy-frozen config independent.
 
-只有所选命中能够施加时才展示持续时间：感电要求非零几率，冰缓要求冰霜命中且没有 `CannotChill`，冻结要求 `FreezeBuildupAvg > 0` 或一次命中能够直接冻结。引擎不由持续时间推算冻结速度或再次冻结的间隔。PoB2 没有对应的 `FreezeDuration` 输出。
+`active_skill_hit_damage_freeze_multiplier_+%_final` supplies attacker MORE buildup; Freezing Mark's `freezing_mark_hit_damage_freeze_multiplier_+%_final` supplies target MORE. Breakdowns preserve `FreezeSourceHitAverage`, `FreezeBuildupPerDamage`, `EnemyFreezeBuildupMultiplier`, duration terms (`BaseAilmentDuration`, `AilmentDurationIncreased`, `AilmentDurationMore`, `EnemyDebuffDuration`), and magnitude terms (`AttackerChillMagnitude`, `TargetChillMagnitude`).
 
-冰缓与感电幅度由攻击者和目标两侧倍率相乘。`calc::ailment::effect_mod_factors` 分别读取攻击者的 `Enemy<X>Magnitude` / `AilmentMagnitude`、目标的 `Self<X>Magnitude` / `AilmentMagnitude`，每侧最低为零。`ChillEffectMod` / `ShockEffectMod` 展示乘积，中性值为 1。
+### Historical Freeze Differences and Open Questions
 
-攻击者倍率还按暴击占比 c 加权：`(1 − c) × factor + c × factor_with_CriticalStrike`。`AilmentsAreNeverFromCrit` 下 c 为零。这样，`shock_effect_+%_with_critical_strikes` / `chill_effect_+%_with_critical_strikes` 只影响暴击部分。来源伤害仍使用现有非暴击／暴击平均近似，没有分别求两种命中的最终幅度；**没有游戏内实测**。
+The numbers below are recorded worked-build investigations (not rerun on doc review). Boss poise `17×` vs. PoB2 `9.38×` alone makes PoB2 buildup ~1.81× higher on Pinnacle bosses:
 
-`FreezeBuildupAvg` 表示一次成功命中平均积累了冻结门槛的百分之几：暴击加权、减免后的可冻结伤害 × `FreezeBuildupPct` × 目标 `FreezeBuildup` / `ImmobilisationBuildup` 倍率。默认来源是冰霜；`<Type>CanFreeze` 可允许其他伤害类型，例如 Pinnacle of Power。实现为 `calc::ailment::freeze_buildup_terms`，共用重度晕眩的减免后伤害。不命中或具有 `CannotFreeze` 时为零。
+| Build | `FreezeBuildupAvg` (PoBR / PoB2) | Known Cause |
+| --- | --- | --- |
+| benchmark Deadeye Ice Shot `b6ce7b3a4329` | `9.035 / 12.128` | Ratio `0.745 = 0.552 * 1.35` (poise × Rhoa enabling Minion Pact II 35% more; per-damage 35% inc, 25% more, Freezing Mark all match) |
+| tuned Decompose `7505238a9c8d` | `0 / 1.079` | Poison cloud does not hit; Chaotic Freeze enables hits against targets taking supported DoT, not making the cloud itself hit |
+| tuned Oil Barrage `02b94461578f` | `0.440 / 1.548` | Ratio `0.284` combines poise `0.552`, Cold mitigation `0.671` (Topotante 15% imported pen vs. 25%, Pounce's Mark 0% vs. 32%), and open `0.769` below |
 
-“Freezes targets with Opening Blows” 对应 `local_always_freeze_on_opening_strike` 及其主手、副手别名。静态计算以满血目标为条件，按两手的落地命中比例加权，记录一次命中直接冻结的百分比 `EffectTerms.opening_blow_freeze_chance`。冻结时长沿用游戏表 `GameConstants.FreezeDuration` 的 4 秒基础值及通用时长修正。冻结积蓄和目标是否已冻结仍使用各自的输入。
+In the 2026-10-17 Oil Barrage trace, [Tainted Strike](https://poe2db.tw/us/Tainted_Strike) (`22864`, `non_damaging_ailment_effect_+%_with_critical_strikes`, +30%) is counted by PoB2 into `EnemyFreezeBuildup` (combining with Suppressing Fire `44746` 40% more Immobilisation -> `1.30 * 1.40 = 1.82`), whereas PoBR queries Freeze buildup without crit-gated ailment magnitude (`1.40`). An opposite `-30%` mod shifted PoB2 by exactly `1.30×` (`1.5479 -> 1.1907`) while PoBR stayed `0.4401`. This isolates the diff without proving that "ailment magnitude" scales Freeze buildup in-game ([game keywords](https://poe2db.tw/us/Keywords) define magnitude and buildup separately); no engine change or known-difference waiver is added until verified.
 
-`active_skill_hit_damage_freeze_multiplier_+%_final` 提供攻击者的更多累积；Freezing Mark 的 `freezing_mark_hit_damage_freeze_multiplier_+%_final` 提供目标的 MORE。明细保留 `FreezeSourceHitAverage`、`FreezeBuildupPerDamage`、`EnemyFreezeBuildupMultiplier`；持续时间明细保留 `BaseAilmentDuration`、`AilmentDurationIncreased`、`AilmentDurationMore`、`EnemyDebuffDuration`，幅度明细保留 `AttackerChillMagnitude`、`TargetChillMagnitude`。
+### Inflicted Slow Magnitude
 
-### 已有冻结差异与未决问题
+`base_debuff_slow_magnitude_+%` scales the slow portion of debuffs the player inflicts (distinct from incoming `base_slow_potency_+%`; `PassageUniqueAmanamuIncreasedDebuffSlowMagnitude` rolls 12–20; [Slow Magnitude Modifier](https://poe2db.tw/us/Slow_Magnitude_Modifier)). Currently wired into `EnemyChillMagnitude` additively with Chill magnitude (e.g. 30% base Chill + 20% Chill mag + 20% Slow mag -> 42%, capped at [50%](https://poe2db.tw/us/Chill), then scaled by target slow potency; applies to hit estimates and `ChillBase`/`ChillMinimum`, not final `ChillVal`/`ChillOverride`). Additive stacking with Chill magnitude is an assumption (**no in-game test**; [0.2.0 patch notes](https://www.pathofexile.com/forum/view-thread/3740562) confirmed additive stacking for Temporal Chains curse + slow magnitude, not Chill; `exporter: "absent"`). Enemy action-speed slows from Temporal Chains, Hinder, and Maim remain unmodelled.
 
-下列数字是已有 worked 对照记录，不是本次文档审查重跑的结果。首领 poise 的 17×／9.38× 差异与重度晕眩相同，单这一项使 Pinnacle 上 PoB2 的累积约为 PoBR 的 1.81 倍。
+## Stun, Pin, and Poise
 
-| 构筑 | `FreezeBuildupAvg`：PoBR / PoB2 | 已知原因 |
-|---|---|---|
-| benchmark Deadeye Ice Shot `b6ce7b3a4329` | 9.035 / 12.128 | 比例 0.745 = 0.552 × 1.35；后者是 Rhoa 使 Minion Pact II 的 35% 更多伤害成立。每点伤害的 35% increased、25% more 和 Freezing Mark 倍率一致 |
-| tuned Decompose `7505238a9c8d` | 0 / 1.079 | 毒云不命中；Chaotic Freeze 允许的是命中正在承受受辅助技能持续伤害的目标，不能让毒云本身变成命中 |
-| tuned Oil Barrage `02b94461578f` | 0.440 / 1.548 | 比例 0.284 含 poise 0.552、冰伤减免 0.671，以及下述未决的 0.769。Topotante 按导入值穿透 15% 而非 25%，Pounce's Mark 为 0% 而非 32% 承伤；50% 更多冻结的辅助在 Spear Stab 组 |
+`HeavyStunBuildupAvg` is average Heavy Stun buildup per landed hit as `%` of monster poise. Game `KeywordPopups` Stun/HeavyStun (`55`/`57`) base buildup on damage dealt (`Premitigation` `422` is distinct). PoBR reuses post-mitigation hit damage per type (evaluating Armour separately for non-crit and crit before blending, including crit-only damage), unmultiplied by hit chance, averaged per landed hit when alternating dual-wield.
 
-2026-10-17 的 Oil Barrage 调查：主技能在第 9 组，辅助为 Nova Projectiles I、Salvo、Ricochet II、Fork、Armour Break III。[Tainted Strike](https://poe2db.tw/us/Tainted_Strike)（`criticals79`，节点 `22864`）的 `non_damaging_ailment_effect_+%_with_critical_strikes` 给暴击造成的非伤害异常 30% increased 幅度。PoB2 将其算入 `EnemyFreezeBuildup`，配合 Suppressing Fire（`44746`）的 40% more Immobilisation 得到 1.30 × 1.40 = 1.82。PoBR 解析到 `FreezeBuildup`，但累积查询未开启暴击条件，因此为 1.40。
+Player Physical damage and Melee hits each grant 50% more buildup (multiplicative); Cold builds no Heavy Stun (`KeywordPopups[3]`). Monster 100% Physical / 33% Melee bonuses apply to monsters only.
 
-当时的临时副本只增加一条相反的 30% reduced 词条，PoB2 从 1.547927978 降至 1.190713830，正好相差 1.30 倍；100% 暴击率、冰霜命中伤害和 DPS 不变。PoBR 两次都是 0.440092450。这个实验确认了差异来源，**没有证明“异常幅度”在游戏里应当放大冻结累积**。[游戏关键词](https://poe2db.tw/us/Keywords)分别定义了幅度和累积，没有明确两者等价。现有映射来自导出器；仍需明确游戏规则或客户端实测，不能据此修改引擎或新增 known-difference 豁免。
+[Daze](https://poe2db.tw/us/Daze) makes targets take 50% more stun buildup (`conditionEnemyDazed`, effective mode only). `daze_magnitude_+%` / `DazeMagnitude` scales this via `setup_env::scale_enemy_daze`: total multiplier `1 + 0.5 * (1 + i)` (multiplying the 1.5× base by `1 + i / 3`, so 50% increased -> 1.75× without altering Daze chance or duration; having a Daze source never auto-enables Dazed; `exporter: "absent"`, **no in-game test**).
 
-### 施加的减速幅度
+Poise reads `GameConstants.HeavyStunDamageScale = 0.58`, level-matched `DefaultMonsterStats.PoiseThreshold`, player `EnemyHeavyStunBuildup`/`EnemyImmobilisationBuildup`, and enemy buildup/threshold modifiers. Unique rarity applies 500% MORE (`Mods.MonsterUnique2`, 6×) × `MonsterVarieties.PoiseThreshold / 100` under `Condition:Effective`. Active boss poise comes from `overlay/boss_poise_thresholds.json` (generated by `tools/pobr-pack`'s `ordinary_facts/boss_poise.rs`): Map Boss `313` (mode of `BossHealthBar` map rows) and Pinnacle/Uber `1700` (17×, Xesht row 1946; no separate Uber variety in exports). Vendor poise in `base/enemy_presets.json` is unused. `CannotStun`/`CannotHeavyStun` zero buildup; Mauling Stuns shares Focused Thrust's distance handling (`enemyDistance <= metres * 10`, default 0 if unset).
 
-`base_debuff_slow_magnitude_+%` 表示角色施加的减益中，减速部分的幅度；它不同于角色受到减速的 `base_slow_potency_+%`。游戏 `PassageUniqueAmanamuIncreasedDebuffSlowMagnitude` 的范围为 12–20。[Slow Magnitude Modifier](https://poe2db.tw/us/Slow_Magnitude_Modifier)限定它只改减速部分。
+### Pin
 
-当前规则接到 `EnemyChillMagnitude`。例如基础 30% 冰缓，20% 冰缓幅度与 20% 减速幅度相加，得到 42%，再受[冰缓默认 50% 上限](https://poe2db.tw/us/Chill)限制。目标的减速效力另算；50% less 效力使 42% 变为 21%。命中估计与明确的 `ChillBase` / `ChillMinimum` 都使用它；已经表示最终幅度的敌人 `ChillVal` 和角色 `ChillOverride` 不再缩放。
+`PinBuildupAvg` is post-mitigation average Pin buildup per landed hit. `KeywordPopups[60]` requires an explicit source allowing damage to build Pin:
 
-两种 increased 相加是实现假设。[官方 0.2.0 补丁](https://www.pathofexile.com/forum/view-thread/3740562)明确了 Temporal Chains 的诅咒幅度与减速幅度相加，但没有直接证明冰缓的这一组合，**没有游戏内实测**。该词条不提供施加来源或覆盖率，只有冰伤也不会自动降低敌人行动速度；它不改自身减速、感电、冻结或持续时间。规则为 `exporter: "absent"`。Temporal Chains 的敌人减速部分、Hinder/Maim 的敌人移动速度仍缺计算模型，不能宣称已经一并支持。
+| Source stat | Eligible damage |
+| --- | --- |
+| `base_physical_damage_can_pin`, `support_pin_physical_damage_can_pin` | Physical |
+| `base_all_damage_can_pin` | All types |
+| `local_all_damage_can_pin` | All hit types with that weapon hand |
+| `all_projectile_damage_can_pin` | Projectile hits |
+| `physical_spell_damage_can_pin_on_critical_hit` (Bone Chains) | Physical portion of spell crits only |
 
-## 晕眩、钉住与 poise
+Maps to `CanPin` / `<Type>CanPin`; `cannot_pin` and "Cannot Immobilise" zero output (`calc::ailment::pin_terms` splits non-crit and crit). Uses `GameConstants[45].PinDamageScale = 4.2`, shares poise threshold (`PinThresholdModifier[48] = HeavyStunThresholdModifier[29] = 500`), and scales with `EnemyPinBuildup` / `EnemyImmobilisationBuildup`, target `PinBuildup` / `ImmobilisationBuildup`, and `active_skill_pins_as_though_dealt_damage_+%_final`. Heavy Stun's Physical/Melee 50% more bonuses do not apply to Pin (**no in-game test**). Pin support (`support_pin_buildup_pin_instead_of_stun`) zeroes Heavy Stun buildup and enables Pin without copying Heavy Stun skill modifiers as PoB2 does.
 
-`HeavyStunBuildupAvg` 是一次成功命中的平均重度晕眩累积，占 poise（怪物累积门槛）的百分比。游戏 `KeywordPopups` Stun / HeavyStun（55 / 57）以造成的伤害为依据，Premitigation（422）另指减免前伤害。PoBR 复用命中 DPS 的逐类型减免后伤害，非暴击和暴击分别算护甲后再加权；只在暴击中出现的伤害也计入。它不乘命中率，交替双手按每次成功命中平均。
+`PinBuildupRequired` is normally 100%, or `KeywordPopups[400].PrimedPin` (Normal/Magic/Rare/Unique `40%/50%/60%/70%`) with `pin_almost_pinned_enemies` (Constricting Command, `PinOnPrimed`, without granting buildup). `PinDuration` starts at `GameConstants[46].PinDuration = 3 s` scaled by `pin_duration_+%`, Pin support MORE, target `SelfPinDuration`, and debuff expiration rate (both 0 when unable to Pin). Threshold/duration rules are `exporter: "absent"`; Bone Chains is `differs` (PoB2 lets all damage types Pin using pre-mitigation average damage). Historical comparisons: Reap `3875ffe5d15e` `12.976 / 55.896`, Oil Barrage `02b94461578f` `6.615 / 17.082`, Crossbow Shot `406c76f8e89a` `6.747 / 12.506`, Impending Doom `add19135df93` `0.364 / 0` (oracle had empty `skillFlags`).
 
-玩家的物理伤害与近战命中各给 50% more 累积，两者相乘；冰霜不积累重度晕眩（`KeywordPopups[3]`）。怪物的 100% 物理／33% 近战加成是怪物造成伤害的规则，不能套给玩家。
+## 1.0 Enemy Debuffs and Legacy Compatibility
 
-[Daze](https://poe2db.tw/us/Daze)使目标承受 50% more 晕眩累积。`conditionEnemyDazed` 只在有效模式成立。近期合并的 `daze_magnitude_+%` / `DazeMagnitude` 已由 `setup_env::scale_enemy_daze` 读取：若幅度增加 i（以比例表示），总倍率为 `1 + 0.5 × (1 + i)`；已有基础 1.5 倍，所以代码另乘 `(1 + 0.5 × (1 + i)) / 1.5 = 1 + i / 3`。50% increased Daze 幅度使总倍率从 1.5 变为 1.75，不改变 Daze 几率或持续时间。拥有施加来源不会自动开启敌人 Dazed 状态。幅度规则为 `exporter: "absent"`；比例缩放有回归测试，没有游戏内实测。
+The following 1.0 rules (based on the [1.0 patch notes](https://poe2db.tw/us/Version_1.0.0)) activate via `poe_1_0_enemy_rules` whenever the loaded pack's `manifest.poe_version` is in the `1.0` series (never selected by build-code tree version). Base Poison/Bleed/Ignite durations and Bleed base DPS fraction read `GameConstants` first, falling back to the 1.0 values only if the table is absent:
 
-poise 计算读取 `GameConstants.HeavyStunDamageScale = 58 / 100 = 0.58`、对应等级的 `DefaultMonsterStats.PoiseThreshold`、角色的 `EnemyHeavyStunBuildup` / `EnemyImmobilisationBuildup`，以及敌人的累积和门槛修正。独特稀有度的 500% MORE（`Mods.MonsterUnique2`，即 6 倍）再乘 `MonsterVarieties.PoiseThreshold / 100`，均受 `Condition:Effective` 限制。
+- **Critical Weakness**: pre-1.0 (`0.5.5.10`) adds `+0.5%` base crit per stack (max 20); 1.0 adds `+1%` crit *after* increased/reduced and more/less (max 10), still bounded by crit cap and `NeverCrit` (e.g., 10% base, 200% inc, 2 stacks -> 33% legacy vs. 32% in 1.0 before accuracy/lucky; 8 s default duration is informational only).
+- **Withered**: 1.0 gives `+5%` increased Damage over Time taken per stack (pre-1.0: `+5%` Chaos damage taken), max 10 stacks; Chaos hits no longer benefit and Chaos DoT does not double-count (self Wither is not simulated).
+- **Blackflame, Persistent Wither, and Withering Disintegration** (`calc/withered.rs`): in 1.0, Blackflame (`wither_inflicted_also_does_fire` / `WITHERED_FIRE_HITS`) extends player-inflicted Wither stacks to enemy Fire hits, and `Withering Disintegration` (`WITHERED_CHAOS_HITS`) extends them to Chaos hits (neither double-counts Fire/Chaos DoT; minion-only Wither keeps standard DoT-only Wither). Cospri's Will and Blackflame persistent Wither are wired: explicit `multiplierWitheredStackCount` (including `0`) wins; when blank, a player with a Wither source and `WitheredStacksPersist` defaults to steady-state 10 stacks (else 0). Only `Withering Collapse` remains unwired.
+- **Frostfire**: the three 1.0 stats (`consume_all_freeze_on_ignite`, `ignite_effect_+%_final_against_frozen_enemies`, `support_frostfire_ignite_effect_+%_final_per_freeze_consumption`) live directly in `rules::skill_stats` (suppressing the paired baseline line in `skill_env::stat_map` to avoid double multiplication). Active only in effective mode on a Frozen enemy with Frostfire support: configured `frostfireFreezesConsumed` (`n >= 1`, writing `FrostfireIgniteBonusUnits = n + 1`) grants `25% * (1 + n)` more Ignite magnitude (blank/0 = no bonus; target rarity indicates initial charges, not remaining charges or uptime).
+- **Fully Broken Armour**: 1.0 raises non-player Physical hit damage taken from 20% to 25% (unchanged scaling/conditions; 15 s default duration does not imply uptime; separate Sundered Armour tearing is unmodelled).
+- **Poison**: base duration extended from 2 s to 4 s (`GameConstants.BasePoisonDuration`, fallback 4 s; `PoisonDurationIsSkillDuration` still uses skill duration).
+- **Bleed**: base DPS fraction raised from 15% to 30% (`GameConstants.BleedBaseFraction`, fallback 30%); base duration on monsters extended from 5 s to 8 s (player/minion Bleed keeps old rules; `SelfBleedDuration` remains `%`; Crimson Assault still overrides to 1 s in both versions).
+- **Ignite**: base duration extended from 4 s to 5 s (`GameConstants.BaseIgniteDuration`, fallback 5 s).
 
-活动版本的首领表由版本层 `overlay/boss_poise_thresholds.json` 提供（v3 由 `tools/pobr-pack` 的 `ordinary_facts/boss_poise.rs` 生成）：普通 Boss 用 313（带 `BossHealthBar` 的 MAP 行众数）；Pinnacle/Uber 用 Xesht 行 1946 的 1700，即 17 倍。导出中没有独立 Uber variety。这是代表性默认值，不表示所有首领门槛一样。`base/enemy_presets.json` 中的 vendor Map Boss/Xesht poise 不用于此计算。
+Example (fixed 100 Physical non-crit hit): Poison stays 20 DPS/stack with total damage 40 -> 80; monster Bleed goes 15 -> 30 DPS with total 75 -> 240; at 2 guaranteed uncapped Poison hits/sec, concurrent stacks rise from 4 to 8.
 
-`CannotStun` / `CannotHeavyStun` 禁止累积。Mauling Stuns 与 Focused Thrust 共用距离处理，要求 `enemyDistance <= 米数 × 10`；未提供距离时沿用该处理器的零距离约定。
+## Blood Ground and Ground Area
 
-### 钉住
+Coagulation (`9290`) adds Bleed magnitude INC/reduced to Blood Ground Physical DoT (reading `AilmentMagnitude` INC only—never Bleed MORE, duration, or faster damage, and never causing Blood Ground to inflict Bleed). Eligible Physical DoT stages include Blade Plunge's blood ground, Vaal Banner's blood pool, Blood Nova's blood ground, Sand Disk's post-expiry pool, and Worldcutter's blood-empowered stage.
 
-`PinBuildupAvg` 同样表示一次成功命中的减免后平均累积。游戏 `KeywordPopups[60]` 要求技能或效果明确允许伤害积累 Pin，不能让所有命中默认钉住。
+Its 20% more AoE applies only to explicitly selected ground stages (such as Oil Ground)—never to projectiles, explosions, or gas clouds merely because the skill has `CreatesGroundEffect`. Worldcutter's blood-empowered stage still includes a strike so its ground radius cannot be isolated and is not enlarged.
 
-| 来源 stat | 可积累的伤害 |
-|---|---|
-| `base_physical_damage_can_pin`、`support_pin_physical_damage_can_pin` | 物理 |
-| `base_all_damage_can_pin` | 所有类型 |
-| `local_all_damage_can_pin` | 该武器手别的所有命中类型 |
-| `all_projectile_damage_can_pin` | 投射物命中 |
-| `physical_spell_damage_can_pin_on_critical_hit`（Bone Chains） | 法术暴击的物理部分；非暴击及其他类型不计 |
+## Armour Break and On-Hit Effect Views
 
-这些映射为 `CanPin` / `<Type>CanPin`；`cannot_pin` 和“Cannot Immobilise”使结果为零。`calc::ailment::pin_terms` 分开读取非暴击和暴击伤害。比例为 `GameConstants[45].PinDamageScale = 420 / 100 = 4.2`，门槛共用 poise（`PinThresholdModifier[48]` 与 `HeavyStunThresholdModifier[29]` 都是 500）。角色的 `EnemyPinBuildup` / `EnemyImmobilisationBuildup`、目标的 `PinBuildup` / `ImmobilisationBuildup` 再缩放它；`active_skill_pins_as_though_dealt_damage_+%_final` 也接入这组累积修正。
+Player `AilmentThreshold` starts at half max Life plus flat additions and `%` of final max ES, scaled by threshold INC/MORE ([game keywords](https://poe2db.tw/us/Keywords)). Retains fractional precision (CI 1 Life -> `0.5`; PoB2 ceils to `1`; rounding boundary has **no in-game test**). Player `FreezeThreshold` lives in [Resistances, Mitigation, and Thresholds](defence.md#resistances-mitigation-and-thresholds)—do not confuse it with enemy `FreezeBuildupAvg`.
 
-重度晕眩的物理、近战各 50% more 不用于 Pin，因为 Stun / HeavyStun 文本只将其给晕眩；**没有游戏内实测**。Pin 辅助的 `support_pin_buildup_pin_instead_of_stun` 使重度晕眩累积为零，改为 Pin；PoBR 不像 PoB2 那样把技能的重度晕眩修正复制给 Pin。
+`LifeOnKill` / `ManaOnKill` / `EnergyShieldOnKill` sum flat recovery plus `%` of final max pool per player hit-kill (proxies excluded; respects no-recovery flags; never assumes kill rate or DoT kill credit). Cannibalism (`support_cannibalism_recover_%_maximum_life_on_kill`, II = 3) remains unmapped (the missing 81 on Amazon Twister `5355205a1743` is a mechanic gap, not a unit mismatch).
 
-`PinBuildupRequired` 通常为 100%；有 `pin_almost_pinned_enemies`（Constricting Command，`PinOnPrimed`）时，取 `KeywordPopups[400].PrimedPin` 的普通／魔法／稀有／独特 40%／50%／60%／70%。它允许命中已临近钉住的目标，但不自动授予累积来源。`PinDuration` 取 `GameConstants[46].PinDuration = 3000 / 1000 = 3` 秒，应用 `pin_duration_+%`、Pin 辅助的 MORE、目标 `SelfPinDuration` 和减益过期速度。没有 Pin 来源、不命中或禁止 Pin 时，两项均为零。它们不模拟命中序列、衰减或覆盖率；`conditionEnemyPinned` 仍由配置决定。
+Fully Broken Armour removes enemy Armour and increases Physical hit damage taken on non-player targets (value above). `FullyBrokenArmourEffect` displays the scaled `%` and affects hits only when Fully Broken Armour is configured. The Molten One's Gift (`28542`) extends it to Fire and Storm's Rebuke (`22726`) to Cold and Lightning (`fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to_*`), scaling the effect once (including the former's own 15% increased). Applied by the player to the shared enemy, minions also benefit (minion-only grants/effect do not alter it); requires Fully Broken Armour state even on 0-Armour enemies; DoTs are unaffected.
 
-新增的阈值和时长规则为 `exporter: "absent"`；Bone Chains 为 `differs`，因为 PoB2 对整个技能判断一次后让所有伤害类型积累 Pin，而且使用减免前平均伤害。已有对照：Reap `3875ffe5d15e` 为 12.976 / 55.896（0.232 = poise 0.552 × 物理暴击份额 0.42）；Oil Barrage `02b94461578f` 为 6.615 / 17.082，Crossbow Shot `406c76f8e89a` 为 6.747 / 12.506，接近各自重度晕眩比例 0.396 / 0.541。Impending Doom `add19135df93` 为 0.364 / 0：Dark Consequences 的 3260 物理爆炸按游戏类型是 Spell，可积累 Pin，oracle 的 `skillFlags` 却为空。
+The following `calc::effect_views` fields are display estimates only and never auto-enable Fully Broken Armour, Dazed, Maimed, or Blinded (**no in-game test**):
 
-## 1.0 敌方减益与旧版兼容
+- `ArmourBreakPerHit = (flat_break_BASE + heavy_stun_break + sum(post_mit_dmg * <Type>DamageAsArmourBreak / 100)) * (1 + INC / 100) * MORE * rarity_mult` (covering Physical, Fire, Chaos, all-hit, and spell/attack crit break sources). Shattering Blow (`53527`, `armour_break_%_of_armour_on_heavy_stunning`) adds 50% of pre-break enemy Armour when `conditionHitsAlwaysHeavyStun` is checked and the hit can Heavy Stun (merely marking the enemy Heavy Stunned does not trigger it; scaled by break mods and rarity multiplier; **no in-game test**). Local weapon flat break applies only to that hand; dual-wield weights both flat and damage-based break by landed hits per hand (with per-hand crit weighting; spell crit break uses crit share `c*m / (1 - c + c*m)`). Rarity multipliers: Normal `3×`, Magic `2×`, Rare/Unique `1×`. `ArmourBreakDuration` uses `GameConstants.BaseBrokenArmourDurationMs` (15 s in 1.0, 12 s legacy); `HitsToFullyBreakArmour = ceil(pre_break_armour / break_per_hit)`; `TimeToFullyBreakArmour = hits / landed_hits_per_sec`.
+- `DazeChance` caps at 100%. `DazeUptime` / `MaimUptime` / `BlindUptime` / `CoveredInAshUptime` use base durations (Daze 8 s, Maim/Blind 4 s, etc.) with duration and expiration scaling assuming uniform hit arrivals (`n = rate * duration`, `k = floor(n)`, `f = n - k`, `uptime = f * (1 - (1 - p)^(k+1)) + (1 - f) * (1 - (1 - p)^k)`; `min(1, rate * duration)` at `p = 1`). `maim_on_hit_%` and `attacks_chance_to_blind_on_hit_%` apply to attacks only; immunities zero output.
+- 1.0 Impale and enemy Corrupted Blood views: `MaximumImpales` (base 20), `ImpaleDamagePerStack` (30% of pre-mitigation impalable hit × Impale magnitude), `SpectralImpaleExplosionDamagePerStack` (60% base Chaos), `ElectrifiedImpaleExplosionDamagePerStack` (40% base Lightning), `ImpalesExtractedPerHit`, and Malice (`8478`) Ambush `CorruptedBloodPerHit` (30% of single hit before reserve cap); see [Levels, Crit, Hits, and Recovery](../calc-outputs.md#levels-crit-hits-and-recovery).
+- `Maximum{Fire,Cold,Lightning}Infusions = 3 + specific/generic additions` (`BaseMaximumInfusionCount`). `SurroundedRadiusMetres` scales from 3 m with AoE; `BaseRequiredEnemiesToBeConsideredSurrounded = 5` never auto-places five enemies.
+- `CurseActivationDelay` (on selected curses): `curse_delay_duration_ms * (1 + delay_inc - activation_speed_inc) * MORE` (Whispers of Doom `keystone_hex_master` = MORE 100, doubling delay).
+- `RemnantsPerUse = 1 + chance_%_to_create_additional_remnant / 100` (`GeneratesRemnants` only; e.g. Remnant Attraction 10%, Lingering Illusion 156%). Created count != picked-up count and never multiplies Into the Breach Purple Flames; explicit pickup views live in [Quivers, Remnants, Volatility, and Combo](snapshots.md#quivers-remnants-volatility-and-combo) (`Storm's Recollection` scales `CreatedRemnantPotentialEffectGrantsPerUse` via `CreatedRemnantReappearCount`; `Elemental Equilibrium` post-pickup effect remains unmodelled).
 
-以下 1.0 规则最初依据 [1.0 补丁说明](https://poe2db.tw/cn/Version_1.0.0)实现，由已载入数据包 `manifest.poe_version` 的 `1.0` 补丁系列（当前活动锁为国际服 `1.0.0.4.3`）经 `poe_1_0_enemy_rules` 启用；构筑码的树版本并不选择战斗规则。其中中毒、流血、点燃基础时长与流血基础系数优先读取数据包 `GameConstants` 常量表，其余分支规则尚待按客户端常量进一步迁源与实测。
-
-- **暴击弱点**：`0.5.5.10` 保留实际旧算法，每层 +0.5 个百分点基础暴击率，最多 20 层。1.0 每层在提高／降低及总增／总降之后加 1 个百分点，最多 10 层，仍受暴击率上限及“无法暴击”约束。其他来源的基础暴击加成不移动。例：基础 10%、暴击率提高 200%、两层弱点，旧版为 33%，新版为 32%（命中确认及幸运重掷之前）。默认持续 8 秒只用于说明，不推断覆盖率。
-- **普通死亡凋零**：1.0 起每层使敌人承受的持续伤害提高 5%（1.0 前旧包为混沌伤害提高 5%），均最多 10 层；混沌击中不再受益，混沌持续伤害不重复计算。这里不模拟自身所受凋零。
-- **Blackflame、持久凋零与 Withering Disintegration**（`calc/withered.rs`）：1.0 中 Blackflame（`wither_inflicted_also_does_fire` / `WITHERED_FIRE_HITS`）在玩家自己能施加凋零时，使同一批层数额外提高敌人的火焰击中承伤；`Withering Disintegration`（`WITHERED_CHAOS_HITS`）同样将玩家施加的凋零扩展至混沌击中，两者均不对火焰或混沌持续伤害重复叠加。若只有召唤物能施加，则仍只有普通凋零。Cospri's Will 与 Blackflame 的持久凋零已接入：显式 `multiplierWitheredStackCount`（含 0）优先；留空时若玩家自身具备凋零来源且满足持久／点燃不衰减条件（`WitheredStacksPersist`），默认按满层 10 层稳态计算，否则为 0。仅 `Withering Collapse` 仍未接入。
-- **霜火（Frostfire）**：1.0 的三条原生技能 stat（`consume_all_freeze_on_ignite`、`ignite_effect_+%_final_against_frozen_enemies`、`support_frostfire_ignite_effect_+%_final_per_freeze_consumption`）已直接收编至 `rules::skill_stats`（移除了旧版快捷分支，并在 `skill_env::stat_map` 抑制 1.0 成对基线行以避免重复乘算）。只有选中有效模式、敌人已冻结，且技能受霜火辅助时，才按配置项 `frostfireFreezesConsumed`（写入 `FrostfireIgniteBonusUnits = n + 1`）计算这一次点燃实际可消耗的冻结次数：消耗 `n ≥ 1` 次时，点燃幅度总增 `25% × (1 + n)`；留空或零次没有加成。目标稀有度给出的是初始次数，不是剩余次数，不根据次数推算覆盖率。
-- **完全破甲**：1.0 将现有非玩家目标的物理命中承伤由 20% 提至 25%，效果修正和生效条件不变。15 秒是默认持续时间，不会自动开启破甲或增加覆盖率。未建模的单独护甲撕裂效果不计入。
-- **中毒**的基础时长从 2 秒延长至 4 秒。计算优先读取数据包的 `GameConstants.BasePoisonDuration`，1.0 包缺少整张常量表时才回退到 4 秒。带有 `PoisonDurationIsSkillDuration` 的技能继续优先使用自身的基础时长。
-- **流血**的基础每秒伤害系数由 15% 提高至 30%（读取 `GameConstants.BleedBaseFraction` 时以数据包为准，1.0 缺少常量表时回退到 30%）；在怪物身上的基础时长从 5 秒延长至 8 秒，适用范围取决于承受流血的目标。玩家和召唤物身上的流血沿用原规则，自身防御面板的 `SelfBleedDuration` 仍表示时长百分比。Crimson Assault 在两个版本中都优先将基础时长设为 1 秒。
-- **点燃**的基础时长从 4 秒延长至 5 秒。计算优先读取数据包的 `GameConstants.BaseIgniteDuration`，1.0 缺少常量表时回退到 5 秒。
-
-以一次固定 100 点物理命中、无暴击及其他修正为例，中毒每层每秒仍造成 20 点伤害，单次总伤害从 40 增至 80；怪物身上的流血每秒由 15 点增至 30 点，单次总伤害从 75 增至 240。持续施加时，较长的时长也会增加同时存在的实例数。例如每秒命中两次、每次保证施加可无限叠层的毒，预计同时生效的层数从 4 增至 8。
-
-## 血地与地面范围
-
-Coagulation（9290）让流血幅度的提高与降低加算到血地的物理持续伤害。只读取 `AilmentMagnitude` 的 INC，不继承流血的总增、总降、持续时间或伤害速度。血地本身不因此施加流血。技能数据中，Blade Plunge 的血地形态、瓦尔战旗的血池、Blood Nova 留下的血地、沙盘消失后的血池和 Worldcutter 的鲜血强化形态都有独立的物理持续伤害。
-
-该天赋的 20% 更多范围只用于单独选中的地面形态，例如油地。投射物、爆炸和气云不因技能带有 `CreatesGroundEffect` 类型而扩大。Worldcutter 的鲜血强化形态仍含打击，无法单独辨认地面半径，暂不扩大该形态的范围。
-
-## 破甲与命中效果视图
-
-玩家 `AilmentThreshold` 从最大生命的一半起算，加固定值和最终最大 ES 的百分比，再应用门槛 INC/MORE。依据是[游戏关键词](https://poe2db.tw/us/Keywords)。结果保留小数：CI 的 1 生命给 0.5，PoB2 则向上取整为 1。游戏文字没有规定取整边界；这是精度约定，未实测。
-
-玩家自己的 `FreezeThreshold` 见[防御门槛](defence.md#抗性减伤与门槛)，不要与敌人 `FreezeBuildupAvg` 混用。
-
-`LifeOnKill` / `ManaOnKill` / `EnergyShieldOnKill` 是每次击杀的固定恢复加对应最终最大资源百分比，遵守禁止恢复条件。命中击杀必须属于玩家；图腾、陷阱、地雷等代理不返还给玩家。它们不假设击杀频率，也不处理持续伤害击杀归属。Cannibalism 的 `support_cannibalism_recover_%_maximum_life_on_kill` 仍未映射（II 的值为 3）；Amazon Twister `5355205a1743` 少的 81 是机制缺口，不是单位差异。
-
-完全破甲会移除护甲，使非玩家目标承受的物理命中伤害提高（数值见上节）。`FullyBrokenArmourEffect` 展示效果修正后的百分比，只有配置完全破甲才影响命中。The Molten One's Gift（28542）将它扩展到火焰，Storm's Rebuke（22726）扩展到冰霜、闪电，stat 为 `fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to_*`。同一效果只缩放一次，包括前者自带的 15% increased。
-
-这是玩家施加到共享敌人的减益，召唤生物命中也受益；仅属于召唤生物的授予或效果加成不能修改它。即使敌人原本无护甲，仍需完全破甲状态。持续伤害不受影响；拥有词条不代表自动破甲或永久覆盖。
-
-`calc::effect_views` 的下列字段只是展示估计，不自动开启 Fully Broken Armour、Dazed、Maimed、Blinded 等状态。**没有游戏内实测**。
-
-- `ArmourBreakPerHit = (固定破甲 BASE + 重度晕眩破甲 + Σ 减免后伤害 × <Type>DamageAsArmourBreak / 100) × (1 + INC / 100) × MORE × 稀有度倍率`（涵盖物理、火焰、混沌、全击中以及法术暴击／攻击暴击破甲来源）。Shattering Blow（53527，`armour_break_%_of_armour_on_heavy_stunning`）在勾选 `conditionHitsAlwaysHeavyStun` 且本次击中允许造成重度晕眩时，计入破甲前敌人护甲的 50%。仅勾选敌人已重度晕眩不会触发。按每击固定破甲的规则应用破甲修正和稀有度倍率，未在游戏内实测。武器局部固定破甲只计入持有该武器的手。双持时，固定破甲与按伤害换算的破甲共用两手的成功命中权重。每手伤害先按暴击加权，再计入该手的成功命中权重。法术暴击破甲只用暴击份额 `c·m / (1 − c + c·m)`。关键词规定对普通怪 3 倍、魔法怪 2 倍；代码分别对 `Condition:Unique`／`Rare`／`RareOrUnique` 取 1 倍、`Condition:Magic` 取 2 倍、其余普通怪取 3 倍。`ArmourBreakDuration` 按 `GameConstants.BaseBrokenArmourDurationMs`（1.0 为 15 秒、旧版 12 秒）结算；`HitsToFullyBreakArmour = ceil(破甲前敌人护甲 / 每次破甲)`；`TimeToFullyBreakArmour = 次数 / 每秒成功命中数`，后者为动作速率 × 重复次数 × 命中率。来源包括 `armour_break_amount_+%`、`_vs_enemies_affected_by_ailments`、`apply_X_armour_break_on_hit`、`armour_break_{physical,fire}_damage_%_dealt_as_armour_break`、`support_increased_armour_break_armour_break_amount_+%_final`。
-- `DazeChance` 最高 100%。`DazeUptime` / `MaimUptime` / `BlindUptime` / `CoveredInAshUptime` 以对应基础时长（Daze 8 秒、Maim／Blind 4 秒等）再计时长和过期速度。假设成功命中均匀到达，令 `n = rate × duration`、`k = floor(n)`、`f = n − k`、p 为每击概率，覆盖率为 `f·(1 − (1 − p)^(k+1)) + (1 − f)·(1 − (1 − p)^k)`；p=1 时即 `min(1, rate × duration)`。`maim_on_hit_%`、`attacks_chance_to_blind_on_hit_%` 只给攻击，禁止或免疫使其为零。即使估计接近 100%，也不会自动开启敌人状态。
-- 1.0 穿刺与敌方腐化之血视图：`MaximumImpales`（基础 20 层）、`ImpaleDamagePerStack`（减伤前可穿刺击中的 30% × 穿刺幅度）、`SpectralImpaleExplosionDamagePerStack`（60% 基础混沌伤害）、`ElectrifiedImpaleExplosionDamagePerStack`（40% 基础闪电伤害）、`ImpalesExtractedPerHit`，以及 Malice（8478）伏击击中施加的 `CorruptedBloodPerHit`（单次击中伤害的 30%，显示储量上限截断前数值），字段定义见[计算输出](../calc-outputs.md#等级暴击命中与恢复)。
-- `Maximum{Fire,Cold,Lightning}Infusions = 3 + 对应类型及通用追加值`，基础来自 `BaseMaximumInfusionCount`。`SurroundedRadiusMetres` 从 3 米起按面积加成缩放；`BaseRequiredEnemiesToBeConsideredSurrounded = 5`，不代表自动放置五个敌人。
-- `CurseActivationDelay` 只在选中诅咒时读取：`curse_delay_duration_ms × (1 + delay increase − activation-speed increase) × MORE`。Whispers of Doom 的 `keystone_hex_master` 给 MORE 100（双倍延迟）。
-- `RemnantsPerUse = 1 + chance_%_to_create_additional_remnant / 100`，仅适用于 `GeneratesRemnants`；Remnant Attraction 为 10%，Lingering Illusion 为 156%。产生数量不等于拾取数量，不能乘到 Into the Breach 配置的紫焰层数。显式拾取视图见[残骸快照](snapshots.md#箭袋残骸volatility-与-combo)；`Storm's Recollection` 已通过 `CreatedRemnantReappearCount` 倍增 `CreatedRemnantPotentialEffectGrantsPerUse`，仅 `Elemental Equilibrium` 的拾取后效果仍未建模。
-
-上述新增展示规则为 `exporter: "absent"`。独立的 `chaos_immunity` 设置 `ChaosImmune`，与 CI 共用 `defence::chaos_immune` 处理混沌命中和持续伤害（`differs`）；CI 的资源池转换仍只属于该基石。
+These display-view rules are `exporter: "absent"`. Standalone `chaos_immunity` sets `ChaosImmune`, sharing `defence::chaos_immune` with CI for Chaos hits and DoTs (`exporter: "differs"`), while CI's pool conversion remains exclusive to CI.
