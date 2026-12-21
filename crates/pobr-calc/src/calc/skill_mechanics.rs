@@ -895,19 +895,9 @@ pub fn calc_life_cost_hybrid(
     }
 }
 
-/// Convenience Spirit (reservation) cost calculation.
-///
-/// Spirit reservation amount = `ReservationMultiplier MORE` (the gem-level
-/// reservation multiplier) applied to the gem's base reservation value, plus
-/// `ExtraSpirit BASE` (`spiritReservationFlat`). A support gem's generic
-/// cost multiplier does **not** increase Spirit reservation (unless there's a reservation-multiplier mod).
-///
-/// The corresponding PoB2 fields (CalcActiveSkill.lua / CalcOffence.lua's
-/// reservation section): `reservedFlat + floor(pool × reservedPercent/100)`
-/// (only for the percentage-based reservation case).
-///
-/// This function handles **flat Spirit reservation** (the common form: a
-/// gem consumes a fixed Spirit amount). `base_spirit_reservation`: the gem's base Spirit reservation (flat).
+/// Flat Spirit reservation after the reservation multiplier and extra flat cost.
+/// Generic support cost multipliers do not affect Spirit. Percentage reservations
+/// are added separately against the Spirit pool.
 pub fn calc_spirit_reservation(
     db: &ModDb,
     cfg: &CalcConfig,
@@ -925,24 +915,9 @@ pub fn calc_spirit_reservation(
     let more = db.more_by_name(cfg, &["ReservationMultiplier"]);
     let extra_flat = db.sum_by_name(ModType::Base, cfg, &["ExtraSpirit"]);
 
-    // ⚠️ Reservation Efficiency is **not** divided out here -- vendor's
-    // efficiency is per-skill (CalcDefence.lua:240-243 computes
-    // `Σinc(SpiritReservationEfficiency, ReservationEfficiency)` per
-    // activeSkill against its own skillCfg; a scoped mod like "Meta Skills
-    // have N% …" only applies to matching skills). PoBR's application point
-    // is on the **injection side**, `pobr-build::spirit_reservation_modifiers`
-    // (per-gem cfg + the gem quality term), where each
-    // `SkillSpiritReservationBase` injected has already been divided.
-    // A past implementation divided the aggregate total by global efficiency
-    // here too -- constituting **double application** with the injection
-    // side (the root cause of frost-bomb's panel reservation showing 148 vs
-    // an injected total of 166, an 18 discrepancy) -- and has since been removed.
-    //
-    // Spirit reservation = base × more + extra_flat
-    // (a flat addition, per PoB2 CalcOffence.lua's reservation section)
-    let reserved = (base_spirit_reservation * more + extra_flat)
-        .floor()
-        .max(0.0);
+    // Each skill already applied reservation efficiency and rounded its unit
+    // cost before scaling by count. Keep fractional counts in the total.
+    let reserved = (base_spirit_reservation * more + extra_flat.floor()).max(0.0);
 
     SkillCostResult {
         kind: SkillCostKind::Spirit,

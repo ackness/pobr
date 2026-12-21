@@ -871,20 +871,25 @@ fn secondary_support_stat_owner(
 /// support applies to the skills it is socketed with, not to the skill it
 /// grants, yet some of its stats describe the granted skill: the Witchtoads of
 /// Doedre's Undoing are what use Dark Consequences.
-fn granting_support_modifiers(
+pub(super) fn granting_support_modifiers(
     group: &EnabledGroup<'_>,
     data: &dyn BuffEnv,
     active_skill_id: &str,
 ) -> Vec<Modifier> {
     let mut mods = Vec::new();
-    for gem in group.gems {
+    for (index, gem) in group.gems.iter().enumerate() {
         let grants_it = gem.skill_id != active_skill_id
             && data.effect(&gem.skill_id).is_some_and(|e| e.is_support)
             && data
                 .additional_effects(&gem.skill_id)
                 .iter()
                 .any(|id| id == active_skill_id);
-        if !grants_it {
+        // Duplicate links describe the same event stream (e.g. Witchtoad spawns).
+        if !grants_it
+            || group.gems[..index]
+                .iter()
+                .any(|other| other.skill_id == gem.skill_id)
+        {
             continue;
         }
         let stats = data

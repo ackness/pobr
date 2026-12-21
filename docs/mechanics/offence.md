@@ -196,6 +196,8 @@ Ice Bite 的 `support_ice_bite_buff_grant_%_added_cold_attack_damage` 虽有历�
 - 外部事件输入由 `crates/pobr-gamedata/src/domains/config_options/energy_config_options.json` 提供（5 项按稳定 meta id 的 `if_skill` 筛选：`energyIncomingHitRate`、`energyInvocationUsesPerSecond`、`energyMinionDeathsPerSecond`、`energyMinionPower`、`energyDodgeRollsPerSecond`）。
 - **缺来源归零规则**：当能量事件来源缺失，或缺少格挡／闪避翻滚等必要机制（如 `CannotDodgeRoll`）时，引擎**不再回退法术自身施放速率**，而是产出 **0 触发率与 0 DPS**（保留单次命中伤害），并报告 `at_own_rate: false`、`source: null` 与稳定的 `missing_source`；显式配置零事件同样停止触发。仅在 PoB2 参考口径（`on_reference_basis()`）下借 `reference.at_own_rate_of_use` 回退自身速率以对照旧导出值。各族能量来源近似、与 PoB2 的差异和未实测假设详见 [pob2-differences.md](../pob2-differences.md#energy-触发频率)。
 
+辅助授予的效果（`SkillGrantedBySupport`）不继承宿主的元宝石触发条件或频率。代理和召唤生物沿用各自的计算。Doedre's Undoing 的两片诅咒地面每片每 250 毫秒生成一只 Witchtoad，合计每秒 8 次。若辅助的触发频率未知，保留单次命中伤害和一份不可叠加的持续伤害（如辅助授予的 Blood Ground），不计算持续命中 DPS 或击中斩杀。
+
 ### 需要外部事件的触发技能
 
 `GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。在配置中按技能填写每秒满足条件的触发次数，受技能冷却和服务器帧限制。熔岩骤雨使用已计入各武器本地触发几率的成功次数，双持时不相加两条几率。月华碎影按每次一道光束击中目标计算。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。[Blood Nova](https://poe2db.tw/us/Blood_Nova) 的新星形态将消耗的当前生命作为基础物理攻击伤害。按满未保留生命取 `support_blood_nova_%_of_current_life_consumed`，沿用百分比取整规则向上取整，再应用技能伤害倍率。血地面不重复计入击中，未模拟腐化之血、地面伤害或后续生命变化。

@@ -661,26 +661,7 @@ pub fn apply_build_overrides_with_parser(
             ))
         })?;
         build.weapon_set = active_set;
-        let all_exclusive = swap.all_exclusive_nodes();
-        let shared_nodes: Vec<_> = build
-            .tree
-            .allocated_nodes
-            .iter()
-            .copied()
-            .filter(|node| !all_exclusive[active_set.index()].contains(&node.0))
-            .collect();
-        build.inactive_weapon_set_nodes.clear();
-        for other_set in active_set.others() {
-            let mut other_nodes = shared_nodes.clone();
-            for &node in &all_exclusive[other_set.index()] {
-                if !other_nodes.contains(&NodeId(node)) {
-                    other_nodes.push(NodeId(node));
-                }
-            }
-            build
-                .inactive_weapon_set_nodes
-                .insert(other_set, other_nodes);
-        }
+        sync_inactive_weapon_set_nodes(build, Some(swap), &[], &[]);
         build.inactive_weapons.clear();
         let [alt_set, third_set] = active_set.others();
         let entries = issues
@@ -979,6 +960,8 @@ pub(crate) fn import_build_from_request_with_classes(
 /// (node power, variants, attribution) can measure.
 pub const MAIN_MINION_DPS: &str = "MainMinionDPS";
 
+pub(crate) type FullDpsError = (usize, usize, String, String);
+
 /// A finished calculation with the facts its stat reads need from the build view
 /// it used.
 pub struct CalculatedBuild {
@@ -1002,6 +985,52 @@ impl CalculatedBuild {
             main_minion_index,
             display_values: OnceCell::new(),
         }
+    }
+
+    pub(crate) fn variant_unsupported(&self) -> Vec<String> {
+        let main = self.session.unsupported_modifier_texts();
+        let Some(full) = &self.session.output().full_dps else {
+            return main.to_vec();
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        main.iter()
+            .chain(
+                full.skills
+                    .iter()
+                    .flat_map(|row| &row.unsupported_modifiers),
+            )
+            .filter(|line| seen.insert(line.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn full_dps_errors(&self) -> impl Iterator<Item = FullDpsError> {
+        self.session
+            .output()
+            .full_dps
+            .iter()
+            .flat_map(|full| &full.skills)
+            .filter_map(|row| {
+                let error = row.error.as_ref()?;
+                Some((
+                    row.group_index,
+                    row.active_skill_index,
+                    row.skill_id.clone(),
+                    error.clone(),
+                ))
+            })
+    }
+
+    pub(crate) fn new_full_dps_error(&self, baseline: &[FullDpsError]) -> Option<String> {
+        // Each baseline failure excuses only one identical row in this variant.
+        let mut remaining: Vec<_> = baseline.iter().collect();
+        for error in self.full_dps_errors() {
+            let Some(index) = remaining.iter().position(|&old| old == &error) else {
+                return Some(error.3);
+            };
+            remaining.swap_remove(index);
+        }
+        None
     }
 
     pub fn display_values(&self) -> &[DisplayStatValue] {
@@ -1036,6 +1065,23 @@ impl CalculatedBuild {
     }
 }
 
+/// Whether a display stat measures the whole build across included skill groups.
+pub fn is_full_dps_stat(id: &str) -> bool {
+    matches!(id, "FullDPS" | "FullDotDPS")
+}
+
+/// Returns true when any requested display stat is derived from Full DPS.
+pub(crate) fn requests_full_dps<'a>(stat_ids: impl IntoIterator<Item = &'a str>) -> bool {
+    stat_ids.into_iter().any(is_full_dps_stat)
+}
+
+pub(crate) fn has_legacy_full_dps_enabled(groups: Option<&[SocketGroupInput]>) -> bool {
+    groups.is_some_and(|gs| {
+        gs.iter()
+            .any(|g| g.full_dps_enabled.is_some_and(|v| v != g.enabled))
+    })
+}
+
 /// Calculates a build and keeps what [`CalculatedBuild::stat`] reads.
 pub fn calculate_build(
     build: &Build,
@@ -1044,6 +1090,101 @@ pub fn calculate_build(
 ) -> Result<CalculatedBuild, crate::BuildError> {
     let (session, prepared) = calculate_with_data_session_prepared(build, data, opts)?;
     Ok(CalculatedBuild::new(session, &prepared, data))
+}
+
+/// Recomputes or updates `build.inactive_weapon_set_nodes` after changes to
+/// `build.tree.allocated_nodes`, keeping inactive weapon-set allocations in
+/// sync for Full DPS calculations.
+pub(crate) fn sync_inactive_weapon_set_nodes(
+    build: &mut Build,
+    weapon_swap: Option<&WeaponSwapInput>,
+    added: &[u32],
+    removed: &[u32],
+) {
+    if let Some(swap) = weapon_swap {
+        let active_set = build.weapon_set;
+        let all_exclusive = swap.all_exclusive_nodes();
+        let shared_nodes: Vec<_> = build
+            .tree
+            .allocated_nodes
+            .iter()
+            .copied()
+            .filter(|node| !all_exclusive[active_set.index()].contains(&node.0))
+            .collect();
+        build.inactive_weapon_set_nodes.clear();
+        for other_set in active_set.others() {
+            let mut other_nodes = shared_nodes.clone();
+            for &node in &all_exclusive[other_set.index()] {
+                if !other_nodes.contains(&NodeId(node)) {
+                    other_nodes.push(NodeId(node));
+                }
+            }
+            build
+                .inactive_weapon_set_nodes
+                .insert(other_set, other_nodes);
+        }
+    } else if !build.inactive_weapon_set_nodes.is_empty() {
+        for other_nodes in build.inactive_weapon_set_nodes.values_mut() {
+            for &node in added {
+                if !other_nodes.contains(&NodeId(node)) {
+                    other_nodes.push(NodeId(node));
+                }
+            }
+            if !removed.is_empty() {
+                other_nodes.retain(|node| !removed.contains(&node.0));
+            }
+        }
+    }
+}
+
+pub(crate) fn apply_legacy_full_dps_enabled(
+    build: &mut Build,
+    socket_groups: Option<&[SocketGroupInput]>,
+    disabled_group_index: Option<usize>,
+) {
+    for (idx, (group, input)) in build
+        .socket_groups
+        .iter_mut()
+        .zip(socket_groups.into_iter().flatten())
+        .enumerate()
+    {
+        if disabled_group_index == Some(idx) {
+            group.enabled = false;
+        } else {
+            group.enabled = input.full_dps_enabled.unwrap_or(input.enabled);
+        }
+    }
+}
+
+/// Calculates a build, evaluating `FullDPS` / `FullDotDPS` only when requested,
+/// and honoring legacy per-group `full_dps_enabled` overrides when present.
+pub(crate) fn calculate_build_with_full_dps(
+    build: &Build,
+    data: &BuildData,
+    opts: &DataOrchestratorOptions,
+    want_full_dps: bool,
+    socket_groups: Option<&[SocketGroupInput]>,
+    disabled_group_index: Option<usize>,
+) -> Result<CalculatedBuild, crate::BuildError> {
+    if !want_full_dps {
+        return calculate_build(build, data, opts);
+    }
+    if !has_legacy_full_dps_enabled(socket_groups) {
+        let mut full_opts = opts.clone();
+        full_opts.full_dps = true;
+        return calculate_build(build, data, &full_opts);
+    }
+    let mut base_opts = opts.clone();
+    base_opts.full_dps = false;
+    let (session, prepared) = calculate_with_data_session_prepared(build, data, &base_opts)?;
+    let mut full_build = build.clone();
+    apply_legacy_full_dps_enabled(&mut full_build, socket_groups, disabled_group_index);
+    let full = crate::calc_orchestrator::full_dps::calculate(&full_build, data, &base_opts)?;
+    Ok(CalculatedBuild::new(
+        session.with_full_dps(full),
+        &prepared,
+        data,
+    ))
 }
 
 pub fn run_session_for_build(
@@ -1063,13 +1204,7 @@ pub fn full_dps_for_build(
     localize: impl Fn(&str) -> String,
 ) -> Result<pobr_calc::calc::output::FullDpsOutput, ApiError> {
     let mut full_build = build.clone();
-    for (group, input) in full_build
-        .socket_groups
-        .iter_mut()
-        .zip(req.socket_groups.iter().flatten())
-    {
-        group.enabled = input.full_dps_enabled.unwrap_or(input.enabled);
-    }
+    apply_legacy_full_dps_enabled(&mut full_build, req.socket_groups.as_deref(), None);
     Ok(crate::calc_orchestrator::full_dps::calculate(
         &full_build,
         data,

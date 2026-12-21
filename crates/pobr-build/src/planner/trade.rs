@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::item_text::{clean_line_text, strip_brace_tags};
 use super::objective::{
-    COLLECT_STATS, Objective, VariantEvaluator, all_stats_finite, cmp_f64_asc, cmp_f64_desc,
+    Objective, VariantEvaluator, all_stats_finite, cmp_f64_asc, cmp_f64_desc,
     compare_objective_stats, feasible_of, minimum_deficit, objective_collect_stats,
     parse_api_error_from_str, score_of,
 };
@@ -2009,6 +2009,15 @@ pub fn optimize_trade_affixes(
     evaluator: &mut impl VariantEvaluator,
     normalize_item: impl Fn(&str) -> String,
 ) -> Result<TradeOptimizationResult, ApiError> {
+    optimize_trade_affixes_with_stats(options, &[], evaluator, normalize_item)
+}
+
+pub(crate) fn optimize_trade_affixes_with_stats(
+    options: &OptimizeTradeAffixesOptions<'_>,
+    extra_stats: &[&str],
+    evaluator: &mut impl VariantEvaluator,
+    normalize_item: impl Fn(&str) -> String,
+) -> Result<TradeOptimizationResult, ApiError> {
     let request = options.request;
     let slot = options.slot;
     let base = options.base;
@@ -2019,7 +2028,12 @@ pub fn optimize_trade_affixes(
     let mut limited = false;
     let mut baseline = BTreeMap::new();
 
-    let collect_stats = objective_collect_stats(objective);
+    let mut collect_stats = objective_collect_stats(objective);
+    for &stat in extra_stats {
+        if !stat.is_empty() && !collect_stats.contains(&stat) {
+            collect_stats.push(stat);
+        }
+    }
     let mut run_variants = |variants: &[VariantInput],
                             evaluated: &mut usize,
                             baseline: &mut BTreeMap<String, f64>|
@@ -2745,6 +2759,7 @@ pub fn plan_gem_upgrades_with_hooks(
         None,
         group_index,
         objective,
+        &[],
         evaluator,
         judge,
     )
@@ -2758,6 +2773,7 @@ fn plan_gem_upgrades_inner(
     data: Option<&BuildData>,
     group_index: usize,
     objective: &Objective,
+    extra_stats: &[&str],
     evaluator: &mut impl VariantEvaluator,
     mut judge: impl FnMut(&[SocketGroupInput]) -> Vec<bool>,
 ) -> Result<Vec<GemPlan>, ApiError> {
@@ -2940,7 +2956,13 @@ fn plan_gem_upgrades_inner(
         return Ok(Vec::new());
     }
 
-    let identity = evaluator.evaluate(request, &[VariantInput::default()], COLLECT_STATS)?;
+    let mut collect_stats = objective_collect_stats(objective);
+    for &stat in extra_stats {
+        if !stat.is_empty() && !collect_stats.contains(&stat) {
+            collect_stats.push(stat);
+        }
+    }
+    let identity = evaluator.evaluate(request, &[VariantInput::default()], &collect_stats)?;
     if let Some(err) = identity.results.first().and_then(|r| r.error.as_ref()) {
         return Err(ApiError::from(err.clone()));
     }
@@ -2953,7 +2975,7 @@ fn plan_gem_upgrades_inner(
     let mut ranked = Vec::new();
     for chunk in plans.chunks(512) {
         let variants: Vec<VariantInput> = chunk.iter().map(|p| p.variant.clone()).collect();
-        let result = evaluator.evaluate(request, &variants, COLLECT_STATS)?;
+        let result = evaluator.evaluate(request, &variants, &collect_stats)?;
         let base_score = score_of(&result.baseline, objective);
         for row in result.results {
             if row.error.is_some()
@@ -3015,6 +3037,26 @@ pub fn plan_gem_upgrades(
     objective: &Objective,
     evaluator: &mut impl VariantEvaluator,
 ) -> Result<Vec<GemPlan>, ApiError> {
+    plan_gem_upgrades_with_stats(
+        data,
+        request,
+        catalog,
+        group_index,
+        objective,
+        &[],
+        evaluator,
+    )
+}
+
+pub(crate) fn plan_gem_upgrades_with_stats(
+    data: &BuildData,
+    request: &CalculateBuildRequest,
+    catalog: &TradeCatalog,
+    group_index: usize,
+    objective: &Objective,
+    extra_stats: &[&str],
+    evaluator: &mut impl VariantEvaluator,
+) -> Result<Vec<GemPlan>, ApiError> {
     let effect_catalog = gem_catalog_entries(data, &BTreeMap::new(), &BTreeMap::new());
     plan_gem_upgrades_inner(
         request,
@@ -3023,6 +3065,7 @@ pub fn plan_gem_upgrades(
         Some(data),
         group_index,
         objective,
+        extra_stats,
         evaluator,
         |groups| super::support::engine_judge_groups(data, groups),
     )

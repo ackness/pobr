@@ -1688,3 +1688,620 @@ fn minion_sub_skill_supports_pass_group_gate_and_support_optimizer_real_data() {
         "Spirit reserved must match across both gem orders: qt={spirit_qt}, tq={spirit_tq}"
     );
 }
+
+#[test]
+fn planners_rank_and_compare_by_full_dps_real_data() {
+    use pobr_build::api::request::{CharacterOverride, GemInput, SocketGroupInput};
+
+    let data = shared_data();
+    let request = CalculateBuildRequest {
+        character: Some(CharacterOverride {
+            class_name: Some("Witch".into()),
+            level: Some(90),
+            ..Default::default()
+        }),
+        allocated_nodes: Some(vec![54447]),
+        full_dps: true,
+        socket_groups: Some(vec![
+            SocketGroupInput {
+                enabled: true,
+                include_in_full_dps: true,
+                gems: vec![GemInput {
+                    skill_id: "SummonSkeletalSnipersPlayer".into(),
+                    level: 20,
+                    count: Some(5.0),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            SocketGroupInput {
+                enabled: true,
+                include_in_full_dps: true,
+                gems: vec![GemInput {
+                    skill_id: "FireballPlayer".into(),
+                    level: 20,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ]),
+        main_socket_group: Some(0),
+        ..Default::default()
+    };
+    let full_dps_obj = Objective {
+        stat: "FullDPS".into(),
+        ..Objective::default()
+    };
+
+    // 1. PlanPassives with FullDPS objective.
+    let PlanResponse::PlanPassives(passives) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::PlanPassives {
+            request: request.clone(),
+            points: 1,
+            mode: PassivePlanMode::Allocate,
+            objective: Some(full_dps_obj.clone()),
+            objective_preset: None,
+            exclusive_nodes: None,
+            tree_effects: None,
+        },
+        str::to_owned,
+    )
+    .expect("plan_passives with FullDPS") else {
+        panic!("unexpected response variant");
+    };
+    let base_full = passives.baseline.get("FullDPS").copied().unwrap_or(0.0);
+    assert!(base_full > 0.0, "expected positive baseline FullDPS");
+    assert!(
+        passives
+            .plans
+            .iter()
+            .any(|p| p.stats.get("FullDPS").copied().unwrap_or(0.0) > base_full),
+        "expected a passive plan increasing FullDPS"
+    );
+
+    // 2. OptimizeSupports on Fireball group with FullDPS objective.
+    let PlanResponse::OptimizeSupports(supports) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::OptimizeSupports {
+            request: request.clone(),
+            group_index: Some(1),
+            capacity: Some(1),
+            objective: Some(full_dps_obj.clone()),
+            objective_preset: None,
+            include_lineage: false,
+            excluded_skill_ids: Vec::new(),
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .expect("optimize_supports with FullDPS") else {
+        panic!("unexpected response variant");
+    };
+    assert!(supports.baseline.get("FullDPS").copied().unwrap_or(0.0) > 0.0);
+    assert!(
+        supports
+            .plans
+            .iter()
+            .any(|p| p.stats.get("FullDPS").copied().unwrap_or(0.0) > base_full),
+        "expected a support plan increasing FullDPS"
+    );
+
+    // 3. CompareSupports with damage_stat = FullDPS.
+    let PlanResponse::CompareSupports(cmp) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::CompareSupports {
+            request: request.clone(),
+            group_index: Some(1),
+            skill_ids: vec!["SupportRapidCastingPlayer".into()],
+            candidate_gems: None,
+            damage_stat: Some("FullDPS".into()),
+            baseline: None,
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .expect("compare_supports with FullDPS") else {
+        panic!("unexpected response variant");
+    };
+    assert!(
+        cmp.results
+            .get("SupportRapidCastingPlayer")
+            .and_then(|row| row.delta)
+            .is_some_and(|delta| delta > 0.0),
+        "expected positive FullDPS delta in compare_supports: {cmp:?}"
+    );
+
+    // 4. PlanGemUpgrades with FullDPS objective (verifies objective_collect_stats forwarding).
+    let PlanResponse::PlanGemUpgrades { plans: gem_plans } = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::PlanGemUpgrades {
+            request,
+            group_index: Some(1),
+            objective: Some(full_dps_obj),
+            objective_preset: None,
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .expect("plan_gem_upgrades with FullDPS") else {
+        panic!("unexpected response variant");
+    };
+    assert!(
+        gem_plans
+            .iter()
+            .any(|plan| plan.gain.is_some_and(|gain| gain > 0.0)),
+        "expected at least one gem upgrade with positive FullDPS gain"
+    );
+}
+
+#[test]
+fn planners_full_dps_edge_cases_without_request_flag() {
+    use pobr_build::api::request::{
+        CharacterOverride, GemInput, SocketGroupInput, WeaponSwapInput,
+    };
+    use pobr_build::planner::equipment::FitStatValue;
+
+    let data = shared_data();
+    let full_dps_obj = Objective {
+        stat: "FullDPS".into(),
+        ..Objective::default()
+    };
+
+    // 1. PlanPassives on an inactive weapon-set FullDPS skill when request.full_dps is false.
+    let swap_req = CalculateBuildRequest {
+        character: Some(CharacterOverride {
+            class_name: Some("Witch".into()),
+            level: Some(90),
+            ..Default::default()
+        }),
+        allocated_nodes: Some(vec![54447]),
+        full_dps: false,
+        weapon_swap: Some(WeaponSwapInput {
+            active: 1,
+            alternate_items: Vec::new(),
+            third_items: None,
+            exclusive_nodes: [Vec::new(), Vec::new()],
+            third_exclusive_nodes: None,
+        }),
+        socket_groups: Some(vec![SocketGroupInput {
+            enabled: true,
+            weapon_set: Some(2),
+            include_in_full_dps: true,
+            gems: vec![GemInput {
+                skill_id: "FireballPlayer".into(),
+                level: 20,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    let PlanResponse::PlanPassives(swap_passives) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::PlanPassives {
+            request: swap_req,
+            points: 1,
+            mode: PassivePlanMode::Allocate,
+            objective: Some(full_dps_obj.clone()),
+            objective_preset: None,
+            exclusive_nodes: None,
+            tree_effects: None,
+        },
+        str::to_owned,
+    )
+    .expect("plan_passives on weapon-swap FullDPS") else {
+        panic!("unexpected response variant");
+    };
+    let swap_base = swap_passives
+        .baseline
+        .get("FullDPS")
+        .copied()
+        .unwrap_or(0.0);
+    assert!(swap_base > 0.0);
+    assert!(
+        swap_passives
+            .plans
+            .iter()
+            .any(|p| p.stats.get("FullDPS").copied().unwrap_or(0.0) > swap_base),
+        "expected passive plan raising inactive weapon-set FullDPS"
+    );
+
+    // 2. Targeting a non-main socket group with FullDPS objective / damage_stat must keep
+    // main_socket_group intact even when request.full_dps is false (e.g. primary-only Boosted).
+    let mut boosted_false = CalculateBuildRequest {
+        character: Some(CharacterOverride {
+            class_name: Some("Sorceress".into()),
+            level: Some(71),
+            ..Default::default()
+        }),
+        full_dps: false,
+        main_socket_group: Some(0),
+        extra_modifiers: vec!["Boosted Skills deal 100% increased Damage".into()],
+        socket_groups: Some(vec![
+            SocketGroupInput {
+                enabled: true,
+                include_in_full_dps: true,
+                gems: vec![GemInput {
+                    skill_id: "FireballPlayer".into(),
+                    level: 20,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            SocketGroupInput {
+                enabled: true,
+                include_in_full_dps: true,
+                gems: vec![GemInput {
+                    skill_id: "SparkPlayer".into(),
+                    level: 20,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ]),
+        ..Default::default()
+    };
+    boosted_false
+        .config_inputs
+        .insert("conditionSkillIsBoosted".into(), serde_json::json!(true));
+    let mut boosted_true = boosted_false.clone();
+    boosted_true.full_dps = true;
+
+    let run_compare = |req: CalculateBuildRequest| {
+        let PlanResponse::CompareSupports(cmp) = plan_with_game(
+            &data.build,
+            Some(&data.game),
+            &PlanRequest::CompareSupports {
+                request: req,
+                group_index: Some(1),
+                skill_ids: vec!["SupportRapidCastingPlayer".into()],
+                candidate_gems: None,
+                damage_stat: Some("FullDPS".into()),
+                baseline: None,
+                catalog: None,
+            },
+            str::to_owned,
+        )
+        .expect("compare_supports") else {
+            panic!("unexpected response variant");
+        };
+        (
+            cmp.baseline.stats["FullDPS"],
+            cmp.results["SupportRapidCastingPlayer"].delta.unwrap(),
+        )
+    };
+    let (cmp_base_false, cmp_delta_false) = run_compare(boosted_false.clone());
+    let (cmp_base_true, cmp_delta_true) = run_compare(boosted_true.clone());
+    assert!((cmp_base_false - cmp_base_true).abs() < 1e-6);
+    assert!((cmp_delta_false - cmp_delta_true).abs() < 1e-6);
+
+    let run_opt = |req: CalculateBuildRequest| {
+        let PlanResponse::OptimizeSupports(opt) = plan_with_game(
+            &data.build,
+            Some(&data.game),
+            &PlanRequest::OptimizeSupports {
+                request: req,
+                group_index: Some(1),
+                capacity: Some(1),
+                objective: Some(full_dps_obj.clone()),
+                objective_preset: None,
+                include_lineage: false,
+                excluded_skill_ids: Vec::new(),
+                catalog: None,
+            },
+            str::to_owned,
+        )
+        .expect("optimize_supports") else {
+            panic!("unexpected response variant");
+        };
+        opt.baseline["FullDPS"]
+    };
+    assert!((run_opt(boosted_false.clone()) - run_opt(boosted_true.clone())).abs() < 1e-6);
+
+    let run_gems = |req: CalculateBuildRequest| {
+        let PlanResponse::PlanGemUpgrades { plans } = plan_with_game(
+            &data.build,
+            Some(&data.game),
+            &PlanRequest::PlanGemUpgrades {
+                request: req,
+                group_index: Some(1),
+                objective: Some(full_dps_obj.clone()),
+                objective_preset: None,
+                catalog: None,
+            },
+            str::to_owned,
+        )
+        .expect("plan_gem_upgrades") else {
+            panic!("unexpected response variant");
+        };
+        plans[0].baseline.as_ref().unwrap()["FullDPS"]
+    };
+    assert!((run_gems(boosted_false.clone()) - run_gems(boosted_true)).abs() < 1e-6);
+
+    // 3. PlanJewelPassives with FullDPS objective and request.full_dps == false.
+    let multi_req = CalculateBuildRequest {
+        character: Some(CharacterOverride {
+            class_name: Some("Witch".into()),
+            level: Some(90),
+            ..Default::default()
+        }),
+        allocated_nodes: Some(vec![54447]),
+        full_dps: false,
+        main_socket_group: Some(0),
+        socket_groups: Some(vec![
+            SocketGroupInput {
+                enabled: true,
+                include_in_full_dps: true,
+                gems: vec![GemInput {
+                    skill_id: "FireballPlayer".into(),
+                    level: 20,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            SocketGroupInput {
+                enabled: true,
+                include_in_full_dps: true,
+                gems: vec![GemInput {
+                    skill_id: "SparkPlayer".into(),
+                    level: 20,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ]),
+        ..Default::default()
+    };
+    let PlanResponse::PlanJewelPassives(jp) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::PlanJewelPassives {
+            request: multi_req.clone(),
+            candidates: Vec::new(),
+            points: 1,
+            mode: PassivePlanMode::Allocate,
+            objective: Some(full_dps_obj),
+            objective_preset: None,
+            exclusive_nodes: None,
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .expect("plan_jewel_passives with FullDPS and full_dps=false") else {
+        panic!("unexpected response variant");
+    };
+    let jp_base = jp.baseline.get("FullDPS").copied().unwrap_or(0.0);
+    assert!(
+        jp_base > 0.0,
+        "expected positive jewel-passive FullDPS baseline"
+    );
+    assert!(
+        jp.plans
+            .iter()
+            .any(|p| p.stats.get("FullDPS").copied().unwrap_or(0.0) > jp_base),
+        "expected at least one jewel-passive plan raising FullDPS"
+    );
+
+    // 4. TradePriority with objective.stat = TotalDPS and separate damage_stat = FullDPS.
+    let PlanResponse::TradePriority { positions, .. } = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::TradePriority {
+            results: None,
+            request: Some(multi_req.clone()),
+            slots: vec!["gems".into()],
+            objective: Some(Objective {
+                stat: "TotalDPS".into(),
+                ..Objective::default()
+            }),
+            objective_preset: None,
+            damage_stat: Some("FullDPS".into()),
+            max_evaluations_per_slot: Some(64),
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .expect("trade_priority with separate FullDPS damage_stat") else {
+        panic!("unexpected response variant");
+    };
+    assert_eq!(positions.len(), 1);
+    assert!(
+        positions[0].dps_delta > 0.0 && positions[0].dps_percent.is_some_and(|pct| pct > 0.0),
+        "expected positive FullDPS dps_delta in trade_priority: {:?}",
+        positions[0]
+    );
+
+    // 5. FitEquipment on a limb preserves explicit FullDPS / FullDotDPS in `after` even when
+    // request.full_dps is false.
+    let limb_text = "Rarity: Rare\nTest Limb\nGuarding Arm\n--------\n20% increased Spell Damage";
+    let PlanResponse::FitEquipment(fit) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::FitEquipment {
+            request: multi_req,
+            raw: limb_text.into(),
+            slots: vec!["arm1".into()],
+            before: Some(vec![
+                FitStatValue {
+                    id: "FullDPS".into(),
+                    value: Some(jp_base),
+                },
+                FitStatValue {
+                    id: "FullDotDPS".into(),
+                    value: Some(0.0),
+                },
+            ]),
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .expect("fit_equipment on limb with explicit FullDPS") else {
+        panic!("unexpected response variant");
+    };
+    let arm = fit
+        .positions
+        .first()
+        .expect("expected fitted limb position");
+    assert!(
+        arm.after
+            .iter()
+            .any(|s| s.id == "FullDPS" && s.value.is_some_and(|v| v > jp_base)),
+        "expected fitted limb `after` to contain raised FullDPS: {:?}",
+        arm.after
+    );
+    assert!(
+        arm.after.iter().any(|s| s.id == "FullDotDPS"),
+        "expected fitted limb `after` to retain FullDotDPS"
+    );
+}
+
+fn fireball_and_spark() -> CalculateBuildRequest {
+    serde_json::from_value(json!({
+        "character": {"class_name":"Witch","level":90},
+        "main_socket_group": 0,
+        "socket_groups": [
+            {"include_in_full_dps":true, "gems":[{"skill_id":"FireballPlayer","level":20}]},
+            {"include_in_full_dps":true, "gems":[{"skill_id":"SparkPlayer","level":20}]}
+        ]
+    }))
+    .unwrap()
+}
+
+fn optimize_spark(
+    request: CalculateBuildRequest,
+    objective: Objective,
+) -> pobr_build::planner::support::SupportOptimizationResult {
+    let data = shared_data();
+    let PlanResponse::OptimizeSupports(result) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::OptimizeSupports {
+            request,
+            group_index: Some(1),
+            capacity: Some(1),
+            objective: Some(objective),
+            objective_preset: None,
+            include_lineage: true,
+            excluded_skill_ids: vec![],
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .unwrap() else {
+        panic!("unexpected plan response")
+    };
+    result
+}
+
+#[test]
+fn full_dps_constraint_keeps_spark_as_local_target() {
+    let request = fireball_and_spark();
+    let plain = optimize_spark(request.clone(), Objective::default());
+    let constrained = optimize_spark(
+        request,
+        Objective {
+            constraints: vec![StatConstraint {
+                stat: "FullDPS".into(),
+                min: Some(1.0),
+                max: None,
+            }],
+            ..Default::default()
+        },
+    );
+    assert!(
+        (plain.baseline["TotalDPS"] - 88.37).abs() < 0.01,
+        "{:?}",
+        plain.baseline
+    );
+    assert_eq!(constrained.baseline["TotalDPS"], plain.baseline["TotalDPS"]);
+    assert!(constrained.baseline["FullDPS"] > plain.baseline["TotalDPS"]);
+    assert!(!plain.plans.is_empty());
+    assert_eq!(constrained.plans.len(), plain.plans.len());
+}
+
+#[test]
+fn full_dps_supports_report_secondary_costs_and_refresh_incomplete_baseline() {
+    let data = shared_data();
+    let request = fireball_and_spark();
+    let extraction = "SupportExtractionPlayer";
+    let PlanResponse::CompareSupports(cmp) = plan_with_game(
+        &data.build,
+        Some(&data.game),
+        &PlanRequest::CompareSupports {
+            request: request.clone(),
+            group_index: Some(1),
+            skill_ids: vec![extraction.into(), "SupportRapidCastingPlayer".into()],
+            candidate_gems: None,
+            damage_stat: Some("FullDPS".into()),
+            baseline: Some(Default::default()),
+            catalog: None,
+        },
+        str::to_owned,
+    )
+    .unwrap() else {
+        panic!("unexpected plan response")
+    };
+    let cost = &cmp.results[extraction].new_unsupported;
+    assert!(
+        cost.iter()
+            .any(|line| line.contains("sacrifice_%_life_on_skill_use:value=10:host=SparkPlayer")),
+        "{cost:?}"
+    );
+    assert!(cmp.results["SupportRapidCastingPlayer"].delta.unwrap() > 0.0);
+    let ratio = optimize_spark(
+        request.clone(),
+        Objective {
+            stat: "FullDPS".into(),
+            per: Some("ManaCost".into()),
+            ..Default::default()
+        },
+    );
+    assert!((ratio.baseline["TotalDPS"] - 148.24).abs() < 0.01);
+    assert_eq!(ratio.baseline["ManaCost"], cmp.baseline.stats["ManaCost"]);
+    let opt = optimize_spark(
+        request,
+        Objective {
+            stat: "FullDPS".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(cmp.baseline.stats["FullDPS"], opt.baseline["FullDPS"]);
+    assert_eq!(ratio.baseline["FullDPS"], opt.baseline["FullDPS"]);
+    assert!(opt.excluded.iter().any(
+        |row| row.supports.iter().any(|gem| gem.skill_id == extraction) && &row.unsupported == cost
+    ));
+    assert!(
+        opt.plans
+            .iter()
+            .all(|plan| plan.supports.iter().all(|gem| gem.skill_id != extraction))
+    );
+}
+
+#[test]
+fn full_dps_supports_can_upgrade_an_inactive_weapon_set() {
+    let mut request = fireball_and_spark();
+    request.socket_groups.as_mut().unwrap()[1].weapon_set = Some(2);
+    for legacy in [false, true] {
+        let spark = &mut request.socket_groups.as_mut().unwrap()[1];
+        spark.enabled = !legacy;
+        spark.full_dps_enabled = legacy.then_some(true);
+        let opt = optimize_spark(
+            request.clone(),
+            Objective {
+                stat: "FullDPS".into(),
+                ..Default::default()
+            },
+        );
+        assert!(
+            opt.plans
+                .iter()
+                .any(|plan| plan.stats["FullDPS"] > opt.baseline["FullDPS"])
+        );
+    }
+}

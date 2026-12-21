@@ -13,9 +13,9 @@ use crate::api::ApiError;
 use crate::api::analysis::{VARIANT_CAP, VariantInput, VariantStatsJson, apply_variant};
 use crate::api::config_context::{self, ConfigContext};
 use crate::api::request::{
-    CalculateBuildRequest, CalculatedBuild, SlotIssue, apply_request_overrides_with,
-    calculate_build, import_build_from_request_with_classes, orchestrator_options_with,
-    parse_build_from_request_with_data,
+    CalculateBuildRequest, CalculatedBuild, FullDpsError, SlotIssue, apply_request_overrides_with,
+    calculate_build_with_full_dps, import_build_from_request_with_classes,
+    orchestrator_options_with, parse_build_from_request_with_data, requests_full_dps,
 };
 use crate::breakdown::{MainSkillBreakdown, main_skill_breakdown_in_view};
 use crate::jewel_tree::PassiveJewelState;
@@ -381,6 +381,7 @@ struct CachedBase {
     build: Build,
     opts: DataOrchestratorOptions,
     baseline: BTreeMap<String, f64>,
+    baseline_full_dps_errors: Vec<FullDpsError>,
 }
 
 /// Direct in-memory variant evaluator backed by [`BuildData`].
@@ -441,6 +442,7 @@ where
         } else {
             stats
         };
+        let want_full_dps = requests_full_dps(stat_ids.iter().copied());
         let req_key = format!("{request:?}");
         let stat_keys: Vec<String> = stat_ids.iter().map(|s| (*s).to_owned()).collect();
         let cache_hit = self.cached_base.as_ref().is_some_and(|c| {
@@ -448,8 +450,15 @@ where
         });
         if !cache_hit {
             let (build, opts) = prepare_base_build(request, self.data, self.localize)?;
-            let baseline_calc = calculate_build(&build, self.data, &opts)
-                .map_err(|e| ApiError::from(format!("calculate baseline: {e}")))?;
+            let baseline_calc = calculate_build_with_full_dps(
+                &build,
+                self.data,
+                &opts,
+                want_full_dps,
+                request.socket_groups.as_deref(),
+                None,
+            )
+            .map_err(|e| ApiError::from(format!("calculate baseline: {e}")))?;
             let baseline = collect_calculated_stats(&baseline_calc, stat_ids);
             self.cached_base = Some(CachedBase {
                 req_key,
@@ -457,6 +466,7 @@ where
                 build,
                 opts,
                 baseline,
+                baseline_full_dps_errors: baseline_calc.full_dps_errors().collect(),
             });
         }
         let cached = self.cached_base.as_ref().unwrap();
@@ -469,6 +479,10 @@ where
         for (index, variant) in variants.iter().enumerate() {
             let mut build = base_build.clone();
             let mut opts = base_opts.clone();
+            let variant_groups = variant
+                .socket_groups
+                .as_deref()
+                .or(request.socket_groups.as_deref());
             let calculation = apply_variant(
                 &mut build,
                 &mut opts,
@@ -479,16 +493,31 @@ where
                 self.localize,
             )
             .and_then(|()| {
-                calculate_build(&build, self.data, &opts).map_err(|e| format!("calculate: {e}"))
+                calculate_build_with_full_dps(
+                    &build,
+                    self.data,
+                    &opts,
+                    want_full_dps,
+                    variant_groups,
+                    None,
+                )
+                .map_err(|e| format!("calculate: {e}"))
             });
             results.push(match calculation {
-                Ok(calculated) => VariantEvalRow {
-                    index,
-                    label: variant.label.clone(),
-                    stats: collect_calculated_stats(&calculated, stat_ids),
-                    error: None,
-                    unsupported: calculated.session.unsupported_modifier_texts().to_vec(),
-                },
+                Ok(calculated) => {
+                    let error = calculated.new_full_dps_error(&cached.baseline_full_dps_errors);
+                    VariantEvalRow {
+                        index,
+                        label: variant.label.clone(),
+                        stats: if error.is_some() {
+                            BTreeMap::new()
+                        } else {
+                            collect_calculated_stats(&calculated, stat_ids)
+                        },
+                        error,
+                        unsupported: calculated.variant_unsupported(),
+                    }
+                }
                 Err(error) => VariantEvalRow {
                     index,
                     label: variant.label.clone(),
@@ -551,7 +580,7 @@ pub fn calculate_planner_snapshot(
     let calculated = CalculatedBuild::new(session, &prepared, data);
     let display_stats = calculated.display_values().to_vec();
     let stats = collect_calculated_stats(&calculated, COLLECT_STATS);
-    let unsupported_modifiers = calculated.session.unsupported_modifier_texts().to_vec();
+    let unsupported_modifiers = calculated.variant_unsupported();
     let main_skill = main_skill_breakdown_in_view(&prepared, data, calculated.session.output());
     let tree_effects = crate::calc_orchestrator::passive_jewel_state_in_view(&prepared, data);
     let energy_trigger = calculated.session.output().energy_trigger.clone();
