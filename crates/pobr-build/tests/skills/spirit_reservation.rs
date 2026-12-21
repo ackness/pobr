@@ -353,3 +353,168 @@ fn atziris_communion_scales_life_reservation_efficiency_once() {
         with_eff.life_reserved
     );
 }
+
+#[test]
+fn multiple_reservation_scales_spirit_by_gem_and_group_count() {
+    let data = repo_data();
+
+    // Skeletal Snipers lv20: 30 Spirit each; count=10 -> 300, count=0 -> 0.
+    let mut snipers = SocketGroup::new().with_gem_skill("SummonSkeletalSnipersPlayer", 20);
+    assert_eq!(calc(&build_with_group(snipers.clone()), &data), 30.0);
+    snipers.gem_skills[0].count = Some(10.0);
+    assert_eq!(calc(&build_with_group(snipers.clone()), &data), 300.0);
+
+    // Per-minion rounding under +10% efficiency: round(30 / 1.1) * 10 = 270.
+    let eff_opts = DataOrchestratorOptions {
+        extra_modifier_texts: vec!["10% increased Spirit Reservation Efficiency".into()],
+        ..Default::default()
+    };
+    let eff_out =
+        calculate_with_data(&build_with_group(snipers.clone()), &data, &eff_opts).expect("calc");
+    assert_eq!(eff_out.spirit_reserved, 270.0);
+
+    // group_count overrides gem.count; non-finite group_count falls back to gem.count.
+    let mut overridden = snipers.clone();
+    overridden.gem_skills[0].count = Some(2.0);
+    overridden.group_count = Some(6.0);
+    assert_eq!(calc(&build_with_group(overridden), &data), 180.0);
+    let mut nan_group_count = snipers.clone();
+    nan_group_count.gem_skills[0].count = Some(5.0);
+    nan_group_count.group_count = Some(f64::NAN);
+    assert_eq!(calc(&build_with_group(nan_group_count), &data), 150.0);
+
+    // count=0 reserves nothing.
+    snipers.gem_skills[0].count = Some(0.0);
+    assert_eq!(calc(&build_with_group(snipers.clone()), &data), 0.0);
+
+    // Multiple groups of the same MultipleReservation skill each reserve for
+    // their own paid instances, regardless of order or leading zero-count group.
+    let mut snipers_five = SocketGroup::new().with_gem_skill("SummonSkeletalSnipersPlayer", 20);
+    snipers_five.gem_skills[0].count = Some(5.0);
+    let mut snipers_two = SocketGroup::new().with_gem_skill("SummonSkeletalSnipersPlayer", 20);
+    snipers_two.gem_skills[0].count = Some(2.0);
+    assert_eq!(
+        calc(
+            &build_with_group(snipers.clone()).add_socket_group(snipers_five.clone()),
+            &data,
+        ),
+        150.0
+    );
+    assert_eq!(
+        calc(
+            &build_with_group(snipers_five.clone()).add_socket_group(snipers),
+            &data,
+        ),
+        150.0
+    );
+    assert_eq!(
+        calc(
+            &build_with_group(snipers_two).add_socket_group(snipers_five),
+            &data,
+        ),
+        210.0
+    );
+
+    // Skeletal Warriors lv20: first 2 free, 20 Spirit each beyond 2.
+    let mut warriors = SocketGroup::new().with_gem_skill("SummonSkeletalWarriorsPlayer", 20);
+    warriors.gem_skills[0].count = Some(2.0);
+    assert_eq!(calc(&build_with_group(warriors.clone()), &data), 0.0);
+    warriors.gem_skills[0].count = Some(5.0);
+    assert_eq!(calc(&build_with_group(warriors), &data), 60.0);
+
+    // Rattling Sceptre's free lv20 Warriors (2 free -> 0 Spirit) must not hide
+    // a separate lv19 Warriors gem reserving for 5 minions (3 paid * 20 = 60 Spirit).
+    let sceptre_xml = |gem_first: bool| {
+        let granted = r#"<Skill enabled="true" source="Item:1:Test Sceptre, Rattling Sceptre" slot="Weapon 1"><Gem skillId="SummonSkeletalWarriorsPlayer" level="20" quality="0" enabled="true"/></Skill>"#;
+        let separate = r#"<Skill enabled="true"><Gem skillId="SummonSkeletalWarriorsPlayer" level="19" quality="0" count="5" enabled="true"/></Skill>"#;
+        let skills = if gem_first {
+            format!("{separate}{granted}")
+        } else {
+            format!("{granted}{separate}")
+        };
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" ascendClassName="None"/>
+<Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Test Sceptre
+Rattling Sceptre
+Implicits: 1
+Grants Skill: Level 20 Skeletal Warrior Minion
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+        )
+    };
+    for gem_first in [false, true] {
+        let build = pobr_build::parse_build(&sceptre_xml(gem_first)).expect("parse sceptre build");
+        assert_eq!(calc(&build, &data), 60.0, "gem_first={gem_first}");
+    }
+
+    // Spectre (Porcupine Crab = 38 Spirit each): count=4 -> 152.
+    let mut spectre = SocketGroup::new().with_gem_skill("SummonSpectrePlayer", 20);
+    spectre.gem_skills[0].minion = Some("Metadata/Monsters/QuillCrab/QuillCrab".into());
+    spectre.gem_skills[0].count = Some(4.0);
+    assert_eq!(calc(&build_with_group(spectre), &data), 152.0);
+
+    // Ordinary non-MultipleReservation aura still reserves once when count > 1.
+    let mut aura = SocketGroup::new().with_gem_skill("AlchemistsBoonPlayer", 1);
+    aura.gem_skills[0].count = Some(5.0);
+    assert_eq!(calc(&build_with_group(aura), &data), 30.0);
+}
+
+#[test]
+fn multiple_reservation_counts_each_gem_in_one_group() {
+    const SNIPERS: &str = "SummonSkeletalSnipersPlayer";
+    const SPECTRE: &str = "SummonSpectrePlayer";
+    const CRAB: &str = "Metadata/Monsters/QuillCrab/QuillCrab";
+    const QUADRILLA: &str = "Metadata/Monsters/Quadrilla/Quadrilla";
+    let data = repo_data();
+    for (skill, minions, counts, expected) in [
+        (SNIPERS, [None, None], [2.0, 5.0], 210.0),
+        (SNIPERS, [None, None], [5.0, 2.0], 210.0),
+        (SPECTRE, [Some(CRAB), Some(CRAB)], [2.0, 3.0], 190.0),
+        (SPECTRE, [Some(QUADRILLA), Some(CRAB)], [2.0, 3.0], 282.0),
+    ] {
+        let mut group = SocketGroup::new()
+            .with_gem_skill(skill, 20)
+            .with_gem_skill(skill, 20);
+        for (i, gem) in group.gem_skills.iter_mut().enumerate() {
+            gem.count = Some(counts[i]);
+            gem.minion = minions[i].map(str::to_owned);
+        }
+        assert_eq!(
+            calc(&build_with_group(group), &data),
+            expected,
+            "{skill} {minions:?} {counts:?}"
+        );
+    }
+}
+
+#[test]
+fn fractional_minion_counts_preserve_the_full_reservation_and_deficit() {
+    let data = repo_data();
+    let opts = DataOrchestratorOptions {
+        extra_modifier_texts: vec!["+100 to Spirit".into()],
+        ..Default::default()
+    };
+    for (skill, count, support, expected) in [
+        ("SummonSkeletalArsonistsPlayer", 2.5, None, 97.5),
+        ("SummonSkeletalSnipersPlayer", 3.35, None, 100.5),
+        (
+            "SummonSkeletalSnipersPlayer",
+            2.8,
+            Some("SupportAmbushPlayer"),
+            100.8,
+        ),
+    ] {
+        let mut group = SocketGroup::new().with_gem_skill(skill, 20);
+        group.gem_skills[0].count = Some(count);
+        if let Some(id) = support {
+            group = group.with_gem_skill(id, 1);
+        }
+        let output = calculate_with_data(&build_with_group(group), &data, &opts).expect("calc");
+        assert_eq!(output.spirit, 100.0);
+        assert_eq!(output.spirit_reserved, expected, "{skill} × {count}");
+        assert_eq!(output.spirit_unreserved, 100.0 - expected);
+    }
+}
