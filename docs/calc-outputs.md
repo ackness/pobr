@@ -168,7 +168,7 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `MaximumNightguard`、`NightguardReservationDuration` | Embrace the Night 的总容量和单次保留秒数。未模拟当前已用容量，不额外增加常驻有效生命。 |
 | `BaseEnergyShieldRecoveryPerBlock` | 每次格挡后 4 秒内的基础能量护盾回复总量，按最终护甲计算，不计入瞬时格挡回复或每秒再生。 |
 | `ManaCostSelfDamage` | 支付该技能的初始魔力消耗所受的物理伤害，按减伤前数值显示。不推算持续引导期间的额外伤害。 |
-| `CullMultiplier` | 100／(100 − Culling Strike 阈值)，无机制时为 1，与 CullingDPS 同源。 |
+| `CullMultiplier` | 100／(100 − Culling Strike 阈值)，无斩杀效果或技能没有触发事件时为 1，与 CullingDPS 同源。 |
 | `ReservationDpsMultiplier` | 100／(100 − 敌人保留生命比例)，无机制时为 1，与 ReservationDPS 同源。 |
 | `EnemyAilmentThreshold` | monster_scaling.json 的等级阈值乘敌人侧 INC／MORE。 |
 | `EnemyCritChance` | 基础 × (1 + 增加) × (1 − 配置的暴击规避)，限 0–100；Always／Never 为 100／0，与 EnemyCritEffect 分开。 |
@@ -376,6 +376,7 @@ PoB2 总保留显示 137，双方剩余 −107；Blood Mage Comet bc750d615159 �
 它把 PoB includeInFullDPS 组中的每个启用效果相加，不模拟轮转。
 数量优先 groupCount，否则宝石 count，可有小数；非正或非有限数不计。
 每个效果用自己的武器、天赋、辅助和触发环境；召唤生物用该宝石创建的实例。
+辅助授予的技能可单独预览，但计入 Full DPS 需要同组中已启用且兼容的宿主。同一组内重复放入相同辅助时，它授予的每个效果只计一次。
 同一物品触发技能已有可编辑纳入组时，跳过自动重复行。
 
 命中 DPS 乘数量相加。流血、点燃、毒共用各自层数上限，allocate_stacks 先分给单层伤害较高者。

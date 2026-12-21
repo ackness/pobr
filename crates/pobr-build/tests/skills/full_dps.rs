@@ -549,3 +549,282 @@ fn disabled_gems_neither_support_nor_grant_full_dps_effects() {
             .is_empty()
     );
 }
+
+/// A supported hit is not necessarily an Armour Break, a kill of an Ignited
+/// enemy, or another qualifying event. A cooldown only bounds the rate.
+#[test]
+fn support_granted_hits_keep_the_hit_without_borrowing_a_rate() {
+    let options = DataOrchestratorOptions::default();
+    for (host, support, effect, cooldown) in [
+        (
+            "SummonSkeletalSnipersPlayer",
+            "SupportArmourExplosionPlayer",
+            "TriggeredArmourExplosionPlayer",
+            0.0,
+        ),
+        (
+            "AxeChopPlayer",
+            "SupportArmourExplosionPlayer",
+            "TriggeredArmourExplosionPlayer",
+            0.0,
+        ),
+        (
+            "FireballPlayer",
+            "SupportFieryDeathPlayer",
+            "TriggeredFieryDeathPlayer",
+            0.0,
+        ),
+        (
+            "FireballPlayer",
+            "SupportDeadlyCurrentPlayer",
+            "TriggeredDeadlyCurrentPlayer",
+            0.2,
+        ),
+        // skill_triggered_by_support_which_grants_it, without the Triggered type.
+        (
+            "EntanglePlayer",
+            "SupportPoisonSporesPlayer",
+            "TriggeredPoisonSporesPustulePlayer",
+            1.0,
+        ),
+    ] {
+        let mut build = base_build()
+            .add_socket_group(group(host, 1).with_gem_skill(support, 1))
+            .with_main_socket_group(1);
+        let full = full_dps::calculate(&build, data(), &options).unwrap();
+        assert!(full.skills[0].dps > 0.0, "{host}");
+        close(full.dps, full.skills[0].dps);
+        let row = full
+            .skills
+            .iter()
+            .find(|row| row.skill_id == effect)
+            .unwrap();
+        assert!(row.error.is_none(), "{row:?}");
+        assert_eq!(row.dps, 0.0, "{effect}");
+
+        let metrics = calculate_skill_metrics(&build, data(), &options).unwrap();
+        let metric = metrics
+            .skills
+            .iter()
+            .find(|m| m.skill_id == effect)
+            .unwrap();
+        build.socket_groups[0].main_active_skill = Some(row.active_skill_index);
+        let selected = calculate_with_data(&build, data(), &options).unwrap();
+        for out in [&selected, metric.output.as_ref().unwrap()] {
+            assert!(out.average_damage > 0.0, "{effect}");
+            assert!(
+                out.damage_components.iter().any(|part| part.avg() > 0.0),
+                "{effect}"
+            );
+            assert_eq!(out.action_rate, 0.0, "{effect}");
+            assert_eq!(out.effective_action_rate, 0.0, "{effect}");
+            assert_eq!(out.skill_trigger_rate, 0.0, "{effect}");
+            assert_eq!(out.dps, 0.0, "{effect}");
+            assert_eq!(out.combined_dps, 0.0, "{effect}");
+            if cooldown > 0.0 {
+                assert!(
+                    out.trigger_rate_cap > 0.0 && out.trigger_rate_cap <= 1.0 / cooldown + 1e-8,
+                    "{effect}"
+                );
+            } else {
+                assert_eq!(out.trigger_rate_cap, 0.0, "{effect}");
+            }
+        }
+    }
+}
+
+#[test]
+fn support_granted_hit_in_a_meta_group_needs_its_own_event() {
+    let options = DataOrchestratorOptions::default();
+    for meta in [
+        "MetaCastOnCritPlayer",
+        "MetaCastOnMeleeKillPlayer",
+        "MetaCastWhenDamageTakenPlayer",
+        "MetaCastWhenStunnedPlayer",
+        "MetaCastWhileChannellingPlayer",
+    ] {
+        // Spark can supply Energy for Fireball, but cannot supply Fiery Death's kills.
+        let build = base_build()
+            .add_socket_group(
+                group(meta, 1)
+                    .with_gem_skill("FireballPlayer", 20)
+                    .with_gem_skill("SupportFieryDeathPlayer", 1)
+                    .with_main_active_skill(3),
+            )
+            .add_socket_group(SocketGroup::new().with_gem_skill("SparkPlayer", 20))
+            .with_main_socket_group(1);
+        let out = calculate_with_data(&build, data(), &options).unwrap();
+        assert!(out.average_damage > 0.0, "{meta}");
+        assert_eq!(out.action_rate, 0.0, "{meta}");
+        assert_eq!(out.skill_trigger_rate, 0.0, "{meta}");
+        assert_eq!(out.dps, 0.0, "{meta}");
+        assert_eq!(out.combined_dps, 0.0, "{meta}");
+
+        let full = full_dps::calculate(&build, data(), &options).unwrap();
+        let row = |id| full.skills.iter().find(|row| row.skill_id == id).unwrap();
+        let hit = row("TriggeredFieryDeathPlayer");
+        assert!(hit.error.is_none(), "{hit:?}");
+        assert_eq!(hit.dps, 0.0, "{meta}");
+        let host = row("FireballPlayer");
+        if meta == "MetaCastOnCritPlayer" {
+            assert!(host.dps > 0.0, "{host:?}");
+        }
+        close(full.dps, host.dps);
+    }
+}
+
+#[test]
+fn support_granted_proxies_and_minions_keep_their_own_damage() {
+    for (host, support, effect) in [
+        (
+            "FireballPlayer",
+            "SupportLivingLightningPlayer",
+            "LivingLightningZapSpell",
+        ),
+        (
+            "ShieldWallPlayer",
+            "SupportSkitteringStonePlayerTwo",
+            "TriggeredSkitteringStonePlayerTwo",
+        ),
+    ] {
+        let options = DataOrchestratorOptions {
+            extra_modifier_texts: vec!["Triggered Spells deal 100% increased Damage".into()],
+            ..Default::default()
+        };
+        let build = base_build()
+            .add_socket_group(group(host, 1).with_gem_skill(support, 1))
+            .with_main_socket_group(1);
+        let full = full_dps::calculate(&build, data(), &options).unwrap();
+        let row = full
+            .skills
+            .iter()
+            .find(|row| row.skill_id == effect)
+            .unwrap();
+        assert!(row.hit_dps > 0.0, "{row:?}");
+        let mut selected = build;
+        selected.socket_groups[0].main_active_skill = Some(row.active_skill_index);
+        let plain = calculate_with_data(&selected, data(), &options).unwrap();
+        for meta in [
+            "MetaCastOnCritPlayer",
+            "MetaCastWhenDamageTakenPlayer",
+            "MetaCastWhileChannellingPlayer",
+        ] {
+            selected.socket_groups[0] = group(meta, 1)
+                .with_gem_skill(host, 20)
+                .with_gem_skill(support, 1)
+                .with_main_active_skill(row.active_skill_index + 1);
+            let out = calculate_with_data(&selected, data(), &options).unwrap();
+            assert_eq!(out.average_damage, plain.average_damage, "{meta} {effect}");
+            assert_eq!(out.action_rate, plain.action_rate, "{meta} {effect}");
+            assert_eq!(out.skill_trigger_rate, 0.0, "{meta} {effect}");
+            assert_eq!(out.dps, plain.dps, "{meta} {effect}");
+            let linked = full_dps::calculate(&selected, data(), &options).unwrap();
+            let linked_row = linked
+                .skills
+                .iter()
+                .find(|row| row.skill_id == effect)
+                .unwrap();
+            close(linked_row.hit_dps, row.hit_dps);
+        }
+    }
+}
+
+#[test]
+fn blood_ground_without_hits_does_not_cull_for_other_skills() {
+    // Count only Blood Ground in this group, excluding the host's own hits.
+    let mut blood = group("AxeChopPlayer", 0)
+        .with_gem_skill("SupportBloodNovaPlayer", 1)
+        .with_gem_skill("SupportCullingStrikePlayerTwo", 1)
+        .with_main_active_skill(2);
+    blood.gem_skills[1]
+        .stat_set_indexes
+        .insert("TriggeredBloodNovaPlayer".into(), 2);
+    let spark = group("SparkPlayer", 1);
+    let options = DataOrchestratorOptions::against_reference_enemy();
+    let plain = full_dps::calculate(
+        &base_build().add_socket_group(spark.clone()),
+        data(),
+        &options,
+    )
+    .unwrap();
+    let build = base_build()
+        .add_socket_group(blood)
+        .add_socket_group(spark)
+        .with_main_socket_group(1);
+    use pobr_build::SessionDetailExt;
+    let session = pobr_build::calculate_with_data_session(&build, data(), &options).unwrap();
+    let out = session.output();
+    assert!(out.skill_total_dot > 0.0);
+    assert_eq!(out.action_rate, 0.0);
+    assert_eq!(out.cull_multiplier, 1.0);
+    assert_eq!(out.culling_dps, 0.0);
+    let cull_detail = session.derived_detail("CullMultiplier").unwrap();
+    assert_eq!(cull_detail.formula, "1 + 0 * CullThreshold");
+    assert_eq!(cull_detail.inputs, vec![("CullThreshold".into(), 0.0)]);
+    close(out.combined_dps, out.skill_total_dot);
+    let full = full_dps::calculate(&build, data(), &options).unwrap();
+    close(
+        full.skills
+            .iter()
+            .find(|row| row.skill_id == "SparkPlayer")
+            .unwrap()
+            .dps,
+        plain.dps,
+    );
+    close(full.dps, plain.dps + out.skill_total_dot);
+    let reserved = calculate_with_data(
+        &build,
+        data(),
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec![
+                "Enemies in your Presence have at least 10% of Life Reserved".into(),
+            ],
+            ..options
+        },
+    )
+    .unwrap();
+    close(reserved.combined_dps, out.skill_total_dot / 0.9);
+}
+
+#[test]
+fn duplicate_granting_supports_count_the_same_witchtoads_once() {
+    let support = "SupportDoedresUndoingPlayer";
+    let curse = group("ElementalWeaknessPlayer", 1)
+        .with_gem_skill(support, 1)
+        .with_main_active_skill(2);
+    let mut build = base_build()
+        .add_socket_group(curse.clone())
+        .with_main_socket_group(1);
+    let options = DataOrchestratorOptions::default();
+    let single = full_dps::calculate(&build, data(), &options).unwrap();
+    assert!(single.dps > 0.0);
+    build.socket_groups[0] = curse.with_gem_skill(support, 1);
+    let out = calculate_with_data(&build, data(), &options).unwrap();
+    let full = full_dps::calculate(&build, data(), &options).unwrap();
+    assert_eq!(out.action_rate, 8.0, "{full:?}");
+    close(full.dps, single.dps);
+}
+
+#[test]
+fn support_granted_damage_requires_an_enabled_host_in_full_dps() {
+    for support in ["SupportWastingHexPlayer", "SupportDoedresUndoingPlayer"] {
+        let mut curse = group("ElementalWeaknessPlayer", 1).with_gem_skill(support, 1);
+        curse.gem_skills[0].enabled = false;
+        for group in [curse, group(support, 1)] {
+            let build = base_build()
+                .add_socket_group(group)
+                .with_main_socket_group(1);
+            let preview = calculate_with_data(&build, data(), &Default::default()).unwrap();
+            assert!(preview.combined_dps > 0.0, "{support}");
+            let full = full_dps::calculate(&build, data(), &Default::default()).unwrap();
+            assert_eq!(full.dps, 0.0, "{full:?}");
+            assert_eq!(full.skills.len(), 1);
+            assert!(
+                full.skills[0]
+                    .unsupported_modifiers
+                    .iter()
+                    .any(|reason| reason.contains("no compatible host"))
+            );
+        }
+    }
+}

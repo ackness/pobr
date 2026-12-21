@@ -1557,11 +1557,8 @@ mod beira_ignited_ground {
         );
     }
 
-    #[test]
-    fn xml_json_and_native_flag_agree_and_explicit_false_retires_import() {
-        use pobr_rules::rules::config_interpreter::ConfigInputValue;
-        let data = data();
-        let xml = format!(
+    fn beira_xml() -> String {
+        format!(
             r#"<PathOfBuilding2><Build level="80" className="Warrior"/>
 <Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
 Beira's Anguish
@@ -1570,7 +1567,78 @@ Implicits: 0
 {LINE}
 </Item><ItemSet id="1"><Slot name="Charm 1" itemId="1" active="false"/></ItemSet></Items>
 <Config><Input name="conditionBeiraIgniteActive" boolean="true"/></Config></PathOfBuilding2>"#
-        );
+        )
+    }
+
+    #[test]
+    fn beira_does_not_give_an_untriggered_support_hit_damage_or_enable_its_cull() {
+        let data = data();
+        let options = DataOrchestratorOptions::against_reference_enemy();
+        let mut group = pobr_build::SocketGroup::new()
+            .with_gem_skill("SummonSkeletalSnipersPlayer", 20)
+            .with_gem_skill("SupportArmourExplosionPlayer", 1)
+            .with_gem_skill("SupportCullingStrikePlayerTwo", 1)
+            .with_main_active_skill(3);
+        group.include_in_full_dps = true;
+        let build = parse_build(&beira_xml())
+            .unwrap()
+            .add_socket_group(group)
+            .with_main_socket_group(1);
+        let out = calculate_with_data(&build, &data, &options).unwrap();
+        let ground = display_value(&out, "BeiraIgniteDPS");
+        assert!(ground > 0.0);
+        assert_eq!(display_value(&out, "CombinedIgniteDPS"), 0.0);
+        assert_eq!(out.cull_multiplier, 1.0);
+        assert!(out.average_damage > 0.0);
+        assert_eq!(out.action_rate, 0.0);
+        assert_eq!(out.dps, 0.0);
+        assert_eq!(out.total_dot_dps, 0.0);
+        assert_eq!(out.combined_dps, 0.0);
+        assert_eq!(out.culling_dps, 0.0);
+        assert_eq!(out.reservation_dps, 0.0);
+
+        let full =
+            pobr_build::calc_orchestrator::full_dps::calculate(&build, &data, &options).unwrap();
+        assert_eq!(full.skills[2].skill_id, "TriggeredArmourExplosionPlayer");
+        assert_eq!(full.skills[2].dps, 0.0);
+        assert!(full.skills[0].hit_dps > 0.0);
+        assert_eq!(full.dot_dps, ground);
+        assert_eq!(full.dps, full.skills[0].hit_dps + ground);
+    }
+
+    #[test]
+    fn beira_stays_separate_from_a_supports_own_non_stacking_dot() {
+        let mut build = parse_build(&beira_xml())
+            .unwrap()
+            .add_socket_group(
+                pobr_build::SocketGroup::new()
+                    .with_gem_skill("ElementalWeaknessPlayer", 20)
+                    .with_gem_skill("SupportWastingHexPlayer", 1)
+                    .with_main_active_skill(2),
+            )
+            .with_main_socket_group(1);
+        let out = calculate_with_data(&build, &data(), &Default::default()).unwrap();
+        let ground = display_value(&out, "BeiraIgniteDPS");
+        assert!(ground > 0.0);
+        assert_eq!(display_value(&out, "CombinedIgniteDPS"), 0.0);
+        assert!(out.skill_total_dot > 0.0);
+        assert_eq!(out.total_dot_dps, out.skill_total_dot);
+        assert_eq!(out.combined_dps, out.skill_total_dot);
+        build.socket_groups[0].include_in_full_dps = true;
+        let full = pobr_build::calc_orchestrator::full_dps::calculate(
+            &build,
+            &data(),
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(full.dps, out.skill_total_dot + ground);
+    }
+
+    #[test]
+    fn xml_json_and_native_flag_agree_and_explicit_false_retires_import() {
+        use pobr_rules::rules::config_interpreter::ConfigInputValue;
+        let data = data();
+        let xml = beira_xml();
         let captured = parse_build(
             &xml.replace("4 seconds", "6 seconds")
                 .replace("500%", "250%"),

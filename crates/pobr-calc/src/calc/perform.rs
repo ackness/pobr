@@ -2140,27 +2140,11 @@ fn fill_crossbow_reload(env: &mut Env) {
     out.action_rate = round(out.action_rate * factor);
 }
 
-/// Skill DoT fill: reads panel signals from the existing output
-/// (effective rate / hit DPS / the three ailment DoT values), runs
-/// [`super::skill_dot::calc_skill_dot`], and lands the `// === ===` contract's five fields into the table.
-///
-/// The ailment DoT value convention = vendor's `TotalXDPS or XDPS` (`CalcOffence.lua:6226-6231`):
-/// the stacked value (`*_stacked_dps`, written by fill_ailments only when a stacking config is
-/// present) is preferred, otherwise the single-stack expected DPS. With no skill DoT and no
-/// ailment DoT, the output is all zero and the contract fields stay at their neutral Default.
+/// Use the same terms for the output and its damage breakdowns.
 fn fill_skill_dot_stage(env: &mut Env) {
-    env.player.output.cull_multiplier = super::skill_dot::cull_multiplier_with_crit(
-        &env.player.mod_db,
-        &env.enemy.mod_db,
-        &env.cfg,
-        env.player.output.crit_chance,
-    );
-    env.player.output.reservation_dps_multiplier =
-        super::skill_dot::reservation_multiplier(&env.enemy.mod_db, &env.cfg);
-    if no_trigger_events(env) {
-        return;
-    }
     let terms = skill_dot_terms(env);
+    env.player.output.cull_multiplier = terms.cull_multiplier;
+    env.player.output.reservation_dps_multiplier = terms.reservation_multiplier;
     // Culling Strike removes the last part of the enemy's Life. The same
     // threshold multiplier already contributes to CombinedDPS.
     env.player.output.culling_dps =
@@ -2384,8 +2368,37 @@ fn fill_damage_views(env: &mut Env) {
         };
 }
 
+/// A support's active debuff or ground has its own damage per minute.
+/// One non-stacking instance needs no application rate. Hit ailments
+/// and explicitly configured external triggers still require events.
+fn skill_dot_suppressed(env: &Env, no_events: bool) -> bool {
+    if !no_events {
+        return false;
+    }
+    let db = &env.player.mod_db;
+    let cfg = &env.cfg;
+    !db.flag(cfg, super::trigger::EVENT_RATE_UNMODELLED)
+        || db.flag(cfg, "DotCanStack")
+        || !cfg
+            .skill_type_table
+            .from_name("SkillGrantedBySupport")
+            .is_some_and(|kind| cfg.skill_types_intersect(kind))
+}
+
 /// The skill DoT stage's terms, from the hit and ailment values already in the output.
 pub fn skill_dot_terms(env: &Env) -> super::skill_dot::SkillDotTerms {
+    let no_events = no_trigger_events(env);
+    if skill_dot_suppressed(env, no_events) {
+        return super::skill_dot::SkillDotTerms {
+            cap: env.cfg.constants.game().dot_dps_cap,
+            cull_multiplier: 1.0,
+            reservation_multiplier: super::skill_dot::reservation_multiplier(
+                &env.enemy.mod_db,
+                &env.cfg,
+            ),
+            ..Default::default()
+        };
+    }
     let out = &env.player.output;
     let pick = |stacked: f64, single: f64| if stacked > 0.0 { stacked } else { single };
     let inputs = super::skill_dot::SkillDotInputs {
@@ -2401,7 +2414,13 @@ pub fn skill_dot_terms(env: &Env) -> super::skill_dot::SkillDotTerms {
             .unwrap_or_else(|| pick(out.ignite_stacked_dps, out.ignite_dps)),
         crit_chance: out.crit_chance,
     };
-    super::skill_dot::skill_dot_terms(&env.player.mod_db, &env.enemy.mod_db, &env.cfg, &inputs)
+    super::skill_dot::skill_dot_terms_with_hits(
+        &env.player.mod_db,
+        &env.enemy.mod_db,
+        &env.cfg,
+        &inputs,
+        !no_events,
+    )
 }
 
 /// Trigger rate fill (Lane B): reads cooldown-gated / CWC trigger mods, writes `trigger_rate_cap` /
@@ -3226,7 +3245,7 @@ fn copy_projectile_speed_as_damage(
     env.player.mod_db.add_list(fresh);
 }
 
-fn no_trigger_events(env: &Env) -> bool {
+pub(super) fn no_trigger_events(env: &Env) -> bool {
     super::dark_effigy::has_no_target(env)
         || env.player.output.effective_action_rate == 0.0
             && (env.player.output.energy_trigger.is_some()

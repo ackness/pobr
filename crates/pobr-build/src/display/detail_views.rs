@@ -1484,12 +1484,17 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
         }
         "CullMultiplier" => {
             let enemy = &env.enemy.mod_db;
-            match skill_dot::cull_threshold_percent_with_crit(
-                db,
-                enemy,
-                cfg,
-                env.player.output.crit_chance,
-            ) {
+            match (env.player.output.cull_multiplier > 1.0)
+                .then(|| {
+                    skill_dot::cull_threshold_percent_with_crit(
+                        db,
+                        enemy,
+                        cfg,
+                        env.player.output.crit_chance,
+                    )
+                })
+                .flatten()
+            {
                 Some(percent) => (
                     "100 / (100 - CullThreshold)".into(),
                     vec![("CullThreshold".into(), percent)],

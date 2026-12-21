@@ -124,8 +124,8 @@ pub struct RecognizedTrigger<'a> {
 
 /// The modifiers that say how the main skill is triggered.
 ///
-/// Three ways a skill can be, tried in this order; the first that recognizes
-/// it answers:
+/// Support-granted events use their own rate model. For other skills,
+/// the first matching trigger path supplies the rate:
 ///
 /// 1. **A spell in an Energy meta gem**: its own stats determine capacity,
 ///    consumption and gain. Sources are calculated skills or configured
@@ -137,9 +137,8 @@ pub struct RecognizedTrigger<'a> {
 ///    (its override, else the trigger gem's own cooldown, else the triggered
 ///    skill's), a rate cap override, whether the trigger is global, and which
 ///    skills can be its source; the source is calculated for its rate.
-/// 3. **A skill that is triggered by its own definition** (`skill_types`
-///    includes `Triggered` or `InbuiltTrigger`): its cooldown and the rate of
-///    a source in its group.
+/// 3. **A skill triggered by its own definition**: keep its cooldown and
+///    use a source in its group.
 ///
 /// **Deferred**: ① fetching the `trigger_chance_stat`/`source_rate_stat` stat values;
 /// ② handler entries' real logic; ③ per-skill cooldown rotation for multiple
@@ -249,8 +248,40 @@ fn trigger_rate_modifiers<S: TriggerSubCalc>(
     group_index: Option<usize>,
     main_skill_id: &str,
 ) -> Vec<Modifier> {
-    // Recursion guard: no trigger relation is recognized/injected within a source
-    // skill's sub-calculation env (one level of depth stripped).
+    let effect = data.effect(main_skill_id);
+    // A meta gem triggers the socketed skill, not the event its support grants.
+    // SkillGrantedBySupport can require e.g. trigger_on_armour_break_%_chance
+    // or triggered_by_soulbreaker_support_% even without the Triggered type.
+    // Neither the host's hit rate nor the player's speed counts those events.
+    if let Some(effect) = effect
+        && effect
+            .skill_types
+            .iter()
+            .any(|t| t == "SkillGrantedBySupport")
+        && effect.minion_list.is_empty()
+        && !effect.skill_types.iter().any(|t| t == "UsedByProxy")
+    {
+        let mut mods = trigger_cooldown_modifiers(main_skill);
+        let has_rate =
+            super::buff_specs::granting_support_modifiers(group, data.as_buff_env(), main_skill_id)
+                .iter()
+                .any(|m| {
+                    m.name.as_str() == "SkillUseRate"
+                        && m.mod_type == ModType::Base
+                        && m.value
+                            .as_number()
+                            .is_some_and(|rate| rate.is_finite() && rate > 0.0)
+                });
+        if !has_rate {
+            mods.push(mk_trigger_flag(
+                pobr_calc::calc::trigger::EVENT_RATE_UNMODELLED,
+                "trigger event frequency is not modelled",
+            ));
+        }
+        return mods;
+    }
+
+    // Source sub-calculations skip trigger chains.
     if ctx.is_trigger_source {
         return Vec::new();
     }
@@ -276,16 +307,13 @@ fn trigger_rate_modifiers<S: TriggerSubCalc>(
         return mods;
     }
 
-    // — Path 3: a skill triggered by its own definition (its skill types
-    // include Triggered or InbuiltTrigger).
-    let Some(effect) = data.effect(main_skill_id) else {
-        return Vec::new();
-    };
-    let is_triggered = effect
-        .skill_types
-        .iter()
-        .any(|t| t == "Triggered" || t == "InbuiltTrigger");
-    if !is_triggered {
+    // — Path 3: a skill triggered by its own definition.
+    if !effect.is_some_and(|effect| {
+        effect
+            .skill_types
+            .iter()
+            .any(|t| t == "Triggered" || t == "InbuiltTrigger")
+    }) {
         return Vec::new();
     }
 
@@ -634,17 +662,10 @@ fn energy_trigger_modifiers<S: TriggerSubCalc>(
         for (gem_index, gem) in other.gems.iter().enumerate() {
             let by_hand = data.effect(&gem.skill_id).is_some_and(|effect| {
                 if spellslinger {
-                    !effect.is_support
+                    can_be_trigger_source(effect)
                         && effect.skill_types.iter().any(|kind| kind == "Spell")
                         && !effect.skill_types.iter().any(|kind| {
-                            matches!(
-                                kind.as_str(),
-                                "Meta"
-                                    | "Triggered"
-                                    | "InbuiltTrigger"
-                                    | "Persistent"
-                                    | "SummonsTotem"
-                            )
+                            matches!(kind.as_str(), "Meta" | "Persistent" | "SummonsTotem")
                         })
                 } else {
                     hits_by_hand(effect)
@@ -856,16 +877,26 @@ fn supporting_half<'a>(
         })
 }
 
+/// A granted event cannot supply another trigger's rate, even when it
+/// lacks the Triggered type and has a base use time.
+fn can_be_trigger_source(effect: &pobr_data::catalog::GrantedEffectDef) -> bool {
+    !effect.is_support
+        && !effect.skill_types.iter().any(|kind| {
+            matches!(
+                kind.as_str(),
+                "Triggered" | "InbuiltTrigger" | "SkillGrantedBySupport"
+            )
+        })
+}
+
 /// A skill the character uses itself and hits with: not a support, not
 /// something another skill triggers, not a persistent effect, minion or totem.
 fn hits_by_hand(effect: &pobr_data::catalog::GrantedEffectDef) -> bool {
     let has = |wanted: &str| effect.skill_types.iter().any(|kind| kind == wanted);
-    !effect.is_support
+    can_be_trigger_source(effect)
         && (has("Attack") || has("Damage") || has("Hit"))
         && ![
             "Meta",
-            "Triggered",
-            "InbuiltTrigger",
             "Persistent",
             "Minion",
             "CreatesMinion",
@@ -1030,6 +1061,16 @@ pub fn recognize_trigger_config<'a>(
     group: &'a EnabledGroup<'a>,
     main_skill_id: &str,
 ) -> Option<RecognizedTrigger<'a>> {
+    // A meta gem can trigger the host, never its support's additional effects.
+    // This also keeps the host's Triggered type off proxies and minions.
+    if data.effect(main_skill_id).is_some_and(|effect| {
+        effect
+            .skill_types
+            .iter()
+            .any(|kind| kind == "SkillGrantedBySupport")
+    }) {
+        return None;
+    }
     if let Some(config) = data.trigger_config(main_skill_id) {
         return Some(RecognizedTrigger {
             config,
@@ -1090,13 +1131,7 @@ fn find_trigger_source_gem<S: TriggerSubCalc>(
         let Some(effect) = data.effect(&gem.skill_id) else {
             continue;
         };
-        if effect.is_support
-            || effect
-                .skill_types
-                .iter()
-                .any(|t| t == "Triggered" || t == "InbuiltTrigger")
-            || !is_damage_skill(effect)
-        {
+        if !can_be_trigger_source(effect) || !is_damage_skill(effect) {
             continue;
         }
         if let Some(cond) = &recognized.config.source_skill_cond
@@ -1274,13 +1309,7 @@ fn in_group_trigger_source_stats<S: TriggerSubCalc>(
         let Some(effect) = data.effect(&gem.skill_id) else {
             continue;
         };
-        if effect.is_support
-            || effect
-                .skill_types
-                .iter()
-                .any(|t| t == "Triggered" || t == "InbuiltTrigger")
-            || !is_damage_skill(effect)
-        {
+        if !can_be_trigger_source(effect) || !is_damage_skill(effect) {
             continue;
         }
         let Some(rate) = base_rate_of(ctx, data, gem_level_bonuses, group, gem) else {

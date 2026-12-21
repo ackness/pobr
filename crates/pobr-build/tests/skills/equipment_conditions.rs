@@ -2207,7 +2207,13 @@ fn rejected_weapon_support_cannot_trigger_its_granted_shockwave() {
         assert_eq!(wave.skill_id, "StompingGroundShockwavePlayer");
         assert_eq!(wave.active_skill_index, 2);
         if accepted {
-            assert!(wave.hit_dps > 0.0, "{wave:?}");
+            // The shield enables the hit, but attack speed cannot supply footsteps.
+            assert!(run(&b, &[]).output().average_damage > 0.0);
+            assert!(
+                wave.error.is_none() && wave.unsupported_modifiers.is_empty(),
+                "{wave:?}"
+            );
+            assert_eq!(wave.hit_dps, 0.0);
             assert_eq!(
                 pobr_build::diagnose(&b, data(), &Default::default())
                     .unwrap()

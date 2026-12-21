@@ -1581,3 +1581,33 @@ fn invocation_spell_crit_damage_and_damage_require_both_invocation_and_spell() {
             .all(|m| !m.active)
     );
 }
+
+#[test]
+fn contagion_without_melee_kills_has_zero_damage_in_dot_breakdowns() {
+    let xml =
+        meta_xml("MetaCastOnMeleeKillPlayer", &[], &[]).replace("CometPlayer", "ContagionPlayer");
+    let build = parse_build(&xml).unwrap();
+    let session =
+        pobr_build::calculate_with_data_session(&build, data(), &Default::default()).unwrap();
+    let out = session.output();
+    assert!(session.has_flag(EVENT_RATE_UNMODELLED));
+    assert_eq!(out.skill_dot_instance, 0.0);
+    assert_eq!(out.total_dot_dps, 0.0);
+    assert_eq!(out.combined_dps, 0.0);
+    for stat in ["TotalDotDPS", "CombinedDPS"] {
+        assert_eq!(session.stat_formula(stat).expect(stat).value, 0.0);
+    }
+    for (stat, input) in [
+        ("TotalDot", "SkillDotInstance"),
+        ("WithDotDPS", "SkillDotBeforeRound"),
+        ("CullingDPS", "DotDPSBeforeCull"),
+        ("ReservationDPS", "DotDPSBeforeCull"),
+    ] {
+        let detail = session.derived_detail(stat).expect(stat);
+        assert!(
+            detail.inputs.contains(&(input.into(), 0.0)),
+            "{stat}: {:?}",
+            detail.inputs
+        );
+    }
+}

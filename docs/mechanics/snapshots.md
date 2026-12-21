@@ -149,7 +149,7 @@ Nature's Archon 仍有证据冲突：关键词称 25% more 伤害，而 `ArchonN
 
 每件咒符的 `IgnitedGroundDuration`、`IgnitedGroundRadiusMetres`、`IgnitedGroundSourceDamage`、`IgnitedGroundIgniteDPS`、`IgnitedGroundIgniteDuration` 显示潜力，已装备但关闭也可查看。创建快照取当前最大生命，包含保留部分；不借主技能命中、暴击、攻击／法术修正或本地辅助。全局点燃幅度、速度、时长、敌人抗性／承伤照常生效，命中穿透不生效。咒符品质、效果和 buff 时长不缩放事件属性；未实测时序。
 
-`conditionBeiraIgniteActive` 明确声明战斗中已建立且正在生效的地面点燃；仅装备或启用不给 DPS。`BeiraIgniteDPS` 取最强咒符来源，`CombinedIgniteDPS` 和总 DoT 在它与主技能普通点燃间取强者，不相加。可选 Full DPS 在共享点燃上限内只计一次，与技能数量无关。
+`conditionBeiraIgniteActive` 明确声明战斗中已建立且正在生效的地面点燃；仅装备或启用不给 DPS。`BeiraIgniteDPS` 取最强咒符来源，`CombinedIgniteDPS` 和总 DoT 在它与主技能普通点燃间取强者，不相加。主技能没有触发事件时，咒符点燃单列在 `BeiraIgniteDPS`，不计入该技能的 `CombinedIgniteDPS` 和总 DoT。可选 Full DPS 在共享点燃上限内只计一次，与技能数量无关。
 
 若所选／纳入技能支持多个同时点燃，跨来源叠加未验证，Beira 值单列而不加总。使用频率、积累时间、位置、过期与覆盖率均不推算。规则为 `absent`，参考口径排除新来源。
 

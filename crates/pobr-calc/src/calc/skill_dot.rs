@@ -397,6 +397,16 @@ pub fn skill_dot_terms(
     cfg: &CalcConfig,
     inputs: &SkillDotInputs,
 ) -> SkillDotTerms {
+    skill_dot_terms_with_hits(db, enemy, cfg, inputs, true)
+}
+
+pub(super) fn skill_dot_terms_with_hits(
+    db: &ModDb,
+    enemy: &ModDb,
+    cfg: &CalcConfig,
+    inputs: &SkillDotInputs,
+    can_hit: bool,
+) -> SkillDotTerms {
     let cap = cfg.constants.game().dot_dps_cap;
     let dot_is = DotIsFlags::from_db(db, cfg);
     let dot_cfg = dot_config(cfg, dot_is);
@@ -519,7 +529,11 @@ pub fn skill_dot_terms(
     } else {
         0.0
     };
-    let cull = cull_multiplier_with_crit(db, enemy, cfg, inputs.crit_chance);
+    let cull = if can_hit {
+        cull_multiplier_with_crit(db, enemy, cfg, inputs.crit_chance)
+    } else {
+        1.0
+    };
     let reservation = reservation_multiplier(enemy, cfg);
     let combined_dps = (inputs.base_dps + total_dot_dps) * cull * reservation;
 
