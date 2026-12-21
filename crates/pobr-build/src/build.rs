@@ -30,7 +30,8 @@ use crate::build_config::BuildConfig;
 pub struct GemSkillRef {
     /// Disabled gems remain editable but supply no effects to calculations.
     pub enabled: bool,
-    /// Number of simultaneous instances for Full DPS (`Gem.count`); omitted is one.
+    /// Number of simultaneous instances (`Gem.count`) used by Full DPS and
+    /// `MultipleReservation` Spirit reservation; omitted uses the skill default.
     pub count: Option<f64>,
     /// Saved primary/secondary global-effect switches, preserved on export.
     pub enable_global_1: Option<bool>,
@@ -227,6 +228,7 @@ impl SocketGroup {
                 corrupted: g.corrupted,
                 minion: g.minion.clone(),
                 minion_skill: g.minion_skill,
+                count: self.group_count.filter(|c| c.is_finite()).or(g.count),
             })
             .collect()
     }

@@ -158,35 +158,10 @@ pub(crate) fn self_buff_offensive_modifiers(build: &Build, data: &BuildData) -> 
     pobr_rules::skill_env::self_buff_offensive_modifiers(build, data)
 }
 
-/// Aggregates the Spirit reservation of every **enabled persistent-reservation effect**
-/// into a `SkillSpiritReservationBase` BASE modifier (one per effect, SkillGem
-/// attributed), summed by perform's `fill_skill_mechanics` into
-/// [`pobr_calc::OutputTable`]'s `spirit_reserved`. Overload is only **reported, not
-/// blocked**: the requested total is not capped at the Spirit pool. PoB2 caps
-/// its displayed `SpiritReserved`, while retaining the uncapped skill rows
-/// and a negative `SpiritUnreserved`.
-///
-/// Semantics (matching PoB2's `CalcDefence.lua:192-249` Reservation section):
-/// - Selected = `skill_types` includes `HasReservation` and excludes
-///   `ReservationBecomesCost` (`CalcDefence.lua:194`; the latter covers cases like
-///   Divine Blessing's "reservation becomes cost");
-/// - `flat_total` = the effect's own per-level `spirit_reservation_flat` + the same
-///   group's supports' `spirit_reservation_flat` (PoB2's support side injects
-///   `ExtraSpirit` BASE, `CalcActiveSkill.lua:698-700`; `CalcDefence.lua:213-214` folds
-///   it into baseFlat);
-/// - Multiplier = Π(1 + reservation_multiplier/100), covering both the effect's own
-///   (`CalcActiveSkill.lua:754-756`) and the same group's supports' (`:692-694`)
-///   `ReservationMultiplier` MORE, with the product **truncated to 4 decimal places**
-///   (`CalcDefence.lua:197`'s `floor(More("ReservationMultiplier"), 4)`);
-/// - Per effect: `reserved = max(round(flat_total × multiplier), 0)` (a subset of
-///   `CalcDefence.lua:246-249` — the `Reserved`/`ReservationEfficiency` inc/more mod
-///   family and the Spirit pool's own value/unreserved are handled elsewhere, decided
-///   §4-12).
-///
-/// The same effect appearing in multiple groups is deduplicated by id (matching
-/// [`aura_buff_modifiers`]'s semantics); support contributions are currently taken in
-/// full per group (to be tightened along with `support_modifiers`'s semantics once the
-/// T3.6 compatible-list merge lands).
+/// Companions and Spectres reserve independently in each group. Each
+/// `MultipleReservation` gem (including Spectres) scales its rounded flat
+/// cost by the paid count from `group_count` or `gem.count`. Other skills
+/// reserve once per skill ID across groups.
 pub(in crate::calc_orchestrator) fn spirit_reservation_modifiers(
     scope: SelectionScope<'_>,
     db: &pobr_calc::ModDb,

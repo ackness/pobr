@@ -505,8 +505,7 @@ fn spirit_reservation_ignores_support_mana_multiplier() {
     assert!((result.final_cost - 30.0).abs() < 1e-9);
 }
 
-/// Spirit reservation: base=30, ReservationMultiplier MORE +20% -> reserved =
-/// floor(30 x 1.2) = 36.
+/// A 20% reservation multiplier raises 30 Spirit to 36.
 #[test]
 fn spirit_reservation_with_multiplier() {
     let mut db = ModDb::new();
@@ -517,7 +516,6 @@ fn spirit_reservation_with_multiplier() {
     ));
     let cfg = CalcConfig::attack();
     let result = calc_spirit_reservation(&db, &cfg, 30.0);
-    // floor(30 * 1.2) = 36
     assert!((result.final_cost - 36.0).abs() < 1e-9);
     assert_eq!(result.kind, SkillCostKind::Spirit);
 }
@@ -529,8 +527,11 @@ fn spirit_reservation_extra_flat() {
     db.add_mod(Modifier::number("ExtraSpirit", ModType::Base, 5.0));
     let cfg = CalcConfig::attack();
     let result = calc_spirit_reservation(&db, &cfg, 30.0);
-    // floor(30 * 1.0 + 5) = 35
     assert!((result.final_cost - 35.0).abs() < 1e-9);
+
+    // Only the extra flat cost rounds down, even with a fractional minion count.
+    db.add_mod(Modifier::number("ExtraSpirit", ModType::Base, 0.75));
+    assert_eq!(calc_spirit_reservation(&db, &cfg, 97.5).final_cost, 102.5);
 }
 
 /// HasNoCost also waives Spirit reservation.

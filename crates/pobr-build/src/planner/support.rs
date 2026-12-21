@@ -16,7 +16,7 @@ use crate::api::ApiError;
 use crate::api::analysis::VariantInput;
 use crate::api::catalog::{GemCatalogEntry, gem_catalog_entries};
 use crate::api::request::{
-    CalculateBuildRequest, GemInput, SocketGroupInput, socket_group_from_input,
+    CalculateBuildRequest, GemInput, SocketGroupInput, is_full_dps_stat, socket_group_from_input,
 };
 
 pub const DEFAULT_VISIBLE_COMPARE_COUNT: usize = 16;
@@ -1196,7 +1196,13 @@ fn optimize_supports_inner(
             "Select an enabled skill before optimizing supports.",
         ));
     };
-    if !group.enabled {
+    let full_target = is_full_dps_stat(&objective.stat);
+    let enabled = if full_target {
+        group.full_dps_enabled.unwrap_or(group.enabled)
+    } else {
+        group.enabled
+    };
+    if !enabled {
         return Err(ApiError::bad_request(
             "Select an enabled skill before optimizing supports.",
         ));
@@ -1212,7 +1218,7 @@ fn optimize_supports_inner(
     } else {
         true
     };
-    if !active_in_set {
+    if !active_in_set && !(full_target && group.include_in_full_dps) {
         return Err(ApiError::bad_request(format!(
             "Target skill group {group_index} is inactive in weapon set {active_weapon_set}."
         )));
@@ -1817,6 +1823,8 @@ pub fn compare_support_candidates(
             }
         }
     }
+    let baseline =
+        baseline.filter(|b| !is_full_dps_stat(damage_stat) || b.stats.contains_key(damage_stat));
     let needs_identity = baseline.is_none();
     let mut variants = Vec::with_capacity(candidates.len() + usize::from(needs_identity));
     if needs_identity {
