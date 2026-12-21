@@ -58,6 +58,51 @@ fn ref_request(name: &str) -> CalculateBuildRequest {
 }
 
 #[test]
+fn optimize_supports_excludes_unmodelled_resource_loss_on_trap_payload() {
+    let data = shared_data();
+    let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Shadow" ascendClassName="Infiltrator" mainSocketGroup="1"/>
+<Skills><Skill enabled="true" mainActiveSkill="1"><Gem skillId="PoisonTrapThrowPlayer" level="1" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Basket Trap
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes=""/></Tree>
+</PathOfBuilding2>"#;
+    let req = PlanRequest::OptimizeSupports {
+        request: CalculateBuildRequest {
+            pob_code: pobr_build::encode_pob_code(xml).unwrap(),
+            ..Default::default()
+        },
+        group_index: None,
+        capacity: Some(1),
+        objective: None,
+        objective_preset: None,
+        include_lineage: true,
+        excluded_skill_ids: Vec::new(),
+        catalog: None,
+    };
+    let PlanResponse::OptimizeSupports(result) =
+        plan_with_game(&data.build, Some(&data.game), &req, str::to_owned).unwrap()
+    else {
+        panic!("unexpected response variant");
+    };
+    let support = "SupportAtzirisImpatiencePlayer";
+    assert!(
+        result
+            .plans
+            .iter()
+            .all(|plan| plan.supports.iter().all(|gem| gem.skill_id != support))
+    );
+    assert!(result.excluded.iter().any(|row| {
+        row.supports.iter().any(|gem| gem.skill_id == support)
+            && row
+                .unsupported
+                .iter()
+                .any(|line| line.contains("lose_%_of_life_es_and_mana_when_skill_is_used"))
+    }));
+}
+
+#[test]
 fn plan_optimize_supports_and_compare_supports_real_data_deterministic() {
     let data = shared_data();
     let req = PlanRequest::OptimizeSupports {

@@ -450,8 +450,7 @@ pub struct CooldownResult {
     pub recovery_rate: f64,
     /// Actual cooldown (`base / recovery_rate`, seconds).
     ///
-    /// - No multiple storage (`stored_uses ≤ 1`): rounded up to the server tick (≈ 1/30.3 s).
-    /// - Multiple storage (`stored_uses > 1`): **not rounded** (per PoB2 L340's comment).
+    /// Rounded up to the server tick unless the cooldown owner has multiple uses.
     pub cooldown: f64,
     /// Maximum storable uses (`stored_uses_base + AdditionalCooldownUses BASE`).
     pub stored_uses: u32,
@@ -492,10 +491,8 @@ pub(crate) fn socketed_grenade_cooldown(db: &ModDb, cfg: &CalcConfig) -> Option<
 /// Aggregation formula:
 /// `cooldown = base / max(0, (1 + Σinc_CooldownRecovery/100) × Πmore_CooldownRecovery)`
 ///
-/// - When there's an Override(CooldownRecovery), uses the override value directly (PoB2 L326).
-/// - Not rounded to the server tick when `stored_uses > 1` (PoB2 L340).
-///
-/// Source: PoB2 `CalcOffence.lua::calcSkillCooldown` L325-346.
+/// A CooldownRecovery override replaces the raw cooldown. Both paths use
+/// the cooldown owner's stock to decide whether to round to the server tick.
 pub fn calc_cooldown(
     db: &ModDb,
     cfg: &CalcConfig,
@@ -514,16 +511,12 @@ pub fn calc_cooldown(
     };
     let cooldown_base = base_cooldown_s + added_cooldown + flat_cooldown;
 
-    // Override check (PoB2 L326)
-    let override_val = db.override_(cfg, "CooldownRecovery");
-    let recovery_rate = if let Some(ov) = override_val {
-        // Override gives the final cooldown directly (seconds); recovery_rate is set to 1.0 to mean no scaling
-        let _ = ov; // returns directly when using the override value
-        // PoB2: cooldown = override
-        let stored_uses = base_stored_uses
-            + db.sum_by_name(ModType::Base, cfg, &["AdditionalCooldownUses"]) as u32;
-        let (cd, rounded) =
-            finalize_cooldown(ov, stored_uses, cfg.constants.game().server_tick_seconds);
+    let stored_uses =
+        base_stored_uses + db.sum_by_name(ModType::Base, cfg, &["AdditionalCooldownUses"]) as u32;
+    let multiple_uses = stored_uses > 1 || db.flag(cfg, "CooldownOwnerHasMultipleUses");
+    let tick = cfg.constants.game().server_tick_seconds;
+    let recovery_rate = if let Some(ov) = db.override_(cfg, "CooldownRecovery") {
+        let (cd, rounded) = finalize_cooldown(ov, multiple_uses, tick);
         return CooldownResult {
             base_cooldown: cooldown_base,
             recovery_rate: 1.0,
@@ -549,13 +542,7 @@ pub fn calc_cooldown(
         raw_cd
     };
 
-    let stored_uses =
-        base_stored_uses + db.sum_by_name(ModType::Base, cfg, &["AdditionalCooldownUses"]) as u32;
-    let (cd, rounded) = finalize_cooldown(
-        raw_cd,
-        stored_uses,
-        cfg.constants.game().server_tick_seconds,
-    );
+    let (cd, rounded) = finalize_cooldown(raw_cd, multiple_uses, tick);
 
     CooldownResult {
         base_cooldown: cooldown_base,
@@ -566,15 +553,12 @@ pub fn calc_cooldown(
     }
 }
 
-/// Decides whether to round to the server tick based on the storage count, returning `(cooldown, rounded_to_tick)`.
-///
-/// PoB2 L340: not rounded when there's multiple storage (`it doesn't round the cooldown value to server ticks`).
-fn finalize_cooldown(raw_cd: f64, stored_uses: u32, tick_seconds: f64) -> (f64, bool) {
+/// Only the cooldown owner's stock determines server-tick rounding.
+fn finalize_cooldown(raw_cd: f64, multiple_uses: bool, tick_seconds: f64) -> (f64, bool) {
     if raw_cd <= 0.0 {
         return (0.0, false);
     }
-    // stored_uses > 1: not rounded
-    if stored_uses > 1 {
+    if multiple_uses {
         (round(raw_cd), false)
     } else {
         // Rounded up to the server tick: ceil(cd × ServerTickRate) / ServerTickRate

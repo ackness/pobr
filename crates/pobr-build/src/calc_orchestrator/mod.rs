@@ -961,6 +961,7 @@ fn calculate_prepared_in_scope(
     }
     inject_build_multipliers(&mut session, build, data);
     inject_self_despair(&mut session, data);
+    inject_trap_cooldown_rounding(&mut session, &ctx);
     inject_spirit_reservation(&mut session, scope);
 
     // Core owns actor-derived values; build supplies starting attributes and equipment facts.

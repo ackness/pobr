@@ -286,6 +286,12 @@ fn trigger_rate_modifiers<S: TriggerSubCalc>(
         return Vec::new();
     }
 
+    // TriggeredByTrap payloads use the throw's cadence. Its cooldown and hit
+    // chance are not a second trigger, even in a group with a meta gem.
+    if effect.is_some_and(|e| e.skill_types.iter().any(|t| t == "TriggeredByTrap")) {
+        return Vec::new();
+    }
+
     // — Path 1: a spell in a meta gem that fills with Energy is triggered when
     // the gem is full; the game's own data says how much it holds and gains.
     if let Some(mods) = energy_trigger_modifiers(ctx, data, gem_level_bonuses, group, main_skill_id)

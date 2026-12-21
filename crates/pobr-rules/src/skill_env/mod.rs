@@ -25,7 +25,7 @@ pub use buff_specs::{
     skill_inflicting_incision, skill_inflicting_withered, skill_judgements_for_gem,
     strongest_skill_blind, support_buff_specs, support_buff_specs_filtered, support_host_index,
     support_modifiers, support_modifiers_with_limits, support_modifiers_with_limits_and_weapons,
-    support_targets, supported_gem_index, warcry_skill_specs,
+    support_targets, supported_gem_index, trap_throw_host_effect, warcry_skill_specs,
 };
 pub use buffs::{
     ReservationDb, ReservationLookup, buff_skill_name, herald_skill_names,

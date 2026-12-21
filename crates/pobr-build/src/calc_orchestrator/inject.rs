@@ -1499,6 +1499,49 @@ pub(super) fn inject_self_despair(session: &mut CalculationSession, data: &Build
     }
 }
 
+/// A single-use payload follows the throw's tick rounding without gaining its extra uses.
+pub(super) fn inject_trap_cooldown_rounding(session: &mut CalculationSession, ctx: &StageCtx<'_>) {
+    use pobr_rules::skill_env::{StatSetLookup, skill_type_bits, trap_throw_host_effect};
+
+    let Some((skill, group, id)) = &ctx.main.main_skill else {
+        return;
+    };
+    let data = ctx.scope.data;
+    if skill.stored_uses != Some(1) || skill.cooldown_s.is_none() {
+        return;
+    }
+    let Some(host) = trap_throw_host_effect(
+        group.gem_skills.iter().map(|gem| gem.skill_id.as_str()),
+        data,
+        id,
+    ) else {
+        return;
+    };
+    let Some((level, bonus)) = super::skill::resolve::selected_effect_levels(ctx.scope, group)
+    else {
+        return;
+    };
+    if data
+        .effect_level_row(id, level.saturating_add(bonus))
+        .and_then(|row| row.cooldown_ms)
+        .is_some_and(|ms| ms > 0)
+    {
+        return;
+    }
+    let types = skill_type_bits(
+        &data.granted_effects[host].skill_types,
+        &data.skill_type_table,
+    );
+    let throw = session.config().clone().with_skill_types(types);
+    if session
+        .mod_db()
+        .sum_by_name(ModType::Base, &throw, &["AdditionalCooldownUses"])
+        >= 1.0
+    {
+        session.add_modifiers([Modifier::flag("CooldownOwnerHasMultipleUses")]);
+    }
+}
+
 /// Reads the complete source database before actor snapshots and condition
 /// bridging, under the build's multipliers ([`inject_build_multipliers`]).
 pub(super) fn inject_spirit_reservation(

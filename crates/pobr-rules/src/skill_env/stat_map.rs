@@ -172,7 +172,7 @@ pub fn mapped_stat_modifiers(
         label_prefix,
         effect_id,
         set_key,
-        |_, _| {},
+        |_, _| true,
     )
 }
 
@@ -195,10 +195,11 @@ pub fn mapped_effect_stat_modifiers(
         effect_id,
         set_key,
         quality,
-        |_, _| {},
+        |_, _| true,
     )
 }
 
+/// Observe each full mapping outcome before deciding whether its modifiers apply.
 pub(super) fn mapped_effect_stat_modifiers_observed(
     ctx: &mut StatMapCtx<'_>,
     stats: &EffectStats,
@@ -206,7 +207,7 @@ pub(super) fn mapped_effect_stat_modifiers_observed(
     effect_id: &str,
     set_key: Option<&str>,
     quality: u32,
-    mut observe: impl FnMut(&SkillDamageStat, &MappedOutcome),
+    mut observe: impl FnMut(&SkillDamageStat, &MappedOutcome) -> bool,
 ) -> Vec<Modifier> {
     let mut mods = Vec::new();
     let quality_label = format!("gem.{effect_id}.q{quality}");
@@ -268,7 +269,7 @@ pub(super) fn mapped_stat_modifiers_observed(
     label_prefix: &str,
     effect_id: &str,
     set_key: Option<&str>,
-    observe: impl FnMut(&pobr_data::catalog::SkillDamageStat, &MappedOutcome),
+    observe: impl FnMut(&pobr_data::catalog::SkillDamageStat, &MappedOutcome) -> bool,
 ) -> Vec<Modifier> {
     mapped_stat_modifiers_with_siblings(
         ctx,
@@ -291,7 +292,7 @@ fn mapped_stat_modifiers_with_siblings(
     label_prefix: &str,
     effect_id: &str,
     set_key: Option<&str>,
-    mut observe: impl FnMut(&pobr_data::catalog::SkillDamageStat, &MappedOutcome),
+    mut observe: impl FnMut(&pobr_data::catalog::SkillDamageStat, &MappedOutcome) -> bool,
 ) -> Vec<Modifier> {
     let mut mods = Vec::new();
     for ds in stats {
@@ -448,7 +449,9 @@ fn mapped_stat_modifiers_with_siblings(
             };
             ctx.record(&ds.stat, label_prefix.to_string(), classification, detail);
         }
-        observe(ds, &outcome);
+        if !observe(ds, &outcome) {
+            continue;
+        }
         let MappedOutcome::Mapped(items) = outcome else {
             continue;
         };

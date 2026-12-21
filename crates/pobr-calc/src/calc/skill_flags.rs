@@ -34,7 +34,7 @@ pub fn skill_keyword_flags(
 ) -> KeywordFlags {
     use pobr_data::skill::SkillTypes as T;
     let types = types.borrow();
-    const BY_TYPE: [(T, KeywordFlags); 12] = [
+    const BY_TYPE: [(T, KeywordFlags); 13] = [
         (T::AURA, KeywordFlags::AURA),
         (T::APPLIES_CURSE, KeywordFlags::CURSE),
         (T::WARCRY, KeywordFlags::WARCRY),
@@ -45,6 +45,7 @@ pub fn skill_keyword_flags(
         (T::COLD, KeywordFlags::COLD),
         (T::LIGHTNING, KeywordFlags::LIGHTNING),
         (T::CHAOS, KeywordFlags::CHAOS),
+        (T::THROWS_TRAP, KeywordFlags::TRAP),
         (T::TRAPPED, KeywordFlags::TRAP),
         (T::REMOTE_MINED, KeywordFlags::MINE),
     ];

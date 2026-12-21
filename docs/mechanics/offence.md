@@ -52,6 +52,8 @@ Sharpened Storm 显示所选匕首攻击的投射物数量翻倍几率。带 `Cr
 
 沙盘范围词缀只读取有 `is_sand_disk_stat_set` 标记的分段，`sand_disk_final_area_of_effect_+%_final` 单独乘算。强化攻击获得额外冰霜伤害和冻结累积时沿用已有的强化状态。Riptide 的冻结累积加成要求当前目标有招架减益（`parryActive`），仅近期招架过不算。
 
+陷阱触发的伤害技能（`TriggeredByTrap`）没有独立冷却时，沿用同一宝石当前等级的投掷动作（`ThrowsTrap`）的基础冷却和基础储存次数（`granted_effect_levels`）。投掷冷却恢复词缀和辅助宝石的冷却恢复倍率各生效一次。投掷动作可储存多次时，双方的冷却都不向上取整到服务器帧，额外次数仍只归投掷动作。其他附带技能（如 Freezing Trap 的冰片）不继承投掷冷却。
+
 Expert Planning 给带 `Cooldown` 且不带 `Instant` 类型的技能增加一次冷却储存次数。Engineering Enigma 只给带 `ThrowsTrap` 类型的投掷动作增加次数，陷阱触发的技能本身不继承。法术的固定总施法时间加值在施法速度结算后加入。
 
 1.0 数据包下，交替双持的一轮包括主手和副手各一次攻击，耗时为两手攻击时间之和。同时用两把武器击中的技能先分别计算两手攻速，再取算术平均。`additional_weapon_base_attack_time_ms`（Added Attack Time，包括自带基础攻击时间的技能）先加到基础间隔，再应用全局及对应手别的速度修正，而本地武器攻速只作用于武器本身的时间部分；部分位移攻击若配有最小攻击时间 `MinimumAttackTime` 下限，则在应用 Action Speed 之后封顶使用频率，较慢的攻击与更长的冷却仍按实际值限制。`total_attack_time_+_ms` 最后加到一次动作的耗时。例如两手基础间隔为 1 秒和 0.5 秒，副手攻速提高 50%，各加 0.25 秒基础时间时，两手攻速为每秒 0.8 和 2 次。同时攻击的平均攻速为每秒 1.4 次，再加 0.5 秒最终时间，得到每秒 14/17 次动作。

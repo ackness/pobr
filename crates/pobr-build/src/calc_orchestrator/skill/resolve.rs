@@ -580,20 +580,28 @@ fn resolve_skill_level_with_gem_bonus(
     group: &SocketGroup,
     effect: pobr_rules::skill_env::ActiveEffect<'_>,
 ) -> Option<ResolvedSkillLevel> {
+    use pobr_rules::skill_env::{StatSetLookup, trap_throw_host_effect};
     let skill_id = effect.skill_id;
     let data = scope.data;
-    let (_, base_level, bonus) = level_source(scope, group, &effect);
+    let (gem_id, base_level, bonus) = level_source(scope, group, &effect);
+    let level = base_level.saturating_add(bonus);
     if pobr_calc::dbg_env!("POBR_DBG_GEMLVL").is_some() {
         eprintln!("[POBR_GEMLVL] {skill_id} base={base_level} bonus={bonus}");
     }
-    let mut resolved = pobr_rules::skill_env::resolve_skill_level(
-        data,
-        skill_id,
-        base_level.saturating_add(bonus),
-        effect.stat_set_index,
-    )?;
+    let mut resolved =
+        pobr_rules::skill_env::resolve_skill_level(data, skill_id, level, effect.stat_set_index)?;
     if resolved.cooldown_s.is_none() {
-        adopt_support_cooldown(group, scope, skill_id, &mut resolved);
+        // The throw owns the cooldown. Its payload shares the base cadence
+        // and stock at this gem level, but keeps its own skill types.
+        if let Some(host) = trap_throw_host_effect([gem_id], data, skill_id)
+            && let Some(row) = data.effect_level_row(host, level)
+            && let Some(ms) = row.cooldown_ms.filter(|ms| *ms > 0)
+        {
+            resolved.cooldown_s = Some(f64::from(ms) / 1000.0);
+            resolved.stored_uses = row.stored_uses;
+        } else {
+            adopt_support_cooldown(group, scope, skill_id, &mut resolved);
+        }
     }
     Some(resolved)
 }
