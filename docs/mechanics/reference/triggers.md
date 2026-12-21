@@ -283,7 +283,7 @@ spiritReservationFlat = 100 (CoC);  Socketed Skills deal 20% less Damage
 
 ### PoBR 现行实现
 
-能量驱动元宝石与祈唤的现行实现（全部 7 族触发类型、外部事件输入与缺来源报 0 触发率／0 DPS 规则）见 [offence.md](../offence.md) 与 `crates/pobr-calc/src/calc/energy.rs`（与 PoB2 的差异见 [pob2-differences.md](../../pob2-differences.md#energy-触发频率)）。
+能量驱动元宝石与祈唤的现行实现（全部 7 族触发类型、外部事件输入与缺来源报 0 触发率／0 DPS 规则）见 [offence.md](../offence.md) 与 `crates/pobr-calc/src/calc/energy.rs`（与 PoB2 的差异见 [pob2-differences.md](../../pob2-differences.md#energy-trigger-rate)）。
 
 ---
 

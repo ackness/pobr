@@ -2,7 +2,7 @@
 
 Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.win), its standalone WASM package and the `pobr` CLI. Each release lists its pull requests. The same text is the release's notes on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
-Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
+Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-application-release-and-deployment).
 
 ## [0.1.11] - 2026-12-19
 

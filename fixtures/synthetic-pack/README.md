@@ -1,7 +1,7 @@
-# Rust 合成游戏包
+# Rust Synthetic Game Pack
 
-这是一份手工设计的测试快照。月辉弹、碎石击、回声课、月辉装备、20 节点迷你树和翻译文本均不是从游戏发布包或 PoB2 提取的。类型名、词条语法和 JSON 字段是被测试的引擎契约。怪物数值是人为选定的等差序列，低等级和高等级的差异用于验证命中率、异常状态、召唤物和承伤计算。
+A hand-crafted test snapshot for offline unit tests. Its skills, items, 20-node mini passive tree, and translations (using synthetic names such as Moonbolt, Crag Slam, Echoing Lesson, and Moonlit gear) are invented rather than extracted from game releases or PoB2. Type names, modifier syntax, and JSON schemas match the real engine contracts being tested. Monster stats follow an artificial arithmetic progression so low- vs. high-level differences exercise hit chance, ailments, minions, and incoming-damage calculations.
 
-Rust 库测试通过生产加载器读取 `manifest.json` 和相关域。夹具覆盖技能与辅助相容性、装备与天赋引用、选中节点带来的生命变化、词条作用域及多语模板往返；WASM 单测还使用它验证数据切换和词缀缓存。只在测试代码中显式选择本包，不放入 `data/CURRENT` 或发布锁。
+Rust library tests read `manifest.json` and the relevant domain files through the production loader. Fixtures cover skill/support compatibility, item and passive references, life changes from allocated nodes, modifier scoping, and multilingual template round-trips; WASM unit tests also use this pack to test data switching and affix caches. Select it explicitly in test code only—never reference it in `data/CURRENT` or release locks.
 
-修改 JSON 后更新 `manifest.json` 中相应文件的 SHA-256（例如 `sha256sum base/passive_tree.json`）。新增域或语言时同时登记其路径和摘要。只添加能被具体断言观察到的输入；真实技能和语言包的断言不要复制到这里，保留在 `real_data` 等集成目标。
+After editing any JSON file here, update its SHA-256 digest in `manifest.json` (e.g. `sha256sum base/passive_tree.json`), and register paths/digests when adding domains or locales. Add only inputs directly observed by assertions; keep real-skill and real-locale assertions in `real_data` integration targets instead of duplicating them here.

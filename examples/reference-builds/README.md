@@ -1,17 +1,17 @@
-# 当前赛季参考构筑
+# Current-Season Reference Builds
 
-[current/builds](current/builds/) 包含 32 套 1.0 构筑，覆盖 9 个职业、17 个升华。见[来源与验证记录](current/validation.json)。每套保留 `code.txt`（已去除账号名与角色名等个人信息）和 `meta.json`，不得仅改旧样本的树版本来替代实录。固定数量和覆盖面随下一次换季或后续补采一同复核。
+[current/builds](current/builds/) contains 32 patch-1.0 builds covering 9 classes and 17 ascendancies; see [provenance and validation](current/validation.json). Each build stores a sanitized `code.txt` (account and character names stripped) and `meta.json`. Never fake a new season by editing only the tree version on old samples—review corpus size and class coverage together on each season refresh or follow-up capture.
 
-核对赛季时读取 XML 中每个 `Spec` 的 `treeVersion`。这些构筑使用 `1_0` 天赋树，导出器写入的 `Build.targetVersion` 仍是 `0_1`，不能用它判断天赋树版本。
+To check a build's league/tree version, inspect each `Spec`'s `treeVersion` in the XML. These builds use the `1_0` passive tree; exporters still write `Build.targetVersion="0_1"`, so never use `targetVersion` to determine tree version.
 
-## 如何判断差异
+## Interpreting Discrepancies
 
-- `mise run accuracy` 比较 PoBR 与这些构筑码自带的 PlayerStat、MinionStat。参考值绝对值小于 1 时使用 0.05 的绝对误差，其余使用 5% 相对误差。主输出采用角色或所选召唤物的 TotalDPS。
-- `mise run triage` 用固定版本的 PoB2 独立重算，对照导出值与 PoBR 的差异。`mise run compare <构筑名片段> <属性>` 展开单项来源。先核对主技能、模式和开关，再查对应版本的游戏表、词缀、单位及取整。
-- `mise run snapshot:report` 对比原生输出。只在变化有证据且经过复核时更新基线。任何一方的数值都不能单独证明准确性。
+- `mise run accuracy` compares PoBR against the `PlayerStat` and `MinionStat` values embedded in each build code (0.05 absolute tolerance when `|ref| < 1`, 5% relative tolerance otherwise; primary offense uses player or selected minion `TotalDPS`).
+- `mise run triage` recalculates every build with pinned PoB2 to compare exported stats, PoB2, and PoBR. `mise run compare <build-fragment> <stat>` expands per-source contributions. Verify main skill, mode, and config toggles first, then check the corresponding game tables, affixes, units, and rounding.
+- `mise run snapshot:report` diffs PoBR's native output snapshot. Update the baseline only when every change is explained by evidence and reviewed; no single calculator's output proves accuracy on its own.
 
-## 更新
+## Updating the Corpus
 
-外部候选用 `mise run builds:fetch .cache/reference-candidate` 单独采集，确认当前联赛、天赋树版本和代码哈希，再替换本目录。默认集只用于回归和诊断，不能推算未见构筑的准确率。额外样本可用 `mise run accuracy <本地构筑目录>` 单独评估。不要将原始账号、私人分享或本地日志提交到仓库。
+Fetch external candidates into a staging directory with `mise run builds:fetch .cache/reference-candidate`, verify current league, tree version, and code hashes, and then replace this directory. The default corpus is for regression and diagnostics—it does not estimate accuracy on unseen builds. Evaluate extra local builds with `mise run accuracy <local-builds-dir>`. Never commit raw account names, private shares, or local logs.
 
-[2026 年 12 月 15 日的 poe.ninja 样本](ninja-20261215/README.md)可用原始 ZIP 本地重建，适合单独运行 accuracy 和 triage。
+The [2026-12-15 poe.ninja sample set](ninja-20261215/README.md) can be rebuilt locally from its raw ZIP for standalone `accuracy` and `triage` runs.

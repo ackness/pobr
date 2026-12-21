@@ -16,7 +16,7 @@ remaining frozen/seed files from `--compat-seed` (`generated/special_vendor.json
 `overlay/trade_catalog.json` copied verbatim via `COMPAT_SEED_FROZEN`, plus
 `overlay/uniques.json` as baseline seed) into the runtime snapshot. PoBR import
 does not certify a new source release. See the
-[maintainer guide](../docs/maintainer-guide.md#workspace-结构) for tool boundaries
+[maintainer guide](../docs/maintainer-guide.md#workspace-layout) for tool boundaries
 and the [pipeline guide](../pipeline/README.md) for the data lock and compatibility
 seed inputs.
 

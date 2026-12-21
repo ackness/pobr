@@ -31,7 +31,7 @@ PoE2 当前正式异常状态共 7 个（PoB2 `data.ailmentTypeList` + `Electroc
 - `BleedingHitDamagePercentPerMinute = 900` → `900/60/100 = 0.15` → **15%/秒**
 - `IgniteHitDamagePercentPerMinute = 1200` → `1200/60/100 = 0.20` → **20%/秒**
 - `PoisonHitDamagePercentPerMinute = 1200` → `1200/60/100 = 0.20` → **20%/秒**
-- 默认时长（0.5.0）：`BaseBleedingDuration = 5`、`BaseIgniteDuration = 4`、`BasePoisonDuration = 2`（**1.0 变更**：流血基础强度增至 30%/秒、对怪物时长增至 8 秒，中毒 4 秒，点燃 5 秒，现行实现优先读取 `GameConstants`，见 [ailments.md](../ailments.md#10-敌方减益与旧版兼容)）
+- 默认时长（0.5.0）：`BaseBleedingDuration = 5`、`BaseIgniteDuration = 4`、`BasePoisonDuration = 2`（**1.0 变更**：流血基础强度增至 30%/秒、对怪物时长增至 8 秒，中毒 4 秒，点燃 5 秒，现行实现优先读取 `GameConstants`，见 [ailments.md](../ailments.md#10-enemy-debuffs-and-legacy-compatibility)）
 
 **注**：
 - 流血和中毒默认**绕过能量护盾 (Energy Shield)**[^poe2wiki-ailment]

@@ -1,53 +1,45 @@
-# 文档与 README 图片
+# Documentation and README Media
 
-本目录集中保存 README 宣传图、线上界面截图与文档配图。
+Central directory for README banners, live UI screenshots, and documentation illustrations.
 
-## 宣传图片
+## Promotional Media
 
-| 文件 | 用途 | 尺寸 |
+| File | Purpose | Dimensions |
 | --- | --- | --- |
-| [pobr-preview-en.webp](pobr-preview-en.webp) | 英文 README、可用于仓库社交预览 | 1280 × 640 |
-| [pobr-preview-zh-CN.webp](pobr-preview-zh-CN.webp) | 中文 README | 1280 × 640 |
-| [pobr-demo-en.gif](pobr-demo-en.gif) | 英文 README 功能演示动画 | 960 × 480 |
-| [pobr-demo-zh-CN.gif](pobr-demo-zh-CN.gif) | 中文 README 功能演示动画 | 960 × 480 |
+| [pobr-preview-en.webp](pobr-preview-en.webp) | English README and repository social preview | 1280 × 640 |
+| [pobr-preview-zh-CN.webp](pobr-preview-zh-CN.webp) | Simplified Chinese README | 1280 × 640 |
+| [pobr-demo-en.gif](pobr-demo-en.gif) | English README animated tour | 960 × 480 |
+| [pobr-demo-zh-CN.gif](pobr-demo-zh-CN.gif) | Simplified Chinese README animated tour | 960 × 480 |
 
-两张横幅使用 [PoBR 的项目图标](../../web/public/favicon.svg)与同一幅[黑金罗盘插画](visual-philosophy.md)。
-罗盘底图由图像模型生成，再重新配色并分别排入中英文文案；其中的路线不是实际游戏天赋树。
+Both banners combine [PoBR's icon](../../web/public/favicon.svg) with the [black-and-gold compass illustration](visual-philosophy.md) (base compass generated via image model, recolored, and typeset per language; its lines are decorative, not a real passive tree).
 
-两张演示动画约 20 秒循环，依次展示导入、换装比较、辅助宝石组合排序和天赋路线。
-画面按 Web 深色主题的颜色与排版绘制，界面文字取自 `web/src/locales/`；
-构筑码开头取自[公开冰霜新星样本](../../examples/reference-builds/current/builds/pobb-2026-12-16-witch-lich-ice-nova-15ab50775451/code.txt)，
-戒指「Plague Knot / 疫源 魔语」取自当前赛季公开样本，戒指词条与宝石名用游戏英文原文和
-`locale/1.0.0.4.3-4` 语言包的简体中文；DPS、EHP 等属性数值只作示意，不是实际计算结果。源文件是
-[web/scripts/readme-demo/demo.html](../../web/scripts/readme-demo/demo.html)，文案按语言写在 `TEXT` 中。
-新增语言时在 `TEXT` 加一组文案，再在 `web/` 下运行（需要 Playwright Chromium、ffmpeg 和网络字体）：
+Both animated tours (~20 s loop) demonstrate build import, ring comparison, support-gem ranking, and passive routing using the Web dark theme and UI strings from `web/src/locales/`. The build-code prefix comes from the [public Ice Nova sample](../../examples/reference-builds/current/builds/pobb-2026-12-16-witch-lich-ice-nova-15ab50775451/code.txt), and the ring ("Plague Knot / 疫源 魔语") uses real English and `locale/1.0.0.4.3-4` zh-CN game text (DPS/EHP numbers are illustrative, not calculated outputs). Source lives in [web/scripts/readme-demo/demo.html](../../web/scripts/readme-demo/demo.html). To add a language, add a `TEXT` entry and render from `web/` (requires Playwright Chromium, `ffmpeg`, and web fonts):
 
 ```bash
 mise exec -- node scripts/readme-demo/render.mjs en zh-CN
 ```
 
-README 中的图片链接到在线应用。需要设置 GitHub 社交预览时，在仓库的
-**Settings → General → Social preview** 上传英文图片；提交图片文件本身不会修改该设置。
+README images link to the live app. To update GitHub's social preview, upload the English banner manually under **Settings → General → Social preview** (committing the file does not update repository settings).
 
-## 界面截图
+## UI Screenshots
 
-拍摄日期、应用与数据版本、输入来源和重拍步骤见 [线上界面截图](screenshots.md)。
+Capture date, app/data versions, build provenance, and recapture steps live in [screenshots.md](screenshots.md).
 
-| 文件 | 页面 |
+| File | Route |
 | --- | --- |
-| [equipment.png](equipment.png) | `/items`，装备总览 |
-| [support-upgrades.png](support-upgrades.png) | `/skills`，技能与辅助 |
-| [passive-tree.png](passive-tree.png) | `/tree`，天赋树 |
-| [item-comparison.png](item-comparison.png) | `/trade`，换装比较 |
-| [settings-live.png](settings-live.png) | 顶栏显示设置 |
-| [equipment-game-live.png](equipment-game-live.png) | `/items`，游戏卡片模式 |
-| [calcs-live.png](calcs-live.png) | `/calcs`，游戏卡片模式 |
-| [config-live.png](config-live.png) | `/config`，游戏卡片模式 |
+| [equipment.png](equipment.png) | `/items`, equipment overview |
+| [support-upgrades.png](support-upgrades.png) | `/skills`, skills and supports |
+| [passive-tree.png](passive-tree.png) | `/tree`, passive tree |
+| [item-comparison.png](item-comparison.png) | `/trade`, item comparison |
+| [settings-live.png](settings-live.png) | Top-bar display settings |
+| [equipment-game-live.png](equipment-game-live.png) | `/items`, game-card mode |
+| [calcs-live.png](calcs-live.png) | `/calcs`, game-card mode |
+| [config-live.png](config-live.png) | `/config`, game-card mode |
 
-## 文档配图
+## Documentation Figures
 
-| 文件 | 用途 |
+| File | Purpose |
 | --- | --- |
-| [jewel-ring-v0.0.26.png](jewel-ring-v0.0.26.png) | [珠宝搜索](../jewel-search.md) 配图，界面版本 v0.0.26 |
-| [affix-editor-fields.webp](affix-editor-fields.webp)、[affix-editor-source.webp](affix-editor-source.webp) | [Web 契约](../web-contracts.md) 配图，装备词缀编辑器字段模式与原文模式 |
-| [ignite-single.png](ignite-single.png)、[ignite-sustained.png](ignite-sustained.png) | [点燃明细对照](../mechanics/snapshots.md)，本地 1.0.0.2.5 数据包，使用合成的 20 级火球示例 |
+| [jewel-ring-v0.0.26.png](jewel-ring-v0.0.26.png) | [Jewel Search](../jewel-search.md) illustration (UI v0.0.26) |
+| [affix-editor-fields.webp](affix-editor-fields.webp), [affix-editor-source.webp](affix-editor-source.webp) | [Web Contracts](../web-contracts.md) figures: item affix editor fields vs. raw-text mode |
+| [ignite-single.png](ignite-single.png), [ignite-sustained.png](ignite-sustained.png) | [Ignite breakdown comparison](../mechanics/snapshots.md), local 1.0.0.2.5 pack, synthetic level-20 Fireball |

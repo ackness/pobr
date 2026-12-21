@@ -1,120 +1,88 @@
-# 构筑导入格式
+# Build Import Formats
 
-PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格式携带的信息不同。
-导入成功只表示文件可读，不表示装备、技能和战斗条件都完整，也不表示所有效果都能计算。
-本文说明各格式读到了什么、缺少什么，以及导入器怎样报告问题。
+PoBR normalizes character builds from several sources into one unified `Build`. Each format carries a different subset of character state: a successful import means the input parsed cleanly—not that equipment, skills, and combat configuration are complete or that every mechanic is calculated. This page documents what each format carries, what it omits, and how the importer surfaces issues.
 
-导入器把 PoB XML 跳过的物品和无模型栏位写入 `ImportReport`，把计算不能应用的词条保留在
-`unsupported_modifier_texts`（Web 响应为 `unsupported_modifiers`）。WeGame 导入时的非致命警告
-（如缺底子/解析失败而跳过的单件物品、无法识别的宝石或珠宝孔、未应用的羁绊词缀）会以结构化列表写入
-`DecodedBuild.import_warnings`（可选字段，无警告时省略，不改变握手版本），同时在 BD 库的「笔记」中以
-`[import]` 标明以保持兼容。导入回执按结构化警告提示跳过件数并可跳到笔记，概览的未计入词缀清单
-单独核对已保留但未参与计算的词缀。
+Skipped PoB XML items and unmodelled slots enter `ImportReport`, and unapplied modifiers stay in `unsupported_modifier_texts` (`unsupported_modifiers` in Web responses). Non-fatal WeGame warnings (e.g. skipped items lacking a base type or failing item parse, unrecognized gems or jewel sockets, unapplied Bonded lines) emit as a structured list in `DecodedBuild.import_warnings` (omitted when empty; handshake version unchanged) while also appending `[import]` notes in the Build Library for compatibility. The import toast reports skipped counts from structured warnings and links to Notes, while Overview's unsupported-modifier list tracks retained but uncalculated lines separately.
 
 <a id="where-each-format-is-decided"></a>
-## 怎样识别格式
+## Format Detection
 
-| 输入 | 识别条件 | 读取入口 |
-|---|---|---|
-| PoB2 分享码 | 可解码为压缩的 XML（zlib + URL-safe Base64） | `pobr-build` 的 `decode_pob_code`、`xml_build` |
-| 分享链接 | `web/public/build-import.mjs` 的固定站点与路径白名单 | Pages Worker 取回原始码，再交给普通 PoB2 解码器 |
-| WeGame 分享链接 | `www.wegame.com.cn/helper/poe2/#/share/<key>` | Worker 合并五个公开接口，`crates/pobr-build/src/wegame.rs` 读取结果 |
-| WeGame 分享 JSON | 对象含 `format` 字段，再校验格式、版本和角色 | 同上 |
-| 游戏 Build Planner v1 `.build` | 没有 `items`，有 `name`，再校验 Planner 结构 | `crates/pobr-build/src/planner_file.rs` |
-| PoBR 单阶段存档、全部阶段文件、工作区备份 | 由存档加载器校验版本及 `state`／`workspace` 等结构 | 从文件导入，不交给 `.build` 解码器猜测 |
+| Input | Detection Rule | Entry Point |
+| --- | --- | --- |
+| PoB2 build code | Decodes as zlib-compressed XML in URL-safe Base64 | `pobr-build` `decode_pob_code`, `xml_build` |
+| Share link | Allowlisted hosts and path patterns in `web/public/build-import.mjs` | Pages Worker fetches raw code, then feeds normal PoB2 decoder |
+| WeGame share link | `www.wegame.com.cn/helper/poe2/#/share/<key>` | Worker merges five public endpoints; `crates/pobr-build/src/wegame.rs` decodes |
+| WeGame share JSON | Object with `format` field, validated for format/version/role | Same as above |
+| In-game Build Planner v1 `.build` | No `items`, has `name`, validated for Planner schema | `crates/pobr-build/src/planner_file.rs` |
+| PoBR single-stage save, all-stages file, workspace backup | Validated by save loader for version and `state`/`workspace` structure | File import only (never guessed by `.build` decoder) |
 
-### 在 BD 库选择入口
+### Choosing an Entry in Build Library
 
-- **粘贴**：PoB2 代码、下表支持的分享链接，或 `.build`／WeGame JSON 的正文。
-- **从文件导入**：游戏内规划器 `.build`、PoBR 单阶段存档、全部阶段文件或工作区备份。也可以选含 PoB2 代码的文本文件。
+- **Paste**: PoB2 build codes, supported share links below, or raw `.build` / WeGame JSON.
+- **Import from file**: In-game planner `.build`, PoBR single-stage save, all-stages build file, workspace backup, or a text file containing a PoB2 code.
 
-分享链接支持 `pobb.in`、`poe.ninja/poe2/pob`、`pastebin.com`、`rentry.co`、
-`poe2db.tw/pob`、`maxroll.gg/poe2/pob` 和 WeGame。poe.ninja 的**角色页**没有可直接读取的构筑码；
-请改用 `/pob/` 分享链接或复制构筑码。下载和备份的内容见 [Web 存档契约](web-contracts.md#web-build-workspace)。
+Supported share hosts: `pobb.in`, `poe.ninja/poe2/pob`, `pastebin.com`, `rentry.co`, `poe2db.tw/pob`, `maxroll.gg/poe2/pob`, and WeGame. poe.ninja **character pages** do not expose a directly readable code—use a `/pob/` share link or copy the build code instead. For download/backup contents see [Web Build Workspace](web-contracts.md#web-build-workspace).
 
-无关 JSON、缺少数组或数组类型错误的旧 `.build` 会在修改当前 BD、阶段或物品库前失败。
-数组可以为空。PoBR 存档和备份请使用“从文件导入”。
+Unrelated JSON or legacy `.build` files with missing/malformed arrays fail cleanly before mutating the current build, stage, or item library (empty arrays are valid). Always use **Import from file** for PoBR saves and backups.
 
 <a id="what-each-one-carries"></a>
-## 各格式携带什么
+## What Each Format Carries
 
-| 内容 | PoB2 码（含上述分享站点） | WeGame 分享 | Planner v1 `.build` |
-|---|---|---|---|
-| 角色等级、职业、升华 | 有 | 有；升华角色的 `class_name` 是升华名 | 等级固定默认 1；可带升华 |
-| 天赋树 | 节点 id、树版本、武器组专属点、属性选择、分支选择（`VariantOverride`） | 节点 hash、`specialisations`（`set1`–`set3`）专属点、`skill_overrides` 属性选择 | 游戏节点 id、武器组；识别属性提示 |
-| 装备 | 完整文本，含变体、数值范围、符文、纹身符文（`<RuneSlot>`）与捕获野兽伙伴（`<BeastCompanion>`） | 按栏位的 JSON（含 `Weapon2`/`Weapon3` 与活跃装备插槽珠宝），由导入器重建文本 | 只有提示，不生成物品 |
-| 技能和辅助 | 稳定 id、等级、品质、启用状态、效果序号、配置组 | 只有简中名；等级和品质来自属性字符串 | 游戏宝石 id；默认 1 级、0 品质，精确的 `Level N, Q% Quality` 提示可恢复数值 |
-| 主技能选择 | 有 | 无 | 无 |
-| 天赋／物品授予技能的来源 | `Tree:<node>`、物品来源、`enableGlobal` 等 | 无来源标记，作为普通组出现 | 不携带 |
-| 技能的武器组绑定 | 有 | 无 | 可携带（导入与导出保留 `weapon_set`） |
-| 战斗配置和参考值 | 有配置及 `PlayerStat` 等参考值 | 只有任务奖励 | 无 |
-| 树上珠宝 | 插槽节点 id | `PassiveJewel_<n>` 或节点 id | 无 |
+| Field | PoB2 Code (and Share Links) | WeGame Share | Planner v1 `.build` |
+| --- | --- | --- | --- |
+| Level, class, ascendancy | Yes | Yes (`class_name` is ascendancy name when ascended) | Fixed default level 1; ascendancy supported |
+| Passive tree | Node IDs, tree version, weapon-set exclusives, attribute choices, `VariantOverride` | Node hashes, `specialisations` (`set1`–`set3`), `skill_overrides` attribute picks | Game node IDs, weapon sets; parses attribute hints |
+| Equipment | Full text including variants, roll ranges, runes, tattoo runes (`<RuneSlot>`), and `<BeastCompanion>` | Slot JSON (incl. `Weapon2`/`Weapon3` and active socketed gear jewels), reconstructed into item text | Hints only; no items generated |
+| Skills & supports | Stable IDs, level, quality, enabled flag, effect index, socket groups | zh-CN names only; level/quality parsed from property strings | Game gem IDs; default level 1 / 0 quality, restored from exact `Level N, Q% Quality` hints |
+| Main skill selection | Yes | No | No |
+| Tree/item-granted skill provenance | `Tree:<node>`, item source, `enableGlobal`, etc. | No source tag (appears as normal group) | Not carried |
+| Skill weapon-set binding | Yes | No | Supported (`weapon_set` round-tripped) |
+| Combat config & reference stats | Config + `PlayerStat` etc. | Quest rewards only | No |
+| Tree jewels | Socket node ID | `PassiveJewel_<n>` or node ID | No |
 
 <a id="per-field-differences-the-importer-normalises"></a>
-## 导入器怎样处理写法差异
+## Per-Field Normalization
 
-### PoB2 金币槽、纹身符文与野兽伙伴
+### PoB2 Coin Slots, Tattoo Runes, and Beast Companions
 
-分享码中 `Prospero's Coin 1`、`Prospero's Coin 2` 对应装备槽 `coin1`、`coin2`。
-导入和导出保留所选装备组里的金币原文。只有分配 Prospero's Blade（`has_ascendancy_assassin_contracts`）后，
-`AssassinCoin` 类物品的词缀才参与计算。空槽没有加成，未解锁或物品类别不符时，逐行台账说明跳过原因。
+`Prospero's Coin 1` and `Prospero's Coin 2` map to slots `coin1` and `coin2`, preserving raw coin text across import/export. `AssassinCoin` modifiers apply only once Prospero's Blade (`has_ascendancy_assassin_contracts`) is allocated; empty slots, unallocated passives, or wrong item classes report their skip reason in the ledger.
 
-活动 `<ItemSet>` 中的 `<RuneSlot slotName="..." runeName="..."/>` 导入为 `tattoo_runes`（跳过空名或 `"None"`），
-`<Build>` 内的 `<BeastCompanion id="..."/>` 导入为 `beast_companion`；两者均随 PoB2 XML 导出与结构化 WASM 请求完整往返。
-`Runic Meridians`（`enable_chakras`）启用时按对应护甲槽容量与 `limit`／`limit_id` 注入符文词缀；
-`CanCaptureUniqueBeasts` 且 `SummonBeastPlayer` 未手工指定怪物时回退使用 `beast_companion`。
+`<RuneSlot slotName="..." runeName="..."/>` in the active `<ItemSet>` imports into `tattoo_runes` (skipping blank or `"None"`), and `<BeastCompanion id="..."/>` inside `<Build>` imports into `beast_companion`; both round-trip across PoB2 XML export and structured WASM requests. When `Runic Meridians` (`enable_chakras`) is active, tattoo runes inject within slot caps and shared `limit`/`limit_id`; when `CanCaptureUniqueBeasts` is active and `SummonBeastPlayer` has no manual monster selected, it falls back to `beast_companion`.
 
 <a id="wegame"></a>
 ### WeGame
 
-- 等级、品质可以带注释。导入器读取开头的数字：`20(最高等级)` 为 20 级，`+20%` 为 20 品质。
-- 宝石按“简中名、是否辅助”查找。同名的普通宝石优先于物品授予的变体和 `Unique` 前缀效果。
-  例如 Coming Calamity 授予的版本不会挤掉普通 Herald of Ice。同名仍有歧义时
-  （如各武器的默认攻击），导入器报告 `Unknown or ambiguous gem`。
-- `PassiveJewel_<n>` 的 `n` 是游戏 `PassiveJewelSlots` 表的行号，不是插槽顺序或节点号。
-  该行经 `Slot` 指向天赋节点；映射读取活动版本 `overlay/passive_jewel_slots.json`。
-  找不到有效插槽时报告问题，不放入该珠宝。
-- 单件装备、备用武器或珠宝缺少基底类型或生成的物品文本无法解析时，导入器跳过该件并在 `import_warnings`
-  （`kind: "skipped_item"`）与 `[import]` 笔记中记录栏位和原因，其余可导入装备、天赋、技能与提示继续保留。
-- 第三武器组专属天赋（`specialisations.set3`）和武器（`Weapon3`/`Offhand3`）分别导入到
-  `weapon_swap.third_exclusive_nodes` 与 `weapon_swap.third_items`；其他未知 `specialisations` 键仍报告省略。
-- 活跃装备与肢体上的珠宝插槽（`sockets[].type == "jewel"`）中已镶嵌的珠宝导入到 `items.equipment_jewels`
-  （按 `<PoB 槽名> Jewel Socket <n>` 编号，仅统计珠宝孔）；空珠宝孔不产生警告。非活动武器组（`Weapon2`/`Weapon3`）
-  上的装备珠宝因当前 `equipment_jewels` 通道不按武器组区分，保留在 Set 1 之外并报告 `equipment_jewels_review`。
-- 羁绊（`Bonded`）符文行依赖特定职业，导入器不应用，并在 `import_warnings` 与笔记中说明。
-- 任务奖励按文本读取；`N Broken Boss Faces` 是进度计数，标为未建模，不作为普通词条。
-- WeGame 分享不指定计算技能，也不提供命名技能集或技能武器组绑定。Web 首次计算后会在已启用、可计算的技能中
-  选综合 DPS 最高项；没有可计算技能就不选。可到「概览 → 技能伤害」改选，到「技能 → 对应技能组 → 技能武器组」核对绑定。
+- Level and quality strings may carry annotations; the importer parses leading digits (`20(最高等级)` -> `20`, `+20%` -> `20`).
+- Gems resolve by `(zh-CN name, is_support)`. Ordinary gems take precedence over item-granted variants and `Unique`-prefixed effects (so Coming Calamity's version never displaces ordinary Herald of Ice). Remaining ambiguities (e.g. default weapon attacks) report `Unknown or ambiguous gem`.
+- `PassiveJewel_<n>` uses the game's `PassiveJewelSlots` row index `n` (not visual slot order or node ID), mapped through active `overlay/passive_jewel_slots.json`. Unresolvable sockets emit a warning and skip the jewel.
+- Items/swap weapons/jewels lacking a base type or failing item parse skip individually with `import_warnings` (`kind: "skipped_item"`) and `[import]` notes while preserving all valid items, passives, and skills.
+- Third weapon-set passives (`specialisations.set3`) and weapons (`Weapon3`/`Offhand3`) import into `weapon_swap.third_exclusive_nodes` and `weapon_swap.third_items`; other unknown `specialisations` keys report omissions.
+- Socketed jewels on active gear/limbs (`sockets[].type == "jewel"`) import into `items.equipment_jewels` (`<PoB Slot> Jewel Socket <n>`, empty sockets silent). Jewels in inactive weapon sets (`Weapon2`/`Weapon3`) report `equipment_jewels_review` because `equipment_jewels` is not weapon-set scoped yet.
+- `Bonded` rune/idol lines depend on class/item conditions and emit notes/warnings when unapplied.
+- Quest rewards parse from text; `N Broken Boss Faces` is a progress counter marked unmodelled rather than a regular modifier.
+- WeGame shares omit main skill, named skill sets, and skill weapon-set bindings. After initial Web calculation, PoBR selects the highest combined-DPS enabled skill (or none if no skill computes); review **Overview → Skill Damage** and **Skills → Weapon Set** after import.
 
-完整的请求边界和限制见 [WeGame 导入](wegame-import.md)。
+See [WeGame Import](wegame-import.md) for full request boundaries and post-import checks.
 
 <a id="pob2-codes-poeninja-and-the-others"></a>
-### PoB2 码
+### PoB2 Codes
 
-从游戏导出的授予技能有时又列为普通技能组。导入器按组首效果、授予等级等信息识别它，
-让已有组优先于自动生成的 `Tree:` 组，避免重复。找不到对应启用组的授予技能仍保留未支持提示。
+In-game-exported granted skills sometimes also appear as ordinary socket groups. The importer matches them by leading effect, granted level, zero quality, and uncorrupted state so the existing group supersedes auto-generated `Tree:` groups without duplication. Unmatched granted skills keep unsupported hints.
 
-`<PlayerStat>` 是导出工具在导出时得到的参考值，可能来自旧版工具。
-它不是游戏真值；差异排查用 `mise run diagnose` 和 `mise run compare`。
+`<PlayerStat>` records snapshot values exported by the originating tool (possibly an older version)—never ground truth. Diagnose discrepancies with `mise run diagnose` and `mise run compare`.
 
-物品读取支持变体标签、范围数值及换行的游戏词条。`Implicits: N` 是序列化后的行边界，
-其中的附魔和符文行也消耗计数。导入器仍把它们放入 `enchant_texts`，再正确区分后面的外延词条。
-只理解一部分的词条行保留原文并报告，不应用已读懂的片段。
+Item parsing supports variant tags, roll ranges, and wrapped game lines. `Implicits: N` marks the serialized boundary where enchants and runes also consume count; the importer still places them in `enchant_texts` while separating subsequent explicits cleanly. Partially understood lines stay verbatim in diagnostics rather than half-applying.
 
 <a id="planner-v1-and-older-cn-build"></a>
-### Planner v1 .build
+### Planner v1 `.build`
 
-Planner 的装备栏仅保存建议，宝石等级可能使用默认值。旧版国服装备文档已停止支持，导入会直接报错。
-Planner 保留作者、链接、说明、等级区间和提示，供本地保存与再导出；等级区间不参与计算。
-PoB 分享码按所选天赋方案的职业和升华解码并保留分支选择。导出为游戏内 `.build` 时，当前格式只能保存天赋节点，无法保存分支选择。下载区域会列出省略的节点和效果编号。需要保留这些选择时请使用 PoB 分享码。
-导出会跳过 meta 宝石、无游戏映射的条目和无栏位映射的珠宝／肢体，并列出警告。
-显式指定旧树版本的构筑无法导入。格式测试使用合成数据，尚未在游戏内验证导入。
+Planner gear slots hold recommendations only, and gem levels may default to 1. Legacy CN gear `.build` files (with top-level `items`) are retired and rejected explicitly. Planner preserves author, links, notes, level ranges (non-calculating), and hints across save/re-export. PoB codes preserve ascendancy branch picks (`VariantOverride`), whereas in-game `.build` export supports passive nodes only (omitted nodes and effect indices are listed on download—use PoB codes to preserve branch picks). Export skips meta gems, unmapped entries, and unmapped jewels/limbs with warnings; builds specifying older tree versions are rejected. Format tests use synthetic data (**no in-game import verification**).
 
 <a id="rules-for-a-new-or-changed-format"></a>
-## 新增或修改导入格式时
+## Rules for Adding or Changing an Import Format
 
-1. 在导入器中统一平台写法，例如把 `20(最高等级)` 转为 20，不让后续计算识别平台格式。
-2. 优先使用游戏表。无法解析 id 时先补表和来源记录，不猜映射关系。
-3. 无法放入模型的内容写入笔记或 `ImportReport`，不能静默丢失。
-4. 回归测试覆盖数据形状，使用合成数据。`apps/pobr-wasm/tests/wegame.rs` 不包含账号、分享令牌或玩家导出。
-5. 来源没有主技能或授予标记时明确提示，不能把默认选择说成来源提供的信息。
+1. Normalize platform quirks inside the importer (e.g. `20(最高等级)` -> `20`) so downstream calc never branches on source format.
+2. Prefer game tables; if an ID cannot resolve, add table data and provenance instead of guessing mappings.
+3. Surface anything unrepresentable in `ImportReport` or notes—never drop data silently.
+4. Cover shapes with synthetic regression tests (`apps/pobr-wasm/tests/wegame.rs` must never contain accounts, share tokens, or private player exports).
+5. Flag missing main skills or granted-skill provenance clearly rather than attributing default picks to the source.

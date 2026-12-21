@@ -1,5 +1,5 @@
-# 当前版本的构筑样本
+# Current-Version Build Samples
 
-[当前构筑](reference-builds/README.md)供导入、计算、显示、性能和浏览器测试共用。只有这批构筑进入默认测量。新赛季替换整批样本，同时核对树版本、来源、测试断言与快照。个人分享、原始抓取和诊断报告放在本地 `.cache/`。
+[Current reference builds](reference-builds/README.md) are shared across import, calculation, display, performance, and browser tests. Only this corpus enters default regression measurements. On a new league/season, replace the entire set together while verifying passive tree versions, provenance, test assertions, and snapshots. Keep personal shares, raw captures, and diagnostic reports in gitignored `.cache/`.
 
-[输出快照](output-snapshot.json)记录同一批构筑在 PoBR 中的原生计算结果，作用是定位变动。排查差异时另看构筑码内的导出值、对应版本的 PoB2 重算值和游戏数据。流程见[验证说明](../docs/development-workflow.md)。
+[output-snapshot.json](output-snapshot.json) records PoBR's native calculation outputs for this corpus so regressions surface immediately. When investigating differences, cross-check the embedded exported values inside each build code, pinned PoB2 recalculations, and game data; see [Development and CI Workflow](../docs/development-workflow.md).

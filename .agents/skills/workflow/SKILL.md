@@ -1,74 +1,62 @@
 ---
 name: workflow
-description: "Route PoBR work across the pobr/repoe/poe2-zh-cn-stats three-repository framework and to the documents that own PR, review, validation, CI and release rules. Use for preparing/reviewing a PoBR PR, deciding which repository owns a change, bumping data or releasing, or modifying development automation."
+description: Route PoBR work across the pobr, repoe, and poe2-zh-cn-stats three-repository framework and to the documents owning PR, review, validation, CI, and release rules. Use when preparing or reviewing a PoBR PR, deciding which repository owns a fix, planning a cross-repo change, bumping data/art locks, or modifying CI automation.
 ---
 
-# PoBR workflow adapter
+# PoBR Workflow Adapter
 
-This adapter owns one thing: routing work across PoBR's three repositories. Every
-other rule has a single home; read it there instead of copying it into a checklist.
-The optional personal `repo-workflow` skill supports cross-project research and
-process redesign; using this adapter does not require it.
+Routes work across PoBR's three repositories and links to each rule's single
+owner document. Read the owner document directly instead of duplicating rules.
 
 | Need | Owner document |
 | --- | --- |
-| Validation tiers, review, conventions, accuracy loop, parallel-agent and commit rules | The full [maintainer guide](../../../docs/maintainer-guide.md) ([English digest](../../../AGENTS.md)) |
-| Commands, caches, CI routing, merge and release mechanics, external PRs | [development-workflow.md](../../../docs/development-workflow.md) |
-| External contributor expectations and which repository owns a fix | [CONTRIBUTING.md](../../../CONTRIBUTING.md) |
-| Data bumps, releases, deployment checks and rollback | [RELEASING.md](../../../RELEASING.md) |
-| Release execution runbook (fast path & troubleshooting) | [release-pobr skill](../release-pobr/SKILL.md) (policy in [RELEASING.md](../../../RELEASING.md)) |
-| Data design and current gaps | [data-architecture.md](../../../docs/data-architecture.md), [data-status.md](../../../docs/data-status.md) |
+| Concise hard rules, commands, and pitfalls | [AGENTS.md](../../../AGENTS.md) |
+| Architecture, validation tiers, parity, diagnosis loop, and parallel agents | [docs/maintainer-guide.md](../../../docs/maintainer-guide.md) |
+| External contributor expectations & ownership table | [CONTRIBUTING.md](../../../CONTRIBUTING.md) |
+| Local three-repo testing (no publish permissions) & multi-repo PR ordering | [docs/cross-repo-guide.md](../../../docs/cross-repo-guide.md) |
+| Daily commands, caches, CI routing, merge mechanics, and external PRs | [docs/development-workflow.md](../../../docs/development-workflow.md) |
+| Data adoption, art lock updates, releases, deployment, and rollback | [RELEASING.md](../../../RELEASING.md) |
+| Maintainer application release runbook (manual) | [release-pobr skill](../release-pobr/SKILL.md) |
+| Data architecture & current gaps | [docs/data-architecture.md](../../../docs/data-architecture.md), [docs/data-status.md](../../../docs/data-status.md) |
 
-## Repository framework
+## Three-Repository Routing
 
-PoBR is one of three owned repositories; data work crosses repo boundaries:
+Put each fix in the repository that owns it:
 
-- `ackness/pobr` (this repo): engine, data contracts, runtime JSON projection
-  (`tools/pobr-pack/` and `rules/`), the single data lock
-  [`pipeline/data.lock.json`](../../../pipeline/data.lock.json) (plus review
-  lock `pipeline/data.lock.v3.json`) and the pinned import/release pipeline.
-  Game data does not live in Git.
-- `ackness/repoe`: client resource decoding and neutral game facts
-  (`facts/<patch>-<n>`, plus async `china-text/<patch>-<n>` and test fixtures;
-  legacy `game/<patch>-<n>` / `tools/pobr-data-adapter` is frozen for
-  historical v2 only).
-- `ackness/poe2-zh-cn-stats`: locale/term curation, translation sources and
-  language artifacts. Publishes `locale/<patch>-<n>` Releases (the support-display
-  attachments stopped with `locale/0.5.5.5-4`).
+- **`ackness/repoe`** (skill: `.agents/skills/repoe-workflow/`): client
+  acquisition, DAT/PSG/CSD/`.it` decoding, neutral facts (`facts/<patch>-<n>`),
+  WebP visual atlases (`art/<patch>-<n>`), async China text
+  (`china-text/<patch>-<n>`), and standalone `trade2` snapshots.
+- **`ackness/poe2-zh-cn-stats`** (skill: `.agents/skills/locale-workflow/`):
+  `en` / `zh-CN` / `zh-TW` curation, templates, native pairing, and
+  `locale/<patch>-<m>` Releases.
+- **`ackness/pobr` (this repo)**: data contracts (`pobr-data`), evergreen rules
+  (`rules/`), `pobr-pack` compiler, calculation engine, CLI/WASM/SDK, Web UI,
+  `pipeline/data.lock.json` (+ review lock `pipeline/data.lock.v3.json`), and
+  `web/art.lock.json`.
 
-PoBR adopts an owner Release only through a reviewed `pipeline/data.lock.v3.json`
-PR (`mise run patch:sync:pr`), strict `patch:sync` replay, and
-`mise run data:adopt` (historical v2 locks used `mise run data:bump`); never
-through a branch-tracked pull or automatic sync. Remaining PoB2-derived
-compatibility bytes come from the immutable `compat_seed` or PoBR's
-`rules/engine/`, not regenerated from PoB2 vendor Lua.
+**Cross-repo changes:**
+- **External contributors**: test end to end with local `.cache/` ZIPs and open
+  separate, cross-linked PRs in dependency order (`repoe` -> `poe2-zh-cn-stats`
+  -> `pobr`); never point locks at local paths or branches
+  ([docs/cross-repo-guide.md](../../../docs/cross-repo-guide.md)).
+- **Maintainers**: adopt owner Releases only through a reviewed
+  `pipeline/data.lock.v3.json` PR (`mise run patch:sync:pr`), strict
+  `patch:sync` replay, and `mise run data:adopt` (never branch pulls). Update
+  `web/art.lock.json` only from published `art/<patch>-<n>` Releases.
 
-Put each fix in the owning repository: decoding and raw facts → RePoE; term
-templates and translations → poe2-zh-cn-stats; runtime JSON projection
-(`tools/pobr-pack/`, `rules/`), stat meaning, modifier rules, build semantics,
-engine and display wiring → PoBR. A
-cross-repo handoff records producer commit, artifact digests, changed
-semantics and consumer impact.
+## Workspace, CI, and Release Hygiene
 
-Keep one checkout per repository. Parallel agent work uses separate
-worktrees/branches; when a branch merges, remove its worktree and any
-orchestration checkpoint refs instead of accumulating local debris. Refs
-outside `refs/heads|remotes|tags` that the project deliberately keeps
-(`refs/artifacts/*` in the translation repo) are retention pins, not debris.
-
-## CI and release boundaries
-
-[pr.yml](../../../.github/workflows/pr.yml) owns automatic change routing and the
-stable quick/integration aggregate; [ci.yml](../../../.github/workflows/ci.yml) owns
-reusable/manual/nightly full validation; [release.yml](../../../.github/workflows/release.yml)
-owns tag validation, artifact publication and production deployment. Keep these
-roles separate while sharing policy scripts.
-
-Data bumps and releases follow [RELEASING.md](../../../RELEASING.md): a bump PR
-changes the lock (plus `data/CURRENT` and the data-bound test baselines when the
-game package changes) but never the version; a separate version-bump PR plus an
-immutable `v0.x.y` tag ships whatever master holds.
-
-When changing process, update executable policy and tests first, then the owning
-document plus affected entry points/templates. Do not claim GitHub enforcement
-from local files alone. Record local/committed/pushed/enforced state accurately.
+- Keep one checkout per repo; use isolated worktrees/branches for parallel
+  writers and never use `git stash`. Remove clean merged worktrees; preserve
+  intentional retention refs (`refs/artifacts/*` in `poe2-zh-cn-stats`).
+- **One axis per PR**: keep engine/code PRs, data-lock adoption PRs, and
+  version-bump release PRs separate.
+- **Workflow boundaries**: `pr.yml` owns PR routing and `PR gate` /
+  `PR integration / Full gate`; `ci.yml` owns reusable/manual/nightly full CI;
+  `release.yml` owns tag validation, GitHub Release publishing, and Cloudflare
+  Pages deployment. Never dispatch a duplicate CI run when PR CI already runs.
+- When changing process, update executable policy and tests first, then docs
+  and templates, and run `mise run check:workflows` (`python3 -m devtools check-docs`).
+- Report local, committed, pushed, and enforced GitHub state accurately; never
+  claim remote enforcement from local files alone.

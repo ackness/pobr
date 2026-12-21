@@ -62,7 +62,7 @@
 ## 法术压制与偏转说明
 
 - **法术压制 (Spell Suppression)**：PoE1 中给闪避系提供对法术的减伤层。PoE2 因取消攻击/法术防御区分而**移除**——常规构建不再有法术压制[^mmojugg-monster][^poe-forum-noblock]。PoB2 中相关 stat 仅作为遗留代码（如时光珠宝路径）残留，**不应按 PoE1 语义理解**。
-- **偏转 (Deflection)**：早期资料曾误将其与法术压制一并记为移除；在 PoE2 0.5.0+/1.0 中，偏转实际作为由闪避派生的减伤层存在（基础挡下 40% 命中伤害，见 [calc-outputs.md](../../calc-outputs.md#等级暴击命中与恢复) 与 [active-defences.md](active-defences.md)）。
+- **偏转 (Deflection)**：早期资料曾误将其与法术压制一并记为移除；在 PoE2 0.5.0+/1.0 中，偏转实际作为由闪避派生的减伤层存在（基础挡下 40% 命中伤害，见 [calc-outputs.md](../../calc-outputs.md#levels-crit-hits-and-recovery) 与 [active-defences.md](active-defences.md)）。
 
 > 替代关系：在 PoE2 中，对法术形态的投射物/打击伤害，由**闪避**与**格挡**统一承接；对大型 AoE / Boss 技能则主要靠**走位规避**。
 

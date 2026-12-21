@@ -1,75 +1,53 @@
-# pob2-oracle — PoB2 headless 计算 oracle
+# pob2-oracle — Headless PoB2 Calculation Oracle
 
-把 vendored 的 **PathOfBuilding-PoE2**（Lua）引导成 headless，加载一个 build 并 dump
-PoB2 的完整计算分解（中间值 + 最终值）为 JSON。用于钉死 PoBR vs PoB2 的逐分量偏差，
-并作为持续的 golden 中间值参照。
+Bootstraps the vendored **PathOfBuilding-PoE2** (Lua) in headless mode, loads a build, and dumps PoB2's full calculation breakdown (intermediates + final outputs) as JSON. Used to pin down component-by-component discrepancies between PoBR and PoB2 and to serve as a continuous intermediate reference.
 
-**不修改任何 vendor 源**——只是一个独立 wrapper 脚本，靠 `LUA_PATH` 注入纯 Lua 运行时库。
+**Never modifies any vendored source**—it is a standalone wrapper that injects pure-Lua runtime libraries via `LUA_PATH`.
 
-## 依赖 / 阻塞解决
+## Dependencies and Why `LUA_PATH` Is Needed
 
-`luajit -e "dofile('HeadlessWrapper.lua')"` 从 `src/` 直接跑会因 `require 'xml'` 失败。
-**原因不是缺原生模块**——PoB2 仓库自带纯 Lua 版的 `xml` / `base64` / `sha1` / `dkjson` /
-`lua-utf8`（在 `vendor/PathOfBuilding-PoE2/runtime/lua/`），只是不在默认 `package.path` 上。
-PoB 自己的 `.busted` 配置就是靠 `lpath = "../runtime/lua/?.lua"` 解决的。
+Running `luajit -e "dofile('HeadlessWrapper.lua')"` directly from `src/` fails on `require 'xml'`. This is **not** a missing native module: the PoB2 repo ships pure-Lua `xml`, `base64`, `sha1`, `dkjson`, and `lua-utf8` under `vendor/PathOfBuilding-PoE2/runtime/lua/`, which is simply outside the default `package.path` (PoB's own `.busted` config sets `lpath = "../runtime/lua/?.lua"`).
 
-**解法**：把 `runtime/lua/` 加进 `LUA_PATH` 即可，无需 luarocks。`shim/` 只放一个纯 Lua 的
-`lua-utf8`，排在 vendor 运行时之前，替代本平台缺失的原生模块。
-`run-parsemod.sh`（词条审计的 PoB2 对照）用同一条 `LUA_PATH`；少了
-`shim/` 时 PoB2 的主模块加载失败，报错是 `modLib.parseMod missing after bootstrap`。
-`HeadlessWrapper.lua` 已经把 `lcurl.safe` stub 成 no-op，所以不需要 lcurl。
+**Solution**: prepend `runtime/lua/` to `LUA_PATH`—no luarocks needed. `shim/` contains a pure-Lua `lua-utf8` ordered ahead of the vendor runtime to replace the platform-specific native module. `run-parsemod.sh` (used for modifier-audit comparison against PoB2) uses the same `LUA_PATH`; omitting `shim/` fails PoB2 bootstrap with `modLib.parseMod missing after bootstrap`. `HeadlessWrapper.lua` already stubs `lcurl.safe` as a no-op, so `lcurl` is not required.
 
-在仓库根运行 `mise run setup:oracle`，自动准备固定 vendor 与支持 `+=` 的 LuaJIT。
-PoB2 仓库、完整 commit 与输出协议由 [reference-sources.json](../../devs/reference-sources.json)
-独立固定，不由活动游戏快照的 parser 元数据选择。`vendor/.pob2-version.txt` 仅为本地安装记录。
-项目 runtime 的 commit 由 `devs/scripts/pob2-luajit.sh` 维护，mise 将 `.cache/runtime/bin`
-加入 PATH 并由该脚本解析兼容运行时（也可用 `POBR_LUAJIT` / `LUAJIT` 显式覆盖）；不要求手工安装系统 LuaJIT。
-`mise run status` 只检查，不安装。独立调用下面的 runner 时也经 `mise exec --` 执行，
-以便使用同一份环境和纯 Lua 依赖。
+From the repository root, run `mise run setup:oracle` to prepare both the pinned vendor checkout and the `+=`-capable LuaJIT automatically. The PoB2 repo, full commit SHA, and output protocol are pinned independently in [reference-sources.json](../../devs/reference-sources.json), never derived from the active game snapshot's parser metadata (`vendor/.pob2-version.txt` is only a local install record). The LuaJIT source pin lives in `devs/scripts/pob2-luajit.sh`; mise prepends `.cache/runtime/bin` to `PATH` and resolves the compatible runtime automatically (`POBR_LUAJIT` / `LUAJIT` remain available as explicit overrides), so no system LuaJIT install is required. `mise run status` checks status read-only without installing. Invoke the runners below through `mise exec --` so they inherit the exact same environment and Lua paths.
 
-独立 worktree 可设 `POBR_VENDOR_ROOT=/path/to/main/repo/vendor` 读取已有 vendor。
+In a separate worktree, set `POBR_VENDOR_ROOT=/path/to/main/repo/vendor` to reuse an existing vendor checkout.
 
-## 用法
+## Usage
 
 ```bash
-# 从仓库根目录运行：
+# Run from the repository root:
 mise exec -- bash tools/pob2-oracle/run.sh <decoded.xml> [out.json]
 
-# 解码当前赛季冰霜新星样本
+# Example: decode a current-season Ice Nova sample
 mkdir -p .cache
 mise exec -- cargo run -q -p pobr-cli -- decode-code "$(cat examples/reference-builds/current/builds/user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc/code.txt)" > .cache/current-build.xml
 mise exec -- bash tools/pob2-oracle/run.sh .cache/current-build.xml .cache/current-oracle.json
 ```
 
-省略输出文件时，写入标准输出。
+If `[out.json]` is omitted, JSON is written to stdout.
 
-## 输出字段（JSON）
+## Output Fields (JSON)
 
-- `mainOutput` — `build.calcsTab.mainEnv.player.output` 的全部 scalar（最终值，PoB2 面板口径）。
-  含 `AverageDamage` / `TotalDPS` / `CritChance` / `Speed` / 各 `<Type>StoredCombinedAvg`
-  （分类型平均击中）/ 抗性 / 防御等。
-- `calcsOutput` — `calcsEnv.player.output` scalar（带 breakdown 的那份）。
-- `minionOutput` — 主环境存在召唤生物时 `mainEnv.minion.output` 的全部 scalar。
-- `fullDPSSkills` / `calcsFullDPSSkills` — `mainOutput.SkillDPS` 与 `calcsOutput.SkillDPS`（Full DPS 逐技能明细）。
-- `intermediates` — main skill 的 `skillModList` 聚合查询：分类型 increased / more /
-  conversion（`Convert_<From>To<To>`）/ gain-as-extra（`DamageGainAs_<To>` 等）/ 暴击。
-- `components` — `mainOutput[<Type>Min/Max/HitAverage]`（按技能部件可能为空，看 StoredCombinedAvg）。
-- `summedBase` / `conversionTable` / `damageAgg` — 转换链中间值（部分仅 CALCS env 可见）。
-- `mainHandOutput` / `offHandOutput` / `calcsMainHandOutput` / `calcsOffHandOutput` — 分手输出。
-- `damageModList` / `critModList` / `defenceModList` / `auraEffectList` / `enemyMitigation` /
-  `spiritReservations` / `spiritReservedBreakdown` — 逐来源的词条与预留明细，定位偏差用。
-- `skillInfo` — 主技能 active gem 名 / **有效等级** / quality / supports（核对 +N gem level）。
+- `mainOutput`: All scalars from `build.calcsTab.mainEnv.player.output` (final PoB2 panel values: `AverageDamage`, `TotalDPS`, `CritChance`, `Speed`, `<Type>StoredCombinedAvg`, resistances, defences, etc.).
+- `calcsOutput`: All scalars from `calcsEnv.player.output` (breakdown environment).
+- `minionOutput`: All scalars from `mainEnv.minion.output` when a minion is active in `mainEnv`.
+- `fullDPSSkills` / `calcsFullDPSSkills`: `mainOutput.SkillDPS` and `calcsOutput.SkillDPS` (per-skill Full DPS details).
+- `intermediates`: Aggregated queries on the main skill's `skillModList`—per-type increased/more, conversions (`Convert_<From>To<To>`), gain-as-extra (`DamageGainAs_<To>`, etc.), and crit.
+- `components`: `mainOutput[<Type>Min/Max/HitAverage]` (may be empty for some skill parts; check `StoredCombinedAvg`).
+- `summedBase` / `conversionTable` / `damageAgg`: Conversion-chain intermediates (some visible only in `CALCS` env).
+- `mainHandOutput` / `offHandOutput` / `calcsMainHandOutput` / `calcsOffHandOutput`: Per-hand outputs.
+- `damageModList` / `critModList` / `defenceModList` / `auraEffectList` / `enemyMitigation` / `spiritReservations` / `spiritReservedBreakdown`: Per-source modifier and reservation lists for pinpointing discrepancies.
+- `skillInfo`: Main active gem name, **effective level**, quality, and supports (useful for checking `+N` gem levels).
 
-## 校验
+## Verification
 
-将输出与同一数据版本、同一 vendor pin 下的构筑参考值比较，核对主技能和计算口径。
-L2 原生输出快照随 `mise run snapshot:record` 重录，实时对照用 `mise run triage` / `mise run compare`，不在本说明中重复固定数值。
-PoB2 是回归参照，游戏数据和词条文本决定预期机制。
+Compare outputs against build reference values under the same data version and vendor pin, verifying the active main skill and calculation conventions. L2 native output snapshots are updated via `mise run snapshot:record`, and live comparisons run via `mise run triage` / `mise run compare`; do not hardcode pinned numbers in this README. PoB2 is a regression reference—game data and modifier wording define intended mechanics.
 
-## 词条解析对照
+## Modifier Parsing Comparison
 
-`run-parsemod.sh` 把词条文本交给 vendor 的 `parseMod`，逐行输出 JSONL，用于核对
-PoBR 解析结果：
+`run-parsemod.sh` feeds modifier lines into PoB2's vendored `parseMod` and writes JSONL per line to cross-check PoBR parsing:
 
 ```bash
 echo "20% increased Fire Damage" | mise exec -- bash tools/pob2-oracle/run-parsemod.sh

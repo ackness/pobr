@@ -1,94 +1,41 @@
-# Web 功能与存档契约
+# Web Feature and Storage Contracts
 
-本文记录页面应有的行为。修改相关功能时，先读对应小节，再同步文档。
-“BD”指一份角色构筑；“阶段”是这个 BD 的完整本地快照；“来源 loadout”是 PoB 文件内
-关联的天赋、装备、技能和配置方案。三者不能混用。
-stat 是游戏属性标识，stat set 是技能效果的一组数值，ModDb 是计算词条数据库。数值定义见[计算输出](calc-outputs.md)，
-导入差异见[导入格式](import-formats.md)，数据和计算编排见[构筑模型](build-model.md)。
+This document defines expected Web UI and browser-storage behavior. Read the relevant section before changing any feature and update it alongside code changes.
+Keep three terms distinct: a **Build** is one character project, a **Stage** is a complete local snapshot of that build, and a **Source Loadout** is a linked tree/items/skills/config bundle inside a PoB file.
+A `stat` is a game stat identifier, a `stat set` is one parameter block of a skill effect, and `ModDb` is the modifier database. See [Calculation Outputs](calc-outputs.md) for numeric definitions, [Import Formats](import-formats.md) for format matrices, and [Build Model](build-model.md) for orchestration and runtime internals.
 
-候选运行时可使用[三块 JSON 发行包](../pipeline/runtime/runtime-bundle.md#三块-json-发行包)：
-核心、规则／共享兼容与选定语言共用一份 release manifest。Web 校验 release、块和文件摘要后，
-将原有相对路径及精确 UTF-8 文本送入既有 WASM staging，CLI materialize 得到相同字节。
-`trade_catalog.gems`、原始文本与 null 翻译阻断保持可用。
-块使用 immutable 内容路径；缺 SHA-256 支持或混合版本／区服／语言时拒绝初始化。
-旧版逐文件清单保持兼容，默认站点仍选择已采用的数据；显式候选同步不代表正式采用。
+Candidate runtimes can use the [three-block JSON release bundle](../pipeline/runtime/runtime-bundle.md#three-block-json-release-bundle): core, rules/shared compat, and the selected locale share one release manifest. After verifying release, block, and file digests, the Web app feeds the exact UTF-8 payloads and relative paths into standard WASM staging (matching CLI `materialize` byte-for-byte), keeping `trade_catalog.gems`, raw text, and null-translation blocking intact. Blocks use immutable content-addressed paths; initialization fails if SHA-256 is unavailable or versions/realms/locales mix. Legacy per-file manifests stay compatible, and explicit candidate sync never constitutes formal adoption.
 
-## 药剂与咒符选择
+## Flask and Charm Selection
 
-`flasks` 保存全部已装备药剂／咒符的原文及 `active` 选择（`Flask 1/2`、`Charm 1..6`），
-解码始终输出明确布尔值。计算、变体和导出请求省略此字段时保留来源的两类槽位；
-显式 `[]` 清空全部，非空列表完整替换后按选择分组。槽位不得重复，非布尔选择被拒绝；
-旧请求或存档省略 `active` 时按 `true` 处理。装备、肢体与珠宝不使用此字段。
+`flasks` stores raw text and explicit boolean `active` flags for every equipped flask/charm (`Flask 1/2`, `Charm 1..6`). Omitting `flasks` in calc/variant/export requests preserves source slots; explicit `[]` clears all; non-empty lists replace completely and partition by `active`. Duplicate slots and non-boolean `active` values are rejected; legacy requests/saves omitting `active` default to `true`. Equipment, limbs, and jewels never use `flasks`.
 
-物化、编辑、物品库／交易替换、撤销、保存重开与 XML 导出都保留选择，新装入的槽位默认选用。
-编辑器只提供当前数据版本支持的空槽（`CharmSlotCap`），但保留并可编辑已导入的高编号槽。超出版本范围的咒符不参与计算；版本内仍按原有选用顺序及角色的 `CharmLimit` 决定生效数量。游戏 Planner 尚未验证第 4–6 格的坐标，导出会提示省略；PoB 构筑码可完整往返。
-选用不保证效果实际生效；Reverie 可让未选用的非传奇生命药剂持续生效，其他限制仍由引擎判断。
-清空槽位不会从旧构筑码回填；无法区分有意移除与旧版本丢失的存档也不自动复原物品。
-前端与 WASM 混用契约版本时在初始化阶段拒绝，当前握手版本见下方存档契约。
+Materialization, edits, item-library/trade swaps, undo, reload, and XML export preserve `active` (newly equipped slots default active). The editor offers empty slots only up to active `CharmSlotCap` while preserving and letting users edit imported higher-numbered slots (out-of-cap charms do not calculate; in-cap charms obey selection order and `CharmLimit`). Planner `.build` omits unverified charm slots 4–6 with warnings; PoB codes round-trip all. Being checked never guarantees effect activation (and Reverie can admit unchecked non-unique Life Flasks). Clearing a slot never backfills from the original code; mismatched frontend/WASM handshake versions fail at init.
 
 <a id="upgrade-guidance"></a>
-## 提升规划
+## Upgrade Planners
 
-### 市集评分与搜索
+### Market Scoring and Search
 
-`TradePanel.tsx` 在本地分析 BD，显示词条贡献并生成官方市集链接。
-玩家可分析全部已装备位置和已分配珠宝孔，也可指定位置、目标和预算。
-程序识别当前基底作为参考，可手动覆盖类别；搜索范围是该类别的全部基底。
-页面不要求导入商品 JSON，也不自动抓取商品。
+`TradePanel.tsx` analyzes builds locally, shows per-affix contributions, and builds official trade links across all equipped slots and allocated jewel sockets (or a single slot/goal/budget). It detects the current base as reference (with manual class override; search covers the whole class) without requiring listing JSON or scraping listings.
 
-`tradeOptimizer.ts` 按 PoB2 的首个匹配生成权重筛选可用词缀，分别在空白参考物品与当前装备上试算，
-再取平均。对当前外延词条用“移除后重算”的差值，避免重复添加已达上限的命中或抗性后低估它。
-普通试算对每组同类效果选择参考等级下最高可用档位，不逐档穷举。词条行显示该参考的档位与来源，
-可展开完整同类池的各档范围与需求等级；高于参考等级的档位仍参与排阶，不能把当前最高可用档冒称 T1。
-特殊来源中的自然词缀沿用自然池排阶，其余按明确来源关联的完整非自然池排阶；缺少完整身份或池时显示档位未知。
-档位说明不改变每点属性的权重，也不向市集查询添加 T1 限制。
-当前物品的分数使用最终查询相同的 stat id、最多 32 项筛选和三位小数系数。
-**Sum 是市集加权分，不是整件物品的 DPS。**
+`tradeOptimizer.ts` filters spawnable affixes by PoB2's first-matching spawn weight, averaging probes on a blank reference item and the current equipped item (removing existing explicits first so capped accuracy/resists are not undervalued). Normal probes pick the highest tier available at reference item level without enumerating every tier; rows display that tier and source and expand the full tier table (tiers above reference ilvl still participate in ranking so a lower tier is never mislabeled T1). Natural affixes in special sources rank against the natural pool; non-natural affixes rank against their explicit source pool (unknown when pool/identity is incomplete). Tier labels never change per-point weights or add T1 filters. Current-item minimum score uses the **exact emitted query weights** (after 3-decimal rounding and the 32-filter cap): **Sum is a trade query score, not total item DPS.**
 
-当前物品只识别一部分时，仍以已识别部分的分数设置最低分：
-`max(0, ceil((score - 1e-9) * 1000) / 1000)`，并显示 `partial-current-score` 提示。
-空栏位没有当前分数，最低分为 0。“扩大搜索”可移除最低分。
-词条贡献是参考估计，不能把各行百分比相加当作购买收益。
-全部位置的组合搜索会检查基底、词缀组及前后缀数量，并按完整参考物品的换装收益排名。
-基底与词缀需求等级不超过角色等级。
+When only part of the current item matches, PoBR still sets the minimum score from recognized lines (`max(0, ceil((score - 1e-9) * 1000) / 1000)`) with a `partial-current-score` notice (empty slots = 0; "Broaden search" clears minimum score). All-slot combination search validates bases, affix groups, prefix/suffix caps, and character-level requirements, ranking complete reference swaps.
 
-平衡目标默认取 DPS 与有效生命（EHP）的几何平均。可设 EHP 下限（默认启用），
-也可先按元素抗性缺口排序，再比较目标值。预算只过滤实际市集链接；参考组合没有价格，不能称为预算最优。
-投射物数量、范围等已测得的功能收益会另列；识别到的减益文本可以作为依赖配置、尚未量化的候选。
-玩家可在搜索中要求这些 stat，但不能虚构 DPS 权重，也不能把每颗投射物都当作同一目标的命中。
+Balanced goals default to the geometric mean of DPS and EHP, with an optional EHP floor (on by default) and optional resist-gap-first sorting. Budgets filter live trade URLs only (reference combos have no prices). Utility gains (projectiles, AoE) list separately; recognized unquantified debuffs can be added as required filters without fabricating DPS weights. `trade.ts` excludes uniques by default (opt-in; gems exempt), uses instant-buy (`status: any`) on China realm and online stock internationally, keeps gem class names aligned with market realm independent of UI locale, guards localStorage access with safe fallbacks, and preserves per-realm league selection in memory.
 
-`trade.ts` 生成类别、价格与需求等级筛选。默认排除传奇，可手动包含；宝石不受此限制。
-国服使用立即购买库存（`status: any`），国际服使用在线库存。
-官方页面可能仍按价格排序，玩家可点击商品的 Sum 改为按权重排序。
-宝石类型名跟随市场区服，与界面语言独立。
-市集偏好通过受保护的读写访问本地存储；读取失败用默认值，写入失败仍保留内存中的选择。
-赛季选择按区服在内存中保留，迟到的赛季列表不覆盖玩家选择。
+Build, skill, goal, or class edits cancel in-flight analyses and invalidate scores; realm/league/budget edits only refresh URLs. All-slot caching reuses passing results only while inputs match (partial progress survives cancel until navigation or input change; explicit refresh recomputes).
 
-修改 BD、查看技能、目标或类别会取消分析并使分数失效。区服、赛季、预算只更新链接。
-全部位置分析只缓存计算输入未变的成功结果；取消后保留已完成位置，离页或输入变化后失效，
-明确刷新会重算。未支持的当前词条始终可见。非线性交互和引擎限制使加权排序不能证明全市场最优。
+### Catalog and Special Sources
 
-### 目录与特殊来源
+`trade_catalog.json` (currently from pinned `compat_seed`) supplies class/base weights, affix groups, raw ranges, gem families, and per-level requirements. Manual affix simulation uses full tier pools, checking level and prefix/suffix capacity while leaving unsplit merged stats unresolved rather than guessing slots. Special sources pull from `search_mods`, PoB2 overlays, and GGG `trade_crafting_sources.json` (alloy, perfect/corrupted essences). Probes changing unsupported diagnostics are rejected; see [Special Affixes in Weighted Trade Search](trade-special-affixes.md).
 
-`trade_catalog.json` 提供类别／基底生成权重、词缀组、原始范围、宝石族与逐级需求，目前来自固定 `compat_seed`（从钉定 PoB2 转换的兼容数据）。
-手动词缀模拟用完整阶级池，检查等级与前后缀容量；无法拆解的合并 stat 保留未解析状态，不能猜空位。
-中值只是数值估计，不是打造概率。
+### Full Items, Runes, and Trade Userscript
 
-特殊来源用 `search_mods`、PoB2 覆盖及 GGG `trade_crafting_sources.json` 的合金／完美与腐化精髓配方。
-复合 hash 保留导出行、数值位置与官方用词；打造、亵渎、破裂共用 explicit id，腐化用 enchant id。
-试算若改变未支持效果诊断，则拒绝该项。特殊来源能搜索，不代表它们可以按普通打造规则组合。
-再生成和评分限制见[特殊词缀](trade-special-affixes.md)。
+Gear, flasks, charms, limbs, tree jewels, jewel candidates, and full-item comparison share the line-by-line `ItemAffixEditor` (rarity localized; affixes accept mixed zh-CN/zh-TW/English; full paste via raw text; edits rewrite line ranges while preserving comments, blank lines, and line endings; calculation and PoB export emit canonical English while unrecognized lines stay verbatim for diagnostics). Affix selectors, item libraries, and the modifier ledger support space-separated multi-token search (AND matching; ledger filters before pagination).
 
-投射物技能沿用 PoB2 的基础数量 1。所选 stat set 的 `skill_can_fire_arrows` 决定 Arrow 关键字是否匹配，
-箭矢词条不能作用于法术或非箭矢的次级投射物。超越几率保留小数期望次数；抽取白名单保留锁定数量的 stat。
-
-### 完整物品、符文与复制脚本
-
-装备、药剂、咒符、超越肢体、树珠宝、珠宝规划候选和整件试穿／市集比较共用逐行编辑器。稀有度按当前语言显示，属性和词缀可用简中、繁中或英文混排填写，整件粘贴使用「原始文本」。逐行编辑按原文行范围回写，保留其余行的注解、空行和换行符。计算和 PoB 构筑码导出使用规范英文，无法识别的词缀保留原文供诊断。词缀选择器、物品库和词条台账支持空格分词，每个搜索词都须命中同一条记录，台账在分页前筛选。
-
-同一把弓的两种视图：[按词缀逐行编辑](assets/affix-editor-fields.webp) · [查看修改后的混排原文](assets/affix-editor-source.webp)。
-
-接入新的可编辑物品时，调用方持有草稿并提供一个可访问名称。以下示例中的 `draft` 是完整的 PoB 物品文本：
+Two views of the same bow: [line-by-line affix editor](assets/affix-editor-fields.webp) · [mixed-language raw source](assets/affix-editor-source.webp).
 
 ```tsx
 import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
@@ -96,786 +43,211 @@ import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
 <ItemAffixEditor value={draft} lang={lang} label={itemLabel} onChange={setDraft} />
 ```
 
-`onChange` 返回完整原文。保存、装备和重新试算由调用方触发。需要在整件粘贴后启动试算时可传 `onItemPaste`；一次粘贴先更新草稿，再通知调用方一次。普通逐行编辑仅更新草稿。已有格式的新物品直接使用这个入口。遇到新注解或新词缀分类时，扩展 Rust 的物品分类和来源行范围，再在 `itemTextEdit.ts` 中补对应的编辑规则与回归。需要按词缀池校验档位、等级和互斥组的页面可使用同目录的 `CraftingAffixEditor`；两种操作通过 `writeItemSource` 写回同一份原文。
+`onChange` emits full raw text; callers handle save/equip/recalc (optional `onItemPaste` fires once after a full-item paste). Pages requiring pool/tier/exclusion validation use sibling `CraftingAffixEditor` (both write back via `writeItemSource`).
 
-物品输入接受 PoB XML 文本和剪贴板分段。结构分隔符、功能物品基底名不是未支持词条；
-咒符授予 Guard 等实际未建模效果仍显示诊断，不计入生存，不能当作元数据隐藏。
-WeGame 魔法药剂／咒符只用一条标准基底行，修饰名、恢复／充能描述和额外需求保留为元数据。
-`ItemDraft` 编辑往返保留它们，也不消耗隐式词条计数。旧占位导入需重新导入。
-`Rune: None`／`Soul Core: None` 不算已填插槽；市场 `pseudoMods` 是搜索元数据，不是物品词条。
+Item parsing accepts PoB XML and clipboard sections: separators and utility base names are never unsupported mods, whereas unmodelled effects like charm Guard stay diagnosed. WeGame magic flasks/charms keep one standard base line while preserving metadata across `ItemDraft` round-trips without consuming `Implicits:` counts. `Rune: None` / `Soul Core: None` are empty sockets; market `pseudoMods` are metadata, not item affixes.
 
-粘贴完整物品后，程序识别基底和需求等级，一次比较所有兼容的已装备位置及已分配珠宝孔，
-显示 DPS、EHP 与抗性变化。属性与特殊装备需求仍须玩家确认，比较结果不证明装备完全合法。
-玩家明确应用后才换装。
-默认保留商品增幅物；空候选可继承各替换位置有效的增幅物，并提供原始／自定义开关。
-容量和限制来自 `itemAugmentInfo`、`reforgeRunes` 使用的钉定覆盖数据，与装备编辑器共用。
-继承还检查角色等级、基底与增幅物类型。共享限制以 `limit_id`（缺失时用名称）分组，
-统计其他活动装备，排除正在替换的位置和非活动武器组。未知的已占用增幅物保守预留受限组并说明原因。
-腐化／镜像物品不能新增插槽；特殊或未识别的增幅机制保持只读并保留原文。
-预览说明假设的插法和排除项，只应用评估过的原文；商品价格不包含假设新增的插槽和增幅物。
-改构筑、武器组或候选文本使结果失效；编辑增幅物后须等重算完成才能应用。
-应用回执只在评估内容实际装入目标位置后显示，列出物品名和目标栏位。它跨过重算与同阶段切页，重新试算、改候选、后续构筑编辑或切阶段会清除它。
-从某个栏位发起市集搜索或整件试算后，试算区保留返回该栏位的入口。试算仍可比较其他兼容栏位。
+Pasting a complete item detects base and level requirement and compares every compatible equipped slot and allocated jewel socket at once (DPS, EHP, resists), requiring explicit apply. Listing augments stay intact by default; empty candidates can inherit valid slot augments (checked via `itemAugmentInfo` / `reforgeRunes` against character level, base, augment kind, and shared `limit_id` across active gear excluding the replaced slot and inactive sets; corrupted/mirrored items cannot add sockets; unknown augments conservatively reserve their group). Apply receipts appear only after the evaluated text actually equips, persist across recalcs and same-stage tab switches, clear on subsequent edits/stage changes, and preserve a return link to the originating slot.
 
-`web/public/userscripts/pobr-market-copy.user.js` 在官方 PoE2 市集的每件商品旁提供主动复制操作。
-每次点击只通过当前市集同源 `/api/trade2/fetch` 读取该商品，不后台轮询、自动重试或联系卖家。
-复制内容保留完整物品文本、需求、插槽占用及符文／附魔／打造来源，
-不带卖家、账号、密语、价格或凭据。未知词条组仍报告未建模。
-请求失败不覆盖剪贴板；剪贴板权限失败仅在商品仍匹配时展示选中文本的手动复制框。
-粘贴卡片链接[脚本与安装指南](../web/public/userscripts/index.html)；
-测试将脚本输出送入真实 WASM 换装比较。
+`web/public/userscripts/pobr-market-copy.user.js` adds an on-demand copy button next to each official trade listing, fetching only that listing via same-origin `/api/trade2/fetch` (no polling, auto-retry, seller contact, account/whisper/price/credentials). Failure never clobbers the clipboard; clipboard permission errors show a manual copy box only if the item still matches. Linked from [userscript guide](../web/public/userscripts/index.html) and tested into real WASM comparison.
 
-装备／珠宝解析检查把被拒绝的文本保留在会话诊断中；不能只把可读的半件物品注入计算。
-词条能解析也不证明已有计算读取方。物理生命／魔力偷取按武器攻击范围和转换后的物理命中读取；
-面板仍近似为最强单实例，不模拟持续恢复过程。
+### Support Compatibility and Missing Mechanics
 
-### 辅助兼容与缺失机制
+Calculation and WASM `supportGroupsCompatibleJson` share Rust `judge_group_supports` (callers pass `from_gem`; item-granted skills reject `supportGemsOnly`; Rust owns type additions/exclusions while TS handles search, budgets, family conflicts, and Lineage limits). Responses preserve request order; decode/edit/calc/export preserve `stat_set_index`, `stat_set_indexes`, and `tree_version`. Equipment socketed jewels persist via `equipment_jewels` separately from tree jewels (backfilled from code on legacy saves; explicit `[]` deletes).
 
-计算和 WASM 批量接口 `supportGroupsCompatibleJson` 共用 Rust 的 `judge_group_supports`。
-调用者传入组来源对应的 `from_gem`；物品授予技能须拒绝 `supportGemsOnly`。
-类型增加与最终排除只由 Rust 实现。TS 负责搜索、宽松初筛、预算、词族冲突与血脉份数限制。
-批量响应保持请求顺序；解码、编辑、计算和导出保留 `stat_set_index`、`stat_set_indexes`、`tree_version`。
-版本 6 开始要求该兼容接口；当前握手版本见下方存档契约。
-装备插槽珠宝通过 `equipment_jewels` 保留原 PoB 槽名及物品文本，与树珠宝分别覆盖。
-导入、编辑态计算和导出均保留此集合；旧存档缺失该字段时从原码补齐，显式空集合表示删除。
+Supported prohibitions vs. unmodelled mechanics stay explicitly distinguished:
 
-已支持的禁止效果与未建模效果要分开说明：
+| Effect | Behavior and Boundary |
+| --- | --- |
+| `global_cannot_crit` -> `NeverCrit` | Shared crit resolver zeroes crit chance/bonus and sets avg crit factor to `1` ahead of Lucky/Inevitable Crit while keeping provenance (Controlled Destruction, Elemental Storm stat sets; group-scoped). |
+| `cannot_inflict_elemental_ailments` | `CannotIgnite`/`CannotShock`/`CannotChill`/`CannotFreeze`/`CannotElectrocute` (plus `never_*` and `cannot_inflict_status_ailments`) block skill ailments before scaling while keeping external enemy ailment configs intact. |
+| Elemental Armament III | `support_elemental_armament_attack_damage_+%_final_per_elemental_ailment_on_target` multiplies configured distinct enemy elemental ailments (Ignited, Chilled, Frozen, Shocked, Electrocuted—each once; stacks/Burning/Immobilised excluded; Frozen does not imply Chilled; 0 outside effective mode; explicit false beats imported true). |
+| `lose_%_of_life_es_and_mana_when_skill_is_used` | Reported as unmodelled per-use max Life/Mana/ES loss with full support/stat/skill provenance (not ordinary cost or negative regen; e.g. Atziri's Impatience cooldown recovery is modeled while its 25% loss stays unmodelled). |
+| `sacrifice_%_life_on_skill_use` | Reported separately as unmodelled per-use Life sacrifice (matched by raw stat, never by support name). |
 
-| 效果 | 当前行为与边界 |
-|---|---|
-| `global_cannot_crit` → `NeverCrit` | 共用暴击解析器在幸运／必然暴击前，把有效及减伤前的暴击几率、倍率置 0，平均暴击因子置 1；追踪保留禁用来源。当前用于 Controlled Destruction 和四个 Elemental Storm stat set，辅助只影响本组。 |
-| `cannot_inflict_elemental_ailments` | Elemental Focus、Elemental Armament III 等的 `CannotIgnite`／`CannotShock`／`CannotChill`／`CannotFreeze`／`CannotElectrocute` 在加成前禁止技能的异常。也读取 `never_ignite`、`never_shock`、`never_chill`、`never_freeze`、`never_freeze_or_chill`、`active_skill_never_freeze_shock_ignite`、`cannot_inflict_status_ailments`。外部配置的敌人异常保留；零几率不触发最大层数兜底。这不涵盖所有按伤害类型的禁止或条件收益。 |
-| Elemental Armament III | `support_elemental_armament_attack_damage_+%_final_per_elemental_ailment_on_target` 形成一项 MORE 攻击伤害，数值为载荷百分比乘已配置的敌人元素异常种类数。Ignited、Chilled、Frozen、Shocked、Electrocuted 各算一次；层数、Burning、Immobilised 不额外计数，Frozen 不隐含 Chilled。非 effective 模式为 0，显式 false 覆盖导入 true。仅在抽取目录无映射时使用本地映射，保留来源／组归因；不模拟自动施加、覆盖率，也没有专项 Lua parity 结论。 |
-| `lose_%_of_life_es_and_mana_when_skill_is_used` | 报告每次使用时损失最大生命、魔力、能量护盾尚未建模，保留辅助／数值组／stat／值／主技能身份。不是普通消耗，也不转为负恢复。Atziri's Impatience 的冷却恢复已建模，25% 使用时损失仍未建模。 |
-| `sacrifice_%_life_on_skill_use` | 同样报告使用时献祭生命未建模；原文未说明最大或当前生命，不能与上一行或普通消耗合并。按原始 stat 判断，不按某颗辅助的名字封禁。 |
+When a meta gem's energy source is unmodelled, default calc keeps `AverageHit` with 0 `ActionRate` / `TotalDPS`, emitting optional `unmodelled_meta_trigger: { meta_gem_id, host_skill_id }` on calc and skill-metrics rows (compatible without bumping schema version) so results/overview explain the reason using localized gem names and list it under Needs Attention.
 
-元宝石的能量来源尚未建模时，默认口径仍保留平均击中伤害，动作频率与击中 DPS 为 0。
-WASM 的计算响应与逐技能指标行按需提供
-`unmodelled_meta_trigger: { meta_gem_id, host_skill_id }`，普通技能与已建模触发省略该字段；
-既有 `unsupported_modifiers` 原文保留。此可选字段兼容旧响应，不改变 JSON 握手版本。
-结果栏、总览的主技能 DPS 与逐技能伤害行在数值旁说明原因，总览同时列入“需要关注”。
-提示沿用宝石名称查询与三种界面语言，不从诊断字符串推断宝石名，也不把未建模触发标为不造成伤害的技能。
+### Gem, Passive, and Jewel Planning
 
-资源损失提示只针对映射器仍未知、兼容且实际计算的非零载荷。零值、非有限值、不兼容或其他组不产生提示。
-已有映射仍按原有条件／映射诊断处理，不能把所有未知控制 stat 都判为缺失机制。
-已装备限制作为基准显示；新引入限制会被规划器排除。普通计算也会报告已确认跳过的条件／缩放数值效果，
-标明辅助、stat set、stat／值、主技能／形态，触发来源另保留自己的身份。
-例如 Fork 的分叉后惩罚未建模时不能套到所有初始命中。这些提示不是完整的机制覆盖审计。
+Gem catalog `is_unique_only` (like `is_lineage`) is always serialized, marking `Unique`-prefixed primary effect IDs to hide from standard gem pickers while staying available for import/display.
 
-### 宝石、天赋与珠宝规划
+Gem planning preserves group, effect, and level/quality upgrades (ordinary supports are config edits with no buy links; active and Lineage gems get trade queries; Lineage comes from PoB tags, never ID substrings; conservative default 1 copy per Lineage build-wide; item-granted skills cannot be bought). Support optimization retains capacity, Lineage picks, filters, and results across same-stage navigation, cancels on leave without auto-restarting, invalidates on build/goal edits, and resets on group/set/stage changes.
 
-宝石目录的 `is_unique_only` 是明确序列化的布尔值，与 `is_lineage` 一样始终返回。
-它按主效果 id 是否以 `Unique` 开头标记传奇授予的技能；选择器据此隐藏条目，
-完整目录仍保留这些技能供导入和显示使用。不把其他物品授予变体扩大纳入该标记。
+**Gem descriptions (data contract 1.3)**: Active, Spirit, Meta, and Support gems carry official descriptions—English in optional `overlay/gem_descriptions.json` (checked via manifest `files`), translations in `display_texts.json` (`GemEffects.SupportText` for supports via `variant_id`, `ActiveSkills.Description` for others via `granted_effects[granted_effect_id].active_skill`; see [Release and Import Contracts](data-architecture.md#3-release-and-import-contracts)). Lookup walks `gameTextChain(lang)` (exact byte match on recorded English; zh-TW -> zh-CN converted -> English; zh-CN missing -> zh-TW converted -> English; explicit blank in zh-TW -> English). Render boundary strips `[A|B] -> B` and `[A] -> A`, converts `\r\n` / literal `\n` to line breaks, and rejects lingering `[`/`]` as stale (English with lingering brackets hides description). Descriptions are qualitative—never level/quality-scaled numbers or proof of engine support.
 
-宝石规划保持所选技能组、效果和现有等级／品质升级。普通辅助是配置调整，不提供购买链接；
-主动和血脉宝石有独立市集方案。血脉身份来自 PoB 标签，不能按 id 子串猜。
-技能页先按类型要求／排除、类型增加及词族筛选，再对完整辅助搭配有限搜索。
-默认跨组保守限制同一血脉一份。未知等级需求不猜；旧目录仍可试算当前宝石品质。
-物品授予技能不能作为宝石购买。应用是明确操作，只改评估过的搭配，保留其他组和武器绑定。
-导入不能确定辅助容量，玩家需填写实际解锁数。
-当前所选辅助规划保留容量、血脉选择、筛选与兼容的已完成结果，同阶段切页可继续查看。
-离页取消运行，返回不自动重启；BD／目标变化使结果失效。换技能组、替换技能集、删组或切阶段会重置，
-不提供逐组缓存或刷新后恢复。推荐列实际等级／品质／形态，应用保持评估时的完整效果序号。
+**Localized names, templates, and origins**:
+- Item structural lines (`Evasion:`, `Armour:`, etc.) localize at the `useLocalizedLines` display boundary only (never in raw text, edits, or export).
+- Names read manifest `i18n/<locale>/display_texts.json` with strict ID + current-English checks (`BaseItemTypes.Name`, `ActiveSkills.DisplayedName`, `Ascendancy.Name`, unambiguous `Characters.Name`, `PassiveSkills.Name`, `MonsterVarieties.Name` via `monster_variety_id`, `translateNames`). Ambiguous or null entries never fall back to legacy dictionaries; missing/stale zh-CN names check zh-TW + script conversion before English (used for display only, never item import). `mise run audit:display` uses the exact same helpers.
+- `origins` (`agent` | `human`, absent/`official`/`null` = official, unknown -> `agent`) flows through `translateLinesDetailed` / `translateNamesDetailed` without letting supplements override official templates/names; CLI `--lang` appends `†` and a footnote when supplements appear.
+- UI fallback (`language.fallback`) and game-text fallback (`gameTextChain`: selected -> pack `availableLocales()` fallback -> `language.gameTextFallback` -> English) stay separate. `translateLines` / `parseLocalizedLines` keep 1-to-1 line correspondence, match adjacent multiline descriptions atomically (empty string on continuation lines, handled via `web/src/lib/continuedLines.ts`), never emit half-English lines, and format `Bonded: <effect>` uniformly (in zh-CN normalized to `羁绊：` with full-width colon and no trailing space).
 
-推荐结果先显示试算值、相对当前搭配的变化和换上的／换下的辅助。完整搭配可用键盘展开，包含等级、品质、候选排除和与宝石选择器共用的效果说明。
+**Support candidate inline comparison**: The "Add Support Gem" picker on the active main group searches only by default; opting into **Compare candidates** evaluates visible candidates (capped, lazy on scroll/filter, reusing current baseline) by appending each single support at usable level / 0 quality, displaying signed deltas for `CombinedDPS` / `MainMinionDPS`, pre/post values, EHP/mana cost deltas, and new unmodelled lines without disturbing search order or `skill_id` focus (neutral/unmodelled/no-metric/error states distinguish cleanly from `+0%`; Escape closes cleanly; edits abort and clear; full combo search remains in Auto-Recommend Supports).
 
-宝石说明（数据契约 1.3）：主动、精魂、元技能与辅助宝石都有一段游戏自带的说明。英文来自游戏包可选文件
-`overlay/gem_descriptions.json`，译文来自 `display_texts.json` 的作用域 `GemEffects.SupportText` 与
-`ActiveSkills.Description`，形状与 id 规则见[数据架构](data-architecture.md#3-发布与导入契约)。按 manifest `files`
-判断英文文件是否存在，像其他可选文件一样读取。共用说明面板依次显示当前语言名称及不同时的英文名、说明、
-宝石种类／标签／属性需求。新增技能组与新增辅助宝石的选择器随高亮行切换说明，面板的“添加”按钮选择该宝石；
-辅助推荐结果也使用此面板，不带“添加”按钮。没有英文文件的数据包保留选择器与推荐结果，不显示说明。
+**Passive, equipment, and joint jewel/passive planners**:
+- Equipment, skill, and passive planners share saved goals; support exclusions save per active skill set.
+- Passive planner computes connected routes and path unions respecting `unlock_constraint`, protecting prerequisites and filled sockets, excluding routes adding new unsupported modifiers, and disabling auto-refund on weapon-set exclusives, unknown nodes, or disconnected trees (optional "Plan future points" displays point deficit and requires confirmation; "View on tree" frames additions with solid `+` and refunds with dashed `−`; after initial search, open planners refresh 350 ms after completed edits; stale results cannot apply).
+- Equipment combo planner holds up to 16 candidates, swaps 1–10 items (default 2; exhaustive <=512 evals, budgeted search above), returns up to 5 loadouts + current (never duplicating the same item in one loadout), verifies augment/rune limits before atomic apply, and ignores prices/budgets.
+- Joint jewel/passive search covers up to 8 sockets and 8 points (512 routes per socket/current jewel), swapping one jewel per solution on the shared tree only.
+- Tree jewel sidebar lists conquered timeless notables per socket (allocated/selected visible, others collapsed) with same-family candidates persisted in `BuildState.jewels[].timeless_choices` and `<Socket pobrTimeless="..."/>` (cleared automatically when socket jewel text changes); see [Jewel Search](jewel-search.md).
 
-“添加辅助宝石”使用当前宝石目录中的稳定 ID、角色等级和血脉标记，并把追加后的整组交给引擎判定。
-旧交易目录提供已有的词族和进阶等级。当前目录有一级需求、旧目录无记录的辅助可按一级添加。
-同组搭配要求有可核对的词族，血脉同一构筑仍默认只允许一份，导入或保存的辅助保留原等级。
+### HTTP Boundary
 
-辅助宝石候选比较：技能页当前主技能组的“添加辅助宝石”选择器默认只做检索，不自动触发全库重算；玩家主动开启
-“比较当前候选”后，仅对当前可见窗口内的候选（带上限，滚动或筛选时按需补算并复用当前构筑基准）逐个在目标组末尾
-追加单颗辅助（沿用手动添加时的可用等级与 0 品质，不重排原有宝石与主动序号），行内显示相对当前主伤害指标
-（`CombinedDPS` / `MainMinionDPS`）的有符号变化并在顶部标明技能名、指标与当前武器组；高亮行在说明面板内展示
-装入前后数值、有效生命／魔力消耗变化及新增未建模词条。保持原有搜索排序与按稳定 `skill_id` 跟踪高亮，避免异步
-返回把回车确认移到另一颗宝石；面板持平、含新增未建模、无伤害指标与计算失败分别标注，不写成 `+0%`。按 `Escape`
-关闭不产生编辑或撤销记录；构筑、技能组或武器组变化立即中止并废弃旧结果，重新打开默认恢复关闭。完整的组合寻优
-仍保留在独立的“自动推荐辅助”区域。
-- 查找：辅助宝石用所选宝石在 `gem_effects.json` 里那一条的 `variant_id`（GemEffects.Id）查 `GemEffects.SupportText`；
-  其他宝石用 `granted_effects[granted_effect_id].active_skill`（ActiveSkills.Id）查 `ActiveSkills.Description`。
-- 语言：en-US 直接用英文。其他语言沿游戏文本回退链（`gameTextChain(lang)`）逐个目录查找：
-  - 目录里没有这个 id，或记录的英文 `scopes[作用域][id][0]` 与游戏成员不逐字节相同（过时记录），看下一个目录；
-  - 英文相同且译文非空白时用这条译文，它不是所选语言的目录时按 `chineseScript` 转换字形；
-  - 简中记录没有译文时继续查国际服繁中；繁中记录明确留空时仍显示英文。
-  - 整条链都没有可用记录时显示英文。
-
-  zh-TW 因此是：自己的繁体目录 → zh-CN 转繁体 → 英文，与召唤生物名（`MonsterVarieties.Name`）相同。
-  这些都是官方文本，不显示来源标记。标记以外的形式（如三段的 `[A|B|C]`）渲染时保留括号。译文渲染后仍含 `[` 或 `]` 时
-  按过时记录处理，继续查下一个目录；英文渲染后仍含这些括号时不显示说明。
-- 显示：数据保留原文，只在显示边界渲染，英文与译文用同一规则：`[A|B]` 显示 B，`[A]` 显示 A；`\r\n` 与字面
-  `\n` 换行；首尾去空白。渲染结果不应再含 `[` 或 `]`。
-- 说明是宝石的定性介绍，不是当前等级／品质下的数值，也不证明该效果已被计算。
-
-物品结构属性（含 `Evasion:`／`Evasion Rating:`、护甲、能量护盾等）在 `useLocalizedLines` 显示边界翻译，
-详情按原始键分组，数值和未知字段保留；原始文本页、编辑和导入导出不使用显示译文。
-
-普通 Web 名称优先使用 manifest 列出的 `i18n/<locale>/display_texts.json`。
-宝石通过包内 `skill_gems` 和 `gem_effects` 的既有授予关系匹配 `BaseItemTypes.Name`，
-并核对 WASM 返回的当前英文；多个可能基底必须给出一致译名，不能按顺序取首项。
-没有对应基底译名的技能再按授予效果关联的 `ActiveSkills.Id` 和当前英文核对国际服 `ActiveSkills.DisplayedName`。
-升华核对 `Ascendancy.Name` 的稳定 ID 与当前英文；职业元数据没有来源 ID，
-只接受 `Characters.Name` 内无歧义的当前英文匹配；字面表因别的表同文异译（如 Words 的 Shadow）而为 null 时不阻断该匹配，
-只有该作用域里还有缺英文的记录（可能是被拒的重复候选）才阻断。
-天赋节点名按节点 `id`（PassiveSkills Id）查 `PassiveSkills.Name`，Items 的基底行（分类为 `base` 的行、稀有／传奇名称里的基底行）
-和逐行台账里物品的持有者按 `base_items.json` 同名的全部 ID 查 `BaseItemTypes.Name`，各 ID 须一致；入口是后端 `translateNames`。
-简中目录没有当前 ID 或英文已变化时，先保留完整简中译名，再按 ID 和英文查国际服繁中，最后才走 `translateLines` 文本路径。
-有该 ID 但译文为 null 时不使用旧词典。召唤生物名只按 `monster_variety_id`（游戏 MonsterVarieties Id，`minionCatalogJson`
-的怪物和计算结果的 `minions` 都带）查 `MonsterVarieties.Name`，英文须与当前名相同；所选语言的目录没有该记录时
-沿游戏文本回退链取下一个目录的记录并转换字形，origin 随之保留。没有可用记录或没有 variety id 时显示英文，不走文本路径。
-简中游戏名称缺译、明确留空或英文已过时时，继续核对国际服繁中目录的对应记录，匹配后转为简体字，仍无可用译文才显示英文。
-职业、升华、天赋、宝石和基底都沿用各自的身份校验。繁中译文不作为国服原文或数值依据。
-宝石选择器也匹配转换字形后的中文名称。字形转换器加载失败时保留已有中文译文。
-国际服繁中显示目录中的基底名称只用于显示，导入物品时仍使用原有基底词典，避免将同名基底误配到另一件物品。
-文本路径的 `translateLines` 不会因为一行文字等于某个基底名就当作基底。`mise run audit:display` 用同一套函数核对。
-选择器、摘要与技能集共用显示入口，
-不改计算 ID、选择值、导入原文或保存格式。明确未决或冲突的记录不从旧词典补回；
-未被该语言目录覆盖的记录保留原兼容路径。目录身份或格式错误会报错。
-
-译文来源（origin）：`display_texts.json` 可带可选顶层 `origins`，形如
-`{ "entries": { 英文: origin }, "scopes": { 作用域: { id: origin } } }`，origin 为 `agent` 或 `human`，表示该译文是翻译
-仓库自己的补译；未列出（包括没有 `origins`）即官方文本，`official` 或 `null` 也按官方处理，其他未知取值按 `agent` 读取（与 `stat_lines.json` 一致，不丢弃整份目录，也不当作官方）。
-`stat_lines.json` 的模板行同样可带 `origin`。WASM `translateLinesDetailed(lang, json)` 与 `translateLines`
-输入相同，返回 `[{ text, origin }]`，`text` 与 `translateLines` 逐字节相同；`origin` 为 null（官方、保持英文、
-多行描述的续行空串）或渲染所用模板的来源，取值里有多个模板（值本身再翻译）时有 `agent` 取 `agent`，否则有
-`human` 取 `human`。后端的 `translateLinesDetailed` / `translateNamesDetailed` 返回同样的 `{ text, origin }`：
-本地目录给出的字面与作用域记录取 `origins` 的标注，经模板渲染的行取 `translateLinesDetailed` 的标注；
-旧 WASM 没有该导出时全部为 null。`translateLines` / `translateNames` 只取 `text`；界面暂不标注来源。
-补译不覆盖官方：没有 origin 的 `stat_lines` 模板与 `passive_names` 名称是官方文本。目录字面标为补译时，
-若该行的模板渲染是官方且确有译文（origin 为 null 且不等于英文原文）就显示渲染结果；天赋与基底的作用域记录
-标为补译时同样再走一次文本路径，文本路径给出官方译文就用它，否则用补译记录。召唤生物名没有文本路径，补译记录照用。
-宝石名、职业／升华名和制作基底名虽然也读作用域，这些名字暂不携带来源（`origins` 对它们不生效）。
-CLI `--lang` 的 JSON 报告在有补译时多一个 `origins` 映射（显示文本 → origin），文本输出在补译行后加 `†`
-并在末尾加脚注 `† 非官方译文（本项目补译）`；没有补译时输出与以前相同。
-
-游戏文本与界面文字的回退分开声明。界面文字只走 `web/src/locales/<lang>.json` 的 `language.fallback`
-（简中和繁中各自先查另一种中文，最后查英文）。简中语言包声明繁中回退时，精简包额外保留国际服 `zh-TW/display_texts.json`，
-其他繁中成员不随包分发。游戏文本的回退链（`lib/gameLocales.ts`）是：所选语言、数据包
-`availableLocales()` 为它声明的回退，再接界面文件的 `language.gameTextFallback`（Web 的默认补充，
-当前 zh-TW → zh-CN、zh-CN → zh-TW；数据包声明了回退后它只是兜底），英文结束整条链。
-词条行用链上第一个有模板的语言包渲染（WASM `translateLines(lang, …)`），再按所选语言的字形转换并换上该语言的名词；
-名词缺译时取链上下一个语言的名词并转换字形。`gameTextFallback` 列的是语言代码，不要求有界面文件。
-`translateLines` / `parseLocalizedLines` 每个输入恰好对应一个输出：游戏写成多行的词条描述（如心灵升华的两行）
-在数组里相邻时整段匹配（重复的占位符两行取值必须相同），译文行数相同就逐行放回，不同就整段放进第一行、其余行返回空串。
-一个元素自带 `\n` 时整段翻译。`translateLines` 不输出夹带英文的半译行：模板占位符捕获到含字母的值时，这个值必须能自己译出（名词或另一条单行模板），
-否则换下一条模板，都不匹配就整行保留英文；不含字母的值（如范围 `(10-12)`）原样代入；紧接 `%` 的占位符（`{0}%`）只接受数值。
-范围显示行（`+(1-2) to Level of all Minion Skills`、`… also grant (1-2)% increased …` 里的内层行）与掷出的数值行用同一条模板，范围连同符号照原文代入（`{0:+d}` 位显示一次 `+(1-2)`）；只有完整的 `(低-高)` 能占数值位。从中文读入的方向，数值位不接受范围。
-符文的 `Bonded: <效果>` 行整行交给语言包（整行模板，或 `Bonded: {0}` 模板套上效果自己的译文）；语言包没有整行译文时，
-`useLocalizedLines` 用语言包对 `Bonded: {0}` 的渲染包住单独译出的效果，二者缺一就保持英文。整行译文仍以英文 `Bonded:` 开头时，同样改用这种拼法；拼不出时才显示该整行译文。
-简中例外：前缀统一显示为“羁绊：”（owner 选定的译名，与腾讯官方交易站一致；全角冒号后不留空格），语言包整行译文以 `Bonded`／羁绊／纽带加冒号开头时只换这个前缀，没有 `Bonded: {0}` 模板时也用它拼接；其他语言照用语言包的渲染。每个消费方都经 `web/src/lib/continuedLines.ts` 处理空串：列表丢掉这一行
-（`shownLines`），不能丢的行（账本行、权重行、搜索别名）显示英文原文（`lineText`）；`useLocalizedLines`
-按位置对应译文，并把本地翻译的结构行和空行作为空串送出，使不相邻的行不会被拼成一段。
-物品详情与天赋卡片一次只送一件物品或一个节点的行；空白词条行不进入计算，CLI 报告的行也不留空。
-
-装备、技能、天赋共用保存的目标。辅助排除项按主动技能集保存，约束每次试算与种子搭配，但不改已装备基准。
-天赋规划计算连通路线和路径并集，计入过路成本；有限退点只退叶子分支，退点后重算路线。
-保留 `unlock_constraint` 的升华／前置要求，保护前置点和已填孔，排除新增未支持效果。
-过路属性与节点一同评估和应用。武器组专属、未知节点或主树／升华断路禁用自动退点。新增路线从已连通区域出发，经过断路节点前计入接回主树所需的点数。
-普通及联合规划共用天赋树的 WASM 点数摘要。普通加点受可用点数限制，满点且有可安全退点的节点时默认洗点。
-玩家可选「规划未来天赋点」，超出上限的方案显示差额，经明确确认后才可应用。
-方案卡片显示评估后的收益、加点、退点与总点数变化，节点和评估依据可展开。点击「在树上查看」将所有变更框入当前画布，以实线和 `+` 标记加点，以虚线和 `−` 标记退点。画布上的图例可单独定位加点或退点。
-首次搜索后，打开的规划器在已完成编辑后延迟 350 ms 刷新；取消或折叠会暂停。旧方案不能应用，新结果不自动应用。
-
-结果保留引擎原文的基准限制，每个被排除的完整搭配／加点／退点都列明新增限制、错误或无效数值。
-排除项与手动筛选、推荐分开，无预览／应用操作。已分配节点未解析行按 `Tree:<id>: <line>` 报告；
-即使不影响目标也会阻止该路线，解决方式是补规则，不能隐藏诊断。收益不能消除基准限制。
-同阶段切页保留请求、目标及数据／树身份；树版本未标明时使用捕获数据快照的默认树，不编造版本号。
-
-应用辅助搭配后，在推荐区显示技能、增减的辅助和评估数值变化。粘贴装备比较只确认实际装上的评估版本（含符文等改动），
-重算期间暂时无法比较不会抹掉确认。两个提示都绑定应用后的会话版本；仅当该操作仍是最新编辑时可在提示中撤销。
-从概览或提升页打开辅助推荐时，宝石目录加载后展开目标技能的推荐区，将焦点移到计算按钮（不可用时移到展开按钮），并只滚动一次。减少动态效果时立即定位，顶部导航始终留在视口内。
-
-普通或联合珠宝／天赋方案应用后，状态提示列出加点／退点名称、id 和数量。
-联合提示还说明实际珠宝位置，或说明保留当前珠宝。提示属于应用后的会话版本，后改候选列表不改提示。
-刷新推荐和同阶段切页保留提示；待计算／失败时隐藏。另一规划器应用、后续 BD 编辑、切阶段或刷新都会使其失效，
-即使后来恢复相同加点也不复活。它不是持久编辑历史。
-
-珠宝授权与确定性变换共用后端 `tree_effects`。
-天赋树的插槽编辑器可从画布或已分配孔列表打开。传奇目录和制作器在这里仅提供珠宝，按孔填写草稿；应用时经现有珠宝替换流程重算。普通半径珠宝也显示已解析的作用圆，环带与远端核心使用后端返回的内外边界及中心。
-`overlay/passive_jewels.json` 的职业起点、环选择、征服者和替换 stat 由 `tools/pobr-pack` 直接从目标客户端天赋与永恒珠宝表及 CSD 投影生成（仅在 `rules/policies/passive-jewels.json` 保留活跃族映射与旧环别名）。仅靠范围可分配的点不能延长路线，直到连到职业根。
-未选择结果的永恒珠宝显著天赋保留诊断并保护自动退点；天赋页侧栏按插槽列出半径内被征服的显著天赋（已分配或当前选中的直接展示，其余折叠在未分配区）及同族候选，选择写入 `BuildState.jewels[].timeless_choices` 并在本地存档、阶段拷贝与 PoB 分享码（`<Socket pobrTimeless="…"/>`）往返保留，更换该插槽珠宝文本时自动清空旧选择。计算先筛选物品变体／版本，再解析范围值，编辑导出仍用原文。
-支持范围见[珠宝搜索](jewel-search.md)。
-
-装备组合最多保留 16 个候选位置，最多替换 1–10 件，默认 2 件。单件和双件完整重算，
-三件以上在 512 次内可穷举时全部计算，否则按目标有限搜索，并为可达到的件数保留评估预算。
-结果最多五套加当前装备；同一复制物品不可在一套中使用两次。最终检查符文／增幅物限制，
-一次应用评估原文，保留无关装备与非活动武器组。错误、未支持效果、无法确认增幅限制或不满足目标的方案不能应用。
-不计市场价格／总购买预算，属性需求和特殊装备条件仍需核对；药剂咒符走独立比较。
-目标变化使所有替换件数上限的旧结果失效；BD、武器上下文或候选变化也须重算。
-
-联合珠宝／天赋搜索最多 8 个位置、8 点预算，每个位置及当前珠宝各最多 512 条路线，再校验最终状态。
-通往空孔的点计入预算；退点把换珠宝导致的断路点计入，最终总点数不增加。
-每套仅更换一个候选珠宝位置，限共用树；不同时换多颗珠宝，也不联合装备／天赋搜索。
-
-### HTTP 边界
-
-`web/public/_worker.js` 查询实时赛季，并为程序调用保留固定主机的商品接口。
-接口不接受凭据，拒绝重定向，限制抓取数量；验证／限流直接报告，不重试。
-`tradeMarket.ts` 保留整件商品导入／重算工具，与玩家直接打开市场的流程独立。
-Worker 修改用实际 workerd 验证；玩家流程用真实 WASM、合成 HTTP 的 Playwright 测试。
+`web/public/_worker.js` queries live leagues and serves allowlisted listing endpoints with no credentials, no redirects, bounded fetch counts, and immediate reporting of CAPTCHA/rate-limit errors (never retrying). Verified in real `workerd` and synthetic-HTTP Playwright suites.
 
 <a id="web-build-workspace"></a>
-## BD、阶段与本地同步
+## Builds, Stages, and Local Synchronization
 
-`buildWorkspace.ts` 保存独立 BD 和阶段。每个阶段含完整 `SavedSession` 与未应用草稿。
-`useBuildSession` 把活动单存档兼容结构和整个工作区写入同一个 `storage.workspace`；
-当前实际键由 `sessionStorage.ts` 给出，为 `pobr-v2-build-state`。不能把选择与快照分开写。
+`buildWorkspace.ts` persists independent builds and stages (each holding a complete `SavedSession` plus unapplied drafts). `useBuildSession` writes the active compatibility view and full workspace atomically under `storage.workspace` (`pobr-v2-build-state` in `sessionStorage.ts`).
 
-阶段的 `SavedSession` 以可选 `data_version` 记录保存时使用的游戏数据版本，信封仍为 `version: 1`。
-旧存档缺此字段仍可加载；打开、自动选择技能和回填来源元数据保留原版本，编辑保存与单阶段导出记录当前数据版本。
-活动阶段的记录版本与当前版本不同时，页面提示当前已按新数据计算；其他阶段的版本不随活动阶段修改。
+Each stage's `SavedSession` stores optional `data_version` (envelope `version: 1`): opening, auto-selecting a skill, and metadata backfill preserve the original version while edits/single-stage export write the active data version; mismatches show an informational banner that the build now calculates under newer data. Builds pinned to a retired passive tree stay intact in Build Library with a raw-storage download while opening a blank workspace instead of mutating or miscalculating them.
 
-启动时若上次打开的阶段或其原码使用已停用的天赋树，页面提示该构筑不再支持，并提供本次启动前的原始存档下载。
-原构筑、笔记和草稿留在 BD 库中。另建空白构筑继续编辑和保存，不转换旧树或用当前树计算旧构筑。
+PoB `VariantOverride` maps persist in `BuildState.variantOverrides` (node ID -> effect ID) across stages, baselines, backups, calc, and PoB export (including unallocated nodes; backfilled on legacy saves from source code when absent, while saved empty maps take precedence).
 
-PoB 天赋方案的 `VariantOverride` 保存为 `BuildState.variantOverrides`，键为节点 ID，值为效果 ID。
-导入从所选方案读取，计算与分享码导出通过 `variant_overrides` 传递，包含暂未分配的节点。
-阶段、对比基线与备份各自保留这一映射。旧存档缺失字段时可从该存档可读原码的活动方案回填，已保存的映射（包括空映射）优先。
+- **Download this build (all stages)**: `format: "pobr-build"` JSON containing all saved stages, notes, and any recorded comparison baseline (excluding unapplied drafts); assigns fresh IDs on import.
+- **Back up local builds**: all builds, stages, notes, baselines, and unapplied drafts on this origin (`storage.library`—items, jewels, skill templates—stays separate and is explicitly called out on restore confirmation).
+- **PoB2 build code**: current stage and its source loadouts only.
 
-BD 库的“下载此 BD（全部阶段）”生成 `format: "pobr-build"` JSON，包含一个 BD 的全部已保存阶段与笔记，
-不含未应用草稿。若该 BD 已记录对比基线，下载前标明包含该快照；快照保留记录当时的装备、天赋和笔记，
-旧笔记可能与当前阶段笔记同时出现在文件中。导入校验后分配新 id 并追加。
+Corrupt stages/builds/baselines quarantine cleanly on boot or cross-tab sync, pausing auto-writes in that tab while preserving the raw first-seen storage string and offering both raw-backup and recovered-workspace downloads. File/code imports validate atomically before touching state. Auto-collection deduplicates gear/jewels by exact text while tracking main-hand vs. off-hand compatibility separately. Switching stages rebuilds editors and cancels planners; current JSON/WASM handshake is **28** (`pobr_wasm::SCHEMA_VERSION` / `EXPECTED_SCHEMA_VERSION`).
 
-“备份本地 BD 库”包含该浏览器在当前站点保存的全部 BD、阶段、笔记、对比基线和未应用草稿。
-物品库、珠宝库和可复用技能模板保存在独立的 `storage.library`，不会写入或随工作区备份恢复；界面确认说明替换范围。
-PoB 码仅导出当前阶段的内容及其来源配装，不含其他本地阶段或对比基线。
+### Deletion and Undo
 
-存档中的敌人档位与装备、药剂／咒符、肢体、装备珠宝及备用武器栏位只校验字符串类型，值是否合法由 WASM 判断。
-启动与跨标签读取时，无法解析的阶段、BD 或对比基准与其他可读条目隔离；活动项失效时改选仍可读取的阶段。
-发生隔离或别页存档无法读取时，本标签页暂停工作区自动写入，保留首次检测到的原始存储字符串，
-并分别提供原始备份与当前恢复工作区的导出。暂停期间的修改只在内存中，离开或刷新前须导出；本标签页不会自动恢复写入。
-工作区文件、多阶段 BD 文件和构筑码导入必须整体通过校验才应用，任何条目不可读就整份拒绝，当前工作区与物品库不变。
-BD 库在导入框旁显示失败原因，解码详情可展开，已有计算错误单独保留。等待导入时折叠表单，失败后会重新展开并聚焦对应的导入控件。
-导入成功后聚焦概览标题，概览显示本次导入的配置核对提示。当前阶段为空白时，概览确认已导入并保留新建入口。
-概览可直接打开天赋规划、辅助推荐或装备提升。概览和对比页都能打开当前阶段的分享区。导入和分享码框在长码下仍保持有界高度，可在框内滚动。
+`removeBuild` / `removeStage` confirm by name (showing stage count and backup hint for builds), keeping at least one build and one stage per build, disabled during calc/import, and moving focus to the section heading afterward. Switching builds/stages clears undo/redo and tree history. Global `undoEdit` / `redoEdit` holds up to 50 steps (`⌘Z`/`Ctrl+Z`, `⇧⌘Z`/`Ctrl+Y`; native undo inside text inputs; auto-selected default main skill never enters history).
 
-自动收集按完整原文去重装备／珠宝，导入内部与既有物品库都检查。
-主手和副手观察到的用途分别保留；同手跨武器组可合并，只见过一只手的物品不能自动用于另一只手。
-已装备位置不变，不同数值分开。重导入补缺失栏位信息，但不删除已有或手动重复项；
-以前因纯文本去重丢掉的手别候选可通过重导入恢复。
+### Multi-Tab Synchronization
 
-切阶段重建编辑器并取消页面规划。延迟解码只能补同阶段、同来源码的元数据，不能覆盖较新的编辑。
-已保存阶段可能与原始 PoB 不同，切来源 loadout 仍须保留丢弃编辑提醒。
-来源 loadout 按同名或花括号标识匹配天赋、装备、技能、配置；某类别只有一组时无需匹配。
-配置／技能按 XML 稳定 id 选择。独立管理组前先把编辑写回 XML，其他组继续保留。
-阶段和对比使用已载入的活动状态，不另切来源方案。当前 JSON/WASM 握手为 28（`pobr_wasm::SCHEMA_VERSION` / `EXPECTED_SCHEMA_VERSION`）。
+`workspaceMerge.ts` performs 3-way merges against the last seen snapshot per tab using a monotonic restore sequence (confirmed full backups bump the sequence so stale tabs follow without reviving deleted builds). Within the same sequence, matching IDs resolve as: single-side edit -> edited side; dual edit on same stage -> writer wins with `conflict` banner (no field-level merge); delete vs. untouched -> delete; delete vs. edit -> keep edit; dual adds -> keep both. Re-reads storage on `storage` events; `storage.library` merges identically via `mergeLibraries` (with `libraryRef` preventing race overwrites and persistent failure banners on write errors).
 
-### 删除与撤销
+### Import Proxy and Version Display
 
-构筑页的 `removeBuild`／`removeStage` 先确认名称；删 BD 时还显示阶段数量，并提醒先下载备份。
-只在还有另一项可打开时提供按钮，至少留一个 BD、每 BD 一个阶段。
-删除后打开下一项，没有则上一项。计算或导入期间禁用删除。
-删除后焦点移到分区标题，避免按钮消失后丢失焦点。
-
-进入另一 BD／阶段（包括删除后进入）会清空撤销／重做和天赋历史。
-全局 `undoEdit`／`redoEdit` 最多 50 步，`canUndo`／`canRedo` 控制按钮；
-导入、来源 loadout 切换也开启新历史。自动默认主技能不算编辑。
-`⌘Z`／`Ctrl Z`、`⇧⌘Z`／`Ctrl Y`、顶栏与命令菜单都可操作；文本框保留浏览器自身撤销。
-`undoTree` 独立规则见下文。历史不能恢复已删除阶段到新打开的阶段。
-
-### 多标签页同步
-
-`workspaceMerge.ts` 用本页上次见到的工作区作为基准，合并本页与存储中的版本。
-整个备份通过校验并经用户确认后，保存的 BD 库和活动阶段以该备份为准。工作区存档包含一个递增的恢复序号，
-其他标签页读取到更新的序号时跟随恢复，旧序号下的编辑和延迟写入不会重新带回旧 BD。
-每次写入先重新读取存储。同一恢复序号下，BD／阶段按 id 匹配：
-
-| 两边变化 | 合并结果 |
-|---|---|
-| 只有一边编辑 | 使用编辑的一边。 |
-| 两边都编辑同一阶段 | 保留本次写入方的完整阶段，并报告冲突；不逐字段合并。 |
-| 一边删除、另一边未改 | 删除。 |
-| 一边删除、另一边编辑 | 保留编辑。 |
-| 两边分别新增 | 都保留，包括同时首次打开产生的初始 BD。 |
-
-收到 `storage` 事件后再读当前存储，而不直接用事件中的旧文本。
-本页尽量保留当前 BD／阶段；它被更新或删除时重新载入并清空历史。
-外壳显示可关闭的提示，`data-sync` 为 `updated`、`current-updated`、`current-removed` 或 `conflict`。
-物品、珠宝、技能组合库（`storage.library`）用 `mergeLibraries` 按同样规则同步，成功同步时不显示通知。
-写入失败时，顶栏和页面提示库里的改动只保留在本标签页，可重试保存。BD 保存成功不会清除该提示。
-同步以实际读到或成功写入的内容为准，其他标签页继续写入时保留本页未保存的条目。
-从物品库或技能模板库删除条目时，先显示名称并确认。取消后原条目保留，确认删除后无法用构筑撤销恢复。
-写入方读 `libraryRef` 当前值，避免远端更新与下一次渲染之间的点击写回旧列表。
-窄屏仍须让阶段选择器和 BD 身份可读，不能挤成仅容图标的控件。
-
-### 导入与版本显示
-
-分享链接经 `POST /api/import/build-code`。固定主机／路径白名单从 id 构造原始码地址，
-仅 HTTPS，不重定向，不转发凭据；上游限时 15 秒、限大小 1 MiB，不缓存。
-取回后用普通解码器，保留效果序号、非活动方案和笔记。失败不改当前 BD。
-poe.ninja 角色页提示使用 `/pob/` 或构筑码。导入只读，不向来源上传 BD。
-
-游戏 Planner v1 `.build` 和 WeGame 入口均保留，文本框与文件入口见[导入和分享格式](import-formats.md)。
-可下载当前阶段的 Planner 文件。有原始 PoB 码时，也可准备此阶段的来源配装文件并逐个下载，不切阶段。
-WeGame 回执从已验证的来源格式决定是否提供导入笔记入口，跳过物品计数只取自结构化可选字段 `BuildJson.import_warnings`（无警告时省略，不改变握手版本），不以笔记文本推断漏项或计数；BD 库页优先按 `import_warnings` 展示本地化导入提示，缺失时再回退解析笔记中的 `[import]` 行。
-装备提示不生成物品；角色默认 1 级，宝石默认 1/0，只有精确等级提示恢复宝石值。
-`plannerSource` 保留作者、链接、说明、等级区间与文本供再导出，区间不计算。
-无升华时补选职业不清空方案。导出跳过 meta、无游戏 id 或无栏位映射的条目并警告；
-只支持当前天赋树，尚无游戏内导入验证。
-
-Vite 从根 Cargo workspace 元数据读取应用发布版本。后端成功初始化后才显示数据版本。
-静态资源缓存和 404 规则见[运行时说明](build-model.md#web-运行时与天赋树规划)。
+Share links hit `POST /api/import/build-code` (allowlisted hosts/paths, HTTPS only, no redirects/credentials, 15 s timeout, 1 MiB cap, no cache). Planner v1 `.build` and WeGame share entry points per [Import Formats](import-formats.md): WeGame receipts read skip counts strictly from structured `BuildJson.import_warnings` (falling back to `[import]` notes only when absent). Vite reads app version from root Cargo metadata; data version displays only after backend init succeeds. Static caching and 404 rules live in [Web Runtime and Passive Tree Planning](build-model.md#web-runtime-and-passive-tree-planning).
 
 <a id="web-build-comparison"></a>
-## 构筑对比
+## Build Comparison
 
-概览可显式保存当前版本作为该 BD 的对比基线，之后可用同一入口比较当前阶段与该快照。
-`ComparePanel.tsx`／`compare.ts` 从已保存 BD／阶段选择 A、B，不改当前选择或快照。
-两边使用同一数据快照与 `mode_effective`，默认各用自己的配置。
-可仅在预览中让两边使用 A 的敌人、配置、自定义词条和队伍；B 保留技能选择。
-请求不带 `config_context`。
+Overview can save a snapshot baseline for the current build, compared in `ComparePanel.tsx` / `compare.ts` against any saved build/stage under the same data snapshot and `mode_effective` (optional preview toggle lets both use A's enemy/config/custom mods/party while keeping B's skills; omits `config_context`).
 
-摘要复用侧栏分组与格式，默认只列变化，显示 B − A 和相对变化。差值使用原始数值，界面可切换到未舍入的显示。
-缺失、非有限或无主技能的结果不补零；从零计算的百分比不可用。
-所有 `displayCatalogJson` 中 `value_type: Percent` 的属性及倍率格式按百分点显示差异，
-不再另算相对变化；改善方向取 `higher_is_better`，false 表示越低越好，null 或未知属性保持中性。
-药剂恢复时长保持中性：更快恢复会缩短时长，延长时长也可能用于维持效果；咒符效果时长仍为越长越好。
-侧栏外的属性按目录类别追加到摘要，无限穿透不能作为普通次数相减。
-角色、主技能、数据／树版本与诊断始终可查。
+Summaries show `B - A` and relative `%` (toggleable unrounded view; missing/non-finite/no-skill stay blank; `Percent` stats and multipliers show percentage-point deltas only; polarity follows `displayCatalogJson` `higher_is_better` with flask duration neutral and charm duration higher-is-better; infinite pierce never subtracts). Details diff raw gear text (preserving order/duplicates), weapon sets, flasks, limbs, skills, config (distinguishing unset/`false`/`0`), and passives. Between two editable stages, users can copy an item, socket group, or config block from B to A (confirmed before overwrite; sets `sourceBackfillComplete`; blocked when snapshots drift, A has drafts, or A == B).
 
-细节按位置比较装备原文（顺序和重复行数都保留）、两组武器、药剂与肢体；
-按保存位置比较技能等级、品质、辅助、形态与主选择；配置区分未设、false、0；天赋比较保存的分配。
-页面标明对比双方的身份。包含保存基线时只读。两个可编辑阶段之间，可将一件物品、一个技能组或一组配置值从 B 复制到 A，只编辑 A 并重算。
-界面标出实际发送方和接收方，覆盖已有内容或切换主技能前要求确认。
-快照已变、A 有未应用草稿或 A/B 同阶段时拒绝复制。
-物品原样复制，B 多出的技能组追加，物品授予组只能通过授予物品修改。
-复制设置 `sourceBackfillComplete`，重开阶段仍载入来源显示／导出元数据，但不补回用户清除的配置。
-该标志不进入计算或 PoB 导出，旧存档保留迁移路径。
-
-树对比共用 `treeGeometry.ts` 的几何，只读显示 A 独有、B 独有与共有点，形状、颜色和文字图例同时区分。
-可缩放、平移、键盘定位、选节点；节点词条使用各自珠宝变换，孔内珠宝显示准确文本，未分配孔标为不生效。
-不能加点、退点或应用路线。两边分别加载树版本，Default 是数据快照默认树。
-跨版本不把相同数字 id 当共有点；历史坐标缺失时列无法定位的 id，不借当前坐标。
-总数是活动武器组已保存的普通／升华点（不计起点，未知 id 另列），不是剩余预算；
-同时列各自计算的三属性与已保存属性选择，包括尚未分配的选择。
+Tree diff shares `treeGeometry.ts` read-only, distinguishing A-only, B-only, and shared nodes via shape, color, and legend (applying each build's jewel transforms; never equating numeric IDs across tree versions or borrowing coordinates).
 
 <a id="web-items-crafting-and-the-unique-catalogue"></a>
-## 装备、打造与传奇目录
+## Equipment, Crafting, and Unique Catalog
 
-装备沿用全局或装备页显示模式：分组详解（默认）、紧凑表格、游戏卡片。
-已装备与展开的库物品立即切换，不改 BD、不丢草稿、不重算。
-玩家可在槽位详情粘贴候选装备，也可从物品库条目直接试穿。旧库物品缺少部位记录时，按基底识别可试位置。比较使用当前构筑、武器组和候选自身的符文，可切换目标位置查看差值。超过生效上限的咒符会标明放入后的状态。预览期间纸娃娃与侧栏保留实际装备和数值，取消后焦点回到发起按钮。确认装备只更新目标槽位，可撤销，原有的其他编辑草稿会保留。
-所有布局共用分类与翻译，突出数值，可查看准确原文。基底固有词缀、附魔（含导入为附魔的腐化效果）和镶嵌效果都放在显式词缀之前，保留已记录的效果顺序。
-分组详解在宽容器内使用双列。前后缀都能确认时按类型分列，其余词缀留在同一面板里。窄屏依次展开两组。
-紧凑表格和游戏卡片保留显式词缀原文顺序。游戏卡片采用居中装备名、稀有度强调色和靠右的档位标记。
-仅显示已核实的前后缀和阶级。传奇与遗珍等固定词缀省略前后缀和阶级。
-顶部属性区保留催化品质的类型和百分比，如 `Quality (Cold Modifiers): +20%`。未知元数据仍显示。
+Items respect global or per-page display mode (**Grouped** default, **Compact**, **Game Card**), switching instantly without mutating state or drafts. Users can paste candidates in slot details or try on library items directly (keeping paper doll and sidebar on real gear until confirmed; undoable apply). Implicits, enchants (including corruption enchants), and socketables always precede explicits; catalyst quality (`Quality (Cold Modifiers): +20%`) and unknown metadata stay visible.
 
-阶级反查按整件物品的完整描述组匹配原生 stat 与数值区间，复合词缀的多行共用身份与阶级。
-槽位约束只纳入当前启用的原生词缀。自定义词缀和未选中的变体仍按原顺序显示，省略阶级。
-特殊候选按精确基底类别和来源目录中的原生 ID 放行。深渊域的亵渎词缀还必须满足基底的原生有序生成权重，普通珠宝和范围珠宝各用自己的词缀池。范围珠宝的「核心天赋还会获得」文本可按内层原生词条核对，跨域匹配只显示前后缀。普通池按完整的天然词缀池排阶，其他可排名的特殊词缀按同域、同来源排阶。多个来源给出不同档位时只显示前后缀。
-缺行、重复、竞争身份、可能合并多个词缀的数值或超出区间时保留未知；合并歧义按完整 stat 集和各组保守区间检查。
-装备标明催化类型且品质大于零时，按原文标签和不可缩放标记判断受影响的词缀。缺少标签的天然词缀可以同时验证原数值和能按目录精确反推的数值；亵渎词缀仅凭原文标签才反推。原文的亵渎标记在适用的亵渎候选能解释整条词缀时用于消除来源冲突。否则仍检查天然词缀，但不把缺少缩放证据的催化亵渎行当成确定的天然档位。已知物等限制自然候选，阶级按完整词缀池计算。页面保留原数值。
-`modifier_sources` 只投影原文明示的 crafted、fractured、desecrated、mutated、custom 标记。
-破裂显示为“破裂 · 锁定”，来源徽章与原文行绑定。
-可选的 `mod_tags` 保留原文的游戏词缀标签。只有唯一匹配依赖催化反推，且该催化只对应一个标签时，才补出该标签。界面按语言显示常见标签，如 `cold`、`damage`，其余保留可读英文。
-三种布局都把来源和游戏标签放在词缀正文下方，可自动换行。属性与来源沿用各自的语义色，混合伤害或混合属性保持中性色，保存的物品原文保持不变。
+Tier reverse-lookup matches full description groups against native stats and roll ranges (shared across multiline hybrids, scoped to enabled native affixes, checking natural/desecrated/catalyst pools conservatively—reporting unknown whenever lines are missing, duplicated, conflicting, or unverified). `modifier_sources` projects only explicit `crafted`, `fractured`, `desecrated`, `mutated`, and `custom` tags; `mod_tags` shows localized common tags below affix lines without mutating raw text.
 
-`ItemCrafter.tsx`／`itemCrafting.ts` 从游戏基底构造假设物品，选择类别、基底、稀有度、
-物品等级与 0–20 品质，显示需求等级和隐式词条。
-`itemCraftingCatalogJson` 提供基底及继承的类别标签，读取 `base/mods.json` 的 domain、
-等级、互斥组与有序生成权重；文本和阶级范围取已有词缀目录。
-无显示模板的词缀计为缺失并排除。普通物品不能加外延词缀；`affix_limit: 1` 的基底不能做成稀有。
-这是构造物品，不模拟通货或打造概率。
-
-制作类别的选项值与过滤保留 `ItemClasses.Id`。快照声明可选 `overlay/item_class_names.json` 时，
-制作器显式携带 ID 的名称请求按该成员的 ID 与英文原文精确连接语言包 `ItemClasses.Name`，仅替换显示标签。
-未携带 ID 的旧目录请求及其固定标签优先级保持旧行为；显式空或错误 ID 不触发文本反查。
-缺 ID 或回退后仍无匹配译文时保留既有标签，不按英文扫描其他 ID 或经词条翻译兜回；
-有效整名译文优先于 Body Armour 的固定部位标签。旧包未声明成员时不额外请求，显示行为保持不变。
-成员的精简投影可以没有 `_meta`；存在的头部必须与可核对的运行目标一致，已声明的坏成员走加载错误。
-语言切换不保留其他语言或其他 ID 的异步结果，制作、存库和重开仍保留英文物品原文。
-
-`UniqueCatalog.tsx`／`uniqueCatalog.ts` 经 `uniqueCatalogJson` 浏览快照 `uniques.json`，
-按名／词条搜索，按位置／类别筛选，选择版本、变体、alternate、group 和数值（默认中值，可最小／中／最大）。
-`uniqueItemDraftJson` 用引擎解析器只写所选效果和数值，保留所选标题与变体名作来源。
-基底不可解析时报 `unique_base_unavailable`；未知需求等级保持未知。
-缺装备目录基底的草稿可存库，但不能预览装备。
-
-两者共用 `ItemDraftWorkbench` 和 `normalizeItemDraftJson`，用规范文本验证草稿，按原始文本分类并记录来源行范围，提供词缀数值编辑、符文选择、换装比较和物品库。预览／存库不换装，应用才换。
-草稿可高于当前角色需求，装备预览仍拒绝不兼容物品。打造／目录可比较空槽，普通市集粘贴只发现已装备位置。
-目录存在不代表效果已计算，未支持诊断照常保留。
+`ItemCrafter.tsx` / `itemCrafting.ts` constructs hypothetical items from `itemCraftingCatalogJson` and `base/mods.json` (no currency or odds simulation; keeps `ItemClasses.Id` for filtering and resolves localized class labels strictly via optional `overlay/item_class_names.json` + `ItemClasses.Name`, preserving English item text). `UniqueCatalog.tsx` / `uniqueCatalog.ts` browses `uniqueCatalogJson` with variant/roll pickers (`uniqueItemDraftJson`). Both share `ItemDraftWorkbench` and `normalizeItemDraftJson`.
 
 <a id="web-limbs"></a>
-## 超越肢体
+## Transcendent Limbs, Tattoo Runes, and Beast Companions
 
-`arm1`、`arm2`、`leg1`、`leg2` 对应 PoB 的 `Arm 1/2`、`Leg 1/2`，游戏类别为
-`IncursionArm`／`IncursionLeg`。解码为 `items.limbs`，会话与请求用独立 `limbs` 列表整体覆盖。
-词条全局生效，来源按栏位记录，归因项类型为 `limb`。旧存档默认无肢体。
-WeGame 的 `IncursionArmRight/Left`、`IncursionLegRight/Left` 分别对应第一／第二肢体。
-肢体无符文孔、无市集位置，不进入符文编辑器、装备优化或“查找更好”。
+`arm1`/`arm2`/`leg1`/`leg2` map to PoB `Arm 1/2`, `Leg 1/2` (`IncursionArm`/`IncursionLeg`), decoded in `items.limbs` and overridden atomically via `limbs` (global mods with `limb` attribution; no rune sockets or trade slots; WeGame `IncursionArmRight/Left` & `IncursionLegRight/Left` map to 1/2).
 
-此外，Runic Meridians 纹身符文（`items.tattoo_runes`，对应 PoB 活动 `<ItemSet>` 中的 `<RuneSlot>`）与捕获野兽伙伴（`beast_companion`，对应 `<Build>` 中的 `<BeastCompanion id="..."/>`）均随 `DecodedBuild`、结构化计算请求 `CalculateBuildRequest`（省略时保留导入值；传 `{}`／`""` 显式清空）及 PoB2 XML 导出完整透传。
+Runic Meridians tattoo runes (`items.tattoo_runes`, `<RuneSlot>`) and captured beast companions (`beast_companion`, `<BeastCompanion id="..."/>`) round-trip across `DecodedBuild`, `CalculateBuildRequest` (omitted preserves imported value; `{}` / `""` clears), and PoB2 XML export.
 
 <a id="web-weapon-sets-and-skill-selection"></a>
-## 武器组、技能与导出
+## Weapon Sets, Skills, and Export
 
-### 命名技能集与选择身份
+### Named Skill Sets and Effect Identity
 
-技能页可选择、新建、复制、重命名或删除 SkillSet，至少留一组；跨 BD 的可复用技能组合库独立。
-操作前保存当前编辑，切换只替换技能与该集主选择，保留角色、装备、配置、队伍、笔记。
-主技能绑定仍决定自动切武器组。保存等级、品质、腐化、形态、启用、Full DPS 数量、组绑定与宝石全局武器标志。
-替换技能集使旧编辑器／规划器失效。
-`SkillSet.mainSocketGroup` 从 1 起，0 为未指定，活动值同步标准 `Build.mainSocketGroup`。
-旧文件未记忆的非活动集首次选第一组；PoB2 再保存可能丢掉扩展记忆。
-稀疏 id、旧平铺 Skills、可识别来源的扩展属性都保留；删除重复组后不猜不透明元数据归属。
+Skills page creates, duplicates, renames, and deletes SkillSets (keeping >=1; independent of cross-build reusable templates), replacing only skills and `SkillSet.mainSocketGroup` (1-based, 0 = unset). `main_active_skill` counts non-support active effects ordered by `GemEffects.GrantedEffectDisplayOrder` (including support-granted active effects); edits and upgrades track effect identity, not just index. Skill forms use `stat_set_index` / `stat_set_indexes` (`effect_forms`, carrying optional `name_zh_cn`/`name_zh_tw` from `ActiveSkills.DisplayedName`, shared by `SkillFormControls`). Stage inputs appear only where engine readers exist (`skillFlameblastStages`, `skillChannelStages`, `skillIncinerateStages`). Disabled gems (`enabled: false`) stay editable and strip before calc indexing; `corrupted: true` round-trips without altering gem level. Unknown/ambiguous WeGame hosts disable their whole group cleanly while unknown supports keep their slot without disabling a known host.
 
-`main_active_skill` 从 1 起，按宝石顺序统计非辅助效果；每颗宝石内按
-`GemEffects.GrantedEffectDisplayOrder` 排，辅助授予的主动效果也计入。
-宝石主效果不保证为 1。宝石选择器的颜色筛选可用 Tab 到达。目录 `active_effect_ids` 是该有序列表；`additional_skill_ids`
-只是附加效果／stat-set 别名的显示元数据，不额外加入宝石选择器。
-编辑和升级应用按身份保持效果，不只记旧序号；省略时选第一个。
+### Weapon Sets
 
-形态另用授予宝石的 `stat_set_index`（以及按授予效果区分的 `stat_set_indexes`，对应 PoB2 `<StatSetIndex>`）。`effect_forms` 按游戏顺序列出 index、稳定 id、标签，
-缺标签用本地化回退，没有可选 index 则不提供。技能与 Calcs 共用 `SkillFormControls`，导出重导入保留。
-附属技能可在 `effect_forms` 中提供 `name_zh_cn` 和 `name_zh_tw`，由授予效果关联的
-`ActiveSkills.DisplayedName` 取得。多个宝石共用同一附属效果时，优先使用效果自身的译名。
-只为引擎读取的层数提供输入：Flameblast → `skillFlameblastStages`／`FlameblastStage`，
-分阶段引导攻击 → `skillChannelStages`／`ChannelStages`，Incinerate → `skillIncinerateStages`／`IncinerateStage`。
-目录 `stage` 给出 `config_input`、min、max、default；空值用默认，XML 保留。
-它们是计算假设，不是每颗宝石的轮转时间；球／风暴没有层数输入时不造控件。
+Up to three weapon sets and exclusive passives live in `weapon_swap` (`SocketGroupInput.weapon_set: 1 | 2 | 3 | null`, `weapon_set_mask: [bool; 3]`). Set 3 unlocks via Manifold Master (`50042` / `AdditionalWeaponSet`); locked builds gate set 3 back to set 1. `toRequest` puts active set into `items`/`allocated_nodes` with `weapon_swap.active: 1 | 2 | 3`, packing inactive sets into `alternate_items` / optional `third_items` and `exclusive_nodes` / optional `third_exclusive_nodes` (2-set builds omit optional fields). Groups keep original `enabled` flags and indices (never pre-masked by active set); `WeaponSet1`/`2`/`3` conditions follow `active`; inactive-set groups resolve gem levels on their own weapons.
 
-宝石 `enabled` 省略为 true。停用仍保留编辑／存档／XML／请求，准备视图时在辅助、buff、
-保留、触发、召唤生物之前移除，序号只数剩余效果。腐化只在 true 时写 `corrupted`，
-由 WeGame 字段或 PoB `<Gem corrupted>` 往返；影响要求腐化的词条，不自行改等级。
-窄于 444px 时宝石名另占一行。缺稳定 id 的插槽保留原名与等级等元数据，计算排除，
-导出 PoB 无法安全恢复名称时明确报错；PoBR JSON 仍保留。
-WeGame 导入遇到未知或重名的宿主时保留整组并停用，避免误选其中的另一颗主动宝石。
-未知辅助只保留自己的插槽，不停用能识别的宿主。
+### Default Skill, Skill Metrics, and Full DPS
 
-### 武器组
+When no main group is specified, PoBR selects the highest combined-DPS enabled effect once without dirtying clean imports (never chasing edits afterward). Overview's "Impact if removed" links directly to the worn gear/flask/charm/limb slot and restores scroll/focus on return.
 
-PoB／WeGame 解码保留最多三组武器与专属点，位于 `weapon_swap`。
-切组只换武器对和专属点，共用装备、天赋、珠宝不变，空副手保持空。
-技能可绑定 1／2／3（`SocketGroupInput.weapon_set: 1 | 2 | 3 | null`，并在 `weapon_set_mask: [bool; 3]` 保留如三选二的原始掩码）或跟随活动组；改主技能先选其绑定，再重算、比较和市集分析。
-第三武器组由 Manifold Master（节点 `50042` / `AdditionalWeaponSet`）解锁；未解锁时计算阶段门控回退至第一武器组并忽略第三组装备与专属天赋。
-WeGame 没有可靠绑定，不能按返回顺序推断，玩家需手动指定；旧导入丢过另一组的存档要重新导入。
+`skillMetricsJson` returns `skills` and `item_errors` with three protocol-27 states:
+- `calculated`: hit/DoT/combined DPS, avg hit, action rate, mana/life cost, cooldown (preserving zeros).
+- `event`: synthetic thorns or on-kill explosions (`metrics` and `error` null; `event.average_hit` / `event.chance_percent`; excluded from highest-DPS auto-pick; sets `main_event` when selected).
+- `unavailable`: unresolvable/failed effect with error preserved (never breaks sibling rows).
 
-`toRequest` 将活动组的物品／天赋放入 `items`、`allocated_nodes`，并写
-`weapon_swap.active`（取 `1 | 2 | 3`）。`alternate_items` 与可选字段 `third_items` 按非活动组顺序承载其余武器对，专属点（`exclusive_nodes` 与可选 `third_exclusive_nodes`）保留以重建 Full DPS 上下文（二套构筑省略可选字段保持兼容）。
-所有组保留用户启用状态与原始索引，不能先按活动武器组改写 enabled。
-Rust 区分启用与武器活动：Blink 等全组保留仍可见，主技能、总览与触发来源按当前装备。
-显式主组绑定另一组时暂不可解析，不悄悄改选。
-`runSkillMetrics` 按需要逐组请求，shared 只出现一次。每行独立计算，不模拟交替轮转，也不相加。
+`include_in_full_dps` + `group_count` (else gem `count`) drive opt-in `full_dps: true` requests and sidebar `FullDPS` / `FullDotDPS` display. Full DPS assumes simultaneous counted sources without rotations; see [Full DPS](calc-outputs.md#full-dps).
 
-“使用武器组 1/2/3 时”的词条（`WeaponSet1`／`WeaponSet2`／`WeaponSet3`，如 Rigwald's Ferocity）按 active 生效。
-仅 `{ pob_code }` 请求按导入主技能所用组选择（授予该技能的武器或显式绑定），否则用来源活动物品组。
-原始物品视图与此一致。绑定另一组的技能按另一组武器取宝石等级／品质。
-JSON／PoB 保存三组武器和专属点（`<WeaponSet3>`、`Weapon 1/2 Set 3`），组绑定通过 `set1`／`set2`／`set3` 往返。
+### Minions and PoB Export
 
-### 默认技能、总览与 Full DPS
+`MinionSelection.tsx` consumes `minionCatalogJson` (monster ID, name, `beast`, `spectre`, 1-based skills, optional `monster_variety_id`, skill choices) and round-trips `skillMinion` / `skillMinionSkill`.
 
-没有主组时，从可计算的启用效果中选综合 DPS 最高者，只自动选一次，不标记未编辑导入为脏。
-后续编辑不追着最高值切换，没有可计算效果则不选。导入的显式选择始终保留，包含功能技能和辅助授予效果。
-总览标记最高值以便发现差异。逐技能缓存不随查看选择重算；返回已看技能可复用结果。
-选择总览行同时选择原组、完整效果序号和武器绑定。
-删组会调整主索引；主组被删时选剩余启用组及其绑定。
-
-总览的「移除后影响」按来源类型和槽位 ID 打开当前穿戴的装备、药剂、咒符或义肢。点击来源或用键盘激活该行后，焦点移到装备详情，已有草稿继续保留。技能组及无法对应到已穿戴物品的来源只显示贡献值和名称。从装备页直接返回总览会恢复指标、列表位置和来源行焦点。换装或切换武器组后需重新计算贡献，切换构筑或阶段会清除这次定位。
-
-`skillMetricsJson` 返回 `skills` 和 `item_errors`。每行以 `group_index`、`active_skill_index`、`skill_id` 标识，
-保留未支持诊断。协议 27 有三种状态。
-
-- `calculated` 返回命中、持续与综合 DPS，以及平均命中、行动频率、魔力和生命消耗、冷却。零值保留。
-- `event` 表示构筑码生成的荆棘或击杀爆炸。此时 `metrics` 和 `error` 均为空。
-  `event.average_hit` 表示减伤前的单次非暴击荆棘平均伤害，`event.chance_percent` 表示符合条件的击杀触发爆炸的百分比。
-  证据不足时相应字段缺省。事件不参与最高 DPS 排名，选为主组时 `calculateBuildJson` 返回 `main_event` 且 `main_skill` 为空。
-- `unavailable` 用于无法解析或计算失败的效果，`metrics` 为空并保留错误，不影响其他行。
-
-例如本赛季样本 ninja-59 的主宝石为 Despair，所选第三个效果是辅助授予的 `ChaosFrogExplosionPlayer`。
-比较数值前应先核对效果身份及触发频率。
-
-`include_in_full_dps` 纳入组；`group_count` 为空时用各宝石可为小数的 `count`，0 排除实例。
-只有存在纳入组时会话才请求 `full_dps: true`，此时侧栏显示 FullDPS／FullDotDPS，含算出的 0。
-Calcs 的 `full_dps.skills` 列数量、贡献与诊断；独立总览仍不求和。
-各组用自己的武器／天赋上下文，汇总缓存不依赖查看效果。
-新请求直接保留 enabled，`full_dps_enabled` 只兼容旧客户端的武器组遮罩。
-Full DPS 假设计数来源同时生效，不模拟轮转；叠层规则见[输出契约](calc-outputs.md#full-dps)。
-
-### 召唤生物与导出
-
-`MinionSelection.tsx` 让召唤宝石选择怪物与技能。
-`minionCatalogJson` 返回怪物 id、name、beast、spectre、可解析技能（index 从 1 起）、
-可选 `monster_variety_id`（有游戏怪物变种时；灵体即其 id），
-以及召唤技能的 `skill_id`、choice（beast／spectre）、固定 `minion_ids`。
-同伴选带 beast 的灵体，灵体选 spectre 定义，其余用自身列表；搜索保持已选怪物可见。
-宝石 `minion`、`minion_skill` 经 `skillMinion`／`skillMinionSkill` 往返，顺序只数求值器可解析效果。
-改怪物清空技能；未知导入身份保留并显示不可用。
-
-PoB 导出更新角色、主技能、配置、笔记，保留其他方案及所选组 id。
-`decodeBuildLoadoutJson` 返回新选择的 `code`，须作为后续导出底稿保存。
-带 `base_code` 导出时，原码解码失败会返回 `decode_error` 并停止导出，避免丢失其他方案。
-合并时按物品原文逐件复用池中的 ID，只为缺少的副本追加条目，同时更新装备栏与珠宝引用。
-多件同文物品各用独立 ID，其他方案和物品池原有条目保持不变。
-敌人档位写 `enemyIsBoss`，自定义词条写原生 `CustomModifierBlock`。
-只活动 ConfigSet 参与计算，非活动组保留。旧 `customMods` 仍可导入；合并启用块时不重复应用。
-版本 7 起 `custom_modifier_blocks` 保留顺序、标题、enabled、原文；空数组明确清空。
-禁用／空块也保存，旧平铺存档仍可读。`mode_effective` 是运行时视图，不导出。
-启用块的宝石等级／品质行与物品同样生效，不能解析的行显示 `Config: <line>`，不妨碍其他行。
-任务奖励 None 不产生词条。
+PoB export updates character, main skill, config, and notes while preserving sibling loadouts and pool item IDs (reusing IDs by exact item text, never mutating other loadouts; returning `decode_error` if `base_code` fails). Writes `enemyIsBoss` and native `CustomModifierBlock` (`custom_modifier_blocks`, preserving disabled/empty blocks; `mode_effective` stays runtime-only; active-block gem level/quality lines work like gear).
 
 <a id="web-passive-tree-editing"></a>
-## 天赋树编辑
+## Passive Tree Editing
 
-`dataInfo()` 返回 `{data_version, tree_version, locales}`，Web 依据当前树标签校验导入的构筑。
-标签唯一来源为 `GameData::tree_version()` 的 PoBR 规则表；游戏补丁前缀无条目时报告 `unknown_tree_version`。
-`passive_jewels.json` 的兼容标签只用于校验，不一致时报告 `tree_version_mismatch`，不推导或回退标签。
+`dataInfo()` returns `{data_version, tree_version, locales}` (`GameData::tree_version()` is the sole source of truth; mismatched/unknown versions report `unknown_tree_version` / `tree_version_mismatch` without touching workspace state). Initial open shows full main tree + active ascendancy without auto-zooming on async load (explicit ascendancy selection focuses once; panning reaches any outer edge comfortably).
 
-首次打开或返回天赋树时显示主树和当前升华的全景，恢复升华与异步加载节点不会自动放大升华盘。
-明确选择升华时只聚焦一次；聚焦升华、重置全景和规划器定位仍按对应操作导航。
-平移和缩放时，视野中心可以移到主树和当前升华盘整体范围的任一边缘，方便把外围节点拖离工具栏后点击。
+`crates/pobr-tree/src/allocation.rs` supports shared (`mode 0`) and weapon sets 1–3 (`mode 1 | 2 | 3`; mode 3 requires `AdditionalWeaponSet`, else `third_weapon_set_locked`). Shared nodes must connect to class start; set exclusives path through shared + own set; keystones, jewel sockets, and ascendancies are always shared; refunds preview before removing disconnected nodes, attribute choices, and refunded socket jewels. Spent regular points = `regular + max(sets[0], sets[1], sets[2])` (starts free; ascendancy max 8; weapon points bounded by set cap, raised by Weapon Master `8272`; engine assumes full 24 quest points = `level - 1 + 24`, over-budget imports may reduce but never worsen deficit).
 
-`crates/pobr-tree/src/allocation.rs` 支持共用、武器组 1、武器组 2 与武器组 3（模式 3 分配需已分配 Manifold Master 节点 `50042` / `AdditionalWeaponSet`，未解锁时返回 `third_weapon_set_locked`）。
-共用点必须自行连到职业起点，组专属路线只能走共用和本组点。
-关键天赋、珠宝孔、升华永远共用；在组模式分配或“转为共用”时，同时提升所需过路点。
-退点先预览，再移除各武器组中断路或失去解锁前置的节点、属性选择和被退孔的珠宝。
-职业／升华起点受保护；没有效果选择的 mastery 不能加，也不能当路线。
-
-普通已花点数 = 共用普通点 + 三组专属点中较大者（`regular + max(sets[0], sets[1], sets[2])`），起点免费；升华单独计，最多 8 点。
-选择已分配的珠宝孔时，点数栏显示构筑当前点数。退掉该孔的预估影响可在节点详情中查看。
-武器组点受组额度限制，不是额外普通点。Weapon Master（8272）只提高组额度。
-点数上限来自引擎：界面用 `previewTreeEditJson` 预览一个已分配节点在所属分配组中的原样分配，读取返回的上限；
-空树或只有起点时，预览职业起点相邻普通节点的武器组专属分配，只借用上限、不应用分配。没有合法预览时上限显示 `—`。
-Web 不重算剧情奖励，也不按节点名称猜起点：职业起点来自 `tree_effects.class_starts` 与分配授予的根，缺失时不规划路线，
-普通点数无法确定时也显示为未知。默认过路属性取职业基础属性中最高的一项。
-引擎按全部 24 剧情奖励规划（普通上限 = 等级 − 1 + 24，组额度为 24 加转换），不记录逐角色任务进度。
-超预算导入可减少超额，不能加重。
-
-版本 9 的 `previewTreeEditJson({ request, node, mode, action, quest_points })`
-校验鼠标、键盘、属性选择与详情编辑。mode 为 `0 | 1 | 2 | 3`（0 为共用，1／2／3 对应三组武器专属），action 为 allocate／refund／promote，
-quest_points 为 0–24、默认 24。返回 `{ valid, reason, result, current_points }`，`result` 包括完整共用／各组分配（含可选 `exclusive_third`）、
-新增／移除／提升点、路径、`points_used`／`points_max` 与 `weapon_points_used`／`third_weapon_points_used`／`weapon_points_max`。
-兼容字段 `current_points` 按原分配返回已用普通点、普通点上限与各组已用武器点（含可选 `third_weapon_points_used`）。
-它可用于断路导入和无效编辑的预算检查。原分配含未知节点、重叠分配或归入武器组的共用专属节点时，该字段为 null。
-请求须已载入活动组分配；应用前再次检查请求和模式仍相同，保留另一组属性与装备。
-悬停数值用完整验证路线，属性快捷键不能加断路点。
-
-断路／不支持导入保持原状并诊断。
-断路可明确修复或退点，最终仍校验连通与预算，其他无效状态拒绝编辑。
-切组／阶段、导出重导入保留非活动分配。自动规划仍不能退武器组专属点。
-
-节点威力报告 `nodePower::evaluateNodePower` 列主树和当前升华未分配的核心／关键点，可选小点。
-支持名称／id／词条筛选，按节点名、点数、路线收益或每点收益排序，每页 50 行。
-节点名旁显示每点收益。下一行显示路线点数与合计收益，展开可看节点类型与单点收益。
-路线收益完整重算，每点收益除以新增点数并含过路属性；单点收益独立复用热力图。
-每目标只评估一条受支持最短路线，不保证全局最优或剩余点足够。
-每批最多 16 个路线目标，单点请求最多 16 个；批间取消，不能中断已运行的同步 WASM。
-筛选或折叠取消时保留已完成行；BD、目标、过路属性或数据变更使其失效，离页取消。
-无路、错误、新增未支持项不评分；基准限制可见，未知值排在已评分后面。点名称只定位，不加点。
-
-### 天赋树版本
-
-只使用当前数据包的天赋树。显式指定其他版本时返回 `unknown_tree_version`，不得覆盖当前工作区。无标签和 `Default` 使用当前树。天赋加点、属性选择与方案应用仍可撤销。
+`previewTreeEditJson({ request, node, mode, action, quest_points })` validates every mouse/keyboard/attribute/detail edit and returns `{ valid, reason, result, current_points }` (including optional `exclusive_third` and `third_weapon_points_used`). `nodePower::evaluateNodePower` evaluates unallocated notables/keystones (optional smalls) in 16-target batches (50 rows/page, one shortest supported path per target, invalidating on build/goal/data changes).
 
 <a id="web-configuration"></a>
-## 配置
+## Configuration
 
-ConfigSet 可选择、新建、复制、重命名、删除，至少留一组；操作前保存当前编辑。
-`applyNamedConfig` 只换配置与自定义块，保留角色、树、装备、技能、队伍、笔记。
-组用 XML 稳定 id，保留非活动组、未知标量、false／0／文本、未改值的原拼写、扩展属性／子节点。
-旧平铺 Config 首次管理转 Default，不存在的 id 报错。
+Named ConfigSets create, duplicate, rename, and delete cleanly by stable XML ID (wrapping legacy flat Config as `Default`). Controls show typed defaults without writing them as overrides; fixed quest rewards default on and choice quests default `None` (explicit imported `false`/`0` wins); source acts only as Reset baseline.
 
-控件读取类型化默认值（state_bool、state_number、placeholder_number、从 1 起的列表 index），
-不把默认值写为覆盖。固定任务奖励默认开，选择奖励默认 None；显式导入 false／0 优先。
-导入显示可关闭的配置核对提示。
-活动会话值决定控件、摘要、计数和适用性，包含对比复制后缺失的键。
-来源只作 Reset 基准：清除键显示目录默认，还原恢复原类型值。切阶段／刷新保留区别；
-选择／管理命名组会先写 XML，并将所选组设为新还原基准。
-
-默认“适用于此 BD”，可切“显示全部”。`configVisibility.ts` 按 `config_context` 判断
-`if_stat`、`if_skill_type`、`if_skill_flag`、`if_option`、`if_cond`、`if_mult` 等。
-同类条件取 OR，不同类取 AND。`if_option` 分别解析默认与保存值，不丢 false／0。
-无法判断时保持显示并说明；适用不证明实现。导入／显式设置始终显示，筛选不编辑或丢弃值。
-静态 tooltip 随目录抽取，动态回调不序列化；未翻译说明保持原语言并标注，技术键可展开查看。
-
-配置目录由 `GameData::effective_config_rows()` 统一提供：在基础目录上叠加 `crates/pobr-gamedata/src/domains/config_options/` 全部十五份 PoBR 自有配置选项 JSON（14 份 `*_config_options.json` 与 `poe_1_0.json`），并按版本过滤 1.0 已退役项（如 Volatility 选项与 Qimah Seven Pillars 剧情奖励）。
-`web/src/lib/configGameRelevance.json` 统一由 `pobr-pack config-relevance`（`devtools/config_relevance.py` 为薄包装）按同一 1.0 有效目录审查并 fail-closed 校验；判定为 `not_in_game` 的项不显示在两种视图或已配置计数中。
-所需技能检查游戏效果 id／显示名及宝石物品名，其余使用保守的游戏文本证据。
-同一生成清单（`web/src/lib/configGameRelevance.json`）用于覆盖报告，目录／数据更新后再生成。未知数据版本保留全部项。
-被排除的保存值仍留在高级原始编辑器，导出不丢失。
-
-只有请求 `config_context: true` 时返回上下文，使用 `calculate_with_data_session_tracked`。
-上下文在分解查询前取，避免显示查询污染读取记录。普通计算不跟踪；旧 benchmark 中最高开销为 Blood Mage 17.5%。
-会话只在配置页打开、返回、编辑或直接恢复到该页时请求；离页后不请求。
-该标志不保存，不进入规划／对比或导出。
-
-角色 `overridePowerCharges`、`overrideFrenzyCharges`、`overrideEnduranceCharges` 只在对应使用条件启用时
-提供 `*Charges` 覆盖。缺失／0 默认最大值，禁用取最小值；显式数字至少最小值，可有小数，不截到最大。
-每球 multiplier 独立向下取整。导入 Bool／Text 保留，数字字符串不暗转数字。
-角色与召唤生物控件的可见名称、无障碍名称、搜索与还原各自区分，编辑一方不改另一方；这不证明全部召唤生物球效果已计算。
+Default view is "Relevant to this build" (toggleable to "Show all"): `configVisibility.ts` evaluates `config_context` (`if_stat`, `if_skill_type`, `if_skill_flag`, `if_option`, `if_cond`, `if_mult`; OR within kind, AND across kinds; always shows imported/explicitly set values). Effective rows come from `GameData::effective_config_rows()` (base + 15 PoBR JSON files minus retired 1.0 items like Volatility and Qimah Seven Pillars), filtered fail-closed by `web/src/lib/configGameRelevance.json` (`pobr-pack config-relevance`, excluding `not_in_game` while keeping saved values editable in raw view). `config_context: true` runs only on the Config page (omitted from planners, compare, export, and routine edits). Charge overrides (`overridePowerCharges`, etc.) apply only when their use condition is active, separating player vs. minion controls cleanly.
 
 <a id="web-party-effects"></a>
-## 队伍效果
+## Party Effects
 
-配置页可命名、启停、删除队友，粘贴 PoB 码或直接填导出 buff 文本。
-保存 `Party` 的 Aura、Curse、Warcry Skills、Link Skills、EnemyConditions、EnemyMods 块。
-成员状态随阶段保存、计算请求和 PoB 导出。
-导入成员码前清空其自身队伍，防止递归放大，再计算资源、三属性及已支持的外放光环／诅咒，
-计入等级、品质、辅助、装备、天赋、配置与施法者限制。可重算同名效果替换导出值，其余沿用原块。
-战吼／链接等依赖导出文本或手填；只支持简单 parent／partyMembers 资源属性缩放。
-嵌套 LIST、复杂标签、不支持的 GlobalEffect 保留并诊断，不能剥掉限制变为无条件效果。
-
-效果走既有 buff pass，使用接收者缩放、最强副本合并与各施法者诅咒上限，来源以 `party.<member>` 开头。
-停用只移除贡献，保留文本。标准 `ImportedBuffs` 合并启用成员，保留 `ExportedBuffs`；
-可忽略的 `PoBRMember` 扩展保存名字、文本、enabled，PoB2 再存可能丢掉成员边界。
-版本 14 开始支持成员导入与队伍状态。
+Config page manages named party members (toggleable, deletable, paste PoB code or raw buff blocks), persisting `Aura`, `Curse`, `Warcry Skills`, `Link Skills`, `EnemyConditions`, and `EnemyMods` across stages, calc, and PoB export (`ImportedBuffs` / `ExportedBuffs` + ignorable `PoBRMember`). Importing a member strips its own party before computing resources, attributes, and outgoing auras/curses (`calc::buff_pass`, provenance `party.<member>...`).
 
 <a id="web-calculation-details"></a>
-## 计算明细
+## Calculation Details
 
-同一 actor 的同一 stat 最终值在标题、结果栏、概览、Calcs 合计、伤害链末项及分项链接中使用相同精度，
-统一调用 `statDisplay.ts` 的 `statFormat`／`formatStatValue`；角色与召唤生物、三种界面语言遵守同一规则。
-整数取整并加千分位；普通数值绝对值达到 1000 时取整，否则最多两位小数；百分比最多一位小数，
-速率固定两位小数。`MainMinionDPS` 与 `TotalDPS` 使用相同格式。伤害链的平均击中、命中率和末项 DPS
-分别使用 `TotalHitAvg`、`HitChance`、`TotalDPS` 的最终格式；每秒使用次数在没有装填或能量触发调整时
-使用 `ActionRate` 的最终格式。敌人减伤后的击中、装填或触发调整前的速率、DPS 综合倍率、装填倍率和
-触发倍率属于中间值，使用 `formatNumber`；减伤后击中尚未计入命中率，DPS 综合倍率包含数量倍率。
-公式步骤中已等于 `TotalHitAvg` 或抗性封顶／保底前 `ResistTotal` 的结果，以及 Combined DPS 各分项（击中 DPS、持续伤害与异常 DPS）的数值，也使用对应 stat 的最终格式。
-词条来源组的小计只汇总该组生效的 BASE／INC 或连乘 MORE，不包含其他来源及后续计算步骤，
-使用 `formatNumber`。显示舍入不改变计算输入或结果。
+Every display of the same `(actor, stat)` across headers, results rail, overview, Calcs totals, damage-chain endpoints, and links shares `statDisplay.ts` (`statFormat` / `formatStatValue`) across player/minions and all three UI locales (integers grouped; normal numbers rounded at `|v| >= 1000` else <=2 decimals; `%` <=1 decimal; rates fixed 2 decimals; intermediates use `formatNumber`; display rounding never alters calc).
 
-能量 meta 技能的 `energy_trigger` 列容量、消耗、事件速率、返还与触发速率。
-`SkillTriggerRate`、`TriggerRateCap` 用公式说明，TotalDPS／ActionRate 含能量速率调整。
-配置可提供可格挡来袭命中、召唤生物死亡速率／Power、闪避翻滚频率、Invocation 每秒使用次数。
-缺事件来源或缺少格挡／闪避翻滚等必要机制时触发率与 DPS 归零（保留单次命中伤害），标 `at_own_rate: false`、`source: null` 和 `missing_source`，显式 0 同样停止触发。
-来袭优先 `energyIncomingHitRate`，再用显式 `enemySpeed`；未设 Invocation 次数时估计冷却允许下立即使用。
-五项外部事件输入（含每秒闪避翻滚次数 `energyDodgeRollsPerSecond`）按稳定 meta id 的 `if_skill` 筛选。CLI 旧暴击能量字段保留兼容。
+Energy meta skills surface `energy_trigger` and `SkillTriggerRate` / `TriggerRateCap` (zero rate/DPS with `at_own_rate: false`, `source: null`, `missing_source` when event sources or required block/dodge mechanics are missing; 5 external inputs gated by meta `if_skill`).
 
-`breakdowns` 省略时仍用旧默认（角色 BREAKDOWN_STATS 与全部召唤生物明细），`[]` 不生成明细，
-列表先去重，只算所列 id，未知 id 报参数错。`breakdown_actor` 可为 player 或 minion/index，
-索引必须属于本次响应。数值与 actor 身份不受明细选择影响，技能总览／Full DPS 缓存忽略它们。
-普通编辑发空列表，打开一行才请求一项。Calcs 初始选可用伤害指标，无主技能则选资源。
-常用列表按稳定 id 筛，不按非零筛；全部、搜索和类别可访问完整目录，搜索不丢当前明细。
-
-`displayCatalogJson()` 无需游戏数据，返回所有显示属性的 `id`、`category`、`value_type`、
-`higher_is_better`；`getBackend()` 复用 `descriptors.ts` 的一次性加载缓存，计算响应形状不变。
-后端初始化前使用由同一目录生成、受漂移测试保护的本地副本；初始化后以运行引擎返回的目录为准。
-Percent 值已经是 0–100 显示尺度，统一带 `%`；其他值沿用侧栏精度与倍率显示偏好。
-Calcs 类别顺序包含 Misc，未列出的新类别追加到末尾，不丢弃属性。
-
-`breakdown_descriptors` 默认不随 WASM 响应复制，include_descriptors 才内联。
-`breakdownDescriptorsJson` 无需数据，可按引擎版本取一次；`getBackend()`／`descriptors.ts` 在页面侧附回每个响应。
-每字段明细种类为：
-
-| 种类 | 含义 |
-|---|---|
-| steps | 逐步计算，含手别、伤害、异常、装填表。 |
-| sources | 每组对应一次真实 ModDb 查询；BASE／INC 相加、MORE 按该组精度相乘，不同单位不合计。 |
-| derived | 公式及稳定 id 输入，复用实际计算资源池；敌人输入不能当可相加的 EHP 词条。 |
-| none | 明确显示无明细。 |
-
-分组侧栏可请求全部字段；其中 NumberOfDamagingHits、NumberOfMitigatedHits 尚无耗尽模拟的迭代轨迹。
-目录中部分原始 EHP 字段也为 none，见[防御输出](calc-outputs.md#ehp-与防御字段)。
-最大承伤展示已求解值、敌人倍率与资源池，不重跑求解器。来源合计不等于含基础值的最终值。
-`ChannelTimeToTrigger` 是 Cast While Channelling 从空 Energy 到首次触发的秒数（总容量／持续获取速率），
-不改持续 DPS、重复触发或返还模型。
-
-`StatDetailCache` 按计算版本与 actor 缓存，旧请求不能覆盖新编辑。侧栏打开 Calcs 时清除冲突搜索。
-公式与输入 id 仅显示时翻译。技能总览、归因、召唤生物与手别保持同一工作区。
-`minions` 列实际创建的每个召唤生物：index、minion_id、可选 monster_variety_id、name、summoned_by、skill_id、level、dps、
-life、armour、evasion、energy_shield、stats、breakdowns、breakdown_descriptors。
-`main_minion_index` 按准确宝石和召唤来源定位，同名宝石各保留结果，禁用主组则无主召唤生物。
-stats 的 `MainMinionDPS` 是主召唤生物单只击中 DPS，无主召唤生物时缺省；召唤流派的侧栏、总览、技能、Calcs、比较和热力图以它为主数字。
-每项是一个实例，不乘数量，不模拟怪物技能轮转。火冰电混沌抗性、上限、超上限用角色同名 id；
-四种最终抗性有 steps，上限／超上限为 none。未建模值缺省，不补 0。
-侧栏主召唤生物和 Calcs 切换各用对应 actor，角色值不混入。
+Routine edits send `breakdowns: []` and request single stats on demand; `breakdownDescriptorsJson()` and `displayCatalogJson()` cache once per engine version via `descriptors.ts` (kinds: `steps`, `sources`, `derived`, `none`; some raw EHP fields are `none`—see [EHP and Defence Fields](calc-outputs.md#ehp-and-defence-fields)). `StatDetailCache` keys by calc revision + actor. Minions expose per-instance stats, resistances, and `MainMinionDPS` (used as headline metric for minion builds across sidebar, overview, skills, Calcs, compare, and heatmaps).
 
 <a id="web-workspace"></a>
-## 页面外壳与显示设置
+## Application Shell and Display Settings
 
-借鉴其他工具的设计时，先指出玩家在 PoBR 现有流程里遇到的具体困难，再决定改哪里。优先在玩家正在操作的对象旁补全反馈，沿用所在页面的控件、显示偏好与操作习惯。不要因为参考产品有某个功能，就另造一项需求、新开页签或把玩家带离当前任务。
+When borrowing ideas from other tools, start from a concrete user friction in PoBR's current workflow and add feedback right beside the active object instead of inventing extra tabs or detours.
 
-应用源码在 `web/src/app/`。路由为 `/`（概览）、`/build`、`/skills`、`/items`、`/tree`、
-`/config`、`/trade`、`/compare`、`/calcs`，没有单独 `/v2` 界面或重定向。
-顶栏按“概览｜技能、装备、天赋、配置｜提升、对比、计算”导航；BD 库是管理操作，不占页签。
-本地存储保留 `pobr-v2-` 前缀（键名形如 `pobr-v2-*`），唯一拼写入口是 `sessionStorage.ts`。
-`app/storage.ts` 首次打开时迁移旧 `pobr-build-state`、`pobr-library` 和 `pobr-notes`，
-并在 `pobr-v2-original-backup` 保留原始字符串。完成标记最后写入，失败后可重试；旧键之后只读。
-只有旧界面的浏览器沿用 `pobr-lang`，直到保存偏好。
+App source lives under `web/src/app/` with routes `/` (Overview), `/build`, `/skills`, `/items`, `/tree`, `/config`, `/trade`, `/compare`, and `/calcs` (no `/v2` route). Local storage uses `pobr-v2-*` keys centralized in `sessionStorage.ts` (one-time migration from legacy `pobr-build-state`/`pobr-library`/`pobr-notes` saving `pobr-v2-original-backup` first). Preserve Playwright DOM hooks (`.paper-doll .doll-slot`, `.import-submit`, `#config-heading`).
 
-Playwright 使用的 DOM 标记需保留，
-如 `.paper-doll .doll-slot`、`.import-submit`、`#config-heading`。
+Display preferences (`displayMode`: `grouped`/`compact`/`game`, `pageDisplayModes`, language, theme, font, font size, density) never produce calc inputs or drop drafts.
 
-显示偏好保存 `displayMode`（grouped／compact／game）与 `pageDisplayModes`。
-每页默认沿用全局，可覆盖，重置删除覆盖。旧 itemDisplay 迁移为全局选择；未知模式／路由安全回退。
-语言、主题、字体、字号独立；密度只改间距，不改字号。
-这是显示偏好，不产生计算输入，不改 BD、不重建编辑器或丢规划状态。
-`display-modes.css` 使用语义颜色变量（配合 `@ui-sdk` 控件），树画布操作与表单含义不变，模式只组织明细／结果。
-三语界面按同样意图自然表述；游戏名／词条沿用版本字典，不改原文与稳定 id。
+### Shell Interactions
 
-### 外壳交互
+- Top bar holds brand mark (`BrandMark` inline SVG in `#d8b66f` / `#141516`; simplified mark in top bar, full mark on boot/error; icons in `web/public/{favicon.svg,favicon.ico,apple-touch-icon.png}`), build/stage picker, navigation, command palette, rail toggle, Build Library, save indicator, and Settings. Results rail sits left, page center, detail drawer right (docked at `>= 94rem`).
+- `useSettledCalc` holds the last good same-stage result with `data-stale` during recalc (never across builds/stages; keeps Config groups and Calcs/Full DPS tables from collapsing and resetting scroll).
+- Calcs, Compare, Upgrades, and Tree lazy-load inside per-page ErrorBoundaries wrapping Suspense (visited Tree/Skills/Upgrades stay mounted when hidden, cancelling jobs on leave and rebuilding on stage switch).
+- Results rail shows main skill, enemy tier (default Pinnacle), findings (uncapped resists, over-cap Spirit, unmet attributes, `<95%` accuracy, negative net regen, unparsed lines, item errors), Combined DPS, damage split, collapsible sections, and up to 12 pinned stats.
+- Shortcuts: `⌘K`/`Ctrl+K` (command palette even inside inputs), `1`–`8` (tabs outside inputs), `[` (rail), `?` (help), `Esc` (close drawer). Pasting build codes outside inputs proposes a new build with confirmation.
+- Hover previews wait 120 ms and fetch empty breakdowns via `PreviewContext` (skipping recalc when planners already have results). `JobController` / `useCancellableJob` drop stale results; `useJobBeacon` mirrors progress in the top bar.
+- Reduced motion disables CSS transitions (`transition: none`, avoiding multi-second passive-tree pan stalls) except the 200 ms delayed 2 px progress bar and minimal animationend triggers. Dialogs and row menus return focus to their trigger only if focus fell back to `body`.
+- `VITE_POBR_BACKEND=mock` uses fixtures (varying DPS with `enemy_tier` for UI tests only).
+- **WebMCP agent bridge**: `web/src/main.tsx` calls `initAgentBridge()` (`web/src/app/agentBridge.ts`) unconditionally at boot, registering UI tools via `@ui-sdk/react/agent` (`createAgent`/`registerTools`). `allowAgentStep` gates controls carrying `data-agent-confirm` (confirmation buttons in `AppDialogs.tsx` plus item/skill-template delete controls).
 
-- 顶栏包含身份、BD／阶段选择、导航、命令菜单、结果栏开关、BD 管理、保存状态和设置。
-  结果栏在左，页面居中，右侧可开属性详情。窄屏用抽屉；宽度至少 94rem 才固定详情列，字号会影响阈值。
-- 品牌图标（所有者设计）：顶栏用不带计算符号的简化形（约 26px 下符号不可辨），启动页与错误页用带符号的完整形，
-  都由 `BrandMark` 内联绘制，颜色固定为品牌金 `#d8b66f` 与墨色 `#141516`，不随主题变化。P 与闪电按边界框在方块中居中，
-  浏览器图标用同一位置。浏览器图标在 `web/public/`：
-  `favicon.svg`（简化形，满版圆角方块）、`favicon.ico`（16/32/48 位图回退）与 `apple-touch-icon.png`
-  （满版方形，平台自行加圆角）。
-- `session.calc` 在重算中为空；`useSettledCalc` 保留同阶段最后成功值并以 data-stale 淡化，不跨 BD／阶段，
-  失败不作为有效基准。`computeStatChanges`／`statPolarity` 判断变化：消耗、流失、需求、用时越低越好，范围／持续时间中性。
-  配置的相关选项分组和 Calcs 指标／完整 DPS 也保留该显示快照，不能在每次编辑时清空列表、压缩页面并重置滚动位置。
-  旧快照只用于显示，编辑、计算请求和保存仍使用当前状态；计算失败时显示错误。
-- Calcs、Compare、Upgrades、Tree 按需加载，各自有 Suspense。已访问的 Tree／Skills／Upgrades 保持挂载并隐藏，
-  离页取消计算／画布追踪，切阶段重建；不能因另一页首次加载而丢结果。
-  每页有独立错误边界，包在 Suspense 外；渲染或懒加载失败时显示错误并提供当前工作区备份下载，其他页面仍可打开。
-- 结果栏含主技能、全局敌人档位、问题提示、Combined DPS、伤害分类和目录分区，折叠状态按设备保存。
-  未设敌人档位按引擎默认 Pinnacle，未知原始 enemyIsBoss 标作自定义。
-  问题含普通抗性未达上限、精魂超用、属性不足、命中低于 95%、资源净恢复为负、未解析行和物品失败。
-  页脚显示数据／引擎版本及 calcMs。
-- 属性 `Life` 或 `Minion:<index>:<stat>` 只请求该 actor 的一项明细，不重算基准。
-  `skill-metrics` 和 `full-dps` 分别打开计算页对应视图。最多固定 12 项到结果栏，按设备保存；固定按钮不占 Tab，键盘从详情固定。
-- `⌘K`／`Ctrl K` 输入中也可打开命令。文本框外 `1`–`8` 按顶栏顺序切页，`[` 隐藏结果栏，`?` 看快捷键，
-  Esc 关固定详情。页面已处理的键不再作为全局键，如树悬停属性点的 1/2/3、弹窗 Esc。
-  文本框外粘贴受支持构筑码／链接只提议新建 BD，确认前不导入。
-- 悬停候选 120ms 后，PreviewContext 独立请求空 breakdowns，与有效基准比较，不改 busy。
-  按 stateVersion 缓存并丢旧结果。物品库会试算；辅助推荐、提升中的物品／组合／宝石已有结果，
-  用 showChanges／changesFromRecords 直接展示，不重复计算。换装轻闪栏位，加点轻圈节点，首次渲染不触发。
-- JobController／useCancellableJob 丢弃取消或被替代任务的迟到结果。
-  useJobBeacon 让原有 AbortController／progress 优化器共用顶栏进度，保留各面板取消按钮。
-- 数字 280ms 过渡，共用动画循环，最多 24 项；变化色、标题旁变化提示（4s）、页面 View Transition 和
-  工作超过 200ms 后出现的 2px 进度线只说明状态。减少动态效果设置下数值直接更新，不滑动／循环。
-  该设置关闭 CSS 过渡（`transition: none`，不是极短时长：极短过渡仍会逐元素启动，天赋树平移曾因此卡住数十秒），
-  唯一例外是进度线保留 200ms 的延迟出现（零时长过渡）；
-  一次性动画保留极短时长，让等待 `animationend` 的弹层照常卸载。
-- 确认／输入框（带仍在页面上的触发按钮时）与行操作下拉菜单关闭后把焦点还给触发按钮，但只在焦点仍在 `body` 时这样做：
-  关闭动画结束前用户已打开另一个菜单、对话框或移到其他控件时，焦点保持原位。重新点开同一行菜单不会被正在退出的菜单当作外部点击关掉。
-- VITE_POBR_BACKEND=mock 使用 fixture，DPS 随 enemy_tier 变化以便界面测试，不证明真实引擎行为。
-- WebMCP agent bridge：`web/src/main.tsx` 在应用启动时无条件调用 `initAgentBridge()`（`web/src/app/agentBridge.ts`），通过 `@ui-sdk/react/agent` 的 `createAgent`／`registerTools` 暴露页面交互工具，当前无运行时关闭开关。`allowAgentStep` 拦截带 `data-agent-confirm` 属性的控件（`AppDialogs.tsx` 中的确认按钮，以及物品库与技能模板库的删除控件），未标注该属性的控件仍可被调用。
+### Per-Page Layout Invariants
 
-### 各页面的布局
+| Page | Required Behavior |
+| --- | --- |
+| Build Library | Unedited default stage shows expanded Import first; existing saves show Build list first + collapsed Import on narrow screens (side-by-side on wide). Inline Preview inspects stage character, main skill, and up to 3 items read-only before Open; stage card shows saved node count (not tree points spent). |
+| Overview | Headline metrics, `deriveFindings`, settled skill rankings, cancellable impact-if-removed, diagnostics, versions. Missing elemental resists compare against `<Element>ResistMax` (fallback 75) and pass that cap to Upgrades. |
+| Equipment | PaperDoll grid + flask/charm row + collapsible limbs (2-col `<21rem`, 1-col `<14rem`, preserving `slotButton` labels). Library try-on, direct equip, rune picker with search/preview/confirm. |
+| Skills | Left list, right editor (mobile shows editor first), starred main skill, supports, relative DPS bars, Full DPS badges, advanced section for count/minions/notes. |
+| Config | Scenario bar (Mapping/Boss/Pinnacle/Uber) with presets collapsed; one category at a time; confirmed-read options grouped once (`#config-<var>` unique); never reshuffles category mid-edit; search/changed filter spans all categories. |
+| Upgrades | First fold exposes paste-item compare and per-slot upgrade search; joint planner and trade settings collapse; trade results separate item sum, relative weights, and per-line estimates. |
+| Compare | Fixed A/B picker defaulting to first differing tab (inactive panels unmounted); read-only with baselines; clear sender/receiver on stage copy. |
+| Calcs | Side-by-side metrics + detail on desktop (list first on narrow; deep-linked stat opens detail and restores focus on back). Ledger calls `lineUsage` on demand, prioritizing unparsed/unmodelled/inactive/unread lines. |
+| Tree | Canvas search by name/mod/ID with keyboard nav; distinct rings for selected, class start, keystone, and jewel sockets; point summary splits regular, weapon sets, and ascendancy (above canvas on narrow screens). |
 
-| 页面 | 必须保持的行为 |
-|---|---|
-| BD 库 | 仅有未编辑的默认阶段时，导入在前并默认展开；已有存档时窄屏先列出已保存的 BD，再显示折叠的“导入 BD”。宽屏两区并列，顺序相同。折叠保留输入；从空概览明确选择导入时展开并聚焦输入。点击构筑名打开上次编辑的阶段。行内「预览」可查看该构筑各阶段保存的角色、主技能与最多三件代表装备；未指定主技能时展示可识别的已保存技能。切换预览阶段只读取存档，点击「打开此阶段」才切换编辑器。阶段卡显示已保存的节点数，不代表天赋树的已花点数。 |
-| 概览 | 关键值、deriveFindings 提示、保留到刷新完成的技能排名、可取消的移除影响计算、诊断和版本。按资源显示负净恢复，可打开对应明细。未计入的词缀集中在「需要关注」，导入回执定位到这份清单。元素抗性不足按 `<Element>ResistMax` 判断，缺失时回退 75，缺口为上限减当前值。「到提升页补抗性」带上该上限。 |
-| 装备 | PaperDoll 人形栏位，药剂和咒符一行，没有肢体时折叠。容器小于 21rem／14rem 改双列／单列，保留 slotButton 输出与标签。物品库条目可直接试穿。选中兼容槽位后，也可直接装备。符文选择器展示当前增幅物，支持搜索和预览，确认后才应用。 |
-| 技能 | 左列表、右编辑，显示星标主技能、辅助、组标记及相对最强技能的 DPS 条。手机先显示当前编辑器，可展开其他组。组标题标出计入完整 DPS 的状态，高级区保留该开关与数量、召唤生物和笔记设置。 |
-| 配置 | 场景条切 Mapping／Boss／Pinnacle／Uber，预设数值默认折叠。一次显示一类，窄屏分类下拉与搜索、范围相邻。读取确认的选项集中显示一次，保证 `#config-<var>` 唯一。设置过程中不因关联性移动分组，if_option 依赖项仍在自身类别。搜索和改动筛选可跨类别。 |
-| 提升 | 首屏提供粘贴物品试算和按栏位找升级，联合规划和市集设置折叠。市集结果区分别显示整件市集分数、相对筛选权重与单条估算收益。整件试算标出被替换位置、目标和约束。 |
-| 对比 | A/B 选择固定，默认打开首个有差异的属性、装备、技能、配置或天赋页签。非活动面板卸载。带基线时只读，阶段之间的复制标明真实方向。手机保留 A、B、差值和百分比标签。 |
-| 计算 | 桌面并排显示指标与详情。窄容器从导航进入先显示指标，指定指标的链接直接打开详情，返回后恢复指标焦点。Ledger 按需调用 lineUsage，优先列出未解析、未建模、当前不生效和未读的行，可筛选搜索并显示数量。配置来源使用本地化标题，应用合成说明整句本地化，装备和节点名称取游戏译文。未生效原因在行内可查，「计入」只列实际已消费的词条。BreakdownTable 与详情栏共用。 |
-| 天赋 | 画布搜索按名称、词条或 ID 列出节点名称、类型和分配状态，可点选或用方向键和 Enter 定位。外环标出选中节点，职业起点、关键天赋与珠宝孔各有轮廓。节点详情沿用现有路径预览和加点操作；关闭详情后可继续查看原搜索结果。画布保留「下一个」、分配目标与热力图。点数说明分别显示普通预算、武器组与升华，超额单独标出。窄容器将点数移到画布上方。节点、属性、规划和珠宝共用侧栏，画布仍可平移、缩放和选择节点。 |
-
-热力图和规划路线属于生成它的那次计算。启动热力图或任一规划器会清掉先前覆盖；热力图重算也清旧颜色。
-计划新增点用冷色圈与连线，退点节点用红色虚线圈及被切断边，卡片直接列退点和替换节点。
-热力图用 `nodePower.window` 每批 64，显示 done/total，批间让出 Worker，可取消；BD 变更中止并标部分结果过期。
-成本主要是候选数量（规划最多 512 次完整重算），不是一次方案新增多少点。
-`configLabels.ts`、`configVisibility.ts`、`configCopy.ts` 的 JSON 导入保留 `with { type: 'json' }` 供 Playwright。
-`feature-layout.css` 保留选中色和大字号换行规则。共用控件、页头和槽符号在 shared／styles。
-现有真实 WASM 尺寸验证覆盖除 Compare 外的可见页，宽度 320–3440px；这不是所有布局都已穷尽验证。
+Heatmaps and planned routes belong to their originating calc (new runs clear prior overlays; `nodePower.window` batches of 64). `configLabels.ts`, `configVisibility.ts`, and `configCopy.ts` keep `with { type: 'json' }` for Playwright. Real-WASM responsive layout checks cover visible pages except Compare across 320–3440 px.
 
 <a id="planner-experiments-and-hidden-panels"></a>
-## 规划器实验
+## Planner Benchmarks
 
-按需实验命令为
-`POBR_UPGRADE_BENCH=1 mise run web test src/lib/upgradeBench.test.ts src/lib/supportBench.test.ts src/lib/passiveBench.test.ts`。
-它用真实 WASM 和合成数据，对照有限穷举与应用后重算一致性，报告写入忽略的 `.cache`。
-真实 BD 验证还需覆盖候选适用性和所用配置；有限搜索不证明全局或预算最优。
+On-demand benchmark command:
+
+```bash
+POBR_UPGRADE_BENCH=1 mise run web test src/lib/upgradeBench.test.ts src/lib/supportBench.test.ts src/lib/passiveBench.test.ts
+```
+
+Compares budgeted search against bounded exhaustive search and post-apply recalculation using real WASM and synthetic data, writing reports to gitignored `.cache/` (bounded search never proves global or budget optimality on unseen builds).

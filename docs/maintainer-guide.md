@@ -1,297 +1,412 @@
 <a id="maintainer-guide"></a>
 
-# 维护者指南
+# Maintainer Guide
 
-**PoBR** 是 Path of Building in Rust：用 Rust 独立实现构筑计算，保留 PoB 构筑码兼容。
-引擎需要高效汇总大量 Modifier（词条的结构化表示）、计算多个技能，
-并保留装备、词条、天赋、宝石和配置等来源，供结果明细与来源贡献分析使用。
+**PoBR** is Path of Building in Rust: an independent Rust build calculation
+engine for Path of Exile 2 that preserves PoB2 build-code compatibility. The
+engine aggregates structured modifiers (`Modifier`), evaluates multiple skills,
+and retains item, affix, passive, gem, and config provenance for breakdowns and
+attribution.
 
-所有贡献者和代码代理共用本文的构建与验证规则、架构约定和排查流程。
-[CLAUDE.md](../CLAUDE.md) 整篇导入本文，因此这里只保留跨主题、长期有效的规则。
+All contributors and coding agents share the build, validation, architecture,
+and diagnostic rules on this page. [AGENTS.md](../AGENTS.md) (imported by
+[CLAUDE.md](../CLAUDE.md)) provides the concise everyday summary; where prose
+and code disagree, code and regression tests win.
 
-具体机制、输出字段和与 PoB2 的差异见下方专题文档，按需阅读。
-[AGENTS.md](../AGENTS.md) 为其他代理工具提供英文摘要，列出硬性规则与常见环境报错并链接本文；两者不一致时以本文为准。
+## Document Map
 
-## 文档地图
+| Need | Document |
+| --- | --- |
+| Three-repo architecture, local cross-repo testing, and multi-repo PR ordering | [Cross-Repository Contributor Guide](cross-repo-guide.md) |
+| Daily commands, caches, CI routing, merge/release mechanics, external PRs | [Development and CI Workflow](development-workflow.md) |
+| Data adoption, art lock updates, releases, deployment, and rollback | [RELEASING.md](../RELEASING.md) |
+| Exact files and focused checks for common edits | [Change Recipes](recipes.md) |
+| Modifier rule syntax and overlay data | [Contributing Modifiers](contributing-mods.md) |
+| Per-mechanic game sources, implementations, and assumptions | [Mechanics Notes](mechanics/README.md) |
+| CLI / WASM output fields and Calcs breakdowns | [Calculation Outputs](calc-outputs.md) |
+| Build model, imports, saved sessions, orchestration, caches, Web runtime | [Build Model](build-model.md) |
+| Data sources, three-repo ownership, storage boundaries, update pipeline | [Data Architecture](data-architecture.md) |
+| Active locks, domain status, and remaining gaps | [Data Status](data-status.md) |
+| Remaining PoB2 compatibility files and deliberate differences | [PoB2 Differences](pob2-differences.md) |
+| Diagnostic outputs, line usage ledger, reference basis, and corpora | [Diagnostics](diagnostics.md) |
+| Import formats / Web UI contracts | [Import Formats](import-formats.md) / [Web Contracts](web-contracts.md) |
 
-| 要做的事 | 文档 |
-|----------|------|
-| 日常命令、缓存、CI、合并与发版机制、处理外部 PR | [开发与 CI 工作流](development-workflow.md) |
-| 换数据、发版上线与回退的步骤 | [RELEASING.md](../RELEASING.md) |
-| 常见小改动（一行词条、一个 Calcs 字段、一个机制）改哪些文件、跑哪一个检查 | [改动配方](recipes.md) |
-| 词条规则的语法与 overlay 数据 | [contributing-mods.md](contributing-mods.md) |
-| 某个机制的游戏出处、实现与假设 | [机制约定](mechanics/README.md) |
-| CLI / WASM 输出字段与 Calcs 明细 | [calc-outputs.md](calc-outputs.md) |
-| 构筑模型、导入、存档格式、计算步骤与缓存、Web 运行时 | [build-model.md](build-model.md) |
-| 数据来源、三仓库职责、存储边界与更新流程 | [数据架构](data-architecture.md) |
-| 当前数据锁、各领域缺口与近期顺序 | [数据现状](data-status.md) |
-| 仍依赖 PoB2 的数据与已知的有意差异 | [pob2-differences.md](pob2-differences.md) |
-| 诊断工具的输出、逐行台账、参考口径与语料 | [diagnostics.md](diagnostics.md) |
-| 各导入格式 / Web 界面行为 | [import-formats.md](import-formats.md) / [web-contracts.md](web-contracts.md) |
+Task-oriented entry points live in [docs/README.md](README.md).
 
-按使用、集成与开发任务组织的入口见 [docs/README.md](README.md)。
+## Build Environment
 
-## 构建环境
+- Local development and agents use `mise` (`mise trust && mise bootstrap --only packages,tools,task`;
+  run tasks with `mise run` and ad-hoc commands with `mise exec --`). CI uses
+  official/maintained Actions pinned to the same tool versions. Development
+  commands are `mise.toml` tasks backed by the `devtools/` Python package
+  (`devtools/dev.py` wraps Cargo/shell tasks). Keep development commands out of
+  `apps/pobr-cli` (`pobr`) and `apps/pobr-wasm`.
+- **One `./target` per worktree**: run one Cargo command at a time in the
+  foreground per worktree and never share a writable `CARGO_TARGET_DIR` across
+  worktrees (symptoms: silent stall on `Blocking waiting for file lock`—do not
+  pipe stderr through `tail` in a way that hides lock messages).
+- Recurring new-worktree and sandbox errors live in
+  [AGENTS.md — Common Pitfalls](../AGENTS.md#common-pitfalls).
+- When warming a fresh worktree without a shared Cargo fork, use
+  `mise run warm <warm-checkout>` (CoW reflink if supported, else `cp -a`; see
+  [local cache reuse](development-workflow.md#local-cache-reuse)). Analysis
+  tools can reuse an existing binary/cache via `POBR_BIN` and `POBR_CACHE_DIR`
+  ([working in a new worktree](recipes.md#working-in-a-new-worktree)).
+- Check disk usage with `mise run cache` and `mise exec -- df -h .` before
+  large builds; follow
+  [storage decisions](development-workflow.md#storage-decisions) rather than
+  running `cargo clean` automatically.
+- Root `Cargo.toml` intentionally sets `[profile.dev]` to
+  `debug = "line-tables-only"`, `incremental = false`, and
+  `[profile.dev.package."*"] opt-level = 3` so third-party crates stay fast and
+  cached. Do not change profiles, features, or `RUSTFLAGS` casually.
+- Rust edition 2024. Root `[workspace.package].version` tracks application
+  releases (`v0.x.y`); library crates under `crates/` keep independent versions
+  for build reuse.
 
-- 本地与 agent 统一经 mise 安装和执行环境；首次 `mise trust && mise bootstrap --only packages,tools,task`，日常用 `mise run` / `mise exec --`。CI 可用最新稳定的原生安装 Action，读取同一份工具版本。开发命令是根 `mise.toml` 里的 mise task（`mise tasks` 查看），由统一 Python 包 `devtools/` 实现（Cargo/shell 包装在 `devtools/dev.py`）。游戏 CLI（`apps/pobr-cli`，二进制 `pobr`）和 WASM 包只含游戏计算能力；新的开发命令加成 mise task，不加进 CLI 或 WASM 接口。
-- 每个 worktree 用**自己的 `./target`**。同一 worktree 的会话共用它，Cargo 命令一次一条、前台执行；不同 worktree **禁止**共享可写的 `CARGO_TARGET_DIR`（症状是长时间无输出；stderr 的 `Blocking waiting for file lock` 不要用 `| tail` 吞掉）。看到构建锁先检查已有进程，不叠加 Cargo 命令。
-- 新 worktree 与沙箱里反复出现的环境报错（缺数据或 Web fixtures、mise 信任目录只读、mise 固定的 Node 遮住全局 CLI、`check:pr` 先停在 Rust fmt）及处理见 [AGENTS.md 的 Common pitfalls](../AGENTS.md#common-pitfalls)，新的同类问题也记在那里。
-- 新 worktree 需要本地编译时，用 `mise run warm <已编译的 checkout>` 复制缓存：优先写时复制，否则做保留时间戳的整份复制（细则见[本地复用](development-workflow.md#本地复用)）。分析工具设 `POBR_BIN` / `POBR_CACHE_DIR` 复用那份 CLI、台账与 PoB2 结果（见[改动配方](recipes.md#working-in-a-new-worktree)）。
-- 新增构建缓存、大批构建或排查磁盘不足时，用 `mise run cache` 与 `mise exec -- df -h .` 确认占用和剩余空间。其他 worktree、全局工具与包存储需另计；按[存储决策](development-workflow.md#storage-decisions)复用和清理，不把清缓存当作环境准备或验证步骤。
-- 根 `Cargo.toml` 的 dev/test profile（第三方依赖 `opt-level = 3`、`debug = "line-tables-only"`、`incremental = false`）是有意的设置。不要为“统一”或“加速”改它，也不要自动 `cargo clean`、改 features / `RUSTFLAGS`：这些都会让缓存失效。原因与临时调试变量见[缓存与磁盘占用](development-workflow.md#缓存与磁盘占用)。
-- Rust edition 2024。根 `[workspace.package].version` 是应用发布版本（与 `v0.x` tag 同步）；各 `crates/` 库各自保留版本，应用发版不改库版本。
+## Validation Tiers
 
-<a id="验证分层本地提交默认定向验证"></a>
+**Choose validation by risk, payoff, and cost—do not treat full local builds as
+mandatory for every commit.** Documentation edits need diff, link
+(`python3 -m devtools check-docs`), and example review; algorithmic or
+cross-boundary changes benefit from focused tests, compilation, or independent
+review. Remember that `cargo check` still compiles dependencies, proc macros,
+and build scripts.
 
-## 验证分层
+Final acceptance evidence expected before merging (individual workers do not
+have to run every step locally):
 
-**按风险、收益和成本选验证，不把本地编译作为每个提交的前提。**
-文档只审查 diff、链接与示例；算法、大幅改动或跨边界行为可提前运行定向测试、编译或独立 review。
-子 Agent 交付改动、必要的回归用例、已审阅/已执行证据和未运行项；协调者汇总后统一验收。
-`cargo check` 仍会编译依赖、宏和 build scripts，`test --no-run` 仍生成测试程序，不能把它们视为零成本。
+| Change type | Required acceptance evidence |
+| --- | --- |
+| Local Rust logic / algorithm | Code & caller review + regression assertions; `mise run verify <crate> <suite> [filter]` as needed; green automatic `PR integration / Full gate` before merge |
+| Modifier rules | Cite game source + `examples`; run `mise run data:prepare`, `pobr-parity mod-audit --check`, and `cargo test -p pobr-parity --test real_data` |
+| Calculation / Modifier / parser | Focused mechanic tests; green `PR integration / Full gate` (including parity/reference baselines); batch `triage`/`accuracy` as needed |
+| Cross-crate API / DTOs | Direct consumer contract & regression tests + `mise run schema:check`; green `PR integration / Full gate` |
+| Web TS / React / Worker | Typecheck + relevant Vitest / Worker suites; run local [`mise run e2e`](development-workflow.md#browser-tests) (`@smoke` + affected specs) for UI interactions |
+| Rust -> WASM / Web contract | Full CI WASM rebuild, contract checks, and standalone package smoke; local `mise run e2e` for interactive impact |
+| Data lock adoption / art lock update | Review `patch:sync` receipt & `data:adopt` identity diffs (or `web/art.lock.json` checksum); green `PR integration / Full gate` (includes data-bump smoke E2E) |
+| Automation / workflow scripts | `mise run check:workflows` (shell, `actionlint`, Python, Node, `check-docs`; no Rust build) |
+| Docs only | Diff, link (`python3 -m devtools check-docs`), and example review; no product build |
 
-下表是相关行为最终需要的验收范围，不要求每个 worker 在本地执行整行：
+- Discover test targets without compiling via `mise run targets`, then target a
+  single `--test <suite>` or `--lib`. Avoid blindly chaining
+  `check -> build -> clippy -> test`.
+- Report code inspection, review, `cargo check`, and runtime tests distinctly;
+  never claim one as another.
+- **Centralized integration**: coordinators integrate worker branches and
+  verify once via automatic PR CI (`PR gate` and `PR integration / Full gate`).
+  Never dispatch a second manual CI run when PR CI is already selected.
+  `mise run gate` remains an optional local batch runner on a warm checkout.
+- **Pre-push check**: coordinators run `mise run check:pr` before pushing (or
+  enable `mise run hooks:install`; see
+  [daily commands](development-workflow.md#daily-commands)).
+- **Risk-proportional review**: use an independent reviewer for complex or
+  high-risk changes (core engine, persistence/import compatibility, toolchain,
+  releases); small fixes and docs do not need a separate audit ceremony.
+- Pure Web TS/CSS edits reuse existing WASM; rebuild WASM only when Rust,
+  features, or toolchain inputs change.
 
-| 改动 | 相关验收证据 |
-|------|------|
-| Rust 局部逻辑 / 算法 | 代码与调用方审阅、能复现变化的回归断言；需要时 `mise run verify <crate> <suite> [filter]`；合并前须有绿色的 `PR integration / Full gate` |
-| 词条规则 | 填写游戏来源与 `examples`；运行 `pobr-parity mod-audit --check` 与 `cargo test -p pobr-parity --test real_data` 校验合并规则与示例 |
-| 计算 / Modifier / parser | 定向机制用例；合并前须有绿色的 `PR integration / Full gate`（含 parity / reference 基线）；调查性 accuracy/triage 按批次另选 |
-| 跨 crate API / 数据结构 | 直接使用者的契约与回归用例；合并前须有绿色的 `PR integration / Full gate` |
-| Web TS / React / Worker | typecheck、相关 Vitest / Worker 测试；交互改动运行本地 [`mise run e2e`](development-workflow.md#浏览器测试)（`@smoke` 加受影响的 spec） |
-| Rust → WASM / Web 契约 | 完整 CI 重建 WASM、真实 WASM 契约与打包计算；交互影响用本地 `mise run e2e` |
-| 数据锁采用 / 换数据 | 审阅 `patch:sync` 回放收据与 `data:adopt`（历史 v2 用 `data:bump`）的身份差异；合并前须有绿色的 `PR integration / Full gate`（锁变化时含冒烟 E2E） |
-| 验证脚本 | `mise run check:workflows`（shell/Actions/Python/Node，不编译 Rust）；冷依赖场景验证安装顺序 |
-| 仅文档 | diff、链接与示例审阅；不运行产品构建，不额外创建固定 reviewer |
-
-- 需要本地测试时，用 `mise run targets` 查目标（不编译），再用 `--test <suite>` / `--lib` 限定编译。名称 filter 不会减少该测试目标的编译量；不固定串联 check → build → Clippy → test。
-- 行为修复保留回归断言和游戏依据；结果变化按 [Parity 体系](#parity-体系回归基准)区分引擎与数据轴。用例可交接为未运行，但不能省略验证责任或虚报结果。
-- 同一代码、依赖、工具链、features 和数据下的通过证据可复用。先修复并重跑失败的相关项，仅在影响范围改变时扩大验证。
-- 读码、review、`cargo check` 与运行时测试分别报告，不能互相冒充；通用 skill 的检查清单不覆盖本节。
-- **集中集成**：协调者先合并 worker 的变更与生成产物，再选一次批次验证，优先复用 PR 自动运行的完整 CI。`mise run gate` 保留为 warm checkout 上的显式本地方案，含额外 accuracy 报告；不要求与远端完整 CI 重复执行。修复后可用 `--only` 重跑本地失败步骤。
-- **CI 验收责任**：Rust、生产数据和管线改动合并前核对自动运行的 `PR integration / Full gate`。仅审阅锁的 PR 核对候选验证。
-  `PR gate` 要求所有选中的作业成功。已选完整 CI 时不额外手动派发。
-  浏览器测试在本地分层运行（`mise run e2e <层级>`），每次发版前运行完整的 `release` 层；云端的 PR 冒烟和数据锁检查、
-  各类事件的触发范围、选路、分片与缓存复用见[开发工作流](development-workflow.md#ci-的责任与触发)，
-  本地层级见[浏览器测试](development-workflow.md#浏览器测试)。
-- 上述合并前完整 CI 要求是 review 规则，合并前须核对当前 head 的 `Full gate` 状态。
-- **推送前检查**：执行 push 的协调者在推送前运行 `mise run check:pr`（opt-in hook 与跳过方法见[开发工作流](development-workflow.md#日常命令)）；只在本地提交的 worker 不必运行。它是 push 前按变更选区的检查，不改变上面"不固定串联"的 worker 规则，也不代替合并前的完整 CI。
-- **Review 按风险选择**：复杂、跨边界或高风险改动（核心计算、持久化／导入兼容、工具链、发布）使用独立 reviewer，说明检查过的 head/base 与未验证范围，建议与阻断问题分开；文档和明显小改动不增加审计表或固定 agent。修正留在同一 PR，新提交后重看受影响的证据。合并前的核对见[开发工作流](development-workflow.md#agent-提交review-与合并)。
-- Web 纯 TS/CSS 修改复用已构建的 WASM。WASM/Rust/features/工具链变化时再重建；`mise run web build` 已含 typecheck，E2E 使用对应代码的 dist/WASM/data。
-
-## 常用命令
+## Common Commands
 
 ```bash
-mise run check:pr                                 # 推送前按变更选区检查；hook 设置见开发工作流
-mise run targets                                  # 测试目标，不编译
-mise run verify build skills support_gating::     # 定向测试 + fmt + Clippy
-mise run test rules parser mod_parser::           # 一个套件 + filter（也接受原始 cargo test 参数）
-mise run data:prepare && mise run data:check      # 编译／导入固定 owner 数据；离线检查数据归属与工作树干净
-mise run data:adopt .cache/<replay>               # 换数据：把严格回放通过的 v3 审阅锁写入生产锁（步骤见 RELEASING.md；历史 v2 用 data:bump）
-mise run gate [--only 步骤,...]                   # 批次门禁
+mise run check:pr                                 # Offline pre-push check by changed areas
+mise run check:pr --quick                         # Fast edit-loop check
+mise run targets                                  # List test targets without compiling
+mise run verify build skills support_gating::     # Targeted tests + fmt + Clippy
+mise run test rules parser mod_parser::           # Single suite + filter
+mise run data:prepare && mise run data:check      # Compile/install pinned data; verify clean data/
+mise run art:prepare                              # Fetch & verify pinned WebP visual art archive
+mise run data:adopt .cache/<replay>               # Promote verified v3 review lock into data.lock.json
+mise run schema:check                             # Check WASM TypeScript contract drift
+mise run gate [--only step,...]                   # Optional local batch gate
 
-mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> [--breakdown TotalDPS,Life] [--usage] [--full-dps] [--json]
+mise exec -- cargo run -p pobr-cli -- calc run -b <build.pobr.json> [--json]
 mise exec -- cargo run -p pobr-parity -- calculate-build --file <code.txt> [--breakdown TotalDPS,Life] [--usage] [--reference-basis] [--json]
-mise exec -- cargo run -p pobr-cli -- decode-code <pob_code>   # 另有 encode-code / parse-mod / explain-mod / parse-item / calculate
 
-mise run triage [组或构筑目录 ...]                 # 数值不对的第一步：全部参与修复的构筑对照参考值与固定 PoB2，跨构筑汇总原因
-mise run diagnose <构筑>                           # 一个构筑的导入损耗、参考差异与丢掉的输入
-mise run compare <构筑> [Stat ...]                 # 一个构筑与固定 PoB2 逐 stat 对照（需 vendor 与 LuaJIT）
-mise run gaps [--kind unique|passive|...]          # 词条缺口队列；选中一行后 mise run gap "<模板或文本>"
-mise run lookup <id 或名字> [--level N]            # 游戏数据里的技能、stat、基底、天赋节点、传奇
-mise run accuracy [含 */code.txt 的目录]           # 构筑码对照自带参考值（无需 vendor）
-mise run skills:sweep / mise run config:coverage   # 技能与配置项的覆盖
-mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页会显示什么：报错、名字里的原始 ID、未翻译与未支持的行
+mise run triage [set-or-build-dir ...]            # Batch compare builds vs. reference & pinned PoB2
+mise run diagnose <build>                         # Import loss, reference diffs & dropped inputs
+mise run compare <build> [Stat ...]               # Stat-by-stat diff vs. pinned PoB2 (needs vendor/LuaJIT)
+mise run gaps [--kind unique|passive|...]         # Ranked game-text gaps; inspect one with `mise run gap`
+mise run lookup <id-or-name> [--level N]          # Inspect game data skills, stats, bases, passives, uniques
+mise run accuracy [dir-with-codes]                # Compare build codes against embedded reference values
+mise run skills:sweep / mise run config:coverage  # Skill and config coverage sweeps
+mise run audit:display [--release <tag>] <corpus> # Headless Web display check: errors, raw IDs, missing text
 ```
 
-各工具输出的含义见 [diagnostics.md](diagnostics.md)；参数、缓存和其余命令（基准、parity 报告、WASM 打包、数据与 vendor 任务）见[开发与 CI 工作流](development-workflow.md)。PoB2 oracle（无界面运行并输出计算结果的参考工具）是 `mise exec -- bash tools/pob2-oracle/run.sh <build.xml>`；词条规则与 PoB2 parser 的对照审计是 `mise exec -- bash pipeline/diagnostics/modifier-audit.sh [--offline]`，只报告、不改写规则。
+Output details live in [diagnostics.md](diagnostics.md); additional tasks live
+in [development-workflow.md](development-workflow.md). PoB2 oracle:
+`mise exec -- bash tools/pob2-oracle/run.sh <build.xml>`; modifier rule audit:
+`mise exec -- bash pipeline/diagnostics/modifier-audit.sh [--offline]`.
 
-## 并行 Agent、提交与 PR
+## Parallel Agents, Commits, and PRs
 
-- 并行写入者各用独立的 checkout／branch（worktree）；只读助手可以共用一个稳定版本。**不用 `git stash`**：所有 worktree 共用同一个 stash。
-- 被委派的 worker 只在本地提交；集成与经授权的 push／PR 由协调者负责。追加型冲突（catalog 条目、标签、规则列表）保留两侧并检查接线；生成文件重新生成，不手工合并；规则批次集成后统一运行 `pobr-parity mod-audit --check` 与 `cargo test -p pobr-parity --test real_data`（v3 纯输入锁不再需要手改 `pipeline/data.lock.json` 输出 pin，`mise run data:prepare` 与 CI 按当前锁、规则及 `pobr-pack` 可复现编译并校验）。
-- 并发 agent 尽量修改不相交的文件。两个 agent 添加同一个显示 id 或规则是语义冲突，退回给后到的一方。完成时交代审阅／运行了什么、留给集成的是什么。
-- 提交标题沿用现有风格（如 `fix: preserve skill selection`、`docs(pipeline): …`），一次提交一件事。PR 说明问题、结果行为、实际验证与剩余限制，链接相关 issue，可见 UI 改动附截图。push、PR 更新、合并与发版只在授权范围内进行；外部贡献的要求见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
+- Parallel writers use isolated checkouts/branches (git worktrees); read-only
+  researchers may share a clean checkout. **Never use `git stash`** (shared
+  across worktrees).
+- Delegated workers commit locally; the coordinator integrates, regenerates
+  generated files instead of hand-merging them, and owns authorized pushes/PRs.
+  After integrating modifier rule batches, run `mise run data:prepare`,
+  `pobr-parity mod-audit --check`, and `cargo test -p pobr-parity --test real_data`.
+- Keep concurrent agents on disjoint files; duplicate display IDs or rules are
+  semantic conflicts resolved by the later writer.
+- Use concise English commit subjects (`fix: preserve skill selection`,
+  `docs(pipeline): ...`), one logical change per commit. Merge PRs with merge
+  commits. PR descriptions explain problem, change, actual validation, and
+  remaining limits; external contributor rules live in
+  [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-## Workspace 结构
+## Workspace Layout
 
-以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。12 个成员：8 个库、2 个应用、2 个 Rust 工具（`tools/pobr-pack`、`tools/pobr-parity`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。v3 数据管线由 `tools/pobr-pack` 与 `rules/` 把 RePoE 发布的 `facts`、翻译库 `locale` 和固定 `compat_seed` 编译成运行快照（历史 v2 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`）。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
+Root [Cargo.toml](../Cargo.toml), crate `src/lib.rs` exports, and architecture
+tests (`devs/scripts/test_architecture.py`) are authoritative. 12 Cargo
+workspace members: 8 libraries, 2 applications, 2 Rust tools (`web/` and the
+Lua oracle live outside Cargo). The v3 data pipeline compiles `facts` from
+`ackness/repoe`, `locale` from `ackness/poe2-zh-cn-stats`, and the pinned
+`compat_seed` through `tools/pobr-pack` + `rules/`. Before modifying packet
+types or loader semantics in `pobr-data`, read
+[data contract versioning](data-architecture.md#31-data-contract-versioning).
 
-| 成员 | 职责 |
-|------|------|
-| `crates/pobr-data` | 纯数据定义（入库 JSON 格式在 `catalog/`，另有 damage / build_config / display_stat / stat / monster 等类型，以及数据仓库 adapter 也用的纯文本工具 `text`），不含计算或 I/O，是所有 crate 的底层 |
-| `crates/pobr-calc` | 纯数学计算内核：`model/`、`aggregate/`（`ModDb`）、`calc/`、`attribute/`（`TraceGraph`）；只依赖 `pobr-data` 与 `thiserror`，不做文本解析或 I/O |
-| `crates/pobr-rules` | 词条文本解析（`parse/`）、规则与统一 `HandlerRegistry`（`rules/`、`handlers/`）、来源接入（`ingest/`）、技能环境（`skill_env/`）与带规则会话（`session`）；不做 I/O |
-| `crates/pobr-gamedata` | 运行时数据加载器；计算所需游戏数据的文件 I/O 集中在此：`GameData::new(version_dir)` 按域懒加载，WASM 用 `GameData::from_memory` |
-| `crates/pobr-i18n` | 与语言无关的游戏文本引擎：`LocalePack` 读入一种语言的翻译库语言包（调用方传入内容，不做 I/O），回退链由语言包 `_meta.json` 的 `fallback` 声明；`lines::LineParser`（目标语言词条行 → 英文规范行）与 `LineRenderer`（英文 → 目标语言显示）按语言包模板匹配，是否为目标语言也由模板与名词判断；只依赖 `pobr-data`、`serde` 与 `serde_json` |
-| `crates/pobr-tree` | 天赋树拓扑、已分配节点的词条收集、范围珠宝、加点编辑（`allocation::AllocationTree::edit`） |
-| `crates/pobr-build` | Build 状态、PoB 构筑码编解码与 XML 读写（`xml_build` / `xml_write`）、游戏 Planner `.build` 导入导出（`planner_file`）、导入识别、计算编排、`BuildSession` 增量编辑、共享 JSON API、展示目录与明细（`display/`）、诊断和构筑对比；`locale` 为 CLI 严格加载语言链，为 WASM 按快照惰性加载并缓存，两端复用语言表读取和回退规则 |
-| `crates/pobr-item` | `ParsedItem` 共享物品原文分段；编辑视图（`ItemDraft`）保留注解与未选变体，计算视图解析已选词条与局部属性。`pobr-rules` 负责词条规则映射与来源接入，`pobr-calc` 负责汇总与计算 |
-| `apps/pobr-cli` | CLI `pobr`：`calculate` / `calculate-build` / `parse-mod` / `explain-mod` / `parse-item` / `decode-code` / `encode-code`，全局 `--lang <code>` 按数据包语言包读入与显示词条行；命令逻辑在 lib |
-| `apps/pobr-wasm` | 薄 WASM FFI 边界壳与 `build_api/` 的 `ts-rs` 契约导出；默认 features 可在宿主测试，`wasm` 启用绑定，`diagnostics` 启用计时与 fixture 生成目标 |
-| `tools/pobr-pack` | 离线事实与语言编译器及配置相关性工具（`build` / `config-relevance` / `verify-rules`），服务生产 `data:prepare`、`data:migrate` 与 v3 `patch:sync` 流水线 |
-| `tools/pobr-parity` | 离线 PoB2 对账、exporter 规则裁剪、语料诊断与词条规则校验/审计（`calculate-build` / `diagnose` / `accuracy` / `snapshot` / `pob-keys` / `mod-audit`），严格不进入 `pobr-cli` / `pobr-wasm` 依赖树 |
-| `tools/pob2-oracle` | 非 workspace 成员（Lua wrapper）：无界面启动固定版本 PoB2，把完整计算分解输出为 JSON |
+| Member | Responsibility |
+| --- | --- |
+| `crates/pobr-data` | Pure data schemas (`catalog/`, damage, build config, display stat, monster types, and pure `text` helpers); zero calculation or I/O |
+| `crates/pobr-calc` | Pure math kernel (`model/`, `aggregate/` `ModDb`, `calc/`, `attribute/` `TraceGraph`); depends only on `pobr-data` + `thiserror`, zero text parsing or I/O |
+| `crates/pobr-rules` | Text parsing (`parse/`), rules & `HandlerRegistry` (`rules/`, `handlers/`), source ingestion (`ingest/`), `skill_env/`, and rule-aware `session`; zero production I/O |
+| `crates/pobr-gamedata` | Runtime data loader; all production file I/O for game data (`GameData::new(version_dir)` lazy domain loading, `GameData::from_memory` for WASM) |
+| `crates/pobr-i18n` | Language-agnostic game-text engine (`LocalePack`, `LineParser`, `LineRenderer`) driven by locale `_meta.json` fallback chains; depends only on `pobr-data`, `serde`, `serde_json` |
+| `crates/pobr-tree` | Passive tree topology, allocated node modifiers, radius jewels, and `AllocationTree::edit` |
+| `crates/pobr-build` | Build state, PoB2 code/XML codec, `.build` planner codec, calculation orchestrator, `BuildSession`, 17 offline planners (`planner/`), shared JSON API, `display/` catalog & detail views, diagnostics, and locale loading |
+| `crates/pobr-item` | Shared `ParsedItem` segmentation (`ItemDraft` lossless editor view vs. evaluated calculation view) |
+| `apps/pobr-cli` | Standalone CLI `pobr`: build sessions, calculation, comparison, item/tree/skill/config editing, 17 offline planners (`pobr optimize` / `pobr trade`), built-in `pobr --skill` docs, and `pobr debug wegame` ([docs/cli.md](cli.md)) |
+| `apps/pobr-wasm` | Thin WASM FFI boundary (`wasm` feature), `build_api/` `ts-rs` TypeScript contract export, and `diagnostics` feature targets; packaged with zero-dep Developer SDK `sdk.mjs` ([docs/wasm-package.md](wasm-package.md)) |
+| `tools/pobr-pack` | Offline facts + locale compiler and config-relevance tool (`build`, `config-relevance`, `verify-rules`) backing `data:prepare`, `data:migrate`, and `patch:sync` |
+| `tools/pobr-parity` | Offline PoB2 parity runner, exporter-rule pruning, corpus diagnostics, L2 snapshots, and `mod-audit` (strictly excluded from `pobr-cli`/`pobr-wasm` dependencies) |
+| `tools/pob2-oracle` | Non-Cargo Lua wrapper launching pinned PoB2 headlessly and emitting JSON calculation breakdowns |
 
-依赖方向：`pobr-data` 在最底层；`pobr-build` 组合计算、物品、树与数据加载；应用层使用它们。生产计算核心不读文件；测试辅助（`pobr-rules` 的 `test-rules`、`pobr-gamedata` 的 `test-pins`、`pobr-data` 的 `test-fixtures`）在 feature 后面，只由 dev-dependencies 启用。
+Dependency direction flows strictly upward from `pobr-data` -> `pobr-calc`/`pobr-item`/`pobr-tree`/`pobr-gamedata`/`pobr-i18n` -> `pobr-rules` -> `pobr-build` -> `apps/*` and `tools/*`. Test helpers (`test-rules`, `test-pins`, `test-fixtures`, `test-real-data`) stay behind dev-dependency features.
 
-其他目录：`web/`（React / TypeScript / Vite；`web/src/api/` 定义 JSON 边界并默认在 module Worker 中运行 WASM，`web/public/` 是静态资源、同步数据与 Pages Worker，另有 `web/e2e/` 与 `web/worker-tests/`）、`rules/`（常青领域策略、引擎预设与四份共享覆盖表）、`data/`（Git 只跟踪 `CURRENT` 与两份自有规则；版本目录按 `pipeline/data.lock.json` 临时准备，其余两份共享文件由 `data:prepare` 从 `rules/common/` 安装）、`pipeline/`（固定输入声明、导入、组包、候选与诊断）、`examples/`（回归与参考语料）、`devs/`（开发脚本、CI 基线与 fixtures；差异登记在 `devs/scripts/known-differences.json`）、`docs/mechanics/reference/`（被代码引用的早期机制研究）。当前行为契约集中在 `docs/`。
+Other top-level directories:
+- `web/` — React / TypeScript / Vite app (runs WASM in a module Worker, pins RePoE WebP art atlases in `web/art.lock.json`, includes `web/e2e/` and `web/worker-tests/`).
+- `rules/` — Evergreen domain policies, engine presets, and shared overlays.
+- `data/` — Git tracks only `CURRENT` and owned overlays (`local_mods.json`, `special_mods.json`); `data/<patch>/` is compiled locally by `mise run data:prepare`.
+- `pipeline/`, `devtools/`, `devs/`, `examples/`, `docs/mechanics/reference/`.
 
-**数据管线**：游戏事实与语言包只来自 RePoE（`facts/<patch>-<n>`）与翻译库（`locale/<patch>-<n>`）的不可变 Release，按唯一数据锁 `pipeline/data.lock.json`（`pobr-data-lock/v3`）由 `mise run data:prepare`（内部调用 `tools/pobr-pack` 与 `rules/`，来源缺失或输入 pin 不符即失败，并写出受 `lock_sha256` 与 `compiler_inputs_sha256` 保护的 `generated/prepared-receipt.json`）编译出 schema 3 运行包与精简发行包，经 `pobr-gamedata` 进入计算；计算所需的游戏文件访问集中在 `pobr-gamedata`。完整数据不进 PoBR Git，`mise run data:check` 离线确认 `data/` 只跟踪自有文件并与 `rules/common/` 同步。缺原始游戏事实或缺翻译在 owner 仓库修复并发布，不在 PoBR 内补；PoB2 vendor 只作测试参考，PoBR 不从 vendor Lua 或本地原表再生数据。设计见[数据架构](data-architecture.md)，现状见[数据现状](data-status.md)，命令见[数据管线](../pipeline/README.md)，换数据与发版步骤见 [RELEASING.md](../RELEASING.md)。
+**Data pipeline**: Game facts (`facts/<patch>-<n>`), visual art atlases
+(`art/<patch>-<n>`), and locale packages (`locale/<patch>-<m>`) come exclusively
+from immutable owner Releases pinned in `pipeline/data.lock.json` and
+`web/art.lock.json`. `mise run data:prepare` compiles the schema-3 snapshot and
+writes ignored `generated/prepared-receipt.json` (protected by `lock_sha256` and
+`compiler_inputs_sha256`). See [data-architecture.md](data-architecture.md),
+[cross-repo-guide.md](cross-repo-guide.md), [pipeline/README.md](../pipeline/README.md),
+and [RELEASING.md](../RELEASING.md).
 
-## 运行时数据与会话
+## Runtime Data and Sessions
 
-- 活动数据版本依次读取 `POBR_DATA_VERSION`、`POBR_DATA_ROOT/CURRENT`（默认仓库的 `data/`）。两者均缺失时报错。导入和计算只支持当前天赋树。数据升级后的验证见 [Parity 体系](#parity-体系回归基准)。
-- schema 3 的 `manifest.json` 列出运行时文件与 SHA-256，未列的文件视为不存在；`patch/` 与 `overlay-common/` 是独立覆盖层。`GameData` 首次访问时验证并缓存不可变快照，替换磁盘数据后必须创建新实例。
-- `GameData::identity()` 用摘要标识快照、共享覆盖层与有效 patch，进入完整计算响应的 `provenance`（`engine_version`、`data_version`、`data_sha256`）。
-- `CalculationSession` / `Env` 只执行一次（再次 `perform` 返回 `AlreadyPerformed`）；构筑入口返回只读的 `CompletedCalculationSession`。重算创建新会话，避免再次应用资源转换。
-- CLI 与 WASM 结果里的未支持词条、`missing_items`、`item_errors` 是诊断，调用方必须保留，不能当作零效果。
+- Active data version resolves from `POBR_DATA_VERSION`, then
+  `POBR_DATA_ROOT/CURRENT` (default `data/`), failing closed if both are absent.
+  Imports and calculations target only the active passive tree.
+- Schema-3 `manifest.json` enumerates runtime files and SHA-256 digests;
+  unlisted files do not exist. `patch/` and `overlay-common/` are separate
+  overlays. `GameData` validates and caches an immutable snapshot on first
+  access; create a new instance after replacing data on disk.
+- `GameData::identity()` digests snapshot, shared overlays, and active patch
+  into response `provenance` (`engine_version`, `data_version`, `data_sha256`).
+- `CalculationSession` / `Env` runs exactly once (`AlreadyPerformed` on re-run);
+  build entry points return read-only `CompletedCalculationSession`.
+- Callers must preserve `unsupported_modifiers`, `missing_items`, and
+  `item_errors` diagnostics rather than silently treating them as zero effect.
 
-细节见 [build-model.md](build-model.md#数据快照身份与会话)。
+Details: [build-model.md](build-model.md).
 
-## 计算引擎架构
+## Calculation Engine Architecture
 
-计算引擎按 Modifier 的生命周期拆分为 `pobr-calc`、`pobr-rules` 与 `pobr-build::display`：
+Split by modifier lifecycle across `pobr-calc`, `pobr-rules`, and
+`pobr-build::display`:
 
-| 目录 | 职责 |
-|------|------|
-| `model/` | Modifier / ModTag 与求值上下文 `CalcConfig` |
-| `parse/` | 文本 → Modifier：`mod_parser/`、`mod_cache.rs` |
-| `rules/` | 规则数据 → Modifier：stat map、特殊词条、配置、buff 解释、`skill_stats.rs`、handler 契约 |
-| `ingest/` | 来源接入（item / passive / skill / character / campaign），保留 `SourceId` 归因 |
-| `skill_env/` | 技能环境：技能与 stat set、辅助判定、buff spec、召唤生物、触发、武器贡献 |
-| `aggregate/` | `ModDb`：sum / more / flag / override / list 与带 trace 的查询 |
-| `calc/` | `CalculationSession` / `Env` 与 offence、defence、ailment、buff、EHP、恢复等阶段；`perform.rs` 执行各阶段 |
-| `attribute/` | TraceGraph 与 direct / marginal / interaction 归因 |
-| `pobr-build::display` | 可展示字段目录（`catalog.rs`）、单位、面板视图与明细来源（`SessionDetailExt`）；PoB2 键名映射位于 `tools/pobr-parity/src/pob_keys.rs` |
+| Directory | Role |
+| --- | --- |
+| `model/` | `Modifier`, `ModTag`, evaluation context `CalcConfig` |
+| `parse/` | Text -> `Modifier` (`mod_parser/`, `mod_cache.rs`) |
+| `rules/` | Rule tables -> `Modifier`: stat maps, special mods, config, buff interpretation, `skill_stats.rs`, handler contracts |
+| `ingest/` | Source ingestion (item, passive, skill, character, campaign) preserving `SourceId` |
+| `skill_env/` | Skills & stat sets, support eligibility, buff specs, minions, triggers, weapon contributions |
+| `aggregate/` | `ModDb`: sum / more / flag / override / list queries with trace support |
+| `calc/` | `CalculationSession` / `Env` and offence, defence, ailment, buff, EHP, recovery passes (`perform.rs`) |
+| `attribute/` | `TraceGraph` and direct / marginal / interaction attribution |
+| `pobr-build::display` | Display field `catalog.rs`, units, panel views, and `SessionDetailExt` (`tools/pobr-parity/src/pob_keys.rs` owns PoB2 key mapping) |
 
-数据流：数据 / 文本 → 解析与规则映射 → 来源接入 → ModDb → calc → OutputTable / Breakdown / Trace / Attribution。各 crate 的公共导出以自身 `src/lib.rs` 为准。
+Data flow: data/text -> parse & rule mapping -> ingest -> `ModDb` -> `calc` ->
+`OutputTable` / Breakdown / Trace / Attribution.
 
-完整 Build 的计算步骤由 `crates/pobr-build/src/calc_orchestrator/` 组织：`prepare.rs` 前置解析，`sources.rs` 来源写入，`inject.rs` 注入，`skill/` 技能解析、buff 与触发，`item/` 武器来源，`full_dps.rs`，`diagnosis.rs`。以下规则必须保持：
+`crates/pobr-build/src/calc_orchestrator/` orchestrates full builds (`prepare.rs`,
+`sources.rs`, `inject.rs`, `skill/`, `item/`, `full_dps.rs`, `diagnosis.rs`).
+Invariants:
+- Resolve complete skill, config, and weapon state before calculation (never
+  placeholder-fill and patch later).
+- Source ingestion holds only `SourceWriter` (no `ModDb` reads) until
+  `finish_sources` hands it off.
+- `KeywordFlags::from_name` must fail on unknown keyword names (dropping a
+  keyword widens a modifier to all skills).
+- Pass stat-map catalog, observation mode, and trigger sub-calc state explicitly
+  via `CalculationContext` (no thread-locals); use `calculate_with_data_report`
+  for mapping diagnostics.
+- Auras and buffs flow exclusively through `calc/buff_pass.rs` (gated by
+  `mode_buffs`, and curses/debuffs by `mode_effective`).
+- Mutable writes to `Env` stay inside `perform`; parallelism runs only over
+  read-only snapshots.
+- Per-skill, FullDPS, and trigger sub-calculations share memos only within the
+  same explicit `SelectionScope` (never across different gear or weapon sets).
+- `DataCalcCache` keys destructure every input field explicitly (no `..`).
 
-- 计算前先解析完整的技能、配置和武器结果，不用默认值占位后再逐步补齐。
-- 来源写入阶段只持有 `SourceWriter`（不暴露 ModDb 读取）；`finish_sources` 接收并结束它之后才开放读取。按顺序组织步骤，不为每个注入函数增加状态类型。
-- 词条关键字统一由 `KeywordFlags::from_name` 解释，不认识的名字必须报错：丢掉关键字的词条会作用于所有技能。
-- `CalculationContext` 显式传递 stat-map catalog、观察模式和触发子计算状态，不靠线程局部变量传递这些上下文；需要映射诊断时用 `calculate_with_data_report`。
-- 光环与 buff 只经 `calc/buff_pass.rs`；运行时受 `mode_buffs` 控制，curse / debuff 另受 `mode_effective` 控制。不要重新引入已删除的 `buff-pass-aura` feature 或编排层直接注入光环的通道。
-- 对 `Env` 的可变写入集中在 `perform`；并行只在只读快照上展开。
-- 逐技能总览、Full DPS 与触发来源子计算只在同一构筑的技能选择之间复用结果；由编排显式传递 `SelectionScope`，不同装备或武器组不能共用 memo。
-- `DataCalcCache` 由调用方持有并显式启用。构造缓存键时逐字段解构输入，不用 `..`，
-  避免新增输入被遗漏；增加字段时仍须保持这一点。
+## Relationship to PoB2
 
-属性快照何时取得、缓存如何复用等细节见 [build-model.md](build-model.md#编排来源写入与缓存)；单个机制的实现见[机制约定](mechanics/README.md)。
+PoBR is an independent PoE2 engine, not a PoB2 port. PoB2 build-code
+import/export is a permanent product feature; PoB2 data and Lua formulas are
+dependencies being steadily retired without breaking gates.
 
-## 与 PoB2 的关系（逐步独立）
+- Derive mechanics from game data (`data/<ver>/base/` stat IDs, skill tables,
+  constants, modifier text, official patch notes) and cite those in code/tests
+  (e.g. `attack_damage_final_permyriad_per_rage = 100` in
+  `crates/pobr-calc/src/calc/rage.rs`). Use PoB2 only as a cross-check.
+- Add skill stat mappings in `crates/pobr-rules/src/rules/skill_stats.rs`
+  (keyed by game stat ID, checked ahead of `rules/engine/overlay/skill_stat_map.json`).
+- Do not add `vendor X.lua:line` comments; describe the game rule itself.
+- Own modifier rules declare `exporter: "absent"` or `"differs"` plus
+  `game_source`. Document confirmed deliberate differences in
+  [pob2-differences.md](pob2-differences.md) and register affected rows in
+  `devs/scripts/known-differences.json`.
+- Almost all domains now project directly from RePoE `facts` via `tools/pobr-pack`
+  and `rules/`; `--compat-seed` retains only 3 compatibility files
+  (`generated/special_vendor.json`, `overlay/trade_catalog.json`, and the base
+  layer of `overlay/uniques.json`).
+- `vendor/PathOfBuilding-PoE2/` is gitignored and pinned in
+  `devs/reference-sources.json` (`mise run vendor`, search via
+  `mise run vendor:lua "<pattern>"`).
 
-方向（项目所有者，2026-10）：PoBR 是独立实现的引擎，不是 PoB2 的移植。PoB2 构筑码的导入导出是要保留的产品功能；它的代码和数据是要逐步减少的依赖。“逐步”是约束的一部分：不做一次性重写，每一步都保持门禁通过。
+## Parity System (Regression Baselines)
 
-- 机制以游戏自己的定义为依据：`data/<版本>/base/` 的 stat id、技能数据和常量，词条文本，官方 patch notes。代码和测试的出处写这些（例如 `attack_damage_final_permyriad_per_rage = 100`，范例见 `crates/pobr-calc/src/calc/rage.rs`）；PoB2 只用于交叉核对。
-- 技能 stat 的含义写进 `crates/pobr-rules/src/rules/skill_stats.rs`：以游戏 stat id 为键，用引擎自己的 modifier 表达。这张表先于本仓冻结并逐步收编的 `rules/engine/overlay/skill_stat_map.json` 查询；抽取映射拒绝或缺失的 stat（`mise run diagnose` 第 4 节）优先在这里补，不扩充按 PoB2 名称写的白名单。
-- 不新增“因为 vendor `X.lua:行号` 这样写”式的注释：行号随 vendor 升级失效，也说明不了游戏规则。改到旧代码时顺手换成规则本身的描述。
-- 结果不同时，先按游戏词条和数据判断谁对，不默认 PoB2 正确。PoBR 自有的词条规则声明 `exporter: "absent"`（导出工具没有实现）或 `"differs"`（口径不同），并填 `game_source`；absent 规则在参考口径下自动排除。确认的有意差异写进 [pob2-differences.md](pob2-differences.md)，逐行登记到 `devs/scripts/known-differences.json`。
-- 普通技能、树、基底、符文、actor 与描述已逐批由目标事实接回原消费者；parser、skill stat 映射、config 与敌人／诅咒预设已迁入本仓 `rules/engine/`（5 份文件），`--compat-seed` 仅余 3 份 PoB2 兼容文件（`COMPAT_SEED_FROZEN` 原样拷贝的 `generated/special_vendor.json`、`overlay/trade_catalog.json`，以及作为底表的 `overlay/uniques.json`，叠加投影与策展共 448 件传奇）。按字段区分自主事实、策展与历史 codec，不把整个已迁域重新归为 PoB2 导出依赖。现存依赖和退出顺序见 [pob2-differences.md](pob2-differences.md#数据来源现状与退出顺序)；自有规则仍以游戏依据和实际输出需求实现。
+Four validation layers (PoB2 is a cross-check, never ground truth):
 
-`vendor/PathOfBuilding-PoE2/` 是固定 commit 的完整检出（gitignore；`mise run vendor` 按 `devs/reference-sources.json` 的独立参考 pin 克隆，`mise run vendor:lua "<pattern>"` 搜索）。核对公式时读本地 Lua，不去网上找。生产数据的来源与参考测试版本分别维护，见[数据管线](../pipeline/README.md)。
-
-## Parity 体系（回归基准）
-
-验证分四层；PoB2 对照是参考，不是真值：
-
-| 层 | 证据 | 门禁 |
+| Layer | Evidence | Gate |
 | --- | --- | --- |
-| L1 机制 | 合成输入和按游戏规则推导的断言；golden / dual-run 固定中间值与配置含义 | 默认执行；仍读游戏数据的夹具尚需逐步去版本化 |
-| L2 输出快照 | [output_snapshot.rs](../tools/pobr-parity/tests/output_snapshot.rs)（实现见 [snapshot.rs](../tools/pobr-parity/src/snapshot.rs)）计算当前赛季语料的 PoBR 原生输出 | 默认 `output_snapshot_matches` 在计算前验证实际加载的 `GameData` 身份与活动锁 / v3 `generated/prepared-receipt.json`（含 `lock_sha256`、`compiler_inputs_sha256` 与 `snapshot_manifest`）一致，并按指标精确比较；所有指标 0 差异时不因 `runtime_identity` 变动而失败，有输出变化时输出差异表与（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时的）事实差异分组根因摘要 |
-| L3 外部对照 | `reference_agreement_does_not_regress` 比较当前构筑码内的导出值，`triage` 用 PoB2 辅助定位 | 维持构筑数、可比较行数和吻合数下限。PoB2 仅供调查 |
-| L4 线上反馈 | 未计入的词缀和机制、数据版本、玩家报告 | 提供修复线索，不作数值门禁 |
+| L1 Mechanics | Synthetic & game-rule assertions; golden / dual-run invariants | Always runs |
+| L2 Output Snapshot | [output_snapshot.rs](../tools/pobr-parity/tests/output_snapshot.rs) ([snapshot.rs](../tools/pobr-parity/src/snapshot.rs)) computes PoBR's native outputs over the current-season corpus | Verifies loaded `GameData` matches `generated/prepared-receipt.json` (`lock_sha256`, `compiler_inputs_sha256`, `snapshot_manifest`) and compares every stat; 0-diff passes across `runtime_identity` changes |
+| L3 External Reference | `reference_agreement_does_not_regress` vs. embedded build-code values; `triage` uses PoB2 to localize causes | Enforces build count, comparable rows, and agreement floor |
+| L4 Live Feedback | Unsupported lines, player reports, data coverage | Feeds fix backlog (not a numeric gate) |
 
-**一个 PR 只动一个轴**：引擎（Rust 与自有规则）或数据锁。引擎 PR 不得意外改变结果；有意变化须在 PR 说明逐行列出并审阅后重录 L2。数据 PR 保持引擎不动，对 L2 每一行归因后接受，随锁更新快照：
+**One axis per PR**: engine (Rust + owned rules) OR data lock. Engine PRs must
+not change L2 outputs unexpectedly (intentional deltas require explicit
+line-by-line review and re-recording L2). Data PRs keep the engine fixed and
+attribute every L2 delta before updating `examples/output-snapshot.json`:
+- `game changed` — with patch notes or fact-diff evidence;
+- `new content unsupported` — tracked in coverage and follow-up issue;
+- `unexplained` — file an investigation issue without blocking data adoption.
 
-- `game changed`（游戏改了）：附补丁说明或数据差异证据；
-- `new content unsupported`（新内容不支持）：进入覆盖率报告并开后续任务；
-- `unexplained`（说不清）：开 issue 调查，不阻塞数据合并。
+`examples/output-snapshot.json` records `runtime_identity`, `engine_version`,
+and string-formatted values rounded to 6 decimal places (explicit `"Infinity"` /
+`"-Infinity"`; `NaN` always fails). Re-record/report commands live in
+[L2 output snapshot commands](development-workflow.md#l2-output-snapshot-commands).
 
-`snapshot:report` 与 `data:migrate` 只生成待填写的归因栏，不自动推断原因（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时可附带按事实差异分组的候选摘要，证据不足的行保持待归因）。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的配置相关性清单和有变化的 L2 快照算数据轴。
+Reference comparisons use `pobr_parity::reference_conditions()` +
+`pobr_parity::on_reference_basis()` (`tools/pobr-parity/src/basis.rs`). Register
+new exporter-absent models in `on_reference_basis` and single modifier rules via
+`exporter`, never by lowering per-build baselines.
 
-L2 的 [examples/output-snapshot.json](../examples/output-snapshot.json) 记录 `runtime_identity`、`engine_version` 和当前构筑目录的原生数值，按构筑路径和指标名比较。更换样本时先在旧引擎与新引擎上分别测量同一批当前样本，区分样本变更与算法变化。
+Integration test targets:
+- `pobr-calc`: `aggregation`, `defence`, `engine`, `offence`
+- `pobr-rules`: `aggregation`, `defence`, `engine`, `golden`, `offence`, `parser`, `real_data`, `sources`
+- `pobr-build`: `codec`, `display`, `dualrun`, `parity`, `planner_file`, `real_data`, `skills`
 
-稳定字段列表由测试的 `STATS` 维护：DPS 家族（`TotalDPS`、`CombinedDPS`、`WithDotDPS`、`TotalDotDPS`、Ignite / Poison / Bleed）、AverageDamage、ActionRate、CritChance / CritMultiplier；Life / EnergyShield / Mana / Spirit 及未保留资源；Armour / Evasion、四抗及上限、Block / SpellBlock / Evade / Deflect；TotalEHP 与五类 MaxHit；三资源的 RegenRecovery / NetRegen、Life / Mana LeechGainRate；Str / Dex / Int。另录主技能的 `MinionTotalDPS` / `MinionLife`（没有召唤生物时为 0）。单位与 Calcs 显示 catalog 相同，概率为百分数。有限数按小数点后六位舍入（不是六位有效数字），负零归零；同一舍入区间内小于 `0.000001` 的变化可能不报告。无穷显式存为 `Infinity` / `-Infinity`；`NaN` 是计算错误，即使两边相同也拒绝验证、报告与录制。值用字符串避免 JSON 数字精度和无穷歧义；构筑与 stat 按键排序，增删也报告。重录和报告命令见[开发工作流](development-workflow.md#l2-输出快照命令)。
+## Diagnosing Numeric Discrepancies
 
-[devs/reference-sources.json](../devs/reference-sources.json) 固定 PoB2 对照版本。只有确认完整数据补丁时才填写 `pob2.data_version`；只有树版本可证时另记 `tree_version`。引擎变更不能为通过测试下调基线。核对模式、主技能、角色条件、游戏表与计算分解后再判断偏差。
+### Static Simulation Scope and Trade-offs
 
-- 与构筑码参考值比较的入口统一用 `pobr_parity::reference_conditions()` = `DataOrchestratorOptions::against_reference_enemy()`（有效口径、Pinnacle 首领、引擎模型全开）+ `pobr_parity::on_reference_basis()`（关掉导出工具没有的模型）。新增导出工具没有的**模型**时把开关加进 `tools/pobr-parity/src/basis.rs::on_reference_basis`；单条**词条规则**用 `exporter` 字段，不逐构筑降基线。模型本身用游戏数值的测试验证，不靠参考值。
-- 语料为 [当前赛季构筑](../examples/reference-builds/README.md)。临时采集和诊断输出放入忽略的 `.cache/`。
-- 依赖本地 vendor 的对照可能跳过，要如实记录，不能把跳过当作公式已验证。
+PoBR aims for PoB2-class calculation with broader modifier coverage for the
+current game patch (never adding legacy-patch compatibility layers):
 
-集成测试目标：`pobr-calc` 是 `aggregation`、`defence`、`engine`、`offence`；`pobr-rules` 是 `aggregation`、`defence`、`engine`、`golden`、`offence`、`parser`、`real_data`、`sources`；`pobr-build` 是 `codec`、`display`、`dualrun`、`parity`、`planner_file`、`real_data`、`skills`。子目录里的文件是这些目标的模块，`--test` 用汇总目标名。参考口径的细节见 [diagnostics.md](diagnostics.md#参考口径导出工具规则与语料)。
+- **Calculate static effects directly** from gear, passives, skills, and active
+  options.
+- **Expose user settings for combat conditions** (stacks, trigger rates, nearby
+  enemies, recent events) matching PoB2 options and adding new ones as needed.
+- **Compute what is determinable first** (e.g. per-hit trigger damage plus
+  user-configured trigger rate) without inventing event rates, uptime, or
+  history.
+- Preserve raw modifier text and diagnostics. Use `unmodelled` only when game
+  data is missing or outcomes are purely random under any user setting (stating
+  why). Reserve `no_effect` / `S0` strictly for text that cannot affect any
+  output under any condition.
 
-## 排查数值差异（诊断闭环）
+### Diagnosis Loop
 
-### 静态模拟的范围与取舍
+Batch first, individual builds second (see [diagnostics.md](diagnostics.md)):
 
-根据项目所有者 2026 年 12 月确定的方向，PoBR 的目标是成为与 PoB2 同类、词条覆盖更完整的构筑计算工具。
-当前游戏版本中，凡是能根据游戏数据、构筑和用户设定确定效果的词条，都应接入计算。不为旧游戏版本编写兼容层。
+1. Run `mise run triage` against the current corpus (`engine` = PoB2 agrees with
+   reference, `reference` = both calculators agree, `both` = three-way split).
+2. Fix top causes affecting the most builds using triage clusters, unparsed
+   templates, `calculate-build --usage`, and `mise run gaps` / `mise run gap`.
+3. Validate once per batch (prefer automatic PR Full CI, or `mise run gate` on a
+   warm checkout), re-run `mise run triage`, and raise baselines with evidence.
+4. Drill into remaining outliers with `mise run diagnose`, `mise run compare`,
+   and `--breakdown ... --usage`.
+5. Never treat PoB2 or embedded reference values as truth; resolve conflicts from
+   game data and record deliberate differences in `pob2-differences.md` +
+   `known-differences.json`.
 
-- **能静态确定的直接算。** 根据装备、天赋、技能和已选条件计算。条件不满足时该效果不生效，仍要支持满足条件时的结果。
-- **战斗条件由用户设定。** 对依赖事件、时间线或第二个目标的词条，提供层数、触发频率、附近敌人数、近期是否发生过某事件等选项，按选定条件计算。PoB2 允许用户设定的条件，PoBR 也应支持。优先复用已有选项，缺少的按需新增。
-- **先给出能确定的结果。** 例如，使用药剂时触发的技能可以先算单次伤害，再根据用户设定的每秒用药次数计算持续 DPS。用户未设定时，不虚构事件频率、触发历史或覆盖率。
+### Inputs Must Never Disappear Silently
 
-保留词条原文和诊断。只有缺少必要的游戏数据，或效果纯属随机、任何用户设定都无法确定结果时，
-才将无法计算的部分记为 `unmodelled`，并写明缺少什么数据或为何无法确定。只有确认在任何条件下都不影响计算输出的内容才用 `no_effect` / S0。
+Every dropped input leaves a diagnostic (`ImportReport`,
+`unsupported_modifier_texts`, `Diagnosis`, `pobr_build::usage::line_usage`):
+- Register modifier readers so diagnostics track them
+  ([registering new modifier readers](diagnostics.md#registering-new-modifier-readers)).
+- Call `SourceWriter::note_line` when consuming or stripping modifier lines
+  outside `ModDb`.
+- Register pass/orchestration conditions in `calc/pass_vars.rs::PassCondition`
+  (`PassMultiplier`) or `diagnosis.rs::OrchestrationCondition`.
+- Wire new gem level/quality text paths into `skill::resolve::gem_property_bonuses`.
+- Reject partial parses (`Parsed` with remaining `unparsed` text) back to
+  unparsed raw lines rather than applying half a modifier.
 
-### 流程
+## Game-Mechanic Verification Order
 
-先批量、后单个；各工具的输出见 [diagnostics.md](diagnostics.md)。
+Verify before implementing any mechanic:
+1. Game data (`data/<ver>/base/` via `mise run lookup`), item/gem text, and
+   official patch notes;
+2. PoE2 Wiki / PoE2DB;
+3. `docs/mechanics/reference/` (early PoE2 0.5.0 Chinese notes; may be stale);
+4. Vendored PoB2 Lua (cross-check only; PoE1 formulas often differ from PoE2,
+   e.g. armour formula `*5` vs. `*10`).
 
-1. `mise run triage` 用固定 PoB2 复算当前样本。对照 PoBR 偏离导出值的行，`engine` 表示 PoB2 接近导出值，`reference` 表示两个计算器接近，`both` 表示三方不同。分类给出调查顺序。只将有机制证据的有意差异记入 `devs/scripts/known-differences.json`。
-2. 按涉及构筑最多的原因成批修复。线索包括 triage 的共同原因、未解析行的模板，以及各构筑逐行台账
-   （`calculate-build --usage`）显示计算丢掉的输入：规则认得但没有模型的行、没有读取方的 modifier 名、
-   没人设置的条件、被拒的宝石 stat。不论该行是否有数值差异，都要检查。
+## Key Conventions
 
-   `mise run gaps [--kind unique|passive|mods|...]` 按涉及构筑与来源排序游戏文本缺口，选中一行后用
-   `mise run gap "<模板或文本>"` 看 stat、完整来源文本、台账去向与相近的引擎规则。
-   按游戏数据和物品原文实现，PoB2 只作交叉核对。并行 agent 分别修复并报告审阅／检查证据，
-   协调者集成后选择批次验证。
-3. 每批验证一次，优先远端完整 CI；需要显式的本地 accuracy／parity 批次时用 `mise run gate`。之后重跑 `mise run triage`（PoB2 一侧有缓存）。改进后上调基线，把原因与证据写进提交或 PR；生成的报告留在本地。
-4. triage 解释不了的行才单独看：`mise run diagnose <构筑>`、`mise run compare <构筑> [Stat ...]`、`calculate-build --breakdown <stats> --usage`。同一类行反复需要逐个人工排查，说明工具缺了输出：扩充 triage 或诊断，让下一轮批量运行直接给出这类线索。
-5. 参考值和 PoB2 都不是真值：按游戏词条和数据判断改哪一边（见上一节）。游戏文本或数据证明参考值有误时，把有意差异写进 [pob2-differences.md](pob2-differences.md)，并在 `known-differences.json` 登记对应行；PoB2 没有实现的规则只需 `exporter: "absent"`，不需要 known-difference 条目。
+- **Stable IDs internally** (`StatId`, `ModName`, `SourceId`); localize only at
+  display boundaries (Web UI copy in `web/src/locales/`, game text via
+  `pobr-i18n` locale packs). Code and comments are in English.
+- **Style & test layout**: Rust edition 2024 (`rustfmt`, 4-space); TypeScript
+  (2-space); `snake_case` Rust functions/modules, `PascalCase` types/React
+  components; Rust integration tests in crate `tests/`, frontend unit tests
+  colocated `*.test.ts`, browser specs in `web/e2e/*.spec.ts`.
+- **Determinism**: identical inputs yield byte-identical outputs (never depend
+  on `HashMap` iteration order).
+- **Lossless compatibility**: preserve raw item text, unknown config keys, and
+  JSON compatibility; bump `pobr_wasm::SCHEMA_VERSION` and Web
+  `EXPECTED_SCHEMA_VERSION` together.
+- **Production purity**: `POBR_DBG_*` / `POBR_GATE_DENY` (`dbg_env!`) exist only
+  in debug builds; test helpers live behind dev features.
+- **Three layers of feature coverage**: engine calculation, JSON/CLI output, and
+  Web UI controls/breakdowns.
 
-### 输入不能悄悄丢失
+## Documentation Upkeep
 
-输入可能在四处丢失：导入、文本解析、宝石 stat 映射、ModDb 读取。每一处都必须留下记录（`ImportReport`、`unsupported_modifier_texts`、`Diagnosis` 的各项、逐行台账 `pobr_build::usage::line_usage`），而不是让数值悄悄偏小。写代码时：
-
-- modifier 的读取必须能被诊断追踪。按名字读取、数据库外消费和按状态读取的登记方法见
-  [新读取方怎样登记](diagnostics.md#新读取方怎样登记)。
-- 在 ModDb 之外拿走或丢弃词条行（剥离本地词条、按文本读取）时调用 `SourceWriter::note_line` 写明读取方。
-- 由计算阶段或编排设置的新条件登记进 `calc/pass_vars.rs::PassCondition`（倍率记入 `PassMultiplier`）或 `diagnosis.rs::OrchestrationCondition`，否则其他构筑会误报它。
-- 宝石等级与品质加成按文本读取（`skill::resolve::gem_property_bonuses`）；新增一条文本通道时同时接入它。
-- 只读懂一部分的行（`Parsed` 但有 `unparsed` 余文）不应用，按原文记为未解析；只是显示残留的余文在规则里修。
-- 按[静态模拟的范围与取舍](#静态模拟的范围与取舍)区分 `"batch": "S0"` 和 `"batch": "unmodelled"`，不能用 S0 掩盖未实现的机制。
-
-## 游戏机制资料与查证顺序
-
-实现任何机制前按顺序查证：
-
-1. 游戏数据：`data/<版本>/base/` 的 stat、技能数据与常量，词条文本，官方 patch notes（`mise run lookup` 直接查）；
-2. PoE2 Wiki / PoE2DB；
-3. `docs/mechanics/reference/`（PoE2 0.5.0 机制中文资料，版本可能落后于当前游戏版本）；
-4. vendored PoB2 Lua，用于交叉核对；结论不同时按第 1 项判断。
-
-`docs/mechanics/reference/` 是开发输入资料，不是权威；与一手数据冲突时以可验证来源为准，并直接修正文档（保留来源说明）。PoB 公式多基于 PoE1，与 PoE2 有差异（例如护甲系数 `*5` vs `*10`），文档中已标注。
-
-## 关键约定
-
-- **计算内部只用稳定 ID**（`StatId` / `ModName` / `SourceId`），显示文本在显示边界解析：界面文字在 Web，游戏名词与词条译文来自翻译库的语言包。代码与注释用英文。
-- **代码风格与测试位置**：Rust edition 2024，rustfmt 四空格；TypeScript 两空格；Rust 函数／模块 `snake_case`，类型与 React 组件 `PascalCase`。Rust 集成测试放在各 crate 的 `tests/`，前端单测 `*.test.ts` 与源码同目录，浏览器测试 `*.spec.ts` 在 `web/e2e/`。
-- **确定性**：同一输入的结果逐字节相同；不依赖 HashMap 遍历顺序之类的偶然顺序。
-- **保留原文并保持兼容**：Build Code 走 XML → deflate → URL-safe Base64；导入的物品原文、未知配置、扩展属性原样保留，JSON 契约保持兼容。WASM 握手版本 `pobr_wasm::SCHEMA_VERSION` 与 Web 的 `EXPECTED_SCHEMA_VERSION` 必须一起改。
-- **发布产物只含游戏计算能力**：`POBR_DBG_*` / `POBR_GATE_DENY` 诊断开关（`dbg_env!`）只在调试构建存在；测试辅助在 feature 后面。新增诊断或测试辅助沿用这两种方式。
-- **功能覆盖分三层**：引擎能计算、JSON / CLI 能输出、玩家能在 Web 中完成操作。已有输出字段不代表 Calcs 有分解，已有配置控件或 handler 不代表机制已生效。
-- **新机制的写法**：游戏出处写进代码与测试；没有游戏内实测的假设明确标出；不推算没有输入的事件频率或覆盖率；约定写进[机制约定](mechanics/README.md)。
-
-## 文档维护
-
-- 本文只放跨主题、长期有效的规则。新的机制约定写进 [mechanics/](mechanics/README.md) 的对应小节，输出字段写进 [calc-outputs.md](calc-outputs.md)，构筑模型与接口写进 [build-model.md](build-model.md)，与 PoB2 的差异写进 [pob2-differences.md](pob2-differences.md)；不要把单个机制的段落追加到本文。
-- 改变 crate 边界、聚合语义、catalog / parity 规则或验证流程时，同步更新本文和受影响的契约文档，硬性规则变化时同步 [AGENTS.md](../AGENTS.md) 的摘要；Web 行为变化同步 [web-contracts.md](web-contracts.md)。
-- 每条规则只在一处维护，其他文件链接而不复制：验证分层、约定、诊断闭环与并行 agent 规则在本文；命令、CI、合并与发版机制在[开发工作流](development-workflow.md)；换数据与发版步骤在 [RELEASING.md](../RELEASING.md)；外部贡献要求与修复归属在 [CONTRIBUTING.md](../CONTRIBUTING.md)；三仓库分流在 [workflow skill](../.agents/skills/workflow/SKILL.md)；数据设计在[数据架构](data-architecture.md)，现状在[数据现状](data-status.md)。
-- 被代码取代的叙述直接改掉或删除。个人调查、审计交接与机器测量放在忽略的 `study/` 或 `.cache/`，结论写入相应契约、测试或 PR；不把过程日志累加到当前指南里。
-- 公开仓库保留能帮助复现和理解项目的文档、样本来源、有效基线与源代码引用。收起历史材料前，先迁移仍有效的约定，并检查跟踪文件中的链接；仅有本地文件存在不代表公开链接有效。
+- Keep this guide focused on cross-cutting, durable rules. Put per-mechanic
+  rules in [mechanics/](mechanics/README.md), outputs in
+  [calc-outputs.md](calc-outputs.md), build/session contracts in
+  [build-model.md](build-model.md), and PoB2 deltas in
+  [pob2-differences.md](pob2-differences.md).
+- Update this guide and [AGENTS.md](../AGENTS.md) whenever crate boundaries,
+  parity rules, or validation flows change; update
+  [web-contracts.md](web-contracts.md) when Web behavior changes.
+- Maintain every rule in one home and link rather than copy. Rewrite or delete
+  superseded text instead of appending history. Keep scratch audits and
+  measurements in gitignored `study/` or `.cache/`.
+- Developer, architecture, and workflow docs are maintained in **English**;
+  `README.zh-CN.md` and `web/README.zh-CN.md` mirror end-user READMEs for
+  Chinese users. Always run `python3 -m devtools check-docs` after doc edits.

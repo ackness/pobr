@@ -1,55 +1,61 @@
-# 文档导航
+# Documentation Index
 
-按你要完成的工作选择入口。这里列出当前可用的说明和契约；具体命令以
-`mise.toml`、接口类型与回归测试为准。
+Choose an entry point by task. `mise.toml`, API types, and regression tests
+are authoritative where prose lags.
 
 <a id="current-guides-and-contracts"></a>
 
-## 使用 PoBR
+## Using PoBR
 
-| 想做什么 | 入口 |
+| Goal | Guide |
 | --- | --- |
-| 了解功能、导入自己的 BD | [项目介绍（中文）](../README.zh-CN.md) / [English](../README.md) |
-| 安装与使用独立 CLI（`pobr`） | [CLI 安装与使用指南](cli.md) |
-| 在本地运行 Web 应用 | [Web 安装与使用（中文）](../web/README.zh-CN.md) / [English](../web/README.md) |
-| 粘贴分享码、从文件导入或把 BD 迁到另一台设备 | [导入和分享格式](import-formats.md)、[本地 BD 库备份范围](web-contracts.md#web-build-workspace)、[WeGame 分享链接](wegame-import.md) |
-| 理解换装、市集与珠宝搜索 | [Web 功能约定](web-contracts.md#upgrade-guidance)、[市集词缀](trade-special-affixes.md)、[珠宝搜索](jewel-search.md) |
-| 查看界面与示例输入 | [截图与来源](assets/screenshots.md) |
-| 报告问题或贡献改动 | [贡献指南](../CONTRIBUTING.md)、[安全报告](../SECURITY.md) |
+| Overview and importing your build | [Project README (English)](../README.md) / [简体中文](../README.zh-CN.md) |
+| Install and use the standalone CLI (`pobr`) | [CLI Guide](cli.md) |
+| Run the Web app locally | [Web README (English)](../web/README.md) / [简体中文](../web/README.zh-CN.md) |
+| Paste share codes, import files, or move builds across devices | [Import and Share Formats](import-formats.md), [Web Build Workspace](web-contracts.md#web-build-workspace), [WeGame Import](wegame-import.md) |
+| Upgrade planners, trade search, and jewel search | [Web Feature Contracts](web-contracts.md#upgrade-guidance), [Trade Special Affixes](trade-special-affixes.md), [Jewel Search](jewel-search.md) |
+| UI screenshots and sample inputs | [Screenshots and Sources](assets/screenshots.md) |
+| Report an issue or contribute | [Contributing](../CONTRIBUTING.md) / [简体中文](../CONTRIBUTING.zh-CN.md), [Security Policy](../SECURITY.md) |
 
-## 集成计算引擎
+## Embedding the Calculation Engine
 
-| 想了解什么 | 文档 |
+| Topic | Document |
 | --- | --- |
-| 使用独立 WASM 包 | [下载、校验、运行与测量](wasm-package.md) |
-| Build、导入、存档、数据快照和计算会话 | [构筑模型](build-model.md) |
-| JSON / CLI 输出、单位与解释字段 | [计算输出](calc-outputs.md) |
-| 页面操作、持久化与 API 消费约定 | [Web 契约](web-contracts.md) |
-| 当前支持的计算范围和假设 | [机制约定](mechanics/README.md)、[PoB2 差异](pob2-differences.md) |
+| Standalone WASM package & Developer SDK (`sdk.mjs`) | [Download, Verify, Run, and Measure](wasm-package.md) |
+| Build state, import, saved sessions, snapshots, and calculation sessions | [Build Model](build-model.md) |
+| JSON / CLI outputs, units, and explanation fields | [Calculation Outputs](calc-outputs.md) |
+| Web UI actions, persistence, and API consumer contracts | [Web Contracts](web-contracts.md) |
+| Supported calculation scope and assumptions | [Mechanics Notes](mechanics/README.md), [PoB2 Differences](pob2-differences.md) |
 
-## 开发与维护
+## Development and Maintenance
 
-从[贡献指南](../CONTRIBUTING.md)开始；架构、依赖方向和跨主题约定在
-[维护者指南](maintainer-guide.md)，给其他代理工具的英文摘要是 [AGENTS.md](../AGENTS.md)。
+Start with [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md)
+(concise rules for humans and agents). Deeper architecture, dependency
+direction, and cross-cutting policies live in
+[Maintainer Guide](maintainer-guide.md).
 
-| 工作 | 文档 |
+| Task | Document |
 | --- | --- |
-| 环境、定向测试、缓存、CI、review 与发版 | [开发工作流](development-workflow.md) |
-| 区分源码、数据、参考资料与可重建产物 | [目录用途](development-workflow.md#repository-layout) |
-| 改一条词条、一个输出或一种机制 | [改动配方](recipes.md)、[词条规则指南](contributing-mods.md) |
-| 排查数值差异、输入损失和未支持效果 | [诊断与逐行台账](diagnostics.md) |
-| 换游戏数据、发版上线与回退 | [RELEASING.md](../RELEASING.md) |
-| 数据锁、导入、组包与本地选择 | [数据管线](../pipeline/README.md)、[领域策略与引擎规则](../rules/README.md)、[数据目录](data-directory.md)、[数据层结构](version-bump-architecture.md)、[宝石品质（上游／v2 参考）](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/policies/gem-quality/README.md) |
-| 了解数据来源、仓库职责与存储边界 | [数据架构](data-architecture.md) |
-| 查看活动组合、各领域缺口与近期顺序 | [数据现状](data-status.md) |
-| 使用参考引擎对照 | [PoB2 oracle](../tools/pob2-oracle/README.md) |
-| 测量性能或发布包体积 | [按需性能检查](development-workflow.md#慢构建与按需报告)、[WASM 测量](wasm-package.md) |
+| Multi-repo architecture, local 3-repo testing, and cross-repo PR ordering | [Cross-Repository Contributor Guide](cross-repo-guide.md) / [简体中文](cross-repo-guide.zh-CN.md) |
+| Environment setup, focused tests, caches, CI, review, and deployment | [Development and CI Workflow](development-workflow.md) |
+| Source vs. data vs. reference vs. rebuildable paths | [Repository Layout](development-workflow.md#repository-layout) |
+| Add a modifier rule, Calcs field, or mechanic | [Change Recipes](recipes.md), [Contributing Modifiers](contributing-mods.md) |
+| Investigate numeric diffs, dropped inputs, or unsupported lines | [Diagnostics and Line Usage](diagnostics.md) |
+| Adopt game/locale/art packages, cut a release, or roll back | [RELEASING.md](../RELEASING.md) |
+| Data lock, import, runtime bundles, and local selection | [Data Pipeline](../pipeline/README.md), [Domain Policies & Rules](../rules/README.md), [Data Directory](data-directory.md), [Version-Bump Architecture](version-bump-architecture.md) |
+| Data provenance, three-repo ownership, and storage boundaries | [Data Architecture](data-architecture.md) |
+| Active package status, domain gaps, and current priorities | [Data Status](data-status.md) |
+| Cross-check against pinned PoB2 Lua | [PoB2 Oracle](../tools/pob2-oracle/README.md) |
+| Measure build performance or WASM bundle size | [Slow Builds and On-Demand Reports](development-workflow.md#slow-builds-and-on-demand-reports), [WASM Package](wasm-package.md) |
 
-## 资料与文档维护
+## Reference Material and Documentation Upkeep
 
-[机制背景资料](mechanics/reference/README.md)保留源码和测试引用的早期推导与出处，
-不作为当前行为的契约。当前实现先看 [机制约定](mechanics/README.md)、游戏数据和回归测试。
-文档与 README 图片集中存放在 [docs/assets/](assets/README.md)。
+[Legacy Mechanics Reference](mechanics/reference/README.md) preserves early
+PoE2 0.5.0 Chinese derivation notes referenced by source comments and tests; it
+is not a current behavior contract. Check [Mechanics Notes](mechanics/README.md),
+game data, and regression tests for current behavior. Images for docs and
+READMEs live under [docs/assets/](assets/README.md).
 
-当前约定按主题维护；行为改变时直接修正对应段落。个人调研、实施计划和单机测量留在
-忽略的本地目录，避免与开发者需要的当前说明混在一起。
+Keep conventions organized by topic and update affected paragraphs in place
+when behavior changes. Keep personal research, implementation plans, and
+one-off benchmarks in ignored local directories (`.cache/` or `study/`).

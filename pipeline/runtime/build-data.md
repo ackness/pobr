@@ -55,7 +55,7 @@ declaration (pending updates first enter the review lock
   `overlay/gem_descriptions.json` and `overlay/item_class_names.json` directly from `facts`,
   and copies `i18n/<locale>/display_texts.json` (plus `zh-TW/display_texts.json` when
   present) from the verified `locale` Release; no separate display input is imported. See the
-  [description contract](../../docs/data-architecture.md#3-发布与导入契约).
+  [description contract](../../docs/data-architecture.md#3-release-and-import-contracts).
 
 ## Shared rules (`rules/common/` and `data/overlay-common/`)
 

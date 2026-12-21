@@ -1,40 +1,60 @@
-# 换数据与发版
+# Data Adoption, Releases, and Rollback
 
-本文是维护者的端到端步骤，跨三个仓库：新游戏补丁、只换语言、发版上线与回退。
-它们遵守的规则见[数据架构 §5](docs/data-architecture.md#5-更新采用与发布)，
-CI 与 release workflow 的机制见[开发工作流](docs/development-workflow.md#发布与部署)，
-当前锁与缺口见[数据现状](docs/data-status.md)。
-开始前可用 `mise run patch:status <patch>` 汇总三仓和线上元数据证据；范围与未知状态见[只读交接报告](docs/development-workflow.md#补丁交接状态只读)，它不代替本页的验证与发布步骤。
+End-to-end maintainer runbook across all three repositories: adopting a new game
+patch, updating a single upstream package (locale, facts, or visual art),
+cutting an application release, and rolling back. Underlying design rules live
+in [Data Architecture §5](docs/data-architecture.md#5-updates-adoption-and-release),
+CI/release mechanics in [Development Workflow](docs/development-workflow.md#release-and-deployment),
+current status in [Data Status](docs/data-status.md), and external-contributor
+local three-repo testing in [Cross-Repository Contributor Guide](docs/cross-repo-guide.md).
 
-换数据和上线是两个独立的 PR：
+Start any rollout with `mise run patch:status [<patch>]` to gather read-only
+cross-repo and live-site metadata evidence
+([patch handoff status](docs/development-workflow.md#patch-handoff-status-read-only));
+it summarizes readiness but does not replace the verification steps below.
 
-| 动作 | PR 改什么 | 合并后 |
+Data/art adoption and application release are **separate PRs**:
+
+| Action | Files changed in PR | After merge |
 | --- | --- | --- |
-| 换数据（§1–§3） | 先由审阅 PR 更新 `pipeline/data.lock.v3.json`；正式采用 PR 改 `pipeline/data.lock.json`，新补丁另改 `data/CURRENT`，以及实际有变化的 `web/src/lib/configGameRelevance.json`、`examples/output-snapshot.json` | master 核实合并证据，不部署 |
-| 发版（§4） | 只改 workspace 版本（`Cargo.toml`、`Cargo.lock`）与 `CHANGELOG.md` 本版一节 | 推送 `v0.x.y` tag：完整验证、发布 Release 附件、部署网站 |
+| Data adoption (§1–§3) | Review PR updates `pipeline/data.lock.v3.json`; adoption PR updates `pipeline/data.lock.json`, plus `data/CURRENT` on new patches and any changed `web/src/lib/configGameRelevance.json` / `examples/output-snapshot.json` | `master` verifies merge evidence; does **not** deploy |
+| Visual art update (§3) | Updates `web/art.lock.json` to a published `ackness/repoe` `art/<patch>-<n>` Release | Verified in PR CI; ships with the next `v0.x.y` release |
+| Application release (§4) | Touches **only** `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md` | Pushing annotated tag `v0.x.y` runs full validation, publishes Release assets, and deploys `pobr.win` |
 
-发版带上 master 当时已有的全部数据与代码；数据 bump PR 里不升版本。
+A release ships whatever code, data lock, and art lock `master` currently holds;
+never bump `[workspace.package].version` inside a data or art PR.
 
-## 1. 新游戏补丁：owner 先发布
+## 1. New Game Patch: Owner Releases First
 
-按顺序完成 owner 发布与自动审阅锁 PR，再到 PoBR 正式采用：
+Complete upstream owner Releases and the automated review-lock PR in order:
 
-1. **RePoE 发布 `facts/<patch>-<n>`。** 在 [ackness/repoe](https://github.com/ackness/repoe) 运行
-   `publish-facts.yml`（先 `dry_run=true` 核对，再正式运行），发布不可变 `facts/<patch>-<n>` Release
-   （`repoe-facts-<patch>.zip` 与 `SHA256SUMS`），成功后自动派发 `repoe-facts-published`。
-2. **翻译库发布 `locale/<patch>-<m>`。** [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats)
-   的 `publish-locale.yml` 使用固定编译器与 `config/locale-base.json` 构建并发布不可变 `locale/<patch>-<m>`
-   Release（`pobr-locale-<patch>.zip`、`receipt.json`、`SHA256SUMS`），成功后自动派发 `pobr-locale-published`。
-3. **PoBR 自动生成审阅锁 PR。** `patch-sync-pr.yml` 验证两个已发布 Release 后，自动创建只改
-   `pipeline/data.lock.v3.json` 的审阅 PR；`pr.yml` 的 `candidate` 作业对审阅锁执行真实重建、严格显示审计、
-   零差异 L2 与 Chromium 冒烟。核对并合并审阅 PR 后，再执行 §2 切换生产锁。
+1. **RePoE publishes `facts/<patch>-<n>` (and `art/<patch>-<n>` if visual assets changed).**
+   Run `publish-facts.yml` in [ackness/repoe](https://github.com/ackness/repoe)
+   (`dry_run=true` first, then formal) to publish immutable `facts/<patch>-<n>`
+   (`repoe-facts-<patch>.zip` + `SHA256SUMS`), which automatically dispatches
+   `repoe-facts-published`. When new sprites/UI textures are needed, also run
+   `mise run art:extract` in `repoe` and publish `art/<patch>-<n>`
+   (`repoe-art-<patch>.zip` + `SHA256SUMS`).
+2. **Translation repo publishes `locale/<patch>-<m>`.**
+   `publish-locale.yml` in
+   [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats)
+   builds and publishes immutable `locale/<patch>-<m>` (`pobr-locale-<patch>.zip`,
+   `receipt.json`, `SHA256SUMS`) using its pinned compiler and
+   `config/locale-base.json`, then dispatches `pobr-locale-published`.
+3. **PoBR opens the review-lock PR automatically.**
+   `patch-sync-pr.yml` verifies both published Releases and opens a single-file
+   PR updating `pipeline/data.lock.v3.json`. `pr.yml`'s `candidate` job runs a
+   real isolated rebuild, strict display audit, zero-diff L2 check, and Chromium
+   smoke test. Review and merge that PR before proceeding to §2.
 
-（旧版 `pobr-data-lock/v2` 仅用于历史回放与回退；`game/<patch>-<n>` 与 `data:bump` 不再用于 v3 活动锁。）
+(Legacy `pobr-data-lock/v2` locks, `game/<patch>-<n>`, and `mise run data:bump`
+are retained solely for historical replay/rollback.)
 
-## 2. 新游戏补丁：PoBR 改锁
+## 2. New Game Patch: PoBR Lock Adoption
 
-审阅锁（`pipeline/data.lock.v3.json`）已合入 `origin/master` 后，从最新 `master` 开分支，先对审阅锁做严格回放验证，
-再通过 `data:adopt` 写入活动生产锁（`pipeline/data.lock.json`）、`data/CURRENT` 与受影响的 `configGameRelevance.json`：
+Once `pipeline/data.lock.v3.json` is merged on `origin/master`, branch from
+`origin/master`, run a strict isolated replay, and promote it with
+`mise run data:adopt`:
 
 ```sh
 git fetch origin
@@ -47,90 +67,99 @@ mise run data:adopt .cache/adopt-<patch>-<n>
 mise run data:prepare
 ```
 
-facts 包与语言包的序号各自递增，`<n>` 与 `<m>` 不必相同。
+`facts` and `locale` sequence numbers increment independently (`<n>` and `<m>`
+need not match).
 
-- `patch:sync --lock pipeline/data.lock.v3.json --fetch --strict --verify-display --verify-l2` 在 `.cache/` 下隔离重建完整快照、
-  精简 Web pack 与 `configGameRelevance.json`，并写入 `build-receipt.json`（含严格显示审计与 L2 报告）。
-- `mise run data:adopt <replay-dir>` 核对回放锁与跟踪的 `pipeline/data.lock.v3.json` 一致、拒绝补丁或 owner 序号降级、
-  要求 `display_audit` 通过且 L2 为零数值差异，验证回放产物中的 `snapshot_manifest`、`runtime_identity` 与 `release_id`，保留独立的 `test_fixtures` pin，然后原子写入
-  纯输入 v3 `pipeline/data.lock.json`、`data/CURRENT` 与 `web/src/lib/configGameRelevance.json`（不在锁中提交派生输出 pin；改为输出到终端与 PR 说明留痕）。
-  若出现非零 L2 数值变化，`data:adopt` 会拒绝自动晋升，需先按下方 L2 规则逐行归因后再迁移。
-- `data:adopt` 不提交、不推送，也不开 PR；历史 `pobr-data-lock/v2` 锁仍保留 `mise run data:bump`（对 v3 锁会明确拒绝并指向 `data:adopt`）。
+- `patch:sync --lock pipeline/data.lock.v3.json --fetch --strict --verify-display --verify-l2`
+  compiles the snapshot, compact Web pack, and `configGameRelevance.json` inside
+  `.cache/`, writing `build-receipt.json` (including strict display audit and L2
+  results).
+- `mise run data:adopt <replay-dir>` verifies the replay lock matches tracked
+  `pipeline/data.lock.v3.json`, rejects patch or owner-sequence downgrades,
+  requires passing `display_audit` and zero L2 numeric diffs, verifies
+  `snapshot_manifest`, `runtime_identity`, and `release_id`, preserves
+  `test_fixtures`, and atomically writes input-only v3 `pipeline/data.lock.json`,
+  `data/CURRENT`, and `web/src/lib/configGameRelevance.json`. Non-zero L2 diffs
+  halt automatic promotion until every row is attributed.
+- `data:adopt` never commits, pushes, or opens a PR.
 
-运行 `mise run data:migrate` 收集离线迁移报告与候选，再审阅并应用需要的变化；
-输出位置、状态与候选内容见[数据迁移报告](docs/development-workflow.md#数据迁移报告)。
-收集成功不代表接受，候选不会自动写入跟踪文件。
+Run `mise run data:migrate` to collect offline migration reports and drafts
+([data migration reports](docs/development-workflow.md#data-migration-reports));
+candidates are never written to tracked files automatically.
 
-同一个 PR 里迁移绑定游戏包或补丁的消费者，否则 PR 或完整 CI 会失败：
+Migrate consumers bound to the game package in the same adoption PR:
 
-| 文件 | 何时改 | 怎么改 |
+| File | When to update | How |
 | --- | --- | --- |
-| `web/src/lib/configGameRelevance.json` | 新游戏包且排除集合改变时 | `data:adopt` 自动同步已验候选（也可 `mise exec -- python3 -m devtools config-relevance` 复核） |
-| `examples/output-snapshot.json` | 任何构筑计算输出值改变时 | 0 数值差异时无需重录（`output_snapshot_matches` 允许 `runtime_identity` 变化自动通过）；有输出变化时审阅并填写 L2 每行归因后运行 `mise run snapshot:record` |
-| `devs/reference-sources.json` | 更新 PoB2 对照工具时 | 核对 commit 和天赋树，未知的游戏数据补丁留空。用当前样本运行三方对照 |
+| `web/src/lib/configGameRelevance.json` | New game package changes excluded controls | Synced automatically by `data:adopt` (re-check via `mise exec -- python3 -m devtools config-relevance`) |
+| `examples/output-snapshot.json` | Any build calculation value changed | No change needed when L2 diff is 0 (`output_snapshot_matches` allows `runtime_identity` changes); otherwise attribute every changed row per [parity L2/L3 rules](docs/maintainer-guide.md#parity-system-regression-baselines) and run `mise run snapshot:record` |
+| `devs/reference-sources.json` | Updating the pinned PoB2 oracle | Verify commit and tree version; leave unknown game data patch blank |
 
-按[维护者指南的 L2 / L3 规则](docs/maintainer-guide.md#parity-体系回归基准)逐行归因并接受数据变化；
-计算语义修复放在另一个引擎 PR。接受后的输出成为新锁的 L2 快照。
-
-新补丁（包括 1.0 上线）在本地准备好数据并完成上表迁移后，提交前运行一次组合验收：
+Before committing a new patch adoption, run the four-step acceptance suite
+([new patch acceptance](docs/development-workflow.md#new-patch-acceptance)):
 
 ```sh
 mise run data:accept
 ```
 
-四步必须全部 PASS；步骤、参数、环境准备与结果含义见[新补丁验收](docs/development-workflow.md#新补丁验收)。
-这不代替 L2 逐行归因或合并前的完整 CI。
-
-提交、推送并开 PR 后，核对自动触发的完整 CI。
+All four steps must PASS (does not replace L2 attribution or PR Full CI). Then
+commit, push, open the PR, and verify automatic `PR gate` + `PR integration / Full gate`
+(which includes [data-bump-smoke.spec.ts](web/e2e/data-bump-smoke.spec.ts)):
 
 ```sh
-git add pipeline/data.lock.json data/CURRENT <迁移的消费者文件>
+git add pipeline/data.lock.json data/CURRENT <migrated consumer files>
 git commit -m "chore(data): adopt facts/<patch>-<n> and locale/<patch>-<m>"
 git push -u origin HEAD
-gh pr create --title "chore(data): adopt <patch>" --body-file <PR 描述>   # 按 PR 模板写，附上回放收据摘要
+gh pr create --title "chore(data): adopt <patch>" --body-file <pr-body>
 mise run ci-status --branch chore/data-adopt-<patch>-<n>
 ```
 
-- 生产锁 PR 自动运行完整 CI 和浏览器冒烟，其中包含 [data-bump-smoke.spec.ts](web/e2e/data-bump-smoke.spec.ts)。核对运行的 head SHA 与结果。
-- 审阅身份差异：两个输入 Release 的 tag 与 SHA-256 与审阅锁一致，回放收据与 Full CI 摘要中的 `snapshot_manifest`、`runtime_identity`、
-  `release_id` 一致；可选的 `test_fixtures` 保留原条目并带着它们发布时的 `target`。
-- PR gate 与完整 CI 都在当前 head 上通过后，用 merge commit 合并（用 `gh pr checks <N>` 核对 `PR gate`，用 `mise run ci-status --branch <分支>` 或 `gh run view <run-id>` 核对当前 head 上的 `Full gate`）。
-  master 只在缺少同一合并树的完整验证时补跑。要上线，按 §4 发版。
+Confirm both input Release tags/SHA-256s match the review lock and that
+`snapshot_manifest`, `runtime_identity`, and `release_id` match between the
+replay receipt and Full CI summary. Merge with a merge commit once `PR gate` and
+`PR integration / Full gate` are green on the current head, then ship via §4.
 
-## 3. 同一补丁上只换一个 owner
+## 3. Updating a Single Owner on the Same Patch
 
-目标不变时 `data/CURRENT` 也不变，流程同样走「owner 发布新序号 → 更新审阅锁 `pipeline/data.lock.v3.json` → 严格回放并 `data:adopt` → `data:prepare` / `data:accept` → PR 自动完整验证」。
+When `target` does not change, `data/CURRENT` stays unchanged:
 
-**只换语言。** 翻译库发布并核对新的 `locale/<patch>-<m>` 后，自动审阅 PR（或手动 `patch:sync --patch <patch> --facts facts/<patch>-<n> --locale locale/<patch>-<m> --formal --prepare-pr`）更新 `pipeline/data.lock.v3.json`，审阅合并后再按 §2 运行回放与 `mise run data:adopt`。只换语言或 0 数值变化的新 facts 包无需重录 L2；有计算输出变化时按 §2 归因并重录。
+- **Locale only**: after `poe2-zh-cn-stats` publishes `locale/<patch>-<m>`, let
+  the review-lock PR (or `patch:sync --patch <patch> --facts facts/<patch>-<n> --locale locale/<patch>-<m> --formal --prepare-pr`)
+  update `pipeline/data.lock.v3.json`, merge it, then run §2 replay +
+  `mise run data:adopt` + `data:prepare` + `data:accept`. Zero-numeric-diff
+  updates need no L2 re-record.
+- **Facts only**: `repoe` publishes `facts/<patch>-<n+1>`, triggering a new
+  `locale/<patch>-<m+1>` (bound to the new `facts` SHA-256); merge the updated
+  review lock and follow §2.
+- **Visual art only (`web/art.lock.json`)**: after `repoe` publishes
+  `art/<patch>-<n>`, update `web/art.lock.json` with the tag, URL, byte count,
+  and SHA-256 from `SHA256SUMS`, run `mise run art:prepare` and
+  `mise run web build` (plus `mise run e2e smoke` to verify sprites), and merge
+  through PR CI.
 
-**只换 facts 包。** RePoE 在同一补丁上发布 `facts/<patch>-<n+1>` 并触发新的 `locale/<patch>-<m+1>`（语言包固定绑定对应 facts 的 SHA-256），审阅锁更新并合并后按 §2 运行回放、`mise run data:adopt` 并检查消费者变化。
+## Local Replay of a Known Target
 
-## 已知目标的本地回放
-
-本节用于在隔离目录复现当前活动 v3 目标（例如 `poe2 / 1.0.0.4.3 / international`，以 `pipeline/data.lock.json` 与 `pipeline/data.lock.v3.json` 实际内容为准）的端到端编译、显示审计与 L2 验证，不改活动锁、不切换默认数据，也不触发发布或部署。
-
-每轮使用干净 worktree，记录 `HEAD`、tree 与 mise 工具版本；新 worktree 先执行 `mise trust`。按[本地复用](docs/development-workflow.md#本地复用)复用编译缓存，各树保留自己的可写 `target/`。输出目录必须位于本 worktree 的 `.cache/` 下且尚不存在，不要复用已完成的回放目录。
+Reproduce end-to-end compilation, strict display audit, and L2 verification for
+the active v3 target in an isolated `.cache/` directory without modifying
+tracked locks, active `data/`, or publishing anything. Run in a clean worktree
+(`mise trust` first; follow [local cache reuse](docs/development-workflow.md#local-cache-reuse)):
 
 ```sh
 set -eu
 REPLAY_A=".cache/replay-v3-a-$(date +%Y%m%d%H%M%S)"
 REPLAY_B=".cache/replay-v3-b-$(date +%Y%m%d%H%M%S)"
 
-# 1. 准备编译器与当前源码对应的 WASM 绑定（严格显示审计依赖 WASM 绑定）
+# 1. Build current compiler and WASM bindings (required by strict display audit)
 mise exec -- cargo build --locked --release -p pobr-pack
 mise exec -- node web/scripts/build-wasm.mjs
 
-# 2. 对审阅锁或当前生产锁执行隔离严格回放（可传 --offline 仅用已验证下载缓存）
+# 2. Isolated strict replay (pass --offline to use verified download cache only)
 mise exec -- python3 -B -m devtools patch:sync \
   --lock pipeline/data.lock.v3.json --fetch --strict --verify-display --verify-l2 \
   --out "$REPLAY_A"
 mise run data:check
 
-# 3. 可选：核对上游 owner 仓的本地 dry-run 构建（不发布、不推送 tag）
-#    - RePoE：在独立 repoe worktree 按其 RELEASING.md 运行 facts 导出与校验
-#    - poe2-zh-cn-stats：在独立翻译库 worktree 运行 mise run check / locale 构建核对
-
-# 4. 可选：在固定代码／工具／输入下跑第二轮离线回放，核对确定性
+# 3. Optional determinism check via second offline replay
 mise exec -- python3 -B -m devtools patch:sync \
   --lock pipeline/data.lock.v3.json --offline --strict --verify-display --verify-l2 \
   --out "$REPLAY_B"
@@ -139,117 +168,136 @@ diff -rq "$REPLAY_A/web-pack" "$REPLAY_B/web-pack"
 diff -u "$REPLAY_A/configGameRelevance.json" "$REPLAY_B/configGameRelevance.json"
 ```
 
-- `patch:sync --lock ... --strict --verify-display --verify-l2` 不会修改 `pipeline/data.lock.json`、`data/` 或 `web/src/lib/configGameRelevance.json`；输入归档均按锁内 SHA-256 与字节数校验。
-- 回放完成后核对 `$REPLAY_A/build-receipt.json` 中的 `snapshot_manifest`、`runtime_identity`、`release_id`、严格显示审计结果与 L2 报告（可用 `mise exec -- node web/scripts/test-candidate.mjs "$REPLAY_A" --smoke` 追加候选浏览器冒烟）。
-- 若需演练把已准备好的另一份锁在本地原子切换并验证回滚，使用 `mise run data:update --lock <锁> --out .cache/<review>`（见[锁驱动的本地选择](pipeline/runtime/locked-update.md)）。
-- **历史 `0.5.5.x` v2 回放**：`repoe` 主分支已移除旧 `release:build` / `release:publish`，`poe2-zh-cn-stats` 主分支已移除旧 `release/` 目录（仅保留在不可变历史 tag 如 `locale/0.5.5.8-1`，通过其 `mise run release:historical-replay` 回放），且 PoBR 主分支的 `data:bump` 明确拒绝 v3 锁。如需复现历史 `0.5.5.x` v2 链路，须将三个仓库分别检出到对应历史不可变 tag／v2 commit（如 `game/0.5.5.8-1`、`locale/0.5.5.8-1` 与 PoBR 历史 v2 提交）并在独立 worktree 执行，不要在当前 `master` 上运行旧 v2 脚本。
+Inspect `$REPLAY_A/build-receipt.json` (and optionally run
+`mise exec -- node web/scripts/test-candidate.mjs "$REPLAY_A" --smoke`). To test
+switching an alternate lock locally with rollback, use
+`mise run data:update --lock <lock> --out .cache/<review>`
+([locked-update.md](pipeline/runtime/locked-update.md)).
 
-## 4. 发版上线
+**Historical `0.5.5.x` v2 replay**: check out all three repositories at their
+immutable v2 tags/commits (`game/0.5.5.8-1`, `locale/0.5.5.8-1`, and PoBR's
+historical v2 commit) in isolated worktrees; do not run legacy v2 scripts on
+current `master`.
 
-目标是把发版控制在 30 分钟内。记录从首个相关提交到部署完成的总耗时，并单列已完成代码与数据合并后的版本发布耗时。
-版本准备和推送前检查预留 3 分钟，PR 自动检查与本地浏览器矩阵并行预留 15 分钟，合并、标签发布和双站验收预留 12 分钟。
-有新增数据或代码 PR、排队或失败重试时，报告超时阶段，保留所有必要检查。
-前序 PR 合并后立即检查后续 PR 的 base 和 head，若需要同步则尽早更新，避免等待过期的检查。
+## 4. Application Release and Deployment
 
-发版是一个单独的小 PR：升 `[workspace.package].version`，并在 [CHANGELOG.md](CHANGELOG.md) 顶部写本版一节。开始前先从仓库实时状态核对基线（`Cargo.toml`、`git tag --sort=-v:refname | head -n 5`、`data/CURRENT`、`pipeline/data.lock.json`），不从文档示例数字推断版本。若上一版以来有 Web/CSS/E2E 改动，建议在改 `Cargo.toml` 之前先跑一次 `mise run e2e smoke` 或相关 spec 预检，以免因界面回归翻改版本号而触发两次 WASM 重编译。
+Target **30 minutes** end to end (budget: 3 min prep, 15 min parallel PR Full CI
++ local `e2e release`, 12 min merge/tag/publish/site checks). The step-by-step
+maintainer runbook and pitfall recovery live in the manual
+[release-pobr skill](.agents/skills/release-pobr/SKILL.md).
+
+A release PR touches **only** `[workspace.package].version` in `Cargo.toml`,
+updated workspace entries in `Cargo.lock`, and a new top section in
+[CHANGELOG.md](CHANGELOG.md). Read live baseline state directly from
+`Cargo.toml`, `git tag --sort=-v:refname | head -n 5`, `data/CURRENT`,
+`pipeline/data.lock.json`, and `web/art.lock.json`.
 
 ```sh
 git fetch origin
-git status --porcelain --untracked-files=normal   # 须为空；web/public/ 下未跟踪文件会阻止生成 E2E 回执并混入 dist/
-pnpm --dir web exec playwright install --dry-run chromium   # 缺锁定浏览器时先跑 `mise run setup:e2e`
+git status --porcelain --untracked-files=normal              # must be empty
+pnpm --dir web exec playwright install --dry-run chromium    # run `mise run setup:e2e` if missing
 git switch -c release/v0.x.y origin/master
-git log --first-parent --format='%s%n    %b' v<上一版>..origin/master   # 本版包含的 PR：合并提交标题有 PR 号，正文是 PR 标题；squash 合并的标题末尾带 PR 号
-git log --no-merges --oneline v<上一版>..origin/master                  # 补充核对合并前追加的提交，避免遗漏 PR 描述未覆盖的改动
-git diff --stat v<上一版>..origin/master -- apps/ crates/pobr-data/ pipeline/data.lock.json   # 核对是否有破坏性变更
-# 编辑 Cargo.toml 的 [workspace.package] version = "0.x.y"，在 CHANGELOG.md 写本版一节（写法见下）
-mise exec -- cargo metadata --offline --format-version 1 > /dev/null || mise exec -- cargo metadata --format-version 1 > /dev/null   # 刷新 Cargo.lock 中继承 workspace 版本的包
-mise exec -- bash devs/scripts/release-check.sh origin/master  # 应输出 release=true：SemVer 递增、锁版本一致、CHANGELOG 有本版一节、tag 未被占用
-python3 devs/scripts/release-policy.py notes v0.x.y .cache/release-notes.md   # 取出本版一节，作为 PR 说明
+git log --first-parent --format='%s%n    %b' v<prev>..origin/master
+git log --no-merges --oneline v<prev>..origin/master
+git diff --stat v<prev>..origin/master -- apps/ crates/pobr-data/ pipeline/data.lock.json web/art.lock.json
+# Edit Cargo.toml ([workspace.package].version) and CHANGELOG.md
+mise exec -- cargo metadata --offline --format-version 1 > /dev/null || mise exec -- cargo metadata --format-version 1 > /dev/null
+mise exec -- bash devs/scripts/release-check.sh origin/master   # must print release=true
+python3 devs/scripts/release-policy.py notes v0.x.y .cache/release-notes.md
 git add Cargo.toml Cargo.lock CHANGELOG.md
 git commit -m "chore: release v0.x.y"
-mise run check:pr   # 已安装 pre-push 钩子时由钩子运行
-# 版本 PR 自动跑完整验证。开 Draft 后立即并行跑本地浏览器矩阵。
+mise run check:pr   # omit if pre-push hook runs it
 git push -u origin HEAD
 gh pr create --draft --title "chore: release v0.x.y" --body-file .cache/release-notes.md
-mise run e2e release   # 须全部通过：Vitest Browser Mode + 本地完整 Playwright 矩阵（独享多核主机可加 --workers 6）
-# 两端均绿后再转为正式 PR，核对当前 head 的 PR gate 和 PR integration / Full gate。
-gh pr ready <PR号>
-gh pr checks <PR号>
+mise run e2e release   # Vitest Browser Mode + full local Playwright matrix (add --workers 6 on dedicated hosts)
+gh pr ready <PR#>
+gh pr checks <PR#>
 mise run ci-status --branch release/v0.x.y
 ```
 
-- 浏览器套件只在本地运行（`mise run ci` 不再接受 `--e2e`）；层级与端口见[浏览器测试](docs/development-workflow.md#浏览器测试)。
-  发版带新游戏补丁时，先完成 [§2 的新补丁验收](#2-新游戏补丁pobr-改锁)；仍须运行完整的 `e2e release`。
-  注意：发版 PR 改写根 `Cargo.toml` / `Cargo.lock` 版本号会改变 v3 `compiler_inputs_sha256`，因此首次在发版分支运行 `mise run e2e release` 时会自动离线重编一次 `pobr-pack` 并刷新忽略的 `generated/prepared-receipt.json`（需本地已有下载缓存，或先跑一次 `mise run data:prepare`）。
-- 若 `e2e release` 失败，**不要把修补提交到 `release/v0.x.y`**：先在针对 `origin/master` 的独立修复 PR 中修复并合入，再 `git fetch origin && git switch -C release/v0.x.y origin/master` 重建发版分支，将修复 PR 补入 `CHANGELOG.md`，重新提交、核对新的自动 CI 并重跑 `e2e release`。
-- 完整执行要点与常见坑恢复步骤见 [release-pobr skill](.agents/skills/release-pobr/SKILL.md)。
+- Full browser suites run locally ([browser tests](docs/development-workflow.md#browser-tests)).
+  When releasing a new patch, complete [§2 acceptance](#2-new-game-patch-pobr-lock-adoption)
+  first and still run full `e2e release`.
+- Because bumping root `Cargo.toml`/`Cargo.lock` changes `compiler_inputs_sha256`,
+  the first `mise run e2e release` on the release branch rebuilds `pobr-pack`
+  and refreshes ignored `generated/prepared-receipt.json` automatically.
+- If `e2e release` fails, **never commit fixes to `release/v0.x.y`**: merge a
+  separate fix PR into `origin/master` first, then recreate `release/v0.x.y` on
+  updated `origin/master` and cite the fix PR in `CHANGELOG.md`.
 
-CHANGELOG 的一节用英文写，读者依次是 pobr.win 的玩家、使用 WASM 包／CLI／数据包的开发者；写读者看到的变化，不写实现过程：
+**CHANGELOG format (English, reader-facing — players first, then WASM/CLI/data
+developers):**
+- Heading `## [0.x.y] - YYYY-MM-DD` followed by 2–3 sentences summarizing key
+  changes.
+- Subsections in order (omit empty ones except `### Breaking changes`, which is
+  required and uses `- None.` when empty): `### Breaking changes`, `### Added`,
+  `### Changed`, `### Fixed`, `### Data`, `### For developers`, `### Internal`.
+- Cite every PR in range at least once (`(#587)`); omit the release PR itself.
+- Keep each paragraph and bullet on a single line (no hard line wraps); add the
+  compare link `[0.x.y]: https://github.com/ackness/pobr/compare/v<prev>...v0.x.y`
+  at the bottom of `CHANGELOG.md`.
 
-- 标题 `## [0.x.y] - YYYY-MM-DD`（发版日期），下面两三句概述本版最重要的变化。
-- 小节按此顺序，没有内容的省略：`### Breaking changes`、`### Added`、`### Changed`、`### Fixed`、`### Data`、
-  `### For developers`、`### Internal`。`### Breaking changes` 必须保留，核对后没有就写 `- None.`。
-- 破坏性变更指 WASM、CLI 或数据包的使用者要改代码或数据才能继续工作的变化，例如 WASM 导出或 JSON 字段被删除、改名、
-  改类型或改变取值含义，`SCHEMA_VERSION` 或数据契约 `CONTRACT_VERSION` 改变，CLI 子命令或参数改变，
-  旧版保存的构筑或本地设置读不出来。只新增可选字段不算。
-- 每条末尾标出 PR，如 `(#322)`；范围内每个 PR 至少出现一次，发版 PR 本身不列。
-- 每段、每条写成一行，不手动折行：GitHub 的 Release 和 PR 说明会把换行原样显示。
-- 文件底部加本版的对比链接 `[0.x.y]: https://github.com/ackness/pobr/compare/v<上一版>...v0.x.y`。
+Merge with a merge commit once both local `e2e release` and cloud `PR gate` +
+`PR integration / Full gate` pass, then push an annotated tag on the merge commit:
 
-`release-policy.py` 检查标题与日期格式、`### Breaking changes` 小节和对比链接，不检查内容；内容由 review 核对。
+```sh
+git fetch origin
+git log -1 --format='%H %s' origin/master
+git tag -a v0.x.y -m "Release v0.x.y" <merge-sha>
+git push origin v0.x.y
+```
 
-- PR 的 `plan checks` 作业运行同一项版本检查（“Validate version bump”）；`Cargo.toml`／`Cargo.lock` 的改动会选中完整验证。
-- 用 merge commit 合并。确认 master 上的合并提交后，在它上面打 annotated tag 并推送：
+If `origin/master` moved before merge so the merge tree differs, detach at
+`<merge-sha>` and re-run `mise run e2e release` before tagging.
 
+Pushing `v0.x.y` triggers [release.yml](.github/workflows/release.yml):
+1. `release identity` checks tag == workspace version, `Cargo.lock`, CHANGELOG
+   section, and commit reachability.
+2. `release validation` runs full CI on the exact tagged commit.
+3. `publish standalone WASM` creates GitHub Release `v0.x.y` with WASM SDK, CLI,
+   and data tarballs, `wasm-size.{json,md}`, and `SHA256SUMS`.
+4. `deploy stable v0 to Cloudflare Pages` deploys that exact run's `web-dist`
+   to `pobr-web` `master` ([pobr.win](https://pobr.win) and
+   [pobr-web.pages.dev](https://pobr-web.pages.dev))—only for the highest stable
+   `v0.x.y` tag on `origin` (prerelease tags publish as prereleases without
+   deploying).
+
+Post-release verification:
+- Confirm all 4 jobs in `release.yml` succeeded and the deploy job executed
+  `cloudflare/wrangler-action`.
+- Confirm Release assets exist, `git show v0.x.y:pipeline/data.lock.json` and
+  `git show v0.x.y:web/art.lock.json` match expectations, and both sites display
+  `v0.x.y`.
+- Run strict display audit ([frontend display audit](docs/diagnostics.md#frontend-display-audit)):
   ```sh
-  git fetch origin
-  git log -1 --format='%H %s' origin/master   # 应是 release/v0.x.y 的合并提交
-  git tag -a v0.x.y -m "Release v0.x.y" <合并提交>
-  git push origin v0.x.y
+  mise run builds:fetch .cache/ninja-<date>
+  mise run audit:display --release v0.x.y --strict .cache/ninja-<date>
   ```
+  Must exit 0 with empty `Errors`/`Raw ids` and 0 raw-ID gem names. (If
+  `builds:fetch` hits upstream errors/429, fall back to the freshest cached
+  `.cache/ninja-*` or `examples/reference-builds/current` and note it.)
 
-- 若 `origin/master` 在合并前前进导致合并树变化，`git switch --detach <合并提交>` 后重跑 `mise run e2e release`，通过后再打 tag。
-- tag 触发 [release.yml](.github/workflows/release.yml)：`release identity` 核对 tag 等于 workspace 版本、
-  `Cargo.lock` 一致、CHANGELOG 有本版一节且 tag 指向该提交；`release validation` 对该提交运行完整 CI；
-  `publish standalone WASM` 创建 GitHub Release `v0.x.y`，附上同次构建的 WASM 包、CLI 包、数据包、元数据报告和 `SHA256SUMS`，
-  说明是 CHANGELOG 本版一节与对比链接；
-  `deploy stable v0 to Cloudflare Pages` 把同次的 `web-dist` 部署到 Pages 项目 `pobr-web` 的 `master`
-  分支，即 [pobr.win](https://pobr.win) 与 [pobr-web.pages.dev](https://pobr-web.pages.dev)。
-- 只有稳定的 `v0.x.y`、且是 origin 上最高的稳定 v0 tag 才部署；带 prerelease 后缀的版本只发布为 prerelease。
-- 核对：`gh run list --workflow release.yml` 中该 tag 的 run 成功，且 deploy 作业实际执行了部署步骤；
-  [Releases](https://github.com/ackness/pobr/releases) 上有附件；打开两个站点，顶栏显示 `v0.x.y`。
-  站点部署的是同次 run 的 `web-dist`，数据由 tag 提交上的锁决定：`git show v0.x.y:pipeline/data.lock.json`
-  里的包 tag 应是预期的 Release。界面上的数据版本（悬停顶栏版本或看概览）只显示游戏补丁号，同一补丁的新包不会改变它。
+Tags are immutable: never move or delete a pushed `v*` tag. Failed jobs on the
+same tag may be rerun while artifacts remain (`web-dist` 3 days, `wasm-release`
+14 days); code fixes ship as `v0.x.(y+1)`.
 
-- 显示检查：`mise run builds:fetch .cache/ninja-<日期>` 抓当前赛季的 poe.ninja 构筑，再运行
-  `mise run audit:display --release v0.x.y --strict .cache/ninja-<日期>`。应以 0 退出：Errors 与 Raw ids 两节为空，
-  宝石目录的原始 ID 名为 0。
-  若上游 `builds:fetch` 临时失败（如 `missing or ambiguous latest-season snapshot` 或限流），可回退到最近一次本地 `.cache/ninja-*` 缓存或 `examples/reference-builds/current`，并在报告中注明回退来源。
-  想在打 tag 前先看，对本地 `mise run web build` 的结果运行同一命令，去掉 `--release`。
-  报告各节的含义见 [diagnostics.md](docs/diagnostics.md#前端显示审计)。
+## 5. Rollback
 
-tag 不可移动、不可删除。同一 tag 的失败作业可以重跑（重跑会覆盖同名 Release 附件，不改 Release 说明），但只在同次 run 的产物仍保留时有效
-（`web-dist` 3 天，`wasm-release` 14 天）；过期后重跑整个 run。需要改代码时发下一个版本。
+Always roll **forward** (published tags never move, and only the highest stable
+`v0.x.y` tag deploys):
 
-## 5. 回退
-
-只能向前回退：已发布的 tag 不动，只有最高的稳定 v0 tag 会部署，重跑旧 tag 的 workflow 不会部署旧版本。
-
-1. **数据回退。** 在新分支上回退 bump / adopt PR 的合并提交，恢复上一份锁的原字节（连同 `data/CURRENT` 与迁移过的消费者；v3 派生输出身份由 `mise run data:prepare` 自动重算并写入 `generated/prepared-receipt.json`）：
-
+1. **Data rollback**: revert the adoption merge commit on a new branch, run
+   `mise run data:prepare` (which recomputes `generated/prepared-receipt.json`),
+   and merge via PR + Full CI:
    ```sh
-   git switch -c revert/data-bump-<patch>-<n> origin/master
-   git revert -m 1 <bump PR 的合并提交>
+   git switch -c revert/data-adopt-<patch>-<n> origin/master
+   git revert -m 1 <adopt-pr-merge-commit>
    mise run data:prepare
    ```
-
-   然后像 §2 一样开 PR、核对自动完整验证和冒烟 E2E、合并。不要用 `data:bump` 手动 bump 回旧 Release：
-   revert 恢复的是逐字节相同的锁。回退目标必须仍被当前代码接受：快照的 `contract_version` 须等于当前的
-   `CONTRACT_VERSION`，`game/0.5.5.5-1` 及更早的游戏包（快照仍列 `i18n/`、不声明 `contract_version`）也会被拒绝；
-   这种情况由 owner 发布修正后的新 Release，向前修复。想在 revert 之前先在本地试旧锁，用
-   `git show <bump PR 的合并提交>^1:pipeline/data.lock.json > .cache/rollback.lock.json` 取出它，再
-   `mise run data:update --lock .cache/rollback.lock.json --out .cache/rollback-review`（[锁驱动的本地选择](pipeline/runtime/locked-update.md)）。
-2. **代码回退。** 同样 `git revert` 出问题的合并提交，经 PR 合并。
-3. **上线。** 按 §4 发下一个版本（`v0.x.(y+1)`）。
-
-Cloudflare Pages 控制台里的部署回滚不在本流程内：仓库没有配置或使用它，生产站点只跟随最高的稳定 tag。
+   The reverted lock must still satisfy current `CONTRACT_VERSION` (otherwise
+   fix forward with a new owner Release). To preview an older lock locally first,
+   extract it with `git show <merge-sha>^1:pipeline/data.lock.json > .cache/rollback.lock.json`
+   and run `mise run data:update --lock .cache/rollback.lock.json --out .cache/rollback-review`.
+2. **Code or art-lock rollback**: `git revert` the merge commit via PR.
+3. **Ship**: cut the next version `v0.x.(y+1)` per §4. Do not use Cloudflare
+   Pages dashboard rollbacks; production always follows the highest stable tag.
