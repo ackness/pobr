@@ -4,6 +4,36 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-application-release-and-deployment).
 
+## [0.1.12] - 2026-12-21
+
+This release delivers a major wave of calculation and planner accuracy fixes across `FullDPS`, minion support compatibility, Spirit reservation, support-granted triggers, trap cooldowns, and native crafting affixes. On the Web side, it repairs the rune socket picker, adds an interactive editable equipment hover preview, and resolves localized and diacritic item artwork, alongside fully internationalized developer documentation and refreshed agent skills.
+
+### Breaking changes
+
+- None.
+
+### Added
+
+- Add an interactive editable `EquipmentHoverCard` popover on hovered Paper Doll slots with inline affix editing, direct rune/socket controls, auto-pinning while editing, and a persistent hover-preview toggle (`pobr-item-hover-preview`), plus clickable `Poe2RuneSockets` displaying real socketed augment sprites and tooltips. (#583)
+
+### Fixed
+
+- Evaluate `FullDPS` and `FullDotDPS` on demand across all what-if endpoints (`optimizeVariantsJson`, `nodePowerJson`, `attributionJson`), Rust planners (`plan_passives`, `plan_jewel_passives`, `plan_equipment`, `trade_weights`, `optimize_trade_affixes`, `trade_priority`, `optimize_supports`, `compare_supports`, `plan_gem_upgrades`), and the `pobr` CLI while preserving weapon-swap passives, main-skill context, and secondary `FullDPS` group diagnostics. (#582)
+- Check summoned minion sub-skills (`minion_list -> skill_list`) and `BuildData::granted_effects` in `supportGroupsCompatibleJson`, `optimize_supports`, and `plan_gem_upgrades` so attack, hit, and projectile supports compatible with summoned minions (such as Skeletal Snipers, Wild Protector, Spectres, and Tamed Beasts) are no longer wrongly rejected. (#581)
+- Scale `MultipleReservation` Spirit reservation by actual gem or group instance count (`count` / `group_count`) with per-instance efficiency rounding, skip same-skill deduplication across separate paying minion gems, and preserve fractional flat totals in `calc_spirit_reservation`. (#584)
+- Stop unmodelled `SkillGrantedBySupport` effects (such as Armour Explosion, Fiery Death, and Deadly Current) from borrowing host attack/cast rates or meta-gem triggers, require an enabled compatible host for them in `FullDPS`, and keep non-stacking single-instance support DoTs consistent across Culling Strike, breakdowns, and `Beira's Anguish`. (#585)
+- Inherit sibling `ThrowsTrap` base cooldown, stored uses, and cooldown-recovery support bridges onto all eight `TriggeredByTrap` damaging trap payloads with matching server-tick rounding, map `SkillTypes::THROWS_TRAP` to `KeywordFlags::TRAP`, and keep trap payloads out of meta trigger loops. (#586)
+- Fix `RuneSocketPicker` layout overlap and horizontal overflow, rebalance the Paper Doll and Flask/Charm tray proportions, align the hover-preview toggle's accessible name with its visible label, and resolve Chinese and diacritic item names (such as `Legacy of Mjölner`) in the visual art atlas. (#583)
+- Default omitted compound `stat_descriptions` companion members to zero during crafting catalog branch matching (`itemCraftingCatalogJson`), restoring missing `% increased Physical Damage`, hybrid Physical/Accuracy, flask charges used, and crossbow additional-bolt affixes and implicits while keeping template rendering fail-closed. (#580)
+
+### For developers
+
+- Internationalize active developer, workflow, release, contract, and mechanics documentation to English, add the three-repository contributor guide (`docs/cross-repo-guide.md`) with Simplified Chinese onboarding mirrors (`CONTRIBUTING.zh-CN.md`, `docs/cross-repo-guide.zh-CN.md`), unify `CLAUDE.md` onto `@AGENTS.md`, and refresh `.agents/skills/*` for current `mise` tasks and `web/art.lock.json`. (#588)
+
+### Internal
+
+- Update 35 transitive Rust dependencies in `Cargo.lock` (`aws-lc-rs`, `rustls`, `libc`, `syn`, `zerocopy`, `zlib-rs`, etc.) while honoring the 7-day `global-min-publish-age` gate. (#587)
+
 ## [0.1.11] - 2026-12-19
 
 This release deploys the verified 217-sheet RePoE visual art atlas to [pobr.win](https://pobr.win), cuts WASM and game data bundle sizes by roughly 24% gzipped (and 54% raw data), and removes the external `pob-web` size comparison from release packaging. It also ships a comprehensive hardening pass across three-weapon-set calculation and UI gating, passive tree art overlays, `pobr-pack` reachability pruning, and AI-agent CLI installation guides.
@@ -887,6 +917,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.12]: https://github.com/ackness/pobr/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/ackness/pobr/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/ackness/pobr/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/ackness/pobr/compare/v0.1.8...v0.1.9
