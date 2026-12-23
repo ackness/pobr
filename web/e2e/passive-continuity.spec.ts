@@ -89,7 +89,7 @@ async function configure(page: Page) {
 async function addPlacement(page: Page, text = jewel) {
   await joint(page).getByRole('textbox', { name: 'Candidate jewel text', exact: true }).fill(text);
   await joint(page).getByRole('combobox', { name: 'Candidate socket', exact: true }).click();
-  await page.locator(`[role="option"][data-value="${socket.skill}"]`).click();
+  await page.getByRole('option').and(page.locator(`[data-value="${socket.skill}"]`)).click();
   await joint(page).getByRole('button', { name: 'Add jewel placement', exact: true }).click();
 }
 
