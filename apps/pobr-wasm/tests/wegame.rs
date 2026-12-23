@@ -670,7 +670,7 @@ fn magic_flasks_and_charms_use_one_canonical_name_and_preserve_real_effects() {
         "inventoryId":"Flask", "x":index, "ilvl":80,
         "requirements":[{"name":"等级", "type":62, "values":[["30",0]]}],
         "implicitMods": if index >= 2 { vec![json!({"description":"当你被[Stun|晕眩]时使用"})] } else { vec![] },
-        "explicitMods":[{"description":"持续时间提高 15%"},{"description":"同时获得 75 [Guard|防卫]"}]
+        "explicitMods":[{"description":"持续时间延长 15%"},{"description":"同时获得 75 [Guard|防卫]"}]
     })).collect::<Vec<_>>());
     input["skills"] = json!([]);
     let build: Value =
