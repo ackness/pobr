@@ -105,17 +105,8 @@ pub fn build_pool_ctx(
         .clamp(0.0, 100.0);
     }
     // MoM shared (:2728) and per-type (:2773, capped at 100−shared).
-    // Passive 30904: "Hit damage is taken from Mana before Life if your current
-    // Mana is higher than your current Life".
-    let mana_higher_mom = if db.flag(cfg, "HitDamageTakenFromManaIfManaHigherThanLife")
-        && base.mana_unreserved > base.life_recoverable
-    {
-        100.0
-    } else {
-        0.0
-    };
-    let mom_shared = (db.sum_by_name(ModType::Base, cfg, &["DamageTakenFromManaBeforeLife"])
-        + mana_higher_mom)
+    let mom_shared = db
+        .sum_by_name(ModType::Base, cfg, &["DamageTakenFromManaBeforeLife"])
         .min(100.0);
     let mut mom_by_type = [0.0_f64; 5];
     for (idx, &name) in MOM_BY_TYPE_NAMES.iter().enumerate() {
@@ -145,6 +136,25 @@ pub fn build_pool_ctx(
             &["LifeLossBelowHalfPrevented"],
         ),
     }
+}
+
+/// Applies hit-only Mana-before-Life redirections (Harmony Within, passive 30904:
+/// "Hit damage is taken from Mana before Life if your current Mana is higher
+/// than your current Life") without altering the non-hit / DoT pool context.
+pub fn with_hit_only_mom(
+    ctx: &PoolCtx,
+    db: &ModDb,
+    cfg: &CalcConfig,
+    base: &PoolBaseStats,
+) -> PoolCtx {
+    let mut ctx = ctx.clone();
+    if db.flag(cfg, "HitDamageTakenFromManaIfManaHigherThanLife")
+        && base.mana_unreserved > base.life_recoverable
+    {
+        ctx.mom_shared = 100.0;
+        ctx.mom_by_type.fill(0.0);
+    }
+    ctx
 }
 
 /// Builds the pre-deduction pool snapshot (CalcDefence.lua:2821-2881, plus

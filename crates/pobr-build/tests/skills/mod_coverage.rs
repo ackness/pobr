@@ -633,9 +633,31 @@ fn serpents_lesson_cross_pool_low_life_low_mana_and_harmony_within_mom() {
     );
     assert!(
         mom_high_mana_on.physical_max_hit > mom_high_mana_off.physical_max_hit * 1.5,
-        "Mana > Life should activate Mana-before-Life ({} vs {})",
+        "Mana > Life should activate Mana-before-Life for hits ({} vs {})",
         mom_high_mana_on.physical_max_hit,
         mom_high_mana_off.physical_max_hit
+    );
+    // Harmony Within redirects Hit damage only; non-hit TotalPool, ManaEffectiveLife,
+    // and DotEHP must remain unchanged.
+    let ehp_off = mom_high_mana_off.ehp_terms.as_ref().expect("ehp_terms");
+    let ehp_on = mom_high_mana_on.ehp_terms.as_ref().expect("ehp_terms");
+    assert!(
+        (ehp_on.total_pool[0] - ehp_off.total_pool[0]).abs() < 1e-6,
+        "Harmony Within must not inflate non-hit Physical TotalPool ({} vs {})",
+        ehp_on.total_pool[0],
+        ehp_off.total_pool[0]
+    );
+    assert!(
+        (ehp_on.mom.effective_life_by_type[0] - ehp_off.mom.effective_life_by_type[0]).abs() < 1e-6,
+        "Harmony Within must not inflate non-hit PhysicalManaEffectiveLife ({} vs {})",
+        ehp_on.mom.effective_life_by_type[0],
+        ehp_off.mom.effective_life_by_type[0]
+    );
+    assert!(
+        (ehp_on.dot_ehp(0) - ehp_off.dot_ehp(0)).abs() < 1e-6,
+        "Harmony Within must not inflate Physical DotEHP ({} vs {})",
+        ehp_on.dot_ehp(0),
+        ehp_off.dot_ehp(0)
     );
 
     let mom_low_mana_off = run(
@@ -1294,5 +1316,160 @@ fn totem_regen_action_speed_floor_explode_echo_chain_and_1_0_conditions() {
         "Shapeshifted Elemental Ailment Application should raise Shock chance ({} vs {})",
         arc_on.shock_chance,
         arc_off.shock_chance
+    );
+}
+
+#[test]
+fn vile_knight_enemy_presence_seconds_scales_and_caps_on_unique_targets() {
+    let run_vile = |seconds: Option<u32>, tier: pobr_data::monster::EnemyTier| {
+        let input = seconds
+            .map(|n| format!(r#"<Input name="enemyMultiplierEnemyPresenceSeconds" number="{n}"/>"#))
+            .unwrap_or_default();
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Config>{input}</Config>
+</PathOfBuilding2>"#
+        );
+        run(
+            &xml,
+            DataOrchestratorOptions {
+                enemy_tier: tier,
+                mode_effective: true,
+                extra_modifier_texts: vec![
+                    "Deal 1% increased Damage with Hits to Rare or Unique Enemies for each second they've ever been in your Presence, up to a maximum of 200%".into(),
+                ],
+                ..Default::default()
+            },
+        )
+    };
+    let at_none = run_vile(None, pobr_data::monster::EnemyTier::Pinnacle);
+    let at_0 = run_vile(Some(0), pobr_data::monster::EnemyTier::Pinnacle);
+    let at_50 = run_vile(Some(50), pobr_data::monster::EnemyTier::Pinnacle);
+    let at_200 = run_vile(Some(200), pobr_data::monster::EnemyTier::Pinnacle);
+    let at_300 = run_vile(Some(300), pobr_data::monster::EnemyTier::Pinnacle);
+    let normal_50 = run_vile(Some(50), pobr_data::monster::EnemyTier::None);
+    let normal_0 = run_vile(Some(0), pobr_data::monster::EnemyTier::None);
+
+    assert!((at_0.dps - at_none.dps).abs() < 1e-6);
+    assert!(
+        (at_50.dps / at_0.dps - 1.5).abs() < 1e-3,
+        "50s enemy presence should grant +50% hit damage (1.5x), got {} / {}",
+        at_50.dps,
+        at_0.dps
+    );
+    assert!(
+        (at_200.dps / at_0.dps - 3.0).abs() < 1e-3,
+        "200s enemy presence should grant +200% hit damage (3.0x), got {} / {}",
+        at_200.dps,
+        at_0.dps
+    );
+    assert!(
+        (at_300.dps - at_200.dps).abs() < 1e-6,
+        "300s enemy presence must cap at 200% ({} vs {})",
+        at_300.dps,
+        at_200.dps
+    );
+    assert!(
+        (normal_50.dps - normal_0.dps).abs() < 1e-6,
+        "Vile Knight bonus must not apply to Normal enemies ({} vs {})",
+        normal_50.dps,
+        normal_0.dps
+    );
+}
+
+#[test]
+fn disabled_body_armour_disables_imported_item_granted_skills_but_keeps_manual_gems() {
+    let build_xml = |ignore_disablers: bool| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" mainSocketGroup="1"/>
+<Skills>
+  <Skill enabled="true" source="Item:2:Sands of Silk, Shrouded Vest" slot="Body Armour">
+    <Gem skillId="BlinkReservationPlayer" level="20" enabled="true"/>
+  </Skill>
+  <Skill enabled="true">
+    <Gem skillId="FireballPlayer" level="20" enabled="true"/>
+  </Skill>
+  <Skill enabled="true">
+    <Gem skillId="BlinkReservationPlayer" level="19" quality="20" enabled="true"/>
+  </Skill>
+</Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: UNIQUE
+The Bringer of Rain
+Iron Crown
+Implicits: 0
+Can't use Body Armour
+</Item>
+  <Item id="2">Rarity: UNIQUE
+Sands of Silk
+Shrouded Vest
+Implicits: 0
+Grants Skill: Level 20 Blink
+</Item>
+  <ItemSet id="1">
+    <Slot name="Helmet" itemId="1"/>
+    <Slot name="Body Armour" itemId="2"/>
+  </ItemSet>
+</Items>
+<Config><Input name="ignoreItemDisablers" boolean="{ignore_disablers}"/></Config>
+</PathOfBuilding2>"#
+        )
+    };
+
+    let disabled_build = parse_build(&build_xml(false)).unwrap();
+    assert!(
+        disabled_build.socket_groups[0].enabled,
+        "editable build must retain original enabled flag on imported group"
+    );
+    let metrics_disabled = pobr_build::calculate_skill_metrics(
+        &disabled_build,
+        test_data(),
+        &DataOrchestratorOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        !metrics_disabled
+            .skills
+            .iter()
+            .any(|row| row.group_index == 0),
+        "disabled Body Armour's imported item skill group (index 0) must not calculate: {:?}",
+        metrics_disabled
+            .skills
+            .iter()
+            .map(|r| (r.group_index, &r.skill_id))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        metrics_disabled
+            .skills
+            .iter()
+            .any(|row| row.group_index == 1 && row.skill_id == "FireballPlayer"),
+        "manual Fireball group must keep group_index 1"
+    );
+    assert!(
+        metrics_disabled
+            .skills
+            .iter()
+            .any(|row| row.group_index == 2 && row.skill_id == "BlinkReservationPlayer"),
+        "manually socketed Blink gem (group_index 2) must stay enabled"
+    );
+
+    // Enabling ignoreItemDisablers restores the Body Armour's imported group.
+    let restored_build = parse_build(&build_xml(true)).unwrap();
+    let metrics_restored = pobr_build::calculate_skill_metrics(
+        &restored_build,
+        test_data(),
+        &DataOrchestratorOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        metrics_restored
+            .skills
+            .iter()
+            .any(|row| row.group_index == 0),
+        "ignoreItemDisablers must re-enable the Body Armour's imported skill group"
     );
 }

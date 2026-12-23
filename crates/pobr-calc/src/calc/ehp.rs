@@ -25,7 +25,7 @@ use super::pool_damage::{
     PoolCtx, PoolState, TypedDamage, extend_total_hit_pool, reduce_pools, total_hit_pool_base,
 };
 use super::pool_setup::{
-    MomHitPools, PoolBaseStats, build_pool_ctx, build_pool_state, mom_hit_pools,
+    MomHitPools, PoolBaseStats, build_pool_ctx, build_pool_state, mom_hit_pools, with_hit_only_mom,
 };
 use super::round;
 use super::taken::{
@@ -1773,9 +1773,15 @@ pub fn fill_ehp_pob2(
             energy_shield_recovery_cap: es_recovery_cap,
             ward: out.ward,
         };
-        let ctx = build_pool_ctx(db, cfg, keystones, &base);
+        let non_hit_ctx = build_pool_ctx(db, cfg, keystones, &base);
+        let ctx = with_hit_only_mom(&non_hit_ctx, db, cfg, &base);
         let pools = build_pool_state(db, cfg, &base, out.deflect_chance);
-        let mom = mom_hit_pools(&ctx, &base);
+        let non_hit_mom = mom_hit_pools(&non_hit_ctx, &base);
+        let mut mom = mom_hit_pools(&ctx, &base);
+        // Hit-only redirection (Harmony Within) applies to hits and max hit,
+        // not damage-over-time pools (`ManaEffectiveLife`, `TotalPool`, `DotEHP`).
+        mom.shared_effective_life = non_hit_mom.shared_effective_life;
+        mom.effective_life_by_type = non_hit_mom.effective_life_by_type;
 
         // Mitigation snapshot (the Track B contract; deflect is folded into Track D's output, :2433)
         // Enemy elemental penetration (vendor CalcDefence.lua:2328/:2363):
@@ -2193,15 +2199,15 @@ pub fn fill_ehp_pob2(
         // New-view max hit (:3540-3697)
         let (base_hit_pool, pool_by_type) =
             total_hit_pool_stages(&mom, es_recovery_cap, &pools, &ctx);
-        // Damage that is not a hit: the same Life, Mind over Matter and
-        // Energy Shield layers without hit-only Life loss prevention, then
-        // Runic Ward, which takes damage once Life is depleted.
+        // Damage that is not a hit: the same Life, unconditional Mind over Matter
+        // and Energy Shield layers without hit-only redirection or Life loss
+        // prevention, then Runic Ward, which takes damage once Life is depleted.
         let pool_before_ward = DAMAGE_TYPE_BY_INDEX.map(|dtype| {
             total_hit_pool_base(
                 dtype,
                 mom.effective_life_by_type[dtype as usize],
                 es_recovery_cap,
-                &ctx,
+                &non_hit_ctx,
             )
         });
         let ward_in_pool = if ctx.ward_bypass == 0.0 {

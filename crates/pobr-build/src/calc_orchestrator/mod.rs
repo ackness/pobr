@@ -1226,12 +1226,14 @@ fn stage_build_view_inner<'a>(
         }
     }
 
+    let mut removed_slots: Vec<EquipmentSlot> = Vec::new();
     // Keep imported items for editing. Gate extra slots before reading any
     // grants, gem levels or other item text from this calculation's view.
     if build.items.contains_key(&EquipmentSlot::Ring3)
         && !additional_ring_slot_allocated(&build, data)
     {
         build.to_mut().items.remove(&EquipmentSlot::Ring3);
+        removed_slots.push(EquipmentSlot::Ring3);
     }
     for slot in [EquipmentSlot::Coin1, EquipmentSlot::Coin2] {
         if let Some(item) = build.items.get(&slot)
@@ -1241,18 +1243,47 @@ fn stage_build_view_inner<'a>(
                     .is_none_or(|base| base.item_class != "AssassinCoin"))
         {
             build.to_mut().items.remove(&slot);
+            removed_slots.push(slot);
         }
     }
     if weapon2_talisman_sceptre_gate(&build, data).is_some()
         || weapon2_bow_wand_gate(&build, data).is_some()
     {
         build.to_mut().items.remove(&EquipmentSlot::Weapon2);
+        removed_slots.push(EquipmentSlot::Weapon2);
     }
     let disabled = disabled_equipment_slots(&build);
     if !disabled.is_empty() {
         let items = &mut build.to_mut().items;
         for (slot, _) in disabled {
             items.remove(&slot);
+            removed_slots.push(slot);
+        }
+    }
+    // Disable imported item-source skill groups owned by removed/disabled
+    // slots while preserving group indices and manually socketed gems.
+    if !removed_slots.is_empty() {
+        let removed_norm: Vec<String> = removed_slots
+            .iter()
+            .map(|slot| granted_skills::normalized_slot(slot.id()))
+            .collect();
+        let active_set_num = active_set.number();
+        let is_disabled_grant = |group: &crate::build::SocketGroup| {
+            group.enabled
+                && granted_skills::is_item_skill_source(group.source.as_deref())
+                && group.slot.as_deref().is_some_and(|slot| {
+                    let norm = granted_skills::normalized_slot(slot);
+                    let matches_set = !matches!(norm.as_str(), "weapon1" | "weapon2")
+                        || group.weapon_set.unwrap_or(active_set_num) == active_set_num;
+                    matches_set && removed_norm.contains(&norm)
+                })
+        };
+        if build.socket_groups.iter().any(is_disabled_grant) {
+            for group in &mut build.to_mut().socket_groups {
+                if is_disabled_grant(group) {
+                    group.enabled = false;
+                }
+            }
         }
     }
 
