@@ -47,6 +47,7 @@ const state = vi.hoisted(() => ({
     equipped_affinity_sockets: [],
     has_equipment_affinity_jewel: false,
   } as BuildAffinityTagsResponse,
+  evalStats: null as null | ((index: number) => Record<string, number>),
   buttons: [] as ComponentProps<'button'>[],
   inputs: [] as ComponentProps<'input'>[],
 }));
@@ -88,6 +89,19 @@ vi.mock('../../api/backend', () => ({
     uniqueCatalog: async () => [],
     translateLinesDetailed: async (lines: string[]) => lines.map(text => ({ text, origin: null })),
     translateNames: async (reqs: { name: string }[]) => reqs.map(r => r.name === 'Diamond' ? '宝钻' : r.name),
+    optimizeVariants: async (req: { variants?: unknown[] }) => {
+      const variants = req.variants ?? [];
+      return {
+        baseline: state.evalStats ? state.evalStats(0) : { TotalDPS: 1000, TotalEHP: 10000 },
+        variants: variants.map((_, index) => ({
+          index,
+          label: null,
+          error: null,
+          stats: state.evalStats ? state.evalStats(index) : { TotalDPS: 1000, TotalEHP: 10000 },
+          unsupported: [],
+        })),
+      };
+    },
   }),
 }));
 
@@ -158,6 +172,7 @@ function renderWorkbench(props: Partial<ComponentProps<typeof JewelSearchWorkben
 describe('JewelSearchWorkbench', () => {
   beforeEach(() => {
     hooks.reset();
+    state.evalStats = null;
   });
 
   it('renders Pale Sovereign equipped tag counts, bonus tiers, and Squire/Minion recommended chips', async () => {
@@ -226,5 +241,35 @@ describe('JewelSearchWorkbench', () => {
     searchInput!.onChange?.({ target: { value: 'constructor' } } as never);
     const afterProto = renderWorkbench({ mode: 'base', standardPool, standardOptimization });
     expect(afterProto).toContain('没有符合当前关键词或标签条件的候选词条');
+  });
+
+  it('bounds automatic countMin to single eligible auto-pick and refreshes auto-picks when constraints tighten', async () => {
+    // 1. Only candidate index 2 (second Megalomaniac notable: Lord of Horrors) gains DPS; index 1 (Acceleration) is neutral.
+    state.evalStats = (index) => ({
+      TotalDPS: index === 2 ? 1200 : 1000,
+      TotalEHP: index === 2 ? 9500 : 10000,
+    });
+    const looseObjective = { stat: 'TotalDPS', constraints: [] };
+    renderWorkbench({ mode: 'megalomaniac', realm: 'intl', league: 'Standard', objective: looseObjective });
+    const scoreBtn1 = state.buttons.find(btn => btn.children === '为当前 BD 计算词条收益');
+    expect(scoreBtn1).toBeDefined();
+    scoreBtn1!.onClick?.({} as never);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const afterFirstScore = renderWorkbench({ mode: 'megalomaniac', realm: 'intl', league: 'Standard', objective: looseObjective });
+    // Single auto-picked candidate must lower automatic countMin from 2 -> 1 so the trade link stays enabled.
+    expect(afterFirstScore).toContain('已选市集条件 (1)');
+    expect(afterFirstScore).toContain('href="https://www.pathofexile.com/trade2/search/poe2/Standard');
+
+    // 2. Tighten EHP constraint above 9500 (disqualifying Lord of Horrors) and rescore without manual basket edits.
+    const strictObjective = { stat: 'TotalDPS', constraints: [{ stat: 'TotalEHP', min: 10000 }] };
+    renderWorkbench({ mode: 'megalomaniac', realm: 'intl', league: 'Standard', objective: strictObjective });
+    const scoreBtn2 = state.buttons.find(btn => btn.children === '为当前 BD 计算词条收益');
+    expect(scoreBtn2).toBeDefined();
+    scoreBtn2!.onClick?.({} as never);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const afterStrictScore = renderWorkbench({ mode: 'megalomaniac', realm: 'intl', league: 'Standard', objective: strictObjective });
+    // Auto-generated basket must refresh and drop the now-disqualified candidate.
+    expect(afterStrictScore).toContain('已选市集条件 (0)');
+    expect(afterStrictScore).toContain('未达约束');
   });
 });

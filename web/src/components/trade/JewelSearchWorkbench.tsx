@@ -130,13 +130,15 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const standardSeededRef = useRef<string | null>(null);
+  const basketSourceRef = useRef<'untouched' | 'auto' | 'manual'>('untouched');
+  const countMinManualRef = useRef(false);
   useJobBeacon(running);
 
   useEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
-    standardSeededRef.current = null;
+    basketSourceRef.current = 'untouched';
+    countMinManualRef.current = false;
     setRunning(false);
     setProgress(null);
     setError(null);
@@ -259,10 +261,9 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
 
   useEffect(() => {
     if (uniqueMode || !standardOptimization?.weighted.length) return;
-    const seedKey = `${socketNode}:${mode}`;
-    if (standardSeededRef.current === seedKey) return;
-    standardSeededRef.current = seedKey;
-    setBasket(prev => Object.keys(prev).length > 0 ? prev : defaultJewelBasket(candidates, 24));
+    if (basketSourceRef.current !== 'untouched') return;
+    basketSourceRef.current = 'auto';
+    setBasket(defaultJewelBasket(candidates, 24));
   }, [uniqueMode, socketNode, mode, standardOptimization, candidates]);
 
   const passiveRequests = useMemo<GameNameRequest[]>(
@@ -389,6 +390,22 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
   const autoPickPool = (list: readonly JewelCandidate[]) =>
     mode === 'against_the_darkness' && hideLegacy ? list.filter(candidate => !candidate.legacy) : list;
 
+  const applyAutoBasket = (list: readonly JewelCandidate[]) => {
+    const cap = Math.min(24, basketQuery.primaryCap || 24);
+    const nextBasket = defaultJewelBasket(autoPickPool(list), cap);
+    basketSourceRef.current = 'auto';
+    setBasket(nextBasket);
+    if (uniqueMode && !countMinManualRef.current) {
+      const ids = Object.keys(nextBasket);
+      const matchable = mode === 'pale_sovereign'
+        ? new Set(list.filter(c => ids.includes(c.id) && c.groupLabel).map(c => c.groupLabel)).size
+        : ids.length;
+      if (matchable > 0) {
+        setCountMin(Math.max(1, Math.min(UNIQUE_JEWEL_META[mode].defaultCountMin, matchable)));
+      }
+    }
+  };
+
   const runEvaluation = async () => {
     if (!uniqueMode || !request || !canEvaluate || running || candidates.length === 0) return;
     abortRef.current?.abort();
@@ -427,7 +444,9 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
       const byId = new Map(res.candidates.map(c => [c.id, c]));
       setEvaluatedOrder(res.candidates.map(c => c.id));
       setEvaluatedMap(byId);
-      setBasket(prev => Object.keys(prev).length > 0 ? prev : defaultJewelBasket(autoPickPool(res.candidates), Math.min(24, basketQuery.primaryCap || 24)));
+      if (basketSourceRef.current !== 'manual') {
+        applyAutoBasket(res.candidates);
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
         setError(err instanceof Error ? err.message : String(err));
@@ -442,7 +461,7 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
   };
 
   const toggleRole = (candidateId: string, role: BasketRole) => {
-    standardSeededRef.current = `${socketNode}:${mode}`;
+    basketSourceRef.current = 'manual';
     setBasket(prev => {
       const next = { ...prev };
       if (next[candidateId]?.role === role) {
@@ -455,6 +474,7 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
   };
 
   const setCustomWeight = (candidateId: string, raw: string) => {
+    basketSourceRef.current = 'manual';
     const num = Number(raw);
     setBasket(prev => {
       const current = prev[candidateId];
@@ -470,7 +490,7 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
   };
 
   const addTopVisible = () => {
-    standardSeededRef.current = `${socketNode}:${mode}`;
+    basketSourceRef.current = 'manual';
     const cap = Math.max(1, basketQuery.primaryCap || 24);
     const toAdd = filtered.slice(0, Math.min(12, cap));
     setBasket(prev => {
@@ -684,7 +704,10 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
                   aria-label={t.countMinLabel}
                   onChange={e => {
                     const v = Number(e.target.value);
-                    if (Number.isInteger(v) && v >= 1 && v <= 6) setCountMin(v);
+                    if (Number.isInteger(v) && v >= 1 && v <= 6) {
+                      countMinManualRef.current = true;
+                      setCountMin(v);
+                    }
                   }}
                 />
               </label>
@@ -739,16 +762,13 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
               {formatMessage(t.addVisibleTop, { count: Math.min(12, filtered.length) })}
             </AppButton>
             {candidates.some(c => !c.constraintFailed && (c.gain > 0 || (c.deficitReduction ?? 0) > 0)) && (
-              <AppButton className="trade-secondary" onClick={() => {
-                standardSeededRef.current = `${socketNode}:${mode}`;
-                setBasket(defaultJewelBasket(autoPickPool(candidates), Math.min(24, basketQuery.primaryCap || 24)));
-              }}>
+              <AppButton className="trade-secondary" onClick={() => applyAutoBasket(candidates)}>
                 {t.resetAuto}
               </AppButton>
             )}
             {basketItems.length > 0 && (
               <AppButton className="trade-secondary" onClick={() => {
-                standardSeededRef.current = `${socketNode}:${mode}`;
+                basketSourceRef.current = 'manual';
                 setBasket({});
               }}>{t.clearBasket}</AppButton>
             )}
