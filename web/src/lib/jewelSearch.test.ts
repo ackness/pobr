@@ -317,4 +317,149 @@ describe('unique jewel pools, evaluators, and basket builder', () => {
     expect(ordinary).toHaveLength(1);
     expect(ordinary[0].groupLabel).toBe('Prefix');
   });
+
+  it('strips localized Chinese Affinity jewels via engine-resolved affinitySockets in both stack modes', async () => {
+    const catalog: AffinityTablesDef = {
+      tiers: [{ id: 'Greater', selector_stat: 's_g', affinity_count: 19, bonus_count: 7 }],
+      types: [{ tag: 'defences', tracking_stat: 't', item_count_stat: 'c' }],
+      entries: [{
+        id: 'Greater Aegis Affinity',
+        tier: 'Greater',
+        key: 11,
+        tag: 'defences',
+        bonuses: [{ stat_id: 's1', value: 10, text: '10% increased Energy Shield' }],
+      }],
+    };
+    const candidates = paleSovereignCandidates(catalog, null, 'equipped');
+    const chineseJewel = '稀有度：传奇\n苍白王谕\n宝钻\n获得 高阶熔火亲和';
+    for (const stackMode of ['equipped', 'max'] as const) {
+      const seenVariants: { jewels?: { socket_node: number; text: string }[] }[] = [];
+      await evaluateUniqueJewelCandidates({
+        mode: 'pale_sovereign',
+        request: { jewels: [{ socket_node: 100, text: chineseJewel }, { socket_node: 300, text: 'Rarity: RARE\nOther\nRuby' }] },
+        socketNode: 200,
+        candidates,
+        objective: DPS_OBJECTIVE,
+        affinityStackMode: stackMode,
+        affinitySockets: [100],
+        evaluate: async ({ variants }) => {
+          seenVariants.push(...(variants as { jewels?: { socket_node: number; text: string }[] }[]));
+          return {
+            aborted: false,
+            baseline: { TotalDPS: 1000 },
+            results: variants.map((_, index) => ({ index, label: null, error: null, stats: { TotalDPS: 1000 + index * 50 }, unsupported: [] })),
+          };
+        },
+      });
+      // Blank variant removes both target (200) and Chinese Affinity jewel (100), keeping unrelated socket 300.
+      expect(seenVariants[0].jewels?.map(j => j.socket_node)).toEqual([300]);
+      // Candidate variant probes only socket 200 alongside unrelated socket 300.
+      expect(seenVariants[1].jewels?.map(j => j.socket_node)).toEqual([300, 200]);
+    }
+  });
+
+  it('respects hard constraints and resistance priorities when ranking and auto-picking unique jewels', async () => {
+    const candidates = [
+      { id: 'c_high_dps_low_ehp', tradeStatId: 's1', title: 'Glass Cannon', detailLines: [], value: 1, gain: 0, gainPercent: 0, autoWeight: 0, evaluated: false },
+      { id: 'c_fix_res', tradeStatId: 's2', title: 'Fire Ward', detailLines: [], value: 1, gain: 0, gainPercent: 0, autoWeight: 0, evaluated: false },
+      { id: 'c_small_dps', tradeStatId: 's3', title: 'Safe Damage', detailLines: [], value: 1, gain: 0, gainPercent: 0, autoWeight: 0, evaluated: false },
+    ];
+    const objective = {
+      stat: 'TotalDPS',
+      constraints: [{ stat: 'TotalEHP', min: 10000 }],
+      softMinimums: [{ stat: 'FireResist', min: 75 }],
+    };
+    const res = await evaluateUniqueJewelCandidates({
+      mode: 'megalomaniac',
+      request: {},
+      socketNode: 200,
+      candidates,
+      objective,
+      evaluate: async ({ variants }) => ({
+        aborted: false,
+        baseline: { TotalDPS: 1000, TotalEHP: 10000, FireResist: 60 },
+        results: [
+          { index: 0, label: null, error: null, stats: { TotalDPS: 1000, TotalEHP: 10000, FireResist: 60 }, unsupported: [] },
+          { index: 1, label: null, error: null, stats: { TotalDPS: 1500, TotalEHP: 9000, FireResist: 60 }, unsupported: [] },
+          { index: 2, label: null, error: null, stats: { TotalDPS: 1000, TotalEHP: 10000, FireResist: 75 }, unsupported: [] },
+          { index: 3, label: null, error: null, stats: { TotalDPS: 1100, TotalEHP: 10500, FireResist: 60 }, unsupported: [] },
+        ].slice(0, variants.length),
+      }),
+    });
+    // Resistance-fixing feasible candidate ranks #1, safe DPS #2, constraint-violating glass cannon last.
+    expect(res.candidates.map(c => c.id)).toEqual(['c_fix_res', 'c_small_dps', 'c_high_dps_low_ehp']);
+    expect(res.candidates[0].deficitReduction).toBe(15);
+    expect(res.candidates[2].constraintFailed).toBe(true);
+    expect(res.candidates[2].gain).toBe(0);
+    const basket = defaultJewelBasket(res.candidates);
+    expect(Object.keys(basket)).toEqual(['c_fix_res', 'c_small_dps']);
+  });
+
+  it('rejects impossible same-tier Pale Sovereign queries and countMin above available filters', () => {
+    const lesser1 = { id: 'explicit.stat_1867001943|1', tradeStatId: 'explicit.stat_1867001943|1', title: 'Grants Lesser Molten Affinity', detailLines: [], groupLabel: 'Lesser', value: 1, gain: 50, gainPercent: 5, autoWeight: 10, evaluated: true };
+    const lesser2 = { id: 'explicit.stat_1867001943|2', tradeStatId: 'explicit.stat_1867001943|2', title: 'Grants Lesser Glacial Affinity', detailLines: [], groupLabel: 'Lesser', value: 1, gain: 40, gainPercent: 4, autoWeight: 8, evaluated: true };
+    const greater1 = { id: 'explicit.stat_2541588780|1', tradeStatId: 'explicit.stat_2541588780|1', title: 'Grants Greater Molten Affinity', detailLines: [], groupLabel: 'Greater', value: 1, gain: 80, gainPercent: 8, autoWeight: 16, evaluated: true };
+
+    // Two Lesser Affinities with countMin=2 cannot match any Pale Sovereign's Demand listing.
+    const sameTierCount = buildJewelBasketQuery({
+      league: 'Standard',
+      mode: 'pale_sovereign',
+      candidates: [lesser1, lesser2, greater1],
+      basket: { [lesser1.id]: { role: 'primary' }, [lesser2.id]: { role: 'primary' } },
+      statMode: 'count',
+      countMin: 2,
+      queryOptions: { uniqueName: "Pale Sovereign's Demand", itemType: 'Diamond', category: 'jewel', realm: 'intl' },
+    });
+    expect(sameTierCount.url).toBeNull();
+    expect(sameTierCount.maxCountMin).toBe(1);
+    expect(sameTierCount.validationError).toBe('same_tier_count_min');
+
+    // Duplicate Must in the same tier is also rejected.
+    const sameTierReq = buildJewelBasketQuery({
+      league: 'Standard',
+      mode: 'pale_sovereign',
+      candidates: [lesser1, lesser2],
+      basket: { [lesser1.id]: { role: 'required' }, [lesser2.id]: { role: 'required' } },
+      statMode: 'count',
+      countMin: 1,
+      queryOptions: { uniqueName: "Pale Sovereign's Demand", itemType: 'Diamond', category: 'jewel', realm: 'intl' },
+    });
+    expect(sameTierReq.url).toBeNull();
+    expect(sameTierReq.validationError).toBe('same_tier_required');
+
+    // Adding a second distinct tier unlocks countMin=2.
+    const crossTier = buildJewelBasketQuery({
+      league: 'Standard',
+      mode: 'pale_sovereign',
+      candidates: [lesser1, lesser2, greater1],
+      basket: { [lesser1.id]: { role: 'primary' }, [lesser2.id]: { role: 'primary' }, [greater1.id]: { role: 'primary' } },
+      statMode: 'count',
+      countMin: 2,
+      queryOptions: { uniqueName: "Pale Sovereign's Demand", itemType: 'Diamond', category: 'jewel', realm: 'intl' },
+    });
+    expect(crossTier.url).not.toBeNull();
+    expect(crossTier.maxCountMin).toBe(2);
+    expect(crossTier.validationError).toBeNull();
+
+    // Generic mode refuses countMin > emitted primary filters instead of silently weakening.
+    const tooHighMin = buildJewelBasketQuery({
+      league: 'Standard',
+      mode: 'megalomaniac',
+      candidates: [lesser1, lesser2],
+      basket: { [lesser1.id]: { role: 'primary' }, [lesser2.id]: { role: 'primary' } },
+      statMode: 'count',
+      countMin: 3,
+      queryOptions: { uniqueName: 'Megalomaniac', itemType: 'Diamond', category: 'jewel', realm: 'intl' },
+    });
+    expect(tooHighMin.url).toBeNull();
+    expect(tooHighMin.maxCountMin).toBe(2);
+    expect(tooHighMin.validationError).toBe('count_min_exceeds_max');
+  });
+
+  it('handles Object.prototype property names like constructor in keyword search without crashing', () => {
+    const filter = compileKeywordFilter('constructor toString __proto__', [], 'or');
+    expect(filter.clauses).toEqual([['constructor'], ['tostring'], ['__proto__']]);
+    expect(filter.expandedFrom).toEqual([]);
+    expect(matchesKeywordFilter('increased minion damage', filter)).toBe(false);
+  });
 });

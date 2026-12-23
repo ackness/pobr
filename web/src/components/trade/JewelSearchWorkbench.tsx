@@ -124,19 +124,23 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
   const [basket, setBasket] = useState<JewelBasketState>({});
   const [page, setPage] = useState(0);
 
+  const [evaluatedOrder, setEvaluatedOrder] = useState<readonly string[] | null>(null);
   const [evaluatedMap, setEvaluatedMap] = useState<ReadonlyMap<string, JewelCandidate> | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const standardSeededRef = useRef<string | null>(null);
   useJobBeacon(running);
 
   useEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    standardSeededRef.current = null;
     setRunning(false);
     setProgress(null);
     setError(null);
+    setEvaluatedOrder(null);
     setEvaluatedMap(null);
     setBasket({});
     setTierFilter('all');
@@ -158,6 +162,7 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
     abortRef.current = null;
     setRunning(false);
     setProgress(null);
+    setEvaluatedOrder(null);
     setEvaluatedMap(null);
     setError(null);
   }, [evalSignature]);
@@ -244,15 +249,21 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
 
   const candidates = useMemo<JewelCandidate[]>(() => {
     if (!uniqueMode || !evaluatedMap) return baseCandidates;
+    const rank = new Map((evaluatedOrder ?? []).map((id, i) => [id, i]));
     return baseCandidates
       .map(item => evaluatedMap.get(item.id) ?? item)
-      .sort((a, b) => b.gain - a.gain || a.title.localeCompare(b.title));
-  }, [uniqueMode, baseCandidates, evaluatedMap]);
+      .sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+        || b.gain - a.gain
+        || a.title.localeCompare(b.title));
+  }, [uniqueMode, baseCandidates, evaluatedMap, evaluatedOrder]);
 
   useEffect(() => {
     if (uniqueMode || !standardOptimization?.weighted.length) return;
+    const seedKey = `${socketNode}:${mode}`;
+    if (standardSeededRef.current === seedKey) return;
+    standardSeededRef.current = seedKey;
     setBasket(prev => Object.keys(prev).length > 0 ? prev : defaultJewelBasket(candidates, 24));
-  }, [uniqueMode, standardOptimization, candidates]);
+  }, [uniqueMode, socketNode, mode, standardOptimization, candidates]);
 
   const passiveRequests = useMemo<GameNameRequest[]>(
     () => mode === 'megalomaniac'
@@ -330,7 +341,7 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
       if (hideLegacy && candidate.legacy) return false;
     }
     if (mode === 'megalomaniac' && hideAllocated && candidate.alreadyActive) return false;
-    if (onlyPositive && candidate.gain <= 0) return false;
+    if (onlyPositive && (candidate.constraintFailed || (candidate.gain <= 0 && (candidate.deficitReduction ?? 0) <= 0))) return false;
     return matchesKeywordFilter(haystack, compiledFilter);
   }), [searchableCandidates, mode, tierFilter, tagFilter, poolFilter, hideLegacy, hideAllocated, onlyPositive, compiledFilter]);
 
@@ -361,18 +372,22 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
 
   const basketQuery = useMemo(() => buildJewelBasketQuery({
     league,
+    mode,
     candidates,
     basket,
     statMode,
     countMin,
     queryOptions: targetOptions,
-  }), [league, candidates, basket, statMode, countMin, targetOptions]);
+  }), [league, mode, candidates, basket, statMode, countMin, targetOptions]);
 
   const hasOtherAffinityJewel = mode === 'pale_sovereign'
     && Boolean(affinityTags?.equipped_affinity_sockets.some(id => id !== socketNode) || affinityTags?.has_equipment_affinity_jewel);
 
   const socketNodeObj = useMemo(() => treeNodes.find(node => node.skill === socketNode), [treeNodes, socketNode]);
   const isSpecialSocketWarning = uniqueMode && Boolean(socketNodeObj && /sinister|phylactery/i.test(`${socketNodeObj.id} ${socketNodeObj.name ?? ''}`));
+
+  const autoPickPool = (list: readonly JewelCandidate[]) =>
+    mode === 'against_the_darkness' && hideLegacy ? list.filter(candidate => !candidate.legacy) : list;
 
   const runEvaluation = async () => {
     if (!uniqueMode || !request || !canEvaluate || running || candidates.length === 0) return;
@@ -383,6 +398,15 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
     setError(null);
     setProgress({ done: 0, total: candidates.length + 1 });
     try {
+      let resolvedAffinitySockets = affinityTags?.equipped_affinity_sockets;
+      if (mode === 'pale_sovereign' && !resolvedAffinitySockets) {
+        const tags = await getBackend().then(backend => backend.buildAffinityTags(request)).catch(() => null);
+        if (abortRef.current !== controller || controller.signal.aborted) return;
+        if (tags) {
+          setAffinityTags(tags);
+          resolvedAffinitySockets = tags.equipped_affinity_sockets;
+        }
+      }
       const res = await evaluateUniqueJewelCandidates({
         mode,
         request,
@@ -390,6 +414,7 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
         candidates: baseCandidates,
         objective,
         affinityStackMode,
+        affinitySockets: resolvedAffinitySockets,
         atdRadius,
         signal: controller.signal,
         onProgress: (done, total) => {
@@ -400,8 +425,9 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
       });
       if (abortRef.current !== controller || controller.signal.aborted) return;
       const byId = new Map(res.candidates.map(c => [c.id, c]));
+      setEvaluatedOrder(res.candidates.map(c => c.id));
       setEvaluatedMap(byId);
-      setBasket(prev => Object.keys(prev).length > 0 ? prev : defaultJewelBasket(res.candidates, Math.min(24, basketQuery.primaryCap || 24)));
+      setBasket(prev => Object.keys(prev).length > 0 ? prev : defaultJewelBasket(autoPickPool(res.candidates), Math.min(24, basketQuery.primaryCap || 24)));
     } catch (err) {
       if (!controller.signal.aborted) {
         setError(err instanceof Error ? err.message : String(err));
@@ -416,6 +442,7 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
   };
 
   const toggleRole = (candidateId: string, role: BasketRole) => {
+    standardSeededRef.current = `${socketNode}:${mode}`;
     setBasket(prev => {
       const next = { ...prev };
       if (next[candidateId]?.role === role) {
@@ -443,6 +470,7 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
   };
 
   const addTopVisible = () => {
+    standardSeededRef.current = `${socketNode}:${mode}`;
     const cap = Math.max(1, basketQuery.primaryCap || 24);
     const toAdd = filtered.slice(0, Math.min(12, cap));
     setBasket(prev => {
@@ -675,6 +703,15 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
           {basketQuery.trimmedCount > 0 && (
             <p className="jewel-trimmed-warn">{formatMessage(t.trimmedWarning, { count: basketQuery.trimmedCount })}</p>
           )}
+          {basketQuery.validationError === 'same_tier_required' && (
+            <p className="jewel-trimmed-warn" role="alert">{t.sameTierRequiredWarning}</p>
+          )}
+          {basketQuery.validationError === 'same_tier_count_min' && (
+            <p className="jewel-trimmed-warn" role="alert">{formatMessage(t.sameTierCountWarning, { tiers: basketQuery.maxCountMin })}</p>
+          )}
+          {basketQuery.validationError === 'count_min_exceeds_max' && (
+            <p className="jewel-trimmed-warn" role="alert">{formatMessage(t.countMinExceededWarning, { min: countMin, max: basketQuery.maxCountMin })}</p>
+          )}
         </div>
 
         <div className="trade-search-actions">
@@ -701,13 +738,19 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
             <AppButton className="trade-secondary" disabled={filtered.length === 0} onClick={addTopVisible}>
               {formatMessage(t.addVisibleTop, { count: Math.min(12, filtered.length) })}
             </AppButton>
-            {candidates.some(c => c.gain > 0) && (
-              <AppButton className="trade-secondary" onClick={() => setBasket(defaultJewelBasket(candidates, Math.min(24, basketQuery.primaryCap || 24)))}>
+            {candidates.some(c => !c.constraintFailed && (c.gain > 0 || (c.deficitReduction ?? 0) > 0)) && (
+              <AppButton className="trade-secondary" onClick={() => {
+                standardSeededRef.current = `${socketNode}:${mode}`;
+                setBasket(defaultJewelBasket(autoPickPool(candidates), Math.min(24, basketQuery.primaryCap || 24)));
+              }}>
                 {t.resetAuto}
               </AppButton>
             )}
             {basketItems.length > 0 && (
-              <AppButton className="trade-secondary" onClick={() => setBasket({})}>{t.clearBasket}</AppButton>
+              <AppButton className="trade-secondary" onClick={() => {
+                standardSeededRef.current = `${socketNode}:${mode}`;
+                setBasket({});
+              }}>{t.clearBasket}</AppButton>
             )}
           </div>
         </div>
@@ -774,6 +817,8 @@ export function JewelSearchWorkbench(props: JewelSearchWorkbenchProps) {
                     )}
                     {candidate.alreadyActive && <Badge variant="outline">{t.badgeAllocated}</Badge>}
                     {candidate.legacy && <Badge variant="outline">{t.badgeLegacy}</Badge>}
+                    {candidate.constraintFailed && <Badge variant="outline">{t.badgeConstraintFailed}</Badge>}
+                    {!candidate.constraintFailed && (candidate.deficitReduction ?? 0) > 0 && <Badge variant="secondary">{t.badgeResFix}</Badge>}
                     {candidate.unmodeled && <Badge variant="outline">{t.badgeUnmodeled}</Badge>}
                   </div>
                   {showDetails && displayDetails.length > 0 && (

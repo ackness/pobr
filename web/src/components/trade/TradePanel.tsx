@@ -162,7 +162,8 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
     if (!focus || !active || handledFocus.current === focus.nonce) return;
     setSelected(focus.slot);
     if (focus.jewelType) setJewelTypes(prev => ({ ...prev, [focus.slot]: focus.jewelType! }));
-    if (focus.jewelMode) setJewelModes(prev => ({ ...prev, [focus.slot]: focus.jewelMode! }));
+    const focusedMode = focus.jewelMode ?? focus.jewelType;
+    if (focusedMode) setJewelModes(prev => ({ ...prev, [focus.slot]: focusedMode }));
   }, [focus, active]);
   useEffect(() => {
     if (!focus || !active || handledFocus.current === focus.nonce) return;

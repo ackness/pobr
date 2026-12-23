@@ -246,7 +246,7 @@ export function compileKeywordFilter(
 
   const expandedFrom: { term: string; aliases: readonly string[] }[] = [];
   const clauses = rawTokens.map(token => {
-    const aliases = SYNONYM_EXPANSIONS[token];
+    const aliases = Object.hasOwn(SYNONYM_EXPANSIONS, token) ? SYNONYM_EXPANSIONS[token] : undefined;
     if (aliases) {
       expandedFrom.push({ term: token, aliases });
       return [...new Set([token, ...aliases.map(normalizeSearchText)])];

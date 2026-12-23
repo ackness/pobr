@@ -54,6 +54,7 @@ const state = vi.hoisted(() => ({
 const hooks = await vi.hoisted(async () => {
   const { createHookHarness } = await import('../../testing/hookHarness');
   return createHookHarness({
+    refs: true,
     memo: 'deps',
     callback: 'deps',
     effects: { comparison: 'objectIs', cleanup: 'previous' },
@@ -192,5 +193,38 @@ describe('JewelSearchWorkbench', () => {
     expect(html).toContain('Large（遗产）');
     expect(html).toContain('Notable Passive Skills in Radius also grant +(6-8) to Spirit');
     expect(html).not.toContain('Small Passive Skills in Radius also grant 1% increased maximum Life');
+  });
+
+  it('keeps standard-jewel basket empty after the user clears it and tolerates prototype keyword searches', () => {
+    const standardPool = [{
+      id: 'JewelMinionLife',
+      group: 'MinionLife',
+      kind: 'prefix' as const,
+      level: 1,
+      lines: ['Minions have 15% increased maximum Life'],
+      weights: [['jewel', 1000]] as [string, number][],
+      stats: [{ id: 'explicit.stat_770672621', line: 'Minions have 15% increased maximum Life', value: 15 }],
+    }];
+    const standardOptimization = {
+      baseline: 1000,
+      evaluated: 2,
+      weighted: [{ id: 'explicit.stat_770672621', line: 'Minions have 15% increased maximum Life', value: 15, gain: 50, gainPercent: 5, weight: 10 }],
+      top: [],
+    } as unknown as NonNullable<ComponentProps<typeof JewelSearchWorkbench>['standardOptimization']>;
+    const initial = renderWorkbench({ mode: 'base', standardPool, standardOptimization });
+    expect(initial).toContain('已选市集条件 (1)');
+
+    const clearBtn = state.buttons.find(btn => btn.children === '清空条件');
+    expect(clearBtn).toBeDefined();
+    clearBtn!.onClick?.({} as never);
+
+    // Rerendering with a fresh candidates/pool reference must not restore cleared filters.
+    const afterClear = renderWorkbench({ mode: 'base', standardPool: [...standardPool], standardOptimization: { ...standardOptimization } });
+    expect(afterClear).toContain('已选市集条件 (0)');
+
+    const searchInput = state.inputs.find(input => input.type === 'search');
+    searchInput!.onChange?.({ target: { value: 'constructor' } } as never);
+    const afterProto = renderWorkbench({ mode: 'base', standardPool, standardOptimization });
+    expect(afterProto).toContain('没有符合当前关键词或标签条件的候选词条');
   });
 });

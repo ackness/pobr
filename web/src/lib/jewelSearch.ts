@@ -8,7 +8,17 @@ import type {
   PassiveNode,
   VariantInput,
 } from '../api/types';
-import { evaluateVariants, scoreOf, VARIANT_TOTAL_CAP, type EvaluateOptions, type EvaluateResult, type Objective } from './optimize';
+import {
+  compareObjectiveStats,
+  evaluateVariants,
+  feasibleOf,
+  minimumDeficit,
+  scoreOf,
+  VARIANT_TOTAL_CAP,
+  type EvaluateOptions,
+  type EvaluateResult,
+  type Objective,
+} from './optimize';
 import { buildTradeUrl, estimateTradeComplexity, maxPrimaryStatFilters, type TradeQueryOptions, type TradeStatFilterInput, type WeightedStat } from './trade';
 import type { TradeAffix, TradeOptimization, TradeSearchMod } from './tradeOptimizer';
 import type { UniqueEntry } from '../api/uniques';
@@ -53,6 +63,10 @@ export interface JewelCandidate {
   gainPercent: number;
   /** Normalized trade weight per stat unit (> 0 for positive gain). */
   autoWeight: number;
+  /** Soft-minimum (resistance priority) shortfall reduction relative to blank socket. */
+  deficitReduction?: number;
+  /** True when replacing the target socket with this candidate violates a configured hard constraint. */
+  constraintFailed?: boolean;
   evaluated: boolean;
   unmodeled?: boolean;
 }
@@ -265,10 +279,19 @@ export function affixPoolToCandidates(
   return [...byId.values()].sort((a, b) => b.gain - a.gain || a.title.localeCompare(b.title));
 }
 
-/** Removes any existing `Pale Sovereign's Demand` / Affinity jewel lines from other sockets so `Limited to: 1` never blocks probing. */
-export function stripAffinityJewels(jewels: readonly { socket_node: number; text: string }[] | undefined, targetSocket: number) {
+/**
+ * Removes any existing `Pale Sovereign's Demand` / Affinity jewel lines from other sockets so `Limited to: 1` never blocks probing.
+ * Uses engine-resolved `affinitySockets` (covers localized/Chinese clipboard jewels) plus English text fallback.
+ */
+export function stripAffinityJewels(
+  jewels: readonly { socket_node: number; text: string }[] | undefined,
+  targetSocket: number,
+  affinitySockets?: readonly number[],
+) {
+  const knownSockets = new Set(affinitySockets ?? []);
   return (jewels ?? []).filter(jewel => {
     if (jewel.socket_node === targetSocket) return false;
+    if (knownSockets.has(jewel.socket_node)) return false;
     const text = jewel.text;
     return !/\bPale Sovereign's Demand\b/i.test(text) && !/\bGrants (?:Lesser|Moderate|Greater) .+ Affinity\b/i.test(text);
   });
@@ -278,10 +301,14 @@ function buildProbeVariant(
   request: CalculateBuildRequest,
   socketNode: number,
   jewelText: string,
-  options?: { stripOtherAffinity?: boolean; affinityStacks?: AffinityStacksOverride },
+  options?: {
+    stripOtherAffinity?: boolean;
+    affinitySockets?: readonly number[];
+    affinityStacks?: AffinityStacksOverride;
+  },
 ): VariantInput {
   const kept = options?.stripOtherAffinity
-    ? stripAffinityJewels(request.jewels, socketNode)
+    ? stripAffinityJewels(request.jewels, socketNode, options.affinitySockets)
     : (request.jewels ?? []).filter(jewel => jewel.socket_node !== socketNode);
   return {
     jewels: jewelText ? [...kept, { socket_node: socketNode, text: jewelText }] : kept,
@@ -309,6 +336,8 @@ export interface EvaluateUniqueJewelOptions {
   candidates: readonly JewelCandidate[];
   objective: Objective;
   affinityStackMode?: AffinityStackMode;
+  /** Engine-resolved socket IDs currently holding an Affinity jewel (handles localized Chinese clipboard jewels). */
+  affinitySockets?: readonly number[];
   atdRadius?: AtdRadiusOption;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
@@ -336,6 +365,7 @@ export async function evaluateUniqueJewelCandidates(
     candidates,
     objective,
     affinityStackMode = 'equipped',
+    affinitySockets,
     atdRadius = 'Small',
     signal,
     onProgress,
@@ -345,12 +375,13 @@ export async function evaluateUniqueJewelCandidates(
   const affinityStacks: AffinityStacksOverride | undefined =
     mode === 'pale_sovereign' && affinityStackMode === 'max' ? 'max' : undefined;
 
-  const blankVariant = buildProbeVariant(request, socketNode, '', { stripOtherAffinity });
+  const blankVariant = buildProbeVariant(request, socketNode, '', { stripOtherAffinity, affinitySockets });
   const allVariants: VariantInput[] = [
     blankVariant,
     ...candidates.map(candidate =>
       buildProbeVariant(request, socketNode, uniqueProbeText(mode, candidate, atdRadius), {
         stripOtherAffinity,
+        affinitySockets,
         affinityStacks,
       }),
     ),
@@ -380,31 +411,64 @@ export async function evaluateUniqueJewelCandidates(
     throw new Error(emptyRow?.error ?? 'Unable to evaluate empty jewel socket');
   }
   const emptyScore = scoreOf(emptyRow.stats, objective);
+  const emptyDeficit = minimumDeficit(emptyRow.stats, objective);
   const baselineScore = scoreOf(baseline, objective);
   const scale = 1000 / Math.max(Math.abs(baselineScore), Math.abs(emptyScore), 1);
   const emptyUnsupported = new Set(emptyRow.unsupported ?? []);
 
-  const scored = candidates.map((candidate, idx) => {
+  const scoredEntries = candidates.map((candidate, idx) => {
     const row = results.find(item => item.index === idx + 1);
     if (!row || row.error) {
-      return { ...candidate, evaluated: true, gain: 0, gainPercent: 0, autoWeight: 0, unmodeled: true };
+      return {
+        stats: null as Record<string, number> | null,
+        candidate: {
+          ...candidate,
+          evaluated: true,
+          gain: 0,
+          gainPercent: 0,
+          autoWeight: 0,
+          deficitReduction: 0,
+          constraintFailed: false,
+          unmodeled: true,
+        },
+      };
     }
     const addedUnsupported = (row.unsupported ?? []).some(line => !emptyUnsupported.has(line));
+    const feasible = feasibleOf(row.stats, objective);
+    const deficit = minimumDeficit(row.stats, objective);
+    const deficitReduction = Math.max(0, emptyDeficit - deficit);
     const rawDelta = scoreOf(row.stats, objective) - emptyScore;
-    const gain = Number.isFinite(rawDelta) && rawDelta > 0 ? rawDelta : 0;
-    const rawWeight = gain > 0 && candidate.value > 0 ? (gain / candidate.value) * scale : 0;
+    const rawGain = Number.isFinite(rawDelta) && rawDelta > 0 ? rawDelta : 0;
+    const gain = feasible ? rawGain : 0;
+    const denom = Math.max(candidate.value, 1);
+    const scoreWeight = gain > 0 ? (gain / denom) * scale : 0;
+    const deficitWeight = feasible && deficitReduction > 0 ? (deficitReduction / denom) * 10 : 0;
+    const rawWeight = scoreWeight > 0 ? scoreWeight + deficitWeight : deficitWeight;
     const roundedWeight = Math.round(rawWeight * 1000) / 1000;
     return {
-      ...candidate,
-      evaluated: true,
-      unmodeled: addedUnsupported && gain === 0,
-      gain,
-      gainPercent: gain > 0 ? (gain / Math.max(Math.abs(baselineScore), 1)) * 100 : 0,
-      autoWeight: candidate.inverted ? -roundedWeight : roundedWeight,
+      stats: row.stats,
+      candidate: {
+        ...candidate,
+        evaluated: true,
+        unmodeled: addedUnsupported && rawGain === 0 && deficitReduction === 0,
+        gain,
+        gainPercent: gain > 0 ? (gain / Math.max(Math.abs(baselineScore), 1)) * 100 : 0,
+        deficitReduction,
+        constraintFailed: !feasible,
+        autoWeight: candidate.inverted ? -roundedWeight : roundedWeight,
+      },
     };
   });
 
-  scored.sort((a, b) => b.gain - a.gain || a.title.localeCompare(b.title));
+  scoredEntries.sort((a, b) => {
+    if (Boolean(a.stats === null) !== Boolean(b.stats === null)) return a.stats === null ? 1 : -1;
+    if (a.stats && b.stats) {
+      const cmp = compareObjectiveStats(a.stats, b.stats, objective);
+      if (cmp !== 0) return cmp;
+    }
+    return b.candidate.gain - a.candidate.gain || a.candidate.title.localeCompare(b.candidate.title);
+  });
+  const scored = scoredEntries.map(entry => entry.candidate);
   onProgress?.(allVariants.length, allVariants.length);
 
   return {
@@ -415,7 +479,7 @@ export async function evaluateUniqueJewelCandidates(
   };
 }
 
-/** Auto-populates an initial basket with the strongest positive-gain candidates within budget. */
+/** Auto-populates an initial basket with the strongest feasible upgrades within budget. */
 export function defaultJewelBasket(
   candidates: readonly JewelCandidate[],
   maxAutoSelect = 24,
@@ -424,12 +488,16 @@ export function defaultJewelBasket(
   let added = 0;
   for (const candidate of candidates) {
     if (added >= maxAutoSelect) break;
-    if (candidate.gain <= 0 || candidate.autoWeight === 0) continue;
+    if (candidate.constraintFailed) continue;
+    const useful = candidate.gain > 0 || (candidate.deficitReduction ?? 0) > 0;
+    if (!useful || candidate.autoWeight === 0) continue;
     basket[candidate.id] = { role: 'primary' };
     added += 1;
   }
   return basket;
 }
+
+export type BasketValidationError = 'same_tier_required' | 'same_tier_count_min' | 'count_min_exceeds_max';
 
 export interface BasketQuerySummary {
   url: string | null;
@@ -441,10 +509,15 @@ export interface BasketQuerySummary {
   maxComplexity: number;
   trimmedCount: number;
   hasFilters: boolean;
+  /** Maximum matches achievable by the emitted primary count filters (bounded by distinct tiers for Pale Sovereign). */
+  maxCountMin: number;
+  /** Blocking validation reason when the requested filters cannot match any listing or would silently weaken `countMin`. */
+  validationError: BasketValidationError | null;
 }
 
 export interface BuildBasketQueryInput {
   league: string;
+  mode?: UniqueJewelMode | 'base' | 'radius';
   candidates: readonly JewelCandidate[];
   basket: JewelBasketState;
   statMode: 'weight' | 'count';
@@ -454,12 +527,14 @@ export interface BuildBasketQueryInput {
 
 /** Builds a complexity-safe official PoE2 trade2 URL + live budget summary from the user's basket. */
 export function buildJewelBasketQuery(input: BuildBasketQueryInput): BasketQuerySummary {
-  const { league, candidates, basket, statMode, countMin, queryOptions } = input;
+  const { league, mode, candidates, basket, statMode, countMin, queryOptions } = input;
   const byId = new Map(candidates.map(c => [c.id, c]));
 
   const primaryWeighted: WeightedStat[] = [];
   const primaryCount: TradeStatFilterInput[] = [];
+  const primaryTiersById = new Map<string, string>();
   const requiredStats: TradeStatFilterInput[] = [];
+  const requiredTiers: string[] = [];
   const blockedStats: TradeStatFilterInput[] = [];
 
   for (const [id, entry] of Object.entries(basket)) {
@@ -471,6 +546,7 @@ export function buildJewelBasketQuery(input: BuildBasketQueryInput): BasketQuery
     };
     if (entry.role === 'required') {
       requiredStats.push(filter);
+      if (candidate.groupLabel) requiredTiers.push(candidate.groupLabel);
     } else if (entry.role === 'blocked') {
       blockedStats.push(filter);
     } else {
@@ -486,6 +562,7 @@ export function buildJewelBasketQuery(input: BuildBasketQueryInput): BasketQuery
         weight: effectiveWeight,
       });
       primaryCount.push(filter);
+      if (candidate.groupLabel) primaryTiersById.set(candidate.tradeStatId, candidate.groupLabel);
     }
   }
 
@@ -509,7 +586,28 @@ export function buildJewelBasketQuery(input: BuildBasketQueryInput): BasketQuery
   const complexity = estimateTradeComplexity(usedPrimary, fullOptions);
   const hasFilters = usedPrimary > 0 || requiredStats.length > 0 || blockedStats.length > 0;
 
-  if (!league.trim() || !hasFilters) {
+  let maxCountMin = usedPrimary;
+  let validationError: BasketValidationError | null = null;
+  if (mode === 'pale_sovereign') {
+    const requiredTierSet = new Set(requiredTiers);
+    if (requiredTierSet.size < requiredTiers.length) {
+      validationError = 'same_tier_required';
+    }
+    const emittedCount = primaryCount.slice(0, usedPrimary);
+    const availableTiers = new Set<string>();
+    for (const filter of emittedCount) {
+      const tier = primaryTiersById.get(filter.id);
+      if (tier && !requiredTierSet.has(tier)) availableTiers.add(tier);
+    }
+    maxCountMin = availableTiers.size;
+    if (!validationError && statMode === 'count' && usedPrimary > 0 && countMin > maxCountMin) {
+      validationError = maxCountMin < usedPrimary ? 'same_tier_count_min' : 'count_min_exceeds_max';
+    }
+  } else if (statMode === 'count' && usedPrimary > 0 && countMin > usedPrimary) {
+    validationError = 'count_min_exceeds_max';
+  }
+
+  if (!league.trim() || !hasFilters || validationError) {
     return {
       url: null,
       primaryCount: usedPrimary,
@@ -520,6 +618,8 @@ export function buildJewelBasketQuery(input: BuildBasketQueryInput): BasketQuery
       maxComplexity: 200,
       trimmedCount,
       hasFilters,
+      maxCountMin,
+      validationError,
     };
   }
 
@@ -535,5 +635,7 @@ export function buildJewelBasketQuery(input: BuildBasketQueryInput): BasketQuery
     maxComplexity: 200,
     trimmedCount,
     hasFilters,
+    maxCountMin,
+    validationError,
   };
 }
