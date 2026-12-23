@@ -129,8 +129,9 @@ pub(crate) fn main_event_in_view(
     data: &BuildData,
     session: &CompletedCalculationSession,
     affinities: bool,
+    affinity_stacks: &super::affinity::AffinityStacksOverride,
 ) -> Option<MainBuildEvent> {
-    let memo = SelectionMemo::with_affinities(data, affinities);
+    let memo = SelectionMemo::with_affinity_options(data, affinities, affinity_stacks);
     main_event_in_scope(memo.scoped_to(prepared), session)
 }
 

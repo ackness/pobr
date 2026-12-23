@@ -21,6 +21,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 
+use serde::{Deserialize, Serialize};
+
 use pobr_data::catalog::jewel_tables::{AffinityBonusDef, AffinityEntryDef, AffinityTablesDef};
 use pobr_data::catalog::stat_descriptions::{
     ScopeDescriptions, StatDescriptionsDef, StatDescriptor,
@@ -137,6 +139,43 @@ pub struct AffinityModIndex {
     mods_by_stat: HashMap<String, Vec<usize>>,
     /// `ModDef.id` -> index into `mods` (for direct `BaseItemDef.implicits` lookup).
     mod_by_id: HashMap<String, usize>,
+}
+
+/// Overrides how many matching equipped items are counted when evaluating
+/// `Pale Sovereign's Demand` Affinity jewels (for potential / full-stack search).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum AffinityStacksOverride {
+    /// Normal game rules: count equipped gear carrying each affinity tag.
+    #[default]
+    Equipped,
+    /// Unlock every sequential bonus slot (`1..=bonuses.len()`) on each grant.
+    Max,
+    /// Assume exactly `N` matching equipped items for every grant.
+    Fixed(usize),
+    /// Override specific affinity tags by name; unlisted tags use equipped counts.
+    ByTag(BTreeMap<String, usize>),
+}
+
+/// Per-tag equipped gear summary for `Pale Sovereign's Demand` Affinity search.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct AffinityTagSummary {
+    pub tag: String,
+    pub certain_count: usize,
+    pub possible_count: usize,
+    pub certain_slots: Vec<String>,
+    pub ambiguous_slots: Vec<String>,
+}
+
+/// Build-wide Affinity tag counts and currently socketed Affinity jewel sockets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct BuildAffinityTagsResponse {
+    pub tags: Vec<AffinityTagSummary>,
+    pub equipped_affinity_sockets: Vec<u32>,
+    pub has_equipment_affinity_jewel: bool,
 }
 
 /// One active bonus unlocked by a [`ResolvedAffinityGrant`].
@@ -961,9 +1000,146 @@ impl AffinityModIndex {
     }
 }
 
+struct ScannedAffinityTags<'a> {
+    index: &'a AffinityModIndex,
+    certain_counts: Vec<usize>,
+    possible_counts: Vec<usize>,
+    certain_slots_by_tag: Vec<Vec<String>>,
+    ambiguous_slots_by_tag: Vec<Vec<String>>,
+}
+
+fn scan_build_affinity_tags<'d>(build: &Build, data: &'d BuildData) -> ScannedAffinityTags<'d> {
+    let index = data.affinity_mod_index.get();
+    let mut certain_counts = vec![0usize; index.tag_names.len()];
+    let mut possible_counts = vec![0usize; index.tag_names.len()];
+    let mut certain_slots_by_tag: Vec<Vec<String>> = vec![Vec::new(); index.tag_names.len()];
+    let mut ambiguous_slots_by_tag: Vec<Vec<String>> = vec![Vec::new(); index.tag_names.len()];
+
+    for (slot, item) in build.equipped_items() {
+        if !is_affinity_equipment_slot(slot) {
+            continue;
+        }
+        let effective =
+            super::item::mirror::kalandra_reflected_ring(build, slot, item).unwrap_or(item);
+        let base = data.base_item_with_defence_hint(effective);
+        let has_defence_hint = effective.rolled_defence.armour.is_some()
+            || effective.rolled_defence.evasion.is_some()
+            || effective.rolled_defence.energy_shield.is_some();
+        let extra_implicits: Vec<&str> = if !has_defence_hint {
+            base.and_then(|b| data.alternative_armour_bases.get(&b.name))
+                .into_iter()
+                .flatten()
+                .flat_map(|alt| alt.implicits.iter().map(String::as_str))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let (certain_mask, possible_mask) =
+            index.evaluate_item_tags_with_extra_implicits(effective, base, &extra_implicits);
+        for bit in 0..index.tag_names.len() {
+            let flag = 1u64 << bit;
+            let has_certain = (certain_mask & flag) != 0;
+            let has_possible = (possible_mask & flag) != 0;
+            if has_certain {
+                certain_counts[bit] += 1;
+                certain_slots_by_tag[bit].push(slot.id().to_string());
+            }
+            if has_possible {
+                possible_counts[bit] += 1;
+                if !has_certain {
+                    ambiguous_slots_by_tag[bit].push(slot.id().to_string());
+                }
+            }
+        }
+    }
+
+    ScannedAffinityTags {
+        index,
+        certain_counts,
+        possible_counts,
+        certain_slots_by_tag,
+        ambiguous_slots_by_tag,
+    }
+}
+
+/// Evaluates how many equipped items carry each Affinity tag for a prepared build,
+/// plus which sockets currently hold an Affinity jewel (`Pale Sovereign's Demand`).
+pub(crate) fn evaluate_build_affinity_tags(
+    build: &Build,
+    data: &BuildData,
+) -> BuildAffinityTagsResponse {
+    if data.affinities.is_empty() {
+        return BuildAffinityTagsResponse::default();
+    }
+    let scanned = scan_build_affinity_tags(build, data);
+    let ordered_tags: Vec<&str> = if !data.affinity_types.is_empty() {
+        data.affinity_types.iter().map(|t| t.tag.as_str()).collect()
+    } else {
+        scanned.index.tag_names.iter().map(String::as_str).collect()
+    };
+    let tags = ordered_tags
+        .into_iter()
+        .map(|tag| {
+            if let Some(&bit) = scanned.index.tag_index.get(tag) {
+                AffinityTagSummary {
+                    tag: tag.to_string(),
+                    certain_count: scanned.certain_counts[bit],
+                    possible_count: scanned.possible_counts[bit],
+                    certain_slots: scanned.certain_slots_by_tag[bit].clone(),
+                    ambiguous_slots: scanned.ambiguous_slots_by_tag[bit].clone(),
+                }
+            } else {
+                AffinityTagSummary {
+                    tag: tag.to_string(),
+                    certain_count: 0,
+                    possible_count: 0,
+                    certain_slots: Vec::new(),
+                    ambiguous_slots: Vec::new(),
+                }
+            }
+        })
+        .collect();
+
+    let mut equipped_affinity_sockets = Vec::new();
+    let mut has_equipment_affinity_jewel = false;
+    for (socket, jewel) in &build.jewels {
+        let is_affinity = jewel
+            .implicit_texts
+            .iter()
+            .chain(&jewel.modifier_texts)
+            .chain(&jewel.enchant_texts)
+            .any(|text| parse_affinity_line(text, data).is_some());
+        if !is_affinity {
+            continue;
+        }
+        match socket {
+            crate::build::JewelSocket::Node(node_id) => equipped_affinity_sockets.push(*node_id),
+            crate::build::JewelSocket::Equipment => has_equipment_affinity_jewel = true,
+            _ => {}
+        }
+    }
+
+    BuildAffinityTagsResponse {
+        tags,
+        equipped_affinity_sockets,
+        has_equipment_affinity_jewel,
+    }
+}
+
 /// Resolves all `"Grants <Affinity>"` lines across `build.jewels` using the
 /// build's equipped items and `data.affinity_mod_index`.
+#[allow(dead_code)]
 pub(crate) fn resolve_build_affinities(build: &Build, data: &BuildData) -> AffinityResolution {
+    resolve_build_affinities_with_override(build, data, &AffinityStacksOverride::Equipped)
+}
+
+/// Resolves all `"Grants <Affinity>"` lines across `build.jewels`, honoring an
+/// optional [`AffinityStacksOverride`] for potential / full-stack probing.
+pub(crate) fn resolve_build_affinities_with_override(
+    build: &Build,
+    data: &BuildData,
+    stacks_override: &AffinityStacksOverride,
+) -> AffinityResolution {
     if data.affinities.is_empty() || build.jewels.is_empty() {
         return AffinityResolution::default();
     }
@@ -1002,66 +1178,57 @@ pub(crate) fn resolve_build_affinities(build: &Build, data: &BuildData) -> Affin
         return AffinityResolution::default();
     }
 
-    let index = data.affinity_mod_index.get();
-    let mut certain_counts = vec![0usize; index.tag_names.len()];
-    let mut possible_counts = vec![0usize; index.tag_names.len()];
-    let mut ambiguous_slots_by_tag: Vec<Vec<String>> = vec![Vec::new(); index.tag_names.len()];
-
-    for (slot, item) in build.equipped_items() {
-        if !is_affinity_equipment_slot(slot) {
-            continue;
-        }
-        let effective =
-            super::item::mirror::kalandra_reflected_ring(build, slot, item).unwrap_or(item);
-        let base = data.base_item_with_defence_hint(effective);
-        let has_defence_hint = effective.rolled_defence.armour.is_some()
-            || effective.rolled_defence.evasion.is_some()
-            || effective.rolled_defence.energy_shield.is_some();
-        let extra_implicits: Vec<&str> = if !has_defence_hint {
-            base.and_then(|b| data.alternative_armour_bases.get(&b.name))
-                .into_iter()
-                .flatten()
-                .flat_map(|alt| alt.implicits.iter().map(String::as_str))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let (certain_mask, possible_mask) =
-            index.evaluate_item_tags_with_extra_implicits(effective, base, &extra_implicits);
-        for bit in 0..index.tag_names.len() {
-            let flag = 1u64 << bit;
-            let has_certain = (certain_mask & flag) != 0;
-            let has_possible = (possible_mask & flag) != 0;
-            if has_certain {
-                certain_counts[bit] += 1;
-            }
-            if has_possible {
-                possible_counts[bit] += 1;
-                if !has_certain {
-                    ambiguous_slots_by_tag[bit].push(slot.id().to_string());
-                }
-            }
-        }
-    }
+    // Avoid initializing the 14 MB stat-descriptions index when every active grant's
+    // stack count is determined directly by the override.
+    let needs_equipment_scan = match stacks_override {
+        AffinityStacksOverride::Equipped => true,
+        AffinityStacksOverride::Max | AffinityStacksOverride::Fixed(_) => false,
+        AffinityStacksOverride::ByTag(map) => raw_grants
+            .iter()
+            .any(|(_, _, entry)| !map.contains_key(&entry.tag)),
+    };
+    let scanned = needs_equipment_scan.then(|| scan_build_affinity_tags(build, data));
 
     let mut tag_counts = BTreeMap::new();
-    for (bit, tag) in index.tag_names.iter().enumerate() {
-        tag_counts.insert(tag.clone(), (certain_counts[bit], possible_counts[bit]));
+    if let Some(ref scanned) = scanned {
+        for (bit, tag) in scanned.index.tag_names.iter().enumerate() {
+            tag_counts.insert(
+                tag.clone(),
+                (scanned.certain_counts[bit], scanned.possible_counts[bit]),
+            );
+        }
     }
 
     let mut grants = Vec::with_capacity(raw_grants.len());
     for (jewel_index, raw_line, entry) in raw_grants {
-        let (certain_count, possible_count, ambiguous_slots) =
-            if let Some(&bit) = index.tag_index.get(&entry.tag) {
-                (
-                    certain_counts[bit],
-                    possible_counts[bit],
-                    ambiguous_slots_by_tag[bit].clone(),
-                )
-            } else {
-                (0, 0, Vec::new())
-            };
         let total_bonuses = entry.bonuses.len();
+        let (certain_count, possible_count, ambiguous_slots) = match stacks_override {
+            AffinityStacksOverride::Max => (total_bonuses, total_bonuses, Vec::new()),
+            AffinityStacksOverride::Fixed(n) => (*n, *n, Vec::new()),
+            AffinityStacksOverride::ByTag(map) if map.contains_key(&entry.tag) => {
+                let n = map[&entry.tag];
+                (n, n, Vec::new())
+            }
+            _ => scanned
+                .as_ref()
+                .and_then(|s| {
+                    s.index
+                        .tag_index
+                        .get(&entry.tag)
+                        .copied()
+                        .map(|bit| (s, bit))
+                })
+                .map_or((0, 0, Vec::new()), |(s, bit)| {
+                    (
+                        s.certain_counts[bit],
+                        s.possible_counts[bit],
+                        s.ambiguous_slots_by_tag[bit].clone(),
+                    )
+                }),
+        };
+        tag_counts
+            .entry(entry.tag.clone())
+            .or_insert((certain_count, possible_count));
         let active_count = certain_count.min(total_bonuses);
         let max_possible = possible_count.min(total_bonuses);
         let active_bonuses: Vec<ResolvedAffinityBonus> = entry

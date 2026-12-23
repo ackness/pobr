@@ -1195,3 +1195,159 @@ fn check_tree_connectivity_checks_third_weapon_set_independently() {
             .disconnected
     );
 }
+
+#[test]
+fn locale_session_normalizes_and_imports_localized_affinity_lines() {
+    let cn_dt = valid_display_texts(
+        "test",
+        "zh-CN",
+        json!({
+            "Pale Sovereign's Demand": "苍白王谕",
+            "Grants Greater Molten Affinity": "获得 高阶熔火亲和",
+            "Grants Greater Aegis Affinity": "获得 高阶护盾亲和",
+            "Conduit": "能量连接"
+        }),
+        json!({
+            "BaseItemTypes.Name": {
+                "Metadata/Items/Jewels/JewelPrismatic": ["Diamond", "宝钻"]
+            }
+        }),
+    );
+    let tw_dt = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({
+            "Grants Greater Aegis Affinity": "獲得高階守護親和"
+        }),
+        json!({}),
+    );
+    let game = memory_game(
+        "test",
+        &["zh-CN", "zh-TW"],
+        &[
+            (
+                "base/base_items.json",
+                json!([{
+                    "id": "Metadata/Items/Jewels/JewelPrismatic",
+                    "name": "Diamond",
+                    "item_class": "Jewel",
+                    "drop_level": 1,
+                    "width": 1,
+                    "height": 1,
+                    "tags": [],
+                    "implicits": [],
+                    "mod_domain": 21
+                }]),
+            ),
+            ("i18n/zh-CN/_meta.json", json!({ "fallback": [] })),
+            (
+                "i18n/zh-CN/base_items.json",
+                json!({ "Metadata/Items/Jewels/JewelPrismatic": "宝钻" }),
+            ),
+            (
+                "i18n/zh-CN/stat_lines.json",
+                json!([{ "src": "火焰伤害提高 {0}%", "en": "{0}% increased Fire Damage" }]),
+            ),
+            ("i18n/zh-CN/display_texts.json", cn_dt),
+            ("i18n/zh-TW/_meta.json", json!({ "fallback": [] })),
+            ("i18n/zh-TW/display_texts.json", tw_dt),
+        ],
+    );
+
+    let mut build = BuildData::empty();
+    build.base_item_names.insert(
+        "Metadata/Items/Jewels/JewelPrismatic".into(),
+        "Diamond".into(),
+    );
+    build.base_items.insert(
+        "Metadata/Items/Jewels/JewelPrismatic".into(),
+        serde_json::from_value(json!({
+            "id": "Metadata/Items/Jewels/JewelPrismatic",
+            "name": "Diamond",
+            "item_class": "Jewel",
+            "drop_level": 1,
+            "width": 1,
+            "height": 1,
+            "tags": [],
+            "implicits": [],
+            "mod_domain": 21
+        }))
+        .unwrap(),
+    );
+    for (id, key, tag) in [
+        ("Greater Molten Affinity", 1u32, "fire"),
+        ("Greater Aegis Affinity", 11u32, "defences"),
+    ] {
+        build.affinities.insert(
+            id.into(),
+            pobr_data::catalog::AffinityEntryDef {
+                id: id.into(),
+                tier: "Greater".into(),
+                key,
+                tag: tag.into(),
+                bonuses: vec![],
+            },
+        );
+    }
+
+    let mut session = LocaleSession::new(game.clone(), Rc::new(build));
+
+    // Clipboard paste with official CN space, collapsed CN, TW wording, and non-affinity guard.
+    let clipboard = "物品类别: 珠宝\n稀有度：传奇\n苍白王谕\n宝钻\n--------\n获得 高阶熔火亲和\n获得高阶护盾亲和\n獲得高階守護親和\n能量连接";
+    let normalized = session.normalize_input(clipboard);
+    assert_eq!(
+        normalized.text,
+        "Rarity: UNIQUE\n苍白王谕\nDiamond\n--------\nGrants Greater Molten Affinity\nGrants Greater Aegis Affinity\nGrants Greater Aegis Affinity\n能量连接"
+    );
+
+    // Direct WeGame / CN Trade2 single-line translation resolves Affinities without touching non-affinities.
+    assert_eq!(
+        session
+            .translate_line("zh-CN", "获得 高阶熔火亲和")
+            .as_deref(),
+        Some("Grants Greater Molten Affinity")
+    );
+    assert_eq!(
+        session
+            .translate_line("zh-CN", "获得高阶熔火亲和")
+            .as_deref(),
+        Some("Grants Greater Molten Affinity")
+    );
+    assert_eq!(
+        session.translate_line("zh-CN", "能量连接"),
+        None,
+        "non-affinity display_texts entries must not reverse-import"
+    );
+
+    // Trade2 JSON import converts CN explicitMods through `session.translate_line`.
+    let session = std::cell::RefCell::new(session);
+    let trade_item = json!({
+        "frameType": 3,
+        "name": "苍白王谕",
+        "baseType": "宝钻",
+        "typeLine": "宝钻",
+        "explicitMods": ["获得 高阶熔火亲和", "火焰伤害提高 10%"]
+    });
+    let imported = crate::wegame::import_trade_items(
+        &[trade_item],
+        || Some(game.clone()),
+        |line| session.borrow_mut().translate_line("zh-CN", line),
+    )
+    .unwrap();
+    let crate::wegame::TradeItemImportResult::Ok { text, .. } = &imported[0] else {
+        panic!("expected Ok import result: {:?}", imported[0]);
+    };
+    assert!(
+        text.contains("Rarity: UNIQUE"),
+        "expected UNIQUE rarity:\n{text}"
+    );
+    assert!(text.contains("Diamond"), "expected base Diamond:\n{text}");
+    assert!(
+        text.contains("Grants Greater Molten Affinity"),
+        "expected canonical Affinity line:\n{text}"
+    );
+    assert!(
+        text.contains("10% increased Fire Damage"),
+        "expected translated stat line:\n{text}"
+    );
+}

@@ -4205,7 +4205,13 @@
     "minion": "召唤生物",
     "physical": "物理",
     "resistance": "抗性",
-    "speed": "速度"
+    "speed": "速度",
+    "armour": "护甲",
+    "evasion": "闪避",
+    "energy_shield": "能量护盾",
+    "aura": "光环",
+    "ailment": "异常状态",
+    "curse": "诅咒"
   },
   "rejectionReason": {
     "unextractable": "无法从技能数据读取",

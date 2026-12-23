@@ -111,6 +111,7 @@ fn declarations() -> BTreeMap<&'static str, String> {
         analysis::OptimizeVariantsResponse,
         analysis::AttributionRequest,
         analysis::AttributionResponse,
+        analysis::BuildAffinityTagsResponse,
         usage::LineUsageResponse
     );
     module!(
@@ -120,6 +121,7 @@ fn declarations() -> BTreeMap<&'static str, String> {
         catalog::GemCatalogEntry,
         catalog::DetailedLine,
         catalog::MinionCatalog,
+        pobr_data::catalog::jewel_tables::AffinityTablesDef,
         CraftCatalog,
         ItemAugmentInfo,
         RuneCatalogEntry,

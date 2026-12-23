@@ -19,22 +19,22 @@ pub mod session;
 pub mod state;
 
 pub use build_api::{
-    attribution_json, available_locales_json, breakdown_descriptors_json, calculate_build_json,
-    classify_item_lines_json, data_info_json, decode_build_file_json, decode_build_json,
-    decode_build_loadout_json, display_catalog_json, encode_build_file_json, encode_build_json,
-    game_name, gem_catalog_json, import_party_member_json, import_trade_items_json,
-    item_augment_info_json, item_crafting_catalog_json, line_usage_json, manage_loadout_json,
-    minion_catalog_json, node_power_json, normalize_item_draft_json, optimize_variants_json,
-    parse_localized_lines_json, plan_json, reforge_runes_json, rune_catalog_json,
-    skill_metrics_json, translate_lines_detailed_json, translate_lines_json, unique_catalog_json,
-    unique_item_draft_json,
-};
-pub use build_api::{
-    check_tree_connectivity_json, class_names_json, config_options_json, enemy_presets_json,
-    gem_descriptions_json, jewel_bases_json, localize_lines_detailed_json,
+    affinity_catalog_json, check_tree_connectivity_json, class_names_json, config_options_json,
+    enemy_presets_json, gem_descriptions_json, jewel_bases_json, localize_lines_detailed_json,
     localize_names_detailed_json, localized_gem_catalog_json, localized_item_crafting_catalog_json,
     passive_tree_json, passive_tree_meta_json, preview_tree_edit_json,
     reconcile_jewel_allocation_json, support_groups_compatible_json, trade_catalog_json,
+};
+pub use build_api::{
+    attribution_json, available_locales_json, breakdown_descriptors_json, build_affinity_tags_json,
+    calculate_build_json, classify_item_lines_json, data_info_json, decode_build_file_json,
+    decode_build_json, decode_build_loadout_json, display_catalog_json, encode_build_file_json,
+    encode_build_json, game_name, gem_catalog_json, import_party_member_json,
+    import_trade_items_json, item_augment_info_json, item_crafting_catalog_json, line_usage_json,
+    manage_loadout_json, minion_catalog_json, node_power_json, normalize_item_draft_json,
+    optimize_variants_json, parse_localized_lines_json, plan_json, reforge_runes_json,
+    rune_catalog_json, skill_metrics_json, translate_lines_detailed_json, translate_lines_json,
+    unique_catalog_json, unique_item_draft_json,
 };
 pub use session::calculate_json;
 pub use state::{
@@ -48,7 +48,7 @@ pub use state::{
 /// compares them at boot (see [`wasm::schema_version`]); a mismatch prompts
 /// a hard refresh — closing the door on "stale frontend cache + new wasm
 /// assets" silently breaking.
-pub const SCHEMA_VERSION: u32 = 29;
+pub const SCHEMA_VERSION: u32 = 30;
 
 /// wasm-bindgen bindings: compiled only under the `wasm` feature, exposing
 /// functions with the same names as the host API to JS.
@@ -322,6 +322,19 @@ pub mod wasm {
     #[wasm_bindgen(js_name = optimizeVariantsJson)]
     pub fn optimize_variants_json(request_json: &str) -> Result<String, JsError> {
         crate::build_api::optimize_variants_json(request_json).map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `buildAffinityTagsJson(requestJson) -> string`
+    /// (per-tag equipped gear counts for `Pale Sovereign's Demand` Affinity search).
+    #[wasm_bindgen(js_name = buildAffinityTagsJson)]
+    pub fn build_affinity_tags_json(request_json: &str) -> Result<String, JsError> {
+        crate::build_api::build_affinity_tags_json(request_json).map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `affinityCatalogJson() -> string` (`base/jewel_tables.json` affinities).
+    #[wasm_bindgen(js_name = affinityCatalogJson)]
+    pub fn affinity_catalog_json() -> Result<String, JsError> {
+        crate::build_api::affinity_catalog_json().map_err(|err| JsError::new(&err))
     }
 
     /// JS entry point: `tradeCatalogJson() -> string` (`overlay/trade_catalog.json`).

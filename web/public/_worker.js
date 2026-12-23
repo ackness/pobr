@@ -160,7 +160,7 @@ export async function fetchTradeMarket(input, fetcher = fetch) {
   const trimmedLeague = typeof league === 'string' ? league.trim() : '';
   if (!Object.hasOwn(TRADE_HOSTS, realm) || !trimmedLeague || trimmedLeague === '.' || trimmedLeague === '..' ||
       league.length > 128 || !TRADE_CATEGORIES.has(category) || !Array.isArray(weighted) || weighted.length > 32 ||
-      weighted.some(stat => !stat || !/^explicit\.stat_\d+$/.test(stat.id) || !Number.isFinite(stat.weight)) ||
+      weighted.some(stat => !stat || !/^(?:explicit|enchant|implicit|fractured|desecrated|rune)\.stat_\d+(?:\|\d+)?$/.test(stat.id) || !Number.isFinite(stat.weight)) ||
       (price && (!Number.isFinite(price.max) || price.max <= 0 ||
         (price.currency && !['divine', 'exalted', 'chaos'].includes(price.currency)))) ||
       (maxLevel !== undefined && (!Number.isInteger(maxLevel) || maxLevel < 1 || maxLevel > 100)) ||

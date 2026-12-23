@@ -91,6 +91,8 @@ interface WasmModule {
   nodePowerJson(requestJson: string): string;
   previewTreeEditJson(requestJson: string): string;
   optimizeVariantsJson(requestJson: string): string;
+  buildAffinityTagsJson(requestJson: string): string;
+  affinityCatalogJson(): string;
   supportGroupsCompatibleJson(requestJson: string): string;
   tradeCatalogJson(): string;
   jewelBasesJson(): string;
@@ -257,6 +259,14 @@ export async function createWasmBackend(): Promise<PobrBackend> {
     async loadJewelBases() {
       await backend.init();
       return JSON.parse(wasm.jewelBasesJson()) as JewelBase[];
+    },
+    async loadAffinityCatalog() {
+      await backend.init();
+      return JSON.parse(wasm.affinityCatalogJson()) as import('./types').AffinityTablesDef;
+    },
+    async buildAffinityTags(request) {
+      await backend.init();
+      return JSON.parse(wasm.buildAffinityTagsJson(JSON.stringify(request))) as import('./types').BuildAffinityTagsResponse;
     },
     async loadPassiveTree() {
       await backend.init();

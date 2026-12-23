@@ -19,6 +19,9 @@ use super::request::{
 };
 use super::{ApiError, slot_from_id};
 use crate::build::GemSkillRef;
+pub use crate::calc_orchestrator::affinity::{
+    AffinityStacksOverride, AffinityTagSummary, BuildAffinityTagsResponse,
+};
 use crate::{Build, BuildData, DataOrchestratorOptions, decode_pob_code};
 
 // node_power_json (the tree node power heatmap: a port of PoB2 CalcsTab:PowerBuilder)
@@ -382,6 +385,10 @@ pub struct VariantInput {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<String>>", optional))]
     pub extra_modifiers: Vec<String>,
+    /// Optional stack-count override for `Pale Sovereign's Demand` Affinity jewels
+    /// (e.g. `"max"` to preview full-stack potential regardless of current gear tags).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affinity_stacks: Option<AffinityStacksOverride>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -478,7 +485,6 @@ pub fn apply_variant(
                     node.kind == pobr_data::catalog::PassiveNodeKind::JewelSocket
                 })
         });
-    let tree_changed = !variant.allocate_nodes.is_empty() || !variant.deallocate_nodes.is_empty();
     let actually_added: Vec<u32> = final_nodes
         .iter()
         .copied()
@@ -611,10 +617,9 @@ pub fn apply_variant(
             build.items.insert(slot, parsed);
         }
     }
-    // Socket jewels are gated by the final allocation, not the baseline tree.
-    // Reapply the complete list when points change so an existing jewel is
-    // activated or deactivated along with its socket.
-    let jewels = variant.jewels.as_deref().or(if tree_changed {
+    // Socket jewels are gated by the final socket allocation, not non-socket passives.
+    // Reapply the complete list only when a jewel socket's allocation changed.
+    let jewels = variant.jewels.as_deref().or(if socket_changed {
         baseline_request.jewels.as_deref()
     } else {
         None
@@ -629,6 +634,9 @@ pub fn apply_variant(
         if let Some(issue) = issues.first() {
             return Err(format!("{}: {}", issue.slot, issue.message));
         }
+    }
+    if let Some(stacks) = &variant.affinity_stacks {
+        opts.affinity_stacks = stacks.clone();
     }
     opts.extra_modifier_texts
         .extend(variant.extra_modifiers.iter().map(|line| localize(line)));
@@ -747,6 +755,28 @@ where
         serde_json::to_string(&OptimizeVariantsResponse { baseline, variants })
             .map_err(|e| format!("serialize: {e}"))?,
     )
+}
+
+/// Evaluates how many equipped items currently carry each Affinity modifier tag
+/// (and which sockets already hold an Affinity jewel) on the prepared build view.
+pub fn build_affinity_tags_json<D>(
+    request_json: &str,
+    get_data: impl FnOnce() -> Result<D, ApiError>,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<String, ApiError>
+where
+    D: std::ops::Deref<Target = BuildData>,
+{
+    let req: CalculateBuildRequest = serde_json::from_slice(request_json.as_bytes())
+        .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
+    let data = get_data()?;
+    let mut build = parse_build_from_request_with_data(&req, &data)?;
+    let _ = apply_request_overrides_with(&mut build, &req, &data, localize)?;
+    let opts = orchestrator_options_with(&req, localize)?;
+    let prepared = crate::calc_orchestrator::prepared_build_view(&build, &data, &opts);
+    let summary =
+        crate::calc_orchestrator::affinity::evaluate_build_affinity_tags(&prepared, &data);
+    serde_json::to_string(&summary).map_err(|e| ApiError::from(format!("serialize: {e}")))
 }
 
 // 0.4 attribution_json (source contribution, on a recompute-delta basis)

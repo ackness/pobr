@@ -4205,7 +4205,13 @@
     "minion": "Minion",
     "physical": "Physical",
     "resistance": "Resistance",
-    "speed": "Speed"
+    "speed": "Speed",
+    "armour": "Armour",
+    "evasion": "Evasion",
+    "energy_shield": "Energy Shield",
+    "aura": "Aura",
+    "ailment": "Ailment",
+    "curse": "Curse"
   },
   "rejectionReason": {
     "unextractable": "Could not be read from the skill data",

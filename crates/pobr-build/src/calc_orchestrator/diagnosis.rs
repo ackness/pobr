@@ -1886,7 +1886,11 @@ pub fn diagnose(
     }
     let reads = session.modifier_reads();
     let variables = session.read_variables();
-    let memo = super::SelectionMemo::with_affinities(data, options.affinities);
+    let memo = super::SelectionMemo::with_affinity_options(
+        data,
+        options.affinities,
+        &options.affinity_stacks,
+    );
     let scope = memo.scoped_to(&view);
     let main_event = super::events::main_event_in_scope(scope, &session);
     scope.resolve_grip(&options)?;

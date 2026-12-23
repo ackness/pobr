@@ -21,7 +21,7 @@ use pobr_data::catalog::buffs::BuffDef;
 use pobr_data::catalog::curse_priority::CursePriorityDef;
 use pobr_data::catalog::item_granted_skills::ItemGrantedSkillVariant;
 use pobr_data::catalog::jewel_radii::JewelRadiiDef;
-use pobr_data::catalog::jewel_tables::AffinityEntryDef;
+use pobr_data::catalog::jewel_tables::{AffinityEntryDef, AffinityTierDef, AffinityTypeDef};
 use pobr_data::catalog::local_mods::LocalModsDef;
 use pobr_data::catalog::tree::PassiveClass;
 use pobr_data::catalog::{
@@ -147,6 +147,10 @@ pub struct BuildData {
     /// Resolved Affinity jewel definitions (`base/jewel_tables.json` -> `affinities`),
     /// keyed by canonical Affinity ID (e.g. `"Lesser Impact Affinity"`).
     pub affinities: BTreeMap<String, AffinityEntryDef>,
+    /// Affinity tier metadata (`Lesser`, `Medium`, `Greater`) retained for catalog queries.
+    pub affinity_tiers: Vec<AffinityTierDef>,
+    /// Affinity modifier tag metadata (19 tags) retained for catalog and tag-count queries.
+    pub affinity_types: Vec<AffinityTypeDef>,
     /// Reverse-lookup index from equipped item modifier text and base implicits
     /// to game `Mods.ImplicitTags` filtered to Affinity tag names (built lazily
     /// on the first build that equips an Affinity jewel).
@@ -739,23 +743,26 @@ impl BuildData {
         };
         let intrinsic_weapon_damage =
             equipment::intrinsic_weapon_damage_from_mods(&mods, &all_bases);
-        let (affinities, affinity_mod_index) = match data.jewel_tables()? {
-            Some(tables) if tables.affinities.is_some() => {
-                let affinity_tables = tables.affinities.expect("checked Some");
-                let index =
-                    crate::calc_orchestrator::affinity::LazyAffinityModIndex::from_game_data(
-                        data.clone(),
-                        &affinity_tables,
-                    );
-                let map = affinity_tables
-                    .entries
-                    .into_iter()
-                    .map(|entry| (entry.id.clone(), entry))
-                    .collect();
-                (map, Arc::new(index))
-            }
-            _ => (BTreeMap::new(), Arc::default()),
-        };
+        let (affinities, affinity_tiers, affinity_types, affinity_mod_index) =
+            match data.jewel_tables()? {
+                Some(tables) if tables.affinities.is_some() => {
+                    let affinity_tables = tables.affinities.expect("checked Some");
+                    let index =
+                        crate::calc_orchestrator::affinity::LazyAffinityModIndex::from_game_data(
+                            data.clone(),
+                            &affinity_tables,
+                        );
+                    let tiers = affinity_tables.tiers;
+                    let types = affinity_tables.types;
+                    let map = affinity_tables
+                        .entries
+                        .into_iter()
+                        .map(|entry| (entry.id.clone(), entry))
+                        .collect();
+                    (map, tiers, types, Arc::new(index))
+                }
+                _ => (BTreeMap::new(), Vec::new(), Vec::new(), Arc::default()),
+            };
         data.release_domain("jewel_tables.json");
         drop(mods);
         let base_item_names = all_bases
@@ -961,6 +968,8 @@ impl BuildData {
             jewel_radii,
             passive_jewels: data.passive_jewels()?.unwrap_or_default(),
             affinities,
+            affinity_tiers,
+            affinity_types,
             affinity_mod_index,
             local_mods,
             reservation_free_grant_bases,
@@ -1008,6 +1017,8 @@ impl BuildData {
             jewel_radii: JewelRadiiDef::default(),
             passive_jewels: Default::default(),
             affinities: BTreeMap::new(),
+            affinity_tiers: Vec::new(),
+            affinity_types: Vec::new(),
             affinity_mod_index: Arc::default(),
             local_mods: LocalModsDef::default(),
             reservation_free_grant_bases: HashSet::new(),

@@ -37,6 +37,12 @@ pub fn jewel_bases_json() -> Result<String, String> {
         .map_err(ApiError::into_json)
 }
 
+pub fn affinity_catalog_json() -> Result<String, String> {
+    build_data()
+        .and_then(|data| api_web::affinity_catalog_json(&data))
+        .map_err(ApiError::into_json)
+}
+
 pub fn passive_tree_json(tree_version: &str) -> Result<String, String> {
     (|| api_web::passive_tree_json(&*game_data()?, &*build_data()?, tree_version))()
         .map_err(ApiError::into_json)

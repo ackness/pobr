@@ -19,6 +19,7 @@ use pobr_rules::skill_env::{EnabledGroup, GemInput, GemPropertyBonus, SocketGrou
 pub(super) struct SelectionMemo<'data> {
     data: &'data BuildData,
     affinities_enabled: bool,
+    affinity_stacks: super::affinity::AffinityStacksOverride,
     gem_bonuses: OnceCell<Vec<GemPropertyBonus>>,
     jewel_state: OnceCell<PassiveJewelState>,
     radius_grants: OnceCell<Vec<Modifier>>,
@@ -41,9 +42,22 @@ impl<'data> SelectionMemo<'data> {
     }
 
     pub fn with_affinities(data: &'data BuildData, affinities_enabled: bool) -> Self {
+        Self::with_affinity_options(
+            data,
+            affinities_enabled,
+            &super::affinity::AffinityStacksOverride::Equipped,
+        )
+    }
+
+    pub fn with_affinity_options(
+        data: &'data BuildData,
+        affinities_enabled: bool,
+        affinity_stacks: &super::affinity::AffinityStacksOverride,
+    ) -> Self {
         Self {
             data,
             affinities_enabled,
+            affinity_stacks: affinity_stacks.clone(),
             gem_bonuses: OnceCell::new(),
             jewel_state: OnceCell::new(),
             radius_grants: OnceCell::new(),
@@ -160,7 +174,11 @@ impl<'a> SelectionScope<'a> {
             &self.memo.affinities,
             || {
                 if self.memo.affinities_enabled {
-                    super::affinity::resolve_build_affinities(self.build, self.data)
+                    super::affinity::resolve_build_affinities_with_override(
+                        self.build,
+                        self.data,
+                        &self.memo.affinity_stacks,
+                    )
                 } else {
                     Default::default()
                 }

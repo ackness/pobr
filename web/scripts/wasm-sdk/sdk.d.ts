@@ -453,6 +453,8 @@ export declare class PobrEngine {
   minionCatalog(): Api.MinionCatalog;
   tradeCatalog(): Record<string, unknown>;
   jewelBases(): JewelBase[];
+  affinityCatalog(): Api.AffinityTablesDef;
+  buildAffinityTags(request: Api.CalculateBuildRequest): Api.BuildAffinityTagsResponse;
   passiveTree(treeVersion?: string): Api.PassiveNode[];
   passiveTreeMeta(): Api.PassiveTreeMeta;
   configOptions(): Api.ConfigOption[];

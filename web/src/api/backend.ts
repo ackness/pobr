@@ -128,6 +128,10 @@ export interface PobrBackend {
   itemCraftingCatalog(): Promise<CraftingMetadata>;
   normalizeItemDraft(text: string): Promise<string>;
   loadJewelBases(): Promise<JewelBase[]>;
+  /** `Pale Sovereign's Demand` Affinity catalog (tiers, tags, entries + per-tier bonuses). */
+  loadAffinityCatalog(): Promise<import('./types').AffinityTablesDef>;
+  /** Per-tag equipped gear counts and socketed Affinity jewel sockets for a build. */
+  buildAffinityTags(request: CalculateBuildRequest): Promise<import('./types').BuildAffinityTagsResponse>;
   /** Passive node artwork sidecar (returns null when absent; UI falls back to plain SVG circles). */
   /** Class/ascendancy metadata (for new build selector). */
   loadTreeMeta(): Promise<PassiveTreeMeta>;
