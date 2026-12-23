@@ -319,7 +319,7 @@ test('keyboard selection and drafts retain real planner receipts until explicit 
   await joint.getByRole('textbox', { name: 'Candidate jewel text', exact: true })
     .fill('Rarity: MAGIC\nRuby\nImplicits: 0\n+1000 to maximum Life');
   await joint.getByRole('combobox', { name: 'Candidate socket', exact: true }).click();
-  await page.locator(`[role="option"][data-value="${socket.skill}"]`).click();
+  await page.getByRole('option').and(page.locator(`[data-value="${socket.skill}"]`)).click();
   await joint.getByRole('button', { name: 'Add jewel placement', exact: true }).click();
   await joint.getByRole('button', { name: 'Find jewel and passive plans', exact: true }).click();
   const jointResults = joint.locator('.jewel-plan-results');
@@ -663,7 +663,7 @@ test('joint planning finds a reachable jewel and charges for the bridge to an im
   await joint.getByRole('textbox', { name: 'Candidate jewel text', exact: true })
     .fill('Rarity: MAGIC\nRuby\nImplicits: 0\n+1000 to maximum Life');
   await joint.getByRole('combobox', { name: 'Candidate socket', exact: true }).click();
-  await page.locator('[role="option"][data-value="32671"]').click();
+  await page.getByRole('option').and(page.locator('[data-value="32671"]')).click();
   await joint.getByRole('button', { name: 'Add jewel placement', exact: true }).click();
   await joint.getByRole('button', { name: 'Find jewel and passive plans', exact: true }).click();
   const route = joint.locator('.jewel-plan-results .tree-planner-results > li').first();

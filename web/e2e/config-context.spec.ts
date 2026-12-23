@@ -264,6 +264,7 @@ Implicits: 0
   });
 
   const key = 'usePowerCharges';
+  const secondaryKey = 'minionsUsePowerCharges';
   await page.goto('/build');
   await expect(page.getByLabel('Level', { exact: true })).toBeEnabled({ timeout: 90_000 });
   await booted(page);
@@ -276,17 +277,29 @@ Implicits: 0
   await expect.poll(async () => (await savedState(page)).params.config_inputs[key]).toBe(true);
   await idle(page);
   expect(numeric(await hitDps(page).innerText())).toBeGreaterThan(numeric(baseline));
+  // Add a second input so resetting `usePowerCharges` lands on an uncached request and exercises the `null` reset patch.
+  await control(page, secondaryKey).setChecked(true);
+  await expect.poll(async () => (await savedState(page)).params.config_inputs[secondaryKey]).toBe(true);
+  await idle(page);
   await row(page, key).locator('.config-reset').click();
   await expect(row(page, key).locator('.config-reset')).toHaveCount(0);
   await idle(page);
   await expect(hitDps(page)).toHaveText(baseline);
+  // Resetting the remaining input returns to the cached baseline without posting another worker edit.
+  const callsBeforeCacheHit = await page.evaluate(() => (window as unknown as { editorCalls: { method: string; args: unknown[] }[] }).editorCalls.length);
+  await row(page, secondaryKey).locator('.config-reset').click();
+  await expect(row(page, secondaryKey).locator('.config-reset')).toHaveCount(0);
+  await idle(page);
+  await expect(hitDps(page)).toHaveText(baseline);
 
   const calls = await page.evaluate(() => (window as unknown as { editorCalls: { method: string; args: unknown[] }[] }).editorCalls);
-  const last = calls.slice(-3);
-  expect(last.map(call => call.method)).toEqual(['startBuildSession', 'patchBuildSession', 'patchBuildSession']);
+  expect(calls.length).toBe(callsBeforeCacheHit);
+  const last = calls.slice(-4);
+  expect(last.map(call => call.method)).toEqual(['startBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession']);
   expect(last.slice(1).map(call => call.args)).toEqual([
     [expect.any(Number), { op: 'config_input', key, value: true }],
+    [expect.any(Number), { op: 'config_input', key: secondaryKey, value: true }],
     [expect.any(Number), { op: 'config_input', key, value: null }],
   ]);
-  expect(last[1].args[0]).not.toBe(last[2].args[0]);
+  expect(new Set(last.slice(1).map(call => call.args[0])).size).toBe(3);
 });

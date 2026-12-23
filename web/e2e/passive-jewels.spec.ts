@@ -28,7 +28,7 @@ const editor = (page: Page) => page.locator('.jewel-editor');
 const draftText = (page: Page, name = 'Jewel socket') => editor(page).getByRole('textbox', { name, exact: true });
 async function chooseSocket(page: Page, id: number) {
   await page.getByRole('combobox', { name: 'Choose an allocated jewel socket' }).click();
-  await page.locator(`[role="option"][data-value="${id}"]`).click();
+  await page.getByRole('option').and(page.locator(`[data-value="${id}"]`)).click();
 }
 
 async function chooseUnique(page: Page, name: string) {
@@ -209,7 +209,7 @@ test('replaces a jewel by its Chinese name from the narrow tree toolbar and conf
   const originalPoints = await counter.innerText();
   await expect(picker).toBeInViewport({ ratio: 1 });
   await picker.click();
-  await page.locator(`[role="option"][data-value="${socket.skill}"]`).click();
+  await page.getByRole('option').and(page.locator(`[data-value="${socket.skill}"]`)).click();
   const apply = editor(page).getByRole('button', { name: '应用修改' });
   await expect(apply).toBeDisabled();
   const lifeLine = editor(page).locator('input').filter({ visible: true });
@@ -325,7 +325,7 @@ test('joint planning pays for an empty socket and applies the exact jewel and pa
   const candidate = `${ringText}\n+100 to maximum Life`;
   await planner.getByRole('textbox', { name: 'Candidate jewel text' }).fill(candidate);
   await planner.getByRole('combobox', { name: 'Candidate socket', exact: true }).click();
-  await page.locator(`[role="option"][data-value="${socket.skill}"]`).click();
+  await page.getByRole('option').and(page.locator(`[data-value="${socket.skill}"]`)).click();
   await planner.getByRole('button', { name: 'Add jewel placement', exact: true }).click();
   const original = await saved(page);
   await planner.getByRole('button', { name: 'Find jewel and passive plans', exact: true }).click();

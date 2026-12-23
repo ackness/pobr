@@ -312,7 +312,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
 async function addPlacement(page: Page, text: string, lang: Lang = 'en-US') {
   await joint(page, lang).getByRole('textbox', { name: jointLabels[lang].text, exact: true }).fill(text);
   await joint(page, lang).getByRole('combobox', { name: jointLabels[lang].socket, exact: true }).click();
-  await page.locator(`[role="option"][data-value="${socket.skill}"]`).click();
+  await page.getByRole('option').and(page.locator(`[data-value="${socket.skill}"]`)).click();
   await joint(page, lang).getByRole('button', { name: jointLabels[lang].add, exact: true }).click();
 }
 

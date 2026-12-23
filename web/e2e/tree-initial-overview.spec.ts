@@ -142,7 +142,7 @@ test('a loaded tree opens at the overview and explicit focus, reset and locating
   await page.getByRole('button', { name: 'Plan passive upgrades', exact: true }).click();
   const planner = page.locator('.jewel-passive-planner');
   await planner.getByRole('combobox', { name: 'Candidate socket', exact: true }).click();
-  await page.locator(`[role="option"][data-value="${socket.skill}"]`).click();
+  await page.getByRole('option').and(page.locator(`[data-value="${socket.skill}"]`)).click();
   await planner.getByRole('button', { name: 'Locate on passive tree', exact: true }).click();
   await expect(page.locator('.tree-node-details')).toHaveAttribute('data-skill-id', String(socket.skill));
   const located = (await svg(page).getAttribute('viewBox'))!.split(' ').map(Number);
