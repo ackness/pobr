@@ -47,10 +47,13 @@ pub(super) fn configured_hit(
     } else {
         stored_before_hit.min(life_lost_to_damage)
     };
+    let loss_factor = (1.0
+        + db.sum_by_name(ModType::Inc, cfg, &["CorruptedBloodAdditionalLifeLoss"]) / 100.0)
+        .max(0.0);
     Some(CorruptedBloodHit {
         stored_before_hit,
         life_lost_to_damage,
-        extra_life_lost: consumed.min(after.pools.life),
+        extra_life_lost: (consumed * loss_factor).min(after.pools.life),
         stored_after_hit: (stored_before_hit - consumed + applied).min(cap),
     })
 }

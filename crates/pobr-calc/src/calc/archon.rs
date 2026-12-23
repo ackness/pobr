@@ -54,6 +54,11 @@ pub fn expand(db: &ModDb, cfg: &CalcConfig, combat: bool) -> Vec<Modifier> {
     for (input, outputs, mod_type) in [
         ("ArchonMovementSpeed", &["MovementSpeed"][..], ModType::Inc),
         (
+            "ArchonCriticalDamageBonus",
+            &["CriticalStrikeMultiplier"][..],
+            ModType::Inc,
+        ),
+        (
             "ArchonElementalResistance",
             &["FireResist", "ColdResist", "LightningResist"][..],
             ModType::Base,

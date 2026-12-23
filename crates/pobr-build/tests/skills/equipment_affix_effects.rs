@@ -1191,7 +1191,7 @@ fn totem_child_damage_does_not_leech_resources_to_the_player() {
 #[test]
 fn real_equipment_unknown_affix_remains_visible() {
     let data = data();
-    let line = "Leech Mana 25% slower";
+    let line = "30% chance to gain a Power Charge when you Stun";
     let result = run(
         &build("SparkPlayer").set_item(EquipmentSlot::Gloves, item("Linen Wraps", &[line])),
         &data,

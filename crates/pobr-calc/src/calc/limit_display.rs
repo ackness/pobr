@@ -52,8 +52,9 @@ pub struct LimitViews {
     pub life_recovery_rate_mod: f64,
     pub mana_recovery_rate_mod: f64,
     pub energy_shield_recovery_rate_mod: f64,
-    /// `LowPoolThreshold` as a percentage.
+    /// `LowPoolThreshold` as a percentage, or its `LowLifePercentage` override.
     pub low_life_percentage: f64,
+    pub low_life_override: Option<f64>,
     /// The share of maximum Life and Mana that is not permanently reserved
     /// (`survivability::cancellable_reservation_percent`), and the permanent
     /// percentage it is derived from.
@@ -111,7 +112,10 @@ pub(super) fn fill(env: &mut Env) {
         super::survivability::recoup_recovery_rate(db, cfg, RecoupResource::Mana);
     views.energy_shield_recovery_rate_mod =
         super::survivability::recoup_recovery_rate(db, cfg, RecoupResource::EnergyShield);
-    views.low_life_percentage = low_pool_percentage(cfg);
+    views.low_life_override = db
+        .override_(cfg, "LowLifePercentage")
+        .map(|v| v.clamp(0.0, 100.0));
+    views.low_life_percentage = low_life_percentage(db, cfg);
     views.life_permanent_reserved =
         super::survivability::permanent_reserved_percent(db, cfg, "Life");
     views.mana_permanent_reserved =
@@ -158,4 +162,20 @@ pub const DEFAULT_FULL_LIFE_PERCENTAGE: f64 = 100.0;
 /// decides the automatic Low Life condition.
 pub fn low_pool_percentage(cfg: &crate::CalcConfig) -> f64 {
     cfg.constants.game().low_pool_threshold * 100.0
+}
+
+/// Effective Low Life threshold (percentage, 0-100), honoring any
+/// `LowLifePercentage` override (e.g. Coward's Legacy: 75%).
+pub fn low_life_percentage(db: &crate::ModDb, cfg: &crate::CalcConfig) -> f64 {
+    db.override_(cfg, "LowLifePercentage")
+        .unwrap_or_else(|| low_pool_percentage(cfg))
+        .clamp(0.0, 100.0)
+}
+
+/// Effective Low Mana threshold (percentage, 0-100), honoring any
+/// `LowManaPercentage` override.
+pub fn low_mana_percentage(db: &crate::ModDb, cfg: &crate::CalcConfig) -> f64 {
+    db.override_(cfg, "LowManaPercentage")
+        .unwrap_or_else(|| low_pool_percentage(cfg))
+        .clamp(0.0, 100.0)
 }

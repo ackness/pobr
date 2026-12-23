@@ -2574,7 +2574,12 @@ fn enemy_physical_reduction(
     let flat_pdr = enemy_db.sum_by_name(ModType::Base, cfg, &["PhysicalDamageReduction"]);
     // Overwhelm: the player's EnemyPhysicalDamageReduction BASE (usually negative) is added directly to the enemy's PDR.
     let overwhelm = player_db.sum_by_name(ModType::Base, cfg, &["EnemyPhysicalDamageReduction"]);
-    (flat_pdr + overwhelm + from_armour).clamp(
+    let total = if player_db.flag(cfg, "IgnoreEnemyPhysicalDamageReduction") {
+        (flat_pdr + overwhelm + from_armour).min(0.0)
+    } else {
+        flat_pdr + overwhelm + from_armour
+    };
+    total.clamp(
         -cfg.constants.game().neg_armour_dmg_bonus_cap,
         ENEMY_PHYS_DMGRED_CAP,
     )

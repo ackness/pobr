@@ -1248,6 +1248,8 @@ pub struct PreventedDamage {
     pub cold: f64,
     pub lightning: f64,
     pub chaos: f64,
+    /// Fraction of recouped incoming hit damage that came from Deflected Hits.
+    pub deflected_taken_share: f64,
 }
 
 /// Recoup of one resource (Life or Mana) from damage taken plus damage
@@ -1346,6 +1348,13 @@ pub fn life_recoup_terms(
     prevented: PreventedDamage,
 ) -> PreventedRecoupTerms {
     use pobr_data::constants::DamageType as DT;
+    let recoupable_total: f64 = recoupable_by_type.iter().sum();
+    let deflected_recoup_pct = db
+        .sum_by_name(ModType::Base, cfg, &["DeflectedHitLifeRecoup"])
+        .max(0.0);
+    let deflected_amount = recoupable_total.max(0.0)
+        * prevented.deflected_taken_share.clamp(0.0, 1.0)
+        * deflected_recoup_pct;
     let typed_amount: f64 = [
         (DT::Physical, "PhysicalLifeRecoup"),
         (DT::Fire, "FireLifeRecoup"),
@@ -1357,12 +1366,13 @@ pub fn life_recoup_terms(
         recoupable_by_type[damage_type as usize].max(0.0)
             * db.sum_by_name(ModType::Base, cfg, &[name]).max(0.0)
     })
-    .sum();
+    .sum::<f64>()
+        + deflected_amount;
     prevented_recoup_terms(
         db,
         cfg,
         RecoupResource::Life,
-        recoupable_by_type.iter().sum(),
+        recoupable_total,
         typed_amount,
         prevented,
         PreventedRecoupNames {

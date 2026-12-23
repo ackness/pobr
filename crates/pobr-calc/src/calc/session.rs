@@ -267,43 +267,83 @@ impl CalculationSession {
     /// already injected, and the condition takes effect during perform's
     /// aggregation query -- matching vendor's order:
     /// doActorLifeManaSpiritReservation runs before calcs.offence). The
-    /// reservation aggregation semantics match perform's reservation section
-    /// exactly (ReservationMultiplier floor4 + the efficiency divisor). An
-    /// explicit config condition (`conditionLowLife`) takes priority and is never overwritten.
-    // ponytail: only bridges Life (the only pool with fixture evidence);
-    // LowMana/LowSpirit are the same vendor loop, extend per this function's
-    // template when a consuming build shows up. LowLifePercentage's override
-    // stat (vendor `:337`) has no source in any fixture, not modeled.
+    /// Automatic Low Life / Low Mana conditions derived from pool reservations
+    /// (matching perform's reservation aggregation: ReservationMultiplier floor4
+    /// plus the efficiency divisor). Explicit config conditions (`conditionLowLife`,
+    /// `conditionLowMana`) take priority and are never overwritten.
+    ///
+    /// Supports threshold overrides (`LowLifePercentage`, `LowManaPercentage`)
+    /// and Serpent's Lesson cross-pool thresholds (`LowLifeFromManaPercentage`,
+    /// `LowManaFromLifePercentage`).
     pub fn bridge_low_pool_conditions(&mut self) {
-        if self.env.cfg.conditions.contains_key("LowLife") {
-            return;
-        }
         let life = self.pool_total("MaximumLife");
-        if life <= 0.0 {
-            return;
-        }
+        let mana = self.pool_total("MaximumMana");
         let db = &self.env.player.mod_db;
         let cfg = &self.env.cfg;
         let mult = (db.more_by_name(cfg, &["ReservationMultiplier"]) * 10_000.0).floor() / 10_000.0;
-        let eff_names = ["LifeReservationEfficiency", "ReservationEfficiency"];
-        let eff_inc = db.sum_by_name(ModType::Inc, cfg, &eff_names).max(-100.0);
-        let divisor = ((1.0 + eff_inc / 100.0) * db.more_by_name(cfg, &eff_names)).max(1e-12);
-        let factor = mult / divisor;
-        let flat = db.sum_by_name(ModType::Base, cfg, &["LifeReserved"]) * factor;
-        let percent = db.sum_by_name(ModType::Inc, cfg, &["LifeReservedPercent"]) * factor
-            + db.sum_by_name(ModType::Base, cfg, &["SkillLifeReservedPercent"])
-            + super::survivability::permanent_reserved_percent(db, cfg, "Life");
-        let reserved = super::survivability::reservation(life, flat, percent).reserved;
-        if (life - reserved) / life
-            <= self
-                .env
-                .cfg
-                .constants
-                .game_constants
-                .game
-                .low_pool_threshold
-        {
-            self.env.cfg.conditions.insert("LowLife".into(), true);
+        let unreserved_fraction = |pool_total: f64,
+                                   eff_name: &str,
+                                   flat_name: &str,
+                                   pct_name: &str,
+                                   skill_pct_name: &str,
+                                   resource: &str|
+         -> Option<f64> {
+            if pool_total <= 0.0 {
+                return None;
+            }
+            let eff_names = [eff_name, "ReservationEfficiency"];
+            let eff_inc = db.sum_by_name(ModType::Inc, cfg, &eff_names).max(-100.0);
+            let divisor = ((1.0 + eff_inc / 100.0) * db.more_by_name(cfg, &eff_names)).max(1e-12);
+            let factor = mult / divisor;
+            let flat = db.sum_by_name(ModType::Base, cfg, &[flat_name]) * factor;
+            let percent = db.sum_by_name(ModType::Inc, cfg, &[pct_name]) * factor
+                + db.sum_by_name(ModType::Base, cfg, &[skill_pct_name])
+                + super::survivability::permanent_reserved_percent(db, cfg, resource);
+            let reserved = super::survivability::reservation(pool_total, flat, percent).reserved;
+            Some((pool_total - reserved) / pool_total)
+        };
+        let life_frac = unreserved_fraction(
+            life,
+            "LifeReservationEfficiency",
+            "LifeReserved",
+            "LifeReservedPercent",
+            "SkillLifeReservedPercent",
+            "Life",
+        );
+        let mana_frac = unreserved_fraction(
+            mana,
+            "ManaReservationEfficiency",
+            "ManaReserved",
+            "ManaReservedPercent",
+            "SkillManaReservedPercent",
+            "Mana",
+        );
+        let low_life_threshold = super::limit_display::low_life_percentage(db, cfg) / 100.0;
+        let low_mana_threshold = super::limit_display::low_mana_percentage(db, cfg) / 100.0;
+        let low_life_from_mana = db
+            .override_(cfg, "LowLifeFromManaPercentage")
+            .map(|v| v.clamp(0.0, 100.0) / 100.0);
+        let low_mana_from_life = db
+            .override_(cfg, "LowManaFromLifePercentage")
+            .map(|v| v.clamp(0.0, 100.0) / 100.0);
+
+        if !self.env.cfg.conditions.contains_key("LowLife") {
+            let from_life = life_frac.is_some_and(|frac| frac <= low_life_threshold);
+            let from_mana = low_life_from_mana
+                .zip(mana_frac)
+                .is_some_and(|(threshold, frac)| frac <= threshold);
+            if from_life || from_mana {
+                self.env.cfg.conditions.insert("LowLife".into(), true);
+            }
+        }
+        if !self.env.cfg.conditions.contains_key("LowMana") {
+            let from_mana = mana_frac.is_some_and(|frac| frac <= low_mana_threshold);
+            let from_life = low_mana_from_life
+                .zip(life_frac)
+                .is_some_and(|(threshold, frac)| frac <= threshold);
+            if from_mana || from_life {
+                self.env.cfg.conditions.insert("LowMana".into(), true);
+            }
         }
     }
 

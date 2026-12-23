@@ -1832,7 +1832,8 @@ pub(crate) fn heavy_stun_terms(env: &super::Env, combined: &[(DamageType, f64)])
         enabled: can_hit
             && !player.flag(&cfg, "CannotHeavyStun")
             && !player.flag(&cfg, "CannotStun")
-            && !player.flag(&cfg, "PinBuildupInsteadOfHeavyStunBuildup"),
+            && !player.flag(&cfg, "PinBuildupInsteadOfHeavyStunBuildup")
+            && !player.flag(&cfg, "FreezeBuildupInsteadOfStunBuildup"),
         ..Default::default()
     };
     let parts = hit_damage_parts(env, combined);
@@ -2217,12 +2218,18 @@ fn poise_buildup_traced(
             Cow::Owned(format!("Enemy{ailment}Buildup")),
         ),
     };
-    let buildup_names = [
+    let stun_as_freeze =
+        ailment == "Freeze" && player.flag(cfg, "FreezeBuildupInsteadOfStunBuildup");
+    let mut buildup_names = vec![
         own.as_ref(),
         enemy_own.as_ref(),
         "EnemyImmobilisationBuildup",
         "ImmobilisationBuildup",
     ];
+    if stun_as_freeze {
+        buildup_names.push("EnemyHeavyStunBuildup");
+        buildup_names.push("StunBuildup");
+    }
     let inc = player.sum_by_name(ModType::Inc, cfg, &buildup_names);
     let more = player.more_by_name(cfg, &buildup_names);
 
@@ -2649,17 +2656,11 @@ pub fn cross_type_source_hit_at_roll(
     cfg: &CalcConfig,
     roll_pct: f64,
 ) -> f64 {
-    let ailment_name = ailment_mod_name(ailment);
     let roll = (roll_pct / 100.0).clamp(0.0, 1.0);
     let mut total = 0.0;
     for component in damage_components {
         let dt = component.damage_type;
-        if is_default_source(ailment, dt)
-            || player.flag(
-                cfg,
-                &format!("{prefix}Can{ailment_name}", prefix = type_prefix(dt)),
-            )
-        {
+        if ailment_damage_type_applies(ailment, dt, player, cfg) {
             total += component.min + (component.max - component.min) * roll;
         }
     }
@@ -2716,8 +2717,7 @@ fn stored_source_ranges(
         .filter_map(|range| {
             let dt = range.damage_type;
             let prefix = type_prefix(dt);
-            let applies = is_default_source(ailment, dt)
-                || player.flag(cfg, &format!("{prefix}Can{ailment_name}"));
+            let applies = ailment_damage_type_applies(ailment, dt, player, cfg);
             applies.then(|| {
                 // vendor `:4844`: `more = More(damageType .. ailment .. "Buildup")`.
                 let buildup = format!("{prefix}{ailment_name}Buildup");
@@ -2874,6 +2874,32 @@ pub struct AilmentStageTerms {
     /// pass's `source_hit` and `source_crit`.
     pub sources: Vec<Vec<AilmentSourcePart>>,
     pub merge: Option<HandAilmentMerge>,
+}
+
+/// Whether `damage_type` contributes to `ailment`, honoring both cross-type
+/// `<Type>Can<Ailment>` flags and `LightningCannotShock` ("Lightning damage
+/// from Hits does not Contribute to Shock Chance").
+fn ailment_damage_type_applies(
+    ailment: AilmentType,
+    damage_type: DamageType,
+    player: &ModDb,
+    cfg: &CalcConfig,
+) -> bool {
+    if ailment == AilmentType::Shock
+        && damage_type == DamageType::Lightning
+        && player.flag(cfg, "LightningCannotShock")
+    {
+        return false;
+    }
+    let ailment_name = ailment_mod_name(ailment);
+    is_default_source(ailment, damage_type)
+        || player.flag(
+            cfg,
+            &format!(
+                "{prefix}Can{ailment_name}",
+                prefix = type_prefix(damage_type)
+            ),
+        )
 }
 
 /// Whether this is an ailment's default source damage type (no `Can<Ailment>` flag needed).

@@ -114,7 +114,7 @@ pub(crate) fn build_lists_granted_skill(build: &Build, data: &BuildData, name: &
     })
 }
 
-fn is_item_skill_source(source: Option<&str>) -> bool {
+pub(super) fn is_item_skill_source(source: Option<&str>) -> bool {
     source.is_some_and(|source| source == ITEM_SKILL_SOURCE || source.starts_with("Item:"))
 }
 
@@ -270,7 +270,7 @@ pub(crate) fn resolve_spear_throw_level(build: &Build, data: &BuildData) -> Opti
 
 /// XML uses `Weapon 1` / `Weapon 1 Swap` / `Weapon 1 Set 3`, the equipment table uses `weapon1`;
 /// normalizes to the stable slot key.
-fn normalized_slot(slot: &str) -> String {
+pub(super) fn normalized_slot(slot: &str) -> String {
     let mut normalized = slot
         .chars()
         .filter(|c| !c.is_ascii_whitespace())

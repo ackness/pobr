@@ -128,7 +128,7 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
                                 || referenced.contains(value),
                         )
                     }
-                    "if_mult" => {
+                    "if_mult" | "if_enemy_mult" => {
                         Some(reads.multipliers.contains(value) || referenced.contains(value))
                     }
                     "if_stat" => Some(stats.contains(value) || reads.multipliers.contains(value)),

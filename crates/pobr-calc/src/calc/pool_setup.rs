@@ -138,6 +138,25 @@ pub fn build_pool_ctx(
     }
 }
 
+/// Applies hit-only Mana-before-Life redirections (Harmony Within, passive 30904:
+/// "Hit damage is taken from Mana before Life if your current Mana is higher
+/// than your current Life") without altering the non-hit / DoT pool context.
+pub fn with_hit_only_mom(
+    ctx: &PoolCtx,
+    db: &ModDb,
+    cfg: &CalcConfig,
+    base: &PoolBaseStats,
+) -> PoolCtx {
+    let mut ctx = ctx.clone();
+    if db.flag(cfg, "HitDamageTakenFromManaIfManaHigherThanLife")
+        && base.mana_unreserved > base.life_recoverable
+    {
+        ctx.mom_shared = 100.0;
+        ctx.mom_by_type.fill(0.0);
+    }
+    ctx
+}
+
 /// Builds the pre-deduction pool snapshot (CalcDefence.lua:2821-2881, plus
 /// the output-read semantics from reducePoolsByDamage's entry point at :490-516).
 ///

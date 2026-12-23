@@ -28,6 +28,8 @@ use pobr_rules::session::CalculationSession;
 pub(crate) const MULT_HERALD: &str = "Herald";
 pub(crate) const MULT_CORRUPTED_ITEM: &str = "CorruptedItem";
 pub(crate) const MULT_NON_CORRUPTED_ITEM: &str = "NonCorruptedItem";
+pub(crate) const MULT_EQUIPPED_ITEMS_WITH_FIRE_RESISTANCE: &str = "EquippedItemsWithFireResistance";
+pub(crate) const MULT_EQUIPPED_ITEMS_WITH_COLD_RESISTANCE: &str = "EquippedItemsWithColdResistance";
 pub(crate) const MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE: &str =
     "EquippedItemsWithLightningResistance";
 pub(crate) const MULT_GRAND_SPECTRUM: &str = "GrandSpectrum";
@@ -479,6 +481,10 @@ pub(super) fn inject_build_multipliers(
         session.set_stat(var.clone(), value);
         session.set_multiplier(var, value);
     }
+    // "Rallies for N% of Weapon Damage": per-slot local weapon damage bounds.
+    for (var, value) in super::item::weapon::weapon_damage_multipliers(build, data) {
+        session.set_multiplier(var, value);
+    }
     // "for each Corrupted Item Equipped": the gear in the equipment slots.
     // Flasks and charms are not counted, nor jewels, which are socketed.
     let corrupted = build.items.values().filter(|item| item.corrupted).count();
@@ -487,34 +493,40 @@ pub(super) fn inject_build_multipliers(
         MULT_NON_CORRUPTED_ITEM,
         (build.items.len() - corrupted) as f64,
     );
-    // "with a Lightning Resistance Modifier" tests modifier presence, not
+    // "with a <Element> Resistance Modifier" tests modifier presence, not
     // the item's net resistance or whether its condition currently applies.
     // All-element and negative modifiers qualify; two cancelling modifiers
     // still belong to one item. Read the already-parsed current equipment,
     // excluding nested ally/enemy grants and separate jewel/utility sources.
-    let lightning_resistance_items = ["LightningResistance", "ElementalResist"]
-        .into_iter()
-        .flat_map(|name| session.mod_db().named(name))
-        .filter(|modifier| modifier.value.as_number().is_some_and(|n| n != 0.0))
-        .filter_map(|modifier| modifier.origin.as_ref())
-        .filter(|origin| {
-            matches!(
-                origin.source_id.kind,
-                SourceKind::Item
-                    | SourceKind::ItemImplicit
-                    | SourceKind::ItemAffix
-                    | SourceKind::ItemEnchant
-                    | SourceKind::ItemQuality
-            )
-        })
-        .filter_map(|origin| origin.slot.as_deref())
-        .filter(|slot| build.items.keys().any(|equipped| equipped.id() == *slot))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len();
-    session.set_multiplier(
-        MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE,
-        lightning_resistance_items as f64,
-    );
+    for (mult_name, resist_name) in [
+        (MULT_EQUIPPED_ITEMS_WITH_FIRE_RESISTANCE, "FireResistance"),
+        (MULT_EQUIPPED_ITEMS_WITH_COLD_RESISTANCE, "ColdResistance"),
+        (
+            MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE,
+            "LightningResistance",
+        ),
+    ] {
+        let count = [resist_name, "ElementalResist"]
+            .into_iter()
+            .flat_map(|name| session.mod_db().named(name))
+            .filter(|modifier| modifier.value.as_number().is_some_and(|n| n != 0.0))
+            .filter_map(|modifier| modifier.origin.as_ref())
+            .filter(|origin| {
+                matches!(
+                    origin.source_id.kind,
+                    SourceKind::Item
+                        | SourceKind::ItemImplicit
+                        | SourceKind::ItemAffix
+                        | SourceKind::ItemEnchant
+                        | SourceKind::ItemQuality
+                )
+            })
+            .filter_map(|origin| origin.slot.as_deref())
+            .filter(|slot| build.items.keys().any(|equipped| equipped.id() == *slot))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        session.set_multiplier(mult_name, count as f64);
+    }
     // "… per socketed Grand Spectrum": the Grand Spectrums among the jewels
     // in the build's sockets, whatever their base.
     let grand_spectrums = build.jewel_items().filter(|jewel| is_grand_spectrum(jewel));

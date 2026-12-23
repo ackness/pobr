@@ -68,46 +68,59 @@ pub(crate) fn kalandra_reflected_ring<'a>(
 pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     scope: SelectionScope<'_>,
 ) -> Vec<(EquipmentSlot, f64)> {
-    use EquipmentSlot::{Amulet, Ring1, Ring2, Ring3, Weapon2};
+    use EquipmentSlot::{Amulet, Ring1, Ring2, Ring3, Weapon1, Weapon2};
     let (build, data) = (scope.build, scope.data);
-    let mut scales: Vec<(EquipmentSlot, f64)> = Vec::new();
-    let mut add = |slots: &[EquipmentSlot], inc: f64| {
-        if !inc.is_finite() {
+    // Per-slot (additive INC delta, multiplicative MORE product). Returned as
+    // `(1 + inc).max(0) * more - 1` so callers' `(1 + scale).max(0)` stays exact
+    // for both additive increased/reduced and multiplicative more/less lines.
+    let mut scales: Vec<(EquipmentSlot, f64, f64)> = Vec::new();
+    let mut add = |slots: &[EquipmentSlot], signed_pct: f64, is_more: bool| {
+        if !signed_pct.is_finite() {
             return;
         }
         for s in slots {
-            match scales.iter_mut().find(|(slot, _)| slot == s) {
-                Some((_, v)) => {
-                    let next = *v + inc;
-                    if next.is_finite() {
-                        *v = next;
-                    }
+            if is_more {
+                let factor = (1.0 + signed_pct / 100.0).max(0.0);
+                if !factor.is_finite() {
+                    continue;
                 }
-                None => scales.push((*s, inc)),
+                match scales.iter_mut().find(|(slot, _, _)| slot == s) {
+                    Some((_, _, m)) => {
+                        let next = *m * factor;
+                        if next.is_finite() {
+                            *m = next;
+                        }
+                    }
+                    None => scales.push((*s, 0.0, factor)),
+                }
+            } else {
+                let inc = signed_pct / 100.0;
+                if !inc.is_finite() {
+                    continue;
+                }
+                match scales.iter_mut().find(|(slot, _, _)| slot == s) {
+                    Some((_, v, _)) => {
+                        let next = *v + inc;
+                        if next.is_finite() {
+                            *v = next;
+                        }
+                    }
+                    None => scales.push((*s, inc, 1.0)),
+                }
             }
         }
     };
-    // The quiver variant (matching vendor CalcSetup.lua:1366-1373: when
-    // `itemList["Weapon 2"].type == "Quiver"`, each of its modList entries gets
-    // ScaleAddMod'd; the oracle source records "Many Sources:N% Quiver Bonus
-    // Effect") — only collected when the off-hand slot is actually a quiver.
-    let weapon2_is_quiver = build
-        .items
-        .get(&Weapon2)
-        .and_then(|item| data.base_item(&item.base.to_string()))
-        .is_some_and(|def| def.item_class == "Quiver");
-    // The focus variant (matching vendor CalcSetup.lua:1209-1220: when
-    // `item.type == "Focus"`, that item's whole global modList gets
-    // ScaleAddList(scale-1) applied, with scale coming from
-    // `EffectOfBonusesFromFocus`, ModParser.lua:4867's "N% reduced bonuses gained
-    // from equipped focus" → INC -N; carried by the Disciple of Varashta
-    // ascendancy's "Instruments of Power" node 20701) — only collected when the
-    // off-hand slot is actually a focus.
-    let weapon2_is_focus = build
-        .items
-        .get(&Weapon2)
-        .and_then(|item| data.base_item(&item.base.to_string()))
-        .is_some_and(|def| def.item_class == "Focus");
+    let slot_is_class = |slot: EquipmentSlot, class: &str| {
+        build
+            .items
+            .get(&slot)
+            .and_then(|item| data.base_item(&item.base.to_string()))
+            .is_some_and(|def| def.item_class == class)
+    };
+    let weapon2_is_quiver = slot_is_class(Weapon2, "Quiver");
+    let weapon2_is_focus = slot_is_class(Weapon2, "Focus");
+    let weapon1_is_wand = slot_is_class(Weapon1, "Wand");
+    let weapon2_is_wand = slot_is_class(Weapon2, "Wand");
     // Only a line saying "bonuses gained from" can scale a slot, so the others are
     // dropped before they are cleaned and lowercased. Link markup may wrap a noun of
     // the phrase ("[Bonuses|bonuses]"), never the verb, so "gained from" is required.
@@ -148,22 +161,31 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     // Radius grants have already been scaled as structured modifiers, including
     // the data-driven precision rules. Read stable stat IDs instead of rebuilding text.
     for modifier in scope.radius_jewel_grants() {
-        if modifier.mod_type != ModType::Inc {
+        if !matches!(modifier.mod_type, ModType::Inc | ModType::More) {
             continue;
         }
         let Some(value) = modifier.value.as_number().filter(|v| v.is_finite()) else {
             continue;
         };
-        let slot = match modifier.name.as_str() {
-            "EffectOfBonusesFromRing 1" => Ring1,
-            "EffectOfBonusesFromRing 2" => Ring2,
-            "EffectOfBonusesFromRing 3" => Ring3,
-            "EffectOfBonusesFromAmulet" => Amulet,
-            "EffectOfBonusesFromQuiver" if weapon2_is_quiver => Weapon2,
-            "EffectOfBonusesFromFocus" if weapon2_is_focus => Weapon2,
+        let mut target_slots = Vec::new();
+        match modifier.name.as_str() {
+            "EffectOfBonusesFromRing 1" => target_slots.push(Ring1),
+            "EffectOfBonusesFromRing 2" => target_slots.push(Ring2),
+            "EffectOfBonusesFromRing 3" => target_slots.push(Ring3),
+            "EffectOfBonusesFromAmulet" => target_slots.push(Amulet),
+            "EffectOfBonusesFromQuiver" if weapon2_is_quiver => target_slots.push(Weapon2),
+            "EffectOfBonusesFromFocus" if weapon2_is_focus => target_slots.push(Weapon2),
+            "EffectOfBonusesFromWand" => {
+                if weapon1_is_wand {
+                    target_slots.push(Weapon1);
+                }
+                if weapon2_is_wand {
+                    target_slots.push(Weapon2);
+                }
+            }
             _ => continue,
-        };
-        add(&[slot], value / 100.0);
+        }
+        add(&target_slots, value, modifier.mod_type == ModType::More);
     }
     for (_, item) in build.equipped_items() {
         for t in item
@@ -212,15 +234,22 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
         }
     }
     for t in &texts {
-        // Two prefixes: increased (positive) and reduced (negative).
+        // Additive (increased/reduced) and multiplicative (more/less, e.g.
+        // Arcane Archery's "50% less bonuses gained from Equipped Wand").
         const INC_NEEDLE: &str = "% increased bonuses gained from ";
         const RED_NEEDLE: &str = "% reduced bonuses gained from ";
-        let (idx, needle, sign) = match t.find(INC_NEEDLE) {
-            Some(i) => (i, INC_NEEDLE, 1.0),
-            None => match t.find(RED_NEEDLE) {
-                Some(i) => (i, RED_NEEDLE, -1.0),
-                None => continue,
-            },
+        const MORE_NEEDLE: &str = "% more bonuses gained from ";
+        const LESS_NEEDLE: &str = "% less bonuses gained from ";
+        let (idx, needle, sign, is_more) = if let Some(i) = t.find(INC_NEEDLE) {
+            (i, INC_NEEDLE, 1.0, false)
+        } else if let Some(i) = t.find(RED_NEEDLE) {
+            (i, RED_NEEDLE, -1.0, false)
+        } else if let Some(i) = t.find(MORE_NEEDLE) {
+            (i, MORE_NEEDLE, 1.0, true)
+        } else if let Some(i) = t.find(LESS_NEEDLE) {
+            (i, LESS_NEEDLE, -1.0, true)
+        } else {
+            continue;
         };
         let Ok(num) = t[..idx].trim().parse::<f64>() else {
             continue;
@@ -228,28 +257,48 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
         if !num.is_finite() {
             continue;
         }
-        let delta = (num * sign) / 100.0;
-        if !delta.is_finite() {
+        let signed = num * sign;
+        if !signed.is_finite() {
             continue;
         }
         let target = t[idx + needle.len()..].trim();
+        let mut apply = |slots: &[EquipmentSlot]| add(slots, signed, is_more);
         // Vendor ModParser.lua:4866-4880's ring/amulet variants + :4866's quiver
         // variant (`EffectOfBonusesFromQuiver`, consumed at CalcSetup.lua:1366-1373's
         // Weapon 2 quiver special case) + :4867's focus variant
         // (`EffectOfBonusesFromFocus` INC -N, consumed at CalcSetup.lua:1209-1220's
-        // Focus item special case). Numeric values, including nested actor
-        // bonuses, are scaled once at item ingestion; flags remain unchanged.
+        // Focus item special case) + Arcane Archery's wand variant
+        // (`EffectOfBonusesFromWand` MORE -50). Numeric values, including nested
+        // actor bonuses, are scaled once at item ingestion; flags remain unchanged.
         match target {
-            "equipped rings and amulets" => add(&[Ring1, Ring2, Ring3, Amulet], delta),
-            "equipped rings" => add(&[Ring1, Ring2, Ring3], delta),
-            "left equipped ring" => add(&[Ring1], delta),
-            "right equipped ring" => add(&[Ring2], delta),
-            "equipped quiver" if weapon2_is_quiver => add(&[Weapon2], delta),
-            "equipped focus" if weapon2_is_focus => add(&[Weapon2], delta),
+            "equipped rings and amulets" => apply(&[Ring1, Ring2, Ring3, Amulet]),
+            "equipped rings" => apply(&[Ring1, Ring2, Ring3]),
+            "left equipped ring" => apply(&[Ring1]),
+            "right equipped ring" => apply(&[Ring2]),
+            "equipped quiver" if weapon2_is_quiver => apply(&[Weapon2]),
+            "equipped focus" if weapon2_is_focus => apply(&[Weapon2]),
+            "equipped wand" => {
+                if weapon1_is_wand {
+                    apply(&[Weapon1]);
+                }
+                if weapon2_is_wand {
+                    apply(&[Weapon2]);
+                }
+            }
             _ => {}
         }
     }
     scales
+        .into_iter()
+        .map(|(slot, inc, more)| {
+            let scale = if more == 1.0 {
+                inc
+            } else {
+                (1.0 + inc).max(0.0) * more - 1.0
+            };
+            (slot, scale)
+        })
+        .collect()
 }
 
 #[cfg(test)]

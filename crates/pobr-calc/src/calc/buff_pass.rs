@@ -483,6 +483,53 @@ impl PresenceRegeneration {
     }
 }
 
+/// Resolve "Rallies for N% of Weapon Damage" (`RallyWeaponDamage`) on the
+/// wearer before crossing actors into an ally's Attack damage pass.
+pub(super) fn rally_weapon_damage_grants(env: &Env) -> Vec<Modifier> {
+    const TYPES: [&str; 5] = ["Physical", "Fire", "Cold", "Lightning", "Chaos"];
+    let player = &env.player.mod_db;
+    let cfg = &env.cfg;
+    let mut out = Vec::new();
+    for grant in player
+        .named("RallyWeaponDamage")
+        .filter(|m| m.mod_type == ModType::Base && m.matches(cfg))
+    {
+        let Some(percent) = grant.effective_number(cfg) else {
+            continue;
+        };
+        if percent == 0.0 {
+            continue;
+        }
+        let slot = grant
+            .origin
+            .as_ref()
+            .and_then(|o| o.slot.as_deref())
+            .unwrap_or("weapon1");
+        for kind in TYPES {
+            for bound in ["Min", "Max"] {
+                let mult_key = format!("Weapon{kind}{bound}On{slot}");
+                let base_damage = cfg.multiplier(&mult_key);
+                let amount = base_damage * percent / 100.0;
+                if amount == 0.0 {
+                    continue;
+                }
+                let stat_name = format!("{kind}Damage{bound}");
+                let mut added = grant.clone();
+                added.name = stat_name.clone().into();
+                added.flags |= pobr_data::prelude::ModFlags::ATTACK;
+                added.value = ModValue::Number(amount);
+                added.tags.clear();
+                if let Some(origin) = &mut added.origin {
+                    origin.stat_id = Some(stat_name.into());
+                    origin.mod_type = Some(ModType::Base);
+                }
+                out.push(added);
+            }
+        }
+    }
+    out
+}
+
 /// The character's auras on one of its minions: an aura affects "you and
 /// Allies in your Presence" (Discipline: "Emit an Aura that grants you and
 /// Allies in your Presence additional Total Energy Shield"). Each aura's
@@ -1468,6 +1515,11 @@ pub(super) fn party_exports(env: &Env) -> (Vec<super::session::BuffSpec>, BTreeS
                 "Guiding Palm",
                 "presence.guiding_palm",
                 PresenceRegeneration::BaseLifeRegen.grants(env),
+            ),
+            (
+                "Rally Aura",
+                "presence.rally_weapon_damage",
+                rally_weapon_damage_grants(env),
             ),
         ] {
             if mods.is_empty() {

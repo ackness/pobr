@@ -25,7 +25,7 @@ use super::pool_damage::{
     PoolCtx, PoolState, TypedDamage, extend_total_hit_pool, reduce_pools, total_hit_pool_base,
 };
 use super::pool_setup::{
-    MomHitPools, PoolBaseStats, build_pool_ctx, build_pool_state, mom_hit_pools,
+    MomHitPools, PoolBaseStats, build_pool_ctx, build_pool_state, mom_hit_pools, with_hit_only_mom,
 };
 use super::round;
 use super::taken::{
@@ -479,6 +479,8 @@ pub struct EhpTerms {
     /// Chaos damage prevented by Chaos resistance plus Chaos damage reduction,
     /// accumulated in the same loop (Forsaken Bangle's prevented-damage recoup).
     pub chaos_prevented: f64,
+    /// Fraction of recouped hit damage that came from Deflected Hits.
+    pub deflected_taken_share: f64,
     /// The recoupable damage of each type (Physical/Fire/Cold/Lightning/Chaos
     /// order), feeding per-type recoup (elemental Energy Shield recoup) and
     /// the EsRecoupRate derived detail.
@@ -985,6 +987,7 @@ impl EhpTerms {
             cold: self.cold_prevented,
             lightning: self.lightning_prevented,
             chaos: self.chaos_prevented,
+            deflected_taken_share: self.deflected_taken_share,
         }
     }
 }
@@ -1748,7 +1751,7 @@ pub fn fill_ehp_pob2(
         // LowPoolThreshold. Reservation may leave even less Life available.
         let life_recoverable = if cfg.assume_low_life {
             out.life_unreserved
-                .min(out.life * cfg.constants.game().low_pool_threshold)
+                .min(out.life * (super::limit_display::low_life_percentage(db, cfg) / 100.0))
         } else {
             out.life_unreserved
         }
@@ -1770,9 +1773,15 @@ pub fn fill_ehp_pob2(
             energy_shield_recovery_cap: es_recovery_cap,
             ward: out.ward,
         };
-        let ctx = build_pool_ctx(db, cfg, keystones, &base);
+        let non_hit_ctx = build_pool_ctx(db, cfg, keystones, &base);
+        let ctx = with_hit_only_mom(&non_hit_ctx, db, cfg, &base);
         let pools = build_pool_state(db, cfg, &base, out.deflect_chance);
-        let mom = mom_hit_pools(&ctx, &base);
+        let non_hit_mom = mom_hit_pools(&non_hit_ctx, &base);
+        let mut mom = mom_hit_pools(&ctx, &base);
+        // Hit-only redirection (Harmony Within) applies to hits and max hit,
+        // not damage-over-time pools (`ManaEffectiveLife`, `TotalPool`, `DotEHP`).
+        mom.shared_effective_life = non_hit_mom.shared_effective_life;
+        mom.effective_life_by_type = non_hit_mom.effective_life_by_type;
 
         // Mitigation snapshot (the Track B contract; deflect is folded into Track D's output, :2433)
         // Enemy elemental penetration (vendor CalcDefence.lua:2328/:2363):
@@ -1958,11 +1967,43 @@ pub fn fill_ehp_pob2(
         // vendor's BlockEffect (blocked-off share %) = 100 − ΣBASE = 100 − out.block_effect (the damage-taken share).
         let block_effect_mult = 1.0 - avg_block_frac * (100.0 - out.block_effect) / 100.0;
         // :3195 the deflect multiplier (the chance<100 view; already folded
-        // into afterReductionMulti when =100).
+        // into afterReductionMulti when =100). "Prevent +N% of Damage from
+        // Deflected Critical Hits" (`DeflectedCriticalDeflectEffect`) raises
+        // the prevented share on the critical-damage fraction of incoming hits.
+        let crit_deflect_bonus = if crit_chance > 0.0 {
+            db.sum_by_name(ModType::Base, cfg, &["DeflectedCriticalDeflectEffect"])
+                .max(0.0)
+        } else {
+            0.0
+        };
+        let effective_deflect_effect_pct = if crit_deflect_bonus > 0.0 && crit_effect > 0.0 {
+            let crit_damage_share =
+                (crit_chance * (1.0 + crit_bonus * crit_extra_scale) / crit_effect).clamp(0.0, 1.0);
+            let crit_deflect_pct = (deflect_effect_pct + crit_deflect_bonus).clamp(0.0, 100.0);
+            deflect_effect_pct * (1.0 - crit_damage_share) + crit_deflect_pct * crit_damage_share
+        } else {
+            deflect_effect_pct
+        };
         let deflect_mult = if out.deflect_chance < 100.0 {
-            1.0 - unlucky(out.deflect_chance) * deflect_effect_pct / 10_000.0
+            1.0 - unlucky(out.deflect_chance) * effective_deflect_effect_pct / 10_000.0
+        } else if (effective_deflect_effect_pct - deflect_effect_pct).abs() > 1e-12 {
+            let base_taken = (1.0 - deflect_effect_pct / 100.0).max(0.0);
+            let eff_taken = (1.0 - effective_deflect_effect_pct / 100.0).max(0.0);
+            if base_taken > 0.0 {
+                eff_taken / base_taken
+            } else {
+                1.0
+            }
         } else {
             1.0
+        };
+        let deflect_prob = (unlucky(out.deflect_chance) / 100.0).clamp(0.0, 1.0);
+        let deflected_taken = deflect_prob * (1.0 - effective_deflect_effect_pct / 100.0).max(0.0);
+        let deflected_denom = deflected_taken + (1.0 - deflect_prob);
+        let deflected_taken_share = if deflected_denom > 0.0 {
+            deflected_taken / deflected_denom
+        } else {
+            0.0
         };
         // Per-type hit avoidance (vendor CalcDefence.lua:3262/:3277-3300):
         // when there's an `Avoid<Type>DamageChance` source, averageAvoidChance
@@ -1993,6 +2034,7 @@ pub fn fill_ehp_pob2(
         // never accumulate recoupable and the mods would stay unread.
         let any_recoup = [
             "LifeRecoup",
+            "DeflectedHitLifeRecoup",
             "PhysicalDamagePreventedLifeRecoup",
             "FireDamagePreventedLifeRecoup",
             "ColdDamagePreventedLifeRecoup",
@@ -2157,15 +2199,15 @@ pub fn fill_ehp_pob2(
         // New-view max hit (:3540-3697)
         let (base_hit_pool, pool_by_type) =
             total_hit_pool_stages(&mom, es_recovery_cap, &pools, &ctx);
-        // Damage that is not a hit: the same Life, Mind over Matter and
-        // Energy Shield layers without hit-only Life loss prevention, then
-        // Runic Ward, which takes damage once Life is depleted.
+        // Damage that is not a hit: the same Life, unconditional Mind over Matter
+        // and Energy Shield layers without hit-only redirection or Life loss
+        // prevention, then Runic Ward, which takes damage once Life is depleted.
         let pool_before_ward = DAMAGE_TYPE_BY_INDEX.map(|dtype| {
             total_hit_pool_base(
                 dtype,
                 mom.effective_life_by_type[dtype as usize],
                 es_recovery_cap,
-                &ctx,
+                &non_hit_ctx,
             )
         });
         let ward_in_pool = if ctx.ward_bypass == 0.0 {
@@ -2249,6 +2291,7 @@ pub fn fill_ehp_pob2(
                 cold_prevented: recoup.prevented[COLD],
                 lightning_prevented: recoup.prevented[LIGHTNING],
                 chaos_prevented: recoup.prevented[CHAOS],
+                deflected_taken_share,
                 recoupable_total,
                 recoupable_by_type,
                 max_hit_solutions,

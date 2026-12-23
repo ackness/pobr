@@ -232,6 +232,9 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "EnemyFreezeBuildup",
             "EnemyImmobilisationBuildup",
             "ImmobilisationBuildup",
+            "FreezeBuildupInsteadOfStunBuildup",
+            "EnemyHeavyStunBuildup",
+            "StunBuildup",
             "CannotFreeze",
         ],
         "ElectrocuteBuildupPct" => &[
@@ -289,7 +292,14 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "AdditionalOrbLimit" => &["AdditionalOrbLimit"],
         "DifferentCompanionAllowance" => &["DifferentCompanionAllowance"],
         "UniqueTamedBeastLimit" => &["UniqueTamedBeastLimit", "CanCaptureUniqueBeasts"],
-        "ActionSpeedMod" => &["ActionSpeed", "SlowEffectOnSelf", "UnaffectedBySlows"],
+        "ActionSpeedMod" => &[
+            "ActionSpeed",
+            "SlowEffectOnSelf",
+            "UnaffectedBySlows",
+            "ActionSpeedCannotBeBelowBase",
+            "TotemActionSpeedCannotBeBelowBase",
+        ],
+        "TotemLifeRegen" => &["TotemLifeRegenPercent", "TotemLife"],
         "MovementSpeedMod" => &[
             "MovementSpeed",
             "MovementSpeedExclusive",
@@ -427,6 +437,14 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "ShockImmune",
             "AvoidElementalAilments",
             "ElementalAilmentImmune",
+        ],
+        "AvoidElectrocute" => &[
+            "AvoidElectrocute",
+            "ElectrocuteImmune",
+            "AvoidElementalAilments",
+            "ElementalAilmentImmune",
+            "ShockAvoidAppliesToElementalAilments",
+            "AvoidShock",
         ],
         "AvoidPoison" => &["AvoidPoison", "PoisonImmune"],
         "AvoidBleeding" => &["AvoidBleeding", "BleedImmune"],
@@ -726,6 +744,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         ],
         "ArmourBreakMaimActive" => &["MaimOnFullArmourBreak", "CannotMaim"],
         "EnemyLifeRegenerationBlocked" => &["DisableEnemyRegenerationOnFullArmourBreak"],
+        "EnemyEnergyShieldRechargeBlocked" => &["DisableEnemyEsRecharge"],
         "EnemyLifeRegeneration" => &[
             "DisableEnemyRegenerationOnFullArmourBreak",
             "AbyssalWastingInfiniteDuration",
@@ -911,10 +930,20 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "MovementSpeedAppliesToEnergyShieldRecharge",
             "ManaRegenAppliesToEnergyShieldRecharge",
         ],
+        "LifeRecharge" => &[
+            "EnergyShieldRechargeAppliesToLife",
+            "EnergyShieldRecharge",
+            "LifeRecoveryRate",
+            "CannotRecoverLifeOutsideLeech",
+            "NoEnergyShieldRecharge",
+            "MovementSpeedAppliesToEnergyShieldRecharge",
+            "ManaRegenAppliesToEnergyShieldRecharge",
+        ],
         "EsRechargeDelay" => &[
             "EnergyShieldRechargeFaster",
             "EnergyShieldRechargeBase",
             "NoEnergyShieldRecharge",
+            "EnergyShieldRechargeAppliesToLife",
         ],
         "ReqStr" | "ReqDex" | "ReqInt" => &[
             "GlobalAttributeRequirements",
@@ -1270,7 +1299,7 @@ impl SessionDetailExt for CalculationSession {
                 });
             }
         }
-        if stat == "EsRechargeRate" {
+        if stat == "EsRechargeRate" || stat == "LifeRecharge" {
             for &name in pobr_calc::calc::defence::es_recharge_increase_names(db, &cfg)
                 .iter()
                 .skip(1)

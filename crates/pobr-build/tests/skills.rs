@@ -34,6 +34,9 @@ mod ascendancy_variants;
 #[path = "skills/passive_tree_coverage.rs"]
 mod passive_tree_coverage;
 
+#[path = "skills/mod_coverage.rs"]
+mod mod_coverage;
+
 #[path = "skills/volatility_events.rs"]
 mod volatility_events;
 

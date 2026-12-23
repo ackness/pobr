@@ -248,7 +248,11 @@ pub(super) fn stage_resolve_config(
     // mode_effective (only for the single-tag Effective shape; other tag shapes stay on
     // the mod channel).
     if options.mode_effective {
-        for m in &resolved_config.player_mods {
+        for m in resolved_config
+            .player_mods
+            .iter()
+            .chain(&resolved_config.enemy_mods)
+        {
             // Only accepts the shape "has tags and they're all Effective" — **an empty-tag
             // entry must be excluded**: a bare `Multiplier:` effect is already backfilled
             // into cfg.multipliers by the interpreter's bare-effect path
@@ -443,6 +447,11 @@ pub(super) fn stage_build_cfg(
             "multiplierUniqueSpellsCastPast8Seconds",
             "UniqueSpellsCastPast8Seconds",
         ),
+        (
+            "multiplierUniqueAttacksUsedPast8Seconds",
+            "UniqueAttacksUsedPast8Seconds",
+        ),
+        ("multiplierHazardsTriggeredPast8s", "HazardsTriggeredPast8s"),
         (
             "multiplierCooldownSkillsUsedRecently",
             "CooldownSkillsUsedRecently",

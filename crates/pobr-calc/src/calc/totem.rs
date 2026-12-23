@@ -67,6 +67,23 @@ pub(crate) fn life_terms(db: &ModDb, cfg: &CalcConfig) -> TotemLifeTerms {
     }
 }
 
+/// The terms of `TotemLifeRegen`: `max(0, TotemLife * TotemLifeRegenPercent / 100)`.
+pub(crate) struct TotemLifeRegenTerms {
+    pub(crate) life: f64,
+    pub(crate) percent: f64,
+    pub(crate) value: f64,
+}
+
+pub(crate) fn life_regen_terms(db: &ModDb, cfg: &CalcConfig, life: f64) -> TotemLifeRegenTerms {
+    let percent = db.sum_by_name(ModType::Base, cfg, &["TotemLifeRegenPercent"]);
+    let value = (life * percent / 100.0).max(0.0);
+    TotemLifeRegenTerms {
+        life,
+        percent,
+        value,
+    }
+}
+
 /// A totem defence ([`defence_terms`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TotemDefence {
@@ -284,6 +301,7 @@ pub(super) fn calculate(env: &mut Env) {
         missing[i] = (r.max - r.final_value).max(0.0);
     }
     let life = life_terms(db, cfg).value;
+    let life_regen = life_regen_terms(db, cfg, life).value;
     let duration = duration_mod_terms(db, cfg).2;
     let [armour, evasion, energy_shield] = [
         TotemDefence::Armour,
@@ -301,6 +319,7 @@ pub(super) fn calculate(env: &mut Env) {
     out.totem_resist_total = total;
     out.missing_totem_resist = missing;
     out.totem_life = life;
+    out.totem_life_regen = life_regen;
     out.totem_duration_mod = duration;
 }
 
@@ -318,6 +337,13 @@ pub fn detail(env: &Env, stat: &str) -> Option<super::DerivedDetail> {
                     ("TotemLifeInc", t.inc),
                     ("TotemLifeMore", t.more),
                 ],
+            )
+        }
+        "TotemLifeRegen" => {
+            let t = life_regen_terms(db, cfg, life_terms(db, cfg).value);
+            (
+                "max(0, TotemLife * TotemLifeRegenPercent / 100)".into(),
+                vec![("TotemLife", t.life), ("TotemLifeRegenPercent", t.percent)],
             )
         }
         stat if defence_stat(stat).is_some() => {

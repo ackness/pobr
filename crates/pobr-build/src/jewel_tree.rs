@@ -190,6 +190,55 @@ fn conqueror(line: &str) -> Option<&str> {
     Some(name)
 }
 
+/// Non-Unique Time-Lost Jewels (`Time-Lost Ruby`, `Time-Lost Emerald`,
+/// `Time-Lost Sapphire`) carry radius grants/effects and have non-Unique rarity.
+pub(crate) fn is_non_unique_time_lost_jewel(jewel: &crate::build::RadiusJewel) -> bool {
+    jewel.rarity != pobr_data::item::ItemRarity::Unique
+        && !jewel.tree_texts.iter().any(|line| {
+            let lo = line.to_ascii_lowercase();
+            lo.starts_with("passives in radius are conquered by ") || conqueror(&lo).is_some()
+        })
+}
+
+/// Radius multiplier for Non-Unique Time-Lost Jewels from allocated passives
+/// such as Baryanic Leylines (`passive:36891`, `"Non-Unique Time-Lost Jewels
+/// have 40% increased radius"`).
+pub(crate) fn non_unique_time_lost_jewel_radius_scale(build: &Build, data: &BuildData) -> f64 {
+    let mut inc = 0.0;
+    for id in &build.tree.allocated_nodes {
+        let Some(node) = data.passive_nodes.get(&id.0) else {
+            continue;
+        };
+        for stat in &node.stats {
+            if !pobr_rules::skill_env::contains_ascii_ci(stat, "time-lost") {
+                continue;
+            }
+            let clean = pobr_rules::skill_env::clean_grant_text(stat);
+            let Some(rest) = clean
+                .trim()
+                .strip_prefix("non-unique time-lost jewels have ")
+            else {
+                continue;
+            };
+            let Some((num, tail)) = rest.split_once('%') else {
+                continue;
+            };
+            let Ok(value) = num.trim().parse::<f64>() else {
+                continue;
+            };
+            if !value.is_finite() {
+                continue;
+            }
+            match tail.trim() {
+                "increased radius" => inc += value,
+                "reduced radius" => inc -= value,
+                _ => {}
+            }
+        }
+    }
+    (1.0 + inc / 100.0).max(0.0)
+}
+
 /// The build must already contain only active socket jewels. Missing geometry or
 /// data never borrows a different tree's identities or invents a seed result.
 pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState {
@@ -212,6 +261,7 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
             )
     };
     let bands = bands(data, build.tree_version.as_deref()).unwrap_or_default();
+    let time_lost_scale = non_unique_time_lost_jewel_radius_scale(build, data);
     let mut jewels: Vec<_> = build.radius_jewels.iter().collect();
     jewels.sort_by_key(|jewel| jewel.socket_node);
     for jewel in jewels {
@@ -330,8 +380,13 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
             }
         });
         if let Some(band) = band {
-            let inner = f64::from(band.inner) * data.jewel_radii.distance_multiplier;
-            let outer = f64::from(band.outer) * data.jewel_radii.distance_multiplier;
+            let radius_scale = if is_non_unique_time_lost_jewel(jewel) {
+                time_lost_scale
+            } else {
+                1.0
+            };
+            let inner = f64::from(band.inner) * data.jewel_radii.distance_multiplier * radius_scale;
+            let outer = f64::from(band.outer) * data.jewel_radii.distance_multiplier * radius_scale;
             if inner.is_finite() && outer.is_finite() && inner >= 0.0 && outer >= inner {
                 for center in centers
                     .into_iter()
@@ -474,6 +529,80 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
         grant.roots.dedup();
         if !grant.nodes.is_empty() || !grant.roots.is_empty() {
             result.allocation_grants.push(grant);
+        }
+    }
+    // Entwined Realities (`passive:32905`): Non-Keystone Passive Skills in
+    // Medium Radius of allocated Keystone Passive Skills can be allocated
+    // without being connected to your tree.
+    let mut entwined_sources: Vec<u32> = build
+        .tree
+        .allocated_nodes
+        .iter()
+        .map(|id| id.0)
+        .filter(|id| !result.replaces(*id))
+        .filter(|id| {
+            nodes.get(id).is_some_and(|node| {
+                node.stats.iter().any(|stat| {
+                    pobr_rules::skill_env::clean_grant_text(stat)
+                        .trim()
+                        .eq_ignore_ascii_case(
+                            "non-keystone passive skills in medium radius of allocated keystone passive skills can be allocated without being connected to your tree",
+                        )
+                })
+            })
+        })
+        .collect();
+    entwined_sources.sort_unstable();
+    entwined_sources.dedup();
+    if let Some(&source_skill) = entwined_sources.first()
+        && let Some(medium) = bands
+            .iter()
+            .find(|band| band.label.eq_ignore_ascii_case("Medium"))
+    {
+        let inner = f64::from(medium.inner) * data.jewel_radii.distance_multiplier;
+        let outer = f64::from(medium.outer) * data.jewel_radii.distance_multiplier;
+        if inner.is_finite() && outer.is_finite() && inner >= 0.0 && outer >= inner {
+            let mut keystones: Vec<&PassiveNodeDef> = build
+                .tree
+                .allocated_nodes
+                .iter()
+                .filter_map(|id| nodes.get(&id.0))
+                .filter(|node| {
+                    node.kind == PassiveNodeKind::Keystone && node.x.is_some() && node.y.is_some()
+                })
+                .collect();
+            keystones.sort_unstable_by_key(|node| node.skill);
+            keystones.dedup_by_key(|node| node.skill);
+            let mut grant = AllocationGrant {
+                source: source_skill,
+                nodes: Vec::new(),
+                roots: Vec::new(),
+            };
+            for center in keystones {
+                result.rings.push(JewelRing {
+                    source: source_skill,
+                    center: center.skill,
+                    inner,
+                    outer,
+                });
+                let mut affected: Vec<u32> = nodes
+                    .values()
+                    .filter(eligible)
+                    .filter(|n| {
+                        n.kind != PassiveNodeKind::Keystone
+                            && n.skill != center.skill
+                            && in_ring(n, center, inner, outer)
+                    })
+                    .map(|n| n.skill)
+                    .collect();
+                affected.sort_unstable();
+                grant.nodes.extend(affected);
+            }
+            grant.nodes.sort_unstable();
+            grant.nodes.dedup();
+            if !grant.nodes.is_empty() {
+                result.allocation_grants.push(grant);
+            }
         }
     }
     for jewel in &build.radius_jewels {

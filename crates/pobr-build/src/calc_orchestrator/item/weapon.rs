@@ -83,3 +83,48 @@ pub(crate) fn weapon_accuracy_multipliers(build: &crate::Build) -> Vec<(String, 
         })
         .collect()
 }
+
+/// Local attack damage ranges on each equipped weapon, as
+/// `Weapon<Type><Min|Max>On<slot>`: what "Rallies for N% of Weapon Damage"
+/// scales by so allies in Presence receive flat added attack damage equal to
+/// `N%` of the granting weapon's local damage.
+pub(crate) fn weapon_damage_multipliers(
+    build: &crate::Build,
+    data: &BuildData,
+) -> Vec<(String, f64)> {
+    use pobr_data::item::EquipmentSlot;
+    use pobr_data::prelude::DamageType;
+    let mut out = Vec::new();
+    for slot in [EquipmentSlot::Weapon1, EquipmentSlot::Weapon2] {
+        let Some(item) = build.items.get(&slot) else {
+            continue;
+        };
+        let Some(contrib) = pobr_rules::skill_env::weapon_item_contribution(item, data) else {
+            continue;
+        };
+        let slot_id = slot.id();
+        let mut by_type = [
+            ("Physical", contrib.phys_min, contrib.phys_max),
+            ("Fire", 0.0, 0.0),
+            ("Cold", 0.0, 0.0),
+            ("Lightning", 0.0, 0.0),
+            ("Chaos", 0.0, 0.0),
+        ];
+        for (kind, min, max) in pobr_rules::skill_env::copied_weapon_damage(item, data) {
+            let idx = match kind {
+                DamageType::Physical => 0,
+                DamageType::Fire => 1,
+                DamageType::Cold => 2,
+                DamageType::Lightning => 3,
+                DamageType::Chaos => 4,
+            };
+            by_type[idx].1 += min;
+            by_type[idx].2 += max;
+        }
+        for (label, min, max) in by_type {
+            out.push((format!("Weapon{label}MinOn{slot_id}"), min));
+            out.push((format!("Weapon{label}MaxOn{slot_id}"), max));
+        }
+    }
+    out
+}

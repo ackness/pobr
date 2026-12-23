@@ -138,6 +138,7 @@ pub use pool_damage::{
 };
 pub use pool_setup::{
     MomHitPools, PoolBaseStats, build_pool_ctx, build_pool_state, minimum_es_bypass, mom_hit_pools,
+    with_hit_only_mom,
 };
 pub use scaled_damage::{
     AllMultExtras, DpsEndFactors, ScaledDamage, all_mult, dps_end_factors, scaled_damage_effect,
