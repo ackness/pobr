@@ -58,24 +58,31 @@ test('Items text, library replacement, removal and undo use single-slot worker e
   await detail.getByRole('button', { name: 'Remove', exact: true }).click();
   await idle(page);
   expect(await dps()).toBeLessThan(initialDps);
+  const callsBeforeUndo = (await calls()).length;
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await idle(page);
   expect(await dps()).toBe(initialDps);
+  // Undo returns to the cached pre-removal request without posting another worker edit.
+  expect((await calls()).length).toBe(callsBeforeUndo);
 
-  // A set switch uses the multi-slot equipment patch; a later slot edit still uses equipment_slot.
+  // Switching to Set 2 hits the prewarmed weapon-set cache; the first uncached edit on Set 2
+  // reconciles the session via the multi-slot equipment patch, and a later slot edit uses equipment_slot.
   await page.getByRole('button', { name: 'Set 2', exact: true }).click();
   await idle(page);
+  expect((await calls()).length).toBe(callsBeforeUndo);
   await slot('Main Hand').click();
   const second = await equippedText('weapon1');
   expect(second).toContain('Second Bow');
   const editedBow = second.replace('Second Bow', 'Edited Second Bow');
   await edit('weapon1', editedBow);
+  const refinedBow = editedBow.replace('10 to 20', '15 to 25');
+  await edit('weapon1', refinedBow);
   const stored = await savedState(page);
   expect(stored.weaponSwap.active).toBe(2);
   expect(stored.weaponSwap.alternate_items[0].text).toContain('First Bow');
   const edits = (await calls()).slice(afterImport);
   expect(edits.map(call => call.method)).toEqual([
-    'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession',
+    'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession',
   ]);
   const slotPatch = (slot: string, text: string | null) => ({
     op: 'equipment_slot', target: 'active', slot, text,
@@ -85,9 +92,8 @@ test('Items text, library replacement, removal and undo use single-slot worker e
     slotPatch('ring1', edited),
     slotPatch('ring1', importedRing),
     slotPatch('ring1', null),
-    slotPatch('ring1', importedRing),
     expect.objectContaining({ op: 'equipment', active: 2 }),
-    slotPatch('weapon1', editedBow),
+    slotPatch('weapon1', refinedBow),
   ]);
 });
 
