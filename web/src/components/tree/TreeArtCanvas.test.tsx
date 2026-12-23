@@ -41,6 +41,7 @@ vi.mock('../../lib/artAtlas', async original => {
 });
 
 import { TreeArtCanvas } from './TreeArtCanvas';
+import { buildTreeWeaponView } from './weaponSetView';
 
 const MANIFEST: ArtManifest = {
   schema: 'repoe-art-manifest/v1',
@@ -73,11 +74,16 @@ function makeFakeCanvas() {
     fill: vi.fn(),
     stroke: vi.fn(),
     drawImage: vi.fn(),
+    setLineDash: vi.fn(),
+    fillText: vi.fn(),
     lineCap: 'round',
     strokeStyle: '',
     fillStyle: '',
     lineWidth: 1,
     globalAlpha: 1,
+    textAlign: 'center',
+    textBaseline: 'middle',
+    font: '',
   };
   const canvas = {
     width: 0,
@@ -184,5 +190,46 @@ describe('TreeArtCanvas', () => {
     expect(translateCalls).toHaveLength(3);
     expect(translateCalls[2]).toEqual(draggedTranslate);
     expect(canvas.style.transform).toBe(gpuTransformBeforeSheetLoad);
+  });
+
+  it('draws dashed edges and numeric badges only for visible weapon sets', () => {
+    const { canvas, ctx } = makeFakeCanvas();
+    const placed = [
+      { skill: 1, id: 's', name: 'Shared', kind: 'normal' as const, x: 0, y: 0, connections: [2, 3] },
+      { skill: 2, id: 'w2', name: 'Set 2', kind: 'notable' as const, x: 200, y: 0, connections: [1] },
+      { skill: 3, id: 'w3', name: 'Set 3', kind: 'notable' as const, x: -200, y: 0, connections: [1] },
+    ];
+    const edges = [
+      { from: 1, to: 2, x1: 0, y1: 0, x2: 200, y2: 0 },
+      { from: 1, to: 3, x1: 0, y1: 0, x2: -200, y2: 0 },
+    ];
+    const swap = {
+      active: 2 as const,
+      alternate_items: [],
+      third_items: [],
+      exclusive_nodes: [[], [2]] as [number[], number[]],
+      third_exclusive_nodes: [3],
+    };
+    const activeSet2View = buildTreeWeaponView(placed, new Set([1, 2]), swap, 2, 'active', false);
+
+    hooks.beginRender();
+    (TreeArtCanvas as unknown as (p: unknown) => unknown)({
+      ...baseProps,
+      placed,
+      edges,
+      allocated: new Set([1, 2]),
+      visualAllocated: activeSet2View.visibleAllocated,
+      owner: activeSet2View.allOwner,
+      weaponView: activeSet2View,
+      view: { x: -400, y: -300, w: 800, h: 600 },
+    });
+    const canvasRefSlot = hooks.slots[0] as { current: unknown };
+    canvasRefSlot.current = canvas;
+    hooks.runEffects();
+
+    // Set 2 uses dashed strokes and badge "2"; hidden Set 3 badge "3" is never drawn.
+    expect(ctx.setLineDash).toHaveBeenCalledWith([38, 28]);
+    expect(ctx.fillText).toHaveBeenCalledWith('2', expect.any(Number), expect.any(Number));
+    expect(ctx.fillText).not.toHaveBeenCalledWith('3', expect.any(Number), expect.any(Number));
   });
 });

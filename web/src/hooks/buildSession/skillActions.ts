@@ -9,7 +9,7 @@ import type { SetSelection, SocketGroupInput } from '../../api/types';
 import { getBackend } from '../../api/backend';
 import { formatBuildImportError, requireCurrentTree } from '../../api/import';
 import { composeNotes, splitNotes, type Annotations } from '../../lib/annotations';
-import { groupEnabledInSet, hasThirdWeaponSetUnlocked, switchWeapons } from '../../lib/weaponSets';
+import { applyWeaponSetSelection, hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
 import { applyNamedConfig, applyNamedSkills, materialize, paramsFromDecoded, toRequest } from './serialization';
 import type { SessionCore } from './core';
 import type { ImportOptions } from './types';
@@ -32,11 +32,7 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
   const setWeaponSet = useCallback((set: 1 | 2 | 3) => {
     const current = stateRef.current;
     if (!current || (set === 3 && !hasThirdWeaponSetUnlocked(current))) return;
-    const main = current.params.main_socket_group;
-    const next = switchWeapons(current, set);
-    // Explicitly switching outside the selected skill's weapon-set binding moves its binding there.
-    apply({ ...next, socketGroups: next.socketGroups.map((group, i) =>
-      i === main && !groupEnabledInSet(group, set) ? { ...group, weapon_set: set, weapon_set_mask: undefined } : group) });
+    apply(applyWeaponSetSelection(current, set));
   }, [apply, stateRef]);
 
   const removeSocketGroup = useCallback(

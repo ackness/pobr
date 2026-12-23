@@ -137,6 +137,7 @@ function renderCanvas(
   session: BuildSession,
   lang: 'en-US' | 'zh-CN' = 'en-US',
   routePreview: { plan: { allocate: number[]; deallocate: number[]; goal: string; summary: string; steps: [] } } | null = null,
+  viewOpts: { weaponViewMode?: 'active' | 'shared' | 'all'; exclusiveOnly?: boolean } = {},
 ) {
   hooks.beginRender();
   const html = renderToStaticMarkup(
@@ -145,6 +146,8 @@ function renderCanvas(
       ascendancyFocus={{ current: null }}
       allocationMode={3}
       onAllocationMode={vi.fn()}
+      weaponViewMode={viewOpts.weaponViewMode}
+      exclusiveOnly={viewOpts.exclusiveOnly}
       session={session}
       lang={lang}
       nodes={nodes}
@@ -290,4 +293,37 @@ test('keeps SVG fallback visible while tree-frames is loading or failed, and ena
   const updatedSession = { ...session, allocatedNodes: [1, 2, 3] };
   renderCanvas(updatedSession);
   expect(ui.passiveTreeEdgesCalls).toBe(1);
+});
+
+test('filters inactive weapon sets off the canvas while supporting shared, merged, and exclusive-only modes', () => {
+  const session = makeSession([3]);
+
+  // Default active view (Set 1): Set 1 node is highlighted + badged, Shared node is dimmed, Set 3 node is hidden.
+  const activeHtml = renderCanvas(session, 'zh-CN');
+  expect(activeHtml).toMatch(/data-skill-id="1"[^>]*class="[^"]*node-allocated node-shared-dim/);
+  expect(activeHtml).toMatch(/data-skill-id="2"[^>]*class="[^"]*node-allocated[^"]*node-weapon-1/);
+  expect(activeHtml).not.toMatch(/data-skill-id="3"[^>]*class="[^"]*node-weapon-3/);
+  expect(activeHtml).toContain('data-weapon-badge="1"');
+  expect(activeHtml).not.toContain('data-weapon-badge="3"');
+
+  // Shared-only view: Shared node stays full brightness and all weapon-set badges/classes disappear.
+  const sharedHtml = renderCanvas(session, 'zh-CN', null, { weaponViewMode: 'shared' });
+  expect(sharedHtml).toMatch(/data-skill-id="1"[^>]*class="[^"]*node-allocated/);
+  expect(sharedHtml).not.toContain('node-shared-dim');
+  expect(sharedHtml).not.toContain('node-weapon-1');
+  expect(sharedHtml).not.toContain('data-weapon-badge=');
+
+  // Merged view: both Set 1 and Set 3 nodes render with badges while Shared node dims.
+  const mergedHtml = renderCanvas(session, 'zh-CN', null, { weaponViewMode: 'all' });
+  expect(mergedHtml).toMatch(/data-skill-id="1"[^>]*class="[^"]*node-shared-dim/);
+  expect(mergedHtml).toMatch(/data-skill-id="2"[^>]*class="[^"]*node-weapon-1/);
+  expect(mergedHtml).toMatch(/data-skill-id="3"[^>]*class="[^"]*node-weapon-3/);
+  expect(mergedHtml).toContain('data-weapon-badge="1"');
+  expect(mergedHtml).toContain('data-weapon-badge="3"');
+
+  // Exclusive-only toggle in active view: hides Shared node completely and leaves only Set 1 highlighted.
+  const exclusiveHtml = renderCanvas(session, 'zh-CN', null, { weaponViewMode: 'active', exclusiveOnly: true });
+  expect(exclusiveHtml).not.toMatch(/data-skill-id="1"[^>]*class="[^"]*node-allocated/);
+  expect(exclusiveHtml).toMatch(/data-skill-id="2"[^>]*class="[^"]*node-allocated[^"]*node-weapon-1/);
+  expect(exclusiveHtml).not.toContain('data-weapon-badge="3"');
 });

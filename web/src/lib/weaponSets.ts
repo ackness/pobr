@@ -112,6 +112,37 @@ export function hasThirdWeaponSet(state: {
   );
 }
 
+/** True when switching weapon sets can change equipped weapons or exclusive passive allocations. */
+export function hasWeaponSetVariations(state: {
+  allocatedNodes?: readonly number[];
+  weaponSwap?: WeaponSwap | null;
+}): boolean {
+  const swap = state.weaponSwap;
+  if (!swap) return false;
+  return swap.alternate_items.length > 0
+    || (swap.third_items?.length ?? 0) > 0
+    || swap.exclusive_nodes[0].length > 0
+    || swap.exclusive_nodes[1].length > 0
+    || (swap.third_exclusive_nodes?.length ?? 0) > 0
+    || hasThirdWeaponSetUnlocked(state);
+}
+
+/** Apply an explicit user switch to `target`, rebinding the selected skill if it excluded `target`. */
+export function applyWeaponSetSelection<T extends WeaponSetState & { params: { main_socket_group?: number } }>(
+  current: T,
+  target: WeaponSetNumber,
+): T {
+  const main = current.params.main_socket_group;
+  const next = switchWeapons(current, target);
+  return {
+    ...next,
+    socketGroups: next.socketGroups.map((group, i) =>
+      i === main && !groupEnabledInSet(group, target)
+        ? { ...group, weapon_set: target, weapon_set_mask: undefined }
+        : group),
+  };
+}
+
 /** Shared equipment and passives remain active in every set. Empty inactive
  * slots stay empty; a shield/quiver must never leak across a weapon swap.
  */

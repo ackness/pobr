@@ -14,6 +14,13 @@ import {
   type SpriteFrame,
 } from '../../lib/artAtlas';
 import type { passiveTreeEdges, ViewBox } from '../../lib/treeGeometry';
+import type { WeaponSetNumber } from '../../lib/weaponSets';
+import {
+  buildTreeWeaponView,
+  classifyTreeEdge,
+  WEAPON_SET_STYLES,
+  type TreeWeaponViewState,
+} from './weaponSetView';
 
 export interface TreeArtCanvasHandle {
   /** Imperatively apply live drag offset (world units) in sync with SVG scene translation. */
@@ -29,6 +36,7 @@ interface Props {
   visualAllocated: ReadonlySet<number>;
   jewels: BuildSession['jewels'];
   owner: ReadonlyMap<number, number>;
+  weaponView?: TreeWeaponViewState;
   view: ViewBox;
   canvasSize: { width: number; height: number };
   className?: string;
@@ -44,11 +52,7 @@ const GPU_ZOOM_MIN = 0.72;
 const GPU_ZOOM_MAX = 1.85;
 const ZOOM_REBAKE_MS = 100;
 
-const WEAPON_EDGE_COLOURS: Record<number, string> = {
-  1: '#64b5f6',
-  2: '#ce93d8',
-  3: '#fb923c',
-};
+const DIMMED_NODE_ALPHA = 0.42;
 
 /** World-unit icon & frame diameters calibrated to PoE2's passive tree spacing (min neighbor ~127, median ~284). */
 const NODE_VISUAL_SIZES: Record<PassiveNode['kind'], { icon: number; frame: number }> = {
@@ -114,7 +118,7 @@ function drawAspectFrame(
  * High-FPS HTML5 2D Canvas layer rendering PoE2 passive tree artwork underneath the interactive SVG hit layer:
  * - Pre-resolved flat sprite tables (zero per-frame lookup/string churn)
  * - Pre-masked circular skill icon atlases (zero per-node `ctx.clip()` calls)
- * - Overview LOD batching + weapon-set batched edges
+ * - Overview LOD batching + weapon-set batched edges with colorblind-safe dash/halo/badge encoding
  * - 160px overscan GPU `translate3d` live panning for locked 60 FPS drag responsiveness
  */
 export const TreeArtCanvas = memo(function TreeArtCanvas({
@@ -126,6 +130,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
   visualAllocated,
   jewels,
   owner,
+  weaponView,
   view,
   canvasSize,
   className,
@@ -141,6 +146,31 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
   const offsetBaseRef = useRef<{ ox: number; oy: number }>({ ox: 0, oy: 0 });
   const rafRef = useRef<number | null>(null);
   const zoomRebakeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fallbackView = useMemo<TreeWeaponViewState>(() => {
+    if (weaponView) return weaponView;
+    const base = buildTreeWeaponView(placed, allocated, undefined, 1, 'all', false);
+    const visibleOwner = new Map<number, WeaponSetNumber>();
+    for (const [skill, set] of owner) {
+      if ((set === 1 || set === 2 || set === 3) && visualAllocated.has(skill)) {
+        visibleOwner.set(skill, set);
+      }
+    }
+    return {
+      ...base,
+      allOwner: visibleOwner,
+      visibleOwner,
+      visibleAllocated: visualAllocated,
+      highlightedNodes: new Set(visibleOwner.keys()),
+      dimmedNodes: new Set<number>(),
+      dimShared: false,
+    };
+  }, [weaponView, placed, allocated, owner, visualAllocated]);
+
+  const effectiveView = weaponView ?? fallbackView;
+  const visibleAllocated = effectiveView.visibleAllocated;
+  const dimmedNodes = effectiveView.dimmedNodes;
+  const visibleOwner = effectiveView.visibleOwner;
 
   const { nodeSpecs, masterySpecs } = useMemo(() => {
     const nodesOut: ResolvedNodeSpec[] = [];
@@ -173,29 +203,30 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
     return { nodeSpecs: nodesOut, masterySpecs: masteriesOut };
   }, [manifest, placed]);
 
-  /** Nodes adjacent to at least one allocated node (rendered in PoE2's "CanAllocate" frame state). */
+  /** Nodes adjacent to at least one visible allocated node (suppressed in exclusive-only isolation). */
   const reachable = useMemo(() => {
     const adj = new Set<number>();
+    if (effectiveView.exclusiveOnly) return adj;
     for (const node of placed) {
-      if (!allocated.has(node.skill)) continue;
+      if (!visibleAllocated.has(node.skill)) continue;
       for (const next of node.connections ?? []) {
-        if (!allocated.has(next)) adj.add(next);
+        if (!visibleAllocated.has(next)) adj.add(next);
       }
     }
     for (const edge of edges) {
-      if (allocated.has(edge.from) && !allocated.has(edge.to)) adj.add(edge.to);
-      if (allocated.has(edge.to) && !allocated.has(edge.from)) adj.add(edge.from);
+      if (visibleAllocated.has(edge.from) && !visibleAllocated.has(edge.to)) adj.add(edge.to);
+      if (visibleAllocated.has(edge.to) && !visibleAllocated.has(edge.from)) adj.add(edge.from);
     }
     return adj;
-  }, [placed, allocated, edges]);
+  }, [placed, visibleAllocated, edges, effectiveView.exclusiveOnly]);
 
   const activeGroups = useMemo(() => {
     const groups = new Set<number>();
     for (const node of placed) {
-      if (node.group !== undefined && allocated.has(node.skill)) groups.add(node.group);
+      if (node.group !== undefined && visibleAllocated.has(node.skill)) groups.add(node.group);
     }
     return groups;
-  }, [placed, allocated]);
+  }, [placed, visibleAllocated]);
 
   const jewelFrameBySocket = useMemo(() => {
     const map = new Map<number, SpriteFrame>();
@@ -208,7 +239,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
 
   const sceneVersion = useMemo(
     () => ({}),
-    [manifest, nodeSpecs, masterySpecs, allocated, visualAllocated, reachable, activeGroups, jewelFrameBySocket, edges, owner, canvasSize, className, ascendancyId, ascExtent, heatmapActive],
+    [manifest, nodeSpecs, masterySpecs, effectiveView, reachable, activeGroups, jewelFrameBySocket, edges, canvasSize, className, ascendancyId, ascExtent, heatmapActive],
   );
 
   const draw = useCallback((panTx = renderedPanRef.current.tx, panTy = renderedPanRef.current.ty) => {
@@ -323,55 +354,92 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
         const img = getLoadedSheetImage(manifest, effectFrame.sheet);
         if (!img) continue;
         ctx.save();
-        ctx.globalAlpha = isActive ? 0.82 : 0.24;
+        ctx.globalAlpha = isActive ? (effectiveView.dimShared ? 0.38 : 0.82) : 0.24;
         drawFrame(ctx, img, effectFrame, m.x, m.y, 760, 760);
         ctx.restore();
       }
     }
 
-    // 4. Connections (inactive in 1 stroke pass, active glow in 1 stroke pass, active coloured edges batched by colour)
+    // 4. Connections: inactive -> dimmed shared -> bright shared -> highlighted weapon-set branches
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.strokeStyle = '#333844';
     ctx.lineWidth = 14;
-    const activeByColor = new Map<string, typeof edges>();
+    const sharedBrightEdges: typeof edges = [];
+    const sharedDimEdges: typeof edges = [];
+    const weaponEdges: Record<WeaponSetNumber, typeof edges> = { 1: [], 2: [], 3: [] };
     for (const e of edges) {
       if (Math.max(e.x1, e.x2) < visMinX || Math.min(e.x1, e.x2) > visMaxX) continue;
       if (Math.max(e.y1, e.y2) < visMinY || Math.min(e.y1, e.y2) > visMaxY) continue;
-      if (visualAllocated.has(e.from) && visualAllocated.has(e.to)) {
-        const ws = owner.get(e.from) ?? owner.get(e.to);
-        const col = (ws && WEAPON_EDGE_COLOURS[ws]) || '#e3c37b';
-        let list = activeByColor.get(col);
-        if (!list) { list = []; activeByColor.set(col, list); }
-        list.push(e);
-      } else {
+      const kind = classifyTreeEdge(e.from, e.to, effectiveView);
+      if (kind.kind === 'inactive') {
         ctx.moveTo(e.x1, e.y1);
         ctx.lineTo(e.x2, e.y2);
+      } else if (kind.kind === 'shared') {
+        (kind.dimmed ? sharedDimEdges : sharedBrightEdges).push(e);
+      } else {
+        weaponEdges[kind.set].push(e);
       }
     }
     ctx.stroke();
 
-    if (activeByColor.size > 0) {
+    if (sharedDimEdges.length > 0) {
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(182, 158, 112, 0.38)';
+      ctx.lineWidth = 16;
+      for (const e of sharedDimEdges) {
+        ctx.moveTo(e.x1, e.y1);
+        ctx.lineTo(e.x2, e.y2);
+      }
+      ctx.stroke();
+    }
+
+    if (sharedBrightEdges.length > 0) {
       ctx.beginPath();
       ctx.strokeStyle = 'rgba(216, 182, 111, 0.28)';
       ctx.lineWidth = 44;
-      for (const list of activeByColor.values()) {
-        for (const e of list) {
-          ctx.moveTo(e.x1, e.y1);
-          ctx.lineTo(e.x2, e.y2);
-        }
+      for (const e of sharedBrightEdges) {
+        ctx.moveTo(e.x1, e.y1);
+        ctx.lineTo(e.x2, e.y2);
       }
       ctx.stroke();
 
+      ctx.beginPath();
+      ctx.strokeStyle = '#e3c37b';
       ctx.lineWidth = 24;
-      for (const [col, list] of activeByColor) {
-        ctx.beginPath();
-        ctx.strokeStyle = col;
-        for (const e of list) {
-          ctx.moveTo(e.x1, e.y1);
-          ctx.lineTo(e.x2, e.y2);
-        }
-        ctx.stroke();
+      for (const e of sharedBrightEdges) {
+        ctx.moveTo(e.x1, e.y1);
+        ctx.lineTo(e.x2, e.y2);
+      }
+      ctx.stroke();
+    }
+
+    for (const set of [1, 2, 3] as const) {
+      const list = weaponEdges[set];
+      if (list.length === 0) continue;
+      const style = WEAPON_SET_STYLES[set];
+      ctx.beginPath();
+      ctx.strokeStyle = style.glow;
+      ctx.lineWidth = Math.max(38, 5 * invScale);
+      for (const e of list) {
+        ctx.moveTo(e.x1, e.y1);
+        ctx.lineTo(e.x2, e.y2);
+      }
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.strokeStyle = style.color;
+      ctx.lineWidth = Math.max(24, 2.8 * invScale);
+      if (typeof ctx.setLineDash === 'function' && style.dash.length > 0) {
+        ctx.setLineDash([...style.dash]);
+      }
+      for (const e of list) {
+        ctx.moveTo(e.x1, e.y1);
+        ctx.lineTo(e.x2, e.y2);
+      }
+      ctx.stroke();
+      if (typeof ctx.setLineDash === 'function' && style.dash.length > 0) {
+        ctx.setLineDash([]);
       }
     }
 
@@ -385,7 +453,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
         ctx.beginPath();
         for (const spec of nodeSpecs) {
           if (spec.kind !== 'normal' && spec.kind !== 'notable') continue;
-          if (allocated.has(spec.skill)) continue;
+          if (visibleAllocated.has(spec.skill)) continue;
           if (!inView(spec.x, spec.y, spec.frameSize)) continue;
           const r = spec.kind === 'notable' ? 62 : 40;
           ctx.moveTo(spec.x + r, spec.y);
@@ -419,19 +487,22 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
       };
 
       const visibleSpecs: ResolvedNodeSpec[] = [];
+      const highlightedSpecs: { spec: ResolvedNodeSpec; set: WeaponSetNumber }[] = [];
       for (const spec of nodeSpecs) {
-        const isAlloc = visualAllocated.has(spec.skill);
+        const isAlloc = visibleAllocated.has(spec.skill);
         if (!detailedNodes && !isAlloc && (spec.kind === 'normal' || spec.kind === 'notable')) {
           continue;
         }
         if (!inView(spec.x, spec.y, spec.frameSize)) continue;
         visibleSpecs.push(spec);
+        const ws = visibleOwner.get(spec.skill);
+        if (ws !== undefined) highlightedSpecs.push({ spec, set: ws });
       }
 
       // Batched circular dark icon backings (unallocated, then allocated)
       ctx.beginPath();
       for (const spec of visibleSpecs) {
-        if (spec.kind === 'jewel_socket' || spec.iconSize <= 0 || visualAllocated.has(spec.skill)) continue;
+        if (spec.kind === 'jewel_socket' || spec.iconSize <= 0 || visibleAllocated.has(spec.skill)) continue;
         const r = spec.iconSize * 0.5;
         ctx.moveTo(spec.x + r, spec.y);
         ctx.arc(spec.x, spec.y, r, 0, Math.PI * 2);
@@ -441,7 +512,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
 
       ctx.beginPath();
       for (const spec of visibleSpecs) {
-        if (spec.kind === 'jewel_socket' || spec.iconSize <= 0 || !visualAllocated.has(spec.skill)) continue;
+        if (spec.kind === 'jewel_socket' || spec.iconSize <= 0 || !visibleAllocated.has(spec.skill)) continue;
         const r = spec.iconSize * 0.5;
         ctx.moveTo(spec.x + r, spec.y);
         ctx.arc(spec.x, spec.y, r, 0, Math.PI * 2);
@@ -451,9 +522,15 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
 
       // Draw crisp sprites for all visible detailed nodes (and keystones, jewel sockets, allocated nodes at overview)
       for (const spec of visibleSpecs) {
-        const isAlloc = visualAllocated.has(spec.skill);
+        const isAlloc = visibleAllocated.has(spec.skill);
+        const isDimmed = isAlloc && dimmedNodes.has(spec.skill);
         const isReachable = !isAlloc && reachable.has(spec.skill);
         const frame = isAlloc ? spec.frameAlloc : isReachable ? spec.frameCanAlloc : spec.frameUnalloc;
+
+        if (isDimmed) {
+          ctx.save();
+          ctx.globalAlpha = DIMMED_NODE_ALPHA;
+        }
 
         if (spec.kind === 'jewel_socket') {
           if (frame) {
@@ -463,6 +540,7 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
           if (jewelFrame) {
             drawFrame(ctx, sheetImg(jewelFrame.sheet), jewelFrame, spec.x, spec.y, spec.iconSize, spec.iconSize);
           }
+          if (isDimmed) ctx.restore();
           continue;
         }
 
@@ -479,11 +557,92 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
         if (frame) {
           drawAspectFrame(ctx, sheetImg(frame.sheet), frame, spec.x, spec.y, spec.frameSize);
         }
+
+        if (isDimmed) ctx.restore();
+      }
+
+      // 6. High-contrast weapon-set exclusive beacons + numeric badges (`1` / `2` / `3`)
+      if (highlightedSpecs.length > 0) {
+        const minGlowRadius = 6.2 * invScale;
+        const minRingRadius = 5.6 * invScale;
+        const haloLine = Math.max(24, 4.2 * invScale);
+        const ringLine = Math.max(15, 2.2 * invScale);
+        for (const set of [1, 2, 3] as const) {
+          const style = WEAPON_SET_STYLES[set];
+          const entries = highlightedSpecs.filter(entry => entry.set === set);
+          if (entries.length === 0) continue;
+
+          ctx.beginPath();
+          for (const { spec } of entries) {
+            const r = Math.max(spec.frameSize * 0.56, minGlowRadius);
+            ctx.moveTo(spec.x + r, spec.y);
+            ctx.arc(spec.x, spec.y, r, 0, Math.PI * 2);
+          }
+          ctx.strokeStyle = style.glow;
+          ctx.lineWidth = haloLine;
+          ctx.stroke();
+
+          ctx.beginPath();
+          for (const { spec } of entries) {
+            const r = Math.max(spec.frameSize * 0.53, minRingRadius);
+            ctx.moveTo(spec.x + r, spec.y);
+            ctx.arc(spec.x, spec.y, r, 0, Math.PI * 2);
+          }
+          ctx.strokeStyle = style.color;
+          ctx.lineWidth = ringLine;
+          if (typeof ctx.setLineDash === 'function' && style.dash.length > 0) {
+            ctx.setLineDash(style.dash.map(segment => Math.max(segment * 0.65, 3 * invScale)));
+          }
+          ctx.stroke();
+          if (typeof ctx.setLineDash === 'function' && style.dash.length > 0) {
+            ctx.setLineDash([]);
+          }
+        }
+
+        const badgeAllNodes = scale * 108 >= 9.5;
+        const badgeNotableNodes = scale * 108 >= 4.2;
+        if (badgeNotableNodes && typeof ctx.fillText === 'function') {
+          let badgeTargets = badgeAllNodes
+            ? highlightedSpecs
+            : highlightedSpecs.filter(({ spec }) => spec.kind === 'notable' || spec.kind === 'keystone');
+          // Ensure every visible weapon set shows at least one badge even if its branch has only normal nodes.
+          if (!badgeAllNodes) {
+            const badgedSets = new Set(badgeTargets.map(entry => entry.set));
+            const fallback: typeof highlightedSpecs = [];
+            for (const set of [1, 2, 3] as const) {
+              if (badgedSets.has(set)) continue;
+              const first = highlightedSpecs.find(entry => entry.set === set);
+              if (first) fallback.push(first);
+            }
+            if (fallback.length > 0) badgeTargets = [...badgeTargets, ...fallback];
+          }
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (const { spec, set } of badgeTargets) {
+            const style = WEAPON_SET_STYLES[set];
+            const badgeR = Math.max(spec.frameSize * 0.27, 7.5 * invScale);
+            const offset = Math.max(spec.frameSize * 0.45, 7.5 * invScale);
+            const bx = spec.x + offset;
+            const by = spec.y - offset;
+
+            ctx.beginPath();
+            ctx.arc(bx, by, badgeR, 0, Math.PI * 2);
+            ctx.fillStyle = '#090c12';
+            ctx.fill();
+            ctx.strokeStyle = style.color;
+            ctx.lineWidth = Math.max(10, 1.8 * invScale);
+            ctx.stroke();
+
+            ctx.fillStyle = style.color;
+            ctx.font = `700 ${Math.round(badgeR * 1.35)}px system-ui, -apple-system, sans-serif`;
+            ctx.fillText(String(set), bx, by + badgeR * 0.06);
+          }
+        }
       }
     }
 
     ctx.restore();
-  }, [manifest, nodeSpecs, masterySpecs, allocated, visualAllocated, reachable, activeGroups, jewelFrameBySocket, edges, owner, view, canvasSize, className, ascendancyId, ascExtent, heatmapActive]);
+  }, [manifest, nodeSpecs, masterySpecs, effectiveView, visibleAllocated, dimmedNodes, visibleOwner, reachable, activeGroups, jewelFrameBySocket, edges, view, canvasSize, className, ascendancyId, ascExtent, heatmapActive]);
 
   const scheduleDraw = useCallback(() => {
     if (rafRef.current !== null) return;
