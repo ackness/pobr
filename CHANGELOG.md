@@ -4,6 +4,38 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-application-release-and-deployment).
 
+## [0.1.13] - 2026-12-23
+
+This release introduces a build-aware unique jewel trade search workbench covering Megalomaniac, Pale Sovereign's Demand, Heart of the Well, Against the Darkness, and standard or Time-Lost jewels across international and China-realm Trade2 markets, paired with a colorblind-safe passive tree weapon-set view, instant cached weapon-set switching, and over 100 newly modeled PoE 2 1.0 modifiers. It also ships `locale/1.0.0.5.3-2` with official PoE 2 1.0 China-realm client stat descriptions and all 97 official Simplified Chinese Affinity names, alongside WASM schema 30 Affinity catalog and tag-analysis APIs.
+
+### Breaking changes
+
+- The standalone WASM JSON API handshake is now schema 30 (previously 29), adding `affinityCatalogJson`, `buildAffinityTagsJson`, and optional `affinity_stacks` overrides on `VariantInput` and `CalculateBuildRequest`. Update the bindings and WASM binary together; clients checking `schemaVersion()` must expect 30. (#593)
+
+### Added
+
+- Add the unique jewel trade search workbench (`JewelSearchWorkbench`) supporting Megalomaniac, Pale Sovereign's Demand (with live equipped Affinity tag counts and current-gear vs. full-stack 3/5/7 scoring), Heart of the Well (66 verified EN/CN Trade2 explicit stats), Against the Darkness (23 Small/Notable radius mods with Small/Medium/Large selectors), and standard/Time-Lost jewels, featuring bilingual keyword and synonym search, build-archetype quick chips, complexity-budgeted Trade2 queries (`weight`/`count`/`and`/`not`), and localized Chinese/Traditional `Pale Sovereign's Demand` (`苍白王谕`) clipboard paste and CN Trade2 / WeGame import. (#593)
+- Add a colorblind-safe passive tree weapon-set view (`Merged`, `Shared`, `Set 1`, `Set 2`, `Set 3`, and `Exclusive only`) with distinct high-contrast line patterns, numeric badges, ownership tooltips, and a bounded calculation response cache with background sibling weapon-set precomputation for instant switching. (#590)
+- Expand PoE 2 1.0 and PoB2 parity modifier coverage with 100+ verified `special_mods.json` rules and 14 new config options, modeling Rally weapon damage sharing, Electrocute immunity, Archon crit and immunity bonuses, Coward's Legacy and Serpent's Lesson Low Life/Mana thresholds, Quecholli local crit override, Tetzlapokal's Desire Life Recharge, Harmony Within hit-only Mana-before-Life, Corrupted Blood loss reduction, Deflected crit mitigation and recoup, Kaltenhalt Parry Stun-to-Freeze buildup, 200% Armour chance, item slot disablers (The Bringer of Rain and Thief's Torment), Arcane Archery Bow+Wand gating, Entwined Realities Keystone radius grants, Baryanic Leylines Time-Lost radius scaling, Totem Life Regeneration and action-speed floors, and enemy curse ES recharge block. (#591)
+
+### Fixed
+
+- Guard filtered passive tree clicks, preserve skill bindings, and keep dashed weapon-set edge gaps open in the new passive tree view. (#590)
+- Round 6-digit item range rolls to integers, resolve all seven campaign quest `VariantOverride` nodes without double-counting legacy config, bridge Effective-gated enemy presence multipliers (`enemyMultiplierEnemyPresenceSeconds`), keep Harmony Within hit-only Mana-before-Life out of non-hit and DoT pools, and disable imported item-source skill groups owned by removed or disabled equipment slots. (#591)
+- Enforce build hard constraints (`Keep EHP` and custom limits) and resistance priorities when ranking or auto-picking unique jewel candidates, strip localized Chinese Affinity jewels in other sockets using engine-resolved socket IDs during `Limited to: 1` probing, validate same-tier Pale Sovereign's Demand Affinity conflicts and `countMin` bounds, refresh auto-picked baskets when constraints tighten, and guard synonym lookups with `Object.hasOwn`. (#593)
+
+### Data
+
+- Adopt `ackness/poe2-zh-cn-stats@locale/1.0.0.5.3-2` (paired with `ackness/repoe@facts/1.0.0.5.3-1` and `china-text/1.0.0.5.3-1`), adding 1,394 official PoE 2 1.0 China-realm stat lines (reducing supplemented lines from 326 to 34 and covering 412/412 Pale Sovereign's Demand Affinity bonus lines with official text), restoring `Pale Sovereign's Demand` (`苍白王谕`) and `1.0.0.5.3` display labels, aligning all 97 `zh-CN` Affinity names to official China-realm Trade2 wording, and updating the WeGame flask/charm duration test fixture to official 1.0 wording (`持续时间延长 15%`). (#592, #594)
+
+### For developers
+
+- Export `affinityCatalogJson` and `buildAffinityTagsJson` from `pobr-wasm` and wrap them on `PobrEngine` / `PobrBuild` in `web/scripts/wasm-sdk/{sdk.mjs,sdk.d.ts}` within the 20 KiB gzipped SDK budget, and update `docs/jewel-search.md`. (#593)
+
+### Internal
+
+- Align Playwright E2E session assertions with the worker calculation and weapon-set prewarm cache, and scope passive tree jewel socket option locators to accessible open options so closed `@ui-sdk` hover-prepared listboxes are ignored. (#596)
+
 ## [0.1.12] - 2026-12-21
 
 This release delivers a major wave of calculation and planner accuracy fixes across `FullDPS`, minion support compatibility, Spirit reservation, support-granted triggers, trap cooldowns, and native crafting affixes. On the Web side, it repairs the rune socket picker, adds an interactive editable equipment hover preview, and resolves localized and diacritic item artwork, alongside fully internationalized developer documentation and refreshed agent skills.
@@ -917,6 +949,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.13]: https://github.com/ackness/pobr/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/ackness/pobr/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/ackness/pobr/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/ackness/pobr/compare/v0.1.9...v0.1.10

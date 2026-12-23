@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "pobr-cli"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "clap",
  "pobr-build",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "pobr-pack"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "clap",
  "crc32fast",
@@ -638,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "pobr-parity"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "clap",
  "pobr-build",
@@ -680,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "pobr-wasm"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "pobr-build",
  "pobr-calc",
