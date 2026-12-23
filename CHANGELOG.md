@@ -32,6 +32,10 @@ This release introduces a build-aware unique jewel trade search workbench coveri
 
 - Export `affinityCatalogJson` and `buildAffinityTagsJson` from `pobr-wasm` and wrap them on `PobrEngine` / `PobrBuild` in `web/scripts/wasm-sdk/{sdk.mjs,sdk.d.ts}` within the 20 KiB gzipped SDK budget, and update `docs/jewel-search.md`. (#593)
 
+### Internal
+
+- Align Playwright E2E session assertions with the worker calculation and weapon-set prewarm cache, and scope passive tree jewel socket option locators to accessible open options so closed `@ui-sdk` hover-prepared listboxes are ignored. (#596)
+
 ## [0.1.12] - 2026-12-21
 
 This release delivers a major wave of calculation and planner accuracy fixes across `FullDPS`, minion support compatibility, Spirit reservation, support-granted triggers, trap cooldowns, and native crafting affixes. On the Web side, it repairs the rune socket picker, adds an interactive editable equipment hover preview, and resolves localized and diacritic item artwork, alongside fully internationalized developer documentation and refreshed agent skills.
