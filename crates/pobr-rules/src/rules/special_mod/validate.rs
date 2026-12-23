@@ -242,7 +242,7 @@ pub(super) fn tag(
         "ActorCondition" => (&["actor"], &["var", "varList", "neg", "actor"]),
         "SkillType" => (&[], &["skillType", "skillTypeList", "neg"]),
         "DamageType" => (&["damageType"], &["damageType"]),
-        "Multiplier" => (&["var"], &["var", "div", "limit"]),
+        "Multiplier" => (&["var"], &["var", "div", "limit", "actor", "limitTotal"]),
         "PerStat" => (&["stat"], &["stat", "div", "limit"]),
         "PercentStat" => (&["stat"], &["stat", "percent"]),
         "MultiplierThreshold" => (&["var", "threshold"], &["var", "threshold", "upper"]),
@@ -266,7 +266,7 @@ pub(super) fn tag(
             return Err(format!("unsupported {} field {field}", tag.tag_type));
         }
         match field.as_str() {
-            "neg" | "upper" | "includeTransfigured" => {
+            "neg" | "upper" | "includeTransfigured" | "limitTotal" => {
                 if !matches!(value, TemplateScalarDef::Bool(_)) {
                     return Err(format!("{field} requires a boolean"));
                 }

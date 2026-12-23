@@ -218,6 +218,22 @@ pub(crate) const READ_OUTSIDE_THE_DATABASE: &[(&str, &str)] = &[
         "GlovesBaseTransformedToFistsOfStone",
         "transforms equipped Gloves base type to Fists of Stone (calc_orchestrator::stage_build_view)",
     ),
+    (
+        "CanNotUseBody",
+        "disables equipped Body Armour unless ignoreItemDisablers is set (calc_orchestrator::disabled_equipment_slots)",
+    ),
+    (
+        "CanNotUseOtherRings",
+        "disables other equipped Rings unless ignoreItemDisablers is set (calc_orchestrator::disabled_equipment_slots)",
+    ),
+    (
+        "EntwinedRealities",
+        "grants unconnected allocation for Non-Keystone passives in Medium Radius of allocated Keystones (jewel_tree::passive_jewel_state)",
+    ),
+    (
+        "NonUniqueTimeLostJewelRadius",
+        "scales radius of Non-Unique Time-Lost Jewels (jewel_tree::non_unique_time_lost_jewel_radius_scale)",
+    ),
 ];
 
 /// A confirmed reader that only runs under a particular state. Every entry
@@ -482,9 +498,75 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: Some(Cow::Borrowed("multiplierMinionsInPresence")),
         },
     ),
+    (
+        "RallyWeaponDamage",
+        ReadGate {
+            state: Cow::Borrowed("a modelled ally is in your Presence and can receive your auras"),
+            config_option: Some(Cow::Borrowed("multiplierMinionsInPresence")),
+        },
+    ),
+    (
+        "MinionDamageFromPlayerRage",
+        ReadGate {
+            state: Cow::Borrowed("the build has an active minion"),
+            config_option: None,
+        },
+    ),
+    (
+        "MinionAttackSpeedFromPlayerRage",
+        ReadGate {
+            state: Cow::Borrowed("the build has an active minion"),
+            config_option: None,
+        },
+    ),
+    (
+        "MinionResistancesEqualYours",
+        ReadGate {
+            state: Cow::Borrowed("the build has an active minion"),
+            config_option: None,
+        },
+    ),
+    (
+        "WitheredReducedEnemyDamage",
+        ReadGate {
+            state: Cow::Borrowed("the enemy has Withered stacks in effective mode"),
+            config_option: Some(Cow::Borrowed("multiplierWitheredStackCount")),
+        },
+    ),
+    // `calc::ehp::corrupted_blood::configured_hit` scales consumed Corrupted Blood loss.
+    (
+        "CorruptedBloodAdditionalLifeLoss",
+        ReadGate {
+            state: Cow::Borrowed("Corrupted Blood is stored on you for the incoming hit"),
+            config_option: Some(Cow::Borrowed("selfCorruptedBloodStored")),
+        },
+    ),
+    // `calc::ehp`: extra deflection mitigation for incoming critical hits.
+    (
+        "DeflectedCriticalDeflectEffect",
+        ReadGate {
+            state: Cow::Borrowed("the incoming enemy hit can be critical"),
+            config_option: Some(Cow::Borrowed("enemyCritChance")),
+        },
+    ),
+    // `calc::skill_use_time::action_speed_factor`: Totem action speed floor.
+    (
+        "TotemActionSpeedCannotBeBelowBase",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill is a Totem"),
+            config_option: None,
+        },
+    ),
     // `calc::archon::expand` (configured snapshot).
     (
         "ArchonMovementSpeed",
+        ReadGate {
+            state: Cow::Borrowed("Affected by an Archon buff"),
+            config_option: Some(Cow::Borrowed("conditionAffectedByArchon")),
+        },
+    ),
+    (
+        "ArchonCriticalDamageBonus",
         ReadGate {
             state: Cow::Borrowed("Affected by an Archon buff"),
             config_option: Some(Cow::Borrowed("conditionAffectedByArchon")),
@@ -1489,6 +1571,10 @@ pub(crate) fn read_from_build_structure(
             "you can equip a non-unique sceptre while wielding a talisman",
             "off-hand non-Unique Sceptre alongside a Talisman (lord_of_the_wilds_unlocked)",
         ),
+        "ArcaneArchery" => (
+            "you can equip a wand while wielding a bow",
+            "off-hand Wand alongside a Bow (arcane_archery_unlocked)",
+        ),
         _ => return None,
     };
     let origin = modifier.origin.as_ref()?;
@@ -1512,6 +1598,7 @@ pub(crate) fn read_from_build_structure(
         "AdditionalWeaponSet" => super::additional_weapon_set_unlocked(build, data),
         "GemlingQuality" => super::skill::resolve::gemling_quality_flag(build, data),
         "LordOfTheWilds" => super::lord_of_the_wilds_unlocked(build, data),
+        "ArcaneArchery" => super::arcane_archery_unlocked(build, data),
         _ => unreachable!(),
     };
     active.then_some(reader)
@@ -1772,6 +1859,7 @@ pub fn diagnose(
         && let Some(offhand) = build.items.get(&super::EquipmentSlot::Weapon2)
         && !view.items.contains_key(&super::EquipmentSlot::Weapon2)
         && let Some(reason) = super::weapon2_talisman_sceptre_gate(build, data)
+            .or_else(|| super::weapon2_bow_wand_gate(build, data))
     {
         ReceivedLine::note_item(
             &mut context.received_lines,
@@ -1779,6 +1867,22 @@ pub fn diagnose(
             offhand,
             LineFate::LeftOut(reason),
         );
+    }
+    let ring3_unlocked = super::additional_ring_slot_allocated(build, data);
+    for (slot, reason) in super::disabled_equipment_slots(build) {
+        if slot == super::EquipmentSlot::Ring3 && !ring3_unlocked {
+            continue;
+        }
+        if let Some(item) = build.items.get(&slot)
+            && !view.items.contains_key(&slot)
+        {
+            ReceivedLine::note_item(
+                &mut context.received_lines,
+                slot.id(),
+                item,
+                LineFate::LeftOut(reason),
+            );
+        }
     }
     let reads = session.modifier_reads();
     let variables = session.read_variables();

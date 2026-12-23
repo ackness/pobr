@@ -566,10 +566,14 @@ fn radius_circle(
 ) -> Option<((f64, f64), JewelRadius)> {
     let socket = data.passive_nodes.get(&jewel.socket_node)?;
     let position = (socket.x?, socket.y?);
-    let radius = JewelRadius::Custom(
-        parse_jewel_radius(jewel.radius_label.as_deref())
-            .units_for_tree(&data.jewel_radii, build.tree_version.as_deref()),
-    );
+    let base_units = parse_jewel_radius(jewel.radius_label.as_deref())
+        .units_for_tree(&data.jewel_radii, build.tree_version.as_deref());
+    let scale = if crate::jewel_tree::is_non_unique_time_lost_jewel(jewel) {
+        crate::jewel_tree::non_unique_time_lost_jewel_radius_scale(build, data)
+    } else {
+        1.0
+    };
+    let radius = JewelRadius::Custom(base_units * scale);
     Some((position, radius))
 }
 

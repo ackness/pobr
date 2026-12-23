@@ -75,6 +75,7 @@ pub struct OutputTable {
     pub totem_duration_mod: f64,
     /// Maximum Life of a totem the selected skill places; 0 without one.
     pub totem_life: f64,
+    pub totem_life_regen: f64,
     /// Armour, Evasion and maximum Energy Shield of that totem ([`super::totem`]).
     pub totem_armour: f64,
     pub totem_evasion: f64,
@@ -348,12 +349,15 @@ pub struct OutputTable {
     pub es_recharge_delay: f64,
     /// ES recharge's absolute recovery per second (rate_fraction × energy_shield).
     pub es_recharge_per_second: f64,
+    /// Life recharge per second when `EnergyShieldRechargeAppliesToLife` holds.
+    pub life_recharge_per_second: f64,
     /// Avoidance chance family: hits / projectiles / each ailment (percentage).
     pub avoid_all_damage_from_hits: f64,
     pub avoid_projectile_damage: f64,
     pub avoid_stun: f64,
     pub avoid_ignite: f64,
     pub avoid_shock: f64,
+    pub avoid_electrocute: f64,
     pub avoid_chill: f64,
     pub avoid_freeze: f64,
     pub avoid_poison: f64,
@@ -762,6 +766,7 @@ impl Default for OutputTable {
             missing_totem_resist: [0.0; 4],
             totem_duration_mod: 1.0,
             totem_life: 0.0,
+            totem_life_regen: 0.0,
             totem_armour: 0.0,
             totem_evasion: 0.0,
             totem_energy_shield: 0.0,
@@ -965,11 +970,13 @@ impl Default for OutputTable {
             es_recharge_rate: 0.0,
             es_recharge_delay: 0.0,
             es_recharge_per_second: 0.0,
+            life_recharge_per_second: 0.0,
             avoid_all_damage_from_hits: 0.0,
             avoid_projectile_damage: 0.0,
             avoid_stun: 0.0,
             avoid_ignite: 0.0,
             avoid_shock: 0.0,
+            avoid_electrocute: 0.0,
             avoid_chill: 0.0,
             avoid_freeze: 0.0,
             avoid_poison: 0.0,

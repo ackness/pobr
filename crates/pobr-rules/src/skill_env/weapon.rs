@@ -262,11 +262,13 @@ pub fn weapon_item_contribution(
     let local_as = 1.0 + weapon_local_attack_speed(item) / 100.0;
     let mut crit_base = f64::from(w.crit_chance) / 100.0;
     let mut crit_inc = 0.0;
+    let mut crit_override = None;
     for (kind, value) in weapon_mod_texts(item).filter_map(|t| parse_weapon_local_crit(t)) {
         match kind {
             pobr_data::modifier::ModType::Base => crit_base += value,
             pobr_data::modifier::ModType::Inc => crit_inc += value,
-            _ => unreachable!("local crit parser only returns BASE or INC"),
+            pobr_data::modifier::ModType::Override => crit_override = Some(value),
+            _ => unreachable!("local crit parser only returns BASE, INC, or OVERRIDE"),
         }
     }
     let base_rate = if w.speed_ms > 0 {
@@ -297,7 +299,9 @@ pub fn weapon_item_contribution(
         attack_rate: base_rate * local_as,
         // Item.lua's weaponData.CritChance is rounded to two decimal places
         // before global increases and per-hand hit-chance corrections.
-        crit_chance: ((crit_base * (1.0 + crit_inc / 100.0) * 100.0) + 0.5).floor() / 100.0,
+        crit_chance: crit_override.unwrap_or_else(|| {
+            ((crit_base * (1.0 + crit_inc / 100.0) * 100.0) + 0.5).floor() / 100.0
+        }),
         flags,
         range: f64::from(w.range),
     })

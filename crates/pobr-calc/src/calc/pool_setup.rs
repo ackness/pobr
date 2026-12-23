@@ -105,8 +105,17 @@ pub fn build_pool_ctx(
         .clamp(0.0, 100.0);
     }
     // MoM shared (:2728) and per-type (:2773, capped at 100−shared).
-    let mom_shared = db
-        .sum_by_name(ModType::Base, cfg, &["DamageTakenFromManaBeforeLife"])
+    // Passive 30904: "Hit damage is taken from Mana before Life if your current
+    // Mana is higher than your current Life".
+    let mana_higher_mom = if db.flag(cfg, "HitDamageTakenFromManaIfManaHigherThanLife")
+        && base.mana_unreserved > base.life_recoverable
+    {
+        100.0
+    } else {
+        0.0
+    };
+    let mom_shared = (db.sum_by_name(ModType::Base, cfg, &["DamageTakenFromManaBeforeLife"])
+        + mana_higher_mom)
         .min(100.0);
     let mut mom_by_type = [0.0_f64; 5];
     for (idx, &name) in MOM_BY_TYPE_NAMES.iter().enumerate() {

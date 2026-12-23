@@ -322,6 +322,7 @@ export const STAT_SECTIONS: StatSectionDef[] = [
       { id: 'ArmourBreakMaimActive', hideZero: true },
       { id: 'EnemyLifeRegenerationBlocked', hideZero: true },
       { id: 'EnemyLifeRegeneration', format: 'float2', hideZero: true },
+      { id: 'EnemyEnergyShieldRechargeBlocked', hideZero: true },
       { id: 'WitheredStacksEffective', format: 'int', hideZero: true },
       { id: 'WitheredStacksPersist', hideZero: true },
       { id: 'AbyssalWastingActive', hideZero: true },

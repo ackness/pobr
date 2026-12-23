@@ -148,6 +148,17 @@ fn try_range_at(s: &str, range: f64) -> Option<(usize, String)> {
     if sign == Some('-') {
         value = -value;
     }
+    // Integer-bounded ranges resolve to integer rolls in PoE2 (preventing
+    // 6-digit export `{range:0.333333}` values from producing `7.999998` or
+    // `20.999997999999998`, which fail integer modifier patterns). Ranges
+    // with decimal bounds round symmetrically to at least 2 decimal places.
+    let dp = decimal_places(min_str).max(decimal_places(max_str));
+    value = if dp == 0 {
+        value.round()
+    } else {
+        let factor = 10_f64.powi(dp.clamp(2, 6) as i32);
+        (value * factor).round() / factor
+    };
     let consumed = idx + 1 + close + 1; // sign + '(' + body + ')'
     // `+` prefix: only kept when the result is positive (mirrors vendor
     // `(sign == "+" and value > 0)`).
@@ -157,6 +168,10 @@ fn try_range_at(s: &str, range: f64) -> Option<(usize, String)> {
         fmt_value(value)
     };
     Some((consumed, text))
+}
+
+fn decimal_places(s: &str) -> usize {
+    s.split_once('.').map_or(0, |(_, frac)| frac.len())
 }
 
 /// Splits `min-max`: finds the first `-` after the leading character (min's
@@ -220,22 +235,54 @@ mod tests {
     }
 
     #[test]
-    fn fractional_result_preserved() {
+    fn integer_ranges_round_to_integers_and_decimal_ranges_keep_precision() {
         // 40 + 0.3*(50-40) = 43.
         assert_eq!(ar("+(40-50) to maximum Life", 0.3), "+43 to maximum Life");
-        // 40 + 0.25*(45-40) = 41.25.
+        // Integer bounds round symmetrically (40 + 0.25*5 = 41.25 -> 41).
         assert_eq!(
             ar("(40-45)% increased Damage", 0.25),
-            "41.25% increased Damage"
+            "41% increased Damage"
+        );
+        // Decimal bounds preserve at least 2 decimal places.
+        assert_eq!(
+            ar("(0.5-1.5)% increased Damage", 0.25),
+            "0.75% increased Damage"
+        );
+        assert_eq!(
+            ar("Gains (0.15-0.2) Charges per Second", 0.963),
+            "Gains 0.2 Charges per Second"
+        );
+    }
+
+    #[test]
+    fn exported_six_digit_ranges_resolve_cleanly_to_integers() {
+        // Real poe.ninja / PoB2 6-digit `{range:...}` values on integer bounds
+        // previously formatted as `20.999997999999998`, `420.99994000000004`,
+        // `7.999998`, causing integer modifier rules to drop the lines.
+        assert_eq!(
+            ar("Adds 1 to (10-30) Lightning Damage to Attacks", 0.5499999),
+            "Adds 1 to 21 Lightning Damage to Attacks"
+        );
+        assert_eq!(
+            ar("Also grants (350-500) Guard", 0.4733329333333336),
+            "Also grants 421 Guard"
+        );
+        assert_eq!(
+            ar("(6-10)% increased Rarity of Items found", 0.4999995),
+            "8% increased Rarity of Items found"
+        );
+        assert_eq!(
+            ar("(40-60)% increased Charges gained", 0.65000005),
+            "53% increased Charges gained"
         );
     }
 
     #[test]
     fn two_ranges_in_one_line() {
-        // adds (1-2) to (3-5) physical: each range resolves independently.
+        // adds (1-2) to (3-5) physical: each integer range rounds half away from zero.
         assert_eq!(
             ar("Adds (1-2) to (3-5) Physical Damage", 0.5),
-            "Adds 1.5 to 4 Physical Damage"
+            "Adds 2 to 4 Physical Damage"
         );
     }
 
@@ -274,8 +321,13 @@ mod tests {
 
     #[test]
     fn negative_min_range() {
-        // (-5-10) → min=-5,max=10; range 0.5 → -5 + 0.5*15 = 2.5。
-        assert_eq!(ar("(-5-10)% increased Speed", 0.5), "2.5% increased Speed");
+        // Integer bounds (-5-10) at 0.5 -> 2.5 -> rounds to 3.
+        assert_eq!(ar("(-5-10)% increased Speed", 0.5), "3% increased Speed");
+        // Decimal bounds (-5.0-10.0) at 0.5 -> keeps 2.5.
+        assert_eq!(
+            ar("(-5.0-10.0)% increased Speed", 0.5),
+            "2.5% increased Speed"
+        );
     }
 
     #[test]

@@ -1161,6 +1161,27 @@ Implicits: 1
             "FacebreakerFireMin" | "FacebreakerFireMax" => {
                 "Has 9 to 14 Fire damage, +3 to +5 per Boss's Face Broken"
             }
+            "RallyWeaponDamage" => "Rallies for 10% of Weapon Damage",
+            "ArchonCriticalDamageBonus" => {
+                "Archon Buffs also grant 30% increased Critical Damage Bonus"
+            }
+            "MinionDamageFromPlayerRage" => "Every Rage also grants you 1% increased Minion Damage",
+            "MinionAttackSpeedFromPlayerRage" => {
+                "Every five Rage also grants you 2% increased Minion Attack Speed"
+            }
+            "MinionResistancesEqualYours" => "Minions' Resistances are equal to yours",
+            "WitheredReducedEnemyDamage" => {
+                "Withered also causes enemies to deal 1% reduced Damage"
+            }
+            "CorruptedBloodAdditionalLifeLoss" => {
+                "20% reduced additional Life Loss from Corrupted Blood"
+            }
+            "DeflectedCriticalDeflectEffect" => {
+                "Prevent +15% of Damage from Deflected Critical Hits"
+            }
+            "TotemActionSpeedCannotBeBelowBase" => {
+                "Totems' Action Speed cannot be modified to below base value"
+            }
             _ => panic!("new registered reader {name} needs an off/on fixture"),
         };
         for active in [false, true] {
@@ -1268,7 +1289,9 @@ Implicits: 1
                 "MeleePlayer"
             } else if matches!(
                 name,
-                "RecentlySummonedTotemsCannotDie" | "TotemPlacementSpeed"
+                "RecentlySummonedTotemsCannotDie"
+                    | "TotemPlacementSpeed"
+                    | "TotemActionSpeedCannotBeBelowBase"
             ) && (active || name == "RecentlySummonedTotemsCannotDie")
             {
                 "ShockwaveTotemPlayer"
@@ -1391,6 +1414,12 @@ Implicits: 0
                         } else {
                             String::new()
                         }
+                    } else if option == "selfCorruptedBloodStored" {
+                        if active {
+                            r#"<Config><Input name="selfCorruptedBloodStored" number="100"/></Config>"#.to_string()
+                        } else {
+                            String::new()
+                        }
                     } else if option == "timeSinceEnemyArmourBreak" {
                         if active {
                             r#"<Config><Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="timeSinceEnemyArmourBreak" number="1"/></Config>"#.to_string()
@@ -1412,6 +1441,11 @@ Implicits: 0
                         }
                     } else if option == "multiplierMinionsInPresence" {
                         String::new()
+                    } else if option == "multiplierWitheredStackCount" {
+                        let count = if active { 5 } else { 0 };
+                        format!(
+                            r#"<Config><Input name="multiplierWitheredStackCount" number="{count}"/></Config>"#
+                        )
                     } else if option == "multiplierImpalesOnEnemy" {
                         let count = if active { 5 } else { 0 };
                         format!(
@@ -1446,6 +1480,15 @@ Implicits: 0
             } else {
                 config
             };
+            let config = if config.is_empty()
+                && matches!(
+                    name,
+                    "MinionDamageFromPlayerRage" | "MinionAttackSpeedFromPlayerRage"
+                ) {
+                r#"<Config><Input name="multiplierRage" number="10"/></Config>"#.to_string()
+            } else {
+                config
+            };
             let extra_skill = if matches!(
                 name,
                 "BannerElementalResistance" | "BannerLifeRegenPercent"
@@ -1458,7 +1501,15 @@ Implicits: 0
             } else if name == "StolenKalguuranSkillNoReservation" && active {
                 r#"<Skill enabled="true"><Gem skillId="AscendancyMetaRemnantsOfKalguurPlayer" level="20" enabled="true"/></Skill>"#
             } else if name.starts_with("AllyLifeRegenFrom")
-                || (matches!(name, "Packleader" | "CompanionOnlyReviveSpeed") && active)
+                || name == "RallyWeaponDamage"
+                || (matches!(
+                    name,
+                    "Packleader"
+                        | "CompanionOnlyReviveSpeed"
+                        | "MinionDamageFromPlayerRage"
+                        | "MinionAttackSpeedFromPlayerRage"
+                        | "MinionResistancesEqualYours"
+                ) && active)
                 || matches!(
                     name,
                     "FlaskLifeRecoveryAppliesToCompanions"
@@ -1571,6 +1622,19 @@ Implicits: 0
 </PathOfBuilding2>"#,
                 )
                 .unwrap()
+            } else if name == "RallyWeaponDamage" {
+                parse_build(&format!(
+                    r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/></Skill>{extra_skill}</Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Shortsword
+Implicits: 1
+{text}
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+{config}</PathOfBuilding2>"#
+                ))
+                .unwrap()
             } else if let Some(base) = weapon_damage_base
                 && active
             {
@@ -1594,7 +1658,7 @@ Implicits: 0
                 ))
                 .unwrap()
             };
-            if name.starts_with("AllyLifeRegenFrom") {
+            if name.starts_with("AllyLifeRegenFrom") || name == "RallyWeaponDamage" {
                 build
                     .config
                     .multipliers
@@ -1608,6 +1672,7 @@ Implicits: 0
                         name,
                         "WitheredInfiniteDuration"
                             | "WitheredPreservedByIgnite"
+                            | "WitheredReducedEnemyDamage"
                             | "WeaponIgniteSpreadDelay"
                             | "IgniteSpreadDelay"
                             | "IgniteFasterAffectsSpread"
@@ -1626,7 +1691,10 @@ Implicits: 0
                             | "OverkillDamageToNearbyPercent"
                             | "DecayTransferOnKillPercent"
                     ),
-                extra_modifier_texts: if is_local_flask_reader || weapon_reader {
+                extra_modifier_texts: if is_local_flask_reader
+                    || weapon_reader
+                    || name == "RallyWeaponDamage"
+                {
                     Vec::new()
                 } else {
                     vec![text.to_string()]
@@ -1635,7 +1703,9 @@ Implicits: 0
             };
             if matches!(
                 name,
-                "WitheredInfiniteDuration" | "WitheredPreservedByIgnite"
+                "WitheredInfiniteDuration"
+                    | "WitheredPreservedByIgnite"
+                    | "WitheredReducedEnemyDamage"
             ) && (active || name == "WitheredPreservedByIgnite")
             {
                 options
@@ -1667,6 +1737,14 @@ Implicits: 0
                 options
                     .extra_modifier_texts
                     .push("Adds 100 to 100 Chaos Damage to Spells".into());
+            }
+            if matches!(
+                name,
+                "MinionDamageFromPlayerRage" | "MinionAttackSpeedFromPlayerRage"
+            ) {
+                options
+                    .extra_modifier_texts
+                    .push("Gain 2 Rage on Melee Hit".into());
             }
             if active && name == "NightguardProtectsLifeAndES" {
                 options

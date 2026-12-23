@@ -1346,6 +1346,12 @@
   {
     "category": "SkillMechanics",
     "higher_is_better": true,
+    "id": "TotemLifeRegen",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
     "id": "TotemArmour",
     "value_type": "Number"
   },
@@ -1878,6 +1884,12 @@
     "value_type": "Number"
   },
   {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "LifeRecharge",
+    "value_type": "Number"
+  },
+  {
     "category": "Avoidance",
     "higher_is_better": true,
     "id": "AvoidAllDamageFromHits",
@@ -1905,6 +1917,12 @@
     "category": "Avoidance",
     "higher_is_better": true,
     "id": "AvoidShock",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Avoidance",
+    "higher_is_better": true,
+    "id": "AvoidElectrocute",
     "value_type": "Percent"
   },
   {
@@ -2854,6 +2872,12 @@
     "higher_is_better": false,
     "id": "EnemyLifeRegeneration",
     "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "EnemyEnergyShieldRechargeBlocked",
+    "value_type": "Bool"
   },
   {
     "category": "Ailment",

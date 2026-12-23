@@ -15,11 +15,151 @@ use crate::{Build, BuildData};
 use pobr_data::catalog::{PassiveNodeDef, PassiveVariantEffect};
 use pobr_data::passive_tree::NodeId;
 use pobr_rules::ingest::passive::{AllocatedNode, node_source};
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+/// PoE2 1.0 multi-choice campaign quest passives (`QuestFlagRewardPassive*`)
+/// carried in `<Overrides><VariantOverride nodeId="..." effectId="..."/>` on
+/// poe.ninja / PoB2 exports. These nodes are absent from `official-tree.json`
+/// (matching `wegame.rs::CHOICE_QUEST_PASSIVES`), so we resolve their choices
+/// here and deduplicate against the corresponding legacy `<Config>` quest key.
+struct QuestChoiceOption {
+    effect_id: u32,
+    stats: &'static [&'static str],
+}
+
+struct QuestChoiceNode {
+    parent: u32,
+    config_key: &'static str,
+    options: &'static [QuestChoiceOption],
+}
+
+const QUEST_CHOICE_READER: &str = "campaign quest reward config";
+
+const QUEST_CHOICE_NODES: &[QuestChoiceNode] = &[
+    QuestChoiceNode {
+        parent: 22820, // QuestFlagRewardPassiveMedallion (Clan Relics)
+        config_key: "questAct 2Valley of the TitansMedallion",
+        options: &[
+            QuestChoiceOption {
+                effect_id: 59392, // Kabala Clan Relic
+                stats: &["30% increased Charm Charges gained", "+1 Charm Slot"],
+            },
+            QuestChoiceOption {
+                effect_id: 53229, // Sun Clan Relic
+                stats: &["30% increased Mana Recovery from Flasks", "+1 Charm Slot"],
+            },
+        ],
+    },
+    QuestChoiceNode {
+        parent: 52660, // QuestFlagRewardPassiveSnakeLadyPotion_ (Venom Draught)
+        config_key: "questAct 3Venom CryptsVenom Draught",
+        options: &[
+            QuestChoiceOption {
+                effect_id: 51539, // Venom Draught of Stone
+                stats: &["25% increased Stun Threshold"],
+            },
+            QuestChoiceOption {
+                effect_id: 1322, // Venom Draught of the Veil
+                stats: &["30% increased Elemental Ailment Threshold"],
+            },
+            QuestChoiceOption {
+                effect_id: 23584, // Venom Draught of Clarity
+                stats: &["25% increased Mana Regeneration Rate"],
+            },
+        ],
+    },
+    QuestChoiceNode {
+        parent: 61963, // QuestFlagRewardPassiveAct4Totem (Karui Lesson)
+        config_key: "questAct 4Eye of HinekoraTribal Medicine",
+        options: &[
+            QuestChoiceOption {
+                effect_id: 53541, // Kaom's Lesson
+                stats: &["30% increased Global Armour, Evasion and Energy Shield"],
+            },
+            QuestChoiceOption {
+                effect_id: 28333, // Rakiata's Lesson
+                stats: &[
+                    "+15% of Armour also applies to Elemental Damage",
+                    "Gain Deflection Rating equal to 12% of Evasion Rating",
+                    "12% faster start of Energy Shield Recharge",
+                ],
+            },
+        ],
+    },
+    QuestChoiceNode {
+        parent: 30762, // QuestFlagRewardPassiveTattoo1_ (Tattoo of Tawhoa)
+        config_key: "questAct 4Halls Of The DeadTawhoa's Test",
+        options: &[
+            QuestChoiceOption {
+                effect_id: 27836, // Dexterity Tattoo of Tawhoa
+                stats: &["+5 to Dexterity"],
+            },
+            QuestChoiceOption {
+                effect_id: 24890, // Lightning Tattoo of Tawhoa
+                stats: &["+5% to Lightning Resistance"],
+            },
+        ],
+    },
+    QuestChoiceNode {
+        parent: 61559, // QuestFlagRewardPassiveTattoo2 (Tattoo of Tasalio)
+        config_key: "questAct 4Halls Of The DeadTasalio's Test",
+        options: &[
+            QuestChoiceOption {
+                effect_id: 29191, // Intelligence Tattoo of Tasalio
+                stats: &["+5 to Intelligence"],
+            },
+            QuestChoiceOption {
+                effect_id: 37405, // Cold Tattoo of Tasalio
+                stats: &["+5% to Cold Resistance"],
+            },
+        ],
+    },
+    QuestChoiceNode {
+        parent: 7855, // QuestFlagRewardPassiveTattoo3 (Tattoo of Ngamahu)
+        config_key: "questAct 4Halls Of The DeadNgamahu's Test",
+        options: &[
+            QuestChoiceOption {
+                effect_id: 28411, // Strength Tattoo of Ngamahu
+                stats: &["+5 to Strength"],
+            },
+            QuestChoiceOption {
+                effect_id: 47471, // Fire Tattoo of Ngamahu
+                stats: &["+5% to Fire Resistance"],
+            },
+        ],
+    },
+    QuestChoiceNode {
+        parent: 64768, // QuestFlagRewardPassiveJusticeScaleActive (Goddess of Justice)
+        config_key: "questAct 4Abandoned PrisonGoddess of Justice",
+        options: &[
+            QuestChoiceOption {
+                effect_id: 37114, // Goddess of Justice (Life Flasks)
+                stats: &["30% increased Life Recovery from Flasks"],
+            },
+            QuestChoiceOption {
+                effect_id: 57480, // Goddess of Justice (Mana Flasks)
+                stats: &["30% increased Mana Recovery from Flasks"],
+            },
+        ],
+    },
+];
+
+fn quest_config_already_selected(build: &Build, config_key: &str) -> bool {
+    matches!(
+        build.config.raw_inputs.values.get(config_key),
+        Some(ConfigInputValue::Text(text))
+            if crate::xml_build::quest_reward_lines(text).next().is_some()
+    )
+}
 
 enum ChoiceResolution<'d> {
     Matched {
         parent_def: &'d PassiveNodeDef,
         effect: &'d PassiveVariantEffect,
+    },
+    QuestChoice {
+        stats: &'static [&'static str],
+        covered_by_config: bool,
     },
     Mismatch {
         ascendancy: bool,
@@ -42,6 +182,20 @@ fn resolve_override<'d>(
     effect_id: u32,
 ) -> ChoiceResolution<'d> {
     let Some(parent_def) = data.passive_nodes.get(&parent) else {
+        if let Some(quest) = QUEST_CHOICE_NODES.iter().find(|q| q.parent == parent) {
+            return match quest.options.iter().find(|opt| opt.effect_id == effect_id) {
+                Some(opt) => ChoiceResolution::QuestChoice {
+                    stats: opt.stats,
+                    covered_by_config: quest_config_already_selected(build, quest.config_key),
+                },
+                None => ChoiceResolution::Mismatch {
+                    ascendancy: false,
+                    diagnostic: format!(
+                        "VariantOverride({parent}={effect_id}): unknown campaign quest choice {effect_id} on node {parent}"
+                    ),
+                },
+            };
+        }
         return ChoiceResolution::Mismatch {
             ascendancy: true,
             diagnostic: format!(
@@ -165,6 +319,29 @@ pub(super) fn append_choice_nodes(
                 let source = node_source(parent, ascendancy);
                 session.record_unsupported_modifier_text(format!("Tree:{parent}: {diagnostic}"));
                 session.note_line(&source, &diagnostic, LineFate::Unparsed);
+            }
+            ChoiceResolution::QuestChoice {
+                stats,
+                covered_by_config,
+            } => {
+                let source = node_source(parent, false);
+                if covered_by_config {
+                    for &line in stats {
+                        session.note_line(&source, line, LineFate::ReadBy(QUEST_CHOICE_READER));
+                    }
+                    continue;
+                }
+                let to_parse: Vec<String> = stats.iter().map(|s| (*s).to_owned()).collect();
+                let (modifier_texts, dropped) = combine_wrapped(to_parse, engine_ctx(data));
+                unsupported.extend(dropped.into_iter().map(|line| (parent, line)));
+                if !modifier_texts.is_empty() {
+                    passive_nodes.push(AllocatedNode {
+                        native: None,
+                        node_id: NodeId(parent),
+                        ascendancy: false,
+                        modifier_texts,
+                    });
+                }
             }
             ChoiceResolution::Matched { parent_def, effect } => {
                 let ascendancy = parent_def.ascendancy_id.is_some();

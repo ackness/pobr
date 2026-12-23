@@ -1122,9 +1122,16 @@ fn scale_slot_gem_property_bonuses(scope: SelectionScope<'_>, bonuses: &mut [Gem
         })
     };
     // Reading the scales parses every passive, so look for a bonus first.
-    if [Amulet, Ring1, Ring2, Ring3, Weapon2]
-        .into_iter()
-        .all(|slot| slot_bonuses(slot).is_empty())
+    if [
+        Amulet,
+        Ring1,
+        Ring2,
+        Ring3,
+        pobr_data::item::EquipmentSlot::Weapon1,
+        Weapon2,
+    ]
+    .into_iter()
+    .all(|slot| slot_bonuses(slot).is_empty())
     {
         return;
     }

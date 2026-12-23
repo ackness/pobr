@@ -316,6 +316,7 @@ pub const DERIVED_STATS: &[&str] = &[
     "RemnantsPerUse",
     "GrenadesPerSecondFromCooldown",
     "TotemLife",
+    "TotemLifeRegen",
     "TotemArmour",
     "ActiveTotemLimit",
     "TotemEvasion",

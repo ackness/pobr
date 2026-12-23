@@ -444,6 +444,11 @@ pub(super) fn stage_build_cfg(
             "UniqueSpellsCastPast8Seconds",
         ),
         (
+            "multiplierUniqueAttacksUsedPast8Seconds",
+            "UniqueAttacksUsedPast8Seconds",
+        ),
+        ("multiplierHazardsTriggeredPast8s", "HazardsTriggeredPast8s"),
+        (
             "multiplierCooldownSkillsUsedRecently",
             "CooldownSkillsUsedRecently",
         ),

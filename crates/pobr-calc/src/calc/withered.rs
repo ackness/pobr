@@ -117,6 +117,21 @@ pub fn apply_withered(env: &mut Env) {
             .with_source(WITHERED_SOURCE)
             .with_origin(origin.clone()),
     );
+    let reduced_per_stack = player.sum_by_name(ModType::Base, cfg, &["WitheredReducedEnemyDamage"]);
+    if reduced_per_stack > 0.0 {
+        let reduced = (reduced_per_stack
+            * (1.0 + player.sum_by_name(ModType::Inc, cfg, &magnitude) / 100.0)
+            * player.more_by_name(cfg, &magnitude))
+        .floor()
+            * stacks;
+        if reduced > 0.0 {
+            env.enemy.mod_db.add_mod(
+                Modifier::number("Damage", ModType::Inc, -reduced)
+                    .with_source(WITHERED_SOURCE)
+                    .with_origin(origin.clone()),
+            );
+        }
+    }
     if cfg.constants.poe_1_0_enemy_rules && player.flag(cfg, CAN_WITHER) {
         for (flag_name, damage_taken) in [
             (WITHERED_FIRE_HITS, "FireDamageTaken"),

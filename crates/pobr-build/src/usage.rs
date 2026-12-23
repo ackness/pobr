@@ -1170,6 +1170,28 @@ fn is_weapon_accuracy_key(name: &str) -> bool {
     matches!(name, "AccuracyOnweapon1" | "AccuracyOnweapon2")
 }
 
+/// Keys populated into `cfg.multipliers` by
+/// `calc_orchestrator::item::weapon::weapon_damage_multipliers`.
+fn is_weapon_damage_key(name: &str) -> bool {
+    for prefix in [
+        "WeaponPhysicalMinOn",
+        "WeaponPhysicalMaxOn",
+        "WeaponFireMinOn",
+        "WeaponFireMaxOn",
+        "WeaponColdMinOn",
+        "WeaponColdMaxOn",
+        "WeaponLightningMinOn",
+        "WeaponLightningMaxOn",
+        "WeaponChaosMinOn",
+        "WeaponChaosMaxOn",
+    ] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            return matches!(rest, "weapon1" | "weapon2");
+        }
+    }
+    false
+}
+
 /// Keys populated into `cfg.stats` by `per_slot_attribute_requirements` and
 /// `requirements::requirement_snapshots`.
 fn is_attribute_requirement_stat_key(name: &str) -> bool {
@@ -1202,8 +1224,9 @@ fn is_attribute_requirement_stat_key(name: &str) -> bool {
 /// missing variable).
 fn is_build_derived_multiplier(name: &str) -> bool {
     use crate::calc_orchestrator::inject::{
-        MULT_CORRUPTED_ITEM, MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE, MULT_GRAND_SPECTRUM,
-        MULT_HERALD, MULT_NON_CORRUPTED_ITEM,
+        MULT_CORRUPTED_ITEM, MULT_EQUIPPED_ITEMS_WITH_COLD_RESISTANCE,
+        MULT_EQUIPPED_ITEMS_WITH_FIRE_RESISTANCE, MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE,
+        MULT_GRAND_SPECTRUM, MULT_HERALD, MULT_NON_CORRUPTED_ITEM,
     };
 
     if pobr_calc::calc::PassMultiplier::contains(name)
@@ -1229,6 +1252,8 @@ fn is_build_derived_multiplier(name: &str) -> bool {
                 | MULT_NON_CORRUPTED_ITEM
                 | MULT_HERALD
                 | MULT_GRAND_SPECTRUM
+                | MULT_EQUIPPED_ITEMS_WITH_FIRE_RESISTANCE
+                | MULT_EQUIPPED_ITEMS_WITH_COLD_RESISTANCE
                 | MULT_EQUIPPED_ITEMS_WITH_LIGHTNING_RESISTANCE
                 | "LifeCost"
                 | "Life"
@@ -1255,7 +1280,7 @@ fn is_build_derived_multiplier(name: &str) -> bool {
     if let Some(rest) = name.strip_prefix("RunesSocketedIn") {
         return is_equipment_slot_id(rest) || pobr_data::item::SquireSlot::from_id(rest).is_some();
     }
-    is_per_slot_defence_key(name) || is_weapon_accuracy_key(name)
+    is_per_slot_defence_key(name) || is_weapon_accuracy_key(name) || is_weapon_damage_key(name)
 }
 
 /// Whether `name` is a known calculated stat actually populated into `cfg.stats`

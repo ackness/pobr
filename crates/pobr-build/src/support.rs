@@ -55,7 +55,10 @@ pub(crate) fn weapon_classes_with_grip(
     if let Some(off) = build.items.get(&Weapon2)
         && let Some(base2) = data.base_item(&off.base.to_string())
         && (pobr_rules::skill_env::can_dual_wield(build, data, giants_blood)
-            || pobr_data::item::is_shield_item_class(&base2.item_class))
+            || pobr_data::item::is_shield_item_class(&base2.item_class)
+            || (main_class == "Bow"
+                && base2.item_class == "Wand"
+                && crate::calc_orchestrator::arcane_archery_unlocked(build, data)))
         && !classes.iter().any(|c| c == &base2.item_class)
     {
         classes.push(base2.item_class.clone());

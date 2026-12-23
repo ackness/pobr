@@ -1031,6 +1031,7 @@ fn apply_extra_auras(
         use super::buff_pass::PresenceRegeneration;
         auras.extend(PresenceRegeneration::MaximumLife.grants(env));
         auras.extend(PresenceRegeneration::BaseLifeRegen.grants(env));
+        auras.extend(super::buff_pass::rally_weapon_damage_grants(env));
     }
     // A Companion-tagged MinionModifier can grant an ExtraAura only to
     // that summoning skill's recipients. Keep it nested until this pass so
@@ -1249,6 +1250,55 @@ fn perform_minions(env: &mut Env) {
                 "Armour",
                 &mut minion.mod_db,
             );
+        }
+        // "Every Rage also grants you N% increased Minion Damage" / "Every five
+        // Rage also grants you N% increased Minion Attack Speed": evaluate on
+        // the player's Rage before crossing actors so the minion receives the
+        // player's current Rage bonus without borrowing player Rage stacks.
+        for (input, output, flags) in [
+            ("MinionDamageFromPlayerRage", "Damage", ModFlags::NONE),
+            ("MinionAttackSpeedFromPlayerRage", "Speed", ModFlags::ATTACK),
+        ] {
+            for row in env.player.mod_db.evaluate_by_name(&env.cfg, input) {
+                if !row.active || row.modifier.mod_type != ModType::Inc {
+                    continue;
+                }
+                let Some(val) = row.value else {
+                    continue;
+                };
+                if val == 0.0 {
+                    continue;
+                }
+                let mut granted = row.modifier.clone();
+                granted.name = output.into();
+                granted.flags |= flags;
+                granted.value = ModValue::Number(val);
+                granted.tags.clear();
+                minion.mod_db.add_mod(granted);
+            }
+        }
+        // "Minions' Resistances are equal to yours" (Carrion Call): override
+        // minion elemental and chaos resistances with the player's final values.
+        if env
+            .player
+            .mod_db
+            .flag(&env.cfg, "MinionResistancesEqualYours")
+        {
+            let origin = ModifierSource::new(SourceId::new(
+                SourceKind::GameConstant,
+                "minion.resistances_equal_yours",
+            ))
+            .with_raw_text("Minions' Resistances are equal to yours");
+            for (name, value) in [
+                ("FireResist", env.player.output.fire_resistance),
+                ("ColdResist", env.player.output.cold_resistance),
+                ("LightningResist", env.player.output.lightning_resistance),
+                ("ChaosResist", env.player.output.chaos_resistance),
+            ] {
+                minion.mod_db.add_mod(
+                    Modifier::number(name, ModType::Override, value).with_origin(origin.clone()),
+                );
+            }
         }
         let own_attributes = minion
             .has_own_attributes()
@@ -1793,10 +1843,17 @@ fn fill_mechanics(env: &mut Env) {
     // ES recharge (Lane2: recharge is independent of regen; the energy_shield_regen field keeps its existing logic)
     let zealots_oath = db.flag(cfg, "ZealotsOath");
     let es_recharge = calc_es_recharge(db, cfg, env.player.output.energy_shield, zealots_oath);
+    let (life_recharge, life_recharge_delay) =
+        super::defence::calc_life_recharge(db, cfg, env.player.output.life);
     env.player.output.es_recharge_rate = es_recharge.rate_fraction;
-    env.player.output.es_recharge_delay = es_recharge.delay_seconds;
+    env.player.output.es_recharge_delay = if es_recharge.rate_fraction > 0.0 {
+        es_recharge.delay_seconds
+    } else {
+        life_recharge_delay.unwrap_or(es_recharge.delay_seconds)
+    };
     env.player.output.es_recharge_per_second =
         es_recharge_per_second(&es_recharge, env.player.output.energy_shield);
+    env.player.output.life_recharge_per_second = life_recharge;
 
     // Avoidance chances (Lane2: hit/projectile/each ailment)
     // (CalcDefence.lua:2554-2557): the ES-halving condition for stun avoidance is now "ES >
@@ -1815,6 +1872,7 @@ fn fill_mechanics(env: &mut Env) {
     env.player.output.avoid_stun = avoidance.avoid_stun;
     env.player.output.avoid_ignite = avoidance.avoid_ignite;
     env.player.output.avoid_shock = avoidance.avoid_shock;
+    env.player.output.avoid_electrocute = avoidance.avoid_electrocute;
     env.player.output.avoid_chill = avoidance.avoid_chill;
     env.player.output.avoid_freeze = avoidance.avoid_freeze;
     env.player.output.avoid_poison = avoidance.avoid_poison;

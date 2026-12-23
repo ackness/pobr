@@ -7677,17 +7677,15 @@
     },
     {
       "id": "rage_events_and_rage_scaled_bonuses",
-      "pattern": "^(?:consume all rage when shapeshifting to human form to recover (\\d+(?:\\.\\d+)?)% of maximum life per rage consumed|every rage also grants you (\\d+(?:\\.\\d+)?)% increased minion damage|every five rage also grants you (\\d+(?:\\.\\d+)?)% increased minion attack speed|(\\d+)% faster start of inherent rage loss)$",
+      "pattern": "^(?:consume all rage when shapeshifting to human form to recover (\\d+(?:\\.\\d+)?)% of maximum life per rage consumed|(\\d+)% faster start of inherent rage loss)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
       "game_source": "Rage passives",
       "exporter": "absent",
-      "source_note": "Rage gained, consumed and lost over time is not simulated: the Rage count is a configured input, so gains and losses have no rate to apply. A bonus a Rage count gives to Minions would need the minion calculation to read the player's Rage, which is not built.",
+      "source_note": "Rage gained, consumed and lost over time is not simulated: the Rage count is a configured input, so gains and losses have no rate to apply.",
       "examples": [
         "Consume all Rage when Shapeshifting to Human form to recover 1% of maximum life per Rage Consumed",
-        "Every Rage also grants you 1% increased Minion Damage",
-        "Every five Rage also grants you 2% increased Minion Attack Speed",
         "200% faster start of inherent Rage loss"
       ]
     },
@@ -22426,6 +22424,3379 @@
       "source_note": "Dual elemental ground boost (Shocked + Chilled) for Wind Skills.",
       "examples": [
         "Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Shocked and Chilled Ground"
+      ]
+    },
+    {
+      "id": "local_rallies_for_weapon_damage",
+      "pattern": "^rallies for (\\d+(?:\\.\\d+)?)% of weapon damage$",
+      "mods": [
+        {
+          "name": "RallyWeaponDamage",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_aura_grant_%_base_attack_damage_to_nearby_allies; Commander Sword, Imperial Sword, UniqueDomhanMidwife5",
+      "source_note": "Grants nearby allies flat added Attack Damage equal to N% of the granting weapon's local damage via calc::buff_pass::rally_weapon_damage_grants.",
+      "examples": [
+        "Rallies for 10% of Weapon Damage"
+      ]
+    },
+    {
+      "id": "cannot_be_electrocuted",
+      "pattern": "^you cannot be electrocuted$",
+      "mods": [
+        {
+          "name": "ElectrocuteImmune",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_cannot_be_electrocuted; passive 64770 Morgana, the Storm Seer",
+      "source_note": "Sets ElectrocuteImmune, yielding 100% AvoidElectrocute in calc::defence.",
+      "examples": [
+        "You cannot be Electrocuted"
+      ]
+    },
+    {
+      "id": "unaffected_by_bleeding",
+      "pattern": "^unaffected by bleeding$",
+      "mods": [
+        {
+          "name": "SelfBleedEffect",
+          "type": "MORE",
+          "value": -100
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "unaffected_by_bleeding; passive 10169",
+      "source_note": "Sets SelfBleedEffect MORE -100 (0% effect of Bleeding on you, distinct from BleedImmune).",
+      "examples": [
+        "Unaffected by Bleeding"
+      ]
+    },
+    {
+      "id": "archon_buff_crit_damage_bonus",
+      "pattern": "^archon buffs also grant (\\d+(?:\\.\\d+)?)% increased critical damage bonus$",
+      "mods": [
+        {
+          "name": "ArchonCriticalDamageBonus",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "archon_buffs_also_grant_critical_damage_bonus_+%; passive 11428",
+      "source_note": "Applies CriticalStrikeMultiplier INC scaled by Archon/Buff effect in calc::archon when AffectedByArchon holds.",
+      "examples": [
+        "Archon Buffs also grant 30% increased Critical Damage Bonus"
+      ]
+    },
+    {
+      "id": "immune_to_freeze_and_chill_while_archon",
+      "pattern": "^immune to freeze and chill while affected by an archon buff$",
+      "mods": [
+        {
+          "name": "FreezeImmune",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AffectedByArchon"
+            }
+          ]
+        },
+        {
+          "name": "ChillImmune",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AffectedByArchon"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 10612",
+      "source_note": "Grants Freeze and Chill immunity while AffectedByArchon holds.",
+      "examples": [
+        "Immune to Freeze and Chill while affected by an Archon Buff"
+      ]
+    },
+    {
+      "id": "immune_to_shock_while_archon",
+      "pattern": "^immune to shock while affected by an archon buff$",
+      "mods": [
+        {
+          "name": "ShockImmune",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AffectedByArchon"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 15991",
+      "source_note": "Grants Shock immunity while AffectedByArchon holds.",
+      "examples": [
+        "Immune to Shock while affected by an Archon Buff"
+      ]
+    },
+    {
+      "id": "immune_to_bleeding_while_archon",
+      "pattern": "^immune to bleeding while affected by an archon buff$",
+      "mods": [
+        {
+          "name": "BleedImmune",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AffectedByArchon"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 59781",
+      "source_note": "Grants Bleeding immunity while AffectedByArchon holds.",
+      "examples": [
+        "Immune to Bleeding while affected by an Archon Buff"
+      ]
+    },
+    {
+      "id": "cold_and_lightning_resist_per_fire_resist_item",
+      "pattern": "^\\+(\\d+(?:\\.\\d+)?)% to cold and lightning resistances per equipped item with a fire resistance modifier$",
+      "mods": [
+        {
+          "name": "ColdResist",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "EquippedItemsWithFireResistance"
+            }
+          ]
+        },
+        {
+          "name": "LightningResist",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "EquippedItemsWithFireResistance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "cold_and_lightning_resist_+_per_equipped_item_with_a_fire_resistance_mod; Safrin's Resolve",
+      "source_note": "Scales Cold and Lightning Resistance by EquippedItemsWithFireResistance supplied by calc_orchestrator::inject.",
+      "examples": [
+        "+5% to Cold and Lightning Resistances per Equipped Item with a Fire Resistance Modifier"
+      ]
+    },
+    {
+      "id": "fire_and_lightning_resist_per_cold_resist_item",
+      "pattern": "^\\+(\\d+(?:\\.\\d+)?)% to fire and lightning resistances per equipped item with a cold resistance modifier$",
+      "mods": [
+        {
+          "name": "FireResist",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "EquippedItemsWithColdResistance"
+            }
+          ]
+        },
+        {
+          "name": "LightningResist",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "EquippedItemsWithColdResistance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "fire_and_lightning_resist_+_per_equipped_item_with_a_cold_resistance_mod; Zaida's Longevity",
+      "source_note": "Scales Fire and Lightning Resistance by EquippedItemsWithColdResistance supplied by calc_orchestrator::inject.",
+      "examples": [
+        "+5% to Fire and Lightning Resistances per Equipped Item with a Cold Resistance Modifier"
+      ]
+    },
+    {
+      "id": "cowards_legacy_low_life_threshold",
+      "pattern": "^you are considered on low life while at (\\d+(?:\\.\\d+)?)% of maximum life or below(?: instead)?$",
+      "mods": [
+        {
+          "name": "LowLifePercentage",
+          "type": "OVERRIDE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "low_life_threshold_%_override; Coward's Legacy",
+      "source_note": "Overrides the Low Life threshold percentage read by calc::limit_display::low_life_percentage, session auto-LowLife, and EHP.",
+      "examples": [
+        "You are considered on Low Life while at 75% of maximum Life or below instead"
+      ]
+    },
+    {
+      "id": "minion_resistances_equal_yours",
+      "pattern": "^minions' resistances are equal to yours$",
+      "mods": [
+        {
+          "name": "MinionResistancesEqualYours",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Carrion Call",
+      "source_note": "Overrides minion Fire/Cold/Lightning/Chaos Resistances with the player's final resistances in calc::perform.",
+      "examples": [
+        "Minions' Resistances are equal to yours"
+      ]
+    },
+    {
+      "id": "minion_damage_per_rage",
+      "pattern": "^every rage also grants you (\\d+(?:\\.\\d+)?)% increased minion damage$",
+      "mods": [
+        {
+          "name": "MinionDamageFromPlayerRage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "RageEffect"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 42660",
+      "source_note": "Evaluates player RageEffect and forwards Damage INC to minions in calc::perform.",
+      "examples": [
+        "Every Rage also grants you 1% increased Minion Damage"
+      ]
+    },
+    {
+      "id": "minion_attack_speed_per_five_rage",
+      "pattern": "^every five rage also grants you (\\d+(?:\\.\\d+)?)% increased minion attack speed$",
+      "mods": [
+        {
+          "name": "MinionAttackSpeedFromPlayerRage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "RageEffect",
+              "div": 5
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 42660",
+      "source_note": "Evaluates player RageEffect per 5 stacks and forwards Attack Speed INC to minions in calc::perform.",
+      "examples": [
+        "Every five Rage also grants you 2% increased Minion Attack Speed"
+      ]
+    },
+    {
+      "id": "hits_ignore_pdr_of_pinned_enemies",
+      "pattern": "^hits ignore physical damage reduction of pinned enemy monsters$",
+      "mods": [
+        {
+          "name": "IgnoreEnemyPhysicalDamageReduction",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Pinned"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 15287",
+      "source_note": "Clamps positive enemy Physical Damage Reduction to 0 while enemy is Pinned in calc::offence::enemy_physical_reduction.",
+      "examples": [
+        "Hits ignore Physical Damage Reduction of Pinned Enemy Monsters"
+      ]
+    },
+    {
+      "id": "lightning_damage_does_not_contribute_to_shock",
+      "pattern": "^lightning damage from hits does not contribute to shock chance$",
+      "mods": [
+        {
+          "name": "LightningCannotShock",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 9029",
+      "source_note": "Excludes Lightning damage from Shock buildup/chance in calc::ailment::ailment_damage_type_applies.",
+      "examples": [
+        "Lightning damage from Hits does not Contribute to Shock Chance"
+      ]
+    },
+    {
+      "id": "withered_enemies_deal_reduced_damage",
+      "pattern": "^withered also causes enemies to deal (\\d+(?:\\.\\d+)?)% reduced damage$",
+      "mods": [
+        {
+          "name": "WitheredReducedEnemyDamage",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 20495",
+      "source_note": "Applies reduced enemy Damage per Withered stack (scaled by WitherEffect) in calc::withered::apply_withered.",
+      "examples": [
+        "Withered also causes enemies to deal 1% reduced Damage"
+      ]
+    },
+    {
+      "id": "all_damage_from_hits_contributes_to_chill",
+      "pattern": "^all damage from hits contributes to chill magnitude$",
+      "mods": [
+        {
+          "name": "PhysicalCanChill",
+          "type": "FLAG",
+          "value": true
+        },
+        {
+          "name": "FireCanChill",
+          "type": "FLAG",
+          "value": true
+        },
+        {
+          "name": "LightningCanChill",
+          "type": "FLAG",
+          "value": true
+        },
+        {
+          "name": "ChaosCanChill",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 18849",
+      "source_note": "Enables all non-Cold damage types to contribute to Chill magnitude.",
+      "examples": [
+        "All Damage from Hits Contributes to Chill Magnitude"
+      ]
+    },
+    {
+      "id": "all_damage_from_hits_with_weapon_contributes_to_chill",
+      "pattern": "^all damage from hits with this weapon contributes to chill magnitude$",
+      "mods": [
+        {
+          "name": "PhysicalCanChill",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            },
+            {
+              "type": "SkillType",
+              "skillType": "Attack"
+            }
+          ]
+        },
+        {
+          "name": "FireCanChill",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            },
+            {
+              "type": "SkillType",
+              "skillType": "Attack"
+            }
+          ]
+        },
+        {
+          "name": "LightningCanChill",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            },
+            {
+              "type": "SkillType",
+              "skillType": "Attack"
+            }
+          ]
+        },
+        {
+          "name": "ChaosCanChill",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            },
+            {
+              "type": "SkillType",
+              "skillType": "Attack"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Tidebreaker",
+      "source_note": "Enables all damage from attacks with this weapon to contribute to Chill magnitude.",
+      "examples": [
+        "All Damage from Hits with this Weapon Contributes to Chill Magnitude"
+      ]
+    },
+    {
+      "id": "all_damage_from_hits_with_weapon_contributes_to_freeze",
+      "pattern": "^all damage from hits with this weapon contributes to freeze buildup$",
+      "mods": [
+        {
+          "name": "PhysicalCanFreeze",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            }
+          ]
+        },
+        {
+          "name": "FireCanFreeze",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            }
+          ]
+        },
+        {
+          "name": "LightningCanFreeze",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            }
+          ]
+        },
+        {
+          "name": "ChaosCanFreeze",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Frostbreath",
+      "source_note": "Enables all damage from attacks with this weapon to contribute to Freeze buildup.",
+      "examples": [
+        "All Damage from Hits with this Weapon Contributes to Freeze Buildup"
+      ]
+    },
+    {
+      "id": "all_damage_with_weapon_causes_electrocution",
+      "pattern": "^all damage with this weapon causes electrocution buildup$",
+      "mods": [
+        {
+          "name": "PhysicalCanElectrocute",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            }
+          ]
+        },
+        {
+          "name": "FireCanElectrocute",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            }
+          ]
+        },
+        {
+          "name": "ColdCanElectrocute",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            }
+          ]
+        },
+        {
+          "name": "LightningCanElectrocute",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            }
+          ]
+        },
+        {
+          "name": "ChaosCanElectrocute",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Brain Rattler",
+      "source_note": "Enables all damage types from attacks with this weapon to contribute to Electrocute buildup.",
+      "examples": [
+        "All damage with this Weapon causes Electrocution buildup"
+      ]
+    },
+    {
+      "id": "chaos_damage_from_hits_contributes_to_electrocute",
+      "pattern": "^chaos damage from hits also contributes to electrocute buildup$",
+      "mods": [
+        {
+          "name": "ChaosCanElectrocute",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Beyond Reach",
+      "source_note": "Enables Chaos damage from hits to contribute to Electrocute buildup.",
+      "examples": [
+        "Chaos Damage from Hits also Contributes to Electrocute Buildup"
+      ]
+    },
+    {
+      "id": "lightning_damage_on_shocked_ground_contributes_to_electrocute",
+      "pattern": "^lightning damage from hits against enemies on shocked ground contributes to electrocution buildup$",
+      "mods": [
+        {
+          "name": "LightningCanElectrocute",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "OnShockedGround"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 50687",
+      "source_note": "Enables Lightning damage to contribute to Electrocute buildup when enemy is on Shocked Ground.",
+      "examples": [
+        "Lightning Damage from Hits against enemies on Shocked Ground Contributes to Electrocution Buildup"
+      ]
+    },
+    {
+      "id": "leech_recovers_based_on_chaos_damage",
+      "pattern": "^leech recovers based on chaos damage as well as physical damage$",
+      "mods": [
+        {
+          "name": "LifeLeechBasedOnChaosDamage",
+          "type": "FLAG",
+          "value": true
+        },
+        {
+          "name": "ManaLeechBasedOnChaosDamage",
+          "type": "FLAG",
+          "value": true
+        },
+        {
+          "name": "EnergyShieldLeechBasedOnChaosDamage",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 25781",
+      "source_note": "Includes Chaos damage alongside Physical damage for Life, Mana, and Energy Shield leech in calc::survivability.",
+      "examples": [
+        "Leech recovers based on Chaos Damage as well as Physical Damage"
+      ]
+    },
+    {
+      "id": "leech_life_less_quickly",
+      "pattern": "^leech life (\\d+(?:\\.\\d+)?)% less quickly$",
+      "mods": [
+        {
+          "name": "LifeLeechRate",
+          "type": "MORE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 33369",
+      "source_note": "Multiplicative reduction to LifeLeechRate.",
+      "examples": [
+        "Leech Life 67% less quickly"
+      ]
+    },
+    {
+      "id": "leech_mana_slower",
+      "pattern": "^leech mana (\\d+(?:\\.\\d+)?)% slower$",
+      "mods": [
+        {
+          "name": "ManaLeechRate",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "HandWrapsManaLeech",
+      "source_note": "Additive reduction to ManaLeechRate.",
+      "examples": [
+        "Leech Mana 20% slower"
+      ]
+    },
+    {
+      "id": "skills_used_while_readied_increased_amount_leeched",
+      "pattern": "^skills used while readied have (\\d+(?:\\.\\d+)?)% increased amount leeched$",
+      "mods": [
+        {
+          "name": "LifeLeechAmount",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        },
+        {
+          "name": "ManaLeechAmount",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        },
+        {
+          "name": "EnergyShieldLeechAmount",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 8827",
+      "source_note": "Increases leech amount for skills used from Ready Stance (conditionUsedFromReadyStance).",
+      "examples": [
+        "Skills used while Readied have 30% increased amount Leeched"
+      ]
+    },
+    {
+      "id": "skills_used_while_readied_gain_as_extra_physical",
+      "pattern": "^skills used while readied gain (\\d+(?:\\.\\d+)?)% of damage as extra physical damage$",
+      "mods": [
+        {
+          "name": "DamageGainAsPhysical",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "non_skill_base_all_damage_%_to_gain_as_physical_if_used_from_readied",
+      "source_note": "Adds DamageGainAsPhysical while UsedFromReadyStance holds.",
+      "examples": [
+        "Skills used while Readied Gain 10% of Damage as Extra Physical Damage"
+      ]
+    },
+    {
+      "id": "skills_used_while_readied_area_of_effect",
+      "pattern": "^skills used while readied have (\\d+(?:\\.\\d+)?)% increased area of effect$",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "skill_area_of_effect_+%_if_used_from_readied",
+      "source_note": "Increases AreaOfEffect while UsedFromReadyStance holds.",
+      "examples": [
+        "Skills used while Readied have 20% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "skills_used_while_readied_bleeding_magnitude",
+      "pattern": "^skills used while readied have (\\d+(?:\\.\\d+)?)% increased bleeding magnitude$",
+      "mods": [
+        {
+          "name": "AilmentMagnitude",
+          "type": "INC",
+          "value": "$1",
+          "keyword_flags": [
+            "Bleed"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "base_bleeding_effect_+%_if_used_from_readied",
+      "source_note": "Increases Bleeding AilmentMagnitude while UsedFromReadyStance holds.",
+      "examples": [
+        "Skills used while Readied have 20% increased Bleeding Magnitude"
+      ]
+    },
+    {
+      "id": "damage_if_used_ready_stance_skill_recently",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage if you have used a skill from ready stance recently$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedReadyStanceSkillRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "damage_+%_if_you_have_used_a_skill_from_readied_stance_recently",
+      "source_note": "Increases Damage when conditionUsedReadyStanceSkillRecently is active.",
+      "examples": [
+        "20% increased Damage if you have used a skill from Ready Stance Recently"
+      ]
+    },
+    {
+      "id": "reduced_movement_speed_penalty_while_readied",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced movement speed penalty while readied$",
+      "mods": [
+        {
+          "name": "MovementSpeedPenalty",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 29675, 35225, 38737, 52308",
+      "source_note": "Reduces MovementSpeedPenalty while UsedFromReadyStance holds.",
+      "examples": [
+        "10% reduced Movement Speed Penalty while Readied",
+        "25% reduced Movement Speed Penalty while Readied"
+      ]
+    },
+    {
+      "id": "reduced_movement_speed_penalty_using_fire_skills",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced movement speed penalty from using fire skills while moving$",
+      "mods": [
+        {
+          "name": "MovementSpeedPenalty",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "Fire"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 14265",
+      "source_note": "Reduces MovementSpeedPenalty for Fire skills.",
+      "examples": [
+        "5% reduced Movement Speed Penalty from using Fire Skills while moving"
+      ]
+    },
+    {
+      "id": "reduced_movement_speed_penalty_using_cold_skills",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced movement speed penalty from using cold skills while moving$",
+      "mods": [
+        {
+          "name": "MovementSpeedPenalty",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "Cold"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 33852",
+      "source_note": "Reduces MovementSpeedPenalty for Cold skills.",
+      "examples": [
+        "5% reduced Movement Speed Penalty from using Cold Skills while moving"
+      ]
+    },
+    {
+      "id": "attack_aoe_while_wielding_quarterstaff",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased attack area of effect while wielding a quarterstaff$",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsingQuarterstaff"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "attack_area_of_effect_+%_while_wielding_quarterstaff; passive 326",
+      "source_note": "Increases Attack AreaOfEffect while wielding a Quarterstaff.",
+      "examples": [
+        "8% increased Attack Area of Effect while wielding a Quarterstaff"
+      ]
+    },
+    {
+      "id": "electrocution_duration_increased",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased electrocution duration$",
+      "mods": [
+        {
+          "name": "ElectrocuteDuration",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 43090",
+      "source_note": "Increases ElectrocuteDuration read by calc::ailment.",
+      "examples": [
+        "20% increased Electrocution Duration"
+      ]
+    },
+    {
+      "id": "reduced_slowing_potency_while_have_totem",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced slowing potency of debuffs on you while you have a totem$",
+      "mods": [
+        {
+          "name": "SlowEffectOnSelf",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "HaveTotem"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 51820",
+      "source_note": "Reduces SlowEffectOnSelf while HaveTotem holds.",
+      "examples": [
+        "50% reduced Slowing Potency of Debuffs on You while you have a Totem"
+      ]
+    },
+    {
+      "id": "reduced_self_shock_duration_while_have_totem",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced duration of shock inflicted on you while you have a totem$",
+      "mods": [
+        {
+          "name": "SelfShockDuration",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "HaveTotem"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 19249",
+      "source_note": "Reduces SelfShockDuration while HaveTotem holds.",
+      "examples": [
+        "50% reduced duration of Shock inflicted on you while you have a Totem"
+      ]
+    },
+    {
+      "id": "reduced_self_ignite_duration_while_have_totem",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced duration of ignites? inflicted on you while you have a totem$",
+      "mods": [
+        {
+          "name": "SelfIgniteDuration",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "HaveTotem"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 24438",
+      "source_note": "Reduces SelfIgniteDuration while HaveTotem holds.",
+      "examples": [
+        "50% reduced duration of Ignites inflicted on you while you have a Totem"
+      ]
+    },
+    {
+      "id": "reduced_self_chill_duration_while_have_totem",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced duration of chill inflicted on you while you have a totem$",
+      "mods": [
+        {
+          "name": "SelfChillDuration",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "HaveTotem"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 43396",
+      "source_note": "Reduces SelfChillDuration while HaveTotem holds.",
+      "examples": [
+        "50% reduced duration of Chill inflicted on you while you have a Totem"
+      ]
+    },
+    {
+      "id": "max_elemental_resistances_while_have_totem",
+      "pattern": "^\\+(\\d+(?:\\.\\d+)?)% to maximum elemental resistances while you have a totem$",
+      "mods": [
+        {
+          "name": "ElementalResistMax",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "HaveTotem"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 18419",
+      "source_note": "Raises maximum elemental resistances while HaveTotem holds.",
+      "examples": [
+        "+1% to Maximum Elemental Resistances while you have a Totem"
+      ]
+    },
+    {
+      "id": "more_armour_from_equipped_boots_while_have_totem",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% more armour from equipped boots while you have a totem$",
+      "mods": [
+        {
+          "name": "Armour",
+          "type": "MORE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SlotName",
+              "slotName": "Boots"
+            },
+            {
+              "type": "Condition",
+              "var": "HaveTotem"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 25823",
+      "source_note": "Applies MORE Armour scoped to Boots while HaveTotem holds.",
+      "examples": [
+        "50% more Armour from Equipped Boots while you have a Totem"
+      ]
+    },
+    {
+      "id": "empowered_attacks_gain_physical_as_extra_fire",
+      "pattern": "^empowered attacks gain (\\d+(?:\\.\\d+)?)% of physical damage as extra fire damage$",
+      "mods": [
+        {
+          "name": "PhysicalDamageGainAsFire",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Empowered"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 20511",
+      "source_note": "Adds PhysicalDamageGainAsFire on Empowered Attacks.",
+      "examples": [
+        "Empowered Attacks Gain 15% of Physical Damage as Extra Fire damage"
+      ]
+    },
+    {
+      "id": "empowered_attacks_stun_buildup",
+      "pattern": "^empowered attacks have (\\d+(?:\\.\\d+)?)% increased stun buildup$",
+      "mods": [
+        {
+          "name": "EnemyHeavyStunBuildup",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Empowered"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 14777",
+      "source_note": "Increases EnemyHeavyStunBuildup on Empowered Attacks.",
+      "examples": [
+        "Empowered Attacks have 50% increased Stun Buildup"
+      ]
+    },
+    {
+      "id": "stun_threshold_during_empowered_attacks",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased stun threshold during empowered attacks$",
+      "mods": [
+        {
+          "name": "StunThreshold",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Empowered"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 14777",
+      "source_note": "Increases StunThreshold while Empowered holds.",
+      "examples": [
+        "100% increased Stun Threshold during Empowered Attacks"
+      ]
+    },
+    {
+      "id": "enemies_pinned_deal_reduced_damage",
+      "pattern": "^enemies pinned by you deal (\\d+(?:\\.\\d+)?)% reduced damage$",
+      "mods": [
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "Damage",
+                "type": "INC",
+                "value": {
+                  "ref": "$1",
+                  "ops": [
+                    {
+                      "negate": {}
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Pinned"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 2967",
+      "source_note": "Applies reduced enemy Damage INC when enemy is Pinned.",
+      "examples": [
+        "Enemies Pinned by you deal 25% reduced Damage"
+      ]
+    },
+    {
+      "id": "enemies_pinned_cannot_deal_critical_hits",
+      "pattern": "^enemies pinned by you cannot deal critical hits$",
+      "mods": [
+        {
+          "name": "EnemyCritChance",
+          "type": "OVERRIDE",
+          "value": 0,
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Pinned"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 4447",
+      "source_note": "Overrides EnemyCritChance to 0 when enemy is Pinned.",
+      "examples": [
+        "Enemies Pinned by you cannot deal Critical Hits"
+      ]
+    },
+    {
+      "id": "enemies_on_chilled_ground_take_fire_damage",
+      "pattern": "^enemies standing on chilled ground take (\\d+(?:\\.\\d+)?)% increased fire damage$",
+      "mods": [
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "FireDamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "OnChilledGround"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 37967",
+      "source_note": "Applies enemy FireDamageTaken INC when conditionEnemyOnChilledGround is active.",
+      "examples": [
+        "Enemies standing on Chilled Ground take 25% increased Fire Damage"
+      ]
+    },
+    {
+      "id": "enemies_on_ignited_ground_take_cold_damage",
+      "pattern": "^enemies standing on ignited ground take (\\d+(?:\\.\\d+)?)% increased cold damage$",
+      "mods": [
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "ColdDamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "OnIgnitedGround"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 37967",
+      "source_note": "Applies enemy ColdDamageTaken INC when conditionEnemyOnIgnitedGround is active.",
+      "examples": [
+        "Enemies standing on Ignited Ground take 25% increased Cold Damage"
+      ]
+    },
+    {
+      "id": "enemies_permanently_take_damage_per_chill_second",
+      "pattern": "^enemies permanently take (\\d+(?:\\.\\d+)?)% increased damage for each second they've ever been chilled by you, up to a maximum of (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1",
+                "tags": [
+                  {
+                    "type": "Multiplier",
+                    "var": "EnemyChilledByYouSeconds",
+                    "limit": "$2",
+                    "limitTotal": true
+                  }
+                ]
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Effective"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "permanent_damage_+%_per_second_of_chill",
+      "source_note": "Applies enemy DamageTaken INC scaled by multiplierEnemyChilledByYouSeconds capped by limitTotal.",
+      "examples": [
+        "Enemies permanently take 1% increased Damage for each second they've ever been Chilled by you, up to a maximum of 10%"
+      ]
+    },
+    {
+      "id": "corrupted_gems_cost_efficiency_during_flask",
+      "pattern": "^skills from corrupted gems have (\\d+(?:\\.\\d+)?)% increased cost efficiency during any flask effect$",
+      "mods": [
+        {
+          "name": "CostEfficiency",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "GemCorrupted"
+            },
+            {
+              "type": "Condition",
+              "var": "UsingFlask"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "corrupted_skills_have_+%_increased_skill_cost_efficiency_during_flask_effect; Zerphi's Genesis",
+      "source_note": "Increases CostEfficiency for corrupted skill gems while UsingFlask holds.",
+      "examples": [
+        "Skills from Corrupted Gems have 20% increased Cost Efficiency during any Flask Effect"
+      ]
+    },
+    {
+      "id": "no_inherent_rage_loss_during_flask",
+      "pattern": "^no inherent loss of rage during effect$",
+      "mods": [
+        {
+          "name": "InherentRageLossIsPrevented",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsingFlask"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Blood of the Warrior",
+      "source_note": "Sets InherentRageLossIsPrevented while UsingFlask holds.",
+      "examples": [
+        "No Inherent loss of Rage during effect"
+      ]
+    },
+    {
+      "id": "charm_effect_per_empty_charm_slot",
+      "pattern": "^charms applied to you have (\\d+(?:\\.\\d+)?)% increased effect per empty charm slot$",
+      "mods": [
+        {
+          "name": "CharmEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "EmptyCharms"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 39568",
+      "source_note": "Scales CharmEffect INC by EmptyCharms supplied by calc_orchestrator.",
+      "examples": [
+        "Charms applied to you have 100% increased Effect per empty Charm slot"
+      ]
+    },
+    {
+      "id": "companions_in_presence_onslaught_while_shapeshifted",
+      "pattern": "^companions in your presence have onslaught while you are shapeshifted$",
+      "mods": [
+        {
+          "name": "MinionModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "ExtraAura",
+                "type": "LIST",
+                "value": {
+                  "mods": [
+                    {
+                      "name": "Condition:Onslaught",
+                      "type": "FLAG",
+                      "value": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "Companion"
+            },
+            {
+              "type": "Condition",
+              "var": "Shapeshifted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 55450",
+      "source_note": "Grants Onslaught to Companions in Presence via Companion-scoped MinionModifier + ExtraAura while Shapeshifted.",
+      "examples": [
+        "Companions in your Presence have Onslaught while you are Shapeshifted"
+      ]
+    },
+    {
+      "id": "vile_knight_damage_per_enemy_presence_second",
+      "pattern": "^deal (\\d+(?:\\.\\d+)?)% increased damage with hits to rare or unique enemies for each second they've ever been in your presence, up to a maximum of (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Hit"
+          ],
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "EnemyPresenceSeconds",
+              "limit": "$2",
+              "limitTotal": true
+            },
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "RareOrUnique"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "The Vile Knight",
+      "source_note": "Scales Hit Damage against Rare or Unique enemies by enemy Multiplier:EnemyPresenceSeconds capped by limitTotal.",
+      "examples": [
+        "Deal 1% increased Damage with Hits to Rare or Unique Enemies for each second they've ever been in your Presence, up to a maximum of 200%"
+      ]
+    },
+    {
+      "id": "arcane_surge_effect_per_10pct_missing_mana",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased effect of arcane surge on you per ten percent missing mana$",
+      "mods": [
+        {
+          "name": "ArcaneSurgeEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "MissingManaPercent",
+              "div": 10
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "arcane_surge_effect_on_self_+%_per_10%_missing_mana; passive 39204",
+      "source_note": "Scales ArcaneSurgeEffect by user-configured multiplierMissingManaPercent in steps of 10%.",
+      "examples": [
+        "20% increased Effect of Arcane Surge on you per ten percent missing Mana"
+      ]
+    },
+    {
+      "id": "damage_per_hazard_triggered_past_8s",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage for each hazard triggered in the (?:last|past) 8 seconds, up to (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "HazardsTriggeredPast8s",
+              "limit": "$2",
+              "limitTotal": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 42032",
+      "source_note": "Scales Damage INC by multiplierHazardsTriggeredPast8s capped by limitTotal.",
+      "examples": [
+        "10% increased Damage for each Hazard triggered in the last 8 seconds, up to 50%"
+      ]
+    },
+    {
+      "id": "life_regen_rate_per_hazard_triggered_past_8s",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased life regeneration rate per hazard triggered in the (?:last|past) 8 seconds, up to (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "LifeRegen",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "HazardsTriggeredPast8s",
+              "limit": "$2",
+              "limitTotal": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 1403",
+      "source_note": "Scales LifeRegen INC by multiplierHazardsTriggeredPast8s capped by limitTotal.",
+      "examples": [
+        "10% increased Life Regeneration rate per Hazard Triggered in the past 8 seconds, up to 30%"
+      ]
+    },
+    {
+      "id": "mana_regen_rate_per_hazard_triggered_past_8s",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased mana regeneration rate per hazard triggered in the (?:last|past) 8 seconds, up to (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "ManaRegen",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "HazardsTriggeredPast8s",
+              "limit": "$2",
+              "limitTotal": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 1403",
+      "source_note": "Scales ManaRegen INC by multiplierHazardsTriggeredPast8s capped by limitTotal.",
+      "examples": [
+        "10% increased Mana Regeneration rate per Hazard Triggered in the past 8 seconds, up to 30%"
+      ]
+    },
+    {
+      "id": "attack_damage_per_different_non_instant_spell_past_8s",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased attack damage for each different non-instant spell you've used in the past 8 seconds$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "UniqueSpellsCastPast8Seconds"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 10727",
+      "source_note": "Scales Attack Damage INC by multiplierUniqueSpellsCastPast8Seconds.",
+      "examples": [
+        "12% increased Attack Damage for each different Non-Instant Spell you've used in the past 8 seconds"
+      ]
+    },
+    {
+      "id": "spell_damage_per_different_non_instant_attack_past_8s",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased spell damage for each different non-instant attack you've used in the past 8 seconds$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Spell"
+          ],
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "UniqueAttacksUsedPast8Seconds"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 56237",
+      "source_note": "Scales Spell Damage INC by multiplierUniqueAttacksUsedPast8Seconds.",
+      "examples": [
+        "12% increased Spell Damage for each different Non-Instant Attack you've used in the past 8 seconds"
+      ]
+    },
+    {
+      "id": "body_armour_grants_thorns_damage",
+      "pattern": "^body armour grants (\\d+(?:\\.\\d+)?)% increased thorns damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Thorns"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "NormalBodyArmourEquipped"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 20195",
+      "source_note": "Smith of Kitava: increases Thorns Damage while a Normal Body Armour is equipped.",
+      "examples": [
+        "Body Armour grants 100% increased Thorns damage"
+      ]
+    },
+    {
+      "id": "impale_magnitude_per_necrotic_poison",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased impale magnitude per necrotic poison on target, up to a maximum of (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "ImpaleEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "NecroticPoisonsOnEnemy",
+              "limit": "$2",
+              "limitTotal": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 55982",
+      "source_note": "Scales ImpaleEffect INC by multiplierNecroticPoisonsOnEnemy capped by limitTotal.",
+      "examples": [
+        "15% increased Impale Magnitude per Necrotic Poison on target, up to a maximum of 45%"
+      ]
+    },
+    {
+      "id": "impale_magnitude_against_pinned_enemies",
+      "pattern": "^impales inflicted on targets pinned by you have (\\d+(?:\\.\\d+)?)% increased magnitude$",
+      "mods": [
+        {
+          "name": "ImpaleEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Pinned"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 52977",
+      "source_note": "Increases ImpaleEffect when enemy is Pinned.",
+      "examples": [
+        "Impales inflicted on targets Pinned by you have 50% increased Magnitude"
+      ]
+    },
+    {
+      "id": "curse_magnitude_per_impale_on_target",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased magnitude of curses you inflict on targets per impale on them up to (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "CurseEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "ImpalesOnTarget",
+              "limit": "$2",
+              "limitTotal": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 57538",
+      "source_note": "Scales CurseEffect INC by ImpalesOnTarget capped by limitTotal.",
+      "examples": [
+        "2% increased Magnitude of Curses you inflict on targets per Impale on them up to 20%"
+      ]
+    },
+    {
+      "id": "life_on_killing_bleeding_enemy",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum life on killing a bleeding enemy$",
+      "mods": [
+        {
+          "name": "LifeOnKill",
+          "type": "BASE",
+          "value": 1,
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "Life",
+              "percent": "$1"
+            },
+            {
+              "type": "Condition",
+              "var": "EnemyBleeding"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 60034",
+      "source_note": "Adds LifeOnKill from player maximum Life when enemy is Bleeding.",
+      "examples": [
+        "Recover 3% of maximum Life on Killing a Bleeding Enemy"
+      ]
+    },
+    {
+      "id": "mana_on_killing_necrotic_poisoned_enemy",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum mana on kill against enemies affected by necrotic poison$",
+      "mods": [
+        {
+          "name": "ManaOnKill",
+          "type": "BASE",
+          "value": 1,
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "Mana",
+              "percent": "$1"
+            },
+            {
+              "type": "MultiplierThreshold",
+              "var": "NecroticPoisonsOnEnemy",
+              "threshold": 1
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive 36085",
+      "source_note": "Adds ManaOnKill from player maximum Mana when target has at least one Necrotic Poison.",
+      "examples": [
+        "Recover 2% of maximum Mana on kill against enemies affected by Necrotic Poison"
+      ]
+    },
+    {
+      "id": "damage_while_buried_blade_in_presence",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage while a buried blade is in your presence$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "BuriedBladesInPresence",
+              "threshold": 1
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "damage_+%_while_blade_pillar_in_presence",
+      "source_note": "Increases Damage when BuriedBladesInPresence >= 1.",
+      "examples": [
+        "20% increased Damage while a Buried Blade is in your Presence"
+      ]
+    },
+    {
+      "id": "damage_while_at_least_5_buried_blades_in_presence",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage while at least 5 buried blades are in your presence$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "BuriedBladesInPresence",
+              "threshold": 5
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "damage_+%_while_5_blade_pillar_in_presence",
+      "source_note": "Increases Damage when BuriedBladesInPresence >= 5.",
+      "examples": [
+        "40% increased Damage while at least 5 Buried Blades are in your Presence"
+      ]
+    },
+    {
+      "id": "evasion_as_extra_ailment_threshold",
+      "pattern": "^gain (\\d+(?:\\.\\d+)?)% of evasion rating as extra ailment threshold$",
+      "mods": [
+        {
+          "name": "AilmentThreshold",
+          "type": "BASE",
+          "value": 1,
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "Evasion",
+              "percent": "$1"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "evasion_rating_%_to_gain_as_ailment_threshold",
+      "source_note": "Adds Evasion share to AilmentThreshold BASE via PercentStat.",
+      "examples": [
+        "Gain 15% of Evasion Rating as extra Ailment Threshold"
+      ]
+    },
+    {
+      "id": "regenerate_mana_equal_to_pct_max_life",
+      "pattern": "^regenerate mana equal to (\\d+(?:\\.\\d+)?)% of maximum life per second$",
+      "mods": [
+        {
+          "name": "ManaRegen",
+          "type": "BASE",
+          "value": 1,
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "Life",
+              "percent": "$1"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "regenerate_mana_equal_to_x%_of_life_per_minute",
+      "source_note": "Adds maximum Life percentage to ManaRegen BASE via PercentStat.",
+      "examples": [
+        "Regenerate Mana equal to 1% of maximum Life per second"
+      ]
+    },
+    {
+      "id": "totems_gain_chaos_resistance",
+      "pattern": "^totems gain \\+(\\d+(?:\\.\\d+)?)% to chaos resistance$",
+      "mods": [
+        {
+          "name": "TotemChaosResist",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "totem_chaos_resistance_%",
+      "source_note": "Adds Chaos Resistance to totems via TotemChaosResist.",
+      "examples": [
+        "Totems gain +20% to Chaos Resistance"
+      ]
+    },
+    {
+      "id": "maximum_life_if_no_corrupted_items",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased maximum life if no equipped items are corrupted$",
+      "mods": [
+        {
+          "name": "Life",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "CorruptedItem",
+              "threshold": 0,
+              "upper": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "life_+%_with_no_corrupted_equipped_items",
+      "source_note": "Increases maximum Life when CorruptedItem <= 0.",
+      "examples": [
+        "10% increased Maximum Life if no Equipped Items are Corrupted"
+      ]
+    },
+    {
+      "id": "life_regen_if_no_corrupted_items",
+      "pattern": "^regenerate (\\d+(?:\\.\\d+)?) life per second if no equipped items are corrupted$",
+      "mods": [
+        {
+          "name": "LifeRegen",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "CorruptedItem",
+              "threshold": 0,
+              "upper": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "life_regeneration_per_minute_with_no_corrupted_equipped_items",
+      "source_note": "Grants flat LifeRegen when CorruptedItem <= 0.",
+      "examples": [
+        "Regenerate 20 Life per second if no Equipped Items are Corrupted"
+      ]
+    },
+    {
+      "id": "es_regen_if_all_corrupted_items",
+      "pattern": "^regenerate (\\d+(?:\\.\\d+)?) energy shield per second if all equipped items are corrupted$",
+      "mods": [
+        {
+          "name": "EnergyShieldRegen",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "NonCorruptedItem",
+              "threshold": 0,
+              "upper": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "energy_shield_recharge_rate_per_minute_with_all_corrupted_equipped_items",
+      "source_note": "Grants flat EnergyShieldRegen when NonCorruptedItem <= 0.",
+      "examples": [
+        "Regenerate 20 Energy Shield per second if all Equipped items are Corrupted"
+      ]
+    },
+    {
+      "id": "mana_regen_if_all_corrupted_items",
+      "pattern": "^regenerate (\\d+(?:\\.\\d+)?) mana per second if all equipped items are corrupted$",
+      "mods": [
+        {
+          "name": "ManaRegen",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "NonCorruptedItem",
+              "threshold": 0,
+              "upper": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "mana_recharge_rate_per_minute_with_all_corrupted_equipped_items",
+      "source_note": "Grants flat ManaRegen when NonCorruptedItem <= 0.",
+      "examples": [
+        "Regenerate 20 Mana per second if all Equipped items are Corrupted"
+      ]
+    },
+    {
+      "id": "left_ring_slot_mana_regen_rate",
+      "pattern": "^left ring slot: (\\d+(?:\\.\\d+)?)% increased mana regeneration rate$",
+      "mods": [
+        {
+          "name": "ManaRegen",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SourceSlot",
+              "slotName": "Ring 1"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "local_left_ring_slot_mana_regeneration_rate_+%",
+      "source_note": "Increases ManaRegen when equipped in Ring 1.",
+      "examples": [
+        "Left ring slot: 50% increased Mana Regeneration Rate"
+      ]
+    },
+    {
+      "id": "right_ring_slot_es_regen_percent",
+      "pattern": "^right ring slot: regenerate (\\d+(?:\\.\\d+)?)% of maximum energy shield per second$",
+      "mods": [
+        {
+          "name": "EnergyShieldRegenPercent",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SourceSlot",
+              "slotName": "Ring 2"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "local_right_ring_slot_base_energy_shield_regeneration_rate_per_minute_%",
+      "source_note": "Grants percentage Energy Shield regeneration when equipped in Ring 2.",
+      "examples": [
+        "Right ring slot: Regenerate 1% of maximum Energy Shield per second"
+      ]
+    },
+    {
+      "id": "off_hand_attack_block_chance",
+      "pattern": "^\\+(\\d+(?:\\.\\d+)?)% chance to block attack damage when in off hand$",
+      "mods": [
+        {
+          "name": "BlockChance",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SourceSlot",
+              "slotName": "Weapon 2"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "additional_block_chance_%_when_in_off_hand",
+      "source_note": "Adds BlockChance BASE when equipped in Weapon 2.",
+      "examples": [
+        "+10% Chance to Block Attack Damage when in Off Hand"
+      ]
+    },
+    {
+      "id": "main_hand_global_crit_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased global critical hit chance when in main hand$",
+      "mods": [
+        {
+          "name": "CriticalStrikeChance",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SourceSlot",
+              "slotName": "Weapon 1"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "critical_strike_chance_+%_when_in_main_hand",
+      "source_note": "Increases global CriticalStrikeChance when equipped in Weapon 1.",
+      "examples": [
+        "50% increased Global Critical Hit Chance when in Main Hand"
+      ]
+    },
+    {
+      "id": "off_hand_enemy_chill_duration",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased chill duration on enemies when in off hand$",
+      "mods": [
+        {
+          "name": "EnemyChillDuration",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SourceSlot",
+              "slotName": "Weapon 2"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "unique_chill_duration_+%_when_in_off_hand",
+      "source_note": "Increases EnemyChillDuration when equipped in Weapon 2.",
+      "examples": [
+        "50% increased Chill Duration on Enemies when in Off Hand"
+      ]
+    },
+    {
+      "id": "main_hand_attacks_chain_additional_time",
+      "pattern": "^attacks chain an additional time when in main hand$",
+      "mods": [
+        {
+          "name": "ChainCountMax",
+          "type": "BASE",
+          "value": 1,
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "SourceSlot",
+              "slotName": "Weapon 1"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "attacks_num_of_additional_chains_when_in_main_hand",
+      "source_note": "Adds 1 Attack Chain when equipped in Weapon 1.",
+      "examples": [
+        "Attacks Chain an additional time when in Main Hand"
+      ]
+    },
+    {
+      "id": "action_speed_cannot_be_below_base",
+      "pattern": "^action speed cannot be modified to below base value$",
+      "mods": [
+        {
+          "name": "ActionSpeedCannotBeBelowBase",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "action_speed_cannot_be_reduced_below_base",
+      "source_note": "Floors calc::skill_use_time::action_speed_factor at 1.0.",
+      "examples": [
+        "Action Speed cannot be modified to below base value"
+      ]
+    },
+    {
+      "id": "nearby_allies_action_speed_cannot_be_below_base",
+      "pattern": "^nearby allies' action speed cannot be modified to below base value$",
+      "mods": [
+        {
+          "name": "ExtraAura",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "ActionSpeedCannotBeBelowBase",
+                "type": "FLAG",
+                "value": true
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "local_display_nearby_allies_action_speed_cannot_be_reduced_below_base",
+      "source_note": "Grants ActionSpeedCannotBeBelowBase to allies in Presence via ExtraAura.",
+      "examples": [
+        "Nearby Allies' Action Speed cannot be modified to below base value"
+      ]
+    },
+    {
+      "id": "low_mana_threshold_override",
+      "pattern": "^you are considered on low mana while at (\\d+(?:\\.\\d+)?)% of maximum mana or below(?: instead)?$",
+      "mods": [
+        {
+          "name": "LowManaPercentage",
+          "type": "OVERRIDE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "low_mana_threshold_%_override",
+      "source_note": "Overrides the Low Mana threshold percentage read by calc::limit_display::low_mana_percentage and session::bridge_low_pool_conditions.",
+      "examples": [
+        "You are considered on Low Mana while at 50% of maximum Mana or below instead"
+      ]
+    },
+    {
+      "id": "serpents_lesson_low_life_from_mana",
+      "pattern": "^you count as on low life while at (\\d+(?:\\.\\d+)?)% of maximum mana or below$",
+      "mods": [
+        {
+          "name": "LowLifeFromManaPercentage",
+          "type": "OVERRIDE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Serpent's Lesson; low_life_at_%_mana_threshold",
+      "source_note": "Sets LowLife when unreserved Mana fraction is at or below this threshold in session::bridge_low_pool_conditions.",
+      "examples": [
+        "You count as on Low Life while at 35% of maximum Mana or below"
+      ]
+    },
+    {
+      "id": "serpents_lesson_low_mana_from_life",
+      "pattern": "^you count as on low mana while at (\\d+(?:\\.\\d+)?)% of maximum life or below$",
+      "mods": [
+        {
+          "name": "LowManaFromLifePercentage",
+          "type": "OVERRIDE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Serpent's Lesson; low_mana_at_%_life_threshold",
+      "source_note": "Sets LowMana when unreserved Life fraction is at or below this threshold in session::bridge_low_pool_conditions.",
+      "examples": [
+        "You count as on Low Mana while at 35% of maximum Life or below"
+      ]
+    },
+    {
+      "id": "tetzlapokals_desire_life_recharges",
+      "pattern": "^life recharges$",
+      "mods": [
+        {
+          "name": "EnergyShieldRechargeAppliesToLife",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Tetzlapokal's Desire; energy_shield_recharge_applies_to_life",
+      "source_note": "Enables Life Recharge using Energy Shield Recharge rate and Life Recovery Rate in calc::defence::calc_life_recharge.",
+      "examples": [
+        "Life Recharges"
+      ]
+    },
+    {
+      "id": "hit_damage_taken_from_mana_if_mana_higher_than_life",
+      "pattern": "^hit damage is taken from mana before life if your current mana is higher than your current life$",
+      "mods": [
+        {
+          "name": "HitDamageTakenFromManaIfManaHigherThanLife",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Harmony Within (passive 30904)",
+      "source_note": "Applies 100% hit damage taken from Mana before Life in calc::pool_setup when unreserved Mana exceeds recoverable Life.",
+      "examples": [
+        "Hit damage is taken from Mana before Life if your current Mana is higher than your current Life"
+      ]
+    },
+    {
+      "id": "corrupted_blood_additional_life_loss_reduced",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced additional life loss from corrupted blood$",
+      "mods": [
+        {
+          "name": "CorruptedBloodAdditionalLifeLoss",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 27256, 29453, 9706",
+      "source_note": "Scales extra_life_lost from consumed Corrupted Blood in calc::ehp::corrupted_blood.",
+      "examples": [
+        "20% reduced additional Life Loss from Corrupted Blood",
+        "10% reduced additional Life Loss from Corrupted Blood"
+      ]
+    },
+    {
+      "id": "corrupted_blood_additional_life_loss_increased",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased additional life loss from corrupted blood$",
+      "mods": [
+        {
+          "name": "CorruptedBloodAdditionalLifeLoss",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "corrupted_blood_additional_life_loss_+%",
+      "source_note": "Scales extra_life_lost from consumed Corrupted Blood in calc::ehp::corrupted_blood.",
+      "examples": [
+        "20% increased additional Life Loss from Corrupted Blood"
+      ]
+    },
+    {
+      "id": "prevent_extra_damage_from_deflected_critical_hits",
+      "pattern": "^prevent \\+(\\d+(?:\\.\\d+)?)% of damage from deflected critical hits$",
+      "mods": [
+        {
+          "name": "DeflectedCriticalDeflectEffect",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Brush Off (passive 63541)",
+      "source_note": "Adds bonus deflected mitigation for incoming critical hits in calc::ehp.",
+      "examples": [
+        "Prevent +15% of Damage from Deflected Critical Hits"
+      ]
+    },
+    {
+      "id": "damage_taken_from_deflected_hits_recouped_as_life",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of damage taken from deflected hits recouped as life$",
+      "mods": [
+        {
+          "name": "DeflectedHitLifeRecoup",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Mending Deflection (passive 9652)",
+      "source_note": "Adds deflected-hit Life recoup weighted by deflected_taken_share in calc::survivability::life_recoup_terms.",
+      "examples": [
+        "20% of Damage taken from Deflected Hits Recouped as Life"
+      ]
+    },
+    {
+      "id": "kaltenhalt_parry_stun_to_freeze_buildup",
+      "pattern": "^modifiers to stun buildup apply to freeze buildup instead for parry$",
+      "mods": [
+        {
+          "name": "FreezeBuildupInsteadOfStunBuildup",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "SkillName",
+              "skillName": "Parry"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Kaltenhalt",
+      "source_note": "Applies StunBuildup INC/MORE to Freeze buildup instead of Heavy Stun buildup for Parry in calc::ailment.",
+      "examples": [
+        "Modifiers to Stun Buildup apply to Freeze Buildup instead for Parry"
+      ]
+    },
+    {
+      "id": "chance_to_defend_with_200_percent_armour",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to defend with 200% of armour$",
+      "mods": [
+        {
+          "name": "ArmourDefense",
+          "type": "BASE",
+          "value": 100,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ArmourMax"
+            }
+          ]
+        },
+        {
+          "name": "ArmourDefense",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ArmourAvg"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Breakage (passive 21453)",
+      "source_note": "Contributes +100% ArmourDefense under ArmourMax and +N% under ArmourAvg in calc::taken::armour_defence.",
+      "examples": [
+        "10% chance to Defend with 200% of Armour"
+      ]
+    },
+    {
+      "id": "cannot_use_body_armour",
+      "pattern": "^can't use body armour$",
+      "mods": [
+        {
+          "name": "CanNotUseBody",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "The Bringer of Rain",
+      "source_note": "Disables equipped Body Armour in calc_orchestrator::disabled_equipment_slots unless ignoreItemDisablers is set.",
+      "examples": [
+        "Can't use Body Armour"
+      ]
+    },
+    {
+      "id": "cannot_use_other_rings",
+      "pattern": "^can't use other rings$",
+      "mods": [
+        {
+          "name": "CanNotUseOtherRings",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Thief's Torment",
+      "source_note": "Disables other equipped Rings in calc_orchestrator::disabled_equipment_slots unless ignoreItemDisablers is set.",
+      "examples": [
+        "Can't use other Rings"
+      ]
+    },
+    {
+      "id": "less_bonuses_gained_from_equipped_wand",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% less bonuses gained from equipped wand$",
+      "mods": [
+        {
+          "name": "EffectOfBonusesFromWand",
+          "type": "MORE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Arcane Archery (passive 55208)",
+      "source_note": "Multiplicatively scales numeric bonuses from equipped Wand slots in item::mirror::slot_bonus_effect_scales.",
+      "examples": [
+        "50% less bonuses gained from Equipped Wand"
+      ]
+    },
+    {
+      "id": "more_bonuses_gained_from_equipped_wand",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% more bonuses gained from equipped wand$",
+      "mods": [
+        {
+          "name": "EffectOfBonusesFromWand",
+          "type": "MORE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "EffectOfBonusesFromWand MORE variant",
+      "source_note": "Multiplicatively scales numeric bonuses from equipped Wand slots in item::mirror::slot_bonus_effect_scales.",
+      "examples": [
+        "25% more bonuses gained from Equipped Wand"
+      ]
+    },
+    {
+      "id": "reduced_bonuses_gained_from_equipped_wand",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced bonuses gained from equipped wand$",
+      "mods": [
+        {
+          "name": "EffectOfBonusesFromWand",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "EffectOfBonusesFromWand reduced variant",
+      "source_note": "Additively scales numeric bonuses from equipped Wand slots in item::mirror::slot_bonus_effect_scales.",
+      "examples": [
+        "20% reduced bonuses gained from Equipped Wand"
+      ]
+    },
+    {
+      "id": "increased_bonuses_gained_from_equipped_wand",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased bonuses gained from equipped wand$",
+      "mods": [
+        {
+          "name": "EffectOfBonusesFromWand",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "EffectOfBonusesFromWand increased variant",
+      "source_note": "Additively scales numeric bonuses from equipped Wand slots in item::mirror::slot_bonus_effect_scales.",
+      "examples": [
+        "20% increased bonuses gained from Equipped Wand"
+      ]
+    },
+    {
+      "id": "can_equip_wand_while_wielding_bow",
+      "pattern": "^you can equip a wand while wielding a bow$",
+      "mods": [
+        {
+          "name": "ArcaneArchery",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Arcane Archery (passive 55208)",
+      "source_note": "Permits an off-hand Wand alongside a Bow in calc_orchestrator::arcane_archery_unlocked.",
+      "examples": [
+        "You can equip a Wand while wielding a Bow"
+      ]
+    },
+    {
+      "id": "entwined_realities_keystone_medium_radius",
+      "pattern": "^non-keystone passive skills in medium radius of allocated keystone passive skills can be allocated without being connected to your tree$",
+      "mods": [
+        {
+          "name": "EntwinedRealities",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Entwined Realities (passive 32905)",
+      "source_note": "Emits Medium-radius AllocationGrant and JewelRing around allocated Keystones in jewel_tree::passive_jewel_state.",
+      "examples": [
+        "Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree"
+      ]
+    },
+    {
+      "id": "non_unique_time_lost_jewels_radius_inc",
+      "pattern": "^non-unique time-lost jewels have (\\d+(?:\\.\\d+)?)% increased radius$",
+      "mods": [
+        {
+          "name": "NonUniqueTimeLostJewelRadius",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Baryanic Leylines (passive 36891)",
+      "source_note": "Scales radius of Non-Unique Time-Lost Jewels in jewel_tree::non_unique_time_lost_jewel_radius_scale and collect::radius_circle.",
+      "examples": [
+        "Non-Unique Time-Lost Jewels have 40% increased radius"
+      ]
+    },
+    {
+      "id": "non_unique_time_lost_jewels_radius_red",
+      "pattern": "^non-unique time-lost jewels have (\\d+(?:\\.\\d+)?)% reduced radius$",
+      "mods": [
+        {
+          "name": "NonUniqueTimeLostJewelRadius",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "NonUniqueTimeLostJewelRadius reduced variant",
+      "source_note": "Scales radius of Non-Unique Time-Lost Jewels in jewel_tree::non_unique_time_lost_jewel_radius_scale and collect::radius_circle.",
+      "examples": [
+        "Non-Unique Time-Lost Jewels have 20% reduced radius"
+      ]
+    },
+    {
+      "id": "totems_regenerate_max_life_per_second",
+      "pattern": "^totems regenerate (\\d+(?:\\.\\d+)?)% of maximum life per second$",
+      "mods": [
+        {
+          "name": "TotemLifeRegenPercent",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Ancestral Blockade (passive 6681)",
+      "source_note": "Feeds calc::totem::life_regen_terms for TotemLifeRegen.",
+      "examples": [
+        "Totems Regenerate 2% of maximum Life per second"
+      ]
+    },
+    {
+      "id": "totems_action_speed_cannot_be_below_base",
+      "pattern": "^totems' action speed cannot be modified to below base value$",
+      "mods": [
+        {
+          "name": "TotemActionSpeedCannotBeBelowBase",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Arohongui's Crescent (passive 51820)",
+      "source_note": "Floors calc::skill_use_time::action_speed_factor at 1.0 for Totem skills.",
+      "examples": [
+        "Totems' Action Speed cannot be modified to below base value"
+      ]
+    },
+    {
+      "id": "echoed_spells_area_of_effect_inc",
+      "pattern": "^echoed spells have (\\d+(?:\\.\\d+)?)% increased area of effect$",
+      "mods": [
+        {
+          "name": "RepeatAreaOfEffect",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Spell"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Echoing Pulse (passive 7302)",
+      "source_note": "Adds Spell RepeatAreaOfEffect INC read by calc::skill_mechanics::aoe_with_names.",
+      "examples": [
+        "Echoed Spells have 25% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "echoed_spells_area_of_effect_red",
+      "pattern": "^echoed spells have (\\d+(?:\\.\\d+)?)% reduced area of effect$",
+      "mods": [
+        {
+          "name": "RepeatAreaOfEffect",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "flags": [
+            "Spell"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Echoed Spells reduced Area of Effect variant",
+      "source_note": "Reduces Spell RepeatAreaOfEffect INC read by calc::skill_mechanics::aoe_with_names.",
+      "examples": [
+        "Echoed Spells have 15% reduced Area of Effect"
+      ]
+    },
+    {
+      "id": "projectiles_additional_chance_to_chain",
+      "pattern": "^projectiles have (\\d+(?:\\.\\d+)?)% additional chance to chain$",
+      "mods": [
+        {
+          "name": "ChainChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Projectile"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Weapon Mastery: Bombardment (passive 18378)",
+      "source_note": "Adds Projectile ChainChance BASE read by calc::skill_mechanics::projectile_behavior.",
+      "examples": [
+        "Projectiles have 50% additional chance to Chain"
+      ]
+    },
+    {
+      "id": "enemies_you_curse_cannot_recharge_es",
+      "pattern": "^enemies you curse cannot recharge energy shield$",
+      "mods": [
+        {
+          "name": "DisableEnemyEsRecharge",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyCursed"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Fated End (passive 59214)",
+      "source_note": "Sets CombatEffects::enemy_es_recharge_blocked in effective mode while EnemyCursed holds.",
+      "examples": [
+        "Enemies you Curse cannot Recharge Energy Shield"
+      ]
+    },
+    {
+      "id": "enemies_killed_explode_tenth_life_physical",
+      "pattern": "^enemies you kill have a (\\d+(?:\\.\\d+)?)% chance to explode, dealing a tenth of their maximum life as (?:physical|fire|cold|lightning|chaos) damage$",
+      "mods": [
+        {
+          "name": "EnemyExplodeChance",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Enemy explode on kill (tenth maximum life)",
+      "source_note": "Feeds EnemyExplodeChance into ExplodeChance sidebar and EnemyExplode event preview.",
+      "examples": [
+        "Enemies you kill have a 10% chance to explode, dealing a tenth of their maximum Life as Physical damage"
+      ]
+    },
+    {
+      "id": "enemies_killed_by_melee_totems_explode_fire",
+      "pattern": "^enemies killed by your melee totems have a (\\d+(?:\\.\\d+)?)% chance to explode, dealing \\d+(?:\\.\\d+)?% of their maximum life as fire damage$",
+      "mods": [
+        {
+          "name": "EnemyExplodeChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Melee"
+          ],
+          "keyword_flags": [
+            "Totem"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Hinekora's Fury (passive 23935)",
+      "source_note": "Feeds Melee Totem EnemyExplodeChance into ExplodeChance sidebar and EnemyExplode event preview.",
+      "examples": [
+        "Enemies killed by your Melee Totems have a 10% chance to Explode, dealing 25% of their maximum Life as Fire Damage"
+      ]
+    },
+    {
+      "id": "shapeshifted_elemental_ailment_application_inc",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased elemental ailment application if you have shapeshifted to an animal form recently$",
+      "mods": [
+        {
+          "name": "EnemyIgniteChance",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ShapeshiftToAnimal"
+            }
+          ]
+        },
+        {
+          "name": "EnemyShockChance",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ShapeshiftToAnimal"
+            }
+          ]
+        },
+        {
+          "name": "EnemyFreezeBuildup",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ShapeshiftToAnimal"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 16506, 35417; elemental_ailment_chance_+%_if_youve_shapeshifted_to_animal_recently",
+      "source_note": "Increases Ignite chance, Shock chance, and Freeze buildup while Condition:ShapeshiftToAnimal holds.",
+      "examples": [
+        "20% increased Elemental Ailment Application if you have Shapeshifted to an Animal form Recently",
+        "40% increased Elemental Ailment Application if you have Shapeshifted to an Animal form Recently"
+      ]
+    },
+    {
+      "id": "shapeshifted_elemental_ailment_application_red",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced elemental ailment application if you have shapeshifted to an animal form recently$",
+      "mods": [
+        {
+          "name": "EnemyIgniteChance",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ShapeshiftToAnimal"
+            }
+          ]
+        },
+        {
+          "name": "EnemyShockChance",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ShapeshiftToAnimal"
+            }
+          ]
+        },
+        {
+          "name": "EnemyFreezeBuildup",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ShapeshiftToAnimal"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "elemental_ailment_chance_+%_if_youve_shapeshifted_to_animal_recently reduced variant",
+      "source_note": "Reduces Ignite chance, Shock chance, and Freeze buildup while Condition:ShapeshiftToAnimal holds.",
+      "examples": [
+        "20% reduced Elemental Ailment Application if you have Shapeshifted to an Animal form Recently"
+      ]
+    },
+    {
+      "id": "crit_damage_bonus_per_enemy_pinned_past_8s",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased critical damage bonus for each enemy you've pinned in the past 8 seconds, up to (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "CritMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "EnemiesPinnedPast8Seconds",
+              "limit": "$2",
+              "limitTotal": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Shredding Force (passive 5284)",
+      "source_note": "Scales CritMultiplier INC by multiplierEnemiesPinnedPast8Seconds capped by limitTotal.",
+      "examples": [
+        "10% increased Critical Damage Bonus for each Enemy you've Pinned in the past 8 seconds, up to 50%"
+      ]
+    },
+    {
+      "id": "skill_effect_duration_per_enemy_frozen_past_8s",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased skill effect duration per enemy you've frozen in the past 8 seconds, up to (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "Duration",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "EnemiesFrozenPast8Seconds",
+              "limit": "$2",
+              "limitTotal": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Blessing of the Moon (passive 48925)",
+      "source_note": "Scales Duration INC by multiplierEnemiesFrozenPast8Seconds capped by limitTotal.",
+      "examples": [
+        "8% increased Skill Effect Duration per Enemy you've Frozen in the past 8 seconds, up to 40%"
+      ]
+    },
+    {
+      "id": "bleeding_magnitude_per_hit_recently",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased magnitude of bleeding for each time you have hit an enemy recently, up to (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "AilmentMagnitude",
+          "type": "INC",
+          "value": "$1",
+          "keyword_flags": [
+            "Bleed"
+          ],
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "HitsRecently",
+              "limit": "$2",
+              "limitTotal": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Strike Fast (passive 63086)",
+      "source_note": "Scales Bleeding AilmentMagnitude INC by multiplierHitsRecently capped by limitTotal.",
+      "examples": [
+        "5% increased Magnitude of Bleeding for each time you have Hit an Enemy Recently, up to 50%"
+      ]
+    },
+    {
+      "id": "hazards_crit_damage_bonus_per_second_armed",
+      "pattern": "^hazards gain (\\d+(?:\\.\\d+)?)% critical damage bonus per second while armed, up to (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "CritMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "Hazard"
+            },
+            {
+              "type": "Multiplier",
+              "var": "HazardArmedSeconds",
+              "limit": "$2",
+              "limitTotal": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Pefected Priming (passive 65256)",
+      "source_note": "Scales Hazard CritMultiplier INC by multiplierHazardArmedSeconds capped by limitTotal.",
+      "examples": [
+        "Hazards gain 25% Critical Damage Bonus per second while armed, up to 100%"
+      ]
+    },
+    {
+      "id": "elemental_penetration_per_glory_skill_past_6s",
+      "pattern": "^damage penetrates (\\d+(?:\\.\\d+)?)% elemental resistances for each time you've used a skill that requires glory in the past 6 seconds$",
+      "mods": [
+        {
+          "name": "ElementalPenetration",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "GlorySkillsUsedPast6Seconds"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Call Upon the Deep (passive 18081)",
+      "source_note": "Scales ElementalPenetration BASE by multiplierGlorySkillsUsedPast6Seconds.",
+      "examples": [
+        "Damage Penetrates 20% Elemental Resistances for each time you've used a Skill that Requires Glory in the past 6 seconds"
+      ]
+    },
+    {
+      "id": "damage_per_different_warcry_used_recently",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage for each different warcry you've used recently$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "DifferentWarcriesUsedRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Escalation (passive 9187)",
+      "source_note": "Scales Damage INC by multiplierDifferentWarcriesUsedRecently.",
+      "examples": [
+        "20% increased Damage for each different Warcry you've used Recently"
+      ]
+    },
+    {
+      "id": "minion_damage_with_two_active_offerings",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased minion damage while you have at least two different active offerings$",
+      "mods": [
+        {
+          "name": "MinionModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "Damage",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AtLeastTwoActiveOfferings"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Lust for Sacrifice (passive 27009)",
+      "source_note": "Increases Minion Damage via MinionModifier while conditionAtLeastTwoActiveOfferings holds.",
+      "examples": [
+        "50% increased Minion Damage while you have at least two different active Offerings"
+      ]
+    },
+    {
+      "id": "enemies_in_jagged_ground_take_increased_damage",
+      "pattern": "^enemies in jagged ground you create take (\\d+(?:\\.\\d+)?)% increased damage$",
+      "mods": [
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "DamageTaken",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyOnJaggedGround"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Spike Pit (passive 3698)",
+      "source_note": "Increases Enemy DamageTaken via EnemyModifier while conditionEnemyOnJaggedGround holds.",
+      "examples": [
+        "Enemies in Jagged Ground you create take 10% increased Damage"
+      ]
+    },
+    {
+      "id": "more_damage_against_enemies_affected_by_blood_boils",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% more damage against enemies affected by blood boils$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "MORE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyAffectedByBloodBoil"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Corrupted Lifeforce (passive 37046)",
+      "source_note": "Grants Damage MORE while conditionEnemyAffectedByBloodBoil holds.",
+      "examples": [
+        "15% more Damage against Enemies affected by Blood Boils"
+      ]
+    },
+    {
+      "id": "minions_movement_speed_if_crit_recently",
+      "pattern": "^minions gain (\\d+(?:\\.\\d+)?)% increased movement speed if they have dealt a critical hit recently$",
+      "mods": [
+        {
+          "name": "MinionModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "MovementSpeed",
+                "type": "INC",
+                "value": "$1"
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "MinionCritRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Deadly Swarm (passive 5777)",
+      "source_note": "Increases Minion MovementSpeed via MinionModifier while conditionMinionCritRecently holds.",
+      "examples": [
+        "Minions gain 20% increased Movement Speed if they have dealt a Critical Hit Recently"
+      ]
+    },
+    {
+      "id": "onslaught_at_maximum_satiated",
+      "pattern": "^you have onslaught while at maximum satiated$",
+      "mods": [
+        {
+          "name": "Condition:Onslaught",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AtMaximumSatiated"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Vampiric Embrace (passive 49467)",
+      "source_note": "Grants Onslaught while conditionAtMaximumSatiated holds.",
+      "examples": [
+        "You have Onslaught while at maximum Satiated"
       ]
     }
   ]

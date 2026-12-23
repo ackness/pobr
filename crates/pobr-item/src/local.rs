@@ -132,6 +132,14 @@ pub fn weapon_local_reload_speed(item: &Item) -> f64 {
 /// modifiers in the global pipeline. Shared by weapon base assembly and stripping.
 pub fn parse_weapon_local_crit(text: &str) -> Option<(ModType, f64)> {
     let clean = clean_item_text(text);
+    if let Some(rest) = clean
+        .strip_prefix("this weapon's critical hit chance is ")
+        .or_else(|| clean.strip_prefix("this weapon's critical strike chance is "))
+        && let Some(number) = rest.strip_suffix('%')
+        && let Some(value) = crate::parse_finite_f64(number.trim())
+    {
+        return Some((ModType::Override, value));
+    }
     let prefix = clean
         .strip_suffix("critical hit chance")
         .or_else(|| clean.strip_suffix("critical strike chance"))?;

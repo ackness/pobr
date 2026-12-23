@@ -45,44 +45,50 @@ pub fn action_speed_factor(db: &ModDb, cfg: &CalcConfig) -> f64 {
     let names = [ACTION_SPEED];
     let increases = db.contributions_by_name(ModType::Inc, cfg, &names);
     let multipliers = db.contributions_by_name(ModType::More, cfg, &names);
+    let floor_base = db.flag(cfg, "ActionSpeedCannotBeBelowBase")
+        || ((cfg.skill_types_intersect(SkillTypes::SUMMONS_TOTEM | SkillTypes::USED_BY_TOTEM)
+            || cfg.keyword_flags.intersects(KeywordFlags::TOTEM))
+            && db.flag(cfg, "TotemActionSpeedCannotBeBelowBase"));
     let has_slow = increases
         .iter()
         .chain(&multipliers)
         .any(|row| row.value < 0.0);
-    if !has_slow {
-        return ((1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0)
-            * db.more_by_name(cfg, &names))
-        .max(0.0);
-    }
-    let potency = if db.flag(cfg, "UnaffectedBySlows") {
-        0.0
-    } else {
-        let effect = ["SlowEffectOnSelf"];
-        ((1.0 + db.sum_by_name(ModType::Inc, cfg, &effect) / 100.0) * db.more_by_name(cfg, &effect))
+    let factor = if !has_slow {
+        ((1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0) * db.more_by_name(cfg, &names))
             .max(0.0)
-    };
-    let mut increase = 0.0;
-    let mut more = 1.0;
-    let mut slows = 1.0;
-    for row in increases.into_iter().chain(multipliers) {
-        let value = row.value;
-        if value < 0.0 {
-            slows *= (1.0 + value * potency / 100.0).max(0.0);
-        } else if row.mod_type == ModType::Inc {
-            increase += value;
-        } else {
-            more *= 1.0 + value / 100.0;
-        }
-    }
-    // Preserve the ordinary MORE bucket's precision, without rounding the
-    // independent slowing factors into that bucket.
-    more = if let Some(precision) = db.more_precision_for(ACTION_SPEED) {
-        let scale = 10f64.powi(precision as i32);
-        (more * scale).floor() / scale
     } else {
-        (more * 100.0).round() / 100.0
+        let potency = if db.flag(cfg, "UnaffectedBySlows") {
+            0.0
+        } else {
+            let effect = ["SlowEffectOnSelf"];
+            ((1.0 + db.sum_by_name(ModType::Inc, cfg, &effect) / 100.0)
+                * db.more_by_name(cfg, &effect))
+            .max(0.0)
+        };
+        let mut increase = 0.0;
+        let mut more = 1.0;
+        let mut slows = 1.0;
+        for row in increases.into_iter().chain(multipliers) {
+            let value = row.value;
+            if value < 0.0 {
+                slows *= (1.0 + value * potency / 100.0).max(0.0);
+            } else if row.mod_type == ModType::Inc {
+                increase += value;
+            } else {
+                more *= 1.0 + value / 100.0;
+            }
+        }
+        // Preserve the ordinary MORE bucket's precision, without rounding the
+        // independent slowing factors into that bucket.
+        more = if let Some(precision) = db.more_precision_for(ACTION_SPEED) {
+            let scale = 10f64.powi(precision as i32);
+            (more * scale).floor() / scale
+        } else {
+            (more * 100.0).round() / 100.0
+        };
+        (1.0 + increase / 100.0) * more * slows
     };
-    (1.0 + increase / 100.0) * more * slows
+    if floor_base { factor.max(1.0) } else { factor }
 }
 
 /// The speed bucket as a [`ModName`] array (for [`ModDb::sum`]/[`ModDb::more`]

@@ -723,6 +723,149 @@
       "visibility": { "if_skill": ["Summon Squire"] },
       "verified": true,
       "effects": [{ "target": "player", "name": "Multiplier:SquireDistinctSkillsPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "conditionEnemyOnIgnitedGround",
+      "input_type": "check",
+      "section": "For Effective DPS",
+      "label": "Is the enemy on Ignited Ground?",
+      "tooltip": "Explicit snapshot that the target is standing on Ignited Ground.",
+      "visibility": { "if_enemy_cond": ["OnIgnitedGround"] },
+      "verified": true,
+      "effects": [
+        { "target": "enemy", "name": "Condition:OnIgnitedGround", "mod_type": "FLAG", "value_bool": true },
+        { "target": "enemy", "name": "Condition:Ignited", "mod_type": "FLAG", "value_bool": true }
+      ]
+    },
+    {
+      "var": "multiplierHazardsTriggeredPast8s",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Hazards triggered in the past 8 seconds",
+      "tooltip": "Number of Hazards you triggered in the past 8 seconds.",
+      "visibility": { "if_mult": ["HazardsTriggeredPast8s"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:HazardsTriggeredPast8s", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierUniqueAttacksUsedPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Different Attacks used in the past 8 seconds",
+      "tooltip": "Count of distinct non-instant Attack skills you used in the past 8 seconds.",
+      "visibility": { "if_mult": ["UniqueAttacksUsedPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:UniqueAttacksUsedPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierEnemiesPinnedPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Enemies Pinned in the past 8 seconds",
+      "tooltip": "Number of enemies you have Pinned in the past 8 seconds.",
+      "visibility": { "if_mult": ["EnemiesPinnedPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:EnemiesPinnedPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierEnemiesFrozenPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Enemies Frozen in the past 8 seconds",
+      "tooltip": "Number of enemies you have Frozen in the past 8 seconds.",
+      "visibility": { "if_mult": ["EnemiesFrozenPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:EnemiesFrozenPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierHitsRecently",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Times you Hit an enemy Recently",
+      "tooltip": "Number of times you have Hit an enemy in the past 4 seconds.",
+      "visibility": { "if_mult": ["HitsRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:HitsRecently", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierHazardArmedSeconds",
+      "input_type": "count_allow_zero",
+      "section": "Skill Options",
+      "label": "Seconds Hazard has been armed",
+      "tooltip": "Number of full seconds the Hazard has been armed before detonating.",
+      "visibility": { "if_mult": ["HazardArmedSeconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:HazardArmedSeconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierGlorySkillsUsedPast6Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Glory skills used in the past 6 seconds",
+      "tooltip": "Number of times you have used a Skill that Requires Glory in the past 6 seconds.",
+      "visibility": { "if_mult": ["GlorySkillsUsedPast6Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:GlorySkillsUsedPast6Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierDifferentWarcriesUsedRecently",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Different Warcries used Recently",
+      "tooltip": "Number of distinct Warcries you have used in the past 4 seconds.",
+      "visibility": { "if_mult": ["DifferentWarcriesUsedRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:DifferentWarcriesUsedRecently", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "conditionAtLeastTwoActiveOfferings",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have at least two different active Offerings?",
+      "tooltip": "Set this if you currently have at least two different active Offerings.",
+      "visibility": { "if_cond": ["AtLeastTwoActiveOfferings"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:AtLeastTwoActiveOfferings", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionEnemyOnJaggedGround",
+      "input_type": "check",
+      "section": "For Effective DPS",
+      "label": "Is the enemy on Jagged Ground you created?",
+      "tooltip": "Explicit snapshot that the target is standing on Jagged Ground you created.",
+      "visibility": { "if_cond": ["EnemyOnJaggedGround"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:EnemyOnJaggedGround", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionEnemyAffectedByBloodBoil",
+      "input_type": "check",
+      "section": "For Effective DPS",
+      "label": "Is the enemy affected by Blood Boils?",
+      "tooltip": "Explicit snapshot that the target is affected by Blood Boils.",
+      "visibility": { "if_cond": ["EnemyAffectedByBloodBoil"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:EnemyAffectedByBloodBoil", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionMinionCritRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have your Minions dealt a Critical Hit Recently?",
+      "tooltip": "Set this if your Minions have dealt a Critical Hit in the past 4 seconds.",
+      "visibility": { "if_cond": ["MinionCritRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:MinionCritRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionAtMaximumSatiated",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Are you at maximum Satiated?",
+      "tooltip": "Explicit snapshot that you are currently at maximum Satiated stacks.",
+      "visibility": { "if_cond": ["AtMaximumSatiated"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:AtMaximumSatiated", "mod_type": "FLAG", "value_bool": true }]
     }
   ]
 }

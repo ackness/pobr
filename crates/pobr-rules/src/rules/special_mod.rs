@@ -189,6 +189,8 @@ enum CompiledTag {
         var: String,
         div: f64,
         capture: String,
+        actor: Option<ActorRef>,
+        limit_total: bool,
     },
 }
 
@@ -200,9 +202,22 @@ impl CompiledTag {
                 stat: stat.clone(),
                 percent: Some(capture_number(capture, captures)?),
             },
-            Self::MultiplierLimitCapture { var, div, capture } => {
-                ModTag::multiplier(var, *div, Some(capture_number(capture, captures)?))
-            }
+            Self::MultiplierLimitCapture {
+                var,
+                div,
+                capture,
+                actor,
+                limit_total,
+            } => ModTag::Multiplier {
+                var: var.clone(),
+                div: *div,
+                limit: Some(capture_number(capture, captures)?),
+                actor: *actor,
+                limit_var: None,
+                limit_actor: None,
+                invert: false,
+                limit_total: *limit_total,
+            },
         })
     }
 }
@@ -797,13 +812,33 @@ fn compile_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) -> Optio
             None => 1.0,
             Some(v) => scalar_number(v)?,
         };
+        let actor = parse_tag_actor(tag.fields.get("actor"))?;
+        let limit_total = tag
+            .fields
+            .get("limitTotal")
+            .and_then(scalar_bool)
+            .unwrap_or(false);
         return Some(CompiledTag::MultiplierLimitCapture {
             var,
             div,
             capture: capture.clone(),
+            actor,
+            limit_total,
         });
     }
     compile_literal_tag(tag, skill_type_table).map(CompiledTag::Literal)
+}
+
+fn parse_tag_actor(field: Option<&TemplateScalarDef>) -> Option<Option<ActorRef>> {
+    match field {
+        None => Some(None),
+        Some(v) => match scalar_text(v)?.as_str() {
+            "player" => Some(Some(ActorRef::Player)),
+            "parent" => Some(Some(ActorRef::Parent)),
+            "minion" => Some(Some(ActorRef::Minion)),
+            _ => None,
+        },
+    }
 }
 
 fn compile_literal_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) -> Option<ModTag> {
@@ -902,19 +937,31 @@ fn compile_literal_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) 
             name.parse::<DamageType>().ok().map(ModTag::DamageType)
         }
         "Multiplier" => {
-            // Multiplier with literal var/div/limit (linear scaling by a
-            // resource/attribute, reads cfg.multiplier(var)). A var with a
-            // `$n` capture is rejected by validation. This batch
-            // only has literal vars (e.g. Blood Mage's
-            // `EnergyShieldOnbodyarmour`; the per-slot multiplier is filled
-            // in by the orchestrator's per_slot_defence_multipliers).
+            // Multiplier with literal var/div/limit/actor/limitTotal (linear
+            // scaling by a resource/attribute, reads cfg.multiplier(var)). A
+            // var with a `$n` capture is rejected by validation.
             let var = scalar_text(tag.fields.get("var")?)?;
             if var.starts_with('$') {
                 None
             } else {
                 let div = tag.fields.get("div").and_then(scalar_number).unwrap_or(1.0);
                 let limit = tag.fields.get("limit").and_then(scalar_number);
-                Some(ModTag::multiplier(var, div, limit))
+                let actor = parse_tag_actor(tag.fields.get("actor"))?;
+                let limit_total = tag
+                    .fields
+                    .get("limitTotal")
+                    .and_then(scalar_bool)
+                    .unwrap_or(false);
+                Some(ModTag::Multiplier {
+                    var,
+                    div,
+                    limit,
+                    actor,
+                    limit_var: None,
+                    limit_actor: None,
+                    invert: false,
+                    limit_total,
+                })
             }
         }
         "PerStat" => {

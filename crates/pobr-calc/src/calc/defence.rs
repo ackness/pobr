@@ -39,6 +39,8 @@ pub struct AvoidanceResult {
     pub avoid_ignite: f64,
     /// N% chance to avoid shock (capped at 100%).
     pub avoid_shock: f64,
+    /// N% chance to avoid electrocute (capped at 100%).
+    pub avoid_electrocute: f64,
     /// N% chance to avoid chill (capped at 100%).
     pub avoid_chill: f64,
     /// N% chance to avoid freeze (capped at 100%).
@@ -896,28 +898,9 @@ const ES_RECHARGE_DELAY_BASE: f64 = 4.0;
 /// Source: docs/mechanics/reference/energy-shield.md §Recharge;
 ///       PoB2 `src/Data/Misc.lua` (constant);
 ///       PoB2 `src/Modules/CalcDefence.lua` EnergyShieldRecharge section.
-pub fn calc_es_recharge(
-    db: &ModDb,
-    cfg: &CalcConfig,
-    energy_shield: f64,
-    zealots_oath: bool,
-) -> EsRecharge {
-    // Scarred Faith's recharge prohibition is independent of regeneration.
-    // Game passive_keystone_alternate_es_recovery: "Energy Shield does not Recharge".
-    if db.flag(cfg, "NoEnergyShieldRecharge") {
-        return EsRecharge {
-            rate_fraction: 0.0,
-            delay_seconds: 0.0,
-        };
-    }
-    // Zealot's Oath recovers excess Life regeneration as Energy Shield.
-    if zealots_oath || energy_shield <= 0.0 {
-        return EsRecharge {
-            rate_fraction: 0.0,
-            delay_seconds: ES_RECHARGE_DELAY_BASE,
-        };
-    }
-
+/// Computes recharge rate fraction and delay independently of whether the
+/// target pool is Energy Shield or Life (`EnergyShieldRechargeAppliesToLife`).
+pub fn calc_recharge_terms(db: &ModDb, cfg: &CalcConfig) -> EsRecharge {
     // Recharge rate: base 750%/min, scaled by EnergyShieldRecharge INC/MORE
     // plus any transferred INC pools (MovementSpeed, ManaRegen/ManaRegenRate),
     // deduplicating combined-line sources that already apply directly.
@@ -946,9 +929,8 @@ pub fn calc_es_recharge(
 
     // Recharge delay (PoB2 CalcDefence.lua:1762-1763):
     //   rechargeBase = Override('EnergyShieldRechargeBase')
-    //               or (4 + Sum('BASE','EnergyShieldRechargeFaster'))   // BASE is "seconds", added to the numerator
-    //   delay = rechargeBase / (1 + Sum('INC','EnergyShieldRechargeFaster')/100)  // INC is "%", shortens the delay
-    // BASE and INC are different ModTypes in different positions (numerator vs denominator), not interchangeable.
+    //               or (4 + Sum('BASE','EnergyShieldRechargeFaster'))
+    //   delay = rechargeBase / (1 + Sum('INC','EnergyShieldRechargeFaster')/100)
     let recharge_base = db
         .override_(cfg, "EnergyShieldRechargeBase")
         .unwrap_or_else(|| {
@@ -968,6 +950,51 @@ pub fn calc_es_recharge(
         rate_fraction: round(rate_fraction),
         delay_seconds,
     }
+}
+
+pub fn calc_es_recharge(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    energy_shield: f64,
+    zealots_oath: bool,
+) -> EsRecharge {
+    // Scarred Faith's recharge prohibition is independent of regeneration.
+    // Game passive_keystone_alternate_es_recovery: "Energy Shield does not Recharge".
+    if db.flag(cfg, "NoEnergyShieldRecharge") {
+        return EsRecharge {
+            rate_fraction: 0.0,
+            delay_seconds: 0.0,
+        };
+    }
+    // Zealot's Oath recovers excess Life regeneration as Energy Shield.
+    if zealots_oath || energy_shield <= 0.0 {
+        return EsRecharge {
+            rate_fraction: 0.0,
+            delay_seconds: ES_RECHARGE_DELAY_BASE,
+        };
+    }
+
+    calc_recharge_terms(db, cfg)
+}
+
+/// Per-second Life Recharge when `EnergyShieldRechargeAppliesToLife`
+/// (Tetzlapokal's Desire: "Life Recharges") is active and Life recovery outside
+/// leech is allowed. Returns `(life_recharge_per_second, delay_seconds)`.
+pub fn calc_life_recharge(db: &ModDb, cfg: &CalcConfig, life: f64) -> (f64, Option<f64>) {
+    if !db.flag(cfg, "EnergyShieldRechargeAppliesToLife")
+        || db.flag(cfg, "CannotRecoverLifeOutsideLeech")
+        || life <= 0.0
+    {
+        return (0.0, None);
+    }
+    let terms = calc_recharge_terms(db, cfg);
+    let recovery_rate = super::survivability::recoup_recovery_rate(
+        db,
+        cfg,
+        super::survivability::RecoupResource::Life,
+    );
+    let per_second = round(terms.rate_fraction * life * recovery_rate);
+    (per_second, Some(terms.delay_seconds))
 }
 
 /// `increases_and_reductions_to_move_speed_apply_to_es_recharge_rate` and
@@ -1127,6 +1154,14 @@ pub fn calc_avoidance(
     };
     let avoid_freeze = round(avoid_freeze_raw.clamp(0.0, AVOID_AILMENT_CAP));
 
+    let electrocute_immune = db.flag(cfg, "ElectrocuteImmune") || elemental_ailment_immune;
+    let avoid_electrocute_raw = if electrocute_immune {
+        100.0
+    } else {
+        db.sum_by_name(ModType::Base, cfg, &["AvoidElectrocute"]) + avoid_elemental_base
+    };
+    let avoid_electrocute = round(avoid_electrocute_raw.clamp(0.0, AVOID_AILMENT_CAP));
+
     let poison_immune = db.flag(cfg, "PoisonImmune");
     let avoid_poison_raw = if poison_immune {
         100.0
@@ -1164,6 +1199,7 @@ pub fn calc_avoidance(
         avoid_stun,
         avoid_ignite,
         avoid_shock,
+        avoid_electrocute,
         avoid_chill,
         avoid_freeze,
         avoid_poison,

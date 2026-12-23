@@ -13,6 +13,7 @@ pub struct CombatEffects {
     pub armour_break_maim_active: bool,
     pub enemy_life_regeneration_blocked: bool,
     pub enemy_life_regeneration: f64,
+    pub enemy_es_recharge_blocked: bool,
     pub withered_stacks: f64,
     pub withered_stacks_persist: bool,
     pub abyssal_wasting_active: bool,
@@ -256,6 +257,7 @@ fn crushing_blow_threshold(env: &Env) -> f64 {
         && !player.flag(cfg, "CannotHeavyStun")
         && !player.flag(cfg, "CannotStun")
         && !player.flag(cfg, "PinBuildupInsteadOfHeavyStunBuildup")
+        && !player.flag(cfg, "FreezeBuildupInsteadOfStunBuildup")
         && !enemy.flag(cfg, "HeavyStunImmune")
     {
         super::effect_views::primed_buildup_threshold(enemy, cfg)
@@ -483,6 +485,7 @@ fn enemy_recovery(env: &Env, effects: &mut CombatEffects) {
 
     effects.enemy_life_regeneration_blocked =
         player_broke_armour(env) && player.flag(cfg, "DisableEnemyRegenerationOnFullArmourBreak");
+    effects.enemy_es_recharge_blocked = player.flag(cfg, "DisableEnemyEsRecharge");
     let wasting = if effects.abyssal_wasting_active {
         50.0 * player.factor_by_name(cfg, &["AbyssalWastingEffect"])
     } else {

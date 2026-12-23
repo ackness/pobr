@@ -1045,6 +1045,98 @@ fn weapon2_talisman_sceptre_gate(build: &Build, data: &BuildData) -> Option<&'st
     }
 }
 
+/// Arcane Archery (node 55208): a Wand in Weapon2 is only permitted alongside
+/// a Bow in Weapon1 when the passive is allocated. Returns the `LeftOut` reason
+/// when Weapon2 is gated.
+fn weapon2_bow_wand_gate(build: &Build, data: &BuildData) -> Option<&'static str> {
+    let bow_in_main_hand = build
+        .items
+        .get(&EquipmentSlot::Weapon1)
+        .and_then(|item| data.base_item(&item.base.to_string()))
+        .is_some_and(|base| base.item_class == "Bow");
+    if !bow_in_main_hand {
+        return None;
+    }
+    let offhand = build.items.get(&EquipmentSlot::Weapon2)?;
+    let wand_in_off_hand = data
+        .base_item(&offhand.base.to_string())
+        .is_some_and(|base| base.item_class == "Wand");
+    if !wand_in_off_hand {
+        return None;
+    }
+    (!arcane_archery_unlocked(build, data))
+        .then_some("requires Arcane Archery to equip a Wand while wielding a Bow")
+}
+
+fn item_has_disabler_line(item: &pobr_data::item::Item, target: &str) -> bool {
+    item.implicit_texts
+        .iter()
+        .chain(&item.modifier_texts)
+        .chain(&item.enchant_texts)
+        .any(|line| {
+            item::weapon::clean_item_text(line)
+                .trim()
+                .eq_ignore_ascii_case(target)
+        })
+}
+
+fn ignore_item_disablers(build: &Build) -> bool {
+    matches!(
+        build.config.raw_inputs.values.get("ignoreItemDisablers"),
+        Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true))
+    )
+}
+
+/// Equipment slots disabled by another equipped item (e.g. The Bringer of Rain's
+/// `"Can't use Body Armour"` or Thief's Torment's `"Can't use other Rings"`),
+/// unless the build sets `ignoreItemDisablers`. Deterministic slot order makes
+/// mutual disablers cycle-safe (matching PoB2 `CalcSetup.lua`).
+pub(crate) fn disabled_equipment_slots(build: &Build) -> Vec<(EquipmentSlot, &'static str)> {
+    if ignore_item_disablers(build) {
+        return Vec::new();
+    }
+    let mut disabled: Vec<(EquipmentSlot, &'static str)> = Vec::new();
+    let is_disabled = |slot: EquipmentSlot, list: &[(EquipmentSlot, &'static str)]| {
+        list.iter().any(|(s, _)| *s == slot)
+    };
+    if build.items.contains_key(&EquipmentSlot::BodyArmour)
+        && build.equipped_items().into_iter().any(|(slot, item)| {
+            slot != EquipmentSlot::BodyArmour
+                && item_has_disabler_line(item, "can't use body armour")
+        })
+    {
+        disabled.push((
+            EquipmentSlot::BodyArmour,
+            "disabled by Can't use Body Armour",
+        ));
+    }
+    const RING_SLOTS: [EquipmentSlot; 3] = [
+        EquipmentSlot::Ring1,
+        EquipmentSlot::Ring2,
+        EquipmentSlot::Ring3,
+    ];
+    for owner in RING_SLOTS {
+        if is_disabled(owner, &disabled) {
+            continue;
+        }
+        let Some(item) = build.items.get(&owner) else {
+            continue;
+        };
+        if item_has_disabler_line(item, "can't use other rings") {
+            for other in RING_SLOTS {
+                if other != owner
+                    && build.items.contains_key(&other)
+                    && !is_disabled(other, &disabled)
+                {
+                    disabled.push((other, "disabled by Can't use other Rings"));
+                }
+            }
+            break;
+        }
+    }
+    disabled
+}
+
 /// Stage 0: build view transformation (the collapsed form of what was originally a
 /// chain of shadow variables) — each step clones only when it actually takes effect
 /// (Cow), value-equal to mutating the build in place. Following vendor CalcSetup's
@@ -1151,8 +1243,17 @@ fn stage_build_view_inner<'a>(
             build.to_mut().items.remove(&slot);
         }
     }
-    if weapon2_talisman_sceptre_gate(&build, data).is_some() {
+    if weapon2_talisman_sceptre_gate(&build, data).is_some()
+        || weapon2_bow_wand_gate(&build, data).is_some()
+    {
         build.to_mut().items.remove(&EquipmentSlot::Weapon2);
+    }
+    let disabled = disabled_equipment_slots(&build);
+    if !disabled.is_empty() {
+        let items = &mut build.to_mut().items;
+        for (slot, _) in disabled {
+            items.remove(&slot);
+        }
     }
 
     // Way of the Stonefist (`ascendancy_hand_wraps`, node 39595): transforms
@@ -1755,6 +1856,24 @@ pub(crate) fn lord_of_the_wilds_unlocked(build: &Build, data: &BuildData) -> boo
             })
         })
     })
+}
+
+/// Arcane Archery (node 55208): allows equipping a Wand in Weapon2 alongside a Bow.
+pub(crate) fn arcane_archery_unlocked(build: &Build, data: &BuildData) -> bool {
+    let nodes = &data.passive_nodes;
+    build
+        .tree
+        .allocated_nodes
+        .iter()
+        .filter_map(|id| nodes.get(&id.0))
+        .chain(collect::granted_passive_defs(build, data))
+        .any(|node| {
+            node.stats.iter().any(|s| {
+                skill::resolve::clean_grant_text(s)
+                    .trim()
+                    .eq_ignore_ascii_case("you can equip a wand while wielding a bow")
+            })
+        })
 }
 
 /// Way of the Stonefist (`ascendancy_hand_wraps`, node 39595).

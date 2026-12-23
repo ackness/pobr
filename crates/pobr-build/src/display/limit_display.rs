@@ -142,13 +142,19 @@ fn current_detail(applied: &AppliedAilment) -> DerivedDetail {
 pub(crate) fn detail(env: &Env, stat: &str) -> Option<DerivedDetail> {
     let out = &env.player.output;
     let (formula, inputs): (&str, Vec<(String, f64)>) = match stat {
-        "LowLifePercentage" => (
-            "LowPoolThreshold * 100",
-            vec![(
-                "LowPoolThreshold".into(),
-                env.cfg.constants.game().low_pool_threshold,
-            )],
-        ),
+        "LowLifePercentage" => match out.limit_views.low_life_override {
+            Some(value) => (
+                "LowLifePercentage",
+                vec![("LowLifePercentage".into(), value)],
+            ),
+            None => (
+                "LowPoolThreshold * 100",
+                vec![(
+                    "LowPoolThreshold".into(),
+                    env.cfg.constants.game().low_pool_threshold,
+                )],
+            ),
+        },
         "LifeCancellableReservation" => (
             "max(100 - ExtraLifeReserved, 0)",
             vec![(

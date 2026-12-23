@@ -307,6 +307,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         )
         .with_higher_is_better(Some(false)),
         computed("TotemLife", Cat::SkillMechanics, Vt::Number),
+        computed("TotemLifeRegen", Cat::SkillMechanics, Vt::Number),
         computed("TotemArmour", Cat::SkillMechanics, Vt::Number),
         computed("ActiveTotemLimit", Cat::SkillMechanics, Vt::Number),
         computed("TotemEvasion", Cat::SkillMechanics, Vt::Number),
@@ -421,12 +422,14 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("EsRechargeDelay", Cat::Recovery, Vt::TimeSeconds)
             .with_higher_is_better(Some(false)),
         computed("EsRechargePerSecond", Cat::Recovery, Vt::Number),
+        computed("LifeRecharge", Cat::Recovery, Vt::Number),
         // Avoidance (Wave 2)
         computed("AvoidAllDamageFromHits", Cat::Avoidance, Vt::Percent),
         computed("AvoidProjectileDamage", Cat::Avoidance, Vt::Percent),
         computed("AvoidStun", Cat::Avoidance, Vt::Percent),
         computed("AvoidIgnite", Cat::Avoidance, Vt::Percent),
         computed("AvoidShock", Cat::Avoidance, Vt::Percent),
+        computed("AvoidElectrocute", Cat::Avoidance, Vt::Percent),
         computed("AvoidChill", Cat::Avoidance, Vt::Percent),
         computed("AvoidFreeze", Cat::Avoidance, Vt::Percent),
         computed("AvoidPoison", Cat::Avoidance, Vt::Percent),
@@ -690,6 +693,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("EnemyLifeRegenerationBlocked", Cat::Ailment, Vt::Bool),
         computed("EnemyLifeRegeneration", Cat::Ailment, Vt::Number)
             .with_higher_is_better(Some(false)),
+        computed("EnemyEnergyShieldRechargeBlocked", Cat::Ailment, Vt::Bool),
         computed("WitheredStacksEffective", Cat::Ailment, Vt::Number),
         computed("WitheredStacksPersist", Cat::Ailment, Vt::Bool),
         computed("AbyssalWastingActive", Cat::Ailment, Vt::Bool),
@@ -1242,6 +1246,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
     }
     match id {
         "TotemLife" => output.totem_life,
+        "TotemLifeRegen" => output.totem_life_regen,
         "TotemArmour" => output.totem_armour,
         "ActiveTotemLimit" => output.active_totem_limit,
         "TotemEvasion" => output.totem_evasion,
@@ -1440,6 +1445,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "EsRechargeRate" => output.es_recharge_rate,
         "EsRechargeDelay" => output.es_recharge_delay,
         "EsRechargePerSecond" => output.es_recharge_per_second,
+        "LifeRecharge" => output.life_recharge_per_second,
 
         // Avoidance
         "AvoidAllDamageFromHits" => output.avoid_all_damage_from_hits,
@@ -1447,6 +1453,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "AvoidStun" => output.avoid_stun,
         "AvoidIgnite" => output.avoid_ignite,
         "AvoidShock" => output.avoid_shock,
+        "AvoidElectrocute" => output.avoid_electrocute,
         "AvoidChill" => output.avoid_chill,
         "AvoidFreeze" => output.avoid_freeze,
         "AvoidPoison" => output.avoid_poison,
@@ -1646,6 +1653,9 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
             f64::from(output.combat_effects.enemy_life_regeneration_blocked)
         }
         "EnemyLifeRegeneration" => output.combat_effects.enemy_life_regeneration,
+        "EnemyEnergyShieldRechargeBlocked" => {
+            f64::from(output.combat_effects.enemy_es_recharge_blocked)
+        }
         "WitheredStacksEffective" => output.combat_effects.withered_stacks,
         "WitheredStacksPersist" => f64::from(output.combat_effects.withered_stacks_persist),
         "AbyssalWastingActive" => f64::from(output.combat_effects.abyssal_wasting_active),
