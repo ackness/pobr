@@ -9,7 +9,7 @@ import type { SetSelection, SocketGroupInput } from '../../api/types';
 import { getBackend } from '../../api/backend';
 import { formatBuildImportError, requireCurrentTree } from '../../api/import';
 import { composeNotes, splitNotes, type Annotations } from '../../lib/annotations';
-import { applyWeaponSetSelection, hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
+import { applyWeaponSetSelection, hasThirdWeaponSetUnlocked, selectWeaponSetPreservingBindings } from '../../lib/weaponSets';
 import { applyNamedConfig, applyNamedSkills, materialize, paramsFromDecoded, toRequest } from './serialization';
 import type { SessionCore } from './core';
 import type { ImportOptions } from './types';
@@ -29,9 +29,14 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
     [apply, stateRef],
   );
 
-  const setWeaponSet = useCallback((set: 1 | 2 | 3) => {
+  const setWeaponSet = useCallback((set: 1 | 2 | 3, options?: { preserveSkillBinding?: boolean }) => {
     const current = stateRef.current;
     if (!current || (set === 3 && !hasThirdWeaponSetUnlocked(current))) return;
+    if (options?.preserveSkillBinding) {
+      const preserved = selectWeaponSetPreservingBindings(current, set);
+      if (preserved) apply(preserved);
+      return;
+    }
     apply(applyWeaponSetSelection(current, set));
   }, [apply, stateRef]);
 

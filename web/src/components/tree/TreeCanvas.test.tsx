@@ -13,7 +13,9 @@ import type { TreeOptimizerState } from './TreeOptimizer';
 
 const ui = vi.hoisted(() => ({
   connectivity: vi.fn<(req: TreeConnectivityRequest) => Promise<{ disconnected: boolean; free_nodes: number[] }>>(),
+  previewTreeEdit: vi.fn(async () => ({ valid: false, reason: 'no_legal_path', result: null })),
   onLocate: undefined as ((node: PassiveNode, fromList: boolean) => void) | undefined,
+  onNodeClick: undefined as ((node: PassiveNode, event: React.MouseEvent) => void) | undefined,
   passiveTreeEdgesCalls: 0,
 }));
 
@@ -32,11 +34,21 @@ vi.mock('react', async original => hooks.mockReact(await original<typeof import(
 vi.mock('../../api/backend', () => ({
   getBackend: async () => ({
     checkTreeConnectivity: ui.connectivity,
-    previewTreeEdit: vi.fn(async () => ({ valid: false, reason: 'no_legal_path', result: null })),
+    previewTreeEdit: ui.previewTreeEdit,
     translateLines: async (lines: string[]) => lines,
     translateNames: async (names: { name: string }[]) => names.map(entry => entry.name),
   }),
 }));
+vi.mock('./useTreeScene', async original => {
+  const actual = await original<typeof import('./useTreeScene')>();
+  return {
+    ...actual,
+    useTreeScene: (props: Parameters<typeof actual.useTreeScene>[0]) => {
+      ui.onNodeClick = props.handleNodeClick;
+      return actual.useTreeScene(props);
+    },
+  };
+});
 vi.mock('../../lib/treeGeometry', async original => {
   const actual = await original<typeof import('../../lib/treeGeometry')>();
   return {
@@ -176,7 +188,9 @@ beforeEach(() => {
   hooks.reset();
   setArtManifestForTest(null);
   ui.onLocate = undefined;
+  ui.onNodeClick = undefined;
   ui.passiveTreeEdgesCalls = 0;
+  ui.previewTreeEdit.mockReset().mockResolvedValue({ valid: false, reason: 'no_legal_path', result: null });
   ui.connectivity.mockReset().mockResolvedValue({ disconnected: false, free_nodes: [] });
 });
 
@@ -326,4 +340,18 @@ test('filters inactive weapon sets off the canvas while supporting shared, merge
   expect(exclusiveHtml).not.toMatch(/data-skill-id="1"[^>]*class="[^"]*node-allocated/);
   expect(exclusiveHtml).toMatch(/data-skill-id="2"[^>]*class="[^"]*node-allocated[^"]*node-weapon-1/);
   expect(exclusiveHtml).not.toContain('data-weapon-badge="3"');
+
+  // Clicking a hidden shared node in Exclusive-only or a highlighted inactive-set node in Merged
+  // inspects its details instead of triggering a blind refund or cross-set promotion.
+  ui.onNodeClick?.(nodes[0], { clientX: 0, clientY: 0 } as React.MouseEvent);
+  const afterHiddenSharedClick = renderCanvas(session, 'zh-CN', null, { weaponViewMode: 'active', exclusiveOnly: true });
+  expect(afterHiddenSharedClick).toContain('data-skill-id="1"');
+  expect(afterHiddenSharedClick).toContain('#1 · 已加点 · 共用');
+  expect(ui.previewTreeEdit).not.toHaveBeenCalled();
+
+  renderCanvas(session, 'zh-CN', null, { weaponViewMode: 'all' });
+  ui.onNodeClick?.(nodes[2], { clientX: 0, clientY: 0 } as React.MouseEvent);
+  const afterMergedInactiveClick = renderCanvas(session, 'zh-CN', null, { weaponViewMode: 'all' });
+  expect(afterMergedInactiveClick).toContain('#3 · 未加点 · 武器组 3');
+  expect(ui.previewTreeEdit).not.toHaveBeenCalled();
 });

@@ -32,7 +32,7 @@ interface CanvasProps {
   onSearch: (query: string) => void;
   allocationMode: 0 | 1 | 2 | 3;
   onAllocationMode: (mode: 0 | 1 | 2 | 3) => void;
-  weaponViewMode: 'active' | 'shared' | 'all';
+  weaponViewMode: 'active' | 'shared' | 'all' | 1 | 2 | 3;
   onWeaponViewSelect: (selection: 'all' | 'shared' | 1 | 2 | 3) => void;
   exclusiveOnly: boolean;
   onExclusiveOnlyChange: (exclusiveOnly: boolean) => void;
@@ -200,5 +200,42 @@ test('TreePanel follows activeWeaponSet by default and coordinates view filter, 
   canvas.onAllocationMode(2);
   canvas = renderPanel(unlockedSession, 'zh-CN');
   expect(canvas.weaponViewMode).toBe('active');
+});
+
+test('TreePanel preserves restricted skill weapon-set bindings when inspecting another weapon set', () => {
+  const setWeaponSet = vi.fn();
+  // Single skill restricted to Sets 1 & 3: clicking Set 2 inspects visually without calling setWeaponSet.
+  const restrictedOnly = {
+    ...session,
+    activeWeaponSet: 1 as const,
+    allocatedNodes: [1, 50042],
+    calcParams: { config_inputs: {}, main_socket_group: 0 },
+    socketGroups: [{ enabled: true, weapon_set: null, weapon_set_mask: [true, false, true] as [boolean, boolean, boolean], gems: [] }],
+    setWeaponSet,
+  } as unknown as BuildSession;
+  let canvas = renderPanel(restrictedOnly, 'zh-CN');
+  canvas.onWeaponViewSelect(2);
+  canvas = renderPanel(restrictedOnly, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe(2);
+  expect(setWeaponSet).not.toHaveBeenCalled();
+
+  // Clicking Set 3 (allowed by the skill mask) returns to active mode and switches active weapon set.
+  canvas.onWeaponViewSelect(3);
+  canvas = renderPanel({ ...restrictedOnly, activeWeaponSet: 3 as const } as unknown as BuildSession, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe('active');
+  expect(setWeaponSet).toHaveBeenCalledWith(3);
+
+  // When another enabled skill supports Set 2, switch via preserveSkillBinding instead of mutating masks.
+  setWeaponSet.mockClear();
+  const dualSkill = {
+    ...restrictedOnly,
+    socketGroups: [
+      { enabled: true, weapon_set: 1 as const, gems: [] },
+      { enabled: true, weapon_set: 2 as const, gems: [] },
+    ],
+  } as unknown as BuildSession;
+  canvas = renderPanel(dualSkill, 'zh-CN');
+  canvas.onWeaponViewSelect(2);
+  expect(setWeaponSet).toHaveBeenCalledWith(2, { preserveSkillBinding: true });
 });
 

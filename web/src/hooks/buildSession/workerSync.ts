@@ -15,6 +15,7 @@ import {
   applyWeaponSetSelection,
   hasThirdWeaponSetUnlocked,
   hasWeaponSetVariations,
+  selectWeaponSetPreservingBindings,
   type WeaponSetNumber,
 } from '../../lib/weaponSets';
 import { buildEditorRequest } from './serialization';
@@ -75,7 +76,7 @@ export function useWorkerSync(
     const dataVersion = backend.dataVersion ?? dataVersionRef?.current;
     for (const set of sets) {
       if (set === active) continue;
-      const targetState = applyWeaponSetSelection(base, set);
+      const targetState = selectWeaponSetPreservingBindings(base, set) ?? applyWeaponSetSelection(base, set);
       const targetRequest = buildEditorRequest(targetState, configContext);
       const targetKey = calcCacheKey(dataVersion, JSON.stringify(targetRequest));
       if (cacheRef.current.has(targetKey) || inflightRef.current.has(targetKey)) continue;

@@ -52,6 +52,7 @@ import { useArtManifest, useArtSheetLoaded } from '../../lib/artAtlas';
 import { TreeWeaponViewControl } from './TreeWeaponViewControl';
 import {
   buildTreeWeaponView,
+  isDirectTreeClickBlocked,
   type TreeWeaponViewMode,
   type TreeWeaponViewSelection,
 } from './weaponSetView';
@@ -443,8 +444,23 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     finally { editPending.current = false; }
   }, [byId, allocationMode, jewelSocket, importProblem, openJewel]);
 
+  const weaponViewRef = useRef(weaponView);
+  weaponViewRef.current = weaponView;
+  const allocatedRef = useRef(allocated);
+  allocatedRef.current = allocated;
+
   const handleNodeClick = useCallback((node: PassiveNode, e: React.MouseEvent) => {
     if (suppressClickRef.current || dragRef.current?.moved) return;
+    // Clicking a hidden allocated node or an inactive weapon set's node inspects its real ownership
+    // in the details panel instead of silently refunding or promoting it across sets.
+    if (isDirectTreeClickBlocked(node.skill, allocatedRef.current, weaponViewRef.current)) {
+      focusDetailsRef.current = true;
+      setSideOpen(true);
+      setSelectedSkill(node.skill);
+      setAttributeDraft(null);
+      setAttrPicker(null);
+      return;
+    }
     const action = node.kind === 'jewel_socket' ? 'jewel'
       : sessionRef.current.allocatedNodes.includes(node.skill) ? 'refund' : 'allocate';
     const rect = svgRef.current?.getBoundingClientRect();

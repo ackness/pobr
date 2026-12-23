@@ -59,6 +59,8 @@ const MANIFEST: ArtManifest = {
 
 function makeFakeCanvas() {
   const translateCalls: [number, number][] = [];
+  const dashStrokes: { dash: number[]; lineCap: string; lineWidth: number; strokeStyle: string }[] = [];
+  let currentDash: number[] = [];
   const ctx = {
     setTransform: vi.fn(),
     clearRect: vi.fn(),
@@ -72,9 +74,18 @@ function makeFakeCanvas() {
     arc: vi.fn(),
     clip: vi.fn(),
     fill: vi.fn(),
-    stroke: vi.fn(),
+    stroke: vi.fn(() => {
+      if (currentDash.length > 0) {
+        dashStrokes.push({
+          dash: [...currentDash],
+          lineCap: ctx.lineCap,
+          lineWidth: ctx.lineWidth,
+          strokeStyle: ctx.strokeStyle,
+        });
+      }
+    }),
     drawImage: vi.fn(),
-    setLineDash: vi.fn(),
+    setLineDash: vi.fn((dash: number[]) => { currentDash = dash; }),
     fillText: vi.fn(),
     lineCap: 'round',
     strokeStyle: '',
@@ -91,7 +102,7 @@ function makeFakeCanvas() {
     style: { transform: '' },
     getContext: vi.fn(() => ctx),
   };
-  return { canvas, ctx, translateCalls };
+  return { canvas, ctx, translateCalls, dashStrokes };
 }
 
 describe('TreeArtCanvas', () => {
@@ -192,8 +203,8 @@ describe('TreeArtCanvas', () => {
     expect(canvas.style.transform).toBe(gpuTransformBeforeSheetLoad);
   });
 
-  it('draws dashed edges and numeric badges only for visible weapon sets', () => {
-    const { canvas, ctx } = makeFakeCanvas();
+  it('draws butt-capped dashed/dotted edges with visible gaps at overview zoom and hides inactive badges', () => {
+    const { canvas, ctx, dashStrokes } = makeFakeCanvas();
     const placed = [
       { skill: 1, id: 's', name: 'Shared', kind: 'normal' as const, x: 0, y: 0, connections: [2, 3] },
       { skill: 2, id: 'w2', name: 'Set 2', kind: 'notable' as const, x: 200, y: 0, connections: [1] },
@@ -212,6 +223,7 @@ describe('TreeArtCanvas', () => {
     };
     const activeSet2View = buildTreeWeaponView(placed, new Set([1, 2]), swap, 2, 'active', false);
 
+    // Zoomed-in view: Set 2 draws butt-capped dashed edge & badge "2"; hidden Set 3 badge "3" is omitted.
     hooks.beginRender();
     (TreeArtCanvas as unknown as (p: unknown) => unknown)({
       ...baseProps,
@@ -227,9 +239,32 @@ describe('TreeArtCanvas', () => {
     canvasRefSlot.current = canvas;
     hooks.runEffects();
 
-    // Set 2 uses dashed strokes and badge "2"; hidden Set 3 badge "3" is never drawn.
-    expect(ctx.setLineDash).toHaveBeenCalledWith([38, 28]);
+    expect(dashStrokes.some(s => s.lineCap === 'butt' && s.dash[0] === 46 && s.dash[1] === 32)).toBe(true);
+    expect(ctx.lineCap).toBe('round');
     expect(ctx.fillText).toHaveBeenCalledWith('2', expect.any(Number), expect.any(Number));
     expect(ctx.fillText).not.toHaveBeenCalledWith('3', expect.any(Number), expect.any(Number));
+
+    // Overview zoom (scale = 0.05) in Merged view: both Set 2 and Set 3 keep butt caps and gaps > stroke width.
+    dashStrokes.length = 0;
+    const mergedView = buildTreeWeaponView(placed, new Set([1, 2]), swap, 2, 'all', false);
+    hooks.beginRender();
+    (TreeArtCanvas as unknown as (p: unknown) => unknown)({
+      ...baseProps,
+      placed,
+      edges,
+      allocated: new Set([1, 2]),
+      visualAllocated: mergedView.visibleAllocated,
+      owner: mergedView.allOwner,
+      weaponView: mergedView,
+      view: { x: -8000, y: -6000, w: 16000, h: 12000 },
+    });
+    hooks.runEffects();
+
+    const set2Edge = dashStrokes.find(s => s.strokeStyle === '#fb923c');
+    const set3Edge = dashStrokes.find(s => s.strokeStyle === '#f8fafc');
+    expect(set2Edge?.lineCap).toBe('butt');
+    expect(set2Edge!.dash[1]).toBeGreaterThan(set2Edge!.lineWidth);
+    expect(set3Edge?.lineCap).toBe('butt');
+    expect(set3Edge!.dash[1]).toBeGreaterThan(set3Edge!.lineWidth);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PassiveNode, WeaponSwap } from '../../api/types';
-import { buildTreeWeaponView, classifyTreeEdge } from './weaponSetView';
+import { buildTreeWeaponView, classifyTreeEdge, isDirectTreeClickBlocked, scaledWeaponDash, WEAPON_SET_STYLES } from './weaponSetView';
 
 const nodes: PassiveNode[] = [
   { skill: 1, id: 'start', name: 'Start', kind: 'normal', x: 0, y: 0, connections: [2, 10, 20, 30] },
@@ -108,5 +108,44 @@ describe('buildTreeWeaponView & classifyTreeEdge', () => {
     expect(classifyTreeEdge(1, 30, view)).toEqual({ kind: 'weapon', set: 3 });
     // Adjacent nodes belonging to different weapon sets never connect directly.
     expect(classifyTreeEdge(10, 20, view)).toEqual({ kind: 'inactive' });
+  });
+
+  it('blocks direct canvas clicks on hidden allocated nodes and inactive-set exclusives', () => {
+    const activeAllocated = new Set([1, 2, 10, 11]);
+
+    // Merged view: active Set 1 & shared are directly editable; highlighted inactive Set 2/3 nodes are blocked.
+    const merged = buildTreeWeaponView(nodes, activeAllocated, swap, 1, 'all', false);
+    expect(isDirectTreeClickBlocked(2, activeAllocated, merged)).toBe(false);
+    expect(isDirectTreeClickBlocked(10, activeAllocated, merged)).toBe(false);
+    expect(isDirectTreeClickBlocked(20, activeAllocated, merged)).toBe(true);
+    expect(isDirectTreeClickBlocked(30, activeAllocated, merged)).toBe(true);
+
+    // Exclusive-only on Set 1: hidden shared nodes are blocked from accidental refund.
+    const exclusive = buildTreeWeaponView(nodes, activeAllocated, swap, 1, 'active', true);
+    expect(isDirectTreeClickBlocked(2, activeAllocated, exclusive)).toBe(true);
+    expect(isDirectTreeClickBlocked(10, activeAllocated, exclusive)).toBe(false);
+
+    // Shared-only: hidden Set 1/2/3 nodes are blocked while visible shared nodes stay directly editable.
+    const shared = buildTreeWeaponView(nodes, activeAllocated, swap, 1, 'shared', false);
+    expect(isDirectTreeClickBlocked(2, activeAllocated, shared)).toBe(false);
+    expect(isDirectTreeClickBlocked(10, activeAllocated, shared)).toBe(true);
+    expect(isDirectTreeClickBlocked(20, activeAllocated, shared)).toBe(true);
+
+    // View-only numeric set mode (inspecting Set 2 while Set 1 remains active) lights Set 2 and blocks direct edits on both sets.
+    const previewSet2 = buildTreeWeaponView(nodes, activeAllocated, swap, 1, 2, false);
+    expect(previewSet2.visibleOwner.get(20)).toBe(2);
+    expect(previewSet2.visibleOwner.has(10)).toBe(false);
+    expect(isDirectTreeClickBlocked(20, activeAllocated, previewSet2)).toBe(true);
+    expect(isDirectTreeClickBlocked(10, activeAllocated, previewSet2)).toBe(true);
+  });
+
+  it('scales Set 2 and Set 3 dash gaps with inverse zoom so overview edges keep clear gaps', () => {
+    const overviewInvScale = 20; // scale = 0.05
+    const set2Overview = scaledWeaponDash(WEAPON_SET_STYLES[2], overviewInvScale);
+    const set3Overview = scaledWeaponDash(WEAPON_SET_STYLES[3], overviewInvScale);
+    expect(set2Overview[0]).toBeGreaterThanOrEqual(8 * overviewInvScale);
+    expect(set2Overview[1]).toBeGreaterThanOrEqual(5.5 * overviewInvScale);
+    expect(set3Overview[0]).toBeGreaterThanOrEqual(3.2 * overviewInvScale);
+    expect(set3Overview[1]).toBeGreaterThanOrEqual(5 * overviewInvScale);
   });
 });

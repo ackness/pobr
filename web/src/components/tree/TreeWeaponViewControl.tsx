@@ -54,7 +54,7 @@ export function TreeWeaponViewControl({
 }: Props) {
   const tt = bindT(lang);
   const sets: WeaponSetNumber[] = hasThirdSet ? [1, 2, 3] : [1, 2];
-  const currentValue = viewMode === 'active' ? String(activeWeaponSet) : viewMode;
+  const currentValue = viewMode === 'active' ? String(activeWeaponSet) : String(viewMode);
   const exclusiveToggleDisabled = Boolean(disabled || viewMode === 'shared');
 
   return (

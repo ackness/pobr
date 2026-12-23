@@ -18,6 +18,7 @@ import type { WeaponSetNumber } from '../../lib/weaponSets';
 import {
   buildTreeWeaponView,
   classifyTreeEdge,
+  scaledWeaponDash,
   WEAPON_SET_STYLES,
   type TreeWeaponViewState,
 } from './weaponSetView';
@@ -430,16 +431,20 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
       ctx.beginPath();
       ctx.strokeStyle = style.color;
       ctx.lineWidth = Math.max(24, 2.8 * invScale);
-      if (typeof ctx.setLineDash === 'function' && style.dash.length > 0) {
-        ctx.setLineDash([...style.dash]);
+      const hasDash = style.dash.length > 0 && typeof ctx.setLineDash === 'function';
+      if (hasDash) {
+        // Butt caps prevent dash endpoints from bridging gaps when zoomed out.
+        ctx.lineCap = 'butt';
+        ctx.setLineDash(scaledWeaponDash(style, invScale));
       }
       for (const e of list) {
         ctx.moveTo(e.x1, e.y1);
         ctx.lineTo(e.x2, e.y2);
       }
       ctx.stroke();
-      if (typeof ctx.setLineDash === 'function' && style.dash.length > 0) {
+      if (hasDash) {
         ctx.setLineDash([]);
+        ctx.lineCap = 'round';
       }
     }
 
@@ -590,12 +595,15 @@ export const TreeArtCanvas = memo(function TreeArtCanvas({
           }
           ctx.strokeStyle = style.color;
           ctx.lineWidth = ringLine;
-          if (typeof ctx.setLineDash === 'function' && style.dash.length > 0) {
-            ctx.setLineDash(style.dash.map(segment => Math.max(segment * 0.65, 3 * invScale)));
+          const hasDash = style.dash.length > 0 && typeof ctx.setLineDash === 'function';
+          if (hasDash) {
+            ctx.lineCap = 'butt';
+            ctx.setLineDash(scaledWeaponDash(style, invScale, 0.65));
           }
           ctx.stroke();
-          if (typeof ctx.setLineDash === 'function' && style.dash.length > 0) {
+          if (hasDash) {
             ctx.setLineDash([]);
+            ctx.lineCap = 'round';
           }
         }
 

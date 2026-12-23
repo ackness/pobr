@@ -162,7 +162,7 @@ export interface BuildSession {
   exportLocalBuild: () => string;
   activeWeaponSet: 1 | 2 | 3;
   weaponSwap?: WeaponSwap | null;
-  setWeaponSet: (set: 1 | 2 | 3) => void;
+  setWeaponSet: (set: 1 | 2 | 3, options?: { preserveSkillBinding?: boolean }) => void;
   bootMessage: string | null;
   bootError: string | null;
   /** Decoded source build (read-only view for jewels/flasks, etc.; null for scratch builds). */

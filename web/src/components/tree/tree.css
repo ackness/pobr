@@ -201,13 +201,15 @@
 .edge-weapon-2 {
   stroke: #fb923c;
   stroke-width: 32;
-  stroke-dasharray: 38 28;
+  stroke-dasharray: 46 32;
+  stroke-linecap: butt;
 }
 
 .edge-weapon-3 {
   stroke: #f8fafc;
   stroke-width: 32;
-  stroke-dasharray: 14 24;
+  stroke-dasharray: 18 28;
+  stroke-linecap: butt;
 }
 
 .node {
@@ -638,8 +640,8 @@
 .tree-allocation-mode { display: inline-flex; gap: .5rem; align-items: center; }
 .tree-edit-preview { min-height: 2.8rem; display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; padding: .6rem; border: 1px solid var(--border-subtle); font-size: .85rem; }
 .node.node-weapon-1 { stroke: #38bdf8; stroke-width: 26; }
-.node.node-weapon-2 { stroke: #fb923c; stroke-width: 26; stroke-dasharray: 38 28; }
-.node.node-weapon-3 { stroke: #f8fafc; stroke-width: 26; stroke-dasharray: 14 24; }
+.node.node-weapon-2 { stroke: #fb923c; stroke-width: 26; stroke-dasharray: 46 32; stroke-linecap: butt; }
+.node.node-weapon-3 { stroke: #f8fafc; stroke-width: 26; stroke-dasharray: 18 28; stroke-linecap: butt; }
 .tree-weapon-badges { pointer-events: none; }
 .tree-weapon-badge circle { fill: #090c12; stroke-width: 10; }
 .tree-weapon-badge text { font-weight: 700; text-anchor: middle; dominant-baseline: central; }

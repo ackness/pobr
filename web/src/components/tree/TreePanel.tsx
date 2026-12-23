@@ -7,7 +7,7 @@ import { useTreeEditPreview } from '../../hooks/useTreeEditPreview';
 import { t, type Lang } from '../../lib/i18n';
 import { buildPassiveGraph, classStartSkill, implicitClassStarts } from '../../lib/passiveGraph';
 import type { PassivePlan } from '../../lib/passivePlanner';
-import { hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
+import { groupEnabledInSet, hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
 import { jewelSocketNames } from './jewelSocketNames';
 import { passivePointSummary } from './treePresentation';
 import { useTreeOptimizer } from './TreeOptimizer';
@@ -60,8 +60,22 @@ function EditableTreePanel({ session, lang, active, settledCalc, focusPlanner, o
       return;
     }
     if (next === 3 && !thirdUnlocked) return;
-    setWeaponViewMode('active');
-    if (session.activeWeaponSet !== next) session.setWeaponSet(next);
+    const main = session.calcParams?.main_socket_group;
+    const mainGroup = main === undefined ? undefined : session.socketGroups?.[main];
+    if (!mainGroup || groupEnabledInSet(mainGroup, next)) {
+      setWeaponViewMode('active');
+      if (session.activeWeaponSet !== next) session.setWeaponSet(next);
+      return;
+    }
+    const hasCompatibleSkill = session.socketGroups.some(
+      group => group.enabled && groupEnabledInSet(group, next),
+    );
+    if (hasCompatibleSkill) {
+      setWeaponViewMode('active');
+      session.setWeaponSet(next, { preserveSkillBinding: true });
+      return;
+    }
+    setWeaponViewMode(next);
   };
   const [rawNodes, setNodes] = useState<PassiveNode[] | null>(null);
   const displayCalc = session.calcError ? null : session.calc ?? settledCalc ?? null;

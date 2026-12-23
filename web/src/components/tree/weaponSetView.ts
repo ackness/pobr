@@ -6,8 +6,9 @@ import { exclusiveNodesBySet, type WeaponSetNumber } from '../../lib/weaponSets'
  * - `'active'`: Follow the build's active weapon set and completely hide inactive sets.
  * - `'shared'`: Show only shared/common passives at full clarity (hide all weapon sets).
  * - `'all'`: Show shared + all weapon sets with distinct colorblind-safe line styles and badges.
+ * - `1 | 2 | 3`: Inspect a specific weapon set visually without mutating incompatible skill bindings.
  */
-export type TreeWeaponViewMode = 'active' | 'shared' | 'all';
+export type TreeWeaponViewMode = 'active' | 'shared' | 'all' | WeaponSetNumber;
 
 export type TreeWeaponViewSelection = 'all' | 'shared' | WeaponSetNumber;
 
@@ -17,8 +18,10 @@ export interface WeaponSetStyle {
   color: string;
   /** Luminous outer halo tint for highlighted weapon-set nodes and edges. */
   glow: string;
-  /** World-unit dash pattern (`[]` = solid, dashed, dotted) for non-color differentiation. */
+  /** World-unit dash pattern (`[]` = solid, `[dash, gap]` = dashed/dotted). */
   dash: readonly number[];
+  /** Screen-space minimum `[dashPx, gapPx]` so butt-capped patterns stay clearly separated at overview zoom. */
+  minScreenDash: readonly number[];
   /** Matching SVG `stroke-dasharray` string. */
   svgDash?: string;
 }
@@ -30,10 +33,14 @@ export interface WeaponSetStyle {
  * - Set 3: Crisp White (`#f8fafc`), dotted line, badge `3`
  */
 export const WEAPON_SET_STYLES: Record<WeaponSetNumber, WeaponSetStyle> = {
-  1: { set: 1, color: '#38bdf8', glow: 'rgba(56, 189, 248, 0.28)', dash: [] },
-  2: { set: 2, color: '#fb923c', glow: 'rgba(251, 146, 60, 0.28)', dash: [38, 28], svgDash: '38 28' },
-  3: { set: 3, color: '#f8fafc', glow: 'rgba(248, 250, 252, 0.30)', dash: [14, 24], svgDash: '14 24' },
+  1: { set: 1, color: '#38bdf8', glow: 'rgba(56, 189, 248, 0.28)', dash: [], minScreenDash: [] },
+  2: { set: 2, color: '#fb923c', glow: 'rgba(251, 146, 60, 0.28)', dash: [46, 32], minScreenDash: [8, 5.5], svgDash: '46 32' },
+  3: { set: 3, color: '#f8fafc', glow: 'rgba(248, 250, 252, 0.30)', dash: [18, 28], minScreenDash: [3.2, 5], svgDash: '18 28' },
 };
+
+export function scaledWeaponDash(style: WeaponSetStyle, invScale: number, factor = 1): number[] {
+  return style.dash.map((world, index) => Math.max(world * factor, (style.minScreenDash[index] ?? 0) * factor * invScale));
+}
 
 export interface TreeWeaponViewState {
   mode: TreeWeaponViewMode;
@@ -84,7 +91,9 @@ export function buildTreeWeaponView(
     ? []
     : mode === 'active'
       ? [activeSet]
-      : [1, 2, 3];
+      : mode === 'all'
+        ? [1, 2, 3]
+        : [mode];
 
   const visibleOwner = new Map<number, WeaponSetNumber>();
   const highlightedNodes = new Set<number>();
@@ -132,6 +141,22 @@ export function buildTreeWeaponView(
     exclusiveCounts,
     dimShared,
   };
+}
+
+/**
+ * True when directly clicking a node would trigger an unexpected edit because the view filter
+ * hides its allocated state or displays an inactive weapon set's exclusive node. Callers inspect
+ * the node in the details panel instead of silently refunding or promoting across sets.
+ */
+export function isDirectTreeClickBlocked(
+  skill: number,
+  activeAllocated: ReadonlySet<number>,
+  view: TreeWeaponViewState,
+): boolean {
+  const isActiveAllocated = activeAllocated.has(skill);
+  if (isActiveAllocated && !view.visibleAllocated.has(skill)) return true;
+  if (view.allOwner.has(skill) && !isActiveAllocated) return true;
+  return false;
 }
 
 /**

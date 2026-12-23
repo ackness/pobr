@@ -143,6 +143,31 @@ export function applyWeaponSetSelection<T extends WeaponSetState & { params: { m
   };
 }
 
+/**
+ * Switch to `target` without overwriting any socket group's weapon-set binding or mask.
+ * If the current main skill excludes `target`, selects the first enabled skill that allows `target`,
+ * or returns `null` when no enabled skill supports `target`.
+ */
+export function selectWeaponSetPreservingBindings<T extends WeaponSetState & { params: { main_socket_group?: number } }>(
+  current: T,
+  target: WeaponSetNumber,
+): T | null {
+  const main = current.params.main_socket_group;
+  const mainGroup = main === undefined ? undefined : current.socketGroups[main];
+  if (!mainGroup || groupEnabledInSet(mainGroup, target)) {
+    return switchWeapons(current, target);
+  }
+  const matchingIndex = current.socketGroups.findIndex(
+    group => group.enabled && groupEnabledInSet(group, target),
+  );
+  if (matchingIndex < 0) return null;
+  const next = switchWeapons(current, target);
+  return {
+    ...next,
+    params: { ...next.params, main_socket_group: matchingIndex },
+  };
+}
+
 /** Shared equipment and passives remain active in every set. Empty inactive
  * slots stay empty; a shield/quiver must never leak across a weapon swap.
  */

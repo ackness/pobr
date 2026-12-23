@@ -428,4 +428,38 @@ describe('third weapon set tree and skill actions', () => {
     await vi.waitFor(() => expect(harness.calculate).toHaveBeenCalledTimes(4));
     cleanups.forEach(cleanup => cleanup?.());
   });
+
+  it('setWeaponSet with preserveSkillBinding switches to a compatible skill and never overwrites weapon_set_mask', async () => {
+    const saved = defaultStarterSession('Witch');
+    saved.state.allocatedNodes = [1, THIRD_SET_NODE];
+    saved.state.socketGroups = [
+      { enabled: true, weapon_set: null, weapon_set_mask: [true, false, true], gems: [{ skill_id: 'SparkPlayer', level: 20, quality: 0 }] },
+      { enabled: true, weapon_set: 2, gems: [{ skill_id: 'FireballPlayer', level: 20, quality: 0 }] },
+    ];
+    saved.state.params.main_socket_group = 0;
+    saved.state.weaponSwap = {
+      active: 1,
+      alternate_items: [{ slot: 'weapon1', text: 'Staff 2' }],
+      third_items: [{ slot: 'weapon1', text: 'Crossbow 3' }],
+      exclusive_nodes: [[], []],
+      third_exclusive_nodes: [],
+    };
+    const { cleanups } = await bootStoredSession(saved);
+    expect(renderSession().activeWeaponSet).toBe(1);
+
+    // Switching to Set 2 with preserveSkillBinding selects group 1 instead of mutating group 0's mask.
+    renderSession().setWeaponSet(2, { preserveSkillBinding: true });
+    expect(renderSession().activeWeaponSet).toBe(2);
+    expect(renderSession().calcParams.main_socket_group).toBe(1);
+    expect(renderSession().socketGroups[0].weapon_set_mask).toEqual([true, false, true]);
+    expect(renderSession().socketGroups[1].weapon_set).toBe(2);
+
+    // Switching back to Set 1 selects group 0 and leaves group 1's binding untouched.
+    renderSession().setWeaponSet(1, { preserveSkillBinding: true });
+    expect(renderSession().activeWeaponSet).toBe(1);
+    expect(renderSession().calcParams.main_socket_group).toBe(0);
+    expect(renderSession().socketGroups[0].weapon_set_mask).toEqual([true, false, true]);
+    expect(renderSession().socketGroups[1].weapon_set).toBe(2);
+    cleanups.forEach(cleanup => cleanup?.());
+  });
 });
