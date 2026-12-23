@@ -375,7 +375,15 @@ pub fn resolve_main_skill_selection(
     build: &Build,
     data: &BuildData,
 ) -> Option<(usize, usize, String)> {
-    main_skill_selection_in_view(&super::super::stage_build_view(build, data, true), data)
+    main_skill_selection_in_view(
+        &super::super::stage_build_view(
+            build,
+            data,
+            true,
+            &super::super::affinity::AffinityStacksOverride::Equipped,
+        ),
+        data,
+    )
 }
 
 /// [`resolve_main_skill_selection`] for `prepared`, a view a calculation already
@@ -1022,6 +1030,7 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(
     build: &Build,
     data: &BuildData,
     affinities: bool,
+    affinity_stacks: &super::super::affinity::AffinityStacksOverride,
 ) -> Option<Build> {
     let third_unlocked = super::super::additional_weapon_set_unlocked(build, data);
     let target_set_for = |group: &crate::SocketGroup| {
@@ -1041,13 +1050,13 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(
     if inactive_sets.is_empty() {
         return None;
     }
-    let here_memo = SelectionMemo::with_affinities(data, affinities);
+    let here_memo = SelectionMemo::with_affinity_options(data, affinities, affinity_stacks);
     let here = here_memo.scoped_to(build).gem_property_bonuses();
     let mut adjusted = build.clone();
     let mut any = false;
     for other_set in inactive_sets {
         let swapped = weapon_set_view(build, other_set, data);
-        let there_memo = SelectionMemo::with_affinities(data, affinities);
+        let there_memo = SelectionMemo::with_affinity_options(data, affinities, affinity_stacks);
         let there = there_memo.scoped_to(&swapped).gem_property_bonuses();
         for group in adjusted
             .socket_groups
@@ -1213,8 +1222,9 @@ pub(crate) fn apply_gem_quality_bonuses(
     build: &Build,
     data: &BuildData,
     affinities: bool,
+    affinity_stacks: &super::super::affinity::AffinityStacksOverride,
 ) -> Option<Build> {
-    let memo = SelectionMemo::with_affinities(data, affinities);
+    let memo = SelectionMemo::with_affinity_options(data, affinities, affinity_stacks);
     let bonuses: Vec<_> = memo
         .scoped_to(build)
         .gem_property_bonuses()

@@ -55,6 +55,25 @@ pub struct InputNameIndex {
     /// Canonical English skill display names (exact + unique ASCII-lowercase).
     english_skills: HashSet<String>,
     english_skills_ci: HashMap<String, Option<String>>,
+    /// Canonical Affinity IDs from `BuildData.affinities` (e.g. `"Greater Molten Affinity"`).
+    english_affinities: HashSet<String>,
+    /// Localized Affinity grant line (exact and whitespace-collapsed) -> canonical
+    /// `"Grants <AffinityId>"`. Colliding aliases map to `None`.
+    affinity_by_localized: HashMap<String, Option<String>>,
+}
+
+fn insert_unique_alias(map: &mut HashMap<String, Option<String>>, alias: String, canonical: &str) {
+    map.entry(alias)
+        .and_modify(|slot| {
+            if slot.as_deref() != Some(canonical) {
+                *slot = None;
+            }
+        })
+        .or_insert_with(|| Some(canonical.to_string()));
+}
+
+fn strip_whitespace(text: &str) -> String {
+    text.chars().filter(|ch| !ch.is_whitespace()).collect()
 }
 
 impl InputNameIndex {
@@ -75,6 +94,8 @@ impl InputNameIndex {
         let mut english_bases_desc: Vec<String> = english_bases.iter().cloned().collect();
         english_bases_desc.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
 
+        let english_affinities: HashSet<String> = build.affinities.keys().cloned().collect();
+        let mut affinity_by_localized: HashMap<String, Option<String>> = HashMap::new();
         let mut base_by_localized: HashMap<String, String> = HashMap::new();
         for code in locales {
             if let Ok(table) = game.base_item_names(code) {
@@ -89,29 +110,59 @@ impl InputNameIndex {
                     }
                 }
             }
-            // The international fallback is display-only. Distinct bases can
-            // share one Traditional label, so do not import those as aliases.
-            if code == "zh-TW" {
+            let need_bases = code != "zh-TW";
+            let need_affinities = !english_affinities.is_empty();
+            if !need_bases && !need_affinities {
                 continue;
             }
-            // Supplement from native `display_texts.json` (`BaseItemTypes.Name`),
-            // which can include entries absent from legacy `base_items.json`.
             if let Ok(Some(raw)) = game.locale_file::<serde_json::Value>(code, "display_texts.json")
-                && let Some(scope) = raw
-                    .get("scopes")
-                    .and_then(|s| s.get("BaseItemTypes.Name"))
-                    .and_then(|v| v.as_object())
             {
-                for &(id, english) in &bases {
-                    if let Some(pair) = scope.get(id).and_then(|v| v.as_array())
-                        && pair.first().and_then(|v| v.as_str()) == Some(english)
-                        && let Some(localized) = pair.get(1).and_then(|v| v.as_str())
-                    {
-                        let trimmed = localized.trim();
-                        if !trimmed.is_empty() {
-                            base_by_localized
-                                .entry(trimmed.to_string())
-                                .or_insert_with(|| english.to_string());
+                // The international fallback is display-only for bases: distinct
+                // bases can share one Traditional label, so never import zh-TW bases.
+                if need_bases
+                    && let Some(scope) = raw
+                        .get("scopes")
+                        .and_then(|s| s.get("BaseItemTypes.Name"))
+                        .and_then(|v| v.as_object())
+                {
+                    for &(id, english) in &bases {
+                        if let Some(pair) = scope.get(id).and_then(|v| v.as_array())
+                            && pair.first().and_then(|v| v.as_str()) == Some(english)
+                            && let Some(localized) = pair.get(1).and_then(|v| v.as_str())
+                        {
+                            let trimmed = localized.trim();
+                            if !trimmed.is_empty() {
+                                base_by_localized
+                                    .entry(trimmed.to_string())
+                                    .or_insert_with(|| english.to_string());
+                            }
+                        }
+                    }
+                }
+                // Strictly scope display_texts reverse lookup to `BuildData.affinities`
+                // (`Grants <AffinityId>`), never arbitrary display-only entries.
+                if need_affinities
+                    && let Some(entries) = raw.get("entries").and_then(|v| v.as_object())
+                {
+                    for id in build.affinities.keys() {
+                        let canonical = format!("Grants {id}");
+                        if let Some(localized) = entries.get(&canonical).and_then(|v| v.as_str()) {
+                            let trimmed = localized.trim();
+                            if !trimmed.is_empty() && trimmed != canonical {
+                                insert_unique_alias(
+                                    &mut affinity_by_localized,
+                                    trimmed.to_string(),
+                                    &canonical,
+                                );
+                                let compact = strip_whitespace(trimmed);
+                                if compact != trimmed && !compact.is_empty() {
+                                    insert_unique_alias(
+                                        &mut affinity_by_localized,
+                                        compact,
+                                        &canonical,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -189,6 +240,8 @@ impl InputNameIndex {
             skill_by_localized,
             english_skills,
             english_skills_ci,
+            english_affinities,
+            affinity_by_localized,
         }
     }
 
@@ -268,6 +321,50 @@ impl InputNameIndex {
             && let Some(english) = self.skill_by_localized.get(&sc)
         {
             return Some(english.clone());
+        }
+        None
+    }
+
+    /// Resolves a localized `Pale Sovereign's Demand` Affinity grant line
+    /// (`获得 高阶熔火亲和`, `获得高阶熔火亲和`, `獲得高階熔火親和`, or hybrid
+    /// `获得 Greater Molten Affinity`) into canonical `"Grants <AffinityId>"`.
+    pub fn resolve_affinity(&self, raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || self.english_affinities.is_empty() {
+            return None;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("获得")
+            .or_else(|| trimmed.strip_prefix("獲得"))
+            .map(str::trim)
+            && self.english_affinities.contains(rest)
+        {
+            return Some(format!("Grants {rest}"));
+        }
+        let lookup = |candidate: &str| {
+            self.affinity_by_localized
+                .get(candidate)
+                .and_then(Option::as_deref)
+        };
+        if let Some(canonical) = lookup(trimmed) {
+            return Some(canonical.to_string());
+        }
+        let compact = strip_whitespace(trimmed);
+        if compact != trimmed
+            && let Some(canonical) = lookup(&compact)
+        {
+            return Some(canonical.to_string());
+        }
+        if let Some(sc) = traditional_to_simplified(trimmed) {
+            if let Some(canonical) = lookup(&sc) {
+                return Some(canonical.to_string());
+            }
+            let sc_compact = strip_whitespace(&sc);
+            if sc_compact != sc
+                && let Some(canonical) = lookup(&sc_compact)
+            {
+                return Some(canonical.to_string());
+            }
         }
         None
     }
@@ -1002,6 +1099,7 @@ fn translate_mod_body<'a>(
     translate_with_parsers(body, parsers)
         .or_else(|| translate_bonded_line(body, parsers))
         .or_else(|| translate_grants_skill_line(body, names))
+        .or_else(|| names().resolve_affinity(body))
 }
 
 /// Composes `Bonded: <effect>` when the prefix and inner effect mix languages
@@ -1234,6 +1332,62 @@ mod tests {
         assert_eq!(
             translate_mod_body("測試用未知詞綴", &parsers, &|| &index),
             None
+        );
+    }
+
+    #[test]
+    fn localized_affinity_lines_normalize_and_ignore_non_affinities() {
+        let english_bases: HashSet<String> = ["Diamond".to_string()].into();
+        let mut affinity_by_localized = HashMap::new();
+        for (alias, canonical) in [
+            ("获得 高阶熔火亲和", "Grants Greater Molten Affinity"),
+            ("获得高阶熔火亲和", "Grants Greater Molten Affinity"),
+            ("獲得高階守護親和", "Grants Greater Aegis Affinity"),
+            ("获得 高阶护盾亲和", "Grants Greater Aegis Affinity"),
+            ("获得高阶护盾亲和", "Grants Greater Aegis Affinity"),
+            ("冲突亲和", "Grants Greater Molten Affinity"),
+            ("冲突亲和", "Grants Greater Aegis Affinity"),
+        ] {
+            insert_unique_alias(&mut affinity_by_localized, alias.to_string(), canonical);
+        }
+        let index = InputNameIndex {
+            english_base_chars: english_bases.iter().flat_map(|n| n.chars()).collect(),
+            english_bases_desc: english_bases.iter().cloned().collect(),
+            english_bases,
+            base_by_localized: [("宝钻".to_string(), "Diamond".to_string())].into(),
+            localized_bases_desc: vec![("宝钻".to_string(), "Diamond".to_string())],
+            english_affinities: [
+                "Greater Molten Affinity".to_string(),
+                "Greater Aegis Affinity".to_string(),
+            ]
+            .into(),
+            affinity_by_localized,
+            ..Default::default()
+        };
+
+        for (line, expected) in [
+            ("获得 高阶熔火亲和", Some("Grants Greater Molten Affinity")),
+            ("获得高阶熔火亲和", Some("Grants Greater Molten Affinity")),
+            ("獲得 高階熔火親和", Some("Grants Greater Molten Affinity")),
+            ("獲得高階熔火親和", Some("Grants Greater Molten Affinity")),
+            ("獲得 高階守護親和", Some("Grants Greater Aegis Affinity")),
+            ("获得 高阶护盾亲和", Some("Grants Greater Aegis Affinity")),
+            (
+                "获得 Greater Molten Affinity",
+                Some("Grants Greater Molten Affinity"),
+            ),
+            ("Grants Greater Molten Affinity", None),
+            ("冲突亲和", None),
+            ("苍白王谕", None),
+        ] {
+            assert_eq!(index.resolve_affinity(line).as_deref(), expected, "{line}");
+        }
+
+        let raw = "物品类别: 珠宝\n稀有度：传奇\n苍白王谕\n宝钻\n--------\n获得 高阶熔火亲和\n获得高阶护盾亲和";
+        let out = normalize_input_text(raw, &[], &|| &index, false);
+        assert_eq!(
+            out.text,
+            "Rarity: UNIQUE\n苍白王谕\nDiamond\n--------\nGrants Greater Molten Affinity\nGrants Greater Aegis Affinity"
         );
     }
 }

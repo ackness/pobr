@@ -14,6 +14,9 @@ import { resolveDamageObjective } from '../../lib/mainMinion';
 import { useHeadlineDamage } from '../../hooks/useMainMinion';
 import { TradeAnalysisProgress, type SlotProgress } from './TradeAnalysisProgress';
 import { ItemReplacementCheck } from './ItemReplacementCheck';
+import { JewelSearchWorkbench } from './JewelSearchWorkbench';
+import { jewelSearchMessages } from './jewelSearchText';
+import { UNIQUE_JEWEL_META, type JewelSearchMode } from '../../lib/uniqueJewelStats';
 import { WeaponSetControl } from '../shared/WeaponSetControl';
 import { SlotSymbol } from '../shared/SlotSymbol';
 import { PageHeader } from '../shared/PageHeader';
@@ -72,7 +75,7 @@ function AffixReference({ reference, lang }: { reference?: TradeAffixReference; 
 
 /** Local build analysis produces official search links; login and buying stay on the market. */
 export function TradePanel({ session, lang, active, focus, onSkills, onTree, initialItemText }: {
-  session: BuildSession; lang: Lang; active: boolean; focus?: {slot:string; nonce:number; jewelType?: JewelSearchType};
+  session: BuildSession; lang: Lang; active: boolean; focus?: {slot:string; nonce:number; jewelType?: JewelSearchType; jewelMode?: JewelSearchMode};
   onSkills?: (group:number) => void; onTree?: (node?: number) => void;
   initialItemText?: string;
 }) {
@@ -103,9 +106,11 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
   const passiveNames = usePassiveNodeNames(landmarks, lang, active);
   const socketLabels = jewelSocketNames(namedTreeNodes, passiveNames, lang);
   const jewelText = messages(lang, 'jewelPlanner');
+  const jewelSearchText = jewelSearchMessages(lang);
   const [selected, setSelected] = useState('weapon1');
   const [marketSlot, setMarketSlot] = useState<string>();
   const [jewelTypes, setJewelTypes] = useState<Record<string, JewelSearchType>>({});
+  const [jewelModes, setJewelModes] = useState<Record<string, JewelSearchMode>>({});
   const [categories, setCategories] = useState<Record<string, string>>({});
   const [realm, setRealm] = useState<TradeRealm>(() => {
     const saved = readPreference(preferenceKey(REALM_KEY));
@@ -157,6 +162,7 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
     if (!focus || !active || handledFocus.current === focus.nonce) return;
     setSelected(focus.slot);
     if (focus.jewelType) setJewelTypes(prev => ({ ...prev, [focus.slot]: focus.jewelType! }));
+    if (focus.jewelMode) setJewelModes(prev => ({ ...prev, [focus.slot]: focus.jewelMode! }));
   }, [focus, active]);
   useEffect(() => {
     if (!focus || !active || handledFocus.current === focus.nonce) return;
@@ -264,6 +270,30 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
   const localized = useLocalizedLines(weights?.weighted.map(weight => weight.line) ?? [], lang);
   const situationalLines = useLocalizedLines(weights?.situational?.map(stat => stat.line) ?? [], lang);
   const selectedBase = selected === 'gems' ? undefined : baseOf(selected);
+  const detectedJewelMode = (slot: string): JewelSearchMode => {
+    const chosen = jewelModes[slot];
+    if (chosen) return chosen;
+    const raw = bySlot.get(slot);
+    const text = raw ? (normalizedEquipped[raw] ?? raw) : '';
+    if (/\bMegalomaniac\b|妄想症/.test(text)) return 'megalomaniac';
+    if (/\bPale Sovereign's Demand\b|苍白王谕|蒼白君主的號令|\bGrants (?:Lesser|Moderate|Greater) .+ Affinity\b/.test(text)) return 'pale_sovereign';
+    if (/\bHeart of the Well\b|泉井之心/.test(text)) return 'heart_of_the_well';
+    if (/\bAgainst the Darkness\b|抗衡黑暗/.test(text)) return 'against_the_darkness';
+    const base = baseOf(slot);
+    return base ? jewelSearchType(base) : 'base';
+  };
+  const isJewelSelected = selected.startsWith('Jewel@');
+  const activeJewelMode: JewelSearchMode = isJewelSelected ? detectedJewelMode(selected) : 'base';
+  const isUniqueJewelMode = isJewelSelected && activeJewelMode !== 'base' && activeJewelMode !== 'radius';
+  const selectedJewelItemLevel = maxAffixItemLevel(session.character?.level ?? 1);
+  const standardJewelPool = useMemo(() => {
+    if (!catalog || !isJewelSelected || isUniqueJewelMode || !selectedBase) return [];
+    return categoryAffixPool(catalog, selectedBase.category, selectedJewelItemLevel, session.character?.level, jewelSearchType(selectedBase));
+  }, [catalog, isJewelSelected, isUniqueJewelMode, selectedBase, selectedJewelItemLevel, session.character?.level]);
+  const standardJewelSearchMods = useMemo(() => {
+    if (!catalog || !isJewelSelected || isUniqueJewelMode || !selectedBase) return [];
+    return categorySearchMods(catalog, selectedBase.category, selectedJewelItemLevel, jewelSearchType(selectedBase));
+  }, [catalog, isJewelSelected, isUniqueJewelMode, selectedBase, selectedJewelItemLevel]);
   const selectedName = selected === 'gems' ? inspectedName
     : slotNames[slots.indexOf(selected)] || tt('trade.slotEmpty');
   const choices = catalog ? [...new Set(basesForSlot(catalog, selected).map(base => base.category))] : [];
@@ -457,11 +487,14 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
   </>;
   const currencyLabel = tt(TRADE_CURRENCIES.find(option => option.value === currency)?.labelKey ?? 'trade.currency');
   const marketSummary = [priceCap ? `${formatNumber(priceCap.max, 2)} ${currencyLabel}` : tt('trade.budgetAny'), tt(realm === 'cn' ? 'trade.realmCn' : 'trade.realmIntl'), league.trim() || '—'].join(' · ');
-  const marketControls = <>
+  const marketSettingsBlock = <>
       {fallbackBlock}
       <details className="trade-market"><summary className="disclosure" data-disclosure-level="section"><span>{tt('trade.market')}</span><small>{marketSummary}</small></summary>{marketBlock}
-      <label className="trade-unique"><AppInput type="checkbox" checked={includeUnique} onChange={event => setIncludeUnique(event.target.checked)} />{tt('trade.includeUnique')}</label>
+      {!isUniqueJewelMode && <label className="trade-unique"><AppInput type="checkbox" checked={includeUnique} onChange={event => setIncludeUnique(event.target.checked)} />{tt('trade.includeUnique')}</label>}
       </details>
+  </>;
+  const marketControls = <>
+      {marketSettingsBlock}
       {searchReady && searchUrl && weights && <div className="trade-search-card">
         <div><p>{flowT('searchPrepared')}</p>
           <details className="trade-search-help"><summary className="disclosure">{flowT('searchHelp')}</summary>
@@ -497,30 +530,63 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
         <header className="trade-analysis-header">
           <div><span className="trade-section-label">{labelOf(selected)}</span><h3>{selectedName}</h3>
             <div className="trade-scope"><span>{selectedBase ? tt(`trade.category.${selectedBase.category}` as UiKey) : tt('trade.gems')}</span>
-              {selected !== 'gems' && <><span>{tt('trade.allBases')}</span>{!includeUnique && <span>{tt('trade.nonUnique')}</span>}</>}<span>{tt('trade.levelLimit')} {session.character?.level ?? 1}</span></div>
+              {selected !== 'gems' && (isUniqueJewelMode
+                ? <><span>{jewelSearchText.groupUnique}</span><span>{UNIQUE_JEWEL_META[activeJewelMode].englishBase}</span></>
+                : <><span>{tt('trade.allBases')}</span>{!includeUnique && <span>{tt('trade.nonUnique')}</span>}</>
+              )}<span>{tt('trade.levelLimit')} {session.character?.level ?? 1}</span></div>
           </div>
-          <div className="trade-header-actions">{!running && <AppButton className="trade-secondary" disabled={disabled || (selected !== 'gems' && !selectedBase) || (selected === 'gems' && (!hasSkillTarget || !!selectedGroup?.source))}
+          <div className="trade-header-actions">{!running && !isUniqueJewelMode && <AppButton className="trade-secondary" disabled={disabled || (selected !== 'gems' && !selectedBase) || (selected === 'gems' && (!hasSkillTarget || !!selectedGroup?.source))}
             onClick={() => void analyze([selected])}>{tt(weights || result?.gems ? 'trade.recalculate' : 'trade.analyze')}</AppButton>}</div>
         </header>
-        {selected.startsWith('Jewel@') && <AppButton disabled={!onTree} onClick={() => onTree?.(Number(selected.slice(6)))}>{jewelText.locate}</AppButton>}
-        {selected.startsWith('Jewel@') && selectedBase && <div className="trade-range">
-          <AppSelect value={jewelSearchType(selectedBase)} ariaLabel={tt('trade.jewelType')}
-            options={[{ value: 'base', label: tt('trade.baseJewel') }, { value: 'radius', label: tt('trade.radiusJewel') }]}
-            onChange={value => setJewelTypes(prev => ({ ...prev, [selected]: value as JewelSearchType }))} />
-          {selectedBase.radius && <p>{tt('trade.radiusHint')}</p>}
+        {isJewelSelected && <AppButton disabled={!onTree} onClick={() => onTree?.(Number(selected.slice(6)))}>{jewelText.locate}</AppButton>}
+        {isJewelSelected && <div className="trade-range">
+          <AppSelect value={activeJewelMode} ariaLabel={tt('trade.jewelType')}
+            options={[
+              { value: 'base', label: tt('trade.baseJewel'), group: jewelSearchText.groupStandard },
+              { value: 'radius', label: tt('trade.radiusJewel'), group: jewelSearchText.groupStandard },
+              { value: 'megalomaniac', label: jewelSearchText.modeMegalomaniac, group: jewelSearchText.groupUnique },
+              { value: 'pale_sovereign', label: jewelSearchText.modePaleSovereign, group: jewelSearchText.groupUnique },
+              { value: 'heart_of_the_well', label: jewelSearchText.modeHeartOfTheWell, group: jewelSearchText.groupUnique },
+              { value: 'against_the_darkness', label: jewelSearchText.modeAgainstTheDarkness, group: jewelSearchText.groupUnique },
+            ]}
+            onChange={value => {
+              const nextMode = value as JewelSearchMode;
+              setJewelModes(prev => ({ ...prev, [selected]: nextMode }));
+              if (nextMode === 'base' || nextMode === 'radius') {
+                setJewelTypes(prev => ({ ...prev, [selected]: nextMode }));
+              }
+            }} />
+          {!isUniqueJewelMode && selectedBase?.radius && <p>{tt('trade.radiusHint')}</p>}
         </div>}
-        {selected !== 'gems' && choices.length > 1 && <details className="trade-range">
+        {selected !== 'gems' && !isUniqueJewelMode && choices.length > 1 && <details className="trade-range">
           <summary className="disclosure">{tt('trade.changeType')}</summary><AppSelect value={selectedBase?.category ?? ''} ariaLabel={`${labelOf(selected)} ${tt('trade.category')}`}
             options={choices.map(category => ({ value: category, label: tt(`trade.category.${category}` as UiKey) }))}
             onChange={category => setCategories(prev => ({ ...prev, [selected]: category }))} />
         </details>}
-        {result?.error && <div role="alert" className="trade-notice trade-error">{tt('trade.analysisFailed')}<details><summary className="disclosure">{tt('trade.errorDetails')}</summary>{result.error}</details></div>}
-        {!weights && !result?.gems && running !== selected && <div className="trade-empty-state">
+        {!isUniqueJewelMode && result?.error && <div role="alert" className="trade-notice trade-error">{tt('trade.analysisFailed')}<details><summary className="disclosure">{tt('trade.errorDetails')}</summary>{result.error}</details></div>}
+        {!isUniqueJewelMode && !weights && !result?.gems && running !== selected && <div className="trade-empty-state">
           <span className="trade-empty-symbol" aria-hidden><SlotSymbol slot={selected} /></span>
           <h4>{tt('trade.emptyTitle')}</h4><p>{tt(selected === 'gems' ? 'trade.gemHint' : 'trade.emptyDescription')}</p>
         </div>}
-        {marketControls}
-        {weights && <>
+        {isUniqueJewelMode ? marketSettingsBlock : marketControls}
+        {isUniqueJewelMode && <JewelSearchWorkbench
+          mode={activeJewelMode}
+          socketNode={Number(selected.slice(6))}
+          session={session}
+          lang={lang}
+          active={active}
+          objective={objective}
+          treeNodes={namedTreeNodes}
+          skillCatalog={skillCatalog}
+          realm={realm}
+          league={league}
+          priceCap={priceCap}
+          maxLevel={session.character?.level}
+          canEvaluate={canAnalyze}
+          onOpenMarket={() => setMarketSlot(selected)}
+          onVerifyListing={() => { setMarketSlot(selected); jumpToPaste(); }}
+        />}
+        {!isUniqueJewelMode && weights && <>
           <section className="upgrade-score-reference ui-card" aria-label={ut('currentScore')}>
             <div><span>{ut('currentScore')}</span><strong>{weights.currentItemScore ? formatNumber(weights.currentItemScore.score, 0) : '—'}</strong>
               <small>{ut(!weights.currentItemScore ? 'noScore' : weights.currentItemScore.complete ? 'complete' : 'partial')}</small></div>
@@ -558,6 +624,27 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
             <p>{tt('trade.currentGoal')}{colon(lang)}{goalLabel} {formatNumber(scoreOf(weights.baseline, objective), 2)} · {weights.evaluated} {tt('trade.evaluations')}</p></details>
           {weights.unsupported.length > 0 && <details className="trade-notice trade-unsupported"><summary className="disclosure">{tt('trade.unsupportedHint')} ({weights.unsupported.length})</summary><UnincludedModifiers lines={weights.unsupported} lang={lang} items={session.items} /></details>}
         </>}
+        {isJewelSelected && !isUniqueJewelMode && selectedBase && <JewelSearchWorkbench
+          mode={activeJewelMode}
+          socketNode={Number(selected.slice(6))}
+          session={session}
+          lang={lang}
+          active={active}
+          objective={objective}
+          treeNodes={namedTreeNodes}
+          skillCatalog={skillCatalog}
+          realm={realm}
+          league={league}
+          priceCap={priceCap}
+          maxLevel={session.character?.level}
+          includeUnique={includeUnique}
+          standardPool={standardJewelPool}
+          standardSearchMods={standardJewelSearchMods}
+          standardOptimization={weights}
+          canEvaluate={canAnalyze}
+          onOpenMarket={() => setMarketSlot(selected)}
+          onVerifyListing={() => { setMarketSlot(selected); jumpToPaste(); }}
+        />}
         {result?.gems && <div className="trade-gems"><div className="trade-results-heading"><div><h4>{tt('trade.gemCandidates')}</h4>{onSkills && mainGroup !== undefined && <AppButton onClick={() => onSkills(mainGroup)}>{ut('autoSupports')} →</AppButton>}<p>{tt('trade.gemHint')}</p></div></div>
           {result.gems.length === 0 && <p className="trade-notice">{tt('trade.noGemUpgrade')}</p>}
           {result.gems.map(plan => {

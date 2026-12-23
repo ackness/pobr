@@ -365,6 +365,26 @@ impl LocaleSession {
         parser
     }
 
+    /// Translates one localized modifier line using `lang`'s line parser, falling
+    /// back to the active snapshot's localized Affinity names (e.g. `获得 高阶熔火亲和`).
+    pub fn translate_line(&mut self, lang: &str, line: &str) -> Option<String> {
+        if let Some(translated) = self.line_parser(lang).and_then(|p| p.translate_line(line)) {
+            return Some(translated);
+        }
+        if self.build.affinities.is_empty() {
+            return None;
+        }
+        let locales = self.input_locales();
+        if !pobr_i18n::lines::may_contain_localized_text(line, locales.shares_english_script) {
+            return None;
+        }
+        self.input_names
+            .get_or_init(|| {
+                crate::item_input::InputNameIndex::build(&self.game, &self.build, &locales.codes)
+            })
+            .resolve_affinity(line)
+    }
+
     /// The cached display translator, built on first use for a declared locale.
     pub fn line_renderer(&mut self, lang: &str) -> Option<Rc<LineRenderer>> {
         if let Some(cached) = self.renderers.get(lang) {

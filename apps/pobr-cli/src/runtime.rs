@@ -83,11 +83,9 @@ impl RuntimeData {
                 return Some(parsed);
             }
         }
-        let parser = self
-            .locale_session
+        self.locale_session
             .borrow_mut()
-            .line_parser(pobr_build::wegame::WEGAME_LOCALE)?;
-        parser.translate_line(line)
+            .translate_line(pobr_build::wegame::WEGAME_LOCALE, line)
     }
 
     pub fn data_version(&self) -> Option<String> {

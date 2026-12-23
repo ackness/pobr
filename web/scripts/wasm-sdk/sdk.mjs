@@ -791,7 +791,6 @@ export class PobrEngine {
 
   isDataReady() { return Boolean(this.#call('isDataReady')); }
   encodeBuild(request) { return this.#call('encodeBuildJson', JSON.stringify(request)); }
-  decodeBuildFile(content) { return this.#json('decodeBuildFileJson', typeof content === 'string' ? content : JSON.stringify(content)); }
   applyBuildPatch(revision, patch) { return this.#json('applyBuildPatchJson', revision, JSON.stringify(patch)); }
   runeCatalog(itemText = '') { return this.#json('runeCatalogJson', itemText); }
   passiveTree(treeVersion = '') { return this.#json('passiveTreeJson', treeVersion); }
@@ -889,11 +888,8 @@ for (const [m, w] of [
 for (const name of ['dataInfo', 'availableLocales']) {
   PobrEngine.prototype[name] = { [name]() { return this.callRawJson(name); } }[name];
 }
-for (const name of 'breakdownDescriptors uniqueCatalog itemCraftingCatalog displayCatalog gemCatalog minionCatalog tradeCatalog jewelBases passiveTreeMeta configOptions enemyPresets classNames gemDescriptions'.split(' ')) {
-  PobrEngine.prototype[name] = { [name]() { return this.callRawJson(`${name}Json`); } }[name];
-}
-for (const name of 'decodeBuild importPartyMember classifyItemLines itemAugmentInfo normalizeItemDraft decodeBuildLoadout manageLoadout encodeBuildFile importTradeItems calculate calculateBuild startBuildSession skillMetrics attribution lineUsage nodePower optimizeVariants plan reforgeRunes uniqueItemDraft previewTreeEdit reconcileJewelAllocation checkTreeConnectivity'.split(' ')) {
-  PobrEngine.prototype[name] = { [name](arg) { return this.callRawJson(`${name}Json`, arg); } }[name];
+for (const name of 'breakdownDescriptors uniqueCatalog itemCraftingCatalog displayCatalog gemCatalog minionCatalog tradeCatalog jewelBases affinityCatalog passiveTreeMeta configOptions enemyPresets classNames gemDescriptions decodeBuild decodeBuildFile importPartyMember classifyItemLines itemAugmentInfo normalizeItemDraft decodeBuildLoadout manageLoadout encodeBuildFile importTradeItems calculate calculateBuild startBuildSession skillMetrics attribution lineUsage nodePower optimizeVariants buildAffinityTags plan reforgeRunes uniqueItemDraft previewTreeEdit reconcileJewelAllocation checkTreeConnectivity'.split(' ')) {
+  PobrEngine.prototype[name] = { [name](...args) { return this.callRawJson(`${name}Json`, ...args); } }[name];
 }
 for (const name of 'optimizeSupports compareSupports planPassives planJewelPassives planEquipment fitEquipment tradeWeights optimizeTradeAffixes scoreTradeItems tradePriority planGemUpgrades buildTradeUrl craftBaseText editItemLines resolveConfig'.split(' ')) {
   const kind = name.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);

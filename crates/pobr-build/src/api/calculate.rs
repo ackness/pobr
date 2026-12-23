@@ -315,7 +315,13 @@ where
                 .map_err(|e| format!("calculate: {e}"))?;
         (session, prepared)
     };
-    let main_event = main_event_in_view(&prepared, data, &session, options.affinities);
+    let main_event = main_event_in_view(
+        &prepared,
+        data,
+        &session,
+        options.affinities,
+        &options.affinity_stacks,
+    );
     let config_context = req
         .config_context
         .then(|| super::config_context::collect(&prepared, data, &session));

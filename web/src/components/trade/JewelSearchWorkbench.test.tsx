@@ -1,0 +1,196 @@
+import type { ComponentProps } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AffinityTablesDef, BuildAffinityTagsResponse, GemCatalogEntry, PassiveNode } from '../../api/types';
+import type { BuildSession } from '../../hooks/useBuildSession';
+import { JewelSearchWorkbench } from './JewelSearchWorkbench';
+
+const state = vi.hoisted(() => ({
+  affinityCatalog: {
+    tiers: [
+      { id: 'Lesser', bonus_count: 3, affinity_count: 19, selector_stat: 's1' },
+      { id: 'Medium', bonus_count: 5, affinity_count: 59, selector_stat: 's2' },
+      { id: 'Greater', bonus_count: 7, affinity_count: 19, selector_stat: 's3' },
+    ],
+    types: [
+      { tag: 'minion', item_count_stat: 'c1', tracking_stat: 't1' },
+      { tag: 'aura', item_count_stat: 'c2', tracking_stat: 't2' },
+    ],
+    entries: [
+      {
+        id: 'Moderate Bond Affinity',
+        tier: 'Medium',
+        key: 31,
+        tag: 'minion',
+        bonuses: [
+          { stat_id: 'b1', value: 5, text: 'Companions have 5% increased Movement Speed' },
+          { stat_id: 'b2', value: 30, text: 'Companions have 30% increased maximum Life' },
+        ],
+      },
+      {
+        id: 'Greater Leadership Affinity',
+        tier: 'Greater',
+        key: 6,
+        tag: 'minion',
+        bonuses: [
+          { stat_id: 'g1', value: 20, text: 'Minions have +20% to all Elemental Resistances' },
+          { stat_id: 'g2', value: 18, text: 'Minions deal 18% increased Damage' },
+        ],
+      },
+    ],
+  } as AffinityTablesDef,
+  affinityTags: {
+    tags: [
+      { tag: 'minion', certain_count: 2, possible_count: 2, certain_slots: ['weapon1', 'helmet'], ambiguous_slots: [] },
+      { tag: 'aura', certain_count: 1, possible_count: 1, certain_slots: ['amulet'], ambiguous_slots: [] },
+    ],
+    equipped_affinity_sockets: [],
+    has_equipment_affinity_jewel: false,
+  } as BuildAffinityTagsResponse,
+  buttons: [] as ComponentProps<'button'>[],
+  inputs: [] as ComponentProps<'input'>[],
+}));
+
+const hooks = await vi.hoisted(async () => {
+  const { createHookHarness } = await import('../../testing/hookHarness');
+  return createHookHarness({
+    memo: 'deps',
+    callback: 'deps',
+    effects: { comparison: 'objectIs', cleanup: 'previous' },
+    layoutEffect: 'effect',
+  });
+});
+
+vi.mock('react', async original => hooks.mockReact(await original<typeof import('react')>()));
+vi.mock('../../app/jobs/useJobBeacon', () => ({ useJobBeacon: () => {} }));
+vi.mock('../../hooks/useLocalizedLines', () => ({
+  useLocalizedLines: (lines: string[]) => lines,
+  useLocalizedNames: (names: readonly { name: string }[]) => names.map(n => n.name),
+}));
+vi.mock('../../hooks/useSearchAliases', () => ({
+  useEntryTranslations: (entries: string[][]) => entries.map(lines => lines.join('\n')),
+  useSearchAliases: (entries: string[][]) => entries.map(() => ''),
+}));
+vi.mock('../shared/CopyButton', () => ({ CopyButton: () => null }));
+vi.mock('../shared/controls', () => ({
+  AppButton: (props: ComponentProps<'button'>) => { state.buttons.push(props); return <button {...props} />; },
+  AppInput: (props: ComponentProps<'input'>) => { state.inputs.push(props); return <input {...props} />; },
+}));
+vi.mock('../ui/toggle', () => ({
+  ToggleGroup: ({ children }: { children?: unknown }) => <div data-testid="toggle-group">{children as never}</div>,
+  Toggle: ({ children }: { children?: unknown }) => <button type="button">{children as never}</button>,
+}));
+vi.mock('../../api/backend', () => ({
+  getBackend: async () => ({
+    loadAffinityCatalog: async () => state.affinityCatalog,
+    buildAffinityTags: async () => state.affinityTags,
+    uniqueCatalog: async () => [],
+    translateLinesDetailed: async (lines: string[]) => lines.map(text => ({ text, origin: null })),
+    translateNames: async (reqs: { name: string }[]) => reqs.map(r => r.name === 'Diamond' ? '宝钻' : r.name),
+  }),
+}));
+
+const skillCatalog = new Map<string, GemCatalogEntry>([
+  ['SquireCompanionPlayer', {
+    skill_id: 'SquireCompanionPlayer',
+    name: 'Summon Squire',
+    name_zh_cn: '召唤侍从',
+    is_support: false,
+    tags: ['Companion', 'Minion', 'CreatesCompanion', 'HasReservation'],
+    active_effect_ids: ['SquireCompanionPlayer'],
+    gem_type: 'active',
+    max_level: 20,
+  } as unknown as GemCatalogEntry],
+]);
+
+const session = {
+  stateVersion: 1,
+  dataVersion: '1.0.0.5.3',
+  activeWeaponSet: 1,
+  busy: false,
+  calcParams: { main_socket_group: 0 },
+  calc: { stats: [], minions: [] },
+  socketGroups: [{ enabled: true, gems: [{ skill_id: 'SquireCompanionPlayer', level: 20, quality: 0, enabled: true }] }],
+  allocatedNodes: [15438, 52006],
+  squireItems: [],
+  items: [],
+  flasks: [],
+  jewels: [],
+  currentRequest: () => ({ allocated_nodes: [15438, 52006], jewels: [] }),
+  character: { level: 92 },
+} as unknown as BuildSession;
+
+const treeNodes: PassiveNode[] = [
+  { skill: 15438, id: 'socket1', name: 'Jewel Socket', kind: 'jewel_socket', stats: [] },
+  { skill: 43082, id: 'n_acc', name: 'Acceleration', kind: 'notable', stats: ['10% increased Attack Speed'] },
+  { skill: 55100, id: 'n_min', name: 'Lord of Horrors', kind: 'notable', stats: ['Minions deal 20% increased Damage', 'Companions have 15% increased maximum Life'] },
+];
+
+function renderWorkbench(props: Partial<ComponentProps<typeof JewelSearchWorkbench>>) {
+  let html = '';
+  for (let i = 0; i < 10; i++) {
+    hooks.beginRender();
+    state.buttons = [];
+    state.inputs = [];
+    html = renderToStaticMarkup(
+      <JewelSearchWorkbench
+        mode="pale_sovereign"
+        socketNode={15438}
+        session={session}
+        lang="zh-CN"
+        active
+        objective={{ stat: 'TotalDPS', constraints: [] }}
+        treeNodes={treeNodes}
+        skillCatalog={skillCatalog}
+        realm="cn"
+        league="周年庆巅峰挑战"
+        canEvaluate
+        {...props}
+      />,
+    );
+    hooks.runEffects();
+    if (!hooks.dirty) return html;
+  }
+  throw new Error('Render did not settle');
+}
+
+describe('JewelSearchWorkbench', () => {
+  beforeEach(() => {
+    hooks.reset();
+  });
+
+  it('renders Pale Sovereign equipped tag counts, bonus tiers, and Squire/Minion recommended chips', async () => {
+    renderWorkbench({ mode: 'pale_sovereign', realm: 'cn' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const html = renderWorkbench({ mode: 'pale_sovereign', realm: 'cn' });
+    expect(html).toContain('苍白王谕宝钻');
+    expect(html).toContain('Moderate Bond Affinity');
+    expect(html).toContain('Companions have 30% increased maximum Life');
+    expect(html).toContain('召唤物');
+    expect(html).toContain('伙伴');
+    expect(html).toContain('已解锁 2/2');
+  });
+
+  it('filters Megalomaniac notables with 侍从 synonym expansion and renders official trade URL when selected', () => {
+    const html = renderWorkbench({ mode: 'megalomaniac', realm: 'intl', league: 'Standard' });
+    expect(html).toContain('Lord of Horrors');
+    expect(html).toContain('Acceleration');
+
+    const searchInput = state.inputs.find(input => input.type === 'search');
+    expect(searchInput).toBeDefined();
+    searchInput!.onChange?.({ target: { value: '侍从' } } as never);
+    const filteredHtml = renderWorkbench({ mode: 'megalomaniac', realm: 'intl', league: 'Standard' });
+    expect(filteredHtml).toContain('已自动联想');
+    expect(filteredHtml).toContain('Lord of Horrors');
+    expect(filteredHtml).not.toContain('Acceleration');
+  });
+
+  it('renders Against the Darkness radius selector and hides legacy mods by default', () => {
+    const html = renderWorkbench({ mode: 'against_the_darkness', realm: 'intl', league: 'Standard' });
+    expect(html).toContain('抗衡黑暗');
+    expect(html).toContain('Small（当前）');
+    expect(html).toContain('Large（遗产）');
+    expect(html).toContain('Notable Passive Skills in Radius also grant +(6-8) to Spirit');
+    expect(html).not.toContain('Small Passive Skills in Radius also grant 1% increased maximum Life');
+  });
+});

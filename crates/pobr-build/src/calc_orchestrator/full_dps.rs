@@ -57,7 +57,8 @@ pub(super) fn calculate_prepared(
     let trigger_memo = (options.stat_map_mode != StatMapMode::Compare)
         .then(|| trigger_memo.unwrap_or_else(|| Rc::new(RefCell::new(TriggerMemo::new(64)))));
     // Every primary-set effect is calculated from this one build, whose selection alone changes.
-    let primary_memo = SelectionMemo::with_affinities(data, options.affinities);
+    let primary_memo =
+        SelectionMemo::with_affinity_options(data, options.affinities, &options.affinity_stacks);
     let primary_selection =
         super::skill::resolve::main_skill_selection_in_scope(primary_memo.scoped_to(prepared));
     let primary_group_index = prepared
@@ -96,7 +97,11 @@ pub(super) fn calculate_prepared(
         let other_memo;
         let (scoped, memo) = if other_view.is_some() {
             other_scoped = view.clone();
-            other_memo = SelectionMemo::with_affinities(data, options.affinities);
+            other_memo = SelectionMemo::with_affinity_options(
+                data,
+                options.affinities,
+                &options.affinity_stacks,
+            );
             (&mut other_scoped, &other_memo)
         } else {
             (&mut primary, &primary_memo)

@@ -105,41 +105,165 @@ export interface TradePriceCap {
   currency?: TradeCurrency;
 }
 
+export interface TradeStatFilterInput {
+  id: string;
+  min?: number;
+  max?: number;
+}
+
+/** Official PoE2 trade2 complexity weights (hard limit = 200). */
+export const TRADE_COMPLEXITY = {
+  max: 200,
+  weightHeader: 54,
+  groupHeader: 4,
+  typeFilters: 4,
+  uniqueField: 2,
+  statFilter: 4,
+  regularFilter: 3,
+  /** Leave headroom for exact-listing / account narrowing on the trade site. */
+  reserve: 4,
+} as const;
+
 export interface TradeQueryOptions {
-  category: string;
+  category?: string;
   realm?: TradeRealm;
   price?: TradePriceCap;
   minimumWeight?: number;
   maxLevel?: number;
   includeUnique?: boolean;
-  requiredStats?: string[];
+  /** Target a specific unique item name (sets top-level `query.name`, omits `nonunique`). */
+  uniqueName?: string;
+  /** Target a specific base item type (sets top-level `query.type`). */
+  itemType?: string;
+  /** Restrict to unique rarity without pinning `query.name` (e.g. CN realm fallback when official name is unavailable). */
+  uniqueOnly?: boolean;
+  /** Primary stat group mode: weighted sum (default) or minimum count match. */
+  statMode?: 'weight' | 'count';
+  /** Minimum matching filters when `statMode === 'count'` (defaults to 1). */
+  countMin?: number;
+  /** Filters for `count` mode; falls back to `weighted` IDs when omitted. */
+  countStats?: (string | TradeStatFilterInput)[];
+  /** Mandatory filters (`type: 'and'`). */
+  requiredStats?: (string | TradeStatFilterInput)[];
+  /** Excluded filters (`type: 'not'`). */
+  blockedStats?: (string | TradeStatFilterInput)[];
+}
+
+function normalizeStatFilters(items: readonly (string | TradeStatFilterInput)[] | undefined): TradeStatFilterInput[] {
+  if (!items?.length) return [];
+  const seen = new Set<string>();
+  const out: TradeStatFilterInput[] = [];
+  for (const item of items) {
+    const normalized = typeof item === 'string' ? { id: item } : item;
+    if (!normalized.id || seen.has(normalized.id)) continue;
+    seen.add(normalized.id);
+    out.push(normalized);
+  }
+  return out;
+}
+
+function filterPayload(filter: TradeStatFilterInput) {
+  const value: Record<string, number> = {};
+  if (filter.min !== undefined && Number.isFinite(filter.min)) value.min = filter.min;
+  if (filter.max !== undefined && Number.isFinite(filter.max)) value.max = filter.max;
+  return Object.keys(value).length ? { id: filter.id, value } : { id: filter.id };
+}
+
+/** Fixed complexity cost of non-primary groups and item/trade filters. */
+export function fixedTradeComplexity(options: TradeQueryOptions): number {
+  const required = normalizeStatFilters(options.requiredStats);
+  const blocked = normalizeStatFilters(options.blockedStats);
+  const mode = options.statMode ?? 'weight';
+  let cost = mode === 'weight' ? TRADE_COMPLEXITY.weightHeader : TRADE_COMPLEXITY.groupHeader;
+  const usesTypeFilters = !options.uniqueName || Boolean(options.uniqueOnly);
+  if (usesTypeFilters && options.category) cost += TRADE_COMPLEXITY.typeFilters;
+  if (options.uniqueName) cost += TRADE_COMPLEXITY.uniqueField;
+  if (options.itemType) cost += TRADE_COMPLEXITY.uniqueField;
+  if (options.price && options.price.max > 0) cost += TRADE_COMPLEXITY.regularFilter;
+  if (options.maxLevel) cost += TRADE_COMPLEXITY.regularFilter;
+  if (required.length) cost += TRADE_COMPLEXITY.groupHeader + required.length * TRADE_COMPLEXITY.statFilter;
+  if (blocked.length) cost += TRADE_COMPLEXITY.groupHeader + blocked.length * TRADE_COMPLEXITY.statFilter;
+  return cost;
+}
+
+/** Maximum filters that fit in the primary (`weight` or `count`) group without exceeding 200 complexity. */
+export function maxPrimaryStatFilters(options: TradeQueryOptions): number {
+  const remaining = TRADE_COMPLEXITY.max - TRADE_COMPLEXITY.reserve - fixedTradeComplexity(options);
+  const byBudget = Math.max(0, Math.floor(remaining / TRADE_COMPLEXITY.statFilter));
+  return (options.statMode ?? 'weight') === 'weight' ? Math.min(32, byBudget) : Math.min(40, byBudget);
+}
+
+export function estimateTradeComplexity(primaryCount: number, options: TradeQueryOptions): number {
+  return fixedTradeComplexity(options) + Math.max(0, primaryCount) * TRADE_COMPLEXITY.statFilter;
 }
 
 /** CN's instant-buy market includes listings whose owners are offline. */
 export function buildTradeQuery(weighted: WeightedStat[], options: TradeQueryOptions) {
-  const { category, realm = 'intl', price, maxLevel } = options;
-  const weights = tradeQueryWeights(weighted);
-  if (!category) throw new Error('Select an item category before searching');
+  const { category, realm = 'intl', price, maxLevel, uniqueName, itemType, uniqueOnly } = options;
+  const statMode = options.statMode ?? 'weight';
+  if (!category && !uniqueName) throw new Error('Select an item category before searching');
+  const required = normalizeStatFilters(options.requiredStats);
+  const blocked = normalizeStatFilters(options.blockedStats);
+  const primaryCap = maxPrimaryStatFilters(options);
+  const weights = tradeQueryWeights(weighted).slice(0, primaryCap);
+  const countItems = statMode === 'count'
+    ? normalizeStatFilters(options.countStats ?? weighted.map(stat => stat.id)).slice(0, primaryCap)
+    : [];
+
+  const stats: Record<string, unknown>[] = [];
+  if (statMode === 'count') {
+    if (countItems.length) {
+      const min = Math.max(1, Math.min(Math.floor(options.countMin ?? 1), countItems.length));
+      stats.push({ type: 'count', value: { min }, filters: countItems.map(filterPayload) });
+    } else if (!required.length) {
+      stats.push({ type: 'and', filters: [] });
+    }
+  } else if (weights.length) {
+    stats.push({
+      type: 'weight',
+      ...(options.minimumWeight && options.minimumWeight > 0 ? { value: { min: Math.round(options.minimumWeight * 1000) / 1000 } } : {}),
+      filters: weights.map(w => ({ id: w.id, value: { weight: w.weight } })),
+    });
+  } else {
+    stats.push({ type: 'and', filters: [] });
+  }
+  if (required.length) {
+    stats.push({ type: 'and', filters: required.map(filterPayload) });
+  }
+  if (blocked.length) {
+    stats.push({ type: 'not', filters: blocked.map(filterPayload) });
+  }
+
+  const includeTypeFilters = !uniqueName || Boolean(uniqueOnly);
+  const typeFilters = includeTypeFilters && category ? {
+    type_filters: {
+      filters: {
+        category: { option: category },
+        ...(uniqueOnly
+          ? { rarity: { option: 'unique' } }
+          : !options.includeUnique && !category.startsWith('gem')
+            ? { rarity: { option: 'nonunique' } }
+            : {}),
+      },
+    },
+  } : {};
+
+  const primaryIsWeight = stats[0]?.type === 'weight';
   return {
     query: {
       status: { option: realm === 'cn' ? 'any' : 'online' },
-      stats: [...(weights.length ? [{
-        type: 'weight',
-        ...(options.minimumWeight && options.minimumWeight > 0 ? { value: { min: Math.round(options.minimumWeight * 1000) / 1000 } } : {}),
-        filters: weights.map(w => ({ id: w.id, value: { weight: w.weight } })),
-      }] : [{ type: 'and', filters: [] }]), ...(options.requiredStats?.length ? [{ type: 'and', filters: [...new Set(options.requiredStats)].map(id => ({ id })) }] : [])],
+      ...(uniqueName ? { name: uniqueName } : {}),
+      ...(itemType ? { type: itemType } : {}),
+      stats,
       filters: {
-        type_filters: { filters: {
-          category: { option: category },
-          ...(!options.includeUnique && !category.startsWith('gem') ? { rarity: { option: 'nonunique' } } : {}),
-        } },
+        ...typeFilters,
         ...(price && price.max > 0 ? { trade_filters: { filters: {
           price: { max: price.max, ...(price.currency && price.currency !== 'equiv' ? { option: price.currency } : {}) },
         } } } : {}),
         ...(maxLevel ? { req_filters: { filters: { lvl: { max: maxLevel } } } } : {}),
       },
     },
-    sort: weights.length ? { 'statgroup.0': 'desc' } : { price: 'asc' },
+    sort: primaryIsWeight ? { 'statgroup.0': 'desc' } : { price: 'asc' },
   };
 }
 

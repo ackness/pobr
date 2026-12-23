@@ -4,7 +4,7 @@ Originally implemented on 2026-09-17 against PoB2 `ce566eac45ea8a86477f513c7ee65
 
 ## Usage
 
-On the **Upgrades** page, select an allocated jewel socket, switch **Jewel type** to **Time-Lost Jewel Search**, pick DPS, Life, or a custom goal, and compute affix weights (also accessible directly from the passive tree jewel editor). Equipped Time-Lost jewels auto-detect their type. Search recalculates the build on the active weapon set against the small and notable passives allocated around that socket and generates a weighted official trade query using your existing price, realm, and league settings.
+On the **Upgrades** page, select an allocated jewel socket and pick a target mode under **Jewel type**: **Base Jewel**, **Time-Lost Jewel Search**, or dedicated unique jewel search (**Megalomaniac**, **Pale Sovereign's Demand**, **Heart of the Well**, **Against the Darkness**). Equipped jewels auto-detect their mode. Each mode supports bilingual keyword + build-archetype chip filtering (including 0%-DPS minion, companion, aura, and survival utility mods), an interactive filter basket (`Weighted Sum` / `Count >= K` / `Required` / `Blocked`) within the official 200-complexity budget, and official international or CN trade links.
 
 Click any jewel socket on the passive tree (or pick it in the allocated-socket selector—top of sidebar on desktop, above the canvas on narrow screens) to paste full item text, pick a unique jewel with variant/roll sliders (**Select Unique Jewel**), or craft a base with affixes (**Craft Jewel**). Clicking **Fill jewel draft** then **Apply changes** replaces the socketed jewel (item-library picks and unequip also stage through the draft; **Cancel** preserves the original and failed applies remain retryable; PoB import preserves original jewel text).
 
@@ -32,13 +32,14 @@ Calculation views filter lines by Variant, Alt Variant, Version, and group selec
 
 | Jewel / Family | PoB2 Mechanic | PoBR Current Scope |
 | --- | --- | --- |
-| Against the Darkness / Time-Lost grants | Add modifiers to matching passive types in radius | Expands over allocated nodes with small/notable effect, radius upgrades, and overlap; Time-Lost search covers standard spawn pool only (no dedicated unique-only affix search yet) |
+| Against the Darkness / Time-Lost grants | Add modifiers to matching passive types in radius | Expands over allocated nodes with small/notable effect, radius upgrades, and overlap; Time-Lost search covers standard pool and dedicated **Against the Darkness** search scores all 23 Small/Notable radius grants (Small default, Medium/Large selectable for legacy drops) |
 | Voices | Extra Sinister jewel sockets | Enabled by active tree stable ID and allocated count (no hardcoded version node arrays); shared across import and manual editing |
 | The Adorned | Scales corrupted Magic or corrupted Rare jewels | Supported (both corrupted Magic and Rare variants); Crystalline Phylactery excluded; other special sockets verified individually |
 | Grand Spectrum | Scales by count of socketed Grand Spectrums | Counted across implicits, explicits, and enchants |
 | Controlled Metamorphosis | Disconnected allocation inside variable ring | Ring geometry, single-node allocation, pathing restrictions, refunding, and auto-planner wired |
 | Split Personality / From Nothing | Allocate from alternate class start or around target keystone | Alternate start / keystone-radius allocation wired (`From Nothing` variants projected from `facts`), toggled with the jewel |
-| Pale Sovereign's Demand | Affinity bonuses from surrounding passives | All variants and 97-entry `affinities` table projected from `facts`; fully calculated in `calc_orchestrator/affinity.rs` |
+| Pale Sovereign's Demand | Sequential Affinity bonuses unlocked by matching equipped gear tags | All 97 affinities projected from `facts`, calculated in `calc_orchestrator/affinity.rs`, and searchable with live 19-tag equipped gear counts + Current vs Full-Stack (`3/5/7`) scoring |
+| Megalomaniac / Heart of the Well | Allocated notables (`enchant.stat_2954116742|<skill>`) / 68 spawnable desecrated mods | Dedicated unique jewel search evaluates candidates against a blank socket and builds `Weighted Sum` / `Count` / `Required` / `Blocked` trade queries |
 | Prism of Belief | Extra gem levels for a specific active skill | All variants projected from `facts` (`SkillGemsForUniqueStat`) into standard gem-level bonus channel |
 | Heroic Tragedy | Conquest, keystone swap, seed notables (small passives unchanged) | All 3 keystones calculated (including removing inherent attribute bonuses); small passives unchanged (`replaces_small_normal = false`); conquered notables selectable via `timeless_choices` (`<Socket pobrTimeless="..."/>`), only unselected notables report `unresolved` |
 | Undying Hate | Abyssal keystone swap, Tribute, seed notables | Fixed keystones, small-passive Tribute replacement, and attribute-node Tribute additions wired; conquered notables selectable via `timeless_choices`, unselected notables report `unresolved` |

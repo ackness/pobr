@@ -4205,7 +4205,13 @@
     "minion": "召喚物",
     "physical": "物理",
     "resistance": "抗性",
-    "speed": "速度"
+    "speed": "速度",
+    "armour": "護甲",
+    "evasion": "閃避",
+    "energy_shield": "能量護盾",
+    "aura": "光環",
+    "ailment": "異常狀態",
+    "curse": "詛咒"
   },
   "rejectionReason": {
     "unextractable": "無法從技能資料讀取",

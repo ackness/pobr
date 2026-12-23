@@ -21,6 +21,7 @@ pub struct JewelTablesDef {
 /// Resolved affinity definitions from `AffinityTiers`, `AffinityStats`,
 /// `AffinityTypes`, and `Affinities`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct AffinityTablesDef {
     pub tiers: Vec<AffinityTierDef>,
     pub types: Vec<AffinityTypeDef>,
@@ -29,6 +30,7 @@ pub struct AffinityTablesDef {
 
 /// One affinity tier (`AffinityTiers` joined with `AffinityStats`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct AffinityTierDef {
     /// Internal tier identifier (`Lesser`, `Medium`, `Greater`).
     pub id: String,
@@ -42,6 +44,7 @@ pub struct AffinityTierDef {
 
 /// One affinity tag type (`AffinityTypes`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct AffinityTypeDef {
     /// Modifier tag ID (`Tags.Id`, e.g. `cold`, `physical`, `aura`).
     pub tag: String,
@@ -53,6 +56,7 @@ pub struct AffinityTypeDef {
 
 /// One selectable affinity (`Affinities`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct AffinityEntryDef {
     /// Display/identifier name (e.g. `Lesser Impact Affinity`, `Moderate Glacial Affinity`).
     pub id: String,
@@ -69,6 +73,7 @@ pub struct AffinityEntryDef {
 
 /// One sequential bonus slot inside an [`AffinityEntryDef`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct AffinityBonusDef {
     /// Stable game stat ID (`Stats.Id`).
     pub stat_id: String,
@@ -77,5 +82,6 @@ pub struct AffinityBonusDef {
     /// Canonical English text rendered from the game's CSD, when present in the
     /// item or passive stat description scopes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub text: Option<String>,
 }

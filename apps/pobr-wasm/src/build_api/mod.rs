@@ -31,8 +31,8 @@ pub use request::{
 };
 pub(crate) use web_data::clear_web_data_caches;
 pub use web_data::{
-    check_tree_connectivity_json, class_names_json, config_options_json, enemy_presets_json,
-    gem_descriptions_json, jewel_bases_json, localize_lines_detailed_json,
+    affinity_catalog_json, check_tree_connectivity_json, class_names_json, config_options_json,
+    enemy_presets_json, gem_descriptions_json, jewel_bases_json, localize_lines_detailed_json,
     localize_names_detailed_json, localized_gem_catalog_json, localized_item_crafting_catalog_json,
     passive_tree_json, passive_tree_meta_json, reconcile_jewel_allocation_json, trade_catalog_json,
 };
@@ -55,7 +55,8 @@ fn localize_input_text(text: &str) -> String {
 }
 
 fn translate_wegame_line(line: &str) -> Option<String> {
-    locales::line_parser(pobr_build::wegame::WEGAME_LOCALE)?.translate_line(line)
+    locales::with_session(|session| session.translate_line(pobr_build::wegame::WEGAME_LOCALE, line))
+        .flatten()
 }
 
 pub fn data_info_json() -> Result<String, String> {
@@ -123,6 +124,13 @@ pub fn node_power_json(request_json: &str) -> Result<String, String> {
 pub fn optimize_variants_json(request_json: &str) -> Result<String, String> {
     state::cached_response("optimize_variants", request_json, || {
         api::analysis::optimize_variants_json(request_json, build_data, localize_input_text)
+            .map_err(ApiError::into_json)
+    })
+}
+
+pub fn build_affinity_tags_json(request_json: &str) -> Result<String, String> {
+    state::cached_response("build_affinity_tags", request_json, || {
+        api::analysis::build_affinity_tags_json(request_json, build_data, localize_input_text)
             .map_err(ApiError::into_json)
     })
 }

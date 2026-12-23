@@ -4,6 +4,78 @@
 import type { DisplayStatCategory } from './calculation.js';
 import type { AttributeChoice, SocketGroupInput } from './request.js';
 
+export type AffinityBonusDef = {
+/**
+ * Stable game stat ID (`Stats.Id`).
+ */
+stat_id: string,
+/**
+ * Signed raw integer stat value from `Affinities.Value1..7`.
+ */
+value: number,
+/**
+ * Canonical English text rendered from the game's CSD, when present in the
+ * item or passive stat description scopes.
+ */
+text?: string, };
+
+export type AffinityEntryDef = {
+/**
+ * Display/identifier name (e.g. `Lesser Impact Affinity`, `Moderate Glacial Affinity`).
+ */
+id: string,
+/**
+ * Internal tier ID (`Lesser`, `Medium`, `Greater`).
+ */
+tier: string,
+/**
+ * 1-based selection key within the tier.
+ */
+key: number,
+/**
+ * Required modifier tag (`Tags.Id`).
+ */
+tag: string,
+/**
+ * Sequential bonuses unlocked at 1..=`bonuses.len()` matching equipped items.
+ * Source order, duplicate stat IDs, and negative values are preserved verbatim.
+ */
+bonuses: Array<AffinityBonusDef>, };
+
+export type AffinityTablesDef = { tiers: Array<AffinityTierDef>, types: Array<AffinityTypeDef>, entries: Array<AffinityEntryDef>, };
+
+export type AffinityTierDef = {
+/**
+ * Internal tier identifier (`Lesser`, `Medium`, `Greater`).
+ */
+id: string,
+/**
+ * Number of sequential bonus slots unlocked at 1..=`bonus_count` matching items.
+ */
+bonus_count: number,
+/**
+ * Total selectable affinities in this tier.
+ */
+affinity_count: number,
+/**
+ * Selector stat ID on the jewel (e.g. `unique_jewel_conquerors_demand_medium_affinity_selection`).
+ */
+selector_stat: string, };
+
+export type AffinityTypeDef = {
+/**
+ * Modifier tag ID (`Tags.Id`, e.g. `cold`, `physical`, `aura`).
+ */
+tag: string,
+/**
+ * Stat ID counting equipped items carrying a modifier with `tag`.
+ */
+item_count_stat: string,
+/**
+ * Stat ID enabling tracking for `tag`.
+ */
+tracking_stat: string, };
+
 export type CatalogMinion = { id: string,
 /**
  * The game's `MonsterVarieties.Id` display names are keyed by.

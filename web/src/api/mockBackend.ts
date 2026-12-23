@@ -96,6 +96,12 @@ export function createMockBackend(): PobrBackend {
     async loadJewelBases() {
       return [];
     },
+    async loadAffinityCatalog() {
+      return { tiers: [], types: [], entries: [] };
+    },
+    async buildAffinityTags() {
+      return { tags: [], equipped_affinity_sockets: [], has_equipment_affinity_jewel: false };
+    },
     async loadPassiveTree() {
       return mockTree;
     },

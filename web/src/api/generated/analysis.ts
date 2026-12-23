@@ -9,6 +9,10 @@ export type AddGemsInput = {
  */
 group_index: number, gems: Array<GemInput>, };
 
+export type AffinityStacksOverride = "equipped" | "max" | { "fixed": number } | { "by_tag": { [key in string]: number } };
+
+export type AffinityTagSummary = { tag: string, certain_count: number, possible_count: number, certain_slots: Array<string>, ambiguous_slots: Array<string>, };
+
 export type AttributionEntry = {
 /**
  * The source category: `item` / `socket_group` / `flask` / `limb`.
@@ -40,6 +44,8 @@ export type AttributionResponse = {
  * The baseline (full build) value for each field.
  */
 baseline: { [key in string]: number }, entries: Array<AttributionEntry>, };
+
+export type BuildAffinityTagsResponse = { tags: Array<AffinityTagSummary>, equipped_affinity_sockets: Array<number>, has_equipment_affinity_jewel: boolean, };
 
 export type ConditionUsage = { condition: string,
 /**
@@ -372,7 +378,12 @@ allocate_nodes?: Array<number>, deallocate_nodes?: Array<number>,
  * Arbitrary mod text (the catch-all channel: "as long as there's a mod
  * line, it can be calculated"; Chinese lines are automatically reverse-translated to English).
  */
-extra_modifiers?: Array<string>, };
+extra_modifiers?: Array<string>,
+/**
+ * Optional stack-count override for `Pale Sovereign's Demand` Affinity jewels
+ * (e.g. `"max"` to preview full-stack potential regardless of current gear tags).
+ */
+affinity_stacks?: AffinityStacksOverride, };
 
 export type VariantStats = {
 /**

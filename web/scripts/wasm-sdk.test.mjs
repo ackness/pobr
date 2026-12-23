@@ -713,7 +713,7 @@ test('sdk.mjs + sdk.d.ts stay under the 20 KiB gzipped developer SDK budget', ()
 test('PobrEngine wraps every #[wasm_bindgen] export in apps/pobr-wasm/src/lib.rs', () => {
   const libRs = readFileSync(join(repoRoot, 'apps/pobr-wasm/src/lib.rs'), 'utf8');
   const rustExports = [...libRs.matchAll(/#\[wasm_bindgen\(js_name\s*=\s*([A-Za-z0-9_]+)\)\]/g)].map(m => m[1]);
-  assert.equal(rustExports.length, 56, 'Update SDK wrapper mapping when WASM exports change');
+  assert.equal(rustExports.length, 58, 'Update SDK wrapper mapping when WASM exports change');
 
   const bootstrapExports = new Set(['stageDataFile', 'stageDataBytes', 'initStagedData', 'initStagedDataVerified']);
   const engine = new PobrEngine(makeMockWasm());

@@ -106,6 +106,30 @@ pub fn jewel_bases_json(game: &GameData) -> Result<String, ApiError> {
     to_json(&bases)
 }
 
+/// Returns the in-memory `Pale Sovereign's Demand` Affinity catalog (`tiers`, `types`, `entries`)
+/// without initializing the lazy stat-description equipment tag index.
+pub fn affinity_catalog_json(data: &BuildData) -> Result<String, ApiError> {
+    let tier_rank = |tier: &str| {
+        data.affinity_tiers
+            .iter()
+            .position(|t| t.id == tier)
+            .unwrap_or(usize::MAX)
+    };
+    let mut entries: Vec<_> = data.affinities.values().cloned().collect();
+    entries.sort_by(|a, b| {
+        tier_rank(&a.tier)
+            .cmp(&tier_rank(&b.tier))
+            .then_with(|| a.key.cmp(&b.key))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let catalog = pobr_data::catalog::jewel_tables::AffinityTablesDef {
+        tiers: data.affinity_tiers.clone(),
+        types: data.affinity_types.clone(),
+        entries,
+    };
+    to_json(&catalog)
+}
+
 /// Projects the passive tree for `tree_version`.
 pub fn passive_tree_json(
     game: &GameData,
