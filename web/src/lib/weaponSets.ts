@@ -112,6 +112,62 @@ export function hasThirdWeaponSet(state: {
   );
 }
 
+/** True when switching weapon sets can change equipped weapons or exclusive passive allocations. */
+export function hasWeaponSetVariations(state: {
+  allocatedNodes?: readonly number[];
+  weaponSwap?: WeaponSwap | null;
+}): boolean {
+  const swap = state.weaponSwap;
+  if (!swap) return false;
+  return swap.alternate_items.length > 0
+    || (swap.third_items?.length ?? 0) > 0
+    || swap.exclusive_nodes[0].length > 0
+    || swap.exclusive_nodes[1].length > 0
+    || (swap.third_exclusive_nodes?.length ?? 0) > 0
+    || hasThirdWeaponSetUnlocked(state);
+}
+
+/** Apply an explicit user switch to `target`, rebinding the selected skill if it excluded `target`. */
+export function applyWeaponSetSelection<T extends WeaponSetState & { params: { main_socket_group?: number } }>(
+  current: T,
+  target: WeaponSetNumber,
+): T {
+  const main = current.params.main_socket_group;
+  const next = switchWeapons(current, target);
+  return {
+    ...next,
+    socketGroups: next.socketGroups.map((group, i) =>
+      i === main && !groupEnabledInSet(group, target)
+        ? { ...group, weapon_set: target, weapon_set_mask: undefined }
+        : group),
+  };
+}
+
+/**
+ * Switch to `target` without overwriting any socket group's weapon-set binding or mask.
+ * If the current main skill excludes `target`, selects the first enabled skill that allows `target`,
+ * or returns `null` when no enabled skill supports `target`.
+ */
+export function selectWeaponSetPreservingBindings<T extends WeaponSetState & { params: { main_socket_group?: number } }>(
+  current: T,
+  target: WeaponSetNumber,
+): T | null {
+  const main = current.params.main_socket_group;
+  const mainGroup = main === undefined ? undefined : current.socketGroups[main];
+  if (!mainGroup || groupEnabledInSet(mainGroup, target)) {
+    return switchWeapons(current, target);
+  }
+  const matchingIndex = current.socketGroups.findIndex(
+    group => group.enabled && groupEnabledInSet(group, target),
+  );
+  if (matchingIndex < 0) return null;
+  const next = switchWeapons(current, target);
+  return {
+    ...next,
+    params: { ...next.params, main_socket_group: matchingIndex },
+  };
+}
+
 /** Shared equipment and passives remain active in every set. Empty inactive
  * slots stay empty; a shield/quiver must never leak across a weapon swap.
  */

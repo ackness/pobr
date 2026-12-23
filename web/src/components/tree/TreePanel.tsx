@@ -7,12 +7,13 @@ import { useTreeEditPreview } from '../../hooks/useTreeEditPreview';
 import { t, type Lang } from '../../lib/i18n';
 import { buildPassiveGraph, classStartSkill, implicitClassStarts } from '../../lib/passiveGraph';
 import type { PassivePlan } from '../../lib/passivePlanner';
-import { hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
+import { groupEnabledInSet, hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
 import { jewelSocketNames } from './jewelSocketNames';
 import { passivePointSummary } from './treePresentation';
 import { useTreeOptimizer } from './TreeOptimizer';
 import { passiveNodeName, usePassiveNodeNames } from './passiveNodeNames';
 import { TreeCanvas } from './TreeCanvas';
+import type { TreeWeaponViewMode, TreeWeaponViewSelection } from './weaponSetView';
 import './tree.css';
 
 interface Props {
@@ -35,6 +36,8 @@ export function TreePanel(props: Props) {
 /** Retain planner inputs and complete receipts, never the interactive canvas. */
 function EditableTreePanel({ session, lang, active, settledCalc, focusPlanner, onJewelSearch }: Props) {
   const [allocationMode, setAllocationMode] = useState<TreeAllocationMode>(0);
+  const [weaponViewMode, setWeaponViewMode] = useState<TreeWeaponViewMode>('active');
+  const [exclusiveOnly, setExclusiveOnly] = useState(false);
   const thirdUnlocked = hasThirdWeaponSetUnlocked(session);
   const mode: TreeAllocationMode = allocationMode === 0
     ? 0
@@ -44,7 +47,35 @@ function EditableTreePanel({ session, lang, active, settledCalc, focusPlanner, o
   const changeMode = (next: TreeAllocationMode) => {
     if (next === 3 && !thirdUnlocked) return;
     setAllocationMode(next);
-    if (next !== 0) session.setWeaponSet(next);
+    if (next !== 0) {
+      session.setWeaponSet(next);
+      if (weaponViewMode === 'shared') setWeaponViewMode('active');
+    } else if (exclusiveOnly) {
+      setExclusiveOnly(false);
+    }
+  };
+  const selectWeaponView = (next: TreeWeaponViewSelection) => {
+    if (next === 'all' || next === 'shared') {
+      setWeaponViewMode(next);
+      return;
+    }
+    if (next === 3 && !thirdUnlocked) return;
+    const main = session.calcParams?.main_socket_group;
+    const mainGroup = main === undefined ? undefined : session.socketGroups?.[main];
+    if (!mainGroup || groupEnabledInSet(mainGroup, next)) {
+      setWeaponViewMode('active');
+      if (session.activeWeaponSet !== next) session.setWeaponSet(next);
+      return;
+    }
+    const hasCompatibleSkill = session.socketGroups.some(
+      group => group.enabled && groupEnabledInSet(group, next),
+    );
+    if (hasCompatibleSkill) {
+      setWeaponViewMode('active');
+      session.setWeaponSet(next, { preserveSkillBinding: true });
+      return;
+    }
+    setWeaponViewMode(next);
   };
   const [rawNodes, setNodes] = useState<PassiveNode[] | null>(null);
   const displayCalc = session.calcError ? null : session.calc ?? settledCalc ?? null;
@@ -103,10 +134,14 @@ function EditableTreePanel({ session, lang, active, settledCalc, focusPlanner, o
   const canvasContext = JSON.stringify([activeBuild?.id, activeBuild?.activeStage,
     session.activeLoadout, session.socketGroupRevision,
     session.character?.class_name, session.character?.ascendancy_name]);
-  useEffect(() => { setAllocationMode(0); }, [canvasContext]);
+  useEffect(() => {
+    setAllocationMode(0);
+    setWeaponViewMode('active');
+    setExclusiveOnly(false);
+  }, [canvasContext]);
   if (!active) return null;
   return <TreeCanvas key={canvasContext} session={session} lang={lang} settledCalc={settledCalc} onJewelSearch={onJewelSearch}
     consumedLocation={consumedLocation} ascendancyFocus={ascendancyFocus} socketLabels={socketLabels} onSearch={setNameSearch}
     graph={graph} startSkill={startSkill} implicitStarts={implicitStarts} grants={grants} allocated={allocated} pointSummary={pointSummary}
-    importCheckReason={importCheck?.reason} focusNode={located && located.nonce > (focusPlanner?.nonce ?? -1) ? located : focusPlanner?.node !== undefined ? focusPlanner : undefined} allocationMode={mode} onAllocationMode={changeMode} nodes={rawNodes ? nodes : null} originalNodes={rawNodes} nodeNames={nodeNames} error={error} routePreview={routePreview} planner={planner} overlayReset={overlayReset} />;
+    importCheckReason={importCheck?.reason} focusNode={located && located.nonce > (focusPlanner?.nonce ?? -1) ? located : focusPlanner?.node !== undefined ? focusPlanner : undefined} allocationMode={mode} onAllocationMode={changeMode} weaponViewMode={weaponViewMode} onWeaponViewSelect={selectWeaponView} exclusiveOnly={exclusiveOnly} onExclusiveOnlyChange={setExclusiveOnly} nodes={rawNodes ? nodes : null} originalNodes={rawNodes} nodeNames={nodeNames} error={error} routePreview={routePreview} planner={planner} overlayReset={overlayReset} />;
 }

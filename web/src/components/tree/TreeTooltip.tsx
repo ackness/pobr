@@ -34,6 +34,7 @@ export function createTooltipPositionStore(initial: TooltipPosition = { x: 0, y:
 export function TreeTooltip({
   node,
   name,
+  ownership,
   stats,
   pos: posStore,
   canvasRef,
@@ -43,6 +44,8 @@ export function TreeTooltip({
   node: PassiveNode;
   /** Localized node name (present when matched in dictionary; null = show English name). */
   name: string | null;
+  /** Optional weapon-set / shared ownership badge shown under the title. */
+  ownership?: { label: string; set?: 1 | 2 | 3; hidden?: boolean } | null;
   stats: string[];
   pos: TooltipPositionStore;
   canvasRef: React.RefObject<SVGSVGElement | null>;
@@ -65,6 +68,15 @@ export function TreeTooltip({
   return (
     <div className="tree-tooltip" role="tooltip" style={style} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} onFocus={onFocus} onBlur={onBlur}>
       <strong className={`tooltip-name kind-${node.kind}`}>{name ?? node.name ?? node.id}</strong>
+      {ownership && (
+        <div
+          className={`tooltip-ownership${ownership.set ? ` is-set-${ownership.set}` : ' is-shared'}${ownership.hidden ? ' is-hidden' : ''}`}
+          data-weapon-set={ownership.set ?? 0}
+        >
+          {ownership.set && <span className="tooltip-ownership-badge" aria-hidden="true">{ownership.set}</span>}
+          <span>{ownership.label}</span>
+        </div>
+      )}
       {stats.map((line, i) => (
         <div key={i} className="tooltip-stat">
           {line}

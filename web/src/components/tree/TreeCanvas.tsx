@@ -33,7 +33,7 @@ import { diffStats, type DiffEntry } from '../../lib/compare';
 import { nodeUnavailableKey, TreeTooltipBenefit } from './TreeTooltipBenefit';
 import { treeStatDelta } from './treePresentation';
 import { AppSelect } from '../shared/AppSelect';
-import { exclusiveNodesBySet, hasThirdWeaponSet, hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
+import { hasThirdWeaponSet, hasThirdWeaponSetUnlocked } from '../../lib/weaponSets';
 import { TreeOptimizer, type TreeOptimizerState } from './TreeOptimizer';
 import type { PassivePlan } from '../../lib/passivePlanner';
 import { NodePowerTable } from './NodePowerTable';
@@ -49,6 +49,13 @@ import { useTreePanZoom } from './useTreePanZoom';
 import { useTreeScene } from './useTreeScene';
 import { TreeArtCanvas, type TreeArtCanvasHandle } from './TreeArtCanvas';
 import { useArtManifest, useArtSheetLoaded } from '../../lib/artAtlas';
+import { TreeWeaponViewControl } from './TreeWeaponViewControl';
+import {
+  buildTreeWeaponView,
+  isDirectTreeClickBlocked,
+  type TreeWeaponViewMode,
+  type TreeWeaponViewSelection,
+} from './weaponSetView';
 
 interface RoutePreview { plan: PassivePlan }
 
@@ -62,6 +69,10 @@ interface CanvasProps {
   ascendancyFocus: RefObject<string | null>;
   allocationMode: TreeAllocationMode;
   onAllocationMode: (mode: TreeAllocationMode) => void;
+  weaponViewMode?: TreeWeaponViewMode;
+  onWeaponViewSelect?: (selection: TreeWeaponViewSelection) => void;
+  exclusiveOnly?: boolean;
+  onExclusiveOnlyChange?: (exclusiveOnly: boolean) => void;
   session: BuildSession;
   lang: Lang;
   settledCalc?: CalculateBuildResponse | null;
@@ -85,7 +96,7 @@ interface CanvasProps {
   overlayReset: number;
 }
 
-export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, allocationMode, onAllocationMode, session, lang, settledCalc, onJewelSearch, nodes, originalNodes, nodeNames, socketLabels, onSearch, error, routePreview, graph, startSkill, implicitStarts, grants, allocated, pointSummary, importCheckReason, planner, overlayReset }: CanvasProps) {
+export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, allocationMode, onAllocationMode, weaponViewMode = 'active', onWeaponViewSelect, exclusiveOnly = false, onExclusiveOnlyChange, session, lang, settledCalc, onJewelSearch, nodes, originalNodes, nodeNames, socketLabels, onSearch, error, routePreview, graph, startSkill, implicitStarts, grants, allocated, pointSummary, importCheckReason, planner, overlayReset }: CanvasProps) {
   const plannedNodes = routePreview?.plan ?? null;
   const routeText = messages(lang, 'treeOptimizer');
   const tt = bindT(lang);
@@ -211,21 +222,12 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const byId = useMemo(() => new Map(placed.map((n) => [n.skill, n])), [placed]);
   const treeEdges = useMemo(() => passiveTreeEdges(placed), [placed]);
 
-  // Treat the chosen ascendancy's implicit start medallion as visually active whenever ascendancy nodes exist,
-  // so edges rising from the bottom ascendancy root light up even when importers (e.g. WeGame) omit the start hash.
-  const visualAllocated = useMemo(() => {
-    let ascStart: number | null = null;
-    for (const node of placed) {
-      if (node.kind === 'ascendancy_start') {
-        ascStart = node.skill;
-        break;
-      }
-    }
-    if (ascStart === null || allocated.has(ascStart)) return allocated;
-    const next = new Set(allocated);
-    next.add(ascStart);
-    return next;
-  }, [placed, allocated]);
+  const weaponView = useMemo(
+    () => buildTreeWeaponView(placed, allocated, session.weaponSwap, session.activeWeaponSet, weaponViewMode, exclusiveOnly),
+    [placed, allocated, session.weaponSwap, session.activeWeaponSet, weaponViewMode, exclusiveOnly],
+  );
+  const visualAllocated = weaponView.visibleAllocated;
+  const owner = weaponView.allOwner;
 
   const localFreeNodes = useMemo(() => allocationAccess(graph, allocated, startSkill, grants).free,
     [graph, allocated, startSkill, grants]);
@@ -323,10 +325,6 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     promoted: new Set(activePlan?.promoted ?? previewResult?.promoted),
     path: new Set(activePlan?.path ?? previewResult?.path),
   }), [activePlan, previewResult]);
-  const owner = useMemo(
-    () => new Map(exclusiveNodesBySet(session.weaponSwap).flatMap((ids, index) => ids.map(id => [id, index + 1] as const))),
-    [session.weaponSwap],
-  );
   const editPending = useRef(false);
   const modeRef = useRef(allocationMode);
   modeRef.current = allocationMode;
@@ -446,8 +444,23 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     finally { editPending.current = false; }
   }, [byId, allocationMode, jewelSocket, importProblem, openJewel]);
 
+  const weaponViewRef = useRef(weaponView);
+  weaponViewRef.current = weaponView;
+  const allocatedRef = useRef(allocated);
+  allocatedRef.current = allocated;
+
   const handleNodeClick = useCallback((node: PassiveNode, e: React.MouseEvent) => {
     if (suppressClickRef.current || dragRef.current?.moved) return;
+    // Clicking a hidden allocated node or an inactive weapon set's node inspects its real ownership
+    // in the details panel instead of silently refunding or promoting it across sets.
+    if (isDirectTreeClickBlocked(node.skill, allocatedRef.current, weaponViewRef.current)) {
+      focusDetailsRef.current = true;
+      setSideOpen(true);
+      setSelectedSkill(node.skill);
+      setAttributeDraft(null);
+      setAttrPicker(null);
+      return;
+    }
     const action = node.kind === 'jewel_socket' ? 'jewel'
       : sessionRef.current.allocatedNodes.includes(node.skill) ? 'refund' : 'allocate';
     const rect = svgRef.current?.getBoundingClientRect();
@@ -466,8 +479,8 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     // Pointer capture keeps sending events to the original node even while hit testing is disabled.
     if (!dragRef.current) hoverPos.set(event.clientX, event.clientY);
   }, [dragRef, hoverPos]);
-  const { edgesEl, planEdgesEl, previewEdgesEl, nodesEl } = useTreeScene({ placed, edges: treeEdges, allocated, visualAllocated, previewNodes,
-    jewels: session.jewels, plannedNodes, searchHits, selectedSkill, freeNodes, treeEffects, owner,
+  const { edgesEl, planEdgesEl, previewEdgesEl, nodesEl, weaponBadgesEl } = useTreeScene({ placed, edges: treeEdges, allocated, weaponView, previewNodes,
+    jewels: session.jewels, plannedNodes, searchHits, selectedSkill, freeNodes, treeEffects,
     heatStat, heatData, heatMax, hasCanvas: Boolean(!error && nodes && view), handleNodeClick,
     onNodeEnter, onNodeMove, leaveHover });
 
@@ -654,6 +667,34 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     setAttrPicker(null);
     closeDetails();
   };
+  const thirdSetVisible = hasThirdWeaponSet(session) || allocationMode === 3;
+  const thirdSetUnlocked = hasThirdWeaponSetUnlocked(session);
+  const handleWeaponViewSelect = (selection: TreeWeaponViewSelection) => {
+    setEditError(null);
+    setAttrPicker(null);
+    setAttributeDraft(null);
+    if (onWeaponViewSelect) {
+      onWeaponViewSelect(selection);
+      return;
+    }
+    if (selection === 1 || selection === 2 || (selection === 3 && thirdSetUnlocked)) {
+      session.setWeaponSet(selection);
+    }
+  };
+  const weaponViewEl = (
+    <TreeWeaponViewControl
+      viewMode={weaponViewMode}
+      activeWeaponSet={session.activeWeaponSet}
+      hasThirdSet={thirdSetVisible}
+      thirdSetUnlocked={thirdSetUnlocked}
+      exclusiveCounts={weaponView.exclusiveCounts}
+      exclusiveOnly={exclusiveOnly}
+      disabled={session.busy}
+      lang={lang}
+      onSelect={handleWeaponViewSelect}
+      onExclusiveOnlyChange={next => onExclusiveOnlyChange?.(next)}
+    />
+  );
   const modeEl = (
     <label className="tree-allocation-mode">
           {tt('tree.allocationMode')}
@@ -663,8 +704,8 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
             <option value={0}>{tt('tree.shared')}</option>
             <option value={1}>{tt('tree.set1')}</option>
             <option value={2}>{tt('tree.set2')}</option>
-            {(hasThirdWeaponSet(session) || allocationMode === 3) && (
-              <option value={3} disabled={!hasThirdWeaponSetUnlocked(session)}>{tt('tree.set3')}</option>
+            {thirdSetVisible && (
+              <option value={3} disabled={!thirdSetUnlocked}>{tt('tree.set3')}</option>
             )}
           </AppSelectControl>
         </label>
@@ -733,6 +774,26 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   );
   const countEl = <TreePointSummary current={pointSummary} preview={preview} ascendancy={ascendancyPoints}
     invalidReason={isImportProblem(preview?.reason) ? '' : treeEditError(preview?.reason ?? null, lang)} lang={lang} />;
+  const hoverOwnership = hover ? (() => {
+    const set = owner.get(hover.skill);
+    if (set !== undefined) {
+      const setLabel = set === 1 ? tt('tree.set1') : set === 2 ? tt('tree.set2') : tt('tree.set3');
+      const hidden = !weaponView.visibleOwner.has(hover.skill);
+      return {
+        set,
+        hidden,
+        label: hidden ? `${setLabel} · ${tt('tree.hiddenInView')}` : setLabel,
+      };
+    }
+    if (allocated.has(hover.skill)) {
+      const hidden = !weaponView.visibleAllocated.has(hover.skill);
+      return {
+        hidden,
+        label: hidden ? `${tt('tree.shared')} · ${tt('tree.hiddenInView')}` : tt('tree.shared'),
+      };
+    }
+    return null;
+  })() : null;
   const routeScale = Math.min(canvasSize.width / view.w, canvasSize.height / view.h);
   const heatmapActive = Boolean(heatStat && heatData);
   const hasTreeArt = Boolean(artManifest && treeFramesReady && !heatmapActive);
@@ -754,6 +815,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
             visualAllocated={visualAllocated}
             jewels={session.jewels}
             owner={owner}
+            weaponView={weaponView}
             view={view}
             canvasSize={canvasSize}
             className={session.character?.class_name}
@@ -791,6 +853,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
           {planEdgesEl}
           {previewEdgesEl}
           {nodesEl}
+          {weaponBadgesEl}
           <TreeLandmarks placed={placed} classStarts={classStarts} selected={selectedNode} scale={routeScale}
             names={nodeNames} socketLabels={socketLabels} jewelLabel={tt('tree.jewel')} />
           {plannedNodes && routeScale > 0 && <g className="tree-route-markers" aria-hidden="true">
@@ -827,6 +890,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
           <TreeTooltip
             node={hover}
             name={hoverName}
+            ownership={hoverOwnership}
             stats={treeHoverLines(hoverStats ?? [], session.attributeChoices[String(hover.skill)], lang)}
             pos={hoverPos}
             canvasRef={svgRef}
@@ -1013,6 +1077,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
       <h2 id="tree-heading" className="sr-only">{tt('tree.title')}</h2>
       <div className="tree-stage">
         <div ref={trackBarBottom} className="tree-bar tree-bar-top" role="group" aria-label={tt('tree.findAndAllocate')}>
+          {weaponViewEl}
           {searchEl}
           {modeEl}
           <TreeHeatmap heat={heat} lang={lang} busy={session.busy} stateVersion={session.stateVersion} />

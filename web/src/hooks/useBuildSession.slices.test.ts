@@ -361,4 +361,105 @@ describe('third weapon set tree and skill actions', () => {
     expect(renderSession().activeWeaponSet).toBe(1);
     cleanups.forEach(cleanup => cleanup?.());
   });
+
+  it('precomputes sibling weapon sets and serves switches from cache without recalculating', async () => {
+    const saved = defaultStarterSession('Witch');
+    saved.state.allocatedNodes = [1, THIRD_SET_NODE, 10];
+    saved.state.items = [{ slot: 'weapon1', text: 'Bow 1' }];
+    saved.state.weaponSwap = {
+      active: 1,
+      alternate_items: [{ slot: 'weapon1', text: 'Staff 2' }],
+      third_items: [{ slot: 'weapon1', text: 'Crossbow 3' }],
+      exclusive_nodes: [[10], [20]],
+      third_exclusive_nodes: [30],
+    };
+    const editor = vi.fn<(req: CalculateBuildRequest) => Promise<CalculateBuildResponse>>(
+      async req => result((req.weapon_swap?.active ?? 1) * 100),
+    );
+    harness.calculate.mockImplementation(async req => result((req.weapon_swap?.active ?? 1) * 100));
+    harness.backendOverride = {
+      calculateEditor: editor,
+      calculateBuild: harness.calculate,
+      skillMetrics: harness.metrics,
+      decodeBuild: harness.decode,
+      decodeBuildFile: harness.decode,
+      init: harness.init,
+      gameLocales: async () => [],
+      loadClassNames: async () => ({ classes: {}, ascendancies: {} }),
+      dataVersion: '1.0.0.1',
+      dataInfo: { data_version: '1.0.0.1', tree_version: 'future_tree', locales: [] },
+      loadPassiveTree: async () => [],
+      loadTreeMeta: harness.meta,
+    };
+    localStorage.setItem(STORAGE.workspace, workspaceEnvelope(createWorkspace(saved)));
+    vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn(), setTimeout, clearTimeout });
+    renderSession();
+    const cleanups = hooks.runEffects();
+
+    await vi.waitFor(() => expect(renderSession().calc?.stats[0].value).toBe(100));
+    // Active Set 1 used calculateEditor; Sets 2 and 3 warmed via stateless calculateBuild.
+    await vi.waitFor(() => expect(harness.calculate).toHaveBeenCalledTimes(2));
+    // Flush microtasks so prewarmed promises commit into the cache.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(editor).toHaveBeenCalledTimes(1);
+
+    // Switching 1 -> 2 -> 3 -> 1 hits cache synchronously with zero new backend calls.
+    renderSession().setWeaponSet(2);
+    expect(renderSession().activeWeaponSet).toBe(2);
+    expect(renderSession().calc?.stats[0].value).toBe(200);
+    expect(renderSession().busy).toBe(false);
+    expect(renderSession().calcMs).toBe(0);
+
+    renderSession().setWeaponSet(3);
+    expect(renderSession().activeWeaponSet).toBe(3);
+    expect(renderSession().calc?.stats[0].value).toBe(300);
+    expect(renderSession().busy).toBe(false);
+
+    renderSession().setWeaponSet(1);
+    expect(renderSession().activeWeaponSet).toBe(1);
+    expect(renderSession().calc?.stats[0].value).toBe(100);
+    expect(renderSession().busy).toBe(false);
+    expect(editor).toHaveBeenCalledTimes(1);
+    expect(harness.calculate).toHaveBeenCalledTimes(2);
+
+    // Editing the build invalidates the request key, recalculates, and prewarms updated sets.
+    renderSession().setCharacter({ level: 55 });
+    await vi.waitFor(() => expect(editor).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(harness.calculate).toHaveBeenCalledTimes(4));
+    cleanups.forEach(cleanup => cleanup?.());
+  });
+
+  it('setWeaponSet with preserveSkillBinding switches to a compatible skill and never overwrites weapon_set_mask', async () => {
+    const saved = defaultStarterSession('Witch');
+    saved.state.allocatedNodes = [1, THIRD_SET_NODE];
+    saved.state.socketGroups = [
+      { enabled: true, weapon_set: null, weapon_set_mask: [true, false, true], gems: [{ skill_id: 'SparkPlayer', level: 20, quality: 0 }] },
+      { enabled: true, weapon_set: 2, gems: [{ skill_id: 'FireballPlayer', level: 20, quality: 0 }] },
+    ];
+    saved.state.params.main_socket_group = 0;
+    saved.state.weaponSwap = {
+      active: 1,
+      alternate_items: [{ slot: 'weapon1', text: 'Staff 2' }],
+      third_items: [{ slot: 'weapon1', text: 'Crossbow 3' }],
+      exclusive_nodes: [[], []],
+      third_exclusive_nodes: [],
+    };
+    const { cleanups } = await bootStoredSession(saved);
+    expect(renderSession().activeWeaponSet).toBe(1);
+
+    // Switching to Set 2 with preserveSkillBinding selects group 1 instead of mutating group 0's mask.
+    renderSession().setWeaponSet(2, { preserveSkillBinding: true });
+    expect(renderSession().activeWeaponSet).toBe(2);
+    expect(renderSession().calcParams.main_socket_group).toBe(1);
+    expect(renderSession().socketGroups[0].weapon_set_mask).toEqual([true, false, true]);
+    expect(renderSession().socketGroups[1].weapon_set).toBe(2);
+
+    // Switching back to Set 1 selects group 0 and leaves group 1's binding untouched.
+    renderSession().setWeaponSet(1, { preserveSkillBinding: true });
+    expect(renderSession().activeWeaponSet).toBe(1);
+    expect(renderSession().calcParams.main_socket_group).toBe(0);
+    expect(renderSession().socketGroups[0].weapon_set_mask).toEqual([true, false, true]);
+    expect(renderSession().socketGroups[1].weapon_set).toBe(2);
+    cleanups.forEach(cleanup => cleanup?.());
+  });
 });

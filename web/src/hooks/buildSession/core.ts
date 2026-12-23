@@ -46,7 +46,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
     workspaceRef, syncedRef, retainWorkspaceRecovery, setStorageFailed, setWorkspace, noticeTimer } = persistence;
   /** Synchronous mirror of `stateVersion` (incremented inside `apply` to avoid side effects in setState updaters). */
   const versionRef = useRef(0);
-  const worker = useWorkerSync(configContextActive, versionRef, stateRef);
+  const worker = useWorkerSync(configContextActive, versionRef, stateRef, dataVersionRef);
   const { recalc, calculated, setCalculated, calculating, calcError } = worker;
   // Source operations and automatic skill selection can overlap a recalc or nest.
   const [pendingOperations, setPendingOperations] = useState(0);

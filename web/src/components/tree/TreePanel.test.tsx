@@ -26,7 +26,17 @@ const session = { stateVersion: 0, allocatedNodes: [], activeWeaponSet: 1, curre
 const copyNodes = () => nodes.map(node => ({ ...node, stats: [...node.stats!] }));
 const render = <T,>(make: () => T): T => { hooks.beginRender(); return make(); };
 const flush = async () => { hooks.runEffects(); await new Promise(resolve => setTimeout(resolve, 0)); };
-interface CanvasProps { nodes: PassiveNode[]; nodeNames: PassiveNodeNames; onSearch: (query: string) => void }
+interface CanvasProps {
+  nodes: PassiveNode[];
+  nodeNames: PassiveNodeNames;
+  onSearch: (query: string) => void;
+  allocationMode: 0 | 1 | 2 | 3;
+  onAllocationMode: (mode: 0 | 1 | 2 | 3) => void;
+  weaponViewMode: 'active' | 'shared' | 'all' | 1 | 2 | 3;
+  onWeaponViewSelect: (selection: 'all' | 'shared' | 1 | 2 | 3) => void;
+  exclusiveOnly: boolean;
+  onExclusiveOnlyChange: (exclusiveOnly: boolean) => void;
+}
 const renderPanel = (current: BuildSession, lang: Lang) => render(() => {
   const element = TreePanel({ session: current, lang, active: true })!;
   // Exercise the editable parent without mounting the SVG canvas or planner UI.
@@ -148,5 +158,84 @@ test('switching active weapon set keeps TreeCanvas mounted while loadout switche
   expect(set2.key).toBe(set1.key);
   expect(set3.key).toBe(set1.key);
   expect(otherLoadout.key).not.toBe(set1.key);
+});
+
+test('TreePanel follows activeWeaponSet by default and coordinates view filter, exclusiveOnly, and Set 3 gating', () => {
+  const setWeaponSet = vi.fn();
+  const baseSession = { ...session, activeWeaponSet: 1 as const, setWeaponSet, allocatedNodes: [1] } as unknown as BuildSession;
+  let canvas = renderPanel(baseSession, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe('active');
+  expect(canvas.exclusiveOnly).toBe(false);
+
+  // Switching to Shared or Merged changes only display mode without modifying active weapon set.
+  canvas.onWeaponViewSelect('shared');
+  canvas = renderPanel(baseSession, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe('shared');
+  expect(setWeaponSet).not.toHaveBeenCalled();
+
+  canvas.onWeaponViewSelect('all');
+  canvas = renderPanel(baseSession, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe('all');
+  expect(setWeaponSet).not.toHaveBeenCalled();
+
+  // Switching to Set 2 returns to active mode and switches the build's active weapon set.
+  canvas.onWeaponViewSelect(2);
+  canvas = renderPanel({ ...baseSession, activeWeaponSet: 2 as const } as unknown as BuildSession, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe('active');
+  expect(setWeaponSet).toHaveBeenCalledWith(2);
+
+  // Set 3 is ignored until Manifold Master (50042) is allocated.
+  canvas.onWeaponViewSelect(3);
+  expect(setWeaponSet).toHaveBeenCalledTimes(1);
+
+  const unlockedSession = { ...baseSession, activeWeaponSet: 2 as const, allocatedNodes: [1, 50042] } as unknown as BuildSession;
+  canvas = renderPanel(unlockedSession, 'zh-CN');
+  canvas.onWeaponViewSelect(3);
+  expect(setWeaponSet).toHaveBeenCalledWith(3);
+
+  // Allocating to a weapon set while in Shared view switches back to active view so edits stay visible.
+  canvas.onWeaponViewSelect('shared');
+  canvas = renderPanel(unlockedSession, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe('shared');
+  canvas.onAllocationMode(2);
+  canvas = renderPanel(unlockedSession, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe('active');
+});
+
+test('TreePanel preserves restricted skill weapon-set bindings when inspecting another weapon set', () => {
+  const setWeaponSet = vi.fn();
+  // Single skill restricted to Sets 1 & 3: clicking Set 2 inspects visually without calling setWeaponSet.
+  const restrictedOnly = {
+    ...session,
+    activeWeaponSet: 1 as const,
+    allocatedNodes: [1, 50042],
+    calcParams: { config_inputs: {}, main_socket_group: 0 },
+    socketGroups: [{ enabled: true, weapon_set: null, weapon_set_mask: [true, false, true] as [boolean, boolean, boolean], gems: [] }],
+    setWeaponSet,
+  } as unknown as BuildSession;
+  let canvas = renderPanel(restrictedOnly, 'zh-CN');
+  canvas.onWeaponViewSelect(2);
+  canvas = renderPanel(restrictedOnly, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe(2);
+  expect(setWeaponSet).not.toHaveBeenCalled();
+
+  // Clicking Set 3 (allowed by the skill mask) returns to active mode and switches active weapon set.
+  canvas.onWeaponViewSelect(3);
+  canvas = renderPanel({ ...restrictedOnly, activeWeaponSet: 3 as const } as unknown as BuildSession, 'zh-CN');
+  expect(canvas.weaponViewMode).toBe('active');
+  expect(setWeaponSet).toHaveBeenCalledWith(3);
+
+  // When another enabled skill supports Set 2, switch via preserveSkillBinding instead of mutating masks.
+  setWeaponSet.mockClear();
+  const dualSkill = {
+    ...restrictedOnly,
+    socketGroups: [
+      { enabled: true, weapon_set: 1 as const, gems: [] },
+      { enabled: true, weapon_set: 2 as const, gems: [] },
+    ],
+  } as unknown as BuildSession;
+  canvas = renderPanel(dualSkill, 'zh-CN');
+  canvas.onWeaponViewSelect(2);
+  expect(setWeaponSet).toHaveBeenCalledWith(2, { preserveSkillBinding: true });
 });
 

@@ -4,12 +4,13 @@ import type { BuildSession } from '../../hooks/useBuildSession';
 import type { PassivePlan } from '../../lib/passivePlanner';
 import { NODE_RADIUS, type passiveTreeEdges } from '../../lib/treeGeometry';
 import { plannedEdgeClass } from './plannedRoute';
+import { classifyTreeEdge, type TreeWeaponViewState } from './weaponSetView';
 
 interface SceneProps {
   placed: PassiveNode[];
   edges: ReturnType<typeof passiveTreeEdges>;
   allocated: Set<number>;
-  visualAllocated: ReadonlySet<number>;
+  weaponView: TreeWeaponViewState;
   previewNodes: { path: Set<number>; added: Set<number>; removed: Set<number>; promoted: Set<number> };
   jewels: BuildSession['jewels'];
   plannedNodes: PassivePlan | null;
@@ -17,7 +18,6 @@ interface SceneProps {
   selectedSkill: number | null;
   freeNodes: ReadonlySet<number>;
   treeEffects: PassiveJewelState | null | undefined;
-  owner: ReadonlyMap<number, number>;
   heatStat: string;
   heatData: Map<number, number> | null;
   heatMax: number;
@@ -29,28 +29,35 @@ interface SceneProps {
 }
 
 /** Memoized SVG layers and incremental preview highlights; camera motion does not rebuild the scene. */
-export function useTreeScene({ placed, edges: rawEdges, allocated, visualAllocated, previewNodes, jewels, plannedNodes, searchHits,
-  selectedSkill, freeNodes, treeEffects, owner, heatStat, heatData, heatMax, hasCanvas,
+export function useTreeScene({ placed, edges: rawEdges, allocated, weaponView, previewNodes, jewels, plannedNodes, searchHits,
+  selectedSkill, freeNodes, treeEffects, heatStat, heatData, heatMax, hasCanvas,
   handleNodeClick, onNodeEnter, onNodeMove, leaveHover }: SceneProps) {
   const edges = useMemo(() => rawEdges.map(edge => ({ ...edge,
-    active: visualAllocated.has(edge.from) && visualAllocated.has(edge.to),
-  })), [rawEdges, visualAllocated]);
+    state: classifyTreeEdge(edge.from, edge.to, weaponView),
+  })), [rawEdges, weaponView]);
 
   const plannedEdge = useMemo(() => plannedEdgeClass(plannedNodes, allocated), [plannedNodes, allocated]);
 
   const edgesEl = useMemo(
     () => (
       <g className="tree-edges">
-        {edges.map((e, i) => (
-          <line
-            key={i}
-            x1={e.x1}
-            y1={e.y1}
-            x2={e.x2}
-            y2={e.y2}
-            className={e.active ? 'edge-active' : 'edge'}
-          />
-        ))}
+        {edges.map((e, i) => {
+          const cls = e.state.kind === 'inactive'
+            ? 'edge'
+            : e.state.kind === 'shared'
+              ? (e.state.dimmed ? 'edge-active edge-shared-dim' : 'edge-active')
+              : `edge-active edge-weapon-${e.state.set}`;
+          return (
+            <line
+              key={i}
+              x1={e.x1}
+              y1={e.y1}
+              x2={e.x2}
+              y2={e.y2}
+              className={cls}
+            />
+          );
+        })}
       </g>
     ),
     [edges],
@@ -132,34 +139,64 @@ export function useTreeScene({ placed, edges: rawEdges, allocated, visualAllocat
       const t = Math.sqrt(Math.min(1, delta / Math.max(1, heatMax)));
       return `hsl(${Math.round(20 + t * 25)} ${Math.round(70 + t * 30)}% ${Math.round(28 + t * 32)}%)`;
     };
+    const { allOwner, visibleOwner, visibleAllocated, dimmedNodes } = weaponView;
     return (
       <g ref={nodesGroupRef} className="tree-nodes">
         {placed.map((node) => {
           const r = NODE_RADIUS[node.kind] ?? 40;
-          const isAlloc = allocated.has(node.skill);
+          const isVisibleAlloc = visibleAllocated.has(node.skill);
+          const isDimmed = isVisibleAlloc && dimmedNodes.has(node.skill);
+          const visibleSet = visibleOwner.get(node.skill);
+          const realOwner = allOwner.get(node.skill);
           const heat = heatFill(node.skill);
           return (
             <g key={node.skill}>
               <circle
                 data-skill-id={node.skill}
-                data-weapon-set={owner.get(node.skill) ?? (isAlloc ? 0 : undefined)}
+                data-weapon-set={realOwner ?? (allocated.has(node.skill) ? 0 : undefined)}
+                data-visible-weapon-set={visibleSet ?? (isVisibleAlloc ? 0 : undefined)}
                 cx={node.x}
                 cy={node.y}
                 r={r}
                 style={heat ? { fill: heat } : undefined}
-                className={`node node-${node.kind}${node.ascendancy_id ? ' node-asc' : ''}${isAlloc ? ' node-allocated' : ''}${node.kind === 'jewel_socket' && filledJewelSockets.has(node.skill) ? ' node-jewel-filled' : ''}${searchHits?.has(node.skill) ? ' node-search-hit' : ''}${selectedSkill === node.skill ? ' node-selected' : ''}${freeNodes.has(node.skill) ? ' node-jewel-allocatable' : ''}${treeEffects?.nodes[String(node.skill)] ? ' node-transformed' : ''}${plannedNodes?.allocate.includes(node.skill) ? ' node-planned-add' : ''}${plannedNodes?.deallocate.includes(node.skill) ? ' node-planned-remove' : ''}${owner.has(node.skill) ? ` node-weapon-${owner.get(node.skill)}` : ''}`}
+                className={`node node-${node.kind}${node.ascendancy_id ? ' node-asc' : ''}${isVisibleAlloc ? ' node-allocated' : ''}${isDimmed ? ' node-shared-dim' : ''}${node.kind === 'jewel_socket' && isVisibleAlloc && filledJewelSockets.has(node.skill) ? ' node-jewel-filled' : ''}${searchHits?.has(node.skill) ? ' node-search-hit' : ''}${selectedSkill === node.skill ? ' node-selected' : ''}${freeNodes.has(node.skill) ? ' node-jewel-allocatable' : ''}${treeEffects?.nodes[String(node.skill)] ? ' node-transformed' : ''}${plannedNodes?.allocate.includes(node.skill) ? ' node-planned-add' : ''}${plannedNodes?.deallocate.includes(node.skill) ? ' node-planned-remove' : ''}${visibleSet !== undefined ? ` node-weapon-${visibleSet}` : ''}`}
                 onPointerEnter={e => onNodeEnter(node, e)}
                 onPointerMove={onNodeMove}
                 onPointerLeave={leaveHover}
                 onClick={(e) => handleNodeClick(node, e)}
               />
-              {pulse.has(node.skill) && <circle className="node-pulse" cx={node.x} cy={node.y} r={r} />}
+              {pulse.has(node.skill) && isVisibleAlloc && <circle className="node-pulse" cx={node.x} cy={node.y} r={r} />}
             </g>
           );
         })}
       </g>
     );
-  }, [placed, allocated, pulse, filledJewelSockets, searchHits, selectedSkill, heatStat, heatData, heatMax, handleNodeClick, plannedNodes, freeNodes, treeEffects, owner, onNodeEnter, onNodeMove, leaveHover]);
+  }, [placed, allocated, weaponView, pulse, filledJewelSockets, searchHits, selectedSkill, heatStat, heatData, heatMax, handleNodeClick, plannedNodes, freeNodes, treeEffects, onNodeEnter, onNodeMove, leaveHover]);
+
+  const weaponBadgesEl = useMemo(() => {
+    if (weaponView.visibleOwner.size === 0) return null;
+    const badges: ReactNode[] = [];
+    for (const node of placed) {
+      const set = weaponView.visibleOwner.get(node.skill);
+      if (set === undefined || node.x === undefined || node.y === undefined) continue;
+      const r = NODE_RADIUS[node.kind] ?? 40;
+      const badgeR = Math.max(24, r * 0.56);
+      const offset = r * 0.78;
+      badges.push(
+        <g
+          key={node.skill}
+          className={`tree-weapon-badge tree-weapon-badge-${set}`}
+          data-weapon-badge={set}
+          data-skill-id={node.skill}
+          transform={`translate(${node.x + offset} ${node.y - offset})`}
+        >
+          <circle r={badgeR} />
+          <text y={badgeR * 0.08} fontSize={Math.round(badgeR * 1.35)}>{set}</text>
+        </g>,
+      );
+    }
+    return badges.length > 0 ? <g className="tree-weapon-badges" aria-hidden="true">{badges}</g> : null;
+  }, [placed, weaponView.visibleOwner]);
 
   useLayoutEffect(() => {
     const map = new Map<number, SVGCircleElement>();
@@ -199,5 +236,5 @@ export function useTreeScene({ placed, edges: rawEdges, allocated, visualAllocat
     mark(previewNodes.removed, 'node-preview-refund');
     previewHighlightedRef.current = next;
   }, [previewNodes, nodesEl, hasCanvas]);
-  return { edgesEl, planEdgesEl, previewEdgesEl, nodesEl };
+  return { edgesEl, planEdgesEl, previewEdgesEl, nodesEl, weaponBadgesEl };
 }
