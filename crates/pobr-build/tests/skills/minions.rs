@@ -2941,4 +2941,24 @@ Implicits: 0</Item>
         auto_bridged.output().average_damage,
         "present non-companion minion must still bridge NearbyAlly when CompanionInPresence=false"
     );
+
+    // An explicit Minions-in-Presence count (e.g. 1 nearby Zombie while the
+    // Squire is unchecked from Presence) must be used as entered without
+    // subtracting the absent Squire's summon limit again.
+    let explicit_one_zombie = calculate_with_data_session(
+        &parse_build(&xml(
+            r#"<Skill enabled="true"><Gem skillId="RaiseZombiePlayer" level="20" enabled="true"/></Skill>"#,
+            r#"<Input name="companionInPresence" boolean="false"/>
+<Input name="multiplierMinionsInPresence" number="1"/>"#,
+        ))
+        .unwrap(),
+        data,
+        &opts,
+    )
+    .expect("calc with CompanionInPresence=false + explicit multiplierMinionsInPresence=1");
+    assert_eq!(
+        explicit_one_zombie.output().average_damage,
+        auto_bridged.output().average_damage,
+        "explicit Minions-in-Presence count must not double-subtract an absent companion"
+    );
 }

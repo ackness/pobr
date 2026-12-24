@@ -281,7 +281,13 @@ impl CalculationSession {
     /// explicit configuration. Call after the last minion is created; player and
     /// minion calculations share the snapshot without adding its source again.
     pub fn bridge_minion_presence(&mut self) {
-        super::super::minion::bridge_count_multipliers(&self.env.player.mod_db, &mut self.env.cfg);
+        if !self.env.minion_counts_bridged {
+            super::super::minion::bridge_count_multipliers(
+                &self.env.player.mod_db,
+                &mut self.env.cfg,
+            );
+            self.env.minion_counts_bridged = true;
+        }
     }
 }
 

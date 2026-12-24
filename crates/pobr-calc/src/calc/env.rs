@@ -16,6 +16,10 @@ use super::{Actor, ActorBaseStats, MinionIdentity};
 pub struct Env {
     /// Derived modifiers are appended during perform, so an environment is single-use.
     pub(crate) performed: bool,
+    /// Guard so `bridge_count_multipliers` runs once and preserves the
+    /// distinction between an explicit `MinionPresenceCount` input and the
+    /// inferred summon snapshot written by `bridge_minion_presence`.
+    pub(crate) minion_counts_bridged: bool,
     pub player: Actor,
     pub utility_items: Vec<super::utility::UtilityItemSpec>,
     pub utility_details: BTreeMap<String, super::utility::UtilityTerms>,
@@ -120,6 +124,7 @@ impl Env {
     pub fn new(player: Actor) -> Self {
         Self {
             performed: false,
+            minion_counts_bridged: false,
             utility_items: Vec::new(),
             utility_details: BTreeMap::new(),
             player,
