@@ -1473,3 +1473,40 @@ Grants Skill: Level 20 Blink
         "ignoreItemDisablers must re-enable the Body Armour's imported skill group"
     );
 }
+
+#[test]
+fn greentusk_and_sanctuary_sword_parry_lines_are_recognized() {
+    use pobr_build::{Build, SocketGroup, calculate_with_data_session};
+    use pobr_data::item::EquipmentSlot;
+    use pobr_item::calculation::parse_pob_xml_item;
+    let greentusk = r#"Rarity: UNIQUE
+Greentusk
+Sanctuary Sword
+Implicits: 1
+Parried lasts for an additional +2 second
+Adds 12 to 14 Physical Damage
+14% increased Attack Speed
++10 to Dexterity
+Engage applies Parried on Hit while in Off-hand
+Hits do not remove the Parried Debuff while in your Main Hand
+All Hits count as Consuming the Parried Debuff while in your Main Hand"#;
+    let build = Build::new()
+        .add_socket_group(SocketGroup::new().with_gem_skill("EarthrendPlayer", 18))
+        .set_item(
+            EquipmentSlot::Weapon1,
+            parse_pob_xml_item(greentusk).unwrap(),
+        );
+    let session =
+        calculate_with_data_session(&build, test_data(), &DataOrchestratorOptions::default())
+            .expect("calculate build with Greentusk");
+    assert!(
+        session.unsupported_modifier_texts().is_empty(),
+        "Sanctuary Sword implicit and Greentusk explicit lines must not be unsupported: {:?}",
+        session.unsupported_modifier_texts()
+    );
+    assert_eq!(
+        session.stat_totals("ParryDebuffDuration").0,
+        2.0,
+        "Parried lasts for an additional +2 second must emit ParryDebuffDuration BASE 2"
+    );
+}
