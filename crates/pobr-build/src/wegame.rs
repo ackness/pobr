@@ -85,8 +85,140 @@ const FIXED_QUEST_PASSIVES: &[(u32, &str)] = &[
     (55625, "questInterlude 3Kriar VillageLythara"),
 ];
 
-/// PoE2 1.0 multi-choice campaign quest passives whose selected option is omitted (`null`) by WeGame.
+/// PoE2 1.0 multi-choice campaign quest passives (`QuestFlagRewardPassive*`).
+/// WeGame reports the chosen option in `talent_tree.skill_overrides` on current
+/// shares and omits (`null`) it on older shares.
 const CHOICE_QUEST_PASSIVES: &[u32] = &[7855, 22820, 30762, 52660, 61559, 61963, 64768];
+
+fn resolve_wegame_choice_quest(
+    node_id: u32,
+    override_node: &Value,
+    ctx: &ItemContext<'_>,
+) -> Option<(&'static str, &'static str)> {
+    let slug = text(override_node, "id");
+    let raw_stats: Vec<String> = array(override_node, "stats")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(clean_wegame_text)
+        .collect();
+    let canonical_stats: Vec<String> = raw_stats.iter().map(|s| ctx.canonical(s)).collect();
+    let has_any = |needles: &[&str]| {
+        needles.iter().any(|needle| {
+            canonical_stats.iter().chain(&raw_stats).any(|line| {
+                line.to_ascii_lowercase()
+                    .contains(&needle.to_ascii_lowercase())
+            })
+        })
+    };
+    match node_id {
+        22820 => {
+            let key = "questAct 2Valley of the TitansMedallion";
+            if slug == "QuestFlagRewardPassiveMedallionHyenaActive"
+                || has_any(&["charm effect duration", "持续时间", "持續時間"])
+            {
+                Some((key, "30% increased Charm Effect Duration\n\t+1 Charm Slot"))
+            } else if has_any(&["charm charges", "充能"]) {
+                Some((key, "30% increased Charm Charges Gained\n\t+1 Charm Slot"))
+            } else {
+                None
+            }
+        }
+        52660 => {
+            let key = "questAct 3Venom CryptsVenom Draught";
+            if slug == "QuestFlagRewardPassiveSnakeLadyPotionUsed1"
+                || has_any(&["stun threshold", "晕眩阈值", "暈眩門檻"])
+            {
+                Some((key, "25% increased Stun Threshold"))
+            } else if has_any(&["ailment threshold", "异常状态阈值", "異常狀態門檻"]) {
+                Some((key, "30% increased Elemental Ailment Threshold"))
+            } else if has_any(&["mana regeneration", "魔力再生"]) {
+                Some((key, "25% increased Mana Regeneration Rate"))
+            } else {
+                None
+            }
+        }
+        61963 => {
+            let key = "questAct 4Eye of HinekoraTribal Medicine";
+            if slug == "QuestFlagRewardPassiveAct4KaomTotemUsed"
+                || has_any(&[
+                    "armour, evasion and energy shield",
+                    "能量护盾提高 30%",
+                    "能量護盾提高 30%",
+                    "岗姆",
+                    "岡姆",
+                ])
+            {
+                Some((
+                    key,
+                    "30% increased Global Armour, Evasion and Energy Shield",
+                ))
+            } else if has_any(&[
+                "armour also applies to elemental damage",
+                "deflection",
+                "偏转",
+                "偏轉",
+                "拉奇亚塔",
+                "拉奇亞塔",
+            ]) {
+                Some((
+                    key,
+                    "+15% of Armour also applies to Elemental Damage\n\tGain Deflection Rating equal to 12% of Evasion Rating\n\t12% faster start of Energy Shield Recharge",
+                ))
+            } else {
+                None
+            }
+        }
+        30762 => {
+            let key = "questAct 4Halls Of The DeadTawhoa's Test";
+            if slug == "QuestFlagRewardPassiveTattoo1_2Used"
+                || has_any(&["lightning resistance", "闪电抗性", "閃電抗性"])
+            {
+                Some((key, "+5% to Lightning Resistance"))
+            } else if has_any(&["dexterity", "敏捷"]) {
+                Some((key, "+5 to Dexterity"))
+            } else {
+                None
+            }
+        }
+        61559 => {
+            let key = "questAct 4Halls Of The DeadTasalio's Test";
+            if slug == "QuestFlagRewardPassiveTattoo2_2Used"
+                || has_any(&["cold resistance", "冰霜抗性"])
+            {
+                Some((key, "+5% to Cold Resistance"))
+            } else if has_any(&["intelligence", "智慧"]) {
+                Some((key, "+5 to Intelligence"))
+            } else {
+                None
+            }
+        }
+        7855 => {
+            let key = "questAct 4Halls Of The DeadNgamahu's Test";
+            if slug == "QuestFlagRewardPassiveTattoo3_2Used_"
+                || has_any(&["fire resistance", "火焰抗性"])
+            {
+                Some((key, "+5% to Fire Resistance"))
+            } else if has_any(&["strength", "力量"]) {
+                Some((key, "+5 to Strength"))
+            } else {
+                None
+            }
+        }
+        64768 => {
+            let key = "questAct 4Abandoned PrisonGoddess of Justice";
+            if slug == "QuestFlagRewardPassiveJusticeScaleActive1_"
+                || has_any(&["life recovery from flasks", "生命回复", "生命回復"])
+            {
+                Some((key, "30% increased Life Recovery from Flasks"))
+            } else if has_any(&["mana recovery from flasks", "魔力回复", "魔力回復"]) {
+                Some((key, "30% increased Mana Recovery from Flasks"))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
 
 /// PoE2 1.0 endgame Expedition Logbook boon passives (`PassiveSkillGraphId` -> canonical modifier lines).
 const LOGBOOK_BOON_PASSIVES: &[(u32, &[&str])] = &[
@@ -1430,10 +1562,17 @@ pub fn decode_wegame_share<E>(
     }
     let mut choices = BTreeMap::new();
     let mut variant_overrides = BTreeMap::new();
+    let mut quest_overrides = BTreeMap::new();
     let mut pf_damage_nodes = 0u32;
     let mut pf_defences_nodes = 0u32;
     let mut pf_cost_eff_nodes = 0u32;
     for (id, node) in file.talent_tree.skill_overrides {
+        if CHOICE_QUEST_PASSIVES.contains(&id) {
+            if node.is_object() {
+                quest_overrides.insert(id, node);
+            }
+            continue;
+        }
         let mut is_attr = false;
         for (field, choice) in [
             ("grantedStrength", "str"),
@@ -1904,10 +2043,20 @@ pub fn decode_wegame_share<E>(
                 quest_wegame_lines.extend(boon_lines.iter().map(|s| (*s).to_owned()));
             }
         }
-        if CHOICE_QUEST_PASSIVES
-            .iter()
-            .any(|id| quest_passives.contains(id))
-        {
+        let mut unresolved_choice_quests = false;
+        for &id in CHOICE_QUEST_PASSIVES {
+            if !quest_passives.contains(&id) {
+                continue;
+            }
+            if let Some(override_node) = quest_overrides.get(&id)
+                && let Some((key, value)) = resolve_wegame_choice_quest(id, override_node, &ctx)
+            {
+                config_inputs.insert(key.to_string(), Value::String(value.to_string()));
+            } else {
+                unresolved_choice_quests = true;
+            }
+        }
+        if unresolved_choice_quests {
             warnings.insert(DecodedImportWarning::plain(
                 ImportWarningKind::ChoiceQuestsOmitted,
                 "WeGame does not report which multi-choice campaign quest rewards were chosen. Select them on the Config page.",
@@ -2206,5 +2355,71 @@ mod tests {
         let picked = passive_node_by_id(&nodes, "jewel_socket_shared").expect("node");
         assert_eq!(picked.skill, 110);
         assert!(passive_node_by_id(&nodes, "missing").is_none());
+    }
+
+    #[test]
+    fn resolve_wegame_choice_quest_decodes_all_seven_choice_nodes() {
+        let ctx = ItemContext::new(&|| None, &|_| None);
+        let cases = [
+            (
+                7855u32,
+                json!({"id": "QuestFlagRewardPassiveTattoo3_2Used_", "stats": ["[Resistances|火焰抗性] +5%"]}),
+                "questAct 4Halls Of The DeadNgamahu's Test",
+                "+5% to Fire Resistance",
+            ),
+            (
+                7855,
+                json!({"id": "other", "stats": ["+5 [Strength|力量]"]}),
+                "questAct 4Halls Of The DeadNgamahu's Test",
+                "+5 to Strength",
+            ),
+            (
+                61559,
+                json!({"id": "QuestFlagRewardPassiveTattoo2_2Used", "stats": ["[Resistances|冰霜抗性] +5%"]}),
+                "questAct 4Halls Of The DeadTasalio's Test",
+                "+5% to Cold Resistance",
+            ),
+            (
+                30762,
+                json!({"id": "QuestFlagRewardPassiveTattoo1_2Used", "stats": ["[Resistances|闪电抗性] +5%"]}),
+                "questAct 4Halls Of The DeadTawhoa's Test",
+                "+5% to Lightning Resistance",
+            ),
+            (
+                52660,
+                json!({"id": "QuestFlagRewardPassiveSnakeLadyPotionUsed1", "stats": ["25% increased Stun Threshold"]}),
+                "questAct 3Venom CryptsVenom Draught",
+                "25% increased Stun Threshold",
+            ),
+            (
+                61963,
+                json!({"id": "QuestFlagRewardPassiveAct4KaomTotemUsed", "stats": ["全局护甲、闪避和[EnergyShield|能量护盾]提高 30%"]}),
+                "questAct 4Eye of HinekoraTribal Medicine",
+                "30% increased Global Armour, Evasion and Energy Shield",
+            ),
+            (
+                22820,
+                json!({"id": "QuestFlagRewardPassiveMedallionHyenaActive", "stats": ["30% increased Charm Effect Duration", "+1 Charm Slot"]}),
+                "questAct 2Valley of the TitansMedallion",
+                "30% increased Charm Effect Duration\n\t+1 Charm Slot",
+            ),
+            (
+                64768,
+                json!({"id": "QuestFlagRewardPassiveJusticeScaleActive1_", "stats": ["30% increased Life Recovery from Flasks"]}),
+                "questAct 4Abandoned PrisonGoddess of Justice",
+                "30% increased Life Recovery from Flasks",
+            ),
+        ];
+        for (node_id, override_node, expected_key, expected_value) in cases {
+            assert_eq!(
+                resolve_wegame_choice_quest(node_id, &override_node, &ctx),
+                Some((expected_key, expected_value)),
+                "node {node_id}"
+            );
+        }
+        assert_eq!(
+            resolve_wegame_choice_quest(61963, &json!({"id": "unknown", "stats": []}), &ctx),
+            None
+        );
     }
 }
