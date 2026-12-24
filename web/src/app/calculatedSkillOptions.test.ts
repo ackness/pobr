@@ -37,3 +37,19 @@ it('keeps a calculated zero-DPS damage skill in the damage group and shows its a
   expect(row.group).toBe('Damage and summoning skills');
   expect([row.label, row.hint]).toEqual(['Fireball · Group 1', '0 Combined DPS']);
 });
+
+it('shows measured minion DPS for unselected Summon Squire groups and keeps Squire attacks in the summoning group', () => {
+  const squireGroups: SocketGroupInput[] = [
+    { enabled: true, main_active_skill: 2, gems: [{ skill_id: 'SquireCompanionPlayer', level: 20, quality: 0 }, { skill_id: 'ShatteringPalmPlayer', level: 21, quality: 20 }] },
+  ];
+  const squireCatalog = new Map<string, GemCatalogEntry>([
+    ['SquireCompanionPlayer', { skill_id: 'SquireCompanionPlayer', name: 'Summon Squire', is_support: false, active_effect_ids: ['SquireCompanionPlayer'], tags: ['CreatesMinion'] } as GemCatalogEntry],
+    ['ShatteringPalmPlayer', { skill_id: 'ShatteringPalmPlayer', name: 'Shattering Palm', is_support: false, active_effect_ids: ['ShatteringPalmPlayer', 'ShatteringPalmExplosionPlayer'], tags: ['Attack', 'Melee'] } as GemCatalogEntry],
+  ]);
+  const squireMetrics = [
+    { group_index: 0, active_skill_index: 2, skill_id: 'ShatteringPalmPlayer', status: 'calculated', metrics: { combined_dps: 0, average_hit: 0, minion_dps: 4321 } },
+  ] as SkillMetricsEntry[];
+  const row = calculatedSkillOptions(squireGroups, squireCatalog, squireMetrics, null, 'en-US')[0];
+  expect(row.group).toBe('Damage and summoning skills');
+  expect(row.hint).toBe('4,321 Minion hit DPS');
+});
