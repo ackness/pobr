@@ -25798,6 +25798,41 @@
       "examples": [
         "You have Onslaught while at maximum Satiated"
       ]
+    },
+    {
+      "id": "parried_additional_duration",
+      "pattern": "^parried lasts for an additional \\+(\\d+(?:\\.\\d+)?) seconds?$",
+      "mods": [
+        {
+          "name": "ParryDebuffDuration",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT Mods.SwordImplicitBaseParryDuration1 (Sanctuary Sword) / Stats.additional_parry_duration_seconds",
+      "source_note": "Adds flat seconds to ParryDebuffDuration, matching mod_parser_rules's ParryDebuffDuration INC bucket.",
+      "examples": [
+        "Parried lasts for an additional +2 second",
+        "Parried lasts for an additional +2 seconds"
+      ]
+    },
+    {
+      "id": "greentusk_parry_mechanics",
+      "pattern": "^(?:engage applies parried on hit while in off-hand|hits do not remove the parried debuff while in your main hand|all hits count as consuming the parried debuff while in your main hand)$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT Mods.GreentuskUnique (Greentusk) / Stats.local_unique_greentusk",
+      "source_note": "Parried application on Engage hit, Parried preservation on hit, and Parried-consumption hit overrides are combat-sequence interactions with no modelled Parried-consumption consumer in calc.",
+      "examples": [
+        "Engage applies Parried on Hit while in Off-hand",
+        "Hits do not remove the Parried Debuff while in your Main Hand",
+        "All Hits count as Consuming the Parried Debuff while in your Main Hand"
+      ]
     }
   ]
 }

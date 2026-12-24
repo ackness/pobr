@@ -83,6 +83,7 @@ pub(in crate::skill_env) fn minion_curse_specs(
                 socket_index: 1,
                 is_mark: effect.skill_types.iter().any(|kind| kind == "Mark"),
                 ignore_curse_limit: false,
+                always_active_banner: false,
                 local_effect_inc,
                 local_effect_more,
                 skill_types: effect.skill_type_bits(data.skill_type_table()),

@@ -24,6 +24,7 @@ use pobr_rules::ItemModSection;
 use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use pobr_rules::rules::skill_stats::{CHAOS_DAMAGE_PER_DECAY_CONSUMED, HERALD_DECAY_CONSUMED};
 use pobr_rules::session::CalculationSession;
+use pobr_rules::skill_env::EffectLookup;
 
 pub(crate) const MULT_HERALD: &str = "Herald";
 pub(crate) const MULT_CORRUPTED_ITEM: &str = "CorruptedItem";
@@ -761,9 +762,29 @@ pub(super) fn inject_main_skill_mods(
             session.set_main_skill_level(gem_level, bonus_levels);
         }
         if ctx.main.used_by_squire {
-            if let Some(note) =
+            let note =
                 pobr_rules::skill_env::squire_incompatible_weapon_note(build, data, skill_id)
-            {
+                    .or_else(|| {
+                        group
+                            .gem_skills
+                            .iter()
+                            .find(|g| {
+                                g.enabled
+                                    && g.skill_id != *skill_id
+                                    && data
+                                        .additional_effects(&g.skill_id)
+                                        .iter()
+                                        .any(|id| id == *skill_id)
+                            })
+                            .and_then(|host| {
+                                pobr_rules::skill_env::squire_incompatible_weapon_note(
+                                    build,
+                                    data,
+                                    &host.skill_id,
+                                )
+                            })
+                    });
+            if let Some(note) = note {
                 context.support_limits.push(note);
             }
             return;
@@ -2213,6 +2234,7 @@ mod tests {
             socket_index: 0,
             is_mark: false,
             ignore_curse_limit: false,
+            always_active_banner: false,
             local_effect_inc: 0.0,
             local_effect_more: 1.0,
             skill_types: pobr_data::skill::SkillTypes::NONE,

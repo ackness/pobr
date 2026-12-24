@@ -301,13 +301,27 @@ fn scale_buff_mod(
 /// (name/type/flags/keyword_flags/tags) and both are numeric, takes the
 /// larger. ExtraAura carries the buff's ally modifiers, which use the same
 /// comparison after effect scaling; other LIST payloads remain append-only.
+fn tags_match(a: &[ModTag], b: &[ModTag], ignore_banner_planted: bool) -> bool {
+    if !ignore_banner_planted {
+        return a == b;
+    }
+    let is_planted = |t: &ModTag| matches!(t, ModTag::Condition { var, negated: false, .. } if var == "BannerPlanted");
+    a.iter()
+        .filter(|t| !is_planted(t))
+        .eq(b.iter().filter(|t| !is_planted(t)))
+}
+
 fn merge_buff(dest: &mut Vec<Modifier>, src: Vec<Modifier>) {
+    merge_buff_with(dest, src, false);
+}
+
+fn merge_buff_with(dest: &mut Vec<Modifier>, src: Vec<Modifier>, ignore_banner_planted: bool) {
     let same_params = |a: &Modifier, b: &Modifier| {
         a.name == b.name
             && a.mod_type == b.mod_type
             && a.flags == b.flags
             && a.keyword_flags == b.keyword_flags
-            && a.tags == b.tags
+            && tags_match(&a.tags, &b.tags, ignore_banner_planted)
     };
     for mut incoming in src {
         let extra_aura = incoming.mod_type == ModType::List
@@ -393,7 +407,9 @@ fn record_banner_resistance(
     cfg: &crate::CalcConfig,
     effect: f64,
 ) {
-    if cfg.condition("BannerPlanted") && cfg.skill_types_contain(SkillTypes::BANNER) {
+    if (cfg.condition("BannerPlanted") || spec.always_active_banner)
+        && cfg.skill_types_contain(SkillTypes::BANNER)
+    {
         let strongest = banners.entry(spec.name.clone()).or_default();
         *strongest = strongest.max(effect);
     }
@@ -405,6 +421,20 @@ fn banner_resistance_mods(
     rules: &HighPrecisionRules,
     banners: BTreeMap<String, f64>,
 ) -> Vec<Modifier> {
+    if banners.is_empty() {
+        return Vec::new();
+    }
+    // Every recorded banner is active (either `BannerPlanted` is enabled or
+    // the banner is permanently active via Enduring Legacy), so passive
+    // additions gated on `Condition:BannerPlanted` (e.g. Inspiring Leader)
+    // apply to each recorded banner.
+    let active_cfg;
+    let eval_cfg = if cfg.condition("BannerPlanted") {
+        cfg
+    } else {
+        active_cfg = cfg.clone().with_condition("BannerPlanted", true);
+        &active_cfg
+    };
     let mut mods = Vec::new();
     for (name, effect) in banners {
         let source = format!("aura.{name}");
@@ -413,10 +443,10 @@ fn banner_resistance_mods(
             ("BannerLifeRegenPercent", "LifeRegenPercent"),
         ] {
             for grant in player.named(input_name) {
-                if grant.mod_type != ModType::Base || !grant.matches(cfg) {
+                if grant.mod_type != ModType::Base || !grant.matches(eval_cfg) {
                     continue;
                 }
-                let Some(value) = grant.effective_number(cfg) else {
+                let Some(value) = grant.effective_number(eval_cfg) else {
                     continue;
                 };
                 let mut granted = grant.clone();
@@ -572,6 +602,9 @@ pub(crate) fn auras_on_minion(
                 &spec.skill_types,
                 &env.cfg.skill_type_table,
             ));
+        if aura_cfg.skill_types_contain(SkillTypes::BANNER) && !in_presence {
+            continue;
+        }
         let inc = player.sum_by_name(ModType::Inc, &aura_cfg, &effect)
             + spec.local_effect_inc
             + minion_inc;
@@ -588,7 +621,11 @@ pub(crate) fn auras_on_minion(
             .iter()
             .map(|m| scale_buff_mod(&env.high_precision, m, mult, &source_id))
             .collect();
-        merge_buff(buffs.entry(spec.name.clone()).or_default(), scaled);
+        merge_buff_with(
+            buffs.entry(spec.name.clone()).or_default(),
+            scaled,
+            env.cfg.condition("BannerPlanted"),
+        );
         if in_presence {
             record_banner_resistance(&mut banners, spec, &aura_cfg, mult);
         }
@@ -956,7 +993,11 @@ pub fn buff_pass(env: &mut Env) {
                     .iter()
                     .map(|m| scale_buff_mod(&rules, m, mult, &source_id))
                     .collect();
-                merge_buff(player_buffs.entry(spec.name.clone()).or_default(), scaled);
+                merge_buff_with(
+                    player_buffs.entry(spec.name.clone()).or_default(),
+                    scaled,
+                    env.cfg.condition("BannerPlanted"),
+                );
                 if owner.is_none() && party.is_none() {
                     record_banner_resistance(&mut banners, spec, &aura_cfg, mult);
                 }
@@ -1535,6 +1576,7 @@ pub(super) fn party_exports(env: &Env) -> (Vec<super::session::BuffSpec>, BTreeS
                 socket_index: 0,
                 is_mark: false,
                 ignore_curse_limit: false,
+                always_active_banner: false,
                 local_effect_inc: 0.0,
                 local_effect_more: 1.0,
                 skill_types: SkillTypes::NONE,
@@ -1627,6 +1669,7 @@ mod tests {
             socket_index,
             is_mark,
             ignore_curse_limit,
+            always_active_banner: false,
             local_effect_inc: 0.0,
             local_effect_more: 1.0,
             skill_types: pobr_data::skill::SkillTypes::NONE,
@@ -1687,6 +1730,7 @@ mod tests {
             socket_index: 1,
             is_mark: false,
             ignore_curse_limit: false,
+            always_active_banner: false,
             local_effect_inc: 0.0,
             local_effect_more: 1.0,
             skill_types: pobr_data::skill::SkillTypes::NONE,
@@ -2104,6 +2148,7 @@ mod tests {
             socket_index: 1,
             is_mark: false,
             ignore_curse_limit: false,
+            always_active_banner: false,
             local_effect_inc: 0.0,
             local_effect_more: 1.0,
             skill_types: pobr_data::skill::SkillTypes::NONE,
@@ -2138,6 +2183,7 @@ mod tests {
             socket_index: 1,
             is_mark: false,
             ignore_curse_limit: false,
+            always_active_banner: false,
             local_effect_inc: 0.0,
             local_effect_more: 1.0,
             skill_types: pobr_data::skill::SkillTypes::NONE,
@@ -2448,6 +2494,7 @@ mod tests {
             socket_index: 1,
             is_mark: false,
             ignore_curse_limit: false,
+            always_active_banner: false,
             local_effect_inc: 0.0,
             local_effect_more: 1.0,
             skill_types,
@@ -2559,6 +2606,7 @@ mod tests {
             socket_index: 1,
             is_mark: false,
             ignore_curse_limit: false,
+            always_active_banner: false,
             local_effect_inc: 0.0,
             local_effect_more: 1.0,
             skill_types: SkillTypes::NONE,
@@ -2732,6 +2780,7 @@ mod tests {
                     socket_index: 0,
                     is_mark: false,
                     ignore_curse_limit: false,
+                    always_active_banner: false,
                     local_effect_inc: 0.0,
                     local_effect_more: 1.0,
                     skill_types: SkillTypes::BUFF,

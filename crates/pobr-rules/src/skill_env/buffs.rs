@@ -215,11 +215,24 @@ pub fn spirit_reservation_modifiers(
     let ancestral_bond = db.flag(&crate::CalcConfig::new(), "AncestralBond");
     groups.for_each_enabled_group(&mut |group| {
         group_ordinal += 1;
+        let has_enduring_legacy = group.gems.iter().any(|g| {
+            g.skill_id == "EnduringLegacyReservationPlayer"
+                || data
+                    .additional_effects(&g.skill_id)
+                    .iter()
+                    .any(|id| id == "SupportEnduringLegacyReservationPlayer")
+        });
         for (gem_index, gem) in group.gems.iter().enumerate() {
             let Some(effect) = data.effect(&gem.skill_id) else {
                 continue;
             };
             let has = |t: &str| effect.skill_types.iter().any(|x| x == t);
+            // Banners socketed into Enduring Legacy reserve Spirit through
+            // Enduring Legacy's per-banner cost (60 each) rather than their
+            // standalone 30 Spirit reservation.
+            if has_enduring_legacy && has("Banner") {
+                continue;
+            }
             let totem_under_bond = ancestral_bond && has("SummonsTotem");
             let picks_a_monster = matches!(
                 effect.active_skill.as_deref(),
@@ -380,6 +393,24 @@ pub fn spirit_reservation_modifiers(
                     })
                     .count();
                 flat += per_curse * curse_count as f64;
+            }
+            let per_banner: f64 = es
+                .all()
+                .filter(|s| s.stat == "enduring_legacy_base_spirit_reservation_per_socketed_banner")
+                .map(|s| s.value)
+                .sum();
+            if per_banner > 0.0 {
+                let banner_count = group
+                    .gems
+                    .iter()
+                    .filter(|g| {
+                        g.skill_id != gem.skill_id
+                            && data.effect(&g.skill_id).is_some_and(|e| {
+                                !e.is_support && e.skill_types.iter().any(|t| t == "Banner")
+                            })
+                    })
+                    .count();
+                flat += per_banner * banner_count as f64;
             }
             // Reservation efficiency (vendor :240-243/:251's `/(1 + efficiency/100)`,
             // clamped ≥ −100):

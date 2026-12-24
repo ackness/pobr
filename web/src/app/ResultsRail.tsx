@@ -24,6 +24,7 @@ import type { Route } from './routes';
 import { readPreference, uiStorageKey, writePreference } from '../lib/sessionStorage';
 import { calculationVersion } from './calculationVersion';
 import { colon } from './text';
+import { activeSkillEffects } from '../lib/skillSelection';
 import { calculatedSkillOptions } from './calculatedSkillOptions';
 import { useSkillMetrics } from './pages/skills/useSkillMetrics';
 import { headlineRows, hideDuplicateRow, resistanceDetailSuffix } from './railStats';
@@ -96,10 +97,15 @@ function Headline({ route, session, view, lang, onStatClick, changes, onNavigate
   const open = (id: string) => calc && detailKind(calc, id) !== 'none' ? () => onStatClick(id) : undefined;
   const toOverview = () => { onNavigate('overview'); requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('ov-findings')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))); };
   const numberOf = (value: number) => (shown: number | null) => formatStatValue(shown ?? value, 'float2');
+  const selectedGroup = selected !== undefined ? groups[selected] : undefined;
+  const selectedEffects = selectedGroup ? activeSkillEffects(selectedGroup, catalog) : [];
   return <div className="rail-headline">
     {groups.length > 0 && <div className="rail-skill-picker"><span>{tt('sidebar.mainSkill')}</span><AppSelect ariaLabel={tt('sidebar.mainSkill')} value={selected === undefined ? '' : String(selected)} placeholder={tt('sidebar.unselected')}
       disabled={session.busy} onChange={value => session.updateParams({ main_socket_group: Number(value) })}
-      options={calculatedSkillOptions(groups, catalog, skillMetrics && skillMetrics.revision === session.socketGroupRevision ? skillMetrics.skills : [], calc, lang)} /></div>}
+      options={calculatedSkillOptions(groups, catalog, skillMetrics && skillMetrics.revision === session.socketGroupRevision ? skillMetrics.skills : [], calc, lang)} />
+      {selectedGroup && selectedEffects.length > 1 && <AppSelect ariaLabel={tt('skills.effect')} value={String(Math.min(Math.max(selectedGroup.main_active_skill ?? 1, 1), selectedEffects.length))} disabled={session.busy}
+        options={selectedEffects.map((effect, index) => ({ value: String(index + 1), label: `${index + 1} · ${name(effect.skillId)}` }))}
+        onChange={value => session.setSocketGroups(groups.map((group, index) => index === selected ? { ...group, main_active_skill: Number(value) } : group))} />}</div>}
     <div className="rail-scenario"><span>{tt('compare.enemy')}</span>
       <AppSelect ariaLabel={tt('compare.enemy')} value={enemy === 'custom' ? '' : enemy} placeholder={tt('common.custom')} disabled={session.busy}
         onChange={tier => session.updateParams({ enemy_tier: tier as EnemyTier })} options={TIERS.map(tier => ({ value: tier, label: enemyTierLabel(lang, tier) }))} /></div>

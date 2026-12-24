@@ -91,7 +91,10 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         ));
     }
 
-    super::minion::bridge_count_multipliers(&env.player.mod_db, &mut env.cfg);
+    if !env.minion_counts_bridged {
+        super::minion::bridge_count_multipliers(&env.player.mod_db, &mut env.cfg);
+        env.minion_counts_bridged = true;
+    }
 
     super::env_finalize::env_finalize(env); // M3 env-finalize stage (T0 is entirely no-op; blueprint §1 D1)
     super::skill_mechanics::curse_duration_state(&env.player.mod_db, &env.enemy.mod_db, &env.cfg)

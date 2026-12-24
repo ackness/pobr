@@ -183,3 +183,18 @@ it('shows max cap on uncapped resistances and uncapped total in parentheses on c
   expect(html).toContain('75% (78%)');
   expect(html).toContain('52% / 75%');
 });
+
+it('shows an active-effect selector in the sidebar when the calculated group has multiple active effects', () => {
+  const html = render('overview', {
+    groups: [{
+      enabled: true,
+      main_active_skill: 2,
+      gems: [
+        { skill_id: 'SquireCompanionPlayer', level: 20, quality: 0 },
+        { skill_id: 'ShatteringPalmPlayer', level: 21, quality: 20 },
+      ],
+    }],
+  });
+  expect(html).toContain('aria-label="Active effect"');
+  expect(html).toContain('2 · Shattering Palm');
+});

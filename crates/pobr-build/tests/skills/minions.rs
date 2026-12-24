@@ -2775,3 +2775,190 @@ Implicits: 0
     );
     assert_eq!(invalid_oh.output().minions[0].dps, 0.0);
 }
+
+#[test]
+fn squire_delegates_additional_effects_and_inherits_weapon_restrictions() {
+    use pobr_build::{calculate_with_data_session, parse_build};
+    let data = crate::test_data();
+    let make_xml = |squire_slots: &str, active_part: u32| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Squire Staff
+Gothic Quarterstaff
+Quality: 20
+Physical Damage: 120-200
+Critical Hit Chance: 10.00%
+Attacks per Second: 1.40
+Implicits: 0
+100% increased Physical Damage</Item>
+  <ItemSet id="1">{squire_slots}</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="{active_part}">
+    <Gem skillId="SquireCompanionPlayer" level="20" enabled="true"/>
+    <Gem skillId="ShatteringPalmPlayer" level="20" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#
+        )
+    };
+    let calc = |xml: &str| {
+        let build = parse_build(xml).expect("parse Squire Shattering Palm build");
+        calculate_with_data_session(&build, data, &DataOrchestratorOptions::default())
+            .expect("calculate Squire Shattering Palm")
+    };
+
+    // Part 3 (`ShatteringPalmExplosionPlayer`) is an additional effect of
+    // `ShatteringPalmPlayer` without its own Melee tag or direct weapon
+    // restrictions; inside a Squire group it must still delegate to Squire and
+    // inherit the host gem's Warstaff restriction.
+    let unarmed_explosion = calc(&make_xml("", 3));
+    assert_eq!(
+        unarmed_explosion.output().combined_dps,
+        0.0,
+        "Shattering Palm's explosion must not compute player DPS when delegated to Squire"
+    );
+    assert_eq!(unarmed_explosion.output().minions.len(), 1);
+    assert_eq!(
+        unarmed_explosion.output().minions[0].skill_id,
+        "ShatteringPalmExplosionPlayer"
+    );
+    assert_eq!(unarmed_explosion.output().minions[0].dps, 0.0);
+    assert!(
+        unarmed_explosion
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|s| s.contains("Squire:ShatteringPalmExplosionPlayer") && s.contains("Warstaff")),
+        "unarmed Squire explosion must inherit host Warstaff restriction warning: {:?}",
+        unarmed_explosion.unsupported_modifier_texts()
+    );
+
+    let armed_explosion = calc(&make_xml(r#"<Slot name="Squire Weapon 1" itemId="1"/>"#, 3));
+    assert_eq!(armed_explosion.output().combined_dps, 0.0);
+    assert_eq!(
+        armed_explosion.output().minions[0].skill_id,
+        "ShatteringPalmExplosionPlayer"
+    );
+    assert!(
+        armed_explosion.output().minions[0].dps > 0.0,
+        "armed Squire explosion must compute positive minion DPS"
+    );
+    assert!(
+        !armed_explosion
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|s| s.contains("Squire:")),
+        "armed Squire explosion must not emit weapon warning: {:?}",
+        armed_explosion.unsupported_modifier_texts()
+    );
+}
+
+#[test]
+fn squire_presence_bridges_nearby_ally_unless_overridden() {
+    use pobr_build::{calculate_with_data_session, parse_build};
+    let data = crate::test_data();
+    let xml = |extra_skills: &str, extra_config: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Imperial Sword
+Implicits: 0</Item>
+  <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true"><Gem skillId="EarthrendPlayer" level="20" enabled="true"/></Skill>
+  <Skill enabled="true"><Gem skillId="SquireCompanionPlayer" level="20" enabled="true"/></Skill>
+  {extra_skills}
+</SkillSet></Skills>
+<Config>{extra_config}</Config>
+</PathOfBuilding2>"#
+        )
+    };
+    let opts = DataOrchestratorOptions {
+        extra_modifier_texts: vec![
+            "20% increased Attack Damage while you have an Ally in your Presence".into(),
+        ],
+        ..Default::default()
+    };
+
+    let auto_bridged =
+        calculate_with_data_session(&parse_build(&xml("", "")).unwrap(), data, &opts)
+            .expect("calc with Squire");
+    let explicit_zero = calculate_with_data_session(
+        &parse_build(&xml(
+            "",
+            r#"<Input name="multiplierNearbyAlly" number="0"/>"#,
+        ))
+        .unwrap(),
+        data,
+        &opts,
+    )
+    .expect("calc with explicit multiplierNearbyAlly=0");
+    assert!(
+        auto_bridged.output().average_damage > explicit_zero.output().average_damage,
+        "Squire in Presence should bridge NearbyAlly automatically ({} > {})",
+        auto_bridged.output().average_damage,
+        explicit_zero.output().average_damage
+    );
+
+    // Turning off Companion in Presence excludes the Squire from NearbyAlly
+    // when no other present minions exist.
+    let companion_absent = calculate_with_data_session(
+        &parse_build(&xml(
+            "",
+            r#"<Input name="companionInPresence" boolean="false"/>"#,
+        ))
+        .unwrap(),
+        data,
+        &opts,
+    )
+    .expect("calc with CompanionInPresence=false");
+    assert_eq!(
+        companion_absent.output().average_damage,
+        explicit_zero.output().average_damage,
+        "out-of-Presence Squire must not bridge NearbyAlly"
+    );
+
+    // Another present non-companion minion still satisfies NearbyAlly even
+    // when Companion in Presence is unchecked.
+    let zombie_present = calculate_with_data_session(
+        &parse_build(&xml(
+            r#"<Skill enabled="true"><Gem skillId="RaiseZombiePlayer" level="20" enabled="true"/></Skill>"#,
+            r#"<Input name="companionInPresence" boolean="false"/>"#,
+        ))
+        .unwrap(),
+        data,
+        &opts,
+    )
+    .expect("calc with CompanionInPresence=false + Zombie");
+    assert_eq!(
+        zombie_present.output().average_damage,
+        auto_bridged.output().average_damage,
+        "present non-companion minion must still bridge NearbyAlly when CompanionInPresence=false"
+    );
+
+    // An explicit Minions-in-Presence count (e.g. 1 nearby Zombie while the
+    // Squire is unchecked from Presence) must be used as entered without
+    // subtracting the absent Squire's summon limit again.
+    let explicit_one_zombie = calculate_with_data_session(
+        &parse_build(&xml(
+            r#"<Skill enabled="true"><Gem skillId="RaiseZombiePlayer" level="20" enabled="true"/></Skill>"#,
+            r#"<Input name="companionInPresence" boolean="false"/>
+<Input name="multiplierMinionsInPresence" number="1"/>"#,
+        ))
+        .unwrap(),
+        data,
+        &opts,
+    )
+    .expect("calc with CompanionInPresence=false + explicit multiplierMinionsInPresence=1");
+    assert_eq!(
+        explicit_one_zombie.output().average_damage,
+        auto_bridged.output().average_damage,
+        "explicit Minions-in-Presence count must not double-subtract an absent companion"
+    );
+}

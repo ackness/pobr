@@ -55,6 +55,8 @@ pub struct BuffSpec {
     pub socket_index: u32,
     pub is_mark: bool,
     pub ignore_curse_limit: bool,
+    /// Banner aura applied continuously without planting a banner (Enduring Legacy).
+    pub always_active_banner: bool,
     /// (Backlog #7-1) The skill's local effect factor's INC increment --
     /// PoBR's counterpart to vendor's curse branch, CalcPerform.lua:2423's
     /// `skillModList:Sum("INC", skillCfg, "CurseEffect")` (the curse gem's

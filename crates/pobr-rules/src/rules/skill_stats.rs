@@ -2321,6 +2321,13 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
             Modifier::number("AttackSpeed", ModType::Inc, value)
                 .with_tag(ModTag::condition("BannerPlanted", false)),
         ]),
+        // Dread Banner's planted aura grants +N% to all Maximum Elemental
+        // Resistances to you and nearby allies (gated on BannerPlanted unless
+        // continuously applied by Enduring Legacy).
+        "base_skill_buff_additional_maximum_all_elemental_resistances_%_to_apply" => Some(vec![
+            Modifier::number("MaximumAllElementalResistances", ModType::Base, value)
+                .with_tag(ModTag::condition("BannerPlanted", false)),
+        ]),
         // An enabled Cry is a source; only an explicitly active Cry grants
         // its buff. The shared boost state handles Strike/Slam eligibility.
         "ancestral_cry_empowered_attacks_strike_X_additional_enemies" => Some(vec![

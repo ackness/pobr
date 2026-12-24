@@ -226,6 +226,7 @@ fn post_stage6_forwards_enemy_modifiers_from_keystones_and_misc_buffs() {
         socket_index: 1,
         is_mark: false,
         ignore_curse_limit: false,
+        always_active_banner: false,
         local_effect_inc: 0.0,
         local_effect_more: 1.0,
         skill_types: pobr_data::skill::SkillTypes::NONE,

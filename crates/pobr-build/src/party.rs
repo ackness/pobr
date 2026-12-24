@@ -288,6 +288,7 @@ pub fn member_effects(
                     socket_index: 0,
                     is_mark: false,
                     ignore_curse_limit: false,
+                    always_active_banner: false,
                     local_effect_inc: 0.0,
                     local_effect_more: 1.0,
                     skill_types: SkillTypes::NONE,

@@ -816,9 +816,10 @@ pub(crate) fn bridge_count_multipliers(db: &ModDb, cfg: &mut CalcConfig) {
             })
     };
     let summoned = resolve("SummonedMinion", "Multiplier:SummonedMinion");
-    let presence = db
+    let explicit_presence = db
         .override_(&scope, "Multiplier:MinionPresenceCount")
-        .or_else(|| scope.multiplier_if_set("MinionPresenceCount"))
+        .or_else(|| scope.multiplier_if_set("MinionPresenceCount"));
+    let presence = explicit_presence
         .or(summoned)
         .or_else(|| resolve("MinionPresenceCount", "Multiplier:MinionPresenceCount"));
     for (var, count) in [
@@ -829,6 +830,36 @@ pub(crate) fn bridge_count_multipliers(db: &ModDb, cfg: &mut CalcConfig) {
             cfg.multipliers.insert(var.into(), count);
             cfg.stats.insert(var.into(), count);
         }
+    }
+    // Summoned minions/companions in Presence are Allies in Presence. When
+    // NearbyAlly was not explicitly configured or overridden, bridge the
+    // active minion presence count: use an explicit Minions-in-Presence
+    // setting as entered, and deduct absent companions only when deriving the
+    // count from the inferred summon population.
+    let nearby_minion_count = if let Some(explicit) = explicit_presence {
+        Some(explicit)
+    } else {
+        presence.map(|count| {
+            if cfg.conditions.get("CompanionInPresence") == Some(&false) {
+                let companion_count = db.sum_by_name(
+                    ModType::Base,
+                    &scope,
+                    &["Multiplier:CompanionPresenceCount"],
+                );
+                (count - companion_count).max(0.0)
+            } else {
+                count
+            }
+        })
+    };
+    if let Some(count) = nearby_minion_count
+        && count > 0.0
+        && db.override_(&scope, "Multiplier:NearbyAlly").is_none()
+        && scope.multiplier_if_set("NearbyAlly").is_none()
+        && db.sum_by_name(ModType::Base, &scope, &["Multiplier:NearbyAlly"]) == 0.0
+    {
+        cfg.multipliers.insert("NearbyAlly".into(), count);
+        cfg.stats.insert("NearbyAlly".into(), count);
     }
     // A positive Presence count does not locate individual actors. Keep the
     // existing in-Presence convention for prepared companions; explicit zero

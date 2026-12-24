@@ -1441,7 +1441,9 @@ fn group_judgement_with_hit(
 }
 
 /// Whether `skill_id` in `group` is socketed into and used by Summon Squire
-/// (`SquireCompanionSupport` is present and compatible with it).
+/// (`SquireCompanionSupport` is present and compatible with it, or `skill_id`
+/// is an additional granted effect of a Squire-delegated gem such as
+/// Shattering Palm's Freezing Explosion).
 pub fn is_used_by_squire(
     group: &crate::skill_env::EnabledGroup<'_>,
     data: &(impl EffectLookup + ?Sized),
@@ -1460,15 +1462,30 @@ pub fn is_used_by_squire(
     if !has_squire_support {
         return false;
     }
-    let scoped = crate::skill_env::EnabledGroup {
-        from_gem: true,
-        equipped_weapon_classes: None,
-        ..*group
+    let directly_supported = |id: &str| {
+        let scoped = crate::skill_env::EnabledGroup {
+            from_gem: true,
+            equipped_weapon_classes: None,
+            ..*group
+        };
+        super::buff_specs::group_judgement_with_weapons(&scoped, data, id, None)
+            .compatible
+            .iter()
+            .any(|sup| sup.effect_id == SQUIRE_SUPPORT_ID)
     };
-    super::buff_specs::group_judgement_with_weapons(&scoped, data, skill_id, None)
-        .compatible
-        .iter()
-        .any(|sup| sup.effect_id == SQUIRE_SUPPORT_ID)
+    if directly_supported(skill_id) {
+        return true;
+    }
+    group.gems.iter().any(|g| {
+        g.skill_id != SQUIRE_SUMMON_ID
+            && g.skill_id != skill_id
+            && data
+                .additional_effects(&g.skill_id)
+                .iter()
+                .any(|id| id == skill_id)
+            && data.effect(&g.skill_id).is_some_and(|e| !e.is_support)
+            && directly_supported(&g.skill_id)
+    })
 }
 
 fn pick_socketed_squire_gem<'a>(
@@ -1884,12 +1901,22 @@ fn build_squire_context(input: SquireContextInput<'_>) -> SquireContext {
     };
 
     // Match Squire's equipped weapons against the socketed attack's weapon restrictions.
+    // Additional effects (e.g. Shattering Palm's Freezing Explosion) inherit the
+    // host gem's weapon restrictions when they declare none of their own.
+    let weapon_restrictions: &[String] = if !effect.weapon_restrictions.is_empty() {
+        &effect.weapon_restrictions
+    } else if socketed_skill_id != gem.skill_id {
+        data.effect(&gem.skill_id)
+            .map(|host| host.weapon_restrictions.as_slice())
+            .unwrap_or(&[])
+    } else {
+        &[]
+    };
     let mut hand_weapons = Vec::new();
     let mut incompatible_weapon = false;
     if skill.uses_weapon() {
         let allows = |cls: &str| {
-            effect.weapon_restrictions.is_empty()
-                || effect.weapon_restrictions.iter().any(|r| r == cls)
+            weapon_restrictions.is_empty() || weapon_restrictions.iter().any(|r| r == cls)
         };
         if let Some((mh, mh_cls)) = &eq.main_hand
             && allows(mh_cls)
@@ -1905,9 +1932,7 @@ fn build_squire_context(input: SquireContextInput<'_>) -> SquireContext {
                 weapon_contribution_to_base(*oh, asm),
             ));
         }
-        if hand_weapons.is_empty()
-            && (eq.main_hand.is_some() || !effect.weapon_restrictions.is_empty())
-        {
+        if hand_weapons.is_empty() && (eq.main_hand.is_some() || !weapon_restrictions.is_empty()) {
             incompatible_weapon = true;
         }
     }

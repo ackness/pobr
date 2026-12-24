@@ -27,6 +27,14 @@ test('engine limitations retain the source without passing internal codes to the
   expect(unsupportedLine(raw, 'zh-CN').source).toBe('主手');
   expect(unsupportedLine(raw, 'zh-TW').text).toContain('陷阱武器');
   expect(unsupportedLine(raw.replace('UsingTrapTool', 'UsingStaff'), 'zh-CN').text).toContain('UsingStaff');
+  expect(unsupportedLine('Squire:ShatteringPalmPlayer: no compatible weapon equipped (requires [Warstaff])', 'zh-CN', id => id === 'ShatteringPalmPlayer' ? '冰裂掌' : id)).toEqual({
+    source: '召唤侍从',
+    text: '冰裂掌：侍从尚未装备兼容武器（需要节杖），请前往装备页为侍从配置。',
+  });
+  expect(unsupportedLine('Squire:SunderPlayer: equipped weapon [One Hand Sword] is incompatible with skill weapon restrictions [Two Hand Mace, One Hand Mace]', 'zh-CN', id => id === 'SunderPlayer' ? '裂地之击' : id)).toEqual({
+    source: '召唤侍从',
+    text: '裂地之击：侍从当前装备的武器（单手剑）与该技能不兼容（需要双手锤、单手锤）。',
+  });
 });
 
 test('known reason codes get labels and unknown ones stay raw', () => {

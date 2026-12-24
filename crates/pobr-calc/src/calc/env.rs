@@ -16,6 +16,10 @@ use super::{Actor, ActorBaseStats, MinionIdentity};
 pub struct Env {
     /// Derived modifiers are appended during perform, so an environment is single-use.
     pub(crate) performed: bool,
+    /// Guard so `bridge_count_multipliers` runs once and preserves the
+    /// distinction between an explicit `MinionPresenceCount` input and the
+    /// inferred summon snapshot written by `bridge_minion_presence`.
+    pub(crate) minion_counts_bridged: bool,
     pub player: Actor,
     pub utility_items: Vec<super::utility::UtilityItemSpec>,
     pub utility_details: BTreeMap<String, super::utility::UtilityTerms>,
@@ -120,6 +124,7 @@ impl Env {
     pub fn new(player: Actor) -> Self {
         Self {
             performed: false,
+            minion_counts_bridged: false,
             utility_items: Vec::new(),
             utility_details: BTreeMap::new(),
             player,
@@ -212,6 +217,19 @@ impl Env {
             &self.cfg.constants.monster_scaling,
         );
         super::write_summoned_minion_multipliers(&mut self.player.mod_db, limit, &def.id);
+        if origin.is_companion {
+            self.player.mod_db.add_mod(
+                crate::Modifier::number(
+                    "Multiplier:CompanionPresenceCount",
+                    ModType::Base,
+                    f64::from(limit),
+                )
+                .with_origin(ModifierSource::new(SourceId::new(
+                    SourceKind::GameConstant,
+                    format!("minion.limit.{}", def.id),
+                ))),
+            );
+        }
         let kind_count = def.limit.to_pob2_str();
         if !kind_count.is_empty() {
             self.player.mod_db.add_mod(

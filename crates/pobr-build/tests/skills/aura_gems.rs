@@ -546,3 +546,199 @@ Implicits: 0</Item>
         }
     }
 }
+
+#[test]
+fn enduring_legacy_applies_socketed_banners_dread_max_res_inspiring_leader_and_uhtred() {
+    use pobr_build::calculate_with_data_session;
+    let data = crate::test_data();
+    let make_xml = |extra_group: &str, planted: bool| {
+        let cfg = if planted {
+            r#"<Config><Input name="bannerPlanted" boolean="true"/></Config>"#
+        } else {
+            ""
+        };
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="96" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Imperial Sword
+Implicits: 0</Item>
+  <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true"><Gem skillId="EarthrendPlayer" level="18" enabled="true"/></Skill>
+  <Skill enabled="true">
+    <Gem skillId="EnduringLegacyReservationPlayer" level="18" enabled="true"/>
+    <Gem skillId="DreadBannerReservationPlayer" level="19" enabled="true"/>
+    <Gem skillId="DefianceBannerReservationPlayer" level="19" enabled="true"/>
+    <Gem skillId="WarBannerReservationPlayer" level="19" enabled="true"/>
+    <Gem skillId="SupportExpansePlayer" level="1" enabled="true"/>
+    <Gem skillId="SupportUhtredOmenPlayer" level="1" enabled="true"/>
+  </Skill>
+  {extra_group}
+</SkillSet></Skills>
+{cfg}
+</PathOfBuilding2>"#
+        )
+    };
+    let opts = DataOrchestratorOptions {
+        extra_modifier_texts: vec![
+            "Banners also grant +25% to all Elemental Resistances for affected targets".into(),
+            "Banner Skills have 15% increased Aura Magnitudes".into(),
+        ],
+        ..Default::default()
+    };
+
+    // Baseline without Enduring Legacy to measure exact deltas.
+    let baseline = calculate_with_data_session(
+        &parse_build(
+            r#"<PathOfBuilding2>
+<Build level="96" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Imperial Sword
+Implicits: 0</Item>
+  <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true"><Gem skillId="EarthrendPlayer" level="18" enabled="true"/></Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#,
+        )
+        .unwrap(),
+        data,
+        &opts,
+    )
+    .unwrap();
+
+    // Enduring Legacy lv 18 + Uhtred's Omen (+2 with 1 other support Expanse) = lv 20
+    // (-50% final aura effect = 0.50); combined with +15% Banner Aura Magnitude = 0.575.
+    // All three socketed banners apply continuously without `bannerPlanted` and reserve
+    // 60 Spirit each (180 total, replacing their standalone 30 Spirit reservations).
+    let legacy =
+        calculate_with_data_session(&parse_build(&make_xml("", false)).unwrap(), data, &opts)
+            .unwrap();
+    assert_eq!(legacy.output().spirit_reserved, 180.0);
+    // Dread Banner (+4% max all ele res) -> trunc(4 * 0.575) = +2%
+    assert_eq!(
+        legacy.output().max_fire_resistance - baseline.output().max_fire_resistance,
+        2.0
+    );
+    assert_eq!(
+        legacy.output().max_cold_resistance - baseline.output().max_cold_resistance,
+        2.0
+    );
+    assert_eq!(
+        legacy.output().max_lightning_resistance - baseline.output().max_lightning_resistance,
+        2.0
+    );
+    // Inspiring Leader (+25% all ele res per banner) -> trunc(25 * 0.575) = 14 x 3 = +42%
+    let fire_total =
+        |s: &pobr_rules::session::CompletedCalculationSession| s.output().fire_resistance_total;
+    assert_eq!(fire_total(&legacy) - fire_total(&baseline), 42.0);
+    // Defiance Banner (30% inc movement speed) -> trunc(30 * 0.575) = +17%
+    assert!(
+        (legacy.output().effective_movement_speed_mod
+            - baseline.output().effective_movement_speed_mod
+            - 0.17)
+            .abs()
+            < 1e-6
+    );
+    // War Banner (25% inc attack speed) -> trunc(25 * 0.575) = +14%
+    assert_eq!(legacy.stat_totals("AttackSpeed").1, 14.0);
+
+    // Adding a standalone War Banner reserves +30 Spirit (210 total), stays inactive
+    // while unplanted, and merges strongest-wins (28% = trunc(25 * 1.15), not 28+14)
+    // when planted.
+    let standalone_war = r#"<Skill enabled="true"><Gem skillId="WarBannerReservationPlayer" level="19" enabled="true"/></Skill>"#;
+    let with_unplanted = calculate_with_data_session(
+        &parse_build(&make_xml(standalone_war, false)).unwrap(),
+        data,
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(with_unplanted.output().spirit_reserved, 210.0);
+    assert_eq!(with_unplanted.stat_totals("AttackSpeed").1, 14.0);
+    assert_eq!(fire_total(&with_unplanted) - fire_total(&baseline), 42.0);
+
+    let with_planted = calculate_with_data_session(
+        &parse_build(&make_xml(standalone_war, true)).unwrap(),
+        data,
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(with_planted.stat_totals("AttackSpeed").1, 28.0);
+    // Inspiring Leader strongest-wins per banner: War(28) + Dread(14) + Defiance(14) = 56.
+    assert_eq!(fire_total(&with_planted) - fire_total(&baseline), 56.0);
+
+    // Binding Enduring Legacy to weapon set 1 and switching to weapon set 2
+    // must drop both Spirit reservation and all Enduring Legacy banner buffs.
+    let bound_xml = make_xml("", false).replace(
+        "<Skill enabled=\"true\">\n    <Gem skillId=\"EnduringLegacyReservationPlayer\"",
+        "<Skill enabled=\"true\" set1=\"true\" set2=\"false\">\n    <Gem skillId=\"EnduringLegacyReservationPlayer\"",
+    );
+    let swapped = parse_build(&bound_xml)
+        .unwrap()
+        .with_weapon_set(pobr_build::WeaponSet::Second);
+    let inactive = calculate_with_data_session(&swapped, data, &opts).unwrap();
+    assert_eq!(inactive.output().spirit_reserved, 0.0);
+    assert_eq!(
+        inactive.output().max_fire_resistance,
+        baseline.output().max_fire_resistance
+    );
+    assert_eq!(fire_total(&inactive), fire_total(&baseline));
+    assert_eq!(inactive.stat_totals("AttackSpeed").1, 0.0);
+}
+
+#[test]
+fn dread_banner_requires_companion_presence_for_planted_and_enduring_legacy() {
+    use pobr_build::calculate_with_data_session;
+    let data = crate::test_data();
+    for (legacy, planted) in [(false, true), (true, false)] {
+        let banner_group = if legacy {
+            r#"<Skill enabled="true">
+    <Gem skillId="EnduringLegacyReservationPlayer" level="20" enabled="true"/>
+    <Gem skillId="DreadBannerReservationPlayer" level="20" enabled="true"/>
+  </Skill>"#
+        } else {
+            r#"<Skill enabled="true">
+    <Gem skillId="DreadBannerReservationPlayer" level="20" enabled="true"/>
+  </Skill>"#
+        };
+        let make = |in_presence: bool| {
+            let xml = format!(
+                r#"<PathOfBuilding2>
+<Build level="90" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true"><Gem skillId="SquireCompanionPlayer" level="20" enabled="true"/></Skill>
+  {banner_group}
+</SkillSet></Skills>
+<Config>
+  <Input name="bannerPlanted" boolean="{planted}"/>
+  <Input name="companionInPresence" boolean="{in_presence}"/>
+</Config>
+</PathOfBuilding2>"#
+            );
+            let build = parse_build(&xml).expect("parse companion Dread Banner build");
+            let session =
+                calculate_with_data_session(&build, data, &DataOrchestratorOptions::default())
+                    .expect("calculate companion Dread Banner");
+            session.output().minions[0]
+                .stats
+                .get("FireResistMax")
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let present_max = make(true);
+        let absent_max = make(false);
+        assert!(
+            present_max > 75.0,
+            "in-Presence Squire must receive Dread Banner max res (legacy={legacy}, got {present_max})"
+        );
+        assert_eq!(
+            absent_max, 75.0,
+            "out-of-Presence Squire must not receive Dread Banner max res (legacy={legacy})"
+        );
+    }
+}

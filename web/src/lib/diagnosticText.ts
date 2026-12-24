@@ -1,4 +1,4 @@
-import { bindT, lookup, slotLabel, type Lang } from './i18n';
+import { bindT, lookup, slotLabel, type Lang, type UiKey } from './i18n';
 
 /** `[Curse|Curses]` -> `Curses`, `[Curse]` -> `Curse`: the engine keeps the game's reference markup in diagnostics. */
 export function stripReferenceMarkup(text: string): string {
@@ -7,12 +7,51 @@ export function stripReferenceMarkup(text: string): string {
 
 export interface UnsupportedLine { source: string | null; text: string }
 
+const WEAPON_CLASS_KEYS: Readonly<Record<string, UiKey>> = {
+  'One Hand Sword': 'trade.category.weapon.onesword',
+  'Two Hand Sword': 'diagnostics.weaponClass.twosword',
+  'One Hand Mace': 'trade.category.weapon.onemace',
+  'Two Hand Mace': 'trade.category.weapon.twomace',
+  'One Hand Axe': 'trade.category.weapon.oneaxe',
+  'Two Hand Axe': 'diagnostics.weaponClass.twoaxe',
+  Warstaff: 'trade.category.weapon.warstaff',
+  Staff: 'trade.category.weapon.staff',
+  Spear: 'trade.category.weapon.spear',
+  Dagger: 'trade.category.weapon.dagger',
+  Claw: 'trade.category.weapon.claw',
+  Flail: 'trade.category.weapon.flail',
+  Bow: 'trade.category.weapon.bow',
+  Crossbow: 'trade.category.weapon.crossbow',
+  Wand: 'trade.category.weapon.wand',
+  Sceptre: 'trade.category.weapon.sceptre',
+  Talisman: 'trade.category.weapon.talisman',
+  TowerShield: 'trade.category.armour.shield',
+  CrestShield: 'trade.category.armour.shield',
+  Targe: 'trade.category.armour.shield',
+  Buckler: 'trade.category.armour.buckler',
+};
+
+function localizeWeaponList(raw: string, lang: Lang): string {
+  const tt = bindT(lang);
+  const sep = tt('format.listSeparator');
+  const labels = raw.split(',').map((part) => {
+    const cls = part.trim();
+    const key = WEAPON_CLASS_KEYS[cls];
+    return key ? tt(key) : cls;
+  });
+  return [...new Set(labels)].join(sep);
+}
+
 /**
  * Split an `unsupported_modifiers` entry into a readable source and the line.
- * Prefixes the engine emits: `Tree:<node>: ` (passive node) and `Config: `.
+ * Prefixes the engine emits: `Tree:<node>: ` (passive node), `Config: `, and `Squire:<skillId>: `.
  * Anything else is shown as is, only without the reference markup. Callers keep `raw` for faithful diagnostics.
  */
-export function unsupportedLine(raw: string, lang: Lang): UnsupportedLine {
+export function unsupportedLine(
+  raw: string,
+  lang: Lang,
+  skillName?: (id: string) => string,
+): UnsupportedLine {
   const tt = bindT(lang);
   const tree = /^Tree:(\d+): ([\s\S]*)$/.exec(raw);
   if (tree) {
@@ -21,6 +60,26 @@ export function unsupportedLine(raw: string, lang: Lang): UnsupportedLine {
       source: tt('diagnostics.passive', { node: tree[1] }),
       text: invalid ? tt('diagnostics.timelessInvalid', { socket: invalid[1] })
         : tree[2] === 'missing timeless jewel seed data' ? tt('diagnostics.timelessSeed') : stripReferenceMarkup(tree[2]),
+    };
+  }
+  const squireNone = /^Squire:([A-Za-z0-9_]+): no compatible weapon equipped \(requires \[([^\]]+)\]\)$/.exec(raw);
+  if (squireNone) {
+    const skill = skillName ? skillName(squireNone[1]) : squireNone[1];
+    return {
+      source: tt('diagnostics.squire'),
+      text: tt('diagnostics.squireNoWeapon', { skill, required: localizeWeaponList(squireNone[2], lang) }),
+    };
+  }
+  const squireBad = /^Squire:([A-Za-z0-9_]+): equipped weapon \[([^\]]+)\] is incompatible with skill weapon restrictions \[([^\]]+)\]$/.exec(raw);
+  if (squireBad) {
+    const skill = skillName ? skillName(squireBad[1]) : squireBad[1];
+    return {
+      source: tt('diagnostics.squire'),
+      text: tt('diagnostics.squireIncompatibleWeapon', {
+        skill,
+        equipped: localizeWeaponList(squireBad[2], lang),
+        required: localizeWeaponList(squireBad[3], lang),
+      }),
     };
   }
   const trap = /^Weapon (weapon[12]): unsupported weapon flag TrapTool; generic weapon classification and UsingTrapTool conditions remain available$/.exec(raw);
