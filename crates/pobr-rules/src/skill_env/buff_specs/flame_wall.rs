@@ -80,6 +80,7 @@ pub fn flame_wall_buff_specs(
                 socket_index: (index + 1) as u32,
                 is_mark: false,
                 ignore_curse_limit: false,
+                always_active_banner: false,
                 local_effect_inc: 0.0,
                 local_effect_more: 1.0,
                 skill_types: data

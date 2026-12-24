@@ -50,6 +50,7 @@ pub const ABSENT_SKILL_STATS: &[&str] = &[
     "base_spell_mana_cost_efficiency_+%",
     "active_skill_damaging_ailment_effect_+%_final",
     "base_skill_buff_banner_attack_speed_+%_to_apply",
+    "base_skill_buff_additional_maximum_all_elemental_resistances_%_to_apply",
     "armour_break_physical_damage_%_dealt_as_armour_break",
     "armour_break_fire_damage_%_dealt_as_armour_break",
     "chaos_damage_%_dealt_as_armour_break",

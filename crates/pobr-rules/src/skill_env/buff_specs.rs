@@ -918,6 +918,64 @@ pub(super) fn granting_support_modifiers(
 /// `gem_level_bonuses` = the build's GemProperty Level bonuses (assembled once by the
 /// caller via [`crate::skill_env::gem_property_bonuses`]); `ctx` carries the statmap
 /// catalog + Compare-mode sink.
+const ENDURING_LEGACY_SUPPORT_ID: &str = "SupportEnduringLegacyReservationPlayer";
+
+/// When `skill_id` is a Banner aura supported by Enduring Legacy's support half
+/// (`SupportEnduringLegacyReservationPlayer`) in `group`, returns its aura
+/// magnitude multiplier (`1 + enduring_legacy_aura_effect_+%_final / 100`).
+fn enduring_legacy_aura_more(
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    gem_level_bonuses: &[GemPropertyBonus],
+    skill_id: &str,
+    use_alt_quality: bool,
+) -> Option<f64> {
+    let judgement = group_judgement(group, data, skill_id);
+    let sup = judgement
+        .compatible
+        .iter()
+        .find(|s| s.effect_id == ENDURING_LEGACY_SUPPORT_ID)?;
+    let host = &group.gems[sup.gem_index];
+    let mut host_judgements = gem_judgements_for_gem(group, data, &host.skill_id, sup.gem_index);
+    for other in group.gems {
+        if other.skill_id == host.skill_id {
+            continue;
+        }
+        for other_id in std::iter::once(other.skill_id.as_str()).chain(
+            data.additional_effects(&other.skill_id)
+                .iter()
+                .map(String::as_str),
+        ) {
+            if data.effect(other_id).is_some_and(|e| !e.is_support) {
+                let j = group_judgement(group, data, other_id);
+                if j.compatible
+                    .iter()
+                    .any(|s| s.effect_id == ENDURING_LEGACY_SUPPORT_ID)
+                {
+                    host_judgements.push(j);
+                }
+            }
+        }
+    }
+    let host_level = host.gem_level
+        + host.global_levels(gem_level_bonuses, data)
+        + support_granted_gem_levels(&host_judgements, group.gems, data);
+    let es = data.effect_stats_with_quality(
+        ENDURING_LEGACY_SUPPORT_ID,
+        host_level,
+        host.quality,
+        None,
+        use_alt_quality,
+    );
+    let delta: f64 = es
+        .merged()
+        .into_iter()
+        .filter(|s| s.stat == "enduring_legacy_aura_effect_+%_final")
+        .map(|s| s.value)
+        .sum();
+    Some((1.0 + delta / 100.0).max(0.0))
+}
+
 pub fn buff_skill_specs(
     ctx: &mut StatMapCtx<'_>,
     groups: &dyn SocketGroupView,
@@ -927,7 +985,7 @@ pub fn buff_skill_specs(
 ) -> Vec<BuffSpec> {
     use std::collections::HashSet;
     let mut specs = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<(String, bool)> = HashSet::new();
     // GemlingQuality builds also apply each gem's altQualityStats
     // (CalcTools.lua:169-174 `includeAltQualityStats`).
     let effect_stats = |skill_id: &str, level: u32, quality: u32, set_index: Option<u32>| {
@@ -1051,7 +1109,7 @@ pub fn buff_skill_specs(
                     if debuff_mods.is_empty() && buff_mods.is_empty() {
                         continue;
                     }
-                    let first_copy = seen.insert(skill_id.to_string());
+                    let first_copy = seen.insert((skill_id.to_string(), false));
                     // Each Exposure keeps its own raw magnitude until the
                     // resistance pass compares the fully scaled sources.
                     debuff_mods.retain_mut(|modifier| {
@@ -1077,6 +1135,7 @@ pub fn buff_skill_specs(
                             socket_index,
                             is_mark: false,
                             ignore_curse_limit: false,
+                            always_active_banner: false,
                             local_effect_inc: 0.0,
                             local_effect_more: 1.0,
                             skill_types: pobr_data::skill::SkillTypes::NONE,
@@ -1101,6 +1160,7 @@ pub fn buff_skill_specs(
                             socket_index,
                             is_mark: false,
                             ignore_curse_limit: false,
+                            always_active_banner: false,
                             local_effect_inc: [
                                 skill_stats::OFFERING_BUFF_EFFECT,
                                 skill_stats::DANSE_MACABRE_OFFERING_BUFF_EFFECT,
@@ -1131,9 +1191,20 @@ pub fn buff_skill_specs(
                     }
                     continue;
                 }
+                let legacy_more = if is_aura {
+                    enduring_legacy_aura_more(
+                        &group,
+                        data,
+                        gem_level_bonuses,
+                        skill_id,
+                        use_alt_quality,
+                    )
+                } else {
+                    None
+                };
                 // A curse is judged among its copies below; an aura is the
-                // character's once.
-                if !is_curse && !seen.insert(skill_id.to_string()) {
+                // character's once per delivery mode (Enduring Legacy vs planted).
+                if !is_curse && !seen.insert((skill_id.to_string(), legacy_more.is_some())) {
                     continue;
                 }
                 if is_aura {
@@ -1183,6 +1254,21 @@ pub fn buff_skill_specs(
                         set_key.as_deref(),
                         BuffSkill::default(),
                     ));
+                    if legacy_more.is_some() {
+                        for modifier in &mut mods {
+                            modifier.tags.retain(|tag| {
+                                !matches!(
+                                    tag,
+                                    pobr_calc::ModTag::Condition {
+                                        var,
+                                        negated: false,
+                                        ..
+                                    }
+                                        if var == "BannerPlanted"
+                                )
+                            });
+                        }
+                    }
                     specs.push(BuffSpec {
                         name: buff_skill_name(data, skill_id),
                         kind: BuffKind::Aura,
@@ -1193,8 +1279,9 @@ pub fn buff_skill_specs(
                         socket_index,
                         is_mark: false,
                         ignore_curse_limit: false,
+                        always_active_banner: legacy_more.is_some(),
                         local_effect_inc: 0.0,
-                        local_effect_more: 1.0,
+                        local_effect_more: legacy_more.unwrap_or(1.0),
                         // vendor's per-skill skillCfg (buff_pass's multiplier zone
                         // matches domain-scoped mods — e.g. the SkillTypes(Banner) tag
                         // on "Banner Skills have N% increased Aura Magnitudes" — against
@@ -1221,6 +1308,7 @@ pub fn buff_skill_specs(
                                 socket_index,
                                 is_mark: true,
                                 ignore_curse_limit: false,
+                                always_active_banner: false,
                                 local_effect_inc: 0.0,
                                 local_effect_more: 1.0,
                                 skill_types: effect.skill_type_bits(data.skill_type_table()),
@@ -1273,6 +1361,7 @@ pub fn buff_skill_specs(
                         socket_index,
                         is_mark,
                         ignore_curse_limit: false,
+                        always_active_banner: false,
                         local_effect_inc,
                         local_effect_more,
                         skill_types,
@@ -1667,6 +1756,7 @@ pub fn support_buff_specs_filtered(
                     socket_index: (idx + 1) as u32,
                     is_mark: false,
                     ignore_curse_limit: false,
+                    always_active_banner: false,
                     local_effect_inc: 0.0,
                     local_effect_more: 1.0,
                     skill_types: pobr_data::skill::SkillTypes::NONE,

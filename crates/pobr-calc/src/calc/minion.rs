@@ -830,6 +830,19 @@ pub(crate) fn bridge_count_multipliers(db: &ModDb, cfg: &mut CalcConfig) {
             cfg.stats.insert(var.into(), count);
         }
     }
+    // Summoned minions/companions in Presence are Allies in Presence. When
+    // NearbyAlly was not explicitly configured or overridden, bridge the
+    // active minion presence count so "while you have an Ally in your
+    // Presence" modifiers recognize summoned companions/minions.
+    if let Some(count) = presence
+        && count > 0.0
+        && db.override_(&scope, "Multiplier:NearbyAlly").is_none()
+        && scope.multiplier_if_set("NearbyAlly").is_none()
+        && db.sum_by_name(ModType::Base, &scope, &["Multiplier:NearbyAlly"]) == 0.0
+    {
+        cfg.multipliers.insert("NearbyAlly".into(), count);
+        cfg.stats.insert("NearbyAlly".into(), count);
+    }
     // A positive Presence count does not locate individual actors. Keep the
     // existing in-Presence convention for prepared companions; explicit zero
     // counts or an absent Companion exclude their distinct-type contribution.

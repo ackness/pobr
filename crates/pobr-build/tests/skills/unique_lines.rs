@@ -308,6 +308,7 @@ fn hexproof_bypass_restores_the_hex_effect_on_damage() {
             socket_index: 1,
             is_mark: false,
             ignore_curse_limit: false,
+            always_active_banner: false,
             local_effect_inc: 0.0,
             local_effect_more: 1.0,
             skill_types: SkillTypes::NONE,
