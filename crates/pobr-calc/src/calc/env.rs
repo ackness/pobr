@@ -212,6 +212,19 @@ impl Env {
             &self.cfg.constants.monster_scaling,
         );
         super::write_summoned_minion_multipliers(&mut self.player.mod_db, limit, &def.id);
+        if origin.is_companion {
+            self.player.mod_db.add_mod(
+                crate::Modifier::number(
+                    "Multiplier:CompanionPresenceCount",
+                    ModType::Base,
+                    f64::from(limit),
+                )
+                .with_origin(ModifierSource::new(SourceId::new(
+                    SourceKind::GameConstant,
+                    format!("minion.limit.{}", def.id),
+                ))),
+            );
+        }
         let kind_count = def.limit.to_pob2_str();
         if !kind_count.is_empty() {
             self.player.mod_db.add_mod(

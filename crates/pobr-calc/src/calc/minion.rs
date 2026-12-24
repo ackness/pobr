@@ -832,9 +832,22 @@ pub(crate) fn bridge_count_multipliers(db: &ModDb, cfg: &mut CalcConfig) {
     }
     // Summoned minions/companions in Presence are Allies in Presence. When
     // NearbyAlly was not explicitly configured or overridden, bridge the
-    // active minion presence count so "while you have an Ally in your
-    // Presence" modifiers recognize summoned companions/minions.
-    if let Some(count) = presence
+    // active minion presence count (excluding companions marked out of
+    // Presence) so "while you have an Ally in your Presence" modifiers
+    // recognize summoned companions/minions.
+    let nearby_minion_count = presence.map(|count| {
+        if cfg.conditions.get("CompanionInPresence") == Some(&false) {
+            let companion_count = db.sum_by_name(
+                ModType::Base,
+                &scope,
+                &["Multiplier:CompanionPresenceCount"],
+            );
+            (count - companion_count).max(0.0)
+        } else {
+            count
+        }
+    });
+    if let Some(count) = nearby_minion_count
         && count > 0.0
         && db.override_(&scope, "Multiplier:NearbyAlly").is_none()
         && scope.multiplier_if_set("NearbyAlly").is_none()

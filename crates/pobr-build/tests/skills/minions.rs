@@ -2860,7 +2860,7 @@ Implicits: 0
 fn squire_presence_bridges_nearby_ally_unless_overridden() {
     use pobr_build::{calculate_with_data_session, parse_build};
     let data = crate::test_data();
-    let xml = |extra_config: &str| {
+    let xml = |extra_skills: &str, extra_config: &str| {
         format!(
             r#"<PathOfBuilding2>
 <Build level="90" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
@@ -2873,6 +2873,7 @@ Implicits: 0</Item>
 <Skills activeSkillSet="1"><SkillSet id="1">
   <Skill enabled="true"><Gem skillId="EarthrendPlayer" level="20" enabled="true"/></Skill>
   <Skill enabled="true"><Gem skillId="SquireCompanionPlayer" level="20" enabled="true"/></Skill>
+  {extra_skills}
 </SkillSet></Skills>
 <Config>{extra_config}</Config>
 </PathOfBuilding2>"#
@@ -2885,10 +2886,15 @@ Implicits: 0</Item>
         ..Default::default()
     };
 
-    let auto_bridged = calculate_with_data_session(&parse_build(&xml("")).unwrap(), data, &opts)
-        .expect("calc with Squire");
+    let auto_bridged =
+        calculate_with_data_session(&parse_build(&xml("", "")).unwrap(), data, &opts)
+            .expect("calc with Squire");
     let explicit_zero = calculate_with_data_session(
-        &parse_build(&xml(r#"<Input name="multiplierNearbyAlly" number="0"/>"#)).unwrap(),
+        &parse_build(&xml(
+            "",
+            r#"<Input name="multiplierNearbyAlly" number="0"/>"#,
+        ))
+        .unwrap(),
         data,
         &opts,
     )
@@ -2898,5 +2904,41 @@ Implicits: 0</Item>
         "Squire in Presence should bridge NearbyAlly automatically ({} > {})",
         auto_bridged.output().average_damage,
         explicit_zero.output().average_damage
+    );
+
+    // Turning off Companion in Presence excludes the Squire from NearbyAlly
+    // when no other present minions exist.
+    let companion_absent = calculate_with_data_session(
+        &parse_build(&xml(
+            "",
+            r#"<Input name="companionInPresence" boolean="false"/>"#,
+        ))
+        .unwrap(),
+        data,
+        &opts,
+    )
+    .expect("calc with CompanionInPresence=false");
+    assert_eq!(
+        companion_absent.output().average_damage,
+        explicit_zero.output().average_damage,
+        "out-of-Presence Squire must not bridge NearbyAlly"
+    );
+
+    // Another present non-companion minion still satisfies NearbyAlly even
+    // when Companion in Presence is unchecked.
+    let zombie_present = calculate_with_data_session(
+        &parse_build(&xml(
+            r#"<Skill enabled="true"><Gem skillId="RaiseZombiePlayer" level="20" enabled="true"/></Skill>"#,
+            r#"<Input name="companionInPresence" boolean="false"/>"#,
+        ))
+        .unwrap(),
+        data,
+        &opts,
+    )
+    .expect("calc with CompanionInPresence=false + Zombie");
+    assert_eq!(
+        zombie_present.output().average_damage,
+        auto_bridged.output().average_damage,
+        "present non-companion minion must still bridge NearbyAlly when CompanionInPresence=false"
     );
 }

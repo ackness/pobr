@@ -920,21 +920,32 @@ pub(super) fn granting_support_modifiers(
 /// catalog + Compare-mode sink.
 const ENDURING_LEGACY_SUPPORT_ID: &str = "SupportEnduringLegacyReservationPlayer";
 
-/// When `skill_id` is a Banner aura supported by Enduring Legacy's support half
-/// (`SupportEnduringLegacyReservationPlayer`) in `group`, returns its aura
-/// magnitude multiplier (`1 + enduring_legacy_aura_effect_+%_final / 100`).
-fn enduring_legacy_aura_more(
+enum EnduringLegacyAura {
+    NotSupported,
+    Inactive,
+    Active(f64),
+}
+
+/// Evaluates whether `skill_id` is a Banner aura supported by Enduring Legacy's
+/// support half (`SupportEnduringLegacyReservationPlayer`) in `group`.
+/// Returns `Inactive` when the group is bound to an inactive weapon set and
+/// Enduring Legacy does not reserve across weapon sets, matching
+/// `spirit_reservation_modifiers`.
+fn enduring_legacy_aura(
     group: &EnabledGroup<'_>,
     data: &dyn BuffEnv,
     gem_level_bonuses: &[GemPropertyBonus],
     skill_id: &str,
     use_alt_quality: bool,
-) -> Option<f64> {
+) -> EnduringLegacyAura {
     let judgement = group_judgement(group, data, skill_id);
-    let sup = judgement
+    let Some(sup) = judgement
         .compatible
         .iter()
-        .find(|s| s.effect_id == ENDURING_LEGACY_SUPPORT_ID)?;
+        .find(|s| s.effect_id == ENDURING_LEGACY_SUPPORT_ID)
+    else {
+        return EnduringLegacyAura::NotSupported;
+    };
     let host = &group.gems[sup.gem_index];
     let mut host_judgements = gem_judgements_for_gem(group, data, &host.skill_id, sup.gem_index);
     for other in group.gems {
@@ -960,6 +971,21 @@ fn enduring_legacy_aura_more(
     let host_level = host.gem_level
         + host.global_levels(gem_level_bonuses, data)
         + support_granted_gem_levels(&host_judgements, group.gems, data);
+    if !group.active_in_weapon_set {
+        let host_es = data.effect_stats_with_quality(
+            &host.skill_id,
+            host_level,
+            host.quality,
+            host.stat_set_index,
+            use_alt_quality,
+        );
+        if !host_es
+            .all()
+            .any(|s| s.stat == "display_skill_reserves_in_all_weapon_sets" && s.value != 0.0)
+        {
+            return EnduringLegacyAura::Inactive;
+        }
+    }
     let es = data.effect_stats_with_quality(
         ENDURING_LEGACY_SUPPORT_ID,
         host_level,
@@ -973,7 +999,7 @@ fn enduring_legacy_aura_more(
         .filter(|s| s.stat == "enduring_legacy_aura_effect_+%_final")
         .map(|s| s.value)
         .sum();
-    Some((1.0 + delta / 100.0).max(0.0))
+    EnduringLegacyAura::Active((1.0 + delta / 100.0).max(0.0))
 }
 
 pub fn buff_skill_specs(
@@ -1192,13 +1218,17 @@ pub fn buff_skill_specs(
                     continue;
                 }
                 let legacy_more = if is_aura {
-                    enduring_legacy_aura_more(
+                    match enduring_legacy_aura(
                         &group,
                         data,
                         gem_level_bonuses,
                         skill_id,
                         use_alt_quality,
-                    )
+                    ) {
+                        EnduringLegacyAura::NotSupported => None,
+                        EnduringLegacyAura::Inactive => continue,
+                        EnduringLegacyAura::Active(more) => Some(more),
+                    }
                 } else {
                     None
                 };

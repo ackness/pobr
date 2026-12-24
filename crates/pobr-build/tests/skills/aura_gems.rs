@@ -671,4 +671,74 @@ Implicits: 0</Item>
     assert_eq!(with_planted.stat_totals("AttackSpeed").1, 28.0);
     // Inspiring Leader strongest-wins per banner: War(28) + Dread(14) + Defiance(14) = 56.
     assert_eq!(fire_total(&with_planted) - fire_total(&baseline), 56.0);
+
+    // Binding Enduring Legacy to weapon set 1 and switching to weapon set 2
+    // must drop both Spirit reservation and all Enduring Legacy banner buffs.
+    let bound_xml = make_xml("", false).replace(
+        "<Skill enabled=\"true\">\n    <Gem skillId=\"EnduringLegacyReservationPlayer\"",
+        "<Skill enabled=\"true\" set1=\"true\" set2=\"false\">\n    <Gem skillId=\"EnduringLegacyReservationPlayer\"",
+    );
+    let swapped = parse_build(&bound_xml)
+        .unwrap()
+        .with_weapon_set(pobr_build::WeaponSet::Second);
+    let inactive = calculate_with_data_session(&swapped, data, &opts).unwrap();
+    assert_eq!(inactive.output().spirit_reserved, 0.0);
+    assert_eq!(
+        inactive.output().max_fire_resistance,
+        baseline.output().max_fire_resistance
+    );
+    assert_eq!(fire_total(&inactive), fire_total(&baseline));
+    assert_eq!(inactive.stat_totals("AttackSpeed").1, 0.0);
+}
+
+#[test]
+fn dread_banner_requires_companion_presence_for_planted_and_enduring_legacy() {
+    use pobr_build::calculate_with_data_session;
+    let data = crate::test_data();
+    for (legacy, planted) in [(false, true), (true, false)] {
+        let banner_group = if legacy {
+            r#"<Skill enabled="true">
+    <Gem skillId="EnduringLegacyReservationPlayer" level="20" enabled="true"/>
+    <Gem skillId="DreadBannerReservationPlayer" level="20" enabled="true"/>
+  </Skill>"#
+        } else {
+            r#"<Skill enabled="true">
+    <Gem skillId="DreadBannerReservationPlayer" level="20" enabled="true"/>
+  </Skill>"#
+        };
+        let make = |in_presence: bool| {
+            let xml = format!(
+                r#"<PathOfBuilding2>
+<Build level="90" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true"><Gem skillId="SquireCompanionPlayer" level="20" enabled="true"/></Skill>
+  {banner_group}
+</SkillSet></Skills>
+<Config>
+  <Input name="bannerPlanted" boolean="{planted}"/>
+  <Input name="companionInPresence" boolean="{in_presence}"/>
+</Config>
+</PathOfBuilding2>"#
+            );
+            let build = parse_build(&xml).expect("parse companion Dread Banner build");
+            let session =
+                calculate_with_data_session(&build, data, &DataOrchestratorOptions::default())
+                    .expect("calculate companion Dread Banner");
+            session.output().minions[0]
+                .stats
+                .get("FireResistMax")
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let present_max = make(true);
+        let absent_max = make(false);
+        assert!(
+            present_max > 75.0,
+            "in-Presence Squire must receive Dread Banner max res (legacy={legacy}, got {present_max})"
+        );
+        assert_eq!(
+            absent_max, 75.0,
+            "out-of-Presence Squire must not receive Dread Banner max res (legacy={legacy})"
+        );
+    }
 }

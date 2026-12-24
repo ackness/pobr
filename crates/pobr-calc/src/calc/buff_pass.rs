@@ -602,6 +602,9 @@ pub(crate) fn auras_on_minion(
                 &spec.skill_types,
                 &env.cfg.skill_type_table,
             ));
+        if aura_cfg.skill_types_contain(SkillTypes::BANNER) && !in_presence {
+            continue;
+        }
         let inc = player.sum_by_name(ModType::Inc, &aura_cfg, &effect)
             + spec.local_effect_inc
             + minion_inc;
