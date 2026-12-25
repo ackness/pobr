@@ -801,6 +801,8 @@ fn resolve_skill_level(
     // AttackSpeedMultiplier in PoE2 GrantedEffectsPerLevel is a percentage delta (e.g. -25 => 0.75x, +40 => 1.40x, 0 => 1.0x).
     let aps_mult = (1.0 + f64::from(rec.attack_speed_multiplier) / 100.0).max(0.0);
     out.skill_attack_speed_multiplier = Some(aps_mult);
+    out.skill_added_attack_time_ms =
+        (rec.added_attack_time_ms > 0).then(|| f64::from(rec.added_attack_time_ms));
 
     // Inject active skill's primary skill-set `constant_stats` (e.g. skill-phase conversions like
     // `active_skill_base_physical_damage_%_to_convert_to_lightning`) into `SourceDomain::Skill`.

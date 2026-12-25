@@ -67,6 +67,8 @@ pub struct SkillLevelRecord {
     pub level: u16,
     pub attack_speed_multiplier: i32,
     pub attack_time_ms: i32,
+    #[serde(default)]
+    pub added_attack_time_ms: i32,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub cast_time_ms: u32,
     pub cooldown_ms: i32,

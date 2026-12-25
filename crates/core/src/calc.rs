@@ -205,6 +205,8 @@ pub struct BuildSpec {
     #[serde(default)]
     pub skill_attack_speed_multiplier: Option<f64>,
     #[serde(default)]
+    pub skill_added_attack_time_ms: Option<f64>,
+    #[serde(default)]
     pub spell_base: Option<SpellSpec>,
     #[serde(default)]
     pub minion: Option<MinionSpec>,
@@ -260,6 +262,7 @@ impl Default for BuildSpec {
             active_buffs: Vec::new(),
             skill_base_multiplier: None,
             skill_attack_speed_multiplier: None,
+            skill_added_attack_time_ms: None,
             spell_base: None,
             minion: None,
             passive_variant_overrides: Vec::new(),
@@ -1072,6 +1075,7 @@ fn stage3_hand_hits(
 ) -> HandHits {
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0);
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
+    let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
 
     let hands: Vec<HandHit> = if let Some(sp) = &build.spell_base {
         let base = [
@@ -1113,7 +1117,14 @@ fn stage3_hand_hits(
                     damaging_hit: resolved_hit.damaging_hit,
                     crit_chance: resolved_hit.crit_chance,
                     crit_mult: resolved_hit.crit_mult,
-                    local_aps: w.local_aps * skill_aps_mult,
+                    local_aps: {
+                        let base_aps = w.local_aps * skill_aps_mult;
+                        if base_aps > 0.0 && added_attack_time_s > 0.0 {
+                            1.0 / (1.0 / base_aps + added_attack_time_s)
+                        } else {
+                            base_aps
+                        }
+                    },
                     ignore_poison_cap: w.ignore_poison_cap,
                     base_poison_dps: w.base_poison_dps,
                 }

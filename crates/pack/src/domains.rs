@@ -354,6 +354,7 @@ fn compile_skill_levels(
             level,
             attack_speed_multiplier: v.attack_speed_multiplier,
             attack_time_ms: v.attack_time,
+            added_attack_time_ms: v.unknown6,
             cast_time_ms: cast_time_by_effect_row.get(&ge_row).copied().unwrap_or(0),
             cooldown_ms: v.cooldown,
             cost_multiplier: v.cost_multiplier,
@@ -540,6 +541,8 @@ struct GeplRow {
     attack_speed_multiplier: i32,
     #[serde(rename = "AttackTime", default)]
     attack_time: i32,
+    #[serde(rename = "Unknown6", default)]
+    unknown6: i32,
     #[serde(rename = "Cooldown", default)]
     cooldown: i32,
     #[serde(rename = "CostMultiplier", default)]

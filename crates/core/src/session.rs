@@ -181,6 +181,16 @@ impl Session {
                 reason: "invalid_skill_multiplier".into(),
             });
         }
+        if let Some(v) = build.skill_added_attack_time_ms
+            && (!v.is_finite() || v < 0.0)
+        {
+            extra_unsupported.push(crate::rules::UnsupportedEntry {
+                instance_id: SourceInstanceId("build".into()),
+                stat_id: "skill_added_attack_time_ms".into(),
+                value: v,
+                reason: "invalid_skill_added_attack_time".into(),
+            });
+        }
         if !build.scenario.enemy_armour.is_finite() || build.scenario.enemy_armour < 0.0 {
             extra_unsupported.push(crate::rules::UnsupportedEntry {
                 instance_id: SourceInstanceId("scenario".into()),

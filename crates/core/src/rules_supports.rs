@@ -122,6 +122,27 @@ pub(crate) fn register_conversion_and_support_families(
             U::PercentPoints,
         ),
         (
+            "support_mobility_damage_+%_final",
+            T::SupportedSkill,
+            K::Damage(S::All),
+            M::More,
+            U::PercentPoints,
+        ),
+        (
+            "support_deceleration_projectile_damage_+%_final",
+            T::SupportedSkill,
+            K::Damage(S::Projectile),
+            M::More,
+            U::PercentPoints,
+        ),
+        (
+            "support_spell_cascade_damage_+%_final",
+            T::SupportedSkill,
+            K::Damage(S::Spell),
+            M::More,
+            U::PercentPoints,
+        ),
+        (
             "support_slow_cast_spell_damage_+%_final",
             T::SupportedSkill,
             K::Damage(S::Spell),
