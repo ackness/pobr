@@ -18,6 +18,10 @@ pub struct MinionSpec {
     pub base_crit_pct: f64,
     #[serde(default)]
     pub base_elem_resist: f64,
+    #[serde(default)]
+    pub damage_type: Option<DamageType>,
+    #[serde(default)]
+    pub is_spell: bool,
 }
 
 const fn default_minion_crit() -> f64 {
@@ -41,7 +45,14 @@ pub(super) fn evaluate_minion(
         return MinionSummary::default();
     };
     let mv = actors.mods.view(TargetSel::Minion, snap);
-    let ctx = TagMask::MINION;
+    let ev = actors.mods.view(TargetSel::Enemy, snap);
+    let dt = m.damage_type.unwrap_or(DamageType::Physical);
+    let style = if m.is_spell {
+        TagMask::SPELL | TagMask::AREA
+    } else {
+        TagMask::ATTACK | TagMask::MELEE
+    };
+    let ctx = TagMask::MINION | TagMask::damage_ctx(dt) | style;
 
     let raw_hit = (m.base_damage.max(0.0)
         * (1.0 + mv.inc(ModKey::Damage, ctx) / 100.0).max(0.0)
@@ -53,11 +64,27 @@ pub(super) fn evaluate_minion(
         / 100.0)
         .clamp(0.0, 1.0);
     let crit_mult = (1.0 + (100.0 + mv.eval(ModKey::CritMult, ctx, 0.0)) / 100.0).max(1.0);
-    let avg_hit = if build.scenario.apply_crit_average && crit_chance > 0.0 {
+    let pre_mit = if build.scenario.apply_crit_average && crit_chance > 0.0 {
         raw_hit * (1.0 + crit_chance * (crit_mult - 1.0))
     } else {
         raw_hit
     };
+    let mit = if m.damage_type.is_none() {
+        1.0
+    } else if dt == DamageType::Physical {
+        let arm = build.scenario.enemy_armour.max(0.0);
+        let pdr = if arm > 0.0 && pre_mit > 0.0 {
+            (arm / (arm + 10.0 * pre_mit)).min(0.90)
+        } else {
+            0.0
+        };
+        (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
+    } else {
+        (1.0 - build.scenario.enemy_resists[dt.idx()].clamp(-200.0, 90.0) / 100.0).max(0.0)
+    };
+    let dt_taken = (1.0 + ev.inc(ModKey::EnemyDamageTaken, ctx) / 100.0).max(0.0)
+        * ev.more(ModKey::EnemyDamageTaken, ctx);
+    let avg_hit = (pre_mit * mit * dt_taken).max(0.0);
 
     let aps = (m.base_aps.max(0.0)
         * (1.0 + mv.inc(ModKey::Speed, ctx) / 100.0).max(0.0)
@@ -67,7 +94,7 @@ pub(super) fn evaluate_minion(
     let elem_resist = mv
         .eval(
             ModKey::Resist,
-            ctx | TagMask::damage_ctx(DamageType::Fire),
+            TagMask::MINION | TagMask::damage_ctx(DamageType::Fire),
             m.base_elem_resist,
         )
         .min(75.0);

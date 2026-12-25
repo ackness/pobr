@@ -130,6 +130,88 @@ pub(crate) fn register_conversion_and_support_families(
         ("eviscerate_attack_speed_+%_final_while_flickering", T::Player, K::Speed, M::More, U::PercentPoints, TM::ATTACK),
         // Exact `[min, max]` Heft binding: scales ONLY maximum physical damage, never minimum!
         ("support_heft_maximum_physical_damage_+%_final", T::SupportedSkill, K::DamageMax, M::More, U::PercentPoints, TM::PHYS),
+        // Active-skill `_final`, projectiles, chains, duration (Family 2d)
+        ("active_skill_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("active_skill_physical_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::PHYS),
+        ("active_skill_fire_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::FIRE),
+        ("active_skill_cold_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::COLD),
+        ("active_skill_lightning_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::LIGHTNING),
+        ("active_skill_attack_speed_+%_final", T::SupportedSkill, K::Speed, M::More, U::PercentPoints, TM::ATTACK),
+        ("supplementary_stat_container_attack_speed_+%_final", T::SupportedSkill, K::Speed, M::More, U::PercentPoints, TM::ATTACK),
+        ("active_skill_cast_speed_+%_final", T::SupportedSkill, K::Speed, M::More, U::PercentPoints, TM::SPELL),
+        ("active_skill_critical_strike_chance_+%_final", T::SupportedSkill, K::CritChance, M::More, U::PercentPoints, TM::NONE),
+        ("active_skill_area_of_effect_+%_final", T::SupportedSkill, K::AreaOfEffect, M::More, U::PercentPoints, TM::NONE),
+        ("active_skill_projectile_speed_+%_final", T::SupportedSkill, K::ProjectileSpeed, M::More, U::PercentPoints, TM::NONE),
+        ("active_skill_ignite_chance_+%_final", T::SupportedSkill, K::AilmentChance, M::More, U::PercentPoints, TM::IGNITE),
+        ("active_skill_shock_chance_+%_final", T::SupportedSkill, K::AilmentChance, M::More, U::PercentPoints, TM::SHOCK),
+        ("active_skill_ignite_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::IGNITE),
+        ("active_skill_bleeding_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::BLEED),
+        ("active_skill_poison_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::POISON),
+        ("active_skill_chill_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::CHILL),
+        ("active_skill_shock_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::SHOCK),
+        ("active_skill_ignite_duration_+%_final", T::SupportedSkill, K::AilmentDuration, M::More, U::PercentPoints, TM::IGNITE),
+        ("active_skill_freeze_duration_+%_final", T::SupportedSkill, K::AilmentDuration, M::More, U::PercentPoints, TM::FREEZE),
+        ("active_skill_hit_damage_stun_multiplier_+%_final", T::SupportedSkill, K::StunStat, M::More, U::PercentPoints, TM::NONE),
+        ("active_skill_pins_as_though_dealt_damage_+%_final", T::SupportedSkill, K::StunStat, M::More, U::PercentPoints, TM::NONE),
+        ("active_skill_hit_damage_freeze_multiplier_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::FREEZE),
+        ("active_skill_electrocutes_as_though_dealt_damage_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::SHOCK),
+        ("number_of_additional_projectiles", T::Player, K::ProjectileCount, M::Base, U::Flat, TM::NONE),
+        ("number_of_chains", T::Player, K::ChainChance, M::Base, U::Flat, TM::NONE),
+        ("base_skill_effect_duration", T::SupportedSkill, K::SkillDuration, M::Base, U::Milliseconds, TM::NONE),
+        ("base_secondary_skill_effect_duration", T::SupportedSkill, K::SkillDuration, M::Base, U::Milliseconds, TM::NONE),
+        // Key PoE2 support gems (Family 4)
+        ("support_area_concentrate_area_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::AREA),
+        ("support_concentrated_effect_skill_area_of_effect_+%_final", T::SupportedSkill, K::AreaOfEffect, M::More, U::PercentPoints, TM::NONE),
+        ("support_controlled_destruction_spell_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::SPELL),
+        ("support_multiple_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_nova_projectiles_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_scattershot_skill_speed_+%_final", T::SupportedSkill, K::Speed, M::More, U::PercentPoints, TM::NONE),
+        ("support_slower_projectiles_projectile_speed_+%_final", T::SupportedSkill, K::ProjectileSpeed, M::More, U::PercentPoints, TM::PROJECTILE),
+        ("support_multicast_cast_speed_+%_final", T::SupportedSkill, K::Speed, M::More, U::PercentPoints, TM::SPELL),
+        ("echoed_spell_area_of_effect_+%", T::SupportedSkill, K::AreaOfEffect, M::Inc, U::PercentPoints, TM::SPELL),
+        ("support_faster_attacks_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::ATTACK),
+        ("support_hourglass_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_lingering_mirage_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("trigger_meta_gem_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_deadly_heralds_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_decay_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_reduced_duration_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_minion_pact_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_trap_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::TRAP),
+        ("support_rage_attack_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::ATTACK),
+        ("support_pinpoint_critical_strike_chance_+%_final", T::SupportedSkill, K::CritChance, M::More, U::PercentPoints, TM::NONE),
+        ("support_pinpoint_critical_strike_multiplier_+%_final", T::SupportedSkill, K::CritMult, M::More, U::PercentPoints, TM::NONE),
+        ("support_rapid_decay_damage_over_time_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::DOT),
+        ("support_swift_affliction_damaging_ailment_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::DAMAGING_AILMENT),
+        ("support_stronger_ignites_hit_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_deadly_poison_hit_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_deep_cuts_hit_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_stronger_ignites_ignite_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::IGNITE),
+        ("support_deadly_poison_poison_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::POISON),
+        ("support_deep_cuts_bleeding_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::BLEED),
+        ("support_ignition_chance_to_ignite_+%_final", T::SupportedSkill, K::AilmentChance, M::More, U::PercentPoints, TM::IGNITE),
+        ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::FREEZE),
+        ("support_overpower_hit_damage_stun_multiplier_+%_final", T::SupportedSkill, K::StunStat, M::More, U::PercentPoints, TM::NONE),
+        ("support_brink_hit_damage_stun_multiplier_+%_final", T::SupportedSkill, K::StunStat, M::More, U::PercentPoints, TM::NONE),
+        ("support_more_duration_skill_effect_duration_+%_final", T::SupportedSkill, K::SkillDuration, M::More, U::PercentPoints, TM::NONE),
+        ("support_reduced_duration_skill_effect_duration_+%_final", T::SupportedSkill, K::SkillDuration, M::More, U::PercentPoints, TM::NONE),
+        ("base_cooldown_speed_+%_final", T::SupportedSkill, K::CooldownRecovery, M::More, U::PercentPoints, TM::NONE),
+        ("support_cooldown_reduction_cooldown_recovery_+%", T::SupportedSkill, K::CooldownRecovery, M::Inc, U::PercentPoints, TM::NONE),
+        ("support_inspiration_cost_+%_final", T::SupportedSkill, K::CostEfficiency, M::More, U::NegatedPercent, TM::NONE),
+        ("blood_magic_skill_life_cost_+%_final", T::SupportedSkill, K::CostEfficiency, M::More, U::NegatedPercent, TM::LIFE),
+        ("support_increased_armour_break_armour_break_amount_+%_final", T::SupportedSkill, K::ArmourBreak, M::More, U::PercentPoints, TM::NONE),
+        ("support_blasphemy_curse_effect_+%_final", T::SupportedSkill, K::CurseEffect, M::More, U::PercentPoints, TM::NONE),
+        ("support_buffed_heralds_buff_effect_+%_final", T::SupportedSkill, K::BuffEffect, M::More, U::PercentPoints, TM::NONE),
+        ("support_totem_life_+%_final", T::SupportedSkill, K::Life, M::More, U::PercentPoints, TM::TOTEM),
+        ("support_double_barrel_number_of_crossbow_bolts_+", T::SupportedSkill, K::UtilityStat, M::Base, U::Flat, TM::CROSSBOW),
+        ("support_innervate_chance_to_shock_+%_final", T::SupportedSkill, K::AilmentChance, M::More, U::PercentPoints, TM::SHOCK),
+        ("support_innervate_buff_base_duration_ms", T::SupportedSkill, K::SkillDuration, M::Base, U::Milliseconds, TM::NONE),
+        // Minion supports (Family 4)
+        ("feeding_frenzy_minion_damage_+%_final", T::Minion, K::Damage, M::More, U::PercentPoints, TM::MINION),
+        ("support_meat_shield_minion_damage_+%_final", T::Minion, K::Damage, M::More, U::PercentPoints, TM::MINION),
+        ("support_command_skill_damage_+%_final", T::Minion, K::Damage, M::More, U::PercentPoints, TM::MINION),
+        ("feeding_frenzy_minion_damage_taken_+%_final", T::Minion, K::DamageTaken, M::More, U::PercentPoints, TM::MINION),
+        ("support_minion_defensive_stance_minion_damage_taken_+%_final", T::Minion, K::DamageTaken, M::More, U::PercentPoints, TM::MINION),
     ];
     for &(id, target, key, mode, unit, req) in support_rows {
         reg.register_single(id, vec![m(target, key, mode, unit, req)])?;
@@ -207,6 +289,9 @@ pub(crate) fn register_conversion_and_support_families(
         ("support_rigwald_damage_+%_final_in_weapon_set_one", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::WeaponSetOne),
         ("support_rigwald_attack_speed_+%_in_weapon_set_two", T::SupportedSkill, K::Speed, M::Inc, TM::ATTACK, C::WeaponSetTwo),
         ("support_rigwald_damage_+%_final_in_weapon_set_two", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::WeaponSetTwo),
+        ("active_skill_damage_+%_final_vs_immobilised_enemies", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::EnemyImmobilised),
+        ("support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies", T::SupportedSkill, K::Damage, M::More, TM::MELEE | TM::PHYS, C::EnemyBleeding),
+        ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::MeleeHitRecently),
     ];
     for &(id, target, key, mode, req, cond) in cond_rows {
         reg.register_single(id, vec![mc(target, key, mode, U::PercentPoints, req, cond)])?;
@@ -362,5 +447,208 @@ pub(crate) fn register_conversion_and_support_families(
     reg.register_single(
         "all_damage_gained_as_cold_instead",
         vec![mflag(T::Player, F::GainAllAsColdInstead, TM::NONE, vec![])],
-    )
+    )?;
+
+    // Closed gain-as-extra families (active skill + non-skill cross-element, Family 2d)
+    for (dst_name, dst_dt) in [
+        ("fire", D::Fire),
+        ("cold", D::Cold),
+        ("lightning", D::Lightning),
+        ("chaos", D::Chaos),
+    ] {
+        reg.register_single(
+            format!("active_skill_base_all_damage_%_to_gain_as_{dst_name}"),
+            vec![EffectOp::ConvertOrGain {
+                target: T::SupportedSkill,
+                req: TM::NONE,
+                exc: TM::NONE,
+                from: None,
+                to: dst_dt,
+                pct_slot: 0,
+                is_gain: true,
+                tags: vec![],
+            }],
+        )?;
+        reg.register_single(
+            format!("active_skill_base_physical_damage_%_to_gain_as_{dst_name}"),
+            vec![EffectOp::ConvertOrGain {
+                target: T::SupportedSkill,
+                req: TM::NONE,
+                exc: TM::NONE,
+                from: Some(D::Physical),
+                to: dst_dt,
+                pct_slot: 0,
+                is_gain: true,
+                tags: vec![],
+            }],
+        )?;
+        for (src_name, src_dt) in [
+            ("physical", D::Physical),
+            ("fire", D::Fire),
+            ("cold", D::Cold),
+            ("lightning", D::Lightning),
+        ] {
+            if src_dt == dst_dt
+                || (src_dt == D::Physical && matches!(dst_dt, D::Fire | D::Cold | D::Chaos))
+            {
+                continue;
+            }
+            reg.register_single(
+                format!("non_skill_base_{src_name}_damage_%_to_gain_as_{dst_name}"),
+                vec![EffectOp::ConvertOrGain {
+                    target: T::Player,
+                    req: TM::NONE,
+                    exc: TM::NONE,
+                    from: Some(src_dt),
+                    to: dst_dt,
+                    pct_slot: 0,
+                    is_gain: true,
+                    tags: vec![],
+                }],
+            )?;
+        }
+    }
+    reg.register_single(
+        "non_skill_base_all_damage_%_to_gain_as_chaos_with_attacks",
+        vec![EffectOp::ConvertOrGain {
+            target: T::Player,
+            req: TM::ATTACK,
+            exc: TM::NONE,
+            from: None,
+            to: D::Chaos,
+            pct_slot: 0,
+            is_gain: true,
+            tags: vec![],
+        }],
+    )?;
+    for (dst_name, dst_dt) in [("fire", D::Fire), ("lightning", D::Lightning)] {
+        reg.register_single(
+            format!("non_skill_base_elemental_damage_%_to_gain_as_{dst_name}"),
+            vec![EffectOp::ConvertOrGain {
+                target: T::Player,
+                req: TM::ELEM,
+                exc: TM::NONE,
+                from: None,
+                to: dst_dt,
+                pct_slot: 0,
+                is_gain: true,
+                tags: vec![],
+            }],
+        )?;
+    }
+
+    // Longshot, Swift Affliction duration, Elemental Armament per-ailment, Charged Shots, Innervate
+    reg.register_single(
+        "support_far_combat_attack_damage_+%_final_from_distance",
+        vec![mt(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::ATTACK,
+            vec![Tag::DistanceRamp {
+                near: 35.0,
+                far: 70.0,
+                near_mult: 0.0,
+                far_mult: 1.0,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final",
+        vec![
+            m(
+                T::SupportedSkill,
+                K::SkillDuration,
+                M::More,
+                U::PercentPoints,
+                TM::NONE,
+            ),
+            m(
+                T::SupportedSkill,
+                K::AilmentDuration,
+                M::More,
+                U::PercentPoints,
+                TM::DAMAGING_AILMENT,
+            ),
+        ],
+    )?;
+    reg.register_single(
+        "support_elemental_armament_attack_damage_+%_final_per_elemental_ailment_on_target",
+        vec![mt(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::ATTACK,
+            vec![Tag::PerVar {
+                var: V::EnemyElementalAilments,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "support_innervate_buff_grant_%_added_lightning_attack_damage",
+        vec![EffectOp::ConvertOrGain {
+            target: T::SupportedSkill,
+            req: TM::ATTACK,
+            exc: TM::NONE,
+            from: None,
+            to: D::Lightning,
+            pct_slot: 0,
+            is_gain: true,
+            tags: vec![],
+        }],
+    )?;
+    reg.register_single(
+        "support_charged_shots_%_damage_to_gain_as_lightning",
+        vec![EffectOp::ConvertOrGain {
+            target: T::SupportedSkill,
+            req: TM::ATTACK,
+            exc: TM::NONE,
+            from: None,
+            to: D::Lightning,
+            pct_slot: 0,
+            is_gain: true,
+            tags: vec![],
+        }],
+    )?;
+    // Support implicit restriction/behavior flags emitted by `resolve_linked_supports`.
+    for &(id, flag) in &[
+        ("global_cannot_crit", F::CannotCrit),
+        ("deal_no_elemental_damage", F::DealNoElementalDamage),
+        ("base_deal_no_chaos_damage", F::DealNoChaosDamage),
+        ("never_ignite", F::CannotIgnite),
+        ("never_freeze", F::CannotFreeze),
+        ("never_shock", F::CannotShock),
+        ("cannot_cause_bleeding", F::CannotBleed),
+    ] {
+        reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE, vec![])])?;
+    }
+    reg.register_single(
+        "cannot_inflict_elemental_ailments",
+        vec![
+            mflag(T::SupportedSkill, F::CannotIgnite, TM::NONE, vec![]),
+            mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE, vec![]),
+            mflag(T::SupportedSkill, F::CannotShock, TM::NONE, vec![]),
+        ],
+    )?;
+    for &(id, key) in &[
+        ("always_pierce", K::PierceChance),
+        ("projectiles_fork", K::ForkChance),
+        ("projectiles_nova", K::UtilityStat),
+    ] {
+        reg.register_single(
+            id,
+            vec![m(
+                T::SupportedSkill,
+                key,
+                M::Base,
+                U::PercentPoints,
+                TM::NONE,
+            )],
+        )?;
+    }
+    Ok(())
 }

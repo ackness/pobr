@@ -930,3 +930,82 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         rbase.metrics[&MetricId::MainHandAvgHit],
     );
 }
+
+#[test]
+fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
+    // 1. Surrounded offset: NearbyEnemies=1 normally fails (<5), succeeds with offset=-4 (>=1).
+    let mut surr = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+        packets: vec![passive_pkt(
+            "surr",
+            &[("attack_damage_+%_while_surrounded", 100.0)],
+        )],
+        ..Default::default()
+    };
+    surr.scenario
+        .vars
+        .insert(pobr_core::ScenarioVar::NearbyEnemies, 1.0);
+    let r_off = Session::open(surr.clone())
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(r_off.complete);
+    approx(r_off.metrics[&MetricId::MainHandAvgHit], 100.0);
+
+    surr.packets.push(passive_pkt(
+        "helm",
+        &[("required_enemies_to_be_considered_surrounded_offset", -4.0)],
+    ));
+    let r_on = Session::open(surr)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(r_on.complete);
+    approx(r_on.metrics[&MetricId::MainHandAvgHit], 200.0);
+
+    let Some(pack) = load_pack() else {
+        return;
+    };
+    // 2. Implicit-OR RPN: SupportRageforgedPlayerTwo (`allowed = ['Hit', 'DamageOverTime']`)
+    //    must apply to a Hit skill like SunderPlayer when Rage >= 10.
+    let mut sunder = BuildSpec {
+        skill_level: Some(("SunderPlayer".into(), 20)),
+        ..Default::default()
+    };
+    sunder
+        .scenario
+        .vars
+        .insert(pobr_core::ScenarioVar::Rage, 30.0);
+    let rs0 = Session::open_with_pack(sunder.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    sunder
+        .linked_supports
+        .push("SupportRageforgedPlayerTwo".into());
+    let rs1 = Session::open_with_pack(sunder, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    approx(
+        rs1.metrics[&MetricId::MainHandAvgHit],
+        rs0.metrics[&MetricId::MainHandAvgHit] * 1.35,
+    );
+
+    // 3. Non-hit Chaos Spell DoT (ProfaneRitualPlayer) + Multi-StatSet attack/spell fallback
+    //    (HollowFocusPlayer, BitterDeadPlayer) must all yield non-zero CombinedDps.
+    for (eid, lv) in [
+        ("ProfaneRitualPlayer", 19),
+        ("HollowFocusPlayer", 20),
+        ("BitterDeadPlayer", 20),
+    ] {
+        let b = BuildSpec {
+            skill_level: Some((eid.into(), lv)),
+            ..Default::default()
+        };
+        let r = Session::open_with_pack(b, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(
+            r.metrics[&MetricId::CombinedDps] > 100.0,
+            "{eid} expected CombinedDps > 100, got {}",
+            r.metrics[&MetricId::CombinedDps]
+        );
+    }
+}

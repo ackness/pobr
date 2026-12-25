@@ -74,23 +74,14 @@ impl LocalePack {
     }
 
     pub fn display_base_item<'a>(&'a self, id: &str, fallback: &'a str) -> &'a str {
-        self.base_items
-            .get(id)
-            .map(String::as_str)
-            .unwrap_or(fallback)
+        self.base_items.get(id).map_or(fallback, String::as_str)
     }
 
     pub fn display_passive<'a>(&'a self, id: &str, fallback: &'a str) -> &'a str {
-        self.passives
-            .get(id)
-            .map(String::as_str)
-            .unwrap_or(fallback)
+        self.passives.get(id).map_or(fallback, String::as_str)
     }
 
     pub fn display_active_skill<'a>(&'a self, id: &str, fallback: &'a str) -> &'a str {
-        self.active_skills
-            .get(id)
-            .map(String::as_str)
-            .unwrap_or(fallback)
+        self.active_skills.get(id).map_or(fallback, String::as_str)
     }
 }

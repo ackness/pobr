@@ -38,6 +38,8 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             base_life: 2000.0,
             base_crit_pct: 10.0,
             base_elem_resist: 20.0,
+            damage_type: None,
+            is_spell: false,
         }),
         scenario: ScenarioInput {
             apply_crit_average: true,
@@ -93,4 +95,49 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     approx(scaled_rep.metrics[&MetricId::MinionMaxLife], 2800.0);
     approx(scaled_rep.metrics[&MetricId::MinionAps], 1.8);
     approx(scaled_rep.metrics[&MetricId::MinionElemResist], 75.0);
+}
+
+#[test]
+fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
+    let Ok(pack_path) = std::env::var("POBR_NEXT_PACK") else {
+        return;
+    };
+    let pack = std::sync::Arc::new(
+        pobr_core::GamePack::from_json_slice(&std::fs::read(pack_path).unwrap()).unwrap(),
+    );
+    let base = BuildSpec {
+        skill_level: Some(("SummonBeastPlayer".into(), 12)),
+        active_minion: Some(("Metadata/Monsters/GoreCharger/GoreCharger".into(), 12, 1)),
+        scenario: ScenarioInput {
+            enemy_level: Some(82),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r0 = Session::open_with_pack(base.clone(), std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&[
+            MetricId::MinionMaxLife,
+            MetricId::MinionDps,
+            MetricId::MinionAps,
+        ]);
+    // Lv12 -> minion_lvl 24 -> ally_life 1135 * 1.70 = 1929.5
+    approx(r0.metrics[&MetricId::MinionMaxLife], 1929.5);
+    assert!(r0.metrics[&MetricId::MinionDps] > 0.0);
+    assert!(r0.metrics[&MetricId::MinionAps] > 0.9);
+
+    // Allies-in-presence attack speed must boost the resolved minion actor.
+    let mut boosted = base;
+    boosted.packets.push(passive_pkt(
+        "sceptre",
+        &[("allies_in_presence_attack_speed_+%", 50.0)],
+    ));
+    let r1 = Session::open_with_pack(boosted, pack)
+        .unwrap()
+        .eval(&[MetricId::MinionDps, MetricId::MinionAps]);
+    approx(
+        r1.metrics[&MetricId::MinionAps],
+        r0.metrics[&MetricId::MinionAps] * 1.5,
+    );
+    assert!(r1.metrics[&MetricId::MinionDps] > r0.metrics[&MetricId::MinionDps] * 1.4);
 }

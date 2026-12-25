@@ -142,18 +142,16 @@ pub struct Session {
 
 impl Session {
     pub fn open(build: BuildSpec) -> Result<Self, String> {
-        let registry = build_default_registry()?;
         Ok(Self {
-            registry,
+            registry: build_default_registry()?,
             build,
             pack: None,
         })
     }
 
     pub fn open_with_pack(build: BuildSpec, pack: Arc<GamePack>) -> Result<Self, String> {
-        let registry = build_default_registry()?;
         Ok(Self {
-            registry,
+            registry: build_default_registry()?,
             build,
             pack: Some(pack),
         })
@@ -169,7 +167,15 @@ impl Session {
                 reason: reason.into(),
             });
         };
-        for (inst, opt, stat, reason, allow_zero) in [
+        let mut check = |inst, opt: Option<f64>, stat: &str, r: &str, zero_ok: bool| {
+            if let Some(v) = opt
+                && (!v.is_finite() || v < 0.0 || (!zero_ok && v == 0.0))
+            {
+                fail(inst, stat, v, r);
+            }
+        };
+        let sc = &build.scenario;
+        for (i, o, s, r, z) in [
             (
                 "build",
                 build.skill_base_multiplier,
@@ -193,34 +199,31 @@ impl Session {
             ),
             (
                 "scenario",
-                Some(build.scenario.enemy_armour),
+                Some(sc.enemy_armour),
                 "enemy_armour",
                 "invalid_enemy_armour",
                 true,
             ),
             (
                 "scenario",
-                build.scenario.enemy_accuracy,
+                sc.enemy_accuracy,
                 "enemy_accuracy",
                 "invalid_enemy_accuracy",
                 true,
             ),
             (
                 "scenario",
-                build.scenario.enemy_ailment_threshold,
+                sc.enemy_ailment_threshold,
                 "enemy_ailment_threshold",
                 "invalid_enemy_ailment_threshold",
                 false,
             ),
         ] {
-            if let Some(v) = opt
-                && (!v.is_finite() || v < 0.0 || (!allow_zero && v == 0.0))
-            {
-                fail(inst, stat, v, reason);
-            }
+            check(i, o, s, r, z);
         }
-        if let Some(dmg) = build.scenario.enemy_hit_damage
-            && dmg.iter().any(|v| !v.is_finite() || *v < 0.0)
+        if sc
+            .enemy_hit_damage
+            .is_some_and(|d| d.iter().any(|v| !v.is_finite() || *v < 0.0))
         {
             fail(
                 "scenario",
@@ -229,7 +232,6 @@ impl Session {
                 "invalid_enemy_hit_damage",
             );
         }
-
         if self.pack.is_none() && has_unresolved_pack_refs(build) {
             fail("build", "game_pack", 0.0, "missing_game_pack");
         }
@@ -439,15 +441,15 @@ fn project_metric(
         MetricId::MaxEs => out.survival.max_es,
         MetricId::Armour => out.survival.armour,
         MetricId::Evasion => out.survival.evasion,
-        MetricId::FireRes => out.survival.fire_res,
-        MetricId::ColdRes => out.survival.cold_res,
-        MetricId::LightningRes => out.survival.lightning_res,
-        MetricId::ChaosRes => out.survival.chaos_res,
-        MetricId::PhysMaxHit => out.survival.phys_max_hit,
-        MetricId::FireMaxHit => out.survival.fire_max_hit,
-        MetricId::ColdMaxHit => out.survival.cold_max_hit,
-        MetricId::LightningMaxHit => out.survival.lightning_max_hit,
-        MetricId::ChaosMaxHit => out.survival.chaos_max_hit,
+        MetricId::FireRes => out.survival.resists[0],
+        MetricId::ColdRes => out.survival.resists[1],
+        MetricId::LightningRes => out.survival.resists[2],
+        MetricId::ChaosRes => out.survival.resists[3],
+        MetricId::PhysMaxHit => out.survival.max_hits[0],
+        MetricId::FireMaxHit => out.survival.max_hits[1],
+        MetricId::ColdMaxHit => out.survival.max_hits[2],
+        MetricId::LightningMaxHit => out.survival.max_hits[3],
+        MetricId::ChaosMaxHit => out.survival.max_hits[4],
         MetricId::WorstMaxHit => out.survival.worst_max_hit,
         MetricId::Ehp => {
             return out.survival.ehp.ok_or_else(|| {
@@ -467,7 +469,7 @@ fn project_metric(
         MetricId::ChaosEsAbsorbed => out.survival.chaos_es_absorbed,
         MetricId::ChaosLifeTaken => out.survival.chaos_life_taken,
         MetricId::AllyInPresenceBonusDamage => out.actors.ally_in_presence_bonus_damage,
-        MetricId::AllyOutOfPresenceBonusDamage => out.actors.ally_out_of_presence_bonus_damage,
+        MetricId::AllyOutOfPresenceBonusDamage => 0.0,
         MetricId::MinionDps => out.minion.dps,
         MetricId::MinionMaxLife => out.minion.max_life,
         MetricId::MinionAps => out.minion.aps,

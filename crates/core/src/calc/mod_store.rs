@@ -30,6 +30,7 @@ pub(crate) struct StatSnapshot {
     pub shield_armour: f64,
     pub shield_evasion: f64,
     pub focus_es: f64,
+    pub surrounded_offset: f64,
     pub dual_wielding: bool,
     pub conditions: BTreeSet<ConditionKey>,
     pub vars: BTreeMap<ScenarioVar, f64>,
@@ -91,6 +92,11 @@ impl StatSnapshot {
         match cond {
             ConditionKey::Always => true,
             ConditionKey::DualWielding => self.dual_wielding,
+            ConditionKey::WhileSurrounded => {
+                self.conditions.contains(&ConditionKey::WhileSurrounded)
+                    || self.var(ScenarioVar::NearbyEnemies)
+                        >= (5.0 + self.surrounded_offset).max(1.0)
+            }
             ConditionKey::HasRage => self.vars.get(&ScenarioVar::Rage).map_or_else(
                 || self.conditions.contains(&ConditionKey::HasRage),
                 |&r| r >= 10.0,
@@ -126,18 +132,14 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                     return None;
                 }
                 val *= (snap.var(*var) / *div).floor().max(0.0);
-                if let Some(c) = cap {
-                    val = val.min(*c);
-                }
+                val = cap.map_or(val, |c| val.min(c));
             }
             ModTag::PerStat { stat, div, cap } => {
                 if *div <= 0.0 {
                     return None;
                 }
                 val *= (snap.stat(*stat) / *div).floor().max(0.0);
-                if let Some(c) = cap {
-                    val = val.min(*c);
-                }
+                val = cap.map_or(val, |c| val.min(c));
             }
             ModTag::InvPerStat { stat } => {
                 if val <= 0.0 {
@@ -244,48 +246,6 @@ impl ModStore {
         (base, inc, more, ov)
     }
 
-    pub(crate) fn eval(
-        &self,
-        target: TargetSel,
-        key: ModKey,
-        ctx: TagMask,
-        snap: &StatSnapshot,
-        base_default: f64,
-    ) -> f64 {
-        let (base, inc, more, ov) = self.agg(target, key, ctx, snap);
-        ov.unwrap_or_else(|| (base_default + base) * (1.0 + inc / 100.0) * more)
-    }
-
-    pub(crate) fn base_sum(
-        &self,
-        target: TargetSel,
-        key: ModKey,
-        ctx: TagMask,
-        snap: &StatSnapshot,
-    ) -> f64 {
-        self.agg(target, key, ctx, snap).0
-    }
-
-    pub(crate) fn inc_sum(
-        &self,
-        target: TargetSel,
-        key: ModKey,
-        ctx: TagMask,
-        snap: &StatSnapshot,
-    ) -> f64 {
-        self.agg(target, key, ctx, snap).1
-    }
-
-    pub(crate) fn more_mult(
-        &self,
-        target: TargetSel,
-        key: ModKey,
-        ctx: TagMask,
-        snap: &StatSnapshot,
-    ) -> f64 {
-        self.agg(target, key, ctx, snap).2
-    }
-
     pub(crate) fn has_flag(
         &self,
         target: TargetSel,
@@ -293,12 +253,14 @@ impl ModStore {
         ctx: TagMask,
         snap: &StatSnapshot,
     ) -> bool {
-        let Some(list) = self.entries.get(&(target, ModKey::Flag(flag))) else {
-            return false;
-        };
-        list.iter().any(|e| {
-            ctx.matches(e.req, e.exc) && eval_tags(e.val, &e.tags, snap).is_some_and(|v| v != 0.0)
-        })
+        self.entries
+            .get(&(target, ModKey::Flag(flag)))
+            .is_some_and(|list| {
+                list.iter().any(|e| {
+                    ctx.matches(e.req, e.exc)
+                        && eval_tags(e.val, &e.tags, snap).is_some_and(|v| v != 0.0)
+                })
+            })
     }
 
     pub(crate) fn view<'a>(&'a self, target: TargetSel, snap: &'a StatSnapshot) -> ModView<'a> {
@@ -319,17 +281,18 @@ pub(crate) struct ModView<'a> {
 }
 
 impl ModView<'_> {
-    pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base: f64) -> f64 {
-        self.store.eval(self.target, key, ctx, self.snap, base)
+    pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base_default: f64) -> f64 {
+        let (base, inc, more, ov) = self.store.agg(self.target, key, ctx, self.snap);
+        ov.unwrap_or_else(|| (base_default + base) * (1.0 + inc / 100.0) * more)
     }
     pub(crate) fn base(self, key: ModKey, ctx: TagMask) -> f64 {
-        self.store.base_sum(self.target, key, ctx, self.snap)
+        self.store.agg(self.target, key, ctx, self.snap).0
     }
     pub(crate) fn inc(self, key: ModKey, ctx: TagMask) -> f64 {
-        self.store.inc_sum(self.target, key, ctx, self.snap)
+        self.store.agg(self.target, key, ctx, self.snap).1
     }
     pub(crate) fn more(self, key: ModKey, ctx: TagMask) -> f64 {
-        self.store.more_mult(self.target, key, ctx, self.snap)
+        self.store.agg(self.target, key, ctx, self.snap).2
     }
     pub(crate) fn flag(self, flag: FlagId, ctx: TagMask) -> bool {
         self.store.has_flag(self.target, flag, ctx, self.snap)

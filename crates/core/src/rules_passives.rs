@@ -27,7 +27,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("elemental_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ELEM),
         ("melee_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::MELEE),
         ("attack_area_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::AREA),
-        ("damage_+%_with_two_handed_weapons", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK),
+        ("damage_+%_with_two_handed_weapons", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::TWO_HAND),
         ("critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::NONE),
         ("accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::NONE),
         ("ailment_chance_+%", K::AilmentChance, M::Inc, U::PercentPoints, TM::NONE),
@@ -71,7 +71,326 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("base_armour_%_applies_to_cold_damage", K::ArmourAppliesToElem, M::Base, U::PercentPoints, TM::COLD),
         ("base_armour_%_applies_to_lightning_damage", K::ArmourAppliesToElem, M::Base, U::PercentPoints, TM::LIGHTNING),
         ("base_armour_%_applies_to_chaos_damage", K::ArmourAppliesToElem, M::Base, U::PercentPoints, TM::CHAOS),
+        // Surrounded threshold offset & broader weapon-class offence (Family 1 + u128 weapon classes)
+        ("required_enemies_to_be_considered_surrounded_offset", K::SurroundedOffset, M::Base, U::Flat, TM::NONE),
+        ("damage_+%_with_one_handed_melee_weapons", K::Damage, M::Inc, U::PercentPoints, TM::MELEE | TM::ONE_HAND),
+        ("one_handed_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::ONE_HAND),
+        ("one_handed_melee_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::MELEE | TM::ONE_HAND),
+        ("one_handed_melee_accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::MELEE | TM::ONE_HAND),
+        ("one_handed_melee_critical_strike_chance_+%", K::CritChance, M::Inc, U::PercentPoints, TM::MELEE | TM::ONE_HAND),
+        ("one_handed_attack_ailment_chance_+%", K::AilmentChance, M::Inc, U::PercentPoints, TM::ATTACK | TM::ONE_HAND),
+        ("two_handed_melee_accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::MELEE | TM::TWO_HAND),
+        ("two_handed_melee_critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::MELEE | TM::TWO_HAND),
+        ("two_handed_melee_area_of_effect_+%", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::MELEE | TM::TWO_HAND),
+        ("bow_accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::ATTACK | TM::BOW),
+        ("physical_bow_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::BOW | TM::PHYS),
+        ("crossbow_critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::ATTACK | TM::CROSSBOW),
+        ("projectile_speed_+%_with_crossbow_skills", K::ProjectileSpeed, M::Inc, U::PercentPoints, TM::CROSSBOW),
+        ("quarterstaff_accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::ATTACK | TM::QUARTERSTAFF),
+        ("attack_area_of_effect_+%_while_wielding_quarterstaff", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::ATTACK | TM::QUARTERSTAFF),
+        ("quarterstaff_hit_damage_stun_multiplier_+%", K::StunStat, M::Inc, U::PercentPoints, TM::QUARTERSTAFF),
+        ("mace_hit_damage_stun_multiplier_+%", K::StunStat, M::Inc, U::PercentPoints, TM::MACE),
+        ("quarterstaff_hit_damage_freeze_multiplier_+%", K::AilmentEffect, M::Inc, U::PercentPoints, TM::FREEZE | TM::QUARTERSTAFF),
+        ("your_mace_slam_aftershock_chance_%", K::AftershockChance, M::Base, U::PercentPoints, TM::MACE | TM::SLAM),
+        ("spell_staff_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::SPELL | TM::STAFF),
+        ("spell_critical_strike_multiplier_+_while_wielding_staff", K::CritMult, M::Base, U::PercentPoints, TM::SPELL | TM::STAFF),
+        ("projectile_speed_+%_with_daggers", K::ProjectileSpeed, M::Inc, U::PercentPoints, TM::DAGGER),
+        ("damage_+%_with_shield_skills", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::SHIELD),
+        ("flail_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::FLAIL),
+        ("flail_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::FLAIL),
+        ("spear_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::SPEAR),
+        ("spear_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::SPEAR),
+        ("spear_critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::ATTACK | TM::SPEAR),
+        ("spear_accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::ATTACK | TM::SPEAR),
+        ("damage_+%_while_wielding_wand", K::Damage, M::Inc, U::PercentPoints, TM::WAND),
+        ("claw_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::CLAW),
+        ("claw_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::CLAW),
+        ("claw_accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::ATTACK | TM::CLAW),
+        ("axe_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::AXE),
+        ("axe_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::AXE),
+        ("spell_damage_+%_while_wielding_martial_weapon", K::Damage, M::Inc, U::PercentPoints, TM::SPELL | TM::MARTIAL_WEAPON),
+        // Skill-type, totem, shapeshift, grenade, thorns, trap, channel, area, banner, slam (Family 2a)
+        ("totem_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::TOTEM),
+        ("totem_skill_cast_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::SPELL | TM::TOTEM),
+        ("totem_skill_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::TOTEM),
+        ("totem_life_+%", K::Life, M::Inc, U::PercentPoints, TM::TOTEM),
+        ("totem_duration_+%", K::SkillDuration, M::Inc, U::PercentPoints, TM::TOTEM),
+        ("base_totem_duration", K::SkillDuration, M::Base, U::Milliseconds, TM::TOTEM),
+        ("totem_elemental_resistance_%", K::Resist, M::Base, U::PercentPoints, TM::TOTEM | TM::ELEM),
+        ("totem_chaos_resistance_%", K::Resist, M::Base, U::PercentPoints, TM::TOTEM | TM::CHAOS),
+        ("totem_maximum_all_elemental_resistances_%", K::MaxResist, M::Base, U::PercentPoints, TM::TOTEM | TM::ELEM),
+        ("base_number_of_totems_allowed", K::EntityLimit, M::Base, U::Flat, TM::TOTEM),
+        ("number_of_additional_totems_allowed", K::EntityLimit, M::Base, U::Flat, TM::TOTEM),
+        ("skills_used_by_totem_mana_cost_efficiency_+%", K::CostEfficiency, M::Inc, U::PercentPoints, TM::TOTEM),
+        ("grenade_skill_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::GRENADE),
+        ("thorns_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::THORNS),
+        ("trap_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::TRAP),
+        ("triggered_spell_spell_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::SPELL | TM::TRIGGERED),
+        ("channelled_skill_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::CHANNEL),
+        ("skill_speed_+%_with_channelling_skills", K::Speed, M::Inc, U::PercentPoints, TM::CHANNEL),
+        ("area_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::AREA),
+        ("spell_area_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::SPELL | TM::AREA),
+        ("projectile_attack_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::PROJECTILE),
+        ("melee_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::MELEE | TM::ATTACK),
+        ("attack_and_cast_speed_+%_with_elemental_skills", K::Speed, M::Inc, U::PercentPoints, TM::ELEM),
+        ("attack_and_cast_speed_+%_with_lightning_skills", K::Speed, M::Inc, U::PercentPoints, TM::LIGHTNING),
+        ("curse_area_of_effect_+%", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::CURSE),
+        ("banner_area_of_effect_+%", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::BANNER),
+        ("banner_duration_+%", K::SkillDuration, M::Inc, U::PercentPoints, TM::BANNER),
+        ("slam_skill_area_of_effect_+%", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::SLAM),
+        ("slam_aftershock_chance_%", K::AftershockChance, M::Base, U::PercentPoints, TM::SLAM),
+        ("offering_life_+%", K::Life, M::Inc, U::PercentPoints, TM::OFFERING),
+        ("spell_skill_projectile_speed_+%", K::ProjectileSpeed, M::Inc, U::PercentPoints, TM::SPELL),
+        ("damage_+%_while_shapeshifted", K::Damage, M::Inc, U::PercentPoints, TM::SHAPESHIFT),
+        ("skill_speed_+%_while_shapeshifted", K::Speed, M::Inc, U::PercentPoints, TM::SHAPESHIFT),
+        ("elemental_damage_+%_while_shapeshifted", K::Damage, M::Inc, U::PercentPoints, TM::SHAPESHIFT | TM::ELEM),
+        ("physical_damage_+%_while_shapeshifted", K::Damage, M::Inc, U::PercentPoints, TM::SHAPESHIFT | TM::PHYS),
+        ("penetrate_elemental_resistance_%_while_shapeshifted", K::Penetration, M::Base, U::PercentPoints, TM::SHAPESHIFT | TM::ELEM),
+        // Ailments, buildup, stun, and debuffs (Family 2b)
+        ("hit_damage_stun_multiplier_+%", K::StunStat, M::Inc, U::PercentPoints, TM::NONE),
+        ("hit_damage_immobilisation_multiplier_+%", K::StunStat, M::Inc, U::PercentPoints, TM::NONE),
+        ("hit_damage_pin_multiplier_+%", K::StunStat, M::Inc, U::PercentPoints, TM::NONE),
+        ("hit_damage_electrocute_multiplier_+%", K::AilmentEffect, M::Inc, U::PercentPoints, TM::SHOCK),
+        ("chill_effect_+%", K::AilmentEffect, M::Inc, U::PercentPoints, TM::CHILL),
+        ("chill_duration_+%", K::AilmentDuration, M::Inc, U::PercentPoints, TM::CHILL),
+        ("shock_duration_+%", K::AilmentDuration, M::Inc, U::PercentPoints, TM::SHOCK),
+        ("freeze_duration_+%", K::AilmentDuration, M::Inc, U::PercentPoints, TM::FREEZE),
+        ("faster_bleed_%", K::AilmentFaster, M::Inc, U::PercentPoints, TM::BLEED),
+        ("base_chance_to_inflict_bleeding_%", K::AilmentChance, M::Base, U::PercentPoints, TM::BLEED),
+        ("projectile_ailment_chance_+%", K::AilmentChance, M::Inc, U::PercentPoints, TM::PROJECTILE | TM::AILMENT),
+        ("impale_magnitude_+%", K::AilmentEffect, M::Inc, U::PercentPoints, TM::PHYS),
+        ("blind_effect_+%", K::BuffEffect, M::Inc, U::PercentPoints, TM::BLIND),
+        ("base_debuff_slow_magnitude_+%", K::UtilityStat, M::Inc, U::PercentPoints, TM::NONE),
+        // Defences, thresholds, deflection, block, recovery, flasks, reservation, costs (Family 3)
+        ("freeze_threshold_+%", K::AilmentThreshold, M::Inc, U::PercentPoints, TM::FREEZE),
+        ("base_stun_recovery_+%", K::StunThreshold, M::Inc, U::PercentPoints, TM::NONE),
+        ("deflection_rating_+%", K::DeflectionFromEvasion, M::Inc, U::PercentPoints, TM::NONE),
+        ("additional_maximum_block_%", K::BlockChance, M::Cap, U::PercentPoints, TM::NONE),
+        ("shield_evasion_rating_+%", K::SlotEvasionPct, M::Base, U::PercentPoints, TM::SHIELD),
+        ("maximum_energy_shield_from_body_armour_+%", K::SlotEsPct, M::Base, U::PercentPoints, TM::BODY_ARMOUR),
+        ("chill_effectiveness_on_self_+%", K::SelfAilmentDuration, M::Inc, U::PercentPoints, TM::CHILL),
+        ("ignite_effect_on_self_+%", K::SelfAilmentDuration, M::Inc, U::PercentPoints, TM::IGNITE),
+        ("shocked_effect_on_self_+%", K::SelfAilmentDuration, M::Inc, U::PercentPoints, TM::SHOCK),
+        ("self_elemental_status_duration_-%", K::SelfAilmentDuration, M::Inc, U::NegatedPercent, TM::ELEM),
+        ("physical_damage_taken_recouped_as_life_%", K::RecoupLife, M::Base, U::PercentPoints, TM::PHYS),
+        ("recoup_%_elemental_damage_as_energy_shield", K::RecoupLife, M::Base, U::PercentPoints, TM::ES | TM::ELEM),
+        ("recoup_speed_+%", K::RecoupLife, M::Inc, U::PercentPoints, TM::NONE),
+        ("base_mana_leech_amount_+%", K::LeechAmount, M::Inc, U::PercentPoints, TM::MANA),
+        ("life_recovery_rate_+%", K::LifeRegen, M::Inc, U::PercentPoints, TM::LIFE),
+        ("energy_shield_gained_on_block", K::RecoveryEvent, M::Base, U::Flat, TM::ES),
+        ("flask_mana_to_recover_+%", K::FlaskStat, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
+        ("flask_life_to_recover_+%", K::FlaskStat, M::Inc, U::PercentPoints, TM::FLASK | TM::LIFE),
+        ("flask_life_and_mana_to_recover_+%", K::FlaskStat, M::Inc, U::PercentPoints, TM::FLASK),
+        ("life_flask_charges_gained_+%", K::FlaskStat, M::Inc, U::PercentPoints, TM::FLASK | TM::LIFE),
+        ("mana_flask_charges_gained_+%", K::FlaskStat, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
+        ("flask_mana_charges_used_+%", K::FlaskStat, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
+        ("flask_duration_+%", K::FlaskStat, M::Inc, U::PercentPoints, TM::FLASK),
+        ("guard_flask_effect_+%", K::FlaskStat, M::Inc, U::PercentPoints, TM::FLASK),
+        ("charm_effect_+%", K::FlaskStat, M::Inc, U::PercentPoints, TM::CHARM),
+        ("flask_recovery_amount_%_to_recover_instantly", K::FlaskStat, M::Base, U::PercentPoints, TM::FLASK),
+        ("base_spirit_reservation_efficiency_+%", K::ReservationEfficiency, M::Inc, U::PercentPoints, TM::NONE),
+        ("reservation_efficiency_+%_of_herald_skills", K::ReservationEfficiency, M::Inc, U::PercentPoints, TM::NONE),
+        ("reservation_efficiency_+%_of_meta_skills", K::ReservationEfficiency, M::Inc, U::PercentPoints, TM::TRIGGERED),
+        ("reservation_efficiency_+%_of_companion_skills", K::ReservationEfficiency, M::Inc, U::PercentPoints, TM::MINION),
+        ("base_skill_cost_efficiency_+%", K::CostEfficiency, M::Inc, U::PercentPoints, TM::NONE),
+        ("base_attack_skill_cost_efficiency_+%", K::CostEfficiency, M::Inc, U::PercentPoints, TM::ATTACK),
+        ("base_life_cost_efficiency_+%", K::CostEfficiency, M::Inc, U::PercentPoints, TM::LIFE),
+        ("base_mana_cost_-%", K::CostEfficiency, M::Inc, U::PercentPoints, TM::MANA),
+        ("base_life_cost_+%", K::CostEfficiency, M::Inc, U::NegatedPercent, TM::LIFE),
+        ("base_skill_cost_life_instead_of_mana_%", K::CostEfficiency, M::Base, U::PercentPoints, TM::LIFE),
+        ("spells_cost_life_instead_of_mana_%", K::CostEfficiency, M::Base, U::PercentPoints, TM::SPELL | TM::LIFE),
+        ("base_frenzy_charge_duration_+%", K::UtilityStat, M::Inc, U::PercentPoints, TM::NONE),
+        ("power_charge_duration_+%", K::UtilityStat, M::Inc, U::PercentPoints, TM::NONE),
+        ("endurance_charge_duration_+%", K::UtilityStat, M::Inc, U::PercentPoints, TM::NONE),
+        ("charge_duration_+%", K::UtilityStat, M::Inc, U::PercentPoints, TM::NONE),
+        ("chance_to_gain_1_more_charge_%", K::UtilityStat, M::Base, U::PercentPoints, TM::NONE),
+        ("rage_decay_speed_+%", K::UtilityStat, M::Inc, U::PercentPoints, TM::NONE),
+        ("energy_generated_+%", K::UtilityStat, M::Inc, U::PercentPoints, TM::TRIGGERED),
+        ("active_skill_energy_generated_+%_final", K::UtilityStat, M::More, U::PercentPoints, TM::TRIGGERED),
+        ("remnant_effect_+%", K::UtilityStat, M::Inc, U::PercentPoints, TM::NONE),
+        ("glory_generation_+%_for_banners", K::UtilityStat, M::Inc, U::PercentPoints, TM::BANNER),
+        ("surpassing_chance_%_to_create_an_additional_fissure", K::UtilityStat, M::Base, U::PercentPoints, TM::NONE),
     ])?;
+
+    // Multi-op attributes, dual resistances, non-damaging ailments, and cross-stat thresholds (Family 3)
+    reg.register_single(
+        "all_attributes_+%",
+        vec![
+            m(T::Player, K::Strength, M::Inc, U::PercentPoints, TM::NONE),
+            m(T::Player, K::Dexterity, M::Inc, U::PercentPoints, TM::NONE),
+            m(
+                T::Player,
+                K::Intelligence,
+                M::Inc,
+                U::PercentPoints,
+                TM::NONE,
+            ),
+        ],
+    )?;
+    for &(id, t1, t2) in &[
+        ("fire_and_cold_damage_resistance_%", TM::FIRE, TM::COLD),
+        (
+            "fire_and_lightning_damage_resistance_%",
+            TM::FIRE,
+            TM::LIGHTNING,
+        ),
+        (
+            "cold_and_lightning_damage_resistance_%",
+            TM::COLD,
+            TM::LIGHTNING,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![
+                m(T::Player, K::Resist, M::Base, U::PercentPoints, t1),
+                m(T::Player, K::Resist, M::Base, U::PercentPoints, t2),
+            ],
+        )?;
+    }
+    reg.register_single(
+        "additional_maximum_all_resistances_%",
+        vec![
+            m(T::Player, K::MaxResist, M::Base, U::PercentPoints, TM::ELEM),
+            m(
+                T::Player,
+                K::MaxResist,
+                M::Base,
+                U::PercentPoints,
+                TM::CHAOS,
+            ),
+        ],
+    )?;
+    reg.register_single(
+        "non_damaging_ailment_effect_+%",
+        vec![
+            m(
+                T::Player,
+                K::AilmentEffect,
+                M::Inc,
+                U::PercentPoints,
+                TM::CHILL,
+            ),
+            m(
+                T::Player,
+                K::AilmentEffect,
+                M::Inc,
+                U::PercentPoints,
+                TM::SHOCK,
+            ),
+        ],
+    )?;
+    reg.register_single(
+        "witchhunter_armour_evasion_+%_final",
+        vec![
+            m(T::Player, K::Armour, M::More, U::PercentPoints, TM::NONE),
+            m(T::Player, K::Evasion, M::More, U::PercentPoints, TM::NONE),
+        ],
+    )?;
+    reg.register_single(
+        "armour_evasion_+%_while_leeching",
+        vec![
+            mc(
+                T::Player,
+                K::Armour,
+                M::Inc,
+                U::PercentPoints,
+                TM::NONE,
+                C::WhileLeeching,
+            ),
+            mc(
+                T::Player,
+                K::Evasion,
+                M::Inc,
+                U::PercentPoints,
+                TM::NONE,
+                C::WhileLeeching,
+            ),
+        ],
+    )?;
+    reg.register_single(
+        "you_and_allies_in_presence_attack_speed_+%",
+        vec![
+            m(T::Player, K::Speed, M::Inc, U::PercentPoints, TM::ATTACK),
+            m(
+                T::AlliesInPresence,
+                K::Speed,
+                M::Inc,
+                U::PercentPoints,
+                TM::ATTACK,
+            ),
+        ],
+    )?;
+    for &(id, key, req, stat) in &[
+        (
+            "add_%_maximum_energy_shield_to_stun_threshold",
+            K::StunThreshold,
+            TM::NONE,
+            SR::MaxEs,
+        ),
+        (
+            "add_%_maximum_energy_shield_to_ailment_threshold",
+            K::AilmentThreshold,
+            TM::NONE,
+            SR::MaxEs,
+        ),
+        (
+            "add_%_maximum_energy_shield_to_freeze_threshold",
+            K::AilmentThreshold,
+            TM::FREEZE,
+            SR::MaxEs,
+        ),
+        (
+            "evasion_rating_%_to_gain_as_armour",
+            K::Armour,
+            TM::NONE,
+            SR::Evasion,
+        ),
+        (
+            "attack_maximum_added_lightning_damage_%_of_maximum_mana",
+            K::DamageMax,
+            TM::ATTACK | TM::LIGHTNING,
+            SR::MaxMana,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![mt(
+                T::Player,
+                key,
+                M::Base,
+                U::PercentPoints,
+                req,
+                vec![Tag::PercentStat { stat, cap: None }],
+            )],
+        )?;
+    }
+    reg.register_single(
+        "damage_+%_with_shield_skills_per_2%_attack_block",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::ATTACK | TM::SHIELD,
+            vec![Tag::PerStat {
+                stat: SR::BlockChance,
+                div: 2.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "enemies_damage_taken_+%_while_cursed",
+        vec![mc(
+            T::Enemy,
+            K::EnemyDamageTaken,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            C::EnemyCursed,
+        )],
+    )?;
 
     reg.register_single(
         "gain_X_max_life_per_8_armour_on_equipped_helmet",
@@ -325,34 +644,25 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE, vec![])])?;
     }
 
-    // Companion stats
-    reg_all(
-        reg,
-        T::Minion,
-        &[
-            (
-                "companion_damage_+%",
-                K::Damage,
-                M::Inc,
-                U::PercentPoints,
-                TM::MINION,
-            ),
-            (
-                "companion_maximum_life_+%",
-                K::Life,
-                M::Inc,
-                U::PercentPoints,
-                TM::MINION,
-            ),
-            (
-                "companion_movement_speed_%",
-                K::Speed,
-                M::Inc,
-                U::PercentPoints,
-                TM::MINION | TM::MOVE,
-            ),
-        ],
-    )?;
+    // Minion & Companion stats (Family 2c)
+    #[rustfmt::skip]
+    reg_all(reg, T::Minion, &[
+        ("companion_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::MINION),
+        ("companion_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::MINION),
+        ("companion_maximum_life_+%", K::Life, M::Inc, U::PercentPoints, TM::MINION),
+        ("companion_movement_speed_%", K::Speed, M::Inc, U::PercentPoints, TM::MINION | TM::MOVE),
+        ("companion_elemental_resistance_%", K::Resist, M::Base, U::PercentPoints, TM::MINION | TM::ELEM),
+        ("companion_area_of_effect_+%", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::MINION),
+        ("minion_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::MINION),
+        ("minion_command_skill_cooldown_speed_+%", K::CooldownRecovery, M::Inc, U::PercentPoints, TM::MINION),
+        ("minion_chaos_resistance_%", K::Resist, M::Base, U::PercentPoints, TM::MINION | TM::CHAOS),
+        ("minion_fire_damage_resistance_%", K::Resist, M::Base, U::PercentPoints, TM::MINION | TM::FIRE),
+        ("minion_additional_physical_damage_reduction_%", K::PhysDamageReduction, M::Base, U::PercentPoints, TM::MINION),
+        ("active_skill_minion_damage_+%_final", K::Damage, M::More, U::PercentPoints, TM::MINION),
+        ("active_skill_hidden_minion_damage_+%_final", K::Damage, M::More, U::PercentPoints, TM::MINION),
+        ("active_skill_minion_life_+%_final", K::Life, M::More, U::PercentPoints, TM::MINION),
+        ("active_skill_minion_movement_velocity_+%_final", K::Speed, M::More, U::PercentPoints, TM::MINION | TM::MOVE),
+    ])?;
 
     // Dual-stat passives
     for &(id, k1, k2, mode, unit) in &[
@@ -473,12 +783,142 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             TM::NONE,
             C::EnemyDazed,
         ),
+        (
+            "attack_speed_while_dual_wielding_+%",
+            K::Speed,
+            M::Inc,
+            TM::ATTACK,
+            C::DualWielding,
+        ),
+        (
+            "accuracy_rating_while_dual_wielding_+%",
+            K::Accuracy,
+            M::Inc,
+            TM::ATTACK,
+            C::DualWielding,
+        ),
+        (
+            "damage_vs_enemies_on_low_life_+%",
+            K::Damage,
+            M::Inc,
+            TM::NONE,
+            C::EnemyLowLife,
+        ),
+        (
+            "attack_damage_vs_bleeding_enemies_+%",
+            K::Damage,
+            M::Inc,
+            TM::ATTACK,
+            C::EnemyBleeding,
+        ),
+        (
+            "critical_strike_chance_+%_vs_immobilised_enemies",
+            K::CritChance,
+            M::Inc,
+            TM::NONE,
+            C::EnemyImmobilised,
+        ),
+        (
+            "spell_damage_+%_while_you_have_arcane_surge",
+            K::Damage,
+            M::Inc,
+            TM::SPELL,
+            C::ArcaneSurge,
+        ),
+        (
+            "projectile_damage_+%_if_youve_dealt_melee_hit_recently",
+            K::Damage,
+            M::Inc,
+            TM::PROJECTILE,
+            C::MeleeHitRecently,
+        ),
+        (
+            "stun_threshold_+%_when_on_full_life",
+            K::StunThreshold,
+            M::Inc,
+            TM::NONE,
+            C::OnFullLife,
+        ),
+        (
+            "evasion_+%_if_hit_recently",
+            K::Evasion,
+            M::Inc,
+            TM::NONE,
+            C::BeenHitRecently,
+        ),
+        (
+            "armour_+%_if_have_been_hit_recently",
+            K::Armour,
+            M::Inc,
+            TM::NONE,
+            C::BeenHitRecently,
+        ),
+        (
+            "life_recovery_+%_from_flasks_while_on_low_life",
+            K::FlaskStat,
+            M::Inc,
+            TM::FLASK | TM::LIFE,
+            C::OnLowLife,
+        ),
+        (
+            "attack_speed_+%_while_surrounded",
+            K::Speed,
+            M::Inc,
+            TM::ATTACK,
+            C::WhileSurrounded,
+        ),
+        (
+            "accuracy_rating_+%_while_surrounded",
+            K::Accuracy,
+            M::Inc,
+            TM::ATTACK,
+            C::WhileSurrounded,
+        ),
+        (
+            "movement_speed_+%_while_surrounded",
+            K::Speed,
+            M::Inc,
+            TM::MOVE,
+            C::WhileSurrounded,
+        ),
+        (
+            "surrounded_area_of_effect_+%",
+            K::AreaOfEffect,
+            M::Inc,
+            TM::NONE,
+            C::WhileSurrounded,
+        ),
+        (
+            "cast_speed_+%_when_on_low_life",
+            K::Speed,
+            M::Inc,
+            TM::SPELL,
+            C::OnLowLife,
+        ),
+        (
+            "movement_velocity_+%_when_on_low_life",
+            K::Speed,
+            M::Inc,
+            TM::MOVE,
+            C::OnLowLife,
+        ),
     ] {
         reg.register_single(
             id,
             vec![mc(T::Player, key, mode, U::PercentPoints, req, cond)],
         )?;
     }
+    reg.register_single(
+        "life_regeneration_rate_per_minute_%_while_surrounded",
+        vec![mc(
+            T::Player,
+            K::LifeRegenPct,
+            M::Base,
+            U::PerMinute,
+            TM::NONE,
+            C::WhileSurrounded,
+        )],
+    )?;
 
     Ok(())
 }

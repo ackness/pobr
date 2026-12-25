@@ -62,8 +62,7 @@ impl ClipboardDecoder {
             .map(|s| (s.id.as_str(), s.is_local))
             .collect();
         let mut by_locale: BTreeMap<LocaleCode, Vec<CompiledTemplate>> = BTreeMap::new();
-        let mut seen: BTreeSet<(LocaleCode, Vec<String>, String, bool)> = BTreeSet::new();
-
+        let mut seen = BTreeSet::new();
         for rec in &pack.csd {
             let loc = match rec.lang.as_deref() {
                 None => LocaleCode::En,
@@ -71,10 +70,14 @@ impl ClipboardDecoder {
                 Some("Traditional Chinese") => LocaleCode::ZhTw,
                 _ => continue,
             };
-            let list = by_locale.entry(loc).or_default();
-            compile_csd_record(loc, rec, &local_map, &mut seen, list);
+            compile_csd_record(
+                loc,
+                rec,
+                &local_map,
+                &mut seen,
+                by_locale.entry(loc).or_default(),
+            );
         }
-
         Self { by_locale }
     }
 
@@ -153,70 +156,62 @@ impl ClipboardDecoder {
         let mut matches = Vec::new();
         let mut seen_sig = BTreeSet::new();
         for tpl in templates {
-            if let Some(mut vals) = match_template(tpl, &norm) {
-                if tpl.negate {
-                    for v in &mut vals {
-                        *v = -*v;
-                    }
-                }
-                if tpl.per_minute {
-                    for v in &mut vals {
-                        *v *= 60.0;
-                    }
-                }
-                if !conditions_match(&tpl.conditions, &vals) {
-                    continue;
-                }
-                let mut slots = Vec::with_capacity(tpl.ids.len());
-                let mut stat_ids = Vec::with_capacity(tpl.ids.len());
-                let mut any_local = false;
-                for (i, sid) in tpl.ids.iter().enumerate() {
-                    let val = if tpl.placeholder_indices.contains(&i) {
-                        vals.get(i).copied().unwrap_or(0.0)
-                    } else if let Some(cond) = tpl.conditions.get(i) {
-                        if cond == "0" || cond == "0|0" {
-                            // Zero-guarded companion stat (e.g. `local_weapon_no_physical_damage == 0`):
-                            // condition only gates text formatting; never emit it as active flag `1.0`.
-                            continue;
-                        } else if let Ok(exact) = cond.parse::<f64>() {
-                            exact
-                        } else if tpl.placeholder_indices.is_empty() {
-                            1.0
-                        } else {
-                            continue;
-                        }
+            let Some(mut vals) = match_template(tpl, &norm) else {
+                continue;
+            };
+            let scale =
+                if tpl.negate { -1.0 } else { 1.0 } * if tpl.per_minute { 60.0 } else { 1.0 };
+            if scale != 1.0 {
+                vals.iter_mut().for_each(|v| *v *= scale);
+            }
+            if !conditions_match(&tpl.conditions, &vals) {
+                continue;
+            }
+            let (mut slots, mut stat_ids, mut any_local) = (
+                Vec::with_capacity(tpl.ids.len()),
+                Vec::with_capacity(tpl.ids.len()),
+                false,
+            );
+            for (i, sid) in tpl.ids.iter().enumerate() {
+                let val = if tpl.placeholder_indices.contains(&i) {
+                    vals.get(i).copied().unwrap_or(0.0)
+                } else if let Some(cond) = tpl.conditions.get(i) {
+                    if cond == "0" || cond == "0|0" {
+                        continue;
+                    } else if let Ok(exact) = cond.parse::<f64>() {
+                        exact
                     } else if tpl.placeholder_indices.is_empty() {
                         1.0
                     } else {
                         continue;
-                    };
-                    // Clipboard text renders permyriad local crit as percentage points (`+2%`),
-                    // whereas native `local_critical_strike_chance` is stored in basis points (200).
-                    let norm_val = if sid == "local_critical_strike_chance" {
-                        val * 100.0
-                    } else {
-                        val
-                    };
-                    any_local |= tpl.is_local[i];
-                    stat_ids.push(sid.clone());
-                    slots.push(StatSlot {
-                        stat_id: sid.clone(),
-                        value: norm_val,
-                        is_local: tpl.is_local[i],
-                    });
-                }
-                if slots.is_empty() {
+                    }
+                } else if tpl.placeholder_indices.is_empty() {
+                    1.0
+                } else {
                     continue;
-                }
-                let sig = (stat_ids.clone(), any_local, tpl.negate);
-                if seen_sig.insert(sig) {
-                    matches.push(DecodeCandidate {
-                        stat_ids,
-                        any_local,
-                        slots,
-                        template: tpl.raw_template.clone(),
-                    });
-                }
+                };
+                // Clipboard text renders permyriad local crit as percentage points (`+2%`),
+                // whereas native `local_critical_strike_chance` is stored in basis points (200).
+                let norm_val = if sid == "local_critical_strike_chance" {
+                    val * 100.0
+                } else {
+                    val
+                };
+                any_local |= tpl.is_local[i];
+                stat_ids.push(sid.clone());
+                slots.push(StatSlot {
+                    stat_id: sid.clone(),
+                    value: norm_val,
+                    is_local: tpl.is_local[i],
+                });
+            }
+            if !slots.is_empty() && seen_sig.insert((stat_ids.clone(), any_local, tpl.negate)) {
+                matches.push(DecodeCandidate {
+                    stat_ids,
+                    any_local,
+                    slots,
+                    template: tpl.raw_template.clone(),
+                });
             }
         }
 
@@ -440,34 +435,26 @@ fn parse_template_parts(tpl: &str) -> Option<(Vec<String>, Vec<usize>)> {
 }
 
 fn match_template(tpl: &CompiledTemplate, norm: &str) -> Option<Vec<f64>> {
-    let first = &tpl.literals[0];
-    let mut rest = norm.strip_prefix(first.as_str())?;
+    let mut rest = norm.strip_prefix(tpl.literals[0].as_str())?;
     if tpl.placeholder_indices.is_empty() {
         return rest.is_empty().then(Vec::new);
     }
-
-    let max_idx = tpl.placeholder_indices.iter().copied().max().unwrap_or(0);
-    let mut values = vec![0.0; max_idx + 1];
-
+    let mut values = vec![0.0; tpl.placeholder_indices.iter().copied().max().unwrap_or(0) + 1];
     for (pos, &slot_idx) in tpl.placeholder_indices.iter().enumerate() {
         let next_lit = &tpl.literals[pos + 1];
         let num_str = if next_lit.is_empty() {
-            let s = rest;
-            rest = "";
-            s
+            std::mem::take(&mut rest)
         } else {
             let end = rest.find(next_lit.as_str())?;
             let s = &rest[..end];
             rest = &rest[end + next_lit.len()..];
             s
         };
-        let cleaned = num_str.trim().trim_prefix('+');
-        let parsed: f64 = cleaned.parse().ok()?;
+        let parsed: f64 = num_str.trim().trim_prefix('+').parse().ok()?;
         if !parsed.is_finite() {
             return None;
         }
         values[slot_idx] = parsed;
     }
-
     rest.is_empty().then_some(values)
 }

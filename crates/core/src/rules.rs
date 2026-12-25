@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{DamageType, SourceInstanceId, SourcePacket, StatSlot};
 
-/// 64-bit orthogonal tag mask for skills, weapons, elements, ailments, and armour slots.
+/// 128-bit orthogonal tag mask for skills, weapons, elements, ailments, and armour slots.
 /// Matching is strictly `(ctx & req) == req && (ctx & exc) == 0`.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
-pub struct TagMask(pub u64);
+pub struct TagMask(pub u128);
 
 impl TagMask {
     pub const NONE: Self = Self(0);
@@ -86,6 +86,13 @@ impl TagMask {
     pub const LIFE: Self = Self(1 << 61);
     pub const MANA: Self = Self(1 << 62);
     pub const ES: Self = Self(1 << 63);
+    // Extended PoE2 weapon classes (bits 64..69)
+    pub const SPEAR: Self = Self(1 << 64);
+    pub const FLAIL: Self = Self(1 << 65);
+    pub const CLAW: Self = Self(1 << 66);
+    pub const AXE: Self = Self(1 << 67);
+    pub const WAND: Self = Self(1 << 68);
+    pub const MARTIAL_WEAPON: Self = Self(1 << 69);
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -227,6 +234,7 @@ pub enum ScenarioVar {
     WitheredStacks,
     CriticalWeaknessStacks,
     SocketedRunes,
+    NearbyEnemies,
 }
 
 /// Aggregation semantics for numeric modifiers.
@@ -377,6 +385,13 @@ pub enum FlagId {
     CullingStrike,
     IgnoreEnemyRes,
     InvertEnemyRes,
+    CannotCrit,
+    DealNoElementalDamage,
+    DealNoChaosDamage,
+    CannotIgnite,
+    CannotFreeze,
+    CannotShock,
+    CannotBleed,
     NoLifeLeechStopFull,
     LifeLeechOvercap,
     MinionSplash,
@@ -490,6 +505,7 @@ pub enum ModKey {
     StunStat,
     OnHitChance,
     EntityLimit,
+    SurroundedOffset,
     UtilityStat,
     // Item-local stats settled before actor aggregation
     LocalWeaponPhysPct,

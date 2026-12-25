@@ -194,6 +194,10 @@ pub struct BuildSpec {
     pub active_skill_types: Vec<String>,
     #[serde(skip)]
     pub deals_no_damage: bool,
+    #[serde(skip)]
+    pub base_chaos_dot_dps: f64,
+    #[serde(skip)]
+    pub spell_dmg_applies_to_dot: bool,
     #[serde(default)]
     pub scenario: ScenarioInput,
 }
@@ -251,6 +255,8 @@ impl Default for BuildSpec {
             passive_variant_overrides: Vec::new(),
             active_skill_types: Vec::new(),
             deals_no_damage: false,
+            base_chaos_dot_dps: 0.0,
+            spell_dmg_applies_to_dot: false,
             scenario: ScenarioInput::default(),
         }
     }
@@ -293,8 +299,6 @@ pub(crate) struct ActorInputs {
     pub global_added_ranges: Vec<AddedRangeEntry>,
     pub conversions: Vec<ConvEntry>,
     pub ally_in_presence_bonus_damage: f64,
-    pub ally_out_of_presence_bonus_damage: f64,
-    pub unexecuted: Vec<crate::rules::UnsupportedEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -348,6 +352,7 @@ pub(crate) struct AilmentsDot {
     pub poison_chance: f64,
     pub shock_effect: f64,
     pub shock_chance: f64,
+    pub chaos_dot_dps: f64,
 }
 
 pub(crate) use minions::MinionSummary;
@@ -368,50 +373,40 @@ pub(crate) struct StageOutputs {
 pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -> StageOutputs {
     let mut resolved = stage1_resolve(build, registry);
     let actors = stage2_actor_inputs(build, &resolved);
-    if !actors.unexecuted.is_empty() {
-        resolved
-            .coverage_gate
-            .unsupported
-            .extend(actors.unexecuted.clone());
-    }
     let (survival, snap) = survival::evaluate_survival(build, &actors);
     let hits = stage3_hand_hits(build, &resolved, &actors, &snap);
     let rates = stage4_rates(build, &actors, &snap, &hits);
     let ailments = ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates);
     let minion = minions::evaluate_minion(build, &actors, &snap);
 
-    let hit_dps = if hits.hands.is_empty() {
-        0.0
-    } else if hits.hands.len() == 2 {
-        match build.dual_wield_mode {
+    let hit_dps = match hits.hands.as_slice() {
+        [] => 0.0,
+        [mh, oh] => match build.dual_wield_mode {
             DualWieldMode::Alternating => {
-                hits.hands[0].avg_hit * rates.per_hand_aps[0]
-                    + hits.hands[1].avg_hit * rates.per_hand_aps[1]
+                mh.avg_hit * rates.per_hand_aps[0] + oh.avg_hit * rates.per_hand_aps[1]
             }
-            DualWieldMode::Simultaneous => {
-                (hits.hands[0].avg_hit + hits.hands[1].avg_hit) * rates.combined_aps
-            }
-        }
-    } else {
-        hits.hands[0].avg_hit * rates.combined_aps
+            DualWieldMode::Simultaneous => (mh.avg_hit + oh.avg_hit) * rates.combined_aps,
+        },
+        [h, ..] => h.avg_hit * rates.combined_aps,
     };
 
     let mut raw_dps = hit_dps * f64::from(hits.projectile_count)
         + ailments.ignite_dps
         + ailments.bleed_dps
-        + ailments.poison_dps;
+        + ailments.poison_dps
+        + ailments.chaos_dot_dps;
     let skill_ctx = build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
     if raw_dps > 0.0
         && actors
             .mods
             .has_flag(TargetSel::Player, FlagId::CullingStrike, skill_ctx, &snap)
     {
-        let cull_thresh = if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
+        let cull = if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
             0.05
         } else {
             0.35
         };
-        raw_dps /= 1.0 - cull_thresh;
+        raw_dps /= 1.0 - cull;
     }
 
     let combined_dps = if raw_dps.is_finite() {
@@ -496,10 +491,6 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
     }
 }
 
-fn is_valid_positive_integer(val: f64) -> bool {
-    val.is_finite() && val >= 1.0 && (val - val.round()).abs() < 1e-9
-}
-
 #[derive(Default)]
 struct LocalWeaponMods {
     phys_pct: f64,
@@ -517,9 +508,8 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
     let init_snap = StatSnapshot::from_build(build);
     let mut mods = ModStore::default();
     let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
-    let mut global_added_ranges = Vec::new();
-    let mut conversions = Vec::new();
-    let mut rally_ratios = Vec::new();
+    let (mut global_added_ranges, mut conversions, mut rally_ratios) =
+        (Vec::new(), Vec::new(), Vec::new());
 
     for (slot, bound) in &resolved.effects {
         match &bound.op {
@@ -534,9 +524,11 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 tags,
             } => {
                 if let crate::rules::ValueExpr::BasePlusPerVar { var, .. } = expr {
-                    let count = init_snap.var(*var);
+                    let c = init_snap.var(*var);
                     if !init_snap.has_cond(ConditionKey::EffectiveMode)
-                        || !is_valid_positive_integer(count)
+                        || !c.is_finite()
+                        || c < 1.0
+                        || (c - c.round()).abs() >= 1e-9
                     {
                         continue;
                     }
@@ -548,10 +540,10 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         match key {
                             ModKey::LocalWeaponPhysPct => lw.phys_pct += eff_val,
                             ModKey::Flag(FlagId::LocalWeaponNoPhys) if eff_val != 0.0 => {
-                                lw.no_phys = true;
+                                lw.no_phys = true
                             }
                             ModKey::Flag(FlagId::AlwaysHit) if eff_val != 0.0 => {
-                                lw.always_hit = true;
+                                lw.always_hit = true
                             }
                             ModKey::LocalWeaponAttackSpeedPct => lw.aps_pct += eff_val,
                             ModKey::LocalWeaponCritPct => lw.crit_pct += eff_val,
@@ -576,6 +568,22 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         *target
                     };
                     mods.add(eff_target, *key, *mode, val, *req, *exc, tags.clone());
+                    if build.minion.is_some()
+                        && matches!(
+                            target,
+                            TargetSel::SupportedSkill | TargetSel::AlliesInPresence
+                        )
+                    {
+                        mods.add(
+                            TargetSel::Minion,
+                            *key,
+                            *mode,
+                            val,
+                            *req,
+                            *exc,
+                            tags.clone(),
+                        );
+                    }
                 }
             }
             EffectOp::AddDamageRange {
@@ -630,14 +638,13 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 is_gain,
                 tags,
             } => {
-                let pct = bound.slot_values.get(*pct_slot).map_or(0.0, |s| s.value);
                 conversions.push(ConvEntry {
                     is_skill_phase: *target == TargetSel::SupportedSkill,
                     req: *req,
                     exc: *exc,
                     from: *from,
                     to: *to,
-                    pct,
+                    pct: bound.slot_values.get(*pct_slot).map_or(0.0, |s| s.value),
                     is_gain: *is_gain,
                     tags: tags.clone(),
                 });
@@ -654,7 +661,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
         .iter()
         .map(|w| {
             let lw = local_w.get(&w.slot);
-            let qual_pct = match w.slot {
+            let qual = match w.slot {
                 SlotKind::WeaponMain => build.weapon_quality[0],
                 SlotKind::WeaponOff => build.weapon_quality[1],
                 _ => 0.0,
@@ -665,7 +672,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 lw.map_or([0.0; 5], |l| l.add_min),
                 lw.map_or([0.0; 5], |l| l.add_max),
                 lw.map_or(0.0, |l| l.phys_pct),
-                qual_pct,
+                qual,
                 lw.is_some_and(|l| l.no_phys),
             );
             SettledWeapon {
@@ -697,8 +704,6 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
         global_added_ranges,
         conversions,
         ally_in_presence_bonus_damage,
-        ally_out_of_presence_bonus_damage: 0.0,
-        unexecuted: Vec::new(),
     }
 }
 
@@ -754,6 +759,11 @@ fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
             ("Sword", TagMask::SWORD),
             ("Mace", TagMask::MACE),
             ("Dagger", TagMask::DAGGER),
+            ("Spear", TagMask::SPEAR),
+            ("Flail", TagMask::FLAIL),
+            ("Claw", TagMask::CLAW),
+            ("Axe", TagMask::AXE),
+            ("/Wands/", TagMask::WAND),
             (
                 "Quarterstaff",
                 TagMask::QUARTERSTAFF.union(TagMask::TWO_HAND),
@@ -766,6 +776,9 @@ fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
             if id.contains(pat) {
                 ctx |= tag;
             }
+        }
+        if !id.contains("/Wands/") && !id.contains("/Staves/") && !id.contains("/Sceptres/") {
+            ctx |= TagMask::MARTIAL_WEAPON;
         }
         has_ranged = id.contains("/Bows/") || id.contains("/Crossbows/");
     }
@@ -802,7 +815,7 @@ fn resolve_5elem_hit(
     let is_spell = hand_slot.is_none();
     let skill_ctx = build_skill_ctx(build, hand_slot);
 
-    // Add global flat damage ranges matching this skill context.
+    // Add global flat damage ranges + Base Damage/DamageMax mods (`% of max life/mana as added`).
     for entry in &actors.global_added_ranges {
         if !skill_ctx.matches(entry.req, entry.exc) {
             continue;
@@ -816,36 +829,55 @@ fn resolve_5elem_hit(
             base_max[idx] += hi;
         }
     }
+    for dt in DamageType::ALL {
+        let dt_req = skill_ctx | TagMask::element_req(dt);
+        let flat = p.base(ModKey::Damage, dt_req);
+        let flat_max = p.base(ModKey::DamageMax, dt_req);
+        if flat > 0.0 || flat_max > 0.0 {
+            base_min[dt.idx()] += flat;
+            base_max[dt.idx()] += flat + flat_max;
+        }
+    }
 
-    // Assemble conversion & gain-as-extra table dynamically against `skill_ctx` + `snap`.
     let mut conv = hit::ConversionTable {
         gain_as_cold_instead: p.flag(FlagId::GainAllAsColdInstead, skill_ctx),
         ..Default::default()
     };
     for c in &actors.conversions {
-        if !skill_ctx.matches(c.req, c.exc) {
-            continue;
-        }
-        let Some(eff_pct) = eval_tags(c.pct, &c.tags, snap) else {
+        let Some(eff_pct) = skill_ctx
+            .matches(c.req, c.exc)
+            .then(|| eval_tags(c.pct, &c.tags, snap))
+            .flatten()
+            .map(|v| v.max(0.0))
+        else {
             continue;
         };
-        let eff_pct = eff_pct.max(0.0);
         if c.is_gain {
             match c.from {
                 Some(src) => conv.gains[src.idx()][c.to.idx()] += eff_pct,
                 None => conv.gain_all_as[c.to.idx()] += eff_pct,
             }
         } else if let Some(src) = c.from {
-            if c.is_skill_phase {
-                conv.skill[src.idx()][c.to.idx()] += eff_pct;
+            let dst = if c.is_skill_phase {
+                &mut conv.skill
             } else {
-                conv.global[src.idx()][c.to.idx()] += eff_pct;
-            }
+                &mut conv.global
+            };
+            dst[src.idx()][c.to.idx()] += eff_pct;
         }
     }
 
-    let post_min = hit::apply_conversion_and_gain(base_min, &conv);
-    let post_max = hit::apply_conversion_and_gain(base_max, &conv);
+    let (mut post_min, mut post_max) = (
+        hit::apply_conversion_and_gain(base_min, &conv),
+        hit::apply_conversion_and_gain(base_max, &conv),
+    );
+    if p.flag(FlagId::DealNoElementalDamage, skill_ctx) {
+        post_min[1..=3].fill(0.0);
+        post_max[1..=3].fill(0.0);
+    }
+    if p.flag(FlagId::DealNoChaosDamage, skill_ctx) {
+        (post_min[4], post_max[4]) = (0.0, 0.0);
+    }
 
     let rage_more = if is_spell {
         1.0
@@ -867,22 +899,20 @@ fn resolve_5elem_hit(
     let dt_taken_mult = (1.0 + e.inc(ModKey::EnemyDamageTaken, skill_ctx) / 100.0).max(0.0)
         * e.more(ModKey::EnemyDamageTaken, skill_ctx);
 
-    let mut damaging_hit = [0.0_f64; 5];
-    let mut total_hit = 0.0_f64;
-
+    let (mut damaging_hit, mut total_hit) = ([0.0_f64; 5], 0.0_f64);
     for dt in DamageType::ALL {
         let i = dt.idx();
         if post_min[i] <= 0.0 && post_max[i] <= 0.0 {
             continue;
         }
         let dt_ctx = skill_ctx | TagMask::damage_ctx(dt);
-        let inc = p.inc(ModKey::Damage, dt_ctx) + proj_speed_dmg_inc;
-        let more = p.more(ModKey::Damage, dt_ctx) * rage_more;
-        let max_more = p.more(ModKey::DamageMax, dt_ctx);
-        let common = (1.0 + inc / 100.0).max(0.0) * more * skill_base_mult;
-        let scaled_min = (post_min[i] * common).max(0.0);
-        let scaled_max = (post_max[i] * common * max_more).max(scaled_min);
-        let scaled = hit::expected_roll(scaled_min, scaled_max, lucky);
+        let common = (1.0 + (p.inc(ModKey::Damage, dt_ctx) + proj_speed_dmg_inc) / 100.0).max(0.0)
+            * p.more(ModKey::Damage, dt_ctx)
+            * rage_more
+            * skill_base_mult;
+        let smin = (post_min[i] * common).max(0.0);
+        let smax = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(smin);
+        let scaled = hit::expected_roll(smin, smax, lucky);
         damaging_hit[i] = scaled;
 
         let mitigated = if dt == DamageType::Physical {
@@ -891,19 +921,19 @@ fn resolve_5elem_hit(
             } else {
                 0.0
             };
-            let res_eff = build.scenario.enemy_resists[i].clamp(-200.0, 90.0);
-            scaled * (1.0 - pdr) * (1.0 - res_eff / 100.0)
+            scaled
+                * (1.0 - pdr)
+                * (1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0)
         } else {
             let exp_mult = (1.0 + p.inc(ModKey::ExposureEffect, dt_ctx) / 100.0).max(0.0);
-            let exp_delta = build.scenario.enemy_exposures[i] * exp_mult;
-            let raw_res = build.scenario.enemy_resists[i] + exp_delta;
+            let raw_res =
+                build.scenario.enemy_resists[i] + build.scenario.enemy_exposures[i] * exp_mult;
             let res_eff = if p.flag(FlagId::InvertEnemyRes, dt_ctx) {
                 (-raw_res).clamp(-200.0, 90.0)
             } else if p.flag(FlagId::IgnoreEnemyRes, dt_ctx) {
                 0.0
             } else {
-                let pen = p.eval(ModKey::Penetration, dt_ctx, 0.0);
-                hit::apply_penetration(raw_res, pen)
+                hit::apply_penetration(raw_res, p.eval(ModKey::Penetration, dt_ctx, 0.0))
             };
             scaled * (1.0 - res_eff / 100.0)
         };
@@ -913,41 +943,46 @@ fn resolve_5elem_hit(
     let hit_chance = if is_spell {
         1.0
     } else {
-        let always_hit = local_always_hit || p.flag(FlagId::AlwaysHit, skill_ctx);
-        let base_acc = if build.class_name.is_empty() && local_accuracy == 0.0 {
-            (-6.0 + 6.0 * snap.level).max(0.0)
+        let always = local_always_hit || p.flag(FlagId::AlwaysHit, skill_ctx);
+        let dex_acc = if build.class_name.is_empty() && local_accuracy == 0.0 {
+            0.0
         } else {
-            (-6.0 + 6.0 * snap.level + 6.0 * snap.dexterity.max(0.0) + local_accuracy).max(0.0)
+            6.0 * snap.dexterity.max(0.0) + local_accuracy
         };
-        let total_acc = p.eval(ModKey::Accuracy, skill_ctx, base_acc);
-        hit::poe2_hit_chance(total_acc, build.scenario.enemy_evasion, always_hit)
+        let total_acc = p.eval(
+            ModKey::Accuracy,
+            skill_ctx,
+            (-6.0 + 6.0 * snap.level + dex_acc).max(0.0),
+        );
+        hit::poe2_hit_chance(total_acc, build.scenario.enemy_evasion, always)
     };
 
-    let crit_inc = p.inc(ModKey::CritChance, skill_ctx);
-    let crit_more = p.more(ModKey::CritChance, skill_ctx);
-    let base_crit_bonus = p.eval(ModKey::BaseCritChance, skill_ctx, 0.0);
-    let crit_weakness_pct = snap
-        .var(ScenarioVar::CriticalWeaknessStacks)
-        .clamp(0.0, 10.0);
     let crit_mult = (1.0 + (100.0 + p.eval(ModKey::CritMult, skill_ctx, 0.0)) / 100.0).max(1.0);
-    let pre_crit = ((((base_crit_pct + base_crit_bonus) * (1.0 + crit_inc / 100.0) * crit_more)
-        + crit_weakness_pct)
-        / 100.0)
-        .clamp(0.0, 1.0);
-    let eff_crit = pre_crit * hit_chance;
+    let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
+        0.0
+    } else {
+        let base_c = base_crit_pct + p.eval(ModKey::BaseCritChance, skill_ctx, 0.0);
+        let cw = snap
+            .var(ScenarioVar::CriticalWeaknessStacks)
+            .clamp(0.0, 10.0);
+        (((base_c
+            * (1.0 + p.inc(ModKey::CritChance, skill_ctx) / 100.0)
+            * p.more(ModKey::CritChance, skill_ctx))
+            + cw)
+            / 100.0)
+            .clamp(0.0, 1.0)
+    };
     let crit_factor = if build.scenario.apply_crit_average && pre_crit > 0.0 {
         1.0 + pre_crit * (crit_mult - 1.0)
     } else {
         1.0
     };
-    for v in &mut damaging_hit {
-        *v *= crit_factor;
-    }
+    damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
 
     hit::ResolvedHit {
         avg_hit: total_hit * crit_factor * hit_chance,
         damaging_hit,
-        crit_chance: eff_crit,
+        crit_chance: pre_crit * hit_chance,
         crit_mult,
     }
 }
@@ -968,6 +1003,17 @@ fn stage3_hand_hits(
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0);
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
+    let mk_hand =
+        |slot, rh: hit::ResolvedHit, local_aps, ignore_poison_cap, base_poison_dps| HandHit {
+            slot,
+            avg_hit: rh.avg_hit,
+            damaging_hit: rh.damaging_hit,
+            crit_chance: rh.crit_chance,
+            crit_mult: rh.crit_mult,
+            local_aps,
+            ignore_poison_cap,
+            base_poison_dps,
+        };
 
     let hands: Vec<HandHit> = if let Some(sp) = &build.spell_base {
         let base = [
@@ -977,7 +1023,7 @@ fn stage3_hand_hits(
             sp.base_lightning,
             sp.base_chaos,
         ];
-        let resolved_hit = resolve_5elem_hit(
+        let rh = resolve_5elem_hit(
             build,
             actors,
             snap,
@@ -989,22 +1035,19 @@ fn stage3_hand_hits(
             0.0,
             true,
         );
-        vec![HandHit {
-            slot: SlotKind::WeaponMain,
-            avg_hit: resolved_hit.avg_hit,
-            damaging_hit: resolved_hit.damaging_hit,
-            crit_chance: resolved_hit.crit_chance,
-            crit_mult: resolved_hit.crit_mult,
-            local_aps: sp.base_cast_rate,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
-        }]
+        vec![mk_hand(
+            SlotKind::WeaponMain,
+            rh,
+            sp.base_cast_rate,
+            false,
+            0.0,
+        )]
     } else {
         actors
             .settled_weapons
             .iter()
             .map(|w| {
-                let resolved_hit = resolve_5elem_hit(
+                let rh = resolve_5elem_hit(
                     build,
                     actors,
                     snap,
@@ -1016,28 +1059,17 @@ fn stage3_hand_hits(
                     w.local_accuracy,
                     w.local_always_hit,
                 );
-                HandHit {
-                    slot: w.slot,
-                    avg_hit: resolved_hit.avg_hit,
-                    damaging_hit: resolved_hit.damaging_hit,
-                    crit_chance: resolved_hit.crit_chance,
-                    crit_mult: resolved_hit.crit_mult,
-                    local_aps: {
-                        let base_aps = w.local_aps * skill_aps_mult;
-                        if base_aps > 0.0 && added_attack_time_s > 0.0 {
-                            1.0 / (1.0 / base_aps + added_attack_time_s)
-                        } else {
-                            base_aps
-                        }
-                    },
-                    ignore_poison_cap: w.ignore_poison_cap,
-                    base_poison_dps: w.base_poison_dps,
-                }
+                let base_aps = w.local_aps * skill_aps_mult;
+                let aps = if base_aps > 0.0 && added_attack_time_s > 0.0 {
+                    1.0 / (1.0 / base_aps + added_attack_time_s)
+                } else {
+                    base_aps
+                };
+                mk_hand(w.slot, rh, aps, w.ignore_poison_cap, w.base_poison_dps)
             })
             .collect()
     };
 
-    let mut projectile_count = 1u32;
     let post_hit_in = PostHitInput {
         can_hit: !hands.is_empty(),
         is_panel_mode: build.scenario.is_panel_mode,
@@ -1045,14 +1077,13 @@ fn stage3_hand_hits(
         explicit_enemy_poisoned: build.scenario.explicit_enemy_poisoned,
         skill_can_poison: build.skill_can_poison,
     };
-    for &(stage, plugin_id) in &resolved.plugins {
-        if stage == StageId::PostHit {
-            let delta = run_post_hit_plugin(plugin_id, &post_hit_in);
-            if let Some(count) = delta.projectile_count_override {
-                projectile_count = count;
-            }
-        }
-    }
+    let projectile_count = resolved
+        .plugins
+        .iter()
+        .filter(|&&(s, _)| s == StageId::PostHit)
+        .filter_map(|&(_, id)| run_post_hit_plugin(id, &post_hit_in).projectile_count_override)
+        .next_back()
+        .unwrap_or(1);
 
     HandHits {
         hands,
@@ -1099,17 +1130,13 @@ fn stage4_rates(
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
     if combined_aps > 0.0 {
         let mut eff_aps = combined_aps;
-        if let Some(reload_ms) = build.skill_reload_time_ms
-            && reload_ms > 0.0
-        {
+        if let Some(reload_ms) = build.skill_reload_time_ms.filter(|&r| r > 0.0) {
             let bolts = (1.0 + p.base(ModKey::UtilityStat, TagMask::CROSSBOW)).max(1.0);
             let reload_s = (reload_ms / 1000.0)
                 / (1.0 + p.inc(ModKey::Speed, TagMask::CROSSBOW) / 100.0).max(0.01);
             eff_aps = bolts / (bolts / eff_aps + reload_s);
         }
-        if let Some(cd_ms) = build.skill_cooldown_ms
-            && cd_ms > 0.0
-        {
+        if let Some(cd_ms) = build.skill_cooldown_ms.filter(|&c| c > 0.0) {
             let cdr = (1.0 + p.inc(ModKey::CooldownRecovery, skill_ctx) / 100.0).max(0.01);
             let eff_cd = ((cd_ms / 1000.0) / cdr / SERVER_TICK_S).ceil() * SERVER_TICK_S;
             eff_aps = eff_aps.min(1.0 / eff_cd);
@@ -1117,37 +1144,36 @@ fn stage4_rates(
         if eff_aps < combined_aps {
             let ratio = eff_aps / combined_aps;
             combined_aps = eff_aps;
-            for a in &mut per_hand_aps {
-                *a *= ratio;
-            }
+            per_hand_aps.iter_mut().for_each(|a| *a *= ratio);
         }
     }
 
     let mut trigger_rates = BTreeMap::new();
     let mut total_trigger_rate = 0.0_f64;
     if !build.triggers.is_empty() {
-        let shared_source = build.triggers[0].source_trigger_rate.max(0.0);
-        let mut raw_caps = Vec::with_capacity(build.triggers.len());
-        let mut sum_caps = 0.0_f64;
-        for t in &build.triggers {
-            let quantized_cd = if t.cooldown_s <= 0.0 {
-                SERVER_TICK_S
-            } else {
-                (t.cooldown_s / SERVER_TICK_S).ceil() * SERVER_TICK_S
-            };
-            let cap = 1.0 / quantized_cd;
-            sum_caps += cap;
-            raw_caps.push((t.skill_id.clone(), cap));
-        }
-        let budget_scale = if sum_caps > shared_source && sum_caps > 0.0 {
-            shared_source / sum_caps
+        let shared = build.triggers[0].source_trigger_rate.max(0.0);
+        let caps: Vec<(&str, f64)> = build
+            .triggers
+            .iter()
+            .map(|t| {
+                let q = if t.cooldown_s <= 0.0 {
+                    SERVER_TICK_S
+                } else {
+                    (t.cooldown_s / SERVER_TICK_S).ceil() * SERVER_TICK_S
+                };
+                (t.skill_id.as_str(), 1.0 / q)
+            })
+            .collect();
+        let sum_caps: f64 = caps.iter().map(|(_, c)| *c).sum();
+        let budget = if sum_caps > shared && sum_caps > 0.0 {
+            shared / sum_caps
         } else {
             1.0
         };
-        for (id, cap) in raw_caps {
-            let rate = cap * budget_scale;
+        for (id, cap) in caps {
+            let rate = cap * budget;
             total_trigger_rate += rate;
-            trigger_rates.insert(id, rate);
+            trigger_rates.insert(id.to_owned(), rate);
         }
     }
 
