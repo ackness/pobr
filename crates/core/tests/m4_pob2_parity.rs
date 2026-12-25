@@ -401,6 +401,7 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
     approx(rp.metrics[&MetricId::CombinedDps], 70.0, 1e-9);
 
     // 3. Life regen: 1000 life * (120%/min = 2%/s) * (1 + 50% inc) = 30/s.
+    //    Evade vs lvl 90 monster accuracy (2821): 95 * 5000 / (5000 + 4 * 2821) = 29.169737%.
     let regen_build = BuildSpec {
         base_life: 1000.0,
         base_evasion: 5000.0,
@@ -411,6 +412,10 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
                 ("life_regeneration_rate_+%", 50.0),
             ],
         )],
+        scenario: ScenarioInput {
+            enemy_accuracy: Some(2821.0),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let rr = Session::open(regen_build)
@@ -418,7 +423,5 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
         .eval(&[MetricId::LifeRegen, MetricId::EvadeChance]);
     assert!(rr.complete);
     approx(rr.metrics[&MetricId::LifeRegen], 30.0, 1e-6);
-    assert!(
-        rr.metrics[&MetricId::EvadeChance] > 50.0 && rr.metrics[&MetricId::EvadeChance] <= 95.0
-    );
+    approx(rr.metrics[&MetricId::EvadeChance], 29.1697371653, 1e-6);
 }

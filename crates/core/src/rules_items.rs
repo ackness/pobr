@@ -596,6 +596,8 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_bleed_duration_+%", K::AilmentDuration(S::Bleed), M::Inc, U::PercentPoints),
         ("base_poison_duration_+%", K::AilmentDuration(S::Poison), M::Inc, U::PercentPoints),
         ("damaging_ailments_deal_damage_+%_faster", K::AilmentFaster, M::Inc, U::PercentPoints),
+        ("faster_burn_%", K::AilmentFaster, M::Inc, U::PercentPoints),
+        ("ignite_duration_+%", K::AilmentDuration(S::Ignite), M::Inc, U::PercentPoints),
         ("withered_magnitude_+%", K::WitheredEffect, M::Inc, U::PercentPoints),
         ("exposure_effect_+%", K::ExposureEffect, M::Inc, U::PercentPoints),
         ("curse_effect_+%", K::CurseEffect, M::Inc, U::PercentPoints),

@@ -7,6 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+mod ailments;
+mod hit;
+mod survival;
+
 use crate::plugins::{PostHitInput, run_post_hit_plugin};
 use crate::rules::{
     AggMode, BindingRegistry, BoundEffect, ConditionKey, CoverageGate, EffectOp, PluginId,
@@ -106,6 +110,12 @@ pub struct ScenarioInput {
     /// Enemy resistances by DamageType index `[Phys, Fire, Cold, Lightning, Chaos]` (%).
     #[serde(default)]
     pub enemy_resists: [f64; 5],
+    /// Enemy accuracy rating used by PoE2 defensive evasion (`None` until supplied or resolved from `enemy_level`).
+    #[serde(default)]
+    pub enemy_accuracy: Option<f64>,
+    /// Incoming enemy hit damage profile `[Phys, Fire, Cold, Lightning, Chaos]` required for EHP.
+    #[serde(default)]
+    pub enemy_hit_damage: Option<[f64; 5]>,
 }
 
 /// Support gem candidate or linked support in a build.
@@ -126,6 +136,8 @@ pub struct BuildSpec {
     pub base_armour: f64,
     #[serde(default)]
     pub base_evasion: f64,
+    #[serde(default)]
+    pub base_block_chance: f64,
     #[serde(default)]
     pub dual_wield_mode: DualWieldMode,
     #[serde(default)]
@@ -169,6 +181,7 @@ impl Default for BuildSpec {
             base_es: 0.0,
             base_armour: 0.0,
             base_evasion: 0.0,
+            base_block_chance: 0.0,
             dual_wield_mode: DualWieldMode::Alternating,
             weapons: vec![WeaponSpec {
                 slot: SlotKind::WeaponMain,
@@ -278,12 +291,7 @@ pub(crate) struct ActorInputs {
     pub settled_weapons: Vec<SettledWeapon>,
     player_mods: ModStore,
     pub global_added_spell: [f64; 5],
-    /// Directional conversion percentages `conversions[from_idx][to_idx]` (%).
-    pub conversions: [[f64; 5]; 5],
-    /// Source-specific gain-as-extra percentages `gains[from_idx][to_idx]` (%).
-    pub gains: [[f64; 5]; 5],
-    /// All-damage gain-as-extra percentages `gain_all_as[to_idx]` (%).
-    pub gain_all_as: [f64; 5],
+    pub conversion: hit::ConversionTable,
     pub ally_in_presence_bonus_damage: f64,
     pub ally_out_of_presence_bonus_damage: f64,
     pub unexecuted: Vec<crate::rules::UnsupportedEntry>,
@@ -313,6 +321,8 @@ pub(crate) struct HandHits {
 pub(crate) struct HandHit {
     pub slot: SlotKind,
     pub avg_hit: f64,
+    /// Scaled pre-mitigation per-type average damage indexed by `DamageType::idx()`.
+    pub damaging_hit: [f64; 5],
     pub crit_chance: f64,
     pub crit_mult: f64,
     pub local_aps: f64,
@@ -329,37 +339,21 @@ pub(crate) struct Rates {
     pub total_trigger_rate: f64,
 }
 
-/// Stage 5 output: ailments, ignite multiplier, and poison DPS.
+/// Stage 5 output: per-hit Ignite, Bleed, Poison, and Shock calculations.
 #[derive(Debug, Clone)]
 pub(crate) struct AilmentsDot {
     pub ignite_dps: f64,
     pub ignite_mult: f64,
+    pub ignite_chance: f64,
+    pub bleed_dps: f64,
+    pub bleed_chance: f64,
     pub poison_dps: f64,
+    pub poison_chance: f64,
+    pub shock_effect: f64,
+    pub shock_chance: f64,
 }
 
-/// Stage 6 output: resource pools, resistances, defences, and PoB2-parity max hits taken.
-#[derive(Debug, Clone)]
-pub(crate) struct Survival {
-    pub max_life: f64,
-    pub max_mana: f64,
-    pub max_es: f64,
-    pub armour: f64,
-    pub evasion: f64,
-    pub fire_res: f64,
-    pub cold_res: f64,
-    pub lightning_res: f64,
-    pub chaos_res: f64,
-    pub phys_max_hit: f64,
-    pub fire_max_hit: f64,
-    pub cold_max_hit: f64,
-    pub lightning_max_hit: f64,
-    pub chaos_max_hit: f64,
-    pub life_regen: f64,
-    pub evade_chance: f64,
-    pub block_chance: f64,
-    pub chaos_es_absorbed: f64,
-    pub chaos_life_taken: f64,
-}
+pub(crate) use survival::Survival;
 
 /// Complete immutable result of all 6 forward stages.
 #[derive(Debug, Clone)]
@@ -386,7 +380,7 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
     let hits = stage3_hand_hits(build, &resolved, &actors);
     let rates = stage4_rates(build, &actors, &hits);
     let ailments = stage5_ailments_dot(build, &actors, &hits);
-    let survival = stage6_survival(build, &actors);
+    let survival = survival::stage6_survival(build, &actors);
 
     let hit_dps = if hits.hands.is_empty() {
         0.0
@@ -403,8 +397,10 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
     } else {
         hits.hands[0].avg_hit * rates.combined_aps
     };
-    let raw_dps =
-        hit_dps * f64::from(hits.projectile_count) + ailments.ignite_dps + ailments.poison_dps;
+    let raw_dps = hit_dps * f64::from(hits.projectile_count)
+        + ailments.ignite_dps
+        + ailments.bleed_dps
+        + ailments.poison_dps;
     let combined_dps = if raw_dps.is_finite() {
         raw_dps
     } else {
@@ -508,9 +504,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
     let mut local_weapon_added: BTreeMap<SlotKind, [f64; 5]> = BTreeMap::new();
     let mut global_added_attack = [0.0_f64; 5];
     let mut global_added_spell = [0.0_f64; 5];
-    let mut conversions = [[0.0_f64; 5]; 5];
-    let mut gains = [[0.0_f64; 5]; 5];
-    let mut gain_all_as = [0.0_f64; 5];
+    let mut conversion = hit::ConversionTable::default();
     let mut rally_ratios = Vec::new();
     let unexecuted = Vec::new();
     let is_spell = build.spell_base.is_some();
@@ -612,6 +606,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 }
             }
             EffectOp::ConvertOrGain {
+                target,
                 scope,
                 from,
                 to,
@@ -619,7 +614,6 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 is_gain,
                 condition,
                 per_scenario,
-                ..
             } => {
                 let scope_ok = *scope == Scope::All
                     || (*scope == Scope::Spell && is_spell)
@@ -632,11 +626,15 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 let eff_pct = (pct * mult).max(0.0);
                 if *is_gain {
                     match from {
-                        Some(src) => gains[src.idx()][to.idx()] += eff_pct,
-                        None => gain_all_as[to.idx()] += eff_pct,
+                        Some(src) => conversion.gains[src.idx()][to.idx()] += eff_pct,
+                        None => conversion.gain_all_as[to.idx()] += eff_pct,
                     }
                 } else if let Some(src) = from {
-                    conversions[src.idx()][to.idx()] += eff_pct;
+                    if *target == TargetSel::SupportedSkill {
+                        conversion.skill[src.idx()][to.idx()] += eff_pct;
+                    } else {
+                        conversion.global[src.idx()][to.idx()] += eff_pct;
+                    }
                 }
             }
             EffectOp::CrossActorSnapshot { .. }
@@ -653,19 +651,17 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
             let phys_inc = local_weapon_phys_pct.get(&w.slot).copied().unwrap_or(0.0);
             let aps_inc = local_weapon_aps_pct.get(&w.slot).copied().unwrap_or(0.0);
             let local_add = local_weapon_added.get(&w.slot).copied().unwrap_or([0.0; 5]);
-            let base_phys = if local_weapon_no_phys.contains(&w.slot) {
-                0.0
-            } else {
-                ((w.base_phys_min + w.base_phys_max) * 0.5) * (1.0 + phys_inc / 100.0)
-            };
-            let mut by_elem = [0.0_f64; 5];
-            by_elem[0] = base_phys + local_add[0] + global_added_attack[0];
-            for i in 1..5 {
-                by_elem[i] = local_add[i] + global_added_attack[i];
-            }
+            let (settled_weapon_phys, by_elem) = hit::settle_weapon_base(
+                w.base_phys_min,
+                w.base_phys_max,
+                local_add,
+                phys_inc,
+                local_weapon_no_phys.contains(&w.slot),
+                global_added_attack,
+            );
             SettledWeapon {
                 slot: w.slot,
-                settled_weapon_phys: base_phys,
+                settled_weapon_phys,
                 base_by_elem: by_elem,
                 local_aps: w.base_aps * (1.0 + aps_inc / 100.0),
                 base_crit_pct: w.base_crit_pct,
@@ -686,69 +682,11 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
         settled_weapons,
         player_mods: mods,
         global_added_spell,
-        conversions,
-        gains,
-        gain_all_as,
+        conversion,
         ally_in_presence_bonus_damage,
         ally_out_of_presence_bonus_damage: 0.0,
         unexecuted,
     }
-}
-
-/// Applies PoE2 one-way damage conversion (`Phys -> Lightning -> Cold -> Fire -> Chaos`)
-/// plus source-specific and all-damage `gain as extra` on a 5-element vector.
-fn apply_conversion_and_gain(
-    base: [f64; 5],
-    conversions: &[[f64; 5]; 5],
-    gains: &[[f64; 5]; 5],
-    gain_all_as: &[f64; 5],
-) -> [f64; 5] {
-    // Topological conversion order in PoE2: Physical(0) -> Lightning(3) -> Cold(2) -> Fire(1) -> Chaos(4).
-    const ORDER: [usize; 5] = [0, 3, 2, 1, 4];
-    let mut cur = base;
-    let mut extra = [0.0_f64; 5];
-
-    for &src in &ORDER {
-        let amt = cur[src];
-        if amt <= 0.0 {
-            continue;
-        }
-        // Gain-as-extra derived from pre-conversion amount at each step (does not deduct source).
-        for dst in 0..5 {
-            let g_pct = gains[src][dst] + gain_all_as[dst];
-            if g_pct > 0.0 {
-                extra[dst] += amt * (g_pct / 100.0);
-            }
-        }
-        // Directional conversion along valid forward edges; normalize to 100% if sum exceeds 100%.
-        let conv_sum: f64 = conversions[src]
-            .iter()
-            .enumerate()
-            .filter(|&(dst, &pct)| dst != src && pct > 0.0)
-            .map(|(_, &pct)| pct)
-            .sum();
-        if conv_sum > 0.0 {
-            let scale = if conv_sum > 100.0 {
-                100.0 / conv_sum
-            } else {
-                1.0
-            };
-            let mut moved = 0.0_f64;
-            for (dst, &pct) in conversions[src].iter().enumerate() {
-                if dst != src && pct > 0.0 {
-                    let delta = amt * (pct * scale / 100.0);
-                    cur[dst] += delta;
-                    moved += delta;
-                }
-            }
-            cur[src] = (amt - moved).max(0.0);
-        }
-    }
-
-    for i in 0..5 {
-        cur[i] += extra[i];
-    }
-    cur
 }
 
 /// Unified 5-element hit evaluation shared by attacks and spells (strictly isolating attack vs spell modifiers).
@@ -759,7 +697,7 @@ fn resolve_5elem_hit(
     is_spell: bool,
     skill_base_mult: f64,
     base_crit_pct: f64,
-) -> (f64, f64, f64) {
+) -> hit::ResolvedHit {
     let base_inc = actors
         .player_mods
         .inc_sum(TargetSel::Player, StatKey::Damage(Scope::All))
@@ -814,16 +752,12 @@ fn resolve_5elem_hit(
             .more_mult(TargetSel::Player, StatKey::ElemAttackDamage)
     };
 
-    let post = apply_conversion_and_gain(
-        base,
-        &actors.conversions,
-        &actors.gains,
-        &actors.gain_all_as,
-    );
+    let post = hit::apply_conversion_and_gain(base, &actors.conversion);
     let all_elem_pen = actors
         .player_mods
         .eval(TargetSel::Player, StatKey::AllElemPenetration, 0.0);
     let enemy_armour = build.scenario.enemy_armour.max(0.0);
+    let mut damaging_hit = [0.0_f64; 5];
     let mut total_hit = 0.0_f64;
 
     for dt in DamageType::ALL {
@@ -854,6 +788,7 @@ fn resolve_5elem_hit(
             };
         let scaled =
             raw * (1.0 + (base_inc + dt_inc) / 100.0) * base_more * dt_more * skill_base_mult;
+        damaging_hit[i] = scaled.max(0.0);
 
         let mitigated = if dt == DamageType::Physical {
             let pdr = if enemy_armour > 0.0 && scaled > 0.0 {
@@ -868,7 +803,7 @@ fn resolve_5elem_hit(
                 .player_mods
                 .eval(TargetSel::Player, StatKey::Penetration(dt), 0.0)
                 + if is_elem { all_elem_pen } else { 0.0 };
-            let res_eff = (build.scenario.enemy_resists[i] - pen).clamp(-200.0, 90.0);
+            let res_eff = hit::apply_penetration(build.scenario.enemy_resists[i], pen);
             scaled * (1.0 - res_eff / 100.0)
         };
         total_hit += mitigated.max(0.0);
@@ -899,12 +834,20 @@ fn resolve_5elem_hit(
     let crit_mult = (1.0 + crit_bonus_pct / 100.0).max(1.0);
     let crit_chance =
         ((base_crit_pct + base_crit_bonus) * (1.0 + crit_inc / 100.0) / 100.0).clamp(0.0, 1.0);
-    let avg_hit = if build.scenario.apply_crit_average && crit_chance > 0.0 {
-        total_hit * (1.0 + crit_chance * (crit_mult - 1.0))
+    let crit_factor = if build.scenario.apply_crit_average && crit_chance > 0.0 {
+        1.0 + crit_chance * (crit_mult - 1.0)
     } else {
-        total_hit
+        1.0
     };
-    (avg_hit, crit_chance, crit_mult)
+    for v in &mut damaging_hit {
+        *v *= crit_factor;
+    }
+    hit::ResolvedHit {
+        avg_hit: total_hit * crit_factor,
+        damaging_hit,
+        crit_chance,
+        crit_mult,
+    }
 }
 
 fn stage3_hand_hits(build: &BuildSpec, resolved: &ResolvedBuild, actors: &ActorInputs) -> HandHits {
@@ -919,13 +862,13 @@ fn stage3_hand_hits(build: &BuildSpec, resolved: &ResolvedBuild, actors: &ActorI
             sp.base_lightning + actors.global_added_spell[3],
             sp.base_chaos + actors.global_added_spell[4],
         ];
-        let (avg_hit, crit_chance, crit_mult) =
-            resolve_5elem_hit(build, actors, base, true, 1.0, sp.base_crit_pct);
+        let resolved_hit = resolve_5elem_hit(build, actors, base, true, 1.0, sp.base_crit_pct);
         vec![HandHit {
             slot: SlotKind::WeaponMain,
-            avg_hit,
-            crit_chance,
-            crit_mult,
+            avg_hit: resolved_hit.avg_hit,
+            damaging_hit: resolved_hit.damaging_hit,
+            crit_chance: resolved_hit.crit_chance,
+            crit_mult: resolved_hit.crit_mult,
             local_aps: sp.base_cast_rate,
             ignore_poison_cap: false,
             base_poison_dps: 0.0,
@@ -935,7 +878,7 @@ fn stage3_hand_hits(build: &BuildSpec, resolved: &ResolvedBuild, actors: &ActorI
             .settled_weapons
             .iter()
             .map(|w| {
-                let (avg_hit, crit_chance, crit_mult) = resolve_5elem_hit(
+                let resolved_hit = resolve_5elem_hit(
                     build,
                     actors,
                     w.base_by_elem,
@@ -945,9 +888,10 @@ fn stage3_hand_hits(build: &BuildSpec, resolved: &ResolvedBuild, actors: &ActorI
                 );
                 HandHit {
                     slot: w.slot,
-                    avg_hit,
-                    crit_chance,
-                    crit_mult,
+                    avg_hit: resolved_hit.avg_hit,
+                    damaging_hit: resolved_hit.damaging_hit,
+                    crit_chance: resolved_hit.crit_chance,
+                    crit_mult: resolved_hit.crit_mult,
                     local_aps: w.local_aps * skill_aps_mult,
                     ignore_poison_cap: w.ignore_poison_cap,
                     base_poison_dps: w.base_poison_dps,
@@ -1059,229 +1003,5 @@ fn stage4_rates(build: &BuildSpec, actors: &ActorInputs, hits: &HandHits) -> Rat
 }
 
 fn stage5_ailments_dot(build: &BuildSpec, actors: &ActorInputs, hits: &HandHits) -> AilmentsDot {
-    let ignite_mult = actors
-        .player_mods
-        .more_mult(TargetSel::Player, StatKey::AilmentEffect(Scope::Ignite))
-        * (1.0
-            + actors
-                .player_mods
-                .inc_sum(TargetSel::Player, StatKey::AilmentEffect(Scope::Ignite))
-                / 100.0);
-    let ignite_dps = build.base_ignite_dps * ignite_mult;
-
-    // Dual-wield poison cap competition:
-    // Hands competing for the shared cap keep the strongest instance (max);
-    // hands ignoring the shared poison cap contribute additively.
-    let mut capped_best = 0.0_f64;
-    let mut uncapped_sum = 0.0_f64;
-    for h in &hits.hands {
-        if h.ignore_poison_cap {
-            uncapped_sum += h.base_poison_dps;
-        } else {
-            capped_best = capped_best.max(h.base_poison_dps);
-        }
-    }
-    let poison_dps = capped_best + uncapped_sum;
-
-    AilmentsDot {
-        ignite_dps,
-        ignite_mult,
-        poison_dps,
-    }
-}
-
-/// Solves PoB2 self-consistent armoured max hit (`ArmourRatio = 10`, DR capped at 90% before overwhelm).
-fn solve_armoured_max_hit(
-    pool: f64,
-    armour: f64,
-    base_pdr_pct: f64,
-    overwhelm_pct: f64,
-    dt_mult: f64,
-) -> f64 {
-    if pool <= 0.0 {
-        return 0.0;
-    }
-    let dt = dt_mult.max(1e-9);
-    let base_pdr = (base_pdr_pct / 100.0).clamp(0.0, 0.90);
-    let ovw = (overwhelm_pct / 100.0).clamp(0.0, 1.0);
-    let pool_eff = pool / dt;
-
-    if armour <= 0.0 {
-        let taken = (1.0 - base_pdr + ovw).max(1e-9);
-        return pool_eff / taken;
-    }
-
-    // At DR cap (90% total DR before overwhelm): H_cap = pool_eff / (1 - 0.90 + ovw).
-    let cap_dr = 0.90_f64;
-    let h_cap = pool_eff / (1.0 - cap_dr + ovw).max(1e-9);
-    // Check if armour actually reaches cap_dr at h_cap: base_pdr + A/(A + 10*h_cap) >= 0.90.
-    let armour_dr_at_cap = armour / (armour + 10.0 * h_cap);
-    if base_pdr + armour_dr_at_cap >= cap_dr {
-        return h_cap;
-    }
-
-    // Otherwise solve H * (1 - base_pdr - A/(A + 10H) + ovw) = pool_eff.
-    // Let c = 1 - base_pdr + ovw, a = armour.
-    // 10*c*H^2 + (a*(c - 1) - 10*pool_eff)*H - a*pool_eff = 0.
-    let c = (1.0 - base_pdr + ovw).max(1e-9);
-    let qa = 10.0 * c;
-    let qb = armour * (c - 1.0) - 10.0 * pool_eff;
-    let qc = -armour * pool_eff;
-    let disc = (qb * qb - 4.0 * qa * qc).max(0.0);
-    ((-qb + disc.sqrt()) / (2.0 * qa)).max(0.0)
-}
-
-fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Survival {
-    let all_attr = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::AllAttributes, 0.0);
-    let str_bonus = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::Strength, 0.0)
-        + all_attr;
-    let int_bonus = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::Intelligence, 0.0)
-        + all_attr;
-
-    // PoE2 attribute pool grants: +2 Life per Str, +2 Mana per Int.
-    let max_life = actors.player_mods.eval(
-        TargetSel::Player,
-        StatKey::MaxLife,
-        build.base_life + str_bonus.max(0.0) * 2.0,
-    );
-    let max_mana = actors.player_mods.eval(
-        TargetSel::Player,
-        StatKey::MaxMana,
-        build.base_mana + int_bonus.max(0.0) * 2.0,
-    );
-    let max_es =
-        actors
-            .player_mods
-            .eval(TargetSel::Player, StatKey::MaxEnergyShield, build.base_es);
-    let armour = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::Armour, build.base_armour)
-        .max(0.0);
-    let evasion = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::Evasion, build.base_evasion)
-        .max(0.0);
-
-    let penalty = build.scenario.base_resistance_penalty;
-    let all_elem_res = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::AllElemResist, 0.0);
-    let max_all_elem = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::MaxAllElemResist, 0.0);
-
-    let resolve_res = |dt: DamageType, is_elem: bool| -> f64 {
-        let base_r = actors
-            .player_mods
-            .eval(TargetSel::Player, StatKey::Resist(dt), penalty)
-            + if is_elem { all_elem_res } else { 0.0 };
-        let max_bonus = actors
-            .player_mods
-            .eval(TargetSel::Player, StatKey::MaxResist(dt), 0.0)
-            + if is_elem { max_all_elem } else { 0.0 };
-        let cap = (75.0 + max_bonus).clamp(0.0, 90.0);
-        base_r.min(cap)
-    };
-    let fire_res = resolve_res(DamageType::Fire, true);
-    let cold_res = resolve_res(DamageType::Cold, true);
-    let lightning_res = resolve_res(DamageType::Lightning, true);
-    let chaos_res = resolve_res(DamageType::Chaos, false);
-
-    let dt_inc = actors
-        .player_mods
-        .inc_sum(TargetSel::Player, StatKey::DamageTaken);
-    let dt_more = actors
-        .player_mods
-        .more_mult(TargetSel::Player, StatKey::DamageTaken);
-    let dt_mult = ((1.0 + dt_inc / 100.0).max(0.0) * dt_more).max(1e-9);
-
-    let base_pdr = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::PhysDamageReduction, 0.0);
-    let full_pool = (max_life + max_es).max(0.0);
-    let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
-        max_es
-    } else {
-        max_es * 0.5
-    };
-    let chaos_pool = (max_life + es_chaos_cap).max(0.0);
-
-    let armour_for_elem = build.scenario.armour_applies_to_elem;
-    let phys_max_hit = solve_armoured_max_hit(
-        full_pool,
-        if armour_for_elem { 0.0 } else { armour },
-        base_pdr,
-        build.scenario.enemy_phys_overwhelm,
-        dt_mult,
-    );
-    let elem_max_hit = |res: f64| -> f64 {
-        if armour_for_elem {
-            let eff_dt = dt_mult * (1.0 - res / 100.0).max(1e-9);
-            solve_armoured_max_hit(full_pool, armour, 0.0, 0.0, eff_dt)
-        } else {
-            full_pool / ((1.0 - res / 100.0).max(1e-9) * dt_mult)
-        }
-    };
-    let fire_max_hit = elem_max_hit(fire_res);
-    let cold_max_hit = elem_max_hit(cold_res);
-    let lightning_max_hit = elem_max_hit(lightning_res);
-    let chaos_max_hit = chaos_pool / ((1.0 - chaos_res / 100.0).max(1e-9) * dt_mult);
-
-    // PoE2 default: chaos damage consumes Energy Shield at 2x rate (100 ES absorbs 50 chaos).
-    let incoming = build.scenario.incoming_chaos_hit.max(0.0);
-    let chaos_es_absorbed = incoming.min(es_chaos_cap);
-    let chaos_life_taken = (incoming - chaos_es_absorbed).max(0.0);
-
-    let life_regen_pct_ps = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::LifeRegenPct, 0.0);
-    let life_regen_flat = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::LifeRegen, 0.0);
-    let life_regen_inc = actors
-        .player_mods
-        .inc_sum(TargetSel::Player, StatKey::LifeRegen);
-    let life_regen = (life_regen_flat
-        + max_life * (life_regen_pct_ps / 100.0) * (1.0 + life_regen_inc / 100.0))
-        .max(0.0);
-
-    // PoE2 evade chance curve against level-scaled enemy accuracy (capped at 95%).
-    let enemy_acc = 400.0 + f64::from(build.level) * 18.0;
-    let evade_chance = if evasion > 0.0 {
-        (1.0 - 1.0 / (1.0 + (evasion / (enemy_acc * 0.25)).powf(0.9))).clamp(0.0, 0.95) * 100.0
-    } else {
-        0.0
-    };
-    let block_chance = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::BlockChance, 0.0)
-        .clamp(0.0, 75.0);
-
-    Survival {
-        max_life,
-        max_mana,
-        max_es,
-        armour,
-        evasion,
-        fire_res,
-        cold_res,
-        lightning_res,
-        chaos_res,
-        phys_max_hit,
-        fire_max_hit,
-        cold_max_hit,
-        lightning_max_hit,
-        chaos_max_hit,
-        life_regen,
-        evade_chance,
-        block_chance,
-        chaos_es_absorbed,
-        chaos_life_taken,
-    }
+    ailments::compute_ailments_dot(build, actors, hits)
 }

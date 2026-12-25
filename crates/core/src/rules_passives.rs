@@ -124,6 +124,17 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             condition: C::WhileSurrounded,
         }],
     )?;
+    reg.register_single(
+        "block_chance_+%_while_surrounded",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            stat: K::BlockChance,
+            mode: M::Inc,
+            unit: U::PercentPoints,
+            expr: ValueExpr::Slot(0),
+            condition: C::WhileSurrounded,
+        }],
+    )?;
 
     // Dual-stat passives emitting two effects from one slot value
     reg.register_single(

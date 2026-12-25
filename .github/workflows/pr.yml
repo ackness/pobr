@@ -25,9 +25,21 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: WASM target check
         run: cargo check -p pobr-wasm --target wasm32-unknown-unknown
+      - name: Run documented CLI session
+        run: |
+          set -o pipefail
+          cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.ndjson |
+            jq -e -s 'length == 4 and all(.[]; .ok)
+              and .[0].result.session_id == 1
+              and .[1].result.complete
+              and .[1].result.deltas[0].metric == "max_mana"
+              and .[1].result.deltas[0].delta == 20
+              and .[2].result.complete
+              and .[2].result.metrics.max_mana == 300
+              and .[3].result.closed'
       - name: Core & planner tests (self-contained)
         run: |
-          cargo test -p pobr-core --test e3_stress_mechanics --test m5_real_import
+          cargo test -p pobr-core --lib --test e3_stress_mechanics --test hits --test ailments --test survival --test m5_real_import
           cargo test -p pobr-planner --test e4_planner_and_batch_perf --test m3_planner_domains
 
   sdk-worker-web:

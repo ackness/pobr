@@ -26,7 +26,13 @@ pub enum MetricId {
     ProjectileCount,
     IgniteMult,
     IgniteDps,
+    BleedDps,
     PoisonDps,
+    ShockEffect,
+    IgniteChance,
+    BleedChance,
+    PoisonChance,
+    ShockChance,
     TotalTriggerRate,
     MaxLife,
     MaxMana,
@@ -42,9 +48,12 @@ pub enum MetricId {
     ColdMaxHit,
     LightningMaxHit,
     ChaosMaxHit,
+    WorstMaxHit,
+    Ehp,
     CritChance,
     CritMult,
     LifeRegen,
+    ManaRegen,
     EvadeChance,
     BlockChance,
     ChaosEsAbsorbed,
@@ -176,6 +185,26 @@ impl Session {
                 reason: "invalid_enemy_armour".into(),
             });
         }
+        if let Some(acc) = build.scenario.enemy_accuracy
+            && (!acc.is_finite() || acc < 0.0)
+        {
+            extra_unsupported.push(crate::rules::UnsupportedEntry {
+                instance_id: SourceInstanceId("scenario".into()),
+                stat_id: "enemy_accuracy".into(),
+                value: acc,
+                reason: "invalid_enemy_accuracy".into(),
+            });
+        }
+        if let Some(dmg) = build.scenario.enemy_hit_damage
+            && dmg.iter().any(|v| !v.is_finite() || *v < 0.0)
+        {
+            extra_unsupported.push(crate::rules::UnsupportedEntry {
+                instance_id: SourceInstanceId("scenario".into()),
+                stat_id: "enemy_hit_damage".into(),
+                value: 0.0,
+                reason: "invalid_enemy_hit_damage".into(),
+            });
+        }
 
         let mut out = if let Some(pack) = &self.pack {
             let (effective, mut pack_unsupported) = resolve_build_with_pack(build, pack);
@@ -215,21 +244,32 @@ impl Session {
         let mut out = self.eval_build(&self.build);
         let mut map = BTreeMap::new();
         for &m in metrics {
-            let raw = project_metric(&out, m);
-            let val = if raw.is_finite() {
-                raw
-            } else {
-                out.resolved
-                    .coverage_gate
-                    .unsupported
-                    .push(crate::rules::UnsupportedEntry {
-                        instance_id: SourceInstanceId("calc".into()),
-                        stat_id: format!("{m:?}"),
-                        value: 0.0,
-                        reason: "non_finite_metric".into(),
-                    });
-                0.0
-            };
+            let val =
+                match project_metric(&out, m, &self.build) {
+                    Ok(raw) if raw.is_finite() => raw,
+                    Ok(_) => {
+                        out.resolved.coverage_gate.unsupported.push(
+                            crate::rules::UnsupportedEntry {
+                                instance_id: SourceInstanceId("calc".into()),
+                                stat_id: format!("{m:?}"),
+                                value: 0.0,
+                                reason: "non_finite_metric".into(),
+                            },
+                        );
+                        0.0
+                    }
+                    Err(reason) => {
+                        out.resolved.coverage_gate.unsupported.push(
+                            crate::rules::UnsupportedEntry {
+                                instance_id: SourceInstanceId("scenario".into()),
+                                stat_id: format!("{m:?}"),
+                                value: 0.0,
+                                reason: reason.into(),
+                            },
+                        );
+                        0.0
+                    }
+                };
             map.insert(m, val);
         }
         EvalReport {
@@ -269,12 +309,12 @@ impl Session {
             let out = self.eval_build(&candidate);
             let mut non_finite_count = 0usize;
             for &metric in metrics {
-                let raw = project_metric(&out, metric);
-                if raw.is_finite() {
-                    values.push(raw);
-                } else {
-                    non_finite_count += 1;
-                    values.push(0.0);
+                match project_metric(&out, metric, &candidate) {
+                    Ok(raw) if raw.is_finite() => values.push(raw),
+                    _ => {
+                        non_finite_count += 1;
+                        values.push(0.0);
+                    }
                 }
             }
             complete.push(out.resolved.coverage_gate.is_complete() && non_finite_count == 0);
@@ -330,8 +370,12 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
     }
 }
 
-fn project_metric(out: &StageOutputs, metric: MetricId) -> f64 {
-    match metric {
+fn project_metric(
+    out: &StageOutputs,
+    metric: MetricId,
+    build: &BuildSpec,
+) -> Result<f64, &'static str> {
+    let val = match metric {
         MetricId::CombinedDps => out.combined_dps,
         MetricId::CombinedAps => out.rates.combined_aps,
         MetricId::MainHandAps => out
@@ -363,7 +407,13 @@ fn project_metric(out: &StageOutputs, metric: MetricId) -> f64 {
         MetricId::ProjectileCount => f64::from(out.hits.projectile_count),
         MetricId::IgniteMult => out.ailments.ignite_mult,
         MetricId::IgniteDps => out.ailments.ignite_dps,
+        MetricId::BleedDps => out.ailments.bleed_dps,
         MetricId::PoisonDps => out.ailments.poison_dps,
+        MetricId::ShockEffect => out.ailments.shock_effect,
+        MetricId::IgniteChance => out.ailments.ignite_chance,
+        MetricId::BleedChance => out.ailments.bleed_chance,
+        MetricId::PoisonChance => out.ailments.poison_chance,
+        MetricId::ShockChance => out.ailments.shock_chance,
         MetricId::TotalTriggerRate => out.rates.total_trigger_rate,
         MetricId::MaxLife => out.survival.max_life,
         MetricId::MaxMana => out.survival.max_mana,
@@ -379,6 +429,16 @@ fn project_metric(out: &StageOutputs, metric: MetricId) -> f64 {
         MetricId::ColdMaxHit => out.survival.cold_max_hit,
         MetricId::LightningMaxHit => out.survival.lightning_max_hit,
         MetricId::ChaosMaxHit => out.survival.chaos_max_hit,
+        MetricId::WorstMaxHit => out.survival.worst_max_hit,
+        MetricId::Ehp => {
+            return out.survival.ehp.ok_or_else(|| {
+                if build.scenario.enemy_hit_damage.is_none() {
+                    "missing_enemy_hit_damage"
+                } else {
+                    "missing_enemy_accuracy"
+                }
+            });
+        }
         MetricId::CritChance => out
             .hits
             .hands
@@ -392,11 +452,13 @@ fn project_metric(out: &StageOutputs, metric: MetricId) -> f64 {
             .find(|h| h.slot == crate::types::SlotKind::WeaponMain)
             .map_or(2.0, |h| h.crit_mult),
         MetricId::LifeRegen => out.survival.life_regen,
-        MetricId::EvadeChance => out.survival.evade_chance,
+        MetricId::ManaRegen => out.survival.mana_regen,
+        MetricId::EvadeChance => out.survival.evade_chance.ok_or("missing_enemy_accuracy")?,
         MetricId::BlockChance => out.survival.block_chance,
         MetricId::ChaosEsAbsorbed => out.survival.chaos_es_absorbed,
         MetricId::ChaosLifeTaken => out.survival.chaos_life_taken,
         MetricId::AllyInPresenceBonusDamage => out.actors.ally_in_presence_bonus_damage,
         MetricId::AllyOutOfPresenceBonusDamage => out.actors.ally_out_of_presence_bonus_damage,
-    }
+    };
+    Ok(val)
 }

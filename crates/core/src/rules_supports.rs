@@ -29,21 +29,43 @@ pub(crate) fn register_conversion_and_support_families(
         ("chaos", D::Chaos),
     ];
 
-    // Closed family: active skill & global damage conversion (src -> dst)
+    // Closed family: PoE2 two-phase damage conversion (src -> dst).
+    // Skill-phase conversions target `SupportedSkill`; non-skill/global conversions target `Player`.
     for (src_name, src_dt) in TYPES {
         for (dst_name, dst_dt) in TYPES {
             if src_dt == dst_dt {
                 continue;
             }
-            for prefix in [
-                format!("active_skill_base_{src_name}_damage_%_to_convert_to_{dst_name}"),
-                format!("skill_{src_name}_damage_%_to_convert_to_{dst_name}"),
-                format!("base_{src_name}_damage_%_to_convert_to_{dst_name}"),
+            for (target, id) in [
+                (
+                    T::SupportedSkill,
+                    format!("active_skill_base_{src_name}_damage_%_to_convert_to_{dst_name}"),
+                ),
+                (
+                    T::SupportedSkill,
+                    format!("active_skill_{src_name}_damage_%_to_convert_to_{dst_name}"),
+                ),
+                (
+                    T::SupportedSkill,
+                    format!("skill_{src_name}_damage_%_to_convert_to_{dst_name}"),
+                ),
+                (
+                    T::Player,
+                    format!("base_{src_name}_damage_%_to_convert_to_{dst_name}"),
+                ),
+                (
+                    T::Player,
+                    format!("non_skill_base_{src_name}_damage_%_to_convert_to_{dst_name}"),
+                ),
+                (
+                    T::Player,
+                    format!("non_skill_{src_name}_damage_%_to_convert_to_{dst_name}"),
+                ),
             ] {
                 reg.register_single(
-                    prefix,
+                    id,
                     vec![EffectOp::ConvertOrGain {
-                        target: T::Player,
+                        target,
                         scope: S::All,
                         from: Some(src_dt),
                         to: dst_dt,
@@ -89,24 +111,13 @@ pub(crate) fn register_conversion_and_support_families(
             M::More,
             U::PercentPoints,
         ),
-        (
-            "support_close_combat_attack_damage_+%_final_from_distance",
-            T::SupportedSkill,
-            K::Damage(S::Attack),
-            M::More,
-            U::PercentPoints,
-        ),
+        // Intentionally unmapped (stay honest `Unsupported` in coverage_gate):
+        // - `support_close_combat_attack_damage_+%_final_from_distance`: requires enemy distance ramp.
+        // - `support_heft_maximum_physical_damage_+%_final`: scales max physical only, not average hit.
         (
             "support_steel_infusion_elemental_damage_+%_final",
             T::SupportedSkill,
             K::ElemDamage,
-            M::More,
-            U::PercentPoints,
-        ),
-        (
-            "support_heft_maximum_physical_damage_+%_final",
-            T::SupportedSkill,
-            K::ElementDamage(D::Physical),
             M::More,
             U::PercentPoints,
         ),
