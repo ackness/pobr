@@ -567,6 +567,10 @@ fn condition_holds(cond: ConditionKey, build: &BuildSpec) -> bool {
     match cond {
         ConditionKey::Always => true,
         ConditionKey::DualWielding => build.weapons.len() >= 2,
+        ConditionKey::HasRage => build.scenario.vars.get(&ScenarioVar::Rage).map_or_else(
+            || build.scenario.conditions.contains(&ConditionKey::HasRage),
+            |&r| r >= 10.0,
+        ),
         other => build.scenario.conditions.contains(&other),
     }
 }

@@ -246,13 +246,6 @@ pub(crate) fn register_conversion_and_support_families(
     // Conditional high-frequency support & passive stats backed by explicit ScenarioInput conditions
     for (id, target, stat, mode, cond) in [
         (
-            "support_executioner_damage_+%_final_while_on_low_life",
-            T::SupportedSkill,
-            K::Damage(S::All),
-            M::More,
-            C::OnLowLife,
-        ),
-        (
             "spell_damage_+%_if_have_crit_recently",
             T::Player,
             K::Damage(S::Spell),
@@ -434,6 +427,57 @@ pub(crate) fn register_conversion_and_support_families(
         "all_damage_gained_as_cold_instead",
         vec![m(T::Player, K::GainAllAsColdInstead, M::Flag, U::Flat)],
     )?;
+
+    for (id, stat, mode, condition) in [
+        (
+            "support_executioner_damage_+%_final_while_on_low_life",
+            K::Damage(S::All),
+            M::More,
+            C::OnLowLife,
+        ),
+        (
+            "support_rageforged_enraged_damage_+%_final",
+            K::Damage(S::All),
+            M::More,
+            C::HasRage,
+        ),
+        (
+            "support_rigwald_attack_speed_+%_in_weapon_set_one",
+            K::AttackSpeed,
+            M::Inc,
+            C::WeaponSetOne,
+        ),
+        (
+            "support_rigwald_damage_+%_final_in_weapon_set_one",
+            K::Damage(S::All),
+            M::More,
+            C::WeaponSetOne,
+        ),
+        (
+            "support_rigwald_attack_speed_+%_in_weapon_set_two",
+            K::AttackSpeed,
+            M::Inc,
+            C::WeaponSetTwo,
+        ),
+        (
+            "support_rigwald_damage_+%_final_in_weapon_set_two",
+            K::Damage(S::All),
+            M::More,
+            C::WeaponSetTwo,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![EffectOp::Mod {
+                target: T::SupportedSkill,
+                stat,
+                mode,
+                unit: U::PercentPoints,
+                expr: ValueExpr::Slot(0),
+                condition,
+            }],
+        )?;
+    }
 
     Ok(())
 }

@@ -100,6 +100,9 @@ pub enum ConditionKey {
     ArcaneSurge,
     UsedWarcryRecently,
     DualWielding,
+    HasRage,
+    WeaponSetOne,
+    WeaponSetTwo,
 }
 
 /// Named numeric scenario variables referenced by scaling expressions.

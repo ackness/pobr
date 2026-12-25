@@ -250,6 +250,15 @@ pub fn import_build_code(
     for cond in config.conditions {
         build.scenario.conditions.insert(cond);
     }
+    match effective_weapon_set {
+        "1" => {
+            build.scenario.conditions.insert(ConditionKey::WeaponSetOne);
+        }
+        "2" => {
+            build.scenario.conditions.insert(ConditionKey::WeaponSetTwo);
+        }
+        _ => {}
+    }
     for (var, val) in config.vars {
         build.scenario.vars.insert(var, val);
     }
