@@ -477,16 +477,20 @@ fn m2_skill_level_hit_and_aps_delta_multipliers() {
         })
         .expect("real weapon base");
 
+    // CrushingFearPlayer L1: BaseMultiplier = 1000 (+10% => 1.10x), AttackSpeedMultiplier = -25 (=> 0.75x),
+    // and implicit `kill_enemy_on_hit_if_under_10%_life` (Culling Strike vs normal enemy => /0.65).
     let base_only = BuildSpec {
         equipped_bases: vec![(SlotKind::WeaponMain, weapon_base.id.clone())],
         ..Default::default()
     };
     let rep_base = Session::open_with_pack(base_only, Arc::clone(&pack))
         .expect("open base only")
-        .eval(&[MetricId::CombinedDps, MetricId::CombinedAps]);
+        .eval(&[
+            MetricId::MainHandAvgHit,
+            MetricId::CombinedDps,
+            MetricId::CombinedAps,
+        ]);
 
-    // CrushingFearPlayer L1: BaseMultiplier = 1000 (+10% => 1.10x), AttackSpeedMultiplier = -25 (=> 0.75x).
-    // Combined DPS product = 1.10 * 0.75 = 0.825x.
     let build = BuildSpec {
         equipped_bases: vec![(SlotKind::WeaponMain, weapon_base.id.clone())],
         skill_level: Some(("CrushingFearPlayer".into(), 1)),
@@ -494,7 +498,19 @@ fn m2_skill_level_hit_and_aps_delta_multipliers() {
     };
     let rep = Session::open_with_pack(build, Arc::clone(&pack))
         .expect("open base+skill")
-        .eval(&[MetricId::CombinedDps, MetricId::CombinedAps]);
+        .eval(&[
+            MetricId::MainHandAvgHit,
+            MetricId::CombinedDps,
+            MetricId::CombinedAps,
+        ]);
+
+    let base_hit = rep_base.metrics[&MetricId::MainHandAvgHit];
+    let skill_hit = rep.metrics[&MetricId::MainHandAvgHit];
+    assert!(
+        (skill_hit / base_hit - 1.10).abs() < 1e-6,
+        "expected 1.10x hit ratio, got {}",
+        skill_hit / base_hit
+    );
 
     let base_aps = rep_base.metrics[&MetricId::CombinedAps];
     let skill_aps = rep.metrics[&MetricId::CombinedAps];
@@ -507,8 +523,8 @@ fn m2_skill_level_hit_and_aps_delta_multipliers() {
     let base_dps = rep_base.metrics[&MetricId::CombinedDps];
     let skill_dps = rep.metrics[&MetricId::CombinedDps];
     assert!(
-        (skill_dps / base_dps - 0.825).abs() < 1e-6,
-        "expected 0.825x DPS ratio (1.10 * 0.75), got {}",
+        (skill_dps / base_dps - 0.825 / 0.65).abs() < 1e-6,
+        "expected culled 1.10*0.75/0.65 DPS ratio, got {}",
         skill_dps / base_dps
     );
 }
@@ -888,16 +904,27 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         rsb.metrics[&MetricId::MainHandAvgHit]
     );
 
-    // Multi-StatSet: GasArrowPlayer set_index=1 resolves its explosion StatSet cleanly.
+    // Multi-StatSet: GasArrowPlayer set 1 is GasDegen (`display_statset_no_hit_damage` -> 0 hit),
+    // while set 2 is GasExplosion (damaging hit > 0).
     let ga1 = BuildSpec {
         skill_level: Some(("GasArrowPlayer".into(), 20)),
         skill_set_index: 1,
         ..Default::default()
     };
-    let rga = Session::open_with_pack(ga1, Arc::clone(&pack))
+    let rga1 = Session::open_with_pack(ga1, Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::MainHandAvgHit]);
-    assert!(rga.metrics[&MetricId::MainHandAvgHit] > 0.0);
+    approx(rga1.metrics[&MetricId::MainHandAvgHit], 0.0);
+
+    let ga2 = BuildSpec {
+        skill_level: Some(("GasArrowPlayer".into(), 20)),
+        skill_set_index: 2,
+        ..Default::default()
+    };
+    let rga2 = Session::open_with_pack(ga2, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(rga2.metrics[&MetricId::MainHandAvgHit] > 0.0);
 
     // RPN check: SupportCloseCombatPlayer requires Melee/Attack and must NOT apply to SparkPlayer.
     let spark_cc = BuildSpec {
@@ -1008,4 +1035,327 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
             r.metrics[&MetricId::CombinedDps]
         );
     }
+}
+
+#[test]
+fn codex_audit_regressions() {
+    use pobr_core::{ConditionKey, ScenarioVar, SpellSpec};
+
+    // #4 Elemental gain-as-extra must expand to Fire/Cold/Lightning sources on Cold spell.
+    let elem_gain = BuildSpec {
+        spell_base: Some(SpellSpec {
+            base_cold: 100.0,
+            base_cast_rate: 1.0,
+            ..Default::default()
+        }),
+        packets: vec![passive_pkt(
+            "eg",
+            &[("non_skill_base_elemental_damage_%_to_gain_as_fire", 20.0)],
+        )],
+        ..Default::default()
+    };
+    let reg = Session::open(elem_gain)
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(reg.complete);
+    approx(reg.metrics[&MetricId::CombinedDps], 120.0);
+
+    // #5 Melee physical support requires PHYS (must NOT scale 100% phys->fire converted hit);
+    //    Pinpoint Crit More scales base 100% crit damage bonus (2.0 -> 1.70).
+    let melee_conv = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 780.0, 780.0)],
+        packets: vec![passive_pkt(
+            "mc",
+            &[
+                (
+                    "active_skill_base_physical_damage_%_to_convert_to_fire",
+                    100.0,
+                ),
+                ("support_melee_physical_damage_+%_final", 35.0),
+                (
+                    "support_pinpoint_critical_strike_multiplier_+%_final",
+                    -30.0,
+                ),
+            ],
+        )],
+        ..Default::default()
+    };
+    let rmc = Session::open(melee_conv)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit, MetricId::CritMult]);
+    assert!(rmc.complete);
+    approx(rmc.metrics[&MetricId::MainHandAvgHit], 780.0);
+    approx(rmc.metrics[&MetricId::CritMult], 1.70);
+
+    // #7 Forbid-damage flags cover DoT: base_deal_no_chaos_damage blocks poison;
+    //    never_ignite blocks explicit base_ignite_dps.
+    let no_chaos_psn = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
+        base_ignite_dps: 500.0,
+        packets: vec![passive_pkt(
+            "forbid",
+            &[
+                ("base_chance_to_poison_on_hit_%", 100.0),
+                ("base_deal_no_chaos_damage", 1.0),
+                ("never_ignite", 1.0),
+            ],
+        )],
+        ..Default::default()
+    };
+    let rfb = Session::open(no_chaos_psn)
+        .unwrap()
+        .eval(&[MetricId::PoisonDps, MetricId::IgniteDps]);
+    assert!(rfb.complete);
+    approx(rfb.metrics[&MetricId::PoisonDps], 0.0);
+    approx(rfb.metrics[&MetricId::IgniteDps], 0.0);
+
+    // #8 Poison stack rate respects hit_chance and zero attack speed returns 0.0.
+    let psn_base = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
+        packets: vec![passive_pkt(
+            "psn",
+            &[("base_chance_to_poison_on_hit_%", 100.0)],
+        )],
+        ..Default::default()
+    };
+    let mut psn_low_hit = psn_base.clone();
+    psn_low_hit.scenario.enemy_evasion = Some(1_000_000.0); // floors hit_chance to 5%
+    let r_low_1 = Session::open(psn_low_hit.clone())
+        .unwrap()
+        .eval(&[MetricId::PoisonDps]);
+    assert!(r_low_1.complete);
+    // 1.0 APS * 0.05 hit_chance * 1.0 chance * 4.0s = 0.20 stacks -> 40.0 DPS (not 200.0!)
+    approx(r_low_1.metrics[&MetricId::PoisonDps], 40.0);
+    // Raising stack cap from 1 -> 2 when expected stacks = 0.20 must remain smooth (40.0).
+    psn_low_hit.packets.push(passive_pkt(
+        "cap",
+        &[("number_of_additional_poison_stacks", 1.0)],
+    ));
+    let r_low_2 = Session::open(psn_low_hit)
+        .unwrap()
+        .eval(&[MetricId::PoisonDps]);
+    approx(r_low_2.metrics[&MetricId::PoisonDps], 40.0);
+    let mut psn_zero_aps = psn_base;
+    psn_zero_aps.skill_attack_speed_multiplier = Some(0.0);
+    let r_zero = Session::open(psn_zero_aps)
+        .unwrap()
+        .eval(&[MetricId::PoisonDps]);
+    approx(r_zero.metrics[&MetricId::PoisonDps], 0.0);
+
+    // #10 Unexecuted combat bindings fail closed; PhysTakenAs executes honestly.
+    let unexec = BuildSpec {
+        packets: vec![passive_pkt(
+            "proj",
+            &[("number_of_additional_projectiles", 2.0)],
+        )],
+        ..Default::default()
+    };
+    let ru = Session::open(unexec)
+        .unwrap()
+        .eval(&[MetricId::ProjectileCount]);
+    assert!(!ru.complete);
+    assert!(
+        ru.coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unexecuted_mod_key")
+    );
+
+    let shift = BuildSpec {
+        base_life: 1000.0,
+        packets: vec![passive_pkt(
+            "shift",
+            &[
+                ("physical_damage_taken_%_as_fire", 100.0),
+                ("base_fire_damage_resistance_%", 75.0),
+            ],
+        )],
+        ..Default::default()
+    };
+    let rsh = Session::open(shift).unwrap().eval(&[MetricId::PhysMaxHit]);
+    assert!(rsh.complete);
+    approx(rsh.metrics[&MetricId::PhysMaxHit], 4000.0);
+
+    // #14 Partial ManaBeforeLife (50%, 500 mana, 0 ES) splits 100 chaos hit evenly (50 life taken).
+    let mom_partial = BuildSpec {
+        base_life: 1000.0,
+        base_mana: 500.0,
+        base_es: 0.0,
+        packets: vec![passive_pkt(
+            "mom",
+            &[("base_damage_removed_from_mana_before_life_%", 50.0)],
+        )],
+        scenario: ScenarioInput {
+            incoming_chaos_hit: 100.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let rmom = Session::open(mom_partial)
+        .unwrap()
+        .eval(&[MetricId::ChaosLifeTaken, MetricId::ChaosMaxHit]);
+    assert!(rmom.complete);
+    approx(rmom.metrics[&MetricId::ChaosLifeTaken], 50.0);
+    approx(rmom.metrics[&MetricId::ChaosMaxHit], 1500.0);
+
+    // #15 CooldownRecovery More (-50%) halves cooldown-capped APS.
+    let mut cd_base = BuildSpec {
+        skill_cooldown_ms: Some(1000.0),
+        weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+        ..Default::default()
+    };
+    cd_base.weapons[0].base_aps = 5.0;
+    let r_cd0 = Session::open(cd_base.clone())
+        .unwrap()
+        .eval(&[MetricId::CombinedAps]);
+    cd_base.packets.push(passive_pkt(
+        "sw",
+        &[("base_cooldown_speed_+%_final", -50.0)],
+    ));
+    let r_cd1 = Session::open(cd_base)
+        .unwrap()
+        .eval(&[MetricId::CombinedAps]);
+    assert!(r_cd0.complete && r_cd1.complete);
+    assert!(r_cd1.metrics[&MetricId::CombinedAps] < r_cd0.metrics[&MetricId::CombinedAps] * 0.55);
+
+    // #16 Per-socketed-rune random element gain works for 1 and 2 runes (no floor(runes/3)).
+    for (runes, expected) in [(1.0, 130.0), (2.0, 160.0)] {
+        let mut rb = BuildSpec {
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            packets: vec![passive_pkt(
+                "rune",
+                &[(
+                    "non_skill_base_all_damage_%_to_gain_as_random_element_per_socketed_rune",
+                    30.0,
+                )],
+            )],
+            ..Default::default()
+        };
+        rb.scenario.vars.insert(ScenarioVar::SocketedRunes, runes);
+        let rr = Session::open(rb).unwrap().eval(&[MetricId::MainHandAvgHit]);
+        assert!(rr.complete);
+        approx(rr.metrics[&MetricId::MainHandAvgHit], expected);
+    }
+
+    // Pack-backed Codex regressions (#1, #3, #6, #7, #12).
+    let Some(pack) = load_pack() else {
+        return;
+    };
+
+    // #1 SupportDefyPlayerTwo implicit lucky attack damage when surrounded (780 -> 936)
+    //    AND honest CoverageGate for its unmodeled mana-cost implicit.
+    let mut defy = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 312.0, 1248.0)],
+        linked_supports: vec!["SupportDefyPlayerTwo".into()],
+        scenario: ScenarioInput {
+            conditions: [ConditionKey::WhileSurrounded].into_iter().collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_defy = Session::open_with_pack(defy.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    approx(r_defy.metrics[&MetricId::MainHandAvgHit], 936.0);
+    assert!(!r_defy.complete);
+    assert!(
+        r_defy
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "skills_are_usable_without_mana_cost_while_surrounded")
+    );
+    defy.scenario.conditions.clear();
+    let r_defy_off = Session::open_with_pack(defy, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    approx(r_defy_off.metrics[&MetricId::MainHandAvgHit], 780.0);
+
+    // #3 Real crossbow WeaponProps.reload_time_ms scales with reload_speed_+% and bolt count.
+    let xbow = pack
+        .base_items
+        .iter()
+        .find(|b| b.weapon.is_some_and(|w| w.reload_time_ms > 0))
+        .expect("pack must contain crossbows with reload_time_ms > 0");
+    let xb_base = BuildSpec {
+        equipped_bases: vec![(SlotKind::WeaponMain, xbow.id.clone())],
+        skip_base_implicits: true,
+        ..Default::default()
+    };
+    let r_xb0 = Session::open_with_pack(xb_base.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedAps]);
+    let mut xb_fast = xb_base.clone();
+    xb_fast
+        .packets
+        .push(passive_pkt("rs", &[("reload_speed_+%", 100.0)]));
+    let r_xb1 = Session::open_with_pack(xb_fast, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedAps]);
+    assert!(r_xb0.complete && r_xb1.complete);
+    assert!(r_xb1.metrics[&MetricId::CombinedAps] > r_xb0.metrics[&MetricId::CombinedAps] * 1.1);
+
+    // #6 ReapPlayer lv20 preserves [400, 599] range so 30% Heft yields exact 589.35 (not 574.425).
+    let reap = BuildSpec {
+        skill_level: Some(("ReapPlayer".into(), 20)),
+        packets: vec![passive_pkt(
+            "heft",
+            &[("support_heft_maximum_physical_damage_+%_final", 30.0)],
+        )],
+        ..Default::default()
+    };
+    let r_reap = Session::open_with_pack(reap, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    approx(r_reap.metrics[&MetricId::MainHandAvgHit], 589.35);
+
+    // #7 ProfaneRitualPlayer linked with SupportBrutalityPlayerThree -> 0 Chaos DoT DPS.
+    let prof_brut = BuildSpec {
+        skill_level: Some(("ProfaneRitualPlayer".into(), 19)),
+        linked_supports: vec!["SupportBrutalityPlayerThree".into()],
+        ..Default::default()
+    };
+    let r_pb = Session::open_with_pack(prof_brut, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    approx(r_pb.metrics[&MetricId::CombinedDps], 0.0);
+
+    // #12 Enfeeble fails closed; Vulnerability reduces enemy_armour and consumes curse limit.
+    let enf = BuildSpec {
+        active_buffs: vec![("EnfeeblePlayer".into(), 20)],
+        ..Default::default()
+    };
+    let r_enf = Session::open_with_pack(enf, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(!r_enf.complete);
+    assert!(
+        r_enf
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unmodeled_curse_stat")
+    );
+
+    let vuln_base = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
+        scenario: ScenarioInput {
+            enemy_level: Some(82),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_v0 = Session::open_with_pack(vuln_base.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    let mut vuln_on = vuln_base;
+    vuln_on.active_buffs = vec![
+        ("VulnerabilityPlayer".into(), 20),
+        ("FlammabilityPlayer".into(), 20),
+    ];
+    let r_v1 = Session::open_with_pack(vuln_on, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(r_v1.complete);
+    assert!(r_v1.metrics[&MetricId::MainHandAvgHit] > r_v0.metrics[&MetricId::MainHandAvgHit]);
 }

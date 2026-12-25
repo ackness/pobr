@@ -26,6 +26,8 @@ pub struct WeaponProps {
     pub speed_ms: i32,
     pub range_max: i32,
     pub weapon_class: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reload_time_ms: i32,
 }
 
 /// Native armour base properties from `ArmourTypes.json`.

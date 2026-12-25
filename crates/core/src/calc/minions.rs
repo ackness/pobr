@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::mod_store::StatSnapshot;
 use super::{ActorInputs, BuildSpec};
-use crate::rules::{ModKey, TagMask, TargetSel};
+use crate::rules::{FlagId, ModKey, TagMask, TargetSel};
 use crate::types::DamageType;
 
 /// Baseline stats for an active Minion or Companion actor.
@@ -54,16 +54,27 @@ pub(super) fn evaluate_minion(
     };
     let ctx = TagMask::MINION | TagMask::damage_ctx(dt) | style;
 
-    let raw_hit = (m.base_damage.max(0.0)
-        * (1.0 + mv.inc(ModKey::Damage, ctx) / 100.0).max(0.0)
-        * mv.more(ModKey::Damage, ctx))
-    .max(0.0);
+    let is_elem = matches!(
+        dt,
+        DamageType::Fire | DamageType::Cold | DamageType::Lightning
+    );
+    let forbidden = (is_elem && mv.flag(FlagId::DealNoElementalDamage, ctx))
+        || (dt == DamageType::Chaos && mv.flag(FlagId::DealNoChaosDamage, ctx));
+    let raw_hit = if forbidden {
+        0.0
+    } else {
+        (m.base_damage.max(0.0)
+            * (1.0 + mv.inc(ModKey::Damage, ctx) / 100.0).max(0.0)
+            * mv.more(ModKey::Damage, ctx))
+        .max(0.0)
+    };
 
     let crit_chance = ((m.base_crit_pct.max(0.0)
-        * (1.0 + mv.inc(ModKey::CritChance, ctx) / 100.0).max(0.0))
+        * (1.0 + mv.inc(ModKey::CritChance, ctx) / 100.0).max(0.0)
+        * mv.more(ModKey::CritChance, ctx))
         / 100.0)
         .clamp(0.0, 1.0);
-    let crit_mult = (1.0 + (100.0 + mv.eval(ModKey::CritMult, ctx, 0.0)) / 100.0).max(1.0);
+    let crit_mult = (1.0 + mv.eval(ModKey::CritMult, ctx, 100.0) / 100.0).max(1.0);
     let pre_mit = if build.scenario.apply_crit_average && crit_chance > 0.0 {
         raw_hit * (1.0 + crit_chance * (crit_mult - 1.0))
     } else {

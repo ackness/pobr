@@ -215,6 +215,7 @@ fn compile_base_items(
                     speed_ms: v.speed,
                     range_max: v.range_max,
                     weapon_class: v.weapon_class.unwrap_or(0),
+                    reload_time_ms: v.reload_time,
                 },
             );
         }
@@ -491,11 +492,16 @@ fn compile_monster_varieties(
         if v.id.is_empty() {
             continue;
         }
-        let granted_effects = v
-            .granted_effects
-            .into_iter()
-            .filter_map(|ge| effect_ids_by_row.get(&ge).cloned())
-            .collect();
+        let mut granted_effects = Vec::with_capacity(v.granted_effects.len());
+        for ge in v.granted_effects {
+            let eff_id = effect_ids_by_row.get(&ge).ok_or_else(|| {
+                format!(
+                    "MonsterVarieties.json row {} ({}) references unknown GrantedEffect row {ge}",
+                    r.row, v.id
+                )
+            })?;
+            granted_effects.push(eff_id.clone());
+        }
         let resists = v
             .monster_type
             .and_then(|mt| res_by_type.get(&mt))
@@ -635,6 +641,8 @@ struct WeaponTypeRow {
     speed: i32,
     #[serde(rename = "RangeMax", default)]
     range_max: i32,
+    #[serde(rename = "ReloadTime", default)]
+    reload_time: i32,
     #[serde(rename = "WeaponClass", default)]
     weapon_class: Option<u16>,
 }

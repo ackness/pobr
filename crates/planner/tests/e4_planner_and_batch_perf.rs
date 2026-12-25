@@ -45,6 +45,13 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
             ],
         ),
         support(
+            "unexecuted_proj",
+            &[
+                ("support_damage_+%_final", 80.0),
+                ("number_of_additional_projectiles", 2.0),
+            ],
+        ),
+        support(
             "melee_phys",
             &[("support_melee_physical_damage_+%_final", 40.0)],
         ),
@@ -52,13 +59,14 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
 
     let rep = rank_supports(&sess, &candidates, MetricId::CombinedDps, 5);
     assert!(rep.baseline_complete);
-    // Incomplete candidate MUST NEVER appear in `ranked` even though its partial DPS is higher!
+    // Incomplete candidates (unmapped or unexecuted_mod_key) MUST NEVER appear in `ranked`!
     let ids: Vec<&str> = rep.ranked.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ids, vec!["melee_phys", "brutality", "faster_attacks"]);
-    assert_eq!(rep.incomplete.len(), 1);
-    assert_eq!(rep.incomplete[0].id, "broken_huge_more");
-    assert!(!rep.incomplete[0].complete);
+    let inc_ids: Vec<&str> = rep.incomplete.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(inc_ids, vec!["broken_huge_more", "unexecuted_proj"]);
+    assert!(!rep.incomplete[0].complete && !rep.incomplete[1].complete);
     assert_eq!(rep.incomplete[0].unsupported_count, 1);
+    assert_eq!(rep.incomplete[1].unsupported_count, 1);
 }
 
 #[test]

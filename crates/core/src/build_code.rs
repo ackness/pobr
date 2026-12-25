@@ -89,10 +89,11 @@ fn is_item_header_line(line: &str) -> bool {
     if let Some((key, _)) = line.split_once(':') {
         return ITEM_HEADER_KEYS.split('|').any(|k| k == key);
     }
-    matches!(
-        line,
-        "Corrupted" | "Mirrored" | "Unidentified" | "Sanctified" | "Foil" | "Twice Corrupted"
-    )
+    line.starts_with("<ModRange ")
+        || matches!(
+            line,
+            "Corrupted" | "Mirrored" | "Unidentified" | "Sanctified" | "Foil" | "Twice Corrupted"
+        )
 }
 
 fn inflate_build_xml(code: &str) -> Result<String, String> {
@@ -156,21 +157,9 @@ pub fn import_build_code(
             equipped_slots.push((SlotKind::Jewellery, r1));
         }
     }
-    let skill_level = pack
-        .filter(|p| {
-            !parsed_skills.main_sid.is_empty()
-                && p.skill_levels
-                    .iter()
-                    .any(|sl| sl.effect_id == parsed_skills.main_sid)
-        })
-        .map(|_| (parsed_skills.main_sid.clone(), parsed_skills.main_level));
-    let resolved_supports = pack.map_or_else(Vec::new, |p| {
-        parsed_skills
-            .supports
-            .into_iter()
-            .filter(|id| p.primary_skill_set(id).is_some())
-            .collect()
-    });
+    let skill_level = (!parsed_skills.main_sid.is_empty())
+        .then(|| (parsed_skills.main_sid.clone(), parsed_skills.main_level));
+    let resolved_supports = parsed_skills.supports;
 
     let mut build = BuildSpec {
         level: decoded.level,
@@ -222,6 +211,7 @@ pub fn import_build_code(
         has_skill_level: build.skill_level.is_some(),
         decoded_item_packets: 0,
         unmatched_item_lines: 0,
+        unsupported: &mut build.import_unsupported,
     };
 
     // Decode equipped items in the active ItemSet.
@@ -321,6 +311,8 @@ pub fn import_build_code(
     build.socketed_jewel_anoints = jewel_anoints.into_iter().collect();
 
     // Decode PoB2 <Config> quest reward strings via the same data-driven ClipboardDecoder.
+    let (decoded_item_packets, mut unmatched_item_lines) =
+        (sink.decoded_item_packets, sink.unmatched_item_lines);
     if let Some(dec) = decoder
         && !config.quest_lines.is_empty()
     {
@@ -354,18 +346,16 @@ pub fn import_build_code(
                 LineDecode::Ambiguous { raw_line, .. } => (raw_line, "ambiguous_quest_reward"),
                 LineDecode::Unmatched { raw_line } => (raw_line, "unmatched_quest_reward"),
             };
-            sink.unmatched_item_lines += 1;
-            build.import_unsupported.push(UnsupportedEntry {
-                instance_id: SourceInstanceId(format!("config_quest_{qi}")),
-                stat_id: raw_line,
-                value: 0.0,
-                reason: reason.into(),
-            });
+            unmatched_item_lines += 1;
+            build.import_unsupported.push(UnsupportedEntry::new(
+                format!("config_quest_{qi}"),
+                raw_line,
+                0.0,
+                reason,
+            ));
         }
     }
 
-    let (decoded_item_packets, unmatched_item_lines) =
-        (sink.decoded_item_packets, sink.unmatched_item_lines);
     let summary = ImportSummary {
         level: decoded.level,
         class_name: decoded.class_name,
@@ -398,6 +388,7 @@ struct ItemDecodeSink<'a> {
     has_skill_level: bool,
     decoded_item_packets: usize,
     unmatched_item_lines: usize,
+    unsupported: &'a mut Vec<UnsupportedEntry>,
 }
 
 impl ItemDecodeSink<'_> {
@@ -524,14 +515,12 @@ impl ItemDecodeSink<'_> {
                     .flat_map(|stats| stats.iter())
                     .map(|(s, v)| {
                         let sc = f64::from(*v) * mult;
-                        gslot(
-                            s.clone(),
-                            if sc == 0.0 {
-                                0.0
-                            } else {
-                                (sc + sc.signum() * 1e-9).trunc()
-                            },
-                        )
+                        let v = if sc == 0.0 {
+                            0.0
+                        } else {
+                            (sc + sc.signum() * 1e-9).trunc()
+                        };
+                        gslot(s.clone(), v)
                     })
                     .collect();
                 self.push(
@@ -563,23 +552,37 @@ impl ItemDecodeSink<'_> {
             slot,
             SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
         ) && (hdr.armour > 0.0 || hdr.evasion > 0.0 || hdr.es > 0.0);
-        for line in dec.decode_block(mods_for_decoder, LocaleCode::En, slot)? {
-            let LineDecode::Resolved(mut cand) = line else {
-                self.unmatched_item_lines += 1;
-                continue;
+        for (li, line) in dec
+            .decode_block(mods_for_decoder, LocaleCode::En, slot)?
+            .into_iter()
+            .enumerate()
+        {
+            let (raw_line, reason) = match line {
+                LineDecode::Resolved(mut cand) => {
+                    if has_hdr_def {
+                        cand.slots
+                            .retain(|s| !is_redundant_local_armour_stat(&s.stat_id, hdr));
+                    }
+                    self.push(
+                        out_packets,
+                        ("import_item", item_id),
+                        &clip_dom,
+                        format!("item_{item_id}"),
+                        Some(cand.template),
+                        cand.slots,
+                    );
+                    continue;
+                }
+                LineDecode::Ambiguous { raw_line, .. } => (raw_line, "ambiguous_item_line"),
+                LineDecode::Unmatched { raw_line } => (raw_line, "unmatched_item_line"),
             };
-            if has_hdr_def {
-                cand.slots
-                    .retain(|s| !is_redundant_local_armour_stat(&s.stat_id, hdr));
-            }
-            self.push(
-                out_packets,
-                ("import_item", item_id),
-                &clip_dom,
-                format!("item_{item_id}"),
-                Some(cand.template),
-                cand.slots,
-            );
+            self.unmatched_item_lines += 1;
+            self.unsupported.push(UnsupportedEntry::new(
+                format!("import_item_{item_id}_line_{li}"),
+                raw_line,
+                0.0,
+                reason,
+            ));
         }
         Ok(())
     }
@@ -626,23 +629,21 @@ fn map_pob_slot(name: &str, weapon_set: &str) -> Option<SlotKind> {
     }
 }
 
-/// Shared zero-copy `<Item id="...">...</Item>` scanner.
+/// Shared zero-copy `<Item id="...">...</Item>` scanner with strict closing-tag checks.
 fn iter_items(xml: &str) -> Result<Vec<(Option<&str>, &str)>, String> {
-    let mut out = Vec::new();
-    let mut rest = xml;
+    let (mut out, mut rest) = (Vec::new(), xml);
     while let Some(start) = rest.find("<Item ") {
-        let after_open = &rest[start..];
-        let gt = after_open
+        let after = &rest[start..];
+        let gt = after
             .find('>')
             .ok_or("unclosed <Item> opening tag in build XML")?;
-        let open_tag = &after_open[..=gt];
-        let body = &after_open[gt + 1..];
+        let body = &after[gt + 1..];
         let end = body
             .find("</Item>")
             .ok_or("missing </Item> closing tag in build XML")?;
         let item_text = body[..end].trim();
         if !item_text.is_empty() {
-            out.push((extract_attr(open_tag, "id"), item_text));
+            out.push((extract_attr(&after[..=gt], "id"), item_text));
         }
         rest = &body[end + 7..];
     }
@@ -650,13 +651,10 @@ fn iter_items(xml: &str) -> Result<Vec<(Option<&str>, &str)>, String> {
 }
 
 fn parse_items_by_id(xml: &str) -> Result<BTreeMap<&str, &str>, String> {
-    let mut map = BTreeMap::new();
-    for (id, text) in iter_items(xml)? {
-        if let Some(id) = id {
-            map.insert(id, text);
-        }
-    }
-    Ok(map)
+    Ok(iter_items(xml)?
+        .into_iter()
+        .filter_map(|(id, t)| Some((id?, t)))
+        .collect())
 }
 
 type EquippedSlots = (Vec<(SlotKind, String)>, Option<(String, String)>);
@@ -737,14 +735,6 @@ fn parse_attribute_overrides(
     let after = &spec[start..];
     let Some(gt) = after.find('>') else { return };
     let tag = &after[..=gt];
-    let push = |u: &mut Vec<UnsupportedEntry>, inst: String, stat_id: String, value, r: &str| {
-        u.push(UnsupportedEntry {
-            instance_id: SourceInstanceId(inst),
-            stat_id,
-            value,
-            reason: r.into(),
-        });
-    };
     let mut record =
         |u: &mut Vec<UnsupportedEntry>, id_str: &str, label: &str| match id_str.parse::<u32>() {
             Ok(gid)
@@ -752,22 +742,20 @@ fn parse_attribute_overrides(
                     .insert(gid, label.to_owned())
                     .is_some_and(|p| p != label) =>
             {
-                push(
-                    u,
+                u.push(UnsupportedEntry::new(
                     format!("attr_override:{gid}"),
                     format!("passive_attribute_override:{gid}"),
                     f64::from(gid),
                     "conflicting_attribute_override",
-                )
+                ));
             }
             Ok(_) => {}
-            Err(_) => push(
-                u,
-                "tree_attribute_overrides".into(),
+            Err(_) => u.push(UnsupportedEntry::new(
+                "tree_attribute_overrides",
                 format!("attribute_override:{id_str}"),
                 0.0,
                 "invalid_attribute_override_node",
-            ),
+            )),
         };
     for (attr, label) in [
         ("strNodes", "str"),
@@ -792,13 +780,12 @@ fn parse_attribute_overrides(
                     "Defences" => record(unsupported, id_str, "defences"),
                     "Damage" => record(unsupported, id_str, "damage"),
                     "Cost Efficiency" => record(unsupported, id_str, "cost_efficiency"),
-                    _ => push(
-                        unsupported,
-                        "tree_attribute_overrides".into(),
+                    _ => unsupported.push(UnsupportedEntry::new(
+                        "tree_attribute_overrides",
                         format!("attribute_override:{dn}"),
                         0.0,
                         "unknown_attribute_override_choice",
-                    ),
+                    )),
                 }
             }
         }
@@ -847,6 +834,7 @@ fn apply_enemy_field(
 }
 
 fn parse_pob_config(xml: &str) -> ParsedConfig {
+    use {ConditionKey as C, ScenarioVar as V};
     let mut cfg = ParsedConfig::default();
     let Some(config_block) = extract_tag_body(xml, "Config") else {
         return cfg;
@@ -856,38 +844,32 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
         .unwrap_or("1");
     let body = extract_block_by_id(config_block, "ConfigSet", active_cfg).unwrap_or(config_block);
 
-    const COND_INPUTS: &[(&str, ConditionKey)] = &[
-        ("conditionCritRecently", ConditionKey::CritRecently),
-        ("conditionBeenHitRecently", ConditionKey::BeenHitRecently),
-        ("conditionMoving", ConditionKey::WhileMoving),
-        ("conditionLowLife", ConditionKey::OnLowLife),
-        ("conditionFullLife", ConditionKey::OnFullLife),
-        ("bannerPlanted", ConditionKey::BannerPlanted),
-        ("buffArcaneSurge", ConditionKey::ArcaneSurge),
-        ("buffLifetap", ConditionKey::BuffLifetap),
-        (
-            "conditionUsedWarcryRecently",
-            ConditionKey::UsedWarcryRecently,
-        ),
-        ("conditionEnemyDazed", ConditionKey::EnemyDazed),
-        ("conditionEnemyLowLife", ConditionKey::EnemyLowLife),
-        ("conditionEnemyIsolated", ConditionKey::EnemyIsolated),
-        ("conditionHaveMomentum", ConditionKey::HaveMomentum),
-        ("conditionHasIceBite", ConditionKey::HasIceBite),
-        ("conditionEnemyBleeding", ConditionKey::EnemyBleeding),
-        ("conditionImpaledRecently", ConditionKey::ImpaledRecently),
+    const COND_INPUTS: &[(&str, C)] = &[
+        ("conditionCritRecently", C::CritRecently),
+        ("conditionBeenHitRecently", C::BeenHitRecently),
+        ("conditionMoving", C::WhileMoving),
+        ("conditionLowLife", C::OnLowLife),
+        ("conditionFullLife", C::OnFullLife),
+        ("bannerPlanted", C::BannerPlanted),
+        ("buffArcaneSurge", C::ArcaneSurge),
+        ("buffLifetap", C::BuffLifetap),
+        ("conditionUsedWarcryRecently", C::UsedWarcryRecently),
+        ("conditionEnemyDazed", C::EnemyDazed),
+        ("conditionEnemyLowLife", C::EnemyLowLife),
+        ("conditionEnemyIsolated", C::EnemyIsolated),
+        ("conditionHaveMomentum", C::HaveMomentum),
+        ("conditionHasIceBite", C::HasIceBite),
+        ("conditionEnemyBleeding", C::EnemyBleeding),
+        ("conditionImpaledRecently", C::ImpaledRecently),
     ];
-    const VAR_INPUTS: &[(&str, ScenarioVar)] = &[
-        ("bannerValour", ScenarioVar::BannerValour),
-        ("multiplierWitheredStackCount", ScenarioVar::WitheredStacks),
-        (
-            "scavengedPlatingStacks",
-            ScenarioVar::ScavengedPlatingStacks,
-        ),
-        ("configResonanceCount", ScenarioVar::TrinityResonance),
-        ("multiplierRage", ScenarioVar::Rage),
-        ("windDancerStacks", ScenarioVar::WindDancerStacks),
-        ("multiplierNearbyEnemies", ScenarioVar::NearbyEnemies),
+    const VAR_INPUTS: &[(&str, V)] = &[
+        ("bannerValour", V::BannerValour),
+        ("multiplierWitheredStackCount", V::WitheredStacks),
+        ("scavengedPlatingStacks", V::ScavengedPlatingStacks),
+        ("configResonanceCount", V::TrinityResonance),
+        ("multiplierRage", V::Rage),
+        ("windDancerStacks", V::WindDancerStacks),
+        ("multiplierNearbyEnemies", V::NearbyEnemies),
     ];
 
     let mut enemy_ailments_seen = BTreeSet::new();
@@ -918,7 +900,7 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
             "resistancePenalty" => cfg.resistance_penalty = num.or(cfg.resistance_penalty),
             "enableBondedMods" => cfg.enable_bonded_mods = is_true,
             "multiplierNearbyRareOrUniqueEnemies" if num.is_some_and(|v| v >= 1.0) => {
-                cfg.conditions.push(ConditionKey::EnemyRareOrUnique);
+                cfg.conditions.push(C::EnemyRareOrUnique);
             }
             "conditionEnemyCriticalWeakness" => cw_on = is_true,
             "enemyCriticalWeaknessStacks" => cw_stacks = num,
@@ -929,16 +911,16 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
                 if is_true =>
             {
                 if name == "conditionEnemyFrozen" {
-                    cfg.conditions.push(ConditionKey::EnemyFrozen);
+                    cfg.conditions.push(C::EnemyFrozen);
                 }
                 enemy_ailments_seen.insert(name);
             }
             "conditionEnemyFireExposure" if is_true => cfg.enemy_exposures[1] = -20.0,
             "conditionEnemyColdExposure" if is_true => cfg.enemy_exposures[2] = -20.0,
             "conditionEnemyLightningExposure" if is_true => cfg.enemy_exposures[3] = -20.0,
-            "usePowerCharges" if is_true => cfg.vars.push((ScenarioVar::PowerCharges, 3.0)),
-            "useFrenzyCharges" if is_true => cfg.vars.push((ScenarioVar::FrenzyCharges, 3.0)),
-            "useEnduranceCharges" if is_true => cfg.vars.push((ScenarioVar::EnduranceCharges, 3.0)),
+            "usePowerCharges" if is_true => cfg.vars.push((V::PowerCharges, 3.0)),
+            "useFrenzyCharges" if is_true => cfg.vars.push((V::FrenzyCharges, 3.0)),
+            "useEnduranceCharges" if is_true => cfg.vars.push((V::EnduranceCharges, 3.0)),
             _ if name.starts_with("quest") => {
                 if let Some(val) = extract_attr(tag, "string") {
                     cfg.quest_lines.extend(
@@ -961,16 +943,12 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
         cfg.enemy_hit_damage = Some(dmg);
     }
     if !enemy_ailments_seen.is_empty() {
-        cfg.vars.push((
-            ScenarioVar::EnemyElementalAilments,
-            enemy_ailments_seen.len() as f64,
-        ));
+        cfg.vars
+            .push((V::EnemyElementalAilments, enemy_ailments_seen.len() as f64));
     }
     if cw_on {
-        cfg.vars.push((
-            ScenarioVar::CriticalWeaknessStacks,
-            cw_stacks.unwrap_or(10.0),
-        ));
+        cfg.vars
+            .push((V::CriticalWeaknessStacks, cw_stacks.unwrap_or(10.0)));
     }
     cfg
 }
@@ -1199,24 +1177,16 @@ fn parse_item_mods_and_anoints(
 }
 
 fn catalyst_matches_tags(catalyst: &str, tags: &str) -> bool {
-    const MAP: &[(&str, &str)] = &[
-        ("reaver", "attack"),
-        ("sibilant", "caster"),
-        ("carapace", "defences"),
-        ("flesh", "life"),
-        ("neural", "mana"),
-        ("adaptive", "attribute"),
-        ("esh", "lightning"),
-        ("tul", "cold"),
-        ("xoph", "fire"),
-        ("uul-netol", "physical"),
-        ("chayula", "chaos"),
-        ("skittering", "speed"),
-    ];
+    const MAP: &str = concat!(
+        "reaver:attack|sibilant:caster|carapace:defences|flesh:life|neural:mana|",
+        "adaptive:attribute|esh:lightning|tul:cold|xoph:fire|uul-netol:physical|",
+        "chayula:chaos|skittering:speed"
+    );
     let norm = catalyst.trim().trim_end_matches("'s");
-    MAP.iter()
-        .find(|&&(k, _)| k == norm)
-        .is_some_and(|&(_, needle)| tags.split(',').any(|t| t.trim() == needle))
+    MAP.split('|')
+        .filter_map(|p| p.split_once(':'))
+        .find(|&(k, _)| k == norm)
+        .is_some_and(|(_, needle)| tags.split(',').any(|t| t.trim() == needle))
 }
 
 fn extract_item_base_name(raw_text: &str) -> Option<&str> {
@@ -1406,13 +1376,13 @@ fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
                 let Some(ss) = p.primary_skill_set(&eff_id) else {
                     continue;
                 };
-                let is_typed = eff_id.starts_with("HeraldOf")
-                    || ss.skill_types.iter().any(|t| {
-                        t.eq_ignore_ascii_case("AppliesCurse")
-                            || t.eq_ignore_ascii_case("Banner")
-                            || (t.eq_ignore_ascii_case("Aura")
-                                && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
-                    });
+                let is_typed = ss.skill_types.iter().any(|t| {
+                    t.eq_ignore_ascii_case("Herald")
+                        || t.eq_ignore_ascii_case("AppliesCurse")
+                        || t.eq_ignore_ascii_case("Banner")
+                        || (t.eq_ignore_ascii_case("Aura")
+                            && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
+                });
                 let has_stat = ss.constant_stats.iter().any(|(k, _)| is_buff_stat(k))
                     || p.find_skill_level(&eff_id, 0, gem.level)
                         .is_some_and(|r| r.level_stats.iter().any(|(k, _)| is_buff_stat(k)));
@@ -1584,18 +1554,13 @@ fn decode_base64_urlsafe(input: &str) -> Result<Vec<u8>, String> {
     }
     let mut out = Vec::with_capacity(vals.len() * 3 / 4);
     let (chunks, rem) = vals.as_chunks::<4>();
-    for c in chunks {
-        out.push((c[0] << 2) | (c[1] >> 4));
-        out.push((c[1] << 4) | (c[2] >> 2));
-        out.push((c[2] << 6) | c[3]);
+    for &[a, b, c, d] in chunks {
+        out.extend([(a << 2) | (b >> 4), (b << 4) | (c >> 2), (c << 6) | d]);
     }
     match rem {
         [] => {}
         [a, b] => out.push((a << 2) | (b >> 4)),
-        [a, b, c] => {
-            out.push((a << 2) | (b >> 4));
-            out.push((b << 4) | (c >> 2));
-        }
+        [a, b, c] => out.extend([(a << 2) | (b >> 4), (b << 4) | (c >> 2)]),
         _ => return Err("truncated base64 tail in build code".into()),
     }
     Ok(out)

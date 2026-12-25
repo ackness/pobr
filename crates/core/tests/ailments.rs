@@ -71,6 +71,7 @@ fn spell_build(
             base_chaos: chaos,
             base_cast_rate: 1.0,
             base_crit_pct: 0.0,
+            ..Default::default()
         }),
         ..BuildSpec::default()
     };
@@ -244,17 +245,22 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
     ));
     approx(agg[&MetricId::BleedDps], 300.0);
 
-    let b2p = eval_all(weapon_build(
+    let mut b2p_slow = weapon_build(
         1000.0,
         &[
             ("bleed_on_hit_with_attacks_%", 60.0),
             ("base_bleed_chance_is_poison_chance_instead", 1.0),
         ],
-    ));
-    approx(b2p[&MetricId::BleedChance], 0.0);
-    approx(b2p[&MetricId::BleedDps], 0.0);
-    approx(b2p[&MetricId::PoisonChance], 0.60);
-    approx(b2p[&MetricId::PoisonDps], 120.0);
+    );
+    // At 1.0 APS over 4s duration, 60% chance sustains min(2.4, 1.0) = 1.0 stack (200 DPS).
+    let b2p_fast = eval_all(b2p_slow.clone());
+    approx(b2p_fast[&MetricId::BleedChance], 0.0);
+    approx(b2p_fast[&MetricId::BleedDps], 0.0);
+    approx(b2p_fast[&MetricId::PoisonChance], 0.60);
+    approx(b2p_fast[&MetricId::PoisonDps], 200.0);
+    // At 0.25 APS (1 hit per 4s poison duration), 60% chance sustains 0.60 stacks (120 DPS).
+    b2p_slow.weapons[0].base_aps = 0.25;
+    approx(eval_all(b2p_slow)[&MetricId::PoisonDps], 120.0);
 }
 
 #[test]

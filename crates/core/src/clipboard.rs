@@ -56,13 +56,11 @@ pub struct ClipboardDecoder {
 
 impl ClipboardDecoder {
     pub fn from_pack(pack: &GamePack) -> Self {
-        let local_map: BTreeMap<&str, bool> = pack
-            .stats
-            .iter()
-            .map(|s| (s.id.as_str(), s.is_local))
-            .collect();
-        let mut by_locale: BTreeMap<LocaleCode, Vec<CompiledTemplate>> = BTreeMap::new();
-        let mut seen = BTreeSet::new();
+        let local_map = pack_local_map(pack);
+        let (mut by_locale, mut seen) = (
+            BTreeMap::<LocaleCode, Vec<CompiledTemplate>>::new(),
+            BTreeSet::new(),
+        );
         for rec in &pack.csd {
             let loc = match rec.lang.as_deref() {
                 None => LocaleCode::En,
@@ -87,22 +85,14 @@ impl ClipboardDecoder {
         locales: &[&crate::LocalePack],
     ) -> Result<Self, String> {
         let mut decoder = Self::from_pack(pack);
-        let local_map: BTreeMap<&str, bool> = pack
-            .stats
-            .iter()
-            .map(|s| (s.id.as_str(), s.is_local))
-            .collect();
+        let local_map = pack_local_map(pack);
         for lp in locales {
             lp.validate_against(pack)?;
             let loc = match lp.meta.lang.as_str() {
                 "en" => LocaleCode::En,
                 "zh-CN" => LocaleCode::ZhCn,
                 "zh-TW" => LocaleCode::ZhTw,
-                other => {
-                    return Err(format!(
-                        "clipboard decoder does not support locale-pack lang '{other}'"
-                    ));
-                }
+                other => return Err(format!("unsupported locale-pack lang '{other}'")),
             };
             decoder.add_locale_templates(loc, &lp.csd, &local_map);
         }
@@ -175,20 +165,13 @@ impl ClipboardDecoder {
             for (i, sid) in tpl.ids.iter().enumerate() {
                 let val = if tpl.placeholder_indices.contains(&i) {
                     vals.get(i).copied().unwrap_or(0.0)
-                } else if let Some(cond) = tpl.conditions.get(i) {
-                    if cond == "0" || cond == "0|0" {
-                        continue;
-                    } else if let Ok(exact) = cond.parse::<f64>() {
-                        exact
-                    } else if tpl.placeholder_indices.is_empty() {
-                        1.0
-                    } else {
-                        continue;
-                    }
-                } else if tpl.placeholder_indices.is_empty() {
-                    1.0
                 } else {
-                    continue;
+                    match tpl.conditions.get(i).map(String::as_str) {
+                        Some("0" | "0|0") => continue,
+                        Some(c) if let Ok(exact) = c.parse::<f64>() => exact,
+                        _ if tpl.placeholder_indices.is_empty() => 1.0,
+                        _ => continue,
+                    }
                 };
                 // Clipboard text renders permyriad local crit as percentage points (`+2%`),
                 // whereas native `local_critical_strike_chance` is stored in basis points (200).
@@ -229,16 +212,9 @@ impl ClipboardDecoder {
         let is_local_armour = |c: &DecodeCandidate| {
             c.any_local
                 && c.stat_ids.iter().all(|id| {
-                    [
-                        "armour",
-                        "evasion",
-                        "energy_shield",
-                        "physical_damage_reduction_rating",
-                        "block",
-                        "ward",
-                    ]
-                    .iter()
-                    .any(|k| id.contains(k))
+                    "armour|evasion|energy_shield|physical_damage_reduction_rating|block|ward"
+                        .split('|')
+                        .any(|k| id.contains(k))
                 })
         };
         let filtered = match slot {
@@ -275,20 +251,12 @@ impl ClipboardDecoder {
 }
 
 fn canonical_stem(stat_id: &str) -> &str {
+    const PREFIXES: &str = concat!(
+        "essence_grants_|natures_sustenance_|virtual_|map_|global_|local_|",
+        "wand_mod_|staff_mod_|foci_mod_|additional_|base_"
+    );
     let mut s = stat_id.strip_suffix("_from_equipment").unwrap_or(stat_id);
-    for p in [
-        "essence_grants_",
-        "natures_sustenance_",
-        "virtual_",
-        "map_",
-        "global_",
-        "local_",
-        "wand_mod_",
-        "staff_mod_",
-        "foci_mod_",
-        "additional_",
-        "base_",
-    ] {
+    for p in PREFIXES.split('|') {
         if let Some(rest) = s.strip_prefix(p) {
             s = rest;
         }
@@ -296,39 +264,45 @@ fn canonical_stem(stat_id: &str) -> &str {
     s
 }
 
+fn pack_local_map(pack: &GamePack) -> BTreeMap<&str, bool> {
+    pack.stats
+        .iter()
+        .map(|s| (s.id.as_str(), s.is_local))
+        .collect()
+}
+
 fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandidate> {
     if candidates.len() < 2 || candidates.iter().any(|c| c.slots.len() != 1) {
         return None;
     }
-    let first_stem = canonical_stem(&candidates[0].stat_ids[0]);
-    let first_val = candidates[0].slots[0].value;
-    let first_local = candidates[0].any_local;
-    let same_family = candidates.iter().all(|c| {
-        canonical_stem(&c.stat_ids[0]) == first_stem
-            && c.any_local == first_local
-            && (c.slots[0].value - first_val).abs() < 1e-9
-    });
-    if same_family {
-        let is_aux = |id: &str| {
-            id.starts_with("essence_")
-                || id.starts_with("map_")
-                || id.starts_with("virtual_")
-                || id.starts_with("natures_sustenance_")
-        };
-        return candidates
-            .iter()
-            .find(|c| c.stat_ids[0].starts_with("additional_"))
-            .or_else(|| {
-                candidates.iter().find(|c| {
-                    c.stat_ids[0].starts_with("base_")
-                        && !c.stat_ids[0].ends_with("_from_equipment")
-                })
-            })
-            .or_else(|| candidates.iter().find(|c| !is_aux(&c.stat_ids[0])))
-            .or_else(|| candidates.first())
-            .cloned();
+    let (stem, val, local) = (
+        canonical_stem(&candidates[0].stat_ids[0]),
+        candidates[0].slots[0].value,
+        candidates[0].any_local,
+    );
+    if !candidates.iter().all(|c| {
+        canonical_stem(&c.stat_ids[0]) == stem
+            && c.any_local == local
+            && (c.slots[0].value - val).abs() < 1e-9
+    }) {
+        return None;
     }
-    None
+    let is_aux = |id: &str| {
+        ["essence_", "map_", "virtual_", "natures_sustenance_"]
+            .iter()
+            .any(|p| id.starts_with(p))
+    };
+    candidates
+        .iter()
+        .find(|c| c.stat_ids[0].starts_with("additional_"))
+        .or_else(|| {
+            candidates.iter().find(|c| {
+                c.stat_ids[0].starts_with("base_") && !c.stat_ids[0].ends_with("_from_equipment")
+            })
+        })
+        .or_else(|| candidates.iter().find(|c| !is_aux(&c.stat_ids[0])))
+        .or_else(|| candidates.first())
+        .cloned()
 }
 
 fn compile_csd_record(

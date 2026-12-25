@@ -160,12 +160,7 @@ impl Session {
     fn eval_build(&self, build: &BuildSpec) -> StageOutputs {
         let mut extra_unsupported = Vec::new();
         let mut fail = |inst: &str, stat: &str, val: f64, reason: &str| {
-            extra_unsupported.push(crate::rules::UnsupportedEntry {
-                instance_id: SourceInstanceId(inst.into()),
-                stat_id: stat.into(),
-                value: val,
-                reason: reason.into(),
-            });
+            extra_unsupported.push(crate::rules::UnsupportedEntry::new(inst, stat, val, reason));
         };
         let mut check = |inst, opt: Option<f64>, stat: &str, r: &str, zero_ok: bool| {
             if let Some(v) = opt
@@ -175,52 +170,48 @@ impl Session {
             }
         };
         let sc = &build.scenario;
-        for (i, o, s, r, z) in [
-            (
-                "build",
-                build.skill_base_multiplier,
-                "skill_base_multiplier",
-                "invalid_skill_multiplier",
-                true,
-            ),
-            (
-                "build",
-                build.skill_attack_speed_multiplier,
-                "skill_attack_speed_multiplier",
-                "invalid_skill_multiplier",
-                true,
-            ),
-            (
-                "build",
-                build.skill_added_attack_time_ms,
-                "skill_added_attack_time_ms",
-                "invalid_skill_added_attack_time",
-                true,
-            ),
-            (
-                "scenario",
-                Some(sc.enemy_armour),
-                "enemy_armour",
-                "invalid_enemy_armour",
-                true,
-            ),
-            (
-                "scenario",
-                sc.enemy_accuracy,
-                "enemy_accuracy",
-                "invalid_enemy_accuracy",
-                true,
-            ),
-            (
-                "scenario",
-                sc.enemy_ailment_threshold,
-                "enemy_ailment_threshold",
-                "invalid_enemy_ailment_threshold",
-                false,
-            ),
-        ] {
-            check(i, o, s, r, z);
-        }
+        check(
+            "build",
+            build.skill_base_multiplier,
+            "skill_base_multiplier",
+            "invalid_skill_multiplier",
+            true,
+        );
+        check(
+            "build",
+            build.skill_attack_speed_multiplier,
+            "skill_attack_speed_multiplier",
+            "invalid_skill_multiplier",
+            true,
+        );
+        check(
+            "build",
+            build.skill_added_attack_time_ms,
+            "skill_added_attack_time_ms",
+            "invalid_skill_added_attack_time",
+            true,
+        );
+        check(
+            "scenario",
+            Some(sc.enemy_armour),
+            "enemy_armour",
+            "invalid_enemy_armour",
+            true,
+        );
+        check(
+            "scenario",
+            sc.enemy_accuracy,
+            "enemy_accuracy",
+            "invalid_enemy_accuracy",
+            true,
+        );
+        check(
+            "scenario",
+            sc.enemy_ailment_threshold,
+            "enemy_ailment_threshold",
+            "invalid_enemy_ailment_threshold",
+            false,
+        );
         if sc
             .enemy_hit_damage
             .is_some_and(|d| d.iter().any(|v| !v.is_finite() || *v < 0.0))
@@ -237,7 +228,8 @@ impl Session {
         }
         extra_unsupported.extend(build.import_unsupported.iter().cloned());
         let mut out = if let Some(pack) = &self.pack {
-            let (effective, mut pack_unsupported) = resolve_build_with_pack(build, pack);
+            let (effective, mut pack_unsupported) =
+                resolve_build_with_pack(build, pack, &self.registry);
             extra_unsupported.append(&mut pack_unsupported);
             evaluate_pipeline(&effective, &self.registry)
         } else {
@@ -281,15 +273,9 @@ impl Session {
                     } else {
                         "scenario"
                     };
-                    out.resolved
-                        .coverage_gate
-                        .unsupported
-                        .push(crate::rules::UnsupportedEntry {
-                            instance_id: SourceInstanceId(inst.into()),
-                            stat_id: format!("{m:?}"),
-                            value: 0.0,
-                            reason: reason.into(),
-                        });
+                    out.resolved.coverage_gate.unsupported.push(
+                        crate::rules::UnsupportedEntry::new(inst, format!("{m:?}"), 0.0, reason),
+                    );
                     0.0
                 }
             };

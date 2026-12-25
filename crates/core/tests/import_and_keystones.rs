@@ -678,3 +678,65 @@ Iron Greatsword
     assert!(report.metrics.contains_key(&MetricId::FireRes));
     assert!(report.metrics.contains_key(&MetricId::PhysMaxHit));
 }
+
+#[test]
+fn codex_import_fail_closed_regressions() {
+    // #11 Build Code import must retain unknown supports AND surface unmatched item lines
+    //     in `import_unsupported` so Session::eval fails closed (`complete == false`).
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let xml = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Spark" skillId="SparkPlayer" level="10" enabled="true"/>
+          <Gem nameSpec="Missing" skillId="SupportMissingPlayer" level="1" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: RARE
+Test Ring
+Iron Ring
+Implicits: 0
++20 to maximum Life
+Grants +999 Imaginary Unicorn Power
+        </Item>
+        <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imported =
+        import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec)).expect("import");
+    assert_eq!(
+        imported.build.linked_supports,
+        vec!["SupportMissingPlayer".to_owned()]
+    );
+    assert!(
+        imported
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unmatched_item_line"
+                && u.stat_id.contains("Imaginary Unicorn Power")),
+        "expected unmatched_item_line in import_unsupported, got {:?}",
+        imported.build.import_unsupported
+    );
+    let rep = Session::open_with_pack(imported.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps, MetricId::MaxLife]);
+    assert!(!rep.complete);
+    assert!(
+        rep.coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_linked_support" && u.stat_id == "SupportMissingPlayer")
+    );
+    assert!(
+        rep.coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unmatched_item_line")
+    );
+}

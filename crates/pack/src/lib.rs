@@ -261,10 +261,18 @@ fn compile_game_pack_inner(
     let active_skills_table: TableDoc<ActiveSkillRow> =
         serde_json::from_slice(&member_bytes["facts/tables/ActiveSkills.json"])
             .map_err(|e| format!("parse ActiveSkills.json: {e}"))?;
-    let active_skills_by_row: BTreeMap<usize, Vec<usize>> = active_skills_table
+    let active_skills_by_row: BTreeMap<usize, (Vec<usize>, Vec<usize>)> = active_skills_table
         .rows
         .into_iter()
-        .map(|r| (r.row, r.values.active_skill_types))
+        .map(|r| {
+            (
+                r.row,
+                (
+                    r.values.active_skill_types,
+                    r.values.minion_active_skill_types,
+                ),
+            )
+        })
         .collect();
 
     type QualityEntry = (Vec<i32>, Vec<(String, i32)>);
@@ -277,11 +285,23 @@ fn compile_game_pack_inner(
         let Some(ge_row) = v.granted_effect else {
             continue;
         };
-        let mut pairs = Vec::new();
+        (v.stats.len() == v.stats_values_permille.len()).ok_or_else(|| {
+            format!(
+                "GrantedEffectQualityStats.json row {} has mismatched Stats ({}) vs StatsValuesPermille ({})",
+                r.row,
+                v.stats.len(),
+                v.stats_values_permille.len()
+            )
+        })?;
+        let mut pairs = Vec::with_capacity(v.stats.len());
         for (&stat_fk, &permille) in v.stats.iter().zip(&v.stats_values_permille) {
-            if let Some((sid, _)) = stat_by_row.get(&stat_fk) {
-                pairs.push((sid.clone(), permille));
-            }
+            let (sid, _) = stat_by_row.get(&stat_fk).ok_or_else(|| {
+                format!(
+                    "GrantedEffectQualityStats.json row {} references unknown Stat row {stat_fk}",
+                    r.row
+                )
+            })?;
+            pairs.push((sid.clone(), permille));
         }
         if !pairs.is_empty() {
             quality_by_ge
@@ -340,6 +360,11 @@ fn compile_game_pack_inner(
         } else {
             Vec::new()
         };
+        let sup_added_minion = if ge.is_support {
+            resolve_type_list(&ge.added_minion_active_skill_types, &ge.id)?
+        } else {
+            Vec::new()
+        };
 
         for (set_index, set_row, is_primary) in refs {
             let Some(ss) = gss_by_row.get(&set_row) else {
@@ -369,20 +394,24 @@ fn compile_game_pack_inner(
                 .iter()
                 .filter_map(|fk| stat_by_row.get(fk).map(|(s, _)| s.clone()))
                 .collect();
-            let skill_types = if is_primary && let Some(as_row) = ge.active_skill {
-                let type_rows = active_skills_by_row.get(&as_row).ok_or_else(|| {
+            let (skill_types, minion_skill_types) =
+                if is_primary && let Some(as_row) = ge.active_skill {
+                    let (type_rows, mtype_rows) = active_skills_by_row.get(&as_row).ok_or_else(|| {
                     format!(
                         "GrantedEffects `{}` references out-of-bounds ActiveSkill row {as_row}",
                         ge.id
                     )
                 })?;
-                let mut tags = resolve_type_list(type_rows, &ge.id)?;
-                tags.sort();
-                tags.dedup();
-                tags
-            } else {
-                Vec::new()
-            };
+                    let mut tags = resolve_type_list(type_rows, &ge.id)?;
+                    tags.sort();
+                    tags.dedup();
+                    let mut mtags = resolve_type_list(mtype_rows, &ge.id)?;
+                    mtags.sort();
+                    mtags.dedup();
+                    (tags, mtags)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
             let mut quality_stats = Vec::new();
             if let Some(qlist) = quality_by_ge.get(&row.row) {
                 for (apply_sets, pairs) in qlist {
@@ -401,6 +430,7 @@ fn compile_game_pack_inner(
                 implicit_stats,
                 ignored_stats,
                 skill_types,
+                minion_skill_types,
                 quality_stats,
                 allowed_skill_types: if is_primary {
                     sup_allowed.clone()
@@ -417,6 +447,12 @@ fn compile_game_pack_inner(
                 } else {
                     Vec::new()
                 },
+                added_minion_skill_types: if is_primary {
+                    sup_added_minion.clone()
+                } else {
+                    Vec::new()
+                },
+                ignore_minion_types: is_primary && ge.ignore_minion_types,
             });
         }
     }
@@ -570,6 +606,10 @@ struct GrantedEffectRow {
     excluded_active_skill_types: Vec<usize>,
     #[serde(rename = "AddedActiveSkillTypes", default)]
     added_active_skill_types: Vec<usize>,
+    #[serde(rename = "AddedMinionActiveSkillTypes", default)]
+    added_minion_active_skill_types: Vec<usize>,
+    #[serde(rename = "IgnoreMinionTypes", default)]
+    ignore_minion_types: bool,
 }
 
 #[derive(Deserialize)]
@@ -588,6 +628,8 @@ struct QualityStatsRow {
 struct ActiveSkillRow {
     #[serde(rename = "ActiveSkillTypes", default)]
     active_skill_types: Vec<usize>,
+    #[serde(rename = "MinionActiveSkillTypes", default)]
+    minion_active_skill_types: Vec<usize>,
 }
 
 #[derive(Deserialize)]

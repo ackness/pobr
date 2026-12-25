@@ -22,6 +22,7 @@ pub(crate) struct ResolvedHit {
     pub avg_hit: f64,
     /// Scaled pre-mitigation per-type average damage indexed by `DamageType::idx()`.
     pub damaging_hit: [f64; 5],
+    pub hit_chance: f64,
     pub crit_chance: f64,
     pub crit_mult: f64,
 }
@@ -64,19 +65,15 @@ pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) ->
         let conv_sum: f64 = matrix[src]
             .iter()
             .enumerate()
-            .filter(|&(dst, &pct)| dst != src && pct > 0.0)
-            .map(|(_, &pct)| pct)
+            .filter(|&(d, &p)| d != src && p > 0.0)
+            .map(|(_, &p)| p)
             .sum();
-        if conv_sum <= 0.0 {
-            out[src] += amt;
-            continue;
-        }
         let scale = if conv_sum > 100.0 {
             100.0 / conv_sum
         } else {
             1.0
         };
-        let mut moved = 0.0_f64;
+        let mut moved = 0.0;
         for (dst, &pct) in matrix[src].iter().enumerate() {
             if dst != src && pct > 0.0 {
                 let delta = amt * (pct * scale / 100.0);
@@ -92,19 +89,15 @@ pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) ->
 /// Applies PoE2 two-phase damage conversion followed by a single non-recursive
 /// gain-as-extra pass over the post-conversion vector.
 pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable) -> [f64; 5] {
-    let after_skill = apply_conversion_phase(base, &table.skill);
-    let after_conv = apply_conversion_phase(after_skill, &table.global);
+    let after_conv =
+        apply_conversion_phase(apply_conversion_phase(base, &table.skill), &table.global);
     let mut final_base = after_conv;
-
-    for (src, &amt) in after_conv.iter().enumerate() {
-        if amt <= 0.0 {
-            continue;
-        }
+    for (src, &amt) in after_conv.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
         for dst in 0..5 {
             let g_pct = table.gains[src][dst] + table.gain_all_as[dst];
             if g_pct > 0.0 {
-                let target_dst = if table.gain_as_cold_instead { 2 } else { dst };
-                final_base[target_dst] += amt * (g_pct / 100.0);
+                final_base[if table.gain_as_cold_instead { 2 } else { dst }] +=
+                    amt * (g_pct / 100.0);
             }
         }
     }
@@ -113,8 +106,7 @@ pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable)
 
 /// Expected roll over `[min, max]`: `(min + max) / 2` normally, `(min + 2 * max) / 3` when Lucky.
 pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
-    let lo = min.min(max).max(0.0);
-    let hi = min.max(max).max(0.0);
+    let (lo, hi) = (min.min(max).max(0.0), min.max(max).max(0.0));
     if lucky {
         (lo + 2.0 * hi) / 3.0
     } else {

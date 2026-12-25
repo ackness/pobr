@@ -63,6 +63,10 @@ pub struct CsdRecord {
     pub branches: Vec<CsdBranch>,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 /// Native skill/support stat set preserving authored, inherited, ignored, quality, and type-filter data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SkillStatSetRecord {
@@ -77,6 +81,8 @@ pub struct SkillStatSetRecord {
     pub ignored_stats: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skill_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub minion_skill_types: Vec<String>,
     /// Permille stat values per 1% gem quality applicable to this stat set.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quality_stats: Vec<(String, i32)>,
@@ -86,6 +92,10 @@ pub struct SkillStatSetRecord {
     pub excluded_skill_types: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added_skill_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_minion_skill_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ignore_minion_types: bool,
 }
 
 /// Single immutable offline-compiled runtime pack consumed by `pobr-core`.
@@ -138,6 +148,22 @@ impl GamePack {
             .iter()
             .all(|c| c.lang.is_none())
             .ok_or("game-pack csd must contain only canonical English (lang = null) records")?;
+        for mv in &pack.monster_varieties {
+            (mv.resists.iter().all(|&r| (-1000..=1000).contains(&r))
+                && mv.life_mult >= 0
+                && mv.damage_mult >= 0
+                && mv.attack_speed_ms >= 0
+                && mv.attack_crit_bp >= 0)
+                .ok_or_else(|| format!("monster_variety `{}` has out-of-range fields", mv.id))?;
+        }
+        pack.monster_levels
+            .iter()
+            .all(|m| m.minion_damage.is_finite() && m.minion_damage >= 0.0)
+            .ok_or("game-pack monster_levels has non-finite or negative minion_damage")?;
+        pack.skill_sets
+            .iter()
+            .all(|s| s.constant_stats.iter().all(|(_, v)| v.is_finite()))
+            .ok_or("game-pack skill_sets has non-finite constant_stats")?;
         Ok(pack)
     }
 

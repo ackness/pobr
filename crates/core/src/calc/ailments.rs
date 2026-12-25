@@ -107,11 +107,11 @@ pub(super) fn compute_ailments_dot(
         flag(FlagId::AllDamageCanPoison),
         flag(FlagId::PoisonOnCrit),
     );
-    let (cannot_ignite, cannot_bleed, cannot_shock) = (
-        flag(FlagId::CannotIgnite),
-        flag(FlagId::CannotBleed),
-        flag(FlagId::CannotShock),
-    );
+    let no_elem = flag(FlagId::DealNoElementalDamage);
+    let no_chaos = flag(FlagId::DealNoChaosDamage);
+    let cannot_ignite = flag(FlagId::CannotIgnite) || no_elem;
+    let cannot_bleed = flag(FlagId::CannotBleed);
+    let cannot_shock = flag(FlagId::CannotShock) || no_elem;
 
     let aggravate_mult =
         1.0 + (p.eval(ModKey::AggravateBleedChance, TagMask::NONE, 0.0) / 100.0).clamp(0.0, 1.0);
@@ -145,7 +145,12 @@ pub(super) fn compute_ailments_dot(
         (0.0_f64, 0.0_f64, 0.0_f64);
     let mut eff_poison_chance_best = eff_poison_chance_base;
 
-    for h in &hits.hands {
+    for (hi, h) in hits.hands.iter().enumerate() {
+        let hand_aps = rates
+            .per_hand_aps
+            .get(hi)
+            .copied()
+            .unwrap_or(rates.combined_aps);
         let crit_ail = (1.0 + h.crit_chance * (crit_ailment_eff / 100.0)).max(0.0);
         let ignite_base = h.damaging_hit[DamageType::Fire.idx()]
             + if lightning_can_ignite {
@@ -153,7 +158,7 @@ pub(super) fn compute_ailments_dot(
             } else {
                 0.0
             };
-        if !cannot_ignite && ignite_base > 0.0 {
+        if !cannot_ignite && hand_aps > 0.0 && ignite_base > 0.0 {
             let ch = threshold_chance(
                 ignite_base,
                 threshold,
@@ -174,7 +179,7 @@ pub(super) fn compute_ailments_dot(
         }
 
         let bleed_hit = h.damaging_hit[DamageType::Physical.idx()];
-        if !cannot_bleed && eff_bleed_chance_base > 0.0 && bleed_hit > 0.0 {
+        if !cannot_bleed && hand_aps > 0.0 && eff_bleed_chance_base > 0.0 && bleed_hit > 0.0 {
             hit_bleed_best = hit_bleed_best.max(
                 bleed_hit
                     * BLEED_BASE_DPS_COEFF
@@ -201,9 +206,11 @@ pub(super) fn compute_ailments_dot(
         };
         eff_poison_chance_best = eff_poison_chance_best.max(hand_psn_ch);
 
-        let hand_psn = if h.base_poison_dps > 0.0 {
+        let hand_psn = if no_chaos || hand_aps <= 0.0 {
+            0.0
+        } else if h.base_poison_dps > 0.0 {
             h.base_poison_dps
-        } else if hand_psn_ch > 0.0 && poison_hit > 0.0 {
+        } else if poison_dur > 0.0 && hand_psn_ch > 0.0 && poison_hit > 0.0 {
             let per_stack = poison_hit
                 * POISON_BASE_DPS_COEFF
                 * poison_mult
@@ -211,12 +218,7 @@ pub(super) fn compute_ailments_dot(
                 * poison_faster
                 * chaos_res_mult
                 * chaos_dt_taken_mult;
-            let stacks = if poison_cap > 1.0 && rates.combined_aps > 0.0 && poison_dur > 0.0 {
-                (rates.combined_aps * hand_psn_ch * poison_dur).min(poison_cap)
-            } else {
-                hand_psn_ch
-            };
-            per_stack * stacks
+            per_stack * (hand_aps * h.hit_chance * hand_psn_ch * poison_dur).min(poison_cap)
         } else {
             0.0
         };
@@ -229,7 +231,7 @@ pub(super) fn compute_ailments_dot(
         }
 
         let shock_base = h.damaging_hit[DamageType::Lightning.idx()];
-        if !cannot_shock && shock_base > 0.0 {
+        if !cannot_shock && hand_aps > 0.0 && shock_base > 0.0 {
             let ch = threshold_chance(shock_base, threshold, SHOCK_CHANCE_MULTIPLIER, shock_terms);
             shock_chance_best = shock_chance_best.max(ch);
             if ch > 0.0 {
@@ -239,13 +241,15 @@ pub(super) fn compute_ailments_dot(
         }
     }
 
-    let ignite_dps = if build.base_ignite_dps > 0.0 {
+    let ignite_dps = if cannot_ignite {
+        0.0
+    } else if build.base_ignite_dps > 0.0 {
         build.base_ignite_dps * ignite_mult * ignite_faster * fire_res_mult * dt_taken_mult
     } else {
         hit_ignite_best
     };
 
-    let chaos_dot_dps = if build.base_chaos_dot_dps > 0.0 {
+    let chaos_dot_dps = if !no_chaos && build.base_chaos_dot_dps > 0.0 {
         let mut dot_ctx = TagMask::CHAOS | TagMask::DOT;
         if build.spell_dmg_applies_to_dot {
             dot_ctx |= TagMask::SPELL;

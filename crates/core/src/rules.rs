@@ -94,6 +94,23 @@ impl TagMask {
     pub const WAND: Self = Self(1 << 68);
     pub const MARTIAL_WEAPON: Self = Self(1 << 69);
 
+    /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
+    pub const UNMODELED_TAGS: Self = Self(
+        Self::FREEZE.0
+            | Self::CHILL.0
+            | Self::THORNS.0
+            | Self::OFFERING.0
+            | Self::ARCHON.0
+            | Self::BLIND.0
+            | Self::DAZE.0
+            | Self::CRUSH.0
+            | Self::ONSLAUGHT.0
+            | Self::MOVE.0
+            | Self::SPRINT.0
+            | Self::FLASK.0
+            | Self::CHARM.0,
+    );
+
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
@@ -352,6 +369,7 @@ pub enum ModTag {
         stat: StatRef,
         cap: Option<f64>,
     },
+    Scale(f64),
     DistanceRamp {
         near: f64,
         far: f64,
@@ -360,7 +378,7 @@ pub enum ModTag {
     },
 }
 
-/// Boolean engine flags (carried via `ModKey::Flag(FlagId)`).
+/// Boolean engine flags (carried via `ModKey::Flag(FlagId)`); every variant is executed in `calc/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FlagId {
@@ -371,7 +389,6 @@ pub enum FlagId {
     MindOverMatter,
     LocalWeaponNoPhys,
     AlwaysHit,
-    CannotBePoisoned,
     ProjSpeedToDamage,
     ArrowSpeedToBowDamage,
     GainAllAsColdInstead,
@@ -389,18 +406,13 @@ pub enum FlagId {
     DealNoElementalDamage,
     DealNoChaosDamage,
     CannotIgnite,
-    CannotFreeze,
     CannotShock,
     CannotBleed,
-    NoLifeLeechStopFull,
-    LifeLeechOvercap,
-    MinionSplash,
-    ExplodeOnKill,
-    AlchemistGenius,
 }
 
-/// Compact orthogonal physical modifier keys (~60 primitives; weapon/element/ailment/slot
-/// qualifiers live in `TagMask`, never duplicated as extra enum variants).
+/// Compact orthogonal physical modifier keys (~58 executed primitives + `Unmodeled`).
+/// Every non-`Unmodeled` variant is consumed in `calc/`; `Unmodeled` preserves schema
+/// classification while failing closed (`CoverageGate::unsupported`) during evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModKey {
@@ -408,10 +420,6 @@ pub enum ModKey {
     Life,
     Mana,
     EnergyShield,
-    Ward,
-    Spirit,
-    Rage,
-    Darkness,
     Strength,
     Dexterity,
     Intelligence,
@@ -424,51 +432,32 @@ pub enum ModKey {
     MaxResist,
     PhysDamageReduction,
     DamageTaken,
-    DamageTakenOverTime,
+    PhysTakenAs,
     ArmourAppliesToElem,
     DeflectionFromEvasion,
     DeflectedDamagePct,
-    DamageTakenToMana,
     ManaBeforeLife,
-    RecoupLife,
-    SelfCritMultReduction,
-    StunThreshold,
-    AilmentThreshold,
-    AvoidAilment,
-    SelfAilmentDuration,
-    CurseEffectOnSelf,
-    ReflectTaken,
-    SpectreDamageShift,
     LifeToEsPct,
     SlotArmourPct,
     SlotEvasionPct,
     SlotEsPct,
-    // Recovery & flasks/charms
+    // Recovery
     LifeRegen,
     LifeRegenPct,
     ManaRegen,
-    EsRechargeRate,
-    EsRechargeDelay,
-    WardRegen,
-    Leech,
-    LeechRate,
-    LeechAmount,
-    RecoveryEvent,
-    FlaskStat,
     // Offence (weapon/attack/spell/element/minion qualifiers in TagMask & TargetSel)
     Damage,
     DamageMax,
     Speed,
+    ReloadSpeed,
+    CrossbowBolts,
     CritChance,
     BaseCritChance,
     CritMult,
     Accuracy,
     Penetration,
     EnemyDamageTaken,
-    GemLevel,
-    GemQuality,
-    DotMult,
-    // Ailments, curses, marks, cooldowns, utility
+    // Ailments, cooldowns, buffs, utility
     AilmentChance,
     AilmentEffect,
     AilmentDuration,
@@ -478,54 +467,44 @@ pub enum ModKey {
     AggravateBleedChance,
     WitheredEffect,
     ExposureEffect,
-    CurseEffect,
-    CurseDuration,
-    CurseLimit,
-    CurseDelay,
-    MarkEffect,
-    MarkDuration,
-    MarkSpreadChance,
     CooldownRecovery,
-    CooldownCharges,
-    CostEfficiency,
-    ManaCostFlat,
-    ReservationEfficiency,
-    AreaOfEffect,
-    SkillDuration,
     BuffEffect,
-    PresenceArea,
     ProjectileSpeed,
-    ProjectileCount,
-    PierceChance,
-    PierceTargets,
-    ChainChance,
-    ForkChance,
-    AftershockChance,
-    ArmourBreak,
-    StunStat,
-    OnHitChance,
-    EntityLimit,
     SurroundedOffset,
-    UtilityStat,
-    // Item-local stats settled before actor aggregation
+    // Item-local weapon stats settled before actor aggregation
     LocalWeaponPhysPct,
     LocalWeaponAttackSpeedPct,
     LocalWeaponCritFlat,
     LocalWeaponCritPct,
     LocalWeaponCritMult,
     LocalWeaponAccuracy,
-    LocalArmourFlat,
-    LocalArmourPct,
-    LocalEvasionFlat,
-    LocalEvasionPct,
-    LocalEsFlat,
-    LocalEsPct,
-    LocalBlockFlat,
-    LocalBlockPct,
     LocalBleedChance,
-    LocalUtility,
-    // Boolean flags
+    // Boolean flags (all executed)
     Flag(FlagId),
+    /// Recognized combat stat whose mechanic is not yet executed in `calc/` (always fails closed).
+    Unmodeled,
+}
+
+impl ModKey {
+    pub const fn is_executed_on(self, target: TargetSel, req: TagMask) -> bool {
+        if matches!(self, Self::Unmodeled)
+            || (req.0 & TagMask::UNMODELED_TAGS.0) != 0
+            || (matches!(self, Self::BuffEffect) && req.0 != TagMask::ARCANE_SURGE.0)
+        {
+            return false;
+        }
+        !matches!(target, TargetSel::Minion)
+            || matches!(
+                self,
+                Self::Damage
+                    | Self::Speed
+                    | Self::Life
+                    | Self::CritChance
+                    | Self::CritMult
+                    | Self::Flag(_)
+            )
+            || (matches!(self, Self::Resist) && (req.0 & TagMask::CHAOS.0) == 0)
+    }
 }
 
 /// Restricted value expression (no loops, no recursion, no arbitrary string eval).
@@ -653,6 +632,22 @@ pub struct UnsupportedEntry {
     pub reason: String,
 }
 
+impl UnsupportedEntry {
+    pub fn new(
+        inst: impl Into<String>,
+        stat_id: impl Into<String>,
+        value: f64,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self {
+            instance_id: SourceInstanceId(inst.into()),
+            stat_id: stat_id.into(),
+            value,
+            reason: reason.into(),
+        }
+    }
+}
+
 /// Honest coverage report propagated through core, WASM, planner, and CLI.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CoverageGate {
@@ -675,16 +670,11 @@ impl CoverageGate {
     }
 }
 
-#[derive(Debug, Clone)]
-struct BindingRule {
-    ops: Vec<EffectOp>,
-}
-
 /// Compile-time validated exact binding index (single slots + ordered multi-slot tuples).
 #[derive(Debug, Clone, Default)]
 pub struct BindingRegistry {
-    single: BTreeMap<String, BindingRule>,
-    multi: BTreeMap<Vec<String>, BindingRule>,
+    single: BTreeMap<String, Vec<EffectOp>>,
+    multi: BTreeMap<Vec<String>, Vec<EffectOp>>,
 }
 
 impl BindingRegistry {
@@ -699,8 +689,9 @@ impl BindingRegistry {
     ) -> Result<(), String> {
         let key = stat_id.into();
         (!ops.is_empty()).ok_or_else(|| format!("empty effect list for `{key}`"))?;
-        let prev = self.single.insert(key.clone(), BindingRule { ops });
-        prev.is_none()
+        self.single
+            .insert(key.clone(), ops)
+            .is_none()
             .ok_or_else(|| format!("duplicate single binding for `{key}`"))
     }
 
@@ -711,9 +702,14 @@ impl BindingRegistry {
     ) -> Result<(), String> {
         (stat_ids.len() >= 2).ok_or("multi binding requires at least 2 stat ids")?;
         (!ops.is_empty()).ok_or_else(|| format!("empty effect list for `{stat_ids:?}`"))?;
-        let prev = self.multi.insert(stat_ids.clone(), BindingRule { ops });
-        prev.is_none()
+        self.multi
+            .insert(stat_ids.clone(), ops)
+            .is_none()
             .ok_or_else(|| format!("duplicate multi binding for `{stat_ids:?}`"))
+    }
+
+    pub fn has_single(&self, stat_id: &str) -> bool {
+        self.single.contains_key(stat_id)
     }
 
     pub fn single_count(&self) -> usize {
@@ -729,32 +725,28 @@ impl BindingRegistry {
     pub fn bind_packet(&self, packet: &SourcePacket) -> (Vec<BoundEffect>, CoverageGate) {
         let n = packet.slots.len();
         let mut consumed = vec![false; n];
-        let mut effects = Vec::new();
-        let mut gate = CoverageGate::default();
+        let (mut effects, mut gate) = (Vec::new(), CoverageGate::default());
+        let id = &packet.instance_id;
         if n == 0 {
-            gate.unsupported.push(UnsupportedEntry {
-                instance_id: packet.instance_id.clone(),
-                stat_id: String::new(),
-                value: 0.0,
-                reason: "empty_packet".into(),
-            });
+            gate.unsupported
+                .push(UnsupportedEntry::new(id.0.clone(), "", 0.0, "empty_packet"));
             return (effects, gate);
         }
 
         for (idx, slot) in packet.slots.iter().enumerate() {
             if !slot.value.is_finite() {
                 consumed[idx] = true;
-                gate.unsupported.push(UnsupportedEntry {
-                    instance_id: packet.instance_id.clone(),
-                    stat_id: slot.stat_id.clone(),
-                    value: 0.0,
-                    reason: "non_finite_value".into(),
-                });
+                gate.unsupported.push(UnsupportedEntry::new(
+                    id.0.clone(),
+                    slot.stat_id.clone(),
+                    0.0,
+                    "non_finite_value",
+                ));
             }
         }
 
-        for (pattern, rule) in &self.multi {
-            let mut matched_indices = Vec::with_capacity(pattern.len());
+        for (pattern, ops) in &self.multi {
+            let mut matched = Vec::with_capacity(pattern.len());
             for want in pattern {
                 if let Some(pos) = packet
                     .slots
@@ -762,25 +754,21 @@ impl BindingRegistry {
                     .enumerate()
                     .position(|(i, s)| !consumed[i] && s.stat_id == *want)
                 {
-                    matched_indices.push(pos);
+                    matched.push(pos);
                 } else {
-                    matched_indices.clear();
+                    matched.clear();
                     break;
                 }
             }
-            if matched_indices.len() == pattern.len() {
-                let mut local_slots = Vec::with_capacity(matched_indices.len());
-                for idx in matched_indices {
-                    consumed[idx] = true;
-                    local_slots.push(packet.slots[idx].clone());
-                }
-                emit_rule(
-                    &packet.instance_id,
-                    rule,
-                    local_slots,
-                    &mut effects,
-                    &mut gate,
-                );
+            if matched.len() == pattern.len() {
+                let local_slots = matched
+                    .into_iter()
+                    .map(|idx| {
+                        consumed[idx] = true;
+                        packet.slots[idx].clone()
+                    })
+                    .collect();
+                emit_rule(id, ops, local_slots, &mut effects, &mut gate);
             }
         }
 
@@ -788,22 +776,16 @@ impl BindingRegistry {
             if consumed[idx] {
                 continue;
             }
-            if let Some(rule) = self.single.get(&slot.stat_id) {
+            if let Some(ops) = self.single.get(&slot.stat_id) {
                 consumed[idx] = true;
-                emit_rule(
-                    &packet.instance_id,
-                    rule,
-                    vec![slot.clone()],
-                    &mut effects,
-                    &mut gate,
-                );
+                emit_rule(id, ops, vec![slot.clone()], &mut effects, &mut gate);
             } else {
-                gate.unsupported.push(UnsupportedEntry {
-                    instance_id: packet.instance_id.clone(),
-                    stat_id: slot.stat_id.clone(),
-                    value: slot.value,
-                    reason: "unmapped_stat_id".into(),
-                });
+                gate.unsupported.push(UnsupportedEntry::new(
+                    id.0.clone(),
+                    slot.stat_id.clone(),
+                    slot.value,
+                    "unmapped_stat_id",
+                ));
             }
         }
 
@@ -813,19 +795,17 @@ impl BindingRegistry {
 
 fn emit_rule(
     instance_id: &SourceInstanceId,
-    rule: &BindingRule,
+    ops: &[EffectOp],
     slot_values: Vec<StatSlot>,
     effects: &mut Vec<BoundEffect>,
     gate: &mut CoverageGate,
 ) {
-    let slot_count = slot_values.len();
-    let is_no_combat = rule.ops.len() == 1 && matches!(rule.ops[0], EffectOp::NoCombatEffect);
-    if is_no_combat {
-        gate.no_combat_slots += slot_count;
+    if ops.len() == 1 && matches!(ops[0], EffectOp::NoCombatEffect) {
+        gate.no_combat_slots += slot_values.len();
         return;
     }
-    gate.modeled_slots += slot_count;
-    for op in &rule.ops {
+    gate.modeled_slots += slot_values.len();
+    for op in ops {
         effects.push(BoundEffect {
             instance_id: instance_id.clone(),
             op: op.clone(),

@@ -141,3 +141,184 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
     );
     assert!(r1.metrics[&MetricId::MinionDps] > r0.metrics[&MetricId::MinionDps] * 1.4);
 }
+
+#[test]
+fn codex_minion_and_pack_validation_regressions() {
+    use pobr_core::pack::{
+        GamePack, MonsterLevelRecord, MonsterVarietyRecord, PACK_SCHEMA_VERSION, PackMeta,
+    };
+
+    // #9 minion_attack_speed_+% requires ATTACK and must NOT boost a spell minion.
+    let spell_minion = BuildSpec {
+        minion: Some(MinionSpec {
+            base_damage: 100.0,
+            base_aps: 1.0,
+            base_life: 1000.0,
+            base_crit_pct: 0.0,
+            base_elem_resist: 0.0,
+            damage_type: Some(pobr_core::DamageType::Fire),
+            is_spell: true,
+        }),
+        packets: vec![passive_pkt("mas", &[("minion_attack_speed_+%", 50.0)])],
+        ..Default::default()
+    };
+    let r_sm = Session::open(spell_minion)
+        .unwrap()
+        .eval(&[MetricId::MinionAps]);
+    assert!(r_sm.complete);
+    approx(r_sm.metrics[&MetricId::MinionAps], 1.0);
+
+    // #13 Packless active_minion fails closed.
+    let packless = BuildSpec {
+        active_minion: Some(("NonExistentMinion".into(), 20, 1)),
+        ..Default::default()
+    };
+    let r_pl = Session::open(packless)
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+    assert!(!r_pl.complete);
+    assert!(
+        r_pl.coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "missing_game_pack")
+    );
+
+    // #13 Unknown variety & out-of-bounds skill_idx fail closed;
+    // #17 Overflowing resists [i32::MAX, 1, 1, 0] rejected on JSON load AND never panics in-memory.
+    let bad_pack = GamePack {
+        meta: PackMeta {
+            schema_version: PACK_SCHEMA_VERSION,
+            game_patch: "1.0.1.2.2".into(),
+            realm: "international".into(),
+            facts_sha256: "0".repeat(64),
+        },
+        stats: vec![],
+        mods: vec![],
+        csd: vec![],
+        skill_sets: vec![],
+        passives: vec![],
+        base_items: vec![],
+        skill_levels: vec![],
+        monster_levels: vec![MonsterLevelRecord {
+            level: 20,
+            life: 1000,
+            armour: 100,
+            accuracy: 100,
+            evasion: 100,
+            damage: 10.0,
+            ailment_threshold: 100,
+            ally_life: 1000,
+            minion_damage: 50.0,
+        }],
+        monster_varieties: vec![MonsterVarietyRecord {
+            id: "Metadata/Monsters/TestOverflow".into(),
+            name: "Test".into(),
+            life_mult: 100,
+            damage_mult: 100,
+            attack_speed_ms: 1000,
+            attack_crit_bp: 500,
+            resists: [i32::MAX, 1, 1, 0],
+            granted_effects: vec![],
+        }],
+        minion_level_scaling: vec![(20, 20)],
+        named_grants: vec![],
+    };
+    let bad_json = serde_json::to_vec(&bad_pack).unwrap();
+    assert!(
+        GamePack::from_json_slice(&bad_json).is_err(),
+        "corrupt resists must be rejected at pack load time"
+    );
+
+    let arc_bad = std::sync::Arc::new(bad_pack);
+    let r_ov = Session::open_with_pack(
+        BuildSpec {
+            active_minion: Some(("Metadata/Monsters/TestOverflow".into(), 20, 1)),
+            ..Default::default()
+        },
+        std::sync::Arc::clone(&arc_bad),
+    )
+    .unwrap()
+    .eval(&[MetricId::MinionElemResist, MetricId::MinionDps]);
+    assert!(r_ov.complete);
+    assert!(r_ov.metrics[&MetricId::MinionElemResist].is_finite());
+
+    for (m_id, sk_idx, want_reason) in [
+        ("UnknownMonsterXYZ", 1, "unknown_minion_variety"),
+        (
+            "Metadata/Monsters/TestOverflow",
+            0,
+            "unknown_minion_skill_index",
+        ),
+        (
+            "Metadata/Monsters/TestOverflow",
+            2,
+            "unknown_minion_skill_index",
+        ),
+    ] {
+        let r = Session::open_with_pack(
+            BuildSpec {
+                active_minion: Some((m_id.into(), 20, sk_idx)),
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&arc_bad),
+        )
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+        assert!(!r.complete, "expected incomplete for {m_id} idx={sk_idx}");
+        assert!(
+            r.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == want_reason),
+            "expected {want_reason}, got {:?}",
+            r.coverage_gate.unsupported
+        );
+    }
+
+    // #9 Real pack: RaiseZombiePlayer accepts SupportMeleePhysicalDamagePlayer & SupportBrutalityPlayerThree
+    //    via MinionActiveSkillTypes (`Melee`, `Hit`).
+    let Ok(pack_path) = std::env::var("POBR_NEXT_PACK") else {
+        return;
+    };
+    let pack =
+        std::sync::Arc::new(GamePack::from_json_slice(&std::fs::read(pack_path).unwrap()).unwrap());
+    let z_id = pack
+        .monster_varieties
+        .iter()
+        .find(|v| v.id.contains("RaisedZombie"))
+        .map(|v| v.id.clone())
+        .unwrap_or_else(|| "Metadata/Monsters/GoreCharger/GoreCharger".into());
+    let z_base = BuildSpec {
+        skill_level: Some(("RaiseZombiePlayer".into(), 20)),
+        active_minion: Some((z_id, 20, 1)),
+        ..Default::default()
+    };
+    let rz0 = Session::open_with_pack(z_base.clone(), std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MinionDps, MetricId::MinionAps]);
+    let mut z_mpd = z_base.clone();
+    z_mpd
+        .linked_supports
+        .push("SupportMeleePhysicalDamagePlayer".into());
+    let rz1 = Session::open_with_pack(z_mpd, std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MinionDps, MetricId::MinionAps]);
+    approx(
+        rz1.metrics[&MetricId::MinionAps],
+        rz0.metrics[&MetricId::MinionAps] * 0.90,
+    );
+    assert!(rz1.metrics[&MetricId::MinionDps] > rz0.metrics[&MetricId::MinionDps] * 1.15);
+
+    let mut z_brut = z_base;
+    z_brut
+        .linked_supports
+        .push("SupportBrutalityPlayerThree".into());
+    let rz2 = Session::open_with_pack(z_brut, pack)
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+    approx(
+        rz2.metrics[&MetricId::MinionDps],
+        rz0.metrics[&MetricId::MinionDps] * 1.30,
+    );
+}

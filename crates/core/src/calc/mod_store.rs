@@ -109,65 +109,47 @@ impl StatSnapshot {
 /// Evaluates a composable tag chain against a modifier value and immutable snapshot.
 /// Returns `None` if any gating predicate fails.
 pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> Option<f64> {
+    let scale_per = |v: f64, base: f64, div: f64, cap: Option<f64>| -> Option<f64> {
+        (div > 0.0).then(|| {
+            let scaled = v * (base / div).floor().max(0.0);
+            cap.map_or(scaled, |c| scaled.min(c))
+        })
+    };
     for tag in tags {
         match tag {
-            ModTag::Cond(c, neg) => {
-                let holds = snap.has_cond(*c);
-                if holds == *neg {
-                    return None;
-                }
+            ModTag::Cond(c, neg) if snap.has_cond(*c) == *neg => return None,
+            ModTag::VarThresh { var, op, val: thr } if !op.test(snap.var(*var), *thr) => {
+                return None;
             }
-            ModTag::VarThresh { var, op, val: thr } => {
-                if !op.test(snap.var(*var), *thr) {
-                    return None;
-                }
+            ModTag::StatThresh { stat, op, val: thr } if !op.test(snap.stat(*stat), *thr) => {
+                return None;
             }
-            ModTag::StatThresh { stat, op, val: thr } => {
-                if !op.test(snap.stat(*stat), *thr) {
-                    return None;
-                }
-            }
-            ModTag::PerVar { var, div, cap } => {
-                if *div <= 0.0 {
-                    return None;
-                }
-                val *= (snap.var(*var) / *div).floor().max(0.0);
-                val = cap.map_or(val, |c| val.min(c));
-            }
+            ModTag::PerVar { var, div, cap } => val = scale_per(val, snap.var(*var), *div, *cap)?,
             ModTag::PerStat { stat, div, cap } => {
-                if *div <= 0.0 {
-                    return None;
-                }
-                val *= (snap.stat(*stat) / *div).floor().max(0.0);
-                val = cap.map_or(val, |c| val.min(c));
+                val = scale_per(val, snap.stat(*stat), *div, *cap)?
             }
-            ModTag::InvPerStat { stat } => {
-                if val <= 0.0 {
-                    return None;
-                }
-                val = (snap.stat(*stat) / val).floor().max(0.0);
-            }
+            ModTag::InvPerStat { stat } if val <= 0.0 => return None,
+            ModTag::InvPerStat { stat } => val = (snap.stat(*stat) / val).floor().max(0.0),
             ModTag::PercentStat { stat, cap } => {
                 let raw = snap.stat(*stat) * (val / 100.0);
                 val = cap.map_or(raw, |c| raw.min(c));
             }
+            ModTag::Scale(f) => val *= *f,
             ModTag::DistanceRamp {
                 near,
                 far,
                 near_mult,
                 far_mult,
             } => {
-                let dist = snap.enemy_distance?;
-                let factor = if dist <= *near {
-                    *near_mult
-                } else if dist >= *far {
-                    *far_mult
+                let d = snap.enemy_distance?;
+                let t = if *far > *near {
+                    ((d - *near) / (*far - *near)).clamp(0.0, 1.0)
                 } else {
-                    let t = (dist - *near) / (*far - *near);
-                    *near_mult + (*far_mult - *near_mult) * t
+                    f64::from(u8::from(d >= *far))
                 };
-                val *= factor;
+                val *= *near_mult + (*far_mult - *near_mult) * t;
             }
+            ModTag::Cond(..) | ModTag::VarThresh { .. } | ModTag::StatThresh { .. } => {}
         }
     }
     Some(val)
