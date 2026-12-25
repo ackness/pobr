@@ -25,6 +25,10 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         "display_passive_attribute_text",
         vec![EffectOp::NoCombatEffect],
     )?;
+    reg.register_single(
+        "display_travellers_wisdom_extra_attribute_options",
+        vec![EffectOp::NoCombatEffect],
+    )?;
 
     // Base & hybrid attributes
     let single_rows: &[(&str, K, M, U)] = &[
@@ -346,6 +350,45 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             m(T::Player, K::Armour, M::Inc, U::PercentPoints),
         ],
     )?;
+
+    reg.register_single(
+        "chaos_damage_resistance_is_doubled",
+        vec![m(T::Player, K::ChaosResistDoubled, M::Flag, U::Flat)],
+    )?;
+    reg.register_single(
+        "arrow_speed_additive_modifiers_also_apply_to_bow_damage",
+        vec![m(
+            T::Player,
+            K::ArrowSpeedAppliesToBowDamage,
+            M::Flag,
+            U::Flat,
+        )],
+    )?;
+
+    for &(id, stat) in &[
+        ("damage_+%_if_used_warcry_recently", K::Damage(S::All)),
+        (
+            "attack_damage_+%_if_used_warcry_recently",
+            K::Damage(S::Attack),
+        ),
+        (
+            "melee_damage_+%_if_used_warcry_recently",
+            K::Damage(S::Melee),
+        ),
+        ("attack_speed_+%_if_used_warcry_recently", K::AttackSpeed),
+    ] {
+        reg.register_single(
+            id,
+            vec![EffectOp::Mod {
+                target: T::Player,
+                stat,
+                mode: M::Inc,
+                unit: U::PercentPoints,
+                expr: ValueExpr::Slot(0),
+                condition: C::UsedWarcryRecently,
+            }],
+        )?;
+    }
 
     Ok(())
 }

@@ -227,13 +227,7 @@ fn class_base_attributes(class_name: &str) -> (f64, f64, f64) {
 }
 
 pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Survival {
-    let has_flag = |stat: StatKey| -> bool {
-        actors
-            .player_mods
-            .entries
-            .get(&(TargetSel::Player, stat))
-            .is_some_and(|b| b.flag)
-    };
+    let has_flag = |stat: StatKey| actors.player_mods.has_flag(TargetSel::Player, stat);
     let has_ci = has_flag(StatKey::KeystoneChaosInoculation);
     let has_eb = has_flag(StatKey::KeystoneEldritchBattery);
     let has_ir = has_flag(StatKey::KeystoneIronReflexes);
@@ -458,6 +452,11 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
             .player_mods
             .eval(TargetSel::Player, StatKey::Resist(dt), init)
             + if is_elem { all_elem_res } else { 0.0 };
+        let base_r = if !is_elem && has_flag(StatKey::ChaosResistDoubled) {
+            base_r * 2.0
+        } else {
+            base_r
+        };
         let max_bonus = actors
             .player_mods
             .eval(TargetSel::Player, StatKey::MaxResist(dt), 0.0)
@@ -554,11 +553,27 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
 
     // Inherent PoE2 mana regen = 4%/s (240%/min); PoE2 Mind over Matter applies 50% less Mana Recovery.
     let mom_regen_mult = if has_mom { 0.5 } else { 1.0 };
+    let arcane_surge_mult = if build
+        .scenario
+        .conditions
+        .contains(&crate::rules::ConditionKey::ArcaneSurge)
+    {
+        let as_eff = (1.0
+            + actors
+                .player_mods
+                .inc_sum(TargetSel::Player, StatKey::ArcaneSurgeEffect)
+                / 100.0)
+            .max(0.0);
+        1.0 + 0.20 * as_eff
+    } else {
+        1.0
+    };
     let mana_regen = (actors.player_mods.eval(
         TargetSel::Player,
         StatKey::ManaRegen,
         max_mana * INHERENT_MANA_REGEN_FRAC_PS,
-    ) * mom_regen_mult)
+    ) * mom_regen_mult
+        * arcane_surge_mult)
         .max(0.0);
 
     let evade_chance = compute_evade_chance(evasion, build.scenario.enemy_accuracy);

@@ -73,6 +73,8 @@ pub struct SkillStatSetRecord {
     pub constant_stats: Vec<(String, f64)>,
     pub implicit_stats: Vec<String>,
     pub ignored_stats: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_types: Vec<String>,
 }
 
 /// Single immutable offline-compiled runtime pack consumed by `pobr-core`.

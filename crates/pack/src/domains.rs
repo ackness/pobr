@@ -89,6 +89,17 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
         stats_by_def_row.insert(def.definition.row, stats);
     }
 
+    let resolve_ascendancy = |ps: &PassiveSkillRow| -> Result<Option<String>, String> {
+        match ps.ascendancy {
+            Some(r) => asc_by_row
+                .get(&r)
+                .cloned()
+                .map(Some)
+                .ok_or_else(|| format!("Ascendancy missing row {r} for passive {}", ps.id)),
+            None => Ok(None),
+        }
+    };
+
     let mut out = Vec::with_capacity(passives_doc.default_graph_instances.len());
     let mut graph_ids = BTreeSet::new();
     for inst in passives_doc.default_graph_instances {
@@ -104,15 +115,6 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
                 inst.graph_id
             )
         })?;
-        let ascendancy = match ps.ascendancy {
-            Some(r) => Some(
-                asc_by_row
-                    .get(&r)
-                    .cloned()
-                    .ok_or_else(|| format!("Ascendancy missing row {r} for passive {}", ps.id))?,
-            ),
-            None => None,
-        };
         let stats = stats_by_def_row
             .get(&inst.definition.row)
             .cloned()
@@ -124,8 +126,38 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
             is_keystone: ps.is_keystone,
             is_notable: ps.is_notable,
             is_jewel_socket: ps.is_jewel_socket,
-            ascendancy,
+            ascendancy: resolve_ascendancy(ps)?,
             connections: inst.connections,
+            stats,
+        });
+    }
+    for (&row, ps) in &ps_by_row {
+        let Some(gid) = ps.graph_id.filter(|&g| g > 0) else {
+            continue;
+        };
+        if graph_ids.contains(&gid)
+            || ps.atlas_sub_tree.is_some()
+            || ps.is_root_of_atlas_tree
+            || ps.brequel_tree.is_some()
+            || ps.id.to_ascii_lowercase().starts_with("atlas")
+            || ps.name.starts_with("[DNT")
+        {
+            continue;
+        }
+        let stats = stats_by_def_row.get(&row).cloned().unwrap_or_default();
+        if stats.is_empty() && !(ps.quest_flag.is_some() && ps.granted_skill.is_none()) {
+            continue;
+        }
+        graph_ids.insert(gid);
+        out.push(PassiveNodeRecord {
+            graph_id: gid,
+            id: ps.id.clone(),
+            name: ps.name.clone(),
+            is_keystone: ps.is_keystone,
+            is_notable: ps.is_notable,
+            is_jewel_socket: ps.is_jewel_socket,
+            ascendancy: resolve_ascendancy(ps)?,
+            connections: Vec::new(),
             stats,
         });
     }
@@ -418,6 +450,18 @@ struct PassiveSkillRow {
     is_jewel_socket: bool,
     #[serde(rename = "Ascendancy", default)]
     ascendancy: Option<usize>,
+    #[serde(rename = "PassiveSkillGraphId", default)]
+    graph_id: Option<u32>,
+    #[serde(rename = "AtlasSubTree", default)]
+    atlas_sub_tree: Option<usize>,
+    #[serde(rename = "IsRootOfAtlasTree", default)]
+    is_root_of_atlas_tree: bool,
+    #[serde(rename = "BrequelTree", default)]
+    brequel_tree: Option<serde_json::Value>,
+    #[serde(rename = "QuestFlag", default)]
+    quest_flag: Option<usize>,
+    #[serde(rename = "GrantedSkill", default)]
+    granted_skill: Option<usize>,
 }
 
 #[derive(Deserialize)]

@@ -387,6 +387,15 @@ fn register_element_families(reg: &mut BindingRegistry) -> Result<(), String> {
     )?;
     reg_conv(
         reg,
+        "non_skill_base_physical_damage_%_to_gain_as_chaos",
+        S::All,
+        (Some(D::Physical), D::Chaos),
+        true,
+        C::Always,
+        None,
+    )?;
+    reg_conv(
+        reg,
         "non_skill_base_physical_damage_%_to_gain_as_cold_vs_dazed_enemies",
         S::All,
         (Some(D::Physical), D::Cold),
@@ -484,6 +493,22 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
     reg.register_single("strength_and_intelligence_+%", vec![m(T::Player, K::Strength, M::Inc, U::PercentPoints), m(T::Player, K::Intelligence, M::Inc, U::PercentPoints)])?;
     reg.register_single("dexterity_and_intelligence_+%", vec![m(T::Player, K::Dexterity, M::Inc, U::PercentPoints), m(T::Player, K::Intelligence, M::Inc, U::PercentPoints)])?;
     reg.register_single("global_armour_evasion_energy_shield_+%", vec![m(T::Player, K::Armour, M::Inc, U::PercentPoints), m(T::Player, K::Evasion, M::Inc, U::PercentPoints), m(T::Player, K::MaxEnergyShield, M::Inc, U::PercentPoints)])?;
+    reg.register_single(
+        "elemental_ailment_types_apply_damage_taken_+%",
+        vec![EffectOp::Mod {
+            target: T::Enemy,
+            stat: K::EnemyDamageTaken(S::All),
+            mode: M::Inc,
+            unit: U::PercentPoints,
+            expr: ValueExpr::PerScenario {
+                slot: 0,
+                var: crate::rules::ScenarioVar::EnemyElementalAilments,
+                divisor: 1.0,
+                cap: None,
+            },
+            condition: C::Always,
+        }],
+    )?;
     reg.register_single("hand_wraps_evasion_rating_and_energy_shield_+%_final", vec![m(T::Player, K::Evasion, M::More, U::PercentPoints), m(T::Player, K::MaxEnergyShield, M::More, U::PercentPoints)])
 }
 
@@ -568,6 +593,8 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("fire_spell_additional_critical_strike_chance_permyriad", K::BaseCritChance(S::Spell), M::Base, U::Permyriad),
         ("accuracy_rating", K::Accuracy, M::Base, U::Flat),
         ("reduce_enemy_elemental_resistance_%", K::AllElemPenetration, M::Base, U::PercentPoints),
+        ("base_penetrate_elemental_resistances_%", K::AllElemPenetration, M::Base, U::PercentPoints),
+        ("local_elemental_penetration_%", K::AllElemPenetration, M::Base, U::PercentPoints),
         ("reduce_enemy_chaos_resistance_with_weapons_%", K::Penetration(D::Chaos), M::Base, U::PercentPoints),
         ("projectile_speed_additive_modifiers_also_apply_to_projectile_damage", K::ProjSpeedAppliesToDamage, M::Flag, U::Flat),
         ("spell_skill_gem_level_+", K::GemLevel(S::Spell), M::Base, U::Flat),
@@ -611,7 +638,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("mark_skill_duration_+%", K::MarkDuration, M::Inc, U::PercentPoints),
         ("mark_use_speed_+%", K::MarkSpeed, M::Inc, U::PercentPoints),
         ("marked_enemy_damage_taken_+%", K::EnemyDamageTaken(S::Mark), M::Inc, U::PercentPoints),
-        ("elemental_ailment_types_apply_damage_taken_+%", K::EnemyDamageTaken(S::Ailment), M::Inc, U::PercentPoints),
         ("your_marks_spread_to_a_nearby_enemies_on_consume_%_chance", K::MarkSpreadChance, M::Base, U::PercentPoints),
         ("base_cooldown_speed_+%", K::CooldownRecovery(S::All), M::Inc, U::PercentPoints),
         ("base_spell_cooldown_speed_+%", K::CooldownRecovery(S::Spell), M::Inc, U::PercentPoints),
@@ -637,6 +663,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("aura_effect_+%", K::AuraEffect, M::Inc, U::PercentPoints),
         ("presence_area_+%", K::PresenceArea, M::Inc, U::PercentPoints),
         ("base_projectile_speed_+%", K::ProjectileSpeed, M::Inc, U::PercentPoints),
+        ("base_arrow_speed_+%", K::ProjectileSpeed, M::Inc, U::PercentPoints),
         ("chance_to_fire_1_additional_projectile_%_with_rollover", K::ProjectileCount(S::All), M::Base, U::PercentPoints),
         ("chance_to_fire_1_additional_projectile_%_with_rollover_with_bow_attacks", K::ProjectileCount(S::Bow), M::Base, U::PercentPoints),
         ("number_of_additional_arrows", K::ProjectileCount(S::Bow), M::Base, U::Flat),

@@ -16,6 +16,8 @@ pub(crate) struct ConversionTable {
     pub gains: [[f64; 5]; 5],
     /// All-damage gain-as-extra `gain_all_as[to]` (%).
     pub gain_all_as: [f64; 5],
+    /// When true (`SupportEmbitterPlayer`), all gain-as-extra damage is gained as Cold instead.
+    pub gain_as_cold_instead: bool,
 }
 
 /// Output of resolving a single 5-element hit prior to action-rate multiplication.
@@ -115,7 +117,8 @@ pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable)
         for dst in 0..5 {
             let g_pct = table.gains[src][dst] + table.gain_all_as[dst];
             if g_pct > 0.0 {
-                final_base[dst] += amt * (g_pct / 100.0);
+                let target_dst = if table.gain_as_cold_instead { 2 } else { dst };
+                final_base[target_dst] += amt * (g_pct / 100.0);
             }
         }
     }

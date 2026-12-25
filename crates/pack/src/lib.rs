@@ -16,7 +16,6 @@ use pobr_core::pack::{
     SkillStatSetRecord, StatRecord,
 };
 use serde::Deserialize;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use zip_read::SafeZip;
 
@@ -45,7 +44,7 @@ pub(crate) fn read_verified_zip(
     Ok((zip, root_manifest, actual_sha))
 }
 
-pub(crate) fn convert_csd_branches(raw: Vec<CsdRawBranch>) -> Vec<CsdBranch> {
+fn convert_csd_branches(raw: Vec<CsdRawBranch>) -> Vec<CsdBranch> {
     raw.into_iter()
         .map(|b| {
             let negate = b
@@ -64,6 +63,28 @@ pub(crate) fn convert_csd_branches(raw: Vec<CsdRawBranch>) -> Vec<CsdBranch> {
             }
         })
         .collect()
+}
+
+pub(crate) fn collect_csd_records(csd_doc: &CsdDoc, target_lang: Option<&str>) -> Vec<CsdRecord> {
+    let mut csd = Vec::new();
+    for file_obj in csd_doc.files.values() {
+        for rec in &file_obj.records {
+            if rec.kind != "description" || rec.ids.is_empty() {
+                continue;
+            }
+            for group in &rec.groups {
+                if group.lang.as_deref() != target_lang {
+                    continue;
+                }
+                csd.push(CsdRecord {
+                    ids: rec.ids.clone(),
+                    lang: group.lang.clone(),
+                    branches: convert_csd_branches(group.branches.clone()),
+                });
+            }
+        }
+    }
+    csd
 }
 
 pub(crate) fn verify_member(
@@ -136,6 +157,8 @@ fn compile_game_pack_inner(
         "facts/tables/GrantedEffectsPerLevel.json",
         "facts/tables/GrantedEffectStatSetsPerLevel.json",
         "facts/tables/DefaultMonsterStats.json",
+        "facts/tables/ActiveSkills.json",
+        "facts/tables/ActiveSkillType.json",
     ];
     let mut member_bytes = BTreeMap::new();
     for path in consumed {
@@ -158,46 +181,41 @@ fn compile_game_pack_inner(
     let referenced_implicit_mods: BTreeSet<usize> =
         domains::collect_implicit_mod_rows(&member_bytes)?;
 
-    let mods_table: TableDoc<BTreeMap<String, Value>> =
-        serde_json::from_slice(&member_bytes[consumed[1]])
-            .map_err(|e| format!("parse Mods.json: {e}"))?;
+    let mods_table: TableDoc<ModRow> = serde_json::from_slice(&member_bytes[consumed[1]])
+        .map_err(|e| format!("parse Mods.json: {e}"))?;
     let mut mod_ids_by_row: BTreeMap<usize, String> = BTreeMap::new();
     let mut mods = Vec::new();
     for row in mods_table.rows {
-        let v = &row.values;
-        if let Some(id_str) = v.get("Id").and_then(Value::as_str) {
-            mod_ids_by_row.insert(row.row, id_str.to_owned());
+        let v = row.values;
+        if let Some(id_str) = &v.id {
+            mod_ids_by_row.insert(row.row, id_str.clone());
         }
-        let domain = val_u16(v.get("Domain"))?;
-        let gen_type = val_u16(v.get("GenerationType"))?;
         // Compile all Domain=1 item prefixes/suffixes plus all BaseItemTypes implicit mods.
-        let is_item_affix = domain == 1 && matches!(gen_type, 1 | 2);
+        let is_item_affix = v.domain == 1 && matches!(v.generation_type, 1 | 2);
         let is_base_implicit = referenced_implicit_mods.contains(&row.row);
         if !is_item_affix && !is_base_implicit {
             continue;
         }
-        let id = v
-            .get("Id")
-            .and_then(Value::as_str)
-            .ok_or("Mod row missing Id")?
-            .to_owned();
-        let level = val_u16(v.get("Level")).unwrap_or(0);
+        let id = v.id.ok_or("Mod row missing Id")?;
         let mut mod_stats = Vec::new();
-        for idx in 1..=8 {
-            let Some(fk) = v.get(&format!("Stat{idx}")).and_then(Value::as_u64) else {
+        for (stat_fk, min_opt, max_opt) in [
+            (v.stat1, v.stat1_min, v.stat1_max),
+            (v.stat2, v.stat2_min, v.stat2_max),
+            (v.stat3, v.stat3_min, v.stat3_max),
+            (v.stat4, v.stat4_min, v.stat4_max),
+            (v.stat5, v.stat5_min, v.stat5_max),
+            (v.stat6, v.stat6_min, v.stat6_max),
+            (v.stat7, v.stat7_min, v.stat7_max),
+            (v.stat8, v.stat8_min, v.stat8_max),
+        ] {
+            let Some(fk) = stat_fk else {
                 continue;
             };
             let (stat_id, is_local) = stat_by_row
-                .get(&(fk as usize))
+                .get(&fk)
                 .ok_or_else(|| format!("Mod {id} references unknown Stat row {fk}"))?;
-            let min = v
-                .get(&format!("Stat{idx}Min"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0) as i32;
-            let max = v
-                .get(&format!("Stat{idx}Max"))
-                .and_then(Value::as_i64)
-                .unwrap_or(min as i64) as i32;
+            let min = min_opt.unwrap_or(0);
+            let max = max_opt.unwrap_or(min);
             mod_stats.push(ModStatRange {
                 stat_id: stat_id.clone(),
                 min,
@@ -207,9 +225,9 @@ fn compile_game_pack_inner(
         }
         mods.push(ModRecord {
             id,
-            domain,
-            generation_type: gen_type,
-            level,
+            domain: v.domain,
+            generation_type: v.generation_type,
+            level: v.level,
             stats: mod_stats,
         });
     }
@@ -225,6 +243,51 @@ fn compile_game_pack_inner(
         .into_iter()
         .map(|r| (r.row, r.values))
         .collect();
+
+    let active_skill_type_table: TableDoc<ActiveSkillTypeRow> =
+        serde_json::from_slice(&member_bytes["facts/tables/ActiveSkillType.json"])
+            .map_err(|e| format!("parse ActiveSkillType.json: {e}"))?;
+    let active_skill_type_by_row: BTreeMap<usize, String> = active_skill_type_table
+        .rows
+        .into_iter()
+        .map(|r| (r.row, r.values.id))
+        .collect();
+    let active_skills_table: TableDoc<ActiveSkillRow> =
+        serde_json::from_slice(&member_bytes["facts/tables/ActiveSkills.json"])
+            .map_err(|e| format!("parse ActiveSkills.json: {e}"))?;
+    let active_skills_by_row: BTreeMap<usize, Vec<usize>> = active_skills_table
+        .rows
+        .into_iter()
+        .map(|r| (r.row, r.values.active_skill_types))
+        .collect();
+
+    const COMBAT_SKILL_TYPES: &[&str] = &[
+        "Attack",
+        "Spell",
+        "Projectile",
+        "Melee",
+        "Minion",
+        "Physical",
+        "Fire",
+        "Cold",
+        "Lightning",
+        "Chaos",
+        "Bow",
+        "CrossbowSkill",
+        "CrossbowAmmoSkill",
+        "Area",
+        "Slam",
+        "Strike",
+        "Chains",
+        "Banner",
+        "Aura",
+        "AppliesCurse",
+        "Hex",
+        "Warcry",
+        "SummonsTotem",
+        "Duration",
+        "Channel",
+    ];
 
     let mut effect_ids_by_row: BTreeMap<usize, String> = BTreeMap::new();
     let mut cast_time_by_effect_row: BTreeMap<usize, u32> = BTreeMap::new();
@@ -270,6 +333,31 @@ fn compile_game_pack_inner(
                 .iter()
                 .filter_map(|fk| stat_by_row.get(fk).map(|(s, _)| s.clone()))
                 .collect();
+            let skill_types = if is_primary && let Some(as_row) = ge.active_skill {
+                let type_rows = active_skills_by_row.get(&as_row).ok_or_else(|| {
+                    format!(
+                        "GrantedEffects `{}` references out-of-bounds ActiveSkill row {as_row}",
+                        ge.id
+                    )
+                })?;
+                let mut tags = Vec::new();
+                for &type_row in type_rows {
+                    let type_id = active_skill_type_by_row.get(&type_row).ok_or_else(|| {
+                        format!(
+                            "ActiveSkills row {as_row} (for `{}`) references out-of-bounds ActiveSkillType row {type_row}",
+                            ge.id
+                        )
+                    })?;
+                    if COMBAT_SKILL_TYPES.contains(&type_id.as_str()) {
+                        tags.push(type_id.clone());
+                    }
+                }
+                tags.sort();
+                tags.dedup();
+                tags
+            } else {
+                Vec::new()
+            };
             skill_sets.push(SkillStatSetRecord {
                 effect_id: ge.id.clone(),
                 set_id: ss.id.clone(),
@@ -278,6 +366,7 @@ fn compile_game_pack_inner(
                 constant_stats,
                 implicit_stats,
                 ignored_stats,
+                skill_types,
             });
         }
     }
@@ -285,26 +374,9 @@ fn compile_game_pack_inner(
     // Compile item CSD description records across en / zh-CN / zh-TW groups, preserving negate.
     let csd_doc: CsdDoc = serde_json::from_slice(&member_bytes[consumed[4]])
         .map_err(|e| format!("parse item-descriptions: {e}"))?;
-    let mut csd = Vec::new();
     // GamePack keeps ONLY canonical English CSD (lang = None);
     // all translated CSD templates live exclusively in decoupled LocalePacks.
-    for file_obj in csd_doc.files.values() {
-        for rec in &file_obj.records {
-            if rec.kind != "description" || rec.ids.is_empty() {
-                continue;
-            }
-            for group in &rec.groups {
-                if group.lang.is_some() {
-                    continue;
-                }
-                csd.push(CsdRecord {
-                    ids: rec.ids.clone(),
-                    lang: None,
-                    branches: convert_csd_branches(group.branches.clone()),
-                });
-            }
-        }
-    }
+    let csd = collect_csd_records(&csd_doc, None);
 
     let compiled_domains = domains::compile_domains(
         &member_bytes,
@@ -352,12 +424,6 @@ fn hex_sha256(bytes: &[u8]) -> String {
     out
 }
 
-fn val_u16(val: Option<&Value>) -> Result<u16, String> {
-    val.and_then(Value::as_u64)
-        .and_then(|n| u16::try_from(n).ok())
-        .ok_or_else(|| "missing or invalid u16 column".into())
-}
-
 #[derive(Deserialize)]
 pub(crate) struct RootManifest {
     pub(crate) target: RootTarget,
@@ -388,6 +454,39 @@ pub(crate) struct TableRow<T> {
     pub(crate) values: T,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct ModRow {
+    id: Option<String>,
+    domain: u16,
+    generation_type: u16,
+    level: u16,
+    stat1: Option<usize>,
+    stat1_min: Option<i32>,
+    stat1_max: Option<i32>,
+    stat2: Option<usize>,
+    stat2_min: Option<i32>,
+    stat2_max: Option<i32>,
+    stat3: Option<usize>,
+    stat3_min: Option<i32>,
+    stat3_max: Option<i32>,
+    stat4: Option<usize>,
+    stat4_min: Option<i32>,
+    stat4_max: Option<i32>,
+    stat5: Option<usize>,
+    stat5_min: Option<i32>,
+    stat5_max: Option<i32>,
+    stat6: Option<usize>,
+    stat6_min: Option<i32>,
+    stat6_max: Option<i32>,
+    stat7: Option<usize>,
+    stat7_min: Option<i32>,
+    stat7_max: Option<i32>,
+    stat8: Option<usize>,
+    stat8_min: Option<i32>,
+    stat8_max: Option<i32>,
+}
+
 #[derive(Deserialize)]
 struct StatRow {
     #[serde(rename = "Id")]
@@ -408,6 +507,20 @@ struct GrantedEffectRow {
     stat_set: Option<usize>,
     #[serde(rename = "AdditionalStatSets", default)]
     additional_stat_sets: Vec<usize>,
+    #[serde(rename = "ActiveSkill", default)]
+    active_skill: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct ActiveSkillRow {
+    #[serde(rename = "ActiveSkillTypes", default)]
+    active_skill_types: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+struct ActiveSkillTypeRow {
+    #[serde(rename = "Id")]
+    id: String,
 }
 
 #[derive(Deserialize)]

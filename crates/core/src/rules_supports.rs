@@ -383,6 +383,14 @@ pub(crate) fn register_conversion_and_support_families(
             condition: C::Always,
         }],
     )?;
+    reg.register_single(
+        "eviscerate_attack_speed_+%_final_while_flickering",
+        vec![m(T::Player, K::AttackSpeed, M::More, U::PercentPoints)],
+    )?;
+    reg.register_single(
+        "all_damage_gained_as_cold_instead",
+        vec![m(T::Player, K::GainAllAsColdInstead, M::Flag, U::Flat)],
+    )?;
 
     Ok(())
 }

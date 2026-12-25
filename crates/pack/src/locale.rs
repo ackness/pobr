@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use pobr_core::{CsdRecord, LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
+use pobr_core::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
 use serde::Deserialize;
 
 use crate::zip_read::SafeZip;
 use crate::{
-    CsdDoc, RootManifest, TableDoc, convert_csd_branches, read_verified_zip, verify_member,
+    CsdDoc, RootManifest, TableDoc, collect_csd_records, read_verified_zip, verify_member,
 };
 
 /// Maps a BCP-47 locale tag to `(optional_display_table_path, csd_declared_language)`.
@@ -78,24 +78,7 @@ pub fn compile_locale_pack_from_zip(
         )
     };
 
-    let mut csd = Vec::new();
-    for file_obj in csd_doc.files.values() {
-        for rec in &file_obj.records {
-            if rec.kind != "description" || rec.ids.is_empty() {
-                continue;
-            }
-            for group in &rec.groups {
-                if group.lang.as_deref() != csd_lang_filter {
-                    continue;
-                }
-                csd.push(CsdRecord {
-                    ids: rec.ids.clone(),
-                    lang: group.lang.clone(),
-                    branches: convert_csd_branches(group.branches.clone()),
-                });
-            }
-        }
-    }
+    let csd = collect_csd_records(csd_doc, csd_lang_filter);
 
     Ok(LocalePack {
         meta: LocaleMeta {

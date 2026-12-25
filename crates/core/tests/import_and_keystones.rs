@@ -271,3 +271,169 @@ Implicits: 0
     // 40 * 1.20 = 48 (scaled by Xoph's) + 10 ({unscalable}) = 58.
     approx(rc.metrics[&MetricId::FireRes], 58.0, 1e-6);
 }
+
+#[test]
+fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
+    use pobr_core::{ConditionKey, ScenarioVar, SlotKind, SpellSpec, WeaponSpec};
+
+    let pkt = |id: &str, stats: &[(&str, f64)]| SourcePacket {
+        instance_id: SourceInstanceId(id.into()),
+        domain: SourceDomain::Passive,
+        slots: stats
+            .iter()
+            .map(|&(s, v)| StatSlot {
+                stat_id: s.into(),
+                value: v,
+                is_local: false,
+            })
+            .collect(),
+        provenance: Provenance::default(),
+    };
+
+    // 1. CriticalWeakness adds +1%/stack (cap 10) to TOTAL crit (unscaled by crit_inc).
+    let mut cw_build = BuildSpec {
+        weapons: vec![WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 100.0,
+            base_phys_max: 100.0,
+            base_aps: 1.0,
+            base_crit_pct: 5.0,
+            ignore_poison_cap: false,
+            base_poison_dps: 0.0,
+        }],
+        packets: vec![pkt("crit", &[("critical_strike_chance_+%", 100.0)])],
+        ..BuildSpec::default()
+    };
+    cw_build
+        .scenario
+        .vars
+        .insert(ScenarioVar::CriticalWeaknessStacks, 15.0); // clamps to 10
+    let r_cw = Session::open(cw_build)
+        .unwrap()
+        .eval(&[MetricId::CritChance]);
+    assert!(r_cw.complete);
+    // (5% * 2.0) + 10% = 20% = 0.20 (NOT (5% + 10%) * 2.0 = 30%).
+    approx(r_cw.metrics[&MetricId::CritChance], 0.20, 1e-9);
+
+    // 2. ArcaneSurge: +15% INC cast speed + 20% MORE mana regen, both scaled by ArcaneSurgeEffect.
+    let mut as_build = BuildSpec {
+        base_mana: 1000.0,
+        spell_base: Some(SpellSpec {
+            base_lightning: 100.0,
+            base_cast_rate: 1.0,
+            base_crit_pct: 5.0,
+            ..Default::default()
+        }),
+        packets: vec![pkt("as_eff", &[("arcane_surge_effect_on_self_+%", 100.0)])],
+        ..BuildSpec::default()
+    };
+    as_build
+        .scenario
+        .conditions
+        .insert(ConditionKey::ArcaneSurge);
+    let r_as = Session::open(as_build)
+        .unwrap()
+        .eval(&[MetricId::CombinedAps, MetricId::ManaRegen]);
+    assert!(r_as.complete);
+    // 1.0 * (1 + 0.15 * 2.0) = 1.30 cast/s; 40/s * (1 + 0.20 * 2.0) = 56/s mana regen.
+    approx(r_as.metrics[&MetricId::CombinedAps], 1.30, 1e-9);
+    approx(r_as.metrics[&MetricId::ManaRegen], 56.0, 1e-9);
+
+    // 3. WitheredStacks scales Poison DPS (with WitheredEffect) and NOT Chaos Hit damage.
+    let mut w_build = BuildSpec {
+        weapons: vec![WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 100.0,
+            base_phys_max: 100.0,
+            base_aps: 1.0,
+            base_crit_pct: 0.0,
+            ignore_poison_cap: false,
+            base_poison_dps: 0.0,
+        }],
+        packets: vec![pkt(
+            "poi",
+            &[
+                ("non_skill_base_physical_damage_%_to_gain_as_chaos", 100.0),
+                ("base_chance_to_poison_on_hit_%", 100.0),
+                ("withered_magnitude_+%", 20.0),
+            ],
+        )],
+        ..BuildSpec::default()
+    };
+    let r_w0 = Session::open(w_build.clone())
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    w_build
+        .scenario
+        .vars
+        .insert(ScenarioVar::WitheredStacks, 10.0);
+    let r_w10 = Session::open(w_build)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    assert!(r_w0.complete && r_w10.complete);
+    approx(
+        r_w10.metrics[&MetricId::MainHandAvgHit],
+        r_w0.metrics[&MetricId::MainHandAvgHit],
+        1e-9,
+    );
+    // 10 stacks * floor(5 * 1.2) = +60% poison DPS taken -> 1.60x.
+    approx(
+        r_w10.metrics[&MetricId::PoisonDps],
+        r_w0.metrics[&MetricId::PoisonDps] * 1.60,
+        1e-9,
+    );
+
+    // 4. Pack-backed: single-slot banner/quiver meta-stat packets prune cleanly without empty_packet;
+    //    multi-line CSD (Yoke of Suffering) decodes and applies EnemyDamageTaken.
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let meta_build = BuildSpec {
+        base_life: 1000.0,
+        packets: vec![
+            pkt("b_only", &[("banner_aura_effect_+%", 20.0)]),
+            pkt("q_only", &[("quiver_mod_effect_+%", 15.0)]),
+        ],
+        ..BuildSpec::default()
+    };
+    let r_meta = Session::open_with_pack(meta_build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+    assert!(
+        r_meta.complete,
+        "single-slot meta-stat packets must prune cleanly: {:?}",
+        r_meta.coverage_gate.unsupported
+    );
+
+    // Yoke of Suffering two-line wrapped mod decodes via CSD newline normalization.
+    let xml_yoke = r#"<PathOfBuilding2>
+      <Build level="1" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Items activeItemSet="1" weaponSet="1">
+        <Item id="1">Rarity: UNIQUE
+Yoke of Suffering
+Bloodstone Amulet
+Implicits: 0
+Enemies take 20% increased Damage for each Elemental Ailment type among
+your Ailments on them</Item>
+        <ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet>
+      </Items>
+      <Config activeConfigSet="1"><ConfigSet id="1">
+        <Input name="conditionEnemyIgnited" boolean="true"/>
+        <Input name="conditionEnemyChilled" boolean="true"/>
+      </ConfigSet></Config>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem enabled="true" level="1" nameSpec="Spark" skillId="SparkPlayer"/>
+        </Skill>
+      </SkillSet></Skills>
+    </PathOfBuilding2>"#;
+    let imp_yoke = import_build_code(&encode_pob_xml(xml_yoke), Some(&pack), Some(&dec)).unwrap();
+    assert!(
+        imp_yoke.build.packets.iter().any(|p| p
+            .slots
+            .iter()
+            .any(|s| s.stat_id == "elemental_ailment_types_apply_damage_taken_+%")),
+        "Yoke wrapped two-line mod must decode via CSD newline normalization"
+    );
+}

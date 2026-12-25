@@ -36,14 +36,15 @@ pub(crate) fn resolve_build_with_pack(
         resolve_equipped_bases(&mut out, pack, &mut unsupported);
     }
     apply_quiver_mod_effect(&mut out);
-    if let Some((effect_id, level)) = &build.skill_level {
-        resolve_skill_level(&mut out, pack, effect_id, *level, &mut unsupported);
-    }
     if !build.linked_supports.is_empty() {
         resolve_linked_supports(&mut out, pack, &mut unsupported);
     }
+    if let Some((effect_id, level)) = &build.skill_level {
+        resolve_skill_level(&mut out, pack, effect_id, *level, &mut unsupported);
+    }
+    let banner_meta = extract_banner_meta(&mut out);
     if !build.active_buffs.is_empty() {
-        resolve_active_buffs(&mut out, pack, &mut unsupported);
+        resolve_active_buffs(&mut out, pack, banner_meta, &mut unsupported);
     }
     if let Some(enemy_level) = build.scenario.enemy_level {
         resolve_monster_level(&mut out, pack, enemy_level, &mut unsupported);
@@ -52,12 +53,19 @@ pub(crate) fn resolve_build_with_pack(
     (out, unsupported)
 }
 
-fn small_passive_multiplier(allocated: &[u32], by_id: &BTreeMap<u32, &PassiveNodeRecord>) -> f64 {
+fn small_passive_multiplier(
+    allocated: &[u32],
+    by_id: &BTreeMap<u32, &PassiveNodeRecord>,
+    overrides: &BTreeMap<u32, u32>,
+) -> f64 {
     let mut seen = BTreeSet::new();
     let bonus_pct: f64 = allocated
         .iter()
         .filter(|&&id| seen.insert(id))
-        .filter_map(|id| by_id.get(id))
+        .filter_map(|id| {
+            let eff_id = overrides.get(id).copied().unwrap_or(*id);
+            by_id.get(&eff_id)
+        })
         .flat_map(|n| n.stats.iter())
         .filter(|(k, _)| k == "small_passives_effect_+%")
         .map(|(_, v)| f64::from(*v))
@@ -68,18 +76,23 @@ fn small_passive_multiplier(allocated: &[u32], by_id: &BTreeMap<u32, &PassiveNod
 fn resolve_passives(out: &mut BuildSpec, pack: &GamePack, unsupported: &mut Vec<UnsupportedEntry>) {
     let by_graph_id: BTreeMap<u32, &PassiveNodeRecord> =
         pack.passives.iter().map(|n| (n.graph_id, n)).collect();
-    let small_mult = small_passive_multiplier(&out.allocated_passives, &by_graph_id);
+    let overrides: BTreeMap<u32, u32> = out.passive_variant_overrides.iter().copied().collect();
+    let small_mult = small_passive_multiplier(&out.allocated_passives, &by_graph_id, &overrides);
     let mut seen = BTreeSet::new();
 
     for &gid in &out.allocated_passives {
         if !seen.insert(gid) {
             continue;
         }
-        let Some(node) = by_graph_id.get(&gid) else {
+        let (eff_id, is_overridden) = match overrides.get(&gid) {
+            Some(&ov) => (ov, true),
+            None => (gid, false),
+        };
+        let Some(node) = by_graph_id.get(&eff_id) else {
             unsupported.push(UnsupportedEntry {
                 instance_id: SourceInstanceId(format!("passive:{gid}")),
-                stat_id: format!("passive_graph_id:{gid}"),
-                value: f64::from(gid),
+                stat_id: format!("passive_graph_id:{eff_id}"),
+                value: f64::from(eff_id),
                 reason: "unknown_passive_graph_id".into(),
             });
             continue;
@@ -88,12 +101,14 @@ fn resolve_passives(out: &mut BuildSpec, pack: &GamePack, unsupported: &mut Vec<
             continue;
         }
         // PoE2 Hulking Form scales regular main-tree small passives only — never keystones,
-        // notables, jewel sockets, ascendancy small nodes, or travel attribute selection nodes.
+        // notables, jewel sockets, ascendancy small nodes, travel attribute selection nodes,
+        // or variant-overridden nodes.
         let is_attr_travel = node
             .stats
             .iter()
             .any(|(k, _)| k == "display_passive_attribute_text");
-        let is_small = !node.is_keystone
+        let is_small = !is_overridden
+            && !node.is_keystone
             && !node.is_notable
             && !node.is_jewel_socket
             && node.ascendancy.is_none()
@@ -166,6 +181,10 @@ fn resolve_passive_attachments(
             "str" => "base_strength",
             "dex" => "base_dexterity",
             "int" => "base_intelligence",
+            "defences" | "damage" | "cost_efficiency" if !allocated.contains(&46454) => continue,
+            "defences" => "global_armour_evasion_energy_shield_+%",
+            "damage" => "damage_+%",
+            "cost_efficiency" => "base_mana_cost_efficiency_+%",
             _ => {
                 unsupported.push(UnsupportedEntry {
                     instance_id: SourceInstanceId(format!("attr_override:{gid}")),
@@ -445,63 +464,116 @@ fn resolve_skill_level(
     };
     let base_rec = &pack.skill_levels[base_idx];
 
-    // Apply `+Level to Skills` bonuses from gear/passives before resolving level-scaled damage.
-    let is_spell_skill = base_rec
-        .level_stats
+    // Look up the primary SkillStatSetRecord before computing `+Level to Skills` bonuses so
+    // classification uses official ActiveSkillTypes from GamePack.
+    let primary_set = pack
+        .skill_sets
         .iter()
-        .any(|(k, _)| k.starts_with("spell_minimum_base_") || k.starts_with("spell_maximum_base_"));
-    let has_elem = |e: &str| {
-        base_rec
-            .level_stats
-            .iter()
-            .any(|(k, _)| k.contains(&format!("_{e}_damage")))
-            || effect_id.to_ascii_lowercase().contains(e)
+        .find(|s| s.effect_id == effect_id && s.is_primary);
+    if let Some(set) = primary_set {
+        out.active_skill_types = set.skill_types.clone();
+    }
+    let skill_types = primary_set.map_or(&[][..], |s| s.skill_types.as_slice());
+    let has_type = |t: &str| skill_types.iter().any(|st| st.eq_ignore_ascii_case(t));
+
+    // Apply `+Level to Skills` bonuses from gear/passives before resolving level-scaled damage.
+    let (
+        is_spell,
+        is_attack,
+        is_melee,
+        is_proj,
+        is_minion,
+        is_bow,
+        is_fire,
+        is_cold,
+        is_light,
+        is_chaos,
+        is_phys,
+    ) = if !skill_types.is_empty() {
+        (
+            has_type("Spell"),
+            has_type("Attack"),
+            has_type("Melee"),
+            has_type("Projectile"),
+            has_type("Minion"),
+            has_type("Bow"),
+            has_type("Fire"),
+            has_type("Cold"),
+            has_type("Lightning"),
+            has_type("Chaos"),
+            has_type("Physical"),
+        )
+    } else {
+        let spell = base_rec.level_stats.iter().any(|(k, _)| {
+            k.starts_with("spell_minimum_base_") || k.starts_with("spell_maximum_base_")
+        });
+        let ranged = out.equipped_bases.iter().any(|(s, id)| {
+            *s == SlotKind::WeaponMain && (id.contains("/Bows/") || id.contains("/Crossbows/"))
+        });
+        (
+            spell,
+            !spell,
+            !spell && !ranged,
+            ranged,
+            false,
+            ranged,
+            false,
+            false,
+            false,
+            false,
+            false,
+        )
     };
-    let is_bow = out.equipped_bases.iter().any(|(s, id)| {
-        *s == SlotKind::WeaponMain && (id.contains("/Bows/") || id.contains("/Crossbows/"))
-    });
-    let eff_low = effect_id.to_ascii_lowercase();
-    let is_projectile = is_bow
-        || eff_low.contains("spark")
-        || eff_low.contains("fireball")
-        || eff_low.contains("arrow")
-        || eff_low.contains("shot")
-        || eff_low.contains("volley")
-        || eff_low.contains("spear")
-        || eff_low.contains("projectile");
     let mut bonus_levels: i32 = 0;
-    for pkt in &out.packets {
-        for slot in &pkt.slots {
-            let add = match slot.stat_id.as_str() {
-                "all_skill_gem_level_+" | "global_skill_gem_level_+" => true,
-                "spell_skill_gem_level_+" => is_spell_skill,
-                "attack_skill_gem_level_+" => !is_spell_skill,
-                "melee_skill_gem_level_+" => !is_spell_skill && !is_bow,
-                "projectile_skill_gem_level_+" => is_projectile,
-                "fire_spell_skill_gem_level_+" => is_spell_skill && has_elem("fire"),
-                "cold_spell_skill_gem_level_+" => is_spell_skill && has_elem("cold"),
-                "lightning_spell_skill_gem_level_+" => is_spell_skill && has_elem("lightning"),
-                "chaos_spell_skill_gem_level_+" => is_spell_skill && has_elem("chaos"),
-                "physical_spell_skill_gem_level_+" => is_spell_skill && has_elem("physical"),
-                _ => false,
+    for pkt in &mut out.packets {
+        let inst = pkt.instance_id.clone();
+        pkt.slots.retain(|slot| {
+            let applies = match slot.stat_id.as_str() {
+                "all_skill_gem_level_+"
+                | "global_skill_gem_level_+"
+                | "supported_active_skill_gem_level_+" => true,
+                "spell_skill_gem_level_+" => is_spell,
+                "attack_skill_gem_level_+" => is_attack,
+                "melee_skill_gem_level_+" => is_melee,
+                "projectile_skill_gem_level_+" => is_proj,
+                "minion_skill_gem_level_+" => is_minion,
+                "bow_skill_gem_level_+" => is_bow,
+                "fire_spell_skill_gem_level_+" => is_spell && is_fire,
+                "cold_spell_skill_gem_level_+" => is_spell && is_cold,
+                "lightning_spell_skill_gem_level_+" => is_spell && is_light,
+                "chaos_spell_skill_gem_level_+" => is_spell && is_chaos,
+                "physical_spell_skill_gem_level_+" => is_spell && is_phys,
+                "all_fire_skill_gem_level_+" | "supported_fire_skill_gem_level_+" => is_fire,
+                "all_cold_skill_gem_level_+" | "supported_cold_skill_gem_level_+" => is_cold,
+                "all_lightning_skill_gem_level_+" | "supported_lightning_skill_gem_level_+" => {
+                    is_light
+                }
+                "all_chaos_skill_gem_level_+" | "supported_chaos_skill_gem_level_+" => is_chaos,
+                "all_physical_skill_gem_level_+" | "supported_physical_skill_gem_level_+" => {
+                    is_phys
+                }
+                _ => return true,
             };
-            if add {
+            if applies {
                 if !slot.value.is_finite()
                     || (slot.value - slot.value.round()).abs() > 1e-9
                     || slot.value.abs() > 100.0
                 {
                     unsupported.push(UnsupportedEntry {
-                        instance_id: pkt.instance_id.clone(),
+                        instance_id: inst.clone(),
                         stat_id: slot.stat_id.clone(),
                         value: slot.value,
                         reason: "invalid_skill_level_bonus".into(),
                     });
-                    continue;
+                } else {
+                    bonus_levels = bonus_levels.saturating_add(slot.value.round() as i32);
                 }
-                bonus_levels = bonus_levels.saturating_add(slot.value.round() as i32);
             }
-        }
+            false
+        });
     }
+    out.packets.retain(|p| !p.slots.is_empty());
+
     let Some(target_i32) = i32::from(level).checked_add(bonus_levels) else {
         unsupported.push(UnsupportedEntry {
             instance_id: SourceInstanceId(format!("skill:{effect_id}:{level}")),
@@ -511,7 +583,7 @@ fn resolve_skill_level(
         });
         return;
     };
-    let Ok(target_level) = u16::try_from(target_i32) else {
+    if target_i32 <= 0 {
         unsupported.push(UnsupportedEntry {
             instance_id: SourceInstanceId(format!("skill:{effect_id}:{level}")),
             stat_id: format!("skill_level:{effect_id}:{level}"),
@@ -519,20 +591,26 @@ fn resolve_skill_level(
             reason: "unknown_skill_level".into(),
         });
         return;
-    };
-    let rec = if target_level != level {
-        match pack.skill_levels.binary_search_by(|r| {
-            r.effect_id
-                .as_str()
-                .cmp(effect_id)
-                .then(r.level.cmp(&target_level))
-        }) {
-            Ok(idx) => &pack.skill_levels[idx],
+    }
+    let rec = if target_i32 != i32::from(level) {
+        let start = pack
+            .skill_levels
+            .partition_point(|r| r.effect_id.as_str() < effect_id);
+        let end = pack
+            .skill_levels
+            .partition_point(|r| r.effect_id.as_str() <= effect_id);
+        let slice = &pack.skill_levels[start..end];
+        let clamped = target_i32.clamp(
+            i32::from(slice.first().map_or(level, |r| r.level)),
+            i32::from(slice.last().map_or(level, |r| r.level)),
+        ) as u16;
+        match slice.binary_search_by_key(&clamped, |r| r.level) {
+            Ok(idx) => &slice[idx],
             Err(_) => {
                 unsupported.push(UnsupportedEntry {
-                    instance_id: SourceInstanceId(format!("skill:{effect_id}:{target_level}")),
-                    stat_id: format!("skill_level:{effect_id}:{target_level}"),
-                    value: f64::from(target_level),
+                    instance_id: SourceInstanceId(format!("skill:{effect_id}:{clamped}")),
+                    stat_id: format!("skill_level:{effect_id}:{clamped}"),
+                    value: f64::from(clamped),
                     reason: "unknown_skill_level".into(),
                 });
                 return;
@@ -556,26 +634,35 @@ fn resolve_skill_level(
             .map_or(min_v, |(_, v)| f64::from(*v));
         (min_v + max_v) * 0.5
     };
-    let spell_phys = avg_pair(
-        "spell_minimum_base_physical_damage",
-        "spell_maximum_base_physical_damage",
-    );
-    let spell_fire = avg_pair(
-        "spell_minimum_base_fire_damage",
-        "spell_maximum_base_fire_damage",
-    );
-    let spell_cold = avg_pair(
-        "spell_minimum_base_cold_damage",
-        "spell_maximum_base_cold_damage",
-    );
-    let spell_lightning = avg_pair(
-        "spell_minimum_base_lightning_damage",
-        "spell_maximum_base_lightning_damage",
-    );
-    let spell_chaos = avg_pair(
-        "spell_minimum_base_chaos_damage",
-        "spell_maximum_base_chaos_damage",
-    );
+    let [
+        spell_phys,
+        spell_fire,
+        spell_cold,
+        spell_lightning,
+        spell_chaos,
+    ] = [
+        (
+            "spell_minimum_base_physical_damage",
+            "spell_maximum_base_physical_damage",
+        ),
+        (
+            "spell_minimum_base_fire_damage",
+            "spell_maximum_base_fire_damage",
+        ),
+        (
+            "spell_minimum_base_cold_damage",
+            "spell_maximum_base_cold_damage",
+        ),
+        (
+            "spell_minimum_base_lightning_damage",
+            "spell_maximum_base_lightning_damage",
+        ),
+        (
+            "spell_minimum_base_chaos_damage",
+            "spell_maximum_base_chaos_damage",
+        ),
+    ]
+    .map(|(min_id, max_id)| avg_pair(min_id, max_id));
     let has_spell_dmg =
         (spell_phys + spell_fire + spell_cold + spell_lightning + spell_chaos) > 0.0;
 
@@ -619,11 +706,7 @@ fn resolve_skill_level(
 
     // Inject active skill's primary skill-set `constant_stats` (e.g. skill-phase conversions like
     // `active_skill_base_physical_damage_%_to_convert_to_lightning`) into `SourceDomain::Skill`.
-    if let Some(set) = pack
-        .skill_sets
-        .iter()
-        .find(|s| s.effect_id == effect_id && s.is_primary)
-    {
+    if let Some(set) = primary_set {
         let mut slots: Vec<StatSlot> = set
             .constant_stats
             .iter()
@@ -683,10 +766,7 @@ fn resolve_linked_supports(
             });
             continue;
         };
-        if set.constant_stats.is_empty() {
-            continue;
-        }
-        let slots = set
+        let mut slots: Vec<StatSlot> = set
             .constant_stats
             .iter()
             .map(|(sid, val)| StatSlot {
@@ -695,6 +775,18 @@ fn resolve_linked_supports(
                 is_local: false,
             })
             .collect();
+        for imp in &set.implicit_stats {
+            if imp == "all_damage_gained_as_cold_instead" {
+                slots.push(StatSlot {
+                    stat_id: imp.clone(),
+                    value: 1.0,
+                    is_local: false,
+                });
+            }
+        }
+        if slots.is_empty() {
+            continue;
+        }
         out.packets.push(SourcePacket {
             instance_id: SourceInstanceId(format!("linked_support:{idx}:{sup_id}")),
             domain: SourceDomain::Skill {
@@ -711,12 +803,45 @@ fn resolve_linked_supports(
     }
 }
 
+/// Extracts and strips banner meta-stats unconditionally so they never appear as unmapped.
+fn extract_banner_meta(out: &mut BuildSpec) -> [f64; 5] {
+    let mut m = [0.0_f64; 5];
+    for pkt in &mut out.packets {
+        pkt.slots.retain(|s| match s.stat_id.as_str() {
+            "banner_aura_effect_+%" => {
+                m[0] += s.value;
+                false
+            }
+            "defiance_banner_aura_effect_+%" => {
+                m[1] += s.value;
+                false
+            }
+            "war_banner_aura_effect_+%" => {
+                m[2] += s.value;
+                false
+            }
+            "dread_banner_aura_effect_+%" => {
+                m[3] += s.value;
+                false
+            }
+            "base_banner_resist_all_elements_%_to_apply" => {
+                m[4] += s.value;
+                false
+            }
+            _ => true,
+        });
+    }
+    out.packets.retain(|p| !p.slots.is_empty());
+    m
+}
+
 /// Resolves enabled secondary buffs, reservation skills, and curses strictly from `GamePack` data.
 /// Validates skill existence & level, separates friendly auras from enemy curses, and preserves
 /// per-skill provenance while surfacing missing/unknown buffs in `unsupported`.
 fn resolve_active_buffs(
     out: &mut BuildSpec,
     pack: &GamePack,
+    banner_meta: [f64; 5],
     unsupported: &mut Vec<UnsupportedEntry>,
 ) {
     use crate::rules::{ConditionKey as C, ScenarioVar as V};
@@ -761,9 +886,40 @@ fn resolve_active_buffs(
         .get(&V::TrinityResonance)
         .copied()
         .unwrap_or(0.0);
+    let banner_planted = out.scenario.conditions.contains(&C::BannerPlanted);
+    let banner_valour = out
+        .scenario
+        .vars
+        .get(&V::BannerValour)
+        .copied()
+        .unwrap_or(0.0)
+        .clamp(0.0, 100.0);
+
+    let [
+        generic_banner_eff,
+        defiance_banner_eff,
+        war_banner_eff,
+        dread_banner_eff,
+        banner_resist_all,
+    ] = banner_meta;
+    let aura_eff: f64 = out
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .filter(|s| s.stat_id == "aura_effect_+%")
+        .map(|s| s.value)
+        .sum();
+    let mut max_banner_aura_mult: Option<f64> = None;
 
     for (eff, lvl) in out.active_buffs.clone() {
         if !seen.insert(eff.clone()) {
+            continue;
+        }
+        let is_banner = matches!(
+            eff.as_str(),
+            "DefianceBannerPlayer" | "WarBannerPlayer" | "DreadBannerPlayer"
+        );
+        if is_banner && !banner_planted {
             continue;
         }
         let Some(ss) = pack
@@ -794,6 +950,22 @@ fn resolve_active_buffs(
             continue;
         };
         let lv_rec = &pack.skill_levels[lv_idx];
+
+        let banner_aura_mult = if is_banner {
+            let specific_eff = match eff.as_str() {
+                "DefianceBannerPlayer" => defiance_banner_eff,
+                "WarBannerPlayer" => war_banner_eff,
+                "DreadBannerPlayer" => dread_banner_eff,
+                _ => 0.0,
+            };
+            let mult = (1.0
+                + (banner_valour * 2.0 + aura_eff + generic_banner_eff + specific_eff) / 100.0)
+                .max(0.0);
+            max_banner_aura_mult = Some(max_banner_aura_mult.map_or(mult, |m| m.max(mult)));
+            mult
+        } else {
+            1.0
+        };
 
         match eff.as_str() {
             "HeraldOfAshPlayer" => {
@@ -887,6 +1059,44 @@ fn resolve_active_buffs(
                         is_local: false,
                     });
                 }
+                "base_skill_buff_armour_evasion_+%_final_to_apply"
+                    if eff == "DefianceBannerPlayer" =>
+                {
+                    let scaled = (val * banner_aura_mult).floor();
+                    for dst in [
+                        "physical_damage_reduction_rating_+%_final",
+                        "evasion_rating_+%_final",
+                    ] {
+                        slots.push(StatSlot {
+                            stat_id: dst.into(),
+                            value: scaled,
+                            is_local: false,
+                        });
+                    }
+                }
+                "base_skill_buff_attack_damage_+%_final_to_apply" if eff == "WarBannerPlayer" => {
+                    slots.push(StatSlot {
+                        stat_id: "support_attack_damage_+%_final".into(),
+                        value: (val * banner_aura_mult).floor(),
+                        is_local: false,
+                    });
+                }
+                "base_skill_buff_banner_attack_speed_+%_to_apply" if eff == "WarBannerPlayer" => {
+                    slots.push(StatSlot {
+                        stat_id: "attack_speed_+%".into(),
+                        value: (val * banner_aura_mult).floor(),
+                        is_local: false,
+                    });
+                }
+                "base_skill_buff_additional_maximum_all_elemental_resistances_%_to_apply"
+                    if eff == "DreadBannerPlayer" =>
+                {
+                    slots.push(StatSlot {
+                        stat_id: "additional_maximum_all_elemental_resistances_%".into(),
+                        value: (val * banner_aura_mult).floor(),
+                        is_local: false,
+                    });
+                }
                 "wind_dancer_evasion_rating_+%_final_per_stage" if wd_stacks_raw > 0.0 => {
                     let stacks = wd_stacks_raw.clamp(0.0, max_wd_stages);
                     slots.push(StatSlot {
@@ -968,6 +1178,28 @@ fn resolve_active_buffs(
             });
         }
     }
+
+    if let Some(max_mult) = max_banner_aura_mult
+        && banner_resist_all > 0.0
+    {
+        out.packets.push(SourcePacket {
+            instance_id: SourceInstanceId("active_buff:banner_resist_all".into()),
+            domain: SourceDomain::Skill {
+                effect_id: "BannerResistAll".into(),
+                set_id: "primary".into(),
+            },
+            slots: vec![StatSlot {
+                stat_id: "base_resist_all_elements_%".into(),
+                value: (banner_resist_all * max_mult).floor(),
+                is_local: false,
+            }],
+            provenance: Provenance {
+                entity_id: "BannerResistAll".into(),
+                raw_text: None,
+                origin: crate::types::StatOrigin::Authored,
+            },
+        });
+    }
 }
 
 /// Scales equipped quiver packets (including base implicits and `WeaponOff` quivers) by total
@@ -985,6 +1217,7 @@ fn apply_quiver_mod_effect(out: &mut BuildSpec) {
             }
         });
     }
+    out.packets.retain(|p| !p.slots.is_empty());
     if pct <= 0.0 {
         return;
     }

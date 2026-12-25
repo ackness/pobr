@@ -150,13 +150,7 @@ pub(super) fn compute_ailments_dot(
     let raw_bleed_chance = flat_chance((bleed_base, bleed_inc, bleed_more));
     let raw_poison_chance = flat_chance(chance_terms(actors, Scope::Poison));
 
-    let has_flag = |stat: StatKey| -> bool {
-        actors
-            .player_mods
-            .entries
-            .get(&(TargetSel::Player, stat))
-            .is_some_and(|b| b.flag)
-    };
+    let has_flag = |stat: StatKey| actors.player_mods.has_flag(TargetSel::Player, stat);
     let bleed_to_poison = has_flag(StatKey::BleedBecomesPoison);
     let poison_to_bleed = has_flag(StatKey::PoisonBecomesBleed);
     let lightning_can_ignite = has_flag(StatKey::LightningCanIgnite);
@@ -179,6 +173,30 @@ pub(super) fn compute_ailments_dot(
     let fire_res_mult = resist_mult(build, DamageType::Fire);
     let phys_res_mult = resist_mult(build, DamageType::Physical);
     let chaos_res_mult = resist_mult(build, DamageType::Chaos);
+    let enemy_dt_inc = actors
+        .player_mods
+        .inc_sum(TargetSel::Enemy, StatKey::EnemyDamageTaken(Scope::All));
+    let enemy_dt_more = actors
+        .player_mods
+        .more_mult(TargetSel::Enemy, StatKey::EnemyDamageTaken(Scope::All));
+    let withered_dt_inc = build
+        .scenario
+        .vars
+        .get(&crate::rules::ScenarioVar::WitheredStacks)
+        .copied()
+        .unwrap_or(0.0)
+        .clamp(0.0, 10.0)
+        * (5.0
+            * (1.0
+                + actors
+                    .player_mods
+                    .inc_sum(TargetSel::Player, StatKey::WitheredEffect)
+                    / 100.0)
+                .max(0.0))
+        .floor();
+    let dt_taken_mult = (1.0 + enemy_dt_inc / 100.0).max(0.0) * enemy_dt_more;
+    let chaos_dt_taken_mult =
+        (1.0 + (enemy_dt_inc + withered_dt_inc) / 100.0).max(0.0) * enemy_dt_more;
     let threshold = build.scenario.enemy_ailment_threshold;
 
     let mut hit_ignite_best = 0.0_f64;
@@ -221,6 +239,7 @@ pub(super) fn compute_ailments_dot(
                 * crit_ailment_mult
                 * ignite_faster
                 * fire_res_mult
+                * dt_taken_mult
                 * hand_ignite_chance;
             hit_ignite_best = hit_ignite_best.max(dps);
         }
@@ -234,6 +253,7 @@ pub(super) fn compute_ailments_dot(
                 * bleed_faster
                 * aggravate_mult
                 * phys_res_mult
+                * dt_taken_mult
                 * eff_bleed_chance_base;
             hit_bleed_best = hit_bleed_best.max(dps);
         }
@@ -254,6 +274,7 @@ pub(super) fn compute_ailments_dot(
                 * crit_ailment_mult
                 * poison_faster
                 * chaos_res_mult
+                * chaos_dt_taken_mult
                 * hand_poison_chance;
             if h.ignore_poison_cap {
                 hit_poison_uncapped_sum += dps;

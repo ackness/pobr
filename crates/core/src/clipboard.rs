@@ -346,7 +346,7 @@ fn compile_csd_record(
         .collect();
     for br in &rec.branches {
         let norm_tpl = normalize_text(&br.template);
-        if norm_tpl.is_empty() || norm_tpl.contains('\n') {
+        if norm_tpl.is_empty() {
             continue;
         }
         if !seen.insert((locale, rec.ids.clone(), norm_tpl.clone(), br.negate)) {
@@ -411,7 +411,8 @@ fn normalize_text(input: &str) -> String {
             out.push(c);
         }
     }
-    out.split_whitespace()
+    out.replace("\\n", " ")
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()

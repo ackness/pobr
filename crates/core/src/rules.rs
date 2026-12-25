@@ -93,6 +93,9 @@ pub enum ConditionKey {
     InfusionCollected(DamageType),
     CannotConsumeCharges,
     EffectiveMode,
+    BannerPlanted,
+    ArcaneSurge,
+    UsedWarcryRecently,
 }
 
 /// Named numeric scenario variables referenced by scaling expressions.
@@ -115,6 +118,9 @@ pub enum ScenarioVar {
     PlayerMaxLife,
     PlayerMaxMana,
     CommandSkillsUsedRecently,
+    BannerValour,
+    WitheredStacks,
+    CriticalWeaknessStacks,
 }
 
 /// Aggregation semantics for numeric modifiers.
@@ -406,6 +412,9 @@ pub enum StatKey {
     LocalSocketedSupportLevel,
     LocalExplicitElemEffect,
     LocalAlchemistGenius,
+    ChaosResistDoubled,
+    ArrowSpeedAppliesToBowDamage,
+    GainAllAsColdInstead,
 }
 
 /// Restricted value expression (no loops, no recursion, no arbitrary string eval).

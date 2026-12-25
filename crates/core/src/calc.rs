@@ -206,6 +206,12 @@ pub struct BuildSpec {
     pub spell_base: Option<SpellSpec>,
     #[serde(default)]
     pub minion: Option<MinionSpec>,
+    /// Passive node variant overrides `(node_id, effect_id)` from `<Tree><Spec><Overrides><VariantOverride>`.
+    #[serde(default)]
+    pub passive_variant_overrides: Vec<(u32, u32)>,
+    /// Resolved official `ActiveSkillTypes` of the active skill from `GamePack` (e.g. `"Projectile"`, `"Melee"`, `"Cold"`).
+    #[serde(skip)]
+    pub active_skill_types: Vec<String>,
     #[serde(default)]
     pub scenario: ScenarioInput,
 }
@@ -253,6 +259,8 @@ impl Default for BuildSpec {
             skill_attack_speed_multiplier: None,
             spell_base: None,
             minion: None,
+            passive_variant_overrides: Vec::new(),
+            active_skill_types: Vec::new(),
             scenario: ScenarioInput::default(),
         }
     }
@@ -311,6 +319,10 @@ impl ModStore {
 
     fn base_sum(&self, target: TargetSel, stat: StatKey) -> f64 {
         self.entries.get(&(target, stat)).map_or(0.0, |b| b.base)
+    }
+
+    pub(crate) fn has_flag(&self, target: TargetSel, stat: StatKey) -> bool {
+        self.entries.get(&(target, stat)).is_some_and(|b| b.flag)
     }
 
     fn inc_sum(&self, target: TargetSel, stat: StatKey) -> f64 {
@@ -795,17 +807,16 @@ fn resolve_5elem_hit(
     let has_shield = build.equipped_bases.iter().any(|(s, id)| {
         matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
     });
-    let is_projectile_skill = has_ranged
-        || build.skill_level.as_ref().is_some_and(|(eff, _)| {
-            let low = eff.to_ascii_lowercase();
-            low.contains("spark")
-                || low.contains("fireball")
-                || low.contains("arrow")
-                || low.contains("shot")
-                || low.contains("volley")
-                || low.contains("spear")
-                || low.contains("projectile")
-        });
+    let is_projectile_skill = if !build.active_skill_types.is_empty() {
+        build.active_skill_types.iter().any(|t| t == "Projectile")
+    } else {
+        has_ranged
+    };
+    let is_melee = if !build.active_skill_types.is_empty() {
+        build.active_skill_types.iter().any(|t| t == "Melee")
+    } else {
+        !is_spell && !has_ranged
+    };
     let spell_per_100_mana = if is_spell {
         let rate = actors
             .player_mods
@@ -827,123 +838,47 @@ fn resolve_5elem_hit(
         1.0 + rage / 100.0
     };
 
-    let base_inc = actors
-        .player_mods
-        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::All))
-        + spell_per_100_mana
-        + if is_spell {
-            actors
+    let proj_speed_dmg_inc = if (is_projectile_skill
+        && actors
+            .player_mods
+            .has_flag(TargetSel::Player, StatKey::ProjSpeedAppliesToDamage))
+        || (!is_spell
+            && has_bow
+            && actors
                 .player_mods
-                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Spell))
-                + if is_projectile_skill {
-                    actors
-                        .player_mods
-                        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Projectile))
-                } else {
-                    0.0
-                }
-        } else {
-            actors
+                .has_flag(TargetSel::Player, StatKey::ArrowSpeedAppliesToBowDamage))
+    {
+        actors
+            .player_mods
+            .inc_sum(TargetSel::Player, StatKey::ProjectileSpeed)
+    } else {
+        0.0
+    };
+
+    let mut base_inc = spell_per_100_mana + proj_speed_dmg_inc;
+    let mut base_more = rage_more;
+    for (active, scope) in [
+        (true, Scope::All),
+        (is_spell, Scope::Spell),
+        (!is_spell, Scope::Attack),
+        (is_projectile_skill, Scope::Projectile),
+        (!is_spell && has_bow, Scope::Bow),
+        (is_melee, Scope::Melee),
+        (is_melee && has_sword, Scope::Sword),
+        (is_melee && has_dagger, Scope::Dagger),
+        (is_melee && has_two_hand_melee, Scope::TwoHandMelee),
+        (!is_spell && has_one_hand, Scope::OneHand),
+        (!is_spell && has_shield, Scope::WhileShield),
+    ] {
+        if active {
+            base_inc += actors
                 .player_mods
-                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Attack))
-                + if has_bow {
-                    actors
-                        .player_mods
-                        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Bow))
-                } else {
-                    0.0
-                }
-                + if is_projectile_skill {
-                    actors
-                        .player_mods
-                        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Projectile))
-                } else {
-                    0.0
-                }
-                + if !has_ranged {
-                    actors
-                        .player_mods
-                        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Melee))
-                        + if has_sword {
-                            actors
-                                .player_mods
-                                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Sword))
-                        } else {
-                            0.0
-                        }
-                        + if has_dagger {
-                            actors
-                                .player_mods
-                                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Dagger))
-                        } else {
-                            0.0
-                        }
-                        + if has_two_hand_melee {
-                            actors
-                                .player_mods
-                                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::TwoHandMelee))
-                        } else {
-                            0.0
-                        }
-                } else {
-                    0.0
-                }
-                + if has_one_hand {
-                    actors
-                        .player_mods
-                        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::OneHand))
-                } else {
-                    0.0
-                }
-                + if has_shield {
-                    actors
-                        .player_mods
-                        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::WhileShield))
-                } else {
-                    0.0
-                }
-        };
-    let base_more = actors
-        .player_mods
-        .more_mult(TargetSel::Player, StatKey::Damage(Scope::All))
-        * rage_more
-        * if is_spell {
-            actors
+                .inc_sum(TargetSel::Player, StatKey::Damage(scope));
+            base_more *= actors
                 .player_mods
-                .more_mult(TargetSel::Player, StatKey::Damage(Scope::Spell))
-                * if is_projectile_skill {
-                    actors
-                        .player_mods
-                        .more_mult(TargetSel::Player, StatKey::Damage(Scope::Projectile))
-                } else {
-                    1.0
-                }
-        } else {
-            actors
-                .player_mods
-                .more_mult(TargetSel::Player, StatKey::Damage(Scope::Attack))
-                * if has_bow {
-                    actors
-                        .player_mods
-                        .more_mult(TargetSel::Player, StatKey::Damage(Scope::Bow))
-                } else {
-                    1.0
-                }
-                * if is_projectile_skill {
-                    actors
-                        .player_mods
-                        .more_mult(TargetSel::Player, StatKey::Damage(Scope::Projectile))
-                } else {
-                    1.0
-                }
-                * if !has_ranged {
-                    actors
-                        .player_mods
-                        .more_mult(TargetSel::Player, StatKey::Damage(Scope::Melee))
-                } else {
-                    1.0
-                }
-        };
+                .more_mult(TargetSel::Player, StatKey::Damage(scope));
+        }
+    }
     let generic_elem_inc = actors
         .player_mods
         .inc_sum(TargetSel::Player, StatKey::ElemDamage);
@@ -966,10 +901,10 @@ fn resolve_5elem_hit(
     };
 
     let mut conv = actors.conversion.clone();
-    let is_channelled_spell = build.skill_level.as_ref().is_some_and(|(eff, _)| {
-        let low = eff.to_ascii_lowercase();
-        low.contains("channel") || low.contains("flameblast") || low.contains("incinerate")
-    });
+    conv.gain_as_cold_instead = actors
+        .player_mods
+        .has_flag(TargetSel::Player, StatKey::GainAllAsColdInstead);
+    let is_channelled_spell = build.active_skill_types.iter().any(|t| t == "Channel");
     if is_spell && !is_channelled_spell {
         let archmage_rate = actors.player_mods.eval(
             TargetSel::Player,
@@ -986,6 +921,12 @@ fn resolve_5elem_hit(
         .player_mods
         .eval(TargetSel::Player, StatKey::AllElemPenetration, 0.0);
     let enemy_armour = build.scenario.enemy_armour.max(0.0);
+    let enemy_dt_inc = actors
+        .player_mods
+        .inc_sum(TargetSel::Enemy, StatKey::EnemyDamageTaken(Scope::All));
+    let enemy_dt_more = actors
+        .player_mods
+        .more_mult(TargetSel::Enemy, StatKey::EnemyDamageTaken(Scope::All));
     let mut damaging_hit = [0.0_f64; 5];
     let mut total_hit = 0.0_f64;
 
@@ -1042,7 +983,8 @@ fn resolve_5elem_hit(
             let res_eff = hit::apply_penetration(build.scenario.enemy_resists[i], pen);
             scaled * (1.0 - res_eff / 100.0)
         };
-        total_hit += mitigated.max(0.0);
+        let dt_taken_mult = (1.0 + enemy_dt_inc / 100.0).max(0.0) * enemy_dt_more;
+        total_hit += (mitigated * dt_taken_mult).max(0.0);
     }
 
     let crit_scope = if is_spell {
@@ -1060,6 +1002,13 @@ fn resolve_5elem_hit(
         actors
             .player_mods
             .eval(TargetSel::Player, StatKey::BaseCritChance(Scope::All), 0.0);
+    let crit_weakness_pct = build
+        .scenario
+        .vars
+        .get(&ScenarioVar::CriticalWeaknessStacks)
+        .copied()
+        .unwrap_or(0.0)
+        .clamp(0.0, 10.0);
     let bow_crit_mult = if !is_spell && has_bow {
         actors
             .player_mods
@@ -1076,8 +1025,10 @@ fn resolve_5elem_hit(
             .eval(TargetSel::Player, StatKey::CritMult(crit_scope), 0.0)
         + bow_crit_mult;
     let crit_mult = (1.0 + crit_bonus_pct / 100.0).max(1.0);
-    let crit_chance =
-        ((base_crit_pct + base_crit_bonus) * (1.0 + crit_inc / 100.0) / 100.0).clamp(0.0, 1.0);
+    let crit_chance = (((base_crit_pct + base_crit_bonus) * (1.0 + crit_inc / 100.0)
+        + crit_weakness_pct)
+        / 100.0)
+        .clamp(0.0, 1.0);
     let crit_factor = if build.scenario.apply_crit_average && crit_chance > 0.0 {
         1.0 + crit_chance * (crit_mult - 1.0)
     } else {
@@ -1180,10 +1131,24 @@ fn stage4_rates(build: &BuildSpec, actors: &ActorInputs, hits: &HandHits) -> Rat
     } else {
         StatKey::AttackSpeed
     };
-    let global_aps_inc = actors.player_mods.inc_sum(TargetSel::Player, speed_key)
+    let mut global_aps_inc = actors.player_mods.inc_sum(TargetSel::Player, speed_key)
         + actors
             .player_mods
             .inc_sum(TargetSel::Player, StatKey::SkillSpeed(Scope::All));
+    if build.spell_base.is_some()
+        && build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::ArcaneSurge)
+    {
+        let as_eff = (1.0
+            + actors
+                .player_mods
+                .inc_sum(TargetSel::Player, StatKey::ArcaneSurgeEffect)
+                / 100.0)
+            .max(0.0);
+        global_aps_inc += 15.0 * as_eff;
+    }
     let global_aps_more = actors.player_mods.more_mult(TargetSel::Player, speed_key)
         * actors
             .player_mods
