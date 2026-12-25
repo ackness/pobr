@@ -71,10 +71,6 @@ node.26282	Grants Skill: <underline>{Exsanguinate}
 node.26563	[BoneSkill|Bone Spells] remove 1 [Defiler] if able to gain 30% increased Critical Hit Chance
 node.26638	Grants Skill: <underline>{Temporal Rift}
 node.26959	Tempests destroyed by [Projectile|Projectiles] [Trigger] Icy Slam under enemies within their radius
-node.27417	[Trap|Traps] [Trigger|Triggered] by breaking [Stealth] grant bonuses to the skills they [Trigger] based on order [Trigger|Triggered]:
-node.27417	•First [Trap]: 11% chance for Damage with [Hit|Hits] to be [Lucky]
-node.27417	•Second [Trap]: 33% chance for Damage with [Hit|Hits] to be [Lucky]
-node.27417	•Third [Trap]: 66% chance for Damage with [Hit|Hits] to be [Lucky]
 node.27434	Gain [ElementalArchon|Elemental Archon] after spending 100% of your Maximum Mana
 node.27512	Gain [Onslaught|Onslaught] when you use a [Flask]
 node.27512	Remove [Poison] on you when you use a Life [Flask]
@@ -225,6 +221,7 @@ node.62743	Grants Skill: <underline>{Wild Protector}
 node.63282	[Darkness] [Remnant|Remnants] you create also grant 5 [Shadowcloak]
 node.63451	Gain an [Charges|Endurance Charge] when you [HeavyStun|Heavy Stun] a [Rarity|Rare or Unique] Enemy
 node.64031	Grants Skill: <underline>{Unbound Avatar}
+node.64037	6% increased Cast Speed per [Spell|Spell] Echoed [Recently], up to 30%
 node.64591	Grants Skill: <underline>{Ruzhan's Gambit}
 node.65518	Grants Skill: <underline>{Dominate}
 node.665	Enemies you kill on [BloodGround|Blood Ground] have a 10% chance to explode, dealing a tenth of their maximum Life as [Physical] Damage
@@ -238,4 +235,8 @@ node.8273	25% chance on [Consume|Consuming] a [Shock] on an Enemy to reapply it
 node.8415	Grants Skill: <underline>{Life Remnants}
 node.8916	Enemies you [HeavyStun|Heavy Stun] while [Shapeshift|Shapeshifted] are [Intimidate|Intimidated] for 6 seconds
 node.9029	Targets you [Electrocute] are [Shock|Shocked]
+node.9609	[Trap|Traps] [Trigger|Triggered] by breaking [Stealth] grant bonuses to the skills they [Trigger] based on order [Trigger|Triggered]:
+node.9609	•First [Trap]: 11% chance for Damage with [Hit|Hits] to be [Lucky]
+node.9609	•Second [Trap]: 33% chance for Damage with [Hit|Hits] to be [Lucky]
+node.9609	•Third [Trap]: 66% chance for Damage with [Hit|Hits] to be [Lucky]
 node.9988	Can only use a [ItemRarity|Normal] Body Armour
