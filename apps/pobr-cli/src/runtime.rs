@@ -212,9 +212,12 @@ impl RuntimeData {
     }
 }
 
-/// Maximum size (bytes) allowed for a bare inline command-line payload argument
-/// (prevents agents from burning tokens or blowing argv limits with raw PoB codes/XML).
+/// Maximum size (bytes) allowed for `--inline` item/mod arguments.
 pub const MAX_INLINE_ARG_BYTES: usize = 4096;
+
+/// Maximum size (bytes) allowed for a bare inline build source argument (allows
+/// real PoB2 share codes up to 64 KiB while refusing oversized raw JSON/XML dumps).
+pub const MAX_INLINE_SOURCE_BYTES: usize = 64 * 1024;
 
 /// Reads raw text from `"-"` (stdin), `"@<path>"`, an existing file path, or a
 /// bounded inline argument (`<= MAX_INLINE_ARG_BYTES`).
@@ -252,12 +255,12 @@ pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliF
             path.display()
         )));
     }
-    if source.len() > MAX_INLINE_ARG_BYTES {
+    if source.len() > MAX_INLINE_SOURCE_BYTES {
         return Err(CliFailure::input_too_large(
             format!(
                 "inline input is {} bytes (limit: {} bytes); refusing to echo raw payload",
                 source.len(),
-                MAX_INLINE_ARG_BYTES
+                MAX_INLINE_SOURCE_BYTES
             ),
             "Save the code/XML/item text to a local file and pass `<path>` or `@<path>`, or pipe via `-` (stdin).",
         ));
