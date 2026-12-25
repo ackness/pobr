@@ -44,6 +44,9 @@ pub enum MetricId {
     ChaosMaxHit,
     CritChance,
     CritMult,
+    LifeRegen,
+    EvadeChance,
+    BlockChance,
     ChaosEsAbsorbed,
     ChaosLifeTaken,
     AllyInPresenceBonusDamage,
@@ -388,6 +391,9 @@ fn project_metric(out: &StageOutputs, metric: MetricId) -> f64 {
             .iter()
             .find(|h| h.slot == crate::types::SlotKind::WeaponMain)
             .map_or(2.0, |h| h.crit_mult),
+        MetricId::LifeRegen => out.survival.life_regen,
+        MetricId::EvadeChance => out.survival.evade_chance,
+        MetricId::BlockChance => out.survival.block_chance,
         MetricId::ChaosEsAbsorbed => out.survival.chaos_es_absorbed,
         MetricId::ChaosLifeTaken => out.survival.chaos_life_taken,
         MetricId::AllyInPresenceBonusDamage => out.actors.ally_in_presence_bonus_damage,

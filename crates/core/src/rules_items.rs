@@ -69,6 +69,7 @@ pub fn build_default_registry() -> Result<BindingRegistry, String> {
     register_stage1_skill_stress_bindings(&mut reg)?;
     register_audited_no_combat_stats(&mut reg)?;
     crate::rules_passives::register_passive_and_defence_rules(&mut reg)?;
+    crate::rules_supports::register_conversion_and_support_families(&mut reg)?;
     Ok(reg)
 }
 

@@ -14,6 +14,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
     !build.allocated_passives.is_empty()
         || !build.equipped_bases.is_empty()
         || build.skill_level.is_some()
+        || !build.linked_supports.is_empty()
         || build.scenario.enemy_level.is_some()
 }
 
@@ -32,6 +33,9 @@ pub(crate) fn resolve_build_with_pack(
     }
     if let Some((effect_id, level)) = &build.skill_level {
         resolve_skill_level(&mut out, pack, effect_id, *level, &mut unsupported);
+    }
+    if !build.linked_supports.is_empty() {
+        resolve_linked_supports(&mut out, pack, &mut unsupported);
     }
     if let Some(enemy_level) = build.scenario.enemy_level {
         resolve_monster_level(&mut out, pack, enemy_level, &mut unsupported);
@@ -104,7 +108,14 @@ fn resolve_equipped_bases(
 
         let id = base.id.as_str();
         let slot_compatible = match slot {
-            SlotKind::WeaponMain | SlotKind::WeaponOff => base.weapon.is_some(),
+            SlotKind::WeaponMain => base.weapon.is_some(),
+            SlotKind::WeaponOff => {
+                base.weapon.is_some()
+                    || id.contains("/Shields/")
+                    || id.contains("/Quivers/")
+                    || id.contains("/Foci/")
+                    || id.contains("/Sceptres/")
+            }
             SlotKind::Shield => base.armour.is_some() && id.contains("/Shields/"),
             SlotKind::Armour => base.armour.is_some() && !id.contains("/Shields/"),
             SlotKind::Jewellery => {
@@ -311,6 +322,57 @@ fn resolve_skill_level(
     // AttackSpeedMultiplier in PoE2 GrantedEffectsPerLevel is a percentage delta (e.g. -25 => 0.75x, +40 => 1.40x, 0 => 1.0x).
     let aps_mult = (1.0 + f64::from(rec.attack_speed_multiplier) / 100.0).max(0.0);
     out.skill_attack_speed_multiplier = Some(aps_mult);
+}
+
+fn resolve_linked_supports(
+    out: &mut BuildSpec,
+    pack: &GamePack,
+    unsupported: &mut Vec<UnsupportedEntry>,
+) {
+    let mut seen = BTreeSet::new();
+    for (idx, sup_id) in out.linked_supports.clone().into_iter().enumerate() {
+        if !seen.insert(sup_id.clone()) {
+            continue;
+        }
+        let Some(set) = pack
+            .skill_sets
+            .iter()
+            .find(|s| s.effect_id == sup_id && s.is_primary)
+        else {
+            unsupported.push(UnsupportedEntry {
+                instance_id: SourceInstanceId(format!("linked_support:{idx}:{sup_id}")),
+                stat_id: sup_id,
+                value: 0.0,
+                reason: "unknown_linked_support".into(),
+            });
+            continue;
+        };
+        if set.constant_stats.is_empty() {
+            continue;
+        }
+        let slots = set
+            .constant_stats
+            .iter()
+            .map(|(sid, val)| StatSlot {
+                stat_id: sid.clone(),
+                value: *val,
+                is_local: false,
+            })
+            .collect();
+        out.packets.push(SourcePacket {
+            instance_id: SourceInstanceId(format!("linked_support:{idx}:{sup_id}")),
+            domain: SourceDomain::Skill {
+                effect_id: set.effect_id.clone(),
+                set_id: set.set_id.clone(),
+            },
+            slots,
+            provenance: Provenance {
+                entity_id: sup_id,
+                raw_text: None,
+                origin: crate::types::StatOrigin::Authored,
+            },
+        });
+    }
 }
 
 fn resolve_monster_level(

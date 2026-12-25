@@ -77,7 +77,7 @@ pub fn import_build_code(
     let decoded = parse_minimal_pob_xml(&xml)?;
     let items_by_id = parse_items_by_id(&xml)?;
     let equipped_slots = parse_equipped_slots(&xml);
-    let (main_skill, main_skill_id, main_skill_level) = parse_main_skill(&xml);
+    let (main_skill, main_skill_id, main_skill_level, linked_supports) = parse_main_skill(&xml);
     let skill_level = pack.and_then(|p| {
         if !main_skill_id.is_empty()
             && p.skill_levels
@@ -88,6 +88,18 @@ pub fn import_build_code(
         }
         None
     });
+    let resolved_supports = if let Some(p) = pack {
+        linked_supports
+            .into_iter()
+            .filter(|id| {
+                p.skill_sets
+                    .iter()
+                    .any(|s| s.effect_id == *id && s.is_primary)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let mut build = BuildSpec {
         level: decoded.level,
@@ -97,6 +109,7 @@ pub fn import_build_code(
         weapons: Vec::new(),
         allocated_passives: decoded.passive_nodes.clone(),
         skill_level,
+        linked_supports: resolved_supports,
         ..BuildSpec::default()
     };
     build.scenario.base_resistance_penalty = -60.0;
@@ -389,13 +402,13 @@ fn extract_item_base_name(raw_text: &str) -> Option<&str> {
     }
 }
 
-fn parse_main_skill(xml: &str) -> (String, String, u16) {
+fn parse_main_skill(xml: &str) -> (String, String, u16, Vec<String>) {
     let main_group_idx = find_tag(xml, "Build")
         .and_then(|t| extract_attr(t, "mainSocketGroup"))
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(1);
     let Some(skills_start) = xml.find("<Skills") else {
-        return (String::new(), String::new(), 1);
+        return (String::new(), String::new(), 1, Vec::new());
     };
     let after = &xml[skills_start..];
     let end = after.find("</Skills>").unwrap_or(after.len());
@@ -405,7 +418,7 @@ fn parse_main_skill(xml: &str) -> (String, String, u16) {
         .unwrap_or("1");
     let body = extract_skill_set_body(skills_block, active_set).unwrap_or(skills_block);
 
-    let mut skills: Vec<(bool, String, String, u16)> = Vec::new();
+    let mut skills: Vec<(bool, String, String, u16, Vec<String>)> = Vec::new();
     let mut rest = body;
     while let Some(s) = rest.find("<Skill ") {
         let skill_after = &rest[s..];
@@ -419,35 +432,51 @@ fn parse_main_skill(xml: &str) -> (String, String, u16) {
             .find("</Skill>")
             .unwrap_or(skill_body_start.len());
         let skill_body = &skill_body_start[..skill_end];
-        let gem_tag = find_tag(skill_body, "Gem");
-        let gem_name = gem_tag
-            .and_then(|g| extract_attr(g, "nameSpec"))
-            .unwrap_or("")
-            .to_owned();
-        let gem_skill_id = gem_tag
-            .and_then(|g| extract_attr(g, "skillId"))
-            .unwrap_or("")
-            .to_owned();
-        let gem_level = gem_tag
-            .and_then(|g| extract_attr(g, "level"))
-            .and_then(|v| v.parse::<u16>().ok())
-            .filter(|&l| l >= 1)
-            .unwrap_or(1);
-        skills.push((enabled, gem_name, gem_skill_id, gem_level));
+
+        let mut gem_name = String::new();
+        let mut gem_skill_id = String::new();
+        let mut gem_level = 1u16;
+        let mut supports = Vec::new();
+        let mut grest = skill_body;
+        let mut gem_idx = 0usize;
+        while let Some(gs) = grest.find("<Gem ") {
+            let gafter = &grest[gs..];
+            let Some(ggt) = gafter.find('>') else {
+                break;
+            };
+            let gtag = &gafter[..=ggt];
+            let gem_enabled = extract_attr(gtag, "enabled").unwrap_or("true") != "false";
+            if gem_enabled {
+                let sid = extract_attr(gtag, "skillId").unwrap_or("").to_owned();
+                if gem_idx == 0 {
+                    gem_name = extract_attr(gtag, "nameSpec").unwrap_or("").to_owned();
+                    gem_skill_id = sid;
+                    gem_level = extract_attr(gtag, "level")
+                        .and_then(|v| v.parse::<u16>().ok())
+                        .filter(|&l| l >= 1)
+                        .unwrap_or(1);
+                } else if !sid.is_empty() {
+                    supports.push(sid);
+                }
+                gem_idx += 1;
+            }
+            grest = &gafter[ggt + 1..];
+        }
+        skills.push((enabled, gem_name, gem_skill_id, gem_level, supports));
         rest = &skill_body_start[skill_end..];
     }
 
-    if let Some((true, name, sid, level)) =
+    if let Some((true, name, sid, level, sups)) =
         main_group_idx.checked_sub(1).and_then(|i| skills.get(i))
         && (!name.is_empty() || !sid.is_empty())
     {
-        return (name.clone(), sid.clone(), *level);
+        return (name.clone(), sid.clone(), *level, sups.clone());
     }
     skills
         .into_iter()
-        .find(|(enabled, name, sid, _)| *enabled && (!name.is_empty() || !sid.is_empty()))
-        .map(|(_, name, sid, level)| (name, sid, level))
-        .unwrap_or_else(|| (String::new(), String::new(), 1))
+        .find(|(enabled, name, sid, _, _)| *enabled && (!name.is_empty() || !sid.is_empty()))
+        .map(|(_, name, sid, level, sups)| (name, sid, level, sups))
+        .unwrap_or_else(|| (String::new(), String::new(), 1, Vec::new()))
 }
 
 fn extract_skill_set_body<'a>(skills_block: &'a str, active_set: &str) -> Option<&'a str> {

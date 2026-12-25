@@ -12,6 +12,7 @@ mod resolve;
 pub mod rules;
 pub mod rules_items;
 mod rules_passives;
+mod rules_supports;
 pub mod session;
 pub mod types;
 

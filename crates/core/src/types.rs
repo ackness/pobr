@@ -19,6 +19,16 @@ impl DamageType {
         Self::Lightning,
         Self::Chaos,
     ];
+
+    pub const fn idx(self) -> usize {
+        match self {
+            Self::Physical => 0,
+            Self::Fire => 1,
+            Self::Cold => 2,
+            Self::Lightning => 3,
+            Self::Chaos => 4,
+        }
+    }
 }
 
 /// Supported locales for clipboard decoding and display keys.

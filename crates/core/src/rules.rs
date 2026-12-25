@@ -191,6 +191,7 @@ pub enum StatKey {
     SpectreDamageShift,
     // Recovery & flasks/charms
     LifeRegen,
+    LifeRegenPct,
     ManaRegen,
     EsRechargeRate,
     EsRechargeDelay,
@@ -337,6 +338,7 @@ pub enum StatKey {
     MinionArmourBreak,
     // Item-local stats settled before contributing to actor
     LocalWeaponPhysPct,
+    LocalWeaponNoPhys,
     LocalWeaponAttackSpeedPct,
     LocalWeaponCritFlat,
     LocalWeaponCritPct,

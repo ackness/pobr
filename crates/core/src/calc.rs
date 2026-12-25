@@ -103,6 +103,9 @@ pub struct ScenarioInput {
     /// When true, armour mitigates elemental hits instead of physical hits (PoE2 keystone/mod).
     #[serde(default)]
     pub armour_applies_to_elem: bool,
+    /// Enemy resistances by DamageType index `[Phys, Fire, Cold, Lightning, Chaos]` (%).
+    #[serde(default)]
+    pub enemy_resists: [f64; 5],
 }
 
 /// Support gem candidate or linked support in a build.
@@ -146,6 +149,8 @@ pub struct BuildSpec {
     #[serde(default)]
     pub skill_level: Option<(String, u16)>,
     #[serde(default)]
+    pub linked_supports: Vec<String>,
+    #[serde(default)]
     pub skill_base_multiplier: Option<f64>,
     #[serde(default)]
     pub skill_attack_speed_multiplier: Option<f64>,
@@ -183,6 +188,7 @@ impl Default for BuildSpec {
             allocated_passives: Vec::new(),
             equipped_bases: Vec::new(),
             skill_level: None,
+            linked_supports: Vec::new(),
             skill_base_multiplier: None,
             skill_attack_speed_multiplier: None,
             spell_base: None,
@@ -271,9 +277,13 @@ pub(crate) struct ResolvedBuild {
 pub(crate) struct ActorInputs {
     pub settled_weapons: Vec<SettledWeapon>,
     player_mods: ModStore,
-    pub gain_phys_as_non_phys_pct: f64,
-    pub gain_all_as_phys_pct: f64,
-    pub gain_all_as_non_phys_pct: f64,
+    pub global_added_spell: [f64; 5],
+    /// Directional conversion percentages `conversions[from_idx][to_idx]` (%).
+    pub conversions: [[f64; 5]; 5],
+    /// Source-specific gain-as-extra percentages `gains[from_idx][to_idx]` (%).
+    pub gains: [[f64; 5]; 5],
+    /// All-damage gain-as-extra percentages `gain_all_as[to_idx]` (%).
+    pub gain_all_as: [f64; 5],
     pub ally_in_presence_bonus_damage: f64,
     pub ally_out_of_presence_bonus_damage: f64,
     pub unexecuted: Vec<crate::rules::UnsupportedEntry>,
@@ -282,9 +292,10 @@ pub(crate) struct ActorInputs {
 #[derive(Debug, Clone)]
 pub(crate) struct SettledWeapon {
     pub slot: SlotKind,
-    pub avg_phys_hit: f64,
-    pub avg_elem_added_hit: f64,
-    pub avg_phys_added_hit: f64,
+    /// Locally settled weapon physical damage alone (for Rally cross-actor snapshot).
+    pub settled_weapon_phys: f64,
+    /// Combined local + global attack base damage split by 5 DamageTypes.
+    pub base_by_elem: [f64; 5],
     pub local_aps: f64,
     pub base_crit_pct: f64,
     pub ignore_poison_cap: bool,
@@ -343,6 +354,9 @@ pub(crate) struct Survival {
     pub cold_max_hit: f64,
     pub lightning_max_hit: f64,
     pub chaos_max_hit: f64,
+    pub life_regen: f64,
+    pub evade_chance: f64,
+    pub block_chance: f64,
     pub chaos_es_absorbed: f64,
     pub chaos_life_taken: f64,
 }
@@ -489,16 +503,17 @@ fn is_valid_positive_integer(val: f64) -> bool {
 fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInputs {
     let mut mods = ModStore::default();
     let mut local_weapon_phys_pct: BTreeMap<SlotKind, f64> = BTreeMap::new();
+    let mut local_weapon_no_phys: BTreeSet<SlotKind> = BTreeSet::new();
     let mut local_weapon_aps_pct: BTreeMap<SlotKind, f64> = BTreeMap::new();
-    let mut local_weapon_added_phys: BTreeMap<SlotKind, f64> = BTreeMap::new();
-    let mut local_weapon_added_elem: BTreeMap<SlotKind, f64> = BTreeMap::new();
-    let mut global_added_phys = 0.0_f64;
-    let mut global_added_elem = 0.0_f64;
-    let mut gain_phys_as_non_phys_pct = 0.0_f64;
-    let mut gain_all_as_phys_pct = 0.0_f64;
-    let mut gain_all_as_non_phys_pct = 0.0_f64;
+    let mut local_weapon_added: BTreeMap<SlotKind, [f64; 5]> = BTreeMap::new();
+    let mut global_added_attack = [0.0_f64; 5];
+    let mut global_added_spell = [0.0_f64; 5];
+    let mut conversions = [[0.0_f64; 5]; 5];
+    let mut gains = [[0.0_f64; 5]; 5];
+    let mut gain_all_as = [0.0_f64; 5];
     let mut rally_ratios = Vec::new();
-    let mut unexecuted = Vec::new();
+    let unexecuted = Vec::new();
+    let is_spell = build.spell_base.is_some();
 
     let lookup_var = |var: ScenarioVar| -> f64 {
         match var {
@@ -522,7 +537,6 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 if !condition_holds(*condition, &build.scenario) {
                     continue;
                 }
-                // Guard Frostfire / scenario-consumed grouped effects against non-positive or fractional counts.
                 if let crate::rules::ValueExpr::BasePlusPerScenario { var, .. } = expr {
                     let count = lookup_var(*var);
                     if !build
@@ -538,10 +552,13 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 if *target == TargetSel::SelfItem && slot.is_weapon() {
                     match stat {
                         StatKey::LocalWeaponPhysPct => {
-                            *local_weapon_phys_pct.entry(*slot).or_default() += val
+                            *local_weapon_phys_pct.entry(*slot).or_default() += val;
+                        }
+                        StatKey::LocalWeaponNoPhys => {
+                            local_weapon_no_phys.insert(*slot);
                         }
                         StatKey::LocalWeaponAttackSpeedPct => {
-                            *local_weapon_aps_pct.entry(*slot).or_default() += val
+                            *local_weapon_aps_pct.entry(*slot).or_default() += val;
                         }
                         _ => mods.add(*target, *stat, *mode, val),
                     }
@@ -566,28 +583,19 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 if !condition_holds(*condition, &build.scenario) {
                     continue;
                 }
-                if !matches!(scope, Scope::Attack | Scope::All) {
-                    continue;
-                }
                 let min_v = bound.slot_values.get(*min_slot).map_or(0.0, |s| s.value);
                 let max_v = bound.slot_values.get(*max_slot).map_or(0.0, |s| s.value);
                 let mult = per_scenario.map_or(1.0, |v| lookup_var(v).floor().max(0.0));
                 let avg = ((min_v + max_v) * 0.5) * mult;
-                let is_elem = matches!(
-                    element,
-                    DamageType::Fire | DamageType::Cold | DamageType::Lightning
-                );
+                let idx = element.idx();
                 if *target == TargetSel::SelfItem && slot.is_weapon() {
-                    if is_elem {
-                        *local_weapon_added_elem.entry(*slot).or_default() += avg;
-                    } else {
-                        *local_weapon_added_phys.entry(*slot).or_default() += avg;
-                    }
+                    local_weapon_added.entry(*slot).or_default()[idx] += avg;
                 } else if *target == TargetSel::Player {
-                    if is_elem {
-                        global_added_elem += avg;
-                    } else {
-                        global_added_phys += avg;
+                    if matches!(scope, Scope::Attack | Scope::All) {
+                        global_added_attack[idx] += avg;
+                    }
+                    if matches!(scope, Scope::Spell | Scope::All) {
+                        global_added_spell[idx] += avg;
                     }
                 }
             }
@@ -608,51 +616,28 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 from,
                 to,
                 pct_slot,
-                is_gain: true,
+                is_gain,
                 condition,
                 per_scenario,
                 ..
             } => {
-                if condition_holds(*condition, &build.scenario)
-                    && matches!(scope, Scope::Attack | Scope::All)
-                {
-                    let pct = bound.slot_values.get(*pct_slot).map_or(0.0, |s| s.value);
-                    let mult = per_scenario.map_or(1.0, |v| lookup_var(v).floor().max(0.0));
-                    match (from, to) {
-                        (Some(DamageType::Physical), DamageType::Physical)
-                        | (None, DamageType::Physical) => {
-                            gain_all_as_phys_pct += pct * mult;
-                        }
-                        (Some(DamageType::Physical), _) => {
-                            gain_phys_as_non_phys_pct += pct * mult;
-                        }
-                        (None, _) => {
-                            gain_all_as_non_phys_pct += pct * mult;
-                        }
-                        (Some(_), _) => {
-                            unexecuted.push(crate::rules::UnsupportedEntry {
-                                instance_id: bound.instance_id.clone(),
-                                stat_id: bound
-                                    .slot_values
-                                    .first()
-                                    .map_or_else(String::new, |s| s.stat_id.clone()),
-                                value: bound.slot_values.first().map_or(0.0, |s| s.value),
-                                reason: "unexecuted_element_source_gain".into(),
-                            });
-                        }
-                    }
+                let scope_ok = *scope == Scope::All
+                    || (*scope == Scope::Spell && is_spell)
+                    || (*scope == Scope::Attack && !is_spell);
+                if !condition_holds(*condition, &build.scenario) || !scope_ok {
+                    continue;
                 }
-            }
-            EffectOp::ConvertOrGain { is_gain: false, .. } => {
-                unexecuted.push(crate::rules::UnsupportedEntry {
-                    instance_id: bound.instance_id.clone(),
-                    stat_id: bound
-                        .slot_values
-                        .first()
-                        .map_or_else(String::new, |s| s.stat_id.clone()),
-                    value: bound.slot_values.first().map_or(0.0, |s| s.value),
-                    reason: "unexecuted_conversion_op".into(),
-                });
+                let pct = bound.slot_values.get(*pct_slot).map_or(0.0, |s| s.value);
+                let mult = per_scenario.map_or(1.0, |v| lookup_var(v).floor().max(0.0));
+                let eff_pct = (pct * mult).max(0.0);
+                if *is_gain {
+                    match from {
+                        Some(src) => gains[src.idx()][to.idx()] += eff_pct,
+                        None => gain_all_as[to.idx()] += eff_pct,
+                    }
+                } else if let Some(src) = from {
+                    conversions[src.idx()][to.idx()] += eff_pct;
+                }
             }
             EffectOp::CrossActorSnapshot { .. }
             | EffectOp::Plugin { .. }
@@ -667,14 +652,21 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
         .map(|w| {
             let phys_inc = local_weapon_phys_pct.get(&w.slot).copied().unwrap_or(0.0);
             let aps_inc = local_weapon_aps_pct.get(&w.slot).copied().unwrap_or(0.0);
-            let local_phys = local_weapon_added_phys.get(&w.slot).copied().unwrap_or(0.0);
-            let local_elem = local_weapon_added_elem.get(&w.slot).copied().unwrap_or(0.0);
-            let avg_phys = ((w.base_phys_min + w.base_phys_max) * 0.5) * (1.0 + phys_inc / 100.0);
+            let local_add = local_weapon_added.get(&w.slot).copied().unwrap_or([0.0; 5]);
+            let base_phys = if local_weapon_no_phys.contains(&w.slot) {
+                0.0
+            } else {
+                ((w.base_phys_min + w.base_phys_max) * 0.5) * (1.0 + phys_inc / 100.0)
+            };
+            let mut by_elem = [0.0_f64; 5];
+            by_elem[0] = base_phys + local_add[0] + global_added_attack[0];
+            for i in 1..5 {
+                by_elem[i] = local_add[i] + global_added_attack[i];
+            }
             SettledWeapon {
                 slot: w.slot,
-                avg_phys_hit: avg_phys,
-                avg_phys_added_hit: local_phys + global_added_phys,
-                avg_elem_added_hit: local_elem + global_added_elem,
+                settled_weapon_phys: base_phys,
+                base_by_elem: by_elem,
                 local_aps: w.base_aps * (1.0 + aps_inc / 100.0),
                 base_crit_pct: w.base_crit_pct,
                 ignore_poison_cap: w.ignore_poison_cap,
@@ -687,167 +679,253 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
     let mh_settled = settled_weapons
         .iter()
         .find(|w| w.slot == SlotKind::WeaponMain)
-        .map_or(0.0, |w| w.avg_phys_hit);
+        .map_or(0.0, |w| w.settled_weapon_phys);
     let ally_in_presence_bonus_damage: f64 = rally_ratios.iter().map(|r| mh_settled * r).sum();
 
     ActorInputs {
         settled_weapons,
         player_mods: mods,
-        gain_phys_as_non_phys_pct,
-        gain_all_as_phys_pct,
-        gain_all_as_non_phys_pct,
+        global_added_spell,
+        conversions,
+        gains,
+        gain_all_as,
         ally_in_presence_bonus_damage,
         ally_out_of_presence_bonus_damage: 0.0,
         unexecuted,
     }
 }
 
-fn stage3_hand_hits(build: &BuildSpec, resolved: &ResolvedBuild, actors: &ActorInputs) -> HandHits {
-    let inc_dmg = actors
+/// Applies PoE2 one-way damage conversion (`Phys -> Lightning -> Cold -> Fire -> Chaos`)
+/// plus source-specific and all-damage `gain as extra` on a 5-element vector.
+fn apply_conversion_and_gain(
+    base: [f64; 5],
+    conversions: &[[f64; 5]; 5],
+    gains: &[[f64; 5]; 5],
+    gain_all_as: &[f64; 5],
+) -> [f64; 5] {
+    // Topological conversion order in PoE2: Physical(0) -> Lightning(3) -> Cold(2) -> Fire(1) -> Chaos(4).
+    const ORDER: [usize; 5] = [0, 3, 2, 1, 4];
+    let mut cur = base;
+    let mut extra = [0.0_f64; 5];
+
+    for &src in &ORDER {
+        let amt = cur[src];
+        if amt <= 0.0 {
+            continue;
+        }
+        // Gain-as-extra derived from pre-conversion amount at each step (does not deduct source).
+        for dst in 0..5 {
+            let g_pct = gains[src][dst] + gain_all_as[dst];
+            if g_pct > 0.0 {
+                extra[dst] += amt * (g_pct / 100.0);
+            }
+        }
+        // Directional conversion along valid forward edges; normalize to 100% if sum exceeds 100%.
+        let conv_sum: f64 = conversions[src]
+            .iter()
+            .enumerate()
+            .filter(|&(dst, &pct)| dst != src && pct > 0.0)
+            .map(|(_, &pct)| pct)
+            .sum();
+        if conv_sum > 0.0 {
+            let scale = if conv_sum > 100.0 {
+                100.0 / conv_sum
+            } else {
+                1.0
+            };
+            let mut moved = 0.0_f64;
+            for (dst, &pct) in conversions[src].iter().enumerate() {
+                if dst != src && pct > 0.0 {
+                    let delta = amt * (pct * scale / 100.0);
+                    cur[dst] += delta;
+                    moved += delta;
+                }
+            }
+            cur[src] = (amt - moved).max(0.0);
+        }
+    }
+
+    for i in 0..5 {
+        cur[i] += extra[i];
+    }
+    cur
+}
+
+/// Unified 5-element hit evaluation shared by attacks and spells (strictly isolating attack vs spell modifiers).
+fn resolve_5elem_hit(
+    build: &BuildSpec,
+    actors: &ActorInputs,
+    base: [f64; 5],
+    is_spell: bool,
+    skill_base_mult: f64,
+    base_crit_pct: f64,
+) -> (f64, f64, f64) {
+    let base_inc = actors
         .player_mods
         .inc_sum(TargetSel::Player, StatKey::Damage(Scope::All))
-        + actors
-            .player_mods
-            .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Attack))
-        + actors
-            .player_mods
-            .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Melee))
-        + actors.player_mods.inc_sum(
-            TargetSel::Player,
-            StatKey::ElementDamage(DamageType::Physical),
-        );
-    let more_dmg = actors
+        + if is_spell {
+            actors
+                .player_mods
+                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Spell))
+        } else {
+            actors
+                .player_mods
+                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Attack))
+                + actors
+                    .player_mods
+                    .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Melee))
+        };
+    let base_more = actors
         .player_mods
         .more_mult(TargetSel::Player, StatKey::Damage(Scope::All))
-        * actors
-            .player_mods
-            .more_mult(TargetSel::Player, StatKey::Damage(Scope::Attack))
-        * actors
-            .player_mods
-            .more_mult(TargetSel::Player, StatKey::Damage(Scope::Melee))
-        * actors
-            .player_mods
-            .more_mult(TargetSel::Player, StatKey::Damage(Scope::Projectile));
-
+        * if is_spell {
+            actors
+                .player_mods
+                .more_mult(TargetSel::Player, StatKey::Damage(Scope::Spell))
+        } else {
+            actors
+                .player_mods
+                .more_mult(TargetSel::Player, StatKey::Damage(Scope::Attack))
+                * actors
+                    .player_mods
+                    .more_mult(TargetSel::Player, StatKey::Damage(Scope::Melee))
+                * actors
+                    .player_mods
+                    .more_mult(TargetSel::Player, StatKey::Damage(Scope::Projectile))
+        };
     let generic_elem_inc = actors
         .player_mods
         .inc_sum(TargetSel::Player, StatKey::ElemDamage);
     let generic_elem_more = actors
         .player_mods
         .more_mult(TargetSel::Player, StatKey::ElemDamage);
-    let elem_attack_inc = actors
-        .player_mods
-        .inc_sum(TargetSel::Player, StatKey::ElemAttackDamage);
-    let elem_attack_more = actors
-        .player_mods
-        .more_mult(TargetSel::Player, StatKey::ElemAttackDamage);
+    let elem_attack_inc = if is_spell {
+        0.0
+    } else {
+        actors
+            .player_mods
+            .inc_sum(TargetSel::Player, StatKey::ElemAttackDamage)
+    };
+    let elem_attack_more = if is_spell {
+        1.0
+    } else {
+        actors
+            .player_mods
+            .more_mult(TargetSel::Player, StatKey::ElemAttackDamage)
+    };
 
-    let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0);
-    let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
+    let post = apply_conversion_and_gain(
+        base,
+        &actors.conversions,
+        &actors.gains,
+        &actors.gain_all_as,
+    );
+    let all_elem_pen = actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::AllElemPenetration, 0.0);
     let enemy_armour = build.scenario.enemy_armour.max(0.0);
+    let mut total_hit = 0.0_f64;
 
+    for dt in DamageType::ALL {
+        let i = dt.idx();
+        let raw = post[i];
+        if raw <= 0.0 {
+            continue;
+        }
+        let is_elem = matches!(
+            dt,
+            DamageType::Fire | DamageType::Cold | DamageType::Lightning
+        );
+        let dt_inc = actors
+            .player_mods
+            .inc_sum(TargetSel::Player, StatKey::ElementDamage(dt))
+            + if is_elem {
+                generic_elem_inc + elem_attack_inc
+            } else {
+                0.0
+            };
+        let dt_more = actors
+            .player_mods
+            .more_mult(TargetSel::Player, StatKey::ElementDamage(dt))
+            * if is_elem {
+                generic_elem_more * elem_attack_more
+            } else {
+                1.0
+            };
+        let scaled =
+            raw * (1.0 + (base_inc + dt_inc) / 100.0) * base_more * dt_more * skill_base_mult;
+
+        let mitigated = if dt == DamageType::Physical {
+            let pdr = if enemy_armour > 0.0 && scaled > 0.0 {
+                (enemy_armour / (enemy_armour + 10.0 * scaled)).min(0.90)
+            } else {
+                0.0
+            };
+            let res_eff = build.scenario.enemy_resists[i].clamp(-200.0, 90.0);
+            scaled * (1.0 - pdr) * (1.0 - res_eff / 100.0)
+        } else {
+            let pen = actors
+                .player_mods
+                .eval(TargetSel::Player, StatKey::Penetration(dt), 0.0)
+                + if is_elem { all_elem_pen } else { 0.0 };
+            let res_eff = (build.scenario.enemy_resists[i] - pen).clamp(-200.0, 90.0);
+            scaled * (1.0 - res_eff / 100.0)
+        };
+        total_hit += mitigated.max(0.0);
+    }
+
+    let crit_scope = if is_spell {
+        Scope::Spell
+    } else {
+        Scope::Attack
+    };
     let crit_inc = actors
         .player_mods
         .inc_sum(TargetSel::Player, StatKey::CritChance(Scope::All))
         + actors
             .player_mods
-            .inc_sum(TargetSel::Player, StatKey::CritChance(Scope::Attack));
+            .inc_sum(TargetSel::Player, StatKey::CritChance(crit_scope));
     let base_crit_bonus =
         actors
             .player_mods
             .eval(TargetSel::Player, StatKey::BaseCritChance(Scope::All), 0.0);
-    // PoE2 base critical damage bonus is +100% (2.0x multiplier); increased/flat crit bonus adds on top.
     let crit_bonus_pct = 100.0
         + actors
             .player_mods
             .eval(TargetSel::Player, StatKey::CritMult(Scope::All), 0.0)
         + actors
             .player_mods
-            .eval(TargetSel::Player, StatKey::CritMult(Scope::Attack), 0.0);
+            .eval(TargetSel::Player, StatKey::CritMult(crit_scope), 0.0);
     let crit_mult = (1.0 + crit_bonus_pct / 100.0).max(1.0);
+    let crit_chance =
+        ((base_crit_pct + base_crit_bonus) * (1.0 + crit_inc / 100.0) / 100.0).clamp(0.0, 1.0);
+    let avg_hit = if build.scenario.apply_crit_average && crit_chance > 0.0 {
+        total_hit * (1.0 + crit_chance * (crit_mult - 1.0))
+    } else {
+        total_hit
+    };
+    (avg_hit, crit_chance, crit_mult)
+}
+
+fn stage3_hand_hits(build: &BuildSpec, resolved: &ResolvedBuild, actors: &ActorInputs) -> HandHits {
+    let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0);
+    let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
 
     let hands: Vec<HandHit> = if let Some(sp) = &build.spell_base {
-        let spell_inc_base = actors
-            .player_mods
-            .inc_sum(TargetSel::Player, StatKey::Damage(Scope::All))
-            + actors
-                .player_mods
-                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Spell));
-        let spell_more = actors
-            .player_mods
-            .more_mult(TargetSel::Player, StatKey::Damage(Scope::All))
-            * actors
-                .player_mods
-                .more_mult(TargetSel::Player, StatKey::Damage(Scope::Spell));
-        // Spells consume ONLY generic ElemDamage + ElementDamage(dt), NEVER ElemAttackDamage.
-        let elem_inc = |dt: DamageType| -> f64 {
-            actors
-                .player_mods
-                .inc_sum(TargetSel::Player, StatKey::ElementDamage(dt))
-                + if matches!(
-                    dt,
-                    DamageType::Fire | DamageType::Cold | DamageType::Lightning
-                ) {
-                    generic_elem_inc
-                } else {
-                    0.0
-                }
-        };
-        let base_phys = sp.base_phys
-            * (1.0 + (spell_inc_base + elem_inc(DamageType::Physical)) / 100.0)
-            * spell_more;
-        let fire = sp.base_fire
-            * (1.0 + (spell_inc_base + elem_inc(DamageType::Fire)) / 100.0)
-            * spell_more
-            * generic_elem_more;
-        let cold = sp.base_cold
-            * (1.0 + (spell_inc_base + elem_inc(DamageType::Cold)) / 100.0)
-            * spell_more
-            * generic_elem_more;
-        let lightning = sp.base_lightning
-            * (1.0 + (spell_inc_base + elem_inc(DamageType::Lightning)) / 100.0)
-            * spell_more
-            * generic_elem_more;
-        let chaos = sp.base_chaos
-            * (1.0 + (spell_inc_base + elem_inc(DamageType::Chaos)) / 100.0)
-            * spell_more;
-        let elem_part = fire + cold + lightning + chaos;
-        let raw_phys = base_phys * (1.0 + actors.gain_all_as_phys_pct / 100.0);
-        let extra_non_phys = base_phys * (actors.gain_phys_as_non_phys_pct / 100.0)
-            + (base_phys + elem_part) * (actors.gain_all_as_non_phys_pct / 100.0);
-        let pdr = if enemy_armour > 0.0 && raw_phys > 0.0 {
-            (enemy_armour / (enemy_armour + 10.0 * raw_phys)).min(0.90)
-        } else {
-            0.0
-        };
-        let spell_crit_inc = actors
-            .player_mods
-            .inc_sum(TargetSel::Player, StatKey::CritChance(Scope::All))
-            + actors
-                .player_mods
-                .inc_sum(TargetSel::Player, StatKey::CritChance(Scope::Spell));
-        let spell_crit_bonus = 100.0
-            + actors
-                .player_mods
-                .eval(TargetSel::Player, StatKey::CritMult(Scope::All), 0.0)
-            + actors
-                .player_mods
-                .eval(TargetSel::Player, StatKey::CritMult(Scope::Spell), 0.0);
-        let spell_crit_mult = (1.0 + spell_crit_bonus / 100.0).max(1.0);
-        let crit_chance = ((sp.base_crit_pct + base_crit_bonus) * (1.0 + spell_crit_inc / 100.0)
-            / 100.0)
-            .clamp(0.0, 1.0);
-        let raw_hit = raw_phys * (1.0 - pdr) + elem_part + extra_non_phys;
-        let avg_hit = if build.scenario.apply_crit_average && crit_chance > 0.0 {
-            raw_hit * (1.0 + crit_chance * (spell_crit_mult - 1.0))
-        } else {
-            raw_hit
-        };
+        let base = [
+            sp.base_phys + actors.global_added_spell[0],
+            sp.base_fire + actors.global_added_spell[1],
+            sp.base_cold + actors.global_added_spell[2],
+            sp.base_lightning + actors.global_added_spell[3],
+            sp.base_chaos + actors.global_added_spell[4],
+        ];
+        let (avg_hit, crit_chance, crit_mult) =
+            resolve_5elem_hit(build, actors, base, true, 1.0, sp.base_crit_pct);
         vec![HandHit {
             slot: SlotKind::WeaponMain,
             avg_hit,
             crit_chance,
-            crit_mult: spell_crit_mult,
+            crit_mult,
             local_aps: sp.base_cast_rate,
             ignore_poison_cap: false,
             base_poison_dps: 0.0,
@@ -857,36 +935,14 @@ fn stage3_hand_hits(build: &BuildSpec, resolved: &ResolvedBuild, actors: &ActorI
             .settled_weapons
             .iter()
             .map(|w| {
-                let base_phys = (w.avg_phys_hit + w.avg_phys_added_hit)
-                    * (1.0 + inc_dmg / 100.0)
-                    * more_dmg
-                    * skill_base_mult;
-                let elem_part = w.avg_elem_added_hit
-                    * (1.0 + (inc_dmg + generic_elem_inc + elem_attack_inc) / 100.0)
-                    * more_dmg
-                    * generic_elem_more
-                    * elem_attack_more
-                    * skill_base_mult;
-                // Gain-as-extra physical adds to raw_phys BEFORE armour mitigation;
-                // gain-as-extra non-physical is derived from pre-mitigation damage and bypasses armour.
-                let raw_phys = base_phys * (1.0 + actors.gain_all_as_phys_pct / 100.0);
-                let extra_non_phys = base_phys * (actors.gain_phys_as_non_phys_pct / 100.0)
-                    + (base_phys + elem_part) * (actors.gain_all_as_non_phys_pct / 100.0);
-                let pdr = if enemy_armour > 0.0 && raw_phys > 0.0 {
-                    (enemy_armour / (enemy_armour + 10.0 * raw_phys)).min(0.90)
-                } else {
-                    0.0
-                };
-                let phys_part = raw_phys * (1.0 - pdr);
-                let crit_chance = ((w.base_crit_pct + base_crit_bonus) * (1.0 + crit_inc / 100.0)
-                    / 100.0)
-                    .clamp(0.0, 1.0);
-                let raw_hit = phys_part + elem_part + extra_non_phys;
-                let avg_hit = if build.scenario.apply_crit_average && crit_chance > 0.0 {
-                    raw_hit * (1.0 + crit_chance * (crit_mult - 1.0))
-                } else {
-                    raw_hit
-                };
+                let (avg_hit, crit_chance, crit_mult) = resolve_5elem_hit(
+                    build,
+                    actors,
+                    w.base_by_elem,
+                    false,
+                    skill_base_mult,
+                    w.base_crit_pct,
+                );
                 HandHit {
                     slot: w.slot,
                     avg_hit,
@@ -1182,6 +1238,31 @@ fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Survival {
     let chaos_es_absorbed = incoming.min(es_chaos_cap);
     let chaos_life_taken = (incoming - chaos_es_absorbed).max(0.0);
 
+    let life_regen_pct_ps = actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::LifeRegenPct, 0.0);
+    let life_regen_flat = actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::LifeRegen, 0.0);
+    let life_regen_inc = actors
+        .player_mods
+        .inc_sum(TargetSel::Player, StatKey::LifeRegen);
+    let life_regen = (life_regen_flat
+        + max_life * (life_regen_pct_ps / 100.0) * (1.0 + life_regen_inc / 100.0))
+        .max(0.0);
+
+    // PoE2 evade chance curve against level-scaled enemy accuracy (capped at 95%).
+    let enemy_acc = 400.0 + f64::from(build.level) * 18.0;
+    let evade_chance = if evasion > 0.0 {
+        (1.0 - 1.0 / (1.0 + (evasion / (enemy_acc * 0.25)).powf(0.9))).clamp(0.0, 0.95) * 100.0
+    } else {
+        0.0
+    };
+    let block_chance = actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::BlockChance, 0.0)
+        .clamp(0.0, 75.0);
+
     Survival {
         max_life,
         max_mana,
@@ -1197,6 +1278,9 @@ fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Survival {
         cold_max_hit,
         lightning_max_hit,
         chaos_max_hit,
+        life_regen,
+        evade_chance,
+        block_chance,
         chaos_es_absorbed,
         chaos_life_taken,
     }

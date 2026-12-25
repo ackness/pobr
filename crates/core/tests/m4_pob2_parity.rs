@@ -343,3 +343,82 @@ fn spell_ignores_elem_attack_damage_and_unexecuted_flask_stays_unsupported() {
     assert!(!r_flk.complete);
     assert_eq!(r_flk.coverage_gate.unsupported.len(), 1);
 }
+
+#[test]
+fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
+    // 1. 100% Physical -> Fire conversion bypasses enemy armour completely and stays conserved.
+    let conv_build = BuildSpec {
+        weapons: vec![WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 100.0,
+            base_phys_max: 100.0,
+            base_aps: 1.0,
+            base_crit_pct: 0.0,
+            ignore_poison_cap: false,
+            base_poison_dps: 0.0,
+        }],
+        packets: vec![pkt(
+            "conv",
+            &[(
+                "active_skill_base_physical_damage_%_to_convert_to_fire",
+                100.0,
+            )],
+        )],
+        scenario: ScenarioInput {
+            enemy_armour: 10_000.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let rc = Session::open(conv_build)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(rc.complete);
+    approx(rc.metrics[&MetricId::MainHandAvgHit], 100.0, 1e-9);
+
+    // 2. Enemy resistance (50% lightning) mitigated by 20% penetration -> 70% damage dealt.
+    let pen_build = BuildSpec {
+        spell_base: Some(pobr_core::SpellSpec {
+            base_lightning: 100.0,
+            base_cast_rate: 1.0,
+            base_crit_pct: 0.0,
+            ..Default::default()
+        }),
+        packets: vec![pkt(
+            "pen",
+            &[("base_reduce_enemy_lightning_resistance_%", 20.0)],
+        )],
+        scenario: ScenarioInput {
+            enemy_resists: [0.0, 0.0, 0.0, 50.0, 0.0],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let rp = Session::open(pen_build)
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(rp.complete);
+    approx(rp.metrics[&MetricId::CombinedDps], 70.0, 1e-9);
+
+    // 3. Life regen: 1000 life * (120%/min = 2%/s) * (1 + 50% inc) = 30/s.
+    let regen_build = BuildSpec {
+        base_life: 1000.0,
+        base_evasion: 5000.0,
+        packets: vec![pkt(
+            "reg",
+            &[
+                ("life_regeneration_rate_per_minute_%", 120.0),
+                ("life_regeneration_rate_+%", 50.0),
+            ],
+        )],
+        ..Default::default()
+    };
+    let rr = Session::open(regen_build)
+        .unwrap()
+        .eval(&[MetricId::LifeRegen, MetricId::EvadeChance]);
+    assert!(rr.complete);
+    approx(rr.metrics[&MetricId::LifeRegen], 30.0, 1e-6);
+    assert!(
+        rr.metrics[&MetricId::EvadeChance] > 50.0 && rr.metrics[&MetricId::EvadeChance] <= 95.0
+    );
+}
