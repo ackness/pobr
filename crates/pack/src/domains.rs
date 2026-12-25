@@ -152,6 +152,17 @@ fn compile_base_items(
         parse_member(members, "facts/tables/WeaponTypes.json")?;
     let armour_doc: TableDoc<ArmourTypeRow> =
         parse_member(members, "facts/tables/ArmourTypes.json")?;
+    let sh_doc: TableDoc<ShieldTypeRow> = parse_member(members, "facts/tables/ShieldTypes.json")?;
+    let mut shield_blocks: BTreeMap<usize, i32> = BTreeMap::new();
+    for r in sh_doc.rows {
+        let Some(bt) = r.values.base_item_type else {
+            return Err(format!(
+                "ShieldTypes.json row {} missing BaseItemType",
+                r.row
+            ));
+        };
+        shield_blocks.insert(bt, r.values.block);
+    }
 
     let mut weapons: BTreeMap<usize, WeaponProps> = BTreeMap::new();
     for r in weapon_doc.rows {
@@ -182,6 +193,7 @@ fn compile_base_items(
                     evasion: v.evasion,
                     energy_shield: v.energy_shield,
                     ward: v.ward,
+                    block: shield_blocks.get(&bt).copied().unwrap_or(0),
                 },
             );
         }
@@ -243,6 +255,23 @@ fn compile_skill_levels(
             if let Some((sid, _)) = stat_by_row.get(&stat_fk) {
                 level_stats.push((sid.clone(), val));
             }
+        }
+        if v.additional_stats.len() != v.additional_stats_values.len() {
+            return Err(format!(
+                "GrantedEffectStatSetsPerLevel.json row {} has mismatched AdditionalStats ({}) vs AdditionalStatsValues ({})",
+                r.row,
+                v.additional_stats.len(),
+                v.additional_stats_values.len()
+            ));
+        }
+        for (&stat_fk, &val) in v.additional_stats.iter().zip(&v.additional_stats_values) {
+            let (sid, _) = stat_by_row.get(&stat_fk).ok_or_else(|| {
+                format!(
+                    "GrantedEffectStatSetsPerLevel.json row {} references unknown AdditionalStats row {stat_fk}",
+                    r.row
+                )
+            })?;
+            level_stats.push((sid.clone(), val));
         }
         for ge_row in v.granted_effects {
             let prev = sspl_map.insert(
@@ -436,6 +465,14 @@ struct WeaponTypeRow {
 }
 
 #[derive(Deserialize)]
+struct ShieldTypeRow {
+    #[serde(rename = "BaseItemType", default)]
+    base_item_type: Option<usize>,
+    #[serde(rename = "Block", default)]
+    block: i32,
+}
+
+#[derive(Deserialize)]
 struct ArmourTypeRow {
     #[serde(rename = "BaseItemType", default)]
     base_item_type: Option<usize>,
@@ -483,6 +520,10 @@ struct SsplRow {
     float_stats: Vec<usize>,
     #[serde(rename = "BaseResolvedValues", default)]
     base_resolved_values: Vec<i32>,
+    #[serde(rename = "AdditionalStats", default)]
+    additional_stats: Vec<usize>,
+    #[serde(rename = "AdditionalStatsValues", default)]
+    additional_stats_values: Vec<i32>,
 }
 
 #[derive(Deserialize)]

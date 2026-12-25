@@ -15,6 +15,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.equipped_bases.is_empty()
         || build.skill_level.is_some()
         || !build.linked_supports.is_empty()
+        || !build.active_buffs.is_empty()
         || build.scenario.enemy_level.is_some()
 }
 
@@ -34,11 +35,15 @@ pub(crate) fn resolve_build_with_pack(
     if !build.equipped_bases.is_empty() {
         resolve_equipped_bases(&mut out, pack, &mut unsupported);
     }
+    apply_quiver_mod_effect(&mut out);
     if let Some((effect_id, level)) = &build.skill_level {
         resolve_skill_level(&mut out, pack, effect_id, *level, &mut unsupported);
     }
     if !build.linked_supports.is_empty() {
         resolve_linked_supports(&mut out, pack, &mut unsupported);
+    }
+    if !build.active_buffs.is_empty() {
+        resolve_active_buffs(&mut out, pack, &mut unsupported);
     }
     if let Some(enemy_level) = build.scenario.enemy_level {
         resolve_monster_level(&mut out, pack, enemy_level, &mut unsupported);
@@ -47,9 +52,23 @@ pub(crate) fn resolve_build_with_pack(
     (out, unsupported)
 }
 
+fn small_passive_multiplier(allocated: &[u32], by_id: &BTreeMap<u32, &PassiveNodeRecord>) -> f64 {
+    let mut seen = BTreeSet::new();
+    let bonus_pct: f64 = allocated
+        .iter()
+        .filter(|&&id| seen.insert(id))
+        .filter_map(|id| by_id.get(id))
+        .flat_map(|n| n.stats.iter())
+        .filter(|(k, _)| k == "small_passives_effect_+%")
+        .map(|(_, v)| f64::from(*v))
+        .sum();
+    (1.0 + bonus_pct / 100.0).max(0.0)
+}
+
 fn resolve_passives(out: &mut BuildSpec, pack: &GamePack, unsupported: &mut Vec<UnsupportedEntry>) {
     let by_graph_id: BTreeMap<u32, &PassiveNodeRecord> =
         pack.passives.iter().map(|n| (n.graph_id, n)).collect();
+    let small_mult = small_passive_multiplier(&out.allocated_passives, &by_graph_id);
     let mut seen = BTreeSet::new();
 
     for &gid in &out.allocated_passives {
@@ -68,15 +87,35 @@ fn resolve_passives(out: &mut BuildSpec, pack: &GamePack, unsupported: &mut Vec<
         if node.stats.is_empty() {
             continue;
         }
-        let slots = node
+        // PoE2 Hulking Form scales regular main-tree small passives only — never keystones,
+        // notables, jewel sockets, ascendancy small nodes, or travel attribute selection nodes.
+        let is_attr_travel = node
             .stats
             .iter()
+            .any(|(k, _)| k == "display_passive_attribute_text");
+        let is_small = !node.is_keystone
+            && !node.is_notable
+            && !node.is_jewel_socket
+            && node.ascendancy.is_none()
+            && !is_attr_travel;
+        let mult = if is_small { small_mult } else { 1.0 };
+        let slots: Vec<StatSlot> = node
+            .stats
+            .iter()
+            .filter(|(k, _)| k != "small_passives_effect_+%")
             .map(|(stat_id, val)| StatSlot {
                 stat_id: stat_id.clone(),
-                value: f64::from(*val),
+                value: if mult != 1.0 {
+                    (f64::from(*val) * mult).floor()
+                } else {
+                    f64::from(*val)
+                },
                 is_local: false,
             })
             .collect();
+        if slots.is_empty() {
+            continue;
+        }
         out.packets.push(SourcePacket {
             instance_id: SourceInstanceId(format!("passive:{gid}:{}", node.id)),
             domain: SourceDomain::Passive,
@@ -137,6 +176,7 @@ fn resolve_passive_attachments(
                 continue;
             }
         };
+        // Travel attribute nodes are not scaled by Hulking Form.
         attr_slots.push(StatSlot {
             stat_id: stat_id.into(),
             value: 5.0 * f64::from(weight.max(1)),
@@ -236,7 +276,7 @@ fn resolve_equipped_bases(
             continue;
         }
 
-        if let Some([ov_arm, ov_eva, ov_es]) = out
+        let (eff_arm, eff_eva, eff_es, eff_blk) = if let Some([ov_arm, ov_eva, ov_es, ov_blk]) = out
             .item_armour_overrides
             .iter()
             .find(|(s, id, _)| *s == slot && id == &base.id)
@@ -245,19 +285,66 @@ fn resolve_equipped_bases(
             let base_arm = base.armour.map_or(0.0, |a| f64::from(a.armour));
             let base_eva = base.armour.map_or(0.0, |a| f64::from(a.evasion));
             let base_es = base.armour.map_or(0.0, |a| f64::from(a.energy_shield));
-            out.base_armour += if ov_arm > 0.0 { ov_arm } else { base_arm };
-            out.base_evasion += if ov_eva > 0.0 { ov_eva } else { base_eva };
-            out.base_es += if ov_es > 0.0 { ov_es } else { base_es };
+            let base_blk = base.armour.map_or(0.0, |a| f64::from(a.block));
+            (
+                if ov_arm > 0.0 { ov_arm } else { base_arm },
+                if ov_eva > 0.0 { ov_eva } else { base_eva },
+                if ov_es > 0.0 { ov_es } else { base_es },
+                if ov_blk > 0.0 { ov_blk } else { base_blk },
+            )
         } else if let Some(arm) = base.armour {
-            if arm.energy_shield > 0 {
-                out.base_es += f64::from(arm.energy_shield);
-            }
-            if arm.armour > 0 {
-                out.base_armour += f64::from(arm.armour);
-            }
-            if arm.evasion > 0 {
-                out.base_evasion += f64::from(arm.evasion);
-            }
+            (
+                f64::from(arm.armour.max(0)),
+                f64::from(arm.evasion.max(0)),
+                f64::from(arm.energy_shield.max(0)),
+                f64::from(arm.block.max(0)),
+            )
+        } else {
+            (0.0, 0.0, 0.0, 0.0)
+        };
+        if eff_arm > 0.0 || eff_eva > 0.0 || eff_es > 0.0 {
+            out.base_armour += eff_arm;
+            out.base_evasion += eff_eva;
+            out.base_es += eff_es;
+            out.resolved_slot_defences
+                .push((slot, base.id.clone(), [eff_arm, eff_eva, eff_es]));
+        }
+        if eff_blk > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
+            // If no header block override was provided, apply local shield block mods before global block %.
+            let has_hdr_blk = out
+                .item_armour_overrides
+                .iter()
+                .find(|(s, id, _)| *s == slot && id == &base.id)
+                .is_some_and(|(_, _, v)| v[3] > 0.0);
+            let final_blk = if has_hdr_blk {
+                eff_blk
+            } else {
+                let mut local_flat = 0.0_f64;
+                let mut local_inc = 0.0_f64;
+                for pkt in &out.packets {
+                    let is_shield_pkt = matches!(
+                        pkt.domain,
+                        SourceDomain::Clipboard {
+                            slot: SlotKind::Shield | SlotKind::WeaponOff,
+                            ..
+                        } | SourceDomain::Item {
+                            slot: SlotKind::Shield | SlotKind::WeaponOff,
+                            ..
+                        }
+                    );
+                    if is_shield_pkt {
+                        for s in &pkt.slots {
+                            if s.stat_id == "local_additional_block_chance_%" {
+                                local_flat += s.value;
+                            } else if s.stat_id == "local_block_chance_+%" {
+                                local_inc += s.value;
+                            }
+                        }
+                    }
+                }
+                ((eff_blk + local_flat) * (1.0 + local_inc / 100.0).max(0.0)).floor()
+            };
+            out.base_block_chance = out.base_block_chance.max(final_blk);
         }
 
         if let Some(wp) = base.weapon
@@ -621,6 +708,303 @@ fn resolve_linked_supports(
                 origin: crate::types::StatOrigin::Authored,
             },
         });
+    }
+}
+
+/// Resolves enabled secondary buffs, reservation skills, and curses strictly from `GamePack` data.
+/// Validates skill existence & level, separates friendly auras from enemy curses, and preserves
+/// per-skill provenance while surfacing missing/unknown buffs in `unsupported`.
+fn resolve_active_buffs(
+    out: &mut BuildSpec,
+    pack: &GamePack,
+    unsupported: &mut Vec<UnsupportedEntry>,
+) {
+    use crate::rules::{ConditionKey as C, ScenarioVar as V};
+
+    let mut seen = BTreeSet::new();
+    let has_frenzy = out
+        .scenario
+        .vars
+        .get(&V::FrenzyCharges)
+        .copied()
+        .unwrap_or(0.0)
+        > 0.0;
+    let has_power = out
+        .scenario
+        .vars
+        .get(&V::PowerCharges)
+        .copied()
+        .unwrap_or(0.0)
+        > 0.0;
+    let has_endurance = out
+        .scenario
+        .vars
+        .get(&V::EnduranceCharges)
+        .copied()
+        .unwrap_or(0.0)
+        > 0.0;
+    let wd_stacks_raw = out
+        .scenario
+        .vars
+        .get(&V::WindDancerStacks)
+        .copied()
+        .unwrap_or(0.0);
+    let sp_stacks = out
+        .scenario
+        .vars
+        .get(&V::ScavengedPlatingStacks)
+        .copied()
+        .unwrap_or(0.0);
+    let trinity_res = out
+        .scenario
+        .vars
+        .get(&V::TrinityResonance)
+        .copied()
+        .unwrap_or(0.0);
+
+    for (eff, lvl) in out.active_buffs.clone() {
+        if !seen.insert(eff.clone()) {
+            continue;
+        }
+        let Some(ss) = pack
+            .skill_sets
+            .iter()
+            .find(|s| s.effect_id == eff && s.is_primary)
+        else {
+            unsupported.push(UnsupportedEntry {
+                instance_id: SourceInstanceId(format!("active_buff:{eff}:{lvl}")),
+                stat_id: format!("active_buff:{eff}"),
+                value: f64::from(lvl),
+                reason: "unknown_active_buff".into(),
+            });
+            continue;
+        };
+        let Ok(lv_idx) = pack.skill_levels.binary_search_by(|r| {
+            r.effect_id
+                .as_str()
+                .cmp(eff.as_str())
+                .then(r.level.cmp(&lvl))
+        }) else {
+            unsupported.push(UnsupportedEntry {
+                instance_id: SourceInstanceId(format!("active_buff:{eff}:{lvl}")),
+                stat_id: format!("active_buff:{eff}:{lvl}"),
+                value: f64::from(lvl),
+                reason: "unknown_skill_level".into(),
+            });
+            continue;
+        };
+        let lv_rec = &pack.skill_levels[lv_idx];
+
+        match eff.as_str() {
+            "HeraldOfAshPlayer" => {
+                out.scenario.conditions.insert(C::AffectedByHerald);
+                out.scenario.conditions.insert(C::AffectedByHeraldAsh);
+            }
+            "HeraldOfIcePlayer" => {
+                out.scenario.conditions.insert(C::AffectedByHerald);
+                out.scenario.conditions.insert(C::AffectedByHeraldIce);
+            }
+            "HeraldOfThunderPlayer" => {
+                out.scenario.conditions.insert(C::AffectedByHerald);
+                out.scenario.conditions.insert(C::AffectedByHeraldThunder);
+            }
+            _ => {}
+        }
+
+        let is_enemy_curse = matches!(
+            eff.as_str(),
+            "ElementalWeaknessPlayer"
+                | "DespairPlayer"
+                | "FlammabilityPlayer"
+                | "ConductivityPlayer"
+                | "HypothermiaPlayer"
+                | "VulnerabilityPlayer"
+        );
+        let is_friendly_aura = matches!(
+            eff.as_str(),
+            "PurityOfFirePlayer" | "PurityOfIcePlayer" | "PurityOfLightningPlayer"
+        );
+        let max_wd_stages = ss
+            .constant_stats
+            .iter()
+            .find(|(k, _)| k == "wind_dancer_maximum_number_of_stages")
+            .map_or(3.0, |(_, v)| v.max(0.0));
+        let max_sp_stacks = ss
+            .constant_stats
+            .iter()
+            .find(|(k, _)| k == "scavenged_plating_maximum_stacks_display")
+            .map_or(10.0, |(_, v)| v.max(0.0));
+
+        let mut slots: Vec<StatSlot> = Vec::new();
+        let all_stats = ss
+            .constant_stats
+            .iter()
+            .map(|(k, v)| (k.as_str(), *v))
+            .chain(
+                lv_rec
+                    .level_stats
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), f64::from(*v))),
+            );
+
+        for (sid, val) in all_stats {
+            match sid {
+                "base_skill_buff_all_elements_resistance_%_to_apply" if is_enemy_curse => {
+                    for r in &mut out.scenario.enemy_resists[1..=3] {
+                        *r += val;
+                    }
+                }
+                "base_skill_buff_fire_damage_resistance_%_to_apply" if is_enemy_curse => {
+                    out.scenario.enemy_resists[1] += val;
+                }
+                "base_skill_buff_cold_damage_resistance_%_to_apply" if is_enemy_curse => {
+                    out.scenario.enemy_resists[2] += val;
+                }
+                "base_skill_buff_lightning_damage_resistance_%_to_apply" if is_enemy_curse => {
+                    out.scenario.enemy_resists[3] += val;
+                }
+                "base_skill_buff_chaos_damage_resistance_%_to_apply" if is_enemy_curse => {
+                    out.scenario.enemy_resists[4] += val;
+                }
+                "base_skill_buff_fire_damage_resistance_%_to_apply" if is_friendly_aura => {
+                    slots.push(StatSlot {
+                        stat_id: "base_fire_damage_resistance_%".into(),
+                        value: val,
+                        is_local: false,
+                    });
+                }
+                "base_skill_buff_cold_damage_resistance_%_to_apply" if is_friendly_aura => {
+                    slots.push(StatSlot {
+                        stat_id: "base_cold_damage_resistance_%".into(),
+                        value: val,
+                        is_local: false,
+                    });
+                }
+                "base_skill_buff_lightning_damage_resistance_%_to_apply" if is_friendly_aura => {
+                    slots.push(StatSlot {
+                        stat_id: "base_lightning_damage_resistance_%".into(),
+                        value: val,
+                        is_local: false,
+                    });
+                }
+                "wind_dancer_evasion_rating_+%_final_per_stage" if wd_stacks_raw > 0.0 => {
+                    let stacks = wd_stacks_raw.clamp(0.0, max_wd_stages);
+                    slots.push(StatSlot {
+                        stat_id: "evasion_rating_+%_final".into(),
+                        value: val * stacks,
+                        is_local: false,
+                    });
+                }
+                "scavenged_plating_armour_+%_final_per_stack" if sp_stacks > 0.0 => {
+                    let stacks = sp_stacks.clamp(0.0, max_sp_stacks);
+                    slots.push(StatSlot {
+                        stat_id: "physical_damage_reduction_rating_+%_final".into(),
+                        value: val * stacks,
+                        is_local: false,
+                    });
+                }
+                "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana" =>
+                {
+                    slots.push(StatSlot {
+                        stat_id: sid.into(),
+                        value: val,
+                        is_local: false,
+                    });
+                }
+                "charge_mastery_skill_speed_+%_with_frenzy_charges" if has_frenzy => {
+                    slots.push(StatSlot {
+                        stat_id: sid.into(),
+                        value: val,
+                        is_local: false,
+                    });
+                }
+                "charge_mastery_crit_chance_+%_with_power_charges" if has_power => {
+                    slots.push(StatSlot {
+                        stat_id: sid.into(),
+                        value: val,
+                        is_local: false,
+                    });
+                }
+                "charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges"
+                    if has_endurance =>
+                {
+                    for dst in [
+                        "physical_damage_reduction_rating_+%_final",
+                        "evasion_rating_+%_final",
+                        "maximum_energy_shield_+%_final",
+                    ] {
+                        slots.push(StatSlot {
+                            stat_id: dst.into(),
+                            value: val,
+                            is_local: false,
+                        });
+                    }
+                }
+                "trinity_damage_+%_final_to_grant_per_50_resonance" if trinity_res >= 50.0 => {
+                    let steps = (trinity_res.clamp(0.0, 300.0) / 50.0).floor();
+                    slots.push(StatSlot {
+                        stat_id: "elemental_damage_+%_final".into(),
+                        value: val * steps,
+                        is_local: false,
+                    });
+                }
+                _ => {}
+            }
+        }
+
+        if !slots.is_empty() {
+            out.packets.push(SourcePacket {
+                instance_id: SourceInstanceId(format!("active_buff:{eff}:{lvl}")),
+                domain: SourceDomain::Skill {
+                    effect_id: ss.effect_id.clone(),
+                    set_id: ss.set_id.clone(),
+                },
+                slots,
+                provenance: Provenance {
+                    entity_id: eff,
+                    raw_text: None,
+                    origin: crate::types::StatOrigin::Authored,
+                },
+            });
+        }
+    }
+}
+
+/// Scales equipped quiver packets (including base implicits and `WeaponOff` quivers) by total
+/// `quiver_mod_effect_+%` from passives/gear, then strips the consumed meta-stat so it does not
+/// need a dummy rule binding.
+fn apply_quiver_mod_effect(out: &mut BuildSpec) {
+    let mut pct = 0.0_f64;
+    for pkt in &mut out.packets {
+        pkt.slots.retain(|s| {
+            if s.stat_id == "quiver_mod_effect_+%" {
+                pct += s.value;
+                false
+            } else {
+                true
+            }
+        });
+    }
+    if pct <= 0.0 {
+        return;
+    }
+    let offhand_is_quiver = out
+        .equipped_bases
+        .iter()
+        .any(|(s, id)| *s == SlotKind::WeaponOff && id.contains("/Quivers/"));
+    let mult = 1.0 + pct / 100.0;
+    for pkt in &mut out.packets {
+        let is_quiver = match pkt.domain {
+            SourceDomain::Clipboard { slot, .. } | SourceDomain::Item { slot, .. } => {
+                slot == SlotKind::Quiver || (offhand_is_quiver && slot == SlotKind::WeaponOff)
+            }
+            _ => false,
+        };
+        if is_quiver {
+            for s in &mut pkt.slots {
+                s.value = (s.value * mult + 1e-9).floor();
+            }
+        }
     }
 }
 

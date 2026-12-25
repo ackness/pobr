@@ -254,35 +254,94 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
             .eval(TargetSel::Player, StatKey::Intelligence, cls_int + all_attr);
 
     // PoE2 attribute pool grants: +2 Life per Str, +2 Mana per Int.
-    let raw_life = actors.player_mods.eval(
-        TargetSel::Player,
-        StatKey::MaxLife,
-        build.base_life + str_total.max(0.0) * 2.0,
-    );
-    let body_armour_evasion = build
-        .equipped_bases
-        .iter()
-        .filter(|(s, id)| *s == SlotKind::Armour && id.contains("/BodyArmours/"))
-        .filter_map(|(s, id)| {
-            build
-                .item_armour_overrides
-                .iter()
-                .find(|(os, oid, _)| os == s && oid == id)
-                .map(|(_, _, v)| v[1])
-        })
-        .sum::<f64>();
-    let helmet_es = build
-        .equipped_bases
-        .iter()
-        .filter(|(s, id)| *s == SlotKind::Armour && id.contains("/Helmets/"))
-        .filter_map(|(s, id)| {
-            build
-                .item_armour_overrides
-                .iter()
-                .find(|(os, oid, _)| os == s && oid == id)
-                .map(|(_, _, v)| v[2])
-        })
-        .sum::<f64>();
+    // PoE2 stat conversion (`maximum_life_%_to_convert_to_maximum_energy_shield`) splits base+flat
+    // Life BEFORE global % increased/more Life vs ES scaling, so converted ES scales with ES mods.
+    let life_to_es_frac = (actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::LifeToEsPct, 0.0)
+        / 100.0)
+        .clamp(0.0, 1.0);
+    let total_base_life = (build.base_life
+        + str_total.max(0.0) * 2.0
+        + actors
+            .player_mods
+            .base_sum(TargetSel::Player, StatKey::MaxLife))
+    .max(0.0);
+    let converted_life_base = if !has_ci && life_to_es_frac > 0.0 {
+        total_base_life * life_to_es_frac
+    } else {
+        0.0
+    };
+    let life_inc = actors
+        .player_mods
+        .inc_sum(TargetSel::Player, StatKey::MaxLife);
+    let life_more = actors
+        .player_mods
+        .more_mult(TargetSel::Player, StatKey::MaxLife);
+    let raw_life = (total_base_life - converted_life_base) * (1.0 + life_inc / 100.0) * life_more;
+    let max_life = if has_ci { 1.0 } else { raw_life.max(1.0) };
+
+    // Read settled per-slot defences (works uniformly for both header-overridden and base-only items).
+    let sum_slot_def = |slot_pred: fn(SlotKind, &str) -> bool| -> [f64; 3] {
+        let mut tot = [0.0; 3];
+        if !build.resolved_slot_defences.is_empty() {
+            for (s, id, v) in &build.resolved_slot_defences {
+                if slot_pred(*s, id) {
+                    tot[0] += v[0];
+                    tot[1] += v[1];
+                    tot[2] += v[2];
+                }
+            }
+        } else {
+            for (s, id) in &build.equipped_bases {
+                if slot_pred(*s, id)
+                    && let Some((_, _, v)) = build
+                        .item_armour_overrides
+                        .iter()
+                        .find(|(os, oid, _)| os == s && oid == id)
+                {
+                    tot[0] += v[0];
+                    tot[1] += v[1];
+                    tot[2] += v[2];
+                }
+            }
+        }
+        tot
+    };
+    let body_def = sum_slot_def(|s, id| s == SlotKind::Armour && id.contains("/BodyArmours/"));
+    let helmet_def = sum_slot_def(|s, id| s == SlotKind::Armour && id.contains("/Helmets/"));
+    let shield_def = sum_slot_def(|s, id| {
+        matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
+    });
+    let focus_def = sum_slot_def(|s, id| {
+        s == SlotKind::WeaponOff && (id.contains("/Foci/") || id.contains("/Focii/"))
+    });
+
+    // Slot-specific defence bonuses (`body_armour_+%` scales Body Armour's Armour only;
+    // `body_armour_evasion_rating_+%` scales Body Armour's Evasion only;
+    // `energy_shield_from_focus_+%` scales Focus ES; `shield_armour_evasion_energy_shield_+%` scales Shield).
+    // Slot `% increased` adds linearly with global `% increased` for that item's contribution,
+    // which is equivalent to adding `slot_base * slot_pct * global_more` post-inc.
+    let body_arm_pct = actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::BodyArmourDefPct, 0.0)
+        / 100.0;
+    let body_eva_pct =
+        actors
+            .player_mods
+            .eval(TargetSel::Player, StatKey::BodyArmourEvasionPct, 0.0)
+            / 100.0;
+    let focus_es_pct = actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::FocusEsPct, 0.0)
+        / 100.0;
+    let shield_pct = actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::ShieldDefPct, 0.0)
+        / 100.0;
+
+    let body_armour_evasion = body_def[1];
+    let helmet_es = helmet_def[2];
     let spectral_ward_div =
         actors
             .player_mods
@@ -292,14 +351,18 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
     } else {
         0.0
     };
-    let eff_base_es = build.base_es + spectral_ward_es;
+    let eff_base_es = build.base_es + spectral_ward_es + converted_life_base;
     let flat_es_mods = actors
         .player_mods
         .base_sum(TargetSel::Player, StatKey::MaxEnergyShield);
+    let es_more = actors
+        .player_mods
+        .more_mult(TargetSel::Player, StatKey::MaxEnergyShield);
+    let slot_es_bonus = (shield_def[2] * shield_pct + focus_def[2] * focus_es_pct) * es_more;
     let raw_es = actors
         .player_mods
-        .eval(TargetSel::Player, StatKey::MaxEnergyShield, eff_base_es);
-    let max_life = if has_ci { 1.0 } else { raw_life.max(1.0) };
+        .eval(TargetSel::Player, StatKey::MaxEnergyShield, eff_base_es)
+        + slot_es_bonus;
     let (max_es, eb_mana_base) = if has_eb {
         // PoE2 Eldritch Battery converts base + flat Energy Shield into base Mana.
         (0.0, (eff_base_es + flat_es_mods).max(0.0))
@@ -316,10 +379,16 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
         )
     };
 
-    let raw_armour = actors
+    let armour_more = actors
         .player_mods
-        .eval(TargetSel::Player, StatKey::Armour, build.base_armour)
-        .max(0.0);
+        .more_mult(TargetSel::Player, StatKey::Armour);
+    let slot_armour_bonus = (body_def[0] * body_arm_pct + shield_def[0] * shield_pct) * armour_more;
+    let raw_armour =
+        (actors
+            .player_mods
+            .eval(TargetSel::Player, StatKey::Armour, build.base_armour)
+            + slot_armour_bonus)
+            .max(0.0);
     let subterfuge_rate =
         actors
             .player_mods
@@ -334,19 +403,40 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
     let flat_evasion_mods = actors
         .player_mods
         .base_sum(TargetSel::Player, StatKey::Evasion);
-    let raw_evasion = actors
+    let eva_more = actors
         .player_mods
-        .eval(TargetSel::Player, StatKey::Evasion, eff_base_evasion)
-        .max(0.0);
+        .more_mult(TargetSel::Player, StatKey::Evasion);
+    let slot_eva_bonus = (body_def[1] * body_eva_pct + shield_def[1] * shield_pct) * eva_more;
+    let eva_while_es_inc = if max_es > 0.0 {
+        actors
+            .player_mods
+            .inc_sum(TargetSel::Player, StatKey::EvasionWhileEs)
+    } else {
+        0.0
+    };
+    let raw_evasion = if eva_while_es_inc != 0.0 {
+        let base_eva_inc = actors
+            .player_mods
+            .inc_sum(TargetSel::Player, StatKey::Evasion);
+        ((eff_base_evasion + flat_evasion_mods)
+            * (1.0 + (base_eva_inc + eva_while_es_inc) / 100.0).max(0.0)
+            * eva_more
+            + slot_eva_bonus)
+            .max(0.0)
+    } else {
+        (actors
+            .player_mods
+            .eval(TargetSel::Player, StatKey::Evasion, eff_base_evasion)
+            + slot_eva_bonus)
+            .max(0.0)
+    };
     let (armour, evasion) = if has_ir {
         // PoE2 Iron Reflexes converts base + flat Evasion to base Armour (scaled by Armour modifiers).
-        let ir_armour = actors
-            .player_mods
-            .eval(
-                TargetSel::Player,
-                StatKey::Armour,
-                build.base_armour + (eff_base_evasion + flat_evasion_mods).max(0.0),
-            )
+        let ir_armour = (actors.player_mods.eval(
+            TargetSel::Player,
+            StatKey::Armour,
+            build.base_armour + (eff_base_evasion + flat_evasion_mods).max(0.0),
+        ) + slot_armour_bonus)
             .max(0.0);
         (ir_armour, 0.0)
     } else {

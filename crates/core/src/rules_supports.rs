@@ -121,28 +121,267 @@ pub(crate) fn register_conversion_and_support_families(
             M::More,
             U::PercentPoints,
         ),
+        (
+            "support_slow_cast_spell_damage_+%_final",
+            T::SupportedSkill,
+            K::Damage(S::Spell),
+            M::More,
+            U::PercentPoints,
+        ),
+        (
+            "support_slow_cast_cast_speed_+%_final",
+            T::SupportedSkill,
+            K::CastSpeed,
+            M::More,
+            U::PercentPoints,
+        ),
+        (
+            "support_gem_elemental_damage_+%_final",
+            T::SupportedSkill,
+            K::ElemDamage,
+            M::More,
+            U::PercentPoints,
+        ),
+        (
+            "support_deliberation_damage_+%_final",
+            T::SupportedSkill,
+            K::Damage(S::All),
+            M::More,
+            U::PercentPoints,
+        ),
+        (
+            "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana",
+            T::Player,
+            K::ArchmageGainLightningPer100Mana,
+            M::Base,
+            U::PercentPoints,
+        ),
+        (
+            "unique_quill_rain_damage_+%_final",
+            T::Player,
+            K::Damage(S::Attack),
+            M::More,
+            U::PercentPoints,
+        ),
+        (
+            "support_additional_fissures_damage_+%_final",
+            T::SupportedSkill,
+            K::Damage(S::All),
+            M::More,
+            U::PercentPoints,
+        ),
+        (
+            "support_additional_fissures_skill_speed_+%_final",
+            T::SupportedSkill,
+            K::AttackSpeed,
+            M::More,
+            U::PercentPoints,
+        ),
+        (
+            "elemental_damage_+%_final",
+            T::Player,
+            K::ElemDamage,
+            M::More,
+            U::PercentPoints,
+        ),
     ];
     for &(id, target, stat, mode, unit) in support_rows {
         reg.register_single(id, vec![m(target, stat, mode, unit)])?;
     }
 
-    // Multi-element support penalty (e.g. Added Fire Support: -50% cold & lightning more)
+    // Multi-element support penalties (e.g. Added Fire/Cold/Lightning Support: -50% other elements more)
+    for (id, d1, d2) in [
+        (
+            "support_cold_and_lightning_damage_+%_final",
+            D::Cold,
+            D::Lightning,
+        ),
+        (
+            "support_fire_and_lightning_damage_+%_final",
+            D::Fire,
+            D::Lightning,
+        ),
+        ("support_cold_and_fire_damage_+%_final", D::Cold, D::Fire),
+    ] {
+        reg.register_single(
+            id,
+            vec![
+                m(
+                    T::SupportedSkill,
+                    K::ElementDamage(d1),
+                    M::More,
+                    U::PercentPoints,
+                ),
+                m(
+                    T::SupportedSkill,
+                    K::ElementDamage(d2),
+                    M::More,
+                    U::PercentPoints,
+                ),
+            ],
+        )?;
+    }
+
+    // Conditional high-frequency support & passive stats backed by explicit ScenarioInput conditions
+    for (id, target, stat, mode, cond) in [
+        (
+            "support_executioner_damage_+%_final_while_on_low_life",
+            T::SupportedSkill,
+            K::Damage(S::All),
+            M::More,
+            C::OnLowLife,
+        ),
+        (
+            "spell_damage_+%_if_have_crit_recently",
+            T::Player,
+            K::Damage(S::Spell),
+            M::Inc,
+            C::CritRecently,
+        ),
+        (
+            "attack_damage_+%_when_on_full_life",
+            T::Player,
+            K::Damage(S::Attack),
+            M::Inc,
+            C::OnFullLife,
+        ),
+        (
+            "attack_speed_+%_if_have_been_hit_recently",
+            T::Player,
+            K::AttackSpeed,
+            M::Inc,
+            C::BeenHitRecently,
+        ),
+        (
+            "damage_+%_while_affected_by_a_herald",
+            T::Player,
+            K::Damage(S::All),
+            M::Inc,
+            C::AffectedByHerald,
+        ),
+        (
+            "evasion_rating_+%_while_surrounded",
+            T::Player,
+            K::Evasion,
+            M::Inc,
+            C::WhileSurrounded,
+        ),
+        (
+            "armour_+%_while_surrounded",
+            T::Player,
+            K::Armour,
+            M::Inc,
+            C::WhileSurrounded,
+        ),
+        (
+            "evasion_rating_+%_if_have_not_been_hit_recently",
+            T::Player,
+            K::Evasion,
+            M::Inc,
+            C::NotHitRecently,
+        ),
+        (
+            "evasion_rating_+%_while_moving",
+            T::Player,
+            K::Evasion,
+            M::Inc,
+            C::WhileMoving,
+        ),
+        (
+            "attack_damage_+%_while_moving",
+            T::Player,
+            K::Damage(S::Attack),
+            M::Inc,
+            C::WhileMoving,
+        ),
+        (
+            "fire_damage_+%_while_affected_by_herald_of_ash",
+            T::Player,
+            K::ElementDamage(D::Fire),
+            M::Inc,
+            C::AffectedByHeraldAsh,
+        ),
+        (
+            "cold_damage_+%_while_affected_by_herald_of_ice",
+            T::Player,
+            K::ElementDamage(D::Cold),
+            M::Inc,
+            C::AffectedByHeraldIce,
+        ),
+        (
+            "lightning_damage_+%_while_affected_by_herald_of_thunder",
+            T::Player,
+            K::ElementDamage(D::Lightning),
+            M::Inc,
+            C::AffectedByHeraldThunder,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![EffectOp::Mod {
+                target,
+                stat,
+                mode,
+                unit: U::PercentPoints,
+                expr: ValueExpr::Slot(0),
+                condition: cond,
+            }],
+        )?;
+    }
+
+    // All-element gain-as-extra (e.g. `Gain 5% of Damage as Extra Damage of all Elements`)
     reg.register_single(
-        "support_cold_and_lightning_damage_+%_final",
+        "non_skill_base_all_damage_%_to_gain_as_cold_fire_lightning",
         vec![
-            m(
-                T::SupportedSkill,
-                K::ElementDamage(D::Cold),
-                M::More,
-                U::PercentPoints,
-            ),
-            m(
-                T::SupportedSkill,
-                K::ElementDamage(D::Lightning),
-                M::More,
-                U::PercentPoints,
-            ),
+            EffectOp::ConvertOrGain {
+                target: T::Player,
+                scope: S::All,
+                from: None,
+                to: D::Fire,
+                pct_slot: 0,
+                is_gain: true,
+                condition: C::Always,
+                per_scenario: None,
+            },
+            EffectOp::ConvertOrGain {
+                target: T::Player,
+                scope: S::All,
+                from: None,
+                to: D::Cold,
+                pct_slot: 0,
+                is_gain: true,
+                condition: C::Always,
+                per_scenario: None,
+            },
+            EffectOp::ConvertOrGain {
+                target: T::Player,
+                scope: S::All,
+                from: None,
+                to: D::Lightning,
+                pct_slot: 0,
+                is_gain: true,
+                condition: C::Always,
+                per_scenario: None,
+            },
         ],
+    )?;
+
+    // Damage per enemy elemental ailment (backed by ScenarioVar::EnemyElementalAilments)
+    reg.register_single(
+        "damage_+%_per_enemy_elemental_ailment",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            stat: K::Damage(S::All),
+            mode: M::Inc,
+            unit: U::PercentPoints,
+            expr: ValueExpr::PerScenario {
+                slot: 0,
+                var: crate::rules::ScenarioVar::EnemyElementalAilments,
+                divisor: 1.0,
+                cap: None,
+            },
+            condition: C::Always,
+        }],
     )?;
 
     Ok(())

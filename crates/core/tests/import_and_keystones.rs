@@ -182,3 +182,92 @@ Implicits: 1
         1e-6,
     );
 }
+
+#[test]
+fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_rules() {
+    let pkt = |id: &str, stats: &[(&str, f64)]| SourcePacket {
+        instance_id: SourceInstanceId(id.into()),
+        domain: SourceDomain::Passive,
+        slots: stats
+            .iter()
+            .map(|&(s, v)| StatSlot {
+                stat_id: s.into(),
+                value: v,
+                is_local: false,
+            })
+            .collect(),
+        provenance: Provenance::default(),
+    };
+    // 1200 base life, 5% Life->ES (= 60 base ES), +25% inc ES -> 1140 Life, 75 ES.
+    let conv = BuildSpec {
+        base_life: 1200.0,
+        base_es: 0.0,
+        packets: vec![pkt(
+            "l2e",
+            &[
+                ("maximum_life_%_to_convert_to_maximum_energy_shield", 5.0),
+                ("maximum_energy_shield_+%", 25.0),
+            ],
+        )],
+        ..BuildSpec::default()
+    };
+    let r = Session::open(conv)
+        .unwrap()
+        .eval(&[MetricId::MaxLife, MetricId::MaxEs]);
+    assert!(r.complete);
+    approx(r.metrics[&MetricId::MaxLife], 1140.0, 1e-6);
+    approx(r.metrics[&MetricId::MaxEs], 75.0, 1e-6);
+
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let mut b_aura = BuildSpec {
+        base_life: 1000.0,
+        active_buffs: vec![("PurityOfFirePlayer".into(), 20)],
+        ..BuildSpec::default()
+    };
+    let ra = Session::open_with_pack(b_aura.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::FireRes]);
+    assert!(ra.complete);
+    assert!(
+        ra.metrics[&MetricId::FireRes] > 0.0,
+        "PurityOfFire must raise player FireRes, got {}",
+        ra.metrics[&MetricId::FireRes]
+    );
+
+    b_aura.active_buffs = vec![("NonExistentBuffPlayer".into(), 1)];
+    let ru = Session::open_with_pack(b_aura, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::FireRes]);
+    assert!(!ru.complete, "unknown active_buff must fail closed");
+
+    let xml_cat = r#"<PathOfBuilding2>
+      <Build level="1" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Items activeItemSet="1" weaponSet="1">
+        <Item id="1">Rarity: RARE
+Test Ring
+Iron Ring
+Catalyst: Xoph's
+CatalystQuality: 20
+Implicits: 0
+{tags:fire,resistance}+40% to Fire Resistance
+{tags:fire,resistance}{unscalable}+10% to Fire Resistance</Item>
+        <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+      </Items>
+      <Config activeConfigSet="1"><ConfigSet id="1"><Input name="resistancePenalty" number="0"/></ConfigSet></Config>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem enabled="true" level="20" corruptLevel="-1" nameSpec="Spark" skillId="SparkPlayer"/>
+        </Skill>
+      </SkillSet></Skills>
+    </PathOfBuilding2>"#;
+    let imp = import_build_code(&encode_pob_xml(xml_cat), Some(&pack), Some(&dec)).unwrap();
+    assert_eq!(imp.build.skill_level, Some(("SparkPlayer".into(), 19)));
+    let rc = Session::open_with_pack(imp.build, pack)
+        .unwrap()
+        .eval(&[MetricId::FireRes]);
+    // 40 * 1.20 = 48 (scaled by Xoph's) + 10 ({unscalable}) = 58.
+    approx(rc.metrics[&MetricId::FireRes], 58.0, 1e-6);
+}

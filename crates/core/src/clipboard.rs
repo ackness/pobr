@@ -299,6 +299,9 @@ fn canonical_stem(stat_id: &str) -> &str {
         .strip_prefix("additional_")
         .or_else(|| stat_id.strip_prefix("base_"))
         .or_else(|| stat_id.strip_prefix("local_"))
+        .or_else(|| stat_id.strip_prefix("wand_mod_"))
+        .or_else(|| stat_id.strip_prefix("staff_mod_"))
+        .or_else(|| stat_id.strip_prefix("foci_mod_"))
         .unwrap_or(stat_id)
 }
 

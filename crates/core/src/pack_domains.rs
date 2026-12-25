@@ -35,6 +35,8 @@ pub struct ArmourProps {
     pub evasion: i32,
     pub energy_shield: i32,
     pub ward: i32,
+    #[serde(default)]
+    pub block: i32,
 }
 
 /// Base item entry compiled from `BaseItemTypes.json` joined with weapon/armour tables.

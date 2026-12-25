@@ -63,6 +63,8 @@ struct ItemHeaderInfo {
     es: f64,
     block: f64,
     quality: f64,
+    catalyst: String,
+    catalyst_quality: f64,
     selected_variant: Option<u32>,
     filled_sockets: usize,
     has_hdr_armour: bool,
@@ -168,8 +170,8 @@ pub fn import_build_code(
     }
 
     let config = parse_pob_config(&xml);
-    let (main_skill, main_skill_id, main_skill_level, linked_supports) =
-        parse_main_skill(&xml, pack);
+    let (main_skill, main_skill_id, main_skill_level, linked_supports, active_buffs) =
+        parse_skills(&xml, pack);
     let skill_level = pack.and_then(|p| {
         if !main_skill_id.is_empty()
             && p.skill_levels
@@ -204,6 +206,7 @@ pub fn import_build_code(
         allocated_passives: decoded.passive_nodes.clone(),
         skill_level,
         linked_supports: resolved_supports,
+        active_buffs,
         ..BuildSpec::default()
     };
     build.scenario.base_resistance_penalty = config.resistance_penalty.unwrap_or(-60.0);
@@ -232,13 +235,11 @@ pub fn import_build_code(
             continue;
         };
         let hdr = extract_item_header_info(raw_text);
-        if hdr.block > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
-            build.base_block_chance = build.base_block_chance.max(hdr.block);
-        }
         if hdr.quality > 0.0 && matches!(slot, SlotKind::WeaponMain | SlotKind::WeaponOff) {
             build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
         }
 
+        let mut decode_slot = slot;
         if let Some(p) = pack
             && let Some(base_name) = extract_item_base_name(raw_text)
             && let Some(base_rec) = p
@@ -246,7 +247,7 @@ pub fn import_build_code(
                 .iter()
                 .find(|b| b.name.eq_ignore_ascii_case(base_name) || b.id == base_name)
         {
-            if hdr.has_hdr_armour || hdr.has_hdr_evasion || hdr.has_hdr_es {
+            if hdr.has_hdr_armour || hdr.has_hdr_evasion || hdr.has_hdr_es || hdr.block > 0.0 {
                 build.item_armour_overrides.push((
                     slot,
                     base_rec.id.clone(),
@@ -258,16 +259,31 @@ pub fn import_build_code(
                             0.0
                         },
                         if hdr.has_hdr_es { hdr.es } else { 0.0 },
+                        hdr.block,
                     ],
                 ));
+            }
+            if slot == SlotKind::WeaponOff {
+                let bid = base_rec.id.as_str();
+                if bid.contains("/Quivers/") {
+                    decode_slot = SlotKind::Quiver;
+                } else if bid.contains("/Shields/") {
+                    decode_slot = SlotKind::Shield;
+                } else if bid.contains("/Foci/") || bid.contains("/Focii/") {
+                    decode_slot = SlotKind::Armour;
+                } else if bid.contains("/Sceptres/") {
+                    decode_slot = SlotKind::Jewellery;
+                }
             }
             build.equipped_bases.push((slot, base_rec.id.clone()));
         } else {
             build.base_armour += hdr.armour;
             build.base_evasion += hdr.evasion;
             build.base_es += hdr.es;
+            if hdr.block > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
+                build.base_block_chance = build.base_block_chance.max(hdr.block);
+            }
         }
-
         let (clean_mods, anoints) =
             extract_pob_item_mod_lines(raw_text, &hdr, config.enable_bonded_mods);
         if let Some(p) = pack {
@@ -284,7 +300,7 @@ pub fn import_build_code(
         }
         decode_item_into_packets(
             &clean_mods,
-            slot,
+            decode_slot,
             &item_id,
             &hdr,
             decoder,
@@ -460,7 +476,7 @@ fn map_pob_slot(name: &str, weapon_set: &str) -> Option<SlotKind> {
         "Weapon 1" | "Weapon 2" | "Weapon 1 Swap" | "Weapon 2 Swap" => None,
         "Body Armour" | "Helmet" | "Gloves" | "Boots" => Some(SlotKind::Armour),
         "Shield" => Some(SlotKind::Shield),
-        "Amulet" | "Ring 1" | "Ring 2" | "Belt" => Some(SlotKind::Jewellery),
+        "Amulet" | "Ring 1" | "Ring 2" | "Ring 3" | "Belt" => Some(SlotKind::Jewellery),
         "Quiver" => Some(SlotKind::Quiver),
         s if s.starts_with("Flask") => Some(SlotKind::Flask),
         s if s.starts_with("Charm") => Some(SlotKind::Charm),
@@ -517,7 +533,7 @@ fn parse_equipped_slots(xml: &str) -> EquippedSlots {
         return (Vec::new(), None);
     };
 
-    let mut slots = Vec::new();
+    let mut raw_slots: Vec<(&str, String)> = Vec::new();
     let mut r1 = None;
     let mut r2 = None;
     let mut srest = body;
@@ -537,11 +553,25 @@ fn parse_equipped_slots(xml: &str) -> EquippedSlots {
             } else if name == "Ring 2" {
                 r2 = Some(item_id.to_owned());
             }
-            if let Some(slot) = map_pob_slot(name, weapon_set) {
-                slots.push((slot, item_id.to_owned()));
-            }
+            raw_slots.push((name, item_id.to_owned()));
         }
         srest = &after[gt + 1..];
+    }
+    // Only inherit Weapon 1 from set 1 when weaponSet="2" has neither Weapon 1 Swap nor Weapon 2 Swap
+    // (indicating a single locked weapon setup); never leak set 1's off-hand into an occupied set 2.
+    let has_any_swap = raw_slots
+        .iter()
+        .any(|(n, _)| *n == "Weapon 1 Swap" || *n == "Weapon 2 Swap");
+    let eff_ws = if weapon_set == "2" && !has_any_swap {
+        "1"
+    } else {
+        weapon_set
+    };
+    let mut slots = Vec::with_capacity(raw_slots.len());
+    for (name, item_id) in raw_slots {
+        if let Some(slot) = map_pob_slot(name, eff_ws) {
+            slots.push((slot, item_id));
+        }
     }
     let ring_pair = r1.zip(r2);
     (slots, ring_pair)
@@ -635,6 +665,7 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
         .unwrap_or("1");
     let body = extract_block_by_id(config_block, "ConfigSet", active_cfg).unwrap_or(config_block);
 
+    let mut enemy_ailments_seen = std::collections::BTreeSet::new();
     let mut rest = body;
     while let Some(s) = rest.find("<Input ") {
         let ia = &rest[s..];
@@ -657,15 +688,54 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
                 "conditionCritRecently" if is_true => {
                     cfg.conditions.push(ConditionKey::CritRecently)
                 }
+                "conditionBeenHitRecently" if is_true => {
+                    cfg.conditions.push(ConditionKey::BeenHitRecently)
+                }
+                "conditionMoving" if is_true => cfg.conditions.push(ConditionKey::WhileMoving),
                 "conditionLowLife" if is_true => cfg.conditions.push(ConditionKey::OnLowLife),
                 "conditionFullLife" if is_true => cfg.conditions.push(ConditionKey::OnFullLife),
-                "conditionEnemyFrozen" if is_true => cfg.conditions.push(ConditionKey::EnemyFrozen),
+                "conditionEnemyIgnited"
+                | "conditionEnemyChilled"
+                | "conditionEnemyShocked"
+                | "conditionEnemyFrozen"
+                    if is_true =>
+                {
+                    if name == "conditionEnemyFrozen" {
+                        cfg.conditions.push(ConditionKey::EnemyFrozen);
+                    }
+                    if enemy_ailments_seen.insert(name) {
+                        if let Some((_, c)) = cfg
+                            .vars
+                            .iter_mut()
+                            .find(|(k, _)| *k == ScenarioVar::EnemyElementalAilments)
+                        {
+                            *c += 1.0;
+                        } else {
+                            cfg.vars.push((ScenarioVar::EnemyElementalAilments, 1.0));
+                        }
+                    }
+                }
+                "scavengedPlatingStacks" => {
+                    if let Some(v) = num {
+                        cfg.vars.push((ScenarioVar::ScavengedPlatingStacks, v));
+                    }
+                }
+                "configResonanceCount" => {
+                    if let Some(v) = num {
+                        cfg.vars.push((ScenarioVar::TrinityResonance, v));
+                    }
+                }
                 "conditionEnemyFireExposure" if is_true => cfg.enemy_exposures[1] -= 20.0,
                 "conditionEnemyColdExposure" if is_true => cfg.enemy_exposures[2] -= 20.0,
                 "conditionEnemyLightningExposure" if is_true => cfg.enemy_exposures[3] -= 20.0,
                 "multiplierRage" => {
                     if let Some(v) = num {
                         cfg.vars.push((ScenarioVar::Rage, v));
+                    }
+                }
+                "windDancerStacks" => {
+                    if let Some(v) = num {
+                        cfg.vars.push((ScenarioVar::WindDancerStacks, v));
                     }
                 }
                 "usePowerCharges" if is_true => cfg.vars.push((ScenarioVar::PowerCharges, 3.0)),
@@ -727,6 +797,10 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             info.block = parse_val(r.trim());
         } else if let Some(r) = line.strip_prefix("Quality:") {
             info.quality = parse_val(r.trim());
+        } else if let Some(r) = line.strip_prefix("Catalyst:") {
+            info.catalyst = r.trim().to_ascii_lowercase();
+        } else if let Some(r) = line.strip_prefix("CatalystQuality:") {
+            info.catalyst_quality = parse_val(r.trim());
         } else if let Some(r) = line.strip_prefix("Selected Variant:") {
             info.selected_variant = r.trim().parse::<u32>().ok();
         } else if let Some(r) = line.strip_prefix("Rune:") {
@@ -871,10 +945,14 @@ fn extract_pob_item_mod_lines(
 
         let mut range = 0.5_f64;
         let mut variant_allowed = true;
+        let mut unscalable = false;
+        let mut tags_str = "";
         while line.starts_with('{') {
             if let Some(close) = line.find('}') {
                 let tag = &line[1..close];
-                if let Some(rstr) = tag.strip_prefix("range:")
+                if tag == "unscalable" {
+                    unscalable = true;
+                } else if let Some(rstr) = tag.strip_prefix("range:")
                     && let Ok(rv) = rstr.trim().parse::<f64>()
                     && rv.is_finite()
                 {
@@ -886,6 +964,8 @@ fn extract_pob_item_mod_lines(
                         .split(',')
                         .filter_map(|t| t.trim().parse::<u32>().ok())
                         .any(|v| v == sel);
+                } else if let Some(tstr) = tag.strip_prefix("tags:") {
+                    tags_str = tstr;
                 }
                 line = line[close + 1..].trim_start();
             } else {
@@ -909,9 +989,17 @@ fn extract_pob_item_mod_lines(
             continue;
         }
         let expanded = expand_pob_ranges(line, range);
-        let final_line = match expand_per_socket_filled(&expanded, hdr.filled_sockets) {
+        let scaled = if !unscalable
+            && hdr.catalyst_quality > 0.0
+            && catalyst_matches_tags(&hdr.catalyst, tags_str)
+        {
+            scale_line_numbers(&expanded, hdr.catalyst_quality)
+        } else {
+            expanded
+        };
+        let final_line = match expand_per_socket_filled(&scaled, hdr.filled_sockets) {
             Some(s) => s,
-            None => expanded,
+            None => scaled,
         };
         if final_line.is_empty() {
             continue;
@@ -922,6 +1010,57 @@ fn extract_pob_item_mod_lines(
         out.push_str(&final_line);
     }
     (out, anoints)
+}
+
+fn catalyst_matches_tags(catalyst: &str, tags: &str) -> bool {
+    if catalyst.is_empty() || tags.is_empty() {
+        return false;
+    }
+    let norm = catalyst.trim().trim_end_matches("'s");
+    let needle = match norm {
+        "reaver" => "attack",
+        "sibilant" => "caster",
+        "carapace" => "defences",
+        "flesh" => "life",
+        "neural" => "mana",
+        "adaptive" => "attribute",
+        "esh" => "lightning",
+        "tul" => "cold",
+        "xoph" => "fire",
+        "uul-netol" => "physical",
+        "chayula" => "chaos",
+        "skittering" => "speed",
+        _ => return false,
+    };
+    tags.split(',').any(|t| t.trim() == needle)
+}
+
+fn scale_line_numbers(line: &str, catalyst_quality: f64) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() {
+            let mut num = String::from(c);
+            while let Some(&nc) = chars.peek() {
+                if nc.is_ascii_digit() || nc == '.' {
+                    num.push(nc);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            if let Ok(v) = num.parse::<f64>() {
+                // Avoid IEEE-754 downward drift like `100.0 * 1.15 = 114.99999999999999 -> 114`.
+                let prod = (v * (100.0 + catalyst_quality) / 100.0 + 1e-9).floor();
+                out.push_str(&format!("{}", prod as i64));
+                continue;
+            }
+            out.push_str(&num);
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn extract_item_base_name(raw_text: &str) -> Option<&str> {
@@ -947,13 +1086,15 @@ fn extract_item_base_name(raw_text: &str) -> Option<&str> {
     }
 }
 
-fn parse_main_skill(xml: &str, pack: Option<&GamePack>) -> (String, String, u16, Vec<String>) {
+type ParsedSkills = (String, String, u16, Vec<String>, Vec<(String, u16)>);
+
+fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
     let main_group_idx = find_tag(xml, "Build")
         .and_then(|t| extract_attr(t, "mainSocketGroup"))
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(1);
     let Some(skills_start) = xml.find("<Skills") else {
-        return (String::new(), String::new(), 1, Vec::new());
+        return (String::new(), String::new(), 1, Vec::new(), Vec::new());
     };
     let after = &xml[skills_start..];
     let end = after.find("</Skills>").unwrap_or(after.len());
@@ -978,6 +1119,14 @@ fn parse_main_skill(xml: &str, pack: Option<&GamePack>) -> (String, String, u16,
         sid.starts_with("Support") || sid.contains("SupportPlayer")
     };
 
+    let weapon_set = find_tag(xml, "Items")
+        .and_then(|t| extract_attr(t, "weaponSet"))
+        .unwrap_or("1");
+    let set_attr = match weapon_set {
+        "2" => "set2",
+        "3" => "set3",
+        _ => "set1",
+    };
     let mut skills: Vec<(bool, String, String, u16, Vec<String>)> = Vec::new();
     let mut rest = body;
     while let Some(s) = rest.find("<Skill ") {
@@ -986,7 +1135,9 @@ fn parse_main_skill(xml: &str, pack: Option<&GamePack>) -> (String, String, u16,
             break;
         };
         let open_tag = &skill_after[..=gt];
-        let enabled = extract_attr(open_tag, "enabled").unwrap_or("true") != "false";
+        let enabled_in_set = extract_attr(open_tag, set_attr).unwrap_or("true") != "false";
+        let enabled =
+            extract_attr(open_tag, "enabled").unwrap_or("true") != "false" && enabled_in_set;
         let main_active_idx = extract_attr(open_tag, "mainActiveSkill")
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|&v| v >= 1)
@@ -1010,10 +1161,14 @@ fn parse_main_skill(xml: &str, pack: Option<&GamePack>) -> (String, String, u16,
             if gem_enabled {
                 let sid = extract_attr(gtag, "skillId").unwrap_or("").to_owned();
                 let name = extract_attr(gtag, "nameSpec").unwrap_or("").to_owned();
-                let level = extract_attr(gtag, "level")
+                let base_lvl = extract_attr(gtag, "level")
                     .and_then(|v| v.parse::<u16>().ok())
                     .filter(|&l| l >= 1)
                     .unwrap_or(1);
+                let corrupt_lvl = extract_attr(gtag, "corruptLevel")
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .unwrap_or(0);
+                let level = (i32::from(base_lvl).saturating_add(corrupt_lvl)).clamp(1, 40) as u16;
                 if is_support_gem(&sid) {
                     supports.push(sid);
                 } else {
@@ -1043,17 +1198,59 @@ fn parse_main_skill(xml: &str, pack: Option<&GamePack>) -> (String, String, u16,
         rest = &skill_body_start[skill_end..];
     }
 
-    if let Some((true, name, sid, level, sups)) =
-        main_group_idx.checked_sub(1).and_then(|i| skills.get(i))
-        && (!name.is_empty() || !sid.is_empty())
-    {
-        return (name.clone(), sid.clone(), *level, sups.clone());
+    let chosen_idx = main_group_idx
+        .checked_sub(1)
+        .filter(|&i| {
+            skills
+                .get(i)
+                .is_some_and(|(en, name, sid, _, _)| *en && (!name.is_empty() || !sid.is_empty()))
+        })
+        .or_else(|| {
+            skills
+                .iter()
+                .position(|(en, name, sid, _, _)| *en && (!name.is_empty() || !sid.is_empty()))
+        });
+    let is_known_buff_or_curse = |sid: &str| {
+        matches!(
+            sid,
+            "WindDancerPlayer"
+                | "ScavengedPlatingPlayer"
+                | "ArchmagePlayer"
+                | "ChargeRegulationPlayer"
+                | "TrinityPlayer"
+                | "HeraldOfAshPlayer"
+                | "HeraldOfIcePlayer"
+                | "HeraldOfThunderPlayer"
+                | "ElementalWeaknessPlayer"
+                | "DespairPlayer"
+                | "FlammabilityPlayer"
+                | "ConductivityPlayer"
+                | "HypothermiaPlayer"
+                | "VulnerabilityPlayer"
+                | "PurityOfFirePlayer"
+                | "PurityOfIcePlayer"
+                | "PurityOfLightningPlayer"
+        )
+    };
+    let active_buffs: Vec<(String, u16)> = skills
+        .iter()
+        .enumerate()
+        .filter(|&(i, (en, _, sid, _, _))| {
+            *en && Some(i) != chosen_idx && is_known_buff_or_curse(sid)
+        })
+        .map(|(_, (_, _, sid, lvl, _))| (sid.clone(), *lvl))
+        .collect();
+    if let Some(i) = chosen_idx {
+        let (_, name, sid, level, sups) = &skills[i];
+        return (
+            name.clone(),
+            sid.clone(),
+            *level,
+            sups.clone(),
+            active_buffs,
+        );
     }
-    skills
-        .into_iter()
-        .find(|(enabled, name, sid, _, _)| *enabled && (!name.is_empty() || !sid.is_empty()))
-        .map(|(_, name, sid, level, sups)| (name, sid, level, sups))
-        .unwrap_or_else(|| (String::new(), String::new(), 1, Vec::new()))
+    (String::new(), String::new(), 1, Vec::new(), active_buffs)
 }
 
 /// Shared helper for `<SkillSet id="...">`, `<ItemSet id="...">`, and `<ConfigSet id="...">`.

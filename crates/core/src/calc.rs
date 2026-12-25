@@ -146,10 +146,14 @@ pub struct BuildSpec {
     pub base_evasion: f64,
     #[serde(default)]
     pub base_block_chance: f64,
-    /// Settled PoB item-header `(armour, evasion, es)` keyed by `(SlotKind, base_id)` so
+    /// Settled PoB item-header `(armour, evasion, es, block)` keyed by `(SlotKind, base_id)` so
     /// unequipping a base item cleanly invalidates its header override and slot defences.
     #[serde(default)]
-    pub item_armour_overrides: Vec<(SlotKind, String, [f64; 3])>,
+    pub item_armour_overrides: Vec<(SlotKind, String, [f64; 4])>,
+    /// Resolved per-slot base defences `[armour, evasion, es]` populated during `resolve_equipped_bases`
+    /// so slot-specific modifiers (`body_armour_+%`, `energy_shield_from_focus_+%`, etc.) work with or without item headers.
+    #[serde(skip)]
+    pub resolved_slot_defences: Vec<(SlotKind, String, [f64; 3])>,
     /// When true, `resolve_base_items` skips `base.implicit_mods` defaults because explicit item
     /// text (including actual implicit rolls) was already decoded during build-code import.
     #[serde(default)]
@@ -191,6 +195,9 @@ pub struct BuildSpec {
     pub skill_level: Option<(String, u16)>,
     #[serde(default)]
     pub linked_supports: Vec<String>,
+    /// Enabled secondary buff/reservation/curse skills `(effect_id, level)` resolved from `GamePack`.
+    #[serde(default)]
+    pub active_buffs: Vec<(String, u16)>,
     #[serde(default)]
     pub skill_base_multiplier: Option<f64>,
     #[serde(default)]
@@ -215,6 +222,7 @@ impl Default for BuildSpec {
             base_evasion: 0.0,
             base_block_chance: 0.0,
             item_armour_overrides: Vec::new(),
+            resolved_slot_defences: Vec::new(),
             skip_base_implicits: false,
             passive_attribute_choices: Vec::new(),
             socketed_jewels: Vec::new(),
@@ -240,6 +248,7 @@ impl Default for BuildSpec {
             equipped_bases: Vec::new(),
             skill_level: None,
             linked_supports: Vec::new(),
+            active_buffs: Vec::new(),
             skill_base_multiplier: None,
             skill_attack_speed_multiplier: None,
             spell_base: None,
@@ -758,23 +767,35 @@ fn resolve_5elem_hit(
     build: &BuildSpec,
     actors: &ActorInputs,
     survival: &Survival,
+    hand_slot: Option<SlotKind>,
     base: [f64; 5],
-    is_spell: bool,
     skill_base_mult: f64,
     base_crit_pct: f64,
 ) -> hit::ResolvedHit {
-    let has_bow = build.equipped_bases.iter().any(|(s, id)| {
-        *s == SlotKind::WeaponMain && (id.contains("/Bows/") || id.contains("/Crossbows/"))
+    let is_spell = hand_slot.is_none();
+    let hand_id = hand_slot.and_then(|hs| {
+        build
+            .equipped_bases
+            .iter()
+            .find(|(s, _)| *s == hs)
+            .map(|(_, id)| id.as_str())
     });
-    let has_wand = build
-        .equipped_bases
-        .iter()
-        .any(|(s, id)| *s == SlotKind::WeaponMain && id.contains("/Wands/"));
-    let has_staff = build
-        .equipped_bases
-        .iter()
-        .any(|(s, id)| *s == SlotKind::WeaponMain && id.contains("/Staves/"));
-    let is_projectile_skill = has_bow
+    let has_bow = hand_id.is_some_and(|id| id.contains("/Bows/"));
+    let has_crossbow = hand_id.is_some_and(|id| id.contains("/Crossbows/"));
+    let has_ranged = has_bow || has_crossbow;
+    let has_sword = hand_id.is_some_and(|id| id.contains("Sword"));
+    let has_dagger = hand_id.is_some_and(|id| id.contains("Dagger"));
+    let has_two_hand_melee = hand_id.is_some_and(|id| {
+        id.contains("/TwoHandWeapons/")
+            && !id.contains("/Bows/")
+            && !id.contains("/Crossbows/")
+            && !id.contains("/Staves/")
+    });
+    let has_one_hand = hand_id.is_some_and(|id| id.contains("/OneHandWeapons/"));
+    let has_shield = build.equipped_bases.iter().any(|(s, id)| {
+        matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
+    });
+    let is_projectile_skill = has_ranged
         || build.skill_level.as_ref().is_some_and(|(eff, _)| {
             let low = eff.to_ascii_lowercase();
             low.contains("spark")
@@ -810,20 +831,6 @@ fn resolve_5elem_hit(
         .player_mods
         .inc_sum(TargetSel::Player, StatKey::Damage(Scope::All))
         + spell_per_100_mana
-        + if has_wand {
-            actors
-                .player_mods
-                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Wand))
-        } else {
-            0.0
-        }
-        + if has_staff {
-            actors
-                .player_mods
-                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Staff))
-        } else {
-            0.0
-        }
         + if is_spell {
             actors
                 .player_mods
@@ -843,33 +850,63 @@ fn resolve_5elem_hit(
                     actors
                         .player_mods
                         .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Bow))
-                        + actors
-                            .player_mods
-                            .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Projectile))
                 } else {
+                    0.0
+                }
+                + if is_projectile_skill {
+                    actors
+                        .player_mods
+                        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Projectile))
+                } else {
+                    0.0
+                }
+                + if !has_ranged {
                     actors
                         .player_mods
                         .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Melee))
+                        + if has_sword {
+                            actors
+                                .player_mods
+                                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Sword))
+                        } else {
+                            0.0
+                        }
+                        + if has_dagger {
+                            actors
+                                .player_mods
+                                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::Dagger))
+                        } else {
+                            0.0
+                        }
+                        + if has_two_hand_melee {
+                            actors
+                                .player_mods
+                                .inc_sum(TargetSel::Player, StatKey::Damage(Scope::TwoHandMelee))
+                        } else {
+                            0.0
+                        }
+                } else {
+                    0.0
+                }
+                + if has_one_hand {
+                    actors
+                        .player_mods
+                        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::OneHand))
+                } else {
+                    0.0
+                }
+                + if has_shield {
+                    actors
+                        .player_mods
+                        .inc_sum(TargetSel::Player, StatKey::Damage(Scope::WhileShield))
+                } else {
+                    0.0
                 }
         };
-    let weapon_more = if has_wand {
-        actors
-            .player_mods
-            .more_mult(TargetSel::Player, StatKey::Damage(Scope::Wand))
-    } else {
-        1.0
-    } * if has_staff {
-        actors
-            .player_mods
-            .more_mult(TargetSel::Player, StatKey::Damage(Scope::Staff))
-    } else {
-        1.0
-    };
     let base_more = actors
         .player_mods
         .more_mult(TargetSel::Player, StatKey::Damage(Scope::All))
         * rage_more
-        * weapon_more
         * if is_spell {
             actors
                 .player_mods
@@ -889,13 +926,22 @@ fn resolve_5elem_hit(
                     actors
                         .player_mods
                         .more_mult(TargetSel::Player, StatKey::Damage(Scope::Bow))
-                        * actors
-                            .player_mods
-                            .more_mult(TargetSel::Player, StatKey::Damage(Scope::Projectile))
                 } else {
+                    1.0
+                }
+                * if is_projectile_skill {
+                    actors
+                        .player_mods
+                        .more_mult(TargetSel::Player, StatKey::Damage(Scope::Projectile))
+                } else {
+                    1.0
+                }
+                * if !has_ranged {
                     actors
                         .player_mods
                         .more_mult(TargetSel::Player, StatKey::Damage(Scope::Melee))
+                } else {
+                    1.0
                 }
         };
     let generic_elem_inc = actors
@@ -919,7 +965,23 @@ fn resolve_5elem_hit(
             .more_mult(TargetSel::Player, StatKey::ElemAttackDamage)
     };
 
-    let post = hit::apply_conversion_and_gain(base, &actors.conversion);
+    let mut conv = actors.conversion.clone();
+    let is_channelled_spell = build.skill_level.as_ref().is_some_and(|(eff, _)| {
+        let low = eff.to_ascii_lowercase();
+        low.contains("channel") || low.contains("flameblast") || low.contains("incinerate")
+    });
+    if is_spell && !is_channelled_spell {
+        let archmage_rate = actors.player_mods.eval(
+            TargetSel::Player,
+            StatKey::ArchmageGainLightningPer100Mana,
+            0.0,
+        );
+        if archmage_rate > 0.0 && survival.max_mana >= 100.0 {
+            conv.gain_all_as[DamageType::Lightning.idx()] +=
+                archmage_rate * (survival.max_mana / 100.0).floor();
+        }
+    }
+    let post = hit::apply_conversion_and_gain(base, &conv);
     let all_elem_pen = actors
         .player_mods
         .eval(TargetSel::Player, StatKey::AllElemPenetration, 0.0);
@@ -940,6 +1002,13 @@ fn resolve_5elem_hit(
         let dt_inc = actors
             .player_mods
             .inc_sum(TargetSel::Player, StatKey::ElementDamage(dt))
+            + if !is_spell {
+                actors
+                    .player_mods
+                    .inc_sum(TargetSel::Player, StatKey::ElemAttackDamageByType(dt))
+            } else {
+                0.0
+            }
             + if is_elem {
                 generic_elem_inc + elem_attack_inc
             } else {
@@ -991,13 +1060,21 @@ fn resolve_5elem_hit(
         actors
             .player_mods
             .eval(TargetSel::Player, StatKey::BaseCritChance(Scope::All), 0.0);
+    let bow_crit_mult = if !is_spell && has_bow {
+        actors
+            .player_mods
+            .eval(TargetSel::Player, StatKey::CritMult(Scope::Bow), 0.0)
+    } else {
+        0.0
+    };
     let crit_bonus_pct = 100.0
         + actors
             .player_mods
             .eval(TargetSel::Player, StatKey::CritMult(Scope::All), 0.0)
         + actors
             .player_mods
-            .eval(TargetSel::Player, StatKey::CritMult(crit_scope), 0.0);
+            .eval(TargetSel::Player, StatKey::CritMult(crit_scope), 0.0)
+        + bow_crit_mult;
     let crit_mult = (1.0 + crit_bonus_pct / 100.0).max(1.0);
     let crit_chance =
         ((base_crit_pct + base_crit_bonus) * (1.0 + crit_inc / 100.0) / 100.0).clamp(0.0, 1.0);
@@ -1035,7 +1112,7 @@ fn stage3_hand_hits(
             sp.base_chaos + actors.global_added_spell[4],
         ];
         let resolved_hit =
-            resolve_5elem_hit(build, actors, survival, base, true, 1.0, sp.base_crit_pct);
+            resolve_5elem_hit(build, actors, survival, None, base, 1.0, sp.base_crit_pct);
         vec![HandHit {
             slot: SlotKind::WeaponMain,
             avg_hit: resolved_hit.avg_hit,
@@ -1055,8 +1132,8 @@ fn stage3_hand_hits(
                     build,
                     actors,
                     survival,
+                    Some(w.slot),
                     w.base_by_elem,
-                    false,
                     skill_base_mult,
                     w.base_crit_pct,
                 );

@@ -132,6 +132,7 @@ fn compile_game_pack_inner(
         "facts/tables/BaseItemTypes.json",
         "facts/tables/WeaponTypes.json",
         "facts/tables/ArmourTypes.json",
+        "facts/tables/ShieldTypes.json",
         "facts/tables/GrantedEffectsPerLevel.json",
         "facts/tables/GrantedEffectStatSetsPerLevel.json",
         "facts/tables/DefaultMonsterStats.json",
