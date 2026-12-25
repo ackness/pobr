@@ -126,3 +126,13 @@ Project skills live in `.agents/skills/` (symlinked under `.claude/skills/`):
 - **Documentation upkeep**: rewrite or delete superseded prose instead of
   appending history; keep scratch reports in `.cache/` or `study/`. Each rule
   has one home ([documentation upkeep](docs/maintainer-guide.md#documentation-upkeep)).
+- **CLI-only agent interface (never add an MCP server)**: PoBR serves AI agents
+  exclusively through the standalone `pobr` CLI (`pobr --skill`, `pobr setup`,
+  structured CSV/JSON output, and deterministic exit codes). Never add, propose,
+  or wrap PoBR in an MCP server or long-lived RPC daemon.
+- **Zero-cookie network boundary**: all core calculation, audit, solver,
+  encyclopedia, crafting-odds, and regex commands remain 100% offline. Optional
+  live public queries (WeGame, public `trade2` instant-buyout `securable`,
+  `poe2scout`, `poe.ninja`, and public share URLs) must never accept, read, or
+  emit `POESESSID` or any account cookie, must stop immediately on HTTP 403/429,
+  and must fail fast with exit code `5` under `--offline`.

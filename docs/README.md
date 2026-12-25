@@ -11,6 +11,7 @@ are authoritative where prose lags.
 | --- | --- |
 | Overview and importing your build | [Project README (English)](../README.md) / [简体中文](../README.zh-CN.md) |
 | Install and use the standalone CLI (`pobr`) | [CLI Guide](cli.md) |
+| Connect AI coding agents (`pobr setup`, CLI-only, 12 prompts, playbooks) | [AI Agent Setup](agent-setup.md) / [简体中文](agent-setup.zh-CN.md) · [Playbooks (ZH)](agent-playbooks.zh-CN.md) · [PoE2 Build Logic (ZH)](poe2-build-logic.zh-CN.md) |
 | Run the Web app locally | [Web README (English)](../web/README.md) / [简体中文](../web/README.zh-CN.md) |
 | Paste share codes, import files, or move builds across devices | [Import and Share Formats](import-formats.md), [Web Build Workspace](web-contracts.md#web-build-workspace), [WeGame Import](wegame-import.md) |
 | Upgrade planners, trade search, and jewel search | [Web Feature Contracts](web-contracts.md#upgrade-guidance), [Trade Special Affixes](trade-special-affixes.md), [Jewel Search](jewel-search.md) |
@@ -44,7 +45,7 @@ direction, and cross-cutting policies live in
 | Adopt game/locale/art packages, cut a release, or roll back | [RELEASING.md](../RELEASING.md) |
 | Data lock, import, runtime bundles, and local selection | [Data Pipeline](../pipeline/README.md), [Domain Policies & Rules](../rules/README.md), [Data Directory](data-directory.md), [Version-Bump Architecture](version-bump-architecture.md) |
 | Data provenance, three-repo ownership, and storage boundaries | [Data Architecture](data-architecture.md) |
-| Active package status, domain gaps, and current priorities | [Data Status](data-status.md) |
+| Active package status, domain gaps, and current priorities | [Data Status](data-status.md), [RePoE Encyclopedia Backlog](repoe-encyclopedia-backlog.md) |
 | Cross-check against pinned PoB2 Lua | [PoB2 Oracle](../tools/pob2-oracle/README.md) |
 | Measure build performance or WASM bundle size | [Slow Builds and On-Demand Reports](development-workflow.md#slow-builds-and-on-demand-reports), [WASM Package](wasm-package.md) |
 

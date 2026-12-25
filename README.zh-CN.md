@@ -74,14 +74,10 @@ PoBR 是以 [Path of Building for PoE2](https://github.com/PathOfBuildingCommuni
 
 ### 直接交给 AI Agent 安装并试用
 
-`pobr` 内置了结构化指南（`pobr --skill`），默认输出精简 CSV，可以直接交给
-AI Agent（如 Claude Code、Codex、Cursor 等）安装并操作。把下面这句话发给你的
-Agent 就能直接上手试算：
+`pobr` 内置了结构化指南（`pobr --skill`）、多客户端一键技能部署（`pobr setup`）与精简 CSV 输出，坚持纯 CLI 交互（永不提供 MCP 服务），支持 Claude Code、Codex、Cursor、Antigravity、OpenCode、DSH 等 AI Agent 直接驱动。详见 [AI Agent 一键接入指南](docs/agent-setup.zh-CN.md)、[六大实战工作流手册](docs/agent-playbooks.zh-CN.md) 与 [PoE2 1.0 构筑逻辑参考](docs/poe2-build-logic.zh-CN.md)，或直接发送下面这句话试用：
 
-> 请通过 `https://pobr.win/install.sh` 安装 `pobr` CLI，运行 `pobr --skill` 和
-> `pobr data verify`，然后导入我的流放之路 2 构筑 `<粘贴 PoB2 分享码、.build
-> 文件路径或 WeGame 分享码>`（加 `--use --calc` 设为默认并试算），帮我分析当前属性，
-> 给出辅助宝石与天赋树的提升建议。
+> 请通过 `https://pobr.win/install.sh` 安装 `pobr` CLI，运行 `pobr setup --workspace .` 和
+> `pobr doctor`，然后导入我的流放之路 2 构筑 `<粘贴 PoB2 分享码、.build 文件路径、pobb.in 或 WeGame 链接>`（加 `--use --intake` 设为默认并体检），运行 `pobr audit` 与 `pobr tree plan`，给出脱水评估、零花钱补抗与升级建议。
 
 ### 手动安装
 
