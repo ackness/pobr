@@ -148,7 +148,7 @@ impl<'a> Facts<'a> {
         let reference_context = context(raw)?;
         let actual_context_sha256 = sha256_hex(&reader::json_bytes(&reference_context)?);
         let reference_context_verified =
-            actual_context_sha256 == policy.qualification.context_sha256;
+            policy.qualification.matches_context(&actual_context_sha256);
         if !reference_context_verified {
             coverage.decide(
                 Issue::new(

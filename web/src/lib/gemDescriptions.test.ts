@@ -26,6 +26,7 @@ afterEach(() => setGameLocales([]));
 
 it.each([
   ['[A|B]', 'B'], ['[A|]', ''], ['[A]', 'A'], ['[A] [B|C]', 'A C'],
+  ['[Return|Returning] Projectile|Projectiles] cannot be copied.', 'Returning Projectiles cannot be copied.'],
   ['First\r\nSecond', 'First\nSecond'], ['First\\nSecond', 'First\nSecond'],
   ['First\\r\\nSecond', 'First\nSecond'], [' \t [Key| Text ] \r\n', 'Text'],
   // A third part is not game markup: the brackets stay, so the text is rejected rather than shown as "B|C".

@@ -678,8 +678,22 @@ fn conditional_affixes_defences_require_their_own_recent_events() {
     }
     let changed = run(&b, &lines);
     let on = changed.output();
-    assert_eq!(on.max_fire_resistance, base.max_fire_resistance + 1.0);
-    assert_eq!(on.max_cold_resistance, base.max_cold_resistance + 1.0);
+    let adaptive_skin_max_res: f64 = crate::test_data().passive_nodes[&43250]
+        .stats
+        .iter()
+        .find_map(|s| {
+            s.strip_prefix('+')
+                .and_then(|r| r.split('%').next()?.parse().ok())
+        })
+        .expect("Adaptive Skin (43250) max resistance bonus");
+    assert_eq!(
+        on.max_fire_resistance,
+        base.max_fire_resistance + adaptive_skin_max_res
+    );
+    assert_eq!(
+        on.max_cold_resistance,
+        base.max_cold_resistance + adaptive_skin_max_res
+    );
     assert_eq!(on.max_lightning_resistance, base.max_lightning_resistance);
     assert_eq!(on.max_chaos_resistance, base.max_chaos_resistance);
     assert_eq!(on.avoid_stun, 100.0);

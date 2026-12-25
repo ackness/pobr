@@ -17,7 +17,10 @@
       "Stats",
       "Stat1Value"
     ],
-    "context_sha256": "fdcaaaf7f192a4e0cba35ceeb369e89d8d8f13f4da57d33dafbb84fcbad74c19"
+    "context_sha256": "fdcaaaf7f192a4e0cba35ceeb369e89d8d8f13f4da57d33dafbb84fcbad74c19",
+    "accepted_context_sha256": [
+      "7cf00e1ad7361e6da44840d4aff0203088aeaa7c71dd6836dc328613ad947496"
+    ]
   },
   "statement": "Target facts (PassiveSkills, Stats, Characters, ClassPassiveSkillOverrides, PassiveSkillTrees, passives.json PSG, supplement Ascendancy/AscendancyPassiveSkillOverrides/ClientStrings/SkillGems/BaseItemTypes, passive_tree CSD) plus the target patch official-tree reference own base/passive_tree.json and base/passive_tree_meta.json with zero compat_seed dependency. Excluded placeholders are derived natively from Ascendancy.Disabled, empty/[DNT names, and non-anointment nodes absent from the official tree. Node text renders from CSD + ClientStrings/SkillGems non-stat grants, falling back to the target official-tree client text for the bounded set of displayless helper stats, passive buffs, ambiguous descriptors, or zero-valued stats. Unconditional single-stat normal nodes retain whole-row context qualification against maximum_resistances1."
 }

@@ -195,16 +195,24 @@ fn crossbow_firing_skill_inherits_ammo_sibling_mana_cost() {
         )
         .set_item(EquipmentSlot::Weapon1, bare_weapon("Makeshift Crossbow"));
     let out = calculate_with_data(&build, &data, &opts()).expect("calculate");
-    // In 1.0.0.1, GalvanicRoundsPlayer level 20 carries its own 18 Mana cost, paid per shot.
+    let expected_mana_cost = f64::from(
+        data.granted_effect_levels["GalvanicRoundsPlayer"][19]
+            .cost_amounts
+            .first()
+            .copied()
+            .expect("GalvanicRoundsPlayer lv20 mana cost"),
+    );
+    assert!(expected_mana_cost > 0.0);
+    // In 1.0+, GalvanicRoundsPlayer level 20 carries its own Mana cost, paid per shot.
     assert_eq!(
-        out.mana_cost, 18.0,
+        out.mana_cost, expected_mana_cost,
         "should use lv20 firing skill mana cost"
     );
     assert!(
-        (out.mana_per_second_cost - 18.0 * out.effective_action_rate).abs() < 1e-3,
+        (out.mana_per_second_cost - expected_mana_cost * out.effective_action_rate).abs() < 1e-3,
         "1.0 per-second mana cost should pay per shot at effective rate: {} vs {}",
         out.mana_per_second_cost,
-        18.0 * out.effective_action_rate
+        expected_mana_cost * out.effective_action_rate
     );
 
     // Legacy pre-1.0 data shape: firing skill has 0 own cost and inherits the

@@ -805,6 +805,7 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         | "support_decay_damage_+%_final"
         | "support_meginord_damage_+%_final"
         | "support_clustertrap_damage_+%_final"
+        | "support_multithrow_damage_+%_final"
         | "support_chain_reaction_damage_+%_final" => {
             Some(vec![Modifier::number("Damage", ModType::More, value)])
         }
@@ -3959,6 +3960,7 @@ mod tests {
             ("support_decay_damage_+%_final", -25.0),
             ("support_meginord_damage_+%_final", 20.0),
             ("support_clustertrap_damage_+%_final", -30.0),
+            ("support_multithrow_damage_+%_final", -20.0),
             ("support_chain_reaction_damage_+%_final", -25.0),
         ] {
             let mods = skill_modifiers(stat, value).unwrap();

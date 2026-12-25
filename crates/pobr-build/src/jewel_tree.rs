@@ -532,35 +532,42 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
         }
     }
     // Entwined Realities (`passive:32905`): Non-Keystone Passive Skills in
-    // Medium Radius of allocated Keystone Passive Skills can be allocated
+    // <radius> Radius of allocated Keystone Passive Skills can be allocated
     // without being connected to your tree.
-    let mut entwined_sources: Vec<u32> = build
+    let mut entwined_sources: Vec<(u32, &'static str)> = build
         .tree
         .allocated_nodes
         .iter()
         .map(|id| id.0)
         .filter(|id| !result.replaces(*id))
-        .filter(|id| {
-            nodes.get(id).is_some_and(|node| {
-                node.stats.iter().any(|stat| {
-                    pobr_rules::skill_env::clean_grant_text(stat)
-                        .trim()
-                        .eq_ignore_ascii_case(
-                            "non-keystone passive skills in medium radius of allocated keystone passive skills can be allocated without being connected to your tree",
-                        )
-                })
-            })
+        .filter_map(|id| {
+            let label = nodes.get(&id)?.stats.iter().find_map(|stat| {
+                let clean = pobr_rules::skill_env::clean_grant_text(stat);
+                let lower = clean.trim().to_ascii_lowercase();
+                let rest = lower.strip_prefix("non-keystone passive skills in ")?;
+                let band = rest.strip_suffix(
+                    " radius of allocated keystone passive skills can be allocated without being connected to your tree",
+                )?;
+                match band {
+                    "small" => Some("Small"),
+                    "medium" => Some("Medium"),
+                    "large" => Some("Large"),
+                    "very large" => Some("Very Large"),
+                    _ => None,
+                }
+            })?;
+            Some((id, label))
         })
         .collect();
     entwined_sources.sort_unstable();
     entwined_sources.dedup();
-    if let Some(&source_skill) = entwined_sources.first()
-        && let Some(medium) = bands
+    if let Some(&(source_skill, radius_label)) = entwined_sources.first()
+        && let Some(band) = bands
             .iter()
-            .find(|band| band.label.eq_ignore_ascii_case("Medium"))
+            .find(|band| band.label.eq_ignore_ascii_case(radius_label))
     {
-        let inner = f64::from(medium.inner) * data.jewel_radii.distance_multiplier;
-        let outer = f64::from(medium.outer) * data.jewel_radii.distance_multiplier;
+        let inner = f64::from(band.inner) * data.jewel_radii.distance_multiplier;
+        let outer = f64::from(band.outer) * data.jewel_radii.distance_multiplier;
         if inner.is_finite() && outer.is_finite() && inner >= 0.0 && outer >= inner {
             let mut keystones: Vec<&PassiveNodeDef> = build
                 .tree
