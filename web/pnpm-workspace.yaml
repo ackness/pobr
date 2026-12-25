@@ -1,6 +1,0 @@
-packages:
-  - .
-
-allowBuilds:
-  # Verify/install the platform runtime used by Worker smoke tests.
-  workerd: true

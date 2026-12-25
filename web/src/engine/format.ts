@@ -1,0 +1,47 @@
+export function formatMetricValue(metric: string, value: number | undefined): string {
+  if (value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  if (metric === "projectile_count") {
+    return value.toFixed(0);
+  }
+  if (metric.endsWith("_res")) {
+    return `${value.toFixed(0)}%`;
+  }
+  if (metric === "crit_chance") {
+    return `${(value * 100).toFixed(1)}%`;
+  }
+  if (metric === "crit_mult") {
+    return `${(value * 100).toFixed(0)}%`;
+  }
+  if (
+    metric.endsWith("_aps") ||
+    metric.endsWith("_rate") ||
+    metric === "ignite_mult"
+  ) {
+    return value.toFixed(2);
+  }
+  if (Math.abs(value) >= 1000) {
+    return value.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  }
+  return value.toFixed(1);
+}
+
+export function formatDelta(delta: number): string {
+  if (!Number.isFinite(delta)) {
+    return "—";
+  }
+  const sign = delta > 0 ? "+" : "";
+  if (Math.abs(delta) >= 1000) {
+    return `${sign}${delta.toLocaleString("en-US", { maximumFractionDigits: 1 })}`;
+  }
+  return `${sign}${delta.toFixed(Math.abs(delta) < 10 ? 2 : 1)}`;
+}
+
+export function formatPct(pct: number): string {
+  if (!Number.isFinite(pct)) {
+    return "—";
+  }
+  const sign = pct > 0 ? "+" : "";
+  return `${sign}${pct.toFixed(1)}%`;
+}

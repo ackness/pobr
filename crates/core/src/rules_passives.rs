@@ -1,0 +1,159 @@
+//! Passive tree & global defence/offence stat bindings derived from real PoE2 builds.
+//! Strictly additive to `rules_items.rs`; duplicate stat_ids fail fast at registry construction.
+
+use crate::rules::{
+    AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, Scope as S, StatKey as K,
+    TargetSel as T, UnitKind as U, ValueExpr,
+};
+use crate::types::DamageType as D;
+
+const fn m(target: T, stat: K, mode: M, unit: U) -> EffectOp {
+    EffectOp::Mod {
+        target,
+        stat,
+        mode,
+        unit,
+        expr: ValueExpr::Slot(0),
+        condition: C::Always,
+    }
+}
+
+pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> Result<(), String> {
+    // PoE2 small attribute passive nodes emit this UI placeholder stat; real attribute choice
+    // is carried by allocated attribute override slots.
+    reg.register_single(
+        "display_passive_attribute_text",
+        vec![EffectOp::NoCombatEffect],
+    )?;
+
+    // Base & hybrid attributes
+    let single_rows: &[(&str, K, M, U)] = &[
+        ("base_strength", K::Strength, M::Base, U::Flat),
+        ("base_dexterity", K::Dexterity, M::Base, U::Flat),
+        ("base_intelligence", K::Intelligence, M::Base, U::Flat),
+        // Speed & offence
+        (
+            "skill_speed_+%",
+            K::SkillSpeed(S::All),
+            M::Inc,
+            U::PercentPoints,
+        ),
+        (
+            "physical_damage_+%",
+            K::ElementDamage(D::Physical),
+            M::Inc,
+            U::PercentPoints,
+        ),
+        (
+            "elemental_damage_+%",
+            K::ElemDamage,
+            M::Inc,
+            U::PercentPoints,
+        ),
+        (
+            "melee_damage_+%",
+            K::Damage(S::Melee),
+            M::Inc,
+            U::PercentPoints,
+        ),
+        (
+            "attack_area_damage_+%",
+            K::Damage(S::Attack),
+            M::Inc,
+            U::PercentPoints,
+        ),
+        (
+            "damage_+%_with_two_handed_weapons",
+            K::Damage(S::Attack),
+            M::Inc,
+            U::PercentPoints,
+        ),
+        (
+            "critical_strike_multiplier_+",
+            K::CritMult(S::All),
+            M::Base,
+            U::PercentPoints,
+        ),
+        ("accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints),
+        (
+            "ailment_chance_+%",
+            K::AilmentChance(S::All),
+            M::Inc,
+            U::PercentPoints,
+        ),
+        // Defences & mitigation (PoB2 TestDefence parity)
+        ("block_chance_+%", K::BlockChance, M::Inc, U::PercentPoints),
+        (
+            "base_physical_damage_reduction_%",
+            K::PhysDamageReduction,
+            M::Base,
+            U::PercentPoints,
+        ),
+        ("damage_taken_+%", K::DamageTaken, M::Inc, U::PercentPoints),
+        (
+            "damage_taken_+%_final",
+            K::DamageTaken,
+            M::More,
+            U::PercentPoints,
+        ),
+    ];
+    for &(id, stat, mode, unit) in single_rows {
+        reg.register_single(id, vec![m(T::Player, stat, mode, unit)])?;
+    }
+
+    // Condition-gated attack modifiers (default inactive -> zero false inflation)
+    reg.register_single(
+        "empowered_attack_damage_+%",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            stat: K::Damage(S::Attack),
+            mode: M::Inc,
+            unit: U::PercentPoints,
+            expr: ValueExpr::Slot(0),
+            condition: C::EmpoweredAttack,
+        }],
+    )?;
+    reg.register_single(
+        "attack_damage_+%_while_surrounded",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            stat: K::Damage(S::Attack),
+            mode: M::Inc,
+            unit: U::PercentPoints,
+            expr: ValueExpr::Slot(0),
+            condition: C::WhileSurrounded,
+        }],
+    )?;
+
+    // Dual-stat passives emitting two effects from one slot value
+    reg.register_single(
+        "base_strength_and_dexterity",
+        vec![
+            m(T::Player, K::Strength, M::Base, U::Flat),
+            m(T::Player, K::Dexterity, M::Base, U::Flat),
+        ],
+    )?;
+    reg.register_single(
+        "base_dexterity_and_intelligence",
+        vec![
+            m(T::Player, K::Dexterity, M::Base, U::Flat),
+            m(T::Player, K::Intelligence, M::Base, U::Flat),
+        ],
+    )?;
+    reg.register_single(
+        "base_strength_and_intelligence",
+        vec![
+            m(T::Player, K::Strength, M::Base, U::Flat),
+            m(T::Player, K::Intelligence, M::Base, U::Flat),
+        ],
+    )?;
+    reg.register_single(
+        "evasion_and_physical_damage_reduction_rating_+%",
+        vec![
+            m(T::Player, K::Evasion, M::Inc, U::PercentPoints),
+            m(T::Player, K::Armour, M::Inc, U::PercentPoints),
+        ],
+    )?;
+
+    Ok(())
+}

@@ -1,0 +1,504 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use pobr_core::{
+    ArmourProps, BaseItemRecord, MonsterLevelRecord, PassiveNodeRecord, SkillLevelRecord,
+    WeaponProps,
+};
+use serde::Deserialize;
+
+use crate::TableDoc;
+
+pub(crate) struct CompiledDomains {
+    pub passives: Vec<PassiveNodeRecord>,
+    pub base_items: Vec<BaseItemRecord>,
+    pub skill_levels: Vec<SkillLevelRecord>,
+    pub monster_levels: Vec<MonsterLevelRecord>,
+}
+
+fn parse_member<T: for<'de> Deserialize<'de>>(
+    members: &BTreeMap<&str, Vec<u8>>,
+    path: &str,
+) -> Result<T, String> {
+    let bytes = members
+        .get(path)
+        .ok_or_else(|| format!("missing verified member: {path}"))?;
+    serde_json::from_slice(bytes).map_err(|e| format!("parse {path}: {e}"))
+}
+
+pub(crate) fn collect_implicit_mod_rows(
+    members: &BTreeMap<&str, Vec<u8>>,
+) -> Result<BTreeSet<usize>, String> {
+    let base_doc: TableDoc<BaseItemRow> = parse_member(members, "facts/tables/BaseItemTypes.json")?;
+    let mut rows = BTreeSet::new();
+    for r in base_doc.rows {
+        rows.extend(r.values.implicit_mods);
+    }
+    Ok(rows)
+}
+
+pub(crate) fn compile_domains(
+    members: &BTreeMap<&str, Vec<u8>>,
+    mod_ids_by_row: &BTreeMap<usize, String>,
+    effect_ids_by_row: &BTreeMap<usize, String>,
+    cast_time_by_effect_row: &BTreeMap<usize, u32>,
+    primary_stat_set_by_effect_row: &BTreeMap<usize, Option<usize>>,
+    stat_by_row: &BTreeMap<usize, (String, bool)>,
+) -> Result<CompiledDomains, String> {
+    let passives = compile_passives(members)?;
+    let base_items = compile_base_items(members, mod_ids_by_row)?;
+    let skill_levels = compile_skill_levels(
+        members,
+        effect_ids_by_row,
+        cast_time_by_effect_row,
+        primary_stat_set_by_effect_row,
+        stat_by_row,
+    )?;
+    let monster_levels = compile_monster_levels(members)?;
+    Ok(CompiledDomains {
+        passives,
+        base_items,
+        skill_levels,
+        monster_levels,
+    })
+}
+
+fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNodeRecord>, String> {
+    let ps_doc: TableDoc<PassiveSkillRow> =
+        parse_member(members, "facts/tables/PassiveSkills.json")?;
+    let mut ps_by_row: BTreeMap<usize, PassiveSkillRow> = BTreeMap::new();
+    for r in ps_doc.rows {
+        ps_by_row.insert(r.row, r.values);
+    }
+
+    let dt_doc: DisplayAscendancyDoc = parse_member(members, "display-tables/default/tables.json")?;
+    let asc_by_row: BTreeMap<usize, String> = dt_doc
+        .ascendancy
+        .rows
+        .into_iter()
+        .map(|r| (r.row, r.values.id))
+        .collect();
+
+    let passives_doc: PassivesJson = parse_member(members, "facts/passives.json")?;
+    let mut stats_by_def_row: BTreeMap<usize, Vec<(String, i32)>> = BTreeMap::new();
+    for def in passives_doc.definitions {
+        let stats = def
+            .stats
+            .into_iter()
+            .filter_map(|s| s.value.map(|v| (s.stat.id, v)))
+            .collect();
+        stats_by_def_row.insert(def.definition.row, stats);
+    }
+
+    let mut out = Vec::with_capacity(passives_doc.default_graph_instances.len());
+    let mut graph_ids = BTreeSet::new();
+    for inst in passives_doc.default_graph_instances {
+        let ps = ps_by_row.get(&inst.definition.row).ok_or_else(|| {
+            format!(
+                "PassiveSkills.json missing definition row {} for graph_id {}",
+                inst.definition.row, inst.graph_id
+            )
+        })?;
+        graph_ids.insert(inst.graph_id).ok_or_else(|| {
+            format!(
+                "duplicate passive graph_id {} in passives.json",
+                inst.graph_id
+            )
+        })?;
+        let ascendancy = match ps.ascendancy {
+            Some(r) => Some(
+                asc_by_row
+                    .get(&r)
+                    .cloned()
+                    .ok_or_else(|| format!("Ascendancy missing row {r} for passive {}", ps.id))?,
+            ),
+            None => None,
+        };
+        let stats = stats_by_def_row
+            .get(&inst.definition.row)
+            .cloned()
+            .unwrap_or_default();
+        out.push(PassiveNodeRecord {
+            graph_id: inst.graph_id,
+            id: ps.id.clone(),
+            name: ps.name.clone(),
+            is_keystone: ps.is_keystone,
+            is_notable: ps.is_notable,
+            is_jewel_socket: ps.is_jewel_socket,
+            ascendancy,
+            connections: inst.connections,
+            stats,
+        });
+    }
+    for node in &out {
+        for &target in &node.connections {
+            graph_ids.contains(&target).ok_or_else(|| {
+                format!(
+                    "dangling passive edge: graph_id {} -> unknown graph_id {target}",
+                    node.graph_id
+                )
+            })?;
+        }
+    }
+    out.sort_by_key(|n| n.graph_id);
+    Ok(out)
+}
+
+fn compile_base_items(
+    members: &BTreeMap<&str, Vec<u8>>,
+    mod_ids_by_row: &BTreeMap<usize, String>,
+) -> Result<Vec<BaseItemRecord>, String> {
+    let base_doc: TableDoc<BaseItemRow> = parse_member(members, "facts/tables/BaseItemTypes.json")?;
+    let weapon_doc: TableDoc<WeaponTypeRow> =
+        parse_member(members, "facts/tables/WeaponTypes.json")?;
+    let armour_doc: TableDoc<ArmourTypeRow> =
+        parse_member(members, "facts/tables/ArmourTypes.json")?;
+
+    let mut weapons: BTreeMap<usize, WeaponProps> = BTreeMap::new();
+    for r in weapon_doc.rows {
+        let v = r.values;
+        if let Some(bt) = v.base_item_type {
+            weapons.insert(
+                bt,
+                WeaponProps {
+                    damage_min: v.damage_min,
+                    damage_max: v.damage_max,
+                    crit_chance: v.crit_chance,
+                    speed_ms: v.speed,
+                    range_max: v.range_max,
+                    weapon_class: v.weapon_class.unwrap_or(0),
+                },
+            );
+        }
+    }
+
+    let mut armours: BTreeMap<usize, ArmourProps> = BTreeMap::new();
+    for r in armour_doc.rows {
+        let v = r.values;
+        if let Some(bt) = v.base_item_type {
+            armours.insert(
+                bt,
+                ArmourProps {
+                    armour: v.armour,
+                    evasion: v.evasion,
+                    energy_shield: v.energy_shield,
+                    ward: v.ward,
+                },
+            );
+        }
+    }
+
+    let mut out = Vec::with_capacity(base_doc.rows.len());
+    for r in base_doc.rows {
+        let v = r.values;
+        if v.id.is_empty() {
+            continue;
+        }
+        let mut implicit_mods = Vec::with_capacity(v.implicit_mods.len());
+        for m in v.implicit_mods {
+            let mod_id = mod_ids_by_row.get(&m).ok_or_else(|| {
+                format!(
+                    "BaseItemTypes.json row {} ({}) references unknown Mods row {m}",
+                    r.row, v.id
+                )
+            })?;
+            implicit_mods.push(mod_id.clone());
+        }
+        out.push(BaseItemRecord {
+            id: v.id,
+            name: v.name,
+            item_class: v.item_class.unwrap_or(0),
+            drop_level: v.drop_level.unwrap_or(0),
+            implicit_mods,
+            weapon: weapons.get(&r.row).copied(),
+            armour: armours.get(&r.row).copied(),
+        });
+    }
+    Ok(out)
+}
+
+type SsplEntry = (i32, i32, i32, Vec<(String, i32)>);
+
+fn compile_skill_levels(
+    members: &BTreeMap<&str, Vec<u8>>,
+    effect_ids_by_row: &BTreeMap<usize, String>,
+    cast_time_by_effect_row: &BTreeMap<usize, u32>,
+    primary_stat_set_by_effect_row: &BTreeMap<usize, Option<usize>>,
+    stat_by_row: &BTreeMap<usize, (String, bool)>,
+) -> Result<Vec<SkillLevelRecord>, String> {
+    let gepl_doc: TableDoc<GeplRow> =
+        parse_member(members, "facts/tables/GrantedEffectsPerLevel.json")?;
+    let sspl_doc: TableDoc<SsplRow> =
+        parse_member(members, "facts/tables/GrantedEffectStatSetsPerLevel.json")?;
+
+    // Index stat-set-per-level scaling by (stat_set_row, effect_row, gem_level)
+    // so each effect joins strictly to its primary GrantedEffects.StatSet.
+    let mut sspl_map: BTreeMap<(usize, usize, u16), SsplEntry> = BTreeMap::new();
+    for r in sspl_doc.rows {
+        let v = r.values;
+        let (Some(stat_set), Some(level)) = (v.stat_set, v.gem_level) else {
+            continue;
+        };
+        let mut level_stats: Vec<(String, i32)> = Vec::new();
+        for (&stat_fk, &val) in v.float_stats.iter().zip(&v.base_resolved_values) {
+            if let Some((sid, _)) = stat_by_row.get(&stat_fk) {
+                level_stats.push((sid.clone(), val));
+            }
+        }
+        for ge_row in v.granted_effects {
+            let prev = sspl_map.insert(
+                (stat_set, ge_row, level),
+                (
+                    v.base_multiplier,
+                    v.attack_crit_chance,
+                    v.spell_crit_chance,
+                    level_stats.clone(),
+                ),
+            );
+            prev.is_none().ok_or_else(|| {
+                format!(
+                    "duplicate GrantedEffectStatSetsPerLevel key (StatSet={stat_set}, GrantedEffect={ge_row}, GemLevel={level})"
+                )
+            })?;
+        }
+    }
+
+    let mut seen_keys = BTreeSet::new();
+    let mut out = Vec::new();
+    for r in gepl_doc.rows {
+        let v = r.values;
+        let (Some(ge_row), Some(level)) = (v.granted_effect, v.level) else {
+            return Err(format!(
+                "GrantedEffectsPerLevel.json row {} missing GrantedEffect or Level",
+                r.row
+            ));
+        };
+        let effect_id = effect_ids_by_row.get(&ge_row).ok_or_else(|| {
+            format!(
+                "GrantedEffectsPerLevel.json row {} references unknown GrantedEffect row {ge_row}",
+                r.row
+            )
+        })?;
+        seen_keys
+            .insert((effect_id.clone(), level))
+            .ok_or_else(|| format!("duplicate skill_level ({effect_id}, {level})"))?;
+
+        let primary_vals = primary_stat_set_by_effect_row
+            .get(&ge_row)
+            .copied()
+            .flatten()
+            .and_then(|ss| sspl_map.get(&(ss, ge_row, level)));
+
+        out.push(SkillLevelRecord {
+            effect_id: effect_id.clone(),
+            level,
+            attack_speed_multiplier: v.attack_speed_multiplier,
+            attack_time_ms: v.attack_time,
+            cast_time_ms: cast_time_by_effect_row.get(&ge_row).copied().unwrap_or(0),
+            cooldown_ms: v.cooldown,
+            cost_multiplier: v.cost_multiplier,
+            base_multiplier: primary_vals.map(|t| t.0),
+            attack_crit_chance: primary_vals.map(|t| t.1),
+            spell_crit_chance: primary_vals.map(|t| t.2),
+            level_stats: primary_vals.map_or_else(Vec::new, |t| t.3.clone()),
+        });
+    }
+    out.sort_by(|a, b| a.effect_id.cmp(&b.effect_id).then(a.level.cmp(&b.level)));
+    Ok(out)
+}
+
+fn compile_monster_levels(
+    members: &BTreeMap<&str, Vec<u8>>,
+) -> Result<Vec<MonsterLevelRecord>, String> {
+    let doc: TableDoc<MonsterStatRow> =
+        parse_member(members, "facts/tables/DefaultMonsterStats.json")?;
+    let mut seen_levels = BTreeSet::new();
+    let mut out = Vec::with_capacity(doc.rows.len());
+    for r in doc.rows {
+        let v = r.values;
+        let level = v.display_level.parse::<u16>().map_err(|_| {
+            format!(
+                "DefaultMonsterStats.json row {} has invalid DisplayLevel '{}'",
+                r.row, v.display_level
+            )
+        })?;
+        seen_levels.insert(level).ok_or_else(|| {
+            format!("duplicate monster level {level} in DefaultMonsterStats.json")
+        })?;
+        out.push(MonsterLevelRecord {
+            level,
+            life: v.monster_life,
+            armour: v.armour,
+            evasion: v.evasion,
+            accuracy: v.accuracy,
+            damage: v.damage,
+            ailment_threshold: v.ailment_threshold,
+        });
+    }
+    out.sort_by_key(|m| m.level);
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct PassivesJson {
+    default_graph_instances: Vec<PassiveGraphInstance>,
+    definitions: Vec<PassiveDefinitionEntry>,
+}
+
+#[derive(Deserialize)]
+struct PassiveGraphInstance {
+    graph_id: u32,
+    definition: RowRef,
+    #[serde(default)]
+    connections: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+struct PassiveDefinitionEntry {
+    definition: RowRef,
+    #[serde(default)]
+    stats: Vec<PassiveStatEntry>,
+}
+
+#[derive(Deserialize)]
+struct RowRef {
+    row: usize,
+}
+
+#[derive(Deserialize)]
+struct PassiveStatEntry {
+    stat: StatIdRef,
+    value: Option<i32>,
+}
+
+#[derive(Deserialize)]
+struct StatIdRef {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct PassiveSkillRow {
+    #[serde(rename = "Id")]
+    id: String,
+    #[serde(rename = "Name", default)]
+    name: String,
+    #[serde(rename = "IsKeystone", default)]
+    is_keystone: bool,
+    #[serde(rename = "IsNotable", default)]
+    is_notable: bool,
+    #[serde(rename = "IsJewelSocket", default)]
+    is_jewel_socket: bool,
+    #[serde(rename = "Ascendancy", default)]
+    ascendancy: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct DisplayAscendancyDoc {
+    #[serde(rename = "Ascendancy")]
+    ascendancy: TableDoc<AscendancyRow>,
+}
+
+#[derive(Deserialize)]
+struct AscendancyRow {
+    #[serde(rename = "Id")]
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct BaseItemRow {
+    #[serde(rename = "Id")]
+    id: String,
+    #[serde(rename = "Name", default)]
+    name: String,
+    #[serde(rename = "ItemClass", default)]
+    item_class: Option<u16>,
+    #[serde(rename = "DropLevel", default)]
+    drop_level: Option<u16>,
+    #[serde(rename = "Implicit_Mods", default)]
+    implicit_mods: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+struct WeaponTypeRow {
+    #[serde(rename = "BaseItemType", default)]
+    base_item_type: Option<usize>,
+    #[serde(rename = "DamageMin", default)]
+    damage_min: i32,
+    #[serde(rename = "DamageMax", default)]
+    damage_max: i32,
+    #[serde(rename = "CritChance", default)]
+    crit_chance: i32,
+    #[serde(rename = "Speed", default)]
+    speed: i32,
+    #[serde(rename = "RangeMax", default)]
+    range_max: i32,
+    #[serde(rename = "WeaponClass", default)]
+    weapon_class: Option<u16>,
+}
+
+#[derive(Deserialize)]
+struct ArmourTypeRow {
+    #[serde(rename = "BaseItemType", default)]
+    base_item_type: Option<usize>,
+    #[serde(rename = "Armour", default)]
+    armour: i32,
+    #[serde(rename = "Evasion", default)]
+    evasion: i32,
+    #[serde(rename = "EnergyShield", default)]
+    energy_shield: i32,
+    #[serde(rename = "Ward", default)]
+    ward: i32,
+}
+
+#[derive(Deserialize)]
+struct GeplRow {
+    #[serde(rename = "GrantedEffect", default)]
+    granted_effect: Option<usize>,
+    #[serde(rename = "Level", default)]
+    level: Option<u16>,
+    #[serde(rename = "AttackSpeedMultiplier", default)]
+    attack_speed_multiplier: i32,
+    #[serde(rename = "AttackTime", default)]
+    attack_time: i32,
+    #[serde(rename = "Cooldown", default)]
+    cooldown: i32,
+    #[serde(rename = "CostMultiplier", default)]
+    cost_multiplier: i32,
+}
+
+#[derive(Deserialize)]
+struct SsplRow {
+    #[serde(rename = "StatSet", default)]
+    stat_set: Option<usize>,
+    #[serde(rename = "GrantedEffects", default)]
+    granted_effects: Vec<usize>,
+    #[serde(rename = "GemLevel", default)]
+    gem_level: Option<u16>,
+    #[serde(rename = "BaseMultiplier", default)]
+    base_multiplier: i32,
+    #[serde(rename = "AttackCritChance", default)]
+    attack_crit_chance: i32,
+    #[serde(rename = "SpellCritChance", default)]
+    spell_crit_chance: i32,
+    #[serde(rename = "FloatStats", default)]
+    float_stats: Vec<usize>,
+    #[serde(rename = "BaseResolvedValues", default)]
+    base_resolved_values: Vec<i32>,
+}
+
+#[derive(Deserialize)]
+struct MonsterStatRow {
+    #[serde(rename = "DisplayLevel", default)]
+    display_level: String,
+    #[serde(rename = "MonsterLife", default)]
+    monster_life: i32,
+    #[serde(rename = "Armour", default)]
+    armour: i32,
+    #[serde(rename = "Evasion", default)]
+    evasion: i32,
+    #[serde(rename = "Accuracy", default)]
+    accuracy: i32,
+    #[serde(rename = "Damage", default)]
+    damage: f64,
+    #[serde(rename = "AilmentThreshold", default)]
+    ailment_threshold: i32,
+}

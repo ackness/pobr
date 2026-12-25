@@ -1,0 +1,41 @@
+//! `pobr-core`: immutable game-pack schema, 4-layer rule engine, staged calc
+//! kernel, 3-locale clipboard decoder, minimal PoB Build Code codec, and `eval_batch`.
+
+pub mod build_code;
+mod calc;
+pub mod clipboard;
+pub mod locale;
+pub mod pack;
+pub mod pack_domains;
+mod plugins;
+mod resolve;
+pub mod rules;
+pub mod rules_items;
+mod rules_passives;
+pub mod session;
+pub mod types;
+
+pub use build_code::{
+    DecodedBuildCode, ImportSummary, ImportedBuild, decode_build_code, import_build_code,
+};
+pub use calc::{
+    BuildSpec, DualWieldMode, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec, SupportSpec,
+    TriggerSpec, WeaponSpec,
+};
+pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
+pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
+pub use pack::{
+    ArmourProps, BaseItemRecord, CsdBranch, CsdRecord, GamePack, ModRecord, ModStatRange,
+    MonsterLevelRecord, PackMeta, PassiveNodeRecord, SkillLevelRecord, SkillStatSetRecord,
+    StatRecord, WeaponProps,
+};
+pub use rules::{
+    AggMode, BindingRegistry, BoundEffect, ConditionKey, CoverageGate, EffectOp, PluginId,
+    ScenarioVar, Scope, StageId, StatKey, TargetSel, UnitKind, UnsupportedEntry, ValueExpr,
+};
+pub use rules_items::build_default_registry;
+pub use session::{BatchEvalResult, BuildPatch, EvalReport, MetricId, Session};
+pub use types::{
+    DamageType, LocaleCode, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket,
+    StatOrigin, StatSlot,
+};

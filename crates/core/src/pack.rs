@@ -1,0 +1,122 @@
+use serde::{Deserialize, Serialize};
+
+pub use crate::pack_domains::{
+    ArmourProps, BaseItemRecord, MonsterLevelRecord, PassiveNodeRecord, SkillLevelRecord,
+    WeaponProps,
+};
+
+pub const PACK_SCHEMA_VERSION: u32 = 2;
+
+/// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
+/// Never contains host paths or environment details.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackMeta {
+    pub schema_version: u32,
+    pub game_patch: String,
+    pub realm: String,
+    pub facts_sha256: String,
+}
+
+/// Native stat entry from `facts/tables/Stats.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatRecord {
+    pub id: String,
+    pub is_local: bool,
+}
+
+/// Ordered stat slot range on a native `Mods.json` row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModStatRange {
+    pub stat_id: String,
+    pub min: i32,
+    pub max: i32,
+    pub is_local: bool,
+}
+
+/// Compact native mod entry compiled directly from `facts/tables/Mods.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModRecord {
+    pub id: String,
+    pub domain: u16,
+    pub generation_type: u16,
+    pub level: u16,
+    pub stats: Vec<ModStatRange>,
+}
+
+/// Single branch of a native CSD description group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CsdBranch {
+    pub conditions: Vec<String>,
+    pub template: String,
+    #[serde(default)]
+    pub negate: bool,
+    #[serde(default)]
+    pub per_minute: bool,
+}
+
+/// Ordered-stat CSD description record from `stat-descriptions/item-descriptions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CsdRecord {
+    pub ids: Vec<String>,
+    #[serde(default)]
+    pub lang: Option<String>,
+    pub branches: Vec<CsdBranch>,
+}
+
+/// Native skill/support stat set preserving authored, inherited, and ignored slots.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SkillStatSetRecord {
+    pub effect_id: String,
+    pub set_id: String,
+    pub is_support: bool,
+    pub is_primary: bool,
+    pub constant_stats: Vec<(String, f64)>,
+    pub implicit_stats: Vec<String>,
+    pub ignored_stats: Vec<String>,
+}
+
+/// Single immutable offline-compiled runtime pack consumed by `pobr-core`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GamePack {
+    pub meta: PackMeta,
+    pub stats: Vec<StatRecord>,
+    pub mods: Vec<ModRecord>,
+    pub csd: Vec<CsdRecord>,
+    pub skill_sets: Vec<SkillStatSetRecord>,
+    pub passives: Vec<PassiveNodeRecord>,
+    pub base_items: Vec<BaseItemRecord>,
+    pub skill_levels: Vec<SkillLevelRecord>,
+    pub monster_levels: Vec<MonsterLevelRecord>,
+}
+
+pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl GamePack {
+    /// Deserializes a `GamePack` from JSON bytes, validating schema version and metadata.
+    pub fn from_json_slice(bytes: &[u8]) -> Result<Self, String> {
+        let pack: Self =
+            serde_json::from_slice(bytes).map_err(|e| format!("invalid game-pack json: {e}"))?;
+        (pack.meta.schema_version == PACK_SCHEMA_VERSION).ok_or_else(|| {
+            format!(
+                "unsupported game-pack schema_version: {} (expected {PACK_SCHEMA_VERSION})",
+                pack.meta.schema_version
+            )
+        })?;
+        (!pack.meta.game_patch.is_empty()).ok_or("game-pack meta.game_patch must be non-empty")?;
+        (pack.meta.realm == "international").ok_or_else(|| {
+            format!(
+                "game-pack meta.realm must be 'international', got '{}'",
+                pack.meta.realm
+            )
+        })?;
+        is_valid_sha256_hex(&pack.meta.facts_sha256)
+            .ok_or("game-pack meta.facts_sha256 must be a 64-char hex digest")?;
+        pack.csd
+            .iter()
+            .all(|c| c.lang.is_none())
+            .ok_or("game-pack csd must contain only canonical English (lang = null) records")?;
+        Ok(pack)
+    }
+}

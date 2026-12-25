@@ -1,0 +1,144 @@
+import { describe, expect, test } from "bun:test";
+import { EngineApiError, HttpEngineAdapter, normalizeApiBase } from "./httpAdapter";
+import { REAL_BASE_MACE } from "./presets";
+import type { BuildSpec, EvalReport, WhatIfReport } from "./types";
+
+const SAMPLE_BUILD: BuildSpec = {
+  level: 80,
+  base_life: 1080,
+  base_mana: 420,
+  base_es: 0,
+  equipped_bases: [["weapon_main", REAL_BASE_MACE]],
+  allocated_passives: [12450],
+  scenario: {
+    enemy_level: 80,
+    enemy_armour: 12000,
+    conditions: [],
+    vars: {},
+  },
+};
+
+describe("HttpEngineAdapter", () => {
+  test("normalizes trailing slashes from apiBase", () => {
+    expect(normalizeApiBase("http://127.0.0.1:8787///")).toBe(
+      "http://127.0.0.1:8787",
+    );
+    expect(normalizeApiBase("  ")).toBe("");
+  });
+
+  test("calls GET /health and parses response", async () => {
+    const seen: Array<{ url: string; method?: string }> = [];
+    const adapter = new HttpEngineAdapter("http://localhost:8787/", async (input, init) => {
+      seen.push({ url: String(input), method: init?.method });
+      return new Response(
+        JSON.stringify({ status: "ok", runtime: "worker", pack: "poe2-0.1" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const health = await adapter.health();
+    expect(health).toEqual({
+      status: "ok",
+      runtime: "worker",
+      pack: "poe2-0.1",
+    });
+    expect(seen).toEqual([{ url: "http://localhost:8787/health", method: "GET" }]);
+  });
+
+  test("serializes POST /api/eval payload and parses EvalReport", async () => {
+    let capturedBody = "";
+    const mockReport: EvalReport = {
+      complete: true,
+      metrics: { combined_dps: 1420.5, max_life: 1080 },
+      coverage_gate: {
+        modeled_slots: 1,
+        no_combat_slots: 0,
+        unsupported: [],
+        ambiguous: [],
+      },
+      active_skill_stats: {},
+      trigger_rates: {},
+    };
+    const adapter = new HttpEngineAdapter("", async (input, init) => {
+      expect(String(input)).toBe("/api/eval");
+      expect(init?.method).toBe("POST");
+      capturedBody = String(init?.body ?? "");
+      return new Response(JSON.stringify(mockReport), { status: 200 });
+    });
+
+    const report = await adapter.eval(SAMPLE_BUILD, ["combined_dps", "max_life"]);
+    expect(report).toEqual(mockReport);
+    expect(JSON.parse(capturedBody)).toEqual({
+      build: SAMPLE_BUILD,
+      metrics: ["combined_dps", "max_life"],
+    });
+  });
+
+  test("serializes POST /api/what-if with BuildPatch op tags", async () => {
+    let capturedBody = "";
+    const mockReport: WhatIfReport = {
+      complete: true,
+      deltas: [
+        {
+          metric: "combined_dps",
+          before: 1000,
+          after: 1150,
+          delta: 150,
+          pct_change: 15,
+        },
+      ],
+      coverage_gate: {
+        modeled_slots: 1,
+        no_combat_slots: 0,
+        unsupported: [],
+        ambiguous: [],
+      },
+    };
+    const adapter = new HttpEngineAdapter("", async (input, init) => {
+      expect(String(input)).toBe("/api/what-if");
+      capturedBody = String(init?.body ?? "");
+      return new Response(JSON.stringify(mockReport), { status: 200 });
+    });
+
+    const patches = [
+      { op: "allocate_passive" as const, graph_id: 22104 },
+      { op: "set_condition" as const, condition: "enemy_marked", active: true },
+    ];
+    const report = await adapter.whatIf(SAMPLE_BUILD, patches, ["combined_dps"]);
+    expect(report).toEqual(mockReport);
+    expect(JSON.parse(capturedBody)).toEqual({
+      build: SAMPLE_BUILD,
+      patches,
+      metrics: ["combined_dps"],
+    });
+  });
+
+  test("serializes POST /api/plan request and surfaces EngineApiError on failure", async () => {
+    const adapter = new HttpEngineAdapter("http://api.local", async (input) => {
+      expect(String(input)).toBe("http://api.local/api/plan");
+      return new Response("invalid candidate id", {
+        status: 400,
+        statusText: "Bad Request",
+      });
+    });
+
+    let caught: unknown;
+    try {
+      await adapter.plan({
+        build: SAMPLE_BUILD,
+        kind: "bases",
+        slot: "weapon_main",
+        candidates: ["bad/id"],
+        metric: "combined_dps",
+        top_k: 5,
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(EngineApiError);
+    const apiErr = caught as EngineApiError;
+    expect(apiErr.status).toBe(400);
+    expect(apiErr.detail).toContain("invalid candidate id");
+  });
+});
