@@ -126,6 +126,15 @@ pub(crate) fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>, always_
     }
 }
 
+/// PoE2 physical armour damage reduction `armour / (armour + 10 * hit)`, capped at 90%.
+pub(crate) fn phys_pdr(armour: f64, hit: f64) -> f64 {
+    if armour > 0.0 && hit > 0.0 {
+        (armour / (armour + 10.0 * hit)).min(0.90)
+    } else {
+        0.0
+    }
+}
+
 /// Applies PoE2 resistance penetration with the standard zero floor:
 /// enemy resistance is clamped to `[-200, 90]` first; penetration lowers it only
 /// when above `0` and never pushes it below `0`.

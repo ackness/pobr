@@ -82,11 +82,7 @@ pub(super) fn evaluate_minion(
     let crit_chance = if mv.flag(FlagId::CannotCrit, base_ctx) {
         0.0
     } else {
-        ((m.base_crit_pct.max(0.0)
-            * (1.0 + mv.inc(ModKey::CritChance, base_ctx) / 100.0).max(0.0)
-            * mv.more(ModKey::CritChance, base_ctx))
-            / 100.0)
-            .clamp(0.0, 1.0)
+        (m.base_crit_pct.max(0.0) * mv.mult(ModKey::CritChance, base_ctx) / 100.0).clamp(0.0, 1.0)
     };
     let crit_mult = (1.0 + mv.eval(ModKey::CritMult, base_ctx, 100.0) / 100.0).max(1.0);
     let crit_factor = if build.scenario.apply_crit_average && crit_chance > 0.0 {
@@ -118,57 +114,40 @@ pub(super) fn evaluate_minion(
         {
             continue;
         }
-        let pre_mit = (base
-            * (1.0 + mv.inc(ModKey::Damage, ctx) / 100.0).max(0.0)
-            * mv.more(ModKey::Damage, ctx))
-        .max(0.0)
-            * crit_factor;
+        let pre_mit = base * mv.mult(ModKey::Damage, ctx) * crit_factor;
         let mit = if no_mit {
             1.0
         } else if dt == DamageType::Physical {
-            let arm = build.scenario.enemy_armour.max(0.0);
-            let pdr = if arm > 0.0 && pre_mit > 0.0 {
-                (arm / (arm + 10.0 * pre_mit)).min(0.90)
-            } else {
-                0.0
-            };
+            let pdr = super::hit::phys_pdr(build.scenario.enemy_armour.max(0.0), pre_mit);
             (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
         } else {
-            let eff_res = (build.scenario.enemy_resists[dt.idx()]
+            let res = (build.scenario.enemy_resists[dt.idx()]
                 + build.scenario.enemy_exposures[dt.idx()])
             .clamp(-200.0, 90.0);
-            (1.0 - eff_res / 100.0).max(0.0)
+            (1.0 - res / 100.0).max(0.0)
         };
-        let dt_taken = (1.0 + ev.inc(ModKey::EnemyDamageTaken, ctx) / 100.0).max(0.0)
-            * ev.more(ModKey::EnemyDamageTaken, ctx);
-        avg_hit += (pre_mit * mit * dt_taken).max(0.0);
+        avg_hit += (pre_mit * mit * ev.mult(ModKey::EnemyDamageTaken, ctx)).max(0.0);
     }
 
-    let mut aps = (m.base_aps.max(0.0)
-        * (1.0 + mv.inc(ModKey::Speed, base_ctx) / 100.0).max(0.0)
-        * mv.more(ModKey::Speed, base_ctx))
-    .max(0.0);
+    let mut aps = m.base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);
     if aps > 0.0
         && let Some(cd_ms) = m.cooldown_ms.filter(|&c| c > 0.0)
     {
         let eff_cd = ((cd_ms / 1000.0) / super::SERVER_TICK_S).ceil() * super::SERVER_TICK_S;
         aps = aps.min(1.0 / eff_cd);
     }
-    let max_life = mv
-        .eval(ModKey::Life, base_ctx, m.base_life.max(0.0))
-        .max(0.0);
-    let elem_resist = mv
-        .eval(
-            ModKey::Resist,
-            TagMask::MINION | TagMask::damage_ctx(DamageType::Fire),
-            m.base_elem_resist,
-        )
-        .min(75.0);
-
     MinionSummary {
         dps: avg_hit * aps,
-        max_life,
+        max_life: mv
+            .eval(ModKey::Life, base_ctx, m.base_life.max(0.0))
+            .max(0.0),
         aps,
-        elem_resist,
+        elem_resist: mv
+            .eval(
+                ModKey::Resist,
+                TagMask::MINION | TagMask::damage_ctx(DamageType::Fire),
+                m.base_elem_resist,
+            )
+            .min(75.0),
     }
 }

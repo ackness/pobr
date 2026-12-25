@@ -81,8 +81,7 @@ impl ClipboardDecoder {
         pack: &GamePack,
         locales: &[&crate::LocalePack],
     ) -> Result<Self, String> {
-        let mut decoder = Self::from_pack(pack);
-        let local_map = pack_local_map(pack);
+        let (mut decoder, local_map) = (Self::from_pack(pack), pack_local_map(pack));
         for lp in locales {
             lp.validate_against(pack)?;
             let loc = match lp.meta.lang.as_str() {
@@ -360,14 +359,10 @@ fn normalize_text(input: &str) -> String {
 }
 
 fn parse_template_parts(tpl: &str) -> Option<(Vec<String>, Vec<usize>)> {
-    let mut literals = Vec::new();
-    let mut indices = Vec::new();
-    let mut rest = tpl;
+    let (mut literals, mut indices, mut rest) = (Vec::new(), Vec::new(), tpl);
     while let Some(open) = rest.find('{') {
         let close = rest[open + 1..].find('}')? + open + 1;
-        let inner = &rest[open + 1..close];
-        let idx_str = inner.split(':').next()?;
-        let idx: usize = idx_str.parse().ok()?;
+        let idx: usize = rest[open + 1..close].split(':').next()?.parse().ok()?;
         literals.push(rest[..open].to_owned());
         indices.push(idx);
         rest = &rest[close + 1..];

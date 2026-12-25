@@ -19,6 +19,11 @@ const OFF_HAND_SHIELD_STATS: [&str; 6] = [
     "off_hand_maximum_added_physical_damage_per_5_shield_armour",
 ];
 
+fn rate_from_ms(ms: impl Into<f64>) -> f64 {
+    let m = ms.into();
+    if m > 0.0 { 1000.0 / m } else { 1.0 }
+}
+
 pub(crate) fn has_ci(xs: &[String], k: &str) -> bool {
     xs.iter().any(|x| x.eq_ignore_ascii_case(k))
 }
@@ -135,13 +140,11 @@ fn stat_of(
 ) -> f64 {
     r.level_stats
         .iter()
-        .find(|(k, _)| k == id)
-        .map(|(_, v)| f64::from(*v))
+        .find_map(|(k, v)| (k == id).then(|| f64::from(*v)))
         .or_else(|| {
             s?.constant_stats
                 .iter()
-                .find(|(k, _)| k == id)
-                .map(|(_, v)| *v)
+                .find_map(|(k, v)| (k == id).then_some(*v))
         })
         .unwrap_or(0.0)
 }
@@ -270,17 +273,17 @@ pub(crate) fn resolve_build_with_pack(
         ctx.out.active_minion_skill_types = m.skill_types.clone();
     }
     ctx.resolve_linked_supports();
-    let bonus = match &build.skill_level {
-        Some((eid, lv)) => ctx.resolve_skill_level(eid, *lv),
-        None => 0,
-    };
+    let (p_bonus, p_q_bonus, m_bonus) = ctx.strip_gem_level_bonuses();
+    if let Some((eid, lv)) = &build.skill_level {
+        ctx.resolve_skill_level(eid, *lv, p_bonus, p_q_bonus);
+    }
     if let Some((ref mid, lv, _)) = ctx.out.active_minion.clone() {
         if ctx.out.minion.is_some() {
             let i = format!("active_minion:{mid}");
             ctx.unsup
                 .log(i, mid, f64::from(lv), "conflicting_minion_spec");
         } else {
-            ctx.resolve_minion(bonus);
+            ctx.resolve_minion(m_bonus);
         }
     }
     if let Some(enemy_level) = build.scenario.enemy_level {
@@ -393,41 +396,32 @@ impl ResolveCtx<'_> {
         let small_mult = (1.0 + bonus_pct / 100.0).max(0.0);
 
         for gid in unique {
-            let (eff_id, is_overridden) =
-                overrides.get(&gid).map_or((gid, false), |&ov| (ov, true));
+            let (eff_id, is_ov) = overrides.get(&gid).map_or((gid, false), |&ov| (ov, true));
             let Some(node) = by_graph_id.get(&eff_id) else {
-                let (i, s) = (
+                let s = format!("passive_graph_id:{eff_id}");
+                self.unsup.log(
                     format!("passive:{gid}"),
-                    format!("passive_graph_id:{eff_id}"),
+                    s,
+                    f64::from(eff_id),
+                    "unknown_passive_graph_id",
                 );
-                self.unsup
-                    .log(i, s, f64::from(eff_id), "unknown_passive_graph_id");
                 continue;
             };
-            let is_small = !is_overridden
-                && !node.is_keystone
-                && !node.is_notable
-                && !node.is_jewel_socket
+            let is_small = !is_ov
+                && !(node.is_keystone || node.is_notable || node.is_jewel_socket)
                 && node.ascendancy.is_none()
                 && !node
                     .stats
                     .iter()
                     .any(|(k, _)| k == "display_passive_attribute_text");
             let mult = if is_small { small_mult } else { 1.0 };
-            let slots: Vec<StatSlot> = node
+            let slots = node
                 .stats
                 .iter()
                 .filter(|(k, _)| k != "small_passives_effect_+%")
                 .map(|(k, v)| {
-                    let raw = f64::from(*v);
-                    global_slot(
-                        k.clone(),
-                        if mult != 1.0 {
-                            (raw * mult).floor()
-                        } else {
-                            raw
-                        },
-                    )
+                    let r = f64::from(*v);
+                    global_slot(k, if mult != 1.0 { (r * mult).floor() } else { r })
                 })
                 .collect();
             out.packets.push_src(
@@ -443,11 +437,9 @@ impl ResolveCtx<'_> {
                 continue;
             }
             let mut fail = |r| {
-                let (i, s) = (
-                    format!("attr_override:{gid}"),
-                    format!("passive_attribute_override:{gid}"),
-                );
-                self.unsup.log(i, s, f64::from(gid), r);
+                let s = format!("passive_attribute_override:{gid}");
+                self.unsup
+                    .log(format!("attr_override:{gid}"), s, f64::from(gid), r);
             };
             let Some(node) = by_graph_id.get(&gid) else {
                 fail("unknown_passive_graph_id");
@@ -483,13 +475,20 @@ impl ResolveCtx<'_> {
             SourceDomain::Passive,
             attr_slots,
         );
+        let mut seen_jewel_nodes = BTreeSet::new();
         for (gid, pkts) in out.socketed_jewels.clone() {
-            if !allocated_set.contains(&gid) {
+            let k = format!("socket_jewel:{gid}");
+            if !seen_jewel_nodes.insert(gid) {
+                self.unsup
+                    .log(k.clone(), k, f64::from(gid), "duplicate_jewel_socket");
                 continue;
             }
-            let k = format!("socket_jewel:{gid}");
             match by_graph_id.get(&gid) {
-                Some(n) if n.is_jewel_socket => out.packets.extend(pkts),
+                Some(n) if n.is_jewel_socket => {
+                    if allocated_set.contains(&gid) {
+                        out.packets.extend(pkts);
+                    }
+                }
                 Some(_) => self
                     .unsup
                     .log(k.clone(), k, f64::from(gid), "non_jewel_socket_node"),
@@ -516,7 +515,8 @@ impl ResolveCtx<'_> {
             };
             let id = base.id.as_str();
             let has_any = |ks: &str| ks.split('|').any(|k| id.contains(k));
-            let is_charm = has_any("/Charms/|Charm");
+            let is_charm =
+                (id.contains("/Flasks/") && id.contains("Charm")) || id.contains("/Charms/");
             let slot_ok = match slot {
                 SlotKind::WeaponMain => {
                     base.weapon.is_some() || has_any("/Sceptres/|/Wands/|/Staves/")
@@ -597,11 +597,7 @@ impl ResolveCtx<'_> {
                     slot,
                     base_phys_min: f64::from(wp.damage_min),
                     base_phys_max: f64::from(wp.damage_max),
-                    base_aps: if wp.speed_ms > 0 {
-                        1000.0 / f64::from(wp.speed_ms)
-                    } else {
-                        1.0
-                    },
+                    base_aps: rate_from_ms(wp.speed_ms),
                     base_crit_pct: f64::from(wp.crit_chance) / 100.0,
                     ..Default::default()
                 };
@@ -646,49 +642,33 @@ impl ResolveCtx<'_> {
         }
     }
 
-    fn resolve_skill_level(&mut self, effect_id: &str, level: u16) -> i32 {
+    fn strip_gem_level_bonuses(&mut self) -> (i32, i32, i32) {
         let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
-        let err = |u: &mut Vec<UnsupportedEntry>, lv: u16, v: f64, r: &str| {
-            let (i, s) = (
-                format!("skill:{effect_id}:{lv}"),
-                format!("skill_level:{effect_id}:{lv}"),
-            );
-            u.log(i, s, v, r);
-        };
-        if pack
-            .primary_skill_set(effect_id)
-            .is_some_and(|s| s.is_support)
-        {
-            err(u, level, f64::from(level), "support_as_active_skill");
-            return 0;
+        let base_rec = out.skill_level.as_ref().and_then(|(eid, lv)| {
+            (!pack.primary_skill_set(eid).is_some_and(|s| s.is_support))
+                .then(|| pack.find_skill_level(eid, out.skill_set_index, *lv))
+                .flatten()
+        });
+        let (has_p, has_m) = (
+            base_rec.is_some(),
+            out.active_minion.is_some() && out.minion.is_none(),
+        );
+        if !has_p && !has_m {
+            return (0, 0, 0);
         }
-        let set_i = out.skill_set_index;
-        let Some(base_rec) = pack.find_skill_level(effect_id, set_i, level) else {
-            let r = if set_i > 0 {
-                "unknown_skill_set_index"
-            } else {
-                "unknown_skill_level"
-            };
-            err(u, level, f64::from(set_i), r);
-            return 0;
-        };
-        if out.active_skill_types.is_empty()
-            && let Some(set) = pack.primary_skill_set(effect_id)
-        {
-            out.active_skill_types = set.skill_types.clone();
-        }
-        let stypes = out.active_skill_types.as_slice();
-        let is_type = |t: &str| {
-            if !stypes.is_empty() {
-                return has_ci(stypes, t);
+        let (p_types, m_types) = (
+            out.active_skill_types.clone(),
+            out.active_minion_skill_types.clone(),
+        );
+        let spell =
+            base_rec.is_some_and(|r| r.level_stats.iter().any(|(k, _)| k.starts_with("spell_m")));
+        let ranged = out.equipped_bases.iter().any(|(s, id)| {
+            *s == SlotKind::WeaponMain && (id.contains("/Bows/") || id.contains("/Crossbows/"))
+        });
+        let p_has = |t: &str| {
+            if !p_types.is_empty() {
+                return has_ci(&p_types, t);
             }
-            let spell = base_rec
-                .level_stats
-                .iter()
-                .any(|(k, _)| k.starts_with("spell_m"));
-            let ranged = out.equipped_bases.iter().any(|(s, id)| {
-                *s == SlotKind::WeaponMain && (id.contains("/Bows/") || id.contains("/Crossbows/"))
-            });
             matches!(
                 (t, spell, ranged),
                 ("Spell", true, _)
@@ -697,72 +677,121 @@ impl ResolveCtx<'_> {
                     | ("Projectile" | "Bow", _, true)
             )
         };
-        let (mut bonus_levels, mut bonus_quality) = (0i32, 0i32);
-        out.packets.retain_mut(|pkt| {
-            let had = !pkt.slots.is_empty();
-            let inst = pkt.instance_id.0.clone();
+        let m_has = |t: &str| t.eq_ignore_ascii_case("minion") || has_ci(&m_types, t);
+        let gem_lv_matches = |stem: &str, has: &dyn Fn(&str) -> bool| -> Option<bool> {
+            const DIRECT: &str = "spell|attack|melee|projectile|minion|bow|slam|strike|curse|fire|cold|lightning|chaos|physical";
+            const INNER: &str = "fire|cold|lightning|chaos|physical|minion|strike";
+            if matches!(stem, "all" | "global" | "supported_active") {
+                Some(true)
+            } else if DIRECT.split('|').any(|k| k == stem) {
+                Some(has(stem))
+            } else if let Some(el) = stem.strip_suffix("_spell") {
+                Some(has("Spell") && has(el))
+            } else {
+                stem.strip_prefix("all_")
+                    .or_else(|| stem.strip_prefix("supported_"))
+                    .filter(|e| INNER.split('|').any(|k| k == *e))
+                    .map(has)
+            }
+        };
+        let (mut p_bonus, mut p_q_bonus, mut m_bonus) = (0i32, 0i32, 0i32);
+        let tgts = &out.packet_targets;
+        let mut strip_pkt = |pkt: &mut SourcePacket| -> bool {
+            let (had, inst) = (!pkt.slots.is_empty(), pkt.instance_id.0.clone());
+            let tgt = tgts.get(&inst).copied().unwrap_or(0);
+            let p_elig = has_p && (tgt == 0 || (tgt & PKT_PLAYER) != 0);
+            let m_elig = has_m && (tgt == 0 || (tgt & PKT_MINION) != 0);
             pkt.slots.retain(|slot| {
                 if slot.stat_id == "all_skill_gem_quality_+" {
-                    if slot.value.is_finite() {
-                        bonus_quality = bonus_quality.saturating_add(slot.value.round() as i32);
+                    if !has_p {
+                        return true;
+                    }
+                    if p_elig && slot.value.is_finite() {
+                        p_q_bonus = p_q_bonus.saturating_add(slot.value.round() as i32);
                     }
                     return false;
                 }
                 let Some(stem) = slot.stat_id.strip_suffix("_skill_gem_level_+") else {
                     return true;
                 };
-                let elem = stem
-                    .strip_prefix("all_")
-                    .or_else(|| stem.strip_prefix("supported_"));
-                let applies = match stem {
-                    "all" | "global" | "supported_active" => true,
-                    "spell" | "attack" | "melee" | "projectile" | "minion" | "bow" | "slam"
-                    | "strike" | "curse" | "fire" | "cold" | "lightning" | "chaos" | "physical" => {
-                        is_type(stem)
-                    }
-                    _ if stem.ends_with("_spell") => {
-                        is_type("Spell") && is_type(&stem[..stem.len() - 6])
-                    }
-                    _ => match elem {
-                        Some(e @ ("fire" | "cold" | "lightning" | "chaos" | "physical")) => {
-                            is_type(e)
-                        }
-                        _ => return true,
-                    },
+                let (Some(pm), Some(mm)) =
+                    (gem_lv_matches(stem, &p_has), gem_lv_matches(stem, &m_has))
+                else {
+                    return true;
                 };
-                if applies {
+                let (pa, ma) = (p_elig && pm, m_elig && mm);
+                if pa || ma {
                     let v = slot.value;
                     if !v.is_finite() || (v - v.round()).abs() > 1e-9 || v.abs() > 100.0 {
                         u.log(inst.clone(), &slot.stat_id, v, "invalid_skill_level_bonus");
                     } else {
-                        bonus_levels = bonus_levels.saturating_add(v.round() as i32);
+                        let d = v.round() as i32;
+                        p_bonus = p_bonus.saturating_add(if pa { d } else { 0 });
+                        m_bonus = m_bonus.saturating_add(if ma { d } else { 0 });
                     }
                 }
                 false
             });
             !had || !pkt.slots.is_empty()
-        });
+        };
+        out.packets.retain_mut(&mut strip_pkt);
+        out.supports.retain_mut(|s| strip_pkt(&mut s.packet));
+        (p_bonus, p_q_bonus, m_bonus)
+    }
 
+    fn resolve_skill_level(
+        &mut self,
+        effect_id: &str,
+        level: u16,
+        bonus_levels: i32,
+        bonus_quality: i32,
+    ) {
+        let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
+        let err = |u: &mut Vec<UnsupportedEntry>, lv: u16, v: f64, r: &str| {
+            u.log(
+                format!("skill:{effect_id}:{lv}"),
+                format!("skill_level:{effect_id}:{lv}"),
+                v,
+                r,
+            );
+        };
+        if pack
+            .primary_skill_set(effect_id)
+            .is_some_and(|s| s.is_support)
+        {
+            return err(u, level, f64::from(level), "support_as_active_skill");
+        }
+        let set_i = out.skill_set_index;
+        let Some(base_rec) = pack.find_skill_level(effect_id, set_i, level) else {
+            let r = if set_i > 0 {
+                "unknown_skill_set_index"
+            } else {
+                "unknown_skill_level"
+            };
+            return err(u, level, f64::from(set_i), r);
+        };
+        if out.active_skill_types.is_empty()
+            && let Some(set) = pack.primary_skill_set(effect_id)
+        {
+            out.active_skill_types = set.skill_types.clone();
+        }
         let Some(target) = i32::from(level).checked_add(bonus_levels) else {
-            err(
+            return err(
                 u,
                 level,
                 f64::from(bonus_levels),
                 "invalid_skill_level_bonus",
             );
-            return 0;
         };
         let mut rec = if target <= 0 {
-            err(u, level, f64::from(target), "unknown_skill_level");
-            return 0;
+            return err(u, level, f64::from(target), "unknown_skill_level");
         } else if target != i32::from(level) {
             let slice = pack.skill_level_slice(effect_id, set_i);
             let lo = i32::from(slice.first().map_or(level, |r| r.level));
             let hi = i32::from(slice.last().map_or(level, |r| r.level));
             let cl = target.clamp(lo, hi) as u16;
             let Ok(idx) = slice.binary_search_by_key(&cl, |r| r.level) else {
-                err(u, cl, f64::from(cl), "unknown_skill_level");
-                return 0;
+                return err(u, cl, f64::from(cl), "unknown_skill_level");
             };
             &slice[idx]
         } else {
@@ -805,11 +834,7 @@ impl ResolveCtx<'_> {
                 base_chaos: spell_mid[4],
                 base_min: Some(spell_min),
                 base_max: Some(spell_max),
-                base_cast_rate: if rec.cast_time_ms > 0 {
-                    1000.0 / f64::from(rec.cast_time_ms)
-                } else {
-                    1.0
-                },
+                base_cast_rate: rate_from_ms(rec.cast_time_ms),
                 base_crit_pct: rec
                     .spell_crit_chance
                     .map_or(0.0, |bp| f64::from(bp) / 100.0),
@@ -868,16 +893,11 @@ impl ResolveCtx<'_> {
                         (sh_arm / 15.0).floor().max(0.0),
                         (sh_arm / 5.0).floor().max(0.0),
                     );
-                    let aps = if rec.attack_time_ms > 0 {
-                        1000.0 / f64::from(rec.attack_time_ms)
-                    } else {
-                        1.0
-                    };
                     out.weapons = vec![WeaponSpec {
                         slot: SlotKind::Shield,
                         base_phys_min: oh_min + s15_min * s15 + s5_min * s5,
                         base_phys_max: oh_max + s15_max * s15 + s5_max * s5,
-                        base_aps: aps,
+                        base_aps: rate_from_ms(rec.attack_time_ms),
                         base_crit_pct: rec
                             .attack_crit_chance
                             .map_or(5.0, |bp| f64::from(bp) / 100.0),
@@ -902,21 +922,23 @@ impl ResolveCtx<'_> {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
-            let total_q = i32::from(out.skill_quality)
-                .saturating_add(bonus_quality)
-                .max(0);
+            let total_q = i64::from(
+                i32::from(out.skill_quality)
+                    .saturating_add(bonus_quality)
+                    .max(0),
+            );
             if total_q > 0 {
-                for (sid, pm) in &set.quality_stats {
-                    let qv = (i64::from(total_q) * i64::from(*pm) / 1000) as f64;
-                    if qv != 0.0 {
-                        slots.push(global_slot(sid.clone(), qv));
-                    }
-                }
+                slots.extend(
+                    set.quality_stats
+                        .iter()
+                        .map(|(sid, pm)| (sid, (total_q * i64::from(*pm) / 1000) as f64))
+                        .filter(|&(_, qv)| qv != 0.0)
+                        .map(|(sid, qv)| global_slot(sid, qv)),
+                );
             }
             out.packets
                 .push_skill(format!("active_skill:{effect_id}:{level}"), set, slots);
         }
-        bonus_levels
     }
 
     fn resolve_minion(&mut self, skill_bonus_levels: i32) {
@@ -936,8 +958,8 @@ impl ResolveCtx<'_> {
             return fail(f64::from(gem_lvl), "unknown_minion_level_scaling");
         }
         let eff_gem = (i32::from(gem_lvl) + skill_bonus_levels).clamp(
-            i32::from(scale_tbl.first().map_or(1, |&(g, _)| g)),
-            i32::from(scale_tbl.last().map_or(40, |&(g, _)| g)),
+            i32::from(scale_tbl.first().map_or(1, |r| r.0)),
+            i32::from(scale_tbl.last().map_or(40, |r| r.0)),
         ) as u16;
         let Some(&(_, raw_ml)) = scale_tbl.iter().find(|&&(g, _)| g == eff_gem) else {
             return fail(f64::from(eff_gem), "unknown_minion_level_scaling");
@@ -1001,23 +1023,14 @@ impl ResolveCtx<'_> {
         if let (Some(lv), Some(dmgs)) = (ge_lv, spell_dmgs)
             && dmgs.iter().sum::<f64>() > 0.0
         {
-            let cast_s = if lv.cast_time_ms > 0 {
-                1000.0 / f64::from(lv.cast_time_ms)
-            } else {
-                1.0
-            };
             spec.base_damage = dmgs.iter().sum();
             spec.base_damages = Some(dmgs);
-            spec.base_aps = cast_s;
+            spec.base_aps = rate_from_ms(lv.cast_time_ms);
             spec.base_crit_pct = lv.spell_crit_chance.map_or(5.0, |bp| f64::from(bp) / 100.0);
             spec.damage_type = D::ALL.into_iter().find(|d| dmgs[d.idx()] > 0.0);
             spec.is_spell = true;
         } else {
-            let atk_s = if var.attack_speed_ms > 0 {
-                f64::from(var.attack_speed_ms) / 1000.0
-            } else {
-                1.0
-            };
+            let atk_s = 1.0 / rate_from_ms(var.attack_speed_ms);
             let bm = ge_lv
                 .and_then(|lv| lv.base_multiplier)
                 .map_or(1.0, |b| (1.0 + f64::from(b) / 10_000.0).max(0.0));
@@ -1035,23 +1048,51 @@ impl ResolveCtx<'_> {
         if out.linked_supports.is_empty() && out.supports.is_empty() {
             return;
         }
-        let fail_sup = |u: &mut Vec<UnsupportedEntry>, idx, id: String, r| {
-            u.log0(format!("linked_support:{idx}:{id}"), id, r);
+        let fail_sup = |u: &mut Vec<UnsupportedEntry>, idx, id: String, v, r| {
+            u.log(format!("linked_support:{idx}:{id}"), id, v, r);
         };
+        let mut sup_lvs = BTreeMap::new();
+        for (id, lv) in &out.linked_support_levels {
+            if sup_lvs.insert(id.as_str(), *lv).is_some_and(|p| p != *lv) {
+                let i = format!("linked_support_lv:{id}");
+                u.log(i, id, f64::from(*lv), "conflicting_support_level");
+            }
+        }
         let (mut resolved_sets, mut seen) = (Vec::new(), BTreeSet::new());
         for (idx, sup_id) in out.linked_supports.clone().into_iter().enumerate() {
-            if !seen.insert(sup_id.clone()) {
-                continue;
-            }
             let Some(set) = pack.primary_skill_set(&sup_id) else {
-                fail_sup(u, idx, sup_id, "unknown_linked_support");
+                if seen.insert(sup_id.clone()) {
+                    fail_sup(u, idx, sup_id, 0.0, "unknown_linked_support");
+                }
                 continue;
             };
-            if !set.is_support {
-                fail_sup(u, idx, sup_id, "non_support_linked_skill");
+            if !seen.insert(set.effect_id.clone()) {
                 continue;
             }
-            resolved_sets.push((idx, sup_id, set));
+            if !set.is_support {
+                fail_sup(u, idx, sup_id, 0.0, "non_support_linked_skill");
+                continue;
+            }
+            let slice = pack.skill_level_slice(&sup_id, 0);
+            let lv_stats: &[(String, i32)] = match sup_lvs.get(sup_id.as_str()).copied() {
+                Some(lv) if lv > 0 => match pack.find_skill_level(&sup_id, 0, lv) {
+                    Some(r) => &r.level_stats,
+                    None if slice.is_empty() && lv == 1 => &[],
+                    None => {
+                        fail_sup(u, idx, sup_id, f64::from(lv), "unknown_support_level");
+                        continue;
+                    }
+                },
+                Some(_) => {
+                    fail_sup(u, idx, sup_id, 0.0, "unknown_support_level");
+                    continue;
+                }
+                None => pack
+                    .find_skill_level(&sup_id, 0, 1)
+                    .or_else(|| slice.first())
+                    .map_or(&[][..], |r| &r.level_stats),
+            };
+            resolved_sets.push((idx, sup_id, set, lv_stats));
         }
         let sup_pack_set = |s: &crate::calc::SupportSpec| {
             pack.primary_skill_set(&s.id)
@@ -1060,7 +1101,23 @@ impl ResolveCtx<'_> {
                     _ => None,
                 })
         };
-
+        let (mut kept, mut pack_sups) = (Vec::with_capacity(out.supports.len()), Vec::new());
+        for (idx, sup) in std::mem::take(&mut out.supports).into_iter().enumerate() {
+            match sup_pack_set(&sup) {
+                None => kept.push(sup),
+                Some(s) if !s.is_support => {
+                    fail_sup(u, idx, sup.id, 0.0, "non_support_linked_skill")
+                }
+                Some(s) if !seen.insert(s.effect_id.clone()) => {
+                    u.log0(
+                        format!("support:{idx}:{}", sup.id),
+                        &s.effect_id,
+                        "duplicate_linked_support",
+                    );
+                }
+                Some(s) => pack_sups.push((idx, sup, s)),
+            }
+        }
         let (mut eff_types, mut eff_mtypes): (BTreeSet<&str>, BTreeSet<&str>) = (
             out.active_skill_types.iter().map(String::as_str).collect(),
             out.active_minion_skill_types
@@ -1068,60 +1125,59 @@ impl ResolveCtx<'_> {
                 .map(String::as_str)
                 .collect(),
         );
-        let extra_sets = out
-            .supports
-            .iter()
-            .filter_map(sup_pack_set)
-            .filter(|s| s.is_support);
-        for set in resolved_sets.iter().map(|(_, _, s)| *s).chain(extra_sets) {
-            if !eff_types.is_empty() {
-                eff_types.extend(set.added_skill_types.iter().map(String::as_str));
-            }
-            if !eff_mtypes.is_empty() {
-                eff_mtypes.extend(set.added_minion_skill_types.iter().map(String::as_str));
-            }
-        }
-
         let rpn_ok = |types: &BTreeSet<&str>, set: &crate::pack::SkillStatSetRecord| {
             eval_skill_type_rpn(types, &set.allowed_skill_types, true)
                 && !eval_skill_type_rpn(types, &set.excluded_skill_types, false)
         };
+        loop {
+            let (p0, m0) = (eff_types.len(), eff_mtypes.len());
+            for set in resolved_sets
+                .iter()
+                .map(|(_, _, s, _)| *s)
+                .chain(pack_sups.iter().map(|(_, _, s)| *s))
+            {
+                if !eff_types.is_empty() && rpn_ok(&eff_types, set) {
+                    eff_types.extend(set.added_skill_types.iter().map(String::as_str));
+                }
+                if !set.ignore_minion_types && !eff_mtypes.is_empty() && rpn_ok(&eff_mtypes, set) {
+                    eff_mtypes.extend(set.added_minion_skill_types.iter().map(String::as_str));
+                }
+            }
+            if eff_types.len() == p0 && eff_mtypes.len() == m0 {
+                break;
+            }
+        }
         let target_mask = |set: &crate::pack::SkillStatSetRecord| -> u8 {
             let p = eff_types.is_empty() || rpn_ok(&eff_types, set);
             let m = !set.ignore_minion_types && !eff_mtypes.is_empty() && rpn_ok(&eff_mtypes, set);
             (if p { PKT_PLAYER } else { 0 }) | (if m { PKT_MINION } else { 0 })
         };
-        for (idx, sup_id, set) in resolved_sets {
+        for (idx, sup_id, set, lv_stats) in resolved_sets {
             let mask = target_mask(set);
             if mask == 0 {
                 continue;
             }
-            let lv_stats = pack
-                .find_skill_level(&sup_id, 0, 1)
-                .or_else(|| pack.skill_level_slice(&sup_id, 0).first())
-                .map_or(&[][..], |r| r.level_stats.as_slice());
             let slots = collect_skill_slots(set, lv_stats, false);
             if slots.is_empty() {
-                fail_sup(u, idx, sup_id, "empty_support_effect");
+                fail_sup(u, idx, sup_id, 0.0, "empty_support_effect");
                 continue;
             }
             let id = format!("linked_support:{idx}:{sup_id}");
             out.packet_targets.insert(id.clone(), mask | PKT_SKILL_SRC);
             out.packets.push_skill(id, set, slots);
         }
-        let mut kept = Vec::with_capacity(out.supports.len());
-        for (idx, sup) in std::mem::take(&mut out.supports).into_iter().enumerate() {
-            match sup_pack_set(&sup) {
-                None => kept.push(sup),
-                Some(s) if !s.is_support => fail_sup(u, idx, sup.id, "non_support_linked_skill"),
-                Some(s) => {
-                    let mask = target_mask(s);
-                    if mask != 0 {
-                        out.packet_targets
-                            .insert(sup.packet.instance_id.0.clone(), mask | PKT_SKILL_SRC);
-                        kept.push(sup);
-                    }
-                }
+        for (idx, sup, s) in pack_sups {
+            let mask = target_mask(s);
+            if mask == 0 {
+                u.log0(
+                    format!("support:{idx}:{}", sup.id),
+                    &s.effect_id,
+                    "inapplicable_support",
+                );
+            } else {
+                out.packet_targets
+                    .insert(sup.packet.instance_id.0.clone(), mask | PKT_SKILL_SRC);
+                kept.push(sup);
             }
         }
         out.supports = kept;
@@ -1183,12 +1239,8 @@ impl ResolveCtx<'_> {
                 continue;
             }
             let Some(ss) = pack.primary_skill_set(&eff) else {
-                u.log(
-                    inst,
-                    format!("active_buff:{eff}"),
-                    f64::from(lvl),
-                    "unknown_active_buff",
-                );
+                let s = format!("active_buff:{eff}");
+                u.log(inst, s, f64::from(lvl), "unknown_active_buff");
                 continue;
             };
             let Some(lv_rec) = pack.find_skill_level(&eff, 0, lvl) else {
@@ -1252,49 +1304,50 @@ impl ResolveCtx<'_> {
                 }
             }
 
-            let (
-                mut slots,
-                mut curse_res,
-                mut curse_armour_red,
-                mut curse_max_lvl,
-                mut curse_unmod,
-            ) = (Vec::new(), [0.0_f64; 5], 0.0_f64, 0.0_f64, Vec::new());
+            let (mut slots, mut c_res, mut c_arm, mut c_max, mut c_unmod) =
+                (Vec::new(), [0.0_f64; 5], 0.0_f64, 0.0_f64, Vec::new());
             let mut all_stats: BTreeMap<&str, f64> = BTreeMap::new();
-            let q = qual_map.get(eff.as_str()).copied().unwrap_or(0);
-            ss.constant_stats
+            let q = i64::from(qual_map.get(eff.as_str()).copied().unwrap_or(0));
+            let q_iter = ss
+                .quality_stats
                 .iter()
-                .for_each(|(k, v)| *all_stats.entry(k).or_insert(0.0) += *v);
-            lv_rec
-                .level_stats
+                .filter(|_| q > 0)
+                .map(|(k, pm)| (k.as_str(), (q * i64::from(*pm) / 1000) as f64));
+            for (k, v) in ss
+                .constant_stats
                 .iter()
-                .for_each(|(k, v)| *all_stats.entry(k).or_insert(0.0) += f64::from(*v));
-            if q > 0 {
-                for (k, pm) in &ss.quality_stats {
-                    let qv = (i64::from(q) * i64::from(*pm) / 1000) as f64;
-                    if qv != 0.0 {
-                        *all_stats.entry(k).or_insert(0.0) += qv;
-                    }
+                .map(|(k, v)| (k.as_str(), *v))
+                .chain(
+                    lv_rec
+                        .level_stats
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), f64::from(*v))),
+                )
+                .chain(q_iter)
+            {
+                if v != 0.0 {
+                    *all_stats.entry(k).or_insert(0.0) += v;
                 }
             }
             for (sid, val) in all_stats {
                 if is_curse {
                 let sc = val.signum() * (val.abs() * curse_mult).floor();
                 if sid == "skill_curses_cannot_apply_to_targets_above_level" {
-                    curse_max_lvl = val;
+                    c_max = val;
                 } else if let Some(stem) = sid
                     .strip_prefix("base_skill_buff_")
                     .and_then(|s| s.strip_suffix("_resistance_%_to_apply"))
                 {
                     match stem {
-                        "all_elements" => curse_res[1..=3].iter_mut().for_each(|r| *r += sc),
-                        "fire_damage" => curse_res[1] += sc,
-                        "cold_damage" => curse_res[2] += sc,
-                        "lightning_damage" => curse_res[3] += sc,
-                        "chaos_damage" => curse_res[4] += sc,
-                        _ => curse_unmod.push((inst.clone(), sid.to_owned(), val)),
+                        "all_elements" => c_res[1..=3].iter_mut().for_each(|r| *r += sc),
+                        "fire_damage" => c_res[1] += sc,
+                        "cold_damage" => c_res[2] += sc,
+                        "lightning_damage" => c_res[3] += sc,
+                        "chaos_damage" => c_res[4] += sc,
+                        _ => c_unmod.push((inst.clone(), sid.to_owned(), val)),
                     }
                 } else if sid == "base_skill_buff_total_armour_-_to_grant" {
-                    curse_armour_red += sc.max(0.0);
+                    c_arm += sc.max(0.0);
                 } else if !matches!(
                     sid,
                     "curse_delay_duration_ms"
@@ -1302,7 +1355,7 @@ impl ResolveCtx<'_> {
                         | "active_skill_base_area_of_effect_radius"
                 ) && !sid.starts_with("movement_speed_")
                 {
-                    curse_unmod.push((inst.clone(), sid.to_owned(), val));
+                    c_unmod.push((inst.clone(), sid.to_owned(), val));
                 }
             } else if let Some(body) = sid
                 .strip_prefix("base_skill_buff_")
@@ -1324,13 +1377,21 @@ impl ResolveCtx<'_> {
                     "life_regeneration_rate_per_minute:base_life_regeneration_rate_per_minute|",
                     "additional_maximum_all_elemental_resistances_%:additional_maximum_all_elemental_resistances_%"
                 );
-                let sc = if (buff_scale - 1.0).abs() > 1e-9 { (val * buff_scale).floor() } else { val };
+                let sc = if (buff_scale - 1.0).abs() > 1e-9 {
+                    (val * buff_scale).floor()
+                } else {
+                    val
+                };
                 if body == "armour_evasion_+%_final" {
                     slots.extend([
                         global_slot("physical_damage_reduction_rating_+%_final", sc),
                         global_slot("evasion_rating_+%_final", sc),
                     ]);
-                } else if let Some((_, dst)) = BUFF_MAP.split('|').filter_map(|p| p.split_once(':')).find(|&(k, _)| k == body) {
+                } else if let Some((_, dst)) = BUFF_MAP
+                    .split('|')
+                    .filter_map(|p| p.split_once(':'))
+                    .find(|&(k, _)| k == body)
+                {
                     slots.push(global_slot(dst, sc));
                 } else {
                     u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
@@ -1372,18 +1433,18 @@ impl ResolveCtx<'_> {
                 .filter(|i| !is_metadata_implicit(i))
             {
                 if is_curse {
-                    curse_unmod.push((inst.clone(), imp.clone(), 1.0));
+                    c_unmod.push((inst.clone(), imp.clone(), 1.0));
                 } else {
                     u.log(inst.clone(), imp, 1.0, "unmodeled_buff_stat");
                 }
             }
-            let blocked = curse_max_lvl > 0.0
+            let blocked = c_max > 0.0
                 && out
                     .scenario
                     .enemy_level
-                    .is_some_and(|el| f64::from(el) > curse_max_lvl);
+                    .is_some_and(|el| f64::from(el) > c_max);
             if is_curse && !blocked {
-                active_curses.push((curse_res, curse_armour_red, curse_unmod));
+                active_curses.push((c_res, c_arm, c_unmod));
             }
             out.packets.push_skill(inst, ss, slots);
         }
@@ -1422,8 +1483,7 @@ impl ResolveCtx<'_> {
             .binary_search_by_key(&level, |m| m.level)
         else {
             let (i, s) = (format!("monster:{level}"), format!("monster_level:{level}"));
-            u.log(i, s, f64::from(level), "unknown_monster_level");
-            return;
+            return u.log(i, s, f64::from(level), "unknown_monster_level");
         };
         let (m, sc): (&MonsterLevelRecord, _) = (&pack.monster_levels[idx], &mut out.scenario);
         if sc.enemy_armour == 0.0 {

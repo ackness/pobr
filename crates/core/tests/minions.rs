@@ -732,4 +732,58 @@ fn codex_minion_and_pack_validation_regressions() {
         e_res.metrics[&MetricId::MinionDps],
     );
     assert!(e_exp.metrics[&MetricId::MinionDps] > e_base.metrics[&MetricId::MinionDps] * 1.05);
+
+    // Codex f150f322 #2: Player-only `SupportLightningMasteryPlayer` must boost `LightningBoltPlayer`
+    //                    WITHOUT leaking +1 level to non-Lightning `SkeletonArcher`, identically
+    //                    across both `linked_supports` and `supports`.
+    let base_lm = BuildSpec {
+        skill_level: Some(("LightningBoltPlayer".into(), 20)),
+        active_minion: Some((
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned".into(),
+            20,
+            1,
+        )),
+        ..Default::default()
+    };
+    let r_linked = Session::open_with_pack(
+        BuildSpec {
+            linked_supports: vec!["SupportLightningMasteryPlayer".into()],
+            ..base_lm.clone()
+        },
+        std::sync::Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps, MetricId::MinionDps]);
+    let r_sup = Session::open_with_pack(
+        BuildSpec {
+            supports: vec![pobr_core::SupportSpec {
+                id: "SupportLightningMasteryPlayer".into(),
+                packet: SourcePacket {
+                    instance_id: SourceInstanceId("sup:lm".into()),
+                    domain: SourceDomain::Skill {
+                        effect_id: "SupportLightningMasteryPlayer".into(),
+                        set_id: "SupportLightningMasteryPlayer".into(),
+                    },
+                    slots: vec![StatSlot {
+                        stat_id: "supported_lightning_skill_gem_level_+".into(),
+                        value: 1.0,
+                        is_local: false,
+                    }],
+                    provenance: Provenance::default(),
+                },
+            }],
+            ..base_lm
+        },
+        pack,
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps, MetricId::MinionDps]);
+    assert!(r_linked.complete && r_sup.complete);
+    approx(
+        r_linked.metrics[&MetricId::CombinedDps],
+        r_sup.metrics[&MetricId::CombinedDps],
+    );
+    assert!((r_linked.metrics[&MetricId::CombinedDps] - 397.647_058_8).abs() < 1e-4);
+    approx(r_linked.metrics[&MetricId::MinionDps], 234.6);
+    approx(r_sup.metrics[&MetricId::MinionDps], 234.6);
 }

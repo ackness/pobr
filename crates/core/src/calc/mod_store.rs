@@ -56,25 +56,26 @@ impl StatSnapshot {
     }
 
     pub(crate) fn stat(&self, stat: StatRef) -> f64 {
+        use StatRef as S;
         match stat {
-            StatRef::Level => self.level,
-            StatRef::Strength => self.strength,
-            StatRef::Dexterity => self.dexterity,
-            StatRef::Intelligence => self.intelligence,
-            StatRef::MaxLife => self.max_life,
-            StatRef::MaxMana => self.max_mana,
-            StatRef::MaxEs => self.max_es,
-            StatRef::Armour => self.armour,
-            StatRef::Evasion => self.evasion,
-            StatRef::BlockChance => self.block_chance,
-            StatRef::HelmetArmour => self.helmet_armour,
-            StatRef::HelmetEs => self.helmet_es,
-            StatRef::BodyArmour => self.body_armour,
-            StatRef::BodyEvasion => self.body_evasion,
-            StatRef::ShieldArmour => self.shield_armour,
-            StatRef::ShieldEvasion => self.shield_evasion,
-            StatRef::ShieldArmourOrEvasion => self.shield_armour + self.shield_evasion,
-            StatRef::FocusEs => self.focus_es,
+            S::Level => self.level,
+            S::Strength => self.strength,
+            S::Dexterity => self.dexterity,
+            S::Intelligence => self.intelligence,
+            S::MaxLife => self.max_life,
+            S::MaxMana => self.max_mana,
+            S::MaxEs => self.max_es,
+            S::Armour => self.armour,
+            S::Evasion => self.evasion,
+            S::BlockChance => self.block_chance,
+            S::HelmetArmour => self.helmet_armour,
+            S::HelmetEs => self.helmet_es,
+            S::BodyArmour => self.body_armour,
+            S::BodyEvasion => self.body_evasion,
+            S::ShieldArmour => self.shield_armour,
+            S::ShieldEvasion => self.shield_evasion,
+            S::ShieldArmourOrEvasion => self.shield_armour + self.shield_evasion,
+            S::FocusEs => self.focus_es,
         }
     }
 
@@ -267,19 +268,23 @@ impl ModView<'_> {
         let (base, inc, more, ov) = self.store.agg(self.target, key, ctx, self.snap);
         ov.unwrap_or_else(|| (base_default + base) * (1.0 + inc / 100.0) * more)
     }
-    pub(crate) fn base(self, key: ModKey, ctx: TagMask) -> f64 {
-        self.store.agg(self.target, key, ctx, self.snap).0
+    pub(crate) fn mult(self, key: ModKey, ctx: TagMask) -> f64 {
+        let (_, inc, more, _) = self.store.agg(self.target, key, ctx, self.snap);
+        (1.0 + inc / 100.0).max(0.0) * more.max(0.0)
     }
-    pub(crate) fn inc(self, key: ModKey, ctx: TagMask) -> f64 {
-        self.store.agg(self.target, key, ctx, self.snap).1
+    pub(crate) fn base(self, k: ModKey, c: TagMask) -> f64 {
+        self.store.agg(self.target, k, c, self.snap).0
     }
-    pub(crate) fn more(self, key: ModKey, ctx: TagMask) -> f64 {
-        self.store.agg(self.target, key, ctx, self.snap).2
+    pub(crate) fn inc(self, k: ModKey, c: TagMask) -> f64 {
+        self.store.agg(self.target, k, c, self.snap).1
     }
-    pub(crate) fn ov(self, key: ModKey, ctx: TagMask) -> Option<f64> {
-        self.store.agg(self.target, key, ctx, self.snap).3
+    pub(crate) fn more(self, k: ModKey, c: TagMask) -> f64 {
+        self.store.agg(self.target, k, c, self.snap).2
     }
-    pub(crate) fn flag(self, flag: FlagId, ctx: TagMask) -> bool {
-        self.store.has_flag(self.target, flag, ctx, self.snap)
+    pub(crate) fn ov(self, k: ModKey, c: TagMask) -> Option<f64> {
+        self.store.agg(self.target, k, c, self.snap).3
+    }
+    pub(crate) fn flag(self, f: FlagId, c: TagMask) -> bool {
+        self.store.has_flag(self.target, f, c, self.snap)
     }
 }

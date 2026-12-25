@@ -160,7 +160,7 @@ impl Session {
     fn eval_build(&self, build: &BuildSpec) -> StageOutputs {
         let mut extra = Vec::new();
         let sc = &build.scenario;
-        for (inst, opt, stat, reason, allow_zero) in [
+        let checks = [
             (
                 "build",
                 build.skill_base_multiplier,
@@ -203,7 +203,8 @@ impl Session {
                 "invalid_enemy_ailment_threshold",
                 false,
             ),
-        ] {
+        ];
+        for (inst, opt, stat, reason, allow_zero) in checks {
             if let Some(v) = opt
                 && (!v.is_finite() || v < 0.0 || (!allow_zero && v == 0.0))
             {
@@ -257,9 +258,10 @@ impl Session {
                     } else {
                         "scenario"
                     };
-                    out.resolved.coverage_gate.unsupported.push(
-                        crate::rules::UnsupportedEntry::new(inst, format!("{m:?}"), 0.0, reason),
-                    );
+                    out.resolved
+                        .coverage_gate
+                        .unsupported
+                        .log0(inst, format!("{m:?}"), reason);
                     0.0
                 }
             };
@@ -325,41 +327,40 @@ impl Session {
 }
 
 fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
+    use BuildPatch as P;
     match patch {
-        BuildPatch::AddPacket { packet } => build.packets.push(packet.clone()),
-        BuildPatch::RemovePacket { instance_id } => {
-            build.packets.retain(|p| &p.instance_id != instance_id);
+        P::AddPacket { packet } => build.packets.push(packet.clone()),
+        P::RemovePacket { instance_id } => build.packets.retain(|p| &p.instance_id != instance_id),
+        P::AddSupport { support } => build.supports.push(support.clone()),
+        P::RemoveSupport { id } => build.supports.retain(|s| s.id != *id),
+        P::SetCondition {
+            condition,
+            active: true,
+        } => {
+            build.scenario.conditions.insert(*condition);
         }
-        BuildPatch::AddSupport { support } => build.supports.push(support.clone()),
-        BuildPatch::RemoveSupport { id } => build.supports.retain(|s| s.id != *id),
-        BuildPatch::SetCondition { condition, active } => {
-            if *active {
-                build.scenario.conditions.insert(*condition);
-            } else {
-                build.scenario.conditions.remove(condition);
-            }
+        P::SetCondition {
+            condition,
+            active: false,
+        } => {
+            build.scenario.conditions.remove(condition);
         }
-        BuildPatch::SetScenarioVar { var, value } => {
+        P::SetScenarioVar { var, value } => {
             build.scenario.vars.insert(*var, *value);
         }
-        BuildPatch::AllocatePassive { graph_id } => {
-            if !build.allocated_passives.contains(graph_id) {
-                build.allocated_passives.push(*graph_id);
-            }
+        P::AllocatePassive { graph_id } if !build.allocated_passives.contains(graph_id) => {
+            build.allocated_passives.push(*graph_id);
         }
-        BuildPatch::DeallocatePassive { graph_id } => {
-            build.allocated_passives.retain(|id| id != graph_id);
-        }
-        BuildPatch::EquipBase { slot, base_id } => {
-            if let Some(existing) = build.equipped_bases.iter_mut().find(|(s, _)| s == slot) {
-                existing.1.clone_from(base_id);
+        P::AllocatePassive { .. } => {}
+        P::DeallocatePassive { graph_id } => build.allocated_passives.retain(|id| id != graph_id),
+        P::EquipBase { slot, base_id } => {
+            if let Some(ex) = build.equipped_bases.iter_mut().find(|(s, _)| s == slot) {
+                ex.1.clone_from(base_id);
             } else {
                 build.equipped_bases.push((*slot, base_id.clone()));
             }
         }
-        BuildPatch::UnequipBase { slot } => {
-            build.equipped_bases.retain(|(s, _)| s != slot);
-        }
+        P::UnequipBase { slot } => build.equipped_bases.retain(|(s, _)| s != slot),
     }
 }
 

@@ -147,10 +147,14 @@ impl GamePack {
             .ok_or("game-pack csd must contain only canonical English (lang = null) records")?;
         for mv in &pack.monster_varieties {
             let ok = mv.resists.iter().all(|&r| (-1000..=1000).contains(&r))
-                && mv.life_mult >= 0
-                && mv.damage_mult >= 0
-                && mv.attack_speed_ms >= 0
-                && mv.attack_crit_bp >= 0;
+                && [
+                    mv.life_mult,
+                    mv.damage_mult,
+                    mv.attack_speed_ms,
+                    mv.attack_crit_bp,
+                ]
+                .into_iter()
+                .all(|x| x >= 0);
             ok.ok_or_else(|| format!("monster_variety `{}` has out-of-range fields", mv.id))?;
         }
         pack.monster_levels

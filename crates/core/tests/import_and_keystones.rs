@@ -1205,13 +1205,13 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_bs =
         import_build_code(&encode_pob_xml(xml_bad_slots), Some(&pack), Some(&dec)).unwrap();
-    let rep_bs = Session::open_with_pack(imp_bs.build, pack)
+    let rep_bs = Session::open_with_pack(imp_bs.build, Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::Armour, MetricId::MaxLife]);
     assert!(!rep_bs.complete);
     approx(rep_bs.metrics[&MetricId::Armour], 0.0, 1e-9);
-    // Lv50 Witch base_life = 28 + 50*12 = 628, cls_str=7 (+14), node 7218 (+5 str -> +10) => 652 (NOT +20 from Ruby!).
-    assert!(rep_bs.metrics[&MetricId::MaxLife] < 665.0);
+    // Lv50 Witch + node 7218 baseline is 658 (NOT 678 with Ruby!).
+    approx(rep_bs.metrics[&MetricId::MaxLife], 658.0, 1e-6);
     assert!(
         rep_bs
             .coverage_gate
@@ -1225,5 +1225,212 @@ Implicits: 0
             .unsupported
             .iter()
             .any(|u| u.reason == "non_jewel_socket_node")
+    );
+
+    // Codex f150f322 #4: Valid XML whitespace around `=` (`enabled = "false"`, `level = "999"`).
+    let xml_ws_dis = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled = "false"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_wd = import_build_code(&encode_pob_xml(xml_ws_dis), Some(&pack), Some(&dec)).unwrap();
+    assert!(imp_wd.build.linked_supports.is_empty());
+    let rep_wd = Session::open_with_pack(imp_wd.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(rep_wd.complete);
+    approx(rep_wd.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+
+    let xml_ws_lv = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="VerisiumManifestationPlayer" level = "999"
+               skillMinion="Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+               skillMinionSkill="1" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_wl = import_build_code(&encode_pob_xml(xml_ws_lv), Some(&pack), Some(&dec)).unwrap();
+    let rep_wl = Session::open_with_pack(imp_wl.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+    assert!(!rep_wl.complete);
+    approx(rep_wl.metrics[&MetricId::MinionDps], 0.0, 1e-9);
+
+    // Codex f150f322 #5: Overflowing `skillMinionSkill="999"` must fail closed, never fall back to 1.
+    let xml_ms999 = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="VerisiumManifestationPlayer" level="20"
+               skillMinion="Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+               skillMinionSkill="999" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_ms = import_build_code(&encode_pob_xml(xml_ms999), Some(&pack), Some(&dec)).unwrap();
+    let rep_ms = Session::open_with_pack(imp_ms.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+    assert!(!rep_ms.complete);
+    approx(rep_ms.metrics[&MetricId::MinionDps], 0.0, 1e-9);
+    assert!(
+        rep_ms
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "invalid_minion_skill_index")
+    );
+
+    // Codex f150f322 #6: Out-of-range support gem levels (`0`, `999`) must fail closed and contribute 0 DPS.
+    for bad_slv in [0u16, 999] {
+        let x = format!(
+            r#"<PathOfBuilding2>
+          <Build level="50" className="Witch" mainSocketGroup="1"/>
+          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+          <Skills activeSkillSet="1"><SkillSet id="1">
+            <Skill enabled="true" mainActiveSkill="1">
+              <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+              <Gem skillId="SupportAddedChaosDamagePlayer" level="{bad_slv}"/>
+            </Skill>
+          </SkillSet></Skills>
+          <Items activeItemSet="1"><ItemSet id="1"/></Items>
+        </PathOfBuilding2>"#
+        );
+        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(!rep.complete, "support level={bad_slv} must fail closed");
+        approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+        assert!(
+            rep.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "unknown_support_level")
+        );
+    }
+
+    // Codex f150f322 #7a/b/c: Gem in `Charm 1`, `<Slot name="Jewel 7218"/>` non-jewel node,
+    //                         and duplicate `<Socket nodeId="344"/>` must ALL fail closed.
+    let xml_charm_gem = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: NORMAL
+Charm Bounty
+Implicits: 0
++20 to maximum Life
+        </Item>
+        <ItemSet id="1"><Slot name="Charm 1" itemId="1"/></ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_cg =
+        import_build_code(&encode_pob_xml(xml_charm_gem), Some(&pack), Some(&dec)).unwrap();
+    let rep_cg = Session::open_with_pack(imp_cg.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+    assert!(!rep_cg.complete);
+    approx(rep_cg.metrics[&MetricId::MaxLife], 642.0, 1e-6);
+    assert!(
+        rep_cg
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "slot_mismatch")
+    );
+
+    let xml_slot_jewel = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="7218"><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: RARE
+Test Jewel
+Ruby
+Implicits: 0
++20 to maximum Life
+        </Item>
+        <ItemSet id="1"><Slot name="Jewel 7218" itemId="1"/></ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_sj =
+        import_build_code(&encode_pob_xml(xml_slot_jewel), Some(&pack), Some(&dec)).unwrap();
+    let rep_sj = Session::open_with_pack(imp_sj.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+    assert!(!rep_sj.complete);
+    approx(rep_sj.metrics[&MetricId::MaxLife], 658.0, 1e-6);
+    assert!(
+        rep_sj
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "non_jewel_socket_node")
+    );
+
+    let xml_dup_sock = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
+        <Socket nodeId="344" itemId="1"/>
+        <Socket nodeId="344" itemId="2"/>
+      </Sockets></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: RARE
+First Jewel
+Ruby
+Implicits: 0
++20 to maximum Life
+        </Item>
+        <Item id="2">
+Rarity: RARE
+Second Jewel
+Ruby
+Implicits: 0
++20 to maximum Life
+        </Item>
+        <ItemSet id="1"/>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_ds = import_build_code(&encode_pob_xml(xml_dup_sock), Some(&pack), Some(&dec)).unwrap();
+    let rep_ds = Session::open_with_pack(imp_ds.build, pack)
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+    assert!(!rep_ds.complete);
+    approx(rep_ds.metrics[&MetricId::MaxLife], 662.0, 1e-6);
+    assert!(
+        rep_ds
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "duplicate_jewel_socket")
     );
 }

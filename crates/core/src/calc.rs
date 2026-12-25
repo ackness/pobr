@@ -149,6 +149,8 @@ pub struct BuildSpec {
     pub skill_quality: u16,
     pub skill_set_index: u8,
     pub linked_supports: Vec<String>,
+    #[serde(default)]
+    pub linked_support_levels: Vec<(String, u16)>,
     pub active_buffs: Vec<(String, u16)>,
     #[serde(default)]
     pub active_buff_qualities: Vec<(String, u16)>,
@@ -219,6 +221,7 @@ impl Default for BuildSpec {
             skill_quality: 0,
             skill_set_index: 0,
             linked_supports: Vec::new(),
+            linked_support_levels: Vec::new(),
             active_buffs: Vec::new(),
             active_buff_qualities: Vec::new(),
             skill_base_multiplier: None,
@@ -421,18 +424,19 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
 }
 
 fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuild {
-    let mut effects = Vec::new();
-    let mut plugins = Vec::new();
-    let mut gate = CoverageGate::default();
-    let mut seen_instances = BTreeSet::new();
-
-    for (is_sup, pkt) in build
+    let (mut effects, mut plugins, mut gate, mut seen) = (
+        Vec::new(),
+        Vec::new(),
+        CoverageGate::default(),
+        BTreeSet::new(),
+    );
+    let pkts = build
         .packets
         .iter()
         .map(|p| (false, p))
-        .chain(build.supports.iter().map(|s| (true, &s.packet)))
-    {
-        if !seen_instances.insert(pkt.instance_id.clone()) {
+        .chain(build.supports.iter().map(|s| (true, &s.packet)));
+    for (is_sup, pkt) in pkts {
+        if !seen.insert(pkt.instance_id.clone()) {
             gate.unsupported
                 .log0(pkt.instance_id.0.clone(), "", "duplicate_instance_id");
             continue;
@@ -441,26 +445,28 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
             SourceDomain::Item { slot, .. } | SourceDomain::Clipboard { slot, .. } => slot,
             _ => SlotKind::Unknown,
         };
-        let pkt_flags = match build.packet_targets.get(&pkt.instance_id.0) {
-            Some(&mask) => mask,
-            None if is_sup => {
-                PKT_SKILL_SRC
-                    | if build.deals_no_damage { 0 } else { PKT_PLAYER }
-                    | if build.minion.is_some() {
-                        PKT_MINION
-                    } else {
-                        0
-                    }
-            }
-            None => {
-                PKT_PLAYER
-                    | if matches!(pkt.domain, SourceDomain::Skill { .. }) {
-                        PKT_SKILL_SRC
-                    } else {
-                        0
-                    }
-            }
-        };
+        let pkt_flags = build
+            .packet_targets
+            .get(&pkt.instance_id.0)
+            .copied()
+            .unwrap_or_else(|| {
+                if is_sup {
+                    PKT_SKILL_SRC
+                        | if build.deals_no_damage { 0 } else { PKT_PLAYER }
+                        | if build.minion.is_some() {
+                            PKT_MINION
+                        } else {
+                            0
+                        }
+                } else {
+                    PKT_PLAYER
+                        | if matches!(pkt.domain, SourceDomain::Skill { .. }) {
+                            PKT_SKILL_SRC
+                        } else {
+                            0
+                        }
+                }
+            });
         let (bound, pkt_gate) = registry.bind_packet(pkt);
         gate.merge(pkt_gate);
         for eff in bound {
@@ -470,20 +476,18 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
             effects.push((slot, pkt_flags, eff));
         }
     }
-
     let mut active_skill_stats = BTreeMap::new();
     if let Some(ss) = &build.skill_set {
         let ignored: BTreeSet<&str> = ss.ignored_stats.iter().map(String::as_str).collect();
-        for (stat_id, val) in &ss.inherited_stats {
-            if !ignored.contains(stat_id.as_str()) {
-                active_skill_stats.insert(stat_id.clone(), (*val, StatOrigin::Inherited));
+        for (sid, val) in &ss.inherited_stats {
+            if !ignored.contains(sid.as_str()) {
+                active_skill_stats.insert(sid.clone(), (*val, StatOrigin::Inherited));
             }
         }
-        for (stat_id, val) in &ss.authored_stats {
-            active_skill_stats.insert(stat_id.clone(), (*val, StatOrigin::Authored));
+        for (sid, val) in &ss.authored_stats {
+            active_skill_stats.insert(sid.clone(), (*val, StatOrigin::Authored));
         }
     }
-
     ResolvedBuild {
         effects,
         plugins,
@@ -941,8 +945,7 @@ fn resolve_5elem_hit(
 
     let lucky = p.flag(FlagId::LuckyDamage, skill_ctx);
     let enemy_armour = build.scenario.enemy_armour.max(0.0);
-    let dt_taken_mult = (1.0 + e.inc(ModKey::EnemyDamageTaken, skill_ctx) / 100.0).max(0.0)
-        * e.more(ModKey::EnemyDamageTaken, skill_ctx);
+    let dt_taken_mult = e.mult(ModKey::EnemyDamageTaken, skill_ctx);
 
     let (mut damaging_hit, mut total_hit) = ([0.0_f64; 5], 0.0_f64);
     for dt in DamageType::ALL {
@@ -961,11 +964,7 @@ fn resolve_5elem_hit(
         damaging_hit[i] = scaled;
 
         let mitigated = if dt == DamageType::Physical {
-            let pdr = if enemy_armour > 0.0 && scaled > 0.0 {
-                (enemy_armour / (enemy_armour + 10.0 * scaled)).min(0.90)
-            } else {
-                0.0
-            };
+            let pdr = hit::phys_pdr(enemy_armour, scaled);
             scaled
                 * (1.0 - pdr)
                 * (1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0)
@@ -1014,12 +1013,10 @@ fn resolve_5elem_hit(
         let cw = snap
             .var(ScenarioVar::CriticalWeaknessStacks)
             .clamp(0.0, 10.0);
-        (((base_c
+        let scaled = base_c
             * (1.0 + p.inc(ModKey::CritChance, skill_ctx) / 100.0)
-            * p.more(ModKey::CritChance, skill_ctx))
-            + cw)
-            / 100.0)
-            .clamp(0.0, 1.0)
+            * p.more(ModKey::CritChance, skill_ctx);
+        ((scaled + cw) / 100.0).clamp(0.0, 1.0)
     };
     let crit_factor = if build.scenario.apply_crit_average && pre_crit > 0.0 {
         1.0 + pre_crit * (crit_mult - 1.0)
@@ -1027,7 +1024,6 @@ fn resolve_5elem_hit(
         1.0
     };
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
-
     hit::ResolvedHit {
         avg_hit: total_hit * crit_factor * hit_chance,
         damaging_hit,
@@ -1172,16 +1168,11 @@ fn stage4_rates(
             let bolts = (p.ov(ModKey::CrossbowBolts, xb_ctx).unwrap_or(1.0)
                 + p.base(ModKey::CrossbowBolts, xb_ctx))
             .max(1.0);
-            let reload_scale = ((1.0 + p.inc(ModKey::ReloadSpeed, skill_ctx) / 100.0)
-                * p.more(ModKey::ReloadSpeed, skill_ctx))
-            .max(0.01);
-            let reload_s = (reload_ms / 1000.0) / reload_scale;
+            let reload_s = (reload_ms / 1000.0) / p.mult(ModKey::ReloadSpeed, skill_ctx).max(0.01);
             eff_aps = bolts / (bolts / eff_aps + reload_s);
         }
         if let Some(cd_ms) = build.skill_cooldown_ms.filter(|&c| c > 0.0) {
-            let cdr = ((1.0 + p.inc(ModKey::CooldownRecovery, skill_ctx) / 100.0)
-                * p.more(ModKey::CooldownRecovery, skill_ctx))
-            .max(0.01);
+            let cdr = p.mult(ModKey::CooldownRecovery, skill_ctx).max(0.01);
             let eff_cd = ((cd_ms / 1000.0) / cdr / SERVER_TICK_S).ceil() * SERVER_TICK_S;
             eff_aps = eff_aps.min(1.0 / eff_cd);
         }
@@ -1194,8 +1185,8 @@ fn stage4_rates(
 
     let mut trigger_rates = BTreeMap::new();
     let mut total_trigger_rate = 0.0_f64;
-    if !build.triggers.is_empty() {
-        let shared = build.triggers[0].source_trigger_rate.max(0.0);
+    if let Some(first) = build.triggers.first() {
+        let shared = first.source_trigger_rate.max(0.0);
         let caps: Vec<(&str, f64)> = build
             .triggers
             .iter()
@@ -1211,12 +1202,10 @@ fn stage4_rates(
             1.0
         };
         for (id, cap) in caps {
-            let rate = cap * budget;
-            total_trigger_rate += rate;
-            trigger_rates.insert(id.to_owned(), rate);
+            total_trigger_rate += cap * budget;
+            trigger_rates.insert(id.to_owned(), cap * budget);
         }
     }
-
     Rates {
         combined_aps,
         per_hand_aps,

@@ -193,7 +193,7 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                 )),
                 ..Default::default()
             },
-            pack,
+            std::sync::Arc::clone(&pack),
         )
         .unwrap();
         let heft_cand = vec![support(
@@ -205,6 +205,94 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
         assert!(rep_v.ranked.is_empty());
         assert_eq!(rep_v.incomplete.len(), 1);
         assert_eq!(rep_v.incomplete[0].id, "heft_cand");
+
+        // Codex f150f322 #1a: Inapplicable support (`SupportMetaCastOnShockPlayer`) must NOT add
+        // `Triggered` before RPN matching and wipe `SupportInevitableCriticalsPlayer`'s 3 errors.
+        let melee_ic = Session::open_with_pack(
+            BuildSpec {
+                weapons: vec![pobr_core::WeaponSpec {
+                    slot: SlotKind::WeaponMain,
+                    base_phys_min: 1000.0,
+                    base_phys_max: 1000.0,
+                    base_aps: 1.0,
+                    base_crit_pct: 100.0,
+                    ..Default::default()
+                }],
+                skill_level: Some(("MeleePlayer".into(), 20)),
+                linked_supports: vec!["SupportInevitableCriticalsPlayer".into()],
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap();
+        let meta_cand = vec![support(
+            "SupportMetaCastOnShockPlayer",
+            &[("triggered_by_meta_gem", 1.0)],
+        )];
+        let rep_m = rank_supports(&melee_ic, &meta_cand, MetricId::CombinedDps, 5);
+        assert!(!rep_m.baseline_complete);
+        assert!(rep_m.ranked.is_empty());
+        assert_eq!(rep_m.incomplete.len(), 1);
+        assert!(rep_m.incomplete[0].unsupported_count >= 4);
+
+        // Codex f150f322 #1b: Zero-target support candidate on minionless `MeleePlayer` must land in `incomplete`.
+        let melee_only = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("MeleePlayer".into(), 20)),
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap();
+        let rep_zero = rank_supports(&melee_only, &cd_cand, MetricId::CombinedDps, 5);
+        assert!(rep_zero.baseline_complete);
+        assert!(rep_zero.ranked.is_empty());
+        assert_eq!(rep_zero.incomplete.len(), 1);
+
+        // Codex f150f322 #2: `SupportLightningMasteryPlayer` via planner `supports` boosts
+        // `LightningBoltPlayer` (350 -> 397.647059) without leaking +1 level to `SkeletonArcher`.
+        let lb_skel = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                active_minion: Some((
+                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+                        .into(),
+                    20,
+                    1,
+                )),
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap();
+        let lm_cand = vec![support(
+            "SupportLightningMasteryPlayer",
+            &[("supported_lightning_skill_gem_level_+", 1.0)],
+        )];
+        let rep_lm_p = rank_supports(&lb_skel, &lm_cand, MetricId::CombinedDps, 5);
+        assert!(rep_lm_p.baseline_complete);
+        assert_eq!(rep_lm_p.ranked.len(), 1);
+        assert!((rep_lm_p.ranked[0].after - 397.647_058_823_5).abs() < 1e-4);
+        let rep_lm_m = rank_supports(&lb_skel, &lm_cand, MetricId::MinionDps, 5);
+        assert_eq!(rep_lm_m.ranked.len(), 1);
+        assert!((rep_lm_m.ranked[0].after - 234.6).abs() < 1e-6);
+        assert!(rep_lm_m.ranked[0].delta.abs() < 1e-6);
+
+        // Codex f150f322 #3: Already-linked support must NOT stack a second time via `plan_supports`.
+        let lb_cd = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                linked_supports: vec!["SupportControlledDestructionPlayer".into()],
+                ..Default::default()
+            },
+            pack,
+        )
+        .unwrap();
+        let rep_dup = rank_supports(&lb_cd, &cd_cand, MetricId::CombinedDps, 5);
+        assert!(rep_dup.baseline_complete);
+        assert!((rep_dup.baseline - 455.0).abs() < 1e-6);
+        assert!(rep_dup.ranked.is_empty());
+        assert_eq!(rep_dup.incomplete.len(), 1);
     }
 }
 
