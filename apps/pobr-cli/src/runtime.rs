@@ -468,12 +468,24 @@ impl BuildDoc {
         }
     }
 
-    /// Saves atomically to `out.or(self.source_path)` unless `dry_run` is true.
-    /// Returns the written destination path (if a path target exists).
+    /// Saves atomically to `out.or(self.source_path)` unless `dry_run` is true,
+    /// recording an undo-history transition and clearing stale redo history
+    /// whenever an existing file on disk is updated.
     pub fn persist(
         &self,
         out: Option<&Path>,
         dry_run: bool,
+    ) -> Result<(Option<PathBuf>, String), CliFailure> {
+        self.persist_with_op(out, dry_run, "edit")
+    }
+
+    /// Saves atomically to `out.or(self.source_path)` with an explicit history
+    /// operation label for the per-build undo stack.
+    pub fn persist_with_op(
+        &self,
+        out: Option<&Path>,
+        dry_run: bool,
+        op: &str,
     ) -> Result<(Option<PathBuf>, String), CliFailure> {
         let serialized = self.serialize_pretty()?;
         let dest = out
@@ -487,8 +499,16 @@ impl BuildDoc {
             } else {
                 None
             };
+            let before = path
+                .is_file()
+                .then(|| fs::read_to_string(path).ok())
+                .flatten();
             atomic_write(path, serialized.as_bytes())
                 .map_err(|e| CliFailure::internal(format!("write {}: {e}", path.display())))?;
+            if let Some(prev) = before {
+                let _ =
+                    crate::checkpoint_cmd::record_mutation_transition(path, &prev, &serialized, op);
+            }
         }
         Ok((dest, serialized))
     }
@@ -515,7 +535,7 @@ pub fn finish_mutation(
     format: OutputFormat,
     is_tty: bool,
 ) -> Result<String, CliFailure> {
-    let (dest, serialized) = doc.persist(out, dry_run)?;
+    let (dest, serialized) = doc.persist_with_op(out, dry_run, op)?;
     if let Some(path) = dest {
         let receipt = MutationReceipt {
             ok: true,

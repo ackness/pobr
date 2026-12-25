@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::calc_cmd::{CalcOverrides, compute_quick_calc_summary};
 use crate::error::CliFailure;
-use crate::io::{atomic_write, file_lock_key};
+use crate::io::{acquire_file_lock, atomic_write, file_lock_key};
 use crate::output::{CsvBuilder, OutputFormat, render_kv_csv, render_kv_text};
 use crate::planner_fmt::{run_plan, session_to_typed_calc_request};
 use crate::runtime::{BuildDoc, RuntimeData, fmt_num};
@@ -25,6 +25,10 @@ pub struct HistoryEntry {
     pub op: String,
     pub timestamp: u64,
     pub sha256: String,
+    /// SHA-256 of the file state expected on disk immediately before applying
+    /// this history transition (guards against overwriting newer/external edits).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_current_sha256: Option<String>,
     pub content: String,
 }
 
@@ -108,23 +112,27 @@ fn save_stack(dir: &Path, stack: &HistoryStack) -> Result<(), CliFailure> {
         .map_err(|e| CliFailure::internal(format!("write history stack: {e}")))
 }
 
-/// Pushes the pre-mutation file snapshot onto the per-build 30-step undo stack
-/// and clears redo history.
-pub fn record_undo_snapshot(build_path: &Path, op: &str) -> Result<(), CliFailure> {
-    let raw = fs::read_to_string(build_path).map_err(|e| {
-        CliFailure::bad_request(format!(
-            "read {} before mutation: {e}",
-            build_path.display()
-        ))
-    })?;
+/// Records a `before -> after` file mutation transition on the per-build 30-step
+/// undo stack and invalidates any stale redo history.
+pub fn record_mutation_transition(
+    build_path: &Path,
+    before_content: &str,
+    after_content: &str,
+    op: &str,
+) -> Result<(), CliFailure> {
+    if before_content == after_content {
+        return Ok(());
+    }
     let dir = history_dir_for(build_path);
     let mut stack = load_stack(&dir);
-    let sha = pobr_gamedata::sha256_hex(raw.as_bytes());
+    let before_sha = pobr_gamedata::sha256_hex(before_content.as_bytes());
+    let after_sha = pobr_gamedata::sha256_hex(after_content.as_bytes());
     stack.undo.push(HistoryEntry {
         op: op.to_string(),
         timestamp: now_unix(),
-        sha256: sha,
-        content: raw,
+        sha256: before_sha,
+        expected_current_sha256: Some(after_sha),
+        content: before_content.to_string(),
     });
     if stack.undo.len() > MAX_HISTORY_STEPS {
         let excess = stack.undo.len() - MAX_HISTORY_STEPS;
@@ -141,6 +149,7 @@ pub fn run_undo(build_source: &str, format: OutputFormat) -> Result<String, CliF
             "undo requires an editable local build file, got {build_source:?}"
         )));
     }
+    let _lock = acquire_file_lock(path);
     let dir = history_dir_for(path);
     let mut stack = load_stack(&dir);
     let Some(prev) = stack.undo.pop() else {
@@ -149,10 +158,23 @@ pub fn run_undo(build_source: &str, format: OutputFormat) -> Result<String, CliF
         ));
     };
     let current_raw = fs::read_to_string(path)?;
+    let current_sha = pobr_gamedata::sha256_hex(current_raw.as_bytes());
+    if let Some(expected) = prev.expected_current_sha256.as_deref()
+        && expected != current_sha
+    {
+        return Err(CliFailure::bad_request(format!(
+            "refusing to undo: {} was modified outside the recorded history (expected {}, found {}); save a checkpoint or re-edit before undoing",
+            path.display(),
+            &expected[..expected.len().min(12)],
+            &current_sha[..current_sha.len().min(12)]
+        )));
+    }
+    let restored_sha = pobr_gamedata::sha256_hex(prev.content.as_bytes());
     stack.redo.push(HistoryEntry {
         op: format!("redo:{}", prev.op),
         timestamp: now_unix(),
-        sha256: pobr_gamedata::sha256_hex(current_raw.as_bytes()),
+        sha256: current_sha,
+        expected_current_sha256: Some(restored_sha),
         content: current_raw,
     });
     atomic_write(path, prev.content.as_bytes())
@@ -193,6 +215,7 @@ pub fn run_redo(build_source: &str, format: OutputFormat) -> Result<String, CliF
             "redo requires an editable local build file, got {build_source:?}"
         )));
     }
+    let _lock = acquire_file_lock(path);
     let dir = history_dir_for(path);
     let mut stack = load_stack(&dir);
     let Some(next) = stack.redo.pop() else {
@@ -201,10 +224,25 @@ pub fn run_redo(build_source: &str, format: OutputFormat) -> Result<String, CliF
         ));
     };
     let current_raw = fs::read_to_string(path)?;
+    let current_sha = pobr_gamedata::sha256_hex(current_raw.as_bytes());
+    if let Some(expected) = next.expected_current_sha256.as_deref()
+        && expected != current_sha
+    {
+        stack.redo.clear();
+        let _ = save_stack(&dir, &stack);
+        return Err(CliFailure::bad_request(format!(
+            "refusing to redo: {} diverged since the last undo (expected {}, found {}); stale redo history has been cleared",
+            path.display(),
+            &expected[..expected.len().min(12)],
+            &current_sha[..current_sha.len().min(12)]
+        )));
+    }
+    let replayed_sha = pobr_gamedata::sha256_hex(next.content.as_bytes());
     stack.undo.push(HistoryEntry {
         op: next.op.clone(),
         timestamp: now_unix(),
-        sha256: pobr_gamedata::sha256_hex(current_raw.as_bytes()),
+        sha256: current_sha,
+        expected_current_sha256: Some(replayed_sha),
         content: current_raw,
     });
     atomic_write(path, next.content.as_bytes())
@@ -414,6 +452,7 @@ pub fn checkpoint_restore(
             "checkpoint restore requires an editable local build file, got {build_source:?}"
         )));
     }
+    let _lock = acquire_file_lock(path);
     let cp_path = history_dir_for(path)
         .join("checkpoints")
         .join(format!("{clean_name}.json"));
@@ -425,32 +464,42 @@ pub fn checkpoint_restore(
     })?;
     let rec: CheckpointRecord = serde_json::from_str(&raw)?;
 
-    // Auto-save pre_restore safety checkpoint & undo entry.
-    record_undo_snapshot(path, &format!("checkpoint-restore:{clean_name}"))?;
-    if let Ok(cur_raw) = fs::read_to_string(path) {
+    // Auto-save pre-restore safety backup in a dedicated namespace outside
+    // user `checkpoints/` so a user checkpoint named `pre_restore` is never clobbered.
+    let mut auto_backup_path: Option<String> = None;
+    let cur_raw = fs::read_to_string(path).ok();
+    if let Some(cur) = cur_raw.as_deref() {
+        let ts = now_unix();
         let pre = CheckpointRecord {
-            name: "pre_restore".to_string(),
-            timestamp: now_unix(),
-            sha256: pobr_gamedata::sha256_hex(cur_raw.as_bytes()),
+            name: format!("pre_restore-{ts}"),
+            timestamp: ts,
+            sha256: pobr_gamedata::sha256_hex(cur.as_bytes()),
             note: Some(format!("auto-saved before restoring `{clean_name}`")),
             dps: None,
             ehp: None,
             life: None,
-            content: cur_raw,
+            content: cur.to_string(),
         };
-        let pre_path = history_dir_for(path)
-            .join("checkpoints")
-            .join("pre_restore.json");
-        let _ = atomic_write(
-            &pre_path,
-            serde_json::to_string_pretty(&pre)
-                .unwrap_or_default()
-                .as_bytes(),
-        );
+        let backup_file = history_dir_for(path)
+            .join("auto_backups")
+            .join(format!("pre_restore-{ts}.json"));
+        if let Ok(json_str) = serde_json::to_string_pretty(&pre)
+            && atomic_write(&backup_file, json_str.as_bytes()).is_ok()
+        {
+            auto_backup_path = Some(backup_file.display().to_string());
+        }
     }
 
     atomic_write(path, rec.content.as_bytes())
         .map_err(|e| CliFailure::internal(format!("restore checkpoint: {e}")))?;
+    if let Some(cur) = cur_raw.as_deref() {
+        record_mutation_transition(
+            path,
+            cur,
+            &rec.content,
+            &format!("checkpoint-restore:{clean_name}"),
+        )?;
+    }
 
     let out = serde_json::json!({
         "ok": true,
@@ -458,7 +507,8 @@ pub fn checkpoint_restore(
         "name": clean_name,
         "path": path.display().to_string(),
         "sha256": rec.sha256,
-        "pre_restore_saved": true,
+        "pre_restore_saved": auto_backup_path.is_some(),
+        "auto_backup_path": auto_backup_path,
     });
     if format.is_json() {
         return format.format_json(&out);

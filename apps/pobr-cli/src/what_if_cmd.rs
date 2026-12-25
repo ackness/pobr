@@ -15,7 +15,6 @@ use serde::Serialize;
 
 use crate::audit_cmd::check_coverage_gate;
 use crate::calc_cmd::CalcOverrides;
-use crate::checkpoint_cmd::record_undo_snapshot;
 use crate::error::CliFailure;
 use crate::output::{CsvBuilder, OutputFormat};
 use crate::planner_fmt::session_to_typed_calc_request;
@@ -373,7 +372,18 @@ pub fn run_what_if(opts: &WhatIfOpts, format: OutputFormat) -> Result<String, Cl
         ));
     }
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
-    let base_session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    // When `--apply` is active, open and lock the editable build BEFORE reading
+    // or simulating so concurrent CLI commands cannot save intervening edits
+    // that would later be overwritten.
+    let mut editable_doc = if opts.apply {
+        Some(BuildDoc::open_editable(&opts.build_source)?)
+    } else {
+        None
+    };
+    let base_session = match editable_doc.as_ref() {
+        Some(doc) => doc.session()?.clone(),
+        None => BuildDoc::load_readonly(&opts.build_source, Some(&rt))?,
+    };
     let ref_session = match &opts.borrow_from {
         Some(src) => Some(BuildDoc::load_readonly(src, Some(&rt))?),
         None => None,
@@ -461,15 +471,9 @@ pub fn run_what_if(opts: &WhatIfOpts, format: OutputFormat) -> Result<String, Cl
         }
     }
 
-    let persisted_path = if opts.apply {
-        let mut editable = BuildDoc::open_editable(&opts.build_source)?;
-        if let Some(src_p) = editable.source_path.as_deref()
-            && opts.out.is_none()
-        {
-            let _ = record_undo_snapshot(src_p, "what-if");
-        }
+    let persisted_path = if let Some(editable) = editable_doc.as_mut() {
         *editable.session_mut()? = trial;
-        let (dest, _) = editable.persist(opts.out.as_deref(), false)?;
+        let (dest, _) = editable.persist_with_op(opts.out.as_deref(), false, "what-if")?;
         dest.map(|p| p.display().to_string())
     } else {
         None

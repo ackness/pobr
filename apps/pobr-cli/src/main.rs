@@ -1814,12 +1814,13 @@ enum TradeCommand {
         #[command(flatten)]
         overrides: CalcOverrideArgs,
     },
-    /// Live (zero-cookie): run a PoE2 Trade2 search JSON (`securable` instant buyout by default).
+    /// Live (zero-cookie): run a PoE2 Trade2 search JSON (`securable` instant buyout only).
     LiveSearch {
         /// Trade2 query JSON file path or `-` for stdin.
         query_file_or_dash: String,
         #[arg(long, default_value = "Standard")]
         league: String,
+        /// Listing status (locked to `securable` instant buyout).
         #[arg(long, default_value = "securable")]
         status: String,
         /// Max listings to fetch (1..=10).
@@ -1836,6 +1837,7 @@ enum TradeCommand {
         slot: String,
         #[arg(long, default_value = "Standard")]
         league: String,
+        /// Listing status (locked to `securable` instant buyout).
         #[arg(long, default_value = "securable")]
         status: String,
         #[arg(long)]
@@ -1859,6 +1861,7 @@ enum TradeCommand {
         inline: Option<String>,
         #[arg(long, default_value = "Standard")]
         league: String,
+        /// Listing status (locked to `securable` instant buyout).
         #[arg(long, default_value = "securable")]
         status: String,
         #[arg(long, default_value_t = 10)]

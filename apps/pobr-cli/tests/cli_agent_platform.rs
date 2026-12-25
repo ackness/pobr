@@ -254,6 +254,95 @@ fn cow_what_if_verify_ablate_and_checkpoint_undo_redo_lifecycle() {
     assert_ok_json(&redo, "build redo");
     assert_eq!(fs::read(&build_path).unwrap(), before_bytes);
 
+    // 5. Regression: user checkpoint named `pre_restore` is NEVER overwritten by `checkpoint restore`
+    let save_pre = pobr_in(
+        &dir,
+        &[
+            "build",
+            "checkpoint",
+            "save",
+            "pre_restore",
+            "--note",
+            "user original",
+            "--json",
+        ],
+    );
+    assert_ok_json(&save_pre, "checkpoint save pre_restore");
+    let mutate2 = pobr_in(&dir, &["build", "set-character", "--level", "97", "--json"]);
+    assert_ok_json(&mutate2, "set-character level 97");
+    let restore2 = pobr_in(&dir, &["build", "checkpoint", "restore", "base", "--json"]);
+    assert_ok_json(&restore2, "checkpoint restore base");
+    let list_cps = pobr_in(&dir, &["build", "checkpoint", "list", "--json"]);
+    let list_val = assert_ok_json(&list_cps, "checkpoint list");
+    let pre_entry = list_val
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "pre_restore")
+        .expect("user pre_restore checkpoint must still exist");
+    assert_eq!(pre_entry["note"], "user original");
+
+    // 6. Regression: ordinary CLI edit after undo invalidates redo history
+    let undo_restore = pobr_in(&dir, &["build", "undo", "--json"]);
+    assert_ok_json(&undo_restore, "undo before divergent edit");
+    assert!(
+        fs::read_to_string(&build_path)
+            .unwrap()
+            .contains("\"level\": 97")
+    );
+    let divergent = pobr_in(
+        &dir,
+        &["config", "set", "usePowerCharges", "true", "--json"],
+    );
+    assert_ok_json(&divergent, "divergent config set");
+    let stale_redo = pobr_in(&dir, &["build", "redo", "--json"]);
+    assert_eq!(
+        stale_redo.status.code(),
+        Some(2),
+        "redo must be invalidated after ordinary CLI mutation"
+    );
+    let undo_divergent = pobr_in(&dir, &["build", "undo", "--json"]);
+    assert_ok_json(&undo_divergent, "undo divergent config set");
+
+    // 7. Regression: external edit outside CLI blocks stale undo/redo rather than clobbering
+    let raw_now = fs::read_to_string(&build_path).unwrap();
+    fs::write(&build_path, format!("{raw_now}\n")).unwrap();
+    let ext_redo = pobr_in(&dir, &["build", "redo", "--json"]);
+    assert_eq!(
+        ext_redo.status.code(),
+        Some(2),
+        "redo must refuse to overwrite externally modified file"
+    );
+
+    // 8. Regression: live Trade2 commands reject non-securable status with exit code 2
+    for bad_live in [
+        vec!["trade", "live-search", "-", "--status", "online"],
+        vec![
+            "trade",
+            "live-upgrades",
+            "--slot",
+            "ring1",
+            "--status",
+            "online",
+        ],
+        vec![
+            "trade",
+            "price-check",
+            "--inline",
+            "Rarity: UNIQUE\nHeadhunter\nHeavy Belt\nImplicits: 0",
+            "--status",
+            "any",
+        ],
+    ] {
+        let res = pobr_in(&dir, &bad_live);
+        assert_eq!(
+            res.status.code(),
+            Some(2),
+            "expected exit 2 for non-securable live query {bad_live:?}, stderr={}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 

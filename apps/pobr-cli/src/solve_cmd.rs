@@ -18,7 +18,6 @@ use pobr_gamedata::ResolveOptions;
 
 use crate::audit_cmd::check_coverage_gate;
 use crate::calc_cmd::CalcOverrides;
-use crate::checkpoint_cmd::record_undo_snapshot;
 use crate::error::CliFailure;
 use crate::output::{CsvBuilder, OutputFormat};
 use crate::planner_fmt::session_to_typed_calc_request;
@@ -74,11 +73,6 @@ pub fn run_fix_gaps(
             true,
         )?;
         if let Some(d) = doc.as_mut() {
-            if !opts.dry_run
-                && let Some(target_path) = opts.out.as_deref().or(d.source_path.as_deref())
-            {
-                let _ = record_undo_snapshot(target_path, "solve fix-gaps --apply");
-            }
             let s = d.session_mut()?;
             if let Some(attrs) = report.patched_request.attribute_choices.as_ref() {
                 s.state.attribute_choices = attrs.clone();

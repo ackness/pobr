@@ -17,7 +17,7 @@ pobr econ rates --league Standard --limit 25
 pobr econ price "Divine Orb" --league Standard
 pobr econ scan --league Standard --category currency --min-ex 5 --max-ex 200
 
-# Live zero-cookie international Trade2 (`securable` instant buyout by default)
+# Live zero-cookie international Trade2 (`securable` instant buyout only)
 pobr trade live-upgrades --slot ring1 --league Standard --max-price 50 --currency exalted --top 5
 pobr trade live-search query.json --league Standard --status securable --top 10
 pobr trade price-check item.txt --league Standard --top 10

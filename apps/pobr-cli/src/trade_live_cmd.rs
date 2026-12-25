@@ -33,6 +33,20 @@ use crate::runtime::{BuildDoc, RuntimeData, fmt_num, fmt_pct, read_text_or_file}
 
 const TRADE_TTL_SECS: u64 = 60;
 const GGG_FETCH_BATCH_CAP: usize = 10;
+const INSTANT_BUYOUT_STATUS: &str = "securable";
+
+/// Enforces PoBR's live public Trade2 instant-buyout-only (`securable`) policy.
+fn enforce_securable_status(status: &str) -> Result<(), CliFailure> {
+    if !status.trim().eq_ignore_ascii_case(INSTANT_BUYOUT_STATUS) {
+        return Err(CliFailure::bad_request(format!(
+            "live Trade2 queries only allow instant-buyout status `{INSTANT_BUYOUT_STATUS}`, got {status:?}"
+        ))
+        .with_hint(
+            "Use `--status securable` for live queries, or offline `pobr trade url --status <online|any>` for a browser link.",
+        ));
+    }
+    Ok(())
+}
 
 /// Reconstructs PoBR/PoB clipboard item text from a single GGG `/api/trade2/fetch`
 /// listing `item` JSON object so PoBR's Rust engine can equip and calculate it directly.
@@ -184,10 +198,23 @@ fn execute_trade2_search(
     no_cache: bool,
     endpoints: &LiveEndpoints,
 ) -> Result<LiveSearchReport, CliFailure> {
+    let mut enforced_payload = query_payload.clone();
+    let Some(query_obj) = enforced_payload
+        .get_mut("query")
+        .and_then(Value::as_object_mut)
+    else {
+        return Err(CliFailure::bad_request(
+            "Trade2 query JSON must contain a top-level `query` object",
+        ));
+    };
+    query_obj.insert(
+        "status".to_string(),
+        json!({ "option": INSTANT_BUYOUT_STATUS }),
+    );
     let base = endpoints.trade2_base.trim_end_matches('/');
     let enc_league = pct_encode(league);
     let search_url = format!("{base}/api/trade2/search/poe2/{enc_league}");
-    let body_str = serde_json::to_string(query_payload)?;
+    let body_str = serde_json::to_string(&enforced_payload)?;
 
     let search_resp = live_post_json(
         &search_url,
@@ -319,12 +346,17 @@ pub fn run_trade_live_search(
     opts: &TradeLiveSearchOpts,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
+    enforce_securable_status(&opts.status)?;
     let raw = read_text_or_file(Some(&opts.query_file_or_dash), None)?;
-    let mut payload: Value = serde_json::from_str(raw.trim())
+    let payload: Value = serde_json::from_str(raw.trim())
         .map_err(|e| CliFailure::bad_request(format!("invalid Trade2 query JSON: {e}")))?;
-    // Enforce requested status (default securable instant buyout) if query object exists.
-    if let Some(q) = payload.get_mut("query").and_then(Value::as_object_mut) {
-        q.insert("status".to_string(), json!({ "option": opts.status }));
+    if let Some(opt) = payload
+        .get("query")
+        .and_then(|q| q.get("status"))
+        .and_then(|s| s.get("option"))
+        .and_then(Value::as_str)
+    {
+        enforce_securable_status(opt)?;
     }
     let report = execute_trade2_search(
         &opts.league,
@@ -479,6 +511,7 @@ pub fn run_trade_live_upgrades(
     opts: &TradeLiveUpgradesOpts,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
+    enforce_securable_status(&opts.status)?;
     crate::debug_cmd::ensure_online(opts.offline)?;
     let slot = canonical_planner_slot(&opts.slot)?;
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
@@ -531,7 +564,7 @@ pub fn run_trade_live_upgrades(
         currency: Some(opts.currency.clone()),
     });
 
-    // 2. Build Trade2 search JSON locked to requested status (default securable).
+    // 2. Build Trade2 search JSON locked to instant-buyout `securable`.
     let query_resp = run_plan(
         &rt,
         &PlanRequest::BuildTradeUrl {
@@ -545,7 +578,7 @@ pub fn run_trade_live_upgrades(
                 max_level: Some(session.state.character.level),
                 include_unique: false,
                 required_stats: Vec::new(),
-                status: Some(opts.status.clone()),
+                status: Some(INSTANT_BUYOUT_STATUS.to_string()),
             },
         },
     )?;
@@ -725,6 +758,7 @@ pub fn run_trade_price_check(
     opts: &TradePriceCheckOpts,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
+    enforce_securable_status(&opts.status)?;
     crate::debug_cmd::ensure_online(opts.offline)?;
     let raw = read_text_or_file(opts.file_or_dash.as_deref(), opts.inline.as_deref())?;
     let parsed = parse_item_text(&raw)
@@ -746,7 +780,10 @@ pub fn run_trade_price_check(
     let base_name = parsed.base.to_string();
     let rarity_str = format!("{:?}", parsed.rarity).to_ascii_uppercase();
     let mut query_obj = serde_json::Map::new();
-    query_obj.insert("status".to_string(), json!({ "option": opts.status }));
+    query_obj.insert(
+        "status".to_string(),
+        json!({ "option": INSTANT_BUYOUT_STATUS }),
+    );
     if parsed.rarity == ItemRarity::Unique
         && let Some(t) = title.as_deref()
     {
@@ -960,5 +997,16 @@ mod tests {
         let val: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(val["median_price"], 50.0);
         assert!(val["outlier_warning"].as_str().is_some());
+    }
+
+    #[test]
+    fn live_trade_commands_reject_non_securable_status() {
+        for bad in ["online", "any", "onlineleague", ""] {
+            let err = enforce_securable_status(bad).unwrap_err();
+            assert_eq!(err.exit_code, crate::error::EXIT_BAD_REQUEST);
+            assert!(err.message.contains("securable"));
+        }
+        assert!(enforce_securable_status("securable").is_ok());
+        assert!(enforce_securable_status("SECURABLE").is_ok());
     }
 }
