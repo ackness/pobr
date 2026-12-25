@@ -259,14 +259,6 @@ pub fn import_build_code(
         }
         _ => {}
     }
-    // In PoE2 auras reserve Spirit rather than Mana, so unreserved mana is >= 90%
-    // unless explicit Low Mana is configured.
-    if !build.scenario.conditions.contains(&ConditionKey::OnLowMana) {
-        build
-            .scenario
-            .conditions
-            .insert(ConditionKey::Above90PctMana);
-    }
     for (var, val) in config.vars {
         build.scenario.vars.insert(var, val);
     }
