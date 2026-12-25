@@ -375,6 +375,10 @@ pub struct GameMechanicsConstantsDef {
     /// `GameConstants.BaseParalysisIncreasedChaosDamageTaken` = 20 (`Divisor` 1).
     #[serde(default = "default_paralysis_chaos_damage_taken_pct")]
     pub paralysis_chaos_damage_taken_pct: f64,
+    /// Shared character base active trap limit:
+    /// `GameConstants.TrapBaseLimit` (`Divisor` 1; 5 in 1.0.0, 7 in 1.0.1+).
+    #[serde(default = "default_trap_base_limit")]
+    pub trap_base_limit: f64,
 }
 
 // serde default functions (same source as the `Default` impl's values, a
@@ -435,6 +439,9 @@ fn default_neurotoxin_max_buildup_per_hit_vs_unique() -> f64 {
 }
 fn default_paralysis_chaos_damage_taken_pct() -> f64 {
     20.0
+}
+fn default_trap_base_limit() -> f64 {
+    5.0
 }
 fn default_ehp_calc_max_iterations() -> f64 {
     50.0
@@ -578,6 +585,7 @@ impl Default for GameMechanicsConstantsDef {
             neurotoxin_max_buildup_per_hit_vs_unique:
                 default_neurotoxin_max_buildup_per_hit_vs_unique(),
             paralysis_chaos_damage_taken_pct: default_paralysis_chaos_damage_taken_pct(),
+            trap_base_limit: default_trap_base_limit(),
         }
     }
 }

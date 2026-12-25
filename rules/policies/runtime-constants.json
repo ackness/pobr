@@ -301,6 +301,12 @@
     {
       "additional_divisors": [],
       "file": "game_constants.json",
+      "source_id": "TrapBaseLimit",
+      "target_pointer": "/game/trap_base_limit"
+    },
+    {
+      "additional_divisors": [],
+      "file": "game_constants.json",
       "source_id": "BaseShockDuration",
       "target_pointer": "/game/shock_base_duration"
     },
@@ -425,5 +431,5 @@
       "target_pointer": "/intelligence_per_level"
     }
   ],
-  "statement": "Evergreen runtime-constants policy: assemble base/game_constants.json and base/character_constants.json from 44 target GameConstants bindings and 14 target Metadata/Characters/Character.ot plain-Stats bindings layered over 37 PoBR-owned engine, formula, and monster defaults, with no compat_seed snapshot dependency."
+  "statement": "Evergreen runtime-constants policy: assemble base/game_constants.json and base/character_constants.json from 45 target GameConstants bindings and 14 target Metadata/Characters/Character.ot plain-Stats bindings layered over 37 PoBR-owned engine, formula, and monster defaults, with no compat_seed snapshot dependency."
 }

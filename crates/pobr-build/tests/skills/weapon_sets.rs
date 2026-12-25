@@ -710,6 +710,18 @@ Basket Trap
         pobr_build::resolve_main_skill_selection(&multi_trap_throw, data),
         Some((0, 2, "FireTrapThrowPlayer".into()))
     );
+    let multi_trap_more_pct = data
+        .effect_stats("SupportMultiTrapPlayer", 1, 0, None)
+        .all()
+        .find(|s| {
+            matches!(
+                s.stat.as_str(),
+                "support_clustertrap_damage_+%_final" | "support_multithrow_damage_+%_final"
+            )
+        })
+        .map(|s| s.value)
+        .expect("SupportMultiTrapPlayer damage more stat");
+    let multi_trap_dmg_mult = 1.0 + multi_trap_more_pct / 100.0;
     let multi_trap_diag =
         pobr_build::diagnose(&multi_trap_throw, data, &base_options).expect("diagnose multi trap");
     let dmg_more = multi_trap_diag.session.mod_db().more(
@@ -717,8 +729,8 @@ Basket Trap
         &[pobr_data::modifier::ModName::from("Damage")],
     );
     assert!(
-        (dmg_more - 0.7).abs() < 1e-6,
-        "SupportMultiTrapPlayer (-30% more Damage) should apply on throw stage, got {dmg_more}"
+        (dmg_more - multi_trap_dmg_mult).abs() < 1e-6,
+        "SupportMultiTrapPlayer ({multi_trap_more_pct}% more Damage) should apply on throw stage, got {dmg_more}"
     );
 
     let fire_trap_dmg_plain = import_build(&multi_trap_xml(true, 1, "", ""))
@@ -745,8 +757,8 @@ Basket Trap
     assert!(plain_hit > 0.0);
     let cluster_ratio = multi_trap_effect_diag.session.output().total_hit_avg / plain_hit;
     assert!(
-        (cluster_ratio - 0.7).abs() < 1e-6,
-        "Cluster Traps should penalize FireTrapPlayer damaging effect once (0.7), got {cluster_ratio}"
+        (cluster_ratio - multi_trap_dmg_mult).abs() < 1e-6,
+        "Cluster Traps should penalize FireTrapPlayer damaging effect once ({multi_trap_dmg_mult}), got {cluster_ratio}"
     );
 
     // The selected Fireball is a separate gem. Its unrestricted selection
@@ -1081,6 +1093,7 @@ Basket Trap
         "support_decay_decay_inflicted_+%_final",
         "support_meginord_damage_+%_final",
         "support_clustertrap_damage_+%_final",
+        "support_multithrow_damage_+%_final",
         "support_long_fuse_detonation_damage_+%_final",
         "active_skill_electrocute_duration_+%_final",
     ];
@@ -2203,15 +2216,29 @@ Basket Trap
         full_summary(&catalog_cluster_full)
     );
     assert_eq!(named_cluster_full.dps, catalog_cluster_full.dps);
+    let multi_trap_dmg_mult = 1.0
+        + data
+            .effect_stats("SupportMultiTrapPlayer", 1, 0, None)
+            .all()
+            .find(|s| {
+                matches!(
+                    s.stat.as_str(),
+                    "support_clustertrap_damage_+%_final" | "support_multithrow_damage_+%_final"
+                )
+            })
+            .map(|s| s.value)
+            .expect("SupportMultiTrapPlayer damage more stat")
+            / 100.0;
     let plain_det_hit = named_plain_full.skills[0].hit_dps;
     let cluster_det_hit = named_cluster_full.skills[0].hit_dps;
     assert!(plain_det_hit > 0.0);
     assert!(
-        (cluster_det_hit / plain_det_hit - 0.70).abs() < 1e-6,
-        "name-only Fire Trap + Cluster Traps ratio: {} / {} = {}",
+        (cluster_det_hit / plain_det_hit - multi_trap_dmg_mult).abs() < 1e-6,
+        "name-only Fire Trap + Cluster Traps ratio: {} / {} = {} (expected {})",
         cluster_det_hit,
         plain_det_hit,
-        cluster_det_hit / plain_det_hit
+        cluster_det_hit / plain_det_hit,
+        multi_trap_dmg_mult
     );
     let explicit_det = pobr_build::parse_build(
         r#"<PathOfBuilding2>

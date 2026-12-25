@@ -152,10 +152,18 @@ fn quest_config_already_selected(build: &Build, config_key: &str) -> bool {
     )
 }
 
+fn quest_choice_covered_by_config(build: &Build, parent: u32) -> bool {
+    QUEST_CHOICE_NODES
+        .iter()
+        .find(|q| q.parent == parent)
+        .is_some_and(|q| quest_config_already_selected(build, q.config_key))
+}
+
 enum ChoiceResolution<'d> {
     Matched {
         parent_def: &'d PassiveNodeDef,
         effect: &'d PassiveVariantEffect,
+        covered_by_config: bool,
     },
     QuestChoice {
         stats: &'static [&'static str],
@@ -232,7 +240,11 @@ fn resolve_override<'d>(
         .iter()
         .find(|entry| entry.effect == effect_id)
     {
-        Some(effect) => ChoiceResolution::Matched { parent_def, effect },
+        Some(effect) => ChoiceResolution::Matched {
+            parent_def,
+            effect,
+            covered_by_config: quest_choice_covered_by_config(build, parent),
+        },
         None => ChoiceResolution::Mismatch {
             ascendancy,
             diagnostic: format!(
@@ -286,8 +298,11 @@ fn allocated_overrides(build: &Build) -> Vec<(u32, u32)> {
 pub(super) fn gem_bonus_lines(build: &Build, data: &BuildData) -> Vec<String> {
     let mut lines = Vec::new();
     for (parent, effect_id) in allocated_overrides(build) {
-        if let ChoiceResolution::Matched { parent_def, effect } =
-            resolve_override(build, data, parent, effect_id)
+        if let ChoiceResolution::Matched {
+            parent_def,
+            effect,
+            covered_by_config: false,
+        } = resolve_override(build, data, parent, effect_id)
         {
             for line in choice_stat_lines(parent_def, effect) {
                 if parse_gem_property_bonus(&line).is_some() {
@@ -343,11 +358,22 @@ pub(super) fn append_choice_nodes(
                     });
                 }
             }
-            ChoiceResolution::Matched { parent_def, effect } => {
+            ChoiceResolution::Matched {
+                parent_def,
+                effect,
+                covered_by_config,
+            } => {
                 let ascendancy = parent_def.ascendancy_id.is_some();
                 let source = node_source(parent, ascendancy);
+                let choice_lines = choice_stat_lines(parent_def, effect);
+                if covered_by_config {
+                    for line in &choice_lines {
+                        session.note_line(&source, line, LineFate::ReadBy(QUEST_CHOICE_READER));
+                    }
+                    continue;
+                }
                 let mut to_parse = Vec::new();
-                for line in choice_stat_lines(parent_def, effect) {
+                for line in choice_lines {
                     if parse_gem_property_bonus(&line).is_some() {
                         session.note_line(&source, &line, LineFate::ReadBy(GEM_PROPERTY_READER));
                     } else {

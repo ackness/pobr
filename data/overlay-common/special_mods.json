@@ -384,7 +384,7 @@
     },
     {
       "id": "affinity_attack_speed_per_attack_used_recently",
-      "pattern": "^1% increased attack(?: speed)? per attack used recently, up to a maximum of 12%$",
+      "pattern": "^1% increased attack(?: speed)? per attack used recently, up to(?: a maximum of)? 12%$",
       "mods": [
         {
           "name": "AttackSpeed",
@@ -403,9 +403,10 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "attack_speed_+%_per_attack_used_recently_up_to_12%",
-      "source_note": "Client 1.0.0.4.3 CSD omits the word 'Speed' ('1% increased Attack per Attack used Recently'). Scales by multiplierAttacksUsedRecently, capped at 12.",
+      "source_note": "Client 1.0.0.4.3 CSD omits 'Speed' and includes 'a maximum of'; 1.0.1 restores 'Speed' and drops 'a maximum of'. Scales by multiplierAttacksUsedRecently, capped at 12.",
       "examples": [
-        "1% increased Attack per Attack used Recently, up to a maximum of 12%"
+        "1% increased Attack per Attack used Recently, up to a maximum of 12%",
+        "1% increased Attack Speed per Attack used Recently, up to 12%"
       ]
     },
     {
@@ -3263,12 +3264,12 @@
     },
     {
       "id": "adaptive_skin_elemental_resistances",
-      "pattern": "^\\+1% to maximum resistances of each elemental damage type you have been hit with recently$",
+      "pattern": "^\\+(\\d+)% to maximum resistances of each elemental damage type you have been hit with recently$",
       "mods": [
         {
           "name": "FireResistMax",
           "type": "BASE",
-          "value": 1,
+          "value": "$1",
           "tags": [
             {
               "type": "Condition",
@@ -3279,7 +3280,7 @@
         {
           "name": "ColdResistMax",
           "type": "BASE",
-          "value": 1,
+          "value": "$1",
           "tags": [
             {
               "type": "Condition",
@@ -3290,7 +3291,7 @@
         {
           "name": "LightningResistMax",
           "type": "BASE",
-          "value": 1,
+          "value": "$1",
           "tags": [
             {
               "type": "Condition",
@@ -3305,7 +3306,8 @@
       "game_source": "maximum_elemental_resistance_+%_of_each_elemental_damage_type_youve_been_hit_with_recently",
       "source_note": "Adaptive Skin (43250) checks each incoming element separately. A generic recent hit grants no maximum resistance.",
       "examples": [
-        "+1% to Maximum Resistances of each Elemental Damage Type you have been Hit with Recently"
+        "+1% to Maximum Resistances of each Elemental Damage Type you have been Hit with Recently",
+        "+2% to Maximum Resistances of each Elemental Damage Type you have been Hit with Recently"
       ]
     },
     {
@@ -4069,7 +4071,7 @@
     },
     {
       "id": "cadigan_forge_stolen_skill",
-      "pattern": "^(?:•\\s*)?chosen skill has (\\d+)% increased runic ward cost efficiency and no reservation$",
+      "pattern": "^(?:•\\s*)?chosen skill has (\\d+)% increased runic ward cost efficiency and no(?: base)? reservation$",
       "mods": [
         {
           "name": "StolenKalguuranSkillNoReservation",
@@ -4094,7 +4096,8 @@
       "game_source": "infilitrator_stolen_kalguuran_skill_no_reservation and infilitrator_stolen_kalguuran_skill_ward_cost_efficiency_+%",
       "source_note": "The skill_is_infilitrator_stolen_kalguuran_skill stat on each selected effect distinguishes the stolen skill from the regular gem.",
       "examples": [
-        "• Chosen Skill has 100% increased Runic Ward Cost Efficiency and no Reservation"
+        "• Chosen Skill has 100% increased Runic Ward Cost Efficiency and no Reservation",
+        "• Chosen Skill has 100% increased Runic Ward Cost Efficiency and no base Reservation"
       ]
     },
     {
@@ -23401,6 +23404,37 @@
       ]
     },
     {
+      "id": "reduced_movement_speed_penalty_using_lightning_skills",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced movement speed penalty from using lightning skills while moving$",
+      "mods": [
+        {
+          "name": "MovementSpeedPenalty",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "Lightning"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "passive 13515",
+      "source_note": "Reduces MovementSpeedPenalty for Lightning skills.",
+      "examples": [
+        "5% reduced Movement Speed Penalty from using Lightning Skills while moving"
+      ]
+    },
+    {
       "id": "attack_aoe_while_wielding_quarterstaff",
       "pattern": "^(\\d+(?:\\.\\d+)?)% increased attack area of effect while wielding a quarterstaff$",
       "mods": [
@@ -25151,7 +25185,7 @@
     },
     {
       "id": "entwined_realities_keystone_medium_radius",
-      "pattern": "^non-keystone passive skills in medium radius of allocated keystone passive skills can be allocated without being connected to your tree$",
+      "pattern": "^non-keystone passive skills in (?:small|medium|large|very large) radius of allocated keystone passive skills can be allocated without being connected to your tree$",
       "mods": [
         {
           "name": "EntwinedRealities",
@@ -25162,9 +25196,10 @@
       "batch": "S2",
       "verified": false,
       "game_source": "Entwined Realities (passive 32905)",
-      "source_note": "Emits Medium-radius AllocationGrant and JewelRing around allocated Keystones in jewel_tree::passive_jewel_state.",
+      "source_note": "Emits the node's radius-band AllocationGrant and JewelRing around allocated Keystones in jewel_tree::passive_jewel_state.",
       "examples": [
-        "Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree"
+        "Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree",
+        "Non-Keystone Passive Skills in Very Large Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree"
       ]
     },
     {

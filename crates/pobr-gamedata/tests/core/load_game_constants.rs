@@ -111,6 +111,7 @@ fn ehp_iteration_limits_are_positive_integers() {
     for count in [
         c.game.ehp_calc_max_iterations,
         c.game.max_hit_smoothing_passes,
+        c.game.trap_base_limit,
     ] {
         assert!(
             count > 0.0 && count.fract() == 0.0,

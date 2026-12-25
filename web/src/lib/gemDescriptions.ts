@@ -22,9 +22,13 @@ export interface GemDescriptionIndex {
 }
 
 /** Game markup is rendered only at the display boundary; raw English remains source identity.
- * Only `[A]` and `[A|B]` exist: any other form (`[A|B|C]`) keeps its brackets, so the caller rejects it. */
+ * Standard forms are `[A]` and `[A|B]`; also tolerates a missing opening `[` on a `Key|Display]`
+ * client typo (e.g. PoE2 1.0.1 `Projectile|Projectiles]`), while any other form (`[A|B|C]`,
+ * unpaired `[`, stray `]`) keeps its brackets so the caller rejects it. */
 export function renderGemDescription(raw: string): string {
-  return raw.replace(/\[([^[\]|]*)(?:\|([^[\]|]*))?\]/g, (_match, a: string, b: string | undefined) => b ?? a)
+  return raw
+    .replace(/\[([^[\]|]*)(?:\|([^[\]|]*))?\]/g, (_match, a: string, b: string | undefined) => b ?? a)
+    .replace(/(^|[^[\]|A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*)\|([^[\]|<>{}\r\n]+)\]/g, '$1$3')
     .replace(/\r\n|\\r\\n|\\n/g, '\n').trim();
 }
 
