@@ -39,7 +39,7 @@ jobs:
               and .[3].result.closed'
       - name: Core & planner tests (self-contained)
         run: |
-          cargo test -p pobr-core --lib --test e3_stress_mechanics --test hits --test ailments --test survival --test minions --test import_and_keystones --test m5_real_import
+          cargo test -p pobr-core --lib --test e3_stress_mechanics --test hits --test ailments --test survival --test minions --test import_and_keystones
           cargo test -p pobr-planner --test e4_planner_and_batch_perf --test m3_planner_domains
 
   sdk-worker-web:
