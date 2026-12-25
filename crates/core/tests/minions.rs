@@ -40,6 +40,8 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             base_elem_resist: 20.0,
             damage_type: None,
             is_spell: false,
+            skill_types: vec![],
+            deals_no_damage: false,
         }),
         scenario: ScenarioInput {
             apply_crit_average: true,
@@ -158,6 +160,8 @@ fn codex_minion_and_pack_validation_regressions() {
             base_elem_resist: 0.0,
             damage_type: Some(pobr_core::DamageType::Fire),
             is_spell: true,
+            skill_types: vec![],
+            deals_no_damage: false,
         }),
         packets: vec![passive_pkt("mas", &[("minion_attack_speed_+%", 50.0)])],
         ..Default::default()
@@ -314,11 +318,118 @@ fn codex_minion_and_pack_validation_regressions() {
     z_brut
         .linked_supports
         .push("SupportBrutalityPlayerThree".into());
-    let rz2 = Session::open_with_pack(z_brut, pack)
+    let rz2 = Session::open_with_pack(z_brut, std::sync::Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::MinionDps]);
     approx(
         rz2.metrics[&MetricId::MinionDps],
         rz0.metrics[&MetricId::MinionDps] * 1.30,
+    );
+
+    // Codex re-check #3 & #9 regressions on real 1.0.1.2.2 pack.
+    // #9 Empty minion ID -> unknown_minion_variety; ambiguous prefix "Raised" -> ambiguous_minion_variety.
+    for (mid, want) in [
+        ("", "unknown_minion_variety"),
+        ("Raised", "ambiguous_minion_variety"),
+    ] {
+        let r = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("SummonSpectrePlayer".into(), 20)),
+                active_minion: Some((mid.into(), 20, 1)),
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+        assert!(!r.complete, "minion `{mid}` must fail closed");
+        assert!(
+            r.coverage_gate.unsupported.iter().any(|u| u.reason == want),
+            "expected {want} for `{mid}`, got {:?}",
+            r.coverage_gate.unsupported
+        );
+    }
+
+    // #3a ForsakenSon skill 5 (MPWForsakenSonRubbleToss) has base_deal_no_damage -> 0 MinionDps.
+    let r_rubble = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("SummonSpectrePlayer".into(), 20)),
+            active_minion: Some(("Metadata/Monsters/Act2/ForsakenSon".into(), 20, 5)),
+            ..Default::default()
+        },
+        std::sync::Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::MinionDps]);
+    approx(r_rubble.metrics[&MetricId::MinionDps], 0.0);
+
+    // #3b ForsakenSon skill 1 (MeleeAtAnimationSpeedFire, 40% phys->fire) fails closed instead of claiming complete.
+    let r_fs1 = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("SummonSpectrePlayer".into(), 20)),
+            active_minion: Some(("Metadata/Monsters/Act2/ForsakenSon".into(), 20, 1)),
+            ..Default::default()
+        },
+        std::sync::Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::MinionDps]);
+    assert!(!r_fs1.complete);
+
+    // #3c AnchoriteMother skill 4 + SupportControlledDestructionPlayer honors global_cannot_crit.
+    let anchorite = |crit_avg: bool| BuildSpec {
+        skill_level: Some(("SummonSpectrePlayer".into(), 20)),
+        active_minion: Some(("Metadata/Monsters/Anchorite/AnchoriteMother".into(), 20, 4)),
+        linked_supports: vec!["SupportControlledDestructionPlayer".into()],
+        scenario: ScenarioInput {
+            apply_crit_average: crit_avg,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_anc_no = Session::open_with_pack(anchorite(false), std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+    let r_anc_yes = Session::open_with_pack(anchorite(true), std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+    assert!(r_anc_no.metrics[&MetricId::MinionDps] > 0.0);
+    approx(
+        r_anc_yes.metrics[&MetricId::MinionDps],
+        r_anc_no.metrics[&MetricId::MinionDps],
+    );
+
+    // #3d SkeletonArcherPlayerSummoned skill 1 + SupportProjectileDecelerationPlayer applies +10% projectile More
+    //     while honestly flagging unexecuted projectile speed More.
+    let archer = BuildSpec {
+        skill_level: Some(("SummonSpectrePlayer".into(), 20)),
+        active_minion: Some((
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned".into(),
+            20,
+            1,
+        )),
+        ..Default::default()
+    };
+    let r_ar0 = Session::open_with_pack(archer.clone(), std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+    let mut archer_sp = archer;
+    archer_sp
+        .linked_supports
+        .push("SupportProjectileDecelerationPlayer".into());
+    let r_ar1 = Session::open_with_pack(archer_sp, pack)
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+    approx(
+        r_ar1.metrics[&MetricId::MinionDps],
+        r_ar0.metrics[&MetricId::MinionDps] * 1.10,
+    );
+    assert!(!r_ar1.complete);
+    assert!(
+        r_ar1
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unexecuted_mod_key")
     );
 }

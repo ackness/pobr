@@ -289,11 +289,23 @@ fn compile_skill_levels(
         let (Some(stat_set), Some(level)) = (v.stat_set, v.gem_level) else {
             continue;
         };
+        if v.float_stats.len() != v.base_resolved_values.len() {
+            return Err(format!(
+                "GrantedEffectStatSetsPerLevel.json row {} has mismatched FloatStats ({}) vs BaseResolvedValues ({})",
+                r.row,
+                v.float_stats.len(),
+                v.base_resolved_values.len()
+            ));
+        }
         let mut level_stats: Vec<(String, i32)> = Vec::new();
         for (&stat_fk, &val) in v.float_stats.iter().zip(&v.base_resolved_values) {
-            if let Some((sid, _)) = stat_by_row.get(&stat_fk) {
-                level_stats.push((sid.clone(), val));
-            }
+            let (sid, _) = stat_by_row.get(&stat_fk).ok_or_else(|| {
+                format!(
+                    "GrantedEffectStatSetsPerLevel.json row {} references unknown FloatStats row {stat_fk}",
+                    r.row
+                )
+            })?;
+            level_stats.push((sid.clone(), val));
         }
         if v.additional_stats.len() != v.additional_stats_values.len() {
             return Err(format!(

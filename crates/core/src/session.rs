@@ -159,53 +159,50 @@ impl Session {
 
     fn eval_build(&self, build: &BuildSpec) -> StageOutputs {
         let mut extra_unsupported = Vec::new();
-        let mut fail = |inst: &str, stat: &str, val: f64, reason: &str| {
-            extra_unsupported.push(crate::rules::UnsupportedEntry::new(inst, stat, val, reason));
-        };
-        let mut check = |inst, opt: Option<f64>, stat: &str, r: &str, zero_ok: bool| {
+        let sc = &build.scenario;
+        let mut chk = |inst: &str, opt: Option<f64>, s: &str, r: &str, z: bool| {
             if let Some(v) = opt
-                && (!v.is_finite() || v < 0.0 || (!zero_ok && v == 0.0))
+                && (!v.is_finite() || v < 0.0 || (!z && v == 0.0))
             {
-                fail(inst, stat, v, r);
+                crate::resolve::push_unsup(&mut extra_unsupported, inst, s, v, r);
             }
         };
-        let sc = &build.scenario;
-        check(
+        chk(
             "build",
             build.skill_base_multiplier,
             "skill_base_multiplier",
             "invalid_skill_multiplier",
             true,
         );
-        check(
+        chk(
             "build",
             build.skill_attack_speed_multiplier,
             "skill_attack_speed_multiplier",
             "invalid_skill_multiplier",
             true,
         );
-        check(
+        chk(
             "build",
             build.skill_added_attack_time_ms,
             "skill_added_attack_time_ms",
             "invalid_skill_added_attack_time",
             true,
         );
-        check(
+        chk(
             "scenario",
             Some(sc.enemy_armour),
             "enemy_armour",
             "invalid_enemy_armour",
             true,
         );
-        check(
+        chk(
             "scenario",
             sc.enemy_accuracy,
             "enemy_accuracy",
             "invalid_enemy_accuracy",
             true,
         );
-        check(
+        chk(
             "scenario",
             sc.enemy_ailment_threshold,
             "enemy_ailment_threshold",
@@ -216,7 +213,8 @@ impl Session {
             .enemy_hit_damage
             .is_some_and(|d| d.iter().any(|v| !v.is_finite() || *v < 0.0))
         {
-            fail(
+            crate::resolve::push_unsup(
+                &mut extra_unsupported,
                 "scenario",
                 "enemy_hit_damage",
                 0.0,
@@ -224,12 +222,17 @@ impl Session {
             );
         }
         if self.pack.is_none() && has_unresolved_pack_refs(build) {
-            fail("build", "game_pack", 0.0, "missing_game_pack");
+            crate::resolve::push_unsup(
+                &mut extra_unsupported,
+                "build",
+                "game_pack",
+                0.0,
+                "missing_game_pack",
+            );
         }
         extra_unsupported.extend(build.import_unsupported.iter().cloned());
         let mut out = if let Some(pack) = &self.pack {
-            let (effective, mut pack_unsupported) =
-                resolve_build_with_pack(build, pack, &self.registry);
+            let (effective, mut pack_unsupported) = resolve_build_with_pack(build, pack);
             extra_unsupported.append(&mut pack_unsupported);
             evaluate_pipeline(&effective, &self.registry)
         } else {
@@ -258,14 +261,9 @@ impl Session {
         let mut out = self.eval_build(&self.build);
         let mut map = BTreeMap::new();
         for &m in metrics {
-            let res = project_metric(&out, m, &self.build).and_then(|v| {
-                if v.is_finite() {
-                    Ok(v)
-                } else {
-                    Err("non_finite_metric")
-                }
-            });
-            let val = match res {
+            let val = match project_metric(&out, m, &self.build)
+                .and_then(|v| v.is_finite().then_some(v).ok_or("non_finite_metric"))
+            {
                 Ok(v) => v,
                 Err(reason) => {
                     let inst = if reason == "non_finite_metric" {
@@ -384,33 +382,24 @@ fn project_metric(
     metric: MetricId,
     build: &BuildSpec,
 ) -> Result<f64, &'static str> {
-    let main_hand = || {
-        out.hits
-            .hands
-            .iter()
-            .find(|h| h.slot == crate::types::SlotKind::WeaponMain)
-            .or_else(|| out.hits.hands.first())
-    };
+    use crate::types::SlotKind as S;
+    let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
+    let main_hand = || hand(S::WeaponMain).or_else(|| out.hits.hands.first());
     let hand_aps = |slot| {
         out.hits
             .hands
             .iter()
             .zip(&out.rates.per_hand_aps)
             .find(|(h, _)| h.slot == slot)
-            .map_or(0.0, |(_, &aps)| aps)
+            .map_or(0.0, |(_, &a)| a)
     };
     let val = match metric {
         MetricId::CombinedDps => out.combined_dps,
         MetricId::CombinedAps => out.rates.combined_aps,
-        MetricId::MainHandAps => hand_aps(crate::types::SlotKind::WeaponMain),
-        MetricId::OffHandAps => hand_aps(crate::types::SlotKind::WeaponOff),
+        MetricId::MainHandAps => hand_aps(S::WeaponMain),
+        MetricId::OffHandAps => hand_aps(S::WeaponOff),
         MetricId::MainHandAvgHit => main_hand().map_or(0.0, |h| h.avg_hit),
-        MetricId::OffHandAvgHit => out
-            .hits
-            .hands
-            .iter()
-            .find(|h| h.slot == crate::types::SlotKind::WeaponOff)
-            .map_or(0.0, |h| h.avg_hit),
+        MetricId::OffHandAvgHit => hand(S::WeaponOff).map_or(0.0, |h| h.avg_hit),
         MetricId::ProjectileCount => f64::from(out.hits.projectile_count),
         MetricId::IgniteMult => out.ailments.ignite_mult,
         MetricId::IgniteDps => out.ailments.ignite_dps,

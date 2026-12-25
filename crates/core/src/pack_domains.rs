@@ -31,13 +31,13 @@ pub struct WeaponProps {
 }
 
 /// Native armour base properties from `ArmourTypes.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct ArmourProps {
     pub armour: i32,
     pub evasion: i32,
     pub energy_shield: i32,
     pub ward: i32,
-    #[serde(default)]
     pub block: i32,
 }
 
@@ -90,23 +90,23 @@ pub struct SkillLevelRecord {
 }
 
 /// Monster baseline stats by area/monster level from `DefaultMonsterStats.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct MonsterLevelRecord {
     pub level: u16,
     pub life: i32,
-    #[serde(default)]
     pub ally_life: i32,
     pub armour: i32,
     pub evasion: i32,
     pub accuracy: i32,
     pub damage: f64,
-    #[serde(default)]
     pub minion_damage: f64,
     pub ailment_threshold: i32,
 }
 
 /// Monster variety metadata compiled from `MonsterVarieties` + `MonsterTypes` + `MonsterResistances`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct MonsterVarietyRecord {
     pub id: String,
     pub name: String,
@@ -114,8 +114,7 @@ pub struct MonsterVarietyRecord {
     pub life_mult: i32,
     pub attack_speed_ms: i32,
     pub attack_crit_bp: i32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub granted_effects: Vec<String>,
-    #[serde(default)]
     pub resists: [i32; 4],
 }

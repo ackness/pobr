@@ -165,8 +165,7 @@ mod tests {
             base_phys_max: 100.0,
             base_aps: 1.0,
             base_crit_pct: 50.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
+            ..Default::default()
         };
         let slot = |id: &str, value| StatSlot {
             stat_id: id.into(),
@@ -199,7 +198,6 @@ mod tests {
         approx(h1.damaging_hit[0], 90.0);
         approx(h1.damaging_hit[1], 90.0);
         assert!(h1.avg_hit < h1.damaging_hit.iter().sum::<f64>());
-
         let b2 = BuildSpec {
             weapons: vec![w],
             scenario: ScenarioInput {

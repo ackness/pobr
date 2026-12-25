@@ -203,4 +203,65 @@ fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
         err2.contains("row 42") && err2.contains("999"),
         "unexpected error: {err2}"
     );
+
+    // 3. Codex re-check #12: mismatched FloatStats/BaseResolvedValues length must error with row number.
+    let p3 = minimal_facts_zip(
+        &[
+            (
+                "facts/tables/GrantedEffects.json",
+                r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":0}}]}"#,
+            ),
+            (
+                "facts/tables/GrantedEffectStatSets.json",
+                r#"{"rows":[{"_row":0,"values":{"Id":"TestSet"}}]}"#,
+            ),
+            (
+                "facts/tables/GrantedEffectStatSetsPerLevel.json",
+                r#"{"rows":[{"_row":11,"values":{"StatSet":0,"GemLevel":1,"FloatStats":[0,0],"BaseResolvedValues":[100]}}]}"#,
+            ),
+        ],
+        "float_len",
+    );
+    let err3 = pobr_pack::compile_facts_zip(&p3, None).unwrap_err();
+    let _ = fs::remove_file(&p3);
+    assert!(
+        err3.contains("row 11") && err3.contains("mismatched"),
+        "unexpected error: {err3}"
+    );
+
+    // 4. Unknown ConstantStats FK must error with row number & stat fk.
+    let p4 = minimal_facts_zip(
+        &[
+            (
+                "facts/tables/GrantedEffects.json",
+                r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":19}}]}"#,
+            ),
+            (
+                "facts/tables/GrantedEffectStatSets.json",
+                r#"{"rows":[{"_row":19,"values":{"Id":"TestSet","ConstantStats":[888],"ConstantStatsValues":[10]}}]}"#,
+            ),
+        ],
+        "const_fk",
+    );
+    let err4 = pobr_pack::compile_facts_zip(&p4, None).unwrap_err();
+    let _ = fs::remove_file(&p4);
+    assert!(
+        err4.contains("row 19") && err4.contains("888"),
+        "unexpected error: {err4}"
+    );
+
+    // 5. Unknown GrantedEffects.StatSet row must error with row number.
+    let p5 = minimal_facts_zip(
+        &[(
+            "facts/tables/GrantedEffects.json",
+            r#"{"rows":[{"_row":23,"values":{"Id":"BrokenSkill","IsSupport":false,"StatSet":777}}]}"#,
+        )],
+        "statset_fk",
+    );
+    let err5 = pobr_pack::compile_facts_zip(&p5, None).unwrap_err();
+    let _ = fs::remove_file(&p5);
+    assert!(
+        err5.contains("row 23") && err5.contains("777"),
+        "unexpected error: {err5}"
+    );
 }

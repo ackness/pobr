@@ -122,43 +122,36 @@ pub(super) fn evaluate_survival(
     let mods = &actors.mods;
     let mut snap = StatSnapshot::from_build(build);
 
-    // Populate settled per-slot defences first so `PerStat`/`InvPerStat` mods evaluate naturally.
-    let slot_defs: Vec<(SlotKind, &str, [f64; 3])> = if !build.resolved_slot_defences.is_empty() {
+    let add3 = |dst: &mut [f64; 3], v: [f64; 3]| (0..3).for_each(|i| dst[i] += v[i]);
+    let (mut body_def, mut helmet_def, mut shield_def, mut focus_def) =
+        ([0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]);
+    let mut accum = |s: SlotKind, id: &str, v: [f64; 3]| {
+        if s == SlotKind::Armour && id.contains("/BodyArmours/") {
+            add3(&mut body_def, v);
+        } else if s == SlotKind::Armour && id.contains("/Helmets/") {
+            add3(&mut helmet_def, v);
+        } else if matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/") {
+            add3(&mut shield_def, v);
+        } else if s == SlotKind::WeaponOff && (id.contains("/Foci/") || id.contains("/Focii/")) {
+            add3(&mut focus_def, v);
+        }
+    };
+    if !build.resolved_slot_defences.is_empty() {
         build
             .resolved_slot_defences
             .iter()
-            .map(|(s, id, v)| (*s, id.as_str(), *v))
-            .collect()
+            .for_each(|(s, id, v)| accum(*s, id, *v));
     } else {
-        build
-            .equipped_bases
-            .iter()
-            .filter_map(|(s, id)| {
-                build
-                    .item_armour_overrides
-                    .iter()
-                    .find(|(os, oid, _)| os == s && oid == id)
-                    .map(|(_, _, v)| (*s, id.as_str(), [v[0], v[1], v[2]]))
-            })
-            .collect()
-    };
-    let sum_slot_def = |pred: fn(SlotKind, &str) -> bool| -> [f64; 3] {
-        slot_defs
-            .iter()
-            .filter(|&&(s, id, _)| pred(s, id))
-            .fold([0.0; 3], |mut a, &(_, _, v)| {
-                (0..3).for_each(|i| a[i] += v[i]);
-                a
-            })
-    };
-    let body_def = sum_slot_def(|s, id| s == SlotKind::Armour && id.contains("/BodyArmours/"));
-    let helmet_def = sum_slot_def(|s, id| s == SlotKind::Armour && id.contains("/Helmets/"));
-    let shield_def = sum_slot_def(|s, id| {
-        matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
-    });
-    let focus_def = sum_slot_def(|s, id| {
-        s == SlotKind::WeaponOff && (id.contains("/Foci/") || id.contains("/Focii/"))
-    });
+        for (s, id) in &build.equipped_bases {
+            if let Some((_, _, v)) = build
+                .item_armour_overrides
+                .iter()
+                .find(|(os, oid, _)| os == s && oid == id)
+            {
+                accum(*s, id, [v[0], v[1], v[2]]);
+            }
+        }
+    }
     (snap.body_armour, snap.body_evasion) = (body_def[0], body_def[1]);
     (snap.helmet_armour, snap.helmet_es) = (helmet_def[0], helmet_def[2]);
     (snap.shield_armour, snap.shield_evasion, snap.focus_es) =
@@ -371,10 +364,8 @@ pub(super) fn evaluate_survival(
                     lo = mid;
                 }
             }
-            hi
-        } else {
-            f64::INFINITY
         }
+        hi
     };
     let max_hits = [
         phys_max_hit,
@@ -453,14 +444,10 @@ pub(super) fn evaluate_survival(
                     .map(|i| elem_mit(dmg[i + 1] + dmg[0] * phys_shift[i], i))
                     .sum::<f64>();
             let ch_taken = elem_mit(dmg[4] + dmg[0] * phys_shift[3], 3);
-            let drain = |taken: f64, pool: f64| {
-                if pool > 0.0 {
-                    Some(taken * deflect_mult / pool)
-                } else if taken > 0.0 {
-                    None
-                } else {
-                    Some(0.0)
-                }
+            let drain = |t: f64, p: f64| {
+                (p > 0.0)
+                    .then(|| t * deflect_mult / p)
+                    .or_else(|| (t <= 0.0).then_some(0.0))
             };
             let (Some(nc_d), Some(c_d)) = (drain(nc_taken, full_pool), drain(ch_taken, chaos_pool))
             else {

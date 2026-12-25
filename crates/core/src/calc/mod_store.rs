@@ -276,6 +276,9 @@ impl ModView<'_> {
     pub(crate) fn more(self, key: ModKey, ctx: TagMask) -> f64 {
         self.store.agg(self.target, key, ctx, self.snap).2
     }
+    pub(crate) fn ov(self, key: ModKey, ctx: TagMask) -> Option<f64> {
+        self.store.agg(self.target, key, ctx, self.snap).3
+    }
     pub(crate) fn flag(self, flag: FlagId, ctx: TagMask) -> bool {
         self.store.has_flag(self.target, flag, ctx, self.snap)
     }

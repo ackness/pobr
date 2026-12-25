@@ -9,7 +9,7 @@ pub const LOCALE_SCHEMA_VERSION: u32 = 1;
 /// Logical metadata for a decoupled `LocalePack`.
 /// Supports international client languages (`en`, `zh-TW`, `ja`, `ko`, etc.)
 /// and China realm (`zh-CN` / `realm = "china"`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocaleMeta {
     pub schema_version: u32,
     pub lang: String,
@@ -20,18 +20,14 @@ pub struct LocaleMeta {
 
 /// Standalone, optional localization pack completely decoupled from `GamePack`.
 /// Core calculation never depends on `LocalePack`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LocalePack {
     pub meta: LocaleMeta,
-    #[serde(default)]
     pub base_items: BTreeMap<String, String>,
-    #[serde(default)]
     pub passives: BTreeMap<String, String>,
-    #[serde(default)]
     pub active_skills: BTreeMap<String, String>,
-    #[serde(default)]
     pub ascendancies: BTreeMap<String, String>,
-    #[serde(default)]
     pub csd: Vec<CsdRecord>,
 }
 

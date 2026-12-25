@@ -204,7 +204,6 @@ impl ClipboardDecoder {
             };
         }
 
-        // Apply slot-context locality filter when slot is known.
         let narrow = |pred: fn(&DecodeCandidate) -> bool| -> Option<Vec<DecodeCandidate>> {
             let v: Vec<_> = matches.iter().filter(|c| pred(c)).cloned().collect();
             (!v.is_empty()).then_some(v)
@@ -231,13 +230,9 @@ impl ClipboardDecoder {
             }
             _ => narrow(|c| !c.any_local).unwrap_or(matches),
         };
-
         if filtered.len() == 1 {
             return LineDecode::Resolved(filtered.into_iter().next().unwrap());
         }
-        // When slot context is known and all remaining candidates are synonymous `base_*` /
-        // `additional_*` aliases for the exact same stat stem (e.g. `+20 to Strength`), pick
-        // the canonical `additional_*` (or `base_*`) entry deterministically instead of dropping it.
         if slot != SlotKind::Unknown
             && let Some(resolved) = pick_canonical_synonym(&filtered)
         {
@@ -251,15 +246,13 @@ impl ClipboardDecoder {
 }
 
 fn canonical_stem(stat_id: &str) -> &str {
-    const PREFIXES: &str = concat!(
+    const PFX: &str = concat!(
         "essence_grants_|natures_sustenance_|virtual_|map_|global_|local_|",
         "wand_mod_|staff_mod_|foci_mod_|additional_|base_"
     );
     let mut s = stat_id.strip_suffix("_from_equipment").unwrap_or(stat_id);
-    for p in PREFIXES.split('|') {
-        if let Some(rest) = s.strip_prefix(p) {
-            s = rest;
-        }
+    for p in PFX.split('|') {
+        s = s.strip_prefix(p).unwrap_or(s);
     }
     s
 }
@@ -319,10 +312,9 @@ fn compile_csd_record(
         .collect();
     for br in &rec.branches {
         let norm_tpl = normalize_text(&br.template);
-        if norm_tpl.is_empty() {
-            continue;
-        }
-        if !seen.insert((locale, rec.ids.clone(), norm_tpl.clone(), br.negate)) {
+        if norm_tpl.is_empty()
+            || !seen.insert((locale, rec.ids.clone(), norm_tpl.clone(), br.negate))
+        {
             continue;
         }
         if let Some((literals, placeholder_indices)) = parse_template_parts(&norm_tpl) {
@@ -341,45 +333,27 @@ fn compile_csd_record(
 }
 
 fn conditions_match(conds: &[String], vals: &[f64]) -> bool {
-    for (idx, tok) in conds.iter().enumerate() {
-        let Some(&v) = vals.get(idx) else {
-            continue;
-        };
+    conds.iter().zip(vals).all(|(tok, &v)| {
         if tok == "#" || tok.is_empty() {
-            continue;
+            return true;
         }
-        if let Some((lo_s, hi_s)) = tok.split_once('|') {
-            if lo_s != "#" && lo_s.parse::<f64>().is_ok_and(|lo| v < lo) {
-                return false;
-            }
-            if hi_s != "#" && hi_s.parse::<f64>().is_ok_and(|hi| v > hi) {
-                return false;
-            }
-        } else if let Ok(exact) = tok.parse::<f64>()
-            && (v - exact).abs() > 1e-9
-        {
-            return false;
+        if let Some((lo, hi)) = tok.split_once('|') {
+            (lo == "#" || !lo.parse::<f64>().is_ok_and(|x| v < x))
+                && (hi == "#" || !hi.parse::<f64>().is_ok_and(|x| v > x))
+        } else {
+            !tok.parse::<f64>().is_ok_and(|ex| (v - ex).abs() > 1e-9)
         }
-    }
-    true
+    })
 }
 
 /// Strips PoE2 bracket annotations like `[Attack]` or `[Armour|Physical]` -> visible label,
 /// collapses whitespace, and lowercases.
 fn normalize_text(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
+    let (mut out, mut chars) = (String::with_capacity(input.len()), input.chars());
     while let Some(c) = chars.next() {
         if c == '[' {
-            let mut inner = String::new();
-            for nc in chars.by_ref() {
-                if nc == ']' {
-                    break;
-                }
-                inner.push(nc);
-            }
-            let visible = inner.rsplit('|').next().unwrap_or(&inner);
-            out.push_str(visible);
+            let inner: String = chars.by_ref().take_while(|&nc| nc != ']').collect();
+            out.push_str(inner.rsplit('|').next().unwrap_or(&inner));
         } else {
             out.push(c);
         }

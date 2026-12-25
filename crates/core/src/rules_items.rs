@@ -683,7 +683,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("additional_ballista_totems_allowed", K::Unmodeled, M::Base, U::Flat, TM::TOTEM),
         ("base_number_of_traps_allowed", K::Unmodeled, M::Base, U::Flat, TM::TRAP),
         ("trap_trigger_radius_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::TRAP),
-        ("base_number_of_crossbow_bolts", K::CrossbowBolts, M::Base, U::Flat, TM::CROSSBOW),
+        ("base_number_of_crossbow_bolts", K::CrossbowBolts, M::Override, U::Flat, TM::CROSSBOW),
         ("warcry_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::WARCRY),
         ("warcry_monster_power_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::WARCRY),
         ("warcry_empowers_next_x_melee_attacks", K::Unmodeled, M::Base, U::Flat, TM::WARCRY),

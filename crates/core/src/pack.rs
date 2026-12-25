@@ -44,21 +44,20 @@ pub struct ModRecord {
 }
 
 /// Single branch of a native CSD description group.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CsdBranch {
     pub conditions: Vec<String>,
     pub template: String,
-    #[serde(default)]
     pub negate: bool,
-    #[serde(default)]
     pub per_minute: bool,
 }
 
 /// Ordered-stat CSD description record from `stat-descriptions/item-descriptions`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CsdRecord {
     pub ids: Vec<String>,
-    #[serde(default)]
     pub lang: Option<String>,
     pub branches: Vec<CsdBranch>,
 }
@@ -68,33 +67,33 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// Native skill/support stat set preserving authored, inherited, ignored, quality, and type-filter data.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SkillStatSetRecord {
     pub effect_id: String,
     pub set_id: String,
-    #[serde(default)]
     pub set_index: u8,
     pub is_support: bool,
     pub is_primary: bool,
     pub constant_stats: Vec<(String, f64)>,
     pub implicit_stats: Vec<String>,
     pub ignored_stats: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skill_types: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub minion_skill_types: Vec<String>,
     /// Permille stat values per 1% gem quality applicable to this stat set.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quality_stats: Vec<(String, i32)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allowed_skill_types: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub excluded_skill_types: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub added_skill_types: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub added_minion_skill_types: Vec<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     pub ignore_minion_types: bool,
 }
 
@@ -129,11 +128,9 @@ impl GamePack {
     pub fn from_json_slice(bytes: &[u8]) -> Result<Self, String> {
         let pack: Self =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid game-pack json: {e}"))?;
-        (pack.meta.schema_version == PACK_SCHEMA_VERSION).ok_or_else(|| {
-            format!(
-                "unsupported game-pack schema_version: {} (expected {PACK_SCHEMA_VERSION})",
-                pack.meta.schema_version
-            )
+        let v = pack.meta.schema_version;
+        (v == PACK_SCHEMA_VERSION).ok_or_else(|| {
+            format!("unsupported game-pack schema_version: {v} (expected {PACK_SCHEMA_VERSION})")
         })?;
         (!pack.meta.game_patch.is_empty()).ok_or("game-pack meta.game_patch must be non-empty")?;
         (pack.meta.realm == "international").ok_or_else(|| {
@@ -149,12 +146,12 @@ impl GamePack {
             .all(|c| c.lang.is_none())
             .ok_or("game-pack csd must contain only canonical English (lang = null) records")?;
         for mv in &pack.monster_varieties {
-            (mv.resists.iter().all(|&r| (-1000..=1000).contains(&r))
+            let ok = mv.resists.iter().all(|&r| (-1000..=1000).contains(&r))
                 && mv.life_mult >= 0
                 && mv.damage_mult >= 0
                 && mv.attack_speed_ms >= 0
-                && mv.attack_crit_bp >= 0)
-                .ok_or_else(|| format!("monster_variety `{}` has out-of-range fields", mv.id))?;
+                && mv.attack_crit_bp >= 0;
+            ok.ok_or_else(|| format!("monster_variety `{}` has out-of-range fields", mv.id))?;
         }
         pack.monster_levels
             .iter()

@@ -367,9 +367,12 @@ fn compile_game_pack_inner(
         };
 
         for (set_index, set_row, is_primary) in refs {
-            let Some(ss) = gss_by_row.get(&set_row) else {
-                continue;
-            };
+            let ss = gss_by_row.get(&set_row).ok_or_else(|| {
+                format!(
+                    "GrantedEffects.json row {} (`{}`) references unknown GrantedEffectStatSet row {set_row}",
+                    row.row, ge.id
+                )
+            })?;
             (ss.constant_stats.len() == ss.constant_stats_values.len()).ok_or_else(|| {
                 format!(
                     "mismatched ConstantStats/Values length in stat set `{}` ({} vs {})",
@@ -378,22 +381,28 @@ fn compile_game_pack_inner(
                     ss.constant_stats_values.len()
                 )
             })?;
-            let mut constant_stats = Vec::new();
-            for (stat_fk, val) in ss.constant_stats.iter().zip(&ss.constant_stats_values) {
-                if let Some((sid, _)) = stat_by_row.get(stat_fk) {
-                    constant_stats.push((sid.clone(), *val));
-                }
+            let resolve_stat_fk = |fk: usize, field: &str| -> Result<String, String> {
+                stat_by_row.get(&fk).map(|(s, _)| s.clone()).ok_or_else(|| {
+                    format!(
+                        "GrantedEffectStatSets row {set_row} (`{}`) {field} references unknown Stat row {fk}",
+                        ss.id
+                    )
+                })
+            };
+            let mut constant_stats = Vec::with_capacity(ss.constant_stats.len());
+            for (&stat_fk, &val) in ss.constant_stats.iter().zip(&ss.constant_stats_values) {
+                constant_stats.push((resolve_stat_fk(stat_fk, "ConstantStats")?, val));
             }
             let implicit_stats = ss
                 .implicit_stats
                 .iter()
-                .filter_map(|fk| stat_by_row.get(fk).map(|(s, _)| s.clone()))
-                .collect();
+                .map(|&fk| resolve_stat_fk(fk, "ImplicitStats"))
+                .collect::<Result<Vec<_>, _>>()?;
             let ignored_stats = ss
                 .ignored_stats
                 .iter()
-                .filter_map(|fk| stat_by_row.get(fk).map(|(s, _)| s.clone()))
-                .collect();
+                .map(|&fk| resolve_stat_fk(fk, "IgnoredStats"))
+                .collect::<Result<Vec<_>, _>>()?;
             let (skill_types, minion_skill_types) =
                 if is_primary && let Some(as_row) = ge.active_skill {
                     let (type_rows, mtype_rows) = active_skills_by_row.get(&as_row).ok_or_else(|| {

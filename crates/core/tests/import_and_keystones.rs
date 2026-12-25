@@ -739,4 +739,103 @@ Grants +999 Imaginary Unicorn Power
             .iter()
             .any(|u| u.reason == "unmatched_item_line")
     );
+
+    // Codex re-check #7: all 4 additional build-code import error paths fail closed.
+    // (a) Secondary skill group with unknown skill -> unknown_secondary_skill.
+    let xml_sec_skill = r#"<PathOfBuilding2>
+      <Build level="50" className="Warrior" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Default Attack" skillId="MeleePlayer" level="1" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Missing" skillId="MissingPlayer" level="1" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_a = import_build_code(&encode_pob_xml(xml_sec_skill), Some(&pack), Some(&dec)).unwrap();
+    let rep_a = Session::open_with_pack(imp_a.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(!rep_a.complete);
+    assert!(
+        rep_a
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_secondary_skill" && u.stat_id == "MissingPlayer")
+    );
+
+    // (b) Secondary skill group with valid curse + unknown support -> unknown_linked_support.
+    let xml_sec_sup = r#"<PathOfBuilding2>
+      <Build level="50" className="Warrior" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Default Attack" skillId="MeleePlayer" level="1" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Flammability" skillId="FlammabilityPlayer" level="10" enabled="true"/>
+          <Gem nameSpec="Missing" skillId="SupportMissingPlayer" level="1" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_b = import_build_code(&encode_pob_xml(xml_sec_sup), Some(&pack), Some(&dec)).unwrap();
+    let rep_b = Session::open_with_pack(imp_b.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(!rep_b.complete);
+    assert!(
+        rep_b
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_linked_support" && u.stat_id == "SupportMissingPlayer")
+    );
+
+    // (c) Equipped slot referencing missing itemId="999" -> missing_item_ref.
+    let xml_missing_item = r#"<PathOfBuilding2>
+      <Build level="50" className="Warrior" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Default Attack" skillId="MeleePlayer" level="1" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <ItemSet id="1"><Slot name="Ring 1" itemId="999"/></ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_c =
+        import_build_code(&encode_pob_xml(xml_missing_item), Some(&pack), Some(&dec)).unwrap();
+    let rep_c = Session::open_with_pack(imp_c.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+    assert!(!rep_c.complete);
+    assert!(
+        rep_c
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "missing_item_ref" && u.stat_id == "item_id:999")
+    );
+
+    // (d) Decoder-less / packless import of item mods -> missing_clipboard_decoder.
+    let imp_d = import_build_code(&encode_pob_xml(xml), None, None).unwrap();
+    assert!(
+        imp_d
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "missing_clipboard_decoder"),
+        "expected missing_clipboard_decoder, got {:?}",
+        imp_d.build.import_unsupported
+    );
+    let rep_d = Session::open(imp_d.build)
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+    assert!(!rep_d.complete);
 }

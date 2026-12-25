@@ -637,6 +637,7 @@ pub(crate) fn register_conversion_and_support_families(
         ("never_shock", F::CannotShock),
         ("lightning_damage_cannot_shock", F::CannotShock),
         ("cannot_cause_bleeding", F::CannotBleed),
+        ("crossbow_skill_has_no_ammo", F::CrossbowNoAmmo),
     ] {
         reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE, vec![])])?;
     }

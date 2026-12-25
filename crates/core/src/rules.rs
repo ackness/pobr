@@ -41,9 +41,8 @@ impl TagMask {
     pub const CHARM: Self = Self(1 << 19);
     pub const THORNS: Self = Self(1 << 20);
     pub const SLAM: Self = Self(1 << 21);
-    pub const EMPOWERED: Self = Self(1 << 22);
     pub const SHAPESHIFT: Self = Self(1 << 23);
-    // Weapon & armour slot qualifiers (bits 24..38)
+    // Weapon & armour slot qualifiers (bits 24..37)
     pub const BOW: Self = Self(1 << 24);
     pub const CROSSBOW: Self = Self(1 << 25);
     pub const SWORD: Self = Self(1 << 26);
@@ -56,9 +55,7 @@ impl TagMask {
     pub const TWO_HAND: Self = Self(1 << 33);
     pub const HAND_WRAPS: Self = Self(1 << 34);
     pub const BODY_ARMOUR: Self = Self(1 << 35);
-    pub const HELMET: Self = Self(1 << 36);
     pub const FOCUS: Self = Self(1 << 37);
-    pub const QUIVER: Self = Self(1 << 38);
     // Damage elements & ailments (bits 39..52)
     pub const PHYS: Self = Self(1 << 39);
     pub const FIRE: Self = Self(1 << 40);
@@ -95,21 +92,9 @@ impl TagMask {
     pub const MARTIAL_WEAPON: Self = Self(1 << 69);
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
-    pub const UNMODELED_TAGS: Self = Self(
-        Self::FREEZE.0
-            | Self::CHILL.0
-            | Self::THORNS.0
-            | Self::OFFERING.0
-            | Self::ARCHON.0
-            | Self::BLIND.0
-            | Self::DAZE.0
-            | Self::CRUSH.0
-            | Self::ONSLAUGHT.0
-            | Self::MOVE.0
-            | Self::SPRINT.0
-            | Self::FLASK.0
-            | Self::CHARM.0,
-    );
+    /// Contiguous ranges: Offering..Thorns (17..=20), Freeze..Archon (51..=55), Crush..Onslaught (57..=60).
+    pub const UNMODELED_TAGS: Self =
+        Self((0b1111u128 << 17) | (0b1_1111u128 << 51) | (0b1111u128 << 57));
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -119,25 +104,27 @@ impl TagMask {
         (self.0 & req.0) == req.0 && (self.0 & exc.0) == 0
     }
 
-    /// Context mask for a specific `DamageType`; elemental types also set `ELEM`.
-    pub const fn damage_ctx(dt: DamageType) -> Self {
-        match dt {
-            DamageType::Physical => Self::PHYS,
-            DamageType::Fire => Self(Self::FIRE.0 | Self::ELEM.0),
-            DamageType::Cold => Self(Self::COLD.0 | Self::ELEM.0),
-            DamageType::Lightning => Self(Self::LIGHTNING.0 | Self::ELEM.0),
-            DamageType::Chaos => Self::CHAOS,
-        }
-    }
-
     /// Single-element requirement bit (without `ELEM`).
     pub const fn element_req(dt: DamageType) -> Self {
-        match dt {
-            DamageType::Physical => Self::PHYS,
-            DamageType::Fire => Self::FIRE,
-            DamageType::Cold => Self::COLD,
-            DamageType::Lightning => Self::LIGHTNING,
-            DamageType::Chaos => Self::CHAOS,
+        [
+            Self::PHYS,
+            Self::FIRE,
+            Self::COLD,
+            Self::LIGHTNING,
+            Self::CHAOS,
+        ][dt.idx()]
+    }
+
+    /// Context mask for a specific `DamageType`; elemental types also set `ELEM`.
+    pub const fn damage_ctx(dt: DamageType) -> Self {
+        let base = Self::element_req(dt);
+        if matches!(
+            dt,
+            DamageType::Fire | DamageType::Cold | DamageType::Lightning
+        ) {
+            base.union(Self::ELEM)
+        } else {
+            base
         }
     }
 }
@@ -208,7 +195,6 @@ pub enum ConditionKey {
     WhileSurrounded,
     EmpoweredAttack,
     InfusionCollected(DamageType),
-    CannotConsumeCharges,
     EffectiveMode,
     BannerPlanted,
     ArcaneSurge,
@@ -408,6 +394,7 @@ pub enum FlagId {
     CannotIgnite,
     CannotShock,
     CannotBleed,
+    CrossbowNoAmmo,
 }
 
 /// Compact orthogonal physical modifier keys (~58 executed primitives + `Unmodeled`).
@@ -486,24 +473,40 @@ pub enum ModKey {
 }
 
 impl ModKey {
-    pub const fn is_executed_on(self, target: TargetSel, req: TagMask) -> bool {
+    pub const fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
         if matches!(self, Self::Unmodeled)
+            || matches!(mode, AggMode::Cap)
             || (req.0 & TagMask::UNMODELED_TAGS.0) != 0
-            || (matches!(self, Self::BuffEffect) && req.0 != TagMask::ARCANE_SURGE.0)
+            || (matches!(mode, AggMode::Flag) != matches!(self, Self::Flag(_)))
+            || (matches!(mode, AggMode::Override) && !matches!(self, Self::CrossbowBolts))
+            || (matches!(self, Self::BuffEffect)
+                && !(matches!(mode, AggMode::Inc) && req.0 == TagMask::ARCANE_SURGE.0))
+            || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
+            || (matches!(self, Self::AilmentDuration)
+                && (req.0 & (TagMask::IGNITE.0 | TagMask::BLEED.0 | TagMask::SHOCK.0)) != 0)
+            || (matches!(self, Self::ProjectileSpeed) && !matches!(mode, AggMode::Inc))
         {
             return false;
         }
-        !matches!(target, TargetSel::Minion)
-            || matches!(
-                self,
-                Self::Damage
-                    | Self::Speed
-                    | Self::Life
-                    | Self::CritChance
-                    | Self::CritMult
-                    | Self::Flag(_)
-            )
-            || (matches!(self, Self::Resist) && (req.0 & TagMask::CHAOS.0) == 0)
+        match target {
+            TargetSel::Enemy => matches!(self, Self::EnemyDamageTaken),
+            TargetSel::Minion => {
+                matches!(
+                    self,
+                    Self::Damage
+                        | Self::Speed
+                        | Self::Life
+                        | Self::CritChance
+                        | Self::CritMult
+                        | Self::Flag(
+                            FlagId::DealNoElementalDamage
+                                | FlagId::DealNoChaosDamage
+                                | FlagId::CannotCrit
+                        )
+                ) || (matches!(self, Self::Resist) && (req.0 & TagMask::CHAOS.0) == 0)
+            }
+            _ => true,
+        }
     }
 }
 
@@ -708,10 +711,6 @@ impl BindingRegistry {
             .ok_or_else(|| format!("duplicate multi binding for `{stat_ids:?}`"))
     }
 
-    pub fn has_single(&self, stat_id: &str) -> bool {
-        self.single.contains_key(stat_id)
-    }
-
     pub fn single_count(&self) -> usize {
         self.single.len()
     }
@@ -748,30 +747,28 @@ impl BindingRegistry {
         for (pattern, ops) in &self.multi {
             let mut matched = Vec::with_capacity(pattern.len());
             for want in pattern {
-                if let Some(pos) = packet
+                let Some(pos) = packet
                     .slots
                     .iter()
                     .enumerate()
                     .position(|(i, s)| !consumed[i] && s.stat_id == *want)
-                {
-                    matched.push(pos);
-                } else {
+                else {
                     matched.clear();
                     break;
-                }
+                };
+                matched.push(pos);
             }
             if matched.len() == pattern.len() {
-                let local_slots = matched
+                let slots = matched
                     .into_iter()
-                    .map(|idx| {
-                        consumed[idx] = true;
-                        packet.slots[idx].clone()
+                    .map(|i| {
+                        consumed[i] = true;
+                        packet.slots[i].clone()
                     })
                     .collect();
-                emit_rule(id, ops, local_slots, &mut effects, &mut gate);
+                emit_rule(id, ops, slots, &mut effects, &mut gate);
             }
         }
-
         for (idx, slot) in packet.slots.iter().enumerate() {
             if consumed[idx] {
                 continue;
@@ -788,7 +785,6 @@ impl BindingRegistry {
                 ));
             }
         }
-
         (effects, gate)
     }
 }

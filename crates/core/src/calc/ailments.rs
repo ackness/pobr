@@ -45,24 +45,19 @@ pub(super) fn compute_ailments_dot(
 ) -> AilmentsDot {
     let p = actors.mods.view(TargetSel::Player, snap);
     let e = actors.mods.view(TargetSel::Enemy, snap);
-    let spell_bit = if build.spell_base.is_some() {
-        TagMask::SPELL
-    } else {
-        TagMask::NONE
-    };
-    let dmg_ctx = |t| TagMask::AILMENT | TagMask::DAMAGING_AILMENT | spell_bit | t;
-    let (ign_ctx, bld_ctx, psn_ctx) = (
+    let skill_ctx = super::build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
+    let dmg_ctx = |t| skill_ctx | TagMask::AILMENT | TagMask::DAMAGING_AILMENT | t;
+    let (ign_ctx, bld_ctx, psn_ctx, shk_ctx) = (
         dmg_ctx(TagMask::IGNITE),
         dmg_ctx(TagMask::BLEED),
         dmg_ctx(TagMask::POISON),
+        skill_ctx | TagMask::AILMENT | TagMask::SHOCK,
     );
-    let shk_ctx = TagMask::AILMENT | spell_bit | TagMask::SHOCK;
-
-    let eff_mult = |ctx| {
+    let eff = |ctx| {
         (1.0 + p.inc(ModKey::AilmentEffect, ctx) / 100.0).max(0.0)
             * p.more(ModKey::AilmentEffect, ctx).max(0.0)
     };
-    let faster_mult = |ctx| {
+    let faster = |ctx| {
         (1.0 + p.inc(ModKey::AilmentFaster, ctx) / 100.0).max(0.01)
             * p.more(ModKey::AilmentFaster, ctx).max(0.01)
     };
@@ -73,65 +68,58 @@ pub(super) fn compute_ailments_dot(
             p.more(ModKey::AilmentChance, ctx),
         )
     };
-
-    let (ignite_mult, bleed_mult, poison_mult, shock_eff_mult) = (
-        eff_mult(ign_ctx),
-        eff_mult(bld_ctx),
-        eff_mult(psn_ctx),
-        eff_mult(shk_ctx),
-    );
-    let (ignite_faster, bleed_faster, poison_faster) = (
-        faster_mult(ign_ctx),
-        faster_mult(bld_ctx),
-        faster_mult(psn_ctx),
-    );
-    let crit_ailment_eff = p.inc(ModKey::CritAilmentEffect, TagMask::NONE);
+    let (ignite_mult, bleed_mult, poison_mult, shock_eff_mult) =
+        (eff(ign_ctx), eff(bld_ctx), eff(psn_ctx), eff(shk_ctx));
+    let (ignite_faster, bleed_faster, poison_faster) =
+        (faster(ign_ctx), faster(bld_ctx), faster(psn_ctx));
+    let crit_ailment_eff = p.inc(ModKey::CritAilmentEffect, skill_ctx);
     let (ignite_terms, shock_terms) = (chance_terms(ign_ctx), chance_terms(shk_ctx));
     let (mut bleed_base, bleed_inc, bleed_more) = chance_terms(bld_ctx);
-    bleed_base += p.base(ModKey::LocalBleedChance, TagMask::NONE)
-        + p.inc(ModKey::LocalBleedChance, TagMask::NONE);
+    bleed_base +=
+        p.base(ModKey::LocalBleedChance, bld_ctx) + p.inc(ModKey::LocalBleedChance, bld_ctx);
     let raw_bleed = threshold_chance(0.0, None, 0.0, (bleed_base, bleed_inc, bleed_more));
     let raw_poison = threshold_chance(0.0, None, 0.0, chance_terms(psn_ctx));
-
+    let flag = |f| p.flag(f, skill_ctx);
     let (eff_bleed_chance_base, eff_poison_chance_base) = match (
-        p.flag(FlagId::BleedBecomesPoison, TagMask::NONE),
-        p.flag(FlagId::PoisonBecomesBleed, TagMask::NONE),
+        flag(FlagId::BleedBecomesPoison),
+        flag(FlagId::PoisonBecomesBleed),
     ) {
         (true, false) => (0.0, (raw_poison + raw_bleed).clamp(0.0, 1.0)),
         (false, true) => ((raw_bleed + raw_poison).clamp(0.0, 1.0), 0.0),
         _ => (raw_bleed, raw_poison),
     };
-    let flag = |f| p.flag(f, TagMask::NONE);
     let (lightning_can_ignite, all_damage_can_poison, poison_on_crit) = (
         flag(FlagId::LightningCanIgnite),
         flag(FlagId::AllDamageCanPoison),
         flag(FlagId::PoisonOnCrit),
     );
-    let no_elem = flag(FlagId::DealNoElementalDamage);
-    let no_chaos = flag(FlagId::DealNoChaosDamage);
-    let cannot_ignite = flag(FlagId::CannotIgnite) || no_elem;
-    let cannot_bleed = flag(FlagId::CannotBleed);
-    let cannot_shock = flag(FlagId::CannotShock) || no_elem;
-
+    let (no_elem, no_chaos) = (
+        flag(FlagId::DealNoElementalDamage),
+        flag(FlagId::DealNoChaosDamage),
+    );
+    let (cannot_ignite, cannot_bleed, cannot_shock) = (
+        flag(FlagId::CannotIgnite) || no_elem,
+        flag(FlagId::CannotBleed),
+        flag(FlagId::CannotShock) || no_elem,
+    );
     let aggravate_mult =
-        1.0 + (p.eval(ModKey::AggravateBleedChance, TagMask::NONE, 0.0) / 100.0).clamp(0.0, 1.0);
-    let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, TagMask::NONE)).max(1.0);
+        1.0 + (p.eval(ModKey::AggravateBleedChance, bld_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
+    let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, psn_ctx)).max(1.0);
     let poison_dur = (POISON_BASE_DURATION_S
         * (1.0 + p.inc(ModKey::AilmentDuration, psn_ctx) / 100.0).max(0.0)
         * p.more(ModKey::AilmentDuration, psn_ctx)
         / poison_faster)
         .max(0.0);
-
     let (fire_res_mult, phys_res_mult, chaos_res_mult) = (
         resist_mult(build, DamageType::Fire),
         resist_mult(build, DamageType::Physical),
         resist_mult(build, DamageType::Chaos),
     );
     let (enemy_dt_inc, enemy_dt_more) = (
-        e.inc(ModKey::EnemyDamageTaken, TagMask::NONE),
-        e.more(ModKey::EnemyDamageTaken, TagMask::NONE),
+        e.inc(ModKey::EnemyDamageTaken, skill_ctx),
+        e.more(ModKey::EnemyDamageTaken, skill_ctx),
     );
-    let withered_eff = (1.0 + p.inc(ModKey::WitheredEffect, TagMask::NONE) / 100.0).max(0.0);
+    let withered_eff = (1.0 + p.inc(ModKey::WitheredEffect, skill_ctx) / 100.0).max(0.0);
     let withered_dt_inc =
         snap.var(ScenarioVar::WitheredStacks).clamp(0.0, 10.0) * (5.0 * withered_eff).floor();
     let dt_taken_mult = (1.0 + enemy_dt_inc / 100.0).max(0.0) * enemy_dt_more;
@@ -151,7 +139,12 @@ pub(super) fn compute_ailments_dot(
             .get(hi)
             .copied()
             .unwrap_or(rates.combined_aps);
-        let crit_ail = (1.0 + h.crit_chance * (crit_ailment_eff / 100.0)).max(0.0);
+        let crit_on_hit = if h.hit_chance > 0.0 {
+            (h.crit_chance / h.hit_chance).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let crit_ail = (1.0 + crit_on_hit * (crit_ailment_eff / 100.0)).max(0.0);
         let ignite_base = h.damaging_hit[DamageType::Fire.idx()]
             + if lightning_can_ignite {
                 h.damaging_hit[DamageType::Lightning.idx()]
@@ -198,9 +191,8 @@ pub(super) fn compute_ailments_dot(
         } else {
             h.damaging_hit[DamageType::Physical.idx()] + h.damaging_hit[DamageType::Chaos.idx()]
         };
-        let hand_psn_ch = if poison_on_crit && h.crit_chance > 0.0 {
-            (eff_poison_chance_base + h.crit_chance * (1.0 - eff_poison_chance_base))
-                .clamp(0.0, 1.0)
+        let hand_psn_ch = if poison_on_crit && crit_on_hit > 0.0 {
+            (eff_poison_chance_base + crit_on_hit * (1.0 - eff_poison_chance_base)).clamp(0.0, 1.0)
         } else {
             eff_poison_chance_base
         };

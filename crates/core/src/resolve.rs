@@ -52,12 +52,12 @@ fn push_skill_pkt(
     });
 }
 
-fn push_unsup(
+pub(crate) fn push_unsup(
     out: &mut Vec<UnsupportedEntry>,
     inst: impl Into<String>,
     stat_id: impl Into<String>,
     value: f64,
-    reason: &str,
+    reason: impl Into<String>,
 ) {
     out.push(UnsupportedEntry::new(inst, stat_id, value, reason));
 }
@@ -90,10 +90,91 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || build.scenario.enemy_level.is_some()
 }
 
+fn is_no_dmg_set(s: Option<&crate::pack::SkillStatSetRecord>) -> bool {
+    s.is_some_and(|s| {
+        s.implicit_stats
+            .iter()
+            .any(|k| k == "base_deal_no_damage" || k == "display_statset_no_hit_damage")
+    })
+}
+
+fn is_metadata_implicit(s: &str) -> bool {
+    const PFX: &str = concat!(
+        "display_|quality_display_|action_|active_skill_show_|base_skill_show_|projectile_uses_|",
+        "projectile_ballistic_|projectiles_should_|projectiles_fire_|projectiles_not_|",
+        "skill_can_fire_|maintain_projectile_|check_for_targets_|precise_cursor_|",
+        "distribute_projectiles_|disable_visual_|should_use_additive_|cannot_cancel_skill_|",
+        "replace_off_hand_unarmed_|replace_main_hand_unarmed_"
+    );
+    const EXACT: &str = concat!(
+        "is_area_damage|base_is_projectile|can_perform_skill_while_moving|",
+        "use_scaled_contact_offset|disable_all_skill_indicators|has_modular_projectiles_enabled|",
+        "base_deal_no_damage|spell_damage_modifiers_apply_to_skill_dot|skill_does_not_pathfind|",
+        "summoned_monsters_are_minions|curse_apply_as_aura|inflict_decay_as_dot_child_buff|",
+        "base_skill_can_be_blocked|base_skill_can_be_avoided_by_dodge_roll"
+    );
+    PFX.split('|').any(|p| s.starts_with(p)) || EXACT.split('|').any(|e| s == e)
+}
+
+fn collect_skill_slots(
+    set: &crate::pack::SkillStatSetRecord,
+    lv_stats: &[(String, i32)],
+    skip_base: bool,
+) -> Vec<StatSlot> {
+    set.constant_stats
+        .iter()
+        .map(|(k, v)| (k.as_str(), *v))
+        .chain(lv_stats.iter().map(|(k, v)| (k.as_str(), f64::from(*v))))
+        .filter(|&(s, _)| {
+            !skip_base
+                || (!s.starts_with("spell_minimum_base_")
+                    && !s.starts_with("spell_maximum_base_")
+                    && s != "base_chaos_damage_to_deal_per_minute"
+                    && !OFF_HAND_SHIELD_STATS.contains(&s))
+        })
+        .map(|(s, v)| global_slot(s, v))
+        .chain(
+            set.implicit_stats
+                .iter()
+                .filter(|i| !is_metadata_implicit(i))
+                .map(|i| global_slot(i.clone(), 1.0)),
+        )
+        .collect()
+}
+
+fn find_minion_variety<'a>(
+    pack: &'a GamePack,
+    minion_id: &str,
+) -> Result<&'a crate::pack::MonsterVarietyRecord, &'static str> {
+    if minion_id.trim().is_empty() {
+        return Err("unknown_minion_variety");
+    }
+    if let Some(v) = pack.monster_varieties.iter().find(|v| v.id == minion_id) {
+        return Ok(v);
+    }
+    for exact in [true, false] {
+        let mut hits = pack.monster_varieties.iter().filter(|v| {
+            let t = v.id.rsplit('/').next().unwrap_or(&v.id);
+            if exact {
+                t.eq_ignore_ascii_case(minion_id)
+            } else {
+                t.starts_with(minion_id)
+            }
+        });
+        if let Some(first) = hits.next() {
+            return if hits.next().is_some() {
+                Err("ambiguous_minion_variety")
+            } else {
+                Ok(first)
+            };
+        }
+    }
+    Err("unknown_minion_variety")
+}
+
 pub(crate) fn resolve_build_with_pack(
     build: &BuildSpec,
     pack: &GamePack,
-    registry: &crate::rules::BindingRegistry,
 ) -> (BuildSpec, Vec<UnsupportedEntry>) {
     let mut out = build.clone();
     let mut unsupported = Vec::new();
@@ -121,18 +202,23 @@ pub(crate) fn resolve_build_with_pack(
         out.active_skill_types = set.skill_types.clone();
         out.active_minion_skill_types = set.minion_skill_types.clone();
     }
+    if let Some((ref mid, _, sidx)) = build.active_minion
+        && sidx >= 1
+        && let Ok(var) = find_minion_variety(pack, mid)
+        && let Some(gid) = var.granted_effects.get(usize::from(sidx) - 1)
+        && let Some(ss) = pack.primary_skill_set(gid)
+    {
+        for t in &ss.skill_types {
+            if !out.active_minion_skill_types.contains(t) {
+                out.active_minion_skill_types.push(t.clone());
+            }
+        }
+    }
     if !build.linked_supports.is_empty() {
         resolve_linked_supports(&mut out, pack, &mut unsupported);
     }
     let skill_bonus_levels = if let Some((effect_id, level)) = &build.skill_level {
-        resolve_skill_level(
-            &mut out,
-            pack,
-            registry,
-            effect_id,
-            *level,
-            &mut unsupported,
-        )
+        resolve_skill_level(&mut out, pack, effect_id, *level, &mut unsupported)
     } else {
         0
     };
@@ -164,28 +250,29 @@ fn resolve_passives(
 ) {
     let overrides: BTreeMap<u32, u32> = out.passive_variant_overrides.iter().copied().collect();
     let allocated_set: BTreeSet<u32> = out.allocated_passives.iter().copied().collect();
-    let mut effective_allocated = out.allocated_passives.clone();
-    for (sock_gid, anoint_gids) in &out.socketed_jewel_anoints {
-        if allocated_set.contains(sock_gid) {
-            effective_allocated.extend(anoint_gids.iter().copied());
-        }
-    }
-    let mut seen_mult = BTreeSet::new();
-    let bonus_pct: f64 = effective_allocated
+    let mut seen = BTreeSet::new();
+    let unique: Vec<u32> = out
+        .allocated_passives
         .iter()
-        .filter(|&&id| seen_mult.insert(id))
+        .copied()
+        .chain(
+            out.socketed_jewel_anoints
+                .iter()
+                .filter(|(s, _)| allocated_set.contains(s))
+                .flat_map(|(_, g)| g.iter().copied()),
+        )
+        .filter(|&id| seen.insert(id))
+        .collect();
+    let bonus_pct: f64 = unique
+        .iter()
         .filter_map(|id| by_graph_id.get(overrides.get(id).unwrap_or(id)))
         .flat_map(|n| &n.stats)
         .filter(|(k, _)| k == "small_passives_effect_+%")
         .map(|(_, v)| f64::from(*v))
         .sum();
     let small_mult = (1.0 + bonus_pct / 100.0).max(0.0);
-    let mut seen = BTreeSet::new();
 
-    for &gid in &effective_allocated {
-        if !seen.insert(gid) {
-            continue;
-        }
+    for gid in unique {
         let (eff_id, is_overridden) = overrides.get(&gid).map_or((gid, false), |&ov| (ov, true));
         let Some(node) = by_graph_id.get(&eff_id) else {
             push_unsup(
@@ -319,40 +406,34 @@ fn resolve_equipped_bases(
     let mut seen_weapon_slots = BTreeSet::new();
 
     for (idx, (slot, base_id)) in out.equipped_bases.clone().into_iter().enumerate() {
-        let Some(base) = bases_by_id.get(base_id.as_str()) else {
+        let mut fail_base = |r| {
             push_unsup(
                 unsupported,
                 format!("base:{idx}:{base_id}"),
-                base_id,
+                base_id.clone(),
                 0.0,
-                "unknown_base_item_id",
-            );
+                r,
+            )
+        };
+        let Some(base) = bases_by_id.get(base_id.as_str()) else {
+            fail_base("unknown_base_item_id");
             continue;
         };
         let id = base.id.as_str();
-        let has_any = |ks: &[&str]| ks.iter().any(|k| id.contains(k));
-        let is_charm = has_any(&["/Charms/", "Charm"]);
+        let has_any = |ks: &str| ks.split('|').any(|k| id.contains(k));
+        let is_charm = has_any("/Charms/|Charm");
         let slot_ok = match slot {
-            SlotKind::WeaponMain => {
-                base.weapon.is_some() || has_any(&["/Sceptres/", "/Wands/", "/Staves/"])
-            }
+            SlotKind::WeaponMain => base.weapon.is_some() || has_any("/Sceptres/|/Wands/|/Staves/"),
             SlotKind::WeaponOff => {
                 base.weapon.is_some()
-                    || has_any(&[
-                        "/Shields/",
-                        "/Quivers/",
-                        "/Foci/",
-                        "/Focii/",
-                        "/Sceptres/",
-                        "/Wands/",
-                    ])
+                    || has_any("/Shields/|/Quivers/|/Foci/|/Focii/|/Sceptres/|/Wands/")
             }
             SlotKind::Shield => base.armour.is_some() && id.contains("/Shields/"),
             SlotKind::Armour => base.armour.is_some() && !id.contains("/Shields/"),
             SlotKind::Jewellery => {
                 base.weapon.is_none()
                     && base.armour.is_none()
-                    && has_any(&["/Rings/", "/Amulets/", "/Belts/"])
+                    && has_any("/Rings/|/Amulets/|/Belts/")
             }
             SlotKind::Quiver => id.contains("/Quivers/"),
             SlotKind::Flask => id.contains("/Flasks/") && !is_charm,
@@ -361,30 +442,24 @@ fn resolve_equipped_bases(
             SlotKind::Unknown => false,
         };
         if !slot_ok {
-            push_unsup(
-                unsupported,
-                format!("base:{idx}:{base_id}"),
-                base_id,
-                0.0,
-                "slot_mismatch",
-            );
+            fail_base("slot_mismatch");
             continue;
         }
 
-        let mut def = base.armour.map_or([0.0; 4], |a| {
-            [a.armour, a.evasion, a.energy_shield, a.block].map(|v| f64::from(v.max(0)))
-        });
         let ov = out
             .item_armour_overrides
             .iter()
             .find(|(s, oid, _)| *s == slot && oid == &base.id)
             .map(|(_, _, v)| *v);
+        let mut def = base.armour.map_or([0.0; 4], |a| {
+            [a.armour, a.evasion, a.energy_shield, a.block].map(|v| f64::from(v.max(0)))
+        });
         if let Some(ov) = ov {
-            for (d, v) in def.iter_mut().zip(ov) {
+            def.iter_mut().zip(ov).for_each(|(d, v)| {
                 if v > 0.0 {
-                    *d = v;
+                    *d = v
                 }
-            }
+            });
         }
         let [eff_arm, eff_eva, eff_es, eff_blk] = def;
         if eff_arm > 0.0 || eff_eva > 0.0 || eff_es > 0.0 {
@@ -398,14 +473,13 @@ fn resolve_equipped_bases(
             let final_blk = if ov.is_some_and(|v| v[3] > 0.0) {
                 eff_blk
             } else {
-                let (mut flat, mut inc) = (0.0, 0.0);
-                for s in shield_local_slots(&out.packets) {
-                    if s.stat_id == "local_additional_block_chance_%" {
-                        flat += s.value;
-                    } else if s.stat_id == "local_block_chance_+%" {
-                        inc += s.value;
+                let (flat, inc) = shield_local_slots(&out.packets).fold((0.0, 0.0), |(f, i), s| {
+                    match s.stat_id.as_str() {
+                        "local_additional_block_chance_%" => (f + s.value, i),
+                        "local_block_chance_+%" => (f, i + s.value),
+                        _ => (f, i),
                     }
-                }
+                });
                 ((eff_blk + flat) * (1.0 + inc / 100.0).max(0.0)).floor()
             };
             out.base_block_chance = out.base_block_chance.max(final_blk);
@@ -415,13 +489,7 @@ fn resolve_equipped_bases(
             && matches!(slot, SlotKind::WeaponMain | SlotKind::WeaponOff)
         {
             if !seen_weapon_slots.insert(slot) {
-                push_unsup(
-                    unsupported,
-                    format!("base:{idx}:{base_id}"),
-                    base_id,
-                    0.0,
-                    "duplicate_weapon_slot",
-                );
+                fail_base("duplicate_weapon_slot");
                 continue;
             }
             let spec = WeaponSpec {
@@ -434,8 +502,7 @@ fn resolve_equipped_bases(
                     1.0
                 },
                 base_crit_pct: f64::from(wp.crit_chance) / 100.0,
-                ignore_poison_cap: false,
-                base_poison_dps: 0.0,
+                ..Default::default()
             };
             if slot == SlotKind::WeaponMain && wp.reload_time_ms > 0 {
                 out.skill_reload_time_ms = Some(f64::from(wp.reload_time_ms));
@@ -493,7 +560,6 @@ fn resolve_equipped_bases(
 fn resolve_skill_level(
     out: &mut BuildSpec,
     pack: &GamePack,
-    registry: &crate::rules::BindingRegistry,
     effect_id: &str,
     level: u16,
     unsupported: &mut Vec<UnsupportedEntry>,
@@ -507,17 +573,14 @@ fn resolve_skill_level(
             r,
         );
     };
-    let eff_set_index = if out.skill_set_index > 0
-        && pack
-            .find_skill_level(effect_id, out.skill_set_index, level)
-            .is_some()
-    {
-        out.skill_set_index
-    } else {
-        0
-    };
+    let eff_set_index = out.skill_set_index;
     let Some(base_rec) = pack.find_skill_level(effect_id, eff_set_index, level) else {
-        err(unsupported, level, f64::from(level), "unknown_skill_level");
+        let reason = if eff_set_index > 0 {
+            "unknown_skill_set_index"
+        } else {
+            "unknown_skill_level"
+        };
+        err(unsupported, level, f64::from(eff_set_index), reason);
         return 0;
     };
 
@@ -546,7 +609,8 @@ fn resolve_skill_level(
         )
     };
     let (mut bonus_levels, mut bonus_quality) = (0i32, 0i32);
-    for pkt in &mut out.packets {
+    out.packets.retain_mut(|pkt| {
+        let had = !pkt.slots.is_empty();
         let inst = pkt.instance_id.0.clone();
         pkt.slots.retain(|slot| {
             if slot.stat_id == "all_skill_gem_quality_+" {
@@ -591,8 +655,8 @@ fn resolve_skill_level(
             }
             false
         });
-    }
-    out.packets.retain(|p| !p.slots.is_empty());
+        !had || !pkt.slots.is_empty()
+    });
 
     let Some(target_i32) = i32::from(level).checked_add(bonus_levels) else {
         err(
@@ -638,12 +702,10 @@ fn resolve_skill_level(
             .find(|(k, _)| k == id)
             .map(|(_, v)| f64::from(*v))
             .or_else(|| {
-                s.and_then(|ss| {
-                    ss.constant_stats
-                        .iter()
-                        .find(|(k, _)| k == id)
-                        .map(|(_, v)| *v)
-                })
+                s?.constant_stats
+                    .iter()
+                    .find(|(k, _)| k == id)
+                    .map(|(_, v)| *v)
             })
             .unwrap_or(0.0)
     };
@@ -654,18 +716,10 @@ fn resolve_skill_level(
             .into_iter()
             .enumerate()
         {
-            let mn = stat_of(r, s, &format!("spell_minimum_base_{e}_damage"));
-            let mx = stat_of(r, s, &format!("spell_maximum_base_{e}_damage")).max(mn);
-            (mins[i], maxs[i]) = (mn, mx);
+            mins[i] = stat_of(r, s, &format!("spell_minimum_base_{e}_damage"));
+            maxs[i] = stat_of(r, s, &format!("spell_maximum_base_{e}_damage")).max(mins[i]);
         }
         (mins, maxs)
-    };
-    let is_no_dmg_set = |s: Option<&crate::pack::SkillStatSetRecord>| {
-        s.is_some_and(|s| {
-            s.implicit_stats
-                .iter()
-                .any(|k| k == "base_deal_no_damage" || k == "display_statset_no_hit_damage")
-        })
     };
     let (mut spell_min, mut spell_max) = spell_range_of(rec, selected_set);
     // Multi-StatSet fallback: promote non-damaging set 0 shells (BitterDead, HollowFocus, TempestBell) to set 1.
@@ -728,32 +782,29 @@ fn resolve_skill_level(
             ),
         }
         // Data-driven off-hand shield attack base damage (Shield Wall, Shield Charge, Shield Block).
-        let [oh_min, oh_max, sh15_min, sh15_max, sh5_min, sh5_max] =
+        let [oh_min, oh_max, s15_min, s15_max, s5_min, s5_max] =
             OFF_HAND_SHIELD_STATS.map(skill_stat);
-        let (oh_max, sh15_max, sh5_max) = (
-            oh_max.max(oh_min),
-            sh15_max.max(sh15_min),
-            sh5_max.max(sh5_min),
-        );
-        if oh_max > 0.0 || sh15_max > 0.0 || sh5_max > 0.0 {
-            let is_shield = |s: SlotKind, id: &str| {
+        let (oh_max, s15_max, s5_max) =
+            (oh_max.max(oh_min), s15_max.max(s15_min), s5_max.max(s5_min));
+        if oh_max > 0.0 || s15_max > 0.0 || s5_max > 0.0 {
+            let is_sh = |s: SlotKind, id: &str| {
                 matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
             };
-            if !out.equipped_bases.iter().any(|(s, id)| is_shield(*s, id)) {
+            if !out.equipped_bases.iter().any(|(s, id)| is_sh(*s, id)) {
                 out.weapons.clear();
             } else {
-                let (mut sh_arm, mut has_ov) = (0.0_f64, false);
-                for (s, id, d) in &out.resolved_slot_defences {
-                    if is_shield(*s, id) {
-                        sh_arm += d[0];
-                        has_ov |= out
-                            .item_armour_overrides
-                            .iter()
-                            .any(|(os, oid, od)| os == s && oid == id && od[0] > 0.0);
-                    }
-                }
+                let mut sh_arm: f64 = out
+                    .resolved_slot_defences
+                    .iter()
+                    .filter(|(s, id, _)| is_sh(*s, id))
+                    .map(|(_, _, d)| d[0])
+                    .sum();
+                let has_ov = out
+                    .item_armour_overrides
+                    .iter()
+                    .any(|(s, id, d)| is_sh(*s, id) && d[0] > 0.0);
                 if !has_ov {
-                    let (mut lf, mut li) = (0.0_f64, 0.0_f64);
+                    let (mut lf, mut li) = (0.0, 0.0);
                     for sl in shield_local_slots(&out.packets) {
                         match sl.stat_id.as_str() {
                             "local_base_physical_damage_reduction_rating" | "local_base_armour" => {
@@ -774,8 +825,8 @@ fn resolve_skill_level(
                 );
                 out.weapons = vec![WeaponSpec {
                     slot: SlotKind::Shield,
-                    base_phys_min: oh_min + sh15_min * s15 + sh5_min * s5,
-                    base_phys_max: oh_max + sh15_max * s15 + sh5_max * s5,
+                    base_phys_min: oh_min + s15_min * s15 + s5_min * s5,
+                    base_phys_max: oh_max + s15_max * s15 + s5_max * s5,
                     base_aps: if rec.attack_time_ms > 0 {
                         1000.0 / f64::from(rec.attack_time_ms)
                     } else {
@@ -784,8 +835,7 @@ fn resolve_skill_level(
                     base_crit_pct: rec
                         .attack_crit_chance
                         .map_or(5.0, |bp| f64::from(bp) / 100.0),
-                    ignore_poison_cap: false,
-                    base_poison_dps: 0.0,
+                    ..Default::default()
                 }];
                 out.weapon_quality = [0.0, 0.0];
             }
@@ -805,30 +855,7 @@ fn resolve_skill_level(
         {
             out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
         }
-        let mut slots = Vec::new();
-        for (sid, val) in set
-            .constant_stats
-            .iter()
-            .map(|(k, v)| (k.as_str(), *v))
-            .chain(
-                rec.level_stats
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), f64::from(*v))),
-            )
-        {
-            if !sid.starts_with("spell_minimum_base_")
-                && !sid.starts_with("spell_maximum_base_")
-                && sid != "base_chaos_damage_to_deal_per_minute"
-                && !OFF_HAND_SHIELD_STATS.contains(&sid)
-            {
-                slots.push(global_slot(sid, val));
-            }
-        }
-        for imp in &set.implicit_stats {
-            if registry.has_single(imp) {
-                slots.push(global_slot(imp.clone(), 1.0));
-            }
-        }
+        let mut slots = collect_skill_slots(set, &rec.level_stats, true);
         let total_q = i32::from(out.skill_quality)
             .saturating_add(bonus_quality)
             .max(0);
@@ -872,20 +899,9 @@ fn resolve_minion(
             reason,
         );
     };
-    let Some(var) = pack
-        .monster_varieties
-        .iter()
-        .find(|v| v.id == *minion_id)
-        .or_else(|| {
-            pack.monster_varieties.iter().find(|v| {
-                v.id.rsplit('/')
-                    .next()
-                    .is_some_and(|t| t.eq_ignore_ascii_case(minion_id) || t.starts_with(minion_id))
-            })
-        })
-    else {
-        fail(f64::from(gem_lvl), "unknown_minion_variety");
-        return;
+    let var = match find_minion_variety(pack, minion_id) {
+        Ok(v) => v,
+        Err(reason) => return fail(f64::from(gem_lvl), reason),
     };
     let eff_gem = (i32::from(gem_lvl) + skill_bonus_levels).clamp(1, 40) as u16;
     let Some(&(_, raw_ml)) = pack
@@ -893,49 +909,60 @@ fn resolve_minion(
         .iter()
         .find(|&&(g, _)| g == eff_gem)
     else {
-        fail(f64::from(eff_gem), "unknown_minion_level_scaling");
-        return;
+        return fail(f64::from(eff_gem), "unknown_minion_level_scaling");
     };
     let mon_lvl = raw_ml.clamp(1, 100);
     let Ok(ml_idx) = pack
         .monster_levels
         .binary_search_by_key(&mon_lvl, |m| m.level)
     else {
-        fail(f64::from(mon_lvl), "unknown_minion_level");
-        return;
+        return fail(f64::from(mon_lvl), "unknown_minion_level");
     };
     let ml = &pack.monster_levels[ml_idx];
-    let ge_lv = if skill_idx == 0 {
-        fail(0.0, "unknown_minion_skill_index");
-        return;
+    let (ge_lv, ge_set) = if skill_idx == 0 {
+        return fail(0.0, "unknown_minion_skill_index");
     } else if var.granted_effects.is_empty() && skill_idx == 1 {
-        None
-    } else if usize::from(skill_idx) > var.granted_effects.len() {
-        fail(f64::from(skill_idx), "unknown_minion_skill_index");
-        return;
-    } else {
-        let ge_id = &var.granted_effects[usize::from(skill_idx) - 1];
-        let lv = pack.find_skill_level(ge_id, 0, 1);
-        if lv.is_none() && pack.primary_skill_set(ge_id).is_none() {
-            fail(f64::from(skill_idx), "unknown_minion_skill_effect");
-            return;
+        (None, None)
+    } else if let Some(ge_id) = var.granted_effects.get(usize::from(skill_idx) - 1) {
+        let (set, lv) = (
+            pack.primary_skill_set(ge_id),
+            pack.find_skill_level(ge_id, 0, 1),
+        );
+        if set.is_none() && lv.is_none() {
+            return fail(f64::from(skill_idx), "unknown_minion_skill_effect");
         }
-        lv
+        if lv.is_none() && !pack.skill_level_slice(ge_id, 0).is_empty() {
+            return fail(f64::from(skill_idx), "unknown_minion_skill_level");
+        }
+        (lv, set)
+    } else {
+        return fail(f64::from(skill_idx), "unknown_minion_skill_index");
     };
+    let deals_no_damage = is_no_dmg_set(ge_set);
+    if let Some(set) = ge_set {
+        let lv = ge_lv.map_or(&[][..], |r| r.level_stats.as_slice());
+        let slots = collect_skill_slots(set, lv, true);
+        push_skill_pkt(
+            &mut out.packets,
+            format!("minion_skill:{minion_id}:{skill_idx}"),
+            set.effect_id.clone(),
+            set.set_id.clone(),
+            set.effect_id.clone(),
+            slots,
+        );
+    }
+    let skill_types = ge_set
+        .map(|s| s.skill_types.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| out.active_minion_skill_types.clone());
     let ml1 = pack
         .monster_levels
         .first()
         .map_or(3.11, |m| m.minion_damage.max(0.01));
     let spell_info = ge_lv.and_then(|lv| {
-        [
-            ("physical", D::Physical),
-            ("fire", D::Fire),
-            ("cold", D::Cold),
-            ("lightning", D::Lightning),
-            ("chaos", D::Chaos),
-        ]
-        .into_iter()
-        .find_map(|(name, dt)| {
+        const NAMES: [&str; 5] = ["physical", "fire", "cold", "lightning", "chaos"];
+        D::ALL.into_iter().find_map(|dt| {
+            let name = NAMES[dt.idx()];
             let find = |p| {
                 lv.level_stats
                     .iter()
@@ -987,6 +1014,8 @@ fn resolve_minion(
         base_elem_resist: elem_res,
         damage_type,
         is_spell,
+        skill_types,
+        deals_no_damage,
     });
 }
 
@@ -1064,24 +1093,21 @@ fn resolve_linked_supports(
         {
             continue;
         }
-        let slots: Vec<StatSlot> = set
-            .constant_stats
-            .iter()
-            .map(|(sid, val)| global_slot(sid.clone(), *val))
-            .chain(
-                set.implicit_stats
-                    .iter()
-                    .filter(|i| {
-                        !i.starts_with("display_")
-                            && !i.starts_with("quality_display_")
-                            && !matches!(
-                                i.as_str(),
-                                "disable_all_skill_indicators" | "is_area_damage"
-                            )
-                    })
-                    .map(|imp| global_slot(imp.clone(), 1.0)),
-            )
-            .collect();
+        let lv_stats = pack
+            .find_skill_level(&sup_id, 0, 1)
+            .or_else(|| pack.skill_level_slice(&sup_id, 0).first())
+            .map_or(&[][..], |r| r.level_stats.as_slice());
+        let slots = collect_skill_slots(set, lv_stats, false);
+        if slots.is_empty() {
+            push_unsup(
+                unsupported,
+                format!("linked_support:{idx}:{sup_id}"),
+                sup_id,
+                0.0,
+                "empty_support_effect",
+            );
+            continue;
+        }
         push_skill_pkt(
             &mut out.packets,
             format!("linked_support:{idx}:{sup_id}"),
@@ -1095,7 +1121,8 @@ fn resolve_linked_supports(
 
 fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
     let mut sum = 0.0_f64;
-    for pkt in packets.iter_mut() {
+    packets.retain_mut(|pkt| {
+        let had = !pkt.slots.is_empty();
         pkt.slots.retain(|s| {
             if s.stat_id == key {
                 sum += s.value;
@@ -1104,8 +1131,8 @@ fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
                 true
             }
         });
-    }
-    packets.retain(|p| !p.slots.is_empty());
+        !had || !pkt.slots.is_empty()
+    });
     sum
 }
 
@@ -1129,30 +1156,31 @@ fn resolve_active_buffs(
         .unwrap_or(0.0)
         .clamp(0.0, 100.0);
     let [gen_b, def_b, war_b, dread_b, banner_res_all] = banner_meta;
-    let has_any_type = |t: &str| {
+    let has_any = |t: &str| {
         out.active_buffs.iter().any(|(e, _)| {
             pack.primary_skill_set(e)
                 .is_some_and(|s| s.skill_types.iter().any(|x| x.eq_ignore_ascii_case(t)))
         })
     };
-    let aura_eff = if has_any_type("Aura") || has_any_type("Banner") {
-        strip_stat_sum(&mut out.packets, "aura_effect_+%")
-    } else {
-        0.0
+    let strip_if = |cond: bool, pkts: &mut Vec<SourcePacket>, k: &str| {
+        if cond { strip_stat_sum(pkts, k) } else { 0.0 }
     };
+    let aura_eff = strip_if(
+        has_any("Aura") || has_any("Banner"),
+        &mut out.packets,
+        "aura_effect_+%",
+    );
     let aura_mult = (1.0 + aura_eff / 100.0).max(0.0);
-    let has_curse = has_any_type("AppliesCurse");
-    let curse_mult = if has_curse {
-        (1.0 + strip_stat_sum(&mut out.packets, "curse_effect_+%") / 100.0).max(0.0)
-    } else {
-        1.0
-    };
-    let curse_limit = if has_curse {
-        (1.0 + strip_stat_sum(&mut out.packets, "number_of_additional_curses_allowed")).max(0.0)
-            as usize
-    } else {
-        1
-    };
+    let has_curse = has_any("AppliesCurse");
+    let curse_mult =
+        (1.0 + strip_if(has_curse, &mut out.packets, "curse_effect_+%") / 100.0).max(0.0);
+    let curse_limit = (1.0
+        + strip_if(
+            has_curse,
+            &mut out.packets,
+            "number_of_additional_curses_allowed",
+        ))
+    .max(0.0) as usize;
 
     for (eff, lvl) in out.active_buffs.clone() {
         if !seen.insert(eff.clone()) {
@@ -1231,8 +1259,13 @@ fn resolve_active_buffs(
             }
         }
 
-        let (mut slots, mut curse_res, mut curse_armour_red, mut curse_unmodeled) =
-            (Vec::new(), [0.0_f64; 5], 0.0_f64, Vec::new());
+        let (
+            mut slots,
+            mut curse_res,
+            mut curse_armour_red,
+            mut curse_max_lvl,
+            mut curse_unmodeled,
+        ) = (Vec::new(), [0.0_f64; 5], 0.0_f64, 0.0_f64, Vec::new());
         let all_stats = ss
             .constant_stats
             .iter()
@@ -1246,7 +1279,9 @@ fn resolve_active_buffs(
         for (sid, val) in all_stats {
             if is_curse {
                 let sc = val.signum() * (val.abs() * curse_mult).floor();
-                if let Some(stem) = sid
+                if sid == "skill_curses_cannot_apply_to_targets_above_level" {
+                    curse_max_lvl = val;
+                } else if let Some(stem) = sid
                     .strip_prefix("base_skill_buff_")
                     .and_then(|s| s.strip_suffix("_resistance_%_to_apply"))
                 {
@@ -1265,7 +1300,6 @@ fn resolve_active_buffs(
                     "curse_delay_duration_ms"
                         | "base_skill_effect_duration"
                         | "active_skill_base_area_of_effect_radius"
-                        | "skill_curses_cannot_apply_to_targets_above_level"
                 ) && !sid.starts_with("movement_speed_")
                 {
                     curse_unmodeled.push((inst.clone(), sid.to_owned(), val));
@@ -1274,44 +1308,42 @@ fn resolve_active_buffs(
                 .strip_prefix("base_skill_buff_")
                 .and_then(|s| s.strip_suffix("_to_apply"))
             {
-                let sc = if (buff_scale - 1.0).abs() > 1e-9 {
-                    (val * buff_scale).floor()
-                } else {
-                    val
-                };
-                match body {
-                    "fire_damage_resistance_%"
-                    | "cold_damage_resistance_%"
-                    | "lightning_damage_resistance_%"
-                    | "chaos_damage_resistance_%" => {
-                        slots.push(global_slot(format!("base_{body}"), sc))
-                    }
-                    "all_elements_resistance_%" => {
-                        slots.push(global_slot("base_resist_all_elements_%", sc))
-                    }
-                    "armour_evasion_+%_final" => slots.extend([
+                const BUFF_MAP: &str = concat!(
+                    "fire_damage_resistance_%:base_fire_damage_resistance_%|",
+                    "cold_damage_resistance_%:base_cold_damage_resistance_%|",
+                    "lightning_damage_resistance_%:base_lightning_damage_resistance_%|",
+                    "chaos_damage_resistance_%:base_chaos_damage_resistance_%|",
+                    "all_elements_resistance_%:base_resist_all_elements_%|",
+                    "attack_damage_+%_final:support_attack_damage_+%_final|",
+                    "banner_attack_speed_+%:attack_speed_+%|",
+                    "banner_accuracy_+%:accuracy_rating_+%|",
+                    "total_maximum_energy_shield_+:base_maximum_energy_shield|",
+                    "life_regeneration_rate_per_minute:base_life_regeneration_rate_per_minute|",
+                    "additional_maximum_all_elemental_resistances_%:additional_maximum_all_elemental_resistances_%"
+                );
+                let sc = if (buff_scale - 1.0).abs() > 1e-9 { (val * buff_scale).floor() } else { val };
+                if body == "armour_evasion_+%_final" {
+                    slots.extend([
                         global_slot("physical_damage_reduction_rating_+%_final", sc),
                         global_slot("evasion_rating_+%_final", sc),
-                    ]),
-                    "attack_damage_+%_final" => {
-                        slots.push(global_slot("support_attack_damage_+%_final", sc))
-                    }
-                    "banner_attack_speed_+%" => slots.push(global_slot("attack_speed_+%", sc)),
-                    "additional_maximum_all_elemental_resistances_%" => {
-                        slots.push(global_slot(body, sc))
-                    }
-                    _ => {}
+                    ]);
+                } else if let Some((_, dst)) = BUFF_MAP.split('|').filter_map(|p| p.split_once(':')).find(|&(k, _)| k == body) {
+                    slots.push(global_slot(dst, sc));
+                } else {
+                    push_unsup(unsupported, inst.clone(), sid, val, "unmodeled_buff_stat");
                 }
-            } else if matches!(
-                sid,
-                "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana"
-                    | "charge_mastery_skill_speed_+%_with_frenzy_charges"
-                    | "charge_mastery_crit_chance_+%_with_power_charges"
-                    | "charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges"
-                    | "wind_dancer_evasion_rating_+%_final_per_stage"
-                    | "scavenged_plating_armour_+%_final_per_stack"
-                    | "trinity_damage_+%_final_to_grant_per_50_resonance"
-            ) {
+            } else if concat!(
+                "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana|",
+                "charge_mastery_skill_speed_+%_with_frenzy_charges|",
+                "charge_mastery_crit_chance_+%_with_power_charges|",
+                "charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges|",
+                "wind_dancer_evasion_rating_+%_final_per_stage|",
+                "scavenged_plating_armour_+%_final_per_stack|",
+                "trinity_damage_+%_final_to_grant_per_50_resonance"
+            )
+            .split('|')
+            .any(|k| k == sid)
+            {
                 if sid == "trinity_damage_+%_final_to_grant_per_50_resonance"
                     && let Some(v) = out.scenario.vars.get_mut(&V::TrinityResonance)
                 {
@@ -1320,7 +1352,13 @@ fn resolve_active_buffs(
                 slots.push(global_slot(sid, val));
             }
         }
-        if is_curse {
+        if is_curse
+            && !(curse_max_lvl > 0.0
+                && out
+                    .scenario
+                    .enemy_level
+                    .is_some_and(|el| f64::from(el) > curse_max_lvl))
+        {
             active_curses.push((curse_res, curse_armour_red, curse_unmodeled));
         }
         push_skill_pkt(
@@ -1334,12 +1372,12 @@ fn resolve_active_buffs(
     }
 
     for (res, arm_red, unmod) in active_curses.into_iter().take(curse_limit) {
-        for (dst, delta) in out.scenario.enemy_resists.iter_mut().zip(res) {
-            *dst += delta;
-        }
-        if arm_red > 0.0 {
-            out.scenario.enemy_armour = (out.scenario.enemy_armour - arm_red).max(0.0);
-        }
+        out.scenario
+            .enemy_resists
+            .iter_mut()
+            .zip(res)
+            .for_each(|(d, r)| *d += r);
+        out.scenario.enemy_armour = (out.scenario.enemy_armour - arm_red).max(0.0);
         for (inst, sid, val) in unmod {
             push_unsup(unsupported, inst, sid, val, "unmodeled_curse_stat");
         }
@@ -1361,30 +1399,23 @@ fn resolve_active_buffs(
     }
 }
 
-/// Scales equipped quiver packets (including base implicits and `WeaponOff` quivers) by total
-/// `quiver_mod_effect_+%` from passives/gear, then strips the consumed meta-stat so it does not
-/// need a dummy rule binding.
+/// Scales equipped quiver packets by total `quiver_mod_effect_+%` and strips the meta-stat.
 fn apply_quiver_mod_effect(out: &mut BuildSpec) {
     let pct = strip_stat_sum(&mut out.packets, "quiver_mod_effect_+%");
     if pct <= 0.0 {
         return;
     }
-    let offhand_is_quiver = out
+    let off_quiv = out
         .equipped_bases
         .iter()
         .any(|(s, id)| *s == SlotKind::WeaponOff && id.contains("/Quivers/"));
     let mult = 1.0 + pct / 100.0;
     for pkt in &mut out.packets {
-        let is_quiver = match pkt.domain {
-            SourceDomain::Clipboard { slot, .. } | SourceDomain::Item { slot, .. } => {
-                slot == SlotKind::Quiver || (offhand_is_quiver && slot == SlotKind::WeaponOff)
-            }
-            _ => false,
-        };
-        if is_quiver {
-            for s in &mut pkt.slots {
-                s.value = (s.value * mult + 1e-9).floor();
-            }
+        if matches!(pkt.domain, SourceDomain::Clipboard { slot, .. } | SourceDomain::Item { slot, .. } if slot == SlotKind::Quiver || (off_quiv && slot == SlotKind::WeaponOff))
+        {
+            pkt.slots
+                .iter_mut()
+                .for_each(|s| s.value = (s.value * mult + 1e-9).floor());
         }
     }
 }
@@ -1408,8 +1439,7 @@ fn resolve_monster_level(
         );
         return;
     };
-    let m: &MonsterLevelRecord = &pack.monster_levels[idx];
-    let sc = &mut out.scenario;
+    let (m, sc): (&MonsterLevelRecord, _) = (&pack.monster_levels[idx], &mut out.scenario);
     if sc.enemy_armour == 0.0 {
         sc.enemy_armour = f64::from(m.armour.max(0));
     }

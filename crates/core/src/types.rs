@@ -21,13 +21,7 @@ impl DamageType {
     ];
 
     pub const fn idx(self) -> usize {
-        match self {
-            Self::Physical => 0,
-            Self::Fire => 1,
-            Self::Cold => 2,
-            Self::Lightning => 3,
-            Self::Chaos => 4,
-        }
+        self as usize
     }
 }
 
@@ -43,7 +37,9 @@ pub enum LocaleCode {
 }
 
 /// Coarse equipment slot context used to disambiguate local vs global item stats.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SlotKind {
     WeaponMain,
@@ -55,6 +51,7 @@ pub enum SlotKind {
     Flask,
     Charm,
     Jewel,
+    #[default]
     Unknown,
 }
 

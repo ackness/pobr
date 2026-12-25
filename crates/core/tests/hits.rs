@@ -1359,3 +1359,351 @@ fn codex_audit_regressions() {
     assert!(r_v1.complete);
     assert!(r_v1.metrics[&MetricId::MainHandAvgHit] > r_v0.metrics[&MetricId::MainHandAvgHit]);
 }
+
+#[test]
+fn codex_recheck_regressions() {
+    use pobr_core::ConditionKey;
+
+    // #2 Poison on critical strike must NOT double-multiply hit_chance.
+    //    1000 phys, 1 APS, 100% crit, 5% hit chance, poison_on_critical_strike=1
+    //    -> 200 * 1.0 * 0.05 * 4.0 = 40.0 (not 2.0!).
+    let mut crit_psn = BuildSpec {
+        weapons: vec![WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 1000.0,
+            base_phys_max: 1000.0,
+            base_aps: 1.0,
+            base_crit_pct: 100.0,
+            ..Default::default()
+        }],
+        packets: vec![passive_pkt("poc", &[("poison_on_critical_strike", 1.0)])],
+        ..Default::default()
+    };
+    crit_psn.scenario.enemy_evasion = Some(1_000_000.0); // floors hit_chance to 5%
+    let r_cp = Session::open(crit_psn)
+        .unwrap()
+        .eval(&[MetricId::PoisonDps]);
+    assert!(r_cp.complete);
+    approx(r_cp.metrics[&MetricId::PoisonDps], 40.0);
+
+    // #6 Unexecuted AilmentDuration (ignite) and ProjectileSpeed More fail closed.
+    for stat in [
+        "ignite_duration_+%",
+        "support_slower_projectiles_projectile_speed_+%_final",
+    ] {
+        let r = Session::open(BuildSpec {
+            packets: vec![passive_pkt("unexec", &[(stat, 25.0)])],
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+        assert!(!r.complete, "{stat} must fail closed");
+        assert!(
+            r.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "unexecuted_mod_key" && u.stat_id == stat),
+            "expected unexecuted_mod_key for {stat}, got {:?}",
+            r.coverage_gate.unsupported
+        );
+    }
+
+    let Some(pack) = load_pack() else {
+        return;
+    };
+
+    // #1 Crossbow reload must NOT throttle spells or no-ammo crossbow skills;
+    //    Double Barrel (+1 bolt) must increase APS over 1-bolt baseline.
+    let xbow_id = pack
+        .base_items
+        .iter()
+        .find(|b| b.id.ends_with("/FourCrossbow1"))
+        .or_else(|| {
+            pack.base_items
+                .iter()
+                .find(|b| b.weapon.is_some_and(|w| w.reload_time_ms > 0))
+        })
+        .expect("crossbow base")
+        .id
+        .clone();
+    let lb_plain = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    let lb_xbow = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            equipped_bases: vec![(SlotKind::WeaponMain, xbow_id.clone())],
+            skip_base_implicits: true,
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(lb_plain.complete && lb_xbow.complete);
+    approx(
+        lb_xbow.metrics[&MetricId::CombinedDps],
+        lb_plain.metrics[&MetricId::CombinedDps],
+    );
+
+    let req_base = BuildSpec {
+        skill_level: Some(("CrossbowRequiemPlayer".into(), 20)),
+        equipped_bases: vec![(SlotKind::WeaponMain, xbow_id.clone())],
+        skip_base_implicits: true,
+        ..Default::default()
+    };
+    let r_req0 = Session::open_with_pack(req_base.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps, MetricId::CombinedAps]);
+    let mut req_rs = req_base;
+    req_rs
+        .packets
+        .push(passive_pkt("rs", &[("reload_speed_+%", 100.0)]));
+    let r_req1 = Session::open_with_pack(req_rs, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps, MetricId::CombinedAps]);
+    approx(
+        r_req1.metrics[&MetricId::CombinedDps],
+        r_req0.metrics[&MetricId::CombinedDps],
+    );
+    approx(
+        r_req1.metrics[&MetricId::CombinedAps],
+        r_req0.metrics[&MetricId::CombinedAps],
+    );
+
+    let xb_1 = BuildSpec {
+        equipped_bases: vec![(SlotKind::WeaponMain, xbow_id)],
+        skip_base_implicits: true,
+        ..Default::default()
+    };
+    let r_db0 = Session::open_with_pack(xb_1.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedAps]);
+    let mut xb_2 = xb_1;
+    xb_2.linked_supports
+        .push("SupportDoubleBarrelPlayerThree".into());
+    let r_db1 = Session::open_with_pack(xb_2, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedAps]);
+    assert!(r_db0.complete && r_db1.complete);
+    assert!(
+        r_db1.metrics[&MetricId::CombinedAps] > r_db0.metrics[&MetricId::CombinedAps] * 1.2,
+        "Double Barrel (+1 bolt) must increase crossbow APS: {} vs {}",
+        r_db1.metrics[&MetricId::CombinedAps],
+        r_db0.metrics[&MetricId::CombinedAps]
+    );
+
+    // #4 Unrecognized combat implicits on active skills must fail closed.
+    for (skill_id, expected_imp) in [
+        (
+            "TriggeredElementalDischargePlayer",
+            "elemental_discharge_no_physical_chaos_damage",
+        ),
+        (
+            "BloodstalkerProjectilePlayer",
+            "hits_ignore_enemy_monster_physical_damage_reduction",
+        ),
+    ] {
+        let r = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some((skill_id.into(), 20)),
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+        assert!(!r.complete, "{skill_id} must fail closed");
+        assert!(
+            r.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.stat_id == expected_imp),
+            "expected {expected_imp} in gate for {skill_id}, got {:?}",
+            r.coverage_gate.unsupported
+        );
+    }
+
+    // #5 Support level_stats must be read so SupportChanceToFreezePlayer fails closed cleanly.
+    let r_ctf = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            linked_supports: vec!["SupportChanceToFreezePlayer".into()],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(!r_ctf.complete);
+    assert!(
+        r_ctf
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "base_chance_to_freeze_%"),
+        "expected base_chance_to_freeze_% from level_stats, got {:?}",
+        r_ctf.coverage_gate.unsupported
+    );
+
+    // #6 Staff spells get TM::STAFF (passive 7936: 350 -> 392); ailments get skill_ctx (passive 1995: 25% -> 30%).
+    let staff_id = pack
+        .base_items
+        .iter()
+        .find(|b| b.name == "Ashen Staff" || b.id.contains("/Staves/"))
+        .expect("staff base")
+        .id
+        .clone();
+    let r_staff = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            equipped_bases: vec![(SlotKind::WeaponMain, staff_id)],
+            skip_base_implicits: true,
+            allocated_passives: vec![7936],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(r_staff.complete);
+    approx(r_staff.metrics[&MetricId::CombinedDps], 392.0);
+
+    let r_ga_psn = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("GasArrowPlayer".into(), 20)),
+            allocated_passives: vec![1995],
+            packets: vec![passive_pkt(
+                "p25",
+                &[("base_chance_to_poison_on_hit_%", 25.0)],
+            )],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::PoisonChance]);
+    assert!(r_ga_psn.complete);
+    approx(r_ga_psn.metrics[&MetricId::PoisonChance], 0.30);
+
+    // #8 Curse target level cap: ElementalWeaknessPlayer Lv1 (max level 20) does NOT apply vs enemy_level 82.
+    let ew_lv1 = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            active_buffs: vec![("ElementalWeaknessPlayer".into(), 1)],
+            scenario: ScenarioInput {
+                enemy_level: Some(82),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(ew_lv1.complete);
+    approx(
+        ew_lv1.metrics[&MetricId::CombinedDps],
+        lb_plain.metrics[&MetricId::CombinedDps],
+    );
+
+    // #10 War Banner Lv20 applies accuracy buff (+50%) as well as +25% More attack dmg;
+    //     Defiance Banner Lv20 surfaces unmodeled movement speed buff honestly.
+    let mut wb = BuildSpec {
+        level: 90,
+        weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
+        active_buffs: vec![("WarBannerPlayer".into(), 20)],
+        scenario: ScenarioInput {
+            enemy_evasion: Some(2500.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_wb_off = Session::open_with_pack(wb.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    wb.scenario.conditions.insert(ConditionKey::BannerPlanted);
+    let r_wb_on = Session::open_with_pack(wb, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(r_wb_off.complete && r_wb_on.complete);
+    // Without accuracy buff, +25% More dmg alone would yield exactly 1.25x; accuracy buff lifts it further.
+    assert!(
+        r_wb_on.metrics[&MetricId::MainHandAvgHit]
+            > r_wb_off.metrics[&MetricId::MainHandAvgHit] * 1.35,
+        "War Banner accuracy buff must lift AvgHit beyond 1.25x: off={} on={}",
+        r_wb_off.metrics[&MetricId::MainHandAvgHit],
+        r_wb_on.metrics[&MetricId::MainHandAvgHit]
+    );
+
+    let db = BuildSpec {
+        active_buffs: vec![("DefianceBannerPlayer".into(), 20)],
+        scenario: ScenarioInput {
+            conditions: [ConditionKey::BannerPlanted].into_iter().collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_db_unmod = Session::open_with_pack(db, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::Armour]);
+    assert!(!r_db_unmod.complete);
+    assert!(
+        r_db_unmod
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unmodeled_buff_stat"
+                && u.stat_id == "base_skill_buff_movement_speed_+%_to_apply")
+    );
+
+    // #11 Invalid skill_set_index (255) fails closed; pre-existing empty SourcePacket survives pack resolution.
+    let bad_set = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("GasArrowPlayer".into(), 20)),
+            skill_set_index: 255,
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(!bad_set.complete);
+    assert!(
+        bad_set
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_skill_set_index")
+    );
+
+    let empty_pkt_pack = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            packets: vec![SourcePacket {
+                instance_id: SourceInstanceId("empty_user_pkt".into()),
+                domain: SourceDomain::Passive,
+                slots: vec![],
+                provenance: Provenance::default(),
+            }],
+            ..Default::default()
+        },
+        pack,
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(!empty_pkt_pack.complete);
+    assert!(
+        empty_pkt_pack
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "empty_packet")
+    );
+}

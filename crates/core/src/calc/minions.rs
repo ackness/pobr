@@ -10,22 +10,33 @@ use crate::types::DamageType;
 
 /// Baseline stats for an active Minion or Companion actor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MinionSpec {
     pub base_damage: f64,
     pub base_aps: f64,
     pub base_life: f64,
-    #[serde(default = "default_minion_crit")]
     pub base_crit_pct: f64,
-    #[serde(default)]
     pub base_elem_resist: f64,
-    #[serde(default)]
     pub damage_type: Option<DamageType>,
-    #[serde(default)]
     pub is_spell: bool,
+    pub skill_types: Vec<String>,
+    pub deals_no_damage: bool,
 }
 
-const fn default_minion_crit() -> f64 {
-    5.0
+impl Default for MinionSpec {
+    fn default() -> Self {
+        Self {
+            base_damage: 0.0,
+            base_aps: 0.0,
+            base_life: 0.0,
+            base_crit_pct: 5.0,
+            base_elem_resist: 0.0,
+            damage_type: None,
+            is_spell: false,
+            skill_types: Vec::new(),
+            deals_no_damage: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,7 +58,17 @@ pub(super) fn evaluate_minion(
     let mv = actors.mods.view(TargetSel::Minion, snap);
     let ev = actors.mods.view(TargetSel::Enemy, snap);
     let dt = m.damage_type.unwrap_or(DamageType::Physical);
-    let style = if m.is_spell {
+    let style = if !m.skill_types.is_empty() {
+        let mut mask = super::skill_types_to_mask(&m.skill_types);
+        if (mask & (TagMask::ATTACK | TagMask::SPELL)).0 == 0 {
+            mask |= if m.is_spell {
+                TagMask::SPELL
+            } else {
+                TagMask::ATTACK
+            };
+        }
+        mask
+    } else if m.is_spell {
         TagMask::SPELL | TagMask::AREA
     } else {
         TagMask::ATTACK | TagMask::MELEE
@@ -58,7 +79,8 @@ pub(super) fn evaluate_minion(
         dt,
         DamageType::Fire | DamageType::Cold | DamageType::Lightning
     );
-    let forbidden = (is_elem && mv.flag(FlagId::DealNoElementalDamage, ctx))
+    let forbidden = m.deals_no_damage
+        || (is_elem && mv.flag(FlagId::DealNoElementalDamage, ctx))
         || (dt == DamageType::Chaos && mv.flag(FlagId::DealNoChaosDamage, ctx));
     let raw_hit = if forbidden {
         0.0
@@ -69,11 +91,15 @@ pub(super) fn evaluate_minion(
         .max(0.0)
     };
 
-    let crit_chance = ((m.base_crit_pct.max(0.0)
-        * (1.0 + mv.inc(ModKey::CritChance, ctx) / 100.0).max(0.0)
-        * mv.more(ModKey::CritChance, ctx))
-        / 100.0)
-        .clamp(0.0, 1.0);
+    let crit_chance = if mv.flag(FlagId::CannotCrit, ctx) {
+        0.0
+    } else {
+        ((m.base_crit_pct.max(0.0)
+            * (1.0 + mv.inc(ModKey::CritChance, ctx) / 100.0).max(0.0)
+            * mv.more(ModKey::CritChance, ctx))
+            / 100.0)
+            .clamp(0.0, 1.0)
+    };
     let crit_mult = (1.0 + mv.eval(ModKey::CritMult, ctx, 100.0) / 100.0).max(1.0);
     let pre_mit = if build.scenario.apply_crit_average && crit_chance > 0.0 {
         raw_hit * (1.0 + crit_chance * (crit_mult - 1.0))

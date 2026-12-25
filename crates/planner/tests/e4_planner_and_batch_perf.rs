@@ -51,6 +51,14 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                 ("number_of_additional_projectiles", 2.0),
             ],
         ),
+        support("unexecuted_ign_dur", &[("ignite_duration_+%", 30.0)]),
+        support(
+            "unexecuted_proj_spd",
+            &[(
+                "support_slower_projectiles_projectile_speed_+%_final",
+                -25.0,
+            )],
+        ),
         support(
             "melee_phys",
             &[("support_melee_physical_damage_+%_final", 40.0)],
@@ -63,10 +71,20 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
     let ids: Vec<&str> = rep.ranked.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ids, vec!["melee_phys", "brutality", "faster_attacks"]);
     let inc_ids: Vec<&str> = rep.incomplete.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(inc_ids, vec!["broken_huge_more", "unexecuted_proj"]);
-    assert!(!rep.incomplete[0].complete && !rep.incomplete[1].complete);
-    assert_eq!(rep.incomplete[0].unsupported_count, 1);
-    assert_eq!(rep.incomplete[1].unsupported_count, 1);
+    assert_eq!(
+        inc_ids,
+        vec![
+            "broken_huge_more",
+            "unexecuted_proj",
+            "unexecuted_ign_dur",
+            "unexecuted_proj_spd"
+        ]
+    );
+    assert!(
+        rep.incomplete
+            .iter()
+            .all(|c| !c.complete && c.unsupported_count == 1)
+    );
 }
 
 #[test]
