@@ -136,6 +136,31 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         }],
     )?;
 
+    // Companion stats target `TargetSel::Minion` and are evaluated by `calc::minions`.
+    let companion_rows: &[(&str, K, M, U)] = &[
+        (
+            "companion_damage_+%",
+            K::MinionDamage,
+            M::Inc,
+            U::PercentPoints,
+        ),
+        (
+            "companion_maximum_life_+%",
+            K::MinionLife,
+            M::Inc,
+            U::PercentPoints,
+        ),
+        (
+            "companion_movement_speed_%",
+            K::MinionMoveSpeed,
+            M::Inc,
+            U::PercentPoints,
+        ),
+    ];
+    for &(id, stat, mode, unit) in companion_rows {
+        reg.register_single(id, vec![m(T::Minion, stat, mode, unit)])?;
+    }
+
     // Dual-stat passives emitting two effects from one slot value
     reg.register_single(
         "base_strength_and_dexterity",

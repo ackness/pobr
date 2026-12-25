@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 
 mod ailments;
 mod hit;
+mod minions;
 mod survival;
+
+pub use minions::MinionSpec;
 
 use crate::plugins::{PostHitInput, run_post_hit_plugin};
 use crate::rules::{
@@ -116,6 +119,9 @@ pub struct ScenarioInput {
     /// Incoming enemy hit damage profile `[Phys, Fire, Cold, Lightning, Chaos]` required for EHP.
     #[serde(default)]
     pub enemy_hit_damage: Option<[f64; 5]>,
+    /// Enemy ailment threshold for PoE2 threshold-derived Ignite/Shock chance (resolved from `enemy_level` when omitted).
+    #[serde(default)]
+    pub enemy_ailment_threshold: Option<f64>,
 }
 
 /// Support gem candidate or linked support in a build.
@@ -169,6 +175,8 @@ pub struct BuildSpec {
     #[serde(default)]
     pub spell_base: Option<SpellSpec>,
     #[serde(default)]
+    pub minion: Option<MinionSpec>,
+    #[serde(default)]
     pub scenario: ScenarioInput,
 }
 
@@ -205,6 +213,7 @@ impl Default for BuildSpec {
             skill_base_multiplier: None,
             skill_attack_speed_multiplier: None,
             spell_base: None,
+            minion: None,
             scenario: ScenarioInput::default(),
         }
     }
@@ -353,6 +362,7 @@ pub(crate) struct AilmentsDot {
     pub shock_chance: f64,
 }
 
+pub(crate) use minions::MinionSummary;
 pub(crate) use survival::Survival;
 
 /// Complete immutable result of all 6 forward stages.
@@ -364,6 +374,7 @@ pub(crate) struct StageOutputs {
     pub rates: Rates,
     pub ailments: AilmentsDot,
     pub survival: Survival,
+    pub minion: MinionSummary,
     pub combined_dps: f64,
 }
 
@@ -381,6 +392,7 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
     let rates = stage4_rates(build, &actors, &hits);
     let ailments = stage5_ailments_dot(build, &actors, &hits);
     let survival = survival::stage6_survival(build, &actors);
+    let minion = minions::evaluate_minion(build, &actors);
 
     let hit_dps = if hits.hands.is_empty() {
         0.0
@@ -423,6 +435,7 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
         rates,
         ailments,
         survival,
+        minion,
         combined_dps,
     }
 }

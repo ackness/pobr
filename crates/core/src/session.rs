@@ -60,6 +60,10 @@ pub enum MetricId {
     ChaosLifeTaken,
     AllyInPresenceBonusDamage,
     AllyOutOfPresenceBonusDamage,
+    MinionDps,
+    MinionMaxLife,
+    MinionAps,
+    MinionElemResist,
 }
 
 /// Incremental CoW patch applied inside `Session::eval_batch` or `Session::apply_patch`.
@@ -203,6 +207,16 @@ impl Session {
                 stat_id: "enemy_hit_damage".into(),
                 value: 0.0,
                 reason: "invalid_enemy_hit_damage".into(),
+            });
+        }
+        if let Some(thr) = build.scenario.enemy_ailment_threshold
+            && (!thr.is_finite() || thr <= 0.0)
+        {
+            extra_unsupported.push(crate::rules::UnsupportedEntry {
+                instance_id: SourceInstanceId("scenario".into()),
+                stat_id: "enemy_ailment_threshold".into(),
+                value: thr,
+                reason: "invalid_enemy_ailment_threshold".into(),
             });
         }
 
@@ -459,6 +473,10 @@ fn project_metric(
         MetricId::ChaosLifeTaken => out.survival.chaos_life_taken,
         MetricId::AllyInPresenceBonusDamage => out.actors.ally_in_presence_bonus_damage,
         MetricId::AllyOutOfPresenceBonusDamage => out.actors.ally_out_of_presence_bonus_damage,
+        MetricId::MinionDps => out.minion.dps,
+        MetricId::MinionMaxLife => out.minion.max_life,
+        MetricId::MinionAps => out.minion.aps,
+        MetricId::MinionElemResist => out.minion.elem_resist,
     };
     Ok(val)
 }

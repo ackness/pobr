@@ -1,9 +1,14 @@
 //! Stage 5: per-hit Ignite, Bleed, Poison, and Shock calculations.
 //!
-//! Preserves authored E3 `base_ignite_dps` and dual-wield `base_poison_dps`
-//! cap competition. Never assumes guaranteed ailment procs: computed per-hit
-//! DPS and Shock effect are 0 unless explicit chance modifiers (or crit-based
-//! flags such as `PoisonOnCrit`) make the chance positive.
+//! Aligns with PoE2 / legacy PoBR ailment rules:
+//! - Ignite & Shock are threshold-derived ailments:
+//!   `chance_pct = ((contributing_hit / threshold * mult + base) * (1 + inc/100) * more).clamp(0, 100)`
+//!   with `IGNITE_CHANCE_MULTIPLIER = 20.0` and `SHOCK_CHANCE_MULTIPLIER = 25.0`.
+//!   When `enemy_ailment_threshold` is absent, only explicit `base` chance contributes (never guessed).
+//! - Bleed & Poison are intrinsic-chance ailments:
+//!   `chance_pct = (base * (1 + inc/100) * more).clamp(0, 100)` (0 unless granted).
+//! - Faster-ailment modifiers are strictly scoped (`faster_burn_%` affects Ignite only,
+//!   never Bleed or Poison; `DamagingAilment` affects all damaging ailments).
 
 use super::{ActorInputs, AilmentsDot, BuildSpec, HandHits};
 use crate::rules::{Scope, StatKey, TargetSel};
@@ -13,6 +18,9 @@ use crate::types::DamageType;
 const IGNITE_BASE_DPS_COEFF: f64 = 0.20;
 const BLEED_BASE_DPS_COEFF: f64 = 0.15;
 const POISON_BASE_DPS_COEFF: f64 = 0.20;
+/// PoE2 threshold-derived ailment chance multipliers (percentage points per `hit / threshold`).
+const IGNITE_CHANCE_MULTIPLIER: f64 = 20.0;
+const SHOCK_CHANCE_MULTIPLIER: f64 = 25.0;
 /// PoE2 base Shock magnitude (20% increased damage taken).
 const SHOCK_BASE_EFFECT: f64 = 0.20;
 
@@ -51,6 +59,61 @@ fn effect_mult(actors: &ActorInputs, scope: Scope, is_damaging: bool, is_spell: 
     ((1.0 + inc / 100.0).max(0.0)) * more.max(0.0)
 }
 
+fn faster_mult(actors: &ActorInputs, scope: Scope) -> f64 {
+    let inc = actors.player_mods.inc_sum(
+        TargetSel::Player,
+        StatKey::AilmentFaster(Scope::DamagingAilment),
+    ) + actors
+        .player_mods
+        .inc_sum(TargetSel::Player, StatKey::AilmentFaster(scope));
+    let more = actors.player_mods.more_mult(
+        TargetSel::Player,
+        StatKey::AilmentFaster(Scope::DamagingAilment),
+    ) * actors
+        .player_mods
+        .more_mult(TargetSel::Player, StatKey::AilmentFaster(scope));
+    ((1.0 + inc / 100.0).max(0.01)) * more.max(0.01)
+}
+
+fn chance_terms(actors: &ActorInputs, scope: Scope) -> (f64, f64, f64) {
+    let own = actors
+        .player_mods
+        .entries
+        .get(&(TargetSel::Player, StatKey::AilmentChance(scope)));
+    let all = actors
+        .player_mods
+        .entries
+        .get(&(TargetSel::Player, StatKey::AilmentChance(Scope::All)));
+    let base = own.map_or(0.0, |b| b.base) + all.map_or(0.0, |b| b.base);
+    let inc = own.map_or(0.0, |b| b.inc) + all.map_or(0.0, |b| b.inc);
+    let more = actors
+        .player_mods
+        .more_mult(TargetSel::Player, StatKey::AilmentChance(scope))
+        * actors
+            .player_mods
+            .more_mult(TargetSel::Player, StatKey::AilmentChance(Scope::All));
+    (base, inc, more)
+}
+
+fn threshold_chance(
+    contributing_hit: f64,
+    threshold: Option<f64>,
+    mult: f64,
+    (base, inc, more): (f64, f64, f64),
+) -> f64 {
+    let from_hit = match threshold {
+        Some(t) if t > 0.0 && contributing_hit > 0.0 => contributing_hit / t * mult,
+        _ => 0.0,
+    };
+    let raw_pct = (from_hit + base) * (1.0 + inc / 100.0).max(0.0) * more.max(0.0);
+    (raw_pct.clamp(0.0, 100.0)) / 100.0
+}
+
+fn flat_chance((base, inc, more): (f64, f64, f64)) -> f64 {
+    let raw_pct = base * (1.0 + inc / 100.0).max(0.0) * more.max(0.0);
+    (raw_pct.clamp(0.0, 100.0)) / 100.0
+}
+
 fn resist_mult(build: &BuildSpec, dt: DamageType) -> f64 {
     let res = build.scenario.enemy_resists[dt.idx()].clamp(-200.0, 90.0);
     (1.0 - res / 100.0).max(0.0)
@@ -68,31 +131,24 @@ pub(super) fn compute_ailments_dot(
     let poison_mult = effect_mult(actors, Scope::Poison, true, is_spell);
     let shock_eff_mult = effect_mult(actors, Scope::Shock, false, is_spell);
 
-    let faster_inc = actors
-        .player_mods
-        .inc_sum(TargetSel::Player, StatKey::AilmentFaster);
-    let faster_mult = (1.0 + faster_inc / 100.0).max(0.01);
+    let ignite_faster = faster_mult(actors, Scope::Ignite);
+    let bleed_faster = faster_mult(actors, Scope::Bleed);
+    let poison_faster = faster_mult(actors, Scope::Poison);
 
     let crit_ailment_eff = actors
         .player_mods
         .inc_sum(TargetSel::Player, StatKey::CritAilmentEffect);
 
-    // Explicit chance modifiers (0% unless granted).
-    // Some item stats (e.g. `ignite_chance_+%`, `shock_chance_+%`) bind as `AggMode::Inc`
-    // while others bind as `AggMode::Base`; sum both as percentage points.
-    let chance_pct = |stat: StatKey| -> f64 {
-        actors
-            .player_mods
-            .entries
-            .get(&(TargetSel::Player, stat))
-            .map_or(0.0, |b| b.base + b.inc)
-    };
-    let ignite_chance = (chance_pct(StatKey::AilmentChance(Scope::Ignite)) / 100.0).clamp(0.0, 1.0);
-    let raw_bleed_chance = (chance_pct(StatKey::AilmentChance(Scope::Bleed))
-        + chance_pct(StatKey::LocalBleedChance))
-        / 100.0;
-    let raw_poison_chance = chance_pct(StatKey::AilmentChance(Scope::Poison)) / 100.0;
-    let shock_chance = (chance_pct(StatKey::AilmentChance(Scope::Shock)) / 100.0).clamp(0.0, 1.0);
+    let ignite_terms = chance_terms(actors, Scope::Ignite);
+    let shock_terms = chance_terms(actors, Scope::Shock);
+    let (mut bleed_base, bleed_inc, bleed_more) = chance_terms(actors, Scope::Bleed);
+    bleed_base += actors
+        .player_mods
+        .entries
+        .get(&(TargetSel::Player, StatKey::LocalBleedChance))
+        .map_or(0.0, |b| b.base + b.inc);
+    let raw_bleed_chance = flat_chance((bleed_base, bleed_inc, bleed_more));
+    let raw_poison_chance = flat_chance(chance_terms(actors, Scope::Poison));
 
     let has_flag = |stat: StatKey| -> bool {
         actors
@@ -109,10 +165,7 @@ pub(super) fn compute_ailments_dot(
     let (eff_bleed_chance_base, eff_poison_chance_base) = match (bleed_to_poison, poison_to_bleed) {
         (true, false) => (0.0, (raw_poison_chance + raw_bleed_chance).clamp(0.0, 1.0)),
         (false, true) => ((raw_bleed_chance + raw_poison_chance).clamp(0.0, 1.0), 0.0),
-        _ => (
-            raw_bleed_chance.clamp(0.0, 1.0),
-            raw_poison_chance.clamp(0.0, 1.0),
-        ),
+        _ => (raw_bleed_chance, raw_poison_chance),
     };
 
     let aggravate_chance =
@@ -121,18 +174,20 @@ pub(super) fn compute_ailments_dot(
             .eval(TargetSel::Player, StatKey::AggravateBleedChance, 0.0)
             / 100.0)
             .clamp(0.0, 1.0);
-    // Aggravated bleed deals 2x DPS (weighted by aggravate chance).
     let aggravate_mult = 1.0 + aggravate_chance;
 
     let fire_res_mult = resist_mult(build, DamageType::Fire);
     let phys_res_mult = resist_mult(build, DamageType::Physical);
     let chaos_res_mult = resist_mult(build, DamageType::Chaos);
+    let threshold = build.scenario.enemy_ailment_threshold;
 
     let mut hit_ignite_best = 0.0_f64;
     let mut hit_bleed_best = 0.0_f64;
     let mut hit_poison_capped_best = 0.0_f64;
     let mut hit_poison_uncapped_sum = 0.0_f64;
     let mut shock_effect_best = 0.0_f64;
+    let mut ignite_chance_best = 0.0_f64;
+    let mut shock_chance_best = 0.0_f64;
     let mut eff_poison_chance_best = eff_poison_chance_base;
 
     for h in &hits.hands {
@@ -148,24 +203,35 @@ pub(super) fn compute_ailments_dot(
             } else {
                 0.0
             };
-        if ignite_chance > 0.0 && ignite_base > 0.0 {
+        let hand_ignite_chance = if ignite_base > 0.0 {
+            threshold_chance(
+                ignite_base,
+                threshold,
+                IGNITE_CHANCE_MULTIPLIER,
+                ignite_terms,
+            )
+        } else {
+            0.0
+        };
+        ignite_chance_best = ignite_chance_best.max(hand_ignite_chance);
+        if hand_ignite_chance > 0.0 && ignite_base > 0.0 {
             let dps = ignite_base
                 * IGNITE_BASE_DPS_COEFF
                 * ignite_mult
                 * crit_ailment_mult
-                * faster_mult
+                * ignite_faster
                 * fire_res_mult
-                * ignite_chance;
+                * hand_ignite_chance;
             hit_ignite_best = hit_ignite_best.max(dps);
         }
 
-        let bleed_base = h.damaging_hit[DamageType::Physical.idx()];
-        if eff_bleed_chance_base > 0.0 && bleed_base > 0.0 {
-            let dps = bleed_base
+        let bleed_base_hit = h.damaging_hit[DamageType::Physical.idx()];
+        if eff_bleed_chance_base > 0.0 && bleed_base_hit > 0.0 {
+            let dps = bleed_base_hit
                 * BLEED_BASE_DPS_COEFF
                 * bleed_mult
                 * crit_ailment_mult
-                * faster_mult
+                * bleed_faster
                 * aggravate_mult
                 * phys_res_mult
                 * eff_bleed_chance_base;
@@ -186,7 +252,7 @@ pub(super) fn compute_ailments_dot(
                 * POISON_BASE_DPS_COEFF
                 * poison_mult
                 * crit_ailment_mult
-                * faster_mult
+                * poison_faster
                 * chaos_res_mult
                 * hand_poison_chance;
             if h.ignore_poison_cap {
@@ -197,13 +263,19 @@ pub(super) fn compute_ailments_dot(
         }
 
         let shock_base = h.damaging_hit[DamageType::Lightning.idx()];
-        if shock_chance > 0.0 && shock_base > 0.0 {
+        let hand_shock_chance = if shock_base > 0.0 {
+            threshold_chance(shock_base, threshold, SHOCK_CHANCE_MULTIPLIER, shock_terms)
+        } else {
+            0.0
+        };
+        shock_chance_best = shock_chance_best.max(hand_shock_chance);
+        if hand_shock_chance > 0.0 && shock_base > 0.0 {
             shock_effect_best = shock_effect_best.max(SHOCK_BASE_EFFECT * shock_eff_mult);
         }
     }
 
     // Preserve authored E3 base ignite DPS and dual-wield poison cap competition.
-    let ignite_dps = build.base_ignite_dps * ignite_mult * faster_mult + hit_ignite_best;
+    let ignite_dps = build.base_ignite_dps * ignite_mult * ignite_faster + hit_ignite_best;
 
     let mut capped_best = 0.0_f64;
     let mut uncapped_sum = 0.0_f64;
@@ -220,12 +292,12 @@ pub(super) fn compute_ailments_dot(
     AilmentsDot {
         ignite_dps,
         ignite_mult,
+        ignite_chance: ignite_chance_best,
         bleed_dps: hit_bleed_best,
         bleed_chance: eff_bleed_chance_base,
         poison_dps,
         poison_chance: eff_poison_chance_best,
         shock_effect: shock_effect_best,
-        shock_chance,
-        ignite_chance,
+        shock_chance: shock_chance_best,
     }
 }

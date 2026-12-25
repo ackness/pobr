@@ -401,4 +401,7 @@ fn resolve_monster_level(
     if out.scenario.enemy_accuracy.is_none() {
         out.scenario.enemy_accuracy = Some(f64::from(m.accuracy.max(0)));
     }
+    if out.scenario.enemy_ailment_threshold.is_none() && m.ailment_threshold > 0 {
+        out.scenario.enemy_ailment_threshold = Some(f64::from(m.ailment_threshold));
+    }
 }

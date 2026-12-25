@@ -249,7 +249,7 @@ pub enum StatKey {
     AilmentChance(Scope),
     AilmentEffect(Scope),
     AilmentDuration(Scope),
-    AilmentFaster,
+    AilmentFaster(Scope),
     DotMult(DamageType),
     CritAilmentEffect,
     WitheredEffect,

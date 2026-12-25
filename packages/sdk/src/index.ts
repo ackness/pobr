@@ -46,7 +46,11 @@ export type MetricId =
   | "chaos_es_absorbed"
   | "chaos_life_taken"
   | "ally_in_presence_bonus_damage"
-  | "ally_out_of_presence_bonus_damage";
+  | "ally_out_of_presence_bonus_damage"
+  | "minion_dps"
+  | "minion_max_life"
+  | "minion_aps"
+  | "minion_elem_resist";
 
 export type SlotKind =
   | "weapon_main"

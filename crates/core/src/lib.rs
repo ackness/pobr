@@ -20,8 +20,8 @@ pub use build_code::{
     DecodedBuildCode, ImportSummary, ImportedBuild, decode_build_code, import_build_code,
 };
 pub use calc::{
-    BuildSpec, DualWieldMode, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec, SupportSpec,
-    TriggerSpec, WeaponSpec,
+    BuildSpec, DualWieldMode, MinionSpec, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec,
+    SupportSpec, TriggerSpec, WeaponSpec,
 };
 pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
