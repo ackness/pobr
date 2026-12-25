@@ -21,7 +21,9 @@ pub enum Scope {
     WhileShield,
     Sword,
     Dagger,
+    Quarterstaff,
     Bow,
+    AttackArea,
     Projectile,
     Warcry,
     Grenade,
@@ -84,6 +86,7 @@ pub enum ConditionKey {
     EnemyImmobilised,
     EnemyFrozen,
     EnemyDazed,
+    EnemyRareOrUnique,
     EnemyCursed,
     WhileFrozen,
     WhileShocked,
@@ -96,6 +99,7 @@ pub enum ConditionKey {
     BannerPlanted,
     ArcaneSurge,
     UsedWarcryRecently,
+    DualWielding,
 }
 
 /// Named numeric scenario variables referenced by scaling expressions.

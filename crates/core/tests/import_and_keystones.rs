@@ -437,3 +437,149 @@ your Ailments on them</Item>
         "Yoke wrapped two-line mod must decode via CSD newline normalization"
     );
 }
+
+#[test]
+fn mageblood_affinities_prism_megalomaniac_and_shield_wall_isolation() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+
+    // 1. Mageblood (&apos; XML entity + duplicate scaling: 75 * 1.45 = 108% crit),
+    //    Pale Sovereign's Demand Affinity, Prism of Belief (+2 Spark levels),
+    //    and Megalomaniac socketed anoint (dedups with tree & cleans up on socket deallocation).
+    let jewel_sock = pack
+        .passives
+        .iter()
+        .find(|n| n.is_jewel_socket)
+        .expect("jewel socket node")
+        .graph_id;
+    let xml = format!(
+        r#"<PathOfBuilding2>
+      <Build level="1" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="{jewel_sock}"><Sockets>
+        <Socket nodeId="{jewel_sock}" itemId="2"/>
+      </Sockets></Spec></Tree>
+      <Items activeItemSet="1" weaponSet="1">
+        <Item id="1">Rarity: UNIQUE
+Mageblood
+Utility Belt
+Implicits: 0
+{{range:0.8}}All Mage&apos;s Legacies have (25-50)% increased effect per duplicate Mage&apos;s Legacy you have
+Legacy of Quicksilver
+Legacy of Quicksilver
+Legacy of Diamond</Item>
+        <Item id="2">Rarity: UNIQUE
+Test Diamond
+Diamond
+Implicits: 0
+Grants Lesser Defiance Affinity
++2 to Level of all Spark Skills
+Allocates Cooked</Item>
+        <ItemSet id="1"><Slot name="Belt" itemId="1"/></ItemSet>
+      </Items>
+      <Config activeConfigSet="1"><ConfigSet id="1"><Input name="resistancePenalty" number="0"/></ConfigSet></Config>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem enabled="true" level="1" nameSpec="Spark" skillId="SparkPlayer"/>
+        </Skill>
+      </SkillSet></Skills>
+    </PathOfBuilding2>"#
+    );
+    let imp = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+    let mut sess = Session::open_with_pack(imp.build, Arc::clone(&pack)).unwrap();
+    let r1 = sess.eval(&[
+        MetricId::CritChance,
+        MetricId::CritMult,
+        MetricId::FireRes,
+        MetricId::CombinedDps,
+    ]);
+    // Spark base crit 9% * (1 + 1.08) = 18.72%; Lesser Defiance Affinity = +8% FireRes;
+    // Cooked notable (+50% crit mult) -> 2.50x crit mult.
+    approx(r1.metrics[&MetricId::CritChance], 0.09 * 2.08, 1e-6);
+    approx(r1.metrics[&MetricId::FireRes], 8.0, 1e-6);
+    approx(r1.metrics[&MetricId::CritMult], 2.50, 1e-6);
+
+    // Allocating Cooked directly on the tree must NOT double-stack its +50% crit mult.
+    let cooked_gid = pack
+        .passives
+        .iter()
+        .find(|n| n.is_notable && n.name == "Cooked")
+        .expect("Cooked notable")
+        .graph_id;
+    sess.apply_patch(&BuildPatch::AllocatePassive {
+        graph_id: cooked_gid,
+    });
+    let r_dup = sess.eval(&[MetricId::CritMult]);
+    approx(r_dup.metrics[&MetricId::CritMult], 2.50, 1e-6);
+
+    // Deallocating both Cooked and the jewel socket removes both the Megalomaniac anoint and Affinity.
+    sess.apply_patch(&BuildPatch::DeallocatePassive {
+        graph_id: cooked_gid,
+    });
+    sess.apply_patch(&BuildPatch::DeallocatePassive {
+        graph_id: jewel_sock,
+    });
+    let r_off = sess.eval(&[MetricId::CritMult, MetricId::FireRes]);
+    approx(r_off.metrics[&MetricId::CritMult], 2.00, 1e-6);
+    approx(r_off.metrics[&MetricId::FireRes], 0.0, 1e-6);
+
+    // 2. ShieldWall without an equipped shield produces 0 DPS (no phantom weapon),
+    //    and with a shield ignores main-hand local weapon mods.
+    let no_shield = BuildSpec {
+        skill_level: Some(("ShieldWallPlayer".into(), 20)),
+        ..BuildSpec::default()
+    };
+    let r_ns = Session::open_with_pack(no_shield, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    approx(r_ns.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
+
+    let shield_id = pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/Shields/") && b.armour.is_some_and(|a| a.armour >= 150))
+        .expect("armour shield base")
+        .id
+        .clone();
+    let sword_id = pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/OneHandWeapons/") && b.weapon.is_some())
+        .expect("1h weapon base")
+        .id
+        .clone();
+    let shield_only = BuildSpec {
+        equipped_bases: vec![(pobr_core::SlotKind::WeaponOff, shield_id.clone())],
+        skill_level: Some(("ShieldWallPlayer".into(), 20)),
+        ..BuildSpec::default()
+    };
+    let mut shield_with_mh = shield_only.clone();
+    shield_with_mh
+        .equipped_bases
+        .push((pobr_core::SlotKind::WeaponMain, sword_id));
+    shield_with_mh.packets.push(SourcePacket {
+        instance_id: SourceInstanceId("mh_local".into()),
+        domain: SourceDomain::Item {
+            slot: pobr_core::SlotKind::WeaponMain,
+            is_local_section: true,
+        },
+        slots: vec![StatSlot {
+            stat_id: "local_physical_damage_+%".into(),
+            value: 300.0,
+            is_local: true,
+        }],
+        provenance: Provenance::default(),
+    });
+    let r_sh1 = Session::open_with_pack(shield_only, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    let r_sh2 = Session::open_with_pack(shield_with_mh, pack)
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(r_sh1.metrics[&MetricId::CombinedDps] > 0.0);
+    approx(
+        r_sh2.metrics[&MetricId::CombinedDps],
+        r_sh1.metrics[&MetricId::CombinedDps],
+        1e-6,
+    );
+}

@@ -166,6 +166,8 @@ pub struct BuildSpec {
     /// `graph_id` remains in `allocated_passives`.
     #[serde(default)]
     pub socketed_jewels: Vec<(u32, Vec<SourcePacket>)>,
+    #[serde(default)]
+    pub socketed_jewel_anoints: Vec<(u32, Vec<u32>)>,
     /// Non-fatal unsupported/ambiguous entries surfaced during build-code import.
     #[serde(default)]
     pub import_unsupported: Vec<crate::rules::UnsupportedEntry>,
@@ -232,6 +234,7 @@ impl Default for BuildSpec {
             skip_base_implicits: false,
             passive_attribute_choices: Vec::new(),
             socketed_jewels: Vec::new(),
+            socketed_jewel_anoints: Vec::new(),
             import_unsupported: Vec::new(),
             weapon_quality: [0.0, 0.0],
             dual_wield_mode: DualWieldMode::Alternating,
@@ -557,10 +560,11 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
     }
 }
 
-fn condition_holds(cond: ConditionKey, scenario: &ScenarioInput) -> bool {
+fn condition_holds(cond: ConditionKey, build: &BuildSpec) -> bool {
     match cond {
         ConditionKey::Always => true,
-        other => scenario.conditions.contains(&other),
+        ConditionKey::DualWielding => build.weapons.len() >= 2,
+        other => build.scenario.conditions.contains(&other),
     }
 }
 
@@ -602,7 +606,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 expr,
                 condition,
             } => {
-                if !condition_holds(*condition, &build.scenario) {
+                if !condition_holds(*condition, build) {
                     continue;
                 }
                 if let crate::rules::ValueExpr::BasePlusPerScenario { var, .. } = expr {
@@ -654,7 +658,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 condition,
                 per_scenario,
             } => {
-                if !condition_holds(*condition, &build.scenario) {
+                if !condition_holds(*condition, build) {
                     continue;
                 }
                 let min_v = bound.slot_values.get(*min_slot).map_or(0.0, |s| s.value);
@@ -680,7 +684,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 condition,
                 ..
             } => {
-                if condition_holds(*condition, &build.scenario) {
+                if condition_holds(*condition, build) {
                     let pct = bound.slot_values.get(*ratio_slot).map_or(0.0, |s| s.value);
                     rally_ratios.push(pct / 100.0);
                 }
@@ -698,7 +702,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 let scope_ok = *scope == Scope::All
                     || (*scope == Scope::Spell && is_spell)
                     || (*scope == Scope::Attack && !is_spell);
-                if !condition_holds(*condition, &build.scenario) || !scope_ok {
+                if !condition_holds(*condition, build) || !scope_ok {
                     continue;
                 }
                 let pct = bound.slot_values.get(*pct_slot).map_or(0.0, |s| s.value);
@@ -733,7 +737,11 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
             let crit_inc = local_weapon_crit_pct.get(&w.slot).copied().unwrap_or(0.0);
             let crit_flat = local_weapon_crit_flat.get(&w.slot).copied().unwrap_or(0.0);
             let local_add = local_weapon_added.get(&w.slot).copied().unwrap_or([0.0; 5]);
-            let qual_pct = build.weapon_quality[usize::from(w.slot == SlotKind::WeaponOff)];
+            let qual_pct = match w.slot {
+                SlotKind::WeaponMain => build.weapon_quality[0],
+                SlotKind::WeaponOff => build.weapon_quality[1],
+                _ => 0.0,
+            };
             let (settled_weapon_phys, by_elem) = hit::settle_weapon_base(
                 w.base_phys_min,
                 w.base_phys_max,
@@ -797,6 +805,9 @@ fn resolve_5elem_hit(
     let has_ranged = has_bow || has_crossbow;
     let has_sword = hand_id.is_some_and(|id| id.contains("Sword"));
     let has_dagger = hand_id.is_some_and(|id| id.contains("Dagger"));
+    let has_quarterstaff =
+        hand_id.is_some_and(|id| id.contains("Quarterstaff") || id.contains("Warstaff"));
+    let is_area = build.active_skill_types.iter().any(|t| t == "Area");
     let has_two_hand_melee = hand_id.is_some_and(|id| {
         id.contains("/TwoHandWeapons/")
             && !id.contains("/Bows/")
@@ -869,6 +880,7 @@ fn resolve_5elem_hit(
         (is_melee && has_two_hand_melee, Scope::TwoHandMelee),
         (!is_spell && has_one_hand, Scope::OneHand),
         (!is_spell && has_shield, Scope::WhileShield),
+        (!is_spell && is_area, Scope::AttackArea),
     ] {
         if active {
             base_inc += actors
@@ -1009,13 +1021,20 @@ fn resolve_5elem_hit(
         .copied()
         .unwrap_or(0.0)
         .clamp(0.0, 10.0);
-    let bow_crit_mult = if !is_spell && has_bow {
-        actors
-            .player_mods
-            .eval(TargetSel::Player, StatKey::CritMult(Scope::Bow), 0.0)
-    } else {
-        0.0
-    };
+    let mut scoped_crit_mult = 0.0;
+    for (active, scope) in [
+        (!is_spell && has_bow, Scope::Bow),
+        (!is_spell && has_dagger, Scope::Dagger),
+        (!is_spell && has_quarterstaff, Scope::Quarterstaff),
+        (!is_spell && is_melee && has_one_hand, Scope::OneHand),
+    ] {
+        if active {
+            scoped_crit_mult +=
+                actors
+                    .player_mods
+                    .eval(TargetSel::Player, StatKey::CritMult(scope), 0.0);
+        }
+    }
     let crit_bonus_pct = 100.0
         + actors
             .player_mods
@@ -1023,7 +1042,7 @@ fn resolve_5elem_hit(
         + actors
             .player_mods
             .eval(TargetSel::Player, StatKey::CritMult(crit_scope), 0.0)
-        + bow_crit_mult;
+        + scoped_crit_mult;
     let crit_mult = (1.0 + crit_bonus_pct / 100.0).max(1.0);
     let crit_chance = (((base_crit_pct + base_crit_bonus) * (1.0 + crit_inc / 100.0)
         + crit_weakness_pct)
@@ -1135,6 +1154,15 @@ fn stage4_rates(build: &BuildSpec, actors: &ActorInputs, hits: &HandHits) -> Rat
         + actors
             .player_mods
             .inc_sum(TargetSel::Player, StatKey::SkillSpeed(Scope::All));
+    let mh_quarterstaff = build.equipped_bases.iter().any(|(s, id)| {
+        matches!(s, SlotKind::WeaponMain)
+            && (id.contains("Quarterstaff") || id.contains("Warstaff"))
+    });
+    if build.spell_base.is_none() && mh_quarterstaff {
+        global_aps_inc += actors
+            .player_mods
+            .inc_sum(TargetSel::Player, StatKey::SkillSpeed(Scope::Quarterstaff));
+    }
     if build.spell_base.is_some()
         && build
             .scenario

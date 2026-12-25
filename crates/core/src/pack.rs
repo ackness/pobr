@@ -89,6 +89,10 @@ pub struct GamePack {
     pub base_items: Vec<BaseItemRecord>,
     pub skill_levels: Vec<SkillLevelRecord>,
     pub monster_levels: Vec<MonsterLevelRecord>,
+    /// Named stat grants compiled from `stat-descriptions/supplement/tables.json`
+    /// (`UniqueMagesLegacy` as `"Legacy of <Name>"` and `Affinities` by exact `Id`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_grants: Vec<(String, Vec<(String, i32)>)>,
 }
 
 pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {

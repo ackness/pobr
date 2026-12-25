@@ -388,6 +388,28 @@ pub(crate) fn register_conversion_and_support_families(
         vec![m(T::Player, K::AttackSpeed, M::More, U::PercentPoints)],
     )?;
     reg.register_single(
+        "active_skill_damage_+%_final_while_dual_wielding",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            stat: K::Damage(S::All),
+            mode: M::More,
+            unit: U::PercentPoints,
+            expr: ValueExpr::Slot(0),
+            condition: C::DualWielding,
+        }],
+    )?;
+    reg.register_single(
+        "active_skill_attack_speed_+%_final_while_dual_wielding",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            stat: K::AttackSpeed,
+            mode: M::More,
+            unit: U::PercentPoints,
+            expr: ValueExpr::Slot(0),
+            condition: C::DualWielding,
+        }],
+    )?;
+    reg.register_single(
         "all_damage_gained_as_cold_instead",
         vec![m(T::Player, K::GainAllAsColdInstead, M::Flag, U::Flat)],
     )?;

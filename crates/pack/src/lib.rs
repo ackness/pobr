@@ -159,6 +159,7 @@ fn compile_game_pack_inner(
         "facts/tables/DefaultMonsterStats.json",
         "facts/tables/ActiveSkills.json",
         "facts/tables/ActiveSkillType.json",
+        "stat-descriptions/supplement/tables.json",
     ];
     let mut member_bytes = BTreeMap::new();
     for path in consumed {
@@ -378,6 +379,8 @@ fn compile_game_pack_inner(
     // all translated CSD templates live exclusively in decoupled LocalePacks.
     let csd = collect_csd_records(&csd_doc, None);
 
+    let named_grants = compile_named_grants(&member_bytes[consumed[17]], &stat_by_row)?;
+
     let compiled_domains = domains::compile_domains(
         &member_bytes,
         &mod_ids_by_row,
@@ -402,6 +405,7 @@ fn compile_game_pack_inner(
         base_items: compiled_domains.base_items,
         skill_levels: compiled_domains.skill_levels,
         monster_levels: compiled_domains.monster_levels,
+        named_grants,
     };
     Ok((pack, csd_doc))
 }
@@ -572,4 +576,113 @@ pub(crate) struct CsdRawBranch {
     pub(crate) quantifier_tokens_raw: Vec<String>,
     #[serde(default)]
     pub(crate) template_raw: String,
+}
+
+#[derive(Deserialize)]
+struct SupplementTablesDoc {
+    #[serde(rename = "UniqueMagesLegacy")]
+    unique_mages_legacy: TableDoc<UniqueMagesLegacyRow>,
+    #[serde(rename = "Affinities")]
+    affinities: TableDoc<AffinityRow>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct UniqueMagesLegacyRow {
+    name: String,
+    stats: Vec<usize>,
+    stat_values: Vec<i32>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct AffinityRow {
+    id: String,
+    stat1: Option<usize>,
+    stat2: Option<usize>,
+    stat3: Option<usize>,
+    stat4: Option<usize>,
+    stat5: Option<usize>,
+    stat6: Option<usize>,
+    stat7: Option<usize>,
+    value1: i32,
+    value2: i32,
+    value3: i32,
+    value4: i32,
+    value5: i32,
+    value6: i32,
+    value7: i32,
+}
+
+type NamedGrant = (String, Vec<(String, i32)>);
+
+fn compile_named_grants(
+    bytes: &[u8],
+    stat_by_row: &BTreeMap<usize, (String, bool)>,
+) -> Result<Vec<NamedGrant>, String> {
+    let doc: SupplementTablesDoc = serde_json::from_slice(bytes)
+        .map_err(|e| format!("parse stat-descriptions/supplement/tables.json: {e}"))?;
+    let mut map: BTreeMap<String, Vec<(String, i32)>> = BTreeMap::new();
+    let mut insert_grant =
+        |key: String, pairs: Vec<(String, i32)>, table: &str| -> Result<(), String> {
+            if key.trim().is_empty() {
+                return Err(format!("{table} row has empty grant key"));
+            }
+            if pairs.is_empty() {
+                return Ok(());
+            }
+            if map.insert(key.clone(), pairs).is_some() {
+                return Err(format!("duplicate named grant key `{key}` in {table}"));
+            }
+            Ok(())
+        };
+    for row in doc.unique_mages_legacy.rows {
+        let v = row.values;
+        if v.name.trim().is_empty() {
+            return Err("UniqueMagesLegacy row has empty name".to_string());
+        }
+        (v.stats.len() == v.stat_values.len()).ok_or_else(|| {
+            format!(
+                "UniqueMagesLegacy `{}` stats/values length mismatch",
+                v.name
+            )
+        })?;
+        let mut pairs = Vec::with_capacity(v.stats.len());
+        for (fk, val) in v.stats.into_iter().zip(v.stat_values) {
+            let (stat_id, _) = stat_by_row.get(&fk).ok_or_else(|| {
+                format!(
+                    "UniqueMagesLegacy `{}` references unknown Stat row {fk}",
+                    v.name
+                )
+            })?;
+            pairs.push((stat_id.clone(), val));
+        }
+        insert_grant(format!("Legacy of {}", v.name), pairs, "UniqueMagesLegacy")?;
+    }
+    for row in doc.affinities.rows {
+        let v = row.values;
+        if v.id.trim().is_empty() {
+            return Err("Affinities row has empty id".to_string());
+        }
+        let slots = [
+            (v.stat1, v.value1),
+            (v.stat2, v.value2),
+            (v.stat3, v.value3),
+            (v.stat4, v.value4),
+            (v.stat5, v.value5),
+            (v.stat6, v.value6),
+            (v.stat7, v.value7),
+        ];
+        let mut pairs = Vec::new();
+        for (fk_opt, val) in slots {
+            if let Some(fk) = fk_opt {
+                let (stat_id, _) = stat_by_row.get(&fk).ok_or_else(|| {
+                    format!("Affinities `{}` references unknown Stat row {fk}", v.id)
+                })?;
+                pairs.push((stat_id.clone(), val));
+            }
+        }
+        insert_grant(v.id, pairs, "Affinities")?;
+    }
+    Ok(map.into_iter().collect())
 }

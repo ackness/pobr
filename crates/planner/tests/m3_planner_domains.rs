@@ -93,6 +93,7 @@ fn sample_pack() -> Arc<GamePack> {
         passives,
         base_items,
         monster_levels: Vec::new(),
+        named_grants: Vec::new(),
     })
 }
 

@@ -1,7 +1,7 @@
 //! Minimal, bounds-checked PoB Build Code decoder (URL-safe Base64 + zlib + lean XML).
 //! Enforces pre-allocation compressed and decompressed caps; zero `quick-xml` or `base64` deps.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
 use flate2::read::ZlibDecoder;
@@ -13,6 +13,7 @@ use crate::pack::GamePack;
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{
     LocaleCode, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatOrigin,
+    StatSlot,
 };
 
 pub const MAX_ENCODED_BYTES: usize = 512 * 1024;
@@ -136,7 +137,37 @@ fn inflate_build_xml(code: &str) -> Result<String, String> {
         .map_err(|e| format!("invalid zlib payload: {e}"))?;
     (xml_bytes.len() <= MAX_DECODED_BYTES)
         .ok_or_else(|| format!("decompressed build XML exceeds {MAX_DECODED_BYTES} bytes"))?;
-    String::from_utf8(xml_bytes).map_err(|_| "build XML is not valid UTF-8".into())
+    let xml =
+        String::from_utf8(xml_bytes).map_err(|_| "build XML is not valid UTF-8".to_owned())?;
+    unescape_xml_entities(xml)
+}
+
+/// Single-pass XML entity unescape for PoB2 apostrophes/ampersands only (never `<`, `>`, or `"`).
+fn unescape_xml_entities(xml: String) -> Result<String, String> {
+    if !xml.contains('&') {
+        return Ok(xml);
+    }
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml.as_str();
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp..];
+        if let Some(tail) = after.strip_prefix("&apos;") {
+            out.push('\'');
+            rest = tail;
+        } else if let Some(tail) = after.strip_prefix("&#39;") {
+            out.push('\'');
+            rest = tail;
+        } else if let Some(tail) = after.strip_prefix("&amp;") {
+            out.push('&');
+            rest = tail;
+        } else {
+            out.push('&');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// Decodes a PoB URL-safe Base64 + zlib build code with strict size limits.
@@ -232,8 +263,14 @@ pub fn import_build_code(
     build.passive_attribute_choices = attr_map.into_iter().collect();
     build.passive_variant_overrides = parse_variant_overrides(&xml);
 
-    let mut decoded_item_packets = 0usize;
-    let mut unmatched_item_lines = 0usize;
+    let mut sink = ItemDecodeSink {
+        pack,
+        decoder,
+        main_skill_name: &main_skill,
+        has_skill_level: build.skill_level.is_some(),
+        decoded_item_packets: 0,
+        unmatched_item_lines: 0,
+    };
 
     // Decode equipped items in the active ItemSet.
     for (slot, item_id) in equipped_slots {
@@ -293,49 +330,37 @@ pub fn import_build_code(
         let (clean_mods, anoints) =
             extract_pob_item_mod_lines(raw_text, &hdr, config.enable_bonded_mods);
         if let Some(p) = pack {
-            for target in anoints {
-                if let Some(node) = p.passives.iter().find(|n| {
-                    (n.is_notable || n.is_keystone) && n.name.eq_ignore_ascii_case(&target)
-                }) && !build.allocated_passives.contains(&node.graph_id)
-                {
-                    build.allocated_passives.push(node.graph_id);
+            for gid in resolve_anoint_graph_ids(anoints, p) {
+                if !build.allocated_passives.contains(&gid) {
+                    build.allocated_passives.push(gid);
                 }
             }
         }
-        decode_item_into_packets(
-            &clean_mods,
-            decode_slot,
-            &item_id,
-            &hdr,
-            decoder,
-            &mut build.packets,
-            &mut decoded_item_packets,
-            &mut unmatched_item_lines,
-        )?;
+        sink.decode_item(&clean_mods, decode_slot, &item_id, &hdr, &mut build.packets)?;
     }
 
     // Bind socketed passive-tree jewels to their owning `nodeId` so unallocating the socket node
     // cleanly disables the jewel's modifiers on re-evaluation.
     let mut jewel_map: BTreeMap<u32, Vec<SourcePacket>> = BTreeMap::new();
+    let mut jewel_anoints: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for (node_id, item_id) in parse_tree_socket_jewels(&xml) {
         let Some(&raw_text) = items_by_id.get(item_id.as_str()) else {
             continue;
         };
         let hdr = extract_item_header_info(raw_text);
-        let (clean_mods, _) = extract_pob_item_mod_lines(raw_text, &hdr, config.enable_bonded_mods);
+        let (clean_mods, anoints) =
+            extract_pob_item_mod_lines(raw_text, &hdr, config.enable_bonded_mods);
+        if let Some(p) = pack {
+            let gids = resolve_anoint_graph_ids(anoints, p);
+            if !gids.is_empty() {
+                jewel_anoints.entry(node_id).or_default().extend(gids);
+            }
+        }
         let entry = jewel_map.entry(node_id).or_default();
-        decode_item_into_packets(
-            &clean_mods,
-            SlotKind::Jewel,
-            &item_id,
-            &hdr,
-            decoder,
-            entry,
-            &mut decoded_item_packets,
-            &mut unmatched_item_lines,
-        )?;
+        sink.decode_item(&clean_mods, SlotKind::Jewel, &item_id, &hdr, entry)?;
     }
     build.socketed_jewels = jewel_map.into_iter().collect();
+    build.socketed_jewel_anoints = jewel_anoints.into_iter().collect();
 
     // Decode PoB2 <Config> quest reward strings via the same data-driven ClipboardDecoder.
     if let Some(dec) = decoder
@@ -361,7 +386,7 @@ pub fn import_build_code(
                     });
                 }
                 LineDecode::Ambiguous { raw_line, .. } => {
-                    unmatched_item_lines += 1;
+                    sink.unmatched_item_lines += 1;
                     build.import_unsupported.push(UnsupportedEntry {
                         instance_id: SourceInstanceId(format!("config_quest_{qi}")),
                         stat_id: raw_line,
@@ -370,7 +395,7 @@ pub fn import_build_code(
                     });
                 }
                 LineDecode::Unmatched { raw_line } => {
-                    unmatched_item_lines += 1;
+                    sink.unmatched_item_lines += 1;
                     build.import_unsupported.push(UnsupportedEntry {
                         instance_id: SourceInstanceId(format!("config_quest_{qi}")),
                         stat_id: raw_line,
@@ -382,6 +407,8 @@ pub fn import_build_code(
         }
     }
 
+    let decoded_item_packets = sink.decoded_item_packets;
+    let unmatched_item_lines = sink.unmatched_item_lines;
     let summary = ImportSummary {
         level: decoded.level,
         class_name: decoded.class_name,
@@ -396,59 +423,235 @@ pub fn import_build_code(
     Ok(ImportedBuild { build, summary })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn decode_item_into_packets(
-    clean_mods: &str,
-    slot: SlotKind,
-    item_id: &str,
-    hdr: &ItemHeaderInfo,
-    decoder: Option<&ClipboardDecoder>,
-    out_packets: &mut Vec<SourcePacket>,
-    decoded_item_packets: &mut usize,
-    unmatched_item_lines: &mut usize,
-) -> Result<(), String> {
-    let Some(dec) = decoder else {
-        return Ok(());
-    };
-    if clean_mods.is_empty() {
-        return Ok(());
-    }
-    let lines = dec.decode_block(clean_mods, LocaleCode::En, slot)?;
-    for line in lines {
-        let mut cand = match line {
-            LineDecode::Resolved(cand) => cand,
-            LineDecode::Ambiguous { .. } | LineDecode::Unmatched { .. } => {
-                *unmatched_item_lines += 1;
-                continue;
-            }
-        };
-        if matches!(
-            slot,
-            SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
-        ) && (hdr.has_hdr_armour || hdr.has_hdr_evasion || hdr.has_hdr_es)
-        {
-            cand.slots
-                .retain(|s| !is_redundant_local_armour_stat(&s.stat_id, hdr));
-            if cand.slots.is_empty() {
-                continue;
-            }
-        }
-        *decoded_item_packets += 1;
+fn resolve_anoint_graph_ids(anoints: Vec<String>, pack: &GamePack) -> Vec<u32> {
+    anoints
+        .into_iter()
+        .filter_map(|target| {
+            pack.passives
+                .iter()
+                .find(|n| (n.is_notable || n.is_keystone) && n.name.eq_ignore_ascii_case(&target))
+                .map(|n| n.graph_id)
+        })
+        .collect()
+}
+
+struct ItemDecodeSink<'a> {
+    pack: Option<&'a GamePack>,
+    decoder: Option<&'a ClipboardDecoder>,
+    main_skill_name: &'a str,
+    has_skill_level: bool,
+    decoded_item_packets: usize,
+    unmatched_item_lines: usize,
+}
+
+impl ItemDecodeSink<'_> {
+    fn push_authored_item_pkt(
+        &mut self,
+        tag: (&str, &str),
+        slot: SlotKind,
+        entity_id: String,
+        raw_text: Option<String>,
+        slots: Vec<StatSlot>,
+        out_packets: &mut Vec<SourcePacket>,
+    ) {
+        self.decoded_item_packets += 1;
         out_packets.push(SourcePacket {
-            instance_id: SourceInstanceId(format!("import_item_{item_id}_{decoded_item_packets}")),
-            domain: SourceDomain::Clipboard {
-                locale: LocaleCode::En,
+            instance_id: SourceInstanceId(format!(
+                "{}_{}_{}",
+                tag.0, tag.1, self.decoded_item_packets
+            )),
+            domain: SourceDomain::Item {
                 slot,
+                is_local_section: false,
             },
-            slots: cand.slots,
+            slots,
             provenance: Provenance {
-                entity_id: format!("item_{item_id}"),
-                raw_text: Some(cand.template),
+                entity_id,
+                raw_text,
                 origin: StatOrigin::Authored,
             },
         });
     }
-    Ok(())
+
+    fn decode_item(
+        &mut self,
+        clean_mods: &str,
+        slot: SlotKind,
+        item_id: &str,
+        hdr: &ItemHeaderInfo,
+        out_packets: &mut Vec<SourcePacket>,
+    ) -> Result<(), String> {
+        if clean_mods.is_empty() {
+            return Ok(());
+        }
+        let filtered_mods;
+        let mods_for_decoder = if let Some(pack) = self.pack {
+            let mut legacy_effect_pct = 0.0_f64;
+            let mut matched_legacies: Vec<&[(String, i32)]> = Vec::new();
+            let mut unique_legacies: BTreeSet<&str> = BTreeSet::new();
+            let mut remaining: Vec<&str> = Vec::new();
+
+            for line in clean_mods.lines() {
+                let trimmed = line.trim();
+                if let Some(pct_str) =
+                    trimmed
+                        .strip_prefix("All Mage's Legacies have ")
+                        .and_then(|s| {
+                            s.strip_suffix(
+                                "% increased effect per duplicate Mage's Legacy you have",
+                            )
+                        })
+                    && let Ok(pct) = pct_str.parse::<f64>()
+                    && pct.is_finite()
+                {
+                    legacy_effect_pct = pct;
+                    continue;
+                }
+                if trimmed.starts_with("Legacy of ")
+                    && let Ok(idx) = pack
+                        .named_grants
+                        .binary_search_by(|(k, _)| k.as_str().cmp(trimmed))
+                {
+                    matched_legacies.push(&pack.named_grants[idx].1);
+                    unique_legacies.insert(trimmed);
+                    continue;
+                }
+                if let Some(rest) = trimmed.strip_prefix("Grants ")
+                    && let Ok(idx) = pack
+                        .named_grants
+                        .binary_search_by(|(k, _)| k.as_str().cmp(rest))
+                {
+                    let stats = &pack.named_grants[idx].1;
+                    if !stats.is_empty() {
+                        let slots = stats
+                            .iter()
+                            .map(|(sid, v)| StatSlot {
+                                stat_id: sid.clone(),
+                                value: f64::from(*v),
+                                is_local: false,
+                            })
+                            .collect();
+                        self.push_authored_item_pkt(
+                            ("import_named_grant", item_id),
+                            slot,
+                            rest.to_owned(),
+                            Some(trimmed.to_owned()),
+                            slots,
+                            out_packets,
+                        );
+                    }
+                    continue;
+                }
+                if self.has_skill_level
+                    && !self.main_skill_name.is_empty()
+                    && let Some((num_str, skill_rest)) = trimmed
+                        .strip_prefix('+')
+                        .and_then(|s| s.split_once(" to Level of all "))
+                    && let Some(target) = skill_rest.strip_suffix(" Skills")
+                    && target.eq_ignore_ascii_case(self.main_skill_name)
+                    && let Ok(n) = num_str.parse::<u8>()
+                    && (1..=10).contains(&n)
+                {
+                    self.push_authored_item_pkt(
+                        ("import_prism", item_id),
+                        slot,
+                        target.to_owned(),
+                        Some(trimmed.to_owned()),
+                        vec![StatSlot {
+                            stat_id: "all_skill_gem_level_+".into(),
+                            value: f64::from(n),
+                            is_local: false,
+                        }],
+                        out_packets,
+                    );
+                    continue;
+                }
+                remaining.push(line);
+            }
+
+            if !matched_legacies.is_empty() {
+                let dup_count = matched_legacies.len() - unique_legacies.len();
+                let mult = (1.0 + (dup_count as f64) * legacy_effect_pct / 100.0).max(0.0);
+                let slots: Vec<StatSlot> = matched_legacies
+                    .iter()
+                    .flat_map(|stats| stats.iter())
+                    .map(|(sid, v)| {
+                        let scaled = f64::from(*v) * mult;
+                        let value = if scaled == 0.0 {
+                            0.0
+                        } else {
+                            (scaled + scaled.signum() * 1e-9).trunc()
+                        };
+                        StatSlot {
+                            stat_id: sid.clone(),
+                            value,
+                            is_local: false,
+                        }
+                    })
+                    .collect();
+                if !slots.is_empty() {
+                    self.push_authored_item_pkt(
+                        ("import_named_legacy", item_id),
+                        slot,
+                        format!("item:{item_id}"),
+                        None,
+                        slots,
+                        out_packets,
+                    );
+                }
+            }
+            filtered_mods = remaining.join("\n");
+            filtered_mods.as_str()
+        } else {
+            clean_mods
+        };
+
+        let Some(dec) = self.decoder else {
+            return Ok(());
+        };
+        if mods_for_decoder.is_empty() {
+            return Ok(());
+        }
+        let lines = dec.decode_block(mods_for_decoder, LocaleCode::En, slot)?;
+        for line in lines {
+            let mut cand = match line {
+                LineDecode::Resolved(cand) => cand,
+                LineDecode::Ambiguous { .. } | LineDecode::Unmatched { .. } => {
+                    self.unmatched_item_lines += 1;
+                    continue;
+                }
+            };
+            if matches!(
+                slot,
+                SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
+            ) && (hdr.has_hdr_armour || hdr.has_hdr_evasion || hdr.has_hdr_es)
+            {
+                cand.slots
+                    .retain(|s| !is_redundant_local_armour_stat(&s.stat_id, hdr));
+                if cand.slots.is_empty() {
+                    continue;
+                }
+            }
+            self.decoded_item_packets += 1;
+            out_packets.push(SourcePacket {
+                instance_id: SourceInstanceId(format!(
+                    "import_item_{item_id}_{}",
+                    self.decoded_item_packets
+                )),
+                domain: SourceDomain::Clipboard {
+                    locale: LocaleCode::En,
+                    slot,
+                },
+                slots: cand.slots,
+                provenance: Provenance {
+                    entity_id: format!("item_{item_id}"),
+                    raw_text: Some(cand.template),
+                    origin: StatOrigin::Authored,
+                },
+            });
+        }
+        Ok(())
+    }
 }
 
 fn is_redundant_local_armour_stat(stat_id: &str, hdr: &ItemHeaderInfo) -> bool {
@@ -731,6 +934,12 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
             "buffArcaneSurge" if is_true => cfg.conditions.push(ConditionKey::ArcaneSurge),
             "conditionUsedWarcryRecently" if is_true => {
                 cfg.conditions.push(ConditionKey::UsedWarcryRecently)
+            }
+            "conditionEnemyDazed" if is_true => cfg.conditions.push(ConditionKey::EnemyDazed),
+            "multiplierNearbyRareOrUniqueEnemies" => {
+                if num.is_some_and(|v| v >= 1.0) {
+                    cfg.conditions.push(ConditionKey::EnemyRareOrUnique);
+                }
             }
             "bannerValour" => {
                 if let Some(v) = num {

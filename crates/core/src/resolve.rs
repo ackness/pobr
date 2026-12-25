@@ -77,10 +77,17 @@ fn resolve_passives(out: &mut BuildSpec, pack: &GamePack, unsupported: &mut Vec<
     let by_graph_id: BTreeMap<u32, &PassiveNodeRecord> =
         pack.passives.iter().map(|n| (n.graph_id, n)).collect();
     let overrides: BTreeMap<u32, u32> = out.passive_variant_overrides.iter().copied().collect();
-    let small_mult = small_passive_multiplier(&out.allocated_passives, &by_graph_id, &overrides);
+    let allocated_set: BTreeSet<u32> = out.allocated_passives.iter().copied().collect();
+    let mut effective_allocated: Vec<u32> = out.allocated_passives.clone();
+    for (sock_gid, anoint_gids) in &out.socketed_jewel_anoints {
+        if allocated_set.contains(sock_gid) {
+            effective_allocated.extend(anoint_gids.iter().copied());
+        }
+    }
+    let small_mult = small_passive_multiplier(&effective_allocated, &by_graph_id, &overrides);
     let mut seen = BTreeSet::new();
 
-    for &gid in &out.allocated_passives {
+    for &gid in &effective_allocated {
         if !seen.insert(gid) {
             continue;
         }
@@ -699,6 +706,97 @@ fn resolve_skill_level(
                 });
             }
         }
+        // Data-driven off-hand shield attack base damage (e.g. Shield Wall, Shield Charge):
+        // uses skill level's native `off_hand_weapon_*` + `per_15_shield_armour` stats.
+        let lv_stat = |id: &str| {
+            rec.level_stats
+                .iter()
+                .find(|(k, _)| k == id)
+                .map_or(0.0, |(_, v)| f64::from(*v))
+        };
+        let oh_min = lv_stat("off_hand_weapon_minimum_physical_damage");
+        let oh_max = lv_stat("off_hand_weapon_maximum_physical_damage").max(oh_min);
+        let sh_min = lv_stat("off_hand_minimum_added_physical_damage_per_15_shield_armour");
+        let sh_max =
+            lv_stat("off_hand_maximum_added_physical_damage_per_15_shield_armour").max(sh_min);
+        if oh_max > 0.0 || sh_max > 0.0 {
+            let has_shield = out.equipped_bases.iter().any(|(s, id)| {
+                matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
+            });
+            if !has_shield {
+                out.weapons.clear();
+            } else {
+                let mut shield_armour = 0.0_f64;
+                let mut has_armour_override = false;
+                for (s, id, d) in &out.resolved_slot_defences {
+                    if matches!(s, SlotKind::Shield | SlotKind::WeaponOff)
+                        && id.contains("/Shields/")
+                    {
+                        shield_armour += d[0];
+                        if out
+                            .item_armour_overrides
+                            .iter()
+                            .any(|(os, oid, od)| os == s && oid == id && od[0] > 0.0)
+                        {
+                            has_armour_override = true;
+                        }
+                    }
+                }
+                if !has_armour_override {
+                    let mut local_flat = 0.0_f64;
+                    let mut local_inc = 0.0_f64;
+                    for pkt in &out.packets {
+                        let is_shield_pkt = matches!(
+                            pkt.domain,
+                            SourceDomain::Item {
+                                slot: SlotKind::Shield | SlotKind::WeaponOff,
+                                ..
+                            } | SourceDomain::Clipboard {
+                                slot: SlotKind::Shield | SlotKind::WeaponOff,
+                                ..
+                            }
+                        );
+                        if !is_shield_pkt {
+                            continue;
+                        }
+                        for sl in &pkt.slots {
+                            match sl.stat_id.as_str() {
+                                "local_base_physical_damage_reduction_rating"
+                                | "local_base_armour" => local_flat += sl.value,
+                                "local_physical_damage_reduction_rating_+%"
+                                | "local_armour_and_evasion_+%"
+                                | "local_armour_and_energy_shield_+%"
+                                | "local_armour_evasion_and_energy_shield_+%" => {
+                                    local_inc += sl.value
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    shield_armour =
+                        ((shield_armour + local_flat) * (1.0 + local_inc / 100.0)).max(0.0);
+                }
+                let steps = (shield_armour / 15.0).floor().max(0.0);
+                let base_aps = if rec.attack_time_ms > 0 {
+                    1000.0 / f64::from(rec.attack_time_ms)
+                } else {
+                    1.0
+                };
+                let base_crit_pct = rec
+                    .attack_crit_chance
+                    .map_or(5.0, |bp| f64::from(bp) / 100.0);
+                out.weapons = vec![WeaponSpec {
+                    slot: SlotKind::Shield,
+                    base_phys_min: oh_min + sh_min * steps,
+                    base_phys_max: oh_max + sh_max * steps,
+                    base_aps,
+                    base_crit_pct,
+                    ignore_poison_cap: false,
+                    base_poison_dps: 0.0,
+                }];
+                out.weapon_quality = [0.0, 0.0];
+            }
+        }
     }
     // AttackSpeedMultiplier in PoE2 GrantedEffectsPerLevel is a percentage delta (e.g. -25 => 0.75x, +40 => 1.40x, 0 => 1.0x).
     let aps_mult = (1.0 + f64::from(rec.attack_speed_multiplier) / 100.0).max(0.0);
@@ -707,6 +805,13 @@ fn resolve_skill_level(
     // Inject active skill's primary skill-set `constant_stats` (e.g. skill-phase conversions like
     // `active_skill_base_physical_damage_%_to_convert_to_lightning`) into `SourceDomain::Skill`.
     if let Some(set) = primary_set {
+        if set
+            .implicit_stats
+            .iter()
+            .any(|s| s == "display_skill_hits_with_both_weapons_when_dual_wielding")
+        {
+            out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
+        }
         let mut slots: Vec<StatSlot> = set
             .constant_stats
             .iter()
@@ -717,7 +822,16 @@ fn resolve_skill_level(
             })
             .collect();
         for (sid, val) in &rec.level_stats {
-            if !sid.starts_with("spell_minimum_base_") && !sid.starts_with("spell_maximum_base_") {
+            if !sid.starts_with("spell_minimum_base_")
+                && !sid.starts_with("spell_maximum_base_")
+                && !matches!(
+                    sid.as_str(),
+                    "off_hand_weapon_minimum_physical_damage"
+                        | "off_hand_weapon_maximum_physical_damage"
+                        | "off_hand_minimum_added_physical_damage_per_15_shield_armour"
+                        | "off_hand_maximum_added_physical_damage_per_15_shield_armour"
+                )
+            {
                 slots.push(StatSlot {
                     stat_id: sid.clone(),
                     value: f64::from(*val),

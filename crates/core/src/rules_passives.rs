@@ -62,7 +62,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ),
         (
             "attack_area_damage_+%",
-            K::Damage(S::Attack),
+            K::Damage(S::AttackArea),
             M::Inc,
             U::PercentPoints,
         ),
@@ -386,6 +386,74 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
                 unit: U::PercentPoints,
                 expr: ValueExpr::Slot(0),
                 condition: C::UsedWarcryRecently,
+            }],
+        )?;
+    }
+
+    reg.register_single(
+        "consecrated_ground_while_stationary_radius",
+        vec![EffectOp::NoCombatEffect],
+    )?;
+
+    for &(id, stat, mode, condition) in &[
+        (
+            "damage_+%_to_rare_and_unique_enemies",
+            K::Damage(S::All),
+            M::Inc,
+            C::EnemyRareOrUnique,
+        ),
+        (
+            "attack_damage_+%_vs_rare_or_unique_enemy",
+            K::Damage(S::Attack),
+            M::Inc,
+            C::EnemyRareOrUnique,
+        ),
+        (
+            "ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final",
+            K::Damage(S::All),
+            M::More,
+            C::EnemyRareOrUnique,
+        ),
+        (
+            "damage_+%_vs_dazed_enemies",
+            K::Damage(S::All),
+            M::Inc,
+            C::EnemyDazed,
+        ),
+        (
+            "quarterstaff_critical_strike_multiplier_+",
+            K::CritMult(S::Quarterstaff),
+            M::Base,
+            C::Always,
+        ),
+        (
+            "quarterstaff_attack_speed_+%",
+            K::SkillSpeed(S::Quarterstaff),
+            M::Inc,
+            C::Always,
+        ),
+        (
+            "critical_strike_multiplier_with_dagger_+",
+            K::CritMult(S::Dagger),
+            M::Base,
+            C::Always,
+        ),
+        (
+            "one_handed_melee_critical_strike_multiplier_+",
+            K::CritMult(S::OneHand),
+            M::Base,
+            C::Always,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![EffectOp::Mod {
+                target: T::Player,
+                stat,
+                mode,
+                unit: U::PercentPoints,
+                expr: ValueExpr::Slot(0),
+                condition,
             }],
         )?;
     }
