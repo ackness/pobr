@@ -4,6 +4,34 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-application-release-and-deployment).
 
+## [0.1.14] - 2026-12-25
+
+This release upgrades PoBR to Path of Exile 2 `1.0.1.2.2` across game data, China-realm localization, visual art atlases, compiler rules, and calculation parity, while introducing a comprehensive CLI-only AI agent platform in `pobr` and fixing Enduring Legacy banners, Dread Banner max resistances, Summon Squire sub-effects, Parry modifiers, and WeGame campaign quest imports.
+
+### Breaking changes
+
+- None.
+
+### Added
+
+- Add a CLI-only AI agent platform across `pobr` and `pobr-build`: single-shot Pinnacle dewatering audits (`audit`) with native `LineUsage` coverage gating and 3-layer defense/HC checks, Copy-on-Write `what-if`, hypothesis `verify`, marginal and pairwise `ablate`, external named `build checkpoint` / 30-step `undo` / `redo`, and `build import --intake|--list-local|<public URL>`. (#600)
+- Add PoE 2 build solvers and planners (`solve <fix-gaps|spirit|runes|instill>` enforcing build-wide `limit=1`/`AncientAugment` and Shaman-only `Bonded:` rules, plus `tree <plan|prune|steiner|radius-jewels>`), an offline EN/ZH game encyclopedia and live-constant grounding cards (`lookup`, `ground`), pure-Rust crafting odds and `<=50`-char regex compilers (`craft`, `regex`), zero-cookie public live market/economy/ladder commands (`trade <live-search|live-upgrades|price-check>` defaulting to `securable` instant buyout across `intl`/`cn`/`tw`, `econ`, `ninja`), and token-hygienic global controls (`--fields`, `--max-output-bytes`, `@<path>`, `setup`, `doctor`, `plan`). (#600)
+- Add a second-level active-effect selector in the Web results sidebar when a socket group has multiple active effects, surface measured `minion_dps` for Summon Squire groups, and localize unarmed or incompatible Squire weapon diagnostics in `en-US`, `zh-CN`, and `zh-TW`. (#597)
+
+### Fixed
+
+- Model `Enduring Legacy` continuously active socketed Banners (scaling aura effects by `enduring_legacy_aura_effect_+%_final`, including `Uhtred's Omen` gem level grants, replacing standalone Spirit reservations with `enduring_legacy_base_spirit_reservation_per_socketed_banner`, and satisfying `Inspiring Leader` without `BannerPlanted`), map `Dread Banner`'s `+4%` maximum all elemental resistances, bridge `MinionPresenceCount > 0` to `NearbyAlly` when unconfigured, delegate Summon Squire sub-effects with host weapon restrictions, map Sanctuary Sword Parry duration and classify Greentusk Parry lines, and decode all 7 WeGame multi-choice campaign quest rewards from `talent_tree.skill_overrides`. (#597)
+- Add PoE 2 `1.0.1.2.2` compiler, rules, and calculation compatibility: bind `GameConstants.TrapBaseLimit` (`5 -> 7`) dynamically in sidebar stats, map `SupportMultiTrapPlayer`'s `support_multithrow_damage_+%_final`, parse `Entwined Realities` radius bands dynamically (`Medium` -> `Very Large`), stop double-counting allocated campaign quest choice nodes against legacy `<Config>` on `ChoiceResolution::Matched`, tolerate single-word missing-`[` `Key|Display]` client typos in `pobr-pack` and Web gem descriptions (`blazing_vortex`), accept the `1.0.1.2.2` passive-tree qualification context hash, and update `special_mods.json` for `Greater Assault Affinity`, `Adaptive Skin`, `Cadigan's Forge`, `Entwined Realities`, and `Stormwalker`. (#598)
+
+### Data
+
+- Adopt PoE 2 `1.0.1.2.2` game data and localization (`ackness/repoe@facts/1.0.1.2.2-1`, `china-text/1.0.1.2.2-1`, and `ackness/poe2-zh-cn-stats@locale/1.0.1.2.2-1`, incorporating 2026-12-25 China-realm Trade2 base-name curation with 376 reviewed `base_names`), update `data/CURRENT`, `pipeline/data.lock.json`, `pipeline/data.lock.v3.json`, and `AUDITED_CONFIG_DATA_VERSION` to `1.0.1.2.2`, and refresh L2/L3 snapshots for the four balance-changed reference builds. (#601)
+- Update `web/art.lock.json` to `ackness/repoe@art/1.0.1.2.2-1` (217 verified WebP atlas sheets covering 2,286 items, 521 uniques, 2,311 skills, 3,240 gems, 30 jewel sockets, and 37 UI frames). (#602)
+
+### For developers
+
+- Codify PoBR's CLI-only (no MCP server or daemon) and zero-cookie public live API policies across `AGENTS.md`, `docs/cli.md`, `docs/maintainer-guide.md`, and automated CLI/skill guard tests, and add bundled `pobr --skill` topics (`audit`, `whatif`, `solve`, `lookup`, `craft`, `live`) alongside `docs/agent-setup.md`, `docs/agent-setup.zh-CN.md`, `docs/agent-playbooks.zh-CN.md`, `docs/poe2-build-logic.zh-CN.md`, and `docs/repoe-encyclopedia-backlog.md`. (#600)
+
 ## [0.1.13] - 2026-12-23
 
 This release introduces a build-aware unique jewel trade search workbench covering Megalomaniac, Pale Sovereign's Demand, Heart of the Well, Against the Darkness, and standard or Time-Lost jewels across international and China-realm Trade2 markets, paired with a colorblind-safe passive tree weapon-set view, instant cached weapon-set switching, and over 100 newly modeled PoE 2 1.0 modifiers. It also ships `locale/1.0.0.5.3-2` with official PoE 2 1.0 China-realm client stat descriptions and all 97 official Simplified Chinese Affinity names, alongside WASM schema 30 Affinity catalog and tag-analysis APIs.
@@ -949,6 +977,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.14]: https://github.com/ackness/pobr/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/ackness/pobr/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/ackness/pobr/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/ackness/pobr/compare/v0.1.10...v0.1.11
