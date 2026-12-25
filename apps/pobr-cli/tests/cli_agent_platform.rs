@@ -459,6 +459,42 @@ fn cow_what_if_verify_ablate_and_checkpoint_undo_redo_lifecycle() {
                 .contains("\"level\": 96")
         );
 
+        // Explicit `--out` through a symlink that aliases the input build must be
+        // rejected with exit code 2 without modifying the source build or symlink.
+        let before_aliased_out = fs::read(&build_path).unwrap();
+        let aliased_out = pobr_in(
+            &dir,
+            &[
+                "--build",
+                target_str,
+                "build",
+                "set-character",
+                "--level",
+                "91",
+                "--out",
+                link_str,
+                "--json",
+            ],
+        );
+        assert_eq!(
+            aliased_out.status.code(),
+            Some(2),
+            "expected exit 2 when --out symlink resolves to the input build, stderr={}",
+            String::from_utf8_lossy(&aliased_out.stderr)
+        );
+        assert_eq!(
+            fs::read(&build_path).unwrap(),
+            before_aliased_out,
+            "aliased --out symlink must leave source build untouched"
+        );
+        assert!(
+            fs::symlink_metadata(&link_path)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "rejected --out symlink must remain intact"
+        );
+
         // Checkpoint restore through the symlink also preserves the symlink and restores target.
         let restore_link = pobr_in(
             &dir,

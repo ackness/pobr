@@ -511,6 +511,24 @@ impl BuildDoc {
         let mut dest = out
             .map(Path::to_path_buf)
             .or_else(|| self.source_path.clone());
+        if let Some(out_path) = out
+            && fs::symlink_metadata(out_path).is_ok_and(|m| m.file_type().is_symlink())
+            && out_path.is_file()
+        {
+            let resolved_out = fs::canonicalize(out_path).map_err(|e| {
+                CliFailure::internal(format!("resolve {}: {e}", out_path.display()))
+            })?;
+            if self.source_path.as_deref() == Some(resolved_out.as_path()) {
+                return Err(CliFailure::bad_request(format!(
+                    "refusing to write --out {}: symlink resolves to the input build {}",
+                    out_path.display(),
+                    resolved_out.display()
+                ))
+                .with_hint(
+                    "Pass a distinct output path to save a separate file, or omit --out to edit the build in place.",
+                ));
+            }
+        }
         if let Some(path) = dest.clone()
             && !dry_run
         {
