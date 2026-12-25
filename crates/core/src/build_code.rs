@@ -129,8 +129,10 @@ pub fn import_build_code(
             build.base_es += hdr_es;
         }
 
+        let clean_mods = extract_pob_item_mod_lines(raw_text);
         if let Some(dec) = decoder
-            && let Ok(lines) = dec.decode_block(raw_text, LocaleCode::En, slot)
+            && !clean_mods.is_empty()
+            && let Ok(lines) = dec.decode_block(&clean_mods, LocaleCode::En, slot)
         {
             for line in lines {
                 let maybe_cand: Option<DecodeCandidate> = match line {
@@ -272,6 +274,88 @@ fn extract_item_header_defences(raw_text: &str) -> (f64, f64, f64) {
         }
     }
     (armour, evasion, es)
+}
+
+/// Extracts only modifier lines from a PoB `<Item>` text block, skipping header/metadata
+/// lines and stripping leading PoB `{crafted}` / `{fractured}` / `{rune}` / `{range:...}` tags.
+fn extract_pob_item_mod_lines(raw_text: &str) -> String {
+    let mut out = String::new();
+    let mut seen_header_end = false;
+    let mut non_header_seen = 0usize;
+
+    for raw in raw_text.lines() {
+        let mut line = raw.trim();
+        if line.is_empty() || line == "--------" {
+            if non_header_seen > 0 {
+                seen_header_end = true;
+            }
+            continue;
+        }
+        // Skip PoB item metadata & header key-value lines.
+        if line.starts_with("Rarity:")
+            || line.starts_with("Unique ID:")
+            || line.starts_with("Item Level:")
+            || line.starts_with("Quality:")
+            || line.starts_with("Sockets:")
+            || line.starts_with("LevelReq:")
+            || line.starts_with("Implicits:")
+            || line.starts_with("Variant:")
+            || line.starts_with("Selected Variant:")
+            || line.starts_with("Has Alt Variant:")
+            || line.starts_with("League:")
+            || line.starts_with("Radius:")
+            || line.starts_with("Limited to:")
+            || line.starts_with("Armour:")
+            || line.starts_with("Evasion Rating:")
+            || line.starts_with("Energy Shield:")
+            || line.starts_with("Ward:")
+            || line.starts_with("Block Chance:")
+            || line.starts_with("Physical Damage:")
+            || line.starts_with("Elemental Damage:")
+            || line.starts_with("Chaos Damage:")
+            || line.starts_with("Critical Strike Chance:")
+            || line.starts_with("Attacks per Second:")
+            || line.starts_with("Weapon Range:")
+            || line.starts_with("Crafted:")
+            || line.starts_with("Prefix:")
+            || line.starts_with("Suffix:")
+            || line.starts_with("Rune:")
+            || matches!(
+                line,
+                "Corrupted" | "Mirrored" | "Unidentified" | "Sanctified" | "Foil"
+            )
+        {
+            if line.starts_with("Implicits:") {
+                seen_header_end = true;
+            }
+            continue;
+        }
+
+        // Skip item name and base type lines at the top of the PoB block.
+        if !seen_header_end {
+            non_header_seen += 1;
+            if non_header_seen <= 2 {
+                continue;
+            }
+        }
+
+        // Strip leading PoB tag prefixes such as `{crafted}`, `{fractured}`, `{rune}`, `{range:0.5}`.
+        while line.starts_with('{') {
+            if let Some(close) = line.find('}') {
+                line = line[close + 1..].trim_start();
+            } else {
+                break;
+            }
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 fn extract_item_base_name(raw_text: &str) -> Option<&str> {

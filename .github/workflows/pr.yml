@@ -1,0 +1,54 @@
+name: PR Checks (PoBR v2)
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [refactor/pobr-next]
+
+jobs:
+  hygiene-and-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Hygiene scan (no local paths, secrets, or scratch artifacts)
+        run: python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: WASM target check
+        run: cargo check -p pobr-wasm --target wasm32-unknown-unknown
+      - name: Core & planner tests (self-contained)
+        run: |
+          cargo test -p pobr-core --test e3_stress_mechanics --test m5_real_import
+          cargo test -p pobr-planner --test e4_planner_and_batch_perf --test m3_planner_domains
+
+  sdk-worker-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: SDK & Worker unit tests
+        run: bun test packages/sdk/src/index.test.ts apps/worker/src/index.test.ts
+      - name: Web typecheck, build, and tests
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm run build
+          bun test
