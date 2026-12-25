@@ -122,6 +122,8 @@ pub struct BuildWriteReceipt {
     pub import_warnings: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calc: Option<QuickCalcSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audit: Option<pobr_build::audit::AuditReport>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -581,6 +583,7 @@ pub fn build_new(
         None,
         Vec::new(),
         None,
+        None,
         format,
         is_tty,
     )
@@ -595,9 +598,102 @@ pub struct BuildImportOpts {
     pub out: Option<PathBuf>,
     pub pin: bool,
     pub calc: bool,
+    pub intake: bool,
+    pub offline: bool,
     pub dry_run: bool,
     pub resolve_opts: ResolveOptions,
     pub lang: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalPobBuildEntry {
+    pub name: String,
+    pub path: String,
+    pub bytes: u64,
+    pub modified_unix: u64,
+}
+
+/// Auto-discovers local PoB2 XML/JSON build files in `--builds-dir` or standard
+/// desktop PoB2 `Builds/` folders (100% offline).
+pub fn build_import_list_local(
+    builds_dir: Option<&Path>,
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    let mut dirs = Vec::new();
+    if let Some(d) = builds_dir {
+        dirs.push(d.to_path_buf());
+    } else if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        dirs.push(home.join("Documents/Path of Building (PoE2)/Builds"));
+        dirs.push(home.join(".local/share/Path of Building (PoE2)/Builds"));
+        dirs.push(home.join("Path of Building (PoE2)/Builds"));
+    }
+
+    let mut entries = Vec::new();
+    let mut stack: Vec<PathBuf> = dirs.into_iter().filter(|d| d.is_dir()).collect();
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in rd.flatten() {
+            let p = item.path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase());
+            if !matches!(ext.as_deref(), Some("xml" | "json" | "build")) {
+                continue;
+            }
+            let meta = item.metadata().ok();
+            let bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let modified_unix = meta
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let name = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            entries.push(LocalPobBuildEntry {
+                name,
+                path: p.display().to_string(),
+                bytes,
+                modified_unix,
+            });
+        }
+    }
+    entries.sort_by(|a, b| {
+        b.modified_unix
+            .cmp(&a.modified_unix)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+
+    if format.is_json() {
+        return format.format_json(&entries);
+    }
+    if format.is_csv() {
+        let mut csv = CsvBuilder::new(&["name", "path", "bytes", "modified_unix"]);
+        for e in &entries {
+            csv.row([
+                e.name.as_str(),
+                e.path.as_str(),
+                &e.bytes.to_string(),
+                &e.modified_unix.to_string(),
+            ]);
+        }
+        return Ok(csv.finish());
+    }
+    let mut out = String::new();
+    let _ = writeln!(out, "local builds discovered: {}", entries.len());
+    for e in &entries {
+        let _ = writeln!(out, "  {} ({} B) -> {}", e.name, e.bytes, e.path);
+    }
+    Ok(out)
 }
 
 pub fn build_import(
@@ -610,12 +706,22 @@ pub fn build_import(
             "`--use` requires `-o/--out <PATH>` so the imported build can be pinned to a file",
         ));
     }
-    if opts.calc && opts.out.is_none() {
+    if (opts.calc || opts.intake) && opts.out.is_none() {
         return Err(CliFailure::bad_request(
-            "`--calc` requires `-o/--out <PATH>` (without `-o`, stdout emits the raw `.pobr.json` document)",
+            "`--calc` / `--intake` requires `-o/--out <PATH>` (without `-o`, stdout emits the raw `.pobr.json` document)",
         ));
     }
-    let (raw, _) = read_source_input(&opts.source)?;
+    let raw = if opts.source.trim().starts_with("https://")
+        || opts.source.trim().starts_with("http://")
+    {
+        crate::live_net::fetch_public_share_url(
+            opts.source.trim(),
+            opts.offline,
+            &crate::live_net::LiveEndpoints::default(),
+        )?
+    } else {
+        read_source_input(&opts.source)?.0
+    };
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(CliFailure::decode_error("build input is empty"));
@@ -687,15 +793,38 @@ pub fn build_import(
         (session, "code", warnings)
     };
 
-    let calc_summary = if opts.calc {
+    let (calc_summary, audit_report) = if opts.calc || opts.intake {
         let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
-        Some(compute_quick_calc_summary(
-            &session,
-            &CalcOverrides::default(),
-            &rt,
-        )?)
+        let calc = if opts.calc {
+            Some(compute_quick_calc_summary(
+                &session,
+                &CalcOverrides::default(),
+                &rt,
+            )?)
+        } else {
+            None
+        };
+        let audit = if opts.intake {
+            Some(crate::audit_cmd::run_audit_for_session(
+                &session,
+                &rt,
+                &crate::audit_cmd::AuditCmdOpts {
+                    build_source: String::new(),
+                    overcap: 15.0,
+                    chaos_floor: 0.0,
+                    hc: false,
+                    all_unmodelled: false,
+                    overrides: CalcOverrides::default(),
+                    resolve_opts: opts.resolve_opts.clone(),
+                    lang: opts.lang.clone(),
+                },
+            )?)
+        } else {
+            None
+        };
+        (calc, audit)
     } else {
-        None
+        (None, None)
     };
 
     emit_or_write_session(
@@ -706,6 +835,7 @@ pub fn build_import(
         Some(source_format.to_string()),
         import_warnings,
         calc_summary,
+        audit_report,
         format,
         is_tty,
     )
@@ -720,6 +850,7 @@ fn emit_or_write_session(
     source_format: Option<String>,
     import_warnings: Vec<Value>,
     calc: Option<QuickCalcSummary>,
+    audit: Option<pobr_build::audit::AuditReport>,
     format: OutputFormat,
     is_tty: bool,
 ) -> Result<String, CliFailure> {
@@ -746,6 +877,7 @@ fn emit_or_write_session(
             summary,
             import_warnings,
             calc,
+            audit,
         };
         return format_write_receipt(&receipt, format);
     }
@@ -796,7 +928,17 @@ fn format_write_receipt(
     match format {
         OutputFormat::JsonPretty | OutputFormat::JsonCompact => format.format_json(receipt),
         OutputFormat::Csv => Ok(render_kv_csv(write_receipt_kv(receipt))),
-        OutputFormat::Auto | OutputFormat::Text => Ok(render_kv_text(write_receipt_kv(receipt))),
+        OutputFormat::Auto | OutputFormat::Text => {
+            let mut out = render_kv_text(write_receipt_kv(receipt));
+            if let Some(audit) = &receipt.audit {
+                out.push_str("\n--- intake audit ---\n");
+                out.push_str(&crate::audit_cmd::format_audit_report(
+                    audit,
+                    OutputFormat::Text,
+                )?);
+            }
+            Ok(out)
+        }
     }
 }
 

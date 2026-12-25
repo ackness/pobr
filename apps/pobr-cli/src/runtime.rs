@@ -212,10 +212,36 @@ impl RuntimeData {
     }
 }
 
-/// Reads raw text from `"-"` (stdin), an existing file path, or inline content.
+/// Maximum size (bytes) allowed for `--inline` item/mod arguments.
+pub const MAX_INLINE_ARG_BYTES: usize = 4096;
+
+/// Maximum size (bytes) allowed for a bare inline build source argument (allows
+/// real PoB2 share codes up to 64 KiB while refusing oversized raw JSON/XML dumps).
+pub const MAX_INLINE_SOURCE_BYTES: usize = 64 * 1024;
+
+/// Reads raw text from `"-"` (stdin), `"@<path>"`, an existing file path, or a
+/// bounded inline argument (`<= MAX_INLINE_ARG_BYTES`).
 pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliFailure> {
     if source == "-" {
         return Ok((read_stdin()?, None));
+    }
+    if let Some(at_path) = source.strip_prefix('@') {
+        let trimmed = at_path.trim();
+        if trimmed.is_empty() {
+            return Err(CliFailure::bad_request(
+                "missing file path after `@` (expected `@<path>`)",
+            ));
+        }
+        let path = Path::new(trimmed);
+        if path.is_dir() {
+            return Err(CliFailure::bad_request(format!(
+                "{} is a directory, expected a file",
+                path.display()
+            )));
+        }
+        let content = fs::read_to_string(path)
+            .map_err(|e| CliFailure::bad_request(format!("read {}: {e}", path.display())))?;
+        return Ok((content, Some(path.to_path_buf())));
     }
     let path = Path::new(source);
     if path.is_file() {
@@ -229,6 +255,16 @@ pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliF
             path.display()
         )));
     }
+    if source.len() > MAX_INLINE_SOURCE_BYTES {
+        return Err(CliFailure::input_too_large(
+            format!(
+                "inline input is {} bytes (limit: {} bytes); refusing to echo raw payload",
+                source.len(),
+                MAX_INLINE_SOURCE_BYTES
+            ),
+            "Save the code/XML/item text to a local file and pass `<path>` or `@<path>`, or pipe via `-` (stdin).",
+        ));
+    }
     let trimmed = source.trim();
     let looks_like_path = !trimmed.starts_with('{')
         && !trimmed.starts_with('[')
@@ -236,7 +272,8 @@ pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliF
             || trimmed.contains('\\')
             || trimmed.ends_with(".json")
             || trimmed.ends_with(".build")
-            || trimmed.ends_with(".txt"));
+            || trimmed.ends_with(".txt")
+            || trimmed.ends_with(".xml"));
     if looks_like_path {
         return Err(CliFailure::bad_request(format!(
             "file not found: {}",
@@ -246,19 +283,31 @@ pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliF
     Ok((source.to_string(), None))
 }
 
-/// Reads item/JSON text from `--inline`, a positional `<file_or_dash>`, or piped stdin.
+/// Reads item/JSON text from `--inline`, a positional `<file_or_dash>` (including `@<path>`),
+/// or piped stdin.
 pub fn read_text_or_file(
     file_or_dash: Option<&str>,
     inline_text: Option<&str>,
 ) -> Result<String, CliFailure> {
     if let Some(text) = inline_text {
+        if text.len() > MAX_INLINE_ARG_BYTES {
+            return Err(CliFailure::input_too_large(
+                format!(
+                    "`--inline` payload is {} bytes (limit: {} bytes)",
+                    text.len(),
+                    MAX_INLINE_ARG_BYTES
+                ),
+                "Pass a file path, `@<path>`, or `-` (stdin) instead of `--inline`.",
+            ));
+        }
         return Ok(text.to_string());
     }
     if let Some(src) = file_or_dash {
         if src == "-" {
             return read_stdin();
         }
-        let path = Path::new(src);
+        let effective = src.strip_prefix('@').unwrap_or(src);
+        let path = Path::new(effective);
         if path.is_file() {
             return fs::read_to_string(path)
                 .map_err(|e| CliFailure::bad_request(format!("read {}: {e}", path.display())));
@@ -278,7 +327,7 @@ pub fn read_text_or_file(
         return read_stdin();
     }
     Err(CliFailure::bad_request(
-        "missing input; pass a file path, `-` for stdin, or `--inline`",
+        "missing input; pass a file path, `@<path>`, `-` for stdin, or `--inline`",
     ))
 }
 
@@ -312,15 +361,35 @@ enum BuildDocKind {
 impl BuildDoc {
     /// Opens an editable `.pobr.json`, `pobr-build`, or `BuildWorkspace` JSON target.
     pub fn open_editable(target: &str) -> Result<Self, CliFailure> {
-        let (lock_key, lock) = if target != "-" && Path::new(target).is_file() {
-            match acquire_file_lock(Path::new(target)) {
+        let resolved_file = if target == "-" {
+            None
+        } else {
+            let raw_p = target.strip_prefix('@').map(str::trim).unwrap_or(target);
+            let p = Path::new(raw_p);
+            if p.is_file() {
+                Some(fs::canonicalize(p).map_err(|e| {
+                    CliFailure::bad_request(format!("resolve {}: {e}", p.display()))
+                })?)
+            } else {
+                None
+            }
+        };
+        let (lock_key, lock) = match resolved_file.as_deref() {
+            Some(path) => match acquire_file_lock(path) {
                 Some((key, file)) => (Some(key), Some(file)),
                 None => (None, None),
-            }
-        } else {
-            (None, None)
+            },
+            None => (None, None),
         };
-        let (raw, source_path) = read_source_input(target)?;
+        let (raw, source_path) = match resolved_file {
+            Some(path) => {
+                let content = fs::read_to_string(&path).map_err(|e| {
+                    CliFailure::bad_request(format!("read {}: {e}", path.display()))
+                })?;
+                (content, Some(path))
+            }
+            None => read_source_input(target)?,
+        };
         let val: Value = serde_json::from_str(&raw)
             .map_err(|e| CliFailure::decode_error(format!("invalid JSON build file: {e}")))?;
         let obj = val.as_object();
@@ -419,27 +488,75 @@ impl BuildDoc {
         }
     }
 
-    /// Saves atomically to `out.or(self.source_path)` unless `dry_run` is true.
-    /// Returns the written destination path (if a path target exists).
+    /// Saves atomically to `out.or(self.source_path)` unless `dry_run` is true,
+    /// recording an undo-history transition and clearing stale redo history
+    /// whenever an existing file on disk is updated.
     pub fn persist(
         &self,
         out: Option<&Path>,
         dry_run: bool,
     ) -> Result<(Option<PathBuf>, String), CliFailure> {
+        self.persist_with_op(out, dry_run, "edit")
+    }
+
+    /// Saves atomically to `out.or(self.source_path)` with an explicit history
+    /// operation label for the per-build undo stack.
+    pub fn persist_with_op(
+        &self,
+        out: Option<&Path>,
+        dry_run: bool,
+        op: &str,
+    ) -> Result<(Option<PathBuf>, String), CliFailure> {
         let serialized = self.serialize_pretty()?;
-        let dest = out
+        let mut dest = out
             .map(Path::to_path_buf)
             .or_else(|| self.source_path.clone());
-        if let Some(path) = &dest
+        if let Some(out_path) = out
+            && fs::symlink_metadata(out_path).is_ok_and(|m| m.file_type().is_symlink())
+            && out_path.is_file()
+        {
+            let resolved_out = fs::canonicalize(out_path).map_err(|e| {
+                CliFailure::internal(format!("resolve {}: {e}", out_path.display()))
+            })?;
+            if self.source_path.as_deref() == Some(resolved_out.as_path()) {
+                return Err(CliFailure::bad_request(format!(
+                    "refusing to write --out {}: symlink resolves to the input build {}",
+                    out_path.display(),
+                    resolved_out.display()
+                ))
+                .with_hint(
+                    "Pass a distinct output path to save a separate file, or omit --out to edit the build in place.",
+                ));
+            }
+        }
+        if let Some(path) = dest.clone()
             && !dry_run
         {
-            let _out_lock = if self.lock_key != Some(file_lock_key(path)) {
-                acquire_file_lock(path)
+            // Resolve symlinks on existing destinations once so locking, snapshot
+            // read, history lookup, and atomic replacement all refer to the same
+            // canonical file (preserving symlinks instead of replacing them).
+            let target = if path.is_file() {
+                fs::canonicalize(&path)
+                    .map_err(|e| CliFailure::internal(format!("resolve {}: {e}", path.display())))?
+            } else {
+                path
+            };
+            let _out_lock = if self.lock_key != Some(file_lock_key(&target)) {
+                acquire_file_lock(&target)
             } else {
                 None
             };
-            atomic_write(path, serialized.as_bytes())
-                .map_err(|e| CliFailure::internal(format!("write {}: {e}", path.display())))?;
+            if target.is_file() {
+                let prev = fs::read_to_string(&target).map_err(|e| {
+                    CliFailure::internal(format!("read {} before overwrite: {e}", target.display()))
+                })?;
+                crate::checkpoint_cmd::apply_tracked_file_update(&target, &prev, &serialized, op)?;
+            } else {
+                atomic_write(&target, serialized.as_bytes()).map_err(|e| {
+                    CliFailure::internal(format!("write {}: {e}", target.display()))
+                })?;
+            }
+            dest = Some(target);
         }
         Ok((dest, serialized))
     }
@@ -466,7 +583,7 @@ pub fn finish_mutation(
     format: OutputFormat,
     is_tty: bool,
 ) -> Result<String, CliFailure> {
-    let (dest, serialized) = doc.persist(out, dry_run)?;
+    let (dest, serialized) = doc.persist_with_op(out, dry_run, op)?;
     if let Some(path) = dest {
         let receipt = MutationReceipt {
             ok: true,

@@ -8,9 +8,14 @@
 
 ### Try with an AI agent
 
-`pobr` ships a built-in guide (`pobr --skill`) and CSV-first output so AI agents (Claude Code, Codex, Cursor, etc.) can install and drive it directly. Paste a prompt like this into your agent:
+`pobr` ships a built-in guide (`pobr --skill`), one-command multi-host skill deployment (`pobr setup`), and CSV-first output so AI agents (Claude Code, Codex, Cursor, Antigravity, OpenCode, DSH) can install and drive it directly.
 
-> Install `pobr` via `https://pobr.win/install.sh`, run `pobr --skill` and `pobr data verify`, then import my PoE2 build `<PoB2 code, .build file, or WeGame share code>` with `--use --calc` and suggest support gem and passive upgrades.
+> **Architectural policy — strictly CLI-only (never MCP):**
+> PoBR will **never** provide an MCP server or background daemon. All AI-agent integrations execute the standalone `pobr` CLI directly. See [AI Agent Setup Guide](agent-setup.md) ([简体中文](agent-setup.zh-CN.md)) and [AI Playbooks (ZH)](agent-playbooks.zh-CN.md).
+
+Paste a prompt like this into your agent:
+
+> Install `pobr` via `https://pobr.win/install.sh`, run `pobr setup --workspace .` and `pobr doctor`, then import my PoE2 build `<PoB2 code, .build file, pobb.in, or WeGame share link>` with `--use --intake` and run `pobr audit`.
 
 ### Install manually
 
@@ -129,7 +134,8 @@ pobr --skill debug      # Public WeGame PoE2 ladder inspection & --offline mode
 - **CSV-first by default (`--format auto`)**: tabular, search, catalog, ranking, diff, and list commands output clean RFC-4180 CSV so humans and scripts can scan results immediately without giant nested JSON blobs.
 - **Full structured JSON on demand**: pass `--json` (pretty) or `--compact` (single-line) to any command for full engine payloads; pass `--text` for aligned human summaries or `--csv` to force CSV.
 - **Atomic `.pobr.json` persistence + pinned default**: builds live in Web-compatible `.pobr.json` (`SavedSession` v1), `pobr-build` export, or `BuildWorkspace` files. Pin a default build once with `pobr build use <path>` (or `--use` on import/new/WeGame fetch), inspect it with `pobr build status [--calc]`, and override one-shot with a positional path, `-b <path>`, or `POBR_BUILD` without altering the pinned default. Every mutating command supports `--dry-run` and `-o <path>` and writes atomically while preserving the wrapper shape.
-- **100% offline core + explicit debug network**: every calculation, editing, optimization, and `pobr trade` command runs strictly offline. Only `pobr debug wegame` makes HTTPS calls (strictly PII-stripped, zero cookies/redirects, immediate stop on HTTP 403/429). Global `--offline` hard-blocks all network calls with exit code `5`.
+- **Token hygiene & output budgets**: pass `--fields path1,path2` for case-insensitive dot-path JSON projection (always preserves top-level `coverage_gate`), `--max-output-bytes <N>` to enforce a hard stdout cap with narrowing hints, and `@<file>` or `-` for large item/code payloads (`--inline` > 4 KB and bare build args > 64 KB are rejected).
+- **100% offline core + zero-cookie public live endpoints**: every calculation, audit, CoW `what-if`/`verify`/`ablate`, `solve`, `tree`, `lookup`, `ground`, `craft`, `regex`, `optimize`, and `trade weights|score|url` command runs strictly offline. Public live commands (`econ`, `trade live-search|live-upgrades|price-check`, `ninja`, `debug wegame`, and public share URL imports) are strictly **zero-cookie** (`--cookie`/`--poesessid` flags are rejected, HTTPS-only, no redirects, immediate stop on HTTP 403/429 without retry). Global `--offline` hard-blocks every network call with exit code `5`.
 
 ## Command reference
 
@@ -194,21 +200,80 @@ pobr optimize priority -b hero.pobr.json --objective balanced --limit 10
 pobr optimize variants -b hero.pobr.json --mod "+100 to maximum Life" --mod "20% increased Attack Speed"
 ```
 
-### Offline trade planners (`pobr trade`)
-
-All `pobr trade` commands are 100% pure offline (zero network requests; live market search stays deferred):
+### Audit, CoW what-if, ablation, solvers, and checkpoints
 
 ```sh
-# Compute marginal affix trade weights for a slot (CSV; save `--json` to reuse)
+# Single-shot intake audit (Pinnacle dewatering + LineUsage coverage gate + HC Max Hits)
+pobr build import share_code.txt -o hero.pobr.json --use --intake
+pobr audit --hc --overcap 20 --chaos-floor 60
+
+# Zero-residue CoW what-if, hypothesis verification, and marginal ablation (+ synergy pairs)
+pobr what-if --equip "Ring 1=@ring.txt"
+pobr what-if --borrow-from ladder.pobr.json --borrow-slot "Weapon 1"
+pobr verify --equip "Ring 1=@ring.txt" --expect up --metric dps --fail-on-mismatch
+pobr ablate --kind all --metric dps --top 15 --pairs 4
+
+# Named checkpoints & 30-step undo/redo (stored outside .pobr.json)
+pobr build checkpoint save baseline
+pobr build checkpoint diff baseline
+pobr build undo
+pobr build redo
+
+# Deterministic offline solvers & passive tree planning
+pobr solve fix-gaps --overcap 15 --chaos-floor 0 --max-points 3
+pobr solve spirit --objective balanced --extra-spirit 30
+pobr solve runes --slot "Weapon 1" --objective dps --limit 15
+pobr solve instill --objective balanced --limit 15
+pobr tree plan --metric balanced --points 5
+pobr tree prune --metric balanced --max-cluster 12
+pobr tree steiner --targets 1001,2002,3003
+pobr tree radius-jewels --radius large --stat life
+```
+
+### Cross-catalog encyclopedia, mechanics grounding, crafting odds & PoE2 regex
+
+```sh
+# Cross-catalog EN/ZH search, 1–40 skill progression + forward/reverse support compatibility
+pobr lookup mechanism spirit --scope all --limit 25
+pobr lookup skill-detail "Ice Shot" --levels 1,10,20,30,40 --supported-by
+pobr lookup rank-skills --level 20 --sort multiplier --tag Attack
+
+# Verified PoE2 1.0 mechanics grounding cards (live constant probe against BuildData)
+pobr ground -q conversion -q armour -q penetration
+pobr ground --verify --strict
+
+# Pure-Rust crafting pool odds & ilvl sweetspot + verified <=50-char PoE2 regex
+pobr craft inspect item.txt
+pobr craft odds --base "Expert Dualstring Bow" --ilvl 82 --want "Physical Damage" --kind prefix --lever perfect
+pobr craft sweetspot --base "Expert Dualstring Bow" --want "Physical Damage" --min-ilvl 50 --max-ilvl 84
+pobr regex waystone --from-build
+```
+
+### Offline & zero-cookie live trade, economy, and `poe.ninja`
+
+Offline trade commands (`weights`, `score`, `url`) make zero network calls (`url` defaults to `--status securable` instant buyout and supports `intl`, `tw`, `cn`). Live trade, economy, and `poe.ninja` commands are strictly **zero-cookie** and hard-blocked under `--offline` (exit code `5`):
+
+```sh
+# Offline marginal weights, scoring, and PoE2 trade URLs (intl / tw / cn, securable instant buyout)
 pobr trade weights -b hero.pobr.json --slot ring1 --objective dps --limit 20
-
-# Score pasted/piped candidate items offline (with live DPS/EHP delta when `-b` + `--slot` set)
 pobr trade score -b hero.pobr.json --slot ring1 candidates.txt
-pobr trade score --weights ring1-weights.json candidates.txt
+pobr trade url -b hero.pobr.json --slot ring1 --realm intl --status securable
+pobr trade url --gem "Ice Shot" --level 20 --quality 20 --realm tw
 
-# Generate official PoE2 trade search URLs (intl: pathofexile.com, cn: poe.game.qq.com)
-pobr trade url -b hero.pobr.json --slot ring1 --realm intl
-pobr trade url --gem "Ice Shot" --level 20 --quality 20 --realm cn
+# Zero-cookie live international Trade2 (securable) evaluated directly in PoBR's Rust engine
+pobr trade live-upgrades --slot ring1 --league Standard --max-price 50 --currency exalted --top 5
+pobr trade price-check item.txt --league Standard --top 10
+
+# Zero-cookie live poe2scout exchange rates & poe.ninja PoE2 ladder snapshots
+pobr econ rates --league Standard --limit 25
+pobr econ price "Divine Orb" --league Standard
+pobr ninja snapshots
+pobr ninja search --league Standard --class Deadeye --skill "Ice Shot"
+
+# Multi-host AI skill deployment, environment health check, and deterministic intent router
+pobr setup --workspace . --dry-run
+pobr doctor
+pobr plan "audit my build and fix resistances"
 ```
 
 ### Public WeGame ladder debugging (`pobr debug wegame`)

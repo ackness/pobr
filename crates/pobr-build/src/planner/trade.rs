@@ -256,6 +256,7 @@ pub struct TradeCatalog {
 pub enum TradeRealm {
     #[default]
     Intl,
+    Tw,
     Cn,
 }
 
@@ -263,6 +264,7 @@ impl TradeRealm {
     pub fn host(self) -> &'static str {
         match self {
             Self::Intl => "https://www.pathofexile.com",
+            Self::Tw => "https://pathofexile.tw",
             Self::Cn => "https://poe.game.qq.com",
         }
     }
@@ -270,6 +272,7 @@ impl TradeRealm {
     pub fn default_league(self) -> &'static str {
         match self {
             Self::Intl => "Forbidden Rites",
+            Self::Tw => "Standard",
             Self::Cn => "周年庆巅峰挑战",
         }
     }
@@ -306,6 +309,10 @@ pub struct TradeQueryOptions {
         alias = "requiredStats"
     )]
     pub required_stats: Vec<String>,
+    /// Listing availability filter (`securable` for instant buyout, `online`, `any`).
+    /// When absent, defaults to `online` for Intl/Tw and `any` for Cn for legacy parity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -552,10 +559,15 @@ pub fn build_trade_query(
     } else {
         json!({ "price": "asc" })
     };
-    let status_option = match options.realm {
-        TradeRealm::Cn => "any",
-        TradeRealm::Intl => "online",
-    };
+    let status_option = options
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(match options.realm {
+            TradeRealm::Cn => "any",
+            TradeRealm::Intl | TradeRealm::Tw => "online",
+        });
 
     Ok(json!({
         "query": {

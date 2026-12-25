@@ -19,6 +19,36 @@ pub struct SkillTopic {
 /// Ordered topic registry. Keep in sync with `overview.md` drill-down pointers.
 pub const TOPICS: &[SkillTopic] = &[
     SkillTopic {
+        name: "audit",
+        summary: "Pinnacle dewatering, LineUsage coverage gate, 3-layer defense, and HC audit",
+        content: include_str!("audit.md"),
+    },
+    SkillTopic {
+        name: "whatif",
+        summary: "Zero-residue CoW what-if, hypothesis verify, ablation + pairs, checkpoints, undo/redo",
+        content: include_str!("whatif.md"),
+    },
+    SkillTopic {
+        name: "solve",
+        summary: "Zero-buy fix-gaps, Spirit budgets, legal rune & instill solvers, tree plan/prune/steiner/radius",
+        content: include_str!("solve.md"),
+    },
+    SkillTopic {
+        name: "lookup",
+        summary: "Bilingual cross-catalog mechanism search, 1-40 skill tables, rank-skills, and pobr ground",
+        content: include_str!("lookup.md"),
+    },
+    SkillTopic {
+        name: "craft",
+        summary: "Pure-Rust craft inspect/odds/sweetspot and verified <=50-char PoE2 regex compiler",
+        content: include_str!("craft.md"),
+    },
+    SkillTopic {
+        name: "live",
+        summary: "Zero-cookie live trade2/econ/ninja, public share URLs, setup, doctor, and plan router",
+        content: include_str!("live.md"),
+    },
+    SkillTopic {
         name: "data",
         summary: "Standalone data discovery priority, --data-pack, and pobr data commands",
         content: include_str!("data.md"),

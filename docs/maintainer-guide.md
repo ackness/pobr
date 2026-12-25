@@ -149,6 +149,13 @@ in [development-workflow.md](development-workflow.md). PoB2 oracle:
   `pobr-parity mod-audit --check`, and `cargo test -p pobr-parity --test real_data`.
 - Keep concurrent agents on disjoint files; duplicate display IDs or rules are
   semantic conflicts resolved by the later writer.
+- **CLI-only AI interface (never MCP) & zero-cookie network boundary**: PoBR
+  will **never** implement or ship an MCP server or daemon; all AI-agent
+  workflows execute the standalone `pobr` CLI directly (`pobr --skill`,
+  `pobr setup`). Public live commands (`econ`, `trade live-*`, `ninja`,
+  `debug wegame`, public share URLs) must remain strictly zero-cookie,
+  HTTPS-only in production, stop immediately on HTTP 403/429 without retry,
+  and exit with code `5` under global `--offline`.
 - Use concise English commit subjects (`fix: preserve skill selection`,
   `docs(pipeline): ...`), one logical change per commit. Merge PRs with merge
   commits. PR descriptions explain problem, change, actual validation, and

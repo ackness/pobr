@@ -454,6 +454,8 @@ pub struct TradeUrlOpts {
     pub max_level: Option<u32>,
     pub max_price: Option<f64>,
     pub currency: Option<String>,
+    /// Listing availability (`securable` default for instant buyout, `online`, or `any`).
+    pub status: Option<String>,
     pub include_unique: bool,
     pub objective: Option<String>,
     pub overrides: CalcOverrides,
@@ -464,15 +466,27 @@ pub struct TradeUrlOpts {
 fn parse_realm(raw: &str) -> Result<TradeRealm, CliFailure> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "intl" | "international" | "global" | "ggg" => Ok(TradeRealm::Intl),
+        "tw" | "taiwan" | "garena" => Ok(TradeRealm::Tw),
         "cn" | "china" | "tencent" | "qq" => Ok(TradeRealm::Cn),
         other => Err(CliFailure::bad_request(format!(
-            "unknown --realm {other:?}; expected `intl` or `cn`"
+            "unknown --realm {other:?}; expected `intl`, `tw`, or `cn`"
+        ))),
+    }
+}
+
+fn resolve_trade_status(raw: Option<&str>) -> Result<String, CliFailure> {
+    let s = raw.unwrap_or("securable").trim().to_ascii_lowercase();
+    match s.as_str() {
+        "securable" | "online" | "any" => Ok(s),
+        other => Err(CliFailure::bad_request(format!(
+            "unknown --status {other:?}; expected `securable`, `online`, or `any`"
         ))),
     }
 }
 
 pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, CliFailure> {
     let realm = parse_realm(&opts.realm)?;
+    let status = resolve_trade_status(opts.status.as_deref())?;
     let league = opts
         .league
         .clone()
@@ -526,6 +540,7 @@ pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, Cl
                     max_level: opts.max_level,
                     include_unique: opts.include_unique,
                     required_stats: Vec::new(),
+                    status: Some(status.clone()),
                 },
             },
         )?;
@@ -654,6 +669,7 @@ pub fn trade_url(opts: &TradeUrlOpts, format: OutputFormat) -> Result<String, Cl
                 max_level: opts.max_level.or(inferred_max_level),
                 include_unique: opts.include_unique,
                 required_stats: Vec::new(),
+                status: Some(status),
             },
         },
     )?;

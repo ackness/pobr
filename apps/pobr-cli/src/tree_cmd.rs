@@ -1363,3 +1363,361 @@ pub fn tree_power(opts: &TreePowerOpts, format: OutputFormat) -> Result<String, 
         OutputFormat::JsonPretty | OutputFormat::JsonCompact => unreachable!(),
     }
 }
+
+// ---------------------------------------------------------------------------
+// 10. `pobr tree prune`, `steiner`, `radius-jewels`, `plan`
+// ---------------------------------------------------------------------------
+
+pub struct TreePruneCmdOpts {
+    pub build_source: String,
+    pub metric: String,
+    pub max_cluster: usize,
+    pub protect: Vec<u32>,
+    pub overcap: f64,
+    pub limit: usize,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn tree_prune_cmd(opts: &TreePruneCmdOpts, format: OutputFormat) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let req = crate::planner_fmt::session_to_typed_calc_request(
+        &session,
+        &CalcOverrides::default(),
+        &rt,
+    )?;
+    let objective = pobr_build::planner::solvers::SolverObjective::parse(&opts.metric)?;
+    let report = pobr_build::planner::solvers::tree_prune(
+        &req,
+        &rt.data,
+        &pobr_build::planner::solvers::TreePruneOptions {
+            objective,
+            max_cluster: opts.max_cluster,
+            protect: opts.protect.iter().copied().collect(),
+            limit: opts.limit,
+            overcap: opts.overcap,
+        },
+        |s| rt.localize_input(s),
+    )?;
+    if format.is_json() {
+        return format.format_json(&report);
+    }
+    if format.is_csv() {
+        let mut csv = CsvBuilder::new(&[
+            "rank",
+            "root_node",
+            "root_name",
+            "points_freed",
+            "safe",
+            "loss_per_point",
+            "dps_delta_pct",
+            "ehp_delta_pct",
+            "protection_reasons",
+        ]);
+        for c in &report.candidates {
+            csv.row([
+                &c.rank.to_string(),
+                &c.root_node.to_string(),
+                c.root_name.as_str(),
+                &c.points_freed.to_string(),
+                &c.safe.to_string(),
+                &fmt_num(c.loss_per_point),
+                &fmt_num(c.dps_delta_pct),
+                &fmt_num(c.ehp_delta_pct),
+                &c.protection_reasons.join("|"),
+            ]);
+        }
+        return Ok(csv.finish());
+    }
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "tree prune (metric={}, max_cluster={}, evaluated={}):",
+        report.objective, report.max_cluster, report.branches_evaluated
+    );
+    for c in &report.candidates {
+        let tag = if c.safe {
+            "[safe]".to_string()
+        } else {
+            format!("[protected: {}]", c.protection_reasons.join(","))
+        };
+        let _ = writeln!(
+            s,
+            "  #{:<2} {} (#{}) frees={} loss/pt={} dps={} ehp={} {}",
+            c.rank,
+            c.root_name,
+            c.root_node,
+            c.points_freed,
+            fmt_num(c.loss_per_point),
+            fmt_pct(c.dps_delta_pct),
+            fmt_pct(c.ehp_delta_pct),
+            tag
+        );
+    }
+    Ok(s)
+}
+
+pub struct TreeSteinerCmdOpts {
+    pub build_source: String,
+    pub targets: Vec<u32>,
+    pub from: Option<Vec<u32>>,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn tree_steiner_cmd(
+    opts: &TreeSteinerCmdOpts,
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let seeds: BTreeSet<u32> = if let Some(explicit) = &opts.from {
+        explicit.iter().copied().collect()
+    } else if !session.state.allocated_nodes.is_empty() {
+        session.state.allocated_nodes.iter().copied().collect()
+    } else {
+        let (root, _) = tree_root_and_grants(&session, &rt)?;
+        root.into_iter().collect()
+    };
+    let report = pobr_build::planner::solvers::tree_steiner(&rt.data, &seeds, &opts.targets)?;
+    if format.is_json() {
+        return format.format_json(&report);
+    }
+    if format.is_csv() {
+        let mut csv =
+            CsvBuilder::new(&["target", "target_name", "incremental_cost", "added_nodes"]);
+        for st in &report.steps {
+            let nodes_str: Vec<String> = st.added_nodes.iter().map(ToString::to_string).collect();
+            csv.row([
+                &st.target.to_string(),
+                st.target_name.as_str(),
+                &st.incremental_cost.to_string(),
+                &nodes_str.join(" "),
+            ]);
+        }
+        return Ok(csv.finish());
+    }
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "tree steiner (seeds={}, targets={}, total_added_points={}):",
+        report.seed_count,
+        report.targets.len(),
+        report.total_added_points
+    );
+    for st in &report.steps {
+        let _ = writeln!(
+            s,
+            "  -> {} (#{}) +{} pts: {:?}",
+            st.target_name, st.target, st.incremental_cost, st.added_nodes
+        );
+    }
+    if !report.unreachable_targets.is_empty() {
+        let _ = writeln!(s, "  unreachable: {:?}", report.unreachable_targets);
+    }
+    Ok(s)
+}
+
+pub struct TreeRadiusJewelsCmdOpts {
+    pub build_source: String,
+    pub radius: String,
+    pub stat_filter: Option<String>,
+    pub limit: usize,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn tree_radius_jewels_cmd(
+    opts: &TreeRadiusJewelsCmdOpts,
+    format: OutputFormat,
+) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let req = crate::planner_fmt::session_to_typed_calc_request(
+        &session,
+        &CalcOverrides::default(),
+        &rt,
+    )?;
+    let report = pobr_build::planner::solvers::tree_radius_jewels(
+        &req,
+        &rt.data,
+        &pobr_build::planner::solvers::RadiusJewelsOptions {
+            radius: opts.radius.clone(),
+            stat_filter: opts.stat_filter.clone(),
+            limit: opts.limit,
+        },
+    )?;
+    if format.is_json() {
+        return format.format_json(&report);
+    }
+    if format.is_csv() {
+        let mut csv = CsvBuilder::new(&[
+            "rank",
+            "socket_node",
+            "roi_tier",
+            "travel_points",
+            "notables_in_radius",
+            "allocated_notables",
+            "matching_notables",
+            "notable_names",
+        ]);
+        for row in &report.sockets {
+            csv.row([
+                &row.rank.to_string(),
+                &row.socket_node.to_string(),
+                row.roi_tier,
+                &row.travel_points
+                    .map(|p| p.to_string())
+                    .unwrap_or_else(|| "unreachable".to_string()),
+                &row.notables_in_radius.to_string(),
+                &row.allocated_notables.to_string(),
+                &row.matching_notables.to_string(),
+                &row.notable_names.join(" | "),
+            ]);
+        }
+        return Ok(csv.finish());
+    }
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "tree radius-jewels (radius={}, range={}..{} units, scanned={}):",
+        report.radius_label,
+        fmt_num(report.inner_units),
+        fmt_num(report.outer_units),
+        report.sockets_scanned
+    );
+    for row in &report.sockets {
+        let _ = writeln!(
+            s,
+            "  #{:<2} socket #{} [{}] travel={} notables={}/{} alloc={} | {}",
+            row.rank,
+            row.socket_node,
+            row.roi_tier,
+            row.travel_points
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "?".to_string()),
+            row.matching_notables,
+            row.notables_in_radius,
+            row.allocated_notables,
+            row.notable_names.join(", ")
+        );
+    }
+    Ok(s)
+}
+
+pub struct TreePlanCmdOpts {
+    pub build_source: String,
+    pub metric: String,
+    pub points: usize,
+    pub limit: usize,
+    pub resolve_opts: ResolveOptions,
+    pub lang: Option<String>,
+}
+
+pub fn tree_plan_cmd(opts: &TreePlanCmdOpts, format: OutputFormat) -> Result<String, CliFailure> {
+    let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
+    let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
+    let req = crate::planner_fmt::session_to_typed_calc_request(
+        &session,
+        &CalcOverrides::default(),
+        &rt,
+    )?;
+    let objective = pobr_build::planner::solvers::SolverObjective::parse(&opts.metric)?;
+    let report = pobr_build::planner::solvers::tree_plan(
+        &req,
+        &rt.data,
+        objective,
+        opts.points,
+        opts.limit,
+        |s| rt.localize_input(s),
+    )?;
+    if format.is_json() {
+        return format.format_json(&report);
+    }
+    if format.is_csv() {
+        let mut csv = CsvBuilder::new(&[
+            "section",
+            "rank",
+            "node_id",
+            "name",
+            "points",
+            "dps_delta_pct",
+            "ehp_delta_pct",
+            "detail",
+        ]);
+        for c in &report.safe_prune_candidates {
+            csv.row([
+                "prune",
+                &c.rank.to_string(),
+                &c.root_node.to_string(),
+                c.root_name.as_str(),
+                &format!("-{}", c.points_freed),
+                &fmt_num(c.dps_delta_pct),
+                &fmt_num(c.ehp_delta_pct),
+                &format!("loss/pt={}", fmt_num(c.loss_per_point)),
+            ]);
+        }
+        for u in &report.upgrade_notables {
+            csv.row([
+                "upgrade",
+                &u.rank.to_string(),
+                &u.target_node.to_string(),
+                u.target_name.as_str(),
+                &format!("+{}", u.points_cost),
+                &fmt_num(u.dps_delta_pct),
+                &fmt_num(u.ehp_delta_pct),
+                u.tier,
+            ]);
+        }
+        return Ok(csv.finish());
+    }
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "tree plan (metric={}, budget={} pts):",
+        report.objective, report.point_budget
+    );
+    let _ = writeln!(s, "  safe prune candidates:");
+    for c in &report.safe_prune_candidates {
+        let _ = writeln!(
+            s,
+            "    - {} (#{}) frees={} loss/pt={} dps={} ehp={}",
+            c.root_name,
+            c.root_node,
+            c.points_freed,
+            fmt_num(c.loss_per_point),
+            fmt_pct(c.dps_delta_pct),
+            fmt_pct(c.ehp_delta_pct),
+        );
+    }
+    let _ = writeln!(s, "  top upgrade notables:");
+    for u in &report.upgrade_notables {
+        let _ = writeln!(
+            s,
+            "    + [{}] {} (#{}) +{} pts score/pt={} dps={} ehp={}",
+            u.tier,
+            u.target_name,
+            u.target_node,
+            u.points_cost,
+            fmt_num(u.score_per_point),
+            fmt_pct(u.dps_delta_pct),
+            fmt_pct(u.ehp_delta_pct),
+        );
+    }
+    let _ = writeln!(s, "  top large-radius jewel sockets:");
+    for j in &report.top_jewel_sockets {
+        let _ = writeln!(
+            s,
+            "    * socket #{} [{}] travel={} notables={} (alloc={})",
+            j.socket_node,
+            j.roi_tier,
+            j.travel_points
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "?".to_string()),
+            j.notables_in_radius,
+            j.allocated_notables
+        );
+    }
+    Ok(s)
+}

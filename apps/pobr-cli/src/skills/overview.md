@@ -1,131 +1,111 @@
 # pobr: Path of Building 2 CLI
 
-`pobr` calculates, inspects, edits, optimizes, and debugs Path of Exile 2 builds
-from the command line using PoBR's Rust engine and verified game data.
+`pobr` calculates, audits, simulates, edits, optimizes, and researches Path of
+Exile 2 builds from the command line using PoBR's native Rust engine and
+official game data. `pobr` is strictly CLI-only for all human and AI workflows.
 
 ## Mental model
 
-- **Stateful `.pobr.json` files (Web-compatible) + pinned default.** Store
-  builds in `.pobr.json` (`SavedSession` v1, lossless round-trip with
-  `pobr.win`), `pobr-build` exports, or `BuildWorkspace` files. Pin a default
-  with `pobr build use <path>` (or `--use` on `build import`/`build new`/`debug wegame build fetch`),
-  check it with `pobr build status [--calc]`, or override one-shot with a
-  positional path, `-b <path>`, or `POBR_BUILD` without changing the pin. Every
-  mutating command writes atomically (temp file + rename) and supports `-o <path>`
-  and `--dry-run`.
-- **CSV-first & concise output by default (`--format auto`).**
-  - Tabular, list, catalog, search, ranking, and debug-list commands default to
-    clean RFC-4180 CSV (`col1,col2,...`) for human and AI low-token scanning.
-  - Single-build and calc summaries default to concise `key: value` lines.
-  - Pass `--json` (or `--compact`) whenever full structured JSON is needed;
-    `--csv` forces CSV; `--text` forces plain text.
-- **100% offline core + explicit debug network.** All core commands run strictly
-  offline. Only `pobr debug wegame` makes HTTPS calls (strictly privacy-stripped,
-  zero cookies/redirects, immediate stop on HTTP 403/429). Global `--offline`
-  hard-blocks every network call with exit code `5`.
-- **Structured errors & deterministic exit codes.** All structured commands (and
-  any command with `--json`/`--compact`) emit `{"code":"...","message":"..."}`
-  to stderr. Exit codes: `0` ok, `1` internal, `2` bad_request/usage,
-  `3` decode_error, `4` data/tree error, `5` network/upstream/`--offline`.
-- **Stable IDs & diagnostics.** Engine logic uses canonical IDs (`TotalDPS`,
-  `Life`, `TotalEHP`, `weapon1`, `bodyarmour`, `IceShotPlayer`); `--lang <code>`
-  translates text boundaries only. Always inspect and surface
-  `unsupported_modifiers`, `item_errors`, `import_warnings`, and `provenance`.
+- **Stateful `.pobr.json` + pinned default + undo.** Store builds in
+  `.pobr.json` (`SavedSession` v1, lossless with `pobr.win`), `pobr-build`, or
+  `BuildWorkspace`. Pin a default with `pobr build use <path>` (or `--use`),
+  override one-shot with `-b <path>` or `POBR_BUILD`, and roll back any edit
+  with `pobr build undo` / `pobr build checkpoint`.
+- **CSV-first & token-hygienic output (`--format auto`).** Tabular/list/ranking
+  commands emit compact RFC-4180 CSV by default; single-build summaries emit
+  concise `key: value`. Use `--json`/`--compact`, `--fields a,b.c` (dot-path
+  projection, preserves `coverage_gate`), and `--max-output-bytes <N>` to bound
+  response size. Pass large payloads via `@<file>` or stdin `-`.
+- **100% offline core + zero-cookie public live endpoints.** Core calculation,
+  audit, CoW `what-if`/`verify`/`ablate`, `solve`, `tree`, `lookup`, `ground`,
+  `craft`, `regex`, and `trade weights/score/url` run 100% offline. Optional
+  public live queries (`econ`, `trade live-*`, `ninja`, `debug wegame`, public
+  share URLs) are strictly **zero-cookie** (never accept session cookies), stop
+  immediately on HTTP 403/429, and hard-block under `--offline` (exit code `5`).
+- **Engine-native honesty & deterministic exit codes.** Always run `pobr audit`
+  first to inspect Pinnacle dewatering (`raw` vs `pinnacle_sustained`),
+  `unsupported_modifiers`, `item_errors`, and the `LineUsage` `coverage_gate`
+  (`unparsed`, `unmodelled`, `inactive_config_hints`). Exit codes: `0` ok,
+  `1` internal, `2` bad_request/gate/mismatch, `3` decode, `4` data/tree,
+  `5` network/`--offline`.
 
-## End-to-end workflow
+## End-to-end AI workflow
 
 ```sh
-# 1. Verify game data (exits 4 if missing or corrupt)
+# 1. Verify installation, game data, and route a user goal
 pobr data verify
+pobr doctor
+pobr plan "audit my build and fix resistances"
 
-# 2. Import an offline build (or create a blank one), pin it, and check status
-pobr build import share_code.txt -o hero.pobr.json --use --calc
-pobr build status --calc
-pobr build new --class Ranger --ascendancy Deadeye --level 90 -o starter.pobr.json
+# 2. Import (file, share code, local PoB2 discovery, or public URL) + intake audit
+pobr build import --list-local
+pobr build import share_code.txt -o hero.pobr.json --use --intake
+pobr audit --hc --overcap 15 --chaos-floor 0
 
-# 3. Calculate, compare builds, inspect breakdown, skills, and line usage (uses pinned build)
-pobr calc run
-pobr calc compare hero.pobr.json upgraded.pobr.json --basis own
-pobr calc breakdown --stat TotalDPS
-pobr calc skills
-pobr calc usage --only-issues
+# 3. Explore safely with zero-residue CoW what-if, hypothesis verify, and ablation
+pobr what-if --equip "Ring 1=@ring.txt"
+pobr verify --equip "Ring 1=@ring.txt" --expect up --metric dps --fail-on-mismatch
+pobr ablate --kind all --metric dps --top 15 --pairs 4
+pobr build checkpoint save pre_upgrade
 
-# 4. Edit gear, item lines, skills, tree, and relevant config atomically
-pobr item list
-pobr item fit ring.txt
-pobr item edit-lines ring1 --add "+50 to maximum Life" --dry-run
-pobr config list --relevant
+# 4. Run offline solvers & passive tree planners
+pobr solve fix-gaps --overcap 15 --max-points 3
+pobr solve spirit --objective balanced
+pobr solve runes --slot "Weapon 1" --objective dps
+pobr solve instill --objective balanced
+pobr tree plan --metric balanced --points 5
 
-# 5. Optimize supports, passives, gear, gems, and offline trade searches (CSV)
-pobr optimize supports --objective dps --limit 10
-pobr optimize passives --points 3 --objective balanced
-pobr optimize priority --objective balanced
-pobr trade weights --slot ring1 --objective dps
-pobr trade url --slot ring1 --realm intl
+# 5. Encyclopedia, PoE2 mechanics grounding, craft odds & <=50-char regex
+pobr lookup mechanism spirit --scope all --limit 20
+pobr lookup skill-detail "Ice Shot" --levels 1,10,20,30,40 --supported-by
+pobr ground --verify --strict
+pobr craft odds --base "Expert Dualstring Bow" --ilvl 82 --want "Physical Damage" --lever perfect
+pobr regex waystone --from-build
 
-# 6. Debug a public WeGame PoE2 ladder build (strictly PII-stripped)
-pobr debug wegame leagues --server current --mode normal
-pobr debug wegame build list --limit 10
-pobr debug wegame build fetch AbCdEfGh12345678 -o wg.pobr.json --use --calc
+# 6. Offline trade URLs & zero-cookie live upgrades (securable instant buyout)
+pobr trade url --slot ring1 --realm intl --status securable
+pobr trade live-upgrades --slot ring1 --league Standard --max-price 50 --top 5
+pobr econ rates --league Standard --limit 20
 ```
 
 ## Global options
 
 ```text
---data-dir <PATH>               Explicit data root or version dir (source: flag)
---data-pack <PATH>              Single-file pobr-data.json.gz (source: pack)
---lang <LOCALE>                 Input/display locale (e.g. zh-CN, en-US)
---format <auto|csv|json|text>   Output format (default: auto; pass before or on subcommands)
---csv | --json | --compact | --text   Shorthand overrides (`--text` avoids `-t` clash with subcommands)
---offline                       Hard-block all network calls (exit 5)
--b, --build <TARGET>            One-shot build target (overrides POBR_BUILD & pinned default)
---skill [TOPIC]                 Print this guide or a topic (works without data)
+--data-dir <PATH> | --data-pack <PATH>   Game data snapshot or single-file pack
+--lang <LOCALE>                          Input/display locale (e.g. zh-CN, en-US)
+--format <auto|csv|json|text>            Output format (or --csv/--json/--compact/--text)
+--fields <PATHS>                         Case-insensitive JSON dot-path projection
+--max-output-bytes <BYTES>               Refuse oversized output with narrowing hints
+--offline                                Hard-block all network calls (exit 5)
+-b, --build <TARGET>                     One-shot build target override
+--skill [TOPIC]                          Print this guide or drill-down topic (no data needed)
 ```
-
-Data discovery: `--data-pack` / `--data-dir` -> `POBR_DATA_ROOT` ->
-`<exe>/../share/pobr/data` -> `${XDG_DATA_HOME:-$HOME/.local/share}/pobr/data`
--> dev repo `data/` (if `CURRENT` exists).
 
 ## Command groups
 
-- `pobr data <info|locales|path|verify>` — data location, locales (CSV), integrity
-- `pobr build <new|import|export|show|use|unuse|status|notes|patch|set-character|loadout|workspace>`
+- `pobr audit` — Pinnacle dewatering, `LineUsage` coverage gate, defense layers, HC check
+- `pobr what-if` | `pobr verify` | `pobr ablate` — CoW simulation, assertions, ablation + pairs
+- `pobr solve <fix-gaps|spirit|runes|instill>` — zero-buy gap, Spirit, legal rune & anoint solvers
+- `pobr tree <show|search|preview|allocate|deallocate|set-attr|connectivity|jewel|power|plan|prune|steiner|radius-jewels>`
+- `pobr lookup <mechanism|skill-detail|rank-skills>` | `pobr ground` — encyclopedia & live-verified fact cards
+- `pobr craft <inspect|odds|sweetspot>` | `pobr regex <waystone|item|vendor>` — pure-Rust crafting & regex
+- `pobr build <new|import|export|show|use|unuse|status|notes|patch|set-character|loadout|workspace|checkpoint|undo|redo>`
 - `pobr calc <run|compare|breakdown|descriptors|attribution|usage|skills|minimal>`
-- `pobr tree <show|search|preview|allocate|deallocate|set-attr|connectivity|jewel|power>`
-- `pobr item <list|get|equip|unequip|fit|craft-base|edit-lines|flask|parse|classify|normalize|augment-info|runes|reforge-runes|unique|import-trade>`
-- `pobr skill <list|add-group|remove-group|toggle-group|set-main|gem|compatible>`
-- `pobr config <list|get|set|unset|custom-mod|party>` (`list --relevant` uses `resolve_config`)
-- `pobr optimize <supports|passives|jewel-passives|equipment|gems|affixes|priority|variants>` — offline planners (CSV)
-- `pobr trade <weights|score|url>` — 100% offline trade weights, item scoring, and intl/cn URLs
-- `pobr catalog <gems|uniques|runes|bases|crafting|minions|display-stats|classes|enemies|gem-descriptions|trade>`
-- `pobr mod <parse|explain>` | `pobr i18n <translate|parse|name>`
-- `pobr debug wegame <leagues|build list|build fetch>` — public WeGame debug flow
-- Legacy stateless commands preserved: `calculate-build`, `calculate`,
-  `parse-mod`, `explain-mod`, `parse-item`, `decode-code`, `encode-code`.
+- `pobr optimize <supports|passives|jewel-passives|equipment|gems|affixes|priority|variants>`
+- `pobr trade <weights|score|url|live-search|live-upgrades|price-check>`
+- `pobr econ <rates|price|scan>` | `pobr ninja <snapshots|search|character>` — zero-cookie public live APIs
+- `pobr item` | `pobr skill` | `pobr config` | `pobr catalog` | `pobr mod` | `pobr i18n` | `pobr debug wegame`
+- `pobr setup` | `pobr doctor` | `pobr plan` — multi-host skill installer, health check, intent router
 
-## PoE2 & PoBR pitfalls
+## PoE2 & PoBR critical rules
 
-- **Enemy basis defaults to Pinnacle effective DPS.** Pass `--panel` for raw
-  panel numbers or `--enemy-tier none|boss|pinnacle|uber`.
-- **Unrecognized mods never crash calculation.** Always check `pobr calc usage`
-  and `unsupported_modifiers` / `item_errors` before trusting totals.
-- **Connected passive edits.** `pobr tree allocate` / `deallocate` validate
-  graph connectivity via the engine planner unless `--force` is passed.
-- **WeGame debug privacy.** `pobr debug wegame` never outputs `account_name`,
-  `role_id`, or `role_name`, and stops immediately on HTTP 403/429 without retry.
+- **Never equalize resistances.** Target `cap + overcap` (+15%..30% for PoE2 Exposure) per element independently.
+- **Socketables (`runes`/`soul cores`/`idols`).** Respect build-wide `limit=1` / `AncientAugment` and never count `Bonded:` lines unless Shaman (or Fox Idol in Body Armour).
+- **Waystone regex.** Put `!` OUTSIDE double quotes (`!"term1|term2"`), `<= 50` chars.
+- **Enemy basis & coverage.** Check `pobr audit` dewatering + `coverage_gate` before advising changes.
 
 ## Drill-down topics
 
 Run `pobr --skill list` or `pobr --skill <topic>`:
-- `data` — data discovery, `--data-pack`, verification
-- `build` — `.pobr.json`, import/export, notes, loadouts, workspaces
-- `calc` — run, compare, breakdown, descriptors, attribution, usage, skills, minimal
-- `optimize` — supports, passives, jewel-passives, equipment, gems, affixes, priority, variants
-- `trade` — 100% offline trade weights, candidate scoring, and intl/cn search URLs
-- `edit` — `build patch`, `set-character`, `config --relevant`, `mod`, `i18n`
-- `items` — gear, fit, craft-base, edit-lines, flasks, runes, uniques, trade JSON
-- `tree` — search, preview, allocate/deallocate, jewels, connectivity, power
-- `skills` — socket groups, gem add/edit/remove, support compatibility
-- `catalog` — all 11 read-only CSV catalogs with `--search` and `--limit`
-- `debug` — `pobr debug wegame` leagues, ladder listing, share fetch & `--offline`
-- `schemas` — CSV headers, JSON contracts, error envelopes, exit codes
+`audit`, `whatif`, `solve`, `lookup`, `craft`, `live`, `data`, `build`, `calc`,
+`optimize`, `trade`, `edit`, `items`, `tree`, `skills`, `catalog`, `debug`, `schemas`.
