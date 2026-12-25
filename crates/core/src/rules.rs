@@ -103,6 +103,7 @@ pub enum ConditionKey {
     HasRage,
     WeaponSetOne,
     WeaponSetTwo,
+    Above90PctMana,
 }
 
 /// Named numeric scenario variables referenced by scaling expressions.

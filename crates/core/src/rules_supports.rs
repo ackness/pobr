@@ -442,6 +442,12 @@ pub(crate) fn register_conversion_and_support_families(
             C::HasRage,
         ),
         (
+            "support_spell_damage_+%_final_while_above_90%_maximum_mana",
+            K::Damage(S::Spell),
+            M::More,
+            C::Above90PctMana,
+        ),
+        (
             "support_rigwald_attack_speed_+%_in_weapon_set_one",
             K::AttackSpeed,
             M::Inc,
