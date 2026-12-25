@@ -7,6 +7,7 @@ use std::ops::{BitAnd, BitOr, BitOrAssign};
 
 use serde::{Deserialize, Serialize};
 
+use crate::resolve::UnsupLog;
 use crate::types::{DamageType, SourceInstanceId, SourcePacket, StatSlot};
 
 /// 128-bit orthogonal tag mask for skills, weapons, elements, ailments, and armour slots.
@@ -715,23 +716,15 @@ impl BindingRegistry {
         let id = &packet.instance_id;
         let u = &mut gate.unsupported;
         if n == 0 {
-            crate::resolve::push_unsup(u, id.0.clone(), "", 0.0, "empty_packet");
+            u.log0(id.0.clone(), "", "empty_packet");
             return (effects, gate);
         }
-
         for (idx, slot) in packet.slots.iter().enumerate() {
             if !slot.value.is_finite() {
                 consumed[idx] = true;
-                crate::resolve::push_unsup(
-                    u,
-                    id.0.clone(),
-                    slot.stat_id.clone(),
-                    0.0,
-                    "non_finite_value",
-                );
+                u.log0(id.0.clone(), &slot.stat_id, "non_finite_value");
             }
         }
-
         for (pattern, ops) in &self.multi {
             let mut matched = Vec::with_capacity(pattern.len());
             for want in pattern {
@@ -765,13 +758,8 @@ impl BindingRegistry {
                 consumed[idx] = true;
                 emit_rule(id, ops, vec![slot.clone()], &mut effects, &mut gate);
             } else {
-                crate::resolve::push_unsup(
-                    &mut gate.unsupported,
-                    id.0.clone(),
-                    slot.stat_id.clone(),
-                    slot.value,
-                    "unmapped_stat_id",
-                );
+                gate.unsupported
+                    .log(id.0.clone(), &slot.stat_id, slot.value, "unmapped_stat_id");
             }
         }
         (effects, gate)

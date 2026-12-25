@@ -656,4 +656,80 @@ fn codex_minion_and_pack_validation_regressions() {
                 .any(|u| u.reason == "unknown_minion_level_scaling")
         );
     }
+
+    // Codex 616a0603 #2a: Dual-matching support (MeleePlayer + SkeletonArcher both have Hit)
+    //                     must fail closed when minion side does not execute ConvertOrGain / DamageMax.
+    for (sup_id, want_stat) in [
+        (
+            "SupportAddedChaosDamagePlayer",
+            "non_skill_base_all_damage_%_to_gain_as_chaos",
+        ),
+        (
+            "SupportHeftPlayer",
+            "support_heft_maximum_physical_damage_+%_final",
+        ),
+    ] {
+        let r_dual = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("MeleePlayer".into(), 20)),
+                active_minion: Some((
+                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+                        .into(),
+                    20,
+                    1,
+                )),
+                linked_supports: vec![sup_id.into()],
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::CombinedDps, MetricId::MinionDps]);
+        assert!(!r_dual.complete, "{sup_id} dual-match must fail closed");
+        assert!(
+            r_dual
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "unexecuted_mod_key" && u.stat_id == want_stat),
+            "expected unexecuted_mod_key for {want_stat}, got {:?}",
+            r_dual.coverage_gate.unsupported
+        );
+    }
+
+    // Codex 616a0603 #4: Minion elemental damage respects enemy_exposures identically to enemy_resists.
+    let eval_exp = |res: [f64; 5], exp: [f64; 5]| {
+        Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                active_minion: Some((
+                    "Metadata/Monsters/Goblins/GoblinGiantBoss/GoblinGiantBoss".into(),
+                    20,
+                    8,
+                )),
+                scenario: ScenarioInput {
+                    enemy_resists: res,
+                    enemy_exposures: exp,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::CombinedDps, MetricId::MinionDps])
+    };
+    let e_base = eval_exp([0.0; 5], [0.0; 5]);
+    let e_res = eval_exp([0.0, 0.0, 0.0, -20.0, 0.0], [0.0; 5]);
+    let e_exp = eval_exp([0.0; 5], [0.0, 0.0, 0.0, -20.0, 0.0]);
+    assert!(e_base.complete && e_res.complete && e_exp.complete);
+    approx(
+        e_exp.metrics[&MetricId::CombinedDps],
+        e_res.metrics[&MetricId::CombinedDps],
+    );
+    approx(
+        e_exp.metrics[&MetricId::MinionDps],
+        e_res.metrics[&MetricId::MinionDps],
+    );
+    assert!(e_exp.metrics[&MetricId::MinionDps] > e_base.metrics[&MetricId::MinionDps] * 1.05);
 }

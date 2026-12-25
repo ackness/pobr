@@ -1001,7 +1001,7 @@ Implicits: 0
         Some(&dec),
     )
     .unwrap();
-    let rep_jn = Session::open_with_pack(imp_jn.build, pack)
+    let rep_jn = Session::open_with_pack(imp_jn.build, Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::CombinedDps]);
     assert!(!rep_jn.complete);
@@ -1018,5 +1018,212 @@ Implicits: 0
             .unsupported
             .iter()
             .any(|u| u.reason == "missing_gem_skill_id" && u.stat_id == "SupportMissing")
+    );
+
+    // Codex 616a0603 #3: Persistent minion buffs (`SacrificePlayer`, `GrimFeastPlayer`) must be
+    //                    imported into active_buffs and fail closed with unmodeled_buff_stat.
+    for buff_id in ["SacrificePlayer", "GrimFeastPlayer"] {
+        let x = format!(
+            r#"<PathOfBuilding2>
+          <Build level="50" className="Witch" mainSocketGroup="1"/>
+          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+          <Skills activeSkillSet="1"><SkillSet id="1">
+            <Skill enabled="true" mainActiveSkill="1">
+              <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+            </Skill>
+            <Skill enabled="true" mainActiveSkill="1">
+              <Gem skillId="{buff_id}" level="20" enabled="true"/>
+            </Skill>
+          </SkillSet></Skills>
+          <Items activeItemSet="1"><ItemSet id="1"/></Items>
+        </PathOfBuilding2>"#
+        );
+        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
+        assert!(
+            imp.build.active_buffs.iter().any(|(id, _)| id == buff_id),
+            "{buff_id} must be imported into active_buffs"
+        );
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(!rep.complete, "{buff_id} must fail closed");
+        assert!(
+            rep.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "unmodeled_buff_stat")
+        );
+    }
+
+    // Codex 616a0603 #5: Valid XML whitespace (`\n`, `\t`) inside `<Gem\n ...>` must never skip gems.
+    let xml_nl_missing = "<PathOfBuilding2>
+      <Build level=\"50\" className=\"Witch\" mainSocketGroup=\"1\"/>
+      <Tree activeSpec=\"1\"><Spec nodes=\"\"><Sockets/></Spec></Tree>
+      <Skills activeSkillSet=\"1\"><SkillSet id=\"1\">
+        <Skill enabled=\"true\" mainActiveSkill=\"1\">
+          <Gem skillId=\"LightningBoltPlayer\" level=\"20\" enabled=\"true\"/>
+          <Gem\n\tnameSpec=\"SupportMissing\" enabled=\"true\"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items>
+    </PathOfBuilding2>";
+    let imp_nl1 =
+        import_build_code(&encode_pob_xml(xml_nl_missing), Some(&pack), Some(&dec)).unwrap();
+    let rep_nl1 = Session::open_with_pack(imp_nl1.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(!rep_nl1.complete);
+    assert!(
+        rep_nl1
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "missing_gem_skill_id" && u.stat_id == "SupportMissing")
+    );
+
+    let xml_nl_sup = "<PathOfBuilding2>
+      <Build level=\"50\" className=\"Witch\" mainSocketGroup=\"1\"/>
+      <Tree activeSpec=\"1\"><Spec nodes=\"\"><Sockets/></Spec></Tree>
+      <Skills activeSkillSet=\"1\"><SkillSet id=\"1\">
+        <Skill enabled=\"true\" mainActiveSkill=\"1\">
+          <Gem skillId=\"LightningBoltPlayer\" level=\"20\" enabled=\"true\"/>
+          <Gem\n  skillId=\"SupportAddedChaosDamagePlayer\" level=\"1\"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items>
+    </PathOfBuilding2>";
+    let imp_nl2 = import_build_code(&encode_pob_xml(xml_nl_sup), Some(&pack), Some(&dec)).unwrap();
+    assert_eq!(
+        imp_nl2.build.linked_supports,
+        vec!["SupportAddedChaosDamagePlayer"]
+    );
+    let rep_nl2 = Session::open_with_pack(imp_nl2.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(rep_nl2.complete);
+    approx(rep_nl2.metrics[&MetricId::CombinedDps], 462.0, 1e-6);
+
+    // Codex 616a0603 #6: Conflicting duplicate buff groups (Lv20 Q0 + Lv1 Q20) must fail closed
+    //                    and NEVER splice Q20 onto Lv20.
+    let xml_dup_buff = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="ElementalStormPlayer" level="20" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="TransiencePlayer" level="20" quality="0" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="TransiencePlayer" level="1" quality="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_dup =
+        import_build_code(&encode_pob_xml(xml_dup_buff), Some(&pack), Some(&dec)).unwrap();
+    assert!(imp_dup.build.active_buff_qualities.is_empty());
+    let rep_dup = Session::open_with_pack(imp_dup.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedAps]);
+    assert!(!rep_dup.complete);
+    assert!(
+        rep_dup
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff" && u.stat_id == "TransiencePlayer")
+    );
+    // Lv20 Q0 = 17% CDR -> 0.388500 APS (NOT spliced Lv20 Q20 = 0.404040).
+    approx(rep_dup.metrics[&MetricId::CombinedAps], 1.0 / 2.574, 1e-5);
+
+    // Codex 616a0603 #7: Out-of-range gem levels (`0`, `999`) in Build Code XML must not be clamped.
+    for raw_lv in [0u16, 999] {
+        let x = format!(
+            r#"<PathOfBuilding2>
+          <Build level="50" className="Witch" mainSocketGroup="1"/>
+          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+          <Skills activeSkillSet="1"><SkillSet id="1">
+            <Skill enabled="true" mainActiveSkill="1">
+              <Gem skillId="VerisiumManifestationPlayer" level="{raw_lv}"
+                   skillMinion="Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+                   skillMinionSkill="1" enabled="true"/>
+            </Skill>
+          </SkillSet></Skills>
+          <Items activeItemSet="1"><ItemSet id="1"/></Items>
+        </PathOfBuilding2>"#
+        );
+        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
+        assert_eq!(
+            imp.build.skill_level.as_ref().map(|(_, l)| *l),
+            Some(raw_lv)
+        );
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::MinionDps]);
+        assert!(!rep.complete, "XML level={raw_lv} must fail closed");
+        approx(rep.metrics[&MetricId::MinionDps], 0.0, 1e-9);
+        assert!(
+            rep.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "unknown_minion_level_scaling")
+        );
+    }
+
+    // Codex 616a0603 #8: Wrong equipment sub-slot (`Iron Greaves` in `Helmet`) and non-jewel
+    //                    passive socket (`Ruby` in Strength node `7218`) must BOTH fail closed.
+    let xml_bad_slots = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="7218"><Sockets>
+        <Socket nodeId="7218" itemId="2"/>
+      </Sockets></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: NORMAL
+Iron Greaves
+Armour: 57
+Implicits: 0
+        </Item>
+        <Item id="2">
+Rarity: RARE
+Test Jewel
+Ruby
+Implicits: 0
++20 to maximum Life
+        </Item>
+        <ItemSet id="1">
+          <Slot name="Helmet" itemId="1"/>
+        </ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_bs =
+        import_build_code(&encode_pob_xml(xml_bad_slots), Some(&pack), Some(&dec)).unwrap();
+    let rep_bs = Session::open_with_pack(imp_bs.build, pack)
+        .unwrap()
+        .eval(&[MetricId::Armour, MetricId::MaxLife]);
+    assert!(!rep_bs.complete);
+    approx(rep_bs.metrics[&MetricId::Armour], 0.0, 1e-9);
+    // Lv50 Witch base_life = 28 + 50*12 = 628, cls_str=7 (+14), node 7218 (+5 str -> +10) => 652 (NOT +20 from Ruby!).
+    assert!(rep_bs.metrics[&MetricId::MaxLife] < 665.0);
+    assert!(
+        rep_bs
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "slot_mismatch")
+    );
+    assert!(
+        rep_bs
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "non_jewel_socket_node")
     );
 }

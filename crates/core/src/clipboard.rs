@@ -57,10 +57,7 @@ pub struct ClipboardDecoder {
 impl ClipboardDecoder {
     pub fn from_pack(pack: &GamePack) -> Self {
         let local_map = pack_local_map(pack);
-        let (mut by_locale, mut seen) = (
-            BTreeMap::<LocaleCode, Vec<CompiledTemplate>>::new(),
-            BTreeSet::new(),
-        );
+        let (mut by_locale, mut seen) = (BTreeMap::new(), BTreeSet::new());
         for rec in &pack.csd {
             let loc = match rec.lang.as_deref() {
                 None => LocaleCode::En,
@@ -143,8 +140,7 @@ impl ClipboardDecoder {
             };
         };
 
-        let mut matches = Vec::new();
-        let mut seen_sig = BTreeSet::new();
+        let (mut matches, mut seen_sig) = (Vec::new(), BTreeSet::new());
         for tpl in templates {
             let Some(mut vals) = match_template(tpl, &norm) else {
                 continue;
@@ -157,11 +153,9 @@ impl ClipboardDecoder {
             if !conditions_match(&tpl.conditions, &vals) {
                 continue;
             }
-            let (mut slots, mut stat_ids, mut any_local) = (
-                Vec::with_capacity(tpl.ids.len()),
-                Vec::with_capacity(tpl.ids.len()),
-                false,
-            );
+            let n = tpl.ids.len();
+            let (mut slots, mut stat_ids, mut any_local) =
+                (Vec::with_capacity(n), Vec::with_capacity(n), false);
             for (i, sid) in tpl.ids.iter().enumerate() {
                 let val = if tpl.placeholder_indices.contains(&i) {
                     vals.get(i).copied().unwrap_or(0.0)

@@ -33,58 +33,39 @@ pub(crate) struct Survival {
     pub chaos_life_taken: f64,
 }
 
-fn phys_dr_with_overwhelm(
-    armour: f64,
-    hit_damage: f64,
-    base_pdr_pct: f64,
-    overwhelm_pct: f64,
-) -> f64 {
-    let armour_dr = if armour > 0.0 && hit_damage > 0.0 {
-        armour / (armour + 10.0 * hit_damage)
+fn phys_dr_with_overwhelm(armour: f64, hit: f64, base_pdr_pct: f64, ovw_pct: f64) -> f64 {
+    let adr = if armour > 0.0 && hit > 0.0 {
+        armour / (armour + 10.0 * hit)
     } else {
         0.0
     };
-    let base_pdr = (base_pdr_pct / 100.0).clamp(0.0, PDR_CAP);
-    let capped_dr = (base_pdr + armour_dr).clamp(0.0, PDR_CAP);
-    let ovw = (overwhelm_pct / 100.0).clamp(0.0, 1.0);
-    (capped_dr - ovw).max(0.0)
+    let capped = ((base_pdr_pct / 100.0).clamp(0.0, PDR_CAP) + adr).clamp(0.0, PDR_CAP);
+    (capped - (ovw_pct / 100.0).clamp(0.0, 1.0)).max(0.0)
 }
 
-fn solve_armoured_max_hit(
-    pool: f64,
-    armour: f64,
-    base_pdr_pct: f64,
-    overwhelm_pct: f64,
-    dt_mult: f64,
-) -> f64 {
+fn solve_armoured_max_hit(pool: f64, arm: f64, bp_pct: f64, ovw_pct: f64, dt_mult: f64) -> f64 {
     if pool <= 0.0 {
         return 0.0;
     }
-    let (base_pdr, ovw, pool_eff) = (
-        (base_pdr_pct / 100.0).clamp(0.0, PDR_CAP),
-        (overwhelm_pct / 100.0).clamp(0.0, 1.0),
-        pool / dt_mult.max(1e-9),
-    );
-    if armour <= 0.0 {
-        return pool_eff / (1.0 - (base_pdr - ovw).max(0.0));
+    let bp = (bp_pct / 100.0).clamp(0.0, PDR_CAP);
+    let ovw = (ovw_pct / 100.0).clamp(0.0, 1.0);
+    let pe = pool / dt_mult.max(1e-9);
+    if arm <= 0.0 {
+        return pe / (1.0 - (bp - ovw).max(0.0));
     }
-    let eff_dr_at_cap = (PDR_CAP - ovw).max(0.0);
-    if eff_dr_at_cap <= 0.0 {
-        return pool_eff;
+    let cap_dr = (PDR_CAP - ovw).max(0.0);
+    if cap_dr <= 0.0 {
+        return pe;
     }
-    let h_cap = pool_eff / (1.0 - eff_dr_at_cap);
-    if base_pdr + armour / (armour + 10.0 * h_cap) >= PDR_CAP {
+    let h_cap = pe / (1.0 - cap_dr);
+    if bp + arm / (arm + 10.0 * h_cap) >= PDR_CAP {
         return h_cap;
     }
-    if ovw > base_pdr && base_pdr + armour / (armour + 10.0 * pool_eff) <= ovw {
-        return pool_eff;
+    if ovw > bp && bp + arm / (arm + 10.0 * pe) <= ovw {
+        return pe;
     }
-    let c = (1.0 - base_pdr + ovw).max(1e-9);
-    let (qa, qb, qc) = (
-        10.0 * c,
-        armour * (c - 1.0) - 10.0 * pool_eff,
-        -armour * pool_eff,
-    );
+    let c = (1.0 - bp + ovw).max(1e-9);
+    let (qa, qb, qc) = (10.0 * c, arm * (c - 1.0) - 10.0 * pe, -arm * pe);
     ((-qb + (qb * qb - 4.0 * qa * qc).max(0.0).sqrt()) / (2.0 * qa)).max(0.0)
 }
 
@@ -192,14 +173,22 @@ pub(super) fn evaluate_survival(
     };
     snap.max_life = max_life;
 
-    let slot_pct = |k, mask, s: &StatSnapshot| ev(k, mask, s, 0.0) / 100.0;
+    let slot_bonus = |sk, k, pairs: &[(f64, TM)], s: &StatSnapshot| {
+        pairs
+            .iter()
+            .map(|&(v, m)| v * ev(sk, m, s, 0.0) / 100.0)
+            .sum::<f64>()
+            * more(k, none, s)
+    };
     let eff_base_es = build.base_es + conv_life;
     let flat_es = bs(K::EnergyShield, none, &snap);
-    let slot_es_bonus = (body_def[2] * slot_pct(K::SlotEsPct, TM::BODY_ARMOUR, &snap)
-        + shield_def[2] * slot_pct(K::SlotEsPct, TM::SHIELD, &snap)
-        + focus_def[2] * slot_pct(K::SlotEsPct, TM::FOCUS, &snap))
-        * more(K::EnergyShield, none, &snap);
-    let raw_es = ev(K::EnergyShield, none, &snap, eff_base_es) + slot_es_bonus;
+    let es_pairs = [
+        (body_def[2], TM::BODY_ARMOUR),
+        (shield_def[2], TM::SHIELD),
+        (focus_def[2], TM::FOCUS),
+    ];
+    let raw_es = ev(K::EnergyShield, none, &snap, eff_base_es)
+        + slot_bonus(K::SlotEsPct, K::EnergyShield, &es_pairs, &snap);
     let (max_es, eb_mana) = if has_eb {
         (0.0, (eff_base_es + flat_es).max(0.0))
     } else {
@@ -219,23 +208,27 @@ pub(super) fn evaluate_survival(
     snap.max_mana = max_mana;
 
     // Evasion & Armour (Subterfuge Mask via PerStat(HelmetEs), EvasionWhileEs via StatThresh(MaxEs > 0)).
-    let slot_armour_bonus = (body_def[0] * slot_pct(K::SlotArmourPct, TM::BODY_ARMOUR, &snap)
-        + shield_def[0] * slot_pct(K::SlotArmourPct, TM::SHIELD, &snap))
-        * more(K::Armour, none, &snap);
-    let raw_armour = (ev(K::Armour, none, &snap, build.base_armour) + slot_armour_bonus).max(0.0);
+    let arm_b = slot_bonus(
+        K::SlotArmourPct,
+        K::Armour,
+        &[(body_def[0], TM::BODY_ARMOUR), (shield_def[0], TM::SHIELD)],
+        &snap,
+    );
+    let eva_b = slot_bonus(
+        K::SlotEvasionPct,
+        K::Evasion,
+        &[(body_def[1], TM::BODY_ARMOUR), (shield_def[1], TM::SHIELD)],
+        &snap,
+    );
     let flat_eva = bs(K::Evasion, none, &snap);
-    let slot_eva_bonus = (body_def[1] * slot_pct(K::SlotEvasionPct, TM::BODY_ARMOUR, &snap)
-        + shield_def[1] * slot_pct(K::SlotEvasionPct, TM::SHIELD, &snap))
-        * more(K::Evasion, none, &snap);
-    let raw_evasion = (ev(K::Evasion, none, &snap, build.base_evasion) + slot_eva_bonus).max(0.0);
     let (armour, evasion) = if has_ir {
         let ir_base = build.base_armour + (build.base_evasion + flat_eva).max(0.0);
-        (
-            (ev(K::Armour, none, &snap, ir_base) + slot_armour_bonus).max(0.0),
-            0.0,
-        )
+        ((ev(K::Armour, none, &snap, ir_base) + arm_b).max(0.0), 0.0)
     } else {
-        (raw_armour, raw_evasion)
+        (
+            (ev(K::Armour, none, &snap, build.base_armour) + arm_b).max(0.0),
+            (ev(K::Evasion, none, &snap, build.base_evasion) + eva_b).max(0.0),
+        )
     };
     (snap.armour, snap.evasion) = (armour, evasion);
 

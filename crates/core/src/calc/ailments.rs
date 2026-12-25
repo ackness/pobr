@@ -165,33 +165,31 @@ pub(super) fn compute_ailments_dot(
                 ignite_terms,
             );
             ignite_chance_best = ignite_chance_best.max(ch);
-            hit_ignite_best = hit_ignite_best.max(
-                ignite_base
-                    * IGNITE_BASE_DPS_COEFF
-                    * ignite_mult
-                    * crit_ail
-                    * ignite_faster
-                    * fire_res_mult
-                    * dt_taken_mult
-                    * ch,
-            );
+            let dps = ignite_base
+                * IGNITE_BASE_DPS_COEFF
+                * ignite_mult
+                * crit_ail
+                * ignite_faster
+                * fire_res_mult
+                * dt_taken_mult
+                * ch;
+            hit_ignite_best = hit_ignite_best.max(dps);
         }
 
         let (hand_bleed_ch, hand_psn_base) = eff_bp(h.local_bleed_chance);
         eff_bleed_chance_best = eff_bleed_chance_best.max(hand_bleed_ch);
         let bleed_hit = h.damaging_hit[DamageType::Physical.idx()];
         if !cannot_bleed && hand_aps > 0.0 && hand_bleed_ch > 0.0 && bleed_hit > 0.0 {
-            hit_bleed_best = hit_bleed_best.max(
-                bleed_hit
-                    * BLEED_BASE_DPS_COEFF
-                    * bleed_mult
-                    * crit_ail
-                    * bleed_faster
-                    * aggravate_mult
-                    * phys_res_mult
-                    * dt_taken_mult
-                    * hand_bleed_ch,
-            );
+            let dps = bleed_hit
+                * BLEED_BASE_DPS_COEFF
+                * bleed_mult
+                * crit_ail
+                * bleed_faster
+                * aggravate_mult
+                * phys_res_mult
+                * dt_taken_mult
+                * hand_bleed_ch;
+            hit_bleed_best = hit_bleed_best.max(dps);
         }
 
         let poison_hit = if all_damage_can_poison {

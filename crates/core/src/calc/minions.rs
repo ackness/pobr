@@ -134,7 +134,10 @@ pub(super) fn evaluate_minion(
             };
             (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
         } else {
-            (1.0 - build.scenario.enemy_resists[dt.idx()].clamp(-200.0, 90.0) / 100.0).max(0.0)
+            let eff_res = (build.scenario.enemy_resists[dt.idx()]
+                + build.scenario.enemy_exposures[dt.idx()])
+            .clamp(-200.0, 90.0);
+            (1.0 - eff_res / 100.0).max(0.0)
         };
         let dt_taken = (1.0 + ev.inc(ModKey::EnemyDamageTaken, ctx) / 100.0).max(0.0)
             * ev.more(ModKey::EnemyDamageTaken, ctx);

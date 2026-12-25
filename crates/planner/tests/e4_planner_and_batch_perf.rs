@@ -123,6 +123,10 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                 ("attack_maximum_added_fire_damage", 100.0),
             ],
         ),
+        support(
+            "heft",
+            &[("support_heft_maximum_physical_damage_+%_final", 30.0)],
+        ),
         support("minion_more", &[("support_damage_+%_final", 30.0)]),
     ];
     let rep_nd = rank_supports(&no_dmg_sess, &no_dmg_cands, MetricId::MinionDps, 5);
@@ -130,7 +134,78 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
     let nd_ranked: Vec<&str> = rep_nd.ranked.iter().map(|r| r.id.as_str()).collect();
     let nd_inc: Vec<&str> = rep_nd.incomplete.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(nd_ranked, vec!["minion_more"]);
-    assert_eq!(nd_inc, vec!["add_fire", "gain_chaos"]);
+    assert_eq!(nd_inc, vec!["add_fire", "gain_chaos", "heft"]);
+
+    // Codex 616a0603 #1 & #2b on real 1.0.1.2.2 GamePack:
+    // #1: Planner `SupportControlledDestructionPlayer` must respect RPN target matching on
+    //     MeleePlayer + AnchoriteMother (never drop player crit/DPS by -50%!).
+    // #2b: Planner `heft` candidate on Verisium + SkeletonArcher MUST land in `incomplete`.
+    if let Ok(pack_path) = std::env::var("POBR_NEXT_PACK") {
+        let pack = std::sync::Arc::new(
+            pobr_core::GamePack::from_json_slice(&std::fs::read(pack_path).unwrap()).unwrap(),
+        );
+        let melee_anc = Session::open_with_pack(
+            BuildSpec {
+                weapons: vec![pobr_core::WeaponSpec {
+                    slot: SlotKind::WeaponMain,
+                    base_phys_min: 1000.0,
+                    base_phys_max: 1000.0,
+                    base_aps: 1.0,
+                    base_crit_pct: 100.0,
+                    ..Default::default()
+                }],
+                skill_level: Some(("MeleePlayer".into(), 20)),
+                active_minion: Some(("Metadata/Monsters/Anchorite/AnchoriteMother".into(), 20, 4)),
+                scenario: pobr_core::ScenarioInput {
+                    apply_crit_average: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap();
+        let cd_cand = vec![support(
+            "SupportControlledDestructionPlayer",
+            &[
+                ("support_controlled_destruction_spell_damage_+%_final", 30.0),
+                ("global_cannot_crit", 1.0),
+            ],
+        )];
+        let rep_p = rank_supports(&melee_anc, &cd_cand, MetricId::CombinedDps, 5);
+        assert!(rep_p.baseline_complete);
+        assert!((rep_p.baseline - 6240.0).abs() < 1e-6);
+        assert_eq!(rep_p.ranked.len(), 1);
+        assert!(
+            rep_p.ranked[0].delta.abs() < 1e-6,
+            "minion-only Controlled Destruction must not reduce MeleePlayer DPS, got delta={}",
+            rep_p.ranked[0].delta
+        );
+
+        let verisium = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("VerisiumManifestationPlayer".into(), 20)),
+                active_minion: Some((
+                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+                        .into(),
+                    20,
+                    1,
+                )),
+                ..Default::default()
+            },
+            pack,
+        )
+        .unwrap();
+        let heft_cand = vec![support(
+            "heft_cand",
+            &[("support_heft_maximum_physical_damage_+%_final", 30.0)],
+        )];
+        let rep_v = rank_supports(&verisium, &heft_cand, MetricId::MinionDps, 5);
+        assert!(rep_v.baseline_complete);
+        assert!(rep_v.ranked.is_empty());
+        assert_eq!(rep_v.incomplete.len(), 1);
+        assert_eq!(rep_v.incomplete[0].id, "heft_cand");
+    }
 }
 
 #[test]

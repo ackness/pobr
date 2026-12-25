@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::calc::{BuildSpec, StageOutputs, SupportSpec, evaluate_pipeline};
 use crate::pack::GamePack;
-use crate::resolve::{has_unresolved_pack_refs, resolve_build_with_pack};
+use crate::resolve::{UnsupLog, has_unresolved_pack_refs, resolve_build_with_pack};
 use crate::rules::{BindingRegistry, ConditionKey, CoverageGate, ScenarioVar};
 use crate::rules_items::build_default_registry;
 use crate::types::{SourceInstanceId, SourcePacket, StatOrigin};
@@ -160,67 +160,64 @@ impl Session {
     fn eval_build(&self, build: &BuildSpec) -> StageOutputs {
         let mut extra = Vec::new();
         let sc = &build.scenario;
-        let mut chk = |i: &str, opt: Option<f64>, s: &str, r: &str, z: bool| {
+        for (inst, opt, stat, reason, allow_zero) in [
+            (
+                "build",
+                build.skill_base_multiplier,
+                "skill_base_multiplier",
+                "invalid_skill_multiplier",
+                true,
+            ),
+            (
+                "build",
+                build.skill_attack_speed_multiplier,
+                "skill_attack_speed_multiplier",
+                "invalid_skill_multiplier",
+                true,
+            ),
+            (
+                "build",
+                build.skill_added_attack_time_ms,
+                "skill_added_attack_time_ms",
+                "invalid_skill_added_attack_time",
+                true,
+            ),
+            (
+                "scenario",
+                Some(sc.enemy_armour),
+                "enemy_armour",
+                "invalid_enemy_armour",
+                true,
+            ),
+            (
+                "scenario",
+                sc.enemy_accuracy,
+                "enemy_accuracy",
+                "invalid_enemy_accuracy",
+                true,
+            ),
+            (
+                "scenario",
+                sc.enemy_ailment_threshold,
+                "enemy_ailment_threshold",
+                "invalid_enemy_ailment_threshold",
+                false,
+            ),
+        ] {
             if let Some(v) = opt
-                && (!v.is_finite() || v < 0.0 || (!z && v == 0.0))
+                && (!v.is_finite() || v < 0.0 || (!allow_zero && v == 0.0))
             {
-                let msg = if r.is_empty() {
-                    format!("invalid_{s}")
-                } else {
-                    r.to_owned()
-                };
-                crate::resolve::push_unsup(&mut extra, i, s, v, msg);
+                extra.log(inst, stat, v, reason);
             }
-        };
-        let (b, s) = ("build", "scenario");
-        let (rm, ra) = (
-            "invalid_skill_multiplier",
-            "invalid_skill_added_attack_time",
-        );
-        chk(
-            b,
-            build.skill_base_multiplier,
-            "skill_base_multiplier",
-            rm,
-            true,
-        );
-        chk(
-            b,
-            build.skill_attack_speed_multiplier,
-            "skill_attack_speed_multiplier",
-            rm,
-            true,
-        );
-        chk(
-            b,
-            build.skill_added_attack_time_ms,
-            "skill_added_attack_time_ms",
-            ra,
-            true,
-        );
-        chk(s, Some(sc.enemy_armour), "enemy_armour", "", true);
-        chk(s, sc.enemy_accuracy, "enemy_accuracy", "", true);
-        chk(
-            s,
-            sc.enemy_ailment_threshold,
-            "enemy_ailment_threshold",
-            "",
-            false,
-        );
+        }
         if sc
             .enemy_hit_damage
             .is_some_and(|d| d.iter().any(|v| !v.is_finite() || *v < 0.0))
         {
-            crate::resolve::push_unsup(
-                &mut extra,
-                s,
-                "enemy_hit_damage",
-                0.0,
-                "invalid_enemy_hit_damage",
-            );
+            extra.log0("scenario", "enemy_hit_damage", "invalid_enemy_hit_damage");
         }
         if self.pack.is_none() && has_unresolved_pack_refs(build) {
-            crate::resolve::push_unsup(&mut extra, b, "game_pack", 0.0, "missing_game_pack");
+            extra.log0("build", "game_pack", "missing_game_pack");
         }
         extra.extend(build.import_unsupported.iter().cloned());
         let mut out = if let Some(pack) = &self.pack {
