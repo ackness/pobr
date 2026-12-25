@@ -194,6 +194,13 @@ pub enum ConditionKey {
     WeaponSetOne,
     WeaponSetTwo,
     Above90PctMana,
+    EnemyLowLife,
+    EnemyIsolated,
+    HaveMomentum,
+    HasIceBite,
+    BuffLifetap,
+    EnemyBleeding,
+    ImpaledRecently,
 }
 
 /// Named numeric scenario variables referenced by scaling/threshold tags.
@@ -219,6 +226,7 @@ pub enum ScenarioVar {
     BannerValour,
     WitheredStacks,
     CriticalWeaknessStacks,
+    SocketedRunes,
 }
 
 /// Aggregation semantics for numeric modifiers.
@@ -294,6 +302,7 @@ pub enum StatRef {
     Armour,
     Evasion,
     BlockChance,
+    HelmetArmour,
     HelmetEs,
     BodyArmour,
     BodyEvasion,
@@ -366,6 +375,8 @@ pub enum FlagId {
     PoisonOnCrit,
     LuckyDamage,
     CullingStrike,
+    IgnoreEnemyRes,
+    InvertEnemyRes,
     NoLifeLeechStopFull,
     LifeLeechOvercap,
     MinionSplash,

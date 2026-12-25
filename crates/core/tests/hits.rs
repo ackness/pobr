@@ -377,23 +377,33 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
 }
 
 #[test]
-fn close_combat_stays_unsupported_and_heft_scales_only_max_physical() {
-    // CloseCombat remains unsupported until distance ramp is explicitly bound.
-    let cc = BuildSpec {
-        weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
-        packets: vec![passive_pkt(
-            "sup",
-            &[(
-                "support_close_combat_attack_damage_+%_final_from_distance",
-                30.0,
+fn close_combat_distance_ramp_and_heft_scales_only_max_physical() {
+    // CloseCombat ramps linearly from +30% more at <=10 units down to 0% at >=35 units;
+    // when enemy_distance is unset, the DistanceRamp tag evaluates to 0 (no bonus).
+    let eval_cc = |dist: Option<f64>| {
+        let cc = BuildSpec {
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            packets: vec![passive_pkt(
+                "sup",
+                &[(
+                    "support_close_combat_attack_damage_+%_final_from_distance",
+                    30.0,
+                )],
             )],
-        )],
-        ..Default::default()
+            scenario: ScenarioInput {
+                enemy_distance: dist,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let r = Session::open(cc).unwrap().eval(&[MetricId::MainHandAvgHit]);
+        assert!(r.complete, "unsupported: {:?}", r.coverage_gate.unsupported);
+        r.metrics[&MetricId::MainHandAvgHit]
     };
-    let r = Session::open(cc).unwrap().eval(&[MetricId::MainHandAvgHit]);
-    assert!(!r.complete);
-    assert_eq!(r.coverage_gate.unsupported.len(), 1);
-    approx(r.metrics[&MetricId::MainHandAvgHit], 100.0);
+    approx(eval_cc(None), 100.0);
+    approx(eval_cc(Some(10.0)), 130.0);
+    approx(eval_cc(Some(22.5)), 115.0);
+    approx(eval_cc(Some(35.0)), 100.0);
 
     // Heft scales ONLY maximum physical damage, leaving minimum unchanged:
     // [50, 150] with +30% more max phys -> [50, 195] -> avg = 122.5 (NOT 130.0!).
@@ -694,4 +704,229 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
     let rs = Session::open(ss).unwrap().eval(&[MetricId::MainHandAvgHit]);
     assert!(rs.complete);
     approx(rs.metrics[&MetricId::MainHandAvgHit], 140.0);
+}
+
+#[test]
+fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
+    // Cooldown rate cap: 1000ms base cooldown with +100% cooldown recovery -> 0.5s -> snapped up
+    // to 33ms tick (16 ticks = 0.528s -> ~1.8939/s), below weapon's 4.0 APS.
+    let cd_build = BuildSpec {
+        weapons: vec![WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 100.0,
+            base_phys_max: 100.0,
+            base_aps: 4.0,
+            base_crit_pct: 0.0,
+            ignore_poison_cap: false,
+            base_poison_dps: 0.0,
+        }],
+        skill_cooldown_ms: Some(1000.0),
+        packets: vec![passive_pkt("cd", &[("base_cooldown_speed_+%", 100.0)])],
+        ..Default::default()
+    };
+    let rc = Session::open(cd_build)
+        .unwrap()
+        .eval(&[MetricId::CombinedAps]);
+    assert!(rc.complete);
+    let expected_cd_rate = 1.0 / ((0.5_f64 / 0.033).ceil() * 0.033);
+    approx(rc.metrics[&MetricId::CombinedAps], expected_cd_rate);
+
+    // Crossbow reload cycle: 2.0 APS (0.5s shot) + 1000ms reload -> 1.5s cycle -> 0.6667/s.
+    let xbow = BuildSpec {
+        weapons: vec![WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 100.0,
+            base_phys_max: 100.0,
+            base_aps: 2.0,
+            base_crit_pct: 0.0,
+            ignore_poison_cap: false,
+            base_poison_dps: 0.0,
+        }],
+        skill_reload_time_ms: Some(1000.0),
+        ..Default::default()
+    };
+    let rx = Session::open(xbow).unwrap().eval(&[MetricId::CombinedAps]);
+    assert!(rx.complete);
+    approx(rx.metrics[&MetricId::CombinedAps], 1.0 / 1.5);
+
+    // ExposureEffect + InvertEnemyRes (Rakiata's Flow) + IgnoreEnemyRes:
+    // 100 fire dmg vs 50% enemy fire resist:
+    //  - With -20% exposure + 50% increased exposure effect -> -30% -> net 20% res -> 80 dmg.
+    //  - With InvertEnemyRes (vs 50% res, no exposure) -> -50% res -> 150 dmg.
+    let exp_build = BuildSpec {
+        spell_base: Some(pobr_core::SpellSpec {
+            base_fire: 100.0,
+            base_cast_rate: 1.0,
+            ..Default::default()
+        }),
+        packets: vec![passive_pkt("exp", &[("exposure_effect_+%", 50.0)])],
+        scenario: ScenarioInput {
+            enemy_resists: [0.0, 50.0, 0.0, 0.0, 0.0],
+            enemy_exposures: [0.0, -20.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let re = Session::open(exp_build)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(re.complete);
+    approx(re.metrics[&MetricId::MainHandAvgHit], 80.0);
+
+    let inv_build = BuildSpec {
+        spell_base: Some(pobr_core::SpellSpec {
+            base_fire: 100.0,
+            base_cast_rate: 1.0,
+            ..Default::default()
+        }),
+        packets: vec![passive_pkt(
+            "rakiata",
+            &[(
+                "empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance",
+                100.0,
+            )],
+        )],
+        scenario: ScenarioInput {
+            enemy_resists: [0.0, 50.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let ri = Session::open(inv_build)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(ri.complete);
+    approx(ri.metrics[&MetricId::MainHandAvgHit], 150.0);
+
+    // ArmourAppliesToElem + partial ManaBeforeLife + Deflection strictly raise FireMaxHit / EHP.
+    let base_surv = BuildSpec {
+        base_life: 1000.0,
+        base_mana: 1000.0,
+        base_armour: 10_000.0,
+        base_evasion: 5_000.0,
+        scenario: ScenarioInput {
+            base_resistance_penalty: 0.0,
+            enemy_accuracy: Some(1000.0),
+            enemy_hit_damage: Some([500.0, 500.0, 500.0, 500.0, 500.0]),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let s0 = Session::open(base_surv.clone())
+        .unwrap()
+        .eval(&[MetricId::FireMaxHit, MetricId::Ehp]);
+    let mut boosted = base_surv;
+    boosted.packets.push(passive_pkt(
+        "def",
+        &[
+            ("base_armour_%_applies_to_fire_damage", 100.0),
+            ("base_damage_removed_from_mana_before_life_%", 50.0),
+            ("base_deflection_rating_%_of_evasion_rating", 100.0),
+        ],
+    ));
+    let s1 = Session::open(boosted)
+        .unwrap()
+        .eval(&[MetricId::FireMaxHit, MetricId::Ehp]);
+    assert!(
+        s1.complete,
+        "unsupported: {:?}",
+        s1.coverage_gate.unsupported
+    );
+    assert!(s1.metrics[&MetricId::FireMaxHit] > s0.metrics[&MetricId::FireMaxHit] * 1.5);
+    assert!(s1.metrics[&MetricId::Ehp] > s0.metrics[&MetricId::Ehp] * 1.5);
+}
+
+#[test]
+fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
+    let Some(pack) = load_pack() else {
+        return;
+    };
+    let shield_id = pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/Shields/"))
+        .expect("pack has a shield base item")
+        .id
+        .clone();
+    // Quality injection: ShieldWallPlayer Q20 grants +40% more damage (`shield_wall_damage_+%_final_when_slammed`).
+    let sw_base = |quality: u16| BuildSpec {
+        skill_level: Some(("ShieldWallPlayer".into(), 20)),
+        skill_quality: quality,
+        equipped_bases: vec![(SlotKind::Shield, shield_id.clone())],
+        item_armour_overrides: vec![(
+            SlotKind::Shield,
+            shield_id.clone(),
+            [1000.0, 0.0, 0.0, 25.0],
+        )],
+        ..Default::default()
+    };
+    let r0 = Session::open_with_pack(sw_base(0), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    let r20 = Session::open_with_pack(sw_base(20), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(r0.metrics[&MetricId::MainHandAvgHit] > 0.0);
+    approx(
+        r20.metrics[&MetricId::MainHandAvgHit],
+        r0.metrics[&MetricId::MainHandAvgHit] * 1.4,
+    );
+
+    // ShieldBlockPlayer off-hand damage comes from `constant_stats` (`per_5_shield_armour`).
+    let sb = BuildSpec {
+        skill_level: Some(("ShieldBlockPlayer".into(), 20)),
+        equipped_bases: vec![(SlotKind::Shield, shield_id.clone())],
+        item_armour_overrides: vec![(SlotKind::Shield, shield_id, [1000.0, 0.0, 0.0, 25.0])],
+        ..Default::default()
+    };
+    let rsb = Session::open_with_pack(sb, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(
+        rsb.metrics[&MetricId::MainHandAvgHit] > 500.0,
+        "expected ShieldBlockPlayer constant_stats off-hand damage > 500, got {}",
+        rsb.metrics[&MetricId::MainHandAvgHit]
+    );
+
+    // Multi-StatSet: GasArrowPlayer set_index=1 resolves its explosion StatSet cleanly.
+    let ga1 = BuildSpec {
+        skill_level: Some(("GasArrowPlayer".into(), 20)),
+        skill_set_index: 1,
+        ..Default::default()
+    };
+    let rga = Session::open_with_pack(ga1, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(rga.metrics[&MetricId::MainHandAvgHit] > 0.0);
+
+    // RPN check: SupportCloseCombatPlayer requires Melee/Attack and must NOT apply to SparkPlayer.
+    let spark_cc = BuildSpec {
+        skill_level: Some(("SparkPlayer".into(), 20)),
+        linked_supports: vec!["SupportCloseCombatPlayer".into()],
+        scenario: ScenarioInput {
+            enemy_distance: Some(10.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let rcc = Session::open_with_pack(spark_cc, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    let rbase = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("SparkPlayer".into(), 20)),
+            scenario: ScenarioInput {
+                enemy_distance: Some(10.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::MainHandAvgHit]);
+    approx(
+        rcc.metrics[&MetricId::MainHandAvgHit],
+        rbase.metrics[&MetricId::MainHandAvgHit],
+    );
 }

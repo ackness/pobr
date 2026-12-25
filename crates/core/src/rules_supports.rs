@@ -198,6 +198,9 @@ pub(crate) fn register_conversion_and_support_families(
         ("active_skill_damage_+%_final_while_dual_wielding", T::Player, K::Damage, M::More, TM::NONE, C::DualWielding),
         ("active_skill_attack_speed_+%_final_while_dual_wielding", T::Player, K::Speed, M::More, TM::ATTACK, C::DualWielding),
         ("support_executioner_damage_+%_final_while_on_low_life", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::OnLowLife),
+        ("support_executioner_damage_vs_enemies_on_low_life_+%_final", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::EnemyLowLife),
+        ("support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::EnemyIsolated),
+        ("support_momnetum_damage_+%_final_with_momentum", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::HaveMomentum),
         ("support_rageforged_enraged_damage_+%_final", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::HasRage),
         ("support_spell_damage_+%_final_while_above_90%_maximum_mana", T::SupportedSkill, K::Damage, M::More, TM::SPELL, C::Above90PctMana),
         ("support_rigwald_attack_speed_+%_in_weapon_set_one", T::SupportedSkill, K::Speed, M::Inc, TM::ATTACK, C::WeaponSetOne),
@@ -222,6 +225,121 @@ pub(crate) fn register_conversion_and_support_families(
                 pct_slot: 0,
                 is_gain: true,
                 tags: vec![],
+            })
+            .collect(),
+    )?;
+
+    reg.register_single(
+        "support_ice_bite_buff_grant_%_added_cold_attack_damage",
+        vec![EffectOp::ConvertOrGain {
+            target: T::SupportedSkill,
+            req: TM::ATTACK,
+            exc: TM::NONE,
+            from: None,
+            to: D::Cold,
+            pct_slot: 0,
+            is_gain: true,
+            tags: vec![Tag::Cond(C::HasIceBite, false)],
+        }],
+    )?;
+    for (id, req) in [
+        ("hits_ignore_enemy_fire_resistance", TM::FIRE),
+        ("hits_ignore_enemy_cold_resistance", TM::COLD),
+        ("hits_ignore_enemy_lightning_resistance", TM::LIGHTNING),
+        ("hits_ignore_enemy_chaos_resistance", TM::CHAOS),
+        ("hits_ignore_enemy_elemental_resistances", TM::ELEM),
+    ] {
+        reg.register_single(id, vec![mflag(T::Player, F::IgnoreEnemyRes, req, vec![])])?;
+    }
+    reg.register_single(
+        "empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance",
+        vec![mflag(
+            T::SupportedSkill,
+            F::InvertEnemyRes,
+            TM::ELEM,
+            vec![],
+        )],
+    )?;
+    reg.register_single(
+        "support_close_combat_attack_damage_+%_final_from_distance",
+        vec![mt(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::ATTACK,
+            vec![Tag::DistanceRamp {
+                near: 10.0,
+                far: 35.0,
+                near_mult: 1.0,
+                far_mult: 0.0,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "deadeye_projectile_damage_+%_final_max_as_distance_travelled_increases",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::PROJECTILE,
+            vec![Tag::DistanceRamp {
+                near: 35.0,
+                far: 70.0,
+                near_mult: 0.0,
+                far_mult: 1.0,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "support_brutality_physical_damage_+%_final",
+        vec![m(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::PHYS,
+        )],
+    )?;
+    reg.register_single(
+        "shield_wall_damage_+%_final_when_slammed",
+        vec![m(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::NONE,
+        )],
+    )?;
+    reg.register_single(
+        "frozen_monsters_take_increased_damage",
+        vec![mc(
+            T::Enemy,
+            K::EnemyDamageTaken,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            C::EnemyFrozen,
+        )],
+    )?;
+    reg.register_single(
+        "non_skill_base_all_damage_%_to_gain_as_random_element_per_socketed_rune",
+        vec![D::Fire, D::Cold, D::Lightning]
+            .into_iter()
+            .map(|to| EffectOp::ConvertOrGain {
+                target: T::Player,
+                req: TM::NONE,
+                exc: TM::NONE,
+                from: None,
+                to,
+                pct_slot: 0,
+                is_gain: true,
+                tags: vec![Tag::PerVar {
+                    var: V::SocketedRunes,
+                    div: 3.0,
+                    cap: None,
+                }],
             })
             .collect(),
     )?;

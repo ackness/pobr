@@ -116,10 +116,12 @@ fn compute_ehp(
     base_pdr: f64,
     overwhelm_pct: f64,
     armour_applies_to_elem: bool,
+    elem_armour_mult: [f64; 4],
     resists: [f64; 4],
     dt_mult: f64,
     evade_chance: Option<f64>,
     block_chance: f64,
+    deflect_mult: f64,
 ) -> Option<f64> {
     let dmg = hit_damage?;
     if dmg.iter().any(|v| !v.is_finite() || *v < 0.0) {
@@ -143,34 +145,32 @@ fn compute_ehp(
         0.0
     };
 
-    let mut elem_taken = 0.0;
-    for (idx, &res) in resists[..3].iter().enumerate() {
-        let raw = dmg[idx + 1];
+    let mut non_phys_taken = [0.0; 4];
+    for i in 0..4 {
+        let raw = dmg[i + 1];
         if raw > 0.0 {
-            let armour_mult = if armour_applies_to_elem {
-                1.0 - phys_dr_with_overwhelm(armour, raw, 0.0, 0.0)
+            let post_res = raw * (1.0 - resists[i] / 100.0).max(0.0);
+            let eff_arm = armour * elem_armour_mult[i];
+            let arm_mult = if eff_arm > 0.0 {
+                1.0 - phys_dr_with_overwhelm(eff_arm, post_res, 0.0, 0.0)
             } else {
                 1.0
             };
-            elem_taken += raw * (1.0 - res / 100.0).max(0.0) * armour_mult * dt_mult;
+            non_phys_taken[i] = post_res * arm_mult * dt_mult;
         }
     }
-
-    let chaos_taken = if dmg[4] > 0.0 {
-        dmg[4] * (1.0 - resists[3] / 100.0).max(0.0) * dt_mult
-    } else {
-        0.0
-    };
+    let elem_taken: f64 = non_phys_taken[..3].iter().sum();
+    let chaos_taken = non_phys_taken[3];
 
     let non_chaos_drain = if full_pool > 0.0 {
-        (phys_taken + elem_taken) / full_pool
+        (phys_taken + elem_taken) * deflect_mult / full_pool
     } else if phys_taken + elem_taken > 0.0 {
         return Some(0.0);
     } else {
         0.0
     };
     let chaos_drain = if chaos_pool > 0.0 {
-        chaos_taken / chaos_pool
+        chaos_taken * deflect_mult / chaos_pool
     } else if chaos_taken > 0.0 {
         return Some(0.0);
     } else {
@@ -204,29 +204,25 @@ pub(super) fn evaluate_survival(
     let mods = &actors.mods;
     let mut snap = StatSnapshot::from_build(build);
 
-    // Populate settled per-slot defences first so `PerStat`/`InvPerStat` mods (Subterfuge Mask,
-    // Spectral Ward, shield-armour scaling) evaluate naturally through `ModStore`.
-    let sum_slot_def = |slot_pred: fn(SlotKind, &str) -> bool| -> [f64; 3] {
+    // Populate settled per-slot defences first so `PerStat`/`InvPerStat` mods evaluate naturally.
+    let sum_slot_def = |pred: fn(SlotKind, &str) -> bool| -> [f64; 3] {
         let mut tot = [0.0; 3];
+        let mut add = |v: [f64; 3]| (0..3).for_each(|i| tot[i] += v[i]);
         if !build.resolved_slot_defences.is_empty() {
             for (s, id, v) in &build.resolved_slot_defences {
-                if slot_pred(*s, id) {
-                    for i in 0..3 {
-                        tot[i] += v[i];
-                    }
+                if pred(*s, id) {
+                    add(*v);
                 }
             }
         } else {
             for (s, id) in &build.equipped_bases {
-                if slot_pred(*s, id)
+                if pred(*s, id)
                     && let Some((_, _, v)) = build
                         .item_armour_overrides
                         .iter()
                         .find(|(os, oid, _)| os == s && oid == id)
                 {
-                    for i in 0..3 {
-                        tot[i] += v[i];
-                    }
+                    add([v[0], v[1], v[2]]);
                 }
             }
         }
@@ -240,12 +236,10 @@ pub(super) fn evaluate_survival(
     let focus_def = sum_slot_def(|s, id| {
         s == SlotKind::WeaponOff && (id.contains("/Foci/") || id.contains("/Focii/"))
     });
-    snap.body_armour = body_def[0];
-    snap.body_evasion = body_def[1];
-    snap.helmet_es = helmet_def[2];
-    snap.shield_armour = shield_def[0];
-    snap.shield_evasion = shield_def[1];
-    snap.focus_es = focus_def[2];
+    (snap.body_armour, snap.body_evasion) = (body_def[0], body_def[1]);
+    (snap.helmet_armour, snap.helmet_es) = (helmet_def[0], helmet_def[2]);
+    (snap.shield_armour, snap.shield_evasion, snap.focus_es) =
+        (shield_def[0], shield_def[1], focus_def[2]);
 
     let ev = |k, ctx, s: &StatSnapshot, d| mods.eval(TargetSel::Player, k, ctx, s, d);
     let bs = |k, ctx, s: &StatSnapshot| mods.base_sum(TargetSel::Player, k, ctx, s);
@@ -284,18 +278,12 @@ pub(super) fn evaluate_survival(
     };
     snap.max_life = max_life;
 
-    let slot_pct = |k, mask| ev(k, mask, &snap, 0.0) / 100.0;
-    let body_arm_pct = slot_pct(ModKey::SlotArmourPct, TagMask::BODY_ARMOUR);
-    let body_eva_pct = slot_pct(ModKey::SlotEvasionPct, TagMask::BODY_ARMOUR);
-    let focus_es_pct = slot_pct(ModKey::SlotEsPct, TagMask::FOCUS);
-    let shield_arm_pct = slot_pct(ModKey::SlotArmourPct, TagMask::SHIELD);
-    let shield_eva_pct = slot_pct(ModKey::SlotEvasionPct, TagMask::SHIELD);
-    let shield_es_pct = slot_pct(ModKey::SlotEsPct, TagMask::SHIELD);
-
+    let slot_pct = |k, mask, s: &StatSnapshot| ev(k, mask, s, 0.0) / 100.0;
     let eff_base_es = build.base_es + converted_life_base;
     let flat_es_mods = bs(ModKey::EnergyShield, none, &snap);
-    let es_more = more(ModKey::EnergyShield, none, &snap);
-    let slot_es_bonus = (shield_def[2] * shield_es_pct + focus_def[2] * focus_es_pct) * es_more;
+    let slot_es_bonus = (shield_def[2] * slot_pct(ModKey::SlotEsPct, TagMask::SHIELD, &snap)
+        + focus_def[2] * slot_pct(ModKey::SlotEsPct, TagMask::FOCUS, &snap))
+        * more(ModKey::EnergyShield, none, &snap);
     let raw_es = ev(ModKey::EnergyShield, none, &snap, eff_base_es) + slot_es_bonus;
     let (max_es, eb_mana_base) = if has_eb {
         (0.0, (eff_base_es + flat_es_mods).max(0.0))
@@ -317,15 +305,17 @@ pub(super) fn evaluate_survival(
     snap.max_mana = max_mana;
 
     // Evasion & Armour (Subterfuge Mask via PerStat(HelmetEs), EvasionWhileEs via StatThresh(MaxEs > 0)).
-    let armour_more = more(ModKey::Armour, none, &snap);
-    let slot_armour_bonus =
-        (body_def[0] * body_arm_pct + shield_def[0] * shield_arm_pct) * armour_more;
+    let slot_armour_bonus = (body_def[0]
+        * slot_pct(ModKey::SlotArmourPct, TagMask::BODY_ARMOUR, &snap)
+        + shield_def[0] * slot_pct(ModKey::SlotArmourPct, TagMask::SHIELD, &snap))
+        * more(ModKey::Armour, none, &snap);
     let raw_armour =
         (ev(ModKey::Armour, none, &snap, build.base_armour) + slot_armour_bonus).max(0.0);
-
     let flat_evasion_mods = bs(ModKey::Evasion, none, &snap);
-    let eva_more = more(ModKey::Evasion, none, &snap);
-    let slot_eva_bonus = (body_def[1] * body_eva_pct + shield_def[1] * shield_eva_pct) * eva_more;
+    let slot_eva_bonus = (body_def[1]
+        * slot_pct(ModKey::SlotEvasionPct, TagMask::BODY_ARMOUR, &snap)
+        + shield_def[1] * slot_pct(ModKey::SlotEvasionPct, TagMask::SHIELD, &snap))
+        * more(ModKey::Evasion, none, &snap);
     let raw_evasion =
         (ev(ModKey::Evasion, none, &snap, build.base_evasion) + slot_eva_bonus).max(0.0);
     let (armour, evasion) = if has_ir {
@@ -370,7 +360,18 @@ pub(super) fn evaluate_survival(
         * more(ModKey::DamageTaken, none, &snap))
     .max(1e-9);
     let base_pdr = ev(ModKey::PhysDamageReduction, none, &snap, 0.0);
-    let mom_pool = if has_mom { max_mana.max(0.0) } else { 0.0 };
+    let mom_frac = if has_mom {
+        1.0
+    } else {
+        (ev(ModKey::ManaBeforeLife, none, &snap, 0.0) / 100.0).clamp(0.0, 1.0)
+    };
+    let mom_pool = if mom_frac >= 1.0 {
+        max_mana.max(0.0)
+    } else if mom_frac > 0.0 {
+        (max_life * mom_frac / (1.0 - mom_frac)).min(max_mana.max(0.0))
+    } else {
+        0.0
+    };
     let full_pool = (max_life + max_es + mom_pool).max(0.0);
     let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
         max_es
@@ -380,6 +381,25 @@ pub(super) fn evaluate_survival(
     let chaos_pool = (max_life + es_chaos_cap + mom_pool).max(0.0);
 
     let armour_for_elem = build.scenario.armour_applies_to_elem;
+    let elem_armour_mult = [
+        DamageType::Fire,
+        DamageType::Cold,
+        DamageType::Lightning,
+        DamageType::Chaos,
+    ]
+    .map(|dt| {
+        if armour_for_elem && dt != DamageType::Chaos {
+            1.0
+        } else {
+            (ev(
+                ModKey::ArmourAppliesToElem,
+                TagMask::damage_ctx(dt),
+                &snap,
+                0.0,
+            ) / 100.0)
+                .max(0.0)
+        }
+    });
     let phys_max_hit = solve_armoured_max_hit(
         full_pool,
         if armour_for_elem { 0.0 } else { armour },
@@ -387,23 +407,19 @@ pub(super) fn evaluate_survival(
         build.scenario.enemy_phys_overwhelm,
         dt_mult,
     );
-    let elem_max_hit = |res: f64| -> f64 {
-        if armour_for_elem {
-            solve_armoured_max_hit(
-                full_pool,
-                armour,
-                0.0,
-                0.0,
-                dt_mult * (1.0 - res / 100.0).max(1e-9),
-            )
+    let mitigated_max_hit = |pool: f64, res: f64, arm_mult: f64| -> f64 {
+        let res_taken = (1.0 - res / 100.0).max(1e-9);
+        let eff_arm = armour * arm_mult;
+        if eff_arm > 0.0 {
+            solve_armoured_max_hit(pool, eff_arm, 0.0, 0.0, dt_mult) / res_taken
         } else {
-            full_pool / ((1.0 - res / 100.0).max(1e-9) * dt_mult)
+            pool / (res_taken * dt_mult)
         }
     };
-    let fire_max_hit = elem_max_hit(fire_res);
-    let cold_max_hit = elem_max_hit(cold_res);
-    let lightning_max_hit = elem_max_hit(lightning_res);
-    let chaos_max_hit = chaos_pool / ((1.0 - chaos_res / 100.0).max(1e-9) * dt_mult);
+    let fire_max_hit = mitigated_max_hit(full_pool, fire_res, elem_armour_mult[0]);
+    let cold_max_hit = mitigated_max_hit(full_pool, cold_res, elem_armour_mult[1]);
+    let lightning_max_hit = mitigated_max_hit(full_pool, lightning_res, elem_armour_mult[2]);
+    let chaos_max_hit = mitigated_max_hit(chaos_pool, chaos_res, elem_armour_mult[3]);
     let worst_max_hit = phys_max_hit
         .min(fire_max_hit)
         .min(cold_max_hit)
@@ -453,6 +469,26 @@ pub(super) fn evaluate_survival(
         .clamp(0.0, INHERENT_BLOCK_CHANCE_MAX);
     snap.block_chance = block_chance;
 
+    let deflect_pct = ev(ModKey::DeflectionFromEvasion, none, &snap, 0.0).max(0.0);
+    let deflect_mult = if deflect_pct > 0.0
+        && evasion > 0.0
+        && let Some(acc) = build
+            .scenario
+            .enemy_accuracy
+            .filter(|a| a.is_finite() && *a >= 0.0)
+    {
+        let rating = evasion * deflect_pct / 100.0;
+        let chance = if acc == 0.0 {
+            1.0
+        } else {
+            (rating / (rating + 4.0 * acc)).clamp(0.0, 1.0)
+        };
+        let reduc =
+            (0.40 + ev(ModKey::DeflectedDamagePct, none, &snap, 0.0) / 100.0).clamp(0.0, 0.90);
+        1.0 - chance * reduc
+    } else {
+        1.0
+    };
     let ehp = compute_ehp(
         build.scenario.enemy_hit_damage,
         full_pool,
@@ -461,10 +497,12 @@ pub(super) fn evaluate_survival(
         base_pdr,
         build.scenario.enemy_phys_overwhelm,
         armour_for_elem,
+        elem_armour_mult,
         [fire_res, cold_res, lightning_res, chaos_res],
         dt_mult,
         evade_chance,
         block_chance,
+        deflect_mult,
     );
 
     (

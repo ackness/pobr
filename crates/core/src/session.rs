@@ -169,41 +169,55 @@ impl Session {
                 reason: reason.into(),
             });
         };
-        for (opt, stat, reason) in [
+        for (inst, opt, stat, reason, allow_zero) in [
             (
+                "build",
                 build.skill_base_multiplier,
                 "skill_base_multiplier",
                 "invalid_skill_multiplier",
+                true,
             ),
             (
+                "build",
                 build.skill_attack_speed_multiplier,
                 "skill_attack_speed_multiplier",
                 "invalid_skill_multiplier",
+                true,
             ),
             (
+                "build",
                 build.skill_added_attack_time_ms,
                 "skill_added_attack_time_ms",
                 "invalid_skill_added_attack_time",
+                true,
+            ),
+            (
+                "scenario",
+                Some(build.scenario.enemy_armour),
+                "enemy_armour",
+                "invalid_enemy_armour",
+                true,
+            ),
+            (
+                "scenario",
+                build.scenario.enemy_accuracy,
+                "enemy_accuracy",
+                "invalid_enemy_accuracy",
+                true,
+            ),
+            (
+                "scenario",
+                build.scenario.enemy_ailment_threshold,
+                "enemy_ailment_threshold",
+                "invalid_enemy_ailment_threshold",
+                false,
             ),
         ] {
             if let Some(v) = opt
-                && (!v.is_finite() || v < 0.0)
+                && (!v.is_finite() || v < 0.0 || (!allow_zero && v == 0.0))
             {
-                fail("build", stat, v, reason);
+                fail(inst, stat, v, reason);
             }
-        }
-        if !build.scenario.enemy_armour.is_finite() || build.scenario.enemy_armour < 0.0 {
-            fail(
-                "scenario",
-                "enemy_armour",
-                build.scenario.enemy_armour,
-                "invalid_enemy_armour",
-            );
-        }
-        if let Some(acc) = build.scenario.enemy_accuracy
-            && (!acc.is_finite() || acc < 0.0)
-        {
-            fail("scenario", "enemy_accuracy", acc, "invalid_enemy_accuracy");
         }
         if let Some(dmg) = build.scenario.enemy_hit_damage
             && dmg.iter().any(|v| !v.is_finite() || *v < 0.0)
@@ -213,16 +227,6 @@ impl Session {
                 "enemy_hit_damage",
                 0.0,
                 "invalid_enemy_hit_damage",
-            );
-        }
-        if let Some(thr) = build.scenario.enemy_ailment_threshold
-            && (!thr.is_finite() || thr <= 0.0)
-        {
-            fail(
-                "scenario",
-                "enemy_ailment_threshold",
-                thr,
-                "invalid_enemy_ailment_threshold",
             );
         }
 
@@ -260,32 +264,33 @@ impl Session {
         let mut out = self.eval_build(&self.build);
         let mut map = BTreeMap::new();
         for &m in metrics {
-            let val =
-                match project_metric(&out, m, &self.build) {
-                    Ok(raw) if raw.is_finite() => raw,
-                    Ok(_) => {
-                        out.resolved.coverage_gate.unsupported.push(
-                            crate::rules::UnsupportedEntry {
-                                instance_id: SourceInstanceId("calc".into()),
-                                stat_id: format!("{m:?}"),
-                                value: 0.0,
-                                reason: "non_finite_metric".into(),
-                            },
-                        );
-                        0.0
-                    }
-                    Err(reason) => {
-                        out.resolved.coverage_gate.unsupported.push(
-                            crate::rules::UnsupportedEntry {
-                                instance_id: SourceInstanceId("scenario".into()),
-                                stat_id: format!("{m:?}"),
-                                value: 0.0,
-                                reason: reason.into(),
-                            },
-                        );
-                        0.0
-                    }
-                };
+            let res = project_metric(&out, m, &self.build).and_then(|v| {
+                if v.is_finite() {
+                    Ok(v)
+                } else {
+                    Err("non_finite_metric")
+                }
+            });
+            let val = match res {
+                Ok(v) => v,
+                Err(reason) => {
+                    let inst = if reason == "non_finite_metric" {
+                        "calc"
+                    } else {
+                        "scenario"
+                    };
+                    out.resolved
+                        .coverage_gate
+                        .unsupported
+                        .push(crate::rules::UnsupportedEntry {
+                            instance_id: SourceInstanceId(inst.into()),
+                            stat_id: format!("{m:?}"),
+                            value: 0.0,
+                            reason: reason.into(),
+                        });
+                    0.0
+                }
+            };
             map.insert(m, val);
         }
         EvalReport {

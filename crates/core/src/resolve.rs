@@ -1,5 +1,5 @@
 //! Pack-backed domain resolution: resolves `BuildSpec` references (`allocated_passives`,
-//! `equipped_bases`, `skill_level`, `scenario.enemy_level`) against an immutable `GamePack v2`.
+//! `equipped_bases`, `skill_level`, `scenario.enemy_level`) against an immutable `GamePack v3`.
 //! Any unknown ID, duplicate weapon slot, or missing primary scaling row is recorded explicitly
 //! as an `UnsupportedEntry` (fail-closed).
 
@@ -8,7 +8,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::calc::{BuildSpec, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, ModRecord, MonsterLevelRecord, PassiveNodeRecord};
 use crate::rules::UnsupportedEntry;
-use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
+use crate::types::{
+    Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatOrigin, StatSlot,
+};
+
+const OFF_HAND_SHIELD_STATS: [&str; 6] = [
+    "off_hand_weapon_minimum_physical_damage",
+    "off_hand_weapon_maximum_physical_damage",
+    "off_hand_minimum_added_physical_damage_per_15_shield_armour",
+    "off_hand_maximum_added_physical_damage_per_15_shield_armour",
+    "off_hand_minimum_added_physical_damage_per_5_shield_armour",
+    "off_hand_maximum_added_physical_damage_per_5_shield_armour",
+];
 
 fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
     StatSlot {
@@ -16,6 +27,29 @@ fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
         value,
         is_local: false,
     }
+}
+
+fn push_skill_pkt(
+    packets: &mut Vec<SourcePacket>,
+    instance_id: String,
+    effect_id: String,
+    set_id: String,
+    entity_id: String,
+    slots: Vec<StatSlot>,
+) {
+    if slots.is_empty() {
+        return;
+    }
+    packets.push(SourcePacket {
+        instance_id: SourceInstanceId(instance_id),
+        domain: SourceDomain::Skill { effect_id, set_id },
+        slots,
+        provenance: Provenance {
+            entity_id,
+            raw_text: None,
+            origin: StatOrigin::Authored,
+        },
+    });
 }
 
 fn push_unsup(
@@ -67,16 +101,28 @@ pub(crate) fn resolve_build_with_pack(
     let mut out = build.clone();
     let mut unsupported = Vec::new();
 
-    if !build.allocated_passives.is_empty() {
-        resolve_passives(&mut out, pack, &mut unsupported);
-    }
-    if !build.passive_attribute_choices.is_empty() || !build.socketed_jewels.is_empty() {
-        resolve_passive_attachments(&mut out, pack, &mut unsupported);
+    if !build.allocated_passives.is_empty()
+        || !build.passive_attribute_choices.is_empty()
+        || !build.socketed_jewels.is_empty()
+    {
+        let by_id: BTreeMap<u32, &PassiveNodeRecord> =
+            pack.passives.iter().map(|n| (n.graph_id, n)).collect();
+        if !build.allocated_passives.is_empty() {
+            resolve_passives(&mut out, &by_id, &mut unsupported);
+        }
+        if !build.passive_attribute_choices.is_empty() || !build.socketed_jewels.is_empty() {
+            resolve_passive_attachments(&mut out, &by_id, &mut unsupported);
+        }
     }
     if !build.equipped_bases.is_empty() {
         resolve_equipped_bases(&mut out, pack, &mut unsupported);
     }
     apply_quiver_mod_effect(&mut out);
+    if let Some((effect_id, _)) = &build.skill_level
+        && let Some(set) = pack.primary_skill_set(effect_id)
+    {
+        out.active_skill_types = set.skill_types.clone();
+    }
     if !build.linked_supports.is_empty() {
         resolve_linked_supports(&mut out, pack, &mut unsupported);
     }
@@ -114,9 +160,11 @@ fn small_passive_multiplier(
     (1.0 + bonus_pct / 100.0).max(0.0)
 }
 
-fn resolve_passives(out: &mut BuildSpec, pack: &GamePack, unsupported: &mut Vec<UnsupportedEntry>) {
-    let by_graph_id: BTreeMap<u32, &PassiveNodeRecord> =
-        pack.passives.iter().map(|n| (n.graph_id, n)).collect();
+fn resolve_passives(
+    out: &mut BuildSpec,
+    by_graph_id: &BTreeMap<u32, &PassiveNodeRecord>,
+    unsupported: &mut Vec<UnsupportedEntry>,
+) {
     let overrides: BTreeMap<u32, u32> = out.passive_variant_overrides.iter().copied().collect();
     let allocated_set: BTreeSet<u32> = out.allocated_passives.iter().copied().collect();
     let mut effective_allocated: Vec<u32> = out.allocated_passives.clone();
@@ -125,7 +173,7 @@ fn resolve_passives(out: &mut BuildSpec, pack: &GamePack, unsupported: &mut Vec<
             effective_allocated.extend(anoint_gids.iter().copied());
         }
     }
-    let small_mult = small_passive_multiplier(&effective_allocated, &by_graph_id, &overrides);
+    let small_mult = small_passive_multiplier(&effective_allocated, by_graph_id, &overrides);
     let mut seen = BTreeSet::new();
 
     for &gid in &effective_allocated {
@@ -149,69 +197,69 @@ fn resolve_passives(out: &mut BuildSpec, pack: &GamePack, unsupported: &mut Vec<
         if node.stats.is_empty() {
             continue;
         }
-        // PoE2 Hulking Form scales regular main-tree small passives only — never keystones,
-        // notables, jewel sockets, ascendancy small nodes, travel attribute selection nodes,
-        // or variant-overridden nodes.
-        let is_attr_travel = node
-            .stats
-            .iter()
-            .any(|(k, _)| k == "display_passive_attribute_text");
-        let is_small = !is_overridden
+        let mult = if !is_overridden
             && !node.is_keystone
             && !node.is_notable
             && !node.is_jewel_socket
             && node.ascendancy.is_none()
-            && !is_attr_travel;
-        let mult = if is_small { small_mult } else { 1.0 };
+            && !node
+                .stats
+                .iter()
+                .any(|(k, _)| k == "display_passive_attribute_text")
+        {
+            small_mult
+        } else {
+            1.0
+        };
         let slots: Vec<StatSlot> = node
             .stats
             .iter()
             .filter(|(k, _)| k != "small_passives_effect_+%")
-            .map(|(stat_id, val)| StatSlot {
-                stat_id: stat_id.clone(),
-                value: if mult != 1.0 {
-                    (f64::from(*val) * mult).floor()
-                } else {
-                    f64::from(*val)
-                },
-                is_local: false,
+            .map(|(k, v)| {
+                let raw = f64::from(*v);
+                global_slot(
+                    k.clone(),
+                    if mult != 1.0 {
+                        (raw * mult).floor()
+                    } else {
+                        raw
+                    },
+                )
             })
             .collect();
-        if slots.is_empty() {
-            continue;
+        if !slots.is_empty() {
+            out.packets.push(SourcePacket {
+                instance_id: SourceInstanceId(format!("passive:{gid}:{}", node.id)),
+                domain: SourceDomain::Passive,
+                slots,
+                provenance: Provenance::default(),
+            });
         }
-        out.packets.push(SourcePacket {
-            instance_id: SourceInstanceId(format!("passive:{gid}:{}", node.id)),
-            domain: SourceDomain::Passive,
-            slots,
-            provenance: Provenance::default(),
-        });
     }
 }
 
 fn resolve_passive_attachments(
     out: &mut BuildSpec,
-    pack: &GamePack,
+    by_id: &BTreeMap<u32, &PassiveNodeRecord>,
     unsupported: &mut Vec<UnsupportedEntry>,
 ) {
     let allocated: BTreeSet<u32> = out.allocated_passives.iter().copied().collect();
-    let by_id: BTreeMap<u32, &PassiveNodeRecord> =
-        pack.passives.iter().map(|p| (p.graph_id, p)).collect();
-
     let mut attr_slots = Vec::new();
-    for (gid, choice) in &out.passive_attribute_choices {
-        let gid = *gid;
+    for &(gid, ref choice) in &out.passive_attribute_choices {
         if !allocated.contains(&gid) {
             continue;
         }
-        let Some(node) = by_id.get(&gid) else {
+        let mut fail_attr = |reason: &str| {
             push_unsup(
                 unsupported,
                 format!("attr_override:{gid}"),
                 format!("passive_attribute_override:{gid}"),
                 f64::from(gid),
-                "unknown_passive_graph_id",
+                reason,
             );
+        };
+        let Some(node) = by_id.get(&gid) else {
+            fail_attr("unknown_passive_graph_id");
             continue;
         };
         let Some(&(_, weight)) = node
@@ -219,13 +267,7 @@ fn resolve_passive_attachments(
             .iter()
             .find(|(k, _)| k == "display_passive_attribute_text")
         else {
-            push_unsup(
-                unsupported,
-                format!("attr_override:{gid}"),
-                format!("passive_attribute_override:{gid}"),
-                f64::from(gid),
-                "non_attribute_passive_override",
-            );
+            fail_attr("non_attribute_passive_override");
             continue;
         };
         let stat_id = match choice.as_str() {
@@ -237,22 +279,11 @@ fn resolve_passive_attachments(
             "damage" => "damage_+%",
             "cost_efficiency" => "base_mana_cost_efficiency_+%",
             _ => {
-                push_unsup(
-                    unsupported,
-                    format!("attr_override:{gid}"),
-                    format!("passive_attribute_override:{gid}"),
-                    f64::from(gid),
-                    "invalid_attribute_override",
-                );
+                fail_attr("invalid_attribute_override");
                 continue;
             }
         };
-        // Travel attribute nodes are not scaled by Hulking Form.
-        attr_slots.push(StatSlot {
-            stat_id: stat_id.into(),
-            value: 5.0 * f64::from(weight.max(1)),
-            is_local: false,
-        });
+        attr_slots.push(global_slot(stat_id, 5.0 * f64::from(weight.max(1))));
     }
     if !attr_slots.is_empty() {
         out.packets.push(SourcePacket {
@@ -262,9 +293,7 @@ fn resolve_passive_attachments(
             provenance: Provenance::default(),
         });
     }
-
-    let jewels = out.socketed_jewels.clone();
-    for (gid, pkts) in jewels {
+    for (gid, pkts) in out.socketed_jewels.clone() {
         if !allocated.contains(&gid) {
             continue;
         }
@@ -307,31 +336,29 @@ fn resolve_equipped_bases(
         };
 
         let id = base.id.as_str();
-        let is_charm = id.contains("/Charms/") || id.contains("Charm");
+        let has_any = |ks: &[&str]| ks.iter().any(|k| id.contains(k));
+        let is_charm = has_any(&["/Charms/", "Charm"]);
         let slot_compatible = match slot {
             SlotKind::WeaponMain => {
-                base.weapon.is_some()
-                    || id.contains("/Sceptres/")
-                    || id.contains("/Wands/")
-                    || id.contains("/Staves/")
+                base.weapon.is_some() || has_any(&["/Sceptres/", "/Wands/", "/Staves/"])
             }
             SlotKind::WeaponOff => {
                 base.weapon.is_some()
-                    || id.contains("/Shields/")
-                    || id.contains("/Quivers/")
-                    || id.contains("/Foci/")
-                    || id.contains("/Focii/")
-                    || id.contains("/Sceptres/")
-                    || id.contains("/Wands/")
+                    || has_any(&[
+                        "/Shields/",
+                        "/Quivers/",
+                        "/Foci/",
+                        "/Focii/",
+                        "/Sceptres/",
+                        "/Wands/",
+                    ])
             }
             SlotKind::Shield => base.armour.is_some() && id.contains("/Shields/"),
             SlotKind::Armour => base.armour.is_some() && !id.contains("/Shields/"),
             SlotKind::Jewellery => {
                 base.weapon.is_none()
                     && base.armour.is_none()
-                    && (id.contains("/Rings/")
-                        || id.contains("/Amulets/")
-                        || id.contains("/Belts/"))
+                    && has_any(&["/Rings/", "/Amulets/", "/Belts/"])
             }
             SlotKind::Quiver => id.contains("/Quivers/"),
             SlotKind::Flask => id.contains("/Flasks/") && !is_charm,
@@ -350,32 +377,22 @@ fn resolve_equipped_bases(
             continue;
         }
 
-        let (eff_arm, eff_eva, eff_es, eff_blk) = if let Some([ov_arm, ov_eva, ov_es, ov_blk]) = out
+        let mut def = base.armour.map_or([0.0; 4], |a| {
+            [a.armour, a.evasion, a.energy_shield, a.block].map(|v| f64::from(v.max(0)))
+        });
+        let ov_opt = out
             .item_armour_overrides
             .iter()
-            .find(|(s, id, _)| *s == slot && id == &base.id)
-            .map(|(_, _, v)| *v)
-        {
-            let base_arm = base.armour.map_or(0.0, |a| f64::from(a.armour));
-            let base_eva = base.armour.map_or(0.0, |a| f64::from(a.evasion));
-            let base_es = base.armour.map_or(0.0, |a| f64::from(a.energy_shield));
-            let base_blk = base.armour.map_or(0.0, |a| f64::from(a.block));
-            (
-                if ov_arm > 0.0 { ov_arm } else { base_arm },
-                if ov_eva > 0.0 { ov_eva } else { base_eva },
-                if ov_es > 0.0 { ov_es } else { base_es },
-                if ov_blk > 0.0 { ov_blk } else { base_blk },
-            )
-        } else if let Some(arm) = base.armour {
-            (
-                f64::from(arm.armour.max(0)),
-                f64::from(arm.evasion.max(0)),
-                f64::from(arm.energy_shield.max(0)),
-                f64::from(arm.block.max(0)),
-            )
-        } else {
-            (0.0, 0.0, 0.0, 0.0)
-        };
+            .find(|(s, oid, _)| *s == slot && oid == &base.id)
+            .map(|(_, _, v)| *v);
+        if let Some(ov) = ov_opt {
+            for (d, v) in def.iter_mut().zip(ov) {
+                if v > 0.0 {
+                    *d = v;
+                }
+            }
+        }
+        let [eff_arm, eff_eva, eff_es, eff_blk] = def;
         if eff_arm > 0.0 || eff_eva > 0.0 || eff_es > 0.0 {
             out.base_armour += eff_arm;
             out.base_evasion += eff_eva;
@@ -384,17 +401,10 @@ fn resolve_equipped_bases(
                 .push((slot, base.id.clone(), [eff_arm, eff_eva, eff_es]));
         }
         if eff_blk > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
-            // If no header block override was provided, apply local shield block mods before global block %.
-            let has_hdr_blk = out
-                .item_armour_overrides
-                .iter()
-                .find(|(s, id, _)| *s == slot && id == &base.id)
-                .is_some_and(|(_, _, v)| v[3] > 0.0);
-            let final_blk = if has_hdr_blk {
+            let final_blk = if ov_opt.is_some_and(|v| v[3] > 0.0) {
                 eff_blk
             } else {
-                let mut local_flat = 0.0_f64;
-                let mut local_inc = 0.0_f64;
+                let (mut local_flat, mut local_inc) = (0.0_f64, 0.0_f64);
                 for s in shield_local_slots(&out.packets) {
                     if s.stat_id == "local_additional_block_chance_%" {
                         local_flat += s.value;
@@ -420,26 +430,27 @@ fn resolve_equipped_bases(
                 );
                 continue;
             }
-            let base_aps = if wp.speed_ms > 0 {
-                1000.0 / f64::from(wp.speed_ms)
-            } else {
-                1.0
+            let spec = WeaponSpec {
+                slot,
+                base_phys_min: f64::from(wp.damage_min),
+                base_phys_max: f64::from(wp.damage_max),
+                base_aps: if wp.speed_ms > 0 {
+                    1000.0 / f64::from(wp.speed_ms)
+                } else {
+                    1.0
+                },
+                base_crit_pct: f64::from(wp.crit_chance) / 100.0,
+                ignore_poison_cap: false,
+                base_poison_dps: 0.0,
             };
-            if let Some(existing) = out.weapons.iter_mut().find(|w| w.slot == slot) {
-                existing.base_phys_min = f64::from(wp.damage_min);
-                existing.base_phys_max = f64::from(wp.damage_max);
-                existing.base_aps = base_aps;
-                existing.base_crit_pct = f64::from(wp.crit_chance) / 100.0;
+            if let Some(ex) = out.weapons.iter_mut().find(|w| w.slot == slot) {
+                *ex = WeaponSpec {
+                    ignore_poison_cap: ex.ignore_poison_cap,
+                    base_poison_dps: ex.base_poison_dps,
+                    ..spec
+                };
             } else {
-                out.weapons.push(WeaponSpec {
-                    slot,
-                    base_phys_min: f64::from(wp.damage_min),
-                    base_phys_max: f64::from(wp.damage_max),
-                    base_aps,
-                    base_crit_pct: f64::from(wp.crit_chance) / 100.0,
-                    ignore_poison_cap: false,
-                    base_poison_dps: 0.0,
-                });
+                out.weapons.push(spec);
             }
         }
 
@@ -457,10 +468,7 @@ fn resolve_equipped_bases(
                 );
                 continue;
             };
-            if m.stats.is_empty() {
-                continue;
-            }
-            let slots = m
+            let slots: Vec<StatSlot> = m
                 .stats
                 .iter()
                 .map(|s| StatSlot {
@@ -469,17 +477,19 @@ fn resolve_equipped_bases(
                     is_local: s.is_local,
                 })
                 .collect();
-            out.packets.push(SourcePacket {
-                instance_id: SourceInstanceId(format!(
-                    "implicit:{idx}:{slot:?}:{base_id}:{mod_id}"
-                )),
-                domain: SourceDomain::Item {
-                    slot,
-                    is_local_section: false,
-                },
-                slots,
-                provenance: Provenance::default(),
-            });
+            if !slots.is_empty() {
+                out.packets.push(SourcePacket {
+                    instance_id: SourceInstanceId(format!(
+                        "implicit:{idx}:{slot:?}:{base_id}:{mod_id}"
+                    )),
+                    domain: SourceDomain::Item {
+                        slot,
+                        is_local_section: false,
+                    },
+                    slots,
+                    provenance: Provenance::default(),
+                });
+            }
         }
     }
 }
@@ -491,7 +501,16 @@ fn resolve_skill_level(
     level: u16,
     unsupported: &mut Vec<UnsupportedEntry>,
 ) {
-    let Some(base_rec) = pack.find_skill_level(effect_id, 0, level) else {
+    let eff_set_index = if out.skill_set_index > 0
+        && pack
+            .find_skill_level(effect_id, out.skill_set_index, level)
+            .is_some()
+    {
+        out.skill_set_index
+    } else {
+        0
+    };
+    let Some(base_rec) = pack.find_skill_level(effect_id, eff_set_index, level) else {
         push_unsup(
             unsupported,
             format!("skill:{effect_id}:{level}"),
@@ -502,16 +521,15 @@ fn resolve_skill_level(
         return;
     };
 
-    // Look up the primary SkillStatSetRecord before computing `+Level to Skills` bonuses so
-    // classification uses official ActiveSkillTypes from GamePack.
-    let primary_set = pack
-        .skill_sets
-        .iter()
-        .find(|s| s.effect_id == effect_id && s.is_primary);
-    if let Some(set) = primary_set {
+    // Primary set supplies official ActiveSkillTypes; selected set supplies authored/quality stats.
+    let primary_set = pack.primary_skill_set(effect_id);
+    let selected_set = pack.skill_set(effect_id, eff_set_index);
+    if let Some(set) = primary_set
+        && out.active_skill_types.is_empty()
+    {
         out.active_skill_types = set.skill_types.clone();
     }
-    let skill_types = primary_set.map_or(&[][..], |s| s.skill_types.as_slice());
+    let skill_types = out.active_skill_types.as_slice();
     let is_type = |t: &str| {
         if !skill_types.is_empty() {
             skill_types.iter().any(|st| st.eq_ignore_ascii_case(t))
@@ -532,15 +550,23 @@ fn resolve_skill_level(
         }
     };
     let mut bonus_levels: i32 = 0;
+    let mut bonus_quality: i32 = 0;
     for pkt in &mut out.packets {
         let inst = pkt.instance_id.clone();
         pkt.slots.retain(|slot| {
+            if slot.stat_id == "all_skill_gem_quality_+" {
+                if slot.value.is_finite() {
+                    bonus_quality = bonus_quality.saturating_add(slot.value.round() as i32);
+                }
+                return true;
+            }
             let Some(stem) = slot.stat_id.strip_suffix("_skill_gem_level_+") else {
                 return true;
             };
             let applies = match stem {
                 "all" | "global" | "supported_active" => true,
-                "spell" | "attack" | "melee" | "projectile" | "minion" | "bow" => is_type(stem),
+                "spell" | "attack" | "melee" | "projectile" | "minion" | "bow" | "slam"
+                | "fire" | "cold" | "lightning" | "chaos" | "physical" => is_type(stem),
                 _ if stem.ends_with("_spell") => {
                     is_type("Spell") && is_type(&stem[..stem.len() - 6])
                 }
@@ -585,7 +611,7 @@ fn resolve_skill_level(
         );
         return;
     };
-    if target_i32 <= 0 {
+    let rec = if target_i32 <= 0 {
         push_unsup(
             unsupported,
             format!("skill:{effect_id}:{level}"),
@@ -594,43 +620,41 @@ fn resolve_skill_level(
             "unknown_skill_level",
         );
         return;
-    }
-    let rec = if target_i32 != i32::from(level) {
-        let slice = pack.skill_level_slice(effect_id, 0);
+    } else if target_i32 != i32::from(level) {
+        let slice = pack.skill_level_slice(effect_id, eff_set_index);
         let clamped = target_i32.clamp(
             i32::from(slice.first().map_or(level, |r| r.level)),
             i32::from(slice.last().map_or(level, |r| r.level)),
         ) as u16;
-        match slice.binary_search_by_key(&clamped, |r| r.level) {
-            Ok(idx) => &slice[idx],
-            Err(_) => {
-                push_unsup(
-                    unsupported,
-                    format!("skill:{effect_id}:{clamped}"),
-                    format!("skill_level:{effect_id}:{clamped}"),
-                    f64::from(clamped),
-                    "unknown_skill_level",
-                );
-                return;
-            }
-        }
+        let Ok(idx) = slice.binary_search_by_key(&clamped, |r| r.level) else {
+            push_unsup(
+                unsupported,
+                format!("skill:{effect_id}:{clamped}"),
+                format!("skill_level:{effect_id}:{clamped}"),
+                f64::from(clamped),
+                "unknown_skill_level",
+            );
+            return;
+        };
+        &slice[idx]
     } else {
         base_rec
     };
 
-    // Check if the skill level carries universal spell base damage stats.
-    let avg_pair = |min_id: &str, max_id: &str| -> f64 {
-        let min_v = rec
-            .level_stats
+    let skill_stat = |id: &str| {
+        rec.level_stats
             .iter()
-            .find(|(k, _)| k == min_id)
-            .map_or(0.0, |(_, v)| f64::from(*v));
-        let max_v = rec
-            .level_stats
-            .iter()
-            .find(|(k, _)| k == max_id)
-            .map_or(min_v, |(_, v)| f64::from(*v));
-        (min_v + max_v) * 0.5
+            .find(|(k, _)| k == id)
+            .map(|(_, v)| f64::from(*v))
+            .or_else(|| {
+                selected_set.and_then(|s| {
+                    s.constant_stats
+                        .iter()
+                        .find(|(k, _)| k == id)
+                        .map(|(_, v)| *v)
+                })
+            })
+            .unwrap_or(0.0)
     };
     let [
         spell_phys,
@@ -638,146 +662,107 @@ fn resolve_skill_level(
         spell_cold,
         spell_lightning,
         spell_chaos,
-    ] = [
-        (
-            "spell_minimum_base_physical_damage",
-            "spell_maximum_base_physical_damage",
-        ),
-        (
-            "spell_minimum_base_fire_damage",
-            "spell_maximum_base_fire_damage",
-        ),
-        (
-            "spell_minimum_base_cold_damage",
-            "spell_maximum_base_cold_damage",
-        ),
-        (
-            "spell_minimum_base_lightning_damage",
-            "spell_maximum_base_lightning_damage",
-        ),
-        (
-            "spell_minimum_base_chaos_damage",
-            "spell_maximum_base_chaos_damage",
-        ),
-    ]
-    .map(|(min_id, max_id)| avg_pair(min_id, max_id));
+    ] = ["physical", "fire", "cold", "lightning", "chaos"].map(|e| {
+        let mn = skill_stat(&format!("spell_minimum_base_{e}_damage"));
+        let mx = skill_stat(&format!("spell_maximum_base_{e}_damage")).max(mn);
+        (mn + mx) * 0.5
+    });
     let has_spell_dmg =
         (spell_phys + spell_fire + spell_cold + spell_lightning + spell_chaos) > 0.0;
 
-    let is_no_damage = primary_set.is_some_and(|s| {
+    let is_no_damage = selected_set.is_some_and(|s| {
         s.implicit_stats
             .iter()
             .any(|k| k == "base_deal_no_damage" || k == "display_statset_no_hit_damage")
     });
     if has_spell_dmg {
-        let cast_rate = if rec.cast_time_ms > 0 {
-            1000.0 / f64::from(rec.cast_time_ms)
-        } else {
-            1.0
-        };
-        let base_crit_pct = rec
-            .spell_crit_chance
-            .map_or(0.0, |bp| f64::from(bp) / 100.0);
         out.spell_base = Some(crate::calc::SpellSpec {
             base_phys: spell_phys,
             base_fire: spell_fire,
             base_cold: spell_cold,
             base_lightning: spell_lightning,
             base_chaos: spell_chaos,
-            base_cast_rate: cast_rate,
-            base_crit_pct,
+            base_cast_rate: if rec.cast_time_ms > 0 {
+                1000.0 / f64::from(rec.cast_time_ms)
+            } else {
+                1.0
+            },
+            base_crit_pct: rec
+                .spell_crit_chance
+                .map_or(0.0, |bp| f64::from(bp) / 100.0),
         });
     } else if is_no_damage && rec.base_multiplier.is_none() {
         out.deals_no_damage = true;
     } else {
         match rec.base_multiplier {
-            Some(bm) => {
-                let mult = (1.0 + f64::from(bm) / 10_000.0).max(0.0);
-                out.skill_base_multiplier = Some(mult);
-            }
-            None => {
-                push_unsup(
-                    unsupported,
-                    format!("skill:{effect_id}:{level}"),
-                    format!("skill_level:{effect_id}:{level}"),
-                    f64::from(level),
-                    "missing_primary_skill_base_multiplier",
-                );
-            }
+            Some(bm) => out.skill_base_multiplier = Some((1.0 + f64::from(bm) / 10_000.0).max(0.0)),
+            None => push_unsup(
+                unsupported,
+                format!("skill:{effect_id}:{level}"),
+                format!("skill_level:{effect_id}:{level}"),
+                f64::from(level),
+                "missing_primary_skill_base_multiplier",
+            ),
         }
         // Data-driven off-hand shield attack base damage (Shield Wall, Shield Charge, Shield Block):
-        // uses skill level's native `off_hand_weapon_*` + `per_15`/`per_5_shield_armour` stats.
-        let lv_stat = |id: &str| {
-            rec.level_stats
-                .iter()
-                .find(|(k, _)| k == id)
-                .map_or(0.0, |(_, v)| f64::from(*v))
-        };
-        let oh_min = lv_stat("off_hand_weapon_minimum_physical_damage");
-        let oh_max = lv_stat("off_hand_weapon_maximum_physical_damage").max(oh_min);
-        let sh15_min = lv_stat("off_hand_minimum_added_physical_damage_per_15_shield_armour");
-        let sh15_max =
-            lv_stat("off_hand_maximum_added_physical_damage_per_15_shield_armour").max(sh15_min);
-        let sh5_min = lv_stat("off_hand_minimum_added_physical_damage_per_5_shield_armour");
-        let sh5_max =
-            lv_stat("off_hand_maximum_added_physical_damage_per_5_shield_armour").max(sh5_min);
+        // reads `off_hand_*` + `per_15`/`per_5_shield_armour` from both level_stats and constant_stats.
+        let [oh_min, oh_max, sh15_min, sh15_max, sh5_min, sh5_max] =
+            OFF_HAND_SHIELD_STATS.map(skill_stat);
+        let (oh_max, sh15_max, sh5_max) = (
+            oh_max.max(oh_min),
+            sh15_max.max(sh15_min),
+            sh5_max.max(sh5_min),
+        );
         if oh_max > 0.0 || sh15_max > 0.0 || sh5_max > 0.0 {
-            let has_shield = out.equipped_bases.iter().any(|(s, id)| {
+            let is_shield = |s: SlotKind, id: &str| {
                 matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
-            });
-            if !has_shield {
+            };
+            if !out.equipped_bases.iter().any(|(s, id)| is_shield(*s, id)) {
                 out.weapons.clear();
             } else {
                 let mut shield_armour = 0.0_f64;
-                let mut has_armour_override = false;
+                let mut has_ov = false;
                 for (s, id, d) in &out.resolved_slot_defences {
-                    if matches!(s, SlotKind::Shield | SlotKind::WeaponOff)
-                        && id.contains("/Shields/")
-                    {
+                    if is_shield(*s, id) {
                         shield_armour += d[0];
-                        if out
+                        has_ov |= out
                             .item_armour_overrides
                             .iter()
-                            .any(|(os, oid, od)| os == s && oid == id && od[0] > 0.0)
-                        {
-                            has_armour_override = true;
-                        }
+                            .any(|(os, oid, od)| os == s && oid == id && od[0] > 0.0);
                     }
                 }
-                if !has_armour_override {
-                    let mut local_flat = 0.0_f64;
-                    let mut local_inc = 0.0_f64;
+                if !has_ov {
+                    let (mut lf, mut li) = (0.0_f64, 0.0_f64);
                     for sl in shield_local_slots(&out.packets) {
                         match sl.stat_id.as_str() {
                             "local_base_physical_damage_reduction_rating" | "local_base_armour" => {
-                                local_flat += sl.value;
+                                lf += sl.value;
                             }
                             "local_physical_damage_reduction_rating_+%"
                             | "local_armour_and_evasion_+%"
                             | "local_armour_and_energy_shield_+%"
-                            | "local_armour_evasion_and_energy_shield_+%" => local_inc += sl.value,
+                            | "local_armour_evasion_and_energy_shield_+%" => li += sl.value,
                             _ => {}
                         }
                     }
-                    shield_armour =
-                        ((shield_armour + local_flat) * (1.0 + local_inc / 100.0)).max(0.0);
+                    shield_armour = ((shield_armour + lf) * (1.0 + li / 100.0)).max(0.0);
                 }
-                let steps15 = (shield_armour / 15.0).floor().max(0.0);
-                let steps5 = (shield_armour / 5.0).floor().max(0.0);
-                let base_aps = if rec.attack_time_ms > 0 {
-                    1000.0 / f64::from(rec.attack_time_ms)
-                } else {
-                    1.0
-                };
-                let base_crit_pct = rec
-                    .attack_crit_chance
-                    .map_or(5.0, |bp| f64::from(bp) / 100.0);
+                let (steps15, steps5) = (
+                    (shield_armour / 15.0).floor().max(0.0),
+                    (shield_armour / 5.0).floor().max(0.0),
+                );
                 out.weapons = vec![WeaponSpec {
                     slot: SlotKind::Shield,
                     base_phys_min: oh_min + sh15_min * steps15 + sh5_min * steps5,
                     base_phys_max: oh_max + sh15_max * steps15 + sh5_max * steps5,
-                    base_aps,
-                    base_crit_pct,
+                    base_aps: if rec.attack_time_ms > 0 {
+                        1000.0 / f64::from(rec.attack_time_ms)
+                    } else {
+                        1.0
+                    },
+                    base_crit_pct: rec
+                        .attack_crit_chance
+                        .map_or(5.0, |bp| f64::from(bp) / 100.0),
                     ignore_poison_cap: false,
                     base_poison_dps: 0.0,
                 }];
@@ -790,10 +775,10 @@ fn resolve_skill_level(
     out.skill_attack_speed_multiplier = Some(aps_mult);
     out.skill_added_attack_time_ms =
         (rec.added_attack_time_ms > 0).then(|| f64::from(rec.added_attack_time_ms));
+    out.skill_cooldown_ms = (rec.cooldown_ms > 0).then(|| f64::from(rec.cooldown_ms));
 
-    // Inject active skill's primary skill-set `constant_stats` (e.g. skill-phase conversions like
-    // `active_skill_base_physical_damage_%_to_convert_to_lightning`) into `SourceDomain::Skill`.
-    if let Some(set) = primary_set {
+    // Inject active skill's selected skill-set constant, level, and quality stats into `SourceDomain::Skill`.
+    if let Some(set) = selected_set {
         if set
             .implicit_stats
             .iter()
@@ -801,51 +786,69 @@ fn resolve_skill_level(
         {
             out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
         }
-        let mut slots: Vec<StatSlot> = set
+        let mut slots: Vec<StatSlot> = Vec::new();
+        let all_skill_stats = set
             .constant_stats
             .iter()
-            .map(|(sid, val)| StatSlot {
-                stat_id: sid.clone(),
-                value: *val,
-                is_local: false,
-            })
-            .collect();
-        for (sid, val) in &rec.level_stats {
-            if !sid.starts_with("spell_minimum_base_")
+            .map(|(k, v)| (k.as_str(), *v))
+            .chain(
+                rec.level_stats
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), f64::from(*v))),
+            );
+        for (sid, val) in all_skill_stats {
+            if sid == "main_hand_base_reload_time" {
+                out.skill_reload_time_ms = Some(val);
+            } else if !sid.starts_with("spell_minimum_base_")
                 && !sid.starts_with("spell_maximum_base_")
-                && !matches!(
-                    sid.as_str(),
-                    "off_hand_weapon_minimum_physical_damage"
-                        | "off_hand_weapon_maximum_physical_damage"
-                        | "off_hand_minimum_added_physical_damage_per_15_shield_armour"
-                        | "off_hand_maximum_added_physical_damage_per_15_shield_armour"
-                        | "off_hand_minimum_added_physical_damage_per_5_shield_armour"
-                        | "off_hand_maximum_added_physical_damage_per_5_shield_armour"
-                )
+                && !OFF_HAND_SHIELD_STATS.contains(&sid)
             {
-                slots.push(StatSlot {
-                    stat_id: sid.clone(),
-                    value: f64::from(*val),
-                    is_local: false,
-                });
+                slots.push(global_slot(sid, val));
             }
         }
-        if !slots.is_empty() {
-            out.packets.push(SourcePacket {
-                instance_id: SourceInstanceId(format!("active_skill:{effect_id}:{level}")),
-                domain: SourceDomain::Skill {
-                    effect_id: set.effect_id.clone(),
-                    set_id: set.set_id.clone(),
-                },
-                slots,
-                provenance: Provenance {
-                    entity_id: effect_id.to_owned(),
-                    raw_text: None,
-                    origin: crate::types::StatOrigin::Authored,
-                },
-            });
+        let total_quality = i32::from(out.skill_quality)
+            .saturating_add(bonus_quality)
+            .max(0);
+        if total_quality > 0 {
+            for (sid, permille) in &set.quality_stats {
+                let qval = (i64::from(total_quality) * i64::from(*permille) / 1000) as f64;
+                if qval != 0.0 {
+                    slots.push(global_slot(sid.clone(), qval));
+                }
+            }
+        }
+        push_skill_pkt(
+            &mut out.packets,
+            format!("active_skill:{effect_id}:{level}"),
+            set.effect_id.clone(),
+            set.set_id.clone(),
+            effect_id.to_owned(),
+            slots,
+        );
+    }
+}
+
+fn eval_skill_type_rpn(types: &BTreeSet<&str>, tokens: &[String], empty_val: bool) -> bool {
+    if tokens.is_empty() {
+        return empty_val;
+    }
+    let mut stack: Vec<bool> = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        match tok.as_str() {
+            "NOT" => {
+                if let Some(a) = stack.pop() {
+                    stack.push(!a);
+                }
+            }
+            "AND" | "OR" => {
+                if let (Some(b), Some(a)) = (stack.pop(), stack.pop()) {
+                    stack.push(if tok == "AND" { a && b } else { a || b });
+                }
+            }
+            other => stack.push(types.contains(other)),
         }
     }
+    stack.last().copied().unwrap_or(empty_val)
 }
 
 fn resolve_linked_supports(
@@ -853,16 +856,13 @@ fn resolve_linked_supports(
     pack: &GamePack,
     unsupported: &mut Vec<UnsupportedEntry>,
 ) {
+    let mut resolved_sets = Vec::new();
     let mut seen = BTreeSet::new();
     for (idx, sup_id) in out.linked_supports.clone().into_iter().enumerate() {
         if !seen.insert(sup_id.clone()) {
             continue;
         }
-        let Some(set) = pack
-            .skill_sets
-            .iter()
-            .find(|s| s.effect_id == sup_id && s.is_primary)
-        else {
+        let Some(set) = pack.primary_skill_set(&sup_id) else {
             push_unsup(
                 unsupported,
                 format!("linked_support:{idx}:{sup_id}"),
@@ -872,65 +872,75 @@ fn resolve_linked_supports(
             );
             continue;
         };
+        resolved_sets.push((idx, sup_id, set));
+    }
+
+    // Extend active skill types with any `added_skill_types` granted by linked supports before
+    // checking support compatibility (`allowed_skill_types` / `excluded_skill_types`).
+    let mut eff_types: BTreeSet<&str> = out.active_skill_types.iter().map(String::as_str).collect();
+    if !eff_types.is_empty() {
+        for (_, _, set) in &resolved_sets {
+            for t in &set.added_skill_types {
+                eff_types.insert(t.as_str());
+            }
+        }
+    }
+
+    for (idx, sup_id, set) in resolved_sets {
+        if !eff_types.is_empty() {
+            let allowed = eval_skill_type_rpn(&eff_types, &set.allowed_skill_types, true);
+            let excluded = eval_skill_type_rpn(&eff_types, &set.excluded_skill_types, false);
+            if !allowed || excluded {
+                continue;
+            }
+        }
         let mut slots: Vec<StatSlot> = set
             .constant_stats
             .iter()
-            .map(|(sid, val)| StatSlot {
-                stat_id: sid.clone(),
-                value: *val,
-                is_local: false,
-            })
+            .map(|(sid, val)| global_slot(sid.clone(), *val))
             .collect();
         for imp in &set.implicit_stats {
             if imp == "all_damage_gained_as_cold_instead" {
-                slots.push(StatSlot {
-                    stat_id: imp.clone(),
-                    value: 1.0,
-                    is_local: false,
-                });
+                slots.push(global_slot(imp.clone(), 1.0));
             }
         }
-        if slots.is_empty() {
-            continue;
-        }
-        out.packets.push(SourcePacket {
-            instance_id: SourceInstanceId(format!("linked_support:{idx}:{sup_id}")),
-            domain: SourceDomain::Skill {
-                effect_id: set.effect_id.clone(),
-                set_id: set.set_id.clone(),
-            },
+        push_skill_pkt(
+            &mut out.packets,
+            format!("linked_support:{idx}:{sup_id}"),
+            set.effect_id.clone(),
+            set.set_id.clone(),
+            sup_id,
             slots,
-            provenance: Provenance {
-                entity_id: sup_id,
-                raw_text: None,
-                origin: crate::types::StatOrigin::Authored,
-            },
-        });
+        );
     }
 }
 
-/// Extracts and strips banner meta-stats unconditionally so they never appear as unmapped.
-fn extract_banner_meta(out: &mut BuildSpec) -> [f64; 5] {
-    const KEYS: [&str; 5] = [
-        "banner_aura_effect_+%",
-        "defiance_banner_aura_effect_+%",
-        "war_banner_aura_effect_+%",
-        "dread_banner_aura_effect_+%",
-        "base_banner_resist_all_elements_%_to_apply",
-    ];
-    let mut m = [0.0_f64; 5];
-    for pkt in &mut out.packets {
+fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
+    let mut sum = 0.0_f64;
+    for pkt in packets.iter_mut() {
         pkt.slots.retain(|s| {
-            if let Some(i) = KEYS.iter().position(|&k| k == s.stat_id) {
-                m[i] += s.value;
+            if s.stat_id == key {
+                sum += s.value;
                 false
             } else {
                 true
             }
         });
     }
-    out.packets.retain(|p| !p.slots.is_empty());
-    m
+    packets.retain(|p| !p.slots.is_empty());
+    sum
+}
+
+/// Extracts and strips banner meta-stats unconditionally so they never appear as unmapped.
+fn extract_banner_meta(out: &mut BuildSpec) -> [f64; 5] {
+    [
+        "banner_aura_effect_+%",
+        "defiance_banner_aura_effect_+%",
+        "war_banner_aura_effect_+%",
+        "dread_banner_aura_effect_+%",
+        "base_banner_resist_all_elements_%_to_apply",
+    ]
+    .map(|k| strip_stat_sum(&mut out.packets, k))
 }
 
 /// Resolves enabled secondary buffs, reservation skills, banners, auras, and curses strictly
@@ -982,11 +992,7 @@ fn resolve_active_buffs(
         if !seen.insert(eff.clone()) {
             continue;
         }
-        let Some(ss) = pack
-            .skill_sets
-            .iter()
-            .find(|s| s.effect_id == eff && s.is_primary)
-        else {
+        let Some(ss) = pack.primary_skill_set(&eff) else {
             push_unsup(
                 unsupported,
                 format!("active_buff:{eff}:{lvl}"),
@@ -1020,27 +1026,26 @@ fn resolve_active_buffs(
 
         if eff.starts_with("HeraldOf") {
             out.scenario.conditions.insert(C::AffectedByHerald);
-            if has_type("Fire") {
-                out.scenario.conditions.insert(C::AffectedByHeraldAsh);
-            }
-            if has_type("Cold") {
-                out.scenario.conditions.insert(C::AffectedByHeraldIce);
-            }
-            if has_type("Lightning") {
-                out.scenario.conditions.insert(C::AffectedByHeraldThunder);
+            for (ty, ck) in [
+                ("Fire", C::AffectedByHeraldAsh),
+                ("Cold", C::AffectedByHeraldIce),
+                ("Lightning", C::AffectedByHeraldThunder),
+            ] {
+                if has_type(ty) {
+                    out.scenario.conditions.insert(ck);
+                }
             }
         }
 
         let buff_scale = if is_banner {
-            let specific = if eff.starts_with("DefianceBanner") {
-                defiance_banner_eff
-            } else if eff.starts_with("WarBanner") {
-                war_banner_eff
-            } else if eff.starts_with("DreadBanner") {
-                dread_banner_eff
-            } else {
-                0.0
-            };
+            let specific = [
+                ("DefianceBanner", defiance_banner_eff),
+                ("WarBanner", war_banner_eff),
+                ("DreadBanner", dread_banner_eff),
+            ]
+            .into_iter()
+            .find_map(|(p, v)| eff.starts_with(p).then_some(v))
+            .unwrap_or(0.0);
             let mult = (1.0
                 + (banner_valour * 2.0 + aura_eff + generic_banner_eff + specific) / 100.0)
                 .max(0.0);
@@ -1054,18 +1059,13 @@ fn resolve_active_buffs(
 
         // Clamp scenario stack counters against the skill's own maximums from GamePack.
         for (sid, val) in &ss.constant_stats {
-            match sid.as_str() {
-                "wind_dancer_maximum_number_of_stages" => {
-                    if let Some(v) = out.scenario.vars.get_mut(&V::WindDancerStacks) {
-                        *v = v.clamp(0.0, val.max(0.0));
-                    }
-                }
-                "scavenged_plating_maximum_stacks_display" => {
-                    if let Some(v) = out.scenario.vars.get_mut(&V::ScavengedPlatingStacks) {
-                        *v = v.clamp(0.0, val.max(0.0));
-                    }
-                }
-                _ => {}
+            let var = match sid.as_str() {
+                "wind_dancer_maximum_number_of_stages" => Some(V::WindDancerStacks),
+                "scavenged_plating_maximum_stacks_display" => Some(V::ScavengedPlatingStacks),
+                _ => None,
+            };
+            if let Some(v) = var.and_then(|k| out.scenario.vars.get_mut(&k)) {
+                *v = v.clamp(0.0, val.max(0.0));
             }
         }
 
@@ -1104,7 +1104,7 @@ fn resolve_active_buffs(
                 .strip_prefix("base_skill_buff_")
                 .and_then(|s| s.strip_suffix("_to_apply"))
             {
-                let scaled = if (buff_scale - 1.0).abs() > 1e-9 {
+                let sc = if (buff_scale - 1.0).abs() > 1e-9 {
                     (val * buff_scale).floor()
                 } else {
                     val
@@ -1114,24 +1114,21 @@ fn resolve_active_buffs(
                     | "cold_damage_resistance_%"
                     | "lightning_damage_resistance_%"
                     | "chaos_damage_resistance_%" => {
-                        slots.push(global_slot(format!("base_{body}"), scaled));
+                        slots.push(global_slot(format!("base_{body}"), sc))
                     }
                     "all_elements_resistance_%" => {
-                        slots.push(global_slot("base_resist_all_elements_%", scaled));
+                        slots.push(global_slot("base_resist_all_elements_%", sc))
                     }
                     "armour_evasion_+%_final" => {
-                        slots.push(global_slot(
-                            "physical_damage_reduction_rating_+%_final",
-                            scaled,
-                        ));
-                        slots.push(global_slot("evasion_rating_+%_final", scaled));
+                        slots.push(global_slot("physical_damage_reduction_rating_+%_final", sc));
+                        slots.push(global_slot("evasion_rating_+%_final", sc));
                     }
                     "attack_damage_+%_final" => {
-                        slots.push(global_slot("support_attack_damage_+%_final", scaled));
+                        slots.push(global_slot("support_attack_damage_+%_final", sc))
                     }
-                    "banner_attack_speed_+%" => slots.push(global_slot("attack_speed_+%", scaled)),
+                    "banner_attack_speed_+%" => slots.push(global_slot("attack_speed_+%", sc)),
                     "additional_maximum_all_elemental_resistances_%" => {
-                        slots.push(global_slot(body, scaled));
+                        slots.push(global_slot(body, sc))
                     }
                     _ => {}
                 }
@@ -1157,21 +1154,14 @@ fn resolve_active_buffs(
         if is_curse && curse_res.iter().any(|&v| v != 0.0) {
             active_curses.push(curse_res);
         }
-        if !slots.is_empty() {
-            out.packets.push(SourcePacket {
-                instance_id: SourceInstanceId(format!("active_buff:{eff}:{lvl}")),
-                domain: SourceDomain::Skill {
-                    effect_id: ss.effect_id.clone(),
-                    set_id: ss.set_id.clone(),
-                },
-                slots,
-                provenance: Provenance {
-                    entity_id: eff,
-                    raw_text: None,
-                    origin: crate::types::StatOrigin::Authored,
-                },
-            });
-        }
+        push_skill_pkt(
+            &mut out.packets,
+            format!("active_buff:{eff}:{lvl}"),
+            ss.effect_id.clone(),
+            ss.set_id.clone(),
+            eff,
+            slots,
+        );
     }
 
     // Apply up to `curse_limit` strongest curses (highest total resistance reduction).
@@ -1189,23 +1179,17 @@ fn resolve_active_buffs(
     if let Some(max_mult) = max_banner_aura_mult
         && banner_resist_all > 0.0
     {
-        out.packets.push(SourcePacket {
-            instance_id: SourceInstanceId("active_buff:banner_resist_all".into()),
-            domain: SourceDomain::Skill {
-                effect_id: "BannerResistAll".into(),
-                set_id: "primary".into(),
-            },
-            slots: vec![StatSlot {
-                stat_id: "base_resist_all_elements_%".into(),
-                value: (banner_resist_all * max_mult).floor(),
-                is_local: false,
-            }],
-            provenance: Provenance {
-                entity_id: "BannerResistAll".into(),
-                raw_text: None,
-                origin: crate::types::StatOrigin::Authored,
-            },
-        });
+        push_skill_pkt(
+            &mut out.packets,
+            "active_buff:banner_resist_all".into(),
+            "BannerResistAll".into(),
+            "primary".into(),
+            "BannerResistAll".into(),
+            vec![global_slot(
+                "base_resist_all_elements_%",
+                (banner_resist_all * max_mult).floor(),
+            )],
+        );
     }
 }
 
@@ -1213,18 +1197,7 @@ fn resolve_active_buffs(
 /// `quiver_mod_effect_+%` from passives/gear, then strips the consumed meta-stat so it does not
 /// need a dummy rule binding.
 fn apply_quiver_mod_effect(out: &mut BuildSpec) {
-    let mut pct = 0.0_f64;
-    for pkt in &mut out.packets {
-        pkt.slots.retain(|s| {
-            if s.stat_id == "quiver_mod_effect_+%" {
-                pct += s.value;
-                false
-            } else {
-                true
-            }
-        });
-    }
-    out.packets.retain(|p| !p.slots.is_empty());
+    let pct = strip_stat_sum(&mut out.packets, "quiver_mod_effect_+%");
     if pct <= 0.0 {
         return;
     }
@@ -1279,7 +1252,7 @@ fn resolve_monster_level(
         out.scenario.enemy_evasion = Some(f64::from(m.evasion.max(0)));
     }
     if out.scenario.enemy_hit_damage.is_none() && m.damage > 0.0 {
-        out.scenario.enemy_hit_damage = Some([m.damage, 0.0, 0.0, 0.0, 0.0]);
+        out.scenario.enemy_hit_damage = Some([m.damage * 1.5, 0.0, 0.0, 0.0, 0.0]);
     }
     if out.scenario.enemy_ailment_threshold.is_none() && m.ailment_threshold > 0 {
         out.scenario.enemy_ailment_threshold = Some(f64::from(m.ailment_threshold));

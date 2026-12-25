@@ -67,7 +67,27 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("evasion_rating_+%_final", K::Evasion, M::More, U::PercentPoints, TM::NONE),
         ("physical_damage_reduction_rating_+%_final", K::Armour, M::More, U::PercentPoints, TM::NONE),
         ("maximum_energy_shield_+%_final", K::EnergyShield, M::More, U::PercentPoints, TM::NONE),
+        ("base_armour_%_applies_to_fire_damage", K::ArmourAppliesToElem, M::Base, U::PercentPoints, TM::FIRE),
+        ("base_armour_%_applies_to_cold_damage", K::ArmourAppliesToElem, M::Base, U::PercentPoints, TM::COLD),
+        ("base_armour_%_applies_to_lightning_damage", K::ArmourAppliesToElem, M::Base, U::PercentPoints, TM::LIGHTNING),
+        ("base_armour_%_applies_to_chaos_damage", K::ArmourAppliesToElem, M::Base, U::PercentPoints, TM::CHAOS),
     ])?;
+
+    reg.register_single(
+        "gain_X_max_life_per_8_armour_on_equipped_helmet",
+        vec![mt(
+            T::Player,
+            K::Life,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            vec![Tag::PerStat {
+                stat: SR::HelmetArmour,
+                div: 8.0,
+                cap: None,
+            }],
+        )],
+    )?;
 
     reg.register_single(
         "shield_armour_evasion_energy_shield_+%",

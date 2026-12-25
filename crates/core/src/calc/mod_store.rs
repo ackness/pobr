@@ -23,6 +23,7 @@ pub(crate) struct StatSnapshot {
     pub armour: f64,
     pub evasion: f64,
     pub block_chance: f64,
+    pub helmet_armour: f64,
     pub helmet_es: f64,
     pub body_armour: f64,
     pub body_evasion: f64,
@@ -48,7 +49,7 @@ impl StatSnapshot {
             dual_wielding: build.weapons.len() >= 2,
             conditions: build.scenario.conditions.clone(),
             vars: build.scenario.vars.clone(),
-            enemy_distance: None,
+            enemy_distance: build.scenario.enemy_distance,
             ..Default::default()
         }
     }
@@ -65,6 +66,7 @@ impl StatSnapshot {
             StatRef::Armour => self.armour,
             StatRef::Evasion => self.evasion,
             StatRef::BlockChance => self.block_chance,
+            StatRef::HelmetArmour => self.helmet_armour,
             StatRef::HelmetEs => self.helmet_es,
             StatRef::BodyArmour => self.body_armour,
             StatRef::BodyEvasion => self.body_evasion,
@@ -123,8 +125,7 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                 if *div <= 0.0 {
                     return None;
                 }
-                let steps = (snap.var(*var) / *div).floor().max(0.0);
-                val *= steps;
+                val *= (snap.var(*var) / *div).floor().max(0.0);
                 if let Some(c) = cap {
                     val = val.min(*c);
                 }
@@ -133,8 +134,7 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                 if *div <= 0.0 {
                     return None;
                 }
-                let steps = (snap.stat(*stat) / *div).floor().max(0.0);
-                val *= steps;
+                val *= (snap.stat(*stat) / *div).floor().max(0.0);
                 if let Some(c) = cap {
                     val = val.min(*c);
                 }
@@ -210,23 +210,18 @@ impl ModStore {
             });
     }
 
-    pub(crate) fn eval(
+    fn agg(
         &self,
         target: TargetSel,
         key: ModKey,
         ctx: TagMask,
         snap: &StatSnapshot,
-        base_default: f64,
-    ) -> f64 {
+    ) -> (f64, f64, f64, Option<f64>) {
         let Some(list) = self.entries.get(&(target, key)) else {
-            return base_default;
+            return (0.0, 0.0, 1.0, None);
         };
-        let mut base = 0.0_f64;
-        let mut inc = 0.0_f64;
-        let mut more = 1.0_f64;
+        let (mut base, mut inc, mut more, mut ov) = (0.0, 0.0, 1.0, None);
         let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
-        let mut override_val: Option<f64> = None;
-
         for e in list {
             if !ctx.matches(e.req, e.exc) {
                 continue;
@@ -239,17 +234,26 @@ impl ModStore {
                 AggMode::Inc => inc += v,
                 AggMode::More => more *= 1.0 + v / 100.0,
                 AggMode::GroupedMore(g) => *grouped.entry(g).or_insert(0.0) += v,
-                AggMode::Override => override_val = Some(v),
+                AggMode::Override => ov = Some(v),
                 AggMode::Flag => {}
             }
-        }
-        if let Some(ov) = override_val {
-            return ov;
         }
         for &g in grouped.values() {
             more *= 1.0 + g / 100.0;
         }
-        (base_default + base) * (1.0 + inc / 100.0) * more
+        (base, inc, more, ov)
+    }
+
+    pub(crate) fn eval(
+        &self,
+        target: TargetSel,
+        key: ModKey,
+        ctx: TagMask,
+        snap: &StatSnapshot,
+        base_default: f64,
+    ) -> f64 {
+        let (base, inc, more, ov) = self.agg(target, key, ctx, snap);
+        ov.unwrap_or_else(|| (base_default + base) * (1.0 + inc / 100.0) * more)
     }
 
     pub(crate) fn base_sum(
@@ -259,13 +263,7 @@ impl ModStore {
         ctx: TagMask,
         snap: &StatSnapshot,
     ) -> f64 {
-        let Some(list) = self.entries.get(&(target, key)) else {
-            return 0.0;
-        };
-        list.iter()
-            .filter(|e| matches!(e.mode, AggMode::Base | AggMode::Cap) && ctx.matches(e.req, e.exc))
-            .filter_map(|e| eval_tags(e.val, &e.tags, snap))
-            .sum()
+        self.agg(target, key, ctx, snap).0
     }
 
     pub(crate) fn inc_sum(
@@ -275,13 +273,7 @@ impl ModStore {
         ctx: TagMask,
         snap: &StatSnapshot,
     ) -> f64 {
-        let Some(list) = self.entries.get(&(target, key)) else {
-            return 0.0;
-        };
-        list.iter()
-            .filter(|e| e.mode == AggMode::Inc && ctx.matches(e.req, e.exc))
-            .filter_map(|e| eval_tags(e.val, &e.tags, snap))
-            .sum()
+        self.agg(target, key, ctx, snap).1
     }
 
     pub(crate) fn more_mult(
@@ -291,33 +283,7 @@ impl ModStore {
         ctx: TagMask,
         snap: &StatSnapshot,
     ) -> f64 {
-        let Some(list) = self.entries.get(&(target, key)) else {
-            return 1.0;
-        };
-        let mut more = 1.0_f64;
-        let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
-        for e in list {
-            if !ctx.matches(e.req, e.exc) {
-                continue;
-            }
-            match e.mode {
-                AggMode::More => {
-                    if let Some(v) = eval_tags(e.val, &e.tags, snap) {
-                        more *= 1.0 + v / 100.0;
-                    }
-                }
-                AggMode::GroupedMore(g) => {
-                    if let Some(v) = eval_tags(e.val, &e.tags, snap) {
-                        *grouped.entry(g).or_insert(0.0) += v;
-                    }
-                }
-                _ => {}
-            }
-        }
-        for &g in grouped.values() {
-            more *= 1.0 + g / 100.0;
-        }
-        more
+        self.agg(target, key, ctx, snap).2
     }
 
     pub(crate) fn has_flag(

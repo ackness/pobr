@@ -18,8 +18,8 @@ pub(crate) use mod_store::{ModStore, StatSnapshot, eval_tags};
 
 use crate::plugins::{PostHitInput, run_post_hit_plugin};
 use crate::rules::{
-    BindingRegistry, BoundEffect, ConditionKey, CoverageGate, EffectOp, FlagId, ModKey, ModTag,
-    PluginId, ScenarioVar, StageId, TagMask, TargetSel,
+    AggMode, BindingRegistry, BoundEffect, ConditionKey, CoverageGate, EffectOp, FlagId, ModKey,
+    ModTag, PluginId, ScenarioVar, StageId, TagMask, TargetSel,
 };
 use crate::types::{DamageType, SlotKind, SourceDomain, SourcePacket, StatOrigin};
 
@@ -80,42 +80,27 @@ pub struct TriggerSpec {
 
 /// Explicit combat scenario inputs (never guessed silently).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScenarioInput {
-    #[serde(default)]
     pub conditions: BTreeSet<ConditionKey>,
-    #[serde(default)]
     pub vars: BTreeMap<ScenarioVar, f64>,
-    #[serde(default)]
     pub is_panel_mode: bool,
-    #[serde(default)]
     pub existing_chaos_dot_types: Vec<String>,
-    #[serde(default)]
     pub explicit_enemy_poisoned: Option<bool>,
-    #[serde(default)]
     pub incoming_chaos_hit: f64,
-    #[serde(default)]
     pub chaos_no_double_es_loss: bool,
-    #[serde(default)]
     pub enemy_armour: f64,
-    #[serde(default)]
     pub enemy_level: Option<u16>,
-    #[serde(default)]
     pub base_resistance_penalty: f64,
-    #[serde(default)]
     pub enemy_phys_overwhelm: f64,
-    #[serde(default)]
     pub apply_crit_average: bool,
-    #[serde(default)]
     pub armour_applies_to_elem: bool,
-    #[serde(default)]
     pub enemy_resists: [f64; 5],
-    #[serde(default)]
+    pub enemy_exposures: [f64; 5],
+    pub enemy_distance: Option<f64>,
     pub enemy_accuracy: Option<f64>,
-    #[serde(default)]
     pub enemy_evasion: Option<f64>,
-    #[serde(default)]
     pub enemy_hit_damage: Option<[f64; 5]>,
-    #[serde(default)]
     pub enemy_ailment_threshold: Option<f64>,
 }
 
@@ -180,6 +165,10 @@ pub struct BuildSpec {
     #[serde(default)]
     pub skill_level: Option<(String, u16)>,
     #[serde(default)]
+    pub skill_quality: u16,
+    #[serde(default)]
+    pub skill_set_index: u8,
+    #[serde(default)]
     pub linked_supports: Vec<String>,
     #[serde(default)]
     pub active_buffs: Vec<(String, u16)>,
@@ -189,10 +178,16 @@ pub struct BuildSpec {
     pub skill_attack_speed_multiplier: Option<f64>,
     #[serde(default)]
     pub skill_added_attack_time_ms: Option<f64>,
+    #[serde(skip)]
+    pub skill_cooldown_ms: Option<f64>,
+    #[serde(skip)]
+    pub skill_reload_time_ms: Option<f64>,
     #[serde(default)]
     pub spell_base: Option<SpellSpec>,
     #[serde(default)]
     pub minion: Option<MinionSpec>,
+    #[serde(default)]
+    pub active_minion: Option<(String, u16, u8)>,
     #[serde(default)]
     pub passive_variant_overrides: Vec<(u32, u32)>,
     #[serde(skip)]
@@ -241,13 +236,18 @@ impl Default for BuildSpec {
             allocated_passives: Vec::new(),
             equipped_bases: Vec::new(),
             skill_level: None,
+            skill_quality: 0,
+            skill_set_index: 0,
             linked_supports: Vec::new(),
             active_buffs: Vec::new(),
             skill_base_multiplier: None,
             skill_attack_speed_multiplier: None,
             skill_added_attack_time_ms: None,
+            skill_cooldown_ms: None,
+            skill_reload_time_ms: None,
             spell_base: None,
             minion: None,
+            active_minion: None,
             passive_variant_overrides: Vec::new(),
             active_skill_types: Vec::new(),
             deals_no_damage: false,
@@ -500,18 +500,23 @@ fn is_valid_positive_integer(val: f64) -> bool {
     val.is_finite() && val >= 1.0 && (val - val.round()).abs() < 1e-9
 }
 
+#[derive(Default)]
+struct LocalWeaponMods {
+    phys_pct: f64,
+    aps_pct: f64,
+    crit_pct: f64,
+    crit_flat: f64,
+    accuracy: f64,
+    no_phys: bool,
+    always_hit: bool,
+    add_min: [f64; 5],
+    add_max: [f64; 5],
+}
+
 fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInputs {
     let init_snap = StatSnapshot::from_build(build);
     let mut mods = ModStore::default();
-    let mut local_phys_pct: BTreeMap<SlotKind, f64> = BTreeMap::new();
-    let mut local_no_phys: BTreeSet<SlotKind> = BTreeSet::new();
-    let mut local_aps_pct: BTreeMap<SlotKind, f64> = BTreeMap::new();
-    let mut local_crit_pct: BTreeMap<SlotKind, f64> = BTreeMap::new();
-    let mut local_crit_flat: BTreeMap<SlotKind, f64> = BTreeMap::new();
-    let mut local_accuracy: BTreeMap<SlotKind, f64> = BTreeMap::new();
-    let mut local_always_hit: BTreeSet<SlotKind> = BTreeSet::new();
-    let mut local_add_min: BTreeMap<SlotKind, [f64; 5]> = BTreeMap::new();
-    let mut local_add_max: BTreeMap<SlotKind, [f64; 5]> = BTreeMap::new();
+    let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut global_added_ranges = Vec::new();
     let mut conversions = Vec::new();
     let mut rally_ratios = Vec::new();
@@ -539,28 +544,28 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 let val = unit.normalize(expr.eval(&bound.slot_values, |v| init_snap.var(v)));
                 if *target == TargetSel::SelfItem && slot.is_weapon() {
                     if let Some(eff_val) = eval_tags(val, tags, &init_snap) {
+                        let lw = local_w.entry(*slot).or_default();
                         match key {
-                            ModKey::LocalWeaponPhysPct => {
-                                *local_phys_pct.entry(*slot).or_default() += eff_val;
-                            }
+                            ModKey::LocalWeaponPhysPct => lw.phys_pct += eff_val,
                             ModKey::Flag(FlagId::LocalWeaponNoPhys) if eff_val != 0.0 => {
-                                local_no_phys.insert(*slot);
+                                lw.no_phys = true;
                             }
                             ModKey::Flag(FlagId::AlwaysHit) if eff_val != 0.0 => {
-                                local_always_hit.insert(*slot);
+                                lw.always_hit = true;
                             }
-                            ModKey::LocalWeaponAttackSpeedPct => {
-                                *local_aps_pct.entry(*slot).or_default() += eff_val;
-                            }
-                            ModKey::LocalWeaponCritPct => {
-                                *local_crit_pct.entry(*slot).or_default() += eff_val;
-                            }
-                            ModKey::LocalWeaponCritFlat => {
-                                *local_crit_flat.entry(*slot).or_default() += eff_val;
-                            }
-                            ModKey::LocalWeaponAccuracy => {
-                                *local_accuracy.entry(*slot).or_default() += eff_val;
-                            }
+                            ModKey::LocalWeaponAttackSpeedPct => lw.aps_pct += eff_val,
+                            ModKey::LocalWeaponCritPct => lw.crit_pct += eff_val,
+                            ModKey::LocalWeaponCritFlat => lw.crit_flat += eff_val,
+                            ModKey::LocalWeaponAccuracy => lw.accuracy += eff_val,
+                            ModKey::LocalWeaponCritMult => mods.add(
+                                TargetSel::Player,
+                                ModKey::CritMult,
+                                AggMode::Base,
+                                eff_val,
+                                TagMask::ATTACK,
+                                TagMask::NONE,
+                                Vec::new(),
+                            ),
                             _ => mods.add(*target, *key, *mode, val, *req, *exc, tags.clone()),
                         }
                     }
@@ -589,9 +594,9 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         eval_tags(min_v, tags, &init_snap),
                         eval_tags(max_v, tags, &init_snap),
                     ) {
-                        let idx = element.idx();
-                        local_add_min.entry(*slot).or_default()[idx] += lo;
-                        local_add_max.entry(*slot).or_default()[idx] += hi;
+                        let lw = local_w.entry(*slot).or_default();
+                        lw.add_min[element.idx()] += lo;
+                        lw.add_max[element.idx()] += hi;
                     }
                 } else if matches!(target, TargetSel::Player | TargetSel::SupportedSkill) {
                     global_added_ranges.push(AddedRangeEntry {
@@ -648,12 +653,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
         .weapons
         .iter()
         .map(|w| {
-            let phys_inc = local_phys_pct.get(&w.slot).copied().unwrap_or(0.0);
-            let aps_inc = local_aps_pct.get(&w.slot).copied().unwrap_or(0.0);
-            let crit_inc = local_crit_pct.get(&w.slot).copied().unwrap_or(0.0);
-            let crit_flat = local_crit_flat.get(&w.slot).copied().unwrap_or(0.0);
-            let l_min = local_add_min.get(&w.slot).copied().unwrap_or([0.0; 5]);
-            let l_max = local_add_max.get(&w.slot).copied().unwrap_or([0.0; 5]);
+            let lw = local_w.get(&w.slot);
             let qual_pct = match w.slot {
                 SlotKind::WeaponMain => build.weapon_quality[0],
                 SlotKind::WeaponOff => build.weapon_quality[1],
@@ -662,24 +662,23 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
             let (settled_weapon_phys, base_min, base_max) = hit::settle_weapon_base(
                 w.base_phys_min,
                 w.base_phys_max,
-                l_min,
-                l_max,
-                phys_inc,
+                lw.map_or([0.0; 5], |l| l.add_min),
+                lw.map_or([0.0; 5], |l| l.add_max),
+                lw.map_or(0.0, |l| l.phys_pct),
                 qual_pct,
-                local_no_phys.contains(&w.slot),
-                [0.0; 5],
-                [0.0; 5],
+                lw.is_some_and(|l| l.no_phys),
             );
             SettledWeapon {
                 slot: w.slot,
                 settled_weapon_phys,
                 base_min,
                 base_max,
-                local_aps: w.base_aps * (1.0 + aps_inc / 100.0),
-                base_crit_pct: ((w.base_crit_pct + crit_flat) * (1.0 + crit_inc / 100.0).max(0.0))
-                    .max(0.0),
-                local_accuracy: local_accuracy.get(&w.slot).copied().unwrap_or(0.0),
-                local_always_hit: local_always_hit.contains(&w.slot),
+                local_aps: w.base_aps * (1.0 + lw.map_or(0.0, |l| l.aps_pct) / 100.0),
+                base_crit_pct: ((w.base_crit_pct + lw.map_or(0.0, |l| l.crit_flat))
+                    * (1.0 + lw.map_or(0.0, |l| l.crit_pct) / 100.0).max(0.0))
+                .max(0.0),
+                local_accuracy: lw.map_or(0.0, |l| l.accuracy),
+                local_always_hit: lw.is_some_and(|l| l.always_hit),
                 ignore_poison_cap: w.ignore_poison_cap,
                 base_poison_dps: w.base_poison_dps,
             }
@@ -712,27 +711,31 @@ fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
         TagMask::ATTACK
     };
 
+    const SKILL_TYPE_TAGS: &[(&str, TagMask)] = &[
+        ("Attack", TagMask::ATTACK),
+        ("Spell", TagMask::SPELL),
+        ("Melee", TagMask::MELEE),
+        ("Projectile", TagMask::PROJECTILE),
+        ("Area", TagMask::AREA),
+        ("Channel", TagMask::CHANNEL),
+        ("Triggered", TagMask::TRIGGERED),
+        ("Slam", TagMask::SLAM),
+        ("Warcry", TagMask::WARCRY),
+        ("Minion", TagMask::MINION),
+        ("Totem", TagMask::TOTEM),
+        ("SummonsTotem", TagMask::TOTEM),
+        ("UsedByTotem", TagMask::TOTEM),
+        ("Trap", TagMask::TRAP),
+        ("Grenade", TagMask::GRENADE),
+        ("Curse", TagMask::CURSE),
+        ("Mark", TagMask::MARK),
+        ("Aura", TagMask::AURA),
+        ("Banner", TagMask::BANNER),
+        ("Shapeshift", TagMask::SHAPESHIFT),
+    ];
     for st in &build.active_skill_types {
-        match st.as_str() {
-            "Attack" => ctx |= TagMask::ATTACK,
-            "Spell" => ctx |= TagMask::SPELL,
-            "Melee" => ctx |= TagMask::MELEE,
-            "Projectile" => ctx |= TagMask::PROJECTILE,
-            "Area" => ctx |= TagMask::AREA,
-            "Channel" => ctx |= TagMask::CHANNEL,
-            "Triggered" => ctx |= TagMask::TRIGGERED,
-            "Slam" => ctx |= TagMask::SLAM,
-            "Warcry" => ctx |= TagMask::WARCRY,
-            "Minion" => ctx |= TagMask::MINION,
-            "Totem" | "SummonsTotem" | "UsedByTotem" => ctx |= TagMask::TOTEM,
-            "Trap" => ctx |= TagMask::TRAP,
-            "Grenade" => ctx |= TagMask::GRENADE,
-            "Curse" => ctx |= TagMask::CURSE,
-            "Mark" => ctx |= TagMask::MARK,
-            "Aura" => ctx |= TagMask::AURA,
-            "Banner" => ctx |= TagMask::BANNER,
-            "Shapeshift" => ctx |= TagMask::SHAPESHIFT,
-            _ => {}
+        if let Some(&(_, tag)) = SKILL_TYPE_TAGS.iter().find(|&&(k, _)| k == st) {
+            ctx |= tag;
         }
     }
 
@@ -745,28 +748,26 @@ fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
     });
     let mut has_ranged = false;
     if let Some(id) = hand_id {
-        if id.contains("/Bows/") {
-            ctx |= TagMask::BOW | TagMask::TWO_HAND;
-            has_ranged = true;
-        } else if id.contains("/Crossbows/") {
-            ctx |= TagMask::CROSSBOW | TagMask::TWO_HAND;
-            has_ranged = true;
-        } else if id.contains("Sword") {
-            ctx |= TagMask::SWORD;
-        } else if id.contains("Mace") {
-            ctx |= TagMask::MACE;
-        } else if id.contains("Dagger") {
-            ctx |= TagMask::DAGGER;
-        } else if id.contains("Quarterstaff") || id.contains("Warstaff") {
-            ctx |= TagMask::QUARTERSTAFF | TagMask::TWO_HAND;
-        } else if id.contains("/Staves/") {
-            ctx |= TagMask::STAFF | TagMask::TWO_HAND;
+        for &(pat, tag) in &[
+            ("/Bows/", TagMask::BOW.union(TagMask::TWO_HAND)),
+            ("/Crossbows/", TagMask::CROSSBOW.union(TagMask::TWO_HAND)),
+            ("Sword", TagMask::SWORD),
+            ("Mace", TagMask::MACE),
+            ("Dagger", TagMask::DAGGER),
+            (
+                "Quarterstaff",
+                TagMask::QUARTERSTAFF.union(TagMask::TWO_HAND),
+            ),
+            ("Warstaff", TagMask::QUARTERSTAFF.union(TagMask::TWO_HAND)),
+            ("/Staves/", TagMask::STAFF.union(TagMask::TWO_HAND)),
+            ("/OneHandWeapons/", TagMask::ONE_HAND),
+            ("/TwoHandWeapons/", TagMask::TWO_HAND),
+        ] {
+            if id.contains(pat) {
+                ctx |= tag;
+            }
         }
-        if id.contains("/OneHandWeapons/") {
-            ctx |= TagMask::ONE_HAND;
-        } else if id.contains("/TwoHandWeapons/") {
-            ctx |= TagMask::TWO_HAND;
-        }
+        has_ranged = id.contains("/Bows/") || id.contains("/Crossbows/");
     }
     if build.equipped_bases.iter().any(|(s, id)| {
         matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
@@ -893,8 +894,17 @@ fn resolve_5elem_hit(
             let res_eff = build.scenario.enemy_resists[i].clamp(-200.0, 90.0);
             scaled * (1.0 - pdr) * (1.0 - res_eff / 100.0)
         } else {
-            let pen = p.eval(ModKey::Penetration, dt_ctx, 0.0);
-            let res_eff = hit::apply_penetration(build.scenario.enemy_resists[i], pen);
+            let exp_mult = (1.0 + p.inc(ModKey::ExposureEffect, dt_ctx) / 100.0).max(0.0);
+            let exp_delta = build.scenario.enemy_exposures[i] * exp_mult;
+            let raw_res = build.scenario.enemy_resists[i] + exp_delta;
+            let res_eff = if p.flag(FlagId::InvertEnemyRes, dt_ctx) {
+                (-raw_res).clamp(-200.0, 90.0)
+            } else if p.flag(FlagId::IgnoreEnemyRes, dt_ctx) {
+                0.0
+            } else {
+                let pen = p.eval(ModKey::Penetration, dt_ctx, 0.0);
+                hit::apply_penetration(raw_res, pen)
+            };
             scaled * (1.0 - res_eff / 100.0)
         };
         total_hit += (mitigated * dt_taken_mult).max(0.0);
@@ -1066,7 +1076,7 @@ fn stage4_rates(
     let scale = (1.0 + global_aps_inc / 100.0).max(0.0) * p.more(ModKey::Speed, skill_ctx);
 
     let raw_hand_aps: Vec<f64> = hits.hands.iter().map(|h| h.local_aps * scale).collect();
-    let (combined_aps, per_hand_aps) = match raw_hand_aps.as_slice() {
+    let (mut combined_aps, mut per_hand_aps) = match raw_hand_aps.as_slice() {
         [] => (0.0, Vec::new()),
         [a] => (*a, vec![*a]),
         [mh, oh] => match build.dual_wield_mode {
@@ -1085,6 +1095,33 @@ fn stage4_rates(
         },
         many => (many[0], many.to_vec()),
     };
+
+    // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
+    if combined_aps > 0.0 {
+        let mut eff_aps = combined_aps;
+        if let Some(reload_ms) = build.skill_reload_time_ms
+            && reload_ms > 0.0
+        {
+            let bolts = (1.0 + p.base(ModKey::UtilityStat, TagMask::CROSSBOW)).max(1.0);
+            let reload_s = (reload_ms / 1000.0)
+                / (1.0 + p.inc(ModKey::Speed, TagMask::CROSSBOW) / 100.0).max(0.01);
+            eff_aps = bolts / (bolts / eff_aps + reload_s);
+        }
+        if let Some(cd_ms) = build.skill_cooldown_ms
+            && cd_ms > 0.0
+        {
+            let cdr = (1.0 + p.inc(ModKey::CooldownRecovery, skill_ctx) / 100.0).max(0.01);
+            let eff_cd = ((cd_ms / 1000.0) / cdr / SERVER_TICK_S).ceil() * SERVER_TICK_S;
+            eff_aps = eff_aps.min(1.0 / eff_cd);
+        }
+        if eff_aps < combined_aps {
+            let ratio = eff_aps / combined_aps;
+            combined_aps = eff_aps;
+            for a in &mut per_hand_aps {
+                *a *= ratio;
+            }
+        }
+    }
 
     let mut trigger_rates = BTreeMap::new();
     let mut total_trigger_rate = 0.0_f64;

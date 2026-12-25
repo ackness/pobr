@@ -159,6 +159,19 @@ impl GamePack {
             .map(|i| &self.skill_levels[i])
     }
 
+    pub fn primary_skill_set(&self, effect_id: &str) -> Option<&SkillStatSetRecord> {
+        self.skill_sets
+            .iter()
+            .find(|s| s.effect_id == effect_id && s.is_primary)
+    }
+
+    pub fn skill_set(&self, effect_id: &str, set_index: u8) -> Option<&SkillStatSetRecord> {
+        self.skill_sets
+            .iter()
+            .find(|s| s.effect_id == effect_id && s.set_index == set_index)
+            .or_else(|| self.primary_skill_set(effect_id))
+    }
+
     pub fn skill_level_slice(&self, effect_id: &str, set_index: u8) -> &[SkillLevelRecord] {
         let start = self
             .skill_levels

@@ -227,53 +227,38 @@ impl ClipboardDecoder {
         }
 
         // Apply slot-context locality filter when slot is known.
-        let filtered: Vec<DecodeCandidate> = match slot {
-            SlotKind::Unknown => matches,
-            s if s.is_weapon() => {
-                let local_only: Vec<_> = matches.iter().filter(|c| c.any_local).cloned().collect();
-                if local_only.is_empty() {
-                    matches
-                } else {
-                    local_only
-                }
-            }
-            s if s.is_armour_or_shield() => {
-                let local_armour: Vec<_> = matches
+        let narrow = |pred: fn(&DecodeCandidate) -> bool| -> Option<Vec<DecodeCandidate>> {
+            let v: Vec<_> = matches.iter().filter(|c| pred(c)).cloned().collect();
+            (!v.is_empty()).then_some(v)
+        };
+        let is_local_armour = |c: &DecodeCandidate| {
+            c.any_local
+                && c.stat_ids.iter().all(|id| {
+                    [
+                        "armour",
+                        "evasion",
+                        "energy_shield",
+                        "physical_damage_reduction_rating",
+                        "block",
+                        "ward",
+                    ]
                     .iter()
-                    .filter(|c| {
-                        c.any_local
-                            && c.stat_ids.iter().all(|id| {
-                                id.contains("armour")
-                                    || id.contains("evasion")
-                                    || id.contains("energy_shield")
-                                    || id.contains("physical_damage_reduction_rating")
-                                    || id.contains("block")
-                                    || id.contains("ward")
-                            })
-                    })
-                    .cloned()
-                    .collect();
-                if !local_armour.is_empty() {
-                    local_armour
-                } else {
-                    let global_only: Vec<_> =
-                        matches.iter().filter(|c| !c.any_local).cloned().collect();
-                    if global_only.is_empty() {
-                        matches
-                    } else {
-                        global_only
-                    }
-                }
+                    .any(|k| id.contains(k))
+                })
+        };
+        let filtered = match slot {
+            SlotKind::Unknown => matches,
+            s if s.is_weapon() => narrow(|c| c.any_local).unwrap_or(matches),
+            s if s.is_armour_or_shield() => narrow(is_local_armour)
+                .or_else(|| narrow(|c| !c.any_local))
+                .unwrap_or(matches),
+            SlotKind::Charm => {
+                narrow(|c| c.stat_ids.iter().all(|id| id.contains("charm"))).unwrap_or(matches)
             }
-            _ => {
-                let global_only: Vec<_> =
-                    matches.iter().filter(|c| !c.any_local).cloned().collect();
-                if global_only.is_empty() {
-                    matches
-                } else {
-                    global_only
-                }
+            SlotKind::Flask => {
+                narrow(|c| c.stat_ids.iter().all(|id| !id.contains("charm"))).unwrap_or(matches)
             }
+            _ => narrow(|c| !c.any_local).unwrap_or(matches),
         };
 
         if filtered.len() == 1 {
@@ -295,14 +280,25 @@ impl ClipboardDecoder {
 }
 
 fn canonical_stem(stat_id: &str) -> &str {
-    stat_id
-        .strip_prefix("additional_")
-        .or_else(|| stat_id.strip_prefix("base_"))
-        .or_else(|| stat_id.strip_prefix("local_"))
-        .or_else(|| stat_id.strip_prefix("wand_mod_"))
-        .or_else(|| stat_id.strip_prefix("staff_mod_"))
-        .or_else(|| stat_id.strip_prefix("foci_mod_"))
-        .unwrap_or(stat_id)
+    let mut s = stat_id.strip_suffix("_from_equipment").unwrap_or(stat_id);
+    for p in [
+        "essence_grants_",
+        "natures_sustenance_",
+        "virtual_",
+        "map_",
+        "global_",
+        "local_",
+        "wand_mod_",
+        "staff_mod_",
+        "foci_mod_",
+        "additional_",
+        "base_",
+    ] {
+        if let Some(rest) = s.strip_prefix(p) {
+            s = rest;
+        }
+    }
+    s
 }
 
 fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandidate> {
@@ -318,14 +314,22 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
             && (c.slots[0].value - first_val).abs() < 1e-9
     });
     if same_family {
+        let is_aux = |id: &str| {
+            id.starts_with("essence_")
+                || id.starts_with("map_")
+                || id.starts_with("virtual_")
+                || id.starts_with("natures_sustenance_")
+        };
         return candidates
             .iter()
             .find(|c| c.stat_ids[0].starts_with("additional_"))
             .or_else(|| {
-                candidates
-                    .iter()
-                    .find(|c| c.stat_ids[0].starts_with("base_"))
+                candidates.iter().find(|c| {
+                    c.stat_ids[0].starts_with("base_")
+                        && !c.stat_ids[0].ends_with("_from_equipment")
+                })
             })
+            .or_else(|| candidates.iter().find(|c| !is_aux(&c.stat_ids[0])))
             .or_else(|| candidates.first())
             .cloned();
     }

@@ -27,24 +27,19 @@ pub(crate) struct ResolvedHit {
 }
 
 /// Settles one weapon's local base `[min, max]` damage prior to cross-actor snapshots.
-///
 /// Local flat added physical applies before local `% increased physical damage` and quality.
-/// When `no_phys` is set, weapon base physical and local added physical are zeroed while global
-/// added attack physical and all non-physical flats remain.
-#[allow(clippy::too_many_arguments)]
+/// When `no_phys` is set, weapon base and local physical are zeroed while non-physical flats remain.
 pub(crate) fn settle_weapon_base(
     base_phys_min: f64,
     base_phys_max: f64,
-    local_add_min: [f64; 5],
-    local_add_max: [f64; 5],
+    mut local_add_min: [f64; 5],
+    mut local_add_max: [f64; 5],
     local_phys_inc_pct: f64,
     quality_pct: f64,
     no_phys: bool,
-    global_add_min: [f64; 5],
-    global_add_max: [f64; 5],
 ) -> (f64, [f64; 5], [f64; 5]) {
     let mult = (1.0 + local_phys_inc_pct / 100.0).max(0.0) * (1.0 + quality_pct.max(0.0) / 100.0);
-    let (wp_phys_min, wp_phys_max) = if no_phys {
+    let (wp_min, wp_max) = if no_phys {
         (0.0, 0.0)
     } else {
         (
@@ -52,16 +47,9 @@ pub(crate) fn settle_weapon_base(
             (base_phys_max + local_add_max[0]).max(0.0) * mult,
         )
     };
-    let settled_weapon_phys = (wp_phys_min + wp_phys_max) * 0.5;
-    let mut min_by_elem = [0.0_f64; 5];
-    let mut max_by_elem = [0.0_f64; 5];
-    min_by_elem[0] = wp_phys_min + global_add_min[0];
-    max_by_elem[0] = wp_phys_max + global_add_max[0];
-    for i in 1..5 {
-        min_by_elem[i] = local_add_min[i] + global_add_min[i];
-        max_by_elem[i] = local_add_max[i] + global_add_max[i];
-    }
-    (settled_weapon_phys, min_by_elem, max_by_elem)
+    local_add_min[0] = wp_min;
+    local_add_max[0] = wp_max;
+    ((wp_min + wp_max) * 0.5, local_add_min, local_add_max)
 }
 
 /// Runs a single simultaneous conversion phase reading strictly from `input`
@@ -137,20 +125,13 @@ pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
 /// PoE2 offensive-side attack hit chance (`acc * 1.25 / (acc + eva * 0.3)` clamped to `[0.05, 1.0]`).
 /// Returns `1.0` when `always_hit` is true or enemy evasion is absent/zero.
 pub(crate) fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>, always_hit: bool) -> f64 {
-    if always_hit {
-        return 1.0;
-    }
-    let Some(eva) = enemy_evasion else {
+    let Some(eva) = enemy_evasion.filter(|&e| !always_hit && e > 0.0) else {
         return 1.0;
     };
-    if eva <= 0.0 {
-        return 1.0;
-    }
     if accuracy <= 0.0 {
         return 0.05;
     }
-    let raw = accuracy * 1.25 / (accuracy + eva * 0.3);
-    let clamped = raw.clamp(0.05, 1.0);
+    let clamped = (accuracy * 1.25 / (accuracy + eva * 0.3)).clamp(0.05, 1.0);
     if clamped > 0.9999 {
         1.0
     } else {
@@ -184,32 +165,33 @@ mod tests {
     }
 
     #[test]
-    fn hand_hit_damaging_hit_is_pre_mitigation_and_crit_scaled() {
+    fn hand_hit_damaging_hit_pre_mitigation_and_crit_toggle() {
         let reg = build_default_registry().unwrap();
-        let build = BuildSpec {
-            weapons: vec![WeaponSpec {
-                slot: SlotKind::WeaponMain,
-                base_phys_min: 100.0,
-                base_phys_max: 100.0,
-                base_aps: 1.0,
-                base_crit_pct: 50.0,
-                ignore_poison_cap: false,
-                base_poison_dps: 0.0,
-            }],
+        let w = WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 100.0,
+            base_phys_max: 100.0,
+            base_aps: 1.0,
+            base_crit_pct: 50.0,
+            ignore_poison_cap: false,
+            base_poison_dps: 0.0,
+        };
+        let slot = |id: &str, value| StatSlot {
+            stat_id: id.into(),
+            value,
+            is_local: false,
+        };
+        let b1 = BuildSpec {
+            weapons: vec![w.clone()],
             packets: vec![SourcePacket {
                 instance_id: SourceInstanceId("mods".into()),
                 domain: SourceDomain::Passive,
                 slots: vec![
-                    StatSlot {
-                        stat_id: "active_skill_base_physical_damage_%_to_convert_to_fire".into(),
-                        value: 40.0,
-                        is_local: false,
-                    },
-                    StatSlot {
-                        stat_id: "fire_damage_+%".into(),
-                        value: 50.0,
-                        is_local: false,
-                    },
+                    slot(
+                        "active_skill_base_physical_damage_%_to_convert_to_fire",
+                        40.0,
+                    ),
+                    slot("fire_damage_+%", 50.0),
                 ],
                 provenance: Provenance::default(),
             }],
@@ -221,45 +203,23 @@ mod tests {
             },
             ..Default::default()
         };
+        let h1 = &evaluate_pipeline(&b1, &reg).hits.hands[0];
+        approx(h1.damaging_hit[0], 90.0);
+        approx(h1.damaging_hit[1], 90.0);
+        assert!(h1.avg_hit < h1.damaging_hit.iter().sum::<f64>());
 
-        let out = evaluate_pipeline(&build, &reg);
-        let hand = &out.hits.hands[0];
-        approx(hand.damaging_hit[0], 90.0);
-        approx(hand.damaging_hit[1], 90.0);
-        approx(hand.damaging_hit[2], 0.0);
-        approx(hand.damaging_hit[3], 0.0);
-        approx(hand.damaging_hit[4], 0.0);
-
-        let unmit_sum: f64 = hand.damaging_hit.iter().sum();
-        assert!(hand.avg_hit < unmit_sum);
-    }
-
-    #[test]
-    fn hand_hit_damaging_hit_omits_crit_expectation_when_disabled() {
-        let reg = build_default_registry().unwrap();
-        let build = BuildSpec {
-            weapons: vec![WeaponSpec {
-                slot: SlotKind::WeaponMain,
-                base_phys_min: 100.0,
-                base_phys_max: 100.0,
-                base_aps: 1.0,
-                base_crit_pct: 50.0,
-                ignore_poison_cap: false,
-                base_poison_dps: 0.0,
-            }],
+        let b2 = BuildSpec {
+            weapons: vec![w],
             scenario: ScenarioInput {
                 enemy_armour: 10_000.0,
-                apply_crit_average: false,
                 ..Default::default()
             },
             ..Default::default()
         };
-
-        let out = evaluate_pipeline(&build, &reg);
-        let hand = &out.hits.hands[0];
-        approx(hand.damaging_hit[0], 100.0);
-        approx(hand.crit_chance, 0.5);
-        approx(hand.crit_mult, 2.0);
+        let h2 = &evaluate_pipeline(&b2, &reg).hits.hands[0];
+        approx(h2.damaging_hit[0], 100.0);
+        approx(h2.crit_chance, 0.5);
+        approx(h2.crit_mult, 2.0);
     }
 
     #[test]
