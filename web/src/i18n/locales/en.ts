@@ -20,6 +20,7 @@ export const en = {
   "overview.loadingSample": "Loading…",
   "overview.offenceTitle": "Offence Summary",
   "overview.defenceTitle": "Defence Summary",
+  "overview.documentation": "Documentation (English)",
 
   "cond.on_full_life": "On Full Life",
   "cond.on_low_life": "On Low Life",

@@ -76,6 +76,11 @@ obsolete rules instead of appending history.
   fallbacks, shims, or second hand-maintained JSON truth sources.
 - **Prune every change**: before committing, deduplicate and prune touched
   modules (dead code, unused bindings, redundant branches, stale comments).
+- **Keep guides current**: update the relevant [user guide](docs/user-guide.md)
+  or [developer guide](docs/developer-guide.md) in the same PR as a change to
+  documented workflows, interfaces, or setup. Edit the existing section, remove
+  superseded instructions, and link to executable examples and command help.
+  Keep rollout and benchmark history in the draft PR.
 - **Anti-cement tests**: prefer compact data-driven tables (inline Rust or
   shared JSON/TOML) and offline black-box Oracle parity. Never snapshot UI prose
   or assert CI YAML strings.

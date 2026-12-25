@@ -22,6 +22,7 @@ export const zhCN: TranslationDict = {
   "overview.loadingSample": "载入中…",
   "overview.offenceTitle": "输出摘要",
   "overview.defenceTitle": "防御摘要",
+  "overview.documentation": "文档（英文）",
 
   "cond.on_full_life": "满血时",
   "cond.on_low_life": "低血时",

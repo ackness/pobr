@@ -1,0 +1,34 @@
+# PoBR Developer Guide
+
+## Toolchain and pack inputs
+
+From the repository root, build the CLI with `mise exec -- cargo build --locked -p pobr` (binary at `./target/debug/pobr`). The checkout pins Rust in [`rust-toolchain.toml`](../rust-toolchain.toml). For a real-data session, build a game pack from a verified facts archive and its pinned digest:
+
+```sh
+mise exec -- cargo run --locked -p pobr-pack -- \
+  --facts "$FACTS_ARCHIVE" --sha256 "$FACTS_SHA256" --out game-pack.json
+```
+
+Set `FACTS_ARCHIVE` to the input archive and `FACTS_SHA256` to the matching SHA-256 digest (see **Locked Inputs** in [`docs/stage1-experiment.md`](stage1-experiment.md) for the current reference digest). Use `--locale zh-CN:locale-zh-CN.json` to also compile a locale pack. Pass `--pack game-pack.json` to `./target/debug/pobr serve --stdio` before opening sessions that reference native game IDs. Load a matching locale pack for localized item text decoding.
+
+## Try a session
+
+From the repository root, run the session fixture below. It opens a build with 300 base mana, raises the pool by adding a source packet in a what-if evaluation, and reads the baseline again.
+
+```sh
+mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.ndjson
+```
+
+Expect the what-if delta to be 20 mana, the baseline to remain 300, and the final reply to confirm that the session closed. A client should read `result.session_id` from the open reply. The fixture starts a fresh process, so its first session is `1`. See [`StdioReq`](../apps/cli/src/serve.rs#L20) for request shapes and [`packages/sdk/src/index.ts`](../packages/sdk/src/index.ts) for the WASM client contract.
+
+## Where changes belong
+
+- `repoe` owns game facts and `poe2-zh-cn-stats` owns curated translations. `crates/pack` compiles the inputs and `crates/core` evaluates native stat IDs. Use PoB2 and the legacy engine as verification references.
+- `crates/planner` composes core queries. CLI, WASM, SDK, and Worker adapters expose those operations to callers. When adding a binding, verify a numerical effect through the public evaluation API and retain a regression case for unsupported behavior.
+- [`web/`](../web/README.md) runs as an independent HTTP client. See [`scripts/build-wasm.sh`](../scripts/build-wasm.sh) for WASM packaging. For a local Worker host, initialize the WASM bindings and game pack before calling `createWorkerHandler(bindings)`. The default Wrangler entry expects a host-provided `POBR_WASM` binding and reports HTTP 503 for calculation requests when it is absent. Reference builds use an optional preview-host endpoint.
+
+## Verify and document changes
+
+Use [PR Checks](../.github/workflows/pr.yml) for the self-contained Rust, SDK, Worker, and web commands. Real-data checks require separately supplied game packs and reference builds. Read the corresponding integration test for its environment variables. Keep private fixtures and diagnostics in ignored local storage.
+
+Update the relevant section of this guide or the [user guide](user-guide.md) when a workflow or interface changes. Prefer a link to the current source, help, or executable example. Record benchmark and rollout history in the [draft PR](https://github.com/ackness/pobr/pull/604).

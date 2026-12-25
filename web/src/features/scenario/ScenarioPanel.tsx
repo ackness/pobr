@@ -416,7 +416,19 @@ export function ScenarioPanel() {
           )}
 
           {whatIfReport && (
-            <div className="overflow-x-auto rounded-app-sm border border-border">
+            <div className="space-y-2">
+              {!whatIfReport.complete && (
+                <div
+                  role="status"
+                  className="p-2.5 rounded-app-sm border border-warning/40 bg-warning-bg text-warning text-xs"
+                >
+                  <strong>{t("plan.incomplete")}:</strong>{" "}
+                  {t("results.unsupportedHeading", {
+                    count: whatIfReport.coverage_gate.unsupported.length,
+                  })}
+                </div>
+              )}
+              <div className="overflow-x-auto rounded-app-sm border border-border">
               <table className="w-full border-collapse text-xs">
                 <thead className="bg-surface-raised text-muted">
                   <tr className="border-b border-border text-left">
@@ -469,6 +481,7 @@ export function ScenarioPanel() {
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </CardContent>

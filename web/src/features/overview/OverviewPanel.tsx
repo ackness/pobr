@@ -116,7 +116,18 @@ export function OverviewPanel() {
             </div>
             <CardDescription className="mt-1">{subtitle}</CardDescription>
           </div>
-          <ImportBuildDialog />
+          <div className="flex flex-wrap items-center gap-3">
+            <ImportBuildDialog />
+            <a
+              href="https://github.com/ackness/pobr/tree/refactor/pobr-next#documentation"
+              hrefLang="en"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-8 items-center text-xs text-fg underline underline-offset-4"
+            >
+              {t("overview.documentation")}
+            </a>
+          </div>
         </CardHeader>
       </Card>
 
