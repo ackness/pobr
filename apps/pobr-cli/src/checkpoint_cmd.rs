@@ -112,21 +112,37 @@ fn save_stack(dir: &Path, stack: &HistoryStack) -> Result<(), CliFailure> {
         .map_err(|e| CliFailure::internal(format!("write history stack: {e}")))
 }
 
+fn resolve_editable_file_path(build_source: &str, op_label: &str) -> Result<PathBuf, CliFailure> {
+    let path = Path::new(build_source);
+    if !path.is_file() {
+        return Err(CliFailure::bad_request(format!(
+            "{op_label} requires an editable local build file, got {build_source:?}"
+        )));
+    }
+    fs::canonicalize(path).map_err(|e| {
+        CliFailure::internal(format!("resolve {} for {op_label}: {e}", path.display()))
+    })
+}
+
 /// Atomically replaces `build_path` with `after_content`, ensuring the undo
 /// transition (`before -> after`) is durably recorded before the build file is
-/// modified. If `build_path` cannot be written afterwards, the previous history
-/// stack is restored so history never diverges from disk.
+/// modified. Resolves symlinks once so history lookup and `atomic_write` always
+/// target the same file (preserving symlinks rather than replacing them). If
+/// `build_path` cannot be written afterwards, the previous history stack is
+/// restored so history never diverges from disk.
 pub fn apply_tracked_file_update(
     build_path: &Path,
     before_content: &str,
     after_content: &str,
     op: &str,
 ) -> Result<(), CliFailure> {
+    let target = fs::canonicalize(build_path)
+        .map_err(|e| CliFailure::internal(format!("resolve {}: {e}", build_path.display())))?;
     if before_content == after_content {
-        return atomic_write(build_path, after_content.as_bytes())
-            .map_err(|e| CliFailure::internal(format!("write {}: {e}", build_path.display())));
+        return atomic_write(&target, after_content.as_bytes())
+            .map_err(|e| CliFailure::internal(format!("write {}: {e}", target.display())));
     }
-    let dir = history_dir_for(build_path);
+    let dir = history_dir_for(&target);
     let prev_stack = load_stack(&dir);
     let mut next_stack = prev_stack.clone();
     let before_sha = pobr_gamedata::sha256_hex(before_content.as_bytes());
@@ -146,23 +162,19 @@ pub fn apply_tracked_file_update(
     // Persist the undo snapshot FIRST so a read-only/unwritable history root
     // fails cleanly without overwriting the build file on disk.
     save_stack(&dir, &next_stack)?;
-    if let Err(err) = atomic_write(build_path, after_content.as_bytes()) {
+    if let Err(err) = atomic_write(&target, after_content.as_bytes()) {
         let _ = save_stack(&dir, &prev_stack);
         return Err(CliFailure::internal(format!(
             "write {}: {err}",
-            build_path.display()
+            target.display()
         )));
     }
     Ok(())
 }
 
 pub fn run_undo(build_source: &str, format: OutputFormat) -> Result<String, CliFailure> {
-    let path = Path::new(build_source);
-    if !path.is_file() {
-        return Err(CliFailure::bad_request(format!(
-            "undo requires an editable local build file, got {build_source:?}"
-        )));
-    }
+    let target = resolve_editable_file_path(build_source, "undo")?;
+    let path = target.as_path();
     let _lock = acquire_file_lock(path);
     let dir = history_dir_for(path);
     let prev_stack = load_stack(&dir);
@@ -229,12 +241,8 @@ pub fn run_undo(build_source: &str, format: OutputFormat) -> Result<String, CliF
 }
 
 pub fn run_redo(build_source: &str, format: OutputFormat) -> Result<String, CliFailure> {
-    let path = Path::new(build_source);
-    if !path.is_file() {
-        return Err(CliFailure::bad_request(format!(
-            "redo requires an editable local build file, got {build_source:?}"
-        )));
-    }
+    let target = resolve_editable_file_path(build_source, "redo")?;
+    let path = target.as_path();
     let _lock = acquire_file_lock(path);
     let dir = history_dir_for(path);
     let prev_stack = load_stack(&dir);
@@ -311,13 +319,9 @@ pub fn checkpoint_save(
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
     let clean_name = validate_checkpoint_name(name)?;
-    let path = Path::new(build_source);
-    if !path.is_file() {
-        return Err(CliFailure::bad_request(format!(
-            "checkpoint save requires an editable local build file, got {build_source:?}"
-        )));
-    }
+    let target = resolve_editable_file_path(build_source, "checkpoint save")?;
     let doc = BuildDoc::open_editable(build_source)?;
+    let path = doc.source_path.as_deref().unwrap_or(target.as_path());
     let content = doc.serialize_pretty()?;
     let sha256 = pobr_gamedata::sha256_hex(content.as_bytes());
     let (dps, ehp, life) = if let Ok(rt) = RuntimeData::load(resolve_opts, lang)
@@ -379,12 +383,8 @@ pub fn checkpoint_save(
 }
 
 pub fn checkpoint_list(build_source: &str, format: OutputFormat) -> Result<String, CliFailure> {
-    let path = Path::new(build_source);
-    if !path.is_file() {
-        return Err(CliFailure::bad_request(format!(
-            "checkpoint list requires an editable local build file, got {build_source:?}"
-        )));
-    }
+    let target = resolve_editable_file_path(build_source, "checkpoint list")?;
+    let path = target.as_path();
     let cp_dir = history_dir_for(path).join("checkpoints");
     let mut records: Vec<CheckpointRecord> = Vec::new();
     if let Ok(entries) = fs::read_dir(&cp_dir) {
@@ -472,12 +472,8 @@ pub fn checkpoint_restore(
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
     let clean_name = validate_checkpoint_name(name)?;
-    let path = Path::new(build_source);
-    if !path.is_file() {
-        return Err(CliFailure::bad_request(format!(
-            "checkpoint restore requires an editable local build file, got {build_source:?}"
-        )));
-    }
+    let target = resolve_editable_file_path(build_source, "checkpoint restore")?;
+    let path = target.as_path();
     let _lock = acquire_file_lock(path);
     let cp_path = history_dir_for(path)
         .join("checkpoints")
@@ -566,12 +562,8 @@ pub fn checkpoint_diff(
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
     let clean_a = validate_checkpoint_name(name_a)?;
-    let path = Path::new(build_source);
-    if !path.is_file() {
-        return Err(CliFailure::bad_request(format!(
-            "checkpoint diff requires an editable local build file, got {build_source:?}"
-        )));
-    }
+    let target = resolve_editable_file_path(build_source, "checkpoint diff")?;
+    let path = target.as_path();
     let cp_dir = history_dir_for(path).join("checkpoints");
     let rec_a: CheckpointRecord = serde_json::from_str(
         &fs::read_to_string(cp_dir.join(format!("{clean_a}.json")))

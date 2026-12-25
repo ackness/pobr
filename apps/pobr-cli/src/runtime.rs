@@ -361,15 +361,35 @@ enum BuildDocKind {
 impl BuildDoc {
     /// Opens an editable `.pobr.json`, `pobr-build`, or `BuildWorkspace` JSON target.
     pub fn open_editable(target: &str) -> Result<Self, CliFailure> {
-        let (lock_key, lock) = if target != "-" && Path::new(target).is_file() {
-            match acquire_file_lock(Path::new(target)) {
+        let resolved_file = if target == "-" {
+            None
+        } else {
+            let raw_p = target.strip_prefix('@').map(str::trim).unwrap_or(target);
+            let p = Path::new(raw_p);
+            if p.is_file() {
+                Some(fs::canonicalize(p).map_err(|e| {
+                    CliFailure::bad_request(format!("resolve {}: {e}", p.display()))
+                })?)
+            } else {
+                None
+            }
+        };
+        let (lock_key, lock) = match resolved_file.as_deref() {
+            Some(path) => match acquire_file_lock(path) {
                 Some((key, file)) => (Some(key), Some(file)),
                 None => (None, None),
-            }
-        } else {
-            (None, None)
+            },
+            None => (None, None),
         };
-        let (raw, source_path) = read_source_input(target)?;
+        let (raw, source_path) = match resolved_file {
+            Some(path) => {
+                let content = fs::read_to_string(&path).map_err(|e| {
+                    CliFailure::bad_request(format!("read {}: {e}", path.display()))
+                })?;
+                (content, Some(path))
+            }
+            None => read_source_input(target)?,
+        };
         let val: Value = serde_json::from_str(&raw)
             .map_err(|e| CliFailure::decode_error(format!("invalid JSON build file: {e}")))?;
         let obj = val.as_object();
@@ -488,26 +508,37 @@ impl BuildDoc {
         op: &str,
     ) -> Result<(Option<PathBuf>, String), CliFailure> {
         let serialized = self.serialize_pretty()?;
-        let dest = out
+        let mut dest = out
             .map(Path::to_path_buf)
             .or_else(|| self.source_path.clone());
-        if let Some(path) = &dest
+        if let Some(path) = dest.clone()
             && !dry_run
         {
-            let _out_lock = if self.lock_key != Some(file_lock_key(path)) {
-                acquire_file_lock(path)
+            // Resolve symlinks on existing destinations once so locking, snapshot
+            // read, history lookup, and atomic replacement all refer to the same
+            // canonical file (preserving symlinks instead of replacing them).
+            let target = if path.is_file() {
+                fs::canonicalize(&path)
+                    .map_err(|e| CliFailure::internal(format!("resolve {}: {e}", path.display())))?
+            } else {
+                path
+            };
+            let _out_lock = if self.lock_key != Some(file_lock_key(&target)) {
+                acquire_file_lock(&target)
             } else {
                 None
             };
-            if path.is_file() {
-                let prev = fs::read_to_string(path).map_err(|e| {
-                    CliFailure::internal(format!("read {} before overwrite: {e}", path.display()))
+            if target.is_file() {
+                let prev = fs::read_to_string(&target).map_err(|e| {
+                    CliFailure::internal(format!("read {} before overwrite: {e}", target.display()))
                 })?;
-                crate::checkpoint_cmd::apply_tracked_file_update(path, &prev, &serialized, op)?;
+                crate::checkpoint_cmd::apply_tracked_file_update(&target, &prev, &serialized, op)?;
             } else {
-                atomic_write(path, serialized.as_bytes())
-                    .map_err(|e| CliFailure::internal(format!("write {}: {e}", path.display())))?;
+                atomic_write(&target, serialized.as_bytes()).map_err(|e| {
+                    CliFailure::internal(format!("write {}: {e}", target.display()))
+                })?;
             }
+            dest = Some(target);
         }
         Ok((dest, serialized))
     }

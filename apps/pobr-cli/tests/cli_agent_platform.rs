@@ -376,7 +376,113 @@ fn cow_what_if_verify_ablate_and_checkpoint_undo_redo_lifecycle() {
         "build file must remain untouched when undo history cannot be saved"
     );
 
-    // 10. Regression: checkpoint restore refuses to silently discard invalid UTF-8 build bytes
+    // 10. Regression: edits, undo/redo, and restore through a symlink preserve the
+    //     symlink and keep the target file + its undo/redo history consistent.
+    #[cfg(unix)]
+    {
+        let link_path = dir.join("active.pobr.json");
+        std::os::unix::fs::symlink(&build_path, &link_path).unwrap();
+        let link_str = link_path.to_str().unwrap();
+        let target_str = build_path.to_str().unwrap();
+
+        // Create a redo entry on the target first.
+        let edit_target = pobr_in(
+            &dir,
+            &[
+                "--build",
+                target_str,
+                "build",
+                "set-character",
+                "--level",
+                "98",
+                "--json",
+            ],
+        );
+        assert_ok_json(&edit_target, "target set-character 98");
+        let undo_target = pobr_in(&dir, &["--build", target_str, "build", "undo", "--json"]);
+        assert_ok_json(&undo_target, "target undo before symlink edit");
+        let pre_symlink_bytes = fs::read(&build_path).unwrap();
+
+        // Edit via the symlink: must update the target file, keep symlink intact,
+        // clear stale redo, and record an undo entry matching the target file.
+        let edit_link = pobr_in(
+            &dir,
+            &[
+                "--build",
+                link_str,
+                "build",
+                "set-character",
+                "--level",
+                "96",
+                "--json",
+            ],
+        );
+        assert_ok_json(&edit_link, "symlink set-character 96");
+        assert!(
+            fs::symlink_metadata(&link_path)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "editing through a symlink must preserve the symlink instead of replacing it"
+        );
+        assert!(
+            fs::read_to_string(&build_path)
+                .unwrap()
+                .contains("\"level\": 96"),
+            "editing through a symlink must update the underlying target file"
+        );
+        let stale_redo_target = pobr_in(&dir, &["--build", target_str, "build", "redo", "--json"]);
+        assert_eq!(
+            stale_redo_target.status.code(),
+            Some(2),
+            "symlink edit must invalidate prior redo stack on target"
+        );
+
+        // Undo through the symlink restores the target file cleanly.
+        let undo_link = pobr_in(&dir, &["--build", link_str, "build", "undo", "--json"]);
+        assert_ok_json(&undo_link, "symlink undo");
+        assert!(
+            fs::symlink_metadata(&link_path)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "undo through a symlink must preserve the symlink"
+        );
+        assert_eq!(fs::read(&build_path).unwrap(), pre_symlink_bytes);
+
+        // Redo through the target replays the symlink edit cleanly.
+        let redo_target = pobr_in(&dir, &["--build", target_str, "build", "redo", "--json"]);
+        assert_ok_json(&redo_target, "target redo of symlink edit");
+        assert!(
+            fs::read_to_string(&build_path)
+                .unwrap()
+                .contains("\"level\": 96")
+        );
+
+        // Checkpoint restore through the symlink also preserves the symlink and restores target.
+        let restore_link = pobr_in(
+            &dir,
+            &[
+                "--build",
+                link_str,
+                "build",
+                "checkpoint",
+                "restore",
+                "base",
+                "--json",
+            ],
+        );
+        assert_ok_json(&restore_link, "symlink checkpoint restore");
+        assert!(
+            fs::symlink_metadata(&link_path)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "checkpoint restore through a symlink must preserve the symlink"
+        );
+    }
+
+    // 11. Regression: checkpoint restore refuses to silently discard invalid UTF-8 build bytes
     let damaged_bytes = vec![0xff, 0xfe, 0x00, b'b', b'a', b'd'];
     fs::write(&build_path, &damaged_bytes).unwrap();
     let bad_restore = pobr_in(&dir, &["build", "checkpoint", "restore", "base", "--json"]);
