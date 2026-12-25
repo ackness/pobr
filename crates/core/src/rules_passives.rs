@@ -1,460 +1,462 @@
-//! Passive tree & global defence/offence stat bindings derived from real PoE2 builds.
-//! Strictly additive to `rules_items.rs`; duplicate stat_ids fail fast at registry construction.
+//! Passive tree & global defence/offence stat bindings using orthogonal `ModKey + TagMask + ModTag`.
+//! Zero per-stat calc branches; `PerStat`/`InvPerStat`/`StatThresh` handle all cross-stat scaling.
 
 use crate::rules::{
-    AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, Scope as S, StatKey as K,
-    TargetSel as T, UnitKind as U, ValueExpr,
+    AggMode as M, BindingRegistry, CmpOp, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
+    ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U,
 };
-use crate::types::DamageType as D;
-
-const fn m(target: T, stat: K, mode: M, unit: U) -> EffectOp {
-    EffectOp::Mod {
-        target,
-        stat,
-        mode,
-        unit,
-        expr: ValueExpr::Slot(0),
-        condition: C::Always,
-    }
-}
+use crate::rules_items::{m, mc, mflag, mt, reg_all};
 
 pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> Result<(), String> {
-    // PoE2 small attribute passive nodes emit this UI placeholder stat; real attribute choice
-    // is carried by allocated attribute override slots.
-    reg.register_single(
+    for id in [
         "display_passive_attribute_text",
-        vec![EffectOp::NoCombatEffect],
-    )?;
-    reg.register_single(
         "display_travellers_wisdom_extra_attribute_options",
-        vec![EffectOp::NoCombatEffect],
-    )?;
+        "consecrated_ground_while_stationary_radius",
+    ] {
+        reg.register_single(id, vec![EffectOp::NoCombatEffect])?;
+    }
 
-    // Base & hybrid attributes
-    let single_rows: &[(&str, K, M, U)] = &[
-        ("base_strength", K::Strength, M::Base, U::Flat),
-        ("base_dexterity", K::Dexterity, M::Base, U::Flat),
-        ("base_intelligence", K::Intelligence, M::Base, U::Flat),
+    #[rustfmt::skip]
+    reg_all(reg, T::Player, &[
+        ("base_strength", K::Strength, M::Base, U::Flat, TM::NONE),
+        ("base_dexterity", K::Dexterity, M::Base, U::Flat, TM::NONE),
+        ("base_intelligence", K::Intelligence, M::Base, U::Flat, TM::NONE),
         // Speed & offence
-        (
-            "skill_speed_+%",
-            K::SkillSpeed(S::All),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "physical_damage_+%",
-            K::ElementDamage(D::Physical),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "elemental_damage_+%",
-            K::ElemDamage,
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "melee_damage_+%",
-            K::Damage(S::Melee),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "attack_area_damage_+%",
-            K::Damage(S::AttackArea),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "damage_+%_with_two_handed_weapons",
-            K::Damage(S::Attack),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "critical_strike_multiplier_+",
-            K::CritMult(S::All),
-            M::Base,
-            U::PercentPoints,
-        ),
-        ("accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints),
-        (
-            "ailment_chance_+%",
-            K::AilmentChance(S::All),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        // Defences & mitigation (PoB2 TestDefence parity)
-        ("block_chance_+%", K::BlockChance, M::Inc, U::PercentPoints),
-        (
-            "base_physical_damage_reduction_%",
-            K::PhysDamageReduction,
-            M::Base,
-            U::PercentPoints,
-        ),
-        ("damage_taken_+%", K::DamageTaken, M::Inc, U::PercentPoints),
-        (
-            "sword_damage_+%",
-            K::Damage(S::Sword),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        ("bow_damage_+%", K::Damage(S::Bow), M::Inc, U::PercentPoints),
-        (
-            "dagger_damage_+%",
-            K::Damage(S::Dagger),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "bow_critical_strike_multiplier_+",
-            K::CritMult(S::Bow),
-            M::Base,
-            U::PercentPoints,
-        ),
-        (
-            "damage_+%_with_two_handed_melee_weapons",
-            K::Damage(S::TwoHandMelee),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "damage_+%_with_one_handed_weapons",
-            K::Damage(S::OneHand),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "attack_skills_damage_+%_while_holding_shield",
-            K::Damage(S::WhileShield),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "base_physical_damage_reduction_rating_no_display",
-            K::Armour,
-            M::Base,
-            U::Flat,
-        ),
-        (
-            "body_armour_+%",
-            K::BodyArmourDefPct,
-            M::Base,
-            U::PercentPoints,
-        ),
-        (
-            "body_armour_evasion_rating_+%",
-            K::BodyArmourEvasionPct,
-            M::Base,
-            U::PercentPoints,
-        ),
-        (
-            "energy_shield_from_focus_+%",
-            K::FocusEsPct,
-            M::Base,
-            U::PercentPoints,
-        ),
-        (
-            "shield_armour_evasion_energy_shield_+%",
-            K::ShieldDefPct,
-            M::Base,
-            U::PercentPoints,
-        ),
-        (
-            "maximum_life_%_to_convert_to_maximum_energy_shield",
-            K::LifeToEsPct,
-            M::Base,
-            U::PercentPoints,
-        ),
-        (
-            "evasion_rating_+%_while_you_have_energy_shield",
-            K::EvasionWhileEs,
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "fire_attack_damage_+%",
-            K::ElemAttackDamageByType(D::Fire),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "cold_attack_damage_+%",
-            K::ElemAttackDamageByType(D::Cold),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "lightning_attack_damage_+%",
-            K::ElemAttackDamageByType(D::Lightning),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "evasion_rating_+%_final",
+        ("skill_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::NONE),
+        ("physical_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::PHYS),
+        ("elemental_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ELEM),
+        ("melee_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::MELEE),
+        ("attack_area_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::AREA),
+        ("damage_+%_with_two_handed_weapons", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK),
+        ("critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::NONE),
+        ("accuracy_rating_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::NONE),
+        ("ailment_chance_+%", K::AilmentChance, M::Inc, U::PercentPoints, TM::NONE),
+        ("block_chance_+%", K::BlockChance, M::Inc, U::PercentPoints, TM::NONE),
+        ("base_physical_damage_reduction_%", K::PhysDamageReduction, M::Base, U::PercentPoints, TM::NONE),
+        ("damage_taken_+%", K::DamageTaken, M::Inc, U::PercentPoints, TM::NONE),
+        ("damage_taken_+%_final", K::DamageTaken, M::More, U::PercentPoints, TM::NONE),
+        // Orthogonal weapon-class families (damage / speed / crit via TagMask)
+        ("sword_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::SWORD),
+        ("sword_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::SWORD),
+        ("bow_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::BOW),
+        ("bow_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::BOW),
+        ("dagger_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::DAGGER),
+        ("dagger_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::DAGGER),
+        ("mace_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::MACE),
+        ("mace_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::MACE),
+        ("crossbow_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::CROSSBOW),
+        ("crossbow_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::CROSSBOW),
+        ("quarterstaff_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::QUARTERSTAFF),
+        ("quarterstaff_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::QUARTERSTAFF),
+        ("bow_critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::ATTACK | TM::BOW),
+        ("quarterstaff_critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::ATTACK | TM::QUARTERSTAFF),
+        ("critical_strike_multiplier_with_dagger_+", K::CritMult, M::Base, U::PercentPoints, TM::ATTACK | TM::DAGGER),
+        ("one_handed_melee_critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::MELEE | TM::ONE_HAND),
+        ("damage_+%_with_two_handed_melee_weapons", K::Damage, M::Inc, U::PercentPoints, TM::MELEE | TM::TWO_HAND),
+        ("damage_+%_with_one_handed_weapons", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::ONE_HAND),
+        ("attack_skills_damage_+%_while_holding_shield", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::SHIELD),
+        ("fire_attack_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::FIRE),
+        ("cold_attack_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::COLD),
+        ("lightning_attack_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK | TM::LIGHTNING),
+        // Defences & slot scaling
+        ("base_physical_damage_reduction_rating_no_display", K::Armour, M::Base, U::Flat, TM::NONE),
+        ("body_armour_+%", K::SlotArmourPct, M::Base, U::PercentPoints, TM::BODY_ARMOUR),
+        ("body_armour_evasion_rating_+%", K::SlotEvasionPct, M::Base, U::PercentPoints, TM::BODY_ARMOUR),
+        ("energy_shield_from_focus_+%", K::SlotEsPct, M::Base, U::PercentPoints, TM::FOCUS),
+        ("maximum_life_%_to_convert_to_maximum_energy_shield", K::LifeToEsPct, M::Base, U::PercentPoints, TM::NONE),
+        ("evasion_rating_+%_final", K::Evasion, M::More, U::PercentPoints, TM::NONE),
+        ("physical_damage_reduction_rating_+%_final", K::Armour, M::More, U::PercentPoints, TM::NONE),
+        ("maximum_energy_shield_+%_final", K::EnergyShield, M::More, U::PercentPoints, TM::NONE),
+    ])?;
+
+    reg.register_single(
+        "shield_armour_evasion_energy_shield_+%",
+        vec![
+            m(
+                T::Player,
+                K::SlotArmourPct,
+                M::Base,
+                U::PercentPoints,
+                TM::SHIELD,
+            ),
+            m(
+                T::Player,
+                K::SlotEvasionPct,
+                M::Base,
+                U::PercentPoints,
+                TM::SHIELD,
+            ),
+            m(
+                T::Player,
+                K::SlotEsPct,
+                M::Base,
+                U::PercentPoints,
+                TM::SHIELD,
+            ),
+        ],
+    )?;
+
+    // Cross-stat scaling via generic ModTags (zero calc.rs / survival.rs special cases!)
+    reg.register_single(
+        "evasion_rating_+%_while_you_have_energy_shield",
+        vec![mt(
+            T::Player,
             K::Evasion,
-            M::More,
-            U::PercentPoints,
-        ),
-        (
-            "physical_damage_reduction_rating_+%_final",
-            K::Armour,
-            M::More,
-            U::PercentPoints,
-        ),
-        (
-            "maximum_energy_shield_+%_final",
-            K::MaxEnergyShield,
-            M::More,
-            U::PercentPoints,
-        ),
-        (
-            "charge_mastery_skill_speed_+%_with_frenzy_charges",
-            K::SkillSpeed(S::All),
             M::Inc,
             U::PercentPoints,
-        ),
-        (
-            "charge_mastery_crit_chance_+%_with_power_charges",
-            K::CritChance(S::All),
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "damage_taken_+%_final",
-            K::DamageTaken,
-            M::More,
-            U::PercentPoints,
-        ),
-    ];
-    for &(id, stat, mode, unit) in single_rows {
-        reg.register_single(id, vec![m(T::Player, stat, mode, unit)])?;
-    }
-
-    // Condition-gated attack modifiers (default inactive -> zero false inflation)
-    reg.register_single(
-        "empowered_attack_damage_+%",
-        vec![EffectOp::Mod {
-            target: T::Player,
-            stat: K::Damage(S::Attack),
-            mode: M::Inc,
-            unit: U::PercentPoints,
-            expr: ValueExpr::Slot(0),
-            condition: C::EmpoweredAttack,
-        }],
+            TM::NONE,
+            vec![Tag::StatThresh {
+                stat: SR::MaxEs,
+                op: CmpOp::Gt,
+                val: 0.0,
+            }],
+        )],
     )?;
-    reg.register_single(
-        "attack_damage_+%_while_surrounded",
-        vec![EffectOp::Mod {
-            target: T::Player,
-            stat: K::Damage(S::Attack),
-            mode: M::Inc,
-            unit: U::PercentPoints,
-            expr: ValueExpr::Slot(0),
-            condition: C::WhileSurrounded,
-        }],
-    )?;
-    reg.register_single(
-        "block_chance_+%_while_surrounded",
-        vec![EffectOp::Mod {
-            target: T::Player,
-            stat: K::BlockChance,
-            mode: M::Inc,
-            unit: U::PercentPoints,
-            expr: ValueExpr::Slot(0),
-            condition: C::WhileSurrounded,
-        }],
-    )?;
-
-    // Core PoE2 defence Keystones consumed directly by `calc::survival`.
-    let keystone_rows: &[(&str, K)] = &[
-        ("keystone_chaos_inoculation", K::KeystoneChaosInoculation),
-        ("keystone_eldritch_battery", K::KeystoneEldritchBattery),
-        ("keystone_iron_reflexes", K::KeystoneIronReflexes),
-        ("keystone_blood_magic", K::KeystoneBloodMagic),
-        ("keystone_mana_shield", K::KeystoneMindOverMatter),
-    ];
-    for &(id, stat) in keystone_rows {
-        reg.register_single(id, vec![m(T::Player, stat, M::Flag, U::Flat)])?;
-    }
     reg.register_single(
         "spell_damage_+%_per_100_maximum_mana",
-        vec![m(
+        vec![mt(
             T::Player,
-            K::SpellDmgPer100MaxMana,
-            M::Base,
+            K::Damage,
+            M::Inc,
             U::PercentPoints,
+            TM::SPELL,
+            vec![Tag::PerStat {
+                stat: SR::MaxMana,
+                div: 100.0,
+                cap: None,
+            }],
         )],
     )?;
     reg.register_single(
         "evasion_rating_+_per_1_helmet_energy_shield",
-        vec![m(T::Player, K::EvasionPerHelmetEs, M::Base, U::Flat)],
+        vec![mt(
+            T::Player,
+            K::Evasion,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            vec![Tag::PerStat {
+                stat: SR::HelmetEs,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
     )?;
     reg.register_single(
         "maximum_energy_shield_+1_per_x_body_armour_evasion_rating",
-        vec![m(T::Player, K::EsPerXBodyEvasion, M::Base, U::Flat)],
-    )?;
-
-    // Companion stats target `TargetSel::Minion` and are evaluated by `calc::minions`.
-    let companion_rows: &[(&str, K, M, U)] = &[
-        (
-            "companion_damage_+%",
-            K::MinionDamage,
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "companion_maximum_life_+%",
-            K::MinionLife,
-            M::Inc,
-            U::PercentPoints,
-        ),
-        (
-            "companion_movement_speed_%",
-            K::MinionMoveSpeed,
-            M::Inc,
-            U::PercentPoints,
-        ),
-    ];
-    for &(id, stat, mode, unit) in companion_rows {
-        reg.register_single(id, vec![m(T::Minion, stat, mode, unit)])?;
-    }
-
-    // Dual-stat passives emitting two effects from one slot value
-    reg.register_single(
-        "base_strength_and_dexterity",
-        vec![
-            m(T::Player, K::Strength, M::Base, U::Flat),
-            m(T::Player, K::Dexterity, M::Base, U::Flat),
-        ],
-    )?;
-    reg.register_single(
-        "base_dexterity_and_intelligence",
-        vec![
-            m(T::Player, K::Dexterity, M::Base, U::Flat),
-            m(T::Player, K::Intelligence, M::Base, U::Flat),
-        ],
-    )?;
-    reg.register_single(
-        "base_strength_and_intelligence",
-        vec![
-            m(T::Player, K::Strength, M::Base, U::Flat),
-            m(T::Player, K::Intelligence, M::Base, U::Flat),
-        ],
-    )?;
-    reg.register_single(
-        "evasion_and_physical_damage_reduction_rating_+%",
-        vec![
-            m(T::Player, K::Evasion, M::Inc, U::PercentPoints),
-            m(T::Player, K::Armour, M::Inc, U::PercentPoints),
-        ],
-    )?;
-
-    reg.register_single(
-        "chaos_damage_resistance_is_doubled",
-        vec![m(T::Player, K::ChaosResistDoubled, M::Flag, U::Flat)],
-    )?;
-    reg.register_single(
-        "arrow_speed_additive_modifiers_also_apply_to_bow_damage",
-        vec![m(
+        vec![mt(
             T::Player,
-            K::ArrowSpeedAppliesToBowDamage,
-            M::Flag,
+            K::EnergyShield,
+            M::Base,
             U::Flat,
+            TM::NONE,
+            vec![Tag::InvPerStat {
+                stat: SR::BodyEvasion,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "attack_damage_+%_per_75_armour_or_evasion_on_shield",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::ATTACK,
+            vec![Tag::PerStat {
+                stat: SR::ShieldArmourOrEvasion,
+                div: 75.0,
+                cap: None,
+            }],
         )],
     )?;
 
-    for &(id, stat) in &[
-        ("damage_+%_if_used_warcry_recently", K::Damage(S::All)),
+    // Buff & Charge Regulation native stats (driven by ModStore tags, zero resolve.rs whitelist!)
+    reg.register_single(
+        "charge_mastery_skill_speed_+%_with_frenzy_charges",
+        vec![mt(
+            T::Player,
+            K::Speed,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            vec![Tag::VarThresh {
+                var: V::FrenzyCharges,
+                op: CmpOp::Gt,
+                val: 0.0,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "charge_mastery_crit_chance_+%_with_power_charges",
+        vec![mt(
+            T::Player,
+            K::CritChance,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            vec![Tag::VarThresh {
+                var: V::PowerCharges,
+                op: CmpOp::Gt,
+                val: 0.0,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges",
+        vec![
+            mt(
+                T::Player,
+                K::Armour,
+                M::More,
+                U::PercentPoints,
+                TM::NONE,
+                vec![Tag::VarThresh {
+                    var: V::EnduranceCharges,
+                    op: CmpOp::Gt,
+                    val: 0.0,
+                }],
+            ),
+            mt(
+                T::Player,
+                K::Evasion,
+                M::More,
+                U::PercentPoints,
+                TM::NONE,
+                vec![Tag::VarThresh {
+                    var: V::EnduranceCharges,
+                    op: CmpOp::Gt,
+                    val: 0.0,
+                }],
+            ),
+            mt(
+                T::Player,
+                K::EnergyShield,
+                M::More,
+                U::PercentPoints,
+                TM::NONE,
+                vec![Tag::VarThresh {
+                    var: V::EnduranceCharges,
+                    op: CmpOp::Gt,
+                    val: 0.0,
+                }],
+            ),
+        ],
+    )?;
+    reg.register_single(
+        "wind_dancer_evasion_rating_+%_final_per_stage",
+        vec![mt(
+            T::Player,
+            K::Evasion,
+            M::More,
+            U::PercentPoints,
+            TM::NONE,
+            vec![Tag::PerVar {
+                var: V::WindDancerStacks,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "scavenged_plating_armour_+%_final_per_stack",
+        vec![mt(
+            T::Player,
+            K::Armour,
+            M::More,
+            U::PercentPoints,
+            TM::NONE,
+            vec![Tag::PerVar {
+                var: V::ScavengedPlatingStacks,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "trinity_damage_+%_final_to_grant_per_50_resonance",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::ELEM,
+            vec![Tag::PerVar {
+                var: V::TrinityResonance,
+                div: 50.0,
+                cap: None,
+            }],
+        )],
+    )?;
+
+    // Keystones & boolean flags
+    for &(id, flag) in &[
+        ("keystone_chaos_inoculation", F::ChaosInoculation),
+        ("keystone_eldritch_battery", F::EldritchBattery),
+        ("keystone_iron_reflexes", F::IronReflexes),
+        ("keystone_blood_magic", F::BloodMagic),
+        ("keystone_mana_shield", F::MindOverMatter),
+        ("chaos_damage_resistance_is_doubled", F::ChaosResistDoubled),
         (
-            "attack_damage_+%_if_used_warcry_recently",
-            K::Damage(S::Attack),
+            "arrow_speed_additive_modifiers_also_apply_to_bow_damage",
+            F::ArrowSpeedToBowDamage,
+        ),
+    ] {
+        reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE, vec![])])?;
+    }
+
+    // Companion stats
+    reg_all(
+        reg,
+        T::Minion,
+        &[
+            (
+                "companion_damage_+%",
+                K::Damage,
+                M::Inc,
+                U::PercentPoints,
+                TM::MINION,
+            ),
+            (
+                "companion_maximum_life_+%",
+                K::Life,
+                M::Inc,
+                U::PercentPoints,
+                TM::MINION,
+            ),
+            (
+                "companion_movement_speed_%",
+                K::Speed,
+                M::Inc,
+                U::PercentPoints,
+                TM::MINION | TM::MOVE,
+            ),
+        ],
+    )?;
+
+    // Dual-stat passives
+    for &(id, k1, k2, mode, unit) in &[
+        (
+            "base_strength_and_dexterity",
+            K::Strength,
+            K::Dexterity,
+            M::Base,
+            U::Flat,
         ),
         (
-            "melee_damage_+%_if_used_warcry_recently",
-            K::Damage(S::Melee),
+            "base_dexterity_and_intelligence",
+            K::Dexterity,
+            K::Intelligence,
+            M::Base,
+            U::Flat,
         ),
-        ("attack_speed_+%_if_used_warcry_recently", K::AttackSpeed),
+        (
+            "base_strength_and_intelligence",
+            K::Strength,
+            K::Intelligence,
+            M::Base,
+            U::Flat,
+        ),
+        (
+            "evasion_and_physical_damage_reduction_rating_+%",
+            K::Evasion,
+            K::Armour,
+            M::Inc,
+            U::PercentPoints,
+        ),
     ] {
         reg.register_single(
             id,
-            vec![EffectOp::Mod {
-                target: T::Player,
-                stat,
-                mode: M::Inc,
-                unit: U::PercentPoints,
-                expr: ValueExpr::Slot(0),
-                condition: C::UsedWarcryRecently,
-            }],
+            vec![
+                m(T::Player, k1, mode, unit, TM::NONE),
+                m(T::Player, k2, mode, unit, TM::NONE),
+            ],
         )?;
     }
 
-    reg.register_single(
-        "consecrated_ground_while_stationary_radius",
-        vec![EffectOp::NoCombatEffect],
-    )?;
-
-    for &(id, stat, mode, condition) in &[
+    // Condition-gated passive modifiers
+    for &(id, key, mode, req, cond) in &[
+        (
+            "empowered_attack_damage_+%",
+            K::Damage,
+            M::Inc,
+            TM::ATTACK,
+            C::EmpoweredAttack,
+        ),
+        (
+            "attack_damage_+%_while_surrounded",
+            K::Damage,
+            M::Inc,
+            TM::ATTACK,
+            C::WhileSurrounded,
+        ),
+        (
+            "block_chance_+%_while_surrounded",
+            K::BlockChance,
+            M::Inc,
+            TM::NONE,
+            C::WhileSurrounded,
+        ),
+        (
+            "damage_+%_if_used_warcry_recently",
+            K::Damage,
+            M::Inc,
+            TM::NONE,
+            C::UsedWarcryRecently,
+        ),
+        (
+            "attack_damage_+%_if_used_warcry_recently",
+            K::Damage,
+            M::Inc,
+            TM::ATTACK,
+            C::UsedWarcryRecently,
+        ),
+        (
+            "melee_damage_+%_if_used_warcry_recently",
+            K::Damage,
+            M::Inc,
+            TM::MELEE,
+            C::UsedWarcryRecently,
+        ),
+        (
+            "attack_speed_+%_if_used_warcry_recently",
+            K::Speed,
+            M::Inc,
+            TM::ATTACK,
+            C::UsedWarcryRecently,
+        ),
         (
             "damage_+%_to_rare_and_unique_enemies",
-            K::Damage(S::All),
+            K::Damage,
             M::Inc,
+            TM::NONE,
             C::EnemyRareOrUnique,
         ),
         (
             "attack_damage_+%_vs_rare_or_unique_enemy",
-            K::Damage(S::Attack),
+            K::Damage,
             M::Inc,
+            TM::ATTACK,
             C::EnemyRareOrUnique,
         ),
         (
             "ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final",
-            K::Damage(S::All),
+            K::Damage,
             M::More,
+            TM::NONE,
             C::EnemyRareOrUnique,
         ),
         (
             "damage_+%_vs_dazed_enemies",
-            K::Damage(S::All),
+            K::Damage,
             M::Inc,
+            TM::NONE,
             C::EnemyDazed,
-        ),
-        (
-            "quarterstaff_critical_strike_multiplier_+",
-            K::CritMult(S::Quarterstaff),
-            M::Base,
-            C::Always,
-        ),
-        (
-            "quarterstaff_attack_speed_+%",
-            K::SkillSpeed(S::Quarterstaff),
-            M::Inc,
-            C::Always,
-        ),
-        (
-            "critical_strike_multiplier_with_dagger_+",
-            K::CritMult(S::Dagger),
-            M::Base,
-            C::Always,
-        ),
-        (
-            "one_handed_melee_critical_strike_multiplier_+",
-            K::CritMult(S::OneHand),
-            M::Base,
-            C::Always,
         ),
     ] {
         reg.register_single(
             id,
-            vec![EffectOp::Mod {
-                target: T::Player,
-                stat,
-                mode,
-                unit: U::PercentPoints,
-                expr: ValueExpr::Slot(0),
-                condition,
-            }],
+            vec![mc(T::Player, key, mode, U::PercentPoints, req, cond)],
         )?;
     }
 

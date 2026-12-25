@@ -1,22 +1,18 @@
-//! Pure hit-stage arithmetic: PoE2 two-phase damage conversion, non-recursive
-//! gain-as-extra, zero-floored penetration, and weapon-local physical settlement.
+//! Pure hit-stage arithmetic: `[min, max]` weapon settlement, PoE2 two-phase damage conversion,
+//! non-recursive gain-as-extra, Lucky damage expectation, PoE2 accuracy hit chance, and
+//! zero-floored resistance penetration.
 
-/// Split conversion and gain-as-extra tables collected from Stage 1 bindings.
+/// Split conversion and gain-as-extra tables collected for one hit context.
 ///
 /// Phase 1 (`skill`) converts from the original hit base vector.
 /// Phase 2 (`global`) converts from the post-skill intermediate vector.
 /// Gains apply once from the post-conversion vector (never recursively).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConversionTable {
-    /// Inherent/skill-based conversions `skill[from][to]` (%).
     pub skill: [[f64; 5]; 5],
-    /// Non-skill/global conversions `global[from][to]` (%).
     pub global: [[f64; 5]; 5],
-    /// Source-specific gain-as-extra `gains[from][to]` (%).
     pub gains: [[f64; 5]; 5],
-    /// All-damage gain-as-extra `gain_all_as[to]` (%).
     pub gain_all_as: [f64; 5],
-    /// When true (`SupportEmbitterPlayer`), all gain-as-extra damage is gained as Cold instead.
     pub gain_as_cold_instead: bool,
 }
 
@@ -30,34 +26,42 @@ pub(crate) struct ResolvedHit {
     pub crit_mult: f64,
 }
 
-/// Settles one weapon's local base damage prior to cross-actor snapshots.
+/// Settles one weapon's local base `[min, max]` damage prior to cross-actor snapshots.
 ///
-/// Local flat added physical applies before local `% increased physical damage`.
-/// When `no_phys` is set, both base weapon physical and local added physical are
-/// zeroed while global added attack physical and all non-physical flats remain.
+/// Local flat added physical applies before local `% increased physical damage` and quality.
+/// When `no_phys` is set, weapon base physical and local added physical are zeroed while global
+/// added attack physical and all non-physical flats remain.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn settle_weapon_base(
     base_phys_min: f64,
     base_phys_max: f64,
-    local_add: [f64; 5],
+    local_add_min: [f64; 5],
+    local_add_max: [f64; 5],
     local_phys_inc_pct: f64,
     quality_pct: f64,
     no_phys: bool,
-    global_add: [f64; 5],
-) -> (f64, [f64; 5]) {
-    let settled_weapon_phys = if no_phys {
-        0.0
+    global_add_min: [f64; 5],
+    global_add_max: [f64; 5],
+) -> (f64, [f64; 5], [f64; 5]) {
+    let mult = (1.0 + local_phys_inc_pct / 100.0).max(0.0) * (1.0 + quality_pct.max(0.0) / 100.0);
+    let (wp_phys_min, wp_phys_max) = if no_phys {
+        (0.0, 0.0)
     } else {
-        let raw_phys = ((base_phys_min + base_phys_max) * 0.5 + local_add[0]).max(0.0);
-        raw_phys
-            * (1.0 + local_phys_inc_pct / 100.0).max(0.0)
-            * (1.0 + quality_pct.max(0.0) / 100.0)
+        (
+            (base_phys_min + local_add_min[0]).max(0.0) * mult,
+            (base_phys_max + local_add_max[0]).max(0.0) * mult,
+        )
     };
-    let mut by_elem = [0.0_f64; 5];
-    by_elem[0] = settled_weapon_phys + global_add[0];
+    let settled_weapon_phys = (wp_phys_min + wp_phys_max) * 0.5;
+    let mut min_by_elem = [0.0_f64; 5];
+    let mut max_by_elem = [0.0_f64; 5];
+    min_by_elem[0] = wp_phys_min + global_add_min[0];
+    max_by_elem[0] = wp_phys_max + global_add_max[0];
     for i in 1..5 {
-        by_elem[i] = local_add[i] + global_add[i];
+        min_by_elem[i] = local_add_min[i] + global_add_min[i];
+        max_by_elem[i] = local_add_max[i] + global_add_max[i];
     }
-    (settled_weapon_phys, by_elem)
+    (settled_weapon_phys, min_by_elem, max_by_elem)
 }
 
 /// Runs a single simultaneous conversion phase reading strictly from `input`
@@ -99,12 +103,6 @@ pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) ->
 
 /// Applies PoE2 two-phase damage conversion followed by a single non-recursive
 /// gain-as-extra pass over the post-conversion vector.
-///
-/// 1. Skill conversion operates on `base` (normalized per source).
-/// 2. Global conversion operates on the post-skill vector (unconverted remainder
-///    plus skill-converted outputs; no global-to-global chaining).
-/// 3. Gain-as-extra reads strictly from the post-conversion vector so converted
-///    damage is neither double-counted nor recursively re-gained.
 pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable) -> [f64; 5] {
     let after_skill = apply_conversion_phase(base, &table.skill);
     let after_conv = apply_conversion_phase(after_skill, &table.global);
@@ -123,6 +121,41 @@ pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable)
         }
     }
     final_base
+}
+
+/// Expected roll over `[min, max]`: `(min + max) / 2` normally, `(min + 2 * max) / 3` when Lucky.
+pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
+    let lo = min.min(max).max(0.0);
+    let hi = min.max(max).max(0.0);
+    if lucky {
+        (lo + 2.0 * hi) / 3.0
+    } else {
+        (lo + hi) * 0.5
+    }
+}
+
+/// PoE2 offensive-side attack hit chance (`acc * 1.25 / (acc + eva * 0.3)` clamped to `[0.05, 1.0]`).
+/// Returns `1.0` when `always_hit` is true or enemy evasion is absent/zero.
+pub(crate) fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>, always_hit: bool) -> f64 {
+    if always_hit {
+        return 1.0;
+    }
+    let Some(eva) = enemy_evasion else {
+        return 1.0;
+    };
+    if eva <= 0.0 {
+        return 1.0;
+    }
+    if accuracy <= 0.0 {
+        return 0.05;
+    }
+    let raw = accuracy * 1.25 / (accuracy + eva * 0.3);
+    let clamped = raw.clamp(0.05, 1.0);
+    if clamped > 0.9999 {
+        1.0
+    } else {
+        (clamped * 100.0).round() / 100.0
+    }
 }
 
 /// Applies PoE2 resistance penetration with the standard zero floor:
@@ -191,15 +224,12 @@ mod tests {
 
         let out = evaluate_pipeline(&build, &reg);
         let hand = &out.hits.hands[0];
-        // Pre-mitigation scaled: phys = 60, fire = 40 * 1.5 = 60.
-        // PoE2 base crit mult = 2.0, crit chance = 0.5 -> crit factor = 1.5.
         approx(hand.damaging_hit[0], 90.0);
         approx(hand.damaging_hit[1], 90.0);
         approx(hand.damaging_hit[2], 0.0);
         approx(hand.damaging_hit[3], 0.0);
         approx(hand.damaging_hit[4], 0.0);
 
-        // Post-mitigation avg_hit is strictly lower than pre-mitigation sum.
         let unmit_sum: f64 = hand.damaging_hit.iter().sum();
         assert!(hand.avg_hit < unmit_sum);
     }
@@ -233,7 +263,9 @@ mod tests {
     }
 
     #[test]
-    fn apply_penetration_never_drops_below_zero_or_changes_negative_resist() {
+    fn expected_roll_lucky_and_penetration_floor() {
+        approx(expected_roll(10.0, 40.0, false), 25.0);
+        approx(expected_roll(10.0, 40.0, true), 30.0);
         approx(apply_penetration(50.0, 20.0), 30.0);
         approx(apply_penetration(50.0, 80.0), 0.0);
         approx(apply_penetration(0.0, 30.0), 0.0);

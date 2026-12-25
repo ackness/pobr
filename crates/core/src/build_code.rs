@@ -68,9 +68,6 @@ struct ItemHeaderInfo {
     catalyst_quality: f64,
     selected_variant: Option<u32>,
     filled_sockets: usize,
-    has_hdr_armour: bool,
-    has_hdr_evasion: bool,
-    has_hdr_es: bool,
 }
 
 /// Shared item header key table used by header extraction, base-name extraction, and mod filtering.
@@ -299,20 +296,11 @@ pub fn import_build_code(
                 .iter()
                 .find(|b| b.name.eq_ignore_ascii_case(base_name) || b.id == base_name)
         {
-            if hdr.has_hdr_armour || hdr.has_hdr_evasion || hdr.has_hdr_es || hdr.block > 0.0 {
+            if hdr.armour > 0.0 || hdr.evasion > 0.0 || hdr.es > 0.0 || hdr.block > 0.0 {
                 build.item_armour_overrides.push((
                     slot,
                     base_rec.id.clone(),
-                    [
-                        if hdr.has_hdr_armour { hdr.armour } else { 0.0 },
-                        if hdr.has_hdr_evasion {
-                            hdr.evasion
-                        } else {
-                            0.0
-                        },
-                        if hdr.has_hdr_es { hdr.es } else { 0.0 },
-                        hdr.block,
-                    ],
+                    [hdr.armour, hdr.evasion, hdr.es, hdr.block],
                 ));
             }
             if slot == SlotKind::WeaponOff {
@@ -633,7 +621,7 @@ impl ItemDecodeSink<'_> {
             if matches!(
                 slot,
                 SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
-            ) && (hdr.has_hdr_armour || hdr.has_hdr_evasion || hdr.has_hdr_es)
+            ) && (hdr.armour > 0.0 || hdr.evasion > 0.0 || hdr.es > 0.0)
             {
                 cand.slots
                     .retain(|s| !is_redundant_local_armour_stat(&s.stat_id, hdr));
@@ -677,9 +665,7 @@ fn is_redundant_local_armour_stat(stat_id: &str, hdr: &ItemHeaderInfo) -> bool {
         || stat_id.contains("armour_and_evasion")
         || stat_id.contains("armour_evasion_");
     let es_stat = stat_id.contains("local_energy_shield") || stat_id.contains("_and_energy_shield");
-    (hdr.has_hdr_armour && arm_stat)
-        || (hdr.has_hdr_evasion && eva_stat)
-        || (hdr.has_hdr_es && es_stat)
+    (hdr.armour > 0.0 && arm_stat) || (hdr.evasion > 0.0 && eva_stat) || (hdr.es > 0.0 && es_stat)
 }
 
 fn map_pob_slot(name: &str, weapon_set: &str) -> Option<SlotKind> {
@@ -836,6 +822,15 @@ fn parse_attribute_overrides(
         return;
     };
     let tag = &after[..=gt];
+    let push_err =
+        |u: &mut Vec<UnsupportedEntry>, inst: String, stat: String, val: f64, r: &str| {
+            u.push(UnsupportedEntry {
+                instance_id: SourceInstanceId(inst),
+                stat_id: stat,
+                value: val,
+                reason: r.into(),
+            });
+        };
     let insert_choice = |gid: u32,
                          label: &str,
                          out: &mut BTreeMap<u32, String>,
@@ -843,12 +838,13 @@ fn parse_attribute_overrides(
         if let Some(prev) = out.insert(gid, label.to_owned())
             && prev != label
         {
-            unsupported.push(UnsupportedEntry {
-                instance_id: SourceInstanceId(format!("attr_override:{gid}")),
-                stat_id: format!("passive_attribute_override:{gid}"),
-                value: f64::from(gid),
-                reason: "conflicting_attribute_override".into(),
-            });
+            push_err(
+                unsupported,
+                format!("attr_override:{gid}"),
+                format!("passive_attribute_override:{gid}"),
+                f64::from(gid),
+                "conflicting_attribute_override",
+            );
         }
     };
     for (attr, label) in [
@@ -860,16 +856,16 @@ fn parse_attribute_overrides(
             continue;
         };
         for tok in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            let Ok(gid) = tok.parse::<u32>() else {
-                unsupported.push(UnsupportedEntry {
-                    instance_id: SourceInstanceId("tree_attribute_overrides".into()),
-                    stat_id: format!("attribute_override:{tok}"),
-                    value: 0.0,
-                    reason: "invalid_attribute_override_node".into(),
-                });
-                continue;
-            };
-            insert_choice(gid, label, out, unsupported);
+            match tok.parse::<u32>() {
+                Ok(gid) => insert_choice(gid, label, out, unsupported),
+                Err(_) => push_err(
+                    unsupported,
+                    "tree_attribute_overrides".into(),
+                    format!("attribute_override:{tok}"),
+                    0.0,
+                    "invalid_attribute_override_node",
+                ),
+            }
         }
     }
     if !tag.ends_with("/>") {
@@ -884,24 +880,25 @@ fn parse_attribute_overrides(
                     "Damage" => "damage",
                     "Cost Efficiency" => "cost_efficiency",
                     _ => {
-                        unsupported.push(UnsupportedEntry {
-                            instance_id: SourceInstanceId("tree_attribute_overrides".into()),
-                            stat_id: format!("attribute_override:{dn}"),
-                            value: 0.0,
-                            reason: "unknown_attribute_override_choice".into(),
-                        });
+                        push_err(
+                            unsupported,
+                            "tree_attribute_overrides".into(),
+                            format!("attribute_override:{dn}"),
+                            0.0,
+                            "unknown_attribute_override_choice",
+                        );
                         continue;
                     }
                 };
-                if let Ok(gid) = id_str.parse::<u32>() {
-                    insert_choice(gid, label, out, unsupported);
-                } else {
-                    unsupported.push(UnsupportedEntry {
-                        instance_id: SourceInstanceId("tree_attribute_overrides".into()),
-                        stat_id: format!("attribute_override:{id_str}"),
-                        value: 0.0,
-                        reason: "invalid_attribute_override_node".into(),
-                    });
+                match id_str.parse::<u32>() {
+                    Ok(gid) => insert_choice(gid, label, out, unsupported),
+                    Err(_) => push_err(
+                        unsupported,
+                        "tree_attribute_overrides".into(),
+                        format!("attribute_override:{id_str}"),
+                        0.0,
+                        "invalid_attribute_override_node",
+                    ),
                 }
             }
         }
@@ -918,6 +915,32 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
         .unwrap_or("1");
     let body = extract_block_by_id(config_block, "ConfigSet", active_cfg).unwrap_or(config_block);
 
+    const COND_INPUTS: &[(&str, ConditionKey)] = &[
+        ("conditionCritRecently", ConditionKey::CritRecently),
+        ("conditionBeenHitRecently", ConditionKey::BeenHitRecently),
+        ("conditionMoving", ConditionKey::WhileMoving),
+        ("conditionLowLife", ConditionKey::OnLowLife),
+        ("conditionFullLife", ConditionKey::OnFullLife),
+        ("bannerPlanted", ConditionKey::BannerPlanted),
+        ("buffArcaneSurge", ConditionKey::ArcaneSurge),
+        (
+            "conditionUsedWarcryRecently",
+            ConditionKey::UsedWarcryRecently,
+        ),
+        ("conditionEnemyDazed", ConditionKey::EnemyDazed),
+    ];
+    const VAR_INPUTS: &[(&str, ScenarioVar)] = &[
+        ("bannerValour", ScenarioVar::BannerValour),
+        ("multiplierWitheredStackCount", ScenarioVar::WitheredStacks),
+        (
+            "scavengedPlatingStacks",
+            ScenarioVar::ScavengedPlatingStacks,
+        ),
+        ("configResonanceCount", ScenarioVar::TrinityResonance),
+        ("multiplierRage", ScenarioVar::Rage),
+        ("windDancerStacks", ScenarioVar::WindDancerStacks),
+    ];
+
     let mut enemy_ailments_seen = std::collections::BTreeSet::new();
     let mut crit_weakness_on = false;
     let mut crit_weakness_stacks: Option<f64> = None;
@@ -929,36 +952,21 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
         let num = extract_attr(tag, "number")
             .and_then(|v| v.parse::<f64>().ok())
             .filter(|v| v.is_finite());
+        if is_true && let Some(&(_, ck)) = COND_INPUTS.iter().find(|&&(k, _)| k == name) {
+            cfg.conditions.push(ck);
+            continue;
+        }
+        if let Some(v) = num
+            && let Some(&(_, sv)) = VAR_INPUTS.iter().find(|&&(k, _)| k == name)
+        {
+            cfg.vars.push((sv, v));
+            continue;
+        }
         match name {
             "resistancePenalty" => cfg.resistance_penalty = num.or(cfg.resistance_penalty),
             "enableBondedMods" => cfg.enable_bonded_mods = is_true,
-            "conditionCritRecently" if is_true => cfg.conditions.push(ConditionKey::CritRecently),
-            "conditionBeenHitRecently" if is_true => {
-                cfg.conditions.push(ConditionKey::BeenHitRecently)
-            }
-            "conditionMoving" if is_true => cfg.conditions.push(ConditionKey::WhileMoving),
-            "conditionLowLife" if is_true => cfg.conditions.push(ConditionKey::OnLowLife),
-            "conditionFullLife" if is_true => cfg.conditions.push(ConditionKey::OnFullLife),
-            "bannerPlanted" if is_true => cfg.conditions.push(ConditionKey::BannerPlanted),
-            "buffArcaneSurge" if is_true => cfg.conditions.push(ConditionKey::ArcaneSurge),
-            "conditionUsedWarcryRecently" if is_true => {
-                cfg.conditions.push(ConditionKey::UsedWarcryRecently)
-            }
-            "conditionEnemyDazed" if is_true => cfg.conditions.push(ConditionKey::EnemyDazed),
-            "multiplierNearbyRareOrUniqueEnemies" => {
-                if num.is_some_and(|v| v >= 1.0) {
-                    cfg.conditions.push(ConditionKey::EnemyRareOrUnique);
-                }
-            }
-            "bannerValour" => {
-                if let Some(v) = num {
-                    cfg.vars.push((ScenarioVar::BannerValour, v));
-                }
-            }
-            "multiplierWitheredStackCount" => {
-                if let Some(v) = num {
-                    cfg.vars.push((ScenarioVar::WitheredStacks, v));
-                }
+            "multiplierNearbyRareOrUniqueEnemies" if num.is_some_and(|v| v >= 1.0) => {
+                cfg.conditions.push(ConditionKey::EnemyRareOrUnique);
             }
             "conditionEnemyCriticalWeakness" => crit_weakness_on = is_true,
             "enemyCriticalWeaknessStacks" => crit_weakness_stacks = num,
@@ -973,29 +981,9 @@ fn parse_pob_config(xml: &str) -> ParsedConfig {
                 }
                 enemy_ailments_seen.insert(name);
             }
-            "scavengedPlatingStacks" => {
-                if let Some(v) = num {
-                    cfg.vars.push((ScenarioVar::ScavengedPlatingStacks, v));
-                }
-            }
-            "configResonanceCount" => {
-                if let Some(v) = num {
-                    cfg.vars.push((ScenarioVar::TrinityResonance, v));
-                }
-            }
             "conditionEnemyFireExposure" if is_true => cfg.enemy_exposures[1] = -20.0,
             "conditionEnemyColdExposure" if is_true => cfg.enemy_exposures[2] = -20.0,
             "conditionEnemyLightningExposure" if is_true => cfg.enemy_exposures[3] = -20.0,
-            "multiplierRage" => {
-                if let Some(v) = num {
-                    cfg.vars.push((ScenarioVar::Rage, v));
-                }
-            }
-            "windDancerStacks" => {
-                if let Some(v) = num {
-                    cfg.vars.push((ScenarioVar::WindDancerStacks, v));
-                }
-            }
             "usePowerCharges" if is_true => cfg.vars.push((ScenarioVar::PowerCharges, 3.0)),
             "useFrenzyCharges" if is_true => cfg.vars.push((ScenarioVar::FrenzyCharges, 3.0)),
             "useEnduranceCharges" if is_true => cfg.vars.push((ScenarioVar::EnduranceCharges, 3.0)),
@@ -1047,32 +1035,21 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .unwrap_or(0.0)
         };
-        if let Some(r) = line.strip_prefix("Armour:") {
-            info.armour = parse_val(r.trim());
-            info.has_hdr_armour = info.armour > 0.0;
-        } else if let Some(r) = line
-            .strip_prefix("Evasion Rating:")
-            .or_else(|| line.strip_prefix("Evasion:"))
-        {
-            info.evasion = parse_val(r.trim());
-            info.has_hdr_evasion = info.evasion > 0.0;
-        } else if let Some(r) = line.strip_prefix("Energy Shield:") {
-            info.es = parse_val(r.trim());
-            info.has_hdr_es = info.es > 0.0;
-        } else if let Some(r) = line.strip_prefix("Block Chance:") {
-            info.block = parse_val(r.trim());
-        } else if let Some(r) = line.strip_prefix("Quality:") {
-            info.quality = parse_val(r.trim());
-        } else if let Some(r) = line.strip_prefix("Catalyst:") {
-            info.catalyst = r.trim().to_ascii_lowercase();
-        } else if let Some(r) = line.strip_prefix("CatalystQuality:") {
-            info.catalyst_quality = parse_val(r.trim());
-        } else if let Some(r) = line.strip_prefix("Selected Variant:") {
-            info.selected_variant = r.trim().parse::<u32>().ok();
-        } else if let Some(r) = line.strip_prefix("Rune:") {
-            let rune = r.trim();
-            if !rune.is_empty() && !rune.eq_ignore_ascii_case("None") {
-                info.filled_sockets += 1;
+        if let Some((key, val)) = line.split_once(':') {
+            let v = val.trim();
+            match key {
+                "Armour" => info.armour = parse_val(v),
+                "Evasion Rating" | "Evasion" => info.evasion = parse_val(v),
+                "Energy Shield" => info.es = parse_val(v),
+                "Block Chance" => info.block = parse_val(v),
+                "Quality" => info.quality = parse_val(v),
+                "Catalyst" => info.catalyst = v.to_ascii_lowercase(),
+                "CatalystQuality" => info.catalyst_quality = parse_val(v),
+                "Selected Variant" => info.selected_variant = v.parse().ok(),
+                "Rune" if !v.is_empty() && !v.eq_ignore_ascii_case("None") => {
+                    info.filled_sockets += 1;
+                }
+                _ => {}
             }
         }
     }
@@ -1131,32 +1108,14 @@ fn eval_range_token(inner: &str, range: f64) -> Option<String> {
     ))
 }
 
-/// Scales the leading numeric value in a `... per Socket filled` modifier by `filled_sockets`.
-fn expand_per_socket_filled(line: &str, filled_sockets: usize) -> Option<String> {
-    let prefix = line.strip_suffix(" per Socket filled")?.trim_end();
-    if filled_sockets == 0 {
-        return Some(String::new());
-    }
-    let scale = filled_sockets as f64;
-    let mut out = String::with_capacity(prefix.len());
-    let mut chars = prefix.chars().peekable();
-    let mut scaled_first = false;
+/// Scales numeric tokens in `line` by `mult` (optionally only the first number, or floored).
+fn scale_line_numbers(line: &str, mult: f64, floor_int: bool, first_only: bool) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    let mut scaled_any = false;
     while let Some(c) = chars.next() {
-        if !scaled_first
-            && (c.is_ascii_digit()
-                || ((c == '+' || c == '-') && chars.peek().is_some_and(char::is_ascii_digit)))
-        {
-            let sign = if c == '+' {
-                "+"
-            } else if c == '-' {
-                "-"
-            } else {
-                ""
-            };
-            let mut num = String::new();
-            if c.is_ascii_digit() {
-                num.push(c);
-            }
+        if !(first_only && scaled_any) && c.is_ascii_digit() {
+            let mut num = String::from(c);
             while let Some(&nc) = chars.peek() {
                 if nc.is_ascii_digit() || nc == '.' {
                     num.push(nc);
@@ -1166,15 +1125,34 @@ fn expand_per_socket_filled(line: &str, filled_sockets: usize) -> Option<String>
                 }
             }
             if let Ok(v) = num.parse::<f64>() {
-                out.push_str(sign);
-                out.push_str(&format_scaled_num(v * scale, num.contains('.')));
-                scaled_first = true;
+                let prod = if floor_int {
+                    (v * mult + 1e-9).floor()
+                } else {
+                    v * mult
+                };
+                out.push_str(&format_scaled_num(prod, !floor_int && num.contains('.')));
+                scaled_any = true;
                 continue;
             }
+            out.push_str(&num);
+        } else {
+            out.push(c);
         }
-        out.push(c);
     }
-    Some(out)
+    out
+}
+
+fn expand_per_socket_filled(line: &str, filled_sockets: usize) -> Option<String> {
+    let prefix = line.strip_suffix(" per Socket filled")?.trim_end();
+    if filled_sockets == 0 {
+        return Some(String::new());
+    }
+    Some(scale_line_numbers(
+        prefix,
+        filled_sockets as f64,
+        false,
+        true,
+    ))
 }
 
 /// Extracts modifier lines and variant/Bonded-filtered `Allocates <Notable>` anoints in one pass.
@@ -1289,7 +1267,12 @@ fn extract_pob_item_mod_lines(
             && hdr.catalyst_quality > 0.0
             && catalyst_matches_tags(&hdr.catalyst, tags_str)
         {
-            scale_line_numbers(&expanded, hdr.catalyst_quality)
+            scale_line_numbers(
+                &expanded,
+                (100.0 + hdr.catalyst_quality) / 100.0,
+                true,
+                false,
+            )
         } else {
             expanded
         };
@@ -1329,34 +1312,6 @@ fn catalyst_matches_tags(catalyst: &str, tags: &str) -> bool {
         _ => return false,
     };
     tags.split(',').any(|t| t.trim() == needle)
-}
-
-fn scale_line_numbers(line: &str, catalyst_quality: f64) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c.is_ascii_digit() {
-            let mut num = String::from(c);
-            while let Some(&nc) = chars.peek() {
-                if nc.is_ascii_digit() || nc == '.' {
-                    num.push(nc);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            if let Ok(v) = num.parse::<f64>() {
-                // Avoid IEEE-754 downward drift like `100.0 * 1.15 = 114.99999999999999 -> 114`.
-                let prod = (v * (100.0 + catalyst_quality) / 100.0 + 1e-9).floor();
-                out.push_str(&format_scaled_num(prod, false));
-                continue;
-            }
-            out.push_str(&num);
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 fn extract_item_base_name(raw_text: &str) -> Option<&str> {
@@ -1560,37 +1515,15 @@ fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
         _ => raw_weapon_set,
     };
 
-    const KNOWN_ACTIVE_BUFFS: &[&str] = &[
-        "WindDancerPlayer",
-        "ScavengedPlatingPlayer",
-        "ArchmagePlayer",
-        "ChargeRegulationPlayer",
-        "TrinityPlayer",
-        "HeraldOfAshPlayer",
-        "HeraldOfIcePlayer",
-        "HeraldOfThunderPlayer",
-        "ElementalWeaknessPlayer",
-        "DespairPlayer",
-        "FlammabilityPlayer",
-        "ConductivityPlayer",
-        "HypothermiaPlayer",
-        "VulnerabilityPlayer",
-        "PurityOfFirePlayer",
-        "PurityOfIcePlayer",
-        "PurityOfLightningPlayer",
-        "DefianceBannerPlayer",
-        "WarBannerPlayer",
-        "DreadBannerPlayer",
-    ];
-    let map_buff_or_curse = |sid: &str| -> Option<&'static str> {
-        match sid {
-            "DefianceBannerReservationPlayer" => Some("DefianceBannerPlayer"),
-            "WarBannerReservationPlayer" => Some("WarBannerPlayer"),
-            "DreadBannerReservationPlayer" => Some("DreadBannerPlayer"),
-            _ => KNOWN_ACTIVE_BUFFS.iter().copied().find(|&k| k == sid),
-        }
-    };
     let mut active_buffs: Vec<(String, u16)> = Vec::new();
+    let is_buff_stat = |s: &str| {
+        s.starts_with("base_skill_buff_")
+            || s.starts_with("archmage_")
+            || s.starts_with("charge_mastery_")
+            || s.starts_with("wind_dancer_evasion_")
+            || s.starts_with("scavenged_plating_armour_")
+            || s.starts_with("trinity_damage_")
+    };
     for (i, group) in skills.iter().enumerate() {
         if !group.enabled || !group.enabled_in_set(effective_weapon_set) {
             continue;
@@ -1599,8 +1532,46 @@ fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
             if Some(i) == chosen_idx && sid == &group.chosen_sid {
                 continue;
             }
-            if let Some(mapped) = map_buff_or_curse(sid) {
-                active_buffs.push((mapped.to_owned(), *lvl));
+            let Some(p) = pack else { continue };
+            let eff_id = sid
+                .strip_suffix("ReservationPlayer")
+                .map(|stem| format!("{stem}Player"))
+                .filter(|cand| {
+                    p.skill_sets.iter().any(|s| {
+                        s.effect_id == *cand
+                            && s.is_primary
+                            && s.skill_types
+                                .iter()
+                                .any(|t| t.eq_ignore_ascii_case("Banner"))
+                    })
+                })
+                .unwrap_or_else(|| sid.clone());
+            let Some(ss) = p
+                .skill_sets
+                .iter()
+                .find(|s| s.effect_id == eff_id && s.is_primary)
+            else {
+                continue;
+            };
+            let is_typed_buff = eff_id.starts_with("HeraldOf")
+                || ss.skill_types.iter().any(|t| {
+                    t.eq_ignore_ascii_case("AppliesCurse")
+                        || t.eq_ignore_ascii_case("Banner")
+                        || (t.eq_ignore_ascii_case("Aura")
+                            && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
+                });
+            let has_grant_stat = ss.constant_stats.iter().any(|(k, _)| is_buff_stat(k))
+                || p.skill_levels
+                    .binary_search_by(|r| r.effect_id.cmp(&eff_id).then(r.level.cmp(lvl)))
+                    .ok()
+                    .is_some_and(|idx| {
+                        p.skill_levels[idx]
+                            .level_stats
+                            .iter()
+                            .any(|(k, _)| is_buff_stat(k))
+                    });
+            if is_typed_buff || has_grant_stat {
+                active_buffs.push((eff_id, *lvl));
             }
         }
     }

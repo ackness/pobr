@@ -377,24 +377,43 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
 }
 
 #[test]
-fn close_combat_and_heft_stay_unsupported_without_unconditional_more() {
-    for stat_id in [
-        "support_close_combat_attack_damage_+%_final_from_distance",
-        "support_heft_maximum_physical_damage_+%_final",
-    ] {
-        let build = BuildSpec {
-            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
-            packets: vec![passive_pkt("sup", &[(stat_id, 30.0)])],
-            ..Default::default()
-        };
-        let r = Session::open(build)
-            .unwrap()
-            .eval(&[MetricId::MainHandAvgHit]);
-        assert!(!r.complete, "{stat_id} must remain incomplete/unsupported");
-        assert_eq!(r.coverage_gate.unsupported.len(), 1);
-        assert_eq!(r.coverage_gate.unsupported[0].stat_id, stat_id);
-        approx(r.metrics[&MetricId::MainHandAvgHit], 100.0);
-    }
+fn close_combat_stays_unsupported_and_heft_scales_only_max_physical() {
+    // CloseCombat remains unsupported until distance ramp is explicitly bound.
+    let cc = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+        packets: vec![passive_pkt(
+            "sup",
+            &[(
+                "support_close_combat_attack_damage_+%_final_from_distance",
+                30.0,
+            )],
+        )],
+        ..Default::default()
+    };
+    let r = Session::open(cc).unwrap().eval(&[MetricId::MainHandAvgHit]);
+    assert!(!r.complete);
+    assert_eq!(r.coverage_gate.unsupported.len(), 1);
+    approx(r.metrics[&MetricId::MainHandAvgHit], 100.0);
+
+    // Heft scales ONLY maximum physical damage, leaving minimum unchanged:
+    // [50, 150] with +30% more max phys -> [50, 195] -> avg = 122.5 (NOT 130.0!).
+    let heft = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 50.0, 150.0)],
+        packets: vec![passive_pkt(
+            "sup",
+            &[("support_heft_maximum_physical_damage_+%_final", 30.0)],
+        )],
+        ..Default::default()
+    };
+    let rh = Session::open(heft)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(
+        rh.complete,
+        "unsupported: {:?}",
+        rh.coverage_gate.unsupported
+    );
+    approx(rh.metrics[&MetricId::MainHandAvgHit], 122.5);
 }
 
 #[test]
@@ -563,4 +582,116 @@ fn m2_unknown_packless_and_invalid_inputs_fail_closed() {
         .expect("open bad")
         .eval(&[MetricId::CombinedDps]);
     assert!(!rep_bad.complete);
+}
+
+#[test]
+fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
+    use pobr_core::ConditionKey;
+
+    // Defy II: Lucky attack damage while surrounded -> [100, 400] => (100 + 2*400)/3 = 300.0 (not 250.0).
+    let mut lucky_build = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 400.0)],
+        packets: vec![passive_pkt(
+            "defy",
+            &[("attack_damage_is_lucky_if_surrounded", 1.0)],
+        )],
+        ..Default::default()
+    };
+    let r_off = Session::open(lucky_build.clone())
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(r_off.complete);
+    approx(r_off.metrics[&MetricId::MainHandAvgHit], 250.0);
+
+    lucky_build
+        .scenario
+        .conditions
+        .insert(ConditionKey::WhileSurrounded);
+    let r_on = Session::open(lucky_build)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(r_on.complete);
+    approx(r_on.metrics[&MetricId::MainHandAvgHit], 300.0);
+
+    // PoE2 hit chance: base accuracy at level 90 (no class) = -6 + 6*90 = 534.
+    // Adding +466 flat accuracy => 1000 vs enemy_evasion = 1000 => raw = 1250 / 1300 = 96.15% -> 96%.
+    // Effective crit = 10% * 0.96 = 9.6%; avg_hit = 100 * 0.96 = 96.0.
+    let acc_build = BuildSpec {
+        level: 90,
+        weapons: vec![WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 100.0,
+            base_phys_max: 100.0,
+            base_aps: 1.0,
+            base_crit_pct: 10.0,
+            ignore_poison_cap: false,
+            base_poison_dps: 0.0,
+        }],
+        packets: vec![passive_pkt("acc", &[("accuracy_rating", 466.0)])],
+        scenario: ScenarioInput {
+            enemy_evasion: Some(1000.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let ra = Session::open(acc_build.clone())
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit, MetricId::CritChance]);
+    assert!(ra.complete);
+    approx(ra.metrics[&MetricId::MainHandAvgHit], 96.0);
+    approx(ra.metrics[&MetricId::CritChance], 0.096);
+
+    // Culling strike vs Unique (5% -> /0.95) vs Normal (35% -> /0.65).
+    let mut cull = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 95.0, 95.0)],
+        packets: vec![passive_pkt(
+            "cull",
+            &[("kill_enemy_on_hit_if_under_10%_life", 1.0)],
+        )],
+        ..Default::default()
+    };
+    cull.scenario
+        .conditions
+        .insert(ConditionKey::EnemyRareOrUnique);
+    let rc_u = Session::open(cull.clone())
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(rc_u.complete);
+    approx(rc_u.metrics[&MetricId::CombinedDps], 100.0);
+
+    cull.scenario.conditions.clear();
+    let rc_n = Session::open(cull).unwrap().eval(&[MetricId::CombinedDps]);
+    assert!(rc_n.complete);
+    approx(rc_n.metrics[&MetricId::CombinedDps], 95.0 / 0.65);
+
+    // Shield armour PerStat scaling (`attack_damage_+%_per_75_armour_or_evasion_on_shield`):
+    // 300 shield armour => 4 steps * 10% = +40% inc attack damage => 100 -> 140.
+    let shield_scale = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+        equipped_bases: vec![(
+            SlotKind::Shield,
+            "Metadata/Items/Armours/Shields/ShieldStr1".into(),
+        )],
+        item_armour_overrides: vec![(
+            SlotKind::Shield,
+            "Metadata/Items/Armours/Shields/ShieldStr1".into(),
+            [300.0, 0.0, 0.0, 25.0],
+        )],
+        packets: vec![passive_pkt(
+            "sh",
+            &[("attack_damage_+%_per_75_armour_or_evasion_on_shield", 10.0)],
+        )],
+        ..Default::default()
+    };
+    // Run without pack by setting resolved_slot_defences directly via base override fallback.
+    let mut ss = shield_scale;
+    ss.equipped_bases.clear();
+    ss.resolved_slot_defences.push((
+        SlotKind::Shield,
+        "Metadata/Items/Armours/Shields/ShieldStr1".into(),
+        [300.0, 0.0, 0.0],
+    ));
+    let rs = Session::open(ss).unwrap().eval(&[MetricId::MainHandAvgHit]);
+    assert!(rs.complete);
+    approx(rs.metrics[&MetricId::MainHandAvgHit], 140.0);
 }

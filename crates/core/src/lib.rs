@@ -1,4 +1,4 @@
-//! `pobr-core`: immutable game-pack schema, 4-layer rule engine, staged calc
+//! `pobr-core`: immutable game-pack schema, orthogonal rule engine, staged calc
 //! kernel, 3-locale clipboard decoder, minimal PoB Build Code codec, and `eval_batch`.
 
 pub mod build_code;
@@ -31,8 +31,9 @@ pub use pack::{
     StatRecord, WeaponProps,
 };
 pub use rules::{
-    AggMode, BindingRegistry, BoundEffect, ConditionKey, CoverageGate, EffectOp, PluginId,
-    ScenarioVar, Scope, StageId, StatKey, TargetSel, UnitKind, UnsupportedEntry, ValueExpr,
+    AggMode, BindingRegistry, BoundEffect, CmpOp, ConditionKey, CoverageGate, EffectOp, FlagId,
+    ModKey, ModTag, PluginId, ScenarioVar, StageId, StatRef, TagMask, TargetSel, UnitKind,
+    UnsupportedEntry, ValueExpr,
 };
 pub use rules_items::build_default_registry;
 pub use session::{BatchEvalResult, BuildPatch, EvalReport, MetricId, Session};

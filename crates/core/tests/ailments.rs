@@ -256,3 +256,39 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
     approx(b2p[&MetricId::PoisonChance], 0.60);
     approx(b2p[&MetricId::PoisonDps], 120.0);
 }
+
+#[test]
+fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
+    // Elemental hit with all_damage_can_poison + +2 additional poison stacks (cap=3) + 100% chance:
+    // 1000 fire spell hit at 1.0 cast/s, 4s poison dur -> min(1.0*1.0*4.0, 3.0) = 3 stacks.
+    // Per stack = 1000 * 0.20 = 200 -> 3 stacks = 600 DPS.
+    let psn = eval_all(spell_build(
+        1000.0,
+        0.0,
+        0.0,
+        0.0,
+        &[
+            ("base_chance_to_poison_on_hit_%", 100.0),
+            ("all_damage_can_poison", 1.0),
+            ("number_of_additional_poison_stacks", 2.0),
+        ],
+    ));
+    approx(psn[&MetricId::PoisonChance], 1.0);
+    approx(psn[&MetricId::PoisonDps], 600.0);
+
+    // +100% faster_poison_% doubles per-stack DPS (400) and halves duration (2s -> 2 stacks at 1 APS)
+    // => 400 * 2 = 800 DPS.
+    let fast = eval_all(spell_build(
+        1000.0,
+        0.0,
+        0.0,
+        0.0,
+        &[
+            ("base_chance_to_poison_on_hit_%", 100.0),
+            ("all_damage_can_poison", 1.0),
+            ("number_of_additional_poison_stacks", 2.0),
+            ("faster_poison_%", 100.0),
+        ],
+    ));
+    approx(fast[&MetricId::PoisonDps], 800.0);
+}

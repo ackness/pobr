@@ -161,89 +161,80 @@ impl Session {
 
     fn eval_build(&self, build: &BuildSpec) -> StageOutputs {
         let mut extra_unsupported = Vec::new();
-        if let Some(v) = build.skill_base_multiplier
-            && (!v.is_finite() || v < 0.0)
-        {
+        let mut fail = |inst: &str, stat: &str, val: f64, reason: &str| {
             extra_unsupported.push(crate::rules::UnsupportedEntry {
-                instance_id: SourceInstanceId("build".into()),
-                stat_id: "skill_base_multiplier".into(),
-                value: v,
-                reason: "invalid_skill_multiplier".into(),
+                instance_id: SourceInstanceId(inst.into()),
+                stat_id: stat.into(),
+                value: val,
+                reason: reason.into(),
             });
-        }
-        if let Some(v) = build.skill_attack_speed_multiplier
-            && (!v.is_finite() || v < 0.0)
-        {
-            extra_unsupported.push(crate::rules::UnsupportedEntry {
-                instance_id: SourceInstanceId("build".into()),
-                stat_id: "skill_attack_speed_multiplier".into(),
-                value: v,
-                reason: "invalid_skill_multiplier".into(),
-            });
-        }
-        if let Some(v) = build.skill_added_attack_time_ms
-            && (!v.is_finite() || v < 0.0)
-        {
-            extra_unsupported.push(crate::rules::UnsupportedEntry {
-                instance_id: SourceInstanceId("build".into()),
-                stat_id: "skill_added_attack_time_ms".into(),
-                value: v,
-                reason: "invalid_skill_added_attack_time".into(),
-            });
+        };
+        for (opt, stat, reason) in [
+            (
+                build.skill_base_multiplier,
+                "skill_base_multiplier",
+                "invalid_skill_multiplier",
+            ),
+            (
+                build.skill_attack_speed_multiplier,
+                "skill_attack_speed_multiplier",
+                "invalid_skill_multiplier",
+            ),
+            (
+                build.skill_added_attack_time_ms,
+                "skill_added_attack_time_ms",
+                "invalid_skill_added_attack_time",
+            ),
+        ] {
+            if let Some(v) = opt
+                && (!v.is_finite() || v < 0.0)
+            {
+                fail("build", stat, v, reason);
+            }
         }
         if !build.scenario.enemy_armour.is_finite() || build.scenario.enemy_armour < 0.0 {
-            extra_unsupported.push(crate::rules::UnsupportedEntry {
-                instance_id: SourceInstanceId("scenario".into()),
-                stat_id: "enemy_armour".into(),
-                value: build.scenario.enemy_armour,
-                reason: "invalid_enemy_armour".into(),
-            });
+            fail(
+                "scenario",
+                "enemy_armour",
+                build.scenario.enemy_armour,
+                "invalid_enemy_armour",
+            );
         }
         if let Some(acc) = build.scenario.enemy_accuracy
             && (!acc.is_finite() || acc < 0.0)
         {
-            extra_unsupported.push(crate::rules::UnsupportedEntry {
-                instance_id: SourceInstanceId("scenario".into()),
-                stat_id: "enemy_accuracy".into(),
-                value: acc,
-                reason: "invalid_enemy_accuracy".into(),
-            });
+            fail("scenario", "enemy_accuracy", acc, "invalid_enemy_accuracy");
         }
         if let Some(dmg) = build.scenario.enemy_hit_damage
             && dmg.iter().any(|v| !v.is_finite() || *v < 0.0)
         {
-            extra_unsupported.push(crate::rules::UnsupportedEntry {
-                instance_id: SourceInstanceId("scenario".into()),
-                stat_id: "enemy_hit_damage".into(),
-                value: 0.0,
-                reason: "invalid_enemy_hit_damage".into(),
-            });
+            fail(
+                "scenario",
+                "enemy_hit_damage",
+                0.0,
+                "invalid_enemy_hit_damage",
+            );
         }
         if let Some(thr) = build.scenario.enemy_ailment_threshold
             && (!thr.is_finite() || thr <= 0.0)
         {
-            extra_unsupported.push(crate::rules::UnsupportedEntry {
-                instance_id: SourceInstanceId("scenario".into()),
-                stat_id: "enemy_ailment_threshold".into(),
-                value: thr,
-                reason: "invalid_enemy_ailment_threshold".into(),
-            });
+            fail(
+                "scenario",
+                "enemy_ailment_threshold",
+                thr,
+                "invalid_enemy_ailment_threshold",
+            );
         }
 
+        if self.pack.is_none() && has_unresolved_pack_refs(build) {
+            fail("build", "game_pack", 0.0, "missing_game_pack");
+        }
         extra_unsupported.extend(build.import_unsupported.iter().cloned());
         let mut out = if let Some(pack) = &self.pack {
             let (effective, mut pack_unsupported) = resolve_build_with_pack(build, pack);
             extra_unsupported.append(&mut pack_unsupported);
             evaluate_pipeline(&effective, &self.registry)
         } else {
-            if has_unresolved_pack_refs(build) {
-                extra_unsupported.push(crate::rules::UnsupportedEntry {
-                    instance_id: SourceInstanceId("build".into()),
-                    stat_id: "game_pack".into(),
-                    value: 0.0,
-                    reason: "missing_game_pack".into(),
-                });
-            }
             evaluate_pipeline(build, &self.registry)
         };
         out.resolved
@@ -400,29 +391,27 @@ fn project_metric(
     metric: MetricId,
     build: &BuildSpec,
 ) -> Result<f64, &'static str> {
-    let val = match metric {
-        MetricId::CombinedDps => out.combined_dps,
-        MetricId::CombinedAps => out.rates.combined_aps,
-        MetricId::MainHandAps => out
-            .hits
-            .hands
-            .iter()
-            .zip(&out.rates.per_hand_aps)
-            .find(|(h, _)| h.slot == crate::types::SlotKind::WeaponMain)
-            .map_or(0.0, |(_, &aps)| aps),
-        MetricId::OffHandAps => out
-            .hits
-            .hands
-            .iter()
-            .zip(&out.rates.per_hand_aps)
-            .find(|(h, _)| h.slot == crate::types::SlotKind::WeaponOff)
-            .map_or(0.0, |(_, &aps)| aps),
-        MetricId::MainHandAvgHit => out
-            .hits
+    let main_hand = || {
+        out.hits
             .hands
             .iter()
             .find(|h| h.slot == crate::types::SlotKind::WeaponMain)
-            .map_or(0.0, |h| h.avg_hit),
+            .or_else(|| out.hits.hands.first())
+    };
+    let hand_aps = |slot| {
+        out.hits
+            .hands
+            .iter()
+            .zip(&out.rates.per_hand_aps)
+            .find(|(h, _)| h.slot == slot)
+            .map_or(0.0, |(_, &aps)| aps)
+    };
+    let val = match metric {
+        MetricId::CombinedDps => out.combined_dps,
+        MetricId::CombinedAps => out.rates.combined_aps,
+        MetricId::MainHandAps => hand_aps(crate::types::SlotKind::WeaponMain),
+        MetricId::OffHandAps => hand_aps(crate::types::SlotKind::WeaponOff),
+        MetricId::MainHandAvgHit => main_hand().map_or(0.0, |h| h.avg_hit),
         MetricId::OffHandAvgHit => out
             .hits
             .hands
@@ -464,18 +453,8 @@ fn project_metric(
                 }
             });
         }
-        MetricId::CritChance => out
-            .hits
-            .hands
-            .iter()
-            .find(|h| h.slot == crate::types::SlotKind::WeaponMain)
-            .map_or(0.0, |h| h.crit_chance),
-        MetricId::CritMult => out
-            .hits
-            .hands
-            .iter()
-            .find(|h| h.slot == crate::types::SlotKind::WeaponMain)
-            .map_or(2.0, |h| h.crit_mult),
+        MetricId::CritChance => main_hand().map_or(0.0, |h| h.crit_chance),
+        MetricId::CritMult => main_hand().map_or(2.0, |h| h.crit_mult),
         MetricId::LifeRegen => out.survival.life_regen,
         MetricId::ManaRegen => out.survival.mana_regen,
         MetricId::EvadeChance => out.survival.evade_chance.ok_or("missing_enemy_accuracy")?,

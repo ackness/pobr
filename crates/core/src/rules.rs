@@ -1,51 +1,141 @@
-//! 4-layer semantic rule engine:
-//! `SourcePacket` -> `BindingRegistry` (exact + finite family expansion) -> typed `EffectOp`
+//! Orthogonal semantic rule engine:
+//! `SourcePacket` -> `BindingRegistry` -> typed `EffectOp` (`ModKey` + `TagMask(u64)` + `ModTag`)
 //! + explicit `Unsupported` / `NoCombatEffect` reporting (zero silent drops).
 
 use std::collections::BTreeMap;
+use std::ops::{BitAnd, BitOr, BitOrAssign};
 
 use serde::{Deserialize, Serialize};
 
 use crate::types::{DamageType, SourceInstanceId, SourcePacket, StatSlot};
 
-/// Scope qualifier on damage, crit, speed, or gem level stats.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Scope {
-    All,
-    Attack,
-    Spell,
-    Melee,
-    TwoHandMelee,
-    OneHand,
-    WhileShield,
-    Sword,
-    Dagger,
-    Quarterstaff,
-    Bow,
-    AttackArea,
-    Projectile,
-    Warcry,
-    Grenade,
-    Trap,
-    Mark,
-    Minion,
-    Totem,
-    Thorns,
-    Ailment,
-    DamagingAilment,
-    Bleed,
-    Ignite,
-    Poison,
-    Shock,
-    Freeze,
-    Chill,
-    Curse,
-    Aura,
-    Offering,
-    Flask,
-    Charm,
-    HandWraps,
+/// 64-bit orthogonal tag mask for skills, weapons, elements, ailments, and armour slots.
+/// Matching is strictly `(ctx & req) == req && (ctx & exc) == 0`.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub struct TagMask(pub u64);
+
+impl TagMask {
+    pub const NONE: Self = Self(0);
+    // Action / skill categories (bits 0..23)
+    pub const ATTACK: Self = Self(1 << 0);
+    pub const SPELL: Self = Self(1 << 1);
+    pub const MELEE: Self = Self(1 << 2);
+    pub const PROJECTILE: Self = Self(1 << 3);
+    pub const AREA: Self = Self(1 << 4);
+    pub const DOT: Self = Self(1 << 5);
+    pub const CHANNEL: Self = Self(1 << 6);
+    pub const TRIGGERED: Self = Self(1 << 7);
+    pub const MINION: Self = Self(1 << 8);
+    pub const TOTEM: Self = Self(1 << 9);
+    pub const TRAP: Self = Self(1 << 10);
+    pub const GRENADE: Self = Self(1 << 11);
+    pub const WARCRY: Self = Self(1 << 12);
+    pub const CURSE: Self = Self(1 << 13);
+    pub const MARK: Self = Self(1 << 14);
+    pub const AURA: Self = Self(1 << 15);
+    pub const BANNER: Self = Self(1 << 16);
+    pub const OFFERING: Self = Self(1 << 17);
+    pub const FLASK: Self = Self(1 << 18);
+    pub const CHARM: Self = Self(1 << 19);
+    pub const THORNS: Self = Self(1 << 20);
+    pub const SLAM: Self = Self(1 << 21);
+    pub const EMPOWERED: Self = Self(1 << 22);
+    pub const SHAPESHIFT: Self = Self(1 << 23);
+    // Weapon & armour slot qualifiers (bits 24..38)
+    pub const BOW: Self = Self(1 << 24);
+    pub const CROSSBOW: Self = Self(1 << 25);
+    pub const SWORD: Self = Self(1 << 26);
+    pub const MACE: Self = Self(1 << 27);
+    pub const DAGGER: Self = Self(1 << 28);
+    pub const STAFF: Self = Self(1 << 29);
+    pub const QUARTERSTAFF: Self = Self(1 << 30);
+    pub const SHIELD: Self = Self(1 << 31);
+    pub const ONE_HAND: Self = Self(1 << 32);
+    pub const TWO_HAND: Self = Self(1 << 33);
+    pub const HAND_WRAPS: Self = Self(1 << 34);
+    pub const BODY_ARMOUR: Self = Self(1 << 35);
+    pub const HELMET: Self = Self(1 << 36);
+    pub const FOCUS: Self = Self(1 << 37);
+    pub const QUIVER: Self = Self(1 << 38);
+    // Damage elements & ailments (bits 39..52)
+    pub const PHYS: Self = Self(1 << 39);
+    pub const FIRE: Self = Self(1 << 40);
+    pub const COLD: Self = Self(1 << 41);
+    pub const LIGHTNING: Self = Self(1 << 42);
+    pub const CHAOS: Self = Self(1 << 43);
+    pub const ELEM: Self = Self(1 << 44);
+    pub const AILMENT: Self = Self(1 << 45);
+    pub const DAMAGING_AILMENT: Self = Self(1 << 46);
+    pub const IGNITE: Self = Self(1 << 47);
+    pub const BLEED: Self = Self(1 << 48);
+    pub const POISON: Self = Self(1 << 49);
+    pub const SHOCK: Self = Self(1 << 50);
+    pub const FREEZE: Self = Self(1 << 51);
+    pub const CHILL: Self = Self(1 << 52);
+    // Utility & secondary qualifiers (bits 53..63)
+    pub const MOVE: Self = Self(1 << 53);
+    pub const SPRINT: Self = Self(1 << 54);
+    pub const ARCHON: Self = Self(1 << 55);
+    pub const ARCANE_SURGE: Self = Self(1 << 56);
+    pub const CRUSH: Self = Self(1 << 57);
+    pub const BLIND: Self = Self(1 << 58);
+    pub const DAZE: Self = Self(1 << 59);
+    pub const ONSLAUGHT: Self = Self(1 << 60);
+    pub const LIFE: Self = Self(1 << 61);
+    pub const MANA: Self = Self(1 << 62);
+    pub const ES: Self = Self(1 << 63);
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn matches(self, req: Self, exc: Self) -> bool {
+        (self.0 & req.0) == req.0 && (self.0 & exc.0) == 0
+    }
+
+    /// Context mask for a specific `DamageType`; elemental types also set `ELEM`.
+    pub const fn damage_ctx(dt: DamageType) -> Self {
+        match dt {
+            DamageType::Physical => Self::PHYS,
+            DamageType::Fire => Self(Self::FIRE.0 | Self::ELEM.0),
+            DamageType::Cold => Self(Self::COLD.0 | Self::ELEM.0),
+            DamageType::Lightning => Self(Self::LIGHTNING.0 | Self::ELEM.0),
+            DamageType::Chaos => Self::CHAOS,
+        }
+    }
+
+    /// Single-element requirement bit (without `ELEM`).
+    pub const fn element_req(dt: DamageType) -> Self {
+        match dt {
+            DamageType::Physical => Self::PHYS,
+            DamageType::Fire => Self::FIRE,
+            DamageType::Cold => Self::COLD,
+            DamageType::Lightning => Self::LIGHTNING,
+            DamageType::Chaos => Self::CHAOS,
+        }
+    }
+}
+
+impl BitOr for TagMask {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl BitOrAssign for TagMask {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+impl BitAnd for TagMask {
+    type Output = Self;
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
+    }
 }
 
 /// Logical recipient actor/object of an effect.
@@ -60,7 +150,7 @@ pub enum TargetSel {
     SupportedSkill,
 }
 
-/// Typed scenario/combat conditions shared between bindings and config generation.
+/// Typed scenario/combat conditions shared between bindings and build patches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConditionKey {
@@ -106,7 +196,7 @@ pub enum ConditionKey {
     Above90PctMana,
 }
 
-/// Named numeric scenario variables referenced by scaling expressions.
+/// Named numeric scenario variables referenced by scaling/threshold tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScenarioVar {
@@ -138,8 +228,7 @@ pub enum AggMode {
     Base,
     Inc,
     More,
-    /// Additive sum within the same group ID before applying as a single `More` multiplier
-    /// (e.g. Frostfire: two 25% slots -> 1 + 0.50 = 1.50, not 1.25 * 1.25 = 1.5625).
+    /// Additive sum within the same group ID before applying as a single `More` multiplier.
     GroupedMore(u16),
     Override,
     Flag,
@@ -170,66 +259,164 @@ impl UnitKind {
     }
 }
 
-/// Canonical strongly-typed stat keys consumed by the immutable calc stages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// Comparison operator for generic threshold tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum StatKey {
-    // Pools & resources
+pub enum CmpOp {
+    Ge,
+    Gt,
+    Le,
+    Lt,
+}
+
+impl CmpOp {
+    pub fn test(self, lhs: f64, rhs: f64) -> bool {
+        match self {
+            Self::Ge => lhs >= rhs,
+            Self::Gt => lhs > rhs,
+            Self::Le => lhs <= rhs,
+            Self::Lt => lhs < rhs,
+        }
+    }
+}
+
+/// Snapshot stat references readable by `PerStat` / `InvPerStat` / `PercentStat` / `StatThresh`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatRef {
+    Level,
+    Strength,
+    Dexterity,
+    Intelligence,
     MaxLife,
     MaxMana,
-    MaxEnergyShield,
-    MaxWard,
-    MaxSpirit,
-    MaxRage,
-    MaxDarkness,
-    // Attributes
+    MaxEs,
+    Armour,
+    Evasion,
+    BlockChance,
+    HelmetEs,
+    BodyArmour,
+    BodyEvasion,
+    ShieldArmour,
+    ShieldEvasion,
+    ShieldArmourOrEvasion,
+    FocusEs,
+}
+
+/// Composable modifier tags (PoB2 ModStore-style; zero per-stat engine branches).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ModTag {
+    Cond(ConditionKey, bool),
+    VarThresh {
+        var: ScenarioVar,
+        op: CmpOp,
+        val: f64,
+    },
+    StatThresh {
+        stat: StatRef,
+        op: CmpOp,
+        val: f64,
+    },
+    PerVar {
+        var: ScenarioVar,
+        div: f64,
+        cap: Option<f64>,
+    },
+    PerStat {
+        stat: StatRef,
+        div: f64,
+        cap: Option<f64>,
+    },
+    /// Scales as `floor(stat / raw_slot_value)` (e.g. `+1 ES per X Body Armour Evasion`).
+    InvPerStat {
+        stat: StatRef,
+    },
+    PercentStat {
+        stat: StatRef,
+        cap: Option<f64>,
+    },
+    DistanceRamp {
+        near: f64,
+        far: f64,
+        near_mult: f64,
+        far_mult: f64,
+    },
+}
+
+/// Boolean engine flags (carried via `ModKey::Flag(FlagId)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlagId {
+    ChaosInoculation,
+    EldritchBattery,
+    IronReflexes,
+    BloodMagic,
+    MindOverMatter,
+    LocalWeaponNoPhys,
+    AlwaysHit,
+    CannotBePoisoned,
+    ProjSpeedToDamage,
+    ArrowSpeedToBowDamage,
+    GainAllAsColdInstead,
+    ChaosResistDoubled,
+    BleedBecomesPoison,
+    PoisonBecomesBleed,
+    LightningCanIgnite,
+    AllDamageCanPoison,
+    PoisonOnCrit,
+    LuckyDamage,
+    CullingStrike,
+    NoLifeLeechStopFull,
+    LifeLeechOvercap,
+    MinionSplash,
+    ExplodeOnKill,
+    AlchemistGenius,
+}
+
+/// Compact orthogonal physical modifier keys (~60 primitives; weapon/element/ailment/slot
+/// qualifiers live in `TagMask`, never duplicated as extra enum variants).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModKey {
+    // Pools & attributes
+    Life,
+    Mana,
+    EnergyShield,
+    Ward,
+    Spirit,
+    Rage,
+    Darkness,
     Strength,
     Dexterity,
     Intelligence,
     AllAttributes,
-    // Global defences & mitigation
+    // Defences & mitigation (slot/element qualifiers in TagMask)
     Armour,
     Evasion,
     BlockChance,
-    ProjectileBlockChance,
-    Resist(DamageType),
-    MaxResist(DamageType),
-    AllElemResist,
-    MaxAllElemResist,
+    Resist,
+    MaxResist,
     PhysDamageReduction,
     DamageTaken,
+    DamageTakenOverTime,
     ArmourAppliesToElem,
-    KeystoneChaosInoculation,
-    KeystoneEldritchBattery,
-    KeystoneIronReflexes,
-    KeystoneBloodMagic,
-    KeystoneMindOverMatter,
-    SpellDmgPer100MaxMana,
-    ArchmageGainLightningPer100Mana,
-    EvasionPerHelmetEs,
-    EsPerXBodyEvasion,
-    BodyArmourDefPct,
-    BodyArmourEvasionPct,
-    FocusEsPct,
-    ShieldDefPct,
-    LifeToEsPct,
-    EvasionWhileEs,
     DeflectionFromEvasion,
     DeflectedDamagePct,
     DamageTakenToMana,
     ManaBeforeLife,
-    DamageTakenOverTime(DamageType),
-    DamageTakenToAllPoolsRecoup,
-    RecoupLife(DamageType),
+    RecoupLife,
     SelfCritMultReduction,
     StunThreshold,
     AilmentThreshold,
-    AvoidAilment(Scope),
-    SelfAilmentDuration(Scope),
-    CannotBePoisoned,
+    AvoidAilment,
+    SelfAilmentDuration,
     CurseEffectOnSelf,
     ReflectTaken,
     SpectreDamageShift,
+    LifeToEsPct,
+    SlotArmourPct,
+    SlotEvasionPct,
+    SlotEsPct,
     // Recovery & flasks/charms
     LifeRegen,
     LifeRegenPct,
@@ -237,63 +424,32 @@ pub enum StatKey {
     EsRechargeRate,
     EsRechargeDelay,
     WardRegen,
-    LifeLeechFromPhys,
-    ManaLeechFromPhys,
-    LifeLeechRate,
-    ManaLeechRate,
-    LifeLeechAmount,
-    LifeLeechNoStopFull,
-    LifeLeechOvercap,
-    LifeOnKill,
-    ManaOnKill,
-    LifeOnKillPct,
-    ManaOnKillPct,
-    LifeOnHit,
-    ManaOnHit,
-    LifeOnBlock,
-    ManaOnBlock,
-    ManaPctOnBlock,
-    WardOnBlock,
-    WardOnCharm,
-    LifeOnWarcry,
-    ManaOnSkillUsePct,
-    FlaskLifeRecoveryRate,
-    FlaskManaRecoveryRate,
-    FlaskChargesGained,
-    FlaskChargesUsed,
-    FlaskChargeGenPerSec,
-    CharmChargesGained,
-    CharmChargesUsed,
-    CharmDuration,
-    CharmSlots,
-    // Offence scaling
-    Damage(Scope),
-    ElementDamage(DamageType),
-    SpellPhysDamage,
-    ElemDamage,
-    ElemAttackDamage,
-    ElemAttackDamageByType(DamageType),
-    AttackSpeed,
-    CastSpeed,
-    SkillSpeed(Scope),
-    CritChance(Scope),
-    CritMult(Scope),
-    BaseCritChance(Scope),
+    Leech,
+    LeechRate,
+    LeechAmount,
+    RecoveryEvent,
+    FlaskStat,
+    // Offence (weapon/attack/spell/element/minion qualifiers in TagMask & TargetSel)
+    Damage,
+    DamageMax,
+    Speed,
+    CritChance,
+    BaseCritChance,
+    CritMult,
     Accuracy,
-    Penetration(DamageType),
-    AllElemPenetration,
-    EnemyDamageTaken(Scope),
-    ProjSpeedAppliesToDamage,
-    // Skill utility, ailments, curses, projectiles
-    GemLevel(Scope),
-    GemLevelElement(DamageType),
-    AllGemQuality,
-    AilmentChance(Scope),
-    AilmentEffect(Scope),
-    AilmentDuration(Scope),
-    AilmentFaster(Scope),
-    DotMult(DamageType),
+    Penetration,
+    EnemyDamageTaken,
+    GemLevel,
+    GemQuality,
+    DotMult,
+    // Ailments, curses, marks, cooldowns, utility
+    AilmentChance,
+    AilmentEffect,
+    AilmentDuration,
+    AilmentFaster,
     CritAilmentEffect,
+    PoisonStackLimit,
+    AggravateBleedChance,
     WitheredEffect,
     ExposureEffect,
     CurseEffect,
@@ -302,127 +458,47 @@ pub enum StatKey {
     CurseDelay,
     MarkEffect,
     MarkDuration,
-    MarkSpeed,
     MarkSpreadChance,
-    CooldownRecovery(Scope),
-    CooldownCharges(Scope),
-    CostEfficiency(Scope),
+    CooldownRecovery,
+    CooldownCharges,
+    CostEfficiency,
     ManaCostFlat,
-    ReservationEfficiency(Scope),
-    AreaOfEffect(Scope),
-    SkillDuration(Scope),
-    AuraEffect,
+    ReservationEfficiency,
+    AreaOfEffect,
+    SkillDuration,
+    BuffEffect,
     PresenceArea,
     ProjectileSpeed,
-    ProjectileCount(Scope),
+    ProjectileCount,
     PierceChance,
     PierceTargets,
     ChainChance,
     ForkChance,
     AftershockChance,
-    ArmourBreakAmount,
-    ArmourBreakEffect,
-    ArmourBreakDuration,
-    StunDuration,
-    StunMultiplier,
-    ImmobiliseMultiplier,
-    AggravateBleedChance,
-    BleedBecomesPoison,
-    PoisonBecomesBleed,
-    LightningCanIgnite,
-    PoisonOnCrit,
-    CrushOnHitChance,
-    BlindOnHitChance,
-    DazeOnHitChance,
-    OnslaughtOnHitChance,
-    ChargeGenChance,
-    ChargeSkipConsumeChance,
-    ComboGainChance,
-    GloryGain,
-    GloryGenRate,
-    RageOnHit,
-    RageLossDelay,
-    SealMax,
-    SealGainFreq,
-    CrossbowBolts,
-    WarcryPower,
-    WarcryEmpowers,
-    TotemLimit,
-    TrapLimit,
-    TrapTriggerRadius,
-    FissureChance,
-    ExplodeOnKill,
-    ShapeshiftEffect,
-    ArchonDuration,
-    ArchonEffect,
-    ArcaneSurgeEffect,
-    SlowPotency,
-    DebuffExpireRate,
-    RemnantDuplicateChance,
-    RemnantPickupRange,
-    InfusionMaxStacks,
-    PuppeteerStacks,
-    MovementSpeed,
-    SprintSpeed,
-    ActionMovePenalty,
-    InvocationMaxEnergy,
-    MinionLife,
-    MinionDamage,
-    MinionSpeed,
-    MinionMoveSpeed,
-    MinionCritChance,
-    MinionCritMult,
-    MinionElemResist,
-    MinionResummonSpeed,
-    MinionLimit,
-    MinionDuration,
-    MinionSplash,
-    MinionArmourBreak,
-    // Item-local stats settled before contributing to actor
+    ArmourBreak,
+    StunStat,
+    OnHitChance,
+    EntityLimit,
+    UtilityStat,
+    // Item-local stats settled before actor aggregation
     LocalWeaponPhysPct,
-    LocalWeaponNoPhys,
     LocalWeaponAttackSpeedPct,
     LocalWeaponCritFlat,
     LocalWeaponCritPct,
     LocalWeaponCritMult,
     LocalWeaponAccuracy,
-    LocalWeaponRange,
-    LocalAlwaysHit,
     LocalArmourFlat,
     LocalArmourPct,
     LocalEvasionFlat,
     LocalEvasionPct,
     LocalEsFlat,
     LocalEsPct,
-    LocalWardPct,
     LocalBlockFlat,
     LocalBlockPct,
-    LocalSpiritPct,
-    LocalAttrReqPct,
-    LocalHandWrapsEvPer2Lvl,
-    LocalHandWrapsEsPer2Lvl,
-    LocalSocketedEffectPct,
-    LocalMaxQuality,
     LocalBleedChance,
-    LocalChaosPen,
-    LocalChainChance,
-    LocalLifeOnHit,
-    LocalLifeLeechPhys,
-    LocalManaLeechPhys,
-    LocalStunDuration,
-    LocalStunMult,
-    LocalSocketedSpeedMore,
-    LocalSocketedDmgMore,
-    LocalSocketedCritFlat,
-    LocalSocketedIgniteChance,
-    LocalSocketedAuraEffect,
-    LocalSocketedAuraLevel,
-    LocalSocketedSupportLevel,
-    LocalExplicitElemEffect,
-    LocalAlchemistGenius,
-    ChaosResistDoubled,
-    ArrowSpeedAppliesToBowDamage,
-    GainAllAsColdInstead,
+    LocalUtility,
+    // Boolean flags
+    Flag(FlagId),
 }
 
 /// Restricted value expression (no loops, no recursion, no arbitrary string eval).
@@ -434,14 +510,8 @@ pub enum ValueExpr {
         slot: usize,
         factor: f64,
     },
-    PerScenario {
-        slot: usize,
-        var: ScenarioVar,
-        divisor: f64,
-        cap: Option<f64>,
-    },
     /// Linear combination `a + b * scenario` (e.g. Frostfire grouped More).
-    BasePlusPerScenario {
+    BasePlusPerVar {
         base_slot: usize,
         per_slot: usize,
         var: ScenarioVar,
@@ -454,26 +524,14 @@ impl ValueExpr {
             Self::Slot(i) => slots.get(i).map_or(0.0, |s| s.value),
             Self::Const(c) => c,
             Self::Scale { slot, factor } => slots.get(slot).map_or(0.0, |s| s.value * factor),
-            Self::PerScenario {
-                slot,
-                var,
-                divisor,
-                cap,
-            } => {
-                let raw = slots.get(slot).map_or(0.0, |s| s.value);
-                let count = (lookup_var(var) / divisor).floor().max(0.0);
-                let val = raw * count;
-                cap.map_or(val, |c| val.min(c))
-            }
-            Self::BasePlusPerScenario {
+            Self::BasePlusPerVar {
                 base_slot,
                 per_slot,
                 var,
             } => {
                 let a = slots.get(base_slot).map_or(0.0, |s| s.value);
                 let b = slots.get(per_slot).map_or(0.0, |s| s.value);
-                let n = lookup_var(var).floor().max(0.0);
-                a + b * n
+                a + b * lookup_var(var).floor().max(0.0)
             }
         }
     }
@@ -488,7 +546,7 @@ pub enum StageId {
     PostPools,
 }
 
-/// Explicit registry ID for `<5%` entity-specific pure-function plugins.
+/// Explicit registry ID for `<5%` entity-specific pure-function plugins (hard cap <= 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginId {
@@ -500,45 +558,54 @@ pub enum PluginId {
 pub enum EffectOp {
     Mod {
         target: TargetSel,
-        stat: StatKey,
+        key: ModKey,
         mode: AggMode,
         unit: UnitKind,
+        #[serde(default)]
+        req: TagMask,
+        #[serde(default)]
+        exc: TagMask,
         expr: ValueExpr,
-        condition: ConditionKey,
+        #[serde(default)]
+        tags: Vec<ModTag>,
     },
     AddDamageRange {
         target: TargetSel,
-        scope: Scope,
+        #[serde(default)]
+        req: TagMask,
+        #[serde(default)]
+        exc: TagMask,
         element: DamageType,
         min_slot: usize,
         max_slot: usize,
-        condition: ConditionKey,
-        per_scenario: Option<ScenarioVar>,
+        #[serde(default)]
+        tags: Vec<ModTag>,
     },
     ConvertOrGain {
         target: TargetSel,
-        scope: Scope,
+        #[serde(default)]
+        req: TagMask,
+        #[serde(default)]
+        exc: TagMask,
         from: Option<DamageType>,
         to: DamageType,
         pct_slot: usize,
         is_gain: bool,
-        condition: ConditionKey,
-        per_scenario: Option<ScenarioVar>,
+        #[serde(default)]
+        tags: Vec<ModTag>,
     },
     CrossActorSnapshot {
         from_target: TargetSel,
         to_target: TargetSel,
-        source_stat: StatKey,
-        target_stat: StatKey,
         ratio_slot: usize,
-        condition: ConditionKey,
+        #[serde(default)]
+        tags: Vec<ModTag>,
     },
     Plugin {
         id: PluginId,
         stage: StageId,
     },
-    /// Explicitly audited non-combat / display-only stat (S0). Tracked separately
-    /// and never counted as modeled combat coverage.
+    /// Explicitly audited non-combat / display-only stat (S0).
     NoCombatEffect,
 }
 
@@ -647,7 +714,6 @@ impl BindingRegistry {
             return (effects, gate);
         }
 
-        // 0. Reject non-finite slot values fail-closed so NaN/Inf never poison downstream math.
         for (idx, slot) in packet.slots.iter().enumerate() {
             if !slot.value.is_finite() {
                 consumed[idx] = true;
@@ -660,7 +726,6 @@ impl BindingRegistry {
             }
         }
 
-        // 1. Greedy non-overlapping multi-slot tuple matching (order-preserving, contiguous or paired).
         for (pattern, rule) in &self.multi {
             let mut matched_indices = Vec::with_capacity(pattern.len());
             for want in pattern {
@@ -692,7 +757,6 @@ impl BindingRegistry {
             }
         }
 
-        // 2. Bind remaining single slots.
         for (idx, slot) in packet.slots.iter().enumerate() {
             if consumed[idx] {
                 continue;
