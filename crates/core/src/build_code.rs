@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::pack::GamePack;
-use crate::resolve::push_unsup;
+use crate::resolve::{global_slot, push_unsup};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{
     LocaleCode, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatOrigin,
@@ -113,23 +113,24 @@ fn inflate_build_xml(code: &str) -> Result<String, String> {
         .ok_or_else(|| format!("decompressed build XML exceeds {MAX_DECODED_BYTES} bytes"))?;
     let xml =
         String::from_utf8(xml_bytes).map_err(|_| "build XML is not valid UTF-8".to_owned())?;
-    unescape_xml_entities(xml)
-}
-
-fn unescape_xml_entities(xml: String) -> Result<String, String> {
-    if !xml.contains('&') {
-        return Ok(xml);
-    }
-    Ok(xml
-        .replace("&apos;", "'")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&"))
+    Ok(if xml.contains('&') {
+        xml.replace("&apos;", "'")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&")
+    } else {
+        xml
+    })
 }
 
 /// Decodes a PoB URL-safe Base64 + zlib build code with strict size limits.
 pub fn decode_build_code(code: &str) -> Result<DecodedBuildCode, String> {
     let xml = inflate_build_xml(code)?;
-    parse_minimal_pob_xml(&xml, true)
+    let mut d = parse_minimal_pob_xml(&xml)?;
+    d.raw_items = iter_items(&xml)?
+        .into_iter()
+        .map(|(_, t)| t.to_owned())
+        .collect();
+    Ok(d)
 }
 
 /// Imports a PoB URL-safe Base64 + zlib build code into a live `BuildSpec` + `ImportSummary`.
@@ -139,8 +140,11 @@ pub fn import_build_code(
     decoder: Option<&ClipboardDecoder>,
 ) -> Result<ImportedBuild, String> {
     let xml = inflate_build_xml(code)?;
-    let decoded = parse_minimal_pob_xml(&xml, false)?;
-    let items_by_id = parse_items_by_id(&xml)?;
+    let decoded = parse_minimal_pob_xml(&xml)?;
+    let items_by_id: BTreeMap<&str, &str> = iter_items(&xml)?
+        .into_iter()
+        .filter_map(|(id, t)| Some((id?, t)))
+        .collect();
     let config = parse_pob_config(&xml);
     let parsed_skills = parse_skills(&xml, pack);
     let (mut equipped_slots, ring_pair) =
@@ -158,13 +162,18 @@ pub fn import_build_code(
             _ => {}
         }
     }
-    let skill_level = (!parsed_skills.main.sid.is_empty())
-        .then(|| (parsed_skills.main.sid.clone(), parsed_skills.main.level));
+    let skill_level = (!parsed_skills.main.sid.is_empty()).then(|| {
+        (
+            parsed_skills.main.sid.clone(),
+            parsed_skills.main.level.max(1),
+        )
+    });
     let mut build = BuildSpec {
         level: decoded.level,
         class_name: decoded.class_name.clone(),
         base_life: 28.0 + f64::from(decoded.level) * 12.0,
         base_mana: 34.0 + f64::from(decoded.level) * 4.0,
+        weapons: Vec::new(),
         skip_base_implicits: true,
         allocated_passives: decoded.passive_nodes.clone(),
         skill_level,
@@ -175,7 +184,7 @@ pub fn import_build_code(
         active_minion: parsed_skills
             .main
             .minion
-            .map(|(m, sk)| (m, parsed_skills.main.level, sk)),
+            .map(|(m, sk)| (m, parsed_skills.main.level.max(1), sk)),
         import_unsupported: parsed_skills.import_unsupported,
         scenario: crate::calc::ScenarioInput {
             base_resistance_penalty: config.resistance_penalty.unwrap_or(-60.0),
@@ -203,7 +212,9 @@ pub fn import_build_code(
     let mut attr_map = BTreeMap::new();
     parse_attribute_overrides(&xml, &mut attr_map, &mut build.import_unsupported);
     build.passive_attribute_choices = attr_map.into_iter().collect();
-    build.passive_variant_overrides = parse_variant_overrides(&xml);
+    build.passive_variant_overrides = iter_spec_tags(&xml, "Overrides", "<VariantOverride ")
+        .filter_map(|t| Some((parse_attr(t, "nodeId")?, parse_attr(t, "effectId")?)))
+        .collect();
 
     let mut sink = ItemDecodeSink {
         pack,
@@ -237,33 +248,42 @@ pub fn import_build_code(
         }
 
         let mut decode_slot = slot;
-        if let Some(p) = pack
-            && let Some(base_name) = extract_item_base_name(raw_text)
-            && let Some(base_rec) = p
-                .base_items
-                .iter()
-                .find(|b| b.name.eq_ignore_ascii_case(base_name) || b.id == base_name)
-        {
-            if hdr.armour > 0.0 || hdr.evasion > 0.0 || hdr.es > 0.0 || hdr.block > 0.0 {
-                build.item_armour_overrides.push((
-                    slot,
-                    base_rec.id.clone(),
-                    [hdr.armour, hdr.evasion, hdr.es, hdr.block],
-                ));
+        if let Some(p) = pack {
+            let base_name = extract_item_base_name(raw_text);
+            let base_rec =
+                base_name.and_then(|bn| find_base_rec(p, bn, raw_text.contains("Rarity: MAGIC")));
+            if let Some(br) = base_rec {
+                if hdr.armour > 0.0 || hdr.evasion > 0.0 || hdr.es > 0.0 || hdr.block > 0.0 {
+                    build.item_armour_overrides.push((
+                        slot,
+                        br.id.clone(),
+                        [hdr.armour, hdr.evasion, hdr.es, hdr.block],
+                    ));
+                }
+                if slot == SlotKind::WeaponOff {
+                    let id = br.id.as_str();
+                    decode_slot = if id.contains("/Quivers/") {
+                        SlotKind::Quiver
+                    } else if id.contains("/Shields/") {
+                        SlotKind::Shield
+                    } else if id.contains("/Foci/") || id.contains("/Focii/") {
+                        SlotKind::Armour
+                    } else if id.contains("/Sceptres/") {
+                        SlotKind::Jewellery
+                    } else {
+                        slot
+                    };
+                }
+                build.equipped_bases.push((slot, br.id.clone()));
+            } else {
+                push_unsup(
+                    sink.unsupported,
+                    format!("slot_base:{item_id}"),
+                    base_name.unwrap_or("missing_base_name"),
+                    0.0,
+                    "unknown_base_item",
+                );
             }
-            if slot == SlotKind::WeaponOff {
-                decode_slot = [
-                    ("/Quivers/", SlotKind::Quiver),
-                    ("/Shields/", SlotKind::Shield),
-                    ("/Foci/", SlotKind::Armour),
-                    ("/Focii/", SlotKind::Armour),
-                    ("/Sceptres/", SlotKind::Jewellery),
-                ]
-                .into_iter()
-                .find_map(|(pat, s)| base_rec.id.contains(pat).then_some(s))
-                .unwrap_or(slot);
-            }
-            build.equipped_bases.push((slot, base_rec.id.clone()));
         } else {
             build.base_armour += hdr.armour;
             build.base_evasion += hdr.evasion;
@@ -274,7 +294,12 @@ pub fn import_build_code(
         }
         let (clean_mods, anoints) =
             parse_item_mods_and_anoints(raw_text, &hdr, config.enable_bonded_mods);
-        push_anoints(&anoints, pack, &mut build.allocated_passives);
+        push_anoints(
+            &anoints,
+            pack,
+            &mut build.allocated_passives,
+            sink.unsupported,
+        );
         sink.decode_item(&clean_mods, decode_slot, &item_id, &hdr, &mut build.packets)?;
     }
     if total_socketed_runes > 0 {
@@ -286,7 +311,10 @@ pub fn import_build_code(
 
     let mut jewel_map: BTreeMap<u32, Vec<SourcePacket>> = BTreeMap::new();
     let mut jewel_anoints: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for (node_id, item_id) in parse_tree_socket_jewels(&xml) {
+    for (node_id, item_id) in iter_spec_tags(&xml, "Sockets", "<Socket ").filter_map(|t| {
+        let id = extract_attr(t, "itemId").filter(|id| !id.is_empty() && *id != "0")?;
+        Some((parse_attr::<u32>(t, "nodeId")?, id.to_owned()))
+    }) {
         let Some(&raw_text) = items_by_id.get(item_id.as_str()) else {
             push_unsup(
                 sink.unsupported,
@@ -301,7 +329,7 @@ pub fn import_build_code(
         let (clean_mods, anoints) =
             parse_item_mods_and_anoints(raw_text, &hdr, config.enable_bonded_mods);
         let mut gids = Vec::new();
-        push_anoints(&anoints, pack, &mut gids);
+        push_anoints(&anoints, pack, &mut gids, sink.unsupported);
         if !gids.is_empty() {
             jewel_anoints.entry(node_id).or_default().extend(gids);
         }
@@ -326,32 +354,73 @@ pub fn import_build_code(
             &mut build.packets,
         )?;
     }
-    let (decoded_item_packets, unmatched_item_lines) =
-        (sink.decoded_item_packets, sink.unmatched_item_lines);
-
-    let summary = ImportSummary {
-        level: decoded.level,
-        class_name: decoded.class_name,
-        ascendancy_name: decoded.ascendancy_name,
-        main_skill: parsed_skills.main.name,
-        passive_count: build.allocated_passives.len(),
-        equipped_bases_count: build.equipped_bases.len(),
-        decoded_item_packets,
-        unmatched_item_lines,
-    };
-    Ok(ImportedBuild { build, summary })
+    Ok(ImportedBuild {
+        summary: ImportSummary {
+            decoded_item_packets: sink.decoded_item_packets,
+            unmatched_item_lines: sink.unmatched_item_lines,
+            level: decoded.level,
+            class_name: decoded.class_name,
+            ascendancy_name: decoded.ascendancy_name,
+            main_skill: parsed_skills.main.name,
+            passive_count: build.allocated_passives.len(),
+            equipped_bases_count: build.equipped_bases.len(),
+        },
+        build,
+    })
 }
 
-fn push_anoints(anoints: &[String], pack: Option<&GamePack>, dst: &mut Vec<u32>) {
-    let Some(p) = pack else { return };
+fn find_base_rec<'a>(
+    p: &'a GamePack,
+    bn: &str,
+    is_magic: bool,
+) -> Option<&'a crate::pack::BaseItemRecord> {
+    p.base_items
+        .iter()
+        .find(|b| b.name.eq_ignore_ascii_case(bn) || b.id == bn)
+        .or_else(|| {
+            let lo = is_magic.then(|| format!(" {} ", bn.to_ascii_lowercase()))?;
+            p.base_items
+                .iter()
+                .filter(|b| {
+                    !b.name.is_empty() && lo.contains(&format!(" {} ", b.name.to_ascii_lowercase()))
+                })
+                .max_by_key(|b| b.name.len())
+        })
+}
+
+fn push_anoints(
+    anoints: &[String],
+    pack: Option<&GamePack>,
+    dst: &mut Vec<u32>,
+    unsup: &mut Vec<UnsupportedEntry>,
+) {
     for target in anoints {
+        let Some(p) = pack else {
+            push_unsup(
+                unsup,
+                format!("anoint:{target}"),
+                target,
+                0.0,
+                "missing_game_pack",
+            );
+            continue;
+        };
         if let Some(n) = p
             .passives
             .iter()
             .find(|n| (n.is_notable || n.is_keystone) && n.name.eq_ignore_ascii_case(target))
-            && !dst.contains(&n.graph_id)
         {
-            dst.push(n.graph_id);
+            if !dst.contains(&n.graph_id) {
+                dst.push(n.graph_id);
+            }
+        } else {
+            push_unsup(
+                unsup,
+                format!("anoint:{target}"),
+                target,
+                0.0,
+                "unknown_anoint_notable",
+            );
         }
     }
 }
@@ -469,11 +538,6 @@ impl ItemDecodeSink<'_> {
         if clean_mods.is_empty() {
             return Ok(());
         }
-        let gslot = |stat_id: String, value: f64| StatSlot {
-            stat_id,
-            value,
-            is_local: false,
-        };
         let item_dom = SourceDomain::Item {
             slot,
             is_local_section: false,
@@ -513,7 +577,7 @@ impl ItemDecodeSink<'_> {
                 {
                     let slots = stats
                         .iter()
-                        .map(|(s, v)| gslot(s.clone(), f64::from(*v)))
+                        .map(|(s, v)| global_slot(s.clone(), f64::from(*v)))
                         .collect();
                     self.push(
                         out_packets,
@@ -539,7 +603,7 @@ impl ItemDecodeSink<'_> {
                         &item_dom,
                         target.into(),
                         Some(t.into()),
-                        vec![gslot("all_skill_gem_level_+".into(), f64::from(n))],
+                        vec![global_slot("all_skill_gem_level_+", f64::from(n))],
                     );
                 } else {
                     rem.push(line);
@@ -553,7 +617,7 @@ impl ItemDecodeSink<'_> {
                     .flat_map(|s| s.iter())
                     .map(|(s, v)| {
                         let sc = f64::from(*v) * mult;
-                        gslot(
+                        global_slot(
                             s.clone(),
                             if sc == 0.0 {
                                 0.0
@@ -593,24 +657,17 @@ impl ItemDecodeSink<'_> {
 }
 
 fn is_redundant_local_armour_stat(stat_id: &str, hdr: &ItemHeaderInfo) -> bool {
-    let has = |ks: &[&str]| ks.iter().any(|k| stat_id.contains(k));
+    let has = |ks: &str| ks.split('|').any(|k| stat_id.contains(k));
     stat_id.starts_with("local_")
         && ((hdr.armour > 0.0
-            && has(&[
-                "physical_damage_reduction_rating",
-                "local_base_armour",
-                "armour_and_",
-                "armour_evasion_",
-            ]))
+            && has(
+                "physical_damage_reduction_rating|local_base_armour|armour_and_|armour_evasion_",
+            ))
             || (hdr.evasion > 0.0
-                && has(&[
-                    "evasion_rating",
-                    "local_base_evasion",
-                    "evasion_and_",
-                    "armour_and_evasion",
-                    "armour_evasion_",
-                ]))
-            || (hdr.es > 0.0 && has(&["local_energy_shield", "_and_energy_shield"])))
+                && has(
+                    "evasion_rating|local_base_evasion|evasion_and_|armour_and_evasion|armour_evasion_",
+                ))
+            || (hdr.es > 0.0 && has("local_energy_shield|_and_energy_shield")))
 }
 
 fn map_pob_slot(name: &str, weapon_set: &str) -> Option<SlotKind> {
@@ -654,13 +711,6 @@ fn iter_items(xml: &str) -> Result<Vec<(Option<&str>, &str)>, String> {
     Ok(out)
 }
 
-fn parse_items_by_id(xml: &str) -> Result<BTreeMap<&str, &str>, String> {
-    Ok(iter_items(xml)?
-        .into_iter()
-        .filter_map(|(id, t)| Some((id?, t)))
-        .collect())
-}
-
 type EquippedSlots = (Vec<(SlotKind, String)>, Option<(String, String)>);
 
 fn parse_equipped_slots(xml: &str, weapon_set: &str) -> EquippedSlots {
@@ -698,25 +748,11 @@ fn parse_equipped_slots(xml: &str, weapon_set: &str) -> EquippedSlots {
     (slots, rings)
 }
 
-fn parse_tree_socket_jewels(xml: &str) -> Vec<(u32, String)> {
+fn iter_spec_tags<'a>(xml: &'a str, sec: &str, open: &'a str) -> impl Iterator<Item = &'a str> {
     extract_active_spec(xml)
-        .and_then(|(_, s)| extract_tag_body(s, "Sockets"))
+        .and_then(|(_, s)| extract_tag_body(s, sec))
         .into_iter()
-        .flat_map(|b| iter_open_tags(b, "<Socket "))
-        .filter_map(|t| {
-            let id = extract_attr(t, "itemId").filter(|id| !id.is_empty() && *id != "0")?;
-            Some((parse_attr(t, "nodeId")?, id.to_owned()))
-        })
-        .collect()
-}
-
-fn parse_variant_overrides(xml: &str) -> Vec<(u32, u32)> {
-    extract_active_spec(xml)
-        .and_then(|(_, s)| extract_tag_body(s, "Overrides"))
-        .into_iter()
-        .flat_map(|b| iter_open_tags(b, "<VariantOverride "))
-        .filter_map(|t| Some((parse_attr(t, "nodeId")?, parse_attr(t, "effectId")?)))
-        .collect()
+        .flat_map(move |b| iter_open_tags(b, open))
 }
 
 fn parse_attribute_overrides(
@@ -1230,10 +1266,6 @@ fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
         .unwrap_or(1);
     let Some(skills_block) = extract_tag_body(xml, "Skills") else {
         return ParsedSkills {
-            main: ParsedGem {
-                level: 1,
-                ..Default::default()
-            },
             effective_weapon_set: raw_ws,
             ..Default::default()
         };
@@ -1301,10 +1333,7 @@ fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
             .get(main_idx - 1)
             .or_else(|| active_gems.first())
             .cloned()
-            .unwrap_or(ParsedGem {
-                level: 1,
-                ..Default::default()
-            });
+            .unwrap_or_default();
         let chosen = if indexed.sid.starts_with("Meta") {
             active_gems
                 .iter()
@@ -1335,7 +1364,7 @@ fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
         _ => raw_ws,
     };
 
-    const BUFF_PFX: &str = "base_skill_buff_|archmage_|charge_mastery_|wind_dancer_evasion_|scavenged_plating_armour_|trinity_damage_";
+    const BUFF_PFX: &str = "base_skill_buff_|base_skill_aura_buff_|archmage_|charge_mastery_|wind_dancer_evasion_|scavenged_plating_armour_|trinity_damage_";
     let is_buff_stat = |s: &str| BUFF_PFX.split('|').any(|p| s.starts_with(p));
     let (mut active_buffs, mut import_unsupported) = (Vec::new(), Vec::new());
     for (i, (en, sets, chosen, grp_supports, gems)) in skills.iter().enumerate() {
@@ -1380,9 +1409,9 @@ fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
                 continue;
             };
             let is_typed = ss.skill_types.iter().any(|t| {
-                ["Herald", "AppliesCurse", "Banner"]
-                    .iter()
-                    .any(|k| t.eq_ignore_ascii_case(k))
+                t.eq_ignore_ascii_case("Herald")
+                    || t.eq_ignore_ascii_case("AppliesCurse")
+                    || t.eq_ignore_ascii_case("Banner")
                     || (t.eq_ignore_ascii_case("Aura")
                         && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
             });
@@ -1416,10 +1445,6 @@ fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
         }
     }
     let mut res = ParsedSkills {
-        main: ParsedGem {
-            level: 1,
-            ..Default::default()
-        },
         active_buffs,
         import_unsupported,
         effective_weapon_set: eff_ws,
@@ -1472,7 +1497,7 @@ fn extract_active_spec(xml: &str) -> Option<(&str, &str)> {
     first
 }
 
-fn parse_minimal_pob_xml(xml: &str, collect_items: bool) -> Result<DecodedBuildCode, String> {
+fn parse_minimal_pob_xml(xml: &str) -> Result<DecodedBuildCode, String> {
     let build_tag = find_tag(xml, "Build").ok_or("missing <Build> element in build XML")?;
     let level = match extract_attr(build_tag, "level") {
         None => 1,
@@ -1496,14 +1521,6 @@ fn parse_minimal_pob_xml(xml: &str, collect_items: bool) -> Result<DecodedBuildC
         })
         .transpose()?
         .unwrap_or_default();
-    let raw_items = if collect_items {
-        iter_items(xml)?
-            .into_iter()
-            .map(|(_, t)| t.to_owned())
-            .collect()
-    } else {
-        Vec::new()
-    };
     Ok(DecodedBuildCode {
         level,
         class_name: extract_attr(build_tag, "className")
@@ -1513,7 +1530,7 @@ fn parse_minimal_pob_xml(xml: &str, collect_items: bool) -> Result<DecodedBuildC
             .unwrap_or("")
             .to_owned(),
         passive_nodes,
-        raw_items,
+        raw_items: Vec::new(),
     })
 }
 

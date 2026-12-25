@@ -74,20 +74,27 @@ pub(super) fn compute_ailments_dot(
         (faster(ign_ctx), faster(bld_ctx), faster(psn_ctx));
     let crit_ailment_eff = p.inc(ModKey::CritAilmentEffect, skill_ctx);
     let (ignite_terms, shock_terms) = (chance_terms(ign_ctx), chance_terms(shk_ctx));
-    let (mut bleed_base, bleed_inc, bleed_more) = chance_terms(bld_ctx);
-    bleed_base +=
-        p.base(ModKey::LocalBleedChance, bld_ctx) + p.inc(ModKey::LocalBleedChance, bld_ctx);
-    let raw_bleed = threshold_chance(0.0, None, 0.0, (bleed_base, bleed_inc, bleed_more));
+    let (bleed_base, bleed_inc, bleed_more) = chance_terms(bld_ctx);
     let raw_poison = threshold_chance(0.0, None, 0.0, chance_terms(psn_ctx));
     let flag = |f| p.flag(f, skill_ctx);
-    let (eff_bleed_chance_base, eff_poison_chance_base) = match (
+    let (bleed_to_psn, psn_to_bleed) = (
         flag(FlagId::BleedBecomesPoison),
         flag(FlagId::PoisonBecomesBleed),
-    ) {
-        (true, false) => (0.0, (raw_poison + raw_bleed).clamp(0.0, 1.0)),
-        (false, true) => ((raw_bleed + raw_poison).clamp(0.0, 1.0), 0.0),
-        _ => (raw_bleed, raw_poison),
+    );
+    let eff_bp = |local_bld: f64| {
+        let rb = threshold_chance(
+            0.0,
+            None,
+            0.0,
+            (bleed_base + local_bld, bleed_inc, bleed_more),
+        );
+        match (bleed_to_psn, psn_to_bleed) {
+            (true, false) => (0.0, (raw_poison + rb).clamp(0.0, 1.0)),
+            (false, true) => ((rb + raw_poison).clamp(0.0, 1.0), 0.0),
+            _ => (rb, raw_poison),
+        }
     };
+    let (mut eff_bleed_chance_best, mut eff_poison_chance_best) = eff_bp(0.0);
     let (lightning_can_ignite, all_damage_can_poison, poison_on_crit) = (
         flag(FlagId::LightningCanIgnite),
         flag(FlagId::AllDamageCanPoison),
@@ -131,7 +138,6 @@ pub(super) fn compute_ailments_dot(
     let (mut hit_poison_capped_best, mut hit_poison_uncapped_sum) = (0.0_f64, 0.0_f64);
     let (mut shock_effect_best, mut ignite_chance_best, mut shock_chance_best) =
         (0.0_f64, 0.0_f64, 0.0_f64);
-    let mut eff_poison_chance_best = eff_poison_chance_base;
 
     for (hi, h) in hits.hands.iter().enumerate() {
         let hand_aps = rates
@@ -171,8 +177,10 @@ pub(super) fn compute_ailments_dot(
             );
         }
 
+        let (hand_bleed_ch, hand_psn_base) = eff_bp(h.local_bleed_chance);
+        eff_bleed_chance_best = eff_bleed_chance_best.max(hand_bleed_ch);
         let bleed_hit = h.damaging_hit[DamageType::Physical.idx()];
-        if !cannot_bleed && hand_aps > 0.0 && eff_bleed_chance_base > 0.0 && bleed_hit > 0.0 {
+        if !cannot_bleed && hand_aps > 0.0 && hand_bleed_ch > 0.0 && bleed_hit > 0.0 {
             hit_bleed_best = hit_bleed_best.max(
                 bleed_hit
                     * BLEED_BASE_DPS_COEFF
@@ -182,7 +190,7 @@ pub(super) fn compute_ailments_dot(
                     * aggravate_mult
                     * phys_res_mult
                     * dt_taken_mult
-                    * eff_bleed_chance_base,
+                    * hand_bleed_ch,
             );
         }
 
@@ -192,9 +200,9 @@ pub(super) fn compute_ailments_dot(
             h.damaging_hit[DamageType::Physical.idx()] + h.damaging_hit[DamageType::Chaos.idx()]
         };
         let hand_psn_ch = if poison_on_crit && crit_on_hit > 0.0 {
-            (eff_poison_chance_base + crit_on_hit * (1.0 - eff_poison_chance_base)).clamp(0.0, 1.0)
+            (hand_psn_base + crit_on_hit * (1.0 - hand_psn_base)).clamp(0.0, 1.0)
         } else {
-            eff_poison_chance_base
+            hand_psn_base
         };
         eff_poison_chance_best = eff_poison_chance_best.max(hand_psn_ch);
 
@@ -264,7 +272,7 @@ pub(super) fn compute_ailments_dot(
         bleed_chance: if cannot_bleed {
             0.0
         } else {
-            eff_bleed_chance_base
+            eff_bleed_chance_best
         },
         poison_dps: hit_poison_capped_best + hit_poison_uncapped_sum,
         poison_chance: eff_poison_chance_best,

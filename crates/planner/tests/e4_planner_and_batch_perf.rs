@@ -60,6 +60,17 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
             )],
         ),
         support(
+            "unexecuted_ally_acc",
+            &[("allies_in_presence_accuracy_rating", 600.0)],
+        ),
+        support(
+            "unexecuted_ally_regen",
+            &[(
+                "allies_in_presence_life_regeneration_rate_per_minute",
+                600.0,
+            )],
+        ),
+        support(
             "melee_phys",
             &[("support_melee_physical_damage_+%_final", 40.0)],
         ),
@@ -76,6 +87,8 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
         vec![
             "broken_huge_more",
             "unexecuted_proj",
+            "unexecuted_ally_acc",
+            "unexecuted_ally_regen",
             "unexecuted_ign_dur",
             "unexecuted_proj_spd"
         ]

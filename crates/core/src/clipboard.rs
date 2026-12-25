@@ -281,8 +281,8 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
         return None;
     }
     let is_aux = |id: &str| {
-        ["essence_", "map_", "virtual_", "natures_sustenance_"]
-            .iter()
+        "essence_|map_|virtual_|natures_sustenance_"
+            .split('|')
             .any(|p| id.starts_with(p))
     };
     candidates

@@ -838,4 +838,70 @@ Grants +999 Imaginary Unicorn Power
         .unwrap()
         .eval(&[MetricId::MaxLife]);
     assert!(!rep_d.complete);
+
+    // Codex 373c3d0a #4: Unknown equipped base item (`Imaginary Crossbow`) and unknown `Allocates`
+    //                    fail closed (and never inherit synthetic default weapons); real MAGIC flasks resolve cleanly.
+    let xml_bad_base = r#"<PathOfBuilding2>
+      <Build level="50" className="Warrior" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Default Attack" skillId="MeleePlayer" level="1" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: NORMAL
+Imaginary Crossbow
+Implicits: 0
+        </Item>
+        <Item id="2">
+Rarity: RARE
+Test Amulet
+Amber Amulet
+Implicits: 1
+Allocates MissingNotable
+        </Item>
+        <Item id="3">
+Rarity: MAGIC
+Seething Ultimate Life Flask of the Abundant
+Implicits: 0
+        </Item>
+        <ItemSet id="1">
+          <Slot name="Weapon 1" itemId="1"/>
+          <Slot name="Amulet" itemId="2"/>
+          <Slot name="Flask 1" itemId="3"/>
+        </ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_e = import_build_code(&encode_pob_xml(xml_bad_base), Some(&pack), Some(&dec)).unwrap();
+    assert!(imp_e.build.weapons.is_empty());
+    assert!(
+        imp_e
+            .build
+            .equipped_bases
+            .iter()
+            .any(|(s, id)| *s == pobr_core::SlotKind::Flask && id.contains("Life")),
+        "MAGIC flask base must resolve cleanly: {:?}",
+        imp_e.build.equipped_bases
+    );
+    let rep_e = Session::open_with_pack(imp_e.build, pack)
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(!rep_e.complete);
+    approx(rep_e.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
+    assert!(
+        rep_e
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_base_item" && u.stat_id == "Imaginary Crossbow")
+    );
+    assert!(
+        rep_e
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_anoint_notable" && u.stat_id == "MissingNotable")
+    );
 }

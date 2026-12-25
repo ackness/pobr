@@ -286,9 +286,6 @@ fn compile_skill_levels(
     let mut sspl_map: BTreeMap<(usize, usize, u16), SsplEntry> = BTreeMap::new();
     for r in sspl_doc.rows {
         let v = r.values;
-        let (Some(stat_set), Some(level)) = (v.stat_set, v.gem_level) else {
-            continue;
-        };
         if v.float_stats.len() != v.base_resolved_values.len() {
             return Err(format!(
                 "GrantedEffectStatSetsPerLevel.json row {} has mismatched FloatStats ({}) vs BaseResolvedValues ({})",
@@ -324,6 +321,18 @@ fn compile_skill_levels(
             })?;
             level_stats.push((sid.clone(), val));
         }
+        let stat_set = v.stat_set.ok_or_else(|| {
+            format!(
+                "GrantedEffectStatSetsPerLevel.json row {} is missing StatSet",
+                r.row
+            )
+        })?;
+        let level = v.gem_level.ok_or_else(|| {
+            format!(
+                "GrantedEffectStatSetsPerLevel.json row {} is missing GemLevel",
+                r.row
+            )
+        })?;
         for ge_row in v.granted_effects {
             let prev = sspl_map.insert(
                 (stat_set, ge_row, level),

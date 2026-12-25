@@ -264,4 +264,53 @@ fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
         err5.contains("row 23") && err5.contains("777"),
         "unexpected error: {err5}"
     );
+
+    // 6. Codex 373c3d0a #8: Missing GemLevel must NOT bypass FloatStats/BaseResolvedValues check or skip silently.
+    let p6 = minimal_facts_zip(
+        &[
+            (
+                "facts/tables/GrantedEffects.json",
+                r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":0}}]}"#,
+            ),
+            (
+                "facts/tables/GrantedEffectStatSets.json",
+                r#"{"rows":[{"_row":0,"values":{"Id":"TestSet"}}]}"#,
+            ),
+            (
+                "facts/tables/GrantedEffectStatSetsPerLevel.json",
+                r#"{"rows":[{"_row":11,"values":{"StatSet":0,"FloatStats":[0,0],"BaseResolvedValues":[100]}}]}"#,
+            ),
+        ],
+        "sspl_no_lvl_bad_len",
+    );
+    let err6 = pobr_pack::compile_facts_zip(&p6, None).unwrap_err();
+    let _ = fs::remove_file(&p6);
+    assert!(
+        err6.contains("row 11") && err6.contains("mismatched"),
+        "unexpected error: {err6}"
+    );
+
+    let p7 = minimal_facts_zip(
+        &[
+            (
+                "facts/tables/GrantedEffects.json",
+                r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":0}}]}"#,
+            ),
+            (
+                "facts/tables/GrantedEffectStatSets.json",
+                r#"{"rows":[{"_row":0,"values":{"Id":"TestSet"}}]}"#,
+            ),
+            (
+                "facts/tables/GrantedEffectStatSetsPerLevel.json",
+                r#"{"rows":[{"_row":12,"values":{"StatSet":0}}]}"#,
+            ),
+        ],
+        "sspl_no_lvl",
+    );
+    let err7 = pobr_pack::compile_facts_zip(&p7, None).unwrap_err();
+    let _ = fs::remove_file(&p7);
+    assert!(
+        err7.contains("row 12") && err7.contains("missing GemLevel"),
+        "unexpected error: {err7}"
+    );
 }

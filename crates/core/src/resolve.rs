@@ -21,7 +21,7 @@ const OFF_HAND_SHIELD_STATS: [&str; 6] = [
     "off_hand_maximum_added_physical_damage_per_5_shield_armour",
 ];
 
-fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
+pub(crate) fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
     StatSlot {
         stat_id: stat_id.into(),
         value,
@@ -29,27 +29,39 @@ fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
     }
 }
 
-fn push_skill_pkt(
+fn push_pkt(
     packets: &mut Vec<SourcePacket>,
     instance_id: String,
-    effect_id: String,
-    set_id: String,
+    domain: SourceDomain,
     entity_id: String,
     slots: Vec<StatSlot>,
 ) {
-    if slots.is_empty() {
-        return;
+    if !slots.is_empty() {
+        packets.push(SourcePacket {
+            instance_id: SourceInstanceId(instance_id),
+            domain,
+            slots,
+            provenance: Provenance {
+                entity_id,
+                raw_text: None,
+                origin: StatOrigin::Authored,
+            },
+        });
     }
-    packets.push(SourcePacket {
-        instance_id: SourceInstanceId(instance_id),
-        domain: SourceDomain::Skill { effect_id, set_id },
-        slots,
-        provenance: Provenance {
-            entity_id,
-            raw_text: None,
-            origin: StatOrigin::Authored,
-        },
-    });
+}
+
+fn push_skill_pkt(
+    packets: &mut Vec<SourcePacket>,
+    instance_id: String,
+    set: &crate::pack::SkillStatSetRecord,
+    entity_id: String,
+    slots: Vec<StatSlot>,
+) {
+    let dom = SourceDomain::Skill {
+        effect_id: set.effect_id.clone(),
+        set_id: set.set_id.clone(),
+    };
+    push_pkt(packets, instance_id, dom, entity_id, slots);
 }
 
 pub(crate) fn push_unsup(
@@ -111,7 +123,8 @@ fn is_metadata_implicit(s: &str) -> bool {
         "use_scaled_contact_offset|disable_all_skill_indicators|has_modular_projectiles_enabled|",
         "base_deal_no_damage|spell_damage_modifiers_apply_to_skill_dot|skill_does_not_pathfind|",
         "summoned_monsters_are_minions|curse_apply_as_aura|inflict_decay_as_dot_child_buff|",
-        "base_skill_can_be_blocked|base_skill_can_be_avoided_by_dodge_roll"
+        "base_skill_can_be_blocked|base_skill_can_be_avoided_by_dodge_roll|",
+        "active_skill_can_generate_glory_even_if_an_instance_of_this_skill_is_active"
     );
     PFX.split('|').any(|p| s.starts_with(p)) || EXACT.split('|').any(|e| s == e)
 }
@@ -185,12 +198,7 @@ pub(crate) fn resolve_build_with_pack(
     {
         let by_id: BTreeMap<u32, &PassiveNodeRecord> =
             pack.passives.iter().map(|n| (n.graph_id, n)).collect();
-        if !build.allocated_passives.is_empty() {
-            resolve_passives(&mut out, &by_id, &mut unsupported);
-        }
-        if !build.passive_attribute_choices.is_empty() || !build.socketed_jewels.is_empty() {
-            resolve_passive_attachments(&mut out, &by_id, &mut unsupported);
-        }
+        resolve_passives(&mut out, &by_id, &mut unsupported);
     }
     if !build.equipped_bases.is_empty() {
         resolve_equipped_bases(&mut out, pack, &mut unsupported);
@@ -202,7 +210,8 @@ pub(crate) fn resolve_build_with_pack(
         out.active_skill_types = set.skill_types.clone();
         out.active_minion_skill_types = set.minion_skill_types.clone();
     }
-    if let Some((ref mid, _, sidx)) = build.active_minion
+    if out.minion.is_none()
+        && let Some((ref mid, _, sidx)) = build.active_minion
         && sidx >= 1
         && let Ok(var) = find_minion_variety(pack, mid)
         && let Some(gid) = var.granted_effects.get(usize::from(sidx) - 1)
@@ -222,8 +231,18 @@ pub(crate) fn resolve_build_with_pack(
     } else {
         0
     };
-    if out.minion.is_none() && out.active_minion.is_some() {
-        resolve_minion(&mut out, pack, skill_bonus_levels, &mut unsupported);
+    if let Some((ref mid, lv, _)) = out.active_minion {
+        if out.minion.is_some() {
+            push_unsup(
+                &mut unsupported,
+                format!("active_minion:{mid}"),
+                mid.clone(),
+                f64::from(lv),
+                "conflicting_minion_spec",
+            );
+        } else {
+            resolve_minion(&mut out, pack, skill_bonus_levels, &mut unsupported);
+        }
     }
     if let Some(enemy_level) = build.scenario.enemy_level {
         resolve_monster_level(&mut out, pack, enemy_level, &mut unsupported);
@@ -310,39 +329,31 @@ fn resolve_passives(
                 )
             })
             .collect();
-        if !slots.is_empty() {
-            out.packets.push(SourcePacket {
-                instance_id: SourceInstanceId(format!("passive:{gid}:{}", node.id)),
-                domain: SourceDomain::Passive,
-                slots,
-                provenance: Provenance::default(),
-            });
-        }
+        push_pkt(
+            &mut out.packets,
+            format!("passive:{gid}:{}", node.id),
+            SourceDomain::Passive,
+            String::new(),
+            slots,
+        );
     }
-}
 
-fn resolve_passive_attachments(
-    out: &mut BuildSpec,
-    by_id: &BTreeMap<u32, &PassiveNodeRecord>,
-    unsupported: &mut Vec<UnsupportedEntry>,
-) {
-    let allocated: BTreeSet<u32> = out.allocated_passives.iter().copied().collect();
     let mut attr_slots = Vec::new();
     for &(gid, ref choice) in &out.passive_attribute_choices {
-        if !allocated.contains(&gid) {
+        if !allocated_set.contains(&gid) {
             continue;
         }
-        let fail = |u: &mut Vec<UnsupportedEntry>, r| {
+        let mut fail = |r| {
             push_unsup(
-                u,
+                unsupported,
                 format!("attr_override:{gid}"),
                 format!("passive_attribute_override:{gid}"),
                 f64::from(gid),
                 r,
             );
         };
-        let Some(node) = by_id.get(&gid) else {
-            fail(unsupported, "unknown_passive_graph_id");
+        let Some(node) = by_graph_id.get(&gid) else {
+            fail("unknown_passive_graph_id");
             continue;
         };
         let Some(&(_, weight)) = node
@@ -350,37 +361,38 @@ fn resolve_passive_attachments(
             .iter()
             .find(|(k, _)| k == "display_passive_attribute_text")
         else {
-            fail(unsupported, "non_attribute_passive_override");
+            fail("non_attribute_passive_override");
             continue;
         };
         let stat_id = match choice.as_str() {
             "str" => "base_strength",
             "dex" => "base_dexterity",
             "int" => "base_intelligence",
-            "defences" | "damage" | "cost_efficiency" if !allocated.contains(&46454) => continue,
+            "defences" | "damage" | "cost_efficiency" if !allocated_set.contains(&46454) => {
+                continue;
+            }
             "defences" => "global_armour_evasion_energy_shield_+%",
             "damage" => "damage_+%",
             "cost_efficiency" => "base_mana_cost_efficiency_+%",
             _ => {
-                fail(unsupported, "invalid_attribute_override");
+                fail("invalid_attribute_override");
                 continue;
             }
         };
         attr_slots.push(global_slot(stat_id, 5.0 * f64::from(weight.max(1))));
     }
-    if !attr_slots.is_empty() {
-        out.packets.push(SourcePacket {
-            instance_id: SourceInstanceId("tree_attribute_overrides".into()),
-            domain: SourceDomain::Passive,
-            slots: attr_slots,
-            provenance: Provenance::default(),
-        });
-    }
+    push_pkt(
+        &mut out.packets,
+        "tree_attribute_overrides".into(),
+        SourceDomain::Passive,
+        String::new(),
+        attr_slots,
+    );
     for (gid, pkts) in out.socketed_jewels.clone() {
-        if !allocated.contains(&gid) {
+        if !allocated_set.contains(&gid) {
             continue;
         }
-        if by_id.contains_key(&gid) {
+        if by_graph_id.contains_key(&gid) {
             out.packets.extend(pkts);
         } else {
             push_unsup(
@@ -540,19 +552,16 @@ fn resolve_equipped_bases(
                     is_local: s.is_local,
                 })
                 .collect();
-            if !slots.is_empty() {
-                out.packets.push(SourcePacket {
-                    instance_id: SourceInstanceId(format!(
-                        "implicit:{idx}:{slot:?}:{base_id}:{mod_id}"
-                    )),
-                    domain: SourceDomain::Item {
-                        slot,
-                        is_local_section: false,
-                    },
-                    slots,
-                    provenance: Provenance::default(),
-                });
-            }
+            push_pkt(
+                &mut out.packets,
+                format!("implicit:{idx}:{slot:?}:{base_id}:{mod_id}"),
+                SourceDomain::Item {
+                    slot,
+                    is_local_section: false,
+                },
+                String::new(),
+                slots,
+            );
         }
     }
 }
@@ -677,9 +686,10 @@ fn resolve_skill_level(
         return 0;
     } else if target_i32 != i32::from(level) {
         let slice = pack.skill_level_slice(effect_id, eff_set_index);
-        let lo = i32::from(slice.first().map_or(level, |r| r.level));
-        let hi = i32::from(slice.last().map_or(level, |r| r.level));
-        let clamped = target_i32.clamp(lo, hi) as u16;
+        let clamped = target_i32.clamp(
+            i32::from(slice.first().map_or(level, |r| r.level)),
+            i32::from(slice.last().map_or(level, |r| r.level)),
+        ) as u16;
         let Ok(idx) = slice.binary_search_by_key(&clamped, |r| r.level) else {
             err(
                 unsupported,
@@ -870,8 +880,7 @@ fn resolve_skill_level(
         push_skill_pkt(
             &mut out.packets,
             format!("active_skill:{effect_id}:{level}"),
-            set.effect_id.clone(),
-            set.set_id.clone(),
+            set,
             effect_id.to_owned(),
             slots,
         );
@@ -945,8 +954,7 @@ fn resolve_minion(
         push_skill_pkt(
             &mut out.packets,
             format!("minion_skill:{minion_id}:{skill_idx}"),
-            set.effect_id.clone(),
-            set.set_id.clone(),
+            set,
             set.effect_id.clone(),
             slots,
         );
@@ -1064,6 +1072,16 @@ fn resolve_linked_supports(
             );
             continue;
         };
+        if !set.is_support {
+            push_unsup(
+                unsupported,
+                format!("linked_support:{idx}:{sup_id}"),
+                sup_id,
+                0.0,
+                "non_support_linked_skill",
+            );
+            continue;
+        }
         resolved_sets.push((idx, sup_id, set));
     }
 
@@ -1111,8 +1129,7 @@ fn resolve_linked_supports(
         push_skill_pkt(
             &mut out.packets,
             format!("linked_support:{idx}:{sup_id}"),
-            set.effect_id.clone(),
-            set.set_id.clone(),
+            set,
             sup_id,
             slots,
         );
@@ -1162,8 +1179,8 @@ fn resolve_active_buffs(
                 .is_some_and(|s| s.skill_types.iter().any(|x| x.eq_ignore_ascii_case(t)))
         })
     };
-    let strip_if = |cond: bool, pkts: &mut Vec<SourcePacket>, k: &str| {
-        if cond { strip_stat_sum(pkts, k) } else { 0.0 }
+    let strip_if = |c: bool, pkts: &mut Vec<SourcePacket>, k: &str| {
+        if c { strip_stat_sum(pkts, k) } else { 0.0 }
     };
     let aura_eff = strip_if(
         has_any("Aura") || has_any("Banner"),
@@ -1230,15 +1247,19 @@ fn resolve_active_buffs(
         }
         let buff_scale = if is_banner {
             let spec = [
-                ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
-                ("base_skill_buff_attack_damage_+%_final_to_apply", war_b),
-                (
-                    "base_skill_buff_additional_maximum_all_elemental_resistances_%_to_apply",
-                    dread_b,
-                ),
+                ("armour_evasion_+%_final", def_b),
+                ("attack_damage_+%_final", war_b),
+                ("additional_maximum_all_elemental_resistances_%", dread_b),
             ]
             .into_iter()
-            .find_map(|(k, v)| lv_rec.level_stats.iter().any(|(s, _)| s == k).then_some(v))
+            .find_map(|(k, v)| {
+                let full = format!("base_skill_buff_{k}_to_apply");
+                lv_rec
+                    .level_stats
+                    .iter()
+                    .any(|(s, _)| *s == full)
+                    .then_some(v)
+            })
             .unwrap_or(0.0);
             let m = (1.0 + (valour * 2.0 + aura_eff + gen_b + spec) / 100.0).max(0.0);
             max_banner_mult = Some(max_banner_mult.map_or(m, |cur| cur.max(m)));
@@ -1306,6 +1327,7 @@ fn resolve_active_buffs(
                 }
             } else if let Some(body) = sid
                 .strip_prefix("base_skill_buff_")
+                .or_else(|| sid.strip_prefix("base_skill_aura_buff_"))
                 .and_then(|s| s.strip_suffix("_to_apply"))
             {
                 const BUFF_MAP: &str = concat!(
@@ -1317,6 +1339,8 @@ fn resolve_active_buffs(
                     "attack_damage_+%_final:support_attack_damage_+%_final|",
                     "banner_attack_speed_+%:attack_speed_+%|",
                     "banner_accuracy_+%:accuracy_rating_+%|",
+                    "cooldown_recovery_speed_+%:base_cooldown_speed_+%|",
+                    "skill_speed_+%:skill_speed_+%|",
                     "total_maximum_energy_shield_+:base_maximum_energy_shield|",
                     "life_regeneration_rate_per_minute:base_life_regeneration_rate_per_minute|",
                     "additional_maximum_all_elemental_resistances_%:additional_maximum_all_elemental_resistances_%"
@@ -1350,6 +1374,28 @@ fn resolve_active_buffs(
                     *v = v.clamp(0.0, 300.0);
                 }
                 slots.push(global_slot(sid, val));
+            } else if !concat!(
+                "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
+                "skill_desired_amount_override|skill_specific_stat_description_mode|",
+                "active_skill_requires_X_glory|active_skill_generates_mp_%_glory_per_attack_hit|",
+                "glory_generated_from_unique_monsters_+%_final|",
+                "wind_dancer_maximum_number_of_stages|scavenged_plating_maximum_stacks_display"
+            )
+            .split('|')
+            .any(|k| k == sid)
+            {
+                push_unsup(unsupported, inst.clone(), sid, val, "unmodeled_buff_stat");
+            }
+        }
+        for imp in ss
+            .implicit_stats
+            .iter()
+            .filter(|i| !is_metadata_implicit(i))
+        {
+            if is_curse {
+                curse_unmodeled.push((inst.clone(), imp.clone(), 1.0));
+            } else {
+                push_unsup(unsupported, inst.clone(), imp, 1.0, "unmodeled_buff_stat");
             }
         }
         if is_curse
@@ -1361,14 +1407,7 @@ fn resolve_active_buffs(
         {
             active_curses.push((curse_res, curse_armour_red, curse_unmodeled));
         }
-        push_skill_pkt(
-            &mut out.packets,
-            inst,
-            ss.effect_id.clone(),
-            ss.set_id.clone(),
-            eff,
-            slots,
-        );
+        push_skill_pkt(&mut out.packets, inst, ss, eff, slots);
     }
 
     for (res, arm_red, unmod) in active_curses.into_iter().take(curse_limit) {
@@ -1385,12 +1424,14 @@ fn resolve_active_buffs(
     if let Some(m) = max_banner_mult
         && banner_res_all > 0.0
     {
-        push_skill_pkt(
+        push_pkt(
             &mut out.packets,
             "active_buff:banner_resist_all".into(),
-            "BannerResistAll".into(),
-            "primary".into(),
-            "BannerResistAll".into(),
+            SourceDomain::Skill {
+                effect_id: "BannerResistAll".into(),
+                set_id: "primary".into(),
+            },
+            String::new(),
             vec![global_slot(
                 "base_resist_all_elements_%",
                 (banner_res_all * m).floor(),

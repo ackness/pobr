@@ -363,7 +363,8 @@ fn codex_minion_and_pack_validation_regressions() {
     .eval(&[MetricId::MinionDps]);
     approx(r_rubble.metrics[&MetricId::MinionDps], 0.0);
 
-    // #3b ForsakenSon skill 1 (MeleeAtAnimationSpeedFire, 40% phys->fire) fails closed instead of claiming complete.
+    // #3b ForsakenSon skill 1 (MeleeAtAnimationSpeedFire, 40% phys->fire) fails closed with exact
+    //     unexecuted conversion stat AND never pollutes player DPS (Codex 373c3d0a #1).
     let r_fs1 = Session::open_with_pack(
         BuildSpec {
             skill_level: Some(("SummonSpectrePlayer".into(), 20)),
@@ -375,6 +376,102 @@ fn codex_minion_and_pack_validation_regressions() {
     .unwrap()
     .eval(&[MetricId::MinionDps]);
     assert!(!r_fs1.complete);
+    assert!(
+        r_fs1.coverage_gate.unsupported.iter().any(|u| {
+            u.stat_id == "active_skill_base_physical_damage_%_to_convert_to_fire"
+                && u.reason == "unexecuted_mod_key"
+        }),
+        "expected exact unexecuted conversion stat, got {:?}",
+        r_fs1.coverage_gate.unsupported
+    );
+
+    let r_fs1_player = Session::open_with_pack(
+        BuildSpec {
+            weapons: vec![pobr_core::WeaponSpec {
+                slot: pobr_core::SlotKind::WeaponMain,
+                base_phys_min: 1000.0,
+                base_phys_max: 1000.0,
+                base_aps: 1.0,
+                base_crit_pct: 0.0,
+                ..Default::default()
+            }],
+            active_minion: Some(("Metadata/Monsters/Act2/ForsakenSon".into(), 20, 1)),
+            scenario: ScenarioInput {
+                enemy_resists: [0.0, 75.0, 0.0, 0.0, 0.0],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        std::sync::Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps, MetricId::MinionDps]);
+    assert!(!r_fs1_player.complete);
+    approx(r_fs1_player.metrics[&MetricId::CombinedDps], 1000.0);
+    assert!(r_fs1_player.metrics[&MetricId::MinionDps] > 0.0);
+    assert!(r_fs1_player.coverage_gate.unsupported.iter().any(|u| {
+        u.stat_id == "active_skill_base_physical_damage_%_to_convert_to_fire"
+            && u.reason == "unexecuted_mod_key"
+    }));
+
+    // Codex 373c3d0a #7: Explicit `minion` + `active_minion` conflict fails closed even for bad IDs.
+    for mid in ["Missing", "", "Raised"] {
+        let r_conf = Session::open_with_pack(
+            BuildSpec {
+                minion: Some(MinionSpec {
+                    base_damage: 100.0,
+                    base_aps: 2.0,
+                    ..Default::default()
+                }),
+                active_minion: Some((mid.into(), 20, 1)),
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+        assert!(
+            !r_conf.complete,
+            "conflicting minion + active_minion `{mid}` must fail closed"
+        );
+        assert!(
+            r_conf
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "conflicting_minion_spec")
+        );
+    }
+
+    // Codex 373c3d0a #2: Unexecuted AlliesInPresence stats fail closed on minion builds.
+    for stat in [
+        "allies_in_presence_accuracy_rating",
+        "allies_in_presence_life_regeneration_rate_per_minute",
+    ] {
+        let r_ally = Session::open_with_pack(
+            BuildSpec {
+                active_minion: Some((
+                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+                        .into(),
+                    20,
+                    1,
+                )),
+                packets: vec![passive_pkt("ally_unexec", &[(stat, 600.0)])],
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+        assert!(!r_ally.complete, "{stat} must fail closed");
+        assert!(
+            r_ally
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "unexecuted_mod_key" && u.stat_id == stat)
+        );
+    }
 
     // #3c AnchoriteMother skill 4 + SupportControlledDestructionPlayer honors global_cannot_crit.
     let anchorite = |crit_avg: bool| BuildSpec {

@@ -490,7 +490,7 @@ impl ModKey {
         }
         match target {
             TargetSel::Enemy => matches!(self, Self::EnemyDamageTaken),
-            TargetSel::Minion => {
+            TargetSel::Minion | TargetSel::AlliesInPresence => {
                 matches!(
                     self,
                     Self::Damage
@@ -726,21 +726,22 @@ impl BindingRegistry {
         let mut consumed = vec![false; n];
         let (mut effects, mut gate) = (Vec::new(), CoverageGate::default());
         let id = &packet.instance_id;
+        let u = &mut gate.unsupported;
         if n == 0 {
-            gate.unsupported
-                .push(UnsupportedEntry::new(id.0.clone(), "", 0.0, "empty_packet"));
+            crate::resolve::push_unsup(u, id.0.clone(), "", 0.0, "empty_packet");
             return (effects, gate);
         }
 
         for (idx, slot) in packet.slots.iter().enumerate() {
             if !slot.value.is_finite() {
                 consumed[idx] = true;
-                gate.unsupported.push(UnsupportedEntry::new(
+                crate::resolve::push_unsup(
+                    u,
                     id.0.clone(),
                     slot.stat_id.clone(),
                     0.0,
                     "non_finite_value",
-                ));
+                );
             }
         }
 
@@ -777,12 +778,13 @@ impl BindingRegistry {
                 consumed[idx] = true;
                 emit_rule(id, ops, vec![slot.clone()], &mut effects, &mut gate);
             } else {
-                gate.unsupported.push(UnsupportedEntry::new(
+                crate::resolve::push_unsup(
+                    &mut gate.unsupported,
                     id.0.clone(),
                     slot.stat_id.clone(),
                     slot.value,
                     "unmapped_stat_id",
-                ));
+                );
             }
         }
         (effects, gate)

@@ -1694,7 +1694,7 @@ fn codex_recheck_regressions() {
             }],
             ..Default::default()
         },
-        pack,
+        Arc::clone(&pack),
     )
     .unwrap()
     .eval(&[MetricId::CombinedDps]);
@@ -1706,4 +1706,131 @@ fn codex_recheck_regressions() {
             .iter()
             .any(|u| u.reason == "empty_packet")
     );
+
+    // Codex 373c3d0a #3: TransiencePlayer Lv20 applies +17% CDR & +8% skill speed (350 -> 378 DPS, complete);
+    //                    FulminationPlayer fails closed with unmodeled_buff_stat.
+    let r_trans = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            active_buffs: vec![("TransiencePlayer".into(), 20)],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps, MetricId::CombinedAps]);
+    assert!(
+        r_trans.complete,
+        "TransiencePlayer must be complete: {:?}",
+        r_trans.coverage_gate.unsupported
+    );
+    approx(
+        r_trans.metrics[&MetricId::CombinedDps],
+        lb_plain.metrics[&MetricId::CombinedDps] * 1.08,
+    );
+
+    let r_fulm = Session::open_with_pack(
+        BuildSpec {
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            active_buffs: vec![("FulminationPlayer".into(), 20)],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(!r_fulm.complete);
+    assert!(
+        r_fulm
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unmodeled_buff_stat")
+    );
+
+    // Codex 373c3d0a #5: Non-support skill in linked_supports (`MeleeAtAnimationSpeedFire`) must fail closed
+    //                    and NEVER apply its 40% phys->fire conversion to player.
+    let r_nonsup = Session::open_with_pack(
+        BuildSpec {
+            weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
+            linked_supports: vec!["MeleeAtAnimationSpeedFire".into()],
+            scenario: ScenarioInput {
+                enemy_resists: [0.0, 75.0, 0.0, 0.0, 0.0],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        pack,
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(!r_nonsup.complete);
+    approx(r_nonsup.metrics[&MetricId::CombinedDps], 1000.0);
+    assert!(r_nonsup.coverage_gate.unsupported.iter().any(|u| u.reason
+        == "non_support_linked_skill"
+        && u.stat_id == "MeleeAtAnimationSpeedFire"));
+
+    // Codex 373c3d0a #6: Local weapon mods on missing WeaponOff fail closed and NEVER grant bleed/phys;
+    //                    dual-wielding keeps local bleed isolated to the owning weapon hand.
+    for stat in ["local_chance_to_bleed_on_hit_%", "local_physical_damage_+%"] {
+        let r_ghost = Session::open(BuildSpec {
+            weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
+            packets: vec![SourcePacket {
+                instance_id: SourceInstanceId(format!("ghost_oh:{stat}")),
+                domain: SourceDomain::Item {
+                    slot: SlotKind::WeaponOff,
+                    is_local_section: true,
+                },
+                slots: vec![StatSlot {
+                    stat_id: stat.into(),
+                    value: 25.0,
+                    is_local: true,
+                }],
+                provenance: Provenance::default(),
+            }],
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[MetricId::CombinedDps, MetricId::BleedChance]);
+        assert!(
+            !r_ghost.complete,
+            "{stat} on missing WeaponOff must fail closed"
+        );
+        approx(r_ghost.metrics[&MetricId::CombinedDps], 1000.0);
+        approx(r_ghost.metrics[&MetricId::BleedChance], 0.0);
+        assert!(
+            r_ghost
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "unexecuted_mod_key" && u.stat_id == stat)
+        );
+    }
+
+    let r_dw_bleed = Session::open(BuildSpec {
+        dual_wield_mode: pobr_core::DualWieldMode::Simultaneous,
+        weapons: vec![
+            weapon(SlotKind::WeaponMain, 1000.0, 1000.0),
+            weapon(SlotKind::WeaponOff, 100.0, 100.0),
+        ],
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("oh_bleed".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::WeaponOff,
+                is_local_section: true,
+            },
+            slots: vec![StatSlot {
+                stat_id: "local_chance_to_bleed_on_hit_%".into(),
+                value: 25.0,
+                is_local: true,
+            }],
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::BleedDps]);
+    assert!(r_dw_bleed.complete);
+    // Only off-hand (100 phys) has local 25% bleed -> 100 * 0.15 * 0.25 = 3.75 (NOT 37.5 from main hand!).
+    approx(r_dw_bleed.metrics[&MetricId::BleedDps], 3.75);
 }
