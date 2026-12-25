@@ -212,10 +212,33 @@ impl RuntimeData {
     }
 }
 
-/// Reads raw text from `"-"` (stdin), an existing file path, or inline content.
+/// Maximum size (bytes) allowed for a bare inline command-line payload argument
+/// (prevents agents from burning tokens or blowing argv limits with raw PoB codes/XML).
+pub const MAX_INLINE_ARG_BYTES: usize = 4096;
+
+/// Reads raw text from `"-"` (stdin), `"@<path>"`, an existing file path, or a
+/// bounded inline argument (`<= MAX_INLINE_ARG_BYTES`).
 pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliFailure> {
     if source == "-" {
         return Ok((read_stdin()?, None));
+    }
+    if let Some(at_path) = source.strip_prefix('@') {
+        let trimmed = at_path.trim();
+        if trimmed.is_empty() {
+            return Err(CliFailure::bad_request(
+                "missing file path after `@` (expected `@<path>`)",
+            ));
+        }
+        let path = Path::new(trimmed);
+        if path.is_dir() {
+            return Err(CliFailure::bad_request(format!(
+                "{} is a directory, expected a file",
+                path.display()
+            )));
+        }
+        let content = fs::read_to_string(path)
+            .map_err(|e| CliFailure::bad_request(format!("read {}: {e}", path.display())))?;
+        return Ok((content, Some(path.to_path_buf())));
     }
     let path = Path::new(source);
     if path.is_file() {
@@ -229,6 +252,16 @@ pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliF
             path.display()
         )));
     }
+    if source.len() > MAX_INLINE_ARG_BYTES {
+        return Err(CliFailure::input_too_large(
+            format!(
+                "inline input is {} bytes (limit: {} bytes); refusing to echo raw payload",
+                source.len(),
+                MAX_INLINE_ARG_BYTES
+            ),
+            "Save the code/XML/item text to a local file and pass `<path>` or `@<path>`, or pipe via `-` (stdin).",
+        ));
+    }
     let trimmed = source.trim();
     let looks_like_path = !trimmed.starts_with('{')
         && !trimmed.starts_with('[')
@@ -236,7 +269,8 @@ pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliF
             || trimmed.contains('\\')
             || trimmed.ends_with(".json")
             || trimmed.ends_with(".build")
-            || trimmed.ends_with(".txt"));
+            || trimmed.ends_with(".txt")
+            || trimmed.ends_with(".xml"));
     if looks_like_path {
         return Err(CliFailure::bad_request(format!(
             "file not found: {}",
@@ -246,19 +280,31 @@ pub fn read_source_input(source: &str) -> Result<(String, Option<PathBuf>), CliF
     Ok((source.to_string(), None))
 }
 
-/// Reads item/JSON text from `--inline`, a positional `<file_or_dash>`, or piped stdin.
+/// Reads item/JSON text from `--inline`, a positional `<file_or_dash>` (including `@<path>`),
+/// or piped stdin.
 pub fn read_text_or_file(
     file_or_dash: Option<&str>,
     inline_text: Option<&str>,
 ) -> Result<String, CliFailure> {
     if let Some(text) = inline_text {
+        if text.len() > MAX_INLINE_ARG_BYTES {
+            return Err(CliFailure::input_too_large(
+                format!(
+                    "`--inline` payload is {} bytes (limit: {} bytes)",
+                    text.len(),
+                    MAX_INLINE_ARG_BYTES
+                ),
+                "Pass a file path, `@<path>`, or `-` (stdin) instead of `--inline`.",
+            ));
+        }
         return Ok(text.to_string());
     }
     if let Some(src) = file_or_dash {
         if src == "-" {
             return read_stdin();
         }
-        let path = Path::new(src);
+        let effective = src.strip_prefix('@').unwrap_or(src);
+        let path = Path::new(effective);
         if path.is_file() {
             return fs::read_to_string(path)
                 .map_err(|e| CliFailure::bad_request(format!("read {}: {e}", path.display())));
@@ -278,7 +324,7 @@ pub fn read_text_or_file(
         return read_stdin();
     }
     Err(CliFailure::bad_request(
-        "missing input; pass a file path, `-` for stdin, or `--inline`",
+        "missing input; pass a file path, `@<path>`, `-` for stdin, or `--inline`",
     ))
 }
 

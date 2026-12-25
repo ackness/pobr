@@ -28,6 +28,8 @@ pub struct CliErrorJson {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 /// Structured CLI failure carrying an API-compatible code and deterministic exit code.
@@ -36,6 +38,7 @@ pub struct CliFailure {
     pub code: &'static str,
     pub message: String,
     pub slot: Option<String>,
+    pub hint: Option<String>,
     pub exit_code: u8,
 }
 
@@ -45,6 +48,61 @@ impl CliFailure {
             code: "bad_request",
             message: message.into(),
             slot: None,
+            hint: None,
+            exit_code: EXIT_BAD_REQUEST,
+        }
+    }
+
+    pub fn output_budget(message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            code: "output_budget",
+            message: message.into(),
+            slot: None,
+            hint: Some(hint.into()),
+            exit_code: EXIT_BAD_REQUEST,
+        }
+    }
+
+    pub fn input_too_large(message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            code: "input_too_large",
+            message: message.into(),
+            slot: None,
+            hint: Some(hint.into()),
+            exit_code: EXIT_BAD_REQUEST,
+        }
+    }
+
+    pub fn cookie_rejected(message: impl Into<String>) -> Self {
+        Self {
+            code: "cookie_rejected",
+            message: message.into(),
+            slot: None,
+            hint: Some(
+                "PoBR never accepts POESESSID or session cookies; use public zero-cookie queries or offline item text.".to_string(),
+            ),
+            exit_code: EXIT_BAD_REQUEST,
+        }
+    }
+
+    pub fn coverage_gate_required(message: impl Into<String>, gate_key: &str) -> Self {
+        Self {
+            code: "coverage_gate_required",
+            message: message.into(),
+            slot: None,
+            hint: Some(format!(
+                "Run `pobr audit` to inspect unmodelled/unparsed lines, confirm core mechanics with the user, then retry with `--ack-coverage {gate_key}` or `--autonomous`."
+            )),
+            exit_code: EXIT_BAD_REQUEST,
+        }
+    }
+
+    pub fn expectation_mismatch(message: impl Into<String>) -> Self {
+        Self {
+            code: "expectation_mismatch",
+            message: message.into(),
+            slot: None,
+            hint: None,
             exit_code: EXIT_BAD_REQUEST,
         }
     }
@@ -54,6 +112,7 @@ impl CliFailure {
             code: "decode_error",
             message: message.into(),
             slot: None,
+            hint: None,
             exit_code: EXIT_DECODE_ERROR,
         }
     }
@@ -63,6 +122,7 @@ impl CliFailure {
             code: "data_not_found",
             message: message.into(),
             slot: None,
+            hint: None,
             exit_code: EXIT_DATA_ERROR,
         }
     }
@@ -72,6 +132,7 @@ impl CliFailure {
             code: "not_initialized",
             message: message.into(),
             slot: None,
+            hint: None,
             exit_code: EXIT_DATA_ERROR,
         }
     }
@@ -81,6 +142,7 @@ impl CliFailure {
             code: "unknown_tree_version",
             message: message.into(),
             slot: None,
+            hint: None,
             exit_code: EXIT_DATA_ERROR,
         }
     }
@@ -90,6 +152,7 @@ impl CliFailure {
             code: "network_error",
             message: message.into(),
             slot: None,
+            hint: None,
             exit_code: EXIT_NETWORK_ERROR,
         }
     }
@@ -99,12 +162,18 @@ impl CliFailure {
             code: "internal",
             message: message.into(),
             slot: None,
+            hint: None,
             exit_code: EXIT_INTERNAL,
         }
     }
 
     pub fn with_slot(mut self, slot: impl Into<String>) -> Self {
         self.slot = Some(slot.into());
+        self
+    }
+
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 
@@ -117,6 +186,7 @@ impl CliFailure {
             code: self.code.to_string(),
             message: self.message.clone(),
             slot: self.slot.clone(),
+            hint: self.hint.clone(),
         }
     }
 
@@ -128,7 +198,14 @@ impl CliFailure {
 /// Maps an [`ApiError`] / CLI error `code` string to its deterministic exit code.
 pub fn exit_code_for_code(code: &str) -> u8 {
     match code {
-        "bad_request" | "usage" | "unknown_language" => EXIT_BAD_REQUEST,
+        "bad_request"
+        | "usage"
+        | "unknown_language"
+        | "output_budget"
+        | "input_too_large"
+        | "cookie_rejected"
+        | "coverage_gate_required"
+        | "expectation_mismatch" => EXIT_BAD_REQUEST,
         "decode_error" => EXIT_DECODE_ERROR,
         "data_not_found" | "not_initialized" | "unknown_tree_version" | "tree_version_mismatch" => {
             EXIT_DATA_ERROR
@@ -153,6 +230,7 @@ impl From<ApiError> for CliFailure {
             code: err.code,
             message: err.message,
             slot: err.slot,
+            hint: None,
             exit_code,
         }
     }
@@ -165,12 +243,14 @@ impl From<LoadError> for CliFailure {
                 code: "unknown_tree_version",
                 message: err.to_string(),
                 slot: None,
+                hint: None,
                 exit_code: EXIT_DATA_ERROR,
             },
             LoadError::TreeVersionMismatch { .. } => Self {
                 code: "tree_version_mismatch",
                 message: err.to_string(),
                 slot: None,
+                hint: None,
                 exit_code: EXIT_DATA_ERROR,
             },
             LoadError::Io { source, .. } if source.kind() == ErrorKind::NotFound => {

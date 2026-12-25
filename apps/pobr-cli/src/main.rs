@@ -10,6 +10,7 @@ use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use pobr_calc::calc::MinimalInput;
+use pobr_cli::audit_cmd::{self, AuditCmdOpts};
 use pobr_cli::build_cmd::{
     BuildExportOpts, BuildImportOpts, BuildNewOpts, BuildNotesOpts, BuildStatusOpts,
     BuildTargetSource, ExportFormat, WorkspaceOp, WorkspaceOpts,
@@ -23,25 +24,48 @@ use pobr_cli::calc_cmd::{
     CalcRunOpts, CalcSkillsOpts, CalcUsageOpts,
 };
 use pobr_cli::catalog_cmd::{self, CatalogQuery};
+use pobr_cli::checkpoint_cmd;
 use pobr_cli::config_cmd::{self, CustomModOp, CustomModOpts, PartyOp, PartyOpts};
+use pobr_cli::craft_cmd::{self, CraftInspectOpts, CraftOddsCmdOpts, CraftSweetspotCmdOpts};
 use pobr_cli::data_cmd;
 use pobr_cli::debug_cmd::wegame::{
     self, WeGameBuildListOpts, WeGameEndpoints, WeGameFetchOpts, WeGameMode, WeGameServer,
 };
+use pobr_cli::doctor_cmd;
+use pobr_cli::econ_cmd;
 use pobr_cli::error::{CliFailure, EXIT_BAD_REQUEST};
+use pobr_cli::ground_cmd::{self, GroundCmdOpts};
 use pobr_cli::item_cmd::{
     self, CraftBaseOpts, EditItemLinesOpts, FlaskOp, FlaskOpts, ItemEquipOpts, ItemFitOpts,
     ReforgeRunesOpts, UniqueDraftOpts,
 };
+use pobr_cli::live_net::LiveEndpoints;
+use pobr_cli::lookup_cmd::{
+    self, LookupMechanismOpts, LookupRankSkillsOpts, LookupSkillDetailOpts,
+};
 use pobr_cli::mod_i18n_cmd::{self, ModExplainOpts};
+use pobr_cli::ninja_cmd::{self, NinjaSearchOpts};
 use pobr_cli::optimize_cmd::{
     self, OptimizeAffixesOpts, OptimizeEquipmentOpts, OptimizeGemsOpts, OptimizeJewelPassivesOpts,
     OptimizePassivesOpts, OptimizePriorityOpts, OptimizeSupportsOpts, OptimizeVariantsOpts,
 };
-use pobr_cli::output::{OutputFormat, OutputFormatArg};
+use pobr_cli::output::{OutputFormat, OutputFormatArg, apply_output_hygiene};
+use pobr_cli::plan_cmd;
+use pobr_cli::regex_cmd::{self, RegexWaystoneOpts};
+use pobr_cli::setup_cmd::{self, SetupHost, SetupOpts};
 use pobr_cli::skill_cmd::{self, AddGroupOpts, GemAddOpts, GemEditOpts, SkillCompatibleOpts};
+use pobr_cli::solve_cmd::{
+    self, SolveFixGapsOpts, SolveInstillOpts, SolveRunesOpts, SolveSpiritOpts,
+};
 use pobr_cli::trade_cmd::{self, TradeScoreOpts, TradeUrlOpts, TradeWeightsOpts};
-use pobr_cli::tree_cmd::{self, TreeEditOpts, TreeJewelOp, TreeJewelOpts, TreePowerOpts};
+use pobr_cli::trade_live_cmd::{
+    self, TradeLiveSearchOpts, TradeLiveUpgradesOpts, TradePriceCheckOpts,
+};
+use pobr_cli::tree_cmd::{
+    self, TreeEditOpts, TreeJewelOp, TreeJewelOpts, TreePlanCmdOpts, TreePowerOpts,
+    TreePruneCmdOpts, TreeRadiusJewelsCmdOpts, TreeSteinerCmdOpts,
+};
+use pobr_cli::what_if_cmd::{self, AblateCmdOpts, AblateKindArg, ExpectDirection, WhatIfOpts};
 use pobr_cli::{CalculateBuildRequest, CalculateRequest, ParseItemRequest, skills};
 use pobr_data::monster::EnemyTier;
 use pobr_gamedata::{GameData, ResolveOptions, resolve_data_location};
@@ -99,6 +123,15 @@ struct Cli {
     /// Overrides `POBR_BUILD` and the pinned default (`pobr build use`) for this command only.
     #[arg(short = 'b', long, global = true, value_name = "TARGET")]
     build: Option<String>,
+
+    /// Case-insensitive dot-path JSON field projection (requires `--json` or `--compact`).
+    /// Always preserves top-level `coverage_gate` when present.
+    #[arg(long, global = true, value_delimiter = ',', value_name = "PATHS")]
+    fields: Vec<String>,
+
+    /// Hard byte budget for stdout; refuses oversized output with narrowing hints.
+    #[arg(long, global = true, value_name = "BYTES")]
+    max_output_bytes: Option<usize>,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -172,6 +205,14 @@ enum Command {
     Build(BuildArgs),
     /// Calculate builds, inspect stat breakdowns, attribution, line usage, and skill metrics.
     Calc(CalcArgs),
+    /// Audit build health: Pinnacle dewatering, LineUsage coverage gate, defense layers, and bottlenecks.
+    Audit(AuditArgs),
+    /// Zero-residue in-memory CoW what-if simulator (equip, borrow, tree, gem, config; `--apply` to persist).
+    WhatIf(WhatIfArgs),
+    /// Predict expected metric direction (`--expect up|down|flat`) and assert via CoW recalculation.
+    Verify(VerifyArgs),
+    /// Rank marginal contribution loss by ablating nodes, gems, items, affixes, or configs (+ `--pairs`).
+    Ablate(AblateArgs),
     /// Inspect, search, preview, edit, check connectivity, socket jewels, and rank passive nodes.
     Tree(TreeArgs),
     /// Inspect, equip, unequip, parse, classify, normalize, reforge runes, and import items.
@@ -182,16 +223,36 @@ enum Command {
     Config(ConfigArgs),
     /// Plan upgrades for supports, passives, jewels, equipment, gems, affixes, slots, and variants.
     Optimize(OptimizeArgs),
-    /// Offline trade weights, item scoring, and PoE2 trade search URL generation (zero network).
+    /// High-value offline solvers: fix-gaps, Spirit budgets, legal rune rankings, and amulet instill.
+    Solve(SolveArgs),
+    /// Offline trade weights, item scoring, URL generation, plus zero-cookie live Trade2 queries.
     Trade(TradeArgs),
+    /// Zero-cookie live PoE2 economy rates, item price lookup, and market scanning (poe2scout).
+    Econ(EconArgs),
+    /// Zero-cookie public `poe.ninja` PoE2 ladder snapshots, build search, and character lookup.
+    Ninja(NinjaArgs),
     /// Search and inspect read-only game data catalogs (CSV by default).
     Catalog(CatalogArgs),
+    /// Cross-catalog PoE2 encyclopedia: bilingual mechanism search, 1–40 skill detail, skill ranking.
+    Lookup(LookupArgs),
+    /// Verified PoE2 1.0 mechanics grounding cards with optional live engine constant `--verify`.
+    Ground(GroundArgs),
+    /// Pure-Rust PoE2 crafting inspection, conditional affix hit odds, and ilvl sweetspot sweep.
+    Craft(CraftArgs),
+    /// Compile verified <=50-char PoE2 Waystone, item, and vendor search regexes (`!` outside quotes).
+    Regex(RegexArgs),
     /// Parse or dissect individual modifier lines.
     Mod(ModArgs),
     /// Translate mod lines, parse localized lines, or look up localized game names.
     I18n(I18nArgs),
     /// Debugging workflows (e.g. `pobr debug wegame`).
     Debug(DebugArgs),
+    /// Install or refresh bundled agent skills in workspace or global host directories.
+    Setup(SetupArgs),
+    /// Check CLI binary, game data snapshot, pinned build, installed skills, and network posture.
+    Doctor(DoctorArgs),
+    /// Deterministically route a natural-language PoE2 question to ordered `pobr` commands.
+    Plan(PlanArgs),
 
     // Legacy 7 subcommands (100% backward compatible)
     /// Run a minimal calc from base stats plus mod text, printing the key fields as JSON.
@@ -274,6 +335,12 @@ enum BuildCommand {
     SetCharacter(BuildSetCharacterArgs),
     /// List, switch, copy, rename, or delete PoB2 loadouts embedded in a build.
     Loadout(BuildLoadoutArgs),
+    /// Save, list, diff, or restore named build checkpoints (stored outside `.pobr.json`).
+    Checkpoint(BuildCheckpointArgs),
+    /// Undo the last recorded build mutation (up to 30 steps).
+    Undo(BuildHistoryArgs),
+    /// Redo the most recently undone build mutation.
+    Redo(BuildHistoryArgs),
 }
 
 #[derive(Debug, Args)]
@@ -307,8 +374,14 @@ struct BuildNewArgs {
 struct BuildImportArgs {
     #[command(flatten)]
     fmt: SubFormatArgs,
-    /// Source file path, inline PoB2 share code, inline JSON, or `-` for stdin.
+    /// Source file path, PoB2 share code, public share URL (`pobb.in`/`pastebin`/`poe2db`/`wegame`), or `-`.
     source: Option<String>,
+    /// Auto-discover local desktop PoB2 `Builds/*.xml` files (offline).
+    #[arg(long)]
+    list_local: bool,
+    /// Custom directory to scan when `--list-local` is set.
+    #[arg(long, value_name = "DIR")]
+    builds_dir: Option<PathBuf>,
     /// Write resulting `.pobr.json` atomically to this path instead of printing to stdout.
     #[arg(short = 'o', long = "out", value_name = "PATH")]
     out: Option<PathBuf>,
@@ -318,6 +391,9 @@ struct BuildImportArgs {
     /// Also calculate the imported build and include DPS/Life/ES/EHP/resists & diagnostics (requires `-o/--out`).
     #[arg(long)]
     calc: bool,
+    /// Run a full single-shot intake audit (dewatering + LineUsage coverage gate + bottlenecks; requires `-o/--out`).
+    #[arg(long)]
+    intake: bool,
     /// Validate and decode without writing to disk.
     #[arg(long)]
     dry_run: bool,
@@ -823,6 +899,58 @@ enum TreeCommand {
         #[arg(long, value_delimiter = ',')]
         nodes: Option<Vec<u32>>,
         #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Rank lowest-loss refundable passive branches while guarding resist/attribute/Spirit floors.
+    Prune {
+        source: Option<String>,
+        /// Objective metric (`balanced`, `dps`, `ehp`, `life`, `spirit`).
+        #[arg(long, default_value = "balanced")]
+        metric: String,
+        /// Maximum branch cluster size in passive points (default 12).
+        #[arg(long, default_value_t = 12)]
+        max_cluster: usize,
+        /// Node IDs to protect from pruning (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        protect: Vec<u32>,
+        /// Elemental overcap margin to protect (default 0%).
+        #[arg(long, default_value_t = 0.0)]
+        overcap: f64,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Compute shortest connected Steiner-tree passive route connecting all target nodes.
+    Steiner {
+        source: Option<String>,
+        /// Target passive node IDs to connect (comma-separated).
+        #[arg(long, required = true, value_delimiter = ',')]
+        targets: Vec<u32>,
+        /// Optional starting seed node IDs (defaults to current build allocation).
+        #[arg(long, value_delimiter = ',')]
+        from: Option<Vec<u32>>,
+    },
+    /// Scan all main-tree jewel sockets by planar radius (notable density + travel ROI).
+    RadiusJewels {
+        source: Option<String>,
+        /// Jewel radius tier (`small`, `medium`, `large`, `very-large`).
+        #[arg(long, default_value = "large")]
+        radius: String,
+        /// Optional stat substring filter for notables inside radius (e.g. `life`, `crit`).
+        #[arg(long = "stat", value_name = "FILTER")]
+        stat_filter: Option<String>,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Composite passive tree plan: safe prunes + near/mid/far upgrade notables + jewel socket ROI.
+    Plan {
+        source: Option<String>,
+        /// Objective metric (`balanced`, `dps`, `ehp`, `life`, `spirit`).
+        #[arg(long, default_value = "balanced")]
+        metric: String,
+        /// Maximum point budget for upgrade routes (1..=10, default 5).
+        #[arg(long, default_value_t = 5)]
+        points: usize,
+        #[arg(long, default_value_t = 8)]
         limit: usize,
     },
 }
@@ -1647,9 +1775,12 @@ enum TradeCommand {
         /// Minimum gem quality for `--gem` (default 20).
         #[arg(long, default_value_t = 20)]
         quality: u32,
-        /// Trade site realm: `intl` (pathofexile.com) or `cn` (poe.game.qq.com).
+        /// Trade site realm: `intl` (pathofexile.com), `tw` (pathofexile.tw), or `cn` (poe.game.qq.com).
         #[arg(long, default_value = "intl", value_name = "REALM")]
         realm: String,
+        /// Listing availability status: `securable` (instant buyout, default), `online`, or `any`.
+        #[arg(long, value_name = "STATUS")]
+        status: Option<String>,
         /// League name override (defaults to active league for `--realm`).
         #[arg(long, value_name = "LEAGUE")]
         league: Option<String>,
@@ -1682,6 +1813,148 @@ enum TradeCommand {
         objective: Option<String>,
         #[command(flatten)]
         overrides: CalcOverrideArgs,
+    },
+    /// Live (zero-cookie): run a PoE2 Trade2 search JSON (`securable` instant buyout by default).
+    LiveSearch {
+        /// Trade2 query JSON file path or `-` for stdin.
+        query_file_or_dash: String,
+        #[arg(long, default_value = "Standard")]
+        league: String,
+        #[arg(long, default_value = "securable")]
+        status: String,
+        /// Max listings to fetch (1..=10).
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+        #[arg(long)]
+        no_cache: bool,
+    },
+    /// Live (zero-cookie): search `securable` listings for a slot and rank them inside PoBR's Rust engine.
+    LiveUpgrades {
+        source: Option<String>,
+        /// Target equipment slot (e.g. `ring1`, `weapon1`, `boots`, `bodyarmour`).
+        #[arg(long, value_name = "SLOT")]
+        slot: String,
+        #[arg(long, default_value = "Standard")]
+        league: String,
+        #[arg(long, default_value = "securable")]
+        status: String,
+        #[arg(long)]
+        max_price: Option<f64>,
+        #[arg(long, default_value = "exalted")]
+        currency: String,
+        #[arg(long, value_name = "OBJ")]
+        objective: Option<String>,
+        /// Max listings to fetch and evaluate in-engine (1..=10).
+        #[arg(long, default_value_t = 5)]
+        top: usize,
+        #[arg(long)]
+        no_cache: bool,
+        #[command(flatten)]
+        overrides: CalcOverrideArgs,
+    },
+    /// Live (zero-cookie): price-check a pasted item against comparable `securable` Trade2 listings.
+    PriceCheck {
+        file_or_dash: Option<String>,
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+        #[arg(long, default_value = "Standard")]
+        league: String,
+        #[arg(long, default_value = "securable")]
+        status: String,
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+        #[arg(long)]
+        no_cache: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+struct EconArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: EconCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum EconCommand {
+    /// Live (zero-cookie): fetch PoE2 currency exchange rates normalized to Exalted Orb.
+    Rates {
+        #[arg(long, default_value = "Standard")]
+        league: String,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        #[arg(long)]
+        no_cache: bool,
+    },
+    /// Live (zero-cookie): look up market price of a currency, rune, soul core, or unique.
+    Price {
+        query: String,
+        #[arg(long, default_value = "Standard")]
+        league: String,
+        /// Market category (`all`, `currency`, `rune`, `soulcore`, `unique`).
+        #[arg(long, default_value = "all")]
+        category: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        no_cache: bool,
+    },
+    /// Live (zero-cookie): scan items within an Exalted Orb price band.
+    Scan {
+        #[arg(long, default_value = "Standard")]
+        league: String,
+        #[arg(long, default_value = "currency")]
+        category: String,
+        #[arg(long)]
+        min_ex: Option<f64>,
+        #[arg(long)]
+        max_ex: Option<f64>,
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        #[arg(long)]
+        no_cache: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+struct NinjaArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: NinjaCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum NinjaCommand {
+    /// Live (zero-cookie): list active `poe.ninja` PoE2 ladder build snapshots.
+    Snapshots {
+        #[arg(long)]
+        no_cache: bool,
+    },
+    /// Live (zero-cookie): search public `poe.ninja` PoE2 ladder builds by class/skill/item.
+    Search {
+        #[arg(long, default_value = "Standard")]
+        league: String,
+        #[arg(long = "class")]
+        class_filter: Option<String>,
+        #[arg(long = "skill")]
+        skill_filter: Option<String>,
+        #[arg(long = "item")]
+        item_filter: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        no_cache: bool,
+    },
+    /// Live (zero-cookie): fetch one public `poe.ninja` PoE2 character summary.
+    Character {
+        account: String,
+        character: String,
+        #[arg(long, default_value = "Standard")]
+        league: String,
+        #[arg(long)]
+        no_cache: bool,
     },
 }
 
@@ -2029,23 +2302,552 @@ struct TextSourceArgs {
     file: Option<String>,
 }
 
+#[derive(Debug, Args)]
+struct BuildCheckpointArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: BuildCheckpointCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum BuildCheckpointCommand {
+    /// Save a named checkpoint snapshot with current stat summary.
+    Save {
+        name: String,
+        #[arg(long)]
+        note: Option<String>,
+        build: Option<String>,
+    },
+    /// List saved checkpoints for the active build.
+    List { build: Option<String> },
+    /// Diff two checkpoints (or a checkpoint against current build).
+    Diff {
+        name_a: String,
+        name_b: Option<String>,
+        #[arg(long = "target")]
+        target_build: Option<String>,
+    },
+    /// Restore a saved checkpoint (auto-saves `pre_restore` and records undo history).
+    Restore { name: String, build: Option<String> },
+}
+
+#[derive(Debug, Args)]
+struct BuildHistoryArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    build: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct WhatIfMutationArgs {
+    /// Optional build target override.
+    build: Option<String>,
+    /// Equip an item in memory (`SLOT=FILE_OR_INLINE`). Repeatable.
+    #[arg(long = "equip", value_name = "SLOT=SOURCE")]
+    equip: Vec<String>,
+    /// Unequip a slot in memory. Repeatable.
+    #[arg(long = "unequip", value_name = "SLOT")]
+    unequip: Vec<String>,
+    /// Reference build to borrow gear from (paired with `--borrow-slot`).
+    #[arg(long, value_name = "BUILD")]
+    borrow_from: Option<String>,
+    /// Borrow slot(s) from `--borrow-from` (2+ slots also emit per-piece attribution). Repeatable.
+    #[arg(long = "borrow-slot", value_name = "SLOT")]
+    borrow_slots: Vec<String>,
+    /// Allocate passive node ID(s) in memory. Repeatable.
+    #[arg(long = "alloc-node", value_name = "NODE_ID")]
+    alloc_nodes: Vec<u32>,
+    /// Deallocate passive node ID(s) in memory. Repeatable.
+    #[arg(long = "dealloc-node", value_name = "NODE_ID")]
+    dealloc_nodes: Vec<u32>,
+    /// Override character level (1..=100).
+    #[arg(long)]
+    level: Option<u32>,
+    /// Switch active weapon set (`1`, `2`, or `3`).
+    #[arg(long)]
+    weapon_set: Option<u8>,
+    /// Edit gem level (`GROUP:IDX=LEVEL`). Repeatable.
+    #[arg(long = "gem-level", value_name = "G:I=LVL")]
+    gem_levels: Vec<String>,
+    /// Edit gem quality (`GROUP:IDX=QUALITY`). Repeatable.
+    #[arg(long = "gem-quality", value_name = "G:I=QUAL")]
+    gem_qualities: Vec<String>,
+    /// Enable/disable a gem (`GROUP:IDX=true|false`). Repeatable.
+    #[arg(long = "gem-toggle", value_name = "G:I=BOOL")]
+    gem_toggles: Vec<String>,
+    /// Set a combat config input (`KEY=VALUE`). Repeatable.
+    #[arg(long = "set-config", value_name = "KEY=VALUE")]
+    set_configs: Vec<String>,
+    /// Add a hypothetical custom modifier line (marked `hypothetical: true`). Repeatable.
+    #[arg(long = "custom-mod", value_name = "LINE")]
+    custom_mods: Vec<String>,
+    #[command(flatten)]
+    overrides: CalcOverrideArgs,
+}
+
+#[derive(Debug, Args)]
+struct WhatIfArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(flatten)]
+    mutation: WhatIfMutationArgs,
+    /// Persist trial changes atomically to `.pobr.json` (records undo snapshot).
+    #[arg(long)]
+    apply: bool,
+    /// Optional output path when `--apply` is used.
+    #[arg(short = 'o', long = "out", value_name = "PATH")]
+    out: Option<PathBuf>,
+    /// Acknowledge coverage gate key when committing with `--apply`.
+    #[arg(long, value_name = "GATE_KEY")]
+    ack_coverage: Option<String>,
+    /// Explicitly bypass coverage gate when committing with `--apply`.
+    #[arg(long)]
+    autonomous: bool,
+}
+
+#[derive(Debug, Args)]
+struct VerifyArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(flatten)]
+    mutation: WhatIfMutationArgs,
+    /// Expected direction of metric movement (`up`, `down`, or `flat`).
+    #[arg(long, value_enum)]
+    expect: ExpectDirection,
+    /// Target metric (`dps`, `ehp`, `life`, `es`, or canonical display stat ID).
+    #[arg(long, default_value = "dps")]
+    metric: String,
+    /// Percentage tolerance for `flat` (default `0.05`%).
+    #[arg(long, default_value_t = 0.05)]
+    tolerance: f64,
+    /// Exit with code 2 (`expectation_mismatch`) if expectation is not met.
+    #[arg(long)]
+    fail_on_mismatch: bool,
+}
+
+#[derive(Debug, Args)]
+struct AblateArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    /// Optional build target override.
+    build: Option<String>,
+    /// Component class to ablate (`all`, `node`, `gem`, `item`, `affix`, `config`).
+    #[arg(long, value_enum, default_value_t = AblateKindArg::All)]
+    kind: AblateKindArg,
+    /// Target metric (`dps`, `ehp`, `life`, `es`, or canonical display stat ID).
+    #[arg(long, default_value = "dps")]
+    metric: String,
+    /// Optional equipment slot filter when `--kind affix`.
+    #[arg(long = "slot", value_name = "SLOT")]
+    equip_slot: Option<String>,
+    /// Maximum ranked rows (default 15; `0` = all).
+    #[arg(long, default_value_t = 15)]
+    top: usize,
+    /// Pairwise synergy pool size (e.g. `4` evaluates top-4 choose 2 = 6 pairs).
+    #[arg(long, default_value_t = 0)]
+    pairs: usize,
+    /// Max single-candidate evaluations (default 60; `0` = unlimited).
+    #[arg(long, default_value_t = 60)]
+    max_singles: usize,
+    #[command(flatten)]
+    overrides: CalcOverrideArgs,
+}
+
+#[derive(Debug, Args)]
+struct AuditArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    /// Optional build target override (`.pobr.json`, share code, or `-`).
+    build: Option<String>,
+    /// Required elemental resistance overcap above cap (default 15%; PoE2 Exposure is -30%).
+    #[arg(long, default_value_t = 15.0)]
+    overcap: f64,
+    /// Minimum target Chaos resistance when not Chaos-immune (default 0%; HC defaults to 60%).
+    #[arg(long, default_value_t = 0.0)]
+    chaos_floor: f64,
+    /// Enable Hardcore / Pinnacle one-shot Max Hit and ES-bypass audit checks.
+    #[arg(long)]
+    hc: bool,
+    /// Include all unmodelled/unparsed lines in `coverage_gate.core_suspects` without truncation.
+    #[arg(long)]
+    all_unmodelled: bool,
+    #[command(flatten)]
+    overrides: CalcOverrideArgs,
+}
+
+#[derive(Debug, Args)]
+struct SetupArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    /// Target workspace root directory (defaults to current working directory).
+    #[arg(long, value_name = "DIR")]
+    workspace: Option<PathBuf>,
+    /// Install into global user home skill directories (`~/.agents`, `~/.claude`, `~/.cursor`, `~/.dsh`, ...).
+    #[arg(long)]
+    global: bool,
+    /// Install into both workspace and global skill directories.
+    #[arg(long)]
+    all: bool,
+    /// Refresh only already-installed global skill directories without creating new ones.
+    #[arg(long)]
+    refresh_existing: bool,
+    /// Target agent host(s) (`all`, `agents`, `claude`, `codex`, `cursor`, `antigravity`, `opencode`, `dsh`).
+    #[arg(long = "client", value_enum, value_delimiter = ',')]
+    clients: Vec<SetupHost>,
+    /// Preview planned installs/updates/backups without writing files.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+struct DoctorArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+}
+
+#[derive(Debug, Args)]
+struct SolveArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: SolveCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum SolveCommand {
+    /// Zero-buy solver for elemental overcap (never equalizing), chaos floor, and attribute deficits.
+    FixGaps {
+        /// Optional build target override.
+        source: Option<String>,
+        /// Required elemental resistance overcap above cap (default 15%).
+        #[arg(long, default_value_t = 15.0)]
+        overcap: f64,
+        /// Target Chaos resistance floor when not Chaos-immune (default 0%).
+        #[arg(long, default_value_t = 0.0)]
+        chaos_floor: f64,
+        /// Maximum passive points allowed in stage 3 (default 3).
+        #[arg(long, default_value_t = 3)]
+        max_points: usize,
+        /// Persist resolved edits to the `.pobr.json` file (creates undo snapshot; checks coverage gate).
+        #[arg(long)]
+        apply: bool,
+        /// Acknowledge unmodelled-mod coverage gate when persisting with `--apply`.
+        #[arg(long, value_name = "GATE_KEY")]
+        ack_coverage_gate: Option<String>,
+        #[arg(short = 'o', long = "out", value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Audit Spirit budget across weapon sets and rank valid persistent Spirit gem combinations.
+    Spirit {
+        /// Optional build target override.
+        source: Option<String>,
+        /// Evaluate under weapon set 1, 2, or 3.
+        #[arg(long)]
+        weapon_set: Option<u8>,
+        /// Hypothetical extra Spirit to model (e.g. `+30` from a planned amulet/chest).
+        #[arg(long, default_value_t = 0.0)]
+        extra_spirit: f64,
+        /// Ranking objective (`balanced`, `dps`, `ehp`, `life`, `spirit`).
+        #[arg(long, default_value = "balanced")]
+        objective: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Rank legal runes, soul cores, and idols for a slot (enforces limit=1, socket_bound, and Shaman Bonded).
+    Runes {
+        /// Optional build target override.
+        source: Option<String>,
+        /// Equipment slot name (e.g. `"Weapon 1"`, `"Body Armour"`, `"Boots"`).
+        #[arg(long, value_name = "SLOT")]
+        slot: String,
+        /// Ranking objective (`balanced`, `dps`, `ehp`, `life`, `spirit`).
+        #[arg(long, default_value = "balanced")]
+        objective: String,
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+    },
+    /// Rank unallocated main-tree Notables for amulet Instill (`Allocates <Notable>`) via real-engine calc.
+    Instill {
+        /// Optional build target override.
+        source: Option<String>,
+        /// Ranking objective (`balanced`, `dps`, `ehp`, `life`, `spirit`).
+        #[arg(long, default_value = "balanced")]
+        objective: String,
+        /// Maximum candidate notables evaluated in engine (`0` = all unallocated notables).
+        #[arg(long, default_value_t = 90)]
+        pool: usize,
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+    },
+}
+
+#[derive(Debug, Args)]
+struct LookupArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: LookupCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum LookupCommand {
+    /// Cross-catalog EN/ZH mechanism search across passives, uniques, skills, affixes, runes, catalysts.
+    Mechanism {
+        /// Search term (English or Chinese, e.g. `spirit`, `精魂`, `deflect`, `bleed`).
+        query: String,
+        /// Domain filter (`all`, `passives`, `uniques`, `skills`, `affixes`, `runes`, `catalysts`).
+        #[arg(long, default_value = "all")]
+        scope: String,
+        /// Max results returned (default 25; `0` = unlimited).
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+    },
+    /// Official 1–40 skill progression table + forward/reverse support compatibility.
+    SkillDetail {
+        /// Gem name or granted-effect ID (e.g. `"Ice Shot"`, `FireballPlayer`, `SupportBrutality`).
+        gem: String,
+        /// Explicit comma-separated gem levels (e.g. `1,10,20,30,40`).
+        #[arg(long, value_delimiter = ',')]
+        levels: Option<Vec<u32>>,
+        /// Emit every available level row (1..=40).
+        #[arg(long)]
+        all_levels: bool,
+        /// Include compatible support gems (for active skills) or compatible active skills (for supports).
+        #[arg(long)]
+        supported_by: bool,
+    },
+    /// Rank official active skills at level N by multiplier, crit, cost, speed, or Spirit reservation.
+    RankSkills {
+        /// Gem level to evaluate (1..=40, default 20).
+        #[arg(long, default_value_t = 20)]
+        level: u32,
+        /// Sort key (`multiplier`, `crit`, `cost`, `speed`, `spirit`).
+        #[arg(long, default_value = "multiplier")]
+        sort: String,
+        /// Optional skill type filter (e.g. `Attack`, `Spell`, `Projectile`, `Melee`, `Fire`).
+        #[arg(long)]
+        tag: Option<String>,
+        /// Max rows (default 25).
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+    },
+}
+
+#[derive(Debug, Args)]
+struct GroundArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    /// Repeatable query terms (1..10 terms, English or Chinese, e.g. `-q armour -q 暴击`).
+    #[arg(short = 'q', long = "query", value_name = "TERM")]
+    queries: Vec<String>,
+    /// Optional category filter (`damage`, `defense`, `skills`, `items`, `crafting`, `tree`, `utility`, `custom`).
+    #[arg(long)]
+    category: Option<String>,
+    /// Probe live `BuildData.runtime_constants` to verify numeric facts against the loaded snapshot.
+    #[arg(long)]
+    verify: bool,
+    /// Exit with code 2 if any `--verify` probe drifts from loaded game constants.
+    #[arg(long)]
+    strict: bool,
+    /// Optional user markdown rules file (defaults to `~/.config/pobr/poe2-logic.md` if present).
+    #[arg(long, value_name = "PATH")]
+    logic: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct CraftArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: CraftCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum CraftCommand {
+    /// Inspect an item's rarity, ilvl, quality, open prefixes/suffixes, and blocked affix families.
+    Inspect {
+        /// Item file path or `-` for stdin.
+        file_or_dash: Option<String>,
+        /// Raw inline item text (<=4 KB).
+        #[arg(long, value_name = "RAW")]
+        inline: Option<String>,
+    },
+    /// Compute exact conditional affix hit probability and expected tries from official mod weights.
+    Odds {
+        /// Base item name (e.g. `"Expert Dualstring Bow"`, `"Amber Amulet"`).
+        #[arg(long)]
+        base: Option<String>,
+        /// Existing item file or `-` (inherits base/ilvl and blocks existing affix families).
+        #[arg(long = "item", value_name = "FILE_OR_DASH")]
+        item: Option<String>,
+        /// Item level (default 82, or read from `--item` when omitted).
+        #[arg(long, default_value_t = 82)]
+        ilvl: u32,
+        /// Target affix line/group substring to hit (e.g. `"Physical Damage"`, `"Movement Speed"`).
+        #[arg(long)]
+        want: String,
+        /// Exclude affix family/substring from the pool (repeatable).
+        #[arg(long = "exclude")]
+        exclude: Vec<String>,
+        /// Slot side filter (`any`, `prefix`, `suffix`).
+        #[arg(long, default_value = "any")]
+        kind: String,
+        /// Tiered PoE2 currency lever (`normal`, `greater`, `perfect`).
+        #[arg(long, default_value = "normal")]
+        lever: String,
+        /// Override minimum mod-level floor explicitly.
+        #[arg(long)]
+        min_mod_level: Option<u32>,
+        /// Minimum mod level required on the target `--want` tier (e.g. `75` for T1 only).
+        #[arg(long, default_value_t = 0)]
+        min_want_level: u32,
+        /// Include desecrated modifiers in pool weights.
+        #[arg(long)]
+        include_desecrated: bool,
+    },
+    /// Sweep ilvl range to find peak hit probability before higher-ilvl dilution.
+    Sweetspot {
+        /// Base item name.
+        #[arg(long)]
+        base: String,
+        /// Target affix line/group substring to hit.
+        #[arg(long)]
+        want: String,
+        /// Exclude affix family/substring from pool (repeatable).
+        #[arg(long = "exclude")]
+        exclude: Vec<String>,
+        /// Slot side filter (`any`, `prefix`, `suffix`).
+        #[arg(long, default_value = "any")]
+        kind: String,
+        /// Tiered PoE2 currency lever (`normal`, `greater`, `perfect`).
+        #[arg(long, default_value = "normal")]
+        lever: String,
+        /// Override minimum mod-level floor explicitly.
+        #[arg(long)]
+        min_mod_level: Option<u32>,
+        /// Minimum mod level required on target `--want` tier.
+        #[arg(long, default_value_t = 0)]
+        min_want_level: u32,
+        #[arg(long, default_value_t = 1)]
+        min_ilvl: u32,
+        #[arg(long, default_value_t = 84)]
+        max_ilvl: u32,
+        #[arg(long)]
+        include_desecrated: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+struct RegexArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    #[command(subcommand)]
+    command: RegexCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum RegexCommand {
+    /// Compile a verified <=50-char PoE2 Waystone filter (`!` outside quotes; optional `--from-build`).
+    Waystone {
+        /// Hazard ID or substring to avoid (repeatable, e.g. `--avoid ele_pen --avoid minus_max_res`).
+        #[arg(long = "avoid", value_delimiter = ',')]
+        avoid: Vec<String>,
+        /// Positive mod term to require (repeatable).
+        #[arg(long = "want", value_delimiter = ',')]
+        want: Vec<String>,
+        /// Auto-select hazards from the pinned or specified build's defense audit.
+        #[arg(long)]
+        from_build: bool,
+        /// Optional build source when `--from-build` is set.
+        source: Option<String>,
+        /// Max characters per regex pass (PoE2 in-game limit is 50).
+        #[arg(long, default_value_t = 50)]
+        max_chars: usize,
+        /// List all built-in Waystone hazard IDs and tokens.
+        #[arg(long)]
+        list_hazards: bool,
+    },
+    /// Compile a PoE2 stash/item search regex (`"include"` + `!"exclude"`).
+    Item {
+        #[arg(long = "include", value_delimiter = ',')]
+        include: Vec<String>,
+        #[arg(long = "exclude", value_delimiter = ',')]
+        exclude: Vec<String>,
+        #[arg(long, default_value_t = 50)]
+        max_chars: usize,
+    },
+    /// Compile a PoE2 vendor shopping regex (`"include"` + `!"exclude"`).
+    Vendor {
+        #[arg(long = "include", value_delimiter = ',')]
+        include: Vec<String>,
+        #[arg(long = "exclude", value_delimiter = ',')]
+        exclude: Vec<String>,
+        #[arg(long, default_value_t = 50)]
+        max_chars: usize,
+    },
+}
+
+#[derive(Debug, Args)]
+struct PlanArgs {
+    #[command(flatten)]
+    fmt: SubFormatArgs,
+    /// Natural-language English or Chinese PoE2 question to route into `pobr` commands.
+    #[arg(required = true, num_args = 1..)]
+    question: Vec<String>,
+}
+
 fn is_structured_subcommand(name: &str) -> bool {
     matches!(
         name,
         "data"
             | "build"
             | "calc"
+            | "audit"
+            | "what-if"
+            | "verify"
+            | "ablate"
             | "tree"
+            | "solve"
             | "item"
             | "skill"
             | "config"
             | "optimize"
             | "trade"
+            | "econ"
+            | "ninja"
             | "catalog"
+            | "lookup"
+            | "ground"
+            | "craft"
+            | "regex"
             | "mod"
             | "i18n"
             | "debug"
+            | "setup"
+            | "doctor"
+            | "plan"
     )
+}
+
+fn check_forbidden_cookie_args() -> Result<(), CliFailure> {
+    const FORBIDDEN: &[&str] = &[
+        "--cookie",
+        "--poesessid",
+        "--cn-poesessid",
+        "--session-cookie",
+    ];
+    for raw in std::env::args().skip(1) {
+        let flag = raw.split('=').next().unwrap_or(&raw).to_ascii_lowercase();
+        if FORBIDDEN.contains(&flag.as_str()) {
+            return Err(CliFailure::cookie_rejected(format!(
+                "refusing forbidden credential flag `{flag}`"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn raw_args_want_json_error() -> bool {
@@ -2069,7 +2871,14 @@ fn raw_args_want_json_error() -> bool {
         }
         if matches!(
             arg.as_str(),
-            "--data-dir" | "--data-pack" | "--lang" | "--format" | "-b" | "--build"
+            "--data-dir"
+                | "--data-pack"
+                | "--lang"
+                | "--format"
+                | "-b"
+                | "--build"
+                | "--fields"
+                | "--max-output-bytes"
         ) {
             skip_next = true;
             continue;
@@ -2083,6 +2892,11 @@ fn raw_args_want_json_error() -> bool {
 }
 
 fn main() -> ExitCode {
+    if let Err(failure) = check_forbidden_cookie_args() {
+        eprintln!("{}", failure.to_json_string());
+        return failure.exit_code();
+    }
+
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(err) => {
@@ -2140,6 +2954,9 @@ fn main() -> ExitCode {
         || matches!(cli.format, Some(OutputFormatArg::Json));
 
     let is_tty = std::io::stdout().is_terminal();
+    let fields = cli.fields;
+    let max_output_bytes = cli.max_output_bytes;
+    let pretty_json = is_tty && !cli.compact;
     match run(
         command,
         GlobalOpts {
@@ -2157,7 +2974,9 @@ fn main() -> ExitCode {
             build: cli.build,
             is_tty,
         },
-    ) {
+    )
+    .and_then(|out| apply_output_hygiene(out, &fields, max_output_bytes, pretty_json))
+    {
         Ok(output) => {
             print_output(&output);
             ExitCode::SUCCESS
@@ -2352,12 +3171,18 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
             }
             BuildCommand::Import(a) => {
                 let fmt = globals.output_format(a.fmt.format, a.fmt.plain_text);
+                if a.list_local {
+                    return pobr_cli::build_cmd::build_import_list_local(
+                        a.builds_dir.as_deref(),
+                        fmt,
+                    );
+                }
                 let source = match a.source.or_else(|| globals.build.clone()) {
                     Some(src) => src,
                     None if !std::io::stdin().is_terminal() => "-".to_string(),
                     None => {
                         return Err(CliFailure::bad_request(
-                            "missing build source; pass a file path, share code, or `-` for stdin",
+                            "missing build source; pass a file path, share code, public share URL, or `-` for stdin",
                         ));
                     }
                 };
@@ -2367,6 +3192,8 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                         out: a.out,
                         pin: a.use_pinned,
                         calc: a.calc,
+                        intake: a.intake,
+                        offline: globals.offline,
                         dry_run: a.dry_run,
                         resolve_opts: globals.resolve,
                         lang: globals.lang,
@@ -2546,6 +3373,55 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                     fmt,
                     globals.is_tty,
                 )
+            }
+            BuildCommand::Checkpoint(c) => {
+                let fmt = globals.output_format(c.fmt.format, c.fmt.plain_text);
+                match c.command {
+                    BuildCheckpointCommand::Save { name, note, build } => {
+                        let target = globals.resolve_build_target(build)?;
+                        checkpoint_cmd::checkpoint_save(
+                            &target,
+                            &name,
+                            note,
+                            &globals.resolve,
+                            globals.lang.as_deref(),
+                            fmt,
+                        )
+                    }
+                    BuildCheckpointCommand::List { build } => {
+                        let target = globals.resolve_build_target(build)?;
+                        checkpoint_cmd::checkpoint_list(&target, fmt)
+                    }
+                    BuildCheckpointCommand::Diff {
+                        name_a,
+                        name_b,
+                        target_build,
+                    } => {
+                        let target = globals.resolve_build_target(target_build)?;
+                        checkpoint_cmd::checkpoint_diff(
+                            &target,
+                            &name_a,
+                            name_b.as_deref(),
+                            &globals.resolve,
+                            globals.lang.as_deref(),
+                            fmt,
+                        )
+                    }
+                    BuildCheckpointCommand::Restore { name, build } => {
+                        let target = globals.resolve_build_target(build)?;
+                        checkpoint_cmd::checkpoint_restore(&target, &name, fmt)
+                    }
+                }
+            }
+            BuildCommand::Undo(h) => {
+                let fmt = globals.output_format(h.fmt.format, h.fmt.plain_text);
+                let target = globals.resolve_build_target(h.build)?;
+                checkpoint_cmd::run_undo(&target, fmt)
+            }
+            BuildCommand::Redo(h) => {
+                let fmt = globals.output_format(h.fmt.format, h.fmt.plain_text);
+                let target = globals.resolve_build_target(h.build)?;
+                checkpoint_cmd::run_redo(&target, fmt)
             }
             BuildCommand::Workspace(w) => {
                 let fmt = globals.output_format(w.fmt.format, w.fmt.plain_text);
@@ -2994,6 +3870,179 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                             max_depth: depth,
                             nodes,
                             limit,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                TreeCommand::Prune {
+                    source,
+                    metric,
+                    max_cluster,
+                    protect,
+                    overcap,
+                    limit,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    tree_cmd::tree_prune_cmd(
+                        &TreePruneCmdOpts {
+                            build_source,
+                            metric,
+                            max_cluster,
+                            protect,
+                            overcap,
+                            limit,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                TreeCommand::Steiner {
+                    source,
+                    targets,
+                    from,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    tree_cmd::tree_steiner_cmd(
+                        &TreeSteinerCmdOpts {
+                            build_source,
+                            targets,
+                            from,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                TreeCommand::RadiusJewels {
+                    source,
+                    radius,
+                    stat_filter,
+                    limit,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    tree_cmd::tree_radius_jewels_cmd(
+                        &TreeRadiusJewelsCmdOpts {
+                            build_source,
+                            radius,
+                            stat_filter,
+                            limit,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                TreeCommand::Plan {
+                    source,
+                    metric,
+                    points,
+                    limit,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    tree_cmd::tree_plan_cmd(
+                        &TreePlanCmdOpts {
+                            build_source,
+                            metric,
+                            points,
+                            limit,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr solve`
+        // -------------------------------------------------------------------
+        Command::Solve(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                SolveCommand::FixGaps {
+                    source,
+                    overcap,
+                    chaos_floor,
+                    max_points,
+                    apply,
+                    ack_coverage_gate,
+                    out,
+                    dry_run,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    solve_cmd::run_fix_gaps(
+                        &SolveFixGapsOpts {
+                            build_source,
+                            overcap,
+                            chaos_floor,
+                            max_points,
+                            apply,
+                            ack_coverage_gate,
+                            out,
+                            dry_run,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                        globals.is_tty,
+                    )
+                }
+                SolveCommand::Spirit {
+                    source,
+                    weapon_set,
+                    extra_spirit,
+                    objective,
+                    limit,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    solve_cmd::run_spirit(
+                        &SolveSpiritOpts {
+                            build_source,
+                            weapon_set,
+                            extra_spirit,
+                            objective,
+                            limit,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                SolveCommand::Runes {
+                    source,
+                    slot,
+                    objective,
+                    limit,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    solve_cmd::run_runes(
+                        &SolveRunesOpts {
+                            build_source,
+                            slot,
+                            objective,
+                            limit,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                SolveCommand::Instill {
+                    source,
+                    objective,
+                    pool,
+                    limit,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    solve_cmd::run_instill(
+                        &SolveInstillOpts {
+                            build_source,
+                            objective,
+                            limit,
+                            pool,
                             resolve_opts: globals.resolve,
                             lang: globals.lang,
                         },
@@ -3949,6 +4998,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                     level,
                     quality,
                     realm,
+                    status,
                     league,
                     weights,
                     category,
@@ -3978,6 +5028,7 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                             max_level,
                             max_price,
                             currency,
+                            status,
                             include_unique,
                             objective,
                             overrides: overrides.into_overrides(false),
@@ -3987,6 +5038,358 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                         fmt,
                     )
                 }
+                TradeCommand::LiveSearch {
+                    query_file_or_dash,
+                    league,
+                    status,
+                    top,
+                    no_cache,
+                } => trade_live_cmd::run_trade_live_search(
+                    &TradeLiveSearchOpts {
+                        query_file_or_dash,
+                        league,
+                        status,
+                        top,
+                        offline: globals.offline,
+                        no_cache,
+                        endpoints: LiveEndpoints::default(),
+                    },
+                    fmt,
+                ),
+                TradeCommand::LiveUpgrades {
+                    source,
+                    slot,
+                    league,
+                    status,
+                    max_price,
+                    currency,
+                    objective,
+                    top,
+                    no_cache,
+                    overrides,
+                } => {
+                    let build_source = globals.resolve_build_target(source)?;
+                    trade_live_cmd::run_trade_live_upgrades(
+                        &TradeLiveUpgradesOpts {
+                            build_source,
+                            slot,
+                            league,
+                            status,
+                            max_price,
+                            currency,
+                            objective,
+                            top,
+                            offline: globals.offline,
+                            no_cache,
+                            endpoints: LiveEndpoints::default(),
+                            overrides: overrides.into_overrides(false),
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                TradeCommand::PriceCheck {
+                    file_or_dash,
+                    inline,
+                    league,
+                    status,
+                    top,
+                    no_cache,
+                } => trade_live_cmd::run_trade_price_check(
+                    &TradePriceCheckOpts {
+                        file_or_dash,
+                        inline,
+                        league,
+                        status,
+                        top,
+                        offline: globals.offline,
+                        no_cache,
+                        endpoints: LiveEndpoints::default(),
+                    },
+                    fmt,
+                ),
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr econ`, `pobr ninja` (zero-cookie public live endpoints)
+        // -------------------------------------------------------------------
+        Command::Econ(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            let ep = LiveEndpoints::default();
+            match args.command {
+                EconCommand::Rates {
+                    league,
+                    limit,
+                    no_cache,
+                } => econ_cmd::run_econ_rates(&league, limit, globals.offline, no_cache, &ep, fmt),
+                EconCommand::Price {
+                    query,
+                    league,
+                    category,
+                    limit,
+                    no_cache,
+                } => econ_cmd::run_econ_price(
+                    &query,
+                    &league,
+                    &category,
+                    limit,
+                    globals.offline,
+                    no_cache,
+                    &ep,
+                    fmt,
+                ),
+                EconCommand::Scan {
+                    league,
+                    category,
+                    min_ex,
+                    max_ex,
+                    limit,
+                    no_cache,
+                } => econ_cmd::run_econ_scan(
+                    &league,
+                    &category,
+                    min_ex,
+                    max_ex,
+                    limit,
+                    globals.offline,
+                    no_cache,
+                    &ep,
+                    fmt,
+                ),
+            }
+        }
+        Command::Ninja(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            let ep = LiveEndpoints::default();
+            match args.command {
+                NinjaCommand::Snapshots { no_cache } => {
+                    ninja_cmd::run_ninja_snapshots(globals.offline, no_cache, &ep, fmt)
+                }
+                NinjaCommand::Search {
+                    league,
+                    class_filter,
+                    skill_filter,
+                    item_filter,
+                    limit,
+                    no_cache,
+                } => ninja_cmd::run_ninja_search(
+                    &NinjaSearchOpts {
+                        league,
+                        class_filter,
+                        skill_filter,
+                        item_filter,
+                        limit,
+                        offline: globals.offline,
+                        no_cache,
+                        endpoints: ep,
+                    },
+                    fmt,
+                ),
+                NinjaCommand::Character {
+                    account,
+                    character,
+                    league,
+                    no_cache,
+                } => ninja_cmd::run_ninja_character(
+                    &account,
+                    &character,
+                    &league,
+                    globals.offline,
+                    no_cache,
+                    &ep,
+                    fmt,
+                ),
+            }
+        }
+        // -------------------------------------------------------------------
+        // `pobr lookup`, `pobr ground`, `pobr craft`, `pobr regex`
+        // -------------------------------------------------------------------
+        Command::Lookup(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                LookupCommand::Mechanism {
+                    query,
+                    scope,
+                    limit,
+                } => lookup_cmd::run_mechanism(
+                    &LookupMechanismOpts {
+                        query,
+                        scope,
+                        limit,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                ),
+                LookupCommand::SkillDetail {
+                    gem,
+                    levels,
+                    all_levels,
+                    supported_by,
+                } => lookup_cmd::run_skill_detail(
+                    &LookupSkillDetailOpts {
+                        gem,
+                        levels,
+                        all_levels,
+                        supported_by,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                ),
+                LookupCommand::RankSkills {
+                    level,
+                    sort,
+                    tag,
+                    limit,
+                } => lookup_cmd::run_rank_skills(
+                    &LookupRankSkillsOpts {
+                        level,
+                        sort_by: sort,
+                        tag,
+                        limit,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                ),
+            }
+        }
+        Command::Ground(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            ground_cmd::run_ground(
+                &GroundCmdOpts {
+                    queries: args.queries,
+                    category: args.category,
+                    verify: args.verify,
+                    strict: args.strict,
+                    logic_path: args.logic,
+                    resolve_opts: globals.resolve,
+                    lang: globals.lang,
+                },
+                fmt,
+            )
+        }
+        Command::Craft(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                CraftCommand::Inspect {
+                    file_or_dash,
+                    inline,
+                } => craft_cmd::run_craft_inspect(
+                    &CraftInspectOpts {
+                        file_or_dash,
+                        inline,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                ),
+                CraftCommand::Odds {
+                    base,
+                    item,
+                    ilvl,
+                    want,
+                    exclude,
+                    kind,
+                    lever,
+                    min_mod_level,
+                    min_want_level,
+                    include_desecrated,
+                } => {
+                    let effective_ilvl = if item.is_some() && ilvl == 82 {
+                        0
+                    } else {
+                        ilvl
+                    };
+                    craft_cmd::run_craft_odds(
+                        &CraftOddsCmdOpts {
+                            base,
+                            item_file_or_dash: item,
+                            ilvl: effective_ilvl,
+                            want,
+                            exclude,
+                            kind,
+                            lever,
+                            min_mod_level,
+                            min_want_level,
+                            include_desecrated,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                CraftCommand::Sweetspot {
+                    base,
+                    want,
+                    exclude,
+                    kind,
+                    lever,
+                    min_mod_level,
+                    min_want_level,
+                    min_ilvl,
+                    max_ilvl,
+                    include_desecrated,
+                } => craft_cmd::run_craft_sweetspot(
+                    &CraftSweetspotCmdOpts {
+                        base,
+                        want,
+                        exclude,
+                        kind,
+                        lever,
+                        min_mod_level,
+                        min_want_level,
+                        min_ilvl,
+                        max_ilvl,
+                        include_desecrated,
+                        resolve_opts: globals.resolve,
+                        lang: globals.lang,
+                    },
+                    fmt,
+                ),
+            }
+        }
+        Command::Regex(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            match args.command {
+                RegexCommand::Waystone {
+                    avoid,
+                    want,
+                    from_build,
+                    source,
+                    max_chars,
+                    list_hazards,
+                } => {
+                    let resolved_build = if from_build {
+                        Some(globals.resolve_build_target(source)?)
+                    } else {
+                        None
+                    };
+                    regex_cmd::run_regex_waystone(
+                        &RegexWaystoneOpts {
+                            avoid,
+                            want,
+                            from_build: resolved_build,
+                            max_chars,
+                            list_hazards,
+                            resolve_opts: globals.resolve,
+                            lang: globals.lang,
+                        },
+                        fmt,
+                    )
+                }
+                RegexCommand::Item {
+                    include,
+                    exclude,
+                    max_chars,
+                } => regex_cmd::run_regex_general("item", &include, &exclude, max_chars, fmt),
+                RegexCommand::Vendor {
+                    include,
+                    exclude,
+                    max_chars,
+                } => regex_cmd::run_regex_general("vendor", &include, &exclude, max_chars, fmt),
             }
         }
         // -------------------------------------------------------------------
@@ -4182,6 +5585,129 @@ fn run(command: Command, globals: GlobalOpts) -> Result<String, CliFailure> {
                     },
                 },
             }
+        }
+        Command::Audit(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            let build_source = globals.resolve_build_target(args.build)?;
+            audit_cmd::run_audit(
+                &AuditCmdOpts {
+                    build_source,
+                    overcap: args.overcap,
+                    chaos_floor: args.chaos_floor,
+                    hc: args.hc,
+                    all_unmodelled: args.all_unmodelled,
+                    overrides: args.overrides.into_overrides(false),
+                    resolve_opts: globals.resolve,
+                    lang: globals.lang,
+                },
+                fmt,
+            )
+        }
+        Command::WhatIf(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            let build_source = globals.resolve_build_target(args.mutation.build)?;
+            what_if_cmd::run_what_if(
+                &WhatIfOpts {
+                    build_source,
+                    equip: args.mutation.equip,
+                    unequip: args.mutation.unequip,
+                    borrow_from: args.mutation.borrow_from,
+                    borrow_slots: args.mutation.borrow_slots,
+                    alloc_nodes: args.mutation.alloc_nodes,
+                    dealloc_nodes: args.mutation.dealloc_nodes,
+                    level: args.mutation.level,
+                    weapon_set: args.mutation.weapon_set,
+                    gem_levels: args.mutation.gem_levels,
+                    gem_qualities: args.mutation.gem_qualities,
+                    gem_toggles: args.mutation.gem_toggles,
+                    configs: args.mutation.set_configs,
+                    custom_mods: args.mutation.custom_mods,
+                    apply: args.apply,
+                    out: args.out,
+                    ack_coverage: args.ack_coverage,
+                    autonomous: args.autonomous,
+                    overrides: args.mutation.overrides.into_overrides(false),
+                    resolve_opts: globals.resolve,
+                    lang: globals.lang,
+                },
+                fmt,
+            )
+        }
+        Command::Verify(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            let build_source = globals.resolve_build_target(args.mutation.build)?;
+            what_if_cmd::run_verify(
+                WhatIfOpts {
+                    build_source,
+                    equip: args.mutation.equip,
+                    unequip: args.mutation.unequip,
+                    borrow_from: args.mutation.borrow_from,
+                    borrow_slots: args.mutation.borrow_slots,
+                    alloc_nodes: args.mutation.alloc_nodes,
+                    dealloc_nodes: args.mutation.dealloc_nodes,
+                    level: args.mutation.level,
+                    weapon_set: args.mutation.weapon_set,
+                    gem_levels: args.mutation.gem_levels,
+                    gem_qualities: args.mutation.gem_qualities,
+                    gem_toggles: args.mutation.gem_toggles,
+                    configs: args.mutation.set_configs,
+                    custom_mods: args.mutation.custom_mods,
+                    apply: false,
+                    out: None,
+                    ack_coverage: None,
+                    autonomous: true,
+                    overrides: args.mutation.overrides.into_overrides(false),
+                    resolve_opts: globals.resolve,
+                    lang: globals.lang,
+                },
+                args.expect,
+                &args.metric,
+                args.tolerance,
+                args.fail_on_mismatch,
+                fmt,
+            )
+        }
+        Command::Ablate(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            let build_source = globals.resolve_build_target(args.build)?;
+            what_if_cmd::run_ablate(
+                &AblateCmdOpts {
+                    build_source,
+                    kind: args.kind,
+                    metric: args.metric,
+                    equip_slot: args.equip_slot,
+                    top: args.top,
+                    pairs: args.pairs,
+                    max_singles: args.max_singles,
+                    overrides: args.overrides.into_overrides(false),
+                    resolve_opts: globals.resolve,
+                    lang: globals.lang,
+                },
+                fmt,
+            )
+        }
+        Command::Setup(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            setup_cmd::run_setup(
+                &SetupOpts {
+                    workspace: args.workspace,
+                    global: args.global,
+                    all: args.all,
+                    refresh_existing: args.refresh_existing,
+                    hosts: args.clients,
+                    dry_run: args.dry_run,
+                },
+                fmt,
+            )
+        }
+        Command::Doctor(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            doctor_cmd::run_doctor(&globals.resolve, globals.offline, fmt)
+        }
+        Command::Plan(args) => {
+            let fmt = globals.output_format(args.fmt.format, args.fmt.plain_text);
+            let question = args.question.join(" ");
+            plan_cmd::run_plan_cmd(&question, fmt)
         }
         // -------------------------------------------------------------------
         // Legacy 7 subcommands (behavior preserved)
