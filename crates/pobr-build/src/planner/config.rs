@@ -212,7 +212,7 @@ pub fn config_option_from_value(value: &Value) -> Option<ConfigOptionSpec> {
 
 /// The most recent PoE2 data patch whose `EXCLUDED_GAME_CONFIG_VARS` table has been audited.
 /// Unaudited newer patches leave excluded options visible until audited.
-const AUDITED_CONFIG_DATA_VERSION: &str = "1.0.0.5.3";
+const AUDITED_CONFIG_DATA_VERSION: &str = "1.0.1.2.2";
 
 /// Resolves the catalog default matching `web/src/lib/configDefaults.ts` and the Rust config interpreter.
 pub fn config_default_value(option: &ConfigOptionSpec) -> Option<Value> {

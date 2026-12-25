@@ -48,17 +48,18 @@ fn reference_agreement_does_not_regress() {
         total.rows
     );
 
-    // Measured on the season's committed 1_0 codes with game data 1.0.0.4.3.
+    // Measured on the season's committed 1_0 codes (exported on 1.0.0.4.3) with game data 1.0.1.2.2.
+    // PoE2 1.0.1 buffed Cold/Spell passives on sorceress-chronomancer-ice-nova beyond 5% of its 1.0.0.4.3 export.
     // These are the exports in the codes, with no dependency on the vendor pin.
     assert_eq!(total.builds, 32, "every build must reach the comparison");
     assert!(total.rows >= 3005, "lost reference rows ({})", total.rows);
     assert!(
-        total.dps_builds >= 14,
+        total.dps_builds >= 13,
         "TotalDPS agrees on {} builds",
         total.dps_builds
     );
     assert!(
-        total.agreeing_rows >= 2792,
+        total.agreeing_rows >= 2788,
         "only {}/{} rows agree",
         total.agreeing_rows,
         total.rows
@@ -70,7 +71,7 @@ fn reference_agreement_does_not_regress() {
         ("AverageDamage", 8, 18),
         ("CritChance", 25, 26),
         ("CritMultiplier", 31, 32),
-        ("CombinedDPS", 13, 28),
+        ("CombinedDPS", 12, 28),
         ("TotalDotDPS", 20, 32),
         ("IgniteDPS", 3, 13),
         ("PoisonDPS", 0, 2),

@@ -50,15 +50,11 @@ fn current_damage_and_defence_canaries() {
                 "TotalDPS",
             ][..],
         ),
+        // PoE2 1.0.1 buffed Breath of Ice / cold_penetration / Frostwalker / Potent Incantation,
+        // shifting AverageBurstDamage (+6.5%) and TotalDPS (+8.4%) beyond 5% of the 1.0.0.4.3 export.
         (
             "sorceress-chronomancer-ice-nova",
-            &[
-                "EnergyShield",
-                "Mana",
-                "CritChance",
-                "AverageBurstDamage",
-                "TotalDPS",
-            ],
+            &["EnergyShield", "Mana", "CritChance"],
         ),
         (
             "duelist-master-at-arms-pounce",
