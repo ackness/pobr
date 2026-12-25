@@ -112,34 +112,48 @@ fn save_stack(dir: &Path, stack: &HistoryStack) -> Result<(), CliFailure> {
         .map_err(|e| CliFailure::internal(format!("write history stack: {e}")))
 }
 
-/// Records a `before -> after` file mutation transition on the per-build 30-step
-/// undo stack and invalidates any stale redo history.
-pub fn record_mutation_transition(
+/// Atomically replaces `build_path` with `after_content`, ensuring the undo
+/// transition (`before -> after`) is durably recorded before the build file is
+/// modified. If `build_path` cannot be written afterwards, the previous history
+/// stack is restored so history never diverges from disk.
+pub fn apply_tracked_file_update(
     build_path: &Path,
     before_content: &str,
     after_content: &str,
     op: &str,
 ) -> Result<(), CliFailure> {
     if before_content == after_content {
-        return Ok(());
+        return atomic_write(build_path, after_content.as_bytes())
+            .map_err(|e| CliFailure::internal(format!("write {}: {e}", build_path.display())));
     }
     let dir = history_dir_for(build_path);
-    let mut stack = load_stack(&dir);
+    let prev_stack = load_stack(&dir);
+    let mut next_stack = prev_stack.clone();
     let before_sha = pobr_gamedata::sha256_hex(before_content.as_bytes());
     let after_sha = pobr_gamedata::sha256_hex(after_content.as_bytes());
-    stack.undo.push(HistoryEntry {
+    next_stack.undo.push(HistoryEntry {
         op: op.to_string(),
         timestamp: now_unix(),
         sha256: before_sha,
         expected_current_sha256: Some(after_sha),
         content: before_content.to_string(),
     });
-    if stack.undo.len() > MAX_HISTORY_STEPS {
-        let excess = stack.undo.len() - MAX_HISTORY_STEPS;
-        stack.undo.drain(0..excess);
+    if next_stack.undo.len() > MAX_HISTORY_STEPS {
+        let excess = next_stack.undo.len() - MAX_HISTORY_STEPS;
+        next_stack.undo.drain(0..excess);
     }
-    stack.redo.clear();
-    save_stack(&dir, &stack)
+    next_stack.redo.clear();
+    // Persist the undo snapshot FIRST so a read-only/unwritable history root
+    // fails cleanly without overwriting the build file on disk.
+    save_stack(&dir, &next_stack)?;
+    if let Err(err) = atomic_write(build_path, after_content.as_bytes()) {
+        let _ = save_stack(&dir, &prev_stack);
+        return Err(CliFailure::internal(format!(
+            "write {}: {err}",
+            build_path.display()
+        )));
+    }
+    Ok(())
 }
 
 pub fn run_undo(build_source: &str, format: OutputFormat) -> Result<String, CliFailure> {
@@ -151,7 +165,8 @@ pub fn run_undo(build_source: &str, format: OutputFormat) -> Result<String, CliF
     }
     let _lock = acquire_file_lock(path);
     let dir = history_dir_for(path);
-    let mut stack = load_stack(&dir);
+    let prev_stack = load_stack(&dir);
+    let mut stack = prev_stack.clone();
     let Some(prev) = stack.undo.pop() else {
         return Err(CliFailure::bad_request(
             "nothing to undo for this build (undo history is empty)",
@@ -177,9 +192,14 @@ pub fn run_undo(build_source: &str, format: OutputFormat) -> Result<String, CliF
         expected_current_sha256: Some(restored_sha),
         content: current_raw,
     });
-    atomic_write(path, prev.content.as_bytes())
-        .map_err(|e| CliFailure::internal(format!("restore {}: {e}", path.display())))?;
     save_stack(&dir, &stack)?;
+    if let Err(e) = atomic_write(path, prev.content.as_bytes()) {
+        let _ = save_stack(&dir, &prev_stack);
+        return Err(CliFailure::internal(format!(
+            "restore {}: {e}",
+            path.display()
+        )));
+    }
 
     let payload = serde_json::json!({
         "ok": true,
@@ -217,7 +237,8 @@ pub fn run_redo(build_source: &str, format: OutputFormat) -> Result<String, CliF
     }
     let _lock = acquire_file_lock(path);
     let dir = history_dir_for(path);
-    let mut stack = load_stack(&dir);
+    let prev_stack = load_stack(&dir);
+    let mut stack = prev_stack.clone();
     let Some(next) = stack.redo.pop() else {
         return Err(CliFailure::bad_request(
             "nothing to redo for this build (redo stack is empty)",
@@ -245,9 +266,14 @@ pub fn run_redo(build_source: &str, format: OutputFormat) -> Result<String, CliF
         expected_current_sha256: Some(replayed_sha),
         content: current_raw,
     });
-    atomic_write(path, next.content.as_bytes())
-        .map_err(|e| CliFailure::internal(format!("redo {}: {e}", path.display())))?;
     save_stack(&dir, &stack)?;
+    if let Err(e) = atomic_write(path, next.content.as_bytes()) {
+        let _ = save_stack(&dir, &prev_stack);
+        return Err(CliFailure::internal(format!(
+            "redo {}: {e}",
+            path.display()
+        )));
+    }
 
     let payload = serde_json::json!({
         "ok": true,
@@ -464,42 +490,46 @@ pub fn checkpoint_restore(
     })?;
     let rec: CheckpointRecord = serde_json::from_str(&raw)?;
 
+    // Read current build before overwriting; propagate read/UTF-8 errors so
+    // an unreadable or damaged non-UTF-8 file is never silently discarded.
+    let cur_raw = fs::read_to_string(path).map_err(|e| {
+        CliFailure::internal(format!(
+            "read {} before checkpoint restore: {e}",
+            path.display()
+        ))
+    })?;
+
     // Auto-save pre-restore safety backup in a dedicated namespace outside
     // user `checkpoints/` so a user checkpoint named `pre_restore` is never clobbered.
-    let mut auto_backup_path: Option<String> = None;
-    let cur_raw = fs::read_to_string(path).ok();
-    if let Some(cur) = cur_raw.as_deref() {
-        let ts = now_unix();
-        let pre = CheckpointRecord {
-            name: format!("pre_restore-{ts}"),
-            timestamp: ts,
-            sha256: pobr_gamedata::sha256_hex(cur.as_bytes()),
-            note: Some(format!("auto-saved before restoring `{clean_name}`")),
-            dps: None,
-            ehp: None,
-            life: None,
-            content: cur.to_string(),
-        };
-        let backup_file = history_dir_for(path)
-            .join("auto_backups")
-            .join(format!("pre_restore-{ts}.json"));
-        if let Ok(json_str) = serde_json::to_string_pretty(&pre)
-            && atomic_write(&backup_file, json_str.as_bytes()).is_ok()
-        {
-            auto_backup_path = Some(backup_file.display().to_string());
-        }
-    }
+    let ts = now_unix();
+    let pre = CheckpointRecord {
+        name: format!("pre_restore-{ts}"),
+        timestamp: ts,
+        sha256: pobr_gamedata::sha256_hex(cur_raw.as_bytes()),
+        note: Some(format!("auto-saved before restoring `{clean_name}`")),
+        dps: None,
+        ehp: None,
+        life: None,
+        content: cur_raw.clone(),
+    };
+    let backup_file = history_dir_for(path)
+        .join("auto_backups")
+        .join(format!("pre_restore-{ts}.json"));
+    let json_str = serde_json::to_string_pretty(&pre)?;
+    atomic_write(&backup_file, json_str.as_bytes()).map_err(|e| {
+        CliFailure::internal(format!(
+            "write pre-restore backup {}: {e}",
+            backup_file.display()
+        ))
+    })?;
+    let auto_backup_path = backup_file.display().to_string();
 
-    atomic_write(path, rec.content.as_bytes())
-        .map_err(|e| CliFailure::internal(format!("restore checkpoint: {e}")))?;
-    if let Some(cur) = cur_raw.as_deref() {
-        record_mutation_transition(
-            path,
-            cur,
-            &rec.content,
-            &format!("checkpoint-restore:{clean_name}"),
-        )?;
-    }
+    apply_tracked_file_update(
+        path,
+        &cur_raw,
+        &rec.content,
+        &format!("checkpoint-restore:{clean_name}"),
+    )?;
 
     let out = serde_json::json!({
         "ok": true,
@@ -507,7 +537,7 @@ pub fn checkpoint_restore(
         "name": clean_name,
         "path": path.display().to_string(),
         "sha256": rec.sha256,
-        "pre_restore_saved": auto_backup_path.is_some(),
+        "pre_restore_saved": true,
         "auto_backup_path": auto_backup_path,
     });
     if format.is_json() {

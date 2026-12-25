@@ -314,7 +314,8 @@ fn cow_what_if_verify_ablate_and_checkpoint_undo_redo_lifecycle() {
         "redo must refuse to overwrite externally modified file"
     );
 
-    // 8. Regression: live Trade2 commands reject non-securable status with exit code 2
+    // 8. Regression: live Trade2 commands reject non-securable status with exit code 2,
+    //    while `--offline` takes precedence with exit code 5 before status/input checks.
     for bad_live in [
         vec!["trade", "live-search", "-", "--status", "online"],
         vec![
@@ -341,7 +342,53 @@ fn cow_what_if_verify_ablate_and_checkpoint_undo_redo_lifecycle() {
             "expected exit 2 for non-securable live query {bad_live:?}, stderr={}",
             String::from_utf8_lossy(&res.stderr)
         );
+        let mut offline_args = vec!["--offline"];
+        offline_args.extend(bad_live.iter().copied());
+        let off_res = pobr_in(&dir, &offline_args);
+        assert_eq!(
+            off_res.status.code(),
+            Some(5),
+            "expected exit 5 for --offline {offline_args:?}, stderr={}",
+            String::from_utf8_lossy(&off_res.stderr)
+        );
     }
+
+    // 9. Regression: unwritable POBR_HISTORY_DIR fails edits cleanly without overwriting build
+    let before_unwritable = fs::read(&build_path).unwrap();
+    let blocked_history = dir.join("history-not-a-dir");
+    fs::write(&blocked_history, "not a directory").unwrap();
+    let unwritable_edit = Command::new(POBR_BIN)
+        .env_remove("POBR_BUILD")
+        .env_remove("POBR_ACTIVE_BUILD_FILE")
+        .env("XDG_CONFIG_HOME", dir.join("xdg-config"))
+        .env("XDG_CACHE_HOME", dir.join("xdg-cache"))
+        .env("POBR_HISTORY_DIR", &blocked_history)
+        .args(["build", "set-character", "--level", "99", "--json"])
+        .output()
+        .expect("run pobr with unwritable history dir");
+    assert!(
+        !unwritable_edit.status.success(),
+        "edit must fail when history storage is unwritable"
+    );
+    assert_eq!(
+        fs::read(&build_path).unwrap(),
+        before_unwritable,
+        "build file must remain untouched when undo history cannot be saved"
+    );
+
+    // 10. Regression: checkpoint restore refuses to silently discard invalid UTF-8 build bytes
+    let damaged_bytes = vec![0xff, 0xfe, 0x00, b'b', b'a', b'd'];
+    fs::write(&build_path, &damaged_bytes).unwrap();
+    let bad_restore = pobr_in(&dir, &["build", "checkpoint", "restore", "base", "--json"]);
+    assert!(
+        !bad_restore.status.success(),
+        "checkpoint restore must propagate unreadable/non-UTF-8 error instead of discarding bytes"
+    );
+    assert_eq!(
+        fs::read(&build_path).unwrap(),
+        damaged_bytes,
+        "damaged build bytes must not be overwritten on failed restore"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

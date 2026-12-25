@@ -346,6 +346,7 @@ pub fn run_trade_live_search(
     opts: &TradeLiveSearchOpts,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
+    crate::debug_cmd::ensure_online(opts.offline)?;
     enforce_securable_status(&opts.status)?;
     let raw = read_text_or_file(Some(&opts.query_file_or_dash), None)?;
     let payload: Value = serde_json::from_str(raw.trim())
@@ -511,8 +512,8 @@ pub fn run_trade_live_upgrades(
     opts: &TradeLiveUpgradesOpts,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
-    enforce_securable_status(&opts.status)?;
     crate::debug_cmd::ensure_online(opts.offline)?;
+    enforce_securable_status(&opts.status)?;
     let slot = canonical_planner_slot(&opts.slot)?;
     let rt = RuntimeData::load(&opts.resolve_opts, opts.lang.as_deref())?;
     let session = BuildDoc::load_readonly(&opts.build_source, Some(&rt))?;
@@ -758,8 +759,8 @@ pub fn run_trade_price_check(
     opts: &TradePriceCheckOpts,
     format: OutputFormat,
 ) -> Result<String, CliFailure> {
-    enforce_securable_status(&opts.status)?;
     crate::debug_cmd::ensure_online(opts.offline)?;
+    enforce_securable_status(&opts.status)?;
     let raw = read_text_or_file(opts.file_or_dash.as_deref(), opts.inline.as_deref())?;
     let parsed = parse_item_text(&raw)
         .or_else(|_| parse_pob_xml_item(&raw))

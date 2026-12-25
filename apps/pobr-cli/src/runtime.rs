@@ -499,15 +499,14 @@ impl BuildDoc {
             } else {
                 None
             };
-            let before = path
-                .is_file()
-                .then(|| fs::read_to_string(path).ok())
-                .flatten();
-            atomic_write(path, serialized.as_bytes())
-                .map_err(|e| CliFailure::internal(format!("write {}: {e}", path.display())))?;
-            if let Some(prev) = before {
-                let _ =
-                    crate::checkpoint_cmd::record_mutation_transition(path, &prev, &serialized, op);
+            if path.is_file() {
+                let prev = fs::read_to_string(path).map_err(|e| {
+                    CliFailure::internal(format!("read {} before overwrite: {e}", path.display()))
+                })?;
+                crate::checkpoint_cmd::apply_tracked_file_update(path, &prev, &serialized, op)?;
+            } else {
+                atomic_write(path, serialized.as_bytes())
+                    .map_err(|e| CliFailure::internal(format!("write {}: {e}", path.display())))?;
             }
         }
         Ok((dest, serialized))
