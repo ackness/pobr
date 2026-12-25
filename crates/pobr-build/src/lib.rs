@@ -28,7 +28,9 @@
 //! Design constraints: deterministic, immutable, zero network I/O (share links are only
 //! recognized and their key extracted; fetching is left to the caller).
 
+pub mod ablate;
 pub mod api;
+pub mod audit;
 pub mod breakdown;
 pub mod build;
 pub mod build_code;
@@ -40,8 +42,11 @@ pub mod calc_cache;
 pub mod calc_orchestrator;
 pub mod comparison;
 pub(crate) mod config_resolve;
+pub mod craft_odds;
 pub mod display;
+pub mod encyclopedia;
 pub mod error;
+pub mod ground;
 pub mod handlers;
 pub mod import_detect;
 pub mod import_report;
@@ -54,6 +59,7 @@ pub mod party;
 pub mod planner;
 pub mod planner_file;
 pub mod provenance;
+pub mod regex_compiler;
 pub mod snapshot;
 pub mod support;
 pub mod usage;

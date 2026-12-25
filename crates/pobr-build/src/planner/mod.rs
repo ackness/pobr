@@ -11,6 +11,7 @@ pub mod item_text;
 pub mod jewel_passive;
 pub mod objective;
 pub mod passive;
+pub mod solvers;
 pub mod support;
 pub mod trade;
 
