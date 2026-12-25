@@ -728,6 +728,7 @@ fn shared_trap_stat(stat: &str) -> bool {
     matches!(
         stat,
         "support_clustertrap_damage_+%_final"
+            | "support_multithrow_damage_+%_final"
             | "support_cooldown_reduction_cooldown_recovery_+%"
             | "base_cooldown_speed_+%"
             | "base_cooldown_speed_+%_final"

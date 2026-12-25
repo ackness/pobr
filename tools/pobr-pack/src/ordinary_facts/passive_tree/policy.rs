@@ -39,6 +39,25 @@ pub(super) struct Qualification {
     pub reference_passive_id: String,
     pub variable_fields: Vec<String>,
     pub context_sha256: String,
+    #[serde(default)]
+    pub accepted_context_sha256: Vec<String>,
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl Qualification {
+    pub fn matches_context(&self, actual: &str) -> bool {
+        actual == self.context_sha256
+            || self
+                .accepted_context_sha256
+                .iter()
+                .any(|hash| hash == actual)
+    }
 }
 
 impl Policy {
@@ -67,12 +86,12 @@ impl Policy {
         {
             return Err("invalid passive-tree qualification policy".into());
         }
-        if self.qualification.context_sha256.len() != 64
+        if !is_sha256_hex(&self.qualification.context_sha256)
             || !self
                 .qualification
-                .context_sha256
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                .accepted_context_sha256
+                .iter()
+                .all(|hash| is_sha256_hex(hash))
         {
             return Err("invalid passive-tree qualification context_sha256".into());
         }

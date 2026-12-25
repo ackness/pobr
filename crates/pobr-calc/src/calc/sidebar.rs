@@ -302,7 +302,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
         || cfg.skill_types_intersect(SkillTypes::THROWS_TRAP | SkillTypes::TRAPPED)
     {
         // GameConstants.datc64: TrapBaseLimit.
-        views.trap_limit = Some((5.0 + additional_traps).max(0.0));
+        views.trap_limit = Some((cfg.constants.game().trap_base_limit + additional_traps).max(0.0));
     }
     let orb_base = db.sum_by_name(ModType::Base, cfg, &["OrbLimitBase"]);
     let additional_orbs = db.sum_by_name(ModType::Base, cfg, &["AdditionalOrbLimit"]);

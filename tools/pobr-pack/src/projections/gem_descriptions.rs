@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 
-use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts};
@@ -34,9 +33,6 @@ pub(crate) fn project(
     let tables = Tables::selected(facts, &["ActiveSkills"])?;
     let gem_effects = strict_json(gem_effects_bytes)?;
     let granted_effects = strict_json(granted_effects_bytes)?;
-
-    let markup = Regex::new(r"^(?:[^\[\]|<>{}]|\[[^\[\]|<>{}]+(?:\|[^\[\]|<>{}]+)?\])*$")
-        .map_err(|e| e.to_string())?;
 
     let mut effects: BTreeMap<&str, &Value> = BTreeMap::new();
     for effect in gems["effects"]
@@ -88,11 +84,7 @@ pub(crate) fn project(
         let effect = effects
             .get(variant)
             .ok_or_else(|| format!("gem_effects: variant {variant} is not a GemEffects row"))?;
-        let text = checked_text(
-            &effect["support_text"],
-            &markup,
-            &format!("{SUPPORT} {variant}"),
-        )?;
+        let text = checked_text(&effect["support_text"], &format!("{SUPPORT} {variant}"))?;
         if !text.trim().is_empty() {
             support.insert(variant.to_owned(), text.to_owned());
         }
@@ -109,11 +101,7 @@ pub(crate) fn project(
         let skill_row = skills.get(skill).ok_or_else(|| {
             format!("granted_effects: active skill {skill} is not an ActiveSkills row")
         })?;
-        let desc = checked_text(
-            &skill_row["Description"],
-            &markup,
-            &format!("{ACTIVE} {skill}"),
-        )?;
+        let desc = checked_text(&skill_row["Description"], &format!("{ACTIVE} {skill}"))?;
         if !desc.trim().is_empty() {
             active.insert(skill.to_owned(), desc.to_owned());
         }
@@ -151,19 +139,89 @@ pub(crate) fn project(
     compact_bytes(&doc)
 }
 
-fn checked_text<'a>(
-    value: &'a Value,
-    markup: &Regex,
-    where_label: &str,
-) -> Result<&'a str, String> {
+fn checked_text<'a>(value: &'a Value, where_label: &str) -> Result<&'a str, String> {
     let text = value
         .as_str()
         .ok_or_else(|| format!("{where_label}: text is not a string"))?;
     require(
-        markup.is_match(text),
+        has_valid_markup(text),
         &format!("{where_label}: unsupported markup in {text:?}"),
     )?;
     Ok(text)
+}
+
+/// Accepts standard `[A]` / `[A|B]` reference links and tolerates a single-word
+/// `Key|Display]` client typo where GGG omitted the opening `[` (e.g. PoE2 1.0.1
+/// `blazing_vortex`: `[Return|Returning] Projectile|Projectiles] cannot be copied.`).
+/// Rejects angle/brace markup, nested/unpaired brackets, empty keys, or 3+ pipe parts.
+fn has_valid_markup(text: &str) -> bool {
+    if text.bytes().any(|b| matches!(b, b'<' | b'>' | b'{' | b'}')) {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut word_start: Option<usize> = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => {
+                word_start = None;
+                let rest = &text[i + 1..];
+                let Some(rel_close) = rest.find(']') else {
+                    return false;
+                };
+                let inner = &rest[..rel_close];
+                if inner.contains('[') {
+                    return false;
+                }
+                let mut parts = inner.split('|');
+                let first = parts.next().unwrap_or("");
+                let second = parts.next();
+                if first.is_empty() || second.is_some_and(str::is_empty) || parts.next().is_some() {
+                    return false;
+                }
+                i += 1 + rel_close + 1;
+            }
+            b'|' => {
+                let Some(start) = word_start else {
+                    return false;
+                };
+                let key = &bytes[start..i];
+                if key.is_empty()
+                    || !key[0].is_ascii_alphabetic()
+                    || !key.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                {
+                    return false;
+                }
+                let rest = &text[i + 1..];
+                let Some(rel_close) = rest.find(']') else {
+                    return false;
+                };
+                let display = &rest[..rel_close];
+                if display.is_empty()
+                    || display.contains('[')
+                    || display.contains('|')
+                    || display.contains('\r')
+                    || display.contains('\n')
+                {
+                    return false;
+                }
+                i += 1 + rel_close + 1;
+                word_start = None;
+            }
+            b']' => return false,
+            b if b.is_ascii_alphanumeric() || b == b'_' => {
+                if word_start.is_none() {
+                    word_start = Some(i);
+                }
+                i += 1;
+            }
+            _ => {
+                word_start = None;
+                i += 1;
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -235,5 +293,27 @@ mod tests {
 
         let mut bad_bytes = sample_facts(12);
         assert!(project(&mut bad_bytes, &gem_effects, &granted).is_err());
+    }
+
+    #[test]
+    fn validates_standard_markup_and_missing_open_bracket_typo() {
+        assert!(has_valid_markup("Fires a ball of [Fire] and [Hit|Hits]."));
+        assert!(has_valid_markup(
+            "[Return|Returning] Projectile|Projectiles] cannot be copied."
+        ));
+        assert!(has_valid_markup(
+            "Projectile|Projectiles] cannot be copied."
+        ));
+        assert!(!has_valid_markup("[A|B|C]"));
+        assert!(!has_valid_markup("[Broken"));
+        assert!(!has_valid_markup("Broken]"));
+        assert!(!has_valid_markup("[outer [inner]]"));
+        assert!(!has_valid_markup("[]"));
+        assert!(!has_valid_markup("[|B]"));
+        assert!(!has_valid_markup("[A|]"));
+        assert!(!has_valid_markup("a | b]"));
+        assert!(!has_valid_markup("Projectile|Projectiles"));
+        assert!(!has_valid_markup("Projectile|Projectiles|Extra]"));
+        assert!(!has_valid_markup("<underline>{Sorcery Ward}"));
     }
 }

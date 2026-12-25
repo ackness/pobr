@@ -128,6 +128,58 @@ fn quest_choice_variant_overrides_apply_without_double_counting_config() {
     assert!((with_both.fire_resistance - out.fire_resistance).abs() < 1e-6);
     assert!((with_both.cold_resistance - out.cold_resistance).abs() < 1e-6);
     assert!((with_both.lightning_resistance - out.lightning_resistance).abs() < 1e-6);
+
+    // When 1.0.1+ passive_tree.json includes the quest parent node with
+    // variant_effects, VariantOverride takes ChoiceResolution::Matched and must
+    // still deduplicate against legacy <Config>.
+    let mut tree_with_quest = test_data().clone();
+    tree_with_quest
+        .passive_nodes
+        .entry(7855)
+        .or_insert_with(|| pobr_data::catalog::PassiveNodeDef {
+            skill: 7855,
+            id: "QuestFlagRewardPassiveTattoo3".into(),
+            name: Some("Tattoo of Ngamahu".into()),
+            kind: pobr_data::catalog::PassiveNodeKind::Notable,
+            stats: Vec::new(),
+            native_stats: None,
+            group: None,
+            orbit: None,
+            orbit_index: None,
+            x: None,
+            y: None,
+            connections: Vec::new(),
+            ascendancy_id: None,
+            unlock_constraint: None,
+            variants: Vec::new(),
+            variant_effects: vec![pobr_data::catalog::PassiveVariantEffect {
+                effect: 47471,
+                id: Some("QuestFlagRewardPassiveTattoo3_2Used_".into()),
+                name: Some("Fire Tattoo of Ngamahu".into()),
+                stats: vec!["+5% to [Resistances|Fire Resistance]".into()],
+            }],
+            icon: None,
+            apply_to_armour: false,
+        });
+    let both_build = parse_build(&with_override(
+        r#"<Input name="questAct 4Halls Of The DeadNgamahu's Test" string="+5% to Fire Resistance"/>"#,
+    ))
+    .unwrap();
+    let matched_both = diagnose(
+        &both_build,
+        &tree_with_quest,
+        &DataOrchestratorOptions::default(),
+    )
+    .unwrap()
+    .session
+    .output()
+    .clone();
+    assert!(
+        (matched_both.fire_resistance - out.fire_resistance).abs() < 1e-6,
+        "Matched quest VariantOverride must not double-count legacy <Config> ({} vs {})",
+        matched_both.fire_resistance,
+        out.fire_resistance
+    );
 }
 
 #[test]
@@ -1077,11 +1129,29 @@ fn entwined_realities_and_baryanic_leylines_radius_jewel_scaling() {
     .unwrap();
     let jewel_state =
         pobr_build::calc_orchestrator::passive_jewel_state(&entwined_build, test_data());
+    let expected_band = test_data().passive_nodes[&32905]
+        .stats
+        .iter()
+        .find_map(|stat| {
+            let lower = stat.to_ascii_lowercase();
+            let rest = lower.strip_prefix("non-keystone passive skills in ")?;
+            let label = rest.split(" radius ").next()?;
+            test_data()
+                .jewel_radii
+                .tree_versions
+                .values()
+                .flat_map(|bands| bands.iter())
+                .find(|band| band.label.eq_ignore_ascii_case(label))
+        })
+        .expect("Entwined Realities radius band");
+    let expected_outer =
+        f64::from(expected_band.outer) * test_data().jewel_radii.distance_multiplier;
     assert!(
         jewel_state.rings.iter().any(|ring| ring.source == 32905
             && ring.center == 52
-            && (ring.outer - 966.0).abs() < 1e-3),
-        "Entwined Realities should emit a Medium ring (966.0) around allocated Keystone 52: {:?}",
+            && (ring.outer - expected_outer).abs() < 1e-3),
+        "Entwined Realities should emit a {} ring ({expected_outer}) around allocated Keystone 52: {:?}",
+        expected_band.label,
         jewel_state.rings
     );
     let grant = jewel_state
@@ -1101,6 +1171,29 @@ fn entwined_realities_and_baryanic_leylines_radius_jewel_scaling() {
                 .is_some_and(|n| n.kind != pobr_data::catalog::PassiveNodeKind::Keystone)
         }),
         "Entwined Realities must exclude Keystones from allocation grants"
+    );
+
+    // 1b. Entwined Realities dynamically honors the node's radius band label
+    //     (e.g. PoE2 1.0.1's Very Large Radius = 1500 * 0.84 = 1260.0).
+    let mut very_large_data = test_data().clone();
+    very_large_data
+        .passive_nodes
+        .get_mut(&32905)
+        .expect("Entwined Realities node 32905")
+        .stats = vec![
+        "Non-Keystone Passive Skills in Very Large Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree".into(),
+    ];
+    let very_large_state =
+        pobr_build::calc_orchestrator::passive_jewel_state(&entwined_build, &very_large_data);
+    assert!(
+        very_large_state
+            .rings
+            .iter()
+            .any(|ring| ring.source == 32905
+                && ring.center == 52
+                && (ring.outer - 1260.0).abs() < 1e-3),
+        "Entwined Realities should emit a Very Large ring (1260.0) when node text specifies Very Large Radius: {:?}",
+        very_large_state.rings
     );
 
     // 2. Baryanic Leylines (passive 36891): Non-Unique Time-Lost Jewels have 40% increased radius.

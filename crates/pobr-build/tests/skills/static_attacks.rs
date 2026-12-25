@@ -1204,46 +1204,59 @@ fn buried_blades_presence_uses_the_enabled_source_limit_and_global_bonuses() {
         ConfigInputValue::Number(40.0),
     );
 
-    let check = |b: &Build, count: f64, effective_rage: f64| {
+    let base_pillar_limit = |skill_id: &str| {
+        crate::test_data()
+            .effect_stats(skill_id, 1, 0, None)
+            .all()
+            .find(|s| s.stat == "base_maximum_number_of_blade_pillars_allowed")
+            .map(|s| s.value)
+            .expect("base_maximum_number_of_blade_pillars_allowed")
+    };
+    let low_limit = base_pillar_limit("TriggeredBladePillarPlayer");
+    let high_limit = base_pillar_limit("TriggeredBladePillarPlayerHighLimit");
+    assert!(high_limit > low_limit);
+    let rage_for = |count: f64| (20.0 * (1.0 + 0.02 * count)).floor();
+
+    let check = |b: &Build, count: f64| {
         let session = run(b, &["Adds 10 to 20 Lightning Damage to Attacks"]);
         assert_eq!(session.config().multiplier("BuriedBladesInPresence"), count);
-        assert_eq!(session.config().multiplier("RageEffect"), effective_rage);
+        assert_eq!(session.config().multiplier("RageEffect"), rage_for(count));
         assert!((session.output().shock_effect_mod - (1.0 + 0.02 * count)).abs() < 1e-8);
         assert!(session.unsupported_modifier_texts().is_empty());
     };
 
-    check(&b, 40.0, 36.0);
+    check(&b, 40.0);
     b = b.add_socket_group(SocketGroup::new().with_gem_skill("EarthrendPlayer", 1));
-    check(&b, 10.0, 24.0);
+    check(&b, low_limit);
     b = b.add_socket_group(SocketGroup::new().with_gem_skill("RainOfSteelPlayer", 1));
-    check(&b, 15.0, 26.0);
+    check(&b, high_limit);
     b.socket_groups[2].weapon_set = Some(2);
-    check(&b, 10.0, 24.0);
+    check(&b, low_limit);
 
     // Both +1 small passives and the +3 notable use the same raw stat as the sword suffix.
     b = with_nodes(b, "53237,49770,19245,32979,57376");
-    check(&b, 15.0, 26.0);
+    check(&b, low_limit + 5.0);
     b.items
         .get_mut(&EquipmentSlot::Weapon1)
         .unwrap()
         .modifier_texts
         .push("+3 to Buried Blade Limit".into());
-    check(&b, 18.0, 27.0);
+    check(&b, low_limit + 8.0);
 
     b.socket_groups[2].weapon_set = None;
-    check(&b, 23.0, 29.0);
+    check(&b, high_limit + 8.0);
     b.socket_groups[1].enabled = false;
     b.socket_groups[2].gem_skills[0].enabled = false;
-    check(&b, 40.0, 36.0);
+    check(&b, 40.0);
 
     b = b.add_socket_group(
         SocketGroup::new()
             .with_gem_skill("SparkPlayer", 1)
             .with_gem_skill("SupportBladeEruptionPlayer", 1),
     );
-    check(&b, 40.0, 36.0);
+    check(&b, 40.0);
     b.socket_groups[3].gem_skills[0].skill_id = "Melee1HSwordPlayer".into();
-    check(&b, 18.0, 27.0);
+    check(&b, low_limit + 8.0);
 }
 
 #[test]
@@ -1441,8 +1454,19 @@ fn aftershock_fissure_damage_and_extra_channel_stages_do_not_multiply_each_other
     let b = with_nodes(b, "59540,42275");
     let result = run(&b, &[]);
     let out = result.output();
+    let aftershock_more = crate::test_data()
+        .effect_stats("VolcanicFissurePlayer", 1, 0, None)
+        .all()
+        .find(|s| s.stat == "active_skill_aftershock_damage_+%_final")
+        .map(|s| s.value)
+        .expect("VolcanicFissurePlayer aftershock damage final");
+    let expected_dps_mult = 1.0 + 0.7 * (1.0 + aftershock_more / 100.0);
     assert_eq!(pobr_build::display_value(out, "AftershockHits"), 0.7);
-    assert!((pobr_build::display_value(out, "DpsMultiplier") - 1.21).abs() < 1e-9);
+    assert!(
+        (pobr_build::display_value(out, "DpsMultiplier") - expected_dps_mult).abs() < 1e-9,
+        "got {}, expected {expected_dps_mult} (aftershock_more={aftershock_more})",
+        pobr_build::display_value(out, "DpsMultiplier")
+    );
     assert_eq!(out.hit_calcs.dps.hit_rate_multiplier, 1.7);
     let reference = calculate_with_data_session(
         &b,
