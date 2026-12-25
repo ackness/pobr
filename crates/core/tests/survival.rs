@@ -266,8 +266,8 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
             .iter()
             .any(|u| u.reason == "missing_enemy_hit_damage")
     );
-    // Chaos pool = 1000 + 200*0.5 = 1100; at -60% res -> 1100 / 1.6 = 687.5 (lowest).
-    approx(r_miss.metrics[&MetricId::WorstMaxHit], 687.5, 1e-6);
+    // Elemental pool = 1200 at -60% res -> 1200 / 1.6 = 750.0 (Chaos has 0% campaign penalty -> 1100).
+    approx(r_miss.metrics[&MetricId::WorstMaxHit], 750.0, 1e-6);
 
     // enemy_hit_damage present but evasion > 0 with missing enemy_accuracy fails honestly.
     let eva_no_acc = BuildSpec {

@@ -220,6 +220,7 @@ impl Session {
             });
         }
 
+        extra_unsupported.extend(build.import_unsupported.iter().cloned());
         let mut out = if let Some(pack) = &self.pack {
             let (effective, mut pack_unsupported) = resolve_build_with_pack(build, pack);
             extra_unsupported.append(&mut pack_unsupported);

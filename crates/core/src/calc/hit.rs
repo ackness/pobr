@@ -38,6 +38,7 @@ pub(crate) fn settle_weapon_base(
     base_phys_max: f64,
     local_add: [f64; 5],
     local_phys_inc_pct: f64,
+    quality_pct: f64,
     no_phys: bool,
     global_add: [f64; 5],
 ) -> (f64, [f64; 5]) {
@@ -45,7 +46,9 @@ pub(crate) fn settle_weapon_base(
         0.0
     } else {
         let raw_phys = ((base_phys_min + base_phys_max) * 0.5 + local_add[0]).max(0.0);
-        raw_phys * (1.0 + local_phys_inc_pct / 100.0).max(0.0)
+        raw_phys
+            * (1.0 + local_phys_inc_pct / 100.0).max(0.0)
+            * (1.0 + quality_pct.max(0.0) / 100.0)
     };
     let mut by_elem = [0.0_f64; 5];
     by_elem[0] = settled_weapon_phys + global_add[0];

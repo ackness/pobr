@@ -136,6 +136,35 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         }],
     )?;
 
+    // Core PoE2 defence Keystones consumed directly by `calc::survival`.
+    let keystone_rows: &[(&str, K)] = &[
+        ("keystone_chaos_inoculation", K::KeystoneChaosInoculation),
+        ("keystone_eldritch_battery", K::KeystoneEldritchBattery),
+        ("keystone_iron_reflexes", K::KeystoneIronReflexes),
+        ("keystone_blood_magic", K::KeystoneBloodMagic),
+        ("keystone_mana_shield", K::KeystoneMindOverMatter),
+    ];
+    for &(id, stat) in keystone_rows {
+        reg.register_single(id, vec![m(T::Player, stat, M::Flag, U::Flat)])?;
+    }
+    reg.register_single(
+        "spell_damage_+%_per_100_maximum_mana",
+        vec![m(
+            T::Player,
+            K::SpellDmgPer100MaxMana,
+            M::Base,
+            U::PercentPoints,
+        )],
+    )?;
+    reg.register_single(
+        "evasion_rating_+_per_1_helmet_energy_shield",
+        vec![m(T::Player, K::EvasionPerHelmetEs, M::Base, U::Flat)],
+    )?;
+    reg.register_single(
+        "maximum_energy_shield_+1_per_x_body_armour_evasion_rating",
+        vec![m(T::Player, K::EsPerXBodyEvasion, M::Base, U::Flat)],
+    )?;
+
     // Companion stats target `TargetSel::Minion` and are evaluated by `calc::minions`.
     let companion_rows: &[(&str, K, M, U)] = &[
         (

@@ -8,14 +8,16 @@ use flate2::read::ZlibDecoder;
 use serde::{Deserialize, Serialize};
 
 use crate::calc::BuildSpec;
-use crate::clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
+use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::pack::GamePack;
+use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{
     LocaleCode, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatOrigin,
 };
 
 pub const MAX_ENCODED_BYTES: usize = 512 * 1024;
 pub const MAX_DECODED_BYTES: usize = 4 * 1024 * 1024;
+const MAX_MOD_LINE_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecodedBuildCode {
@@ -44,6 +46,80 @@ pub struct ImportedBuild {
     pub summary: ImportSummary,
 }
 
+#[derive(Debug, Default)]
+struct ParsedConfig {
+    resistance_penalty: Option<f64>,
+    enable_bonded_mods: bool,
+    quest_lines: Vec<String>,
+    conditions: Vec<ConditionKey>,
+    vars: Vec<(ScenarioVar, f64)>,
+    enemy_exposures: [f64; 5],
+}
+
+#[derive(Debug, Default)]
+struct ItemHeaderInfo {
+    armour: f64,
+    evasion: f64,
+    es: f64,
+    block: f64,
+    quality: f64,
+    selected_variant: Option<u32>,
+    filled_sockets: usize,
+    has_hdr_armour: bool,
+    has_hdr_evasion: bool,
+    has_hdr_es: bool,
+}
+
+/// Shared item header key table used by header extraction, base-name extraction, and mod filtering.
+const ITEM_HEADER_PREFIXES: &[&str] = &[
+    "Rarity:",
+    "Unique ID:",
+    "Item Level:",
+    "Quality:",
+    "Sockets:",
+    "LevelReq:",
+    "Implicits:",
+    "Variant:",
+    "Selected Variant:",
+    "Has Alt Variant:",
+    "League:",
+    "Radius:",
+    "Limited to:",
+    "Armour:",
+    "ArmourBasePercentile:",
+    "Evasion:",
+    "Evasion Rating:",
+    "EvasionBasePercentile:",
+    "Energy Shield:",
+    "EnergyShieldBasePercentile:",
+    "Ward:",
+    "Runic Ward:",
+    "Spirit:",
+    "Block Chance:",
+    "Charm Slots:",
+    "Catalyst:",
+    "CatalystQuality:",
+    "Base Type Id:",
+    "Physical Damage:",
+    "Elemental Damage:",
+    "Chaos Damage:",
+    "Critical Strike Chance:",
+    "Attacks per Second:",
+    "Weapon Range:",
+    "Crafted:",
+    "Prefix:",
+    "Suffix:",
+    "Rune:",
+];
+
+fn is_item_header_line(line: &str) -> bool {
+    ITEM_HEADER_PREFIXES.iter().any(|p| line.starts_with(p))
+        || matches!(
+            line,
+            "Corrupted" | "Mirrored" | "Unidentified" | "Sanctified" | "Foil" | "Twice Corrupted"
+        )
+}
+
 fn inflate_build_xml(code: &str) -> Result<String, String> {
     let trimmed = code.trim();
     (!trimmed.is_empty()).ok_or("empty build code")?;
@@ -64,7 +140,7 @@ fn inflate_build_xml(code: &str) -> Result<String, String> {
 /// Decodes a PoB URL-safe Base64 + zlib build code with strict size limits.
 pub fn decode_build_code(code: &str) -> Result<DecodedBuildCode, String> {
     let xml = inflate_build_xml(code)?;
-    parse_minimal_pob_xml(&xml)
+    parse_minimal_pob_xml(&xml, true)
 }
 
 /// Imports a PoB URL-safe Base64 + zlib build code into a live `BuildSpec` + `ImportSummary`.
@@ -74,10 +150,26 @@ pub fn import_build_code(
     decoder: Option<&ClipboardDecoder>,
 ) -> Result<ImportedBuild, String> {
     let xml = inflate_build_xml(code)?;
-    let decoded = parse_minimal_pob_xml(&xml)?;
+    let decoded = parse_minimal_pob_xml(&xml, false)?;
     let items_by_id = parse_items_by_id(&xml)?;
-    let equipped_slots = parse_equipped_slots(&xml);
-    let (main_skill, main_skill_id, main_skill_level, linked_supports) = parse_main_skill(&xml);
+    let (mut equipped_slots, ring_pair) = parse_equipped_slots(&xml);
+    // Kalandra's Touch (`Reflects opposite Ring`) in the active ItemSet mirrors the opposite ring.
+    if let Some((r1, r2)) = ring_pair {
+        let mirrors = |id: &str| {
+            items_by_id
+                .get(id)
+                .is_some_and(|t| t.contains("Reflects opposite Ring"))
+        };
+        if mirrors(&r1) && !mirrors(&r2) {
+            equipped_slots.push((SlotKind::Jewellery, r2));
+        } else if mirrors(&r2) && !mirrors(&r1) {
+            equipped_slots.push((SlotKind::Jewellery, r1));
+        }
+    }
+
+    let config = parse_pob_config(&xml);
+    let (main_skill, main_skill_id, main_skill_level, linked_supports) =
+        parse_main_skill(&xml, pack);
     let skill_level = pack.and_then(|p| {
         if !main_skill_id.is_empty()
             && p.skill_levels
@@ -103,25 +195,50 @@ pub fn import_build_code(
 
     let mut build = BuildSpec {
         level: decoded.level,
+        class_name: decoded.class_name.clone(),
         base_life: 28.0 + f64::from(decoded.level) * 12.0,
         base_mana: 34.0 + f64::from(decoded.level) * 4.0,
         base_es: 0.0,
+        skip_base_implicits: true,
         weapons: Vec::new(),
         allocated_passives: decoded.passive_nodes.clone(),
         skill_level,
         linked_supports: resolved_supports,
         ..BuildSpec::default()
     };
-    build.scenario.base_resistance_penalty = -60.0;
+    build.scenario.base_resistance_penalty = config.resistance_penalty.unwrap_or(-60.0);
     build.scenario.apply_crit_average = true;
+    for cond in config.conditions {
+        build.scenario.conditions.insert(cond);
+    }
+    for (var, val) in config.vars {
+        build.scenario.vars.insert(var, val);
+    }
+    for (i, exp) in config.enemy_exposures.into_iter().enumerate() {
+        build.scenario.enemy_resists[i] += exp;
+    }
+
+    // Bind passive-tree attribute selections by node graph_id (re-validated against allocated_passives).
+    let mut attr_map = BTreeMap::new();
+    parse_attribute_overrides(&xml, &mut attr_map, &mut build.import_unsupported);
+    build.passive_attribute_choices = attr_map.into_iter().collect();
+
     let mut decoded_item_packets = 0usize;
     let mut unmatched_item_lines = 0usize;
 
+    // Decode equipped items in the active ItemSet.
     for (slot, item_id) in equipped_slots {
-        let Some(raw_text) = items_by_id.get(&item_id) else {
+        let Some(&raw_text) = items_by_id.get(item_id.as_str()) else {
             continue;
         };
-        let (hdr_arm, hdr_eva, hdr_es) = extract_item_header_defences(raw_text);
+        let hdr = extract_item_header_info(raw_text);
+        if hdr.block > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
+            build.base_block_chance = build.base_block_chance.max(hdr.block);
+        }
+        if hdr.quality > 0.0 && matches!(slot, SlotKind::WeaponMain | SlotKind::WeaponOff) {
+            build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
+        }
+
         if let Some(p) = pack
             && let Some(base_name) = extract_item_base_name(raw_text)
             && let Some(base_rec) = p
@@ -129,48 +246,116 @@ pub fn import_build_code(
                 .iter()
                 .find(|b| b.name.eq_ignore_ascii_case(base_name) || b.id == base_name)
         {
-            // Apply local defence delta above base item props (from local quality & local mods already settled in PoB item header).
-            if let Some(arm) = base_rec.armour {
-                build.base_armour += (hdr_arm - f64::from(arm.armour)).max(0.0);
-                build.base_evasion += (hdr_eva - f64::from(arm.evasion)).max(0.0);
-                build.base_es += (hdr_es - f64::from(arm.energy_shield)).max(0.0);
+            if hdr.has_hdr_armour || hdr.has_hdr_evasion || hdr.has_hdr_es {
+                build.item_armour_overrides.push((
+                    slot,
+                    base_rec.id.clone(),
+                    [
+                        if hdr.has_hdr_armour { hdr.armour } else { 0.0 },
+                        if hdr.has_hdr_evasion {
+                            hdr.evasion
+                        } else {
+                            0.0
+                        },
+                        if hdr.has_hdr_es { hdr.es } else { 0.0 },
+                    ],
+                ));
             }
             build.equipped_bases.push((slot, base_rec.id.clone()));
         } else {
-            build.base_armour += hdr_arm;
-            build.base_evasion += hdr_eva;
-            build.base_es += hdr_es;
+            build.base_armour += hdr.armour;
+            build.base_evasion += hdr.evasion;
+            build.base_es += hdr.es;
         }
 
-        let clean_mods = extract_pob_item_mod_lines(raw_text);
-        if let Some(dec) = decoder
-            && !clean_mods.is_empty()
-            && let Ok(lines) = dec.decode_block(&clean_mods, LocaleCode::En, slot)
-        {
-            for line in lines {
-                let maybe_cand: Option<DecodeCandidate> = match line {
-                    LineDecode::Resolved(cand) => Some(cand),
-                    LineDecode::Ambiguous { .. } | LineDecode::Unmatched { .. } => {
-                        unmatched_item_lines += 1;
-                        None
-                    }
-                };
-                if let Some(cand) = maybe_cand {
-                    decoded_item_packets += 1;
+        let (clean_mods, anoints) =
+            extract_pob_item_mod_lines(raw_text, &hdr, config.enable_bonded_mods);
+        if let Some(p) = pack {
+            for target in anoints {
+                if let Some(node) = p
+                    .passives
+                    .iter()
+                    .find(|n| n.name.eq_ignore_ascii_case(&target))
+                    && !build.allocated_passives.contains(&node.graph_id)
+                {
+                    build.allocated_passives.push(node.graph_id);
+                }
+            }
+        }
+        decode_item_into_packets(
+            &clean_mods,
+            slot,
+            &item_id,
+            &hdr,
+            decoder,
+            &mut build.packets,
+            &mut decoded_item_packets,
+            &mut unmatched_item_lines,
+        )?;
+    }
+
+    // Bind socketed passive-tree jewels to their owning `nodeId` so unallocating the socket node
+    // cleanly disables the jewel's modifiers on re-evaluation.
+    let mut jewel_map: BTreeMap<u32, Vec<SourcePacket>> = BTreeMap::new();
+    for (node_id, item_id) in parse_tree_socket_jewels(&xml) {
+        let Some(&raw_text) = items_by_id.get(item_id.as_str()) else {
+            continue;
+        };
+        let hdr = extract_item_header_info(raw_text);
+        let (clean_mods, _) = extract_pob_item_mod_lines(raw_text, &hdr, config.enable_bonded_mods);
+        let entry = jewel_map.entry(node_id).or_default();
+        decode_item_into_packets(
+            &clean_mods,
+            SlotKind::Jewel,
+            &item_id,
+            &hdr,
+            decoder,
+            entry,
+            &mut decoded_item_packets,
+            &mut unmatched_item_lines,
+        )?;
+    }
+    build.socketed_jewels = jewel_map.into_iter().collect();
+
+    // Decode PoB2 <Config> quest reward strings via the same data-driven ClipboardDecoder.
+    if let Some(dec) = decoder
+        && !config.quest_lines.is_empty()
+    {
+        let block = config.quest_lines.join("\n");
+        let lines = dec.decode_block(&block, LocaleCode::En, SlotKind::Jewellery)?;
+        for (qi, line) in lines.into_iter().enumerate() {
+            match line {
+                LineDecode::Resolved(cand) => {
                     build.packets.push(SourcePacket {
-                        instance_id: SourceInstanceId(format!(
-                            "import_item_{item_id}_{decoded_item_packets}"
-                        )),
+                        instance_id: SourceInstanceId(format!("config_quest_{qi}")),
                         domain: SourceDomain::Clipboard {
                             locale: LocaleCode::En,
-                            slot,
+                            slot: SlotKind::Jewellery,
                         },
                         slots: cand.slots,
                         provenance: Provenance {
-                            entity_id: format!("item_{item_id}"),
+                            entity_id: "config_quest".into(),
                             raw_text: Some(cand.template),
                             origin: StatOrigin::Authored,
                         },
+                    });
+                }
+                LineDecode::Ambiguous { raw_line, .. } => {
+                    unmatched_item_lines += 1;
+                    build.import_unsupported.push(UnsupportedEntry {
+                        instance_id: SourceInstanceId(format!("config_quest_{qi}")),
+                        stat_id: raw_line,
+                        value: 0.0,
+                        reason: "ambiguous_quest_reward".into(),
+                    });
+                }
+                LineDecode::Unmatched { raw_line } => {
+                    unmatched_item_lines += 1;
+                    build.import_unsupported.push(UnsupportedEntry {
+                        instance_id: SourceInstanceId(format!("config_quest_{qi}")),
+                        stat_id: raw_line,
+                        value: 0.0,
+                        reason: "unmatched_quest_reward".into(),
                     });
                 }
             }
@@ -191,13 +376,88 @@ pub fn import_build_code(
     Ok(ImportedBuild { build, summary })
 }
 
-fn map_pob_slot(name: &str) -> Option<SlotKind> {
-    if name.starts_with("Weapon 1 Swap") || name.starts_with("Weapon 2 Swap") {
-        return None;
+#[allow(clippy::too_many_arguments)]
+fn decode_item_into_packets(
+    clean_mods: &str,
+    slot: SlotKind,
+    item_id: &str,
+    hdr: &ItemHeaderInfo,
+    decoder: Option<&ClipboardDecoder>,
+    out_packets: &mut Vec<SourcePacket>,
+    decoded_item_packets: &mut usize,
+    unmatched_item_lines: &mut usize,
+) -> Result<(), String> {
+    let Some(dec) = decoder else {
+        return Ok(());
+    };
+    if clean_mods.is_empty() {
+        return Ok(());
     }
+    let lines = dec.decode_block(clean_mods, LocaleCode::En, slot)?;
+    for line in lines {
+        let mut cand = match line {
+            LineDecode::Resolved(cand) => cand,
+            LineDecode::Ambiguous { .. } | LineDecode::Unmatched { .. } => {
+                *unmatched_item_lines += 1;
+                continue;
+            }
+        };
+        if matches!(
+            slot,
+            SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
+        ) && (hdr.has_hdr_armour || hdr.has_hdr_evasion || hdr.has_hdr_es)
+        {
+            cand.slots
+                .retain(|s| !is_redundant_local_armour_stat(&s.stat_id, hdr));
+            if cand.slots.is_empty() {
+                continue;
+            }
+        }
+        *decoded_item_packets += 1;
+        out_packets.push(SourcePacket {
+            instance_id: SourceInstanceId(format!("import_item_{item_id}_{decoded_item_packets}")),
+            domain: SourceDomain::Clipboard {
+                locale: LocaleCode::En,
+                slot,
+            },
+            slots: cand.slots,
+            provenance: Provenance {
+                entity_id: format!("item_{item_id}"),
+                raw_text: Some(cand.template),
+                origin: StatOrigin::Authored,
+            },
+        });
+    }
+    Ok(())
+}
+
+fn is_redundant_local_armour_stat(stat_id: &str, hdr: &ItemHeaderInfo) -> bool {
+    if !stat_id.starts_with("local_") {
+        return false;
+    }
+    let arm_stat = stat_id.contains("physical_damage_reduction_rating")
+        || stat_id.starts_with("local_base_armour")
+        || stat_id.contains("armour_and_")
+        || stat_id.contains("armour_evasion_");
+    let eva_stat = stat_id.contains("evasion_rating")
+        || stat_id.starts_with("local_base_evasion")
+        || stat_id.contains("evasion_and_")
+        || stat_id.contains("armour_and_evasion")
+        || stat_id.contains("armour_evasion_");
+    let es_stat = stat_id.contains("local_energy_shield") || stat_id.contains("_and_energy_shield");
+    (hdr.has_hdr_armour && arm_stat)
+        || (hdr.has_hdr_evasion && eva_stat)
+        || (hdr.has_hdr_es && es_stat)
+}
+
+fn map_pob_slot(name: &str, weapon_set: &str) -> Option<SlotKind> {
+    let use_swap = weapon_set == "2";
     match name {
-        "Weapon 1" => Some(SlotKind::WeaponMain),
-        "Weapon 2" => Some(SlotKind::WeaponOff),
+        "Weapon 1" if !use_swap => Some(SlotKind::WeaponMain),
+        "Weapon 2" if !use_swap => Some(SlotKind::WeaponOff),
+        "Weapon 1 Swap" if use_swap => Some(SlotKind::WeaponMain),
+        "Weapon 2 Swap" if use_swap => Some(SlotKind::WeaponOff),
+        "Weapon 1" | "Weapon 2" | "Weapon 1 Swap" | "Weapon 2 Swap" => None,
         "Body Armour" | "Helmet" | "Gloves" | "Boots" => Some(SlotKind::Armour),
         "Shield" => Some(SlotKind::Shield),
         "Amulet" | "Ring 1" | "Ring 2" | "Belt" => Some(SlotKind::Jewellery),
@@ -209,8 +469,9 @@ fn map_pob_slot(name: &str) -> Option<SlotKind> {
     }
 }
 
-fn parse_items_by_id(xml: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut map = BTreeMap::new();
+/// Shared zero-copy `<Item id="...">...</Item>` scanner.
+fn iter_items(xml: &str) -> Result<Vec<(Option<&str>, &str)>, String> {
+    let mut out = Vec::new();
     let mut rest = xml;
     while let Some(start) = rest.find("<Item ") {
         let after_open = &rest[start..];
@@ -223,27 +484,45 @@ fn parse_items_by_id(xml: &str) -> Result<BTreeMap<String, String>, String> {
             .find("</Item>")
             .ok_or("missing </Item> closing tag in build XML")?;
         let item_text = body[..end].trim();
-        if let Some(id) = extract_attr(open_tag, "id")
-            && !item_text.is_empty()
-        {
-            map.insert(id.to_owned(), item_text.to_owned());
+        if !item_text.is_empty() {
+            out.push((extract_attr(open_tag, "id"), item_text));
         }
         rest = &body[end + 7..];
+    }
+    Ok(out)
+}
+
+fn parse_items_by_id(xml: &str) -> Result<BTreeMap<&str, &str>, String> {
+    let mut map = BTreeMap::new();
+    for (id, text) in iter_items(xml)? {
+        if let Some(id) = id {
+            map.insert(id, text);
+        }
     }
     Ok(map)
 }
 
-fn parse_equipped_slots(xml: &str) -> Vec<(SlotKind, String)> {
-    let Some(start) = xml.find("<ItemSet ") else {
-        return Vec::new();
+type EquippedSlots = (Vec<(SlotKind, String)>, Option<(String, String)>);
+
+fn parse_equipped_slots(xml: &str) -> EquippedSlots {
+    let items_tag = find_tag(xml, "Items");
+    let active_set = items_tag
+        .and_then(|t| extract_attr(t, "activeItemSet"))
+        .unwrap_or("1");
+    let weapon_set = items_tag
+        .and_then(|t| extract_attr(t, "weaponSet"))
+        .unwrap_or("1");
+
+    let Some(body) = extract_block_by_id(xml, "ItemSet", active_set) else {
+        return (Vec::new(), None);
     };
-    let section = &xml[start..];
-    let end = section.find("</ItemSet>").unwrap_or(section.len());
-    let body = &section[..end];
+
     let mut slots = Vec::new();
-    let mut rest = body;
-    while let Some(s) = rest.find("<Slot ") {
-        let after = &rest[s..];
+    let mut r1 = None;
+    let mut r2 = None;
+    let mut srest = body;
+    while let Some(s) = srest.find("<Slot ") {
+        let after = &srest[s..];
         let Some(gt) = after.find('>') else {
             break;
         };
@@ -252,47 +531,320 @@ fn parse_equipped_slots(xml: &str) -> Vec<(SlotKind, String)> {
             (extract_attr(tag, "name"), extract_attr(tag, "itemId"))
             && item_id != "0"
             && !item_id.is_empty()
-            && let Some(slot) = map_pob_slot(name)
         {
-            slots.push((slot, item_id.to_owned()));
+            if name == "Ring 1" {
+                r1 = Some(item_id.to_owned());
+            } else if name == "Ring 2" {
+                r2 = Some(item_id.to_owned());
+            }
+            if let Some(slot) = map_pob_slot(name, weapon_set) {
+                slots.push((slot, item_id.to_owned()));
+            }
         }
-        rest = &after[gt + 1..];
+        srest = &after[gt + 1..];
     }
-    slots
+    let ring_pair = r1.zip(r2);
+    (slots, ring_pair)
 }
 
-/// Extracts locally-settled Armour / Evasion / Energy Shield from PoB item header lines
-/// (e.g. `Armour: 1420`, `Evasion Rating: 850`, `Energy Shield: 310`).
-fn extract_item_header_defences(raw_text: &str) -> (f64, f64, f64) {
-    let mut armour = 0.0;
-    let mut evasion = 0.0;
-    let mut es = 0.0;
+/// Extracts `(nodeId, itemId)` pairs for jewels socketed in the active `<Tree><Spec><Sockets>`.
+fn parse_tree_socket_jewels(xml: &str) -> Vec<(u32, String)> {
+    let Some(spec_body) = extract_active_spec_body(xml) else {
+        return Vec::new();
+    };
+    let Some(start) = spec_body.find("<Sockets>") else {
+        return Vec::new();
+    };
+    let after = &spec_body[start..];
+    let end = after.find("</Sockets>").unwrap_or(after.len());
+    let body = &after[..end];
+    let mut out = Vec::new();
+    let mut rest = body;
+    while let Some(s) = rest.find("<Socket ") {
+        let sa = &rest[s..];
+        let Some(gt) = sa.find('>') else {
+            break;
+        };
+        let tag = &sa[..=gt];
+        if let (Some(node_str), Some(item_id)) =
+            (extract_attr(tag, "nodeId"), extract_attr(tag, "itemId"))
+            && item_id != "0"
+            && !item_id.is_empty()
+            && let Ok(nid) = node_str.parse::<u32>()
+        {
+            out.push((nid, item_id.to_owned()));
+        }
+        rest = &sa[gt + 1..];
+    }
+    out
+}
+
+fn parse_attribute_overrides(
+    xml: &str,
+    out: &mut BTreeMap<u32, String>,
+    unsupported: &mut Vec<UnsupportedEntry>,
+) {
+    let Some(spec) = extract_active_spec_body(xml) else {
+        return;
+    };
+    let Some(tag) = find_tag(spec, "AttributeOverride") else {
+        return;
+    };
+    for (attr, label) in [
+        ("strNodes", "str"),
+        ("dexNodes", "dex"),
+        ("intNodes", "int"),
+    ] {
+        let Some(list) = extract_attr(tag, attr) else {
+            continue;
+        };
+        for tok in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let Ok(gid) = tok.parse::<u32>() else {
+                unsupported.push(UnsupportedEntry {
+                    instance_id: SourceInstanceId("tree_attribute_overrides".into()),
+                    stat_id: format!("attribute_override:{tok}"),
+                    value: 0.0,
+                    reason: "invalid_attribute_override_node".into(),
+                });
+                continue;
+            };
+            if let Some(prev) = out.insert(gid, label.to_owned())
+                && prev != label
+            {
+                unsupported.push(UnsupportedEntry {
+                    instance_id: SourceInstanceId(format!("attr_override:{gid}")),
+                    stat_id: format!("passive_attribute_override:{gid}"),
+                    value: f64::from(gid),
+                    reason: "conflicting_attribute_override".into(),
+                });
+            }
+        }
+    }
+}
+
+fn parse_pob_config(xml: &str) -> ParsedConfig {
+    let mut cfg = ParsedConfig::default();
+    let Some(start) = xml.find("<Config") else {
+        return cfg;
+    };
+    let after = &xml[start..];
+    let end = after.find("</Config>").unwrap_or(after.len());
+    let config_block = &after[..end];
+    let active_cfg = find_tag(config_block, "Config")
+        .and_then(|t| extract_attr(t, "activeConfigSet"))
+        .unwrap_or("1");
+    let body = extract_block_by_id(config_block, "ConfigSet", active_cfg).unwrap_or(config_block);
+
+    let mut rest = body;
+    while let Some(s) = rest.find("<Input ") {
+        let ia = &rest[s..];
+        let Some(gt) = ia.find('>') else {
+            break;
+        };
+        let tag = &ia[..=gt];
+        if let Some(name) = extract_attr(tag, "name") {
+            let is_true = extract_attr(tag, "boolean") == Some("true");
+            let num = extract_attr(tag, "number")
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite());
+            match name {
+                "resistancePenalty" => {
+                    if let Some(v) = num {
+                        cfg.resistance_penalty = Some(v);
+                    }
+                }
+                "enableBondedMods" => cfg.enable_bonded_mods = is_true,
+                "conditionCritRecently" if is_true => {
+                    cfg.conditions.push(ConditionKey::CritRecently)
+                }
+                "conditionLowLife" if is_true => cfg.conditions.push(ConditionKey::OnLowLife),
+                "conditionFullLife" if is_true => cfg.conditions.push(ConditionKey::OnFullLife),
+                "conditionEnemyFrozen" if is_true => cfg.conditions.push(ConditionKey::EnemyFrozen),
+                "conditionEnemyFireExposure" if is_true => cfg.enemy_exposures[1] -= 20.0,
+                "conditionEnemyColdExposure" if is_true => cfg.enemy_exposures[2] -= 20.0,
+                "conditionEnemyLightningExposure" if is_true => cfg.enemy_exposures[3] -= 20.0,
+                "multiplierRage" => {
+                    if let Some(v) = num {
+                        cfg.vars.push((ScenarioVar::Rage, v));
+                    }
+                }
+                "usePowerCharges" if is_true => cfg.vars.push((ScenarioVar::PowerCharges, 3.0)),
+                "useFrenzyCharges" if is_true => cfg.vars.push((ScenarioVar::FrenzyCharges, 3.0)),
+                "useEnduranceCharges" if is_true => {
+                    cfg.vars.push((ScenarioVar::EnduranceCharges, 3.0));
+                }
+                _ if name.starts_with("quest") => {
+                    if let Some(val) = extract_attr(tag, "string") {
+                        for part in val.split("  ") {
+                            let p = part.trim();
+                            if !p.is_empty() && !p.eq_ignore_ascii_case("none") {
+                                cfg.quest_lines.push(p.to_owned());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        rest = &ia[gt + 1..];
+    }
+    cfg
+}
+
+/// Extracts settled header fields (`Armour:`, `Evasion:` / `Evasion Rating:`, `Energy Shield:`,
+/// `Block Chance:`, `Quality:`, `Selected Variant:`, and non-`None` `Rune:` count).
+fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
+    let mut info = ItemHeaderInfo::default();
     for line in raw_text.lines().map(str::trim) {
-        if line == "--------" {
+        if line == "--------" || line.starts_with("Implicits:") {
             break;
         }
         let parse_val = |rest: &str| -> f64 {
             rest.split_whitespace()
                 .next()
-                .and_then(|tok| tok.trim_end_matches(" (augmented)").parse::<f64>().ok())
+                .and_then(|tok| {
+                    tok.trim_start_matches('+')
+                        .trim_end_matches('%')
+                        .parse::<f64>()
+                        .ok()
+                })
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .unwrap_or(0.0)
         };
         if let Some(r) = line.strip_prefix("Armour:") {
-            armour = parse_val(r.trim());
-        } else if let Some(r) = line.strip_prefix("Evasion Rating:") {
-            evasion = parse_val(r.trim());
+            info.armour = parse_val(r.trim());
+            info.has_hdr_armour = info.armour > 0.0;
+        } else if let Some(r) = line
+            .strip_prefix("Evasion Rating:")
+            .or_else(|| line.strip_prefix("Evasion:"))
+        {
+            info.evasion = parse_val(r.trim());
+            info.has_hdr_evasion = info.evasion > 0.0;
         } else if let Some(r) = line.strip_prefix("Energy Shield:") {
-            es = parse_val(r.trim());
+            info.es = parse_val(r.trim());
+            info.has_hdr_es = info.es > 0.0;
+        } else if let Some(r) = line.strip_prefix("Block Chance:") {
+            info.block = parse_val(r.trim());
+        } else if let Some(r) = line.strip_prefix("Quality:") {
+            info.quality = parse_val(r.trim());
+        } else if let Some(r) = line.strip_prefix("Selected Variant:") {
+            info.selected_variant = r.trim().parse::<u32>().ok();
+        } else if let Some(r) = line.strip_prefix("Rune:") {
+            let rune = r.trim();
+            if !rune.is_empty() && !rune.eq_ignore_ascii_case("None") {
+                info.filled_sockets += 1;
+            }
         }
     }
-    (armour, evasion, es)
+    info
 }
 
-/// Extracts only modifier lines from a PoB `<Item>` text block, skipping header/metadata
-/// lines and stripping leading PoB `{crafted}` / `{fractured}` / `{rune}` / `{range:...}` tags.
-fn extract_pob_item_mod_lines(raw_text: &str) -> String {
+/// Linear-time O(N) PoB numeric range expansion `(min-max)` using `{range:R}`.
+fn expand_pob_ranges(line: &str, range: f64) -> String {
+    if !line.contains('(') || line.len() > MAX_MOD_LINE_BYTES {
+        return line.to_owned();
+    }
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'(' {
+            let Some(close_rel) = line[i + 1..].find(')') else {
+                // No closing parenthesis left in the line: copy remainder in O(N) and stop.
+                out.push_str(&line[i..]);
+                break;
+            };
+            let inner = &line[i + 1..i + 1 + close_rel];
+            if let Some(val_str) = eval_range_token(inner, range) {
+                out.push_str(&val_str);
+                i += close_rel + 2;
+                continue;
+            }
+        }
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn eval_range_token(inner: &str, range: f64) -> Option<String> {
+    let search_start = usize::from(inner.starts_with('-'));
+    let dash = inner[search_start..].find('-')? + search_start;
+    let a_str = inner[..dash].trim();
+    let b_str = inner[dash + 1..].trim();
+    let a = a_str.parse::<f64>().ok()?;
+    let b = b_str.parse::<f64>().ok()?;
+    let v = a + range.clamp(0.0, 1.0) * (b - a);
+    if a_str.contains('.') || b_str.contains('.') {
+        let rounded = (v * 100.0).round() / 100.0;
+        let s = format!("{rounded:.2}");
+        Some(s.trim_end_matches('0').trim_end_matches('.').to_owned())
+    } else {
+        Some(format!("{}", v.round() as i64))
+    }
+}
+
+/// Scales the leading numeric value in a `... per Socket filled` modifier by `filled_sockets`.
+fn expand_per_socket_filled(line: &str, filled_sockets: usize) -> Option<String> {
+    let prefix = line.strip_suffix(" per Socket filled")?.trim_end();
+    if filled_sockets == 0 {
+        return Some(String::new());
+    }
+    let scale = filled_sockets as f64;
+    let mut out = String::with_capacity(prefix.len());
+    let mut chars = prefix.chars().peekable();
+    let mut scaled_first = false;
+    while let Some(c) = chars.next() {
+        if !scaled_first
+            && (c.is_ascii_digit()
+                || ((c == '+' || c == '-') && chars.peek().is_some_and(char::is_ascii_digit)))
+        {
+            let sign = if c == '+' {
+                "+"
+            } else if c == '-' {
+                "-"
+            } else {
+                ""
+            };
+            let mut num = String::new();
+            if c.is_ascii_digit() {
+                num.push(c);
+            }
+            while let Some(&nc) = chars.peek() {
+                if nc.is_ascii_digit() || nc == '.' {
+                    num.push(nc);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            if let Ok(v) = num.parse::<f64>() {
+                let prod = v * scale;
+                out.push_str(sign);
+                if num.contains('.') {
+                    let s = format!("{:.2}", (prod * 100.0).round() / 100.0);
+                    out.push_str(s.trim_end_matches('0').trim_end_matches('.'));
+                } else {
+                    out.push_str(&format!("{}", prod.round() as i64));
+                }
+                scaled_first = true;
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    Some(out)
+}
+
+/// Extracts modifier lines and variant/Bonded-filtered `Allocates <Notable>` anoints in one pass.
+fn extract_pob_item_mod_lines(
+    raw_text: &str,
+    hdr: &ItemHeaderInfo,
+    enable_bonded_mods: bool,
+) -> (String, Vec<String>) {
     let mut out = String::new();
+    let mut anoints = Vec::new();
     let mut seen_header_end = false;
     let mut non_header_seen = 0usize;
 
@@ -304,47 +856,12 @@ fn extract_pob_item_mod_lines(raw_text: &str) -> String {
             }
             continue;
         }
-        // Skip PoB item metadata & header key-value lines.
-        if line.starts_with("Rarity:")
-            || line.starts_with("Unique ID:")
-            || line.starts_with("Item Level:")
-            || line.starts_with("Quality:")
-            || line.starts_with("Sockets:")
-            || line.starts_with("LevelReq:")
-            || line.starts_with("Implicits:")
-            || line.starts_with("Variant:")
-            || line.starts_with("Selected Variant:")
-            || line.starts_with("Has Alt Variant:")
-            || line.starts_with("League:")
-            || line.starts_with("Radius:")
-            || line.starts_with("Limited to:")
-            || line.starts_with("Armour:")
-            || line.starts_with("Evasion Rating:")
-            || line.starts_with("Energy Shield:")
-            || line.starts_with("Ward:")
-            || line.starts_with("Block Chance:")
-            || line.starts_with("Physical Damage:")
-            || line.starts_with("Elemental Damage:")
-            || line.starts_with("Chaos Damage:")
-            || line.starts_with("Critical Strike Chance:")
-            || line.starts_with("Attacks per Second:")
-            || line.starts_with("Weapon Range:")
-            || line.starts_with("Crafted:")
-            || line.starts_with("Prefix:")
-            || line.starts_with("Suffix:")
-            || line.starts_with("Rune:")
-            || matches!(
-                line,
-                "Corrupted" | "Mirrored" | "Unidentified" | "Sanctified" | "Foil"
-            )
-        {
+        if is_item_header_line(line) {
             if line.starts_with("Implicits:") {
                 seen_header_end = true;
             }
             continue;
         }
-
-        // Skip item name and base type lines at the top of the PoB block.
         if !seen_header_end {
             non_header_seen += 1;
             if non_header_seen <= 2 {
@@ -352,23 +869,59 @@ fn extract_pob_item_mod_lines(raw_text: &str) -> String {
             }
         }
 
-        // Strip leading PoB tag prefixes such as `{crafted}`, `{fractured}`, `{rune}`, `{range:0.5}`.
+        let mut range = 0.5_f64;
+        let mut variant_allowed = true;
         while line.starts_with('{') {
             if let Some(close) = line.find('}') {
+                let tag = &line[1..close];
+                if let Some(rstr) = tag.strip_prefix("range:")
+                    && let Ok(rv) = rstr.trim().parse::<f64>()
+                    && rv.is_finite()
+                {
+                    range = rv;
+                } else if let Some(vstr) = tag.strip_prefix("variant:")
+                    && let Some(sel) = hdr.selected_variant
+                {
+                    variant_allowed = vstr
+                        .split(',')
+                        .filter_map(|t| t.trim().parse::<u32>().ok())
+                        .any(|v| v == sel);
+                }
                 line = line[close + 1..].trim_start();
             } else {
                 break;
             }
         }
-        if line.is_empty() {
+        if !variant_allowed || line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Bonded:") {
+            if !enable_bonded_mods {
+                continue;
+            }
+            line = rest.trim_start();
+        }
+        if let Some(target) = line.strip_prefix("Allocates ") {
+            let trimmed = target.trim();
+            if !trimmed.is_empty() {
+                anoints.push(trimmed.to_owned());
+            }
+            continue;
+        }
+        let expanded = expand_pob_ranges(line, range);
+        let final_line = match expand_per_socket_filled(&expanded, hdr.filled_sockets) {
+            Some(s) => s,
+            None => expanded,
+        };
+        if final_line.is_empty() {
             continue;
         }
         if !out.is_empty() {
             out.push('\n');
         }
-        out.push_str(line);
+        out.push_str(&final_line);
     }
-    out
+    (out, anoints)
 }
 
 fn extract_item_base_name(raw_text: &str) -> Option<&str> {
@@ -379,15 +932,7 @@ fn extract_item_base_name(raw_text: &str) -> Option<&str> {
         non_header.push(first);
     }
     for line in lines {
-        if line.starts_with("--------")
-            || line.starts_with("Unique ID:")
-            || line.starts_with("Item Level:")
-            || line.starts_with("Quality:")
-            || line.starts_with("Sockets:")
-            || line.starts_with("LevelReq:")
-            || line.starts_with("Implicits:")
-            || line.starts_with("Variant:")
-        {
+        if line.starts_with("--------") || is_item_header_line(line) {
             break;
         }
         non_header.push(line);
@@ -402,7 +947,7 @@ fn extract_item_base_name(raw_text: &str) -> Option<&str> {
     }
 }
 
-fn parse_main_skill(xml: &str) -> (String, String, u16, Vec<String>) {
+fn parse_main_skill(xml: &str, pack: Option<&GamePack>) -> (String, String, u16, Vec<String>) {
     let main_group_idx = find_tag(xml, "Build")
         .and_then(|t| extract_attr(t, "mainSocketGroup"))
         .and_then(|s| s.parse::<usize>().ok())
@@ -416,7 +961,22 @@ fn parse_main_skill(xml: &str) -> (String, String, u16, Vec<String>) {
     let active_set = find_tag(skills_block, "Skills")
         .and_then(|t| extract_attr(t, "activeSkillSet"))
         .unwrap_or("1");
-    let body = extract_skill_set_body(skills_block, active_set).unwrap_or(skills_block);
+    let body = extract_block_by_id(skills_block, "SkillSet", active_set).unwrap_or(skills_block);
+
+    let is_support_gem = |sid: &str| -> bool {
+        if sid.is_empty() {
+            return false;
+        }
+        if let Some(p) = pack
+            && let Some(ss) = p
+                .skill_sets
+                .iter()
+                .find(|s| s.effect_id == sid && s.is_primary)
+        {
+            return ss.is_support;
+        }
+        sid.starts_with("Support") || sid.contains("SupportPlayer")
+    };
 
     let mut skills: Vec<(bool, String, String, u16, Vec<String>)> = Vec::new();
     let mut rest = body;
@@ -427,18 +987,19 @@ fn parse_main_skill(xml: &str) -> (String, String, u16, Vec<String>) {
         };
         let open_tag = &skill_after[..=gt];
         let enabled = extract_attr(open_tag, "enabled").unwrap_or("true") != "false";
+        let main_active_idx = extract_attr(open_tag, "mainActiveSkill")
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&v| v >= 1)
+            .unwrap_or(1);
         let skill_body_start = &skill_after[gt + 1..];
         let skill_end = skill_body_start
             .find("</Skill>")
             .unwrap_or(skill_body_start.len());
         let skill_body = &skill_body_start[..skill_end];
 
-        let mut gem_name = String::new();
-        let mut gem_skill_id = String::new();
-        let mut gem_level = 1u16;
+        let mut active_gems: Vec<(String, String, u16)> = Vec::new();
         let mut supports = Vec::new();
         let mut grest = skill_body;
-        let mut gem_idx = 0usize;
         while let Some(gs) = grest.find("<Gem ") {
             let gafter = &grest[gs..];
             let Some(ggt) = gafter.find('>') else {
@@ -448,21 +1009,37 @@ fn parse_main_skill(xml: &str) -> (String, String, u16, Vec<String>) {
             let gem_enabled = extract_attr(gtag, "enabled").unwrap_or("true") != "false";
             if gem_enabled {
                 let sid = extract_attr(gtag, "skillId").unwrap_or("").to_owned();
-                if gem_idx == 0 {
-                    gem_name = extract_attr(gtag, "nameSpec").unwrap_or("").to_owned();
-                    gem_skill_id = sid;
-                    gem_level = extract_attr(gtag, "level")
-                        .and_then(|v| v.parse::<u16>().ok())
-                        .filter(|&l| l >= 1)
-                        .unwrap_or(1);
-                } else if !sid.is_empty() {
+                let name = extract_attr(gtag, "nameSpec").unwrap_or("").to_owned();
+                let level = extract_attr(gtag, "level")
+                    .and_then(|v| v.parse::<u16>().ok())
+                    .filter(|&l| l >= 1)
+                    .unwrap_or(1);
+                if is_support_gem(&sid) {
                     supports.push(sid);
+                } else {
+                    active_gems.push((name, sid, level));
                 }
-                gem_idx += 1;
             }
             grest = &gafter[ggt + 1..];
         }
-        skills.push((enabled, gem_name, gem_skill_id, gem_level, supports));
+
+        // Honor explicit `mainActiveSkill` index first; only when it lands on a `Meta*` trigger
+        // shell and another non-Meta active gem is socketed in the same group, pick the triggered gem.
+        let indexed = active_gems
+            .get(main_active_idx.saturating_sub(1))
+            .or_else(|| active_gems.first())
+            .cloned()
+            .unwrap_or_else(|| (String::new(), String::new(), 1));
+        let chosen = if indexed.1.starts_with("Meta")
+            && let Some(triggered) = active_gems
+                .iter()
+                .find(|(_, sid, _)| !sid.starts_with("Meta") && !sid.is_empty())
+        {
+            triggered.clone()
+        } else {
+            indexed
+        };
+        skills.push((enabled, chosen.0, chosen.1, chosen.2, supports));
         rest = &skill_body_start[skill_end..];
     }
 
@@ -479,23 +1056,56 @@ fn parse_main_skill(xml: &str) -> (String, String, u16, Vec<String>) {
         .unwrap_or_else(|| (String::new(), String::new(), 1, Vec::new()))
 }
 
-fn extract_skill_set_body<'a>(skills_block: &'a str, active_set: &str) -> Option<&'a str> {
-    let mut rest = skills_block;
-    while let Some(s) = rest.find("<SkillSet ") {
+/// Shared helper for `<SkillSet id="...">`, `<ItemSet id="...">`, and `<ConfigSet id="...">`.
+fn extract_block_by_id<'a>(xml: &'a str, tag_name: &str, target_id: &str) -> Option<&'a str> {
+    let open_needle = format!("<{tag_name} ");
+    let close_needle = format!("</{tag_name}>");
+    let mut first: Option<&'a str> = None;
+    let mut rest = xml;
+    while let Some(s) = rest.find(&open_needle) {
         let after = &rest[s..];
         let gt = after.find('>')?;
         let open_tag = &after[..=gt];
         let body_start = &after[gt + 1..];
-        let end = body_start.find("</SkillSet>").unwrap_or(body_start.len());
-        if extract_attr(open_tag, "id") == Some(active_set) {
-            return Some(&body_start[..end]);
+        let end = body_start.find(&close_needle).unwrap_or(body_start.len());
+        let body = &body_start[..end];
+        if first.is_none() {
+            first = Some(body);
+        }
+        if extract_attr(open_tag, "id") == Some(target_id) {
+            return Some(body);
         }
         rest = &body_start[end..];
     }
-    None
+    first
 }
 
-fn parse_minimal_pob_xml(xml: &str) -> Result<DecodedBuildCode, String> {
+fn extract_active_spec_body(xml: &str) -> Option<&str> {
+    let active_spec = find_tag(xml, "Tree")
+        .and_then(|t| extract_attr(t, "activeSpec"))
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&v| v >= 1)
+        .unwrap_or(1);
+    let mut idx = 0usize;
+    let mut first: Option<&str> = None;
+    let mut rest = xml;
+    while let Some(s) = rest.find("<Spec ") {
+        idx += 1;
+        let after = &rest[s..];
+        let end = after.find("</Spec>").unwrap_or(after.len());
+        let block = &after[..end];
+        if first.is_none() {
+            first = Some(block);
+        }
+        if idx == active_spec {
+            return Some(block);
+        }
+        rest = &after[end..];
+    }
+    first
+}
+
+fn parse_minimal_pob_xml(xml: &str, collect_items: bool) -> Result<DecodedBuildCode, String> {
     let build_tag = find_tag(xml, "Build").ok_or("missing <Build> element in build XML")?;
     let level = match extract_attr(build_tag, "level") {
         None => 1,
@@ -512,37 +1122,30 @@ fn parse_minimal_pob_xml(xml: &str) -> Result<DecodedBuildCode, String> {
         .unwrap_or("")
         .to_owned();
 
-    let passive_nodes =
-        if let Some(list) = find_tag(xml, "Spec").and_then(|t| extract_attr(t, "nodes")) {
-            let mut nodes = Vec::new();
-            for tok in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                let id = tok
-                    .parse::<u32>()
-                    .map_err(|_| format!("invalid passive node id `{tok}`"))?;
-                nodes.push(id);
-            }
-            nodes
-        } else {
-            Vec::new()
-        };
-
-    let mut raw_items = Vec::new();
-    let mut rest = xml;
-    while let Some(start) = rest.find("<Item ") {
-        let after_open = &rest[start..];
-        let gt = after_open
-            .find('>')
-            .ok_or("unclosed <Item> opening tag in build XML")?;
-        let body = &after_open[gt + 1..];
-        let end = body
-            .find("</Item>")
-            .ok_or("missing </Item> closing tag in build XML")?;
-        let item_text = body[..end].trim();
-        if !item_text.is_empty() {
-            raw_items.push(item_text.to_owned());
+    let passive_nodes = if let Some(spec) = extract_active_spec_body(xml)
+        && let Some(spec_tag) = find_tag(spec, "Spec")
+        && let Some(list) = extract_attr(spec_tag, "nodes")
+    {
+        let mut nodes = Vec::new();
+        for tok in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let id = tok
+                .parse::<u32>()
+                .map_err(|_| format!("invalid passive node id `{tok}`"))?;
+            nodes.push(id);
         }
-        rest = &body[end + 7..];
-    }
+        nodes
+    } else {
+        Vec::new()
+    };
+
+    let raw_items = if collect_items {
+        iter_items(xml)?
+            .into_iter()
+            .map(|(_, t)| t.to_owned())
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     Ok(DecodedBuildCode {
         level,

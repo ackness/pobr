@@ -1,7 +1,7 @@
 //! Stage 6 survival calculations: resource pools, resistances, armour/overwhelm,
 //! PoE2 evasion vs explicit/pack enemy accuracy, block, life/mana regen, and EHP.
 
-use crate::types::DamageType;
+use crate::types::{DamageType, SlotKind};
 
 use super::{ActorInputs, BuildSpec, StatKey, TargetSel};
 
@@ -212,42 +212,146 @@ fn compute_ehp(
     Some(raw_ehp / hit_through_prob)
 }
 
+/// PoE2 class base attributes `(str, dex, int)` from `passive_tree_meta.json`.
+/// Returns `(0, 0, 0)` when `class_name` is empty/synthetic so unit tests stay exact.
+fn class_base_attributes(class_name: &str) -> (f64, f64, f64) {
+    match class_name {
+        "Warrior" | "Marauder" => (15.0, 7.0, 7.0),
+        "Ranger" | "Huntress" => (7.0, 15.0, 7.0),
+        "Witch" | "Sorceress" => (7.0, 7.0, 15.0),
+        "Duelist" | "Mercenary" => (11.0, 11.0, 7.0),
+        "Monk" | "Shadow" => (7.0, 11.0, 11.0),
+        "Druid" | "Templar" => (11.0, 7.0, 11.0),
+        _ => (0.0, 0.0, 0.0),
+    }
+}
+
 pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Survival {
+    let has_flag = |stat: StatKey| -> bool {
+        actors
+            .player_mods
+            .entries
+            .get(&(TargetSel::Player, stat))
+            .is_some_and(|b| b.flag)
+    };
+    let has_ci = has_flag(StatKey::KeystoneChaosInoculation);
+    let has_eb = has_flag(StatKey::KeystoneEldritchBattery);
+    let has_ir = has_flag(StatKey::KeystoneIronReflexes);
+    let has_bm = has_flag(StatKey::KeystoneBloodMagic);
+    let has_mom = has_flag(StatKey::KeystoneMindOverMatter);
+
+    let (cls_str, _cls_dex, cls_int) = class_base_attributes(&build.class_name);
     let all_attr = actors
         .player_mods
         .eval(TargetSel::Player, StatKey::AllAttributes, 0.0);
-    let str_bonus = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::Strength, 0.0)
-        + all_attr;
-    let int_bonus = actors
-        .player_mods
-        .eval(TargetSel::Player, StatKey::Intelligence, 0.0)
-        + all_attr;
-
-    // PoE2 attribute pool grants: +2 Life per Str, +2 Mana per Int.
-    let max_life = actors.player_mods.eval(
-        TargetSel::Player,
-        StatKey::MaxLife,
-        build.base_life + str_bonus.max(0.0) * 2.0,
-    );
-    let max_mana = actors.player_mods.eval(
-        TargetSel::Player,
-        StatKey::MaxMana,
-        build.base_mana + int_bonus.max(0.0) * 2.0,
-    );
-    let max_es =
+    let str_total =
         actors
             .player_mods
-            .eval(TargetSel::Player, StatKey::MaxEnergyShield, build.base_es);
-    let armour = actors
+            .eval(TargetSel::Player, StatKey::Strength, cls_str + all_attr);
+    let int_total =
+        actors
+            .player_mods
+            .eval(TargetSel::Player, StatKey::Intelligence, cls_int + all_attr);
+
+    // PoE2 attribute pool grants: +2 Life per Str, +2 Mana per Int.
+    let raw_life = actors.player_mods.eval(
+        TargetSel::Player,
+        StatKey::MaxLife,
+        build.base_life + str_total.max(0.0) * 2.0,
+    );
+    let body_armour_evasion = build
+        .equipped_bases
+        .iter()
+        .filter(|(s, id)| *s == SlotKind::Armour && id.contains("/BodyArmours/"))
+        .filter_map(|(s, id)| {
+            build
+                .item_armour_overrides
+                .iter()
+                .find(|(os, oid, _)| os == s && oid == id)
+                .map(|(_, _, v)| v[1])
+        })
+        .sum::<f64>();
+    let helmet_es = build
+        .equipped_bases
+        .iter()
+        .filter(|(s, id)| *s == SlotKind::Armour && id.contains("/Helmets/"))
+        .filter_map(|(s, id)| {
+            build
+                .item_armour_overrides
+                .iter()
+                .find(|(os, oid, _)| os == s && oid == id)
+                .map(|(_, _, v)| v[2])
+        })
+        .sum::<f64>();
+    let spectral_ward_div =
+        actors
+            .player_mods
+            .eval(TargetSel::Player, StatKey::EsPerXBodyEvasion, 0.0);
+    let spectral_ward_es = if spectral_ward_div > 0.0 && body_armour_evasion > 0.0 {
+        (body_armour_evasion / spectral_ward_div).floor()
+    } else {
+        0.0
+    };
+    let eff_base_es = build.base_es + spectral_ward_es;
+    let flat_es_mods = actors
+        .player_mods
+        .base_sum(TargetSel::Player, StatKey::MaxEnergyShield);
+    let raw_es = actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::MaxEnergyShield, eff_base_es);
+    let max_life = if has_ci { 1.0 } else { raw_life.max(1.0) };
+    let (max_es, eb_mana_base) = if has_eb {
+        // PoE2 Eldritch Battery converts base + flat Energy Shield into base Mana.
+        (0.0, (eff_base_es + flat_es_mods).max(0.0))
+    } else {
+        (raw_es.max(0.0), 0.0)
+    };
+    let max_mana = if has_bm {
+        0.0
+    } else {
+        actors.player_mods.eval(
+            TargetSel::Player,
+            StatKey::MaxMana,
+            build.base_mana + int_total.max(0.0) * 2.0 + eb_mana_base,
+        )
+    };
+
+    let raw_armour = actors
         .player_mods
         .eval(TargetSel::Player, StatKey::Armour, build.base_armour)
         .max(0.0);
-    let evasion = actors
+    let subterfuge_rate =
+        actors
+            .player_mods
+            .eval(TargetSel::Player, StatKey::EvasionPerHelmetEs, 0.0);
+    // CSD `evasion_rating_+_per_1_helmet_energy_shield`: +value Evasion per 1 ES on Helmet.
+    let subterfuge_eva = if subterfuge_rate > 0.0 && helmet_es > 0.0 {
+        helmet_es * subterfuge_rate
+    } else {
+        0.0
+    };
+    let eff_base_evasion = build.base_evasion + subterfuge_eva;
+    let flat_evasion_mods = actors
         .player_mods
-        .eval(TargetSel::Player, StatKey::Evasion, build.base_evasion)
+        .base_sum(TargetSel::Player, StatKey::Evasion);
+    let raw_evasion = actors
+        .player_mods
+        .eval(TargetSel::Player, StatKey::Evasion, eff_base_evasion)
         .max(0.0);
+    let (armour, evasion) = if has_ir {
+        // PoE2 Iron Reflexes converts base + flat Evasion to base Armour (scaled by Armour modifiers).
+        let ir_armour = actors
+            .player_mods
+            .eval(
+                TargetSel::Player,
+                StatKey::Armour,
+                build.base_armour + (eff_base_evasion + flat_evasion_mods).max(0.0),
+            )
+            .max(0.0);
+        (ir_armour, 0.0)
+    } else {
+        (raw_armour, raw_evasion)
+    };
 
     let penalty = build.scenario.base_resistance_penalty;
     let all_elem_res = actors
@@ -257,10 +361,12 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
         .player_mods
         .eval(TargetSel::Player, StatKey::MaxAllElemResist, 0.0);
 
+    // PoE2 campaign resistance penalty applies to Elemental resistances only; Chaos base is 0%.
     let resolve_res = |dt: DamageType, is_elem: bool| -> f64 {
+        let init = if is_elem { penalty } else { 0.0 };
         let base_r = actors
             .player_mods
-            .eval(TargetSel::Player, StatKey::Resist(dt), penalty)
+            .eval(TargetSel::Player, StatKey::Resist(dt), init)
             + if is_elem { all_elem_res } else { 0.0 };
         let max_bonus = actors
             .player_mods
@@ -272,7 +378,11 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
     let fire_res = resolve_res(DamageType::Fire, true);
     let cold_res = resolve_res(DamageType::Cold, true);
     let lightning_res = resolve_res(DamageType::Lightning, true);
-    let chaos_res = resolve_res(DamageType::Chaos, false);
+    let chaos_res = if has_ci {
+        100.0
+    } else {
+        resolve_res(DamageType::Chaos, false)
+    };
 
     let dt_inc = actors
         .player_mods
@@ -285,13 +395,14 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
     let base_pdr = actors
         .player_mods
         .eval(TargetSel::Player, StatKey::PhysDamageReduction, 0.0);
-    let full_pool = (max_life + max_es).max(0.0);
+    let mom_pool = if has_mom { max_mana.max(0.0) } else { 0.0 };
+    let full_pool = (max_life + max_es + mom_pool).max(0.0);
     let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
         max_es
     } else {
         max_es * 0.5
     };
-    let chaos_pool = (max_life + es_chaos_cap).max(0.0);
+    let chaos_pool = (max_life + es_chaos_cap + mom_pool).max(0.0);
 
     let armour_for_elem = build.scenario.armour_applies_to_elem;
     let phys_max_hit = solve_armoured_max_hit(
@@ -319,10 +430,21 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
         .min(lightning_max_hit)
         .min(chaos_max_hit);
 
-    // PoE2 default: chaos damage consumes Energy Shield at 2x rate (100 ES absorbs 50 chaos).
-    let incoming = build.scenario.incoming_chaos_hit.max(0.0);
-    let chaos_es_absorbed = incoming.min(es_chaos_cap);
-    let chaos_life_taken = (incoming - chaos_es_absorbed).max(0.0);
+    // PoE2 default: CI grants chaos immunity; otherwise chaos consumes ES at 2x rate, then MoM mana, then Life.
+    let (chaos_es_absorbed, chaos_life_taken) =
+        if has_ci || build.scenario.incoming_chaos_hit <= 0.0 {
+            (0.0, 0.0)
+        } else {
+            let incoming = build.scenario.incoming_chaos_hit;
+            let absorbed = incoming.min(es_chaos_cap);
+            let after_es = (incoming - absorbed).max(0.0);
+            let life_taken = if has_mom {
+                (after_es - max_mana.max(0.0)).max(0.0)
+            } else {
+                after_es
+            };
+            (absorbed, life_taken)
+        };
 
     let life_regen_pct_ps = actors
         .player_mods
@@ -340,14 +462,13 @@ pub(super) fn stage6_survival(build: &BuildSpec, actors: &ActorInputs) -> Surviv
     let life_regen =
         (life_regen_flat + max_life * (life_regen_pct_ps / 100.0) * life_regen_rate_mult).max(0.0);
 
-    // Inherent PoE2 mana regen = 4%/s (240%/min), plus flat base mana regen, scaled by rate mods.
-    let mana_regen = actors
-        .player_mods
-        .eval(
-            TargetSel::Player,
-            StatKey::ManaRegen,
-            max_mana * INHERENT_MANA_REGEN_FRAC_PS,
-        )
+    // Inherent PoE2 mana regen = 4%/s (240%/min); PoE2 Mind over Matter applies 50% less Mana Recovery.
+    let mom_regen_mult = if has_mom { 0.5 } else { 1.0 };
+    let mana_regen = (actors.player_mods.eval(
+        TargetSel::Player,
+        StatKey::ManaRegen,
+        max_mana * INHERENT_MANA_REGEN_FRAC_PS,
+    ) * mom_regen_mult)
         .max(0.0);
 
     let evade_chance = compute_evade_chance(evasion, build.scenario.enemy_accuracy);

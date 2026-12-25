@@ -109,7 +109,8 @@ fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
     assert!(r.complete);
     approx(r.metrics[&MetricId::PhysMaxHit], 60.0, 1e-6);
     approx(r.metrics[&MetricId::FireMaxHit], 37.5, 1e-6);
-    approx(r.metrics[&MetricId::ChaosMaxHit], 37.5, 1e-6);
+    // PoE2 campaign resistance penalty applies to Elemental resistances only; Chaos starts at 0%.
+    approx(r.metrics[&MetricId::ChaosMaxHit], 60.0, 1e-6);
 
     // +200% all elem res, +200% chaos res, +200% PDR -> res capped at 75% (240), PDR capped at 90% (600).
     let capped = BuildSpec {
