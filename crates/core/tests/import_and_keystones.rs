@@ -34,8 +34,17 @@ fn encode_pob_xml(xml: &str) -> String {
 }
 
 fn load_pack() -> Option<(Arc<GamePack>, ClipboardDecoder)> {
-    let path = std::env::var("POBR_NEXT_PACK").ok()?;
-    let pack = Arc::new(GamePack::from_json_slice(&std::fs::read(path).ok()?).ok()?);
+    let path = match std::env::var("POBR_NEXT_PACK") {
+        Ok(p) => p,
+        Err(std::env::VarError::NotPresent) => return None,
+        Err(e) => panic!("failed to read POBR_NEXT_PACK env var: {e}"),
+    };
+    let bytes = std::fs::read(&path)
+        .unwrap_or_else(|e| panic!("failed to read POBR_NEXT_PACK at {path}: {e}"));
+    let pack = Arc::new(
+        GamePack::from_json_slice(&bytes)
+            .unwrap_or_else(|e| panic!("failed to parse POBR_NEXT_PACK at {path}: {e}")),
+    );
     let dec = ClipboardDecoder::from_pack(&pack);
     Some((pack, dec))
 }
