@@ -149,6 +149,8 @@ pub struct BuildSpec {
     pub skill_set_index: u8,
     pub linked_supports: Vec<String>,
     pub active_buffs: Vec<(String, u16)>,
+    #[serde(default)]
+    pub active_buff_qualities: Vec<(String, u16)>,
     pub skill_base_multiplier: Option<f64>,
     pub skill_attack_speed_multiplier: Option<f64>,
     pub skill_added_attack_time_ms: Option<f64>,
@@ -214,6 +216,7 @@ impl Default for BuildSpec {
             skill_set_index: 0,
             linked_supports: Vec::new(),
             active_buffs: Vec::new(),
+            active_buff_qualities: Vec::new(),
             skill_base_multiplier: None,
             skill_attack_speed_multiplier: None,
             skill_added_attack_time_ms: None,
@@ -233,9 +236,13 @@ impl Default for BuildSpec {
     }
 }
 
+const PKT_MINION_ONLY: u8 = 1;
+const PKT_PLAYER_ONLY: u8 = 2;
+const PKT_SKILL_SRC: u8 = 4;
+
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedBuild {
-    pub effects: Vec<(SlotKind, bool, BoundEffect)>,
+    pub effects: Vec<(SlotKind, u8, BoundEffect)>,
     pub plugins: Vec<(StageId, PluginId)>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub coverage_gate: CoverageGate,
@@ -436,14 +443,25 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
             SourceDomain::Item { slot, .. } | SourceDomain::Clipboard { slot, .. } => slot,
             _ => SlotKind::Unknown,
         };
-        let is_minion_skill = pkt.instance_id.0.starts_with("minion_skill:");
+        let id = &pkt.instance_id.0;
+        let pkt_flags = if id.starts_with("minion_skill:") || id.starts_with("minion_support:") {
+            PKT_MINION_ONLY
+        } else if id.starts_with("player_support:") {
+            PKT_PLAYER_ONLY
+        } else {
+            0
+        } | if matches!(pkt.domain, SourceDomain::Skill { .. }) {
+            PKT_SKILL_SRC
+        } else {
+            0
+        };
         let (bound, pkt_gate) = registry.bind_packet(pkt);
         gate.merge(pkt_gate);
         for eff in bound {
             if let EffectOp::Plugin { id, stage } = eff.op {
                 plugins.push((stage, id));
             }
-            effects.push((slot, is_minion_skill, eff));
+            effects.push((slot, pkt_flags, eff));
         }
     }
 
@@ -500,8 +518,13 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
         ));
     };
 
-    for (slot, is_minion_skill, bound) in &resolved.effects {
+    for (slot, pkt_flags, bound) in &resolved.effects {
         let has_weapon = slot.is_weapon() && build.weapons.iter().any(|w| w.slot == *slot);
+        let (is_minion_only, is_player_only, is_skill_src) = (
+            (pkt_flags & PKT_MINION_ONLY) != 0,
+            (pkt_flags & PKT_PLAYER_ONLY) != 0,
+            (pkt_flags & PKT_SKILL_SRC) != 0,
+        );
         match &bound.op {
             EffectOp::Mod {
                 target: t,
@@ -513,7 +536,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 expr,
                 tags,
             } => {
-                let check_t = if *is_minion_skill
+                let check_t = if is_minion_only
                     && matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
                 {
                     TargetSel::Minion
@@ -566,7 +589,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                             _ => push_unexec(bound),
                         }
                     }
-                } else if *is_minion_skill {
+                } else if is_minion_only {
                     mods.add(check_t, *k, *m, val, *req, *exc, tags.clone());
                 } else {
                     let eff_t = if *t == TargetSel::SupportedSkill {
@@ -576,6 +599,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                     };
                     mods.add(eff_t, *k, *m, val, *req, *exc, tags.clone());
                     if build.minion.is_some()
+                        && !is_player_only
                         && matches!(t, TargetSel::SupportedSkill | TargetSel::AlliesInPresence)
                     {
                         mods.add(TargetSel::Minion, *k, *m, val, *req, *exc, tags.clone());
@@ -602,8 +626,8 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         lw.add_min[el.idx()] += lo;
                         lw.add_max[el.idx()] += hi;
                     }
-                } else if !*is_minion_skill
-                    && !(build.deals_no_damage && *t == TargetSel::SupportedSkill)
+                } else if !is_minion_only
+                    && !(build.deals_no_damage && (is_skill_src || *t == TargetSel::SupportedSkill))
                     && matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
                     && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
                 {
@@ -640,9 +664,9 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 is_gain,
                 tags,
             } => {
-                if *is_minion_skill
+                if is_minion_only
                     || *t == TargetSel::Minion
-                    || (build.deals_no_damage && *t == TargetSel::SupportedSkill)
+                    || (build.deals_no_damage && (is_skill_src || *t == TargetSel::SupportedSkill))
                 {
                     push_unexec(bound);
                 } else {

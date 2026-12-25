@@ -373,7 +373,7 @@ fn project_metric(
 ) -> Result<f64, &'static str> {
     use crate::types::SlotKind as S;
     let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
-    let main_hand = || hand(S::WeaponMain).or_else(|| out.hits.hands.first());
+    let main_hand = || hand(S::WeaponMain).or_else(|| hand(S::Shield));
     let hand_aps = |slot| {
         out.hits
             .hands

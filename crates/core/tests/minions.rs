@@ -38,10 +38,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             base_life: 2000.0,
             base_crit_pct: 10.0,
             base_elem_resist: 20.0,
-            damage_type: None,
-            is_spell: false,
-            skill_types: vec![],
-            deals_no_damage: false,
+            ..Default::default()
         }),
         scenario: ScenarioInput {
             apply_crit_average: true,
@@ -157,11 +154,9 @@ fn codex_minion_and_pack_validation_regressions() {
             base_aps: 1.0,
             base_life: 1000.0,
             base_crit_pct: 0.0,
-            base_elem_resist: 0.0,
             damage_type: Some(pobr_core::DamageType::Fire),
             is_spell: true,
-            skill_types: vec![],
-            deals_no_damage: false,
+            ..Default::default()
         }),
         packets: vec![passive_pkt("mas", &[("minion_attack_speed_+%", 50.0)])],
         ..Default::default()
@@ -514,7 +509,7 @@ fn codex_minion_and_pack_validation_regressions() {
     archer_sp
         .linked_supports
         .push("SupportProjectileDecelerationPlayer".into());
-    let r_ar1 = Session::open_with_pack(archer_sp, pack)
+    let r_ar1 = Session::open_with_pack(archer_sp, std::sync::Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::MinionDps]);
     approx(
@@ -529,4 +524,136 @@ fn codex_minion_and_pack_validation_regressions() {
             .iter()
             .any(|u| u.reason == "unexecuted_mod_key")
     );
+
+    // Codex 15200e9c #1: deals_no_damage skill + minion + SupportAddedChaosDamagePlayer
+    //                    must fail closed with unexecuted_mod_key (both Verisium & Spectre).
+    for sk in ["VerisiumManifestationPlayer", "SummonSpectrePlayer"] {
+        let r_no_dmg_sup = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some((sk.into(), 20)),
+                active_minion: Some((
+                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+                        .into(),
+                    20,
+                    1,
+                )),
+                linked_supports: vec!["SupportAddedChaosDamagePlayer".into()],
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+        assert!(!r_no_dmg_sup.complete, "{sk} + AddedChaos must fail closed");
+        assert!(
+            r_no_dmg_sup.coverage_gate.unsupported.iter().any(|u| {
+                u.reason == "unexecuted_mod_key"
+                    && u.stat_id == "non_skill_base_all_damage_%_to_gain_as_chaos"
+            }),
+            "expected unexecuted_mod_key for {sk}, got {:?}",
+            r_no_dmg_sup.coverage_gate.unsupported
+        );
+    }
+
+    // Codex 15200e9c #2: Support matching ONLY minion (AnchoriteMother Spell) must NOT leak
+    //                    global_cannot_crit onto non-Spell player skill (MeleePlayer).
+    let r_iso = Session::open_with_pack(
+        BuildSpec {
+            weapons: vec![pobr_core::WeaponSpec {
+                slot: pobr_core::SlotKind::WeaponMain,
+                base_phys_min: 1000.0,
+                base_phys_max: 1000.0,
+                base_aps: 1.0,
+                base_crit_pct: 100.0,
+                ..Default::default()
+            }],
+            skill_level: Some(("MeleePlayer".into(), 20)),
+            active_minion: Some(("Metadata/Monsters/Anchorite/AnchoriteMother".into(), 20, 4)),
+            linked_supports: vec!["SupportControlledDestructionPlayer".into()],
+            scenario: ScenarioInput {
+                apply_crit_average: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        std::sync::Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[
+        MetricId::CritChance,
+        MetricId::CombinedDps,
+        MetricId::MinionDps,
+    ]);
+    assert!(r_iso.complete);
+    approx(r_iso.metrics[&MetricId::CritChance], 1.0);
+    approx(r_iso.metrics[&MetricId::CombinedDps], 6240.0);
+
+    // Codex 15200e9c #3: Multi-element minion spell (GoblinGiantBoss skill 8: Phys + Lightning,
+    //                    12500ms cooldown) responds to BOTH resists AND honors cooldown APS.
+    let goblin = |res: [f64; 5]| {
+        Session::open_with_pack(
+            BuildSpec {
+                active_minion: Some((
+                    "Metadata/Monsters/Goblins/GoblinGiantBoss/GoblinGiantBoss".into(),
+                    20,
+                    8,
+                )),
+                scenario: ScenarioInput {
+                    enemy_resists: res,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MinionDps, MetricId::MinionAps])
+    };
+    let g0 = goblin([0.0; 5]);
+    let g_lit90 = goblin([0.0, 0.0, 0.0, 90.0, 0.0]);
+    let g_phys90 = goblin([90.0, 0.0, 0.0, 0.0, 0.0]);
+    assert!(g0.complete && g_lit90.complete && g_phys90.complete);
+    // 12500ms cooldown -> tick-quantized to ceil(12.5/0.033)*0.033 = 12.507s -> ~0.079955 APS.
+    approx(g0.metrics[&MetricId::MinionAps], 1.0 / 12.507);
+    assert!(
+        g_lit90.metrics[&MetricId::MinionDps] < g0.metrics[&MetricId::MinionDps] * 0.65,
+        "lightning resist 90% must reduce GoblinGiantBoss DPS: base={}, lit90={}",
+        g0.metrics[&MetricId::MinionDps],
+        g_lit90.metrics[&MetricId::MinionDps]
+    );
+    assert!(
+        g_phys90.metrics[&MetricId::MinionDps] < g0.metrics[&MetricId::MinionDps] * 0.65,
+        "phys resist 90% must reduce GoblinGiantBoss DPS: base={}, phys90={}",
+        g0.metrics[&MetricId::MinionDps],
+        g_phys90.metrics[&MetricId::MinionDps]
+    );
+
+    // Codex 15200e9c #7: Out-of-range raw minion levels (0 and 999) must fail closed, never clamp.
+    for bad_lvl in [0u16, 999] {
+        let r_bad = Session::open_with_pack(
+            BuildSpec {
+                active_minion: Some((
+                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+                        .into(),
+                    bad_lvl,
+                    1,
+                )),
+                ..Default::default()
+            },
+            std::sync::Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MinionDps]);
+        assert!(
+            !r_bad.complete,
+            "raw minion level {bad_lvl} must fail closed"
+        );
+        assert!(
+            r_bad
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "unknown_minion_level_scaling")
+        );
+    }
 }

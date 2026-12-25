@@ -98,6 +98,39 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
             .iter()
             .all(|c| !c.complete && c.unsupported_count == 1)
     );
+
+    // Codex 15200e9c #1: On a deals_no_damage build, Player-targeted gain-as-extra and flat
+    //                    attack added damage support candidates MUST go to `incomplete`, never `ranked`.
+    let no_dmg_sess = Session::open(BuildSpec {
+        deals_no_damage: true,
+        minion: Some(pobr_core::MinionSpec {
+            base_damage: 100.0,
+            base_aps: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let no_dmg_cands = vec![
+        support(
+            "gain_chaos",
+            &[("non_skill_base_all_damage_%_to_gain_as_chaos", 20.0)],
+        ),
+        support(
+            "add_fire",
+            &[
+                ("attack_minimum_added_fire_damage", 100.0),
+                ("attack_maximum_added_fire_damage", 100.0),
+            ],
+        ),
+        support("minion_more", &[("support_damage_+%_final", 30.0)]),
+    ];
+    let rep_nd = rank_supports(&no_dmg_sess, &no_dmg_cands, MetricId::MinionDps, 5);
+    assert!(rep_nd.baseline_complete);
+    let nd_ranked: Vec<&str> = rep_nd.ranked.iter().map(|r| r.id.as_str()).collect();
+    let nd_inc: Vec<&str> = rep_nd.incomplete.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(nd_ranked, vec!["minion_more"]);
+    assert_eq!(nd_inc, vec!["add_fire", "gain_chaos"]);
 }
 
 #[test]

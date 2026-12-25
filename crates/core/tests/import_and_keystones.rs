@@ -885,7 +885,7 @@ Implicits: 0
         "MAGIC flask base must resolve cleanly: {:?}",
         imp_e.build.equipped_bases
     );
-    let rep_e = Session::open_with_pack(imp_e.build, pack)
+    let rep_e = Session::open_with_pack(imp_e.build, Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::CombinedDps]);
     assert!(!rep_e.complete);
@@ -903,5 +903,120 @@ Implicits: 0
             .unsupported
             .iter()
             .any(|u| u.reason == "unknown_anoint_notable" && u.stat_id == "MissingNotable")
+    );
+
+    // Codex 15200e9c #4: Build Code imports persistent buffs (ElementalConfluxPlayer -> fail closed
+    //                    with unmodeled_buff_stat) AND preserves buff quality (Transience Q20 > Q0 CDR).
+    let xml_conflux = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Lightning Bolt" skillId="LightningBoltPlayer" level="20" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Elemental Conflux" skillId="ElementalConfluxPlayer" level="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_cfx = import_build_code(&encode_pob_xml(xml_conflux), Some(&pack), Some(&dec)).unwrap();
+    assert!(
+        imp_cfx
+            .build
+            .active_buffs
+            .iter()
+            .any(|(id, lv)| id == "ElementalConfluxPlayer" && *lv == 20)
+    );
+    let rep_cfx = Session::open_with_pack(imp_cfx.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(!rep_cfx.complete);
+    assert!(rep_cfx.coverage_gate.unsupported.iter().any(|u| {
+        u.reason == "unmodeled_buff_stat"
+            && u.stat_id == "skill_elemental_conflux_active_element_damage_+%_final"
+    }));
+
+    let import_trans = |q: u16| {
+        let x = format!(
+            r#"<PathOfBuilding2>
+          <Build level="50" className="Witch" mainSocketGroup="1"/>
+          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+          <Skills activeSkillSet="1"><SkillSet id="1">
+            <Skill enabled="true" mainActiveSkill="1">
+              <Gem nameSpec="Frost Bomb" skillId="FrostBombPlayer" level="20" enabled="true"/>
+            </Skill>
+            <Skill enabled="true" mainActiveSkill="1">
+              <Gem nameSpec="Temporal Rift" skillId="TransiencePlayer" level="20" quality="{q}" enabled="true"/>
+            </Skill>
+          </SkillSet></Skills>
+          <Items activeItemSet="1"><ItemSet id="1"/></Items>
+        </PathOfBuilding2>"#
+        );
+        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
+        if q > 0 {
+            assert_eq!(
+                imp.build.active_buff_qualities,
+                vec![("TransiencePlayer".into(), q)]
+            );
+        }
+        Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedAps])
+    };
+    let r_tr0 = import_trans(0);
+    let r_tr20 = import_trans(20);
+    assert!(
+        r_tr20.metrics[&MetricId::CombinedAps] > r_tr0.metrics[&MetricId::CombinedAps],
+        "imported Transience Q20 must yield faster CDR APS than Q0: q0={}, q20={}",
+        r_tr0.metrics[&MetricId::CombinedAps],
+        r_tr20.metrics[&MetricId::CombinedAps]
+    );
+
+    // Codex 15200e9c #5: Unknown socketed jewel base (`Imaginary Jewel`) & enabled gem missing `skillId`
+    //                    (`SupportMissing`) must BOTH fail closed during Build Code import.
+    let xml_jewel_and_nosid = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
+        <Socket nodeId="344" itemId="1"/>
+      </Sockets></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem nameSpec="Lightning Bolt" skillId="LightningBoltPlayer" level="20" enabled="true"/>
+          <Gem nameSpec="SupportMissing" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: NORMAL
+Imaginary Jewel
+Implicits: 0
+        </Item>
+        <ItemSet id="1"/>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_jn = import_build_code(
+        &encode_pob_xml(xml_jewel_and_nosid),
+        Some(&pack),
+        Some(&dec),
+    )
+    .unwrap();
+    let rep_jn = Session::open_with_pack(imp_jn.build, pack)
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(!rep_jn.complete);
+    assert!(
+        rep_jn
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_base_item" && u.stat_id == "Imaginary Jewel")
+    );
+    assert!(
+        rep_jn
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "missing_gem_skill_id" && u.stat_id == "SupportMissing")
     );
 }

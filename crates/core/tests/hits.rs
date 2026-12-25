@@ -1760,7 +1760,7 @@ fn codex_recheck_regressions() {
             },
             ..Default::default()
         },
-        pack,
+        Arc::clone(&pack),
     )
     .unwrap()
     .eval(&[MetricId::CombinedDps]);
@@ -1769,6 +1769,86 @@ fn codex_recheck_regressions() {
     assert!(r_nonsup.coverage_gate.unsupported.iter().any(|u| u.reason
         == "non_support_linked_skill"
         && u.stat_id == "MeleeAtAnimationSpeedFire"));
+
+    // Codex 15200e9c #4 (core): TransiencePlayer quality 20 adds +5% CDR (22% vs 17% at Q0).
+    let trans_cd = |q: u16| {
+        Session::open_with_pack(
+            BuildSpec {
+                weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+                skill_cooldown_ms: Some(6000.0),
+                active_buffs: vec![("TransiencePlayer".into(), 20)],
+                active_buff_qualities: if q > 0 {
+                    vec![("TransiencePlayer".into(), q)]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::CombinedAps])
+    };
+    let r_tq0 = trans_cd(0);
+    let r_tq20 = trans_cd(20);
+    assert!(r_tq0.complete && r_tq20.complete);
+    assert!(
+        r_tq20.metrics[&MetricId::CombinedAps] > r_tq0.metrics[&MetricId::CombinedAps],
+        "Transience Q20 must increase CDR APS over Q0: q0={}, q20={}",
+        r_tq0.metrics[&MetricId::CombinedAps],
+        r_tq20.metrics[&MetricId::CombinedAps]
+    );
+
+    // Codex 15200e9c #6: Support skill (`SupportAddedChaosDamagePlayer`) masquerading as
+    //                    active `skill_level` must fail closed and NEVER boost DPS.
+    let r_sup_active = Session::open_with_pack(
+        BuildSpec {
+            weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
+            skill_level: Some(("SupportAddedChaosDamagePlayer".into(), 1)),
+            ..Default::default()
+        },
+        pack,
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(!r_sup_active.complete);
+    approx(r_sup_active.metrics[&MetricId::CombinedDps], 1000.0);
+    assert!(
+        r_sup_active
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "support_as_active_skill")
+    );
+
+    // Codex 15200e9c #8: Single off-hand weapon build must report MainHandAvgHit = 0 (not off-hand's 150).
+    let r_oh_only = Session::open(BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponOff, 100.0, 100.0)],
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("oh_phys".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::WeaponOff,
+                is_local_section: true,
+            },
+            slots: vec![StatSlot {
+                stat_id: "local_physical_damage_+%".into(),
+                value: 50.0,
+                is_local: true,
+            }],
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[
+        MetricId::MainHandAps,
+        MetricId::MainHandAvgHit,
+        MetricId::OffHandAvgHit,
+    ]);
+    assert!(r_oh_only.complete);
+    approx(r_oh_only.metrics[&MetricId::MainHandAps], 0.0);
+    approx(r_oh_only.metrics[&MetricId::MainHandAvgHit], 0.0);
+    approx(r_oh_only.metrics[&MetricId::OffHandAvgHit], 150.0);
 
     // Codex 373c3d0a #6: Local weapon mods on missing WeaponOff fail closed and NEVER grant bleed/phys;
     //                    dual-wielding keeps local bleed isolated to the owning weapon hand.

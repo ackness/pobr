@@ -135,13 +135,11 @@ impl BitOr for TagMask {
         Self(self.0 | rhs.0)
     }
 }
-
 impl BitOrAssign for TagMask {
     fn bitor_assign(&mut self, rhs: Self) {
         self.0 |= rhs.0;
     }
 }
-
 impl BitAnd for TagMask {
     type Output = Self;
     fn bitand(self, rhs: Self) -> Self {
@@ -149,7 +147,6 @@ impl BitAnd for TagMask {
     }
 }
 
-/// Logical recipient actor/object of an effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetSel {
@@ -323,7 +320,6 @@ pub enum StatRef {
     FocusEs,
 }
 
-/// Composable modifier tags (PoB2 ModStore-style; zero per-stat engine branches).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ModTag {
     Cond(ConditionKey, bool),
@@ -347,7 +343,6 @@ pub enum ModTag {
         div: f64,
         cap: Option<f64>,
     },
-    /// Scales as `floor(stat / raw_slot_value)` (e.g. `+1 ES per X Body Armour Evasion`).
     InvPerStat {
         stat: StatRef,
     },
@@ -510,7 +505,6 @@ impl ModKey {
     }
 }
 
-/// Restricted value expression (no loops, no recursion, no arbitrary string eval).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ValueExpr {
     Slot(usize),
@@ -519,7 +513,6 @@ pub enum ValueExpr {
         slot: usize,
         factor: f64,
     },
-    /// Linear combination `a + b * scenario` (e.g. Frostfire grouped More).
     BasePlusPerVar {
         base_slot: usize,
         per_slot: usize,
@@ -529,24 +522,20 @@ pub enum ValueExpr {
 
 impl ValueExpr {
     pub fn eval(&self, slots: &[StatSlot], lookup_var: impl Fn(ScenarioVar) -> f64) -> f64 {
+        let get = |i: usize| slots.get(i).map_or(0.0, |s| s.value);
         match *self {
-            Self::Slot(i) => slots.get(i).map_or(0.0, |s| s.value),
+            Self::Slot(i) => get(i),
             Self::Const(c) => c,
-            Self::Scale { slot, factor } => slots.get(slot).map_or(0.0, |s| s.value * factor),
+            Self::Scale { slot, factor } => get(slot) * factor,
             Self::BasePlusPerVar {
                 base_slot,
                 per_slot,
                 var,
-            } => {
-                let a = slots.get(base_slot).map_or(0.0, |s| s.value);
-                let b = slots.get(per_slot).map_or(0.0, |s| s.value);
-                a + b * lookup_var(var).floor().max(0.0)
-            }
+            } => get(base_slot) + get(per_slot) * lookup_var(var).floor().max(0.0),
         }
     }
 }
 
-/// Stage identifier for bounded pure-function `<5%` plugins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StageId {
@@ -555,14 +544,12 @@ pub enum StageId {
     PostPools,
 }
 
-/// Explicit registry ID for `<5%` entity-specific pure-function plugins (hard cap <= 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginId {
     DarkEffigyTargetCount,
 }
 
-/// Strongly-typed effect emitted by a compiled binding.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum EffectOp {
     Mod {
