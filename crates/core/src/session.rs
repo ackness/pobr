@@ -158,57 +158,32 @@ impl Session {
     }
 
     fn eval_build(&self, build: &BuildSpec) -> StageOutputs {
-        let mut extra = Vec::new();
-        let sc = &build.scenario;
-        let checks = [
+        let (mut extra, b, sc) = (Vec::new(), build, &build.scenario);
+        for (opt, stat) in [
+            (b.skill_base_multiplier, "skill_base_multiplier"),
             (
-                "build",
-                build.skill_base_multiplier,
-                "skill_base_multiplier",
-                "invalid_skill_multiplier",
-                true,
-            ),
-            (
-                "build",
-                build.skill_attack_speed_multiplier,
+                b.skill_attack_speed_multiplier,
                 "skill_attack_speed_multiplier",
-                "invalid_skill_multiplier",
-                true,
             ),
-            (
-                "build",
-                build.skill_added_attack_time_ms,
-                "skill_added_attack_time_ms",
-                "invalid_skill_added_attack_time",
-                true,
-            ),
-            (
-                "scenario",
-                Some(sc.enemy_armour),
-                "enemy_armour",
-                "invalid_enemy_armour",
-                true,
-            ),
-            (
-                "scenario",
-                sc.enemy_accuracy,
-                "enemy_accuracy",
-                "invalid_enemy_accuracy",
-                true,
-            ),
-            (
-                "scenario",
-                sc.enemy_ailment_threshold,
-                "enemy_ailment_threshold",
-                "invalid_enemy_ailment_threshold",
-                false,
-            ),
-        ];
-        for (inst, opt, stat, reason, allow_zero) in checks {
+            (b.skill_added_attack_time_ms, "skill_added_attack_time_ms"),
+            (Some(sc.enemy_armour), "enemy_armour"),
+            (sc.enemy_accuracy, "enemy_accuracy"),
+            (sc.enemy_ailment_threshold, "enemy_ailment_threshold"),
+        ] {
             if let Some(v) = opt
-                && (!v.is_finite() || v < 0.0 || (!allow_zero && v == 0.0))
+                && (!v.is_finite() || v < 0.0 || (stat == "enemy_ailment_threshold" && v == 0.0))
             {
-                extra.log(inst, stat, v, reason);
+                let inst = if stat.starts_with("enemy_") {
+                    "scenario"
+                } else {
+                    "build"
+                };
+                let r = if stat.ends_with("_multiplier") {
+                    "invalid_skill_multiplier".into()
+                } else {
+                    format!("invalid_{}", stat.strip_suffix("_ms").unwrap_or(stat))
+                };
+                extra.log(inst, stat, v, r);
             }
         }
         if sc
@@ -217,16 +192,16 @@ impl Session {
         {
             extra.log0("scenario", "enemy_hit_damage", "invalid_enemy_hit_damage");
         }
-        if self.pack.is_none() && has_unresolved_pack_refs(build) {
+        if self.pack.is_none() && has_unresolved_pack_refs(b) {
             extra.log0("build", "game_pack", "missing_game_pack");
         }
-        extra.extend(build.import_unsupported.iter().cloned());
+        extra.extend(b.import_unsupported.iter().cloned());
         let mut out = if let Some(pack) = &self.pack {
-            let (effective, mut pack_unsupported) = resolve_build_with_pack(build, pack);
+            let (effective, mut pack_unsupported) = resolve_build_with_pack(b, pack);
             extra.append(&mut pack_unsupported);
             evaluate_pipeline(&effective, &self.registry)
         } else {
-            evaluate_pipeline(build, &self.registry)
+            evaluate_pipeline(b, &self.registry)
         };
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
@@ -292,31 +267,30 @@ impl Session {
             .ok_or_else(|| {
                 format!("eval_batch cell budget exceeded ({n} x {m} > {MAX_BATCH_CELLS})")
             })?;
-        let mut values = Vec::with_capacity(total);
-        let mut complete = Vec::with_capacity(n);
-        let mut unsupported_counts = Vec::with_capacity(n);
-
+        let (mut values, mut complete, mut unsupported_counts) = (
+            Vec::with_capacity(total),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+        );
         for patch_set in patches {
             let mut candidate = self.build.clone();
-            for p in patch_set {
-                apply_patch_to_build(&mut candidate, p);
-            }
+            patch_set
+                .iter()
+                .for_each(|p| apply_patch_to_build(&mut candidate, p));
             let out = self.eval_build(&candidate);
-            let mut non_finite_count = 0usize;
+            let mut bad = 0usize;
             for &metric in metrics {
                 match project_metric(&out, metric, &candidate) {
                     Ok(raw) if raw.is_finite() => values.push(raw),
                     _ => {
-                        non_finite_count += 1;
+                        bad += 1;
                         values.push(0.0);
                     }
                 }
             }
-            complete.push(out.resolved.coverage_gate.is_complete() && non_finite_count == 0);
-            unsupported_counts
-                .push(out.resolved.coverage_gate.unsupported.len() + non_finite_count);
+            complete.push(out.resolved.coverage_gate.is_complete() && bad == 0);
+            unsupported_counts.push(out.resolved.coverage_gate.unsupported.len() + bad);
         }
-
         Ok(BatchEvalResult {
             metric_ids: metrics.to_vec(),
             values,
@@ -385,8 +359,8 @@ fn project_metric(
         MetricId::CombinedAps => out.rates.combined_aps,
         MetricId::MainHandAps => hand_aps(S::WeaponMain),
         MetricId::OffHandAps => hand_aps(S::WeaponOff),
-        MetricId::MainHandAvgHit => main_hand().map_or(0.0, |h| h.avg_hit),
-        MetricId::OffHandAvgHit => hand(S::WeaponOff).map_or(0.0, |h| h.avg_hit),
+        MetricId::MainHandAvgHit => main_hand().map_or(0.0, |h| h.hit.avg_hit),
+        MetricId::OffHandAvgHit => hand(S::WeaponOff).map_or(0.0, |h| h.hit.avg_hit),
         MetricId::ProjectileCount => f64::from(out.hits.projectile_count),
         MetricId::IgniteMult => out.ailments.ignite_mult,
         MetricId::IgniteDps => out.ailments.ignite_dps,
@@ -422,8 +396,8 @@ fn project_metric(
                 }
             });
         }
-        MetricId::CritChance => main_hand().map_or(0.0, |h| h.crit_chance),
-        MetricId::CritMult => main_hand().map_or(2.0, |h| h.crit_mult),
+        MetricId::CritChance => main_hand().map_or(0.0, |h| h.hit.crit_chance),
+        MetricId::CritMult => main_hand().map_or(2.0, |h| h.hit.crit_mult),
         MetricId::LifeRegen => out.survival.life_regen,
         MetricId::ManaRegen => out.survival.mana_regen,
         MetricId::EvadeChance => out.survival.evade_chance.ok_or("missing_enemy_accuracy")?,

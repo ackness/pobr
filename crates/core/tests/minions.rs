@@ -774,7 +774,7 @@ fn codex_minion_and_pack_validation_regressions() {
             }],
             ..base_lm
         },
-        pack,
+        std::sync::Arc::clone(&pack),
     )
     .unwrap()
     .eval(&[MetricId::CombinedDps, MetricId::MinionDps]);
@@ -786,4 +786,61 @@ fn codex_minion_and_pack_validation_regressions() {
     assert!((r_linked.metrics[&MetricId::CombinedDps] - 397.647_058_8).abs() < 1e-4);
     approx(r_linked.metrics[&MetricId::MinionDps], 234.6);
     approx(r_sup.metrics[&MetricId::MinionDps], 234.6);
+
+    // Codex a77816b8 #2: `SupportMinionMasteryPlayer` (+1 minion gem level) on summoning gem
+    //                    `VerisiumManifestationPlayer Lv20` propagates +1 to summoned minion
+    //                    across BOTH `linked_supports` and `supports` (matching Lv21 direct).
+    let base_mm = BuildSpec {
+        level: 50,
+        class_name: "Witch".into(),
+        skill_level: Some(("VerisiumManifestationPlayer".into(), 20)),
+        active_minion: Some((
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned".into(),
+            20,
+            1,
+        )),
+        scenario: ScenarioInput {
+            apply_crit_average: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_mm_linked = Session::open_with_pack(
+        BuildSpec {
+            linked_supports: vec!["SupportMinionMasteryPlayer".into()],
+            ..base_mm.clone()
+        },
+        std::sync::Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::MinionDps, MetricId::MinionMaxLife]);
+    let r_mm_sup = Session::open_with_pack(
+        BuildSpec {
+            supports: vec![pobr_core::SupportSpec {
+                id: "SupportMinionMasteryPlayer".into(),
+                packet: SourcePacket {
+                    instance_id: SourceInstanceId("sup:mm".into()),
+                    domain: SourceDomain::Skill {
+                        effect_id: "SupportMinionMasteryPlayer".into(),
+                        set_id: "SupportMinionMasteryPlayer".into(),
+                    },
+                    slots: vec![StatSlot {
+                        stat_id: "supported_minion_skill_gem_level_+".into(),
+                        value: 1.0,
+                        is_local: false,
+                    }],
+                    provenance: Provenance::default(),
+                },
+            }],
+            ..base_mm
+        },
+        pack,
+    )
+    .unwrap()
+    .eval(&[MetricId::MinionDps, MetricId::MinionMaxLife]);
+    assert!(r_mm_linked.complete && r_mm_sup.complete);
+    approx(r_mm_linked.metrics[&MetricId::MinionDps], 277.725);
+    approx(r_mm_linked.metrics[&MetricId::MinionMaxLife], 1489.4);
+    approx(r_mm_sup.metrics[&MetricId::MinionDps], 277.725);
+    approx(r_mm_sup.metrics[&MetricId::MinionMaxLife], 1489.4);
 }

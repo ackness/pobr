@@ -260,12 +260,11 @@ pub(super) fn evaluate_survival(
         0.0
     };
     let full_pool = (max_life + max_es + mom_pool).max(0.0);
-    let es_chaos_cap = max_es
-        * if build.scenario.chaos_no_double_es_loss {
-            1.0
-        } else {
-            0.5
-        };
+    let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
+        max_es
+    } else {
+        max_es * 0.5
+    };
     let chaos_pool = (max_life + es_chaos_cap + mom_pool).max(0.0);
 
     let armour_for_elem = build.scenario.armour_applies_to_elem;
@@ -291,12 +290,11 @@ pub(super) fn evaluate_survival(
         }
         let pr = raw * (1.0 - resists[i] / 100.0).max(0.0);
         let ea = armour * elem_armour_mult[i];
-        let am = 1.0
-            - if ea > 0.0 {
-                phys_dr_with_overwhelm(ea, pr, 0.0, 0.0)
-            } else {
-                0.0
-            };
+        let am = if ea > 0.0 {
+            1.0 - phys_dr_with_overwhelm(ea, pr, 0.0, 0.0)
+        } else {
+            1.0
+        };
         pr * am * dt_mult
     };
     let mut phys_shift =
@@ -340,11 +338,11 @@ pub(super) fn evaluate_survival(
         if hi.is_finite() {
             for _ in 0..50 {
                 let mid = (lo + hi) * 0.5;
-                if drain_h(mid) >= 1.0 {
-                    hi = mid;
+                *(if drain_h(mid) >= 1.0 {
+                    &mut hi
                 } else {
-                    lo = mid;
-                }
+                    &mut lo
+                }) = mid;
             }
         }
         hi
@@ -379,14 +377,9 @@ pub(super) fn evaluate_survival(
     } else {
         1.0
     };
-    let mana_regen = (ev(
-        K::ManaRegen,
-        none,
-        &snap,
-        max_mana * INHERENT_MANA_REGEN_FRAC_PS,
-    ) * if has_mom { 0.5 } else { 1.0 }
-        * as_mult)
-        .max(0.0);
+    let base_mr = max_mana * INHERENT_MANA_REGEN_FRAC_PS;
+    let mom_m = if has_mom { 0.5 } else { 1.0 };
+    let mana_regen = (ev(K::ManaRegen, none, &snap, base_mr) * mom_m * as_mult).max(0.0);
 
     let evade_chance = compute_evade_chance(evasion, build.scenario.enemy_accuracy);
     let block_chance = ev(K::BlockChance, none, &snap, build.base_block_chance)

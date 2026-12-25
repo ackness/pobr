@@ -1421,7 +1421,7 @@ Implicits: 0
       </Items>
     </PathOfBuilding2>"#;
     let imp_ds = import_build_code(&encode_pob_xml(xml_dup_sock), Some(&pack), Some(&dec)).unwrap();
-    let rep_ds = Session::open_with_pack(imp_ds.build, pack)
+    let rep_ds = Session::open_with_pack(imp_ds.build, Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::MaxLife]);
     assert!(!rep_ds.complete);
@@ -1433,4 +1433,164 @@ Implicits: 0
             .iter()
             .any(|u| u.reason == "duplicate_jewel_socket")
     );
+
+    // Codex a77816b8 #5: Quoted `>` inside XML attributes & XML comments must be parsed faithfully.
+    let xml_gt_disabled = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec="a > b" enabled="false"/>
+          <!-- <Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled="true"/> -->
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_gt =
+        import_build_code(&encode_pob_xml(xml_gt_disabled), Some(&pack), Some(&dec)).unwrap();
+    let rep_gt = Session::open_with_pack(imp_gt.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(rep_gt.complete);
+    approx(rep_gt.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+
+    let xml_gt_lvl999 = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAddedChaosDamagePlayer" nameSpec="a > b" level="999" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_gt9 =
+        import_build_code(&encode_pob_xml(xml_gt_lvl999), Some(&pack), Some(&dec)).unwrap();
+    let rep_gt9 = Session::open_with_pack(imp_gt9.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(!rep_gt9.complete);
+    approx(rep_gt9.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    assert!(
+        rep_gt9
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_support_level")
+    );
+
+    // Codex a77816b8 #6: Overflowing `statSetIndex` (`256`, `999`) must fail closed, while `"nil"` succeeds.
+    for bad_ssi in ["256", "999"] {
+        let x = format!(
+            r#"<PathOfBuilding2>
+          <Build level="50" className="Witch" mainSocketGroup="1"/>
+          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+          <Skills activeSkillSet="1"><SkillSet id="1">
+            <Skill enabled="true" mainActiveSkill="1">
+              <Gem skillId="LightningBoltPlayer" level="20" statSetIndex="{bad_ssi}" enabled="true"/>
+            </Skill>
+          </SkillSet></Skills>
+          <Items activeItemSet="1"><ItemSet id="1"/></Items>
+        </PathOfBuilding2>"#
+        );
+        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(!rep.complete, "statSetIndex={bad_ssi} must fail closed");
+        approx(rep.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
+        assert!(
+            rep.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "invalid_skill_set_index")
+        );
+    }
+    let xml_nil_ssi = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" statSetIndex="nil" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_nil = import_build_code(&encode_pob_xml(xml_nil_ssi), Some(&pack), Some(&dec)).unwrap();
+    let rep_nil = Session::open_with_pack(imp_nil.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(rep_nil.complete);
+    approx(rep_nil.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+
+    // Codex a77816b8 #7: Same `itemId` referenced across two jewel sockets (Socket+Socket or
+    //                    Socket+Slot) must fail closed & count once, while same (node, itemId)
+    //                    duplicated across `<Socket>` and `<Slot name="Jewel ...">` succeeds cleanly.
+    let mk_jewel_xml = |sockets: &str, slots: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+          <Build level="50" className="Witch" mainSocketGroup="1"/>
+          <Tree activeSpec="1"><Spec nodes="344,2491"><Sockets>{sockets}</Sockets></Spec></Tree>
+          <Skills activeSkillSet="1"><SkillSet id="1">
+            <Skill enabled="true" mainActiveSkill="1">
+              <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+            </Skill>
+          </SkillSet></Skills>
+          <Items activeItemSet="1">
+            <Item id="1">
+Rarity: RARE
+Shared Jewel
+Ruby
+Implicits: 0
++20 to maximum Life
+            </Item>
+            <ItemSet id="1">{slots}</ItemSet>
+          </Items>
+        </PathOfBuilding2>"#
+        )
+    };
+    for (socks, slots) in [
+        (
+            r#"<Socket nodeId="344" itemId="1"/><Socket nodeId="2491" itemId="1"/>"#,
+            "",
+        ),
+        (
+            r#"<Socket nodeId="344" itemId="1"/>"#,
+            r#"<Slot name="Jewel 2491" itemId="1"/>"#,
+        ),
+    ] {
+        let imp = import_build_code(
+            &encode_pob_xml(&mk_jewel_xml(socks, slots)),
+            Some(&pack),
+            Some(&dec),
+        )
+        .unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::MaxLife]);
+        assert!(!rep.complete);
+        approx(rep.metrics[&MetricId::MaxLife], 662.0, 1e-6);
+        assert!(
+            rep.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "duplicate_item_ref")
+        );
+    }
+    let imp_same = import_build_code(
+        &encode_pob_xml(&mk_jewel_xml(
+            r#"<Socket nodeId="344" itemId="1"/>"#,
+            r#"<Slot name="Jewel 344" itemId="1"/>"#,
+        )),
+        Some(&pack),
+        Some(&dec),
+    )
+    .unwrap();
+    let rep_same = Session::open_with_pack(imp_same.build, pack)
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+    assert!(rep_same.complete);
+    approx(rep_same.metrics[&MetricId::MaxLife], 662.0, 1e-6);
 }

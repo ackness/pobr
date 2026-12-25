@@ -1,11 +1,12 @@
 //! E4 verification: core-driven support ranking, incomplete-candidate segregation,
 //! CoW what-if / verify / ablate, and 500-variant `eval_batch` performance.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use pobr_core::{
-    BuildPatch, BuildSpec, MetricId, Provenance, Session, SlotKind, SourceDomain, SourceInstanceId,
-    SourcePacket, StatSlot, SupportSpec,
+    BuildPatch, BuildSpec, MetricId, Provenance, ScenarioInput, Session, SlotKind, SourceDomain,
+    SourceInstanceId, SourcePacket, StatSlot, SupportSpec,
 };
 use pobr_planner::{ExpectDirection, ablate, rank_supports, verify_hypothesis, what_if};
 
@@ -285,7 +286,7 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                 linked_supports: vec!["SupportControlledDestructionPlayer".into()],
                 ..Default::default()
             },
-            pack,
+            Arc::clone(&pack),
         )
         .unwrap();
         let rep_dup = rank_supports(&lb_cd, &cd_cand, MetricId::CombinedDps, 5);
@@ -293,6 +294,256 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
         assert!((rep_dup.baseline - 455.0).abs() < 1e-6);
         assert!(rep_dup.ranked.is_empty());
         assert_eq!(rep_dup.incomplete.len(), 1);
+
+        // Codex a77816b8 #1a: Mutually conflicting supports are order-independent & fail closed;
+        //                     a single proxy support alone does NOT self-conflict.
+        let r_dr_only = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                linked_supports: vec!["SupportDeadRingerPlayer".into()],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+        assert!(
+            !r_dr_only
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "conflicting_support_types")
+        );
+        let eval_pair = |a: &str, b: &str| {
+            Session::open_with_pack(
+                BuildSpec {
+                    skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                    linked_supports: vec![a.into(), b.into()],
+                    ..Default::default()
+                },
+                Arc::clone(&pack),
+            )
+            .unwrap()
+            .eval(&[MetricId::CombinedDps])
+        };
+        let r_ab = eval_pair(
+            "SupportMetaTotemSpellTotemPlayer",
+            "SupportDeadRingerPlayer",
+        );
+        let r_ba = eval_pair(
+            "SupportDeadRingerPlayer",
+            "SupportMetaTotemSpellTotemPlayer",
+        );
+        assert!(!r_ab.complete && !r_ba.complete);
+        assert!(
+            r_ab.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "conflicting_support_types")
+        );
+        assert!(
+            r_ba.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "conflicting_support_types")
+        );
+        assert!(
+            (r_ab.metrics[&MetricId::CombinedDps] - r_ba.metrics[&MetricId::CombinedDps]).abs()
+                < 1e-9
+        );
+
+        // Codex a77816b8 #1b: Planning `SupportDeadRingerPlayer` alongside `SupportInevitableCriticalsPlayer`
+        //                     must NOT wipe baseline errors or enter `ranked`.
+        let lb_ic = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                linked_supports: vec!["SupportInevitableCriticalsPlayer".into()],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let dr_cand = vec![SupportSpec {
+            id: "SupportDeadRingerPlayer".into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId("sup:SupportDeadRingerPlayer".into()),
+                domain: SourceDomain::Skill {
+                    effect_id: "SupportDeadRingerPlayer".into(),
+                    set_id: "SupportDeadRingerPlayer".into(),
+                },
+                slots: vec![StatSlot {
+                    stat_id: "support_damage_+%_final".into(),
+                    value: 10.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            },
+        }];
+        let rep_ic_dr = rank_supports(&lb_ic, &dr_cand, MetricId::CombinedDps, 5);
+        assert!(!rep_ic_dr.baseline_complete);
+        assert!(rep_ic_dr.ranked.is_empty());
+        assert_eq!(rep_ic_dr.incomplete.len(), 1);
+
+        // Codex a77816b8 #2: `SupportMinionMasteryPlayer` boosts summoned minion DPS & Life via planner.
+        let mm_sess = Session::open_with_pack(
+            BuildSpec {
+                level: 50,
+                class_name: "Witch".into(),
+                skill_level: Some(("VerisiumManifestationPlayer".into(), 20)),
+                active_minion: Some((
+                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+                        .into(),
+                    20,
+                    1,
+                )),
+                scenario: ScenarioInput {
+                    apply_crit_average: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let mm_cand = vec![SupportSpec {
+            id: "SupportMinionMasteryPlayer".into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId("sup:SupportMinionMasteryPlayer".into()),
+                domain: SourceDomain::Skill {
+                    effect_id: "SupportMinionMasteryPlayer".into(),
+                    set_id: "SupportMinionMasteryPlayer".into(),
+                },
+                slots: vec![StatSlot {
+                    stat_id: "supported_minion_skill_gem_level_+".into(),
+                    value: 1.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            },
+        }];
+        let rep_mm = rank_supports(&mm_sess, &mm_cand, MetricId::MinionDps, 5);
+        assert!(rep_mm.baseline_complete);
+        assert!((rep_mm.baseline - 246.33).abs() < 1e-4);
+        assert!(rep_mm.incomplete.is_empty());
+        assert_eq!(rep_mm.ranked.len(), 1);
+        assert!((rep_mm.ranked[0].after - 277.725).abs() < 1e-4);
+
+        // Codex a77816b8 #3: Conflicting `SupportSpec.id` vs `packet.domain.effect_id` must fail closed.
+        let spoof_cd = vec![SupportSpec {
+            id: "SupportAddedChaosDamagePlayer".into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId("sup:spoof_cd".into()),
+                domain: SourceDomain::Skill {
+                    effect_id: "SupportControlledDestructionPlayer".into(),
+                    set_id: "SupportControlledDestructionPlayer".into(),
+                },
+                slots: vec![
+                    StatSlot {
+                        stat_id: "support_controlled_destruction_spell_damage_+%_final".into(),
+                        value: 30.0,
+                        is_local: false,
+                    },
+                    StatSlot {
+                        stat_id: "global_cannot_crit".into(),
+                        value: 1.0,
+                        is_local: false,
+                    },
+                ],
+                provenance: Provenance::default(),
+            },
+        }];
+        let rep_spoof1 = rank_supports(&lb_cd, &spoof_cd, MetricId::CombinedDps, 5);
+        assert!(rep_spoof1.ranked.is_empty());
+        assert_eq!(rep_spoof1.incomplete.len(), 1);
+
+        let lb_ac = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                linked_supports: vec!["SupportAddedChaosDamagePlayer".into()],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let spoof_ac = vec![SupportSpec {
+            id: "SupportControlledDestructionPlayer".into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId("sup:spoof_ac".into()),
+                domain: SourceDomain::Skill {
+                    effect_id: "SupportAddedChaosDamagePlayer".into(),
+                    set_id: "SupportAddedChaosDamagePlayer".into(),
+                },
+                slots: vec![StatSlot {
+                    stat_id: "non_skill_base_all_damage_%_to_gain_as_chaos".into(),
+                    value: 20.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            },
+        }];
+        let rep_spoof2 = rank_supports(&lb_ac, &spoof_ac, MetricId::CombinedDps, 5);
+        assert!(rep_spoof2.ranked.is_empty());
+        assert_eq!(rep_spoof2.incomplete.len(), 1);
+
+        // Codex a77816b8 #4: Duplicate `instance_id` must be rejected BEFORE gem-level preprocessing.
+        let dup_lvl_sess = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                packets: vec![SourcePacket {
+                    instance_id: SourceInstanceId("dup_lvl_id".into()),
+                    domain: SourceDomain::Passive,
+                    slots: vec![StatSlot {
+                        stat_id: "all_skill_gem_level_+".into(),
+                        value: 1.0,
+                        is_local: false,
+                    }],
+                    provenance: Provenance::default(),
+                }],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let dup_lm = SupportSpec {
+            id: "SupportLightningMasteryPlayer".into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId("dup_lvl_id".into()),
+                domain: SourceDomain::Skill {
+                    effect_id: "SupportLightningMasteryPlayer".into(),
+                    set_id: "SupportLightningMasteryPlayer".into(),
+                },
+                slots: vec![StatSlot {
+                    stat_id: "supported_lightning_skill_gem_level_+".into(),
+                    value: 1.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            },
+        };
+        let rep_dl = rank_supports(
+            &dup_lvl_sess,
+            std::slice::from_ref(&dup_lm),
+            MetricId::CombinedDps,
+            5,
+        );
+        assert!(rep_dl.baseline_complete);
+        assert!((rep_dl.baseline - 397.647_058_8).abs() < 1e-4);
+        assert!(rep_dl.ranked.is_empty());
+        assert_eq!(rep_dl.incomplete.len(), 1);
+        let mut b_dl = dup_lvl_sess.build().clone();
+        b_dl.supports.push(dup_lm);
+        let direct_dl = Session::open_with_pack(b_dl, pack)
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(!direct_dl.complete);
+        assert!((direct_dl.metrics[&MetricId::CombinedDps] - 397.647_058_8).abs() < 1e-4);
+        assert!(
+            direct_dl
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "duplicate_instance_id")
+        );
     }
 }
 

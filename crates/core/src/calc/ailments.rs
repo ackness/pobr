@@ -116,13 +116,13 @@ pub(super) fn compute_ailments_dot(
             .get(hi)
             .copied()
             .unwrap_or(rates.combined_aps);
-        let crit_on_hit = if h.hit_chance > 0.0 {
-            (h.crit_chance / h.hit_chance).clamp(0.0, 1.0)
+        let crit_on_hit = if h.hit.hit_chance > 0.0 {
+            (h.hit.crit_chance / h.hit.hit_chance).clamp(0.0, 1.0)
         } else {
             0.0
         };
         let crit_ail = (1.0 + crit_on_hit * (crit_ailment_eff / 100.0)).max(0.0);
-        let ignite_base = h.damaging_hit[1] + if lit_ign { h.damaging_hit[3] } else { 0.0 };
+        let ignite_base = h.hit.damaging_hit[1] + if lit_ign { h.hit.damaging_hit[3] } else { 0.0 };
         if !cannot_ignite && hand_aps > 0.0 && ignite_base > 0.0 {
             let ch = threshold_chance(ignite_base, threshold, 20.0, ignite_terms);
             ign_ch = ign_ch.max(ch);
@@ -131,24 +131,15 @@ pub(super) fn compute_ailments_dot(
         }
         let (hb_ch, hp_base) = eff_bp(h.local_bleed_chance);
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
-        let bld_hit = h.damaging_hit[0];
+        let bld_hit = h.hit.damaging_hit[0];
         if !cannot_bleed && hand_aps > 0.0 && hb_ch > 0.0 && bld_hit > 0.0 {
-            hit_bld = hit_bld.max(
-                bld_hit
-                    * 0.15
-                    * bld_m
-                    * crit_ail
-                    * bld_f
-                    * aggravate_mult
-                    * phys_res
-                    * dt_m
-                    * hb_ch,
-            );
+            let dps = bld_hit * 0.15 * bld_m * crit_ail * bld_f * aggravate_mult * phys_res * dt_m;
+            hit_bld = hit_bld.max(dps * hb_ch);
         }
         let psn_hit = if all_psn {
-            h.damaging_hit.iter().sum()
+            h.hit.damaging_hit.iter().sum()
         } else {
-            h.damaging_hit[0] + h.damaging_hit[4]
+            h.hit.damaging_hit[0] + h.hit.damaging_hit[4]
         };
         let hp_ch = if psn_crit && crit_on_hit > 0.0 {
             (hp_base + crit_on_hit * (1.0 - hp_base)).clamp(0.0, 1.0)
@@ -162,7 +153,7 @@ pub(super) fn compute_ailments_dot(
             h.base_poison_dps
         } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
             let per_stack = psn_hit * 0.20 * psn_m * crit_ail * psn_f * chaos_res * chaos_dt_m;
-            per_stack * (hand_aps * h.hit_chance * hp_ch * poison_dur).min(poison_cap)
+            per_stack * (hand_aps * h.hit.hit_chance * hp_ch * poison_dur).min(poison_cap)
         } else {
             0.0
         };
@@ -173,7 +164,7 @@ pub(super) fn compute_ailments_dot(
                 psn_cap_best = psn_cap_best.max(hand_psn);
             }
         }
-        let shk_base = h.damaging_hit[3];
+        let shk_base = h.hit.damaging_hit[3];
         if !cannot_shock && hand_aps > 0.0 && shk_base > 0.0 {
             let ch = threshold_chance(shk_base, threshold, 25.0, shock_terms);
             shk_ch = shk_ch.max(ch);

@@ -196,7 +196,6 @@ impl ClipboardDecoder {
                 raw_line: raw_line.to_owned(),
             };
         }
-
         let narrow = |pred: fn(&DecodeCandidate) -> bool| -> Option<Vec<DecodeCandidate>> {
             let v: Vec<_> = matches.iter().filter(|c| pred(c)).cloned().collect();
             (!v.is_empty()).then_some(v)

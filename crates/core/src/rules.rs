@@ -725,29 +725,40 @@ impl BindingRegistry {
                 u.log0(id.0.clone(), &slot.stat_id, "non_finite_value");
             }
         }
-        for (pattern, ops) in &self.multi {
-            let mut matched = Vec::with_capacity(pattern.len());
-            for want in pattern {
-                let Some(pos) = packet
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .position(|(i, s)| !consumed[i] && s.stat_id == *want)
-                else {
-                    matched.clear();
-                    break;
-                };
-                matched.push(pos);
+        let mut emit = |ops: &[EffectOp], sv: Vec<StatSlot>| {
+            if ops.len() == 1 && matches!(ops[0], EffectOp::NoCombatEffect) {
+                gate.no_combat_slots += sv.len();
+                return;
             }
-            if matched.len() == pattern.len() {
-                let slots = matched
+            gate.modeled_slots += sv.len();
+            for op in ops {
+                effects.push(BoundEffect {
+                    instance_id: id.clone(),
+                    op: op.clone(),
+                    slot_values: sv.clone(),
+                });
+            }
+        };
+        for (pattern, ops) in &self.multi {
+            let matched: Option<Vec<usize>> = pattern
+                .iter()
+                .map(|want| {
+                    packet
+                        .slots
+                        .iter()
+                        .enumerate()
+                        .position(|(i, s)| !consumed[i] && s.stat_id == *want)
+                })
+                .collect();
+            if let Some(idxs) = matched {
+                let slots = idxs
                     .into_iter()
                     .map(|i| {
                         consumed[i] = true;
                         packet.slots[i].clone()
                     })
                     .collect();
-                emit_rule(id, ops, slots, &mut effects, &mut gate);
+                emit(ops, slots);
             }
         }
         for (idx, slot) in packet.slots.iter().enumerate() {
@@ -756,33 +767,12 @@ impl BindingRegistry {
             }
             if let Some(ops) = self.single.get(&slot.stat_id) {
                 consumed[idx] = true;
-                emit_rule(id, ops, vec![slot.clone()], &mut effects, &mut gate);
+                emit(ops, vec![slot.clone()]);
             } else {
                 gate.unsupported
                     .log(id.0.clone(), &slot.stat_id, slot.value, "unmapped_stat_id");
             }
         }
         (effects, gate)
-    }
-}
-
-fn emit_rule(
-    instance_id: &SourceInstanceId,
-    ops: &[EffectOp],
-    slot_values: Vec<StatSlot>,
-    effects: &mut Vec<BoundEffect>,
-    gate: &mut CoverageGate,
-) {
-    if ops.len() == 1 && matches!(ops[0], EffectOp::NoCombatEffect) {
-        gate.no_combat_slots += slot_values.len();
-        return;
-    }
-    gate.modeled_slots += slot_values.len();
-    for op in ops {
-        effects.push(BoundEffect {
-            instance_id: instance_id.clone(),
-            op: op.clone(),
-            slot_values: slot_values.clone(),
-        });
     }
 }

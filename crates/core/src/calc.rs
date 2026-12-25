@@ -314,11 +314,7 @@ pub(crate) struct HandHits {
 #[derive(Debug, Clone)]
 pub(crate) struct HandHit {
     pub slot: SlotKind,
-    pub avg_hit: f64,
-    pub damaging_hit: [f64; 5],
-    pub hit_chance: f64,
-    pub crit_chance: f64,
-    pub crit_mult: f64,
+    pub hit: hit::ResolvedHit,
     pub local_aps: f64,
     pub local_bleed_chance: f64,
     pub ignore_poison_cap: bool,
@@ -378,10 +374,10 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
     let hit_dps = match hits.hands.as_slice() {
         [] => 0.0,
         [mh, oh] if build.dual_wield_mode == DualWieldMode::Alternating => {
-            mh.avg_hit * rates.per_hand_aps[0] + oh.avg_hit * rates.per_hand_aps[1]
+            mh.hit.avg_hit * rates.per_hand_aps[0] + oh.hit.avg_hit * rates.per_hand_aps[1]
         }
-        [mh, oh] => (mh.avg_hit + oh.avg_hit) * rates.combined_aps,
-        [h, ..] => h.avg_hit * rates.combined_aps,
+        [mh, oh] => (mh.hit.avg_hit + oh.hit.avg_hit) * rates.combined_aps,
+        [h, ..] => h.hit.avg_hit * rates.combined_aps,
     };
     let mut raw_dps = hit_dps * f64::from(hits.projectile_count)
         + ailments.ignite_dps
@@ -445,6 +441,7 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
             SourceDomain::Item { slot, .. } | SourceDomain::Clipboard { slot, .. } => slot,
             _ => SlotKind::Unknown,
         };
+        let bit = |on, b| if on { b } else { 0 };
         let pkt_flags = build
             .packet_targets
             .get(&pkt.instance_id.0)
@@ -452,19 +449,14 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
             .unwrap_or_else(|| {
                 if is_sup {
                     PKT_SKILL_SRC
-                        | if build.deals_no_damage { 0 } else { PKT_PLAYER }
-                        | if build.minion.is_some() {
-                            PKT_MINION
-                        } else {
-                            0
-                        }
+                        | bit(!build.deals_no_damage, PKT_PLAYER)
+                        | bit(build.minion.is_some(), PKT_MINION)
                 } else {
                     PKT_PLAYER
-                        | if matches!(pkt.domain, SourceDomain::Skill { .. }) {
-                            PKT_SKILL_SRC
-                        } else {
-                            0
-                        }
+                        | bit(
+                            matches!(pkt.domain, SourceDomain::Skill { .. }),
+                            PKT_SKILL_SRC,
+                        )
                 }
             });
         let (bound, pkt_gate) = registry.bind_packet(pkt);
@@ -533,6 +525,17 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
             (pkt_flags & PKT_MINION) != 0,
             (pkt_flags & PKT_SKILL_SRC) != 0,
         );
+        let slot_v = |i: usize| bound.slot_values.get(i).map_or(0.0, |s| s.value);
+        let hit_p_ok = |t: TargetSel, req: TagMask, need_p_sel: bool| {
+            to_player
+                && (if need_p_sel {
+                    matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
+                } else {
+                    t != TargetSel::Minion
+                })
+                && !(build.deals_no_damage && (is_skill_src || t == TargetSel::SupportedSkill))
+                && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
+        };
         match &bound.op {
             EffectOp::Mod {
                 target: t,
@@ -578,29 +581,24 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 }
                 let val = u.normalize(expr.eval(&bound.slot_values, |v| init_snap.var(v)));
                 if *t == TargetSel::SelfItem {
-                    if let Some(eff_val) = eval_tags(val, tags, &init_snap) {
+                    if let Some(ev) = eval_tags(val, tags, &init_snap) {
                         let lw = local_w.entry(*slot).or_default();
                         match k {
-                            ModKey::LocalWeaponPhysPct => lw.phys_pct += eff_val,
-                            ModKey::Flag(FlagId::LocalWeaponNoPhys) if eff_val != 0.0 => {
+                            ModKey::LocalWeaponPhysPct => lw.phys_pct += ev,
+                            ModKey::Flag(FlagId::LocalWeaponNoPhys) if ev != 0.0 => {
                                 lw.no_phys = true
                             }
-                            ModKey::Flag(FlagId::AlwaysHit) if eff_val != 0.0 => {
-                                lw.always_hit = true
-                            }
-                            ModKey::LocalWeaponAttackSpeedPct => lw.aps_pct += eff_val,
-                            ModKey::LocalWeaponCritPct => lw.crit_pct += eff_val,
-                            ModKey::LocalWeaponCritFlat => lw.crit_flat += eff_val,
-                            ModKey::LocalWeaponAccuracy => lw.accuracy += eff_val,
-                            ModKey::LocalWeaponCritMult => lw.crit_mult += eff_val,
-                            ModKey::LocalBleedChance => lw.bleed_chance += eff_val,
-                            ModKey::Penetration => {
-                                for dt in DamageType::ALL {
-                                    if TagMask::damage_ctx(dt).matches(*req, *exc) {
-                                        lw.pen[dt.idx()] += eff_val;
-                                    }
-                                }
-                            }
+                            ModKey::Flag(FlagId::AlwaysHit) if ev != 0.0 => lw.always_hit = true,
+                            ModKey::LocalWeaponAttackSpeedPct => lw.aps_pct += ev,
+                            ModKey::LocalWeaponCritPct => lw.crit_pct += ev,
+                            ModKey::LocalWeaponCritFlat => lw.crit_flat += ev,
+                            ModKey::LocalWeaponAccuracy => lw.accuracy += ev,
+                            ModKey::LocalWeaponCritMult => lw.crit_mult += ev,
+                            ModKey::LocalBleedChance => lw.bleed_chance += ev,
+                            ModKey::Penetration => DamageType::ALL
+                                .into_iter()
+                                .filter(|&dt| TagMask::damage_ctx(dt).matches(*req, *exc))
+                                .for_each(|dt| lw.pen[dt.idx()] += ev),
                             _ => push_unexec(bound),
                         }
                     }
@@ -627,7 +625,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 max_slot,
                 tags,
             } => {
-                let min_v = bound.slot_values.get(*min_slot).map_or(0.0, |s| s.value);
+                let min_v = slot_v(*min_slot);
                 let max_v = bound.slot_values.get(*max_slot).map_or(min_v, |s| s.value);
                 if *t == TargetSel::SelfItem && has_weapon {
                     if let (Some(lo), Some(hi)) = (
@@ -639,11 +637,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         lw.add_max[el.idx()] += hi;
                     }
                 } else {
-                    let p_ok = to_player
-                        && !(build.deals_no_damage
-                            && (is_skill_src || *t == TargetSel::SupportedSkill))
-                        && matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
-                        && (req.0 & TagMask::UNMODELED_TAGS.0) == 0;
+                    let p_ok = hit_p_ok(*t, *req, true);
                     if to_minion || !p_ok {
                         push_unexec(bound);
                     }
@@ -665,8 +659,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 ratio_slot,
                 tags,
             } => {
-                let pct = bound.slot_values.get(*ratio_slot).map_or(0.0, |s| s.value);
-                if let Some(eff) = eval_tags(pct, tags, &init_snap) {
+                if let Some(eff) = eval_tags(slot_v(*ratio_slot), tags, &init_snap) {
                     rally_ratios.push(eff / 100.0);
                 }
             }
@@ -680,11 +673,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 is_gain,
                 tags,
             } => {
-                let p_ok = to_player
-                    && *t != TargetSel::Minion
-                    && !(build.deals_no_damage
-                        && (is_skill_src || *t == TargetSel::SupportedSkill))
-                    && (req.0 & TagMask::UNMODELED_TAGS.0) == 0;
+                let p_ok = hit_p_ok(*t, *req, false);
                 if to_minion || !p_ok {
                     push_unexec(bound);
                 }
@@ -695,7 +684,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         exc: *exc,
                         from: *from,
                         to: *to,
-                        pct: bound.slot_values.get(*pct_slot).map_or(0.0, |s| s.value),
+                        pct: slot_v(*pct_slot),
                         is_gain: *is_gain,
                         tags: tags.clone(),
                     });
@@ -766,35 +755,29 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
 
 pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
     use TagMask as TM;
-    const MAP: &[(&str, TM)] = &[
-        ("Attack", TM::ATTACK),
-        ("Spell", TM::SPELL),
-        ("Melee", TM::MELEE),
-        ("Projectile", TM::PROJECTILE),
-        ("Area", TM::AREA),
-        ("Channel", TM::CHANNEL),
-        ("Triggered", TM::TRIGGERED),
-        ("Slam", TM::SLAM),
-        ("Warcry", TM::WARCRY),
-        ("Minion", TM::MINION),
-        ("Totem", TM::TOTEM),
-        ("SummonsTotem", TM::TOTEM),
-        ("UsedByTotem", TM::TOTEM),
-        ("Trap", TM::TRAP),
-        ("Grenade", TM::GRENADE),
-        ("Curse", TM::CURSE),
-        ("Mark", TM::MARK),
-        ("Aura", TM::AURA),
-        ("Banner", TM::BANNER),
-        ("Shapeshift", TM::SHAPESHIFT),
-    ];
-    let mut ctx = TM::NONE;
-    for st in types {
-        if let Some(&(_, tag)) = MAP.iter().find(|&&(k, _)| k == st) {
-            ctx |= tag;
+    types.iter().fold(TM::NONE, |ctx, st| {
+        ctx | match st.as_str() {
+            "Attack" => TM::ATTACK,
+            "Spell" => TM::SPELL,
+            "Melee" => TM::MELEE,
+            "Projectile" => TM::PROJECTILE,
+            "Area" => TM::AREA,
+            "Channel" => TM::CHANNEL,
+            "Triggered" => TM::TRIGGERED,
+            "Slam" => TM::SLAM,
+            "Warcry" => TM::WARCRY,
+            "Minion" => TM::MINION,
+            "Totem" | "SummonsTotem" | "UsedByTotem" => TM::TOTEM,
+            "Trap" => TM::TRAP,
+            "Grenade" => TM::GRENADE,
+            "Curse" => TM::CURSE,
+            "Mark" => TM::MARK,
+            "Aura" => TM::AURA,
+            "Banner" => TM::BANNER,
+            "Shapeshift" => TM::SHAPESHIFT,
+            _ => TM::NONE,
         }
-    }
-    ctx
+    })
 }
 
 /// Builds the orthogonal 128-bit `TagMask` describing the active skill and weapon hand.
@@ -893,7 +876,7 @@ fn resolve_5elem_hit(
         ..Default::default()
     };
     for c in &actors.conversions {
-        let Some(eff_pct) = skill_ctx
+        let Some(pct) = skill_ctx
             .matches(c.req, c.exc)
             .then(|| eval_tags(c.pct, &c.tags, snap))
             .flatten()
@@ -901,18 +884,17 @@ fn resolve_5elem_hit(
         else {
             continue;
         };
-        if c.is_gain {
-            match c.from {
-                Some(src) => conv.gains[src.idx()][c.to.idx()] += eff_pct,
-                None => conv.gain_all_as[c.to.idx()] += eff_pct,
+        match (c.is_gain, c.from) {
+            (true, Some(src)) => conv.gains[src.idx()][c.to.idx()] += pct,
+            (true, None) => conv.gain_all_as[c.to.idx()] += pct,
+            (false, Some(src)) => {
+                (if c.is_skill_phase {
+                    &mut conv.skill
+                } else {
+                    &mut conv.global
+                })[src.idx()][c.to.idx()] += pct;
             }
-        } else if let Some(src) = c.from {
-            let dst = if c.is_skill_phase {
-                &mut conv.skill
-            } else {
-                &mut conv.global
-            };
-            dst[src.idx()][c.to.idx()] += eff_pct;
+            (false, None) => {}
         }
     }
 
@@ -1049,20 +1031,13 @@ fn stage3_hand_hits(
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0);
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
-    let eval_hand = |w: &SettledWeapon, is_spell: bool, mult: f64, aps: f64| {
-        let rh = resolve_5elem_hit(build, actors, snap, w, is_spell, mult);
-        HandHit {
-            slot: w.slot,
-            avg_hit: rh.avg_hit,
-            damaging_hit: rh.damaging_hit,
-            hit_chance: rh.hit_chance,
-            crit_chance: rh.crit_chance,
-            crit_mult: rh.crit_mult,
-            local_aps: aps,
-            local_bleed_chance: w.local_bleed_chance,
-            ignore_poison_cap: w.ignore_poison_cap,
-            base_poison_dps: w.base_poison_dps,
-        }
+    let eval_hand = |w: &SettledWeapon, is_spell: bool, mult: f64, aps: f64| HandHit {
+        slot: w.slot,
+        hit: resolve_5elem_hit(build, actors, snap, w, is_spell, mult),
+        local_aps: aps,
+        local_bleed_chance: w.local_bleed_chance,
+        ignore_poison_cap: w.ignore_poison_cap,
+        base_poison_dps: w.base_poison_dps,
     };
     let hands: Vec<HandHit> = if let Some(sp) = &build.spell_base {
         let mid = [
