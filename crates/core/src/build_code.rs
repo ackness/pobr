@@ -1561,15 +1561,8 @@ fn parse_skills(xml: &str, pack: Option<&GamePack>) -> ParsedSkills {
                             && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
                 });
             let has_grant_stat = ss.constant_stats.iter().any(|(k, _)| is_buff_stat(k))
-                || p.skill_levels
-                    .binary_search_by(|r| r.effect_id.cmp(&eff_id).then(r.level.cmp(lvl)))
-                    .ok()
-                    .is_some_and(|idx| {
-                        p.skill_levels[idx]
-                            .level_stats
-                            .iter()
-                            .any(|(k, _)| is_buff_stat(k))
-                    });
+                || p.find_skill_level(&eff_id, 0, *lvl)
+                    .is_some_and(|rec| rec.level_stats.iter().any(|(k, _)| is_buff_stat(k)));
             if is_typed_buff || has_grant_stat {
                 active_buffs.push((eff_id, *lvl));
             }

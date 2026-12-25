@@ -80,7 +80,7 @@ fn sample_pack() -> Arc<GamePack> {
 
     Arc::new(GamePack {
         meta: PackMeta {
-            schema_version: 2,
+            schema_version: 3,
             game_patch: "test".into(),
             realm: "global".into(),
             facts_sha256: "0".repeat(64),
@@ -93,6 +93,8 @@ fn sample_pack() -> Arc<GamePack> {
         passives,
         base_items,
         monster_levels: Vec::new(),
+        monster_varieties: Vec::new(),
+        minion_level_scaling: Vec::new(),
         named_grants: Vec::new(),
     })
 }

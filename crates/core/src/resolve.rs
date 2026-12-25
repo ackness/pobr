@@ -491,12 +491,7 @@ fn resolve_skill_level(
     level: u16,
     unsupported: &mut Vec<UnsupportedEntry>,
 ) {
-    let Ok(base_idx) = pack.skill_levels.binary_search_by(|r| {
-        r.effect_id
-            .as_str()
-            .cmp(effect_id)
-            .then(r.level.cmp(&level))
-    }) else {
+    let Some(base_rec) = pack.find_skill_level(effect_id, 0, level) else {
         push_unsup(
             unsupported,
             format!("skill:{effect_id}:{level}"),
@@ -506,7 +501,6 @@ fn resolve_skill_level(
         );
         return;
     };
-    let base_rec = &pack.skill_levels[base_idx];
 
     // Look up the primary SkillStatSetRecord before computing `+Level to Skills` bonuses so
     // classification uses official ActiveSkillTypes from GamePack.
@@ -602,13 +596,7 @@ fn resolve_skill_level(
         return;
     }
     let rec = if target_i32 != i32::from(level) {
-        let start = pack
-            .skill_levels
-            .partition_point(|r| r.effect_id.as_str() < effect_id);
-        let end = pack
-            .skill_levels
-            .partition_point(|r| r.effect_id.as_str() <= effect_id);
-        let slice = &pack.skill_levels[start..end];
+        let slice = pack.skill_level_slice(effect_id, 0);
         let clamped = target_i32.clamp(
             i32::from(slice.first().map_or(level, |r| r.level)),
             i32::from(slice.last().map_or(level, |r| r.level)),
@@ -1008,12 +996,7 @@ fn resolve_active_buffs(
             );
             continue;
         };
-        let Ok(lv_idx) = pack.skill_levels.binary_search_by(|r| {
-            r.effect_id
-                .as_str()
-                .cmp(eff.as_str())
-                .then(r.level.cmp(&lvl))
-        }) else {
+        let Some(lv_rec) = pack.find_skill_level(&eff, 0, lvl) else {
             push_unsup(
                 unsupported,
                 format!("active_buff:{eff}:{lvl}"),
@@ -1023,7 +1006,6 @@ fn resolve_active_buffs(
             );
             continue;
         };
-        let lv_rec = &pack.skill_levels[lv_idx];
         let has_type = |t: &str| ss.skill_types.iter().any(|st| st.eq_ignore_ascii_case(t));
 
         let is_banner = has_type("Banner");

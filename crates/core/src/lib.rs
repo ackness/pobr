@@ -27,8 +27,8 @@ pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
 pub use pack::{
     ArmourProps, BaseItemRecord, CsdBranch, CsdRecord, GamePack, ModRecord, ModStatRange,
-    MonsterLevelRecord, PackMeta, PassiveNodeRecord, SkillLevelRecord, SkillStatSetRecord,
-    StatRecord, WeaponProps,
+    MonsterLevelRecord, MonsterVarietyRecord, PACK_SCHEMA_VERSION, PackMeta, PassiveNodeRecord,
+    SkillLevelRecord, SkillStatSetRecord, StatRecord, WeaponProps,
 };
 pub use rules::{
     AggMode, BindingRegistry, BoundEffect, CmpOp, ConditionKey, CoverageGate, EffectOp, FlagId,

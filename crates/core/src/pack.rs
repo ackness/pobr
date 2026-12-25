@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::pack_domains::{
-    ArmourProps, BaseItemRecord, MonsterLevelRecord, PassiveNodeRecord, SkillLevelRecord,
-    WeaponProps,
+    ArmourProps, BaseItemRecord, MonsterLevelRecord, MonsterVarietyRecord, PassiveNodeRecord,
+    SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 2;
+pub const PACK_SCHEMA_VERSION: u32 = 3;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -63,11 +63,13 @@ pub struct CsdRecord {
     pub branches: Vec<CsdBranch>,
 }
 
-/// Native skill/support stat set preserving authored, inherited, and ignored slots.
+/// Native skill/support stat set preserving authored, inherited, ignored, quality, and type-filter data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SkillStatSetRecord {
     pub effect_id: String,
     pub set_id: String,
+    #[serde(default)]
+    pub set_index: u8,
     pub is_support: bool,
     pub is_primary: bool,
     pub constant_stats: Vec<(String, f64)>,
@@ -75,6 +77,15 @@ pub struct SkillStatSetRecord {
     pub ignored_stats: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skill_types: Vec<String>,
+    /// Permille stat values per 1% gem quality applicable to this stat set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quality_stats: Vec<(String, i32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_skill_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_skill_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_skill_types: Vec<String>,
 }
 
 /// Single immutable offline-compiled runtime pack consumed by `pobr-core`.
@@ -89,6 +100,10 @@ pub struct GamePack {
     pub base_items: Vec<BaseItemRecord>,
     pub skill_levels: Vec<SkillLevelRecord>,
     pub monster_levels: Vec<MonsterLevelRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub monster_varieties: Vec<MonsterVarietyRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub minion_level_scaling: Vec<(u16, u16)>,
     /// Named stat grants compiled from `stat-descriptions/supplement/tables.json`
     /// (`UniqueMagesLegacy` as `"Legacy of <Name>"` and `Affinities` by exact `Id`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -124,5 +139,33 @@ impl GamePack {
             .all(|c| c.lang.is_none())
             .ok_or("game-pack csd must contain only canonical English (lang = null) records")?;
         Ok(pack)
+    }
+
+    pub fn find_skill_level(
+        &self,
+        effect_id: &str,
+        set_index: u8,
+        level: u16,
+    ) -> Option<&SkillLevelRecord> {
+        self.skill_levels
+            .binary_search_by(|r| {
+                r.effect_id
+                    .as_str()
+                    .cmp(effect_id)
+                    .then(r.set_index.cmp(&set_index))
+                    .then(r.level.cmp(&level))
+            })
+            .ok()
+            .map(|i| &self.skill_levels[i])
+    }
+
+    pub fn skill_level_slice(&self, effect_id: &str, set_index: u8) -> &[SkillLevelRecord] {
+        let start = self
+            .skill_levels
+            .partition_point(|r| (r.effect_id.as_str(), r.set_index) < (effect_id, set_index));
+        let end = self
+            .skill_levels
+            .partition_point(|r| (r.effect_id.as_str(), r.set_index) <= (effect_id, set_index));
+        &self.skill_levels[start..end]
     }
 }

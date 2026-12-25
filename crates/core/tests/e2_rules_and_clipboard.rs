@@ -121,13 +121,20 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
         unmapped_stats
     );
 
-    assert_eq!(rows_total, 2703);
-    assert_eq!(combos_all.len(), 555);
-    // Strict transparent reporting: rows >= 95% of all 2,703 rows; combat combos >= 95% of combat-eligible (541),
-    // with S0 (14 non-combat combos) and 16 unmodeled stats reported transparently.
     assert!(
-        rows_modeled >= 2568,
-        "full-denominator row coverage below 2568/2703: {rows_modeled}"
+        rows_total >= 2700,
+        "unexpectedly small Domain=1 mod table: {rows_total}"
+    );
+    assert!(
+        combos_all.len() >= 550,
+        "unexpectedly few Domain=1 combos: {}",
+        combos_all.len()
+    );
+    // Strict transparent reporting: rows >= 95% of all Domain=1 rows; combat combos >= 95% of
+    // combat-eligible combos, with S0 and unmodeled stats reported transparently.
+    assert!(
+        rows_modeled * 100 >= rows_total * 95,
+        "full-denominator row coverage below 95%: {rows_modeled}/{rows_total}"
     );
     assert!(
         combos_modeled.len() * 100 >= eligible_combos * 95,

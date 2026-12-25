@@ -61,9 +61,19 @@ fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
+fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillLevelRecord {
     pub effect_id: String,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub set_index: u8,
     pub level: u16,
     pub attack_speed_multiplier: i32,
     pub attack_time_ms: i32,
@@ -72,6 +82,8 @@ pub struct SkillLevelRecord {
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub cast_time_ms: u32,
     pub cooldown_ms: i32,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub stored_uses: u16,
     pub cost_multiplier: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_multiplier: Option<i32>,
@@ -88,9 +100,28 @@ pub struct SkillLevelRecord {
 pub struct MonsterLevelRecord {
     pub level: u16,
     pub life: i32,
+    #[serde(default)]
+    pub ally_life: i32,
     pub armour: i32,
     pub evasion: i32,
     pub accuracy: i32,
     pub damage: f64,
+    #[serde(default)]
+    pub minion_damage: f64,
     pub ailment_threshold: i32,
+}
+
+/// Monster variety metadata compiled from `MonsterVarieties` + `MonsterTypes` + `MonsterResistances`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonsterVarietyRecord {
+    pub id: String,
+    pub name: String,
+    pub damage_mult: i32,
+    pub life_mult: i32,
+    pub attack_speed_ms: i32,
+    pub attack_crit_bp: i32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_effects: Vec<String>,
+    #[serde(default)]
+    pub resists: [i32; 4],
 }

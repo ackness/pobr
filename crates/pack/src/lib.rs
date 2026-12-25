@@ -160,6 +160,11 @@ fn compile_game_pack_inner(
         "facts/tables/ActiveSkills.json",
         "facts/tables/ActiveSkillType.json",
         "stat-descriptions/supplement/tables.json",
+        "facts/tables/GrantedEffectQualityStats.json",
+        "facts/tables/MonsterVarieties.json",
+        "facts/tables/MonsterTypes.json",
+        "facts/tables/MonsterResistances.json",
+        "facts/tables/MinionGemLevelScaling.json",
     ];
     let mut member_bytes = BTreeMap::new();
     for path in consumed {
@@ -262,51 +267,81 @@ fn compile_game_pack_inner(
         .map(|r| (r.row, r.values.active_skill_types))
         .collect();
 
-    const COMBAT_SKILL_TYPES: &[&str] = &[
-        "Attack",
-        "Spell",
-        "Projectile",
-        "Melee",
-        "Minion",
-        "Physical",
-        "Fire",
-        "Cold",
-        "Lightning",
-        "Chaos",
-        "Bow",
-        "CrossbowSkill",
-        "CrossbowAmmoSkill",
-        "Area",
-        "Slam",
-        "Strike",
-        "Chains",
-        "Banner",
-        "Aura",
-        "AppliesCurse",
-        "Hex",
-        "Warcry",
-        "SummonsTotem",
-        "Duration",
-        "Channel",
-    ];
+    type QualityEntry = (Vec<i32>, Vec<(String, i32)>);
+    let quality_table: TableDoc<QualityStatsRow> =
+        serde_json::from_slice(&member_bytes["facts/tables/GrantedEffectQualityStats.json"])
+            .map_err(|e| format!("parse GrantedEffectQualityStats.json: {e}"))?;
+    let mut quality_by_ge: BTreeMap<usize, Vec<QualityEntry>> = BTreeMap::new();
+    for r in quality_table.rows {
+        let v = r.values;
+        let Some(ge_row) = v.granted_effect else {
+            continue;
+        };
+        let mut pairs = Vec::new();
+        for (&stat_fk, &permille) in v.stats.iter().zip(&v.stats_values_permille) {
+            if let Some((sid, _)) = stat_by_row.get(&stat_fk) {
+                pairs.push((sid.clone(), permille));
+            }
+        }
+        if !pairs.is_empty() {
+            quality_by_ge
+                .entry(ge_row)
+                .or_default()
+                .push((v.apply_to_stat_sets, pairs));
+        }
+    }
+
+    let resolve_type_list = |rows: &[usize], ge_id: &str| -> Result<Vec<String>, String> {
+        let mut out = Vec::with_capacity(rows.len());
+        for &tr in rows {
+            let tid = active_skill_type_by_row.get(&tr).ok_or_else(|| {
+                format!(
+                    "GrantedEffects `{ge_id}` references out-of-bounds ActiveSkillType row {tr}"
+                )
+            })?;
+            out.push(tid.clone());
+        }
+        Ok(out)
+    };
 
     let mut effect_ids_by_row: BTreeMap<usize, String> = BTreeMap::new();
     let mut cast_time_by_effect_row: BTreeMap<usize, u32> = BTreeMap::new();
-    let mut primary_stat_set_by_effect_row: BTreeMap<usize, Option<usize>> = BTreeMap::new();
+    let mut stat_sets_by_effect_row: BTreeMap<usize, Vec<(u8, usize)>> = BTreeMap::new();
     let mut skill_sets = Vec::new();
     for row in ge_table.rows {
         let ge = row.values;
         effect_ids_by_row.insert(row.row, ge.id.clone());
         cast_time_by_effect_row.insert(row.row, ge.cast_time);
-        primary_stat_set_by_effect_row.insert(row.row, ge.stat_set);
-        let mut refs = Vec::new();
+        let mut refs: Vec<(u8, usize, bool)> = Vec::new();
         if let Some(primary) = ge.stat_set {
-            refs.push((primary, true));
+            refs.push((0, primary, true));
         }
-        for add in ge.additional_stat_sets {
-            refs.push((add, false));
+        for (i, add) in ge.additional_stat_sets.into_iter().enumerate() {
+            if let Ok(idx) = u8::try_from(i + 1) {
+                refs.push((idx, add, false));
+            }
         }
-        for (set_row, is_primary) in refs {
+        stat_sets_by_effect_row.insert(
+            row.row,
+            refs.iter().map(|&(idx, sr, _)| (idx, sr)).collect(),
+        );
+        let sup_allowed = if ge.is_support {
+            resolve_type_list(&ge.allowed_active_skill_types, &ge.id)?
+        } else {
+            Vec::new()
+        };
+        let sup_excluded = if ge.is_support {
+            resolve_type_list(&ge.excluded_active_skill_types, &ge.id)?
+        } else {
+            Vec::new()
+        };
+        let sup_added = if ge.is_support {
+            resolve_type_list(&ge.added_active_skill_types, &ge.id)?
+        } else {
+            Vec::new()
+        };
+
+        for (set_index, set_row, is_primary) in refs {
             let Some(ss) = gss_by_row.get(&set_row) else {
                 continue;
             };
@@ -341,33 +376,47 @@ fn compile_game_pack_inner(
                         ge.id
                     )
                 })?;
-                let mut tags = Vec::new();
-                for &type_row in type_rows {
-                    let type_id = active_skill_type_by_row.get(&type_row).ok_or_else(|| {
-                        format!(
-                            "ActiveSkills row {as_row} (for `{}`) references out-of-bounds ActiveSkillType row {type_row}",
-                            ge.id
-                        )
-                    })?;
-                    if COMBAT_SKILL_TYPES.contains(&type_id.as_str()) {
-                        tags.push(type_id.clone());
-                    }
-                }
+                let mut tags = resolve_type_list(type_rows, &ge.id)?;
                 tags.sort();
                 tags.dedup();
                 tags
             } else {
                 Vec::new()
             };
+            let mut quality_stats = Vec::new();
+            if let Some(qlist) = quality_by_ge.get(&row.row) {
+                for (apply_sets, pairs) in qlist {
+                    if apply_sets.is_empty() || apply_sets.contains(&i32::from(set_index)) {
+                        quality_stats.extend(pairs.iter().cloned());
+                    }
+                }
+            }
             skill_sets.push(SkillStatSetRecord {
                 effect_id: ge.id.clone(),
                 set_id: ss.id.clone(),
+                set_index,
                 is_support: ge.is_support,
                 is_primary,
                 constant_stats,
                 implicit_stats,
                 ignored_stats,
                 skill_types,
+                quality_stats,
+                allowed_skill_types: if is_primary {
+                    sup_allowed.clone()
+                } else {
+                    Vec::new()
+                },
+                excluded_skill_types: if is_primary {
+                    sup_excluded.clone()
+                } else {
+                    Vec::new()
+                },
+                added_skill_types: if is_primary {
+                    sup_added.clone()
+                } else {
+                    Vec::new()
+                },
             });
         }
     }
@@ -386,7 +435,7 @@ fn compile_game_pack_inner(
         &mod_ids_by_row,
         &effect_ids_by_row,
         &cast_time_by_effect_row,
-        &primary_stat_set_by_effect_row,
+        &stat_sets_by_effect_row,
         &stat_by_row,
     )?;
 
@@ -405,6 +454,8 @@ fn compile_game_pack_inner(
         base_items: compiled_domains.base_items,
         skill_levels: compiled_domains.skill_levels,
         monster_levels: compiled_domains.monster_levels,
+        monster_varieties: compiled_domains.monster_varieties,
+        minion_level_scaling: compiled_domains.minion_level_scaling,
         named_grants,
     };
     Ok((pack, csd_doc))
@@ -513,6 +564,24 @@ struct GrantedEffectRow {
     additional_stat_sets: Vec<usize>,
     #[serde(rename = "ActiveSkill", default)]
     active_skill: Option<usize>,
+    #[serde(rename = "AllowedActiveSkillTypes", default)]
+    allowed_active_skill_types: Vec<usize>,
+    #[serde(rename = "ExcludedActiveSkillTypes", default)]
+    excluded_active_skill_types: Vec<usize>,
+    #[serde(rename = "AddedActiveSkillTypes", default)]
+    added_active_skill_types: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+struct QualityStatsRow {
+    #[serde(rename = "GrantedEffect", default)]
+    granted_effect: Option<usize>,
+    #[serde(rename = "Stats", default)]
+    stats: Vec<usize>,
+    #[serde(rename = "StatsValuesPermille", default)]
+    stats_values_permille: Vec<i32>,
+    #[serde(rename = "ApplyToStatSets", default)]
+    apply_to_stat_sets: Vec<i32>,
 }
 
 #[derive(Deserialize)]

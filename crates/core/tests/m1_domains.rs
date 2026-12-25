@@ -17,7 +17,7 @@ fn load_pack() -> GamePack {
 #[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
-    assert_eq!(pack.meta.schema_version, 2);
+    assert_eq!(pack.meta.schema_version, 3);
     assert_eq!(pack.meta.realm, "international");
 
     // GamePack CSD must contain ONLY canonical English (lang = None).
@@ -51,20 +51,35 @@ fn m1_full_domains_and_referential_integrity() {
 
     // Primary StatSet join regression checks (VolatileDeadPlayer L1 & CrushingFearPlayer L1).
     let vd = pack
-        .skill_levels
-        .iter()
-        .find(|s| s.effect_id == "VolatileDeadPlayer" && s.level == 1)
+        .find_skill_level("VolatileDeadPlayer", 0, 1)
         .expect("VolatileDeadPlayer level 1");
     assert_eq!(vd.spell_crit_chance, Some(700));
 
     let cf = pack
-        .skill_levels
-        .iter()
-        .find(|s| s.effect_id == "CrushingFearPlayer" && s.level == 1)
+        .find_skill_level("CrushingFearPlayer", 0, 1)
         .expect("CrushingFearPlayer level 1");
     assert_eq!(cf.base_multiplier, Some(1000));
 
+    // v3 checks: quality stats, multi-StatSet levels, support type filters, monsters & minion scaling.
+    assert!(
+        pack.skill_sets.iter().any(|s| !s.quality_stats.is_empty()),
+        "expected v3 quality_stats"
+    );
+    assert!(
+        pack.skill_levels.iter().any(|s| s.set_index > 0),
+        "expected v3 additional stat-set skill_levels"
+    );
+    assert!(
+        pack.skill_sets
+            .iter()
+            .any(|s| s.is_support && !s.allowed_skill_types.is_empty()),
+        "expected v3 support allowed_skill_types"
+    );
     assert_eq!(pack.monster_levels.len(), 100);
+    assert!(pack.monster_levels[81].ally_life > 0);
+    assert!(pack.monster_levels[81].minion_damage > 0.0);
+    assert!(pack.monster_varieties.len() > 1_000);
+    assert!(pack.minion_level_scaling.len() >= 30);
 }
 
 #[test]
