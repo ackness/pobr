@@ -1,0 +1,247 @@
+//! Active stage shared by PoB2 and Build Planner exchange.
+use crate::build_code::{SLOTS, base_matches_pat};
+use crate::{BuildSpec, ConditionKey as C, GamePack, LocalePack, SlotKind};
+use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
+
+// Character integer IDs from the official passive tree, independent of display order.
+pub(crate) const CLASSES: &[&str] = &[
+    "Marauder",
+    "Witch",
+    "Ranger",
+    "Duelist",
+    "Shadow",
+    "Templar",
+    "Warrior",
+    "Sorceress",
+    "Huntress",
+    "Mercenary",
+    "Monk",
+    "Druid",
+];
+
+#[derive(Deserialize)]
+pub struct BuildDocument {
+    pub build: BuildSpec,
+    #[serde(default)]
+    pub meta: BuildMeta,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BuildMeta {
+    pub name: String,
+    pub ascendancy_name: String,
+    pub notes: String,
+    /// PoB slot name (including "Jewel <node>") and the original item text.
+    pub items: Vec<(String, String)>,
+    pub skill_groups: Vec<SkillGroup>,
+    pub main_socket_group: usize,
+    pub active_weapon_set: u8,
+    pub weapon_set_nodes: [Vec<u32>; 3],
+    pub planner_source: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillGroup {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    pub enabled: bool,
+    #[serde(default)]
+    pub include_in_full_dps: bool,
+    pub main_active_skill: usize,
+    pub sets: Option<[bool; 3]>,
+    pub gems: Vec<Gem>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gem {
+    pub skill_id: String,
+    pub gem_id: Option<String>,
+    pub name_spec: String,
+    pub level: u16,
+    pub quality: u16,
+    pub enabled: bool,
+    pub stat_set_index: u8,
+    pub is_support: bool,
+    pub skill_minion: Option<String>,
+    pub skill_minion_skill: Option<u8>,
+}
+
+impl Gem {
+    pub(crate) fn new(id: &str, level: u16, quality: u16, is_support: bool) -> Self {
+        Self {
+            skill_id: id.into(),
+            gem_id: None,
+            name_spec: String::new(),
+            level,
+            quality,
+            enabled: true,
+            stat_set_index: 0,
+            is_support,
+            skill_minion: None,
+            skill_minion_skill: None,
+        }
+    }
+
+    pub(crate) fn resolve(&mut self, pack: &GamePack) {
+        if !self.gem_id.as_ref().is_some_and(|id| {
+            pack.gem_effects
+                .iter()
+                .any(|(k, v)| k == id && v == &self.skill_id && k.starts_with("Metadata/Items/Gem"))
+        }) {
+            self.gem_id = pack
+                .gem_effects
+                .iter()
+                .find(|(k, v)| v == &self.skill_id && k.starts_with("Metadata/Items/Gem"))
+                .map(|(k, _)| k.clone());
+        }
+        if self.name_spec.is_empty() || !self.name_spec.is_ascii() {
+            self.name_spec = self
+                .gem_id
+                .as_ref()
+                .and_then(|id| pack.base_items.iter().find(|b| &b.id == id))
+                .map_or_else(|| self.skill_id.clone(), |b| b.name.clone());
+        }
+    }
+}
+
+impl BuildMeta {
+    pub(crate) fn add_group(&mut self, gem: Gem) -> &mut SkillGroup {
+        self.skill_groups.push_mut(SkillGroup {
+            id: format!("grp_{}", self.skill_groups.len() + 1),
+            label: String::new(),
+            slot: None,
+            source: None,
+            enabled: true,
+            include_in_full_dps: false,
+            main_active_skill: 1,
+            sets: None,
+            gems: vec![gem],
+        })
+    }
+
+    pub(crate) fn ascendancy_id<'a>(
+        &'a self,
+        pack: &GamePack,
+        en: Option<&'a LocalePack>,
+    ) -> Result<&'a str, String> {
+        let name = self.ascendancy_name.as_str();
+        if matches!(name, "" | "None") {
+            return Ok("");
+        }
+        if pack
+            .passives
+            .iter()
+            .any(|n| n.ascendancy.as_deref() == Some(name))
+        {
+            return Ok(name);
+        }
+        en.and_then(|l| l.ascendancies.iter().find(|(_, v)| *v == name))
+            .map(|(id, _)| id.as_str())
+            .ok_or_else(|| format!("unknown ascendancy {name} (load locale-en for English names)"))
+    }
+
+    pub(crate) fn prepare(&mut self, b: &BuildSpec, pack: &GamePack) -> Result<(), String> {
+        if self.active_weapon_set == 0 {
+            self.active_weapon_set = if b.scenario.conditions.contains(&C::WeaponSetTwo) {
+                2
+            } else {
+                1
+            };
+        }
+        (self.active_weapon_set <= 3).ok_or("invalid weapon set")?;
+        (self.items.len() <= 1024
+            && self.skill_groups.len() <= 512
+            && self.skill_groups.iter().all(|g| g.gems.len() <= 64))
+        .ok_or("too many items or skills")?;
+        self.main_socket_group = self.main_socket_group.max(1);
+        let lookup = |pairs: &[(String, u16)], id: &str, fallback| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == id)
+                .map_or(fallback, |p| p.1)
+        };
+        if self.skill_groups.is_empty()
+            && let Some((id, level)) = &b.skill_level
+        {
+            let mut gem = Gem::new(id, *level, b.skill_quality, false);
+            gem.stat_set_index = b.skill_set_index;
+            if let Some((name, _, idx)) = &b.active_minion {
+                gem.skill_minion = Some(name.clone());
+                gem.skill_minion_skill = Some(*idx);
+            }
+            let g = self.add_group(gem);
+            for s in &b.linked_supports {
+                g.gems
+                    .push(Gem::new(s, lookup(&b.linked_support_levels, s, 1), 0, true));
+            }
+        }
+        for (id, level) in &b.active_buffs {
+            if self
+                .skill_groups
+                .iter()
+                .flat_map(|g| &g.gems)
+                .any(|g| &g.skill_id == id)
+            {
+                continue;
+            }
+            let g = self.add_group(Gem::new(
+                id,
+                *level,
+                lookup(&b.active_buff_qualities, id, 0),
+                false,
+            ));
+            for (_, s) in b.active_buff_supports.iter().filter(|(k, _)| k == id) {
+                g.gems.push(Gem::new(s, 1, 0, true));
+            }
+        }
+        for g in self.skill_groups.iter_mut().flat_map(|g| &mut g.gems) {
+            g.resolve(pack)
+        }
+        // A base selected in the editor may have no clipboard or vault text yet.
+        let mut used = std::collections::BTreeSet::new();
+        for (kind, id) in &b.equipped_bases {
+            let base = pack
+                .base_items
+                .iter()
+                .find(|v| &v.id == id)
+                .ok_or_else(|| format!("unknown base {id}"))?;
+            let Some(slot) = SLOTS
+                .iter()
+                .filter(|&&(_, ws, k, pat)| {
+                    k == *kind
+                        && ws.is_none_or(|i| i + 1 == usize::from(self.active_weapon_set))
+                        && base_matches_pat(base, pat)
+                })
+                .flat_map(|(names, ..)| names.iter().copied())
+                .filter(|s| !used.contains(s))
+                // Match existing text first, e.g. a lone ring equipped in Ring 2.
+                .min_by_key(|s| !self.items.iter().any(|(slot, _)| slot == s))
+            else {
+                return Err(format!("cannot assign {id} to {kind:?}"));
+            };
+            used.insert(slot);
+            if self.items.iter().any(|(s, _)| s == slot) {
+                continue;
+            }
+            let mut raw = format!("Rarity: NORMAL\n{}", base.name);
+            if kind.is_weapon() {
+                writeln!(
+                    raw,
+                    "\nQuality: {}",
+                    b.weapon_quality[usize::from(*kind == SlotKind::WeaponOff)]
+                )
+                .unwrap();
+            }
+            self.items.push((slot.into(), raw));
+        }
+        Ok(())
+    }
+}

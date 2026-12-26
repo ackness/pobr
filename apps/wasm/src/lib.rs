@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pobr_core::{
-    BuildPatch, BuildSpec, ClipboardDecoder, GamePack, LocaleCode, MetricId, Session, SlotKind,
-    SupportSpec, decode_build_code, import_build_code, import_wegame_json,
+    BuildDocument, BuildPatch, BuildSpec, ClipboardDecoder, GamePack, LocaleCode, LocalePack,
+    MetricId, Session, SlotKind, SupportSpec, decode_build_code, export_build_code,
+    export_planner_file, import_build_code, import_planner_file, import_wegame_json,
 };
 use pobr_planner::{rank_base_items, rank_passives, rank_supports, what_if};
 use wasm_bindgen::prelude::*;
@@ -252,22 +253,56 @@ pub fn import_build_code_json(code: &str) -> Result<String, JsError> {
     })
 }
 
-#[wasm_bindgen(js_name = importWeGameJson)]
-pub fn import_wegame_json_wasm(raw_json: &str) -> Result<String, JsError> {
+fn with_pack<T>(
+    lang: &str,
+    f: impl FnOnce(&GamePack, Option<&LocalePack>, &ClipboardDecoder) -> Result<T, String>,
+) -> Result<T, JsError> {
     STATE.with(|s| {
         let st = s.borrow();
         let pack = st
             .pack
             .as_deref()
-            .ok_or_else(|| to_js_err("call loadPack before importWeGameJson"))?;
+            .ok_or_else(|| to_js_err("call loadPack first"))?;
         let dec = st
             .decoder
             .as_ref()
             .ok_or_else(|| to_js_err("pack decoder not ready"))?;
-        let zh_cn = st.locales.iter().find(|l| l.meta.lang == "zh-CN");
-        let res = import_wegame_json(raw_json, pack, zh_cn, dec).map_err(to_js_err)?;
-        serde_json::to_string(&res).map_err(|e| to_js_err(e.to_string()))
+        f(pack, st.locales.iter().find(|l| l.meta.lang == lang), dec).map_err(to_js_err)
     })
+}
+
+fn document(raw: &str) -> Result<BuildDocument, String> {
+    (raw.len() <= pobr_core::build_code::MAX_DECODED_BYTES).ok_or("build document too large")?;
+    serde_json::from_str(raw).map_err(|e| e.to_string())
+}
+
+#[wasm_bindgen(js_name = exportBuildCode)]
+pub fn export_build_code_json(raw: &str) -> Result<String, JsError> {
+    with_pack("en", |pack, en, decoder| {
+        export_build_code(document(raw)?, pack, en, decoder)
+    })
+}
+
+#[wasm_bindgen(js_name = exportPlannerFile)]
+pub fn export_planner_file_json(raw: &str) -> Result<String, JsError> {
+    with_pack("en", |pack, en, _| {
+        export_planner_file(document(raw)?, pack, en)
+    })
+    .and_then(|v| serde_json::to_string(&v).map_err(|e| to_js_err(e.to_string())))
+}
+
+#[wasm_bindgen(js_name = importPlannerFile)]
+pub fn import_planner_file_json(raw: &str) -> Result<String, JsError> {
+    with_pack("en", |pack, en, _| import_planner_file(raw, pack, en))
+        .and_then(|v| serde_json::to_string(&v).map_err(|e| to_js_err(e.to_string())))
+}
+
+#[wasm_bindgen(js_name = importWeGameJson)]
+pub fn import_wegame_json_wasm(raw_json: &str) -> Result<String, JsError> {
+    with_pack("zh-CN", |pack, cn, decoder| {
+        import_wegame_json(raw_json, pack, cn, decoder)
+    })
+    .and_then(|v| serde_json::to_string(&v).map_err(|e| to_js_err(e.to_string())))
 }
 
 #[wasm_bindgen(js_name = closeSession)]

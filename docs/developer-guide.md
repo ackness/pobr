@@ -21,6 +21,19 @@ mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.
 
 Expect the what-if delta to be 20 mana, the baseline to remain 300, and the final reply to confirm that the session closed. A client should read `result.session_id` from the open reply. The fixture starts a fresh process, so its first session is `1`. See [`StdioReq`](../apps/cli/src/serve.rs#L20) for request shapes and [`packages/sdk/src/index.ts`](../packages/sdk/src/index.ts) for the WASM client contract.
 
+### Exchange an active stage
+
+Load a game pack and its English locale pack for ascendancy names. The following requests use the same [document](../crates/core/src/build_document.rs) in the CLI and WASM. The CLI accepts one request per line.
+
+```jsonl
+{"op":"load_locale_pack","path":"locale-en.json"}
+{"op":"export_build_code","build":{"class_name":"Witch","level":18},"meta":{"ascendancyName":"Infernalist","notes":"Act 2"}}
+{"op":"export_planner_file","build":{"class_name":"Witch","level":18},"meta":{"name":"Act 2"}}
+{"op":"import_planner_file","json":"{\"name\":\"Act 2\",\"passives\":[],\"skills\":[],\"inventory_slots\":[]}"}
+```
+
+WASM accepts the serialized document without `op` in `exportBuildCode` and `exportPlannerFile`. The former returns the code directly. Parse the latter as JSON to read `json` and `warnings`. Pass raw planner text to `importPlannerFile` and retain the returned `meta` alongside `build` for subsequent exports. The [format tests](../crates/core/tests/m1_domains.rs) cover supported hints and rejection cases.
+
 ## Where changes belong
 
 - `repoe` owns game facts and `poe2-zh-cn-stats` owns curated translations. `crates/pack` compiles the inputs and `crates/core` evaluates native stat IDs. Use PoB2 and the legacy engine as verification references.

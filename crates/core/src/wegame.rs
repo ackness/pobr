@@ -125,29 +125,16 @@ fn resolve_class_and_ascendancy(raw: &str, zh_cn: Option<&LocalePack>) -> (Strin
     (trimmed.into(), String::new())
 }
 
-fn infer_class_from_asc_id(id: &str) -> &'static str {
-    let lower = id.to_ascii_lowercase();
-    if lower.starts_with("duelist") {
-        "Duelist"
-    } else if lower.starts_with("warrior") || lower.starts_with("marauder") {
-        "Warrior"
-    } else if lower.starts_with("ranger") {
-        "Ranger"
-    } else if lower.starts_with("witch") {
-        "Witch"
-    } else if lower.starts_with("sorceress") {
-        "Sorceress"
-    } else if lower.starts_with("mercenary") {
-        "Mercenary"
-    } else if lower.starts_with("monk") {
-        "Monk"
-    } else if lower.starts_with("huntress") {
-        "Huntress"
-    } else if lower.starts_with("druid") {
-        "Druid"
-    } else {
-        "Warrior"
-    }
+pub(crate) fn infer_class_from_asc_id(id: &str) -> &'static str {
+    let prefix = id
+        .split(|c: char| c.is_ascii_digit())
+        .next()
+        .unwrap_or_default();
+    crate::build_document::CLASSES
+        .iter()
+        .copied()
+        .find(|&c| c != "Marauder" && prefix.eq_ignore_ascii_case(c))
+        .unwrap_or("Warrior")
 }
 
 /// Strips PoE2 bracket annotations (`[Key|Display]` -> `Display`, `[Display]` -> `Display`)
