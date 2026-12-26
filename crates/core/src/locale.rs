@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::pack::{CsdRecord, GamePack, is_valid_sha256_hex};
 
-pub const LOCALE_SCHEMA_VERSION: u32 = 1;
+pub const LOCALE_SCHEMA_VERSION: u32 = 2;
 
 /// Logical metadata for a decoupled `LocalePack`.
 /// Supports international client languages (`en`, `zh-TW`, `ja`, `ko`, etc.)
@@ -20,7 +20,7 @@ pub struct LocaleMeta {
 
 /// Standalone, optional localization pack completely decoupled from `GamePack`.
 /// Core calculation never depends on `LocalePack`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalePack {
     pub meta: LocaleMeta,

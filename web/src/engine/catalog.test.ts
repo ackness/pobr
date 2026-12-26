@@ -209,8 +209,7 @@ test("roll preview preserves both ranges and uses the selected locale", () => {
     side: "P" as const,
     slots: [],
     tags: [],
-    neg: false,
-    pm: false,
+    units: [],
     tiers: [],
     en: "Adds {0} to {1}",
     cn: "附加 {0} 至 {1}",
@@ -220,4 +219,5 @@ test("roll preview preserves both ranges and uses the selected locale", () => {
   expect(formatCraftModLine(mod, tier, 0, "en")).toBe("Adds 2 to 8");
   expect(formatCraftModLine(mod, tier, 0.5, "zh-CN")).toBe("附加 4 至 10");
   expect(formatCraftModLine(mod, tier, 1, "zh-TW")).toBe("附加 6 至 12");
+  expect(formatCraftModLine({ ...mod, units: [[100, 0], [-1, 0]] }, tier, 0.5, "en")).toBe("Adds 0.04 to -10");
 });

@@ -320,100 +320,40 @@ lp_en = json.load(open(f"{data_dir}/locale-en.json", encoding="utf-8"))
 lp_cn = json.load(open(f"{data_dir}/locale-zh-CN.json", encoding="utf-8"))
 lp_tw = json.load(open(f"{data_dir}/locale-zh-TW.json", encoding="utf-8"))
 
-def is_enemy_aura_csd(brs):
-    for br in brs:
-        tpl = strip_markup(br.get("template", ""))
-        if tpl.startswith(("Nearby Enemies ", "Monsters ", "Enemies ", "周围敌人", "周圍敵人", "怪物")):
-            return True
-    return False
-
+# The pack orders contextual descriptions first, then the native item descriptions.
 def index_csd(lp):
-    out = {}
-    for rec in lp.get("csd", []):
-        key = tuple(rec.get("ids", []))
-        brs = rec.get("branches", [])
-        if not brs:
-            continue
-        prev = out.get(key)
-        if prev is None or (is_enemy_aura_csd(prev) and not is_enemy_aura_csd(brs)):
-            out[key] = brs
-    return out
+    return {tuple(r["ids"]): r["branches"] for r in lp["csd"] if r["branches"]}
 
 csd_en = index_csd(lp_en)
 csd_cn = index_csd(lp_cn)
 csd_tw = index_csd(lp_tw)
 
-def format_csd(csd_map, stat_ids, vals):
-    key = tuple(stat_ids)
-    brs = csd_map.get(key)
-    if not brs and len(stat_ids) == 1:
-        brs = csd_map.get((stat_ids[0],))
-    if not brs:
-        return None
-    chosen = brs[0]
-    for br in brs:
-        conds = br.get("conditions", [])
-        ok = True
-        for i, c in enumerate(conds):
-            if i >= len(vals) or not c or c == "#":
-                continue
-            v = vals[i]
-            if "|" in c:
-                lo_s, hi_s = c.split("|", 1)
-                if lo_s != "#" and v < float(lo_s): ok = False
-                if hi_s != "#" and v > float(hi_s): ok = False
-            else:
-                try:
-                    if abs(v - float(c)) > 1e-6: ok = False
-                except ValueError:
-                    pass
-        if ok:
-            chosen = br
-            break
-    tpl = strip_markup(chosen.get("template", ""))
-    if not tpl:
-        return None
-    neg = chosen.get("negate", False)
-    per_min = chosen.get("per_minute", False)
-    out_vals = []
-    for v in vals:
-        nv = -v if neg else v
-        if per_min:
-            nv = round(nv / 60.0, 1)
-        out_vals.append(str(int(nv) if float(nv).is_integer() else round(nv, 2)))
-    def repl(m):
-        idx = int(m.group(1))
-        fmt = m.group(2) or ""
-        if idx >= len(out_vals):
-            return m.group(0)
-        s = out_vals[idx]
-        if "+" in fmt and not s.startswith("+") and not s.startswith("-"):
-            s = "+" + s
-        return s
-    return re.sub(r"\\{(\\d+)(?::([^}]+))?\\}", repl, tpl)
+def template_for_ids(csd_map, stat_ids, vals):
+    def matches(c, v):
+        if not c or c == "#": return True
+        if c.startswith("!"): return v != float(c[1:])
+        if "|" not in c: return v == float(c)
+        lo, hi = c.split("|", 1)
+        return (lo == "#" or v >= float(lo)) and (hi == "#" or v <= float(hi))
+    for br in csd_map.get(tuple(stat_ids), []):
+        if all(matches(c, v) for c, v in zip(br["conditions"], vals)):
+            positions = iter(range(len(stat_ids)))
+            tpl = re.sub(r"\\{(?=[:}])", lambda _: "{" + str(next(positions)), strip_markup(br["template"]))
+            if tpl: return tpl, br.get("units", [])
 
-def template_for_ids(csd_map, stat_ids, sample_vals):
-    key = tuple(stat_ids)
-    brs = csd_map.get(key)
-    if not brs:
+def format_csd(csd_map, stat_ids, vals):
+    match = template_for_ids(csd_map, stat_ids, vals)
+    if not match:
         return None
-    chosen = brs[0]
-    for br in brs:
-        conds = br.get("conditions", [])
-        ok = True
-        for i, c in enumerate(conds):
-            if i >= len(sample_vals) or not c or c == "#":
-                continue
-            v = sample_vals[i]
-            if "|" in c:
-                lo_s, hi_s = c.split("|", 1)
-                if lo_s != "#" and v < float(lo_s): ok = False
-                if hi_s != "#" and v > float(hi_s): ok = False
-        if ok:
-            chosen = br
-            break
-    tpl = strip_markup(chosen.get("template", ""))
-    return (tpl, bool(chosen.get("negate", False)), bool(chosen.get("per_minute", False))) if tpl else None
+    tpl, units = match
+    def repl(m):
+        i = int(m.group(1))
+        if i >= len(vals): return m.group(0)
+        scale, offset = units[i] if units else (1, 0)
+        value = (vals[i] - offset) / scale
+        sign = "+" if "+" in (m.group(2) or "") and value >= 0 else ""
+        return sign + f"{value:.2f}".rstrip("0").rstrip(".")
+    return re.sub(r"\\{(\\d+)(?::([^}]+))?\\}", repl, tpl)
 
 stat_id_by_row = {r["_row"]: r["values"].get("Id", "") for r in stats}
 tag_id_by_row = {r["_row"]: r["values"].get("Id", "") for r in tags}
@@ -543,7 +483,6 @@ for (side, s1, s2), cg in sorted(craft_groups.items()):
         [idx, r["min"], r["max"], r["min2"], r["max2"], r["ilvl"]]
         for idx, r in enumerate(uniq[:10], 1)
     ]
-    div = 100 if any(s.endswith("_permyriad") for s in stat_ids) else None
     entry = {
         "id": "+".join(stat_ids),
         "side": side,
@@ -552,12 +491,9 @@ for (side, s1, s2), cg in sorted(craft_groups.items()):
         "en": en_info[0],
         "cn": cn_info[0] if cn_info else en_info[0],
         "tw": tw_info[0] if tw_info else en_info[0],
-        "neg": en_info[1],
-        "pm": en_info[2],
+        "units": en_info[1],
         "tiers": tiers,
     }
-    if div:
-        entry["div"] = div
     craft_mods.append(entry)
 
 with open(f"{data_dir}/craft-mods.json", "w", encoding="utf-8") as fh:

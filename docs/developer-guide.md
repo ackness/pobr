@@ -24,7 +24,9 @@ mise exec node@26.15.1 -- node web/scripts/prepare-assets.mjs \
 
 Add `--skip-wasm` for data alone or `--art "$ART_ARCHIVE"` for the [locked atlas](../web/art.lock.json). Rebuild just the bindings with `mise exec -- scripts/build-wasm.sh web "$PWD/web/public/wasm"`.
 
-Rebuild older packs to include the per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
+Rebuild game pack **4** and locale packs **2** together. Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
+
+The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
 
 To model rare kills, supply `scenario.stolen_mods` as pairs of player modifier ID and elapsed seconds, for example `[["PlayerMonsterDamageGainedAsFire1", 3]]`. Use `[]` for no active effects. The item must be present. Repeated active IDs, invalid elapsed times and unknown active IDs invalidate the observation. The UI catalog lists direct fixed grants. Individual stats still go through normal binding and coverage checks.
 

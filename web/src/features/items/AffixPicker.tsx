@@ -239,7 +239,7 @@ export function AffixPicker({
                     const s1Max = scaleCraftStatValue(pickedMod, tr[2]);
                     const s2 =
                       tr[3] !== null && tr[4] !== null
-                        ? ` / ${scaleCraftStatValue(pickedMod, tr[3])}–${scaleCraftStatValue(pickedMod, tr[4])}`
+                        ? ` / ${scaleCraftStatValue(pickedMod, tr[3], 1)}–${scaleCraftStatValue(pickedMod, tr[4], 1)}`
                         : "";
                     return (
                       <option key={idx} value={idx} disabled={tr[5] > itemLevel}>

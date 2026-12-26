@@ -89,7 +89,7 @@ fn sample_pack() -> Arc<GamePack> {
 
     Arc::new(GamePack {
         meta: PackMeta {
-            schema_version: 3,
+            schema_version: pobr_core::PACK_SCHEMA_VERSION,
             game_patch: "test".into(),
             realm: "global".into(),
             facts_sha256: "0".repeat(64),

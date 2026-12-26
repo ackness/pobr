@@ -46,25 +46,62 @@ pub(crate) fn read_verified_zip(
     Ok((zip, root_manifest, actual_sha))
 }
 
-fn convert_csd_branches(raw: Vec<CsdRawBranch>) -> Vec<CsdBranch> {
-    raw.into_iter()
-        .map(|b| {
-            let negate = b
-                .quantifier_tokens_raw
+// CSD names the transformed stat with a 1-based index. Several operations can
+// address one value, and different values in the same line can have different units.
+fn csd_branch(b: &CsdRawBranch, count: usize) -> Option<CsdBranch> {
+    let mut units = Vec::new();
+    for pair in b.quantifier_tokens_raw.windows(2) {
+        let Ok(i) = pair[1].parse::<usize>() else {
+            continue;
+        };
+        let op = pair[0].trim_suffix("_if_required");
+        let name = op
+            .rsplit_once('_')
+            .filter(|(_, precision)| precision.ends_with("dp"))
+            .map_or(op, |(q, _)| q);
+        let (scale, shift) = match name {
+            "negate" => (-1., 0.),
+            "negate_and_double" => (-0.5, 0.),
+            "double" => (0.5, 0.),
+            "times_twenty" => (0.05, 0.),
+            "divide_by_two" => (2., 0.),
+            "divide_by_three" => (3., 0.),
+            "divide_by_four" => (4., 0.),
+            "divide_by_five" => (5., 0.),
+            "divide_by_ten" | "deciseconds_to_seconds" => (10., 0.),
+            "divide_by_fifteen" => (15., 0.),
+            "divide_by_fifty" => (50., 0.),
+            "per_minute_to_per_second" => (60., 0.),
+            "divide_by_one_hundred" => (100., 0.),
+            "divide_by_one_hundred_and_negate" => (-100., 0.),
+            "milliseconds_to_seconds" => (1000., 0.),
+            "add_one" => (1., -1.),
+            "subtract_one" => (1., 1.),
+            "plus_two_hundred" => (1., -200.),
+            "canonical_stat"
+            | "affliction_reward_type"
+            | "display_indexable_support"
+            | "specific_skill"
+            | "mod_value_to_item_class"
+            | "tree_expansion_jewel_passive" => continue,
+            q if ["_name", "_index", "_hash", "_affinity"]
                 .iter()
-                .any(|q| q == "negate" || q == "negate_and_double");
-            let per_minute = b
-                .quantifier_tokens_raw
-                .iter()
-                .any(|q| q.contains("per_minute_to_per_second"));
-            CsdBranch {
-                conditions: b.condition_tokens_raw,
-                template: b.template_raw,
-                negate,
-                per_minute,
+                .any(|suffix| q.ends_with(suffix)) =>
+            {
+                continue;
             }
-        })
-        .collect()
+            _ => return None,
+        };
+        units.resize(count, [1., 0.]);
+        let [factor, offset] = units.get_mut(i.checked_sub(1)?)?;
+        *offset += *factor * shift;
+        *factor *= scale;
+    }
+    Some(CsdBranch {
+        conditions: b.condition_tokens_raw.clone(),
+        template: b.template_raw.clone(),
+        units,
+    })
 }
 
 pub(crate) fn collect_csd_records(csd_doc: &CsdDoc, target_lang: Option<&str>) -> Vec<CsdRecord> {
@@ -81,7 +118,11 @@ pub(crate) fn collect_csd_records(csd_doc: &CsdDoc, target_lang: Option<&str>) -
                 csd.push(CsdRecord {
                     ids: rec.ids.clone(),
                     lang: group.lang.clone(),
-                    branches: convert_csd_branches(group.branches.clone()),
+                    branches: group
+                        .branches
+                        .iter()
+                        .filter_map(|b| csd_branch(b, rec.ids.len()))
+                        .collect(),
                 });
             }
         }
@@ -800,7 +841,7 @@ pub(crate) struct CsdRawGroup {
     pub(crate) branches: Vec<CsdRawBranch>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct CsdRawBranch {
     #[serde(default)]
     pub(crate) condition_tokens_raw: Vec<String>,

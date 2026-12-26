@@ -41,9 +41,7 @@ export interface CraftModEntry {
   en: string;
   cn: string;
   tw: string;
-  neg: boolean;
-  pm: boolean;
-  div?: number;
+  units: [scale: number, offset: number][];
   tiers: CraftTierTuple[];
 }
 
@@ -199,13 +197,10 @@ export async function loadDisplayPacks(locale: Locale): Promise<DisplayLocaleMap
   return { "zh-CN": cn, "zh-TW": tw };
 }
 
-/** Scales a raw PoE2 craft mod roll according to `neg`, `pm` (/60), and `div` (/100 for permyriad). */
-export function scaleCraftStatValue(mod: CraftModEntry, raw: number): number {
-  let val = mod.neg ? -raw : raw;
-  if (mod.div) val = Math.round((val / mod.div) * 10) / 10;
-  else if (mod.pm) val = Math.round((val / 60) * 10) / 10;
-  else val = Math.round(val);
-  return val;
+/** Roll the native integer before converting to the displayed unit for this stat. */
+export function scaleCraftStatValue(mod: CraftModEntry, raw: number, index = 0): number {
+  const [scale, offset] = mod.units[index] ?? [1, 0];
+  return Number(((Math.round(raw) - offset) / scale).toFixed(2));
 }
 
 /** Formats a craftable PoE2 mod at a chosen tier & roll ratio (`0..1`) into clipboard/display text. */
@@ -216,12 +211,12 @@ export function formatCraftModLine(
   locale: Locale,
 ): string {
   const r = Math.max(0, Math.min(1, rollRatio));
-  const lerp = (lo: number, hi: number) =>
-    scaleCraftStatValue(mod, lo + (hi - lo) * r);
+  const lerp = (lo: number, hi: number, index = 0) =>
+    scaleCraftStatValue(mod, lo + (hi - lo) * r, index);
   const v0 = lerp(tier[1], tier[2]);
   const vals =
     tier[3] !== null && tier[4] !== null
-      ? [v0, lerp(tier[3], tier[4])]
+      ? [v0, lerp(tier[3], tier[4], 1)]
       : [v0];
   const tpl = locale === "zh-CN" ? mod.cn : locale === "zh-TW" ? mod.tw : mod.en;
   return tpl.replace(/\{(\d+)(?::([^}]+))?\}/g, (m, idxStr: string, fmt?: string) => {

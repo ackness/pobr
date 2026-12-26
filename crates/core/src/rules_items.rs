@@ -796,6 +796,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
 fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(), String> {
     let conds = [
         ("charm_gain_X_guard_for_duration", K::GuardPool, FLAT, TM::NONE, C::CharmActive),
+        ("gain_a_power_charge_every_x_ms_while_sprinting", K::ChargeInterval, MILLISECONDS, TM::POWER, C::Sprinting),
         ("gain_x_rage_per_minute_while_sprinting", K::RageRegen, PER_MINUTE, TM::NONE, C::Sprinting),
         ("wildwood_empowerment_damage_over_time_taken_+%_final_while_poisoned", K::DamageTaken, MORE, TM::DOT, C::WhilePoisoned),
         ("hand_wraps_damage_taken_+%_final_on_low_life", K::DamageTaken, MORE, TM::NONE, C::OnLowLife),

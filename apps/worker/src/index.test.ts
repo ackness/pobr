@@ -11,8 +11,8 @@ function makeFakeWasm(opts?: { failEval?: boolean }): {
   let nextId = 1;
   const closedSessions: number[] = [];
   const bindings: PobrWasmBindings = {
-    loadPack: () => JSON.stringify({ schema_version: 3 }),
-    loadLocalePack: () => JSON.stringify({ schema_version: 1 }),
+    loadPack: () => JSON.stringify({ schema_version: 4 }),
+    loadLocalePack: () => JSON.stringify({ schema_version: 2 }),
     openSession: () => nextId++,
     applyPatch: () => {},
     evalSession: () => {

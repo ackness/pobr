@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 3;
+pub const PACK_SCHEMA_VERSION: u32 = 4;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -58,17 +58,18 @@ impl ModRecord {
 }
 
 /// Single branch of a native CSD description group.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CsdBranch {
     pub conditions: Vec<String>,
     pub template: String,
-    pub negate: bool,
-    pub per_minute: bool,
+    /// Native value = displayed value × scale + offset, indexed by stat, not placeholder order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<[f64; 2]>,
 }
 
 /// Ordered-stat CSD description record from `stat-descriptions/item-descriptions`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CsdRecord {
     pub ids: Vec<String>,

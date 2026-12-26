@@ -47,7 +47,7 @@ fn pack_lookups_are_independent_of_input_order() {
 #[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
-    assert_eq!(pack.meta.schema_version, 3);
+    assert_eq!(pack.meta.schema_version, 4);
     assert_eq!(pack.meta.realm, "international");
 
     // GamePack CSD must contain ONLY canonical English (lang = None).
@@ -129,12 +129,11 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     .expect("parse cn");
 
     // Honest realm metadata: international facts must never be mislabeled as china.
-    assert_eq!(en.meta.realm, "international");
-    assert_eq!(tw.meta.realm, "international");
-    assert_eq!(cn.meta.realm, "international");
-    en.validate_against(&pack).expect("en matches pack");
-    tw.validate_against(&pack).expect("tw matches pack");
-    cn.validate_against(&pack).expect("cn matches pack");
+    for locale in [&en, &tw, &cn] {
+        assert_eq!(locale.meta.schema_version, 2);
+        assert_eq!(locale.meta.realm, "international");
+        locale.validate_against(&pack).expect("locale matches pack");
+    }
 
     // Mismatched locale pack is rejected.
     let mut bad = tw.clone();

@@ -4,7 +4,7 @@
 //! distinct semantic candidates remain (e.g. `10% increased Attack Speed` with
 //! `SlotKind::Unknown`), preserves explicit `Ambiguous` status rather than guessing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -40,8 +40,7 @@ struct CompiledTemplate {
     ids: Vec<String>,
     is_local: Vec<bool>,
     raw_template: String,
-    negate: bool,
-    per_minute: bool,
+    units: Vec<[f64; 2]>,
     conditions: Vec<String>,
     /// Literal segments separating `{idx}` placeholders (normalized lowercase, brackets stripped).
     literals: Vec<String>,
@@ -57,7 +56,7 @@ pub struct ClipboardDecoder {
 impl ClipboardDecoder {
     pub fn from_pack(pack: &GamePack) -> Self {
         let local_map = pack_local_map(pack);
-        let (mut by_locale, mut seen) = (BTreeMap::new(), BTreeSet::new());
+        let mut by_locale = BTreeMap::new();
         for rec in &pack.csd {
             let loc = match rec.lang.as_deref() {
                 None => LocaleCode::En,
@@ -65,13 +64,7 @@ impl ClipboardDecoder {
                 Some("Traditional Chinese") => LocaleCode::ZhTw,
                 _ => continue,
             };
-            compile_csd_record(
-                loc,
-                rec,
-                &local_map,
-                &mut seen,
-                by_locale.entry(loc).or_default(),
-            );
+            compile_csd_record(rec, &local_map, by_locale.entry(loc).or_default());
         }
         Self { by_locale }
     }
@@ -99,7 +92,9 @@ impl ClipboardDecoder {
             "zh-TW" => LocaleCode::ZhTw,
             other => return Err(format!("unsupported locale-pack lang '{other}'")),
         };
-        self.add_locale_templates(loc, &lp.csd, &pack_local_map(pack));
+        if loc != LocaleCode::En || lp.csd != pack.csd {
+            self.add_locale_templates(loc, &lp.csd, &pack_local_map(pack));
+        }
         Ok(())
     }
 
@@ -109,10 +104,10 @@ impl ClipboardDecoder {
         records: &[CsdRecord],
         local_map: &BTreeMap<&str, bool>,
     ) {
-        let (entry, mut seen) = (self.by_locale.entry(locale).or_default(), BTreeSet::new());
+        let entry = self.by_locale.entry(locale).or_default();
         records
             .iter()
-            .for_each(|r| compile_csd_record(locale, r, local_map, &mut seen, entry));
+            .for_each(|r| compile_csd_record(r, local_map, entry));
     }
 
     /// Decodes a clipboard text block under strict size/line caps.
@@ -146,19 +141,11 @@ impl ClipboardDecoder {
             return unm();
         };
 
-        let (mut matches, mut seen_sig) = (Vec::new(), BTreeSet::new());
+        let mut matches = Vec::<DecodeCandidate>::new();
         for tpl in templates {
-            let Some(mut vals) = match_template(tpl, &norm) else {
+            let Some(vals) = match_template(tpl, &norm) else {
                 continue;
             };
-            if tpl.negate && raw_line.trim_start().starts_with('+') {
-                continue;
-            }
-            let scale =
-                if tpl.negate { -1.0 } else { 1.0 } * if tpl.per_minute { 60.0 } else { 1.0 };
-            if scale != 1.0 {
-                vals.iter_mut().for_each(|v| *v *= scale);
-            }
             if !conditions_match(&tpl.conditions, &vals) {
                 continue;
             }
@@ -176,22 +163,15 @@ impl ClipboardDecoder {
                         _ => continue,
                     }
                 };
-                // Clipboard text renders permyriad local crit as percentage points (`+2%`),
-                // whereas native `local_critical_strike_chance` is stored in basis points (200).
-                let norm_val = if sid == "local_critical_strike_chance" {
-                    val * 100.0
-                } else {
-                    val
-                };
                 any_local |= tpl.is_local[i];
                 stat_ids.push(sid.clone());
                 slots.push(StatSlot {
                     stat_id: sid.clone(),
-                    value: norm_val,
+                    value: val,
                     is_local: tpl.is_local[i],
                 });
             }
-            if !slots.is_empty() && seen_sig.insert((stat_ids.clone(), any_local, tpl.negate)) {
+            if !slots.is_empty() && !matches.iter().any(|c| c.slots == slots) {
                 matches.push(DecodeCandidate {
                     stat_ids,
                     any_local,
@@ -279,12 +259,6 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
     let first = candidates.first().filter(|_| candidates.len() >= 2)?;
     if candidates.iter().any(|c| c.slots.len() != 1) {
         return None;
-    }
-    // Identical stat_id + value duplicated across CSD branches (e.g. fire_damage_resistance_%_when_on_low_life)
-    if candidates.iter().all(|c| {
-        c.stat_ids[0] == first.stat_ids[0] && (c.slots[0].value - first.slots[0].value).abs() < 1e-9
-    }) {
-        return Some(first.clone());
     }
     // Exact semantic synonym families with identical CSD wording in PoE2 1.0.1.2.2
     const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
@@ -388,10 +362,8 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
 }
 
 fn compile_csd_record(
-    locale: LocaleCode,
     rec: &CsdRecord,
     local_map: &BTreeMap<&str, bool>,
-    seen: &mut BTreeSet<(LocaleCode, Vec<String>, String, bool)>,
     out: &mut Vec<CompiledTemplate>,
 ) {
     let is_local: Vec<bool> = rec
@@ -401,20 +373,16 @@ fn compile_csd_record(
         .collect();
     for br in &rec.branches {
         let norm_tpl = normalize_text(&br.template);
-        if norm_tpl.is_empty()
-            || !seen.insert((locale, rec.ids.clone(), norm_tpl.clone(), br.negate))
-        {
-            continue;
-        }
-        if let Some((literals, placeholder_indices)) = parse_template_parts(&norm_tpl)
+        if !norm_tpl.is_empty()
+            && (br.units.is_empty() || br.units.len() == rec.ids.len())
+            && let Some((literals, placeholder_indices)) = parse_template_parts(&norm_tpl)
             && placeholder_indices.iter().all(|&i| i < rec.ids.len())
         {
             out.push(CompiledTemplate {
                 ids: rec.ids.clone(),
                 is_local: is_local.clone(),
                 raw_template: br.template.clone(),
-                negate: br.negate,
-                per_minute: br.per_minute,
+                units: br.units.clone(),
                 conditions: br.conditions.clone(),
                 literals,
                 placeholder_indices,
@@ -495,10 +463,22 @@ fn match_template(tpl: &CompiledTemplate, norm: &str) -> Option<Vec<f64>> {
             s
         };
         let parsed: f64 = num_str.trim().trim_prefix('+').parse().ok()?;
-        if !parsed.is_finite() {
+        let [scale, offset] = tpl.units.get(slot_idx).copied().unwrap_or([1., 0.]);
+        // Native scaled stats are integers. The client can show 37 per minute as 0.62/s.
+        let native = parsed * scale + offset;
+        let native = if scale.abs() > 1. {
+            native.round()
+        } else {
+            native
+        };
+        if !native.is_finite()
+            || scale == 0.
+            || (scale < 0. && num_str.trim().starts_with('+'))
+            || (tpl.placeholder_indices[..pos].contains(&slot_idx) && values[slot_idx] != native)
+        {
             return None;
         }
-        values[slot_idx] = parsed;
+        values[slot_idx] = native;
     }
     rest.is_empty().then_some(values)
 }

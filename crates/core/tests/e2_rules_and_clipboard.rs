@@ -152,47 +152,32 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
     );
     assert_matches!(unknown, LineDecode::Ambiguous { ref candidates, .. } if candidates.len() >= 2);
 
-    let weapon = decoder.decode_line(
-        "10% increased Attack Speed",
-        LocaleCode::En,
-        SlotKind::WeaponMain,
-    );
-    match weapon {
-        LineDecode::Resolved(c) => {
-            assert_eq!(c.stat_ids, vec!["local_attack_speed_+%"]);
-            assert!(c.any_local);
-            assert_eq!(c.slots[0].value, 10.0);
-        }
-        other => panic!("expected local weapon resolution, got {other:?}"),
+    use SlotKind::{Jewellery, WeaponMain};
+    #[rustfmt::skip]
+    let cases = [
+        ("10% increased Attack Speed", WeaponMain, "local_attack_speed_+%", 10.),
+        ("10% increased Attack Speed", Jewellery, "attack_speed_+%", 10.),
+        ("10% reduced Attack Speed", Jewellery, "attack_speed_+%", -10.),
+        ("Gain a Power Charge every 3 seconds while Sprinting", Jewellery, "gain_a_power_charge_every_x_ms_while_sprinting", 3000.),
+        ("-1 second to base Energy Shield Recharge delay", Jewellery, "energy_shield_recharge_starts_X_ms_sooner", 1000.),
+        ("Flasks gain 0.62 charges per Second", Jewellery, "generate_x_charges_for_any_flask_per_minute", 37.),
+    ];
+    for (line, slot, stat, raw) in cases {
+        let LineDecode::Resolved(c) = decoder.decode_line(line, LocaleCode::En, slot) else {
+            panic!("expected unique match for {line}");
+        };
+        assert_eq!(c.stat_ids, [stat]);
+        assert_eq!(c.any_local, slot == WeaponMain);
+        assert_eq!(c.slots[0].value, raw);
     }
-
-    let ring = decoder.decode_line(
-        "10% increased Attack Speed",
-        LocaleCode::En,
-        SlotKind::Jewellery,
+    let line = "Hitting a Bleeding target Ruptures 1 second of Bleeding, reduced by 25% while dual wielding";
+    let LineDecode::Resolved(c) = decoder.decode_line(line, LocaleCode::En, Jewellery) else {
+        panic!("expected two independently scaled stats");
+    };
+    assert_eq!(
+        c.slots.iter().map(|s| s.value).collect::<Vec<_>>(),
+        [1000., -25.]
     );
-    match ring {
-        LineDecode::Resolved(c) => {
-            assert_eq!(c.stat_ids, vec!["attack_speed_+%"]);
-            assert!(!c.any_local);
-            assert_eq!(c.slots[0].value, 10.0);
-        }
-        other => panic!("expected global jewellery resolution, got {other:?}"),
-    }
-
-    // Negate inverse check: "10% reduced Attack Speed" MUST decode to -10.0, not +10.0!
-    let reduced = decoder.decode_line(
-        "10% reduced Attack Speed",
-        LocaleCode::En,
-        SlotKind::Jewellery,
-    );
-    match reduced {
-        LineDecode::Resolved(c) => {
-            assert_eq!(c.stat_ids, vec!["attack_speed_+%"]);
-            assert_eq!(c.slots[0].value, -10.0);
-        }
-        other => panic!("expected negated -10.0 attack speed, got {other:?}"),
-    }
 }
 
 #[test]
