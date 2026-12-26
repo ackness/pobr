@@ -1,20 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { useArtManifest, resolveItemSprite } from "../../lib/artAtlas";
 import { createEntryId } from "../../engine/workspaceStore";
 import { Button } from "../../components/ui/Button";
 import { useBuild } from "../../engine/BuildProvider";
+import { equippedItems } from "../../engine/buildExchange";
 import {
   decodeEquipment,
   evaluateEquipment,
   findItemBase,
-  type Impact,
+  fitsSlot,
 } from "../../engine/equipment";
 import { PAPER_SLOT_MAP, engineSlotForBase, type PaperSlotId } from "../../engine/presets";
 import type { Candidate } from "../../engine/trade";
 import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
+import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
 import { ImpactSummary } from "./EquipmentImpact";
+import { useEquipItem } from "./ItemDecode";
 import { Poe2ItemFrame } from "./Poe2ItemFrame";
 
 function Requirements({ current, next }: { current?: ParsedItemMeta; next: ParsedItemMeta }) {
@@ -66,57 +69,51 @@ export function Candidates({
     translateName,
     localizeBase,
     upsertVaultItem,
-    applyDecodedSlotItem,
+    slotItemTexts,
     evalBatch,
     evalSpec,
     decodeItemText,
   } = engine;
   const { t } = useI18n();
-  const [error, setError] = useState(false);
-  const [results, setResults] =
-    useState<Array<{ impact: Impact; decoded: Awaited<ReturnType<typeof decodeEquipment>> }>>();
+  const equip = useEquipItem();
   const compatible = useMemo(
     () =>
       entries.flatMap(({ item, price }) => {
         const base = findItemBase(item, catalog, localeNames);
-        if (
-          !base ||
-          (jewels
-            ? base.slot_group !== "jewel"
-            : !PAPER_SLOT_MAP.get(slot)!.allowedGroups.includes(base.slot_group))
-        )
-          return [];
+        if (!base || (jewels ? base.slot_group !== "jewel" : !fitsSlot(slot, base))) return [];
         return [{ item, price, base }];
       }),
     [entries, slot, catalog, localeNames, jewels],
   );
-  useEffect(() => {
-    setResults(undefined);
-    setError(false);
-    if (jewels || !compatible.length) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    async function compare() {
+  const compare = useMemo(() => {
+    if (jewels || !compatible.length) return null;
+    return async (signal: AbortSignal) => {
       const decoded = await Promise.all(
         compatible.map(({ item, base }) =>
-          decodeEquipment(engine, slot, item, base.id, "zh-CN"),
+          decodeEquipment(engine, slot, item, base.id, "zh-CN", signal),
         ),
       );
-      signal.throwIfAborted();
       const impacts = await evaluateEquipment(
         engine,
         decoded.map((item) => ({ slot, item })),
         signal,
       );
-      if (!signal.aborted)
-        setResults(impacts.map((impact, i) => ({ impact, decoded: decoded[i] })));
-    }
-    void compare().catch(() => {
-      if (!signal.aborted) setError(true);
-    });
-    return () => controller.abort();
-  }, [compatible, build, slot, evalBatch, evalSpec, decodeItemText, jewels]);
+      return impacts.map((impact, i) => ({ impact, decoded: decoded[i] }));
+    };
+  }, [
+    compatible,
+    build,
+    slot,
+    evalBatch,
+    evalSpec,
+    decodeItemText,
+    jewels,
+    slotItemIds,
+    slotItemTexts,
+  ]);
+  const { data: results, error } = useAnalysis(compare);
   const current = vaultItems.find((v) => v.id === slotItemIds[slot]);
+  const bindings = equippedItems(engine);
   return (
     <div className="flex flex-col gap-3 text-xs">
       {entries.length > compatible.length && (
@@ -130,7 +127,7 @@ export function Candidates({
         <p role="status">{t("overview.loadingSample")}</p>
       ) : null}
       {compatible.map(({ item, price, base }, i) => {
-        const result = results?.[i]?.decoded.rawText === item.rawText ? results[i] : undefined;
+        const result = results?.[i];
         const sprite = resolveItemSprite(manifest, base.id, item.title, item.baseName);
         const currency = price?.currency;
         const priceLabel =
@@ -138,7 +135,7 @@ export function Candidates({
             ? t(`trade.${currency}`)
             : currency;
         const stored = vaultItems.find((v) => v.rawText === item.rawText);
-        const equipped = stored && Object.values(slotItemIds).includes(stored.id);
+        const equipped = stored && bindings.some(({ id }) => id === stored.id);
         return (
           <article
             key={item.id}
@@ -207,18 +204,7 @@ export function Candidates({
                   variant="primary"
                   disabled={!result || equipped}
                   onClick={() => {
-                    if (!result) return;
-                    const { slots, locale, rawText, omitted } = result.decoded;
-                    applyDecodedSlotItem(
-                      slot,
-                      base.id,
-                      rawText,
-                      slots,
-                      locale,
-                      stored?.id,
-                      omitted,
-                    );
-                    onEquip();
+                    if (result && equip(slot, result.decoded, stored?.id)) onEquip();
                   }}
                 >
                   {t("items.pasteApply", { slot: t(PAPER_SLOT_MAP.get(slot)!.labelKey) })}

@@ -1,11 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangleIcon,
-  CheckCircle2Icon,
-  LoaderCircleIcon,
-  SparklesIcon,
-} from "lucide-react";
-import { Badge } from "../../components/ui/Badge";
+import { useMemo, useState } from "react";
+import { LoaderCircleIcon, SparklesIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
@@ -13,21 +7,16 @@ import { ModLines } from "./ModLines";
 import { AffixPicker } from "./AffixPicker";
 import { RunePicker } from "./RunePicker";
 import { ImpactSummary } from "./EquipmentImpact";
+import { ItemDecode, useEquipItem, useItemDecode } from "./ItemDecode";
+import { evaluateEquipment, findItemBase, fitsSlot } from "../../engine/equipment";
+import { useManualAnalysis } from "../../engine/useAnalysis";
 import {
-  equipmentLines,
-  evaluateEquipment,
-  findItemBase,
-  type Impact,
-} from "../../engine/equipment";
-import {
-  detectModLocale,
   parseRawItemText,
   serializeItemRawText,
   type ItemRarity,
   type ParsedItemMeta,
 } from "../../engine/pobXmlMeta";
-import { PAPER_SLOT_MAP, engineSlotForBase, type PaperSlotId } from "../../engine/presets";
-import type { LineDecode, SourceSlot } from "../../engine/types";
+import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 import { Poe2ItemFrame } from "./Poe2ItemFrame";
@@ -62,15 +51,8 @@ export function ItemEditor({
 }: ItemEditorProps) {
   const { t, locale } = useI18n();
   const engine = useBuild();
-  const {
-    build,
-    catalog,
-    localizeBase,
-    translateName,
-    decodeItemText,
-    applyDecodedSlotItem,
-    notify,
-  } = engine;
+  const { build, catalog, localizeBase, translateName, evalBatch, evalSpec } = engine;
+  const equip = useEquipItem();
 
   const initLines = useMemo(() => extractRawLines(initialMeta), [initialMeta]);
 
@@ -84,7 +66,7 @@ export function ItemEditor({
   const baseId = baseName === initialMeta.baseName ? originalBase : editedBase?.id;
   const invalidBase =
     baseName !== initialMeta.baseName &&
-    (!editedBase || !PAPER_SLOT_MAP.get(slotId)!.allowedGroups.includes(editedBase.slot_group));
+    (!editedBase || !fitsSlot(slotId, editedBase));
   const [itemLevel, setItemLevel] = useState(initialMeta.itemLevel ?? 82);
   const [quality, setQuality] = useState(initialMeta.quality ?? 0);
   const [corrupted, setCorrupted] = useState(initialMeta.corrupted);
@@ -93,19 +75,7 @@ export function ItemEditor({
   const [implicits, setImplicits] = useState<string[]>(initLines.imp);
   const [explicits, setExplicits] = useState<string[]>(initLines.exp);
 
-  const [decoded, setDecoded] = useState<LineDecode[]>([]);
-  const [decoding, setDecoding] = useState(false);
   const [showRawEn, setShowRawEn] = useState(false);
-  const [pickedAmbiguous, setPickedAmbiguous] = useState<Record<number, number>>({});
-  const [preview, setPreview] = useState<{
-    draft: ParsedItemMeta;
-    impact: Impact;
-    slots: SourceSlot[];
-    build: typeof build;
-  }>();
-  const [decodeFailed, setDecodeFailed] = useState(false);
-  const [previewLoading, setPreviewLoading] = useState(false);
-
   const localizeInputs = locale !== "en" && !showRawEn;
 
   const cleanImp = useMemo(() => implicits.filter((l) => l.trim().length > 0), [implicits]);
@@ -148,111 +118,24 @@ export function ItemEditor({
     slotId,
   ]);
 
-  const decodeLines = useMemo(
-    () => equipmentLines(draftMeta, !!baseId && !build.skip_base_implicits),
-    [draftMeta, baseId, build.skip_base_implicits],
+  const decode = useItemDecode(draftMeta, invalidBase ? undefined : slotId, baseId ?? null, 180);
+  const { decoded } = decode;
+  const preview = useManualAnalysis(
+    useMemo(
+      () =>
+        decoded
+          ? (signal: AbortSignal) =>
+              evaluateEquipment(engine, [{ slot: slotId, item: decoded }], signal)
+          : null,
+      [decoded, slotId, build, catalog, evalBatch, evalSpec],
+    ),
   );
-  const modLocale = useMemo(
-    () => detectModLocale(decodeLines.join("\n"), locale),
-    [decodeLines, locale],
-  );
-
-  useEffect(() => {
-    setPickedAmbiguous({});
-    setDecodeFailed(false);
-    setDecoded([]);
-    setDecoding(decodeLines.length > 0);
-    if (decodeLines.length === 0) {
-      return;
-    }
-    let alive = true;
-    const timer = window.setTimeout(() => {
-      const slotMeta = PAPER_SLOT_MAP.get(slotId);
-      const engSlot = baseId
-        ? engineSlotForBase(slotId, baseId, catalog?.baseById)
-        : (slotMeta?.engineSlot ?? "armour");
-      void decodeItemText(decodeLines.join("\n"), modLocale, engSlot)
-        .then((res) => {
-          if (alive) {
-            setDecoded(res);
-          }
-        })
-        .catch(() => {
-          if (alive) setDecodeFailed(true);
-        })
-        .finally(() => {
-          if (alive) setDecoding(false);
-        });
-    }, 180);
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-    };
-  }, [decodeLines, modLocale, slotId, baseId, catalog, decodeItemText]);
-
-  const resolvedSlots: SourceSlot[] = useMemo(() => {
-    const out: SourceSlot[] = [];
-    decoded.forEach((line, idx) => {
-      if (line.status === "resolved") out.push(...line.slots);
-      else if (line.status === "ambiguous") {
-        const picked = pickedAmbiguous[idx];
-        const cand = line.candidates[picked];
-        if (cand) out.push(...cand.slots);
-      }
-    });
-    return out;
-  }, [decoded, pickedAmbiguous]);
-
-  const resolvedCount = decoded.filter((d) => d.status === "resolved").length;
-  const omitted =
-    cleanExp.length + cleanImp.length - resolvedCount - Object.keys(pickedAmbiguous).length;
-  const previewDelta =
-    preview?.draft === draftMeta && preview.slots === resolvedSlots && preview.build === build
-      ? preview.impact
-      : undefined;
-  const handlePreviewDelta = async () => {
-    setPreviewLoading(true);
-    try {
-      const [impact] = await evaluateEquipment(engine, [
-        {
-          slot: slotId,
-          item: {
-            baseId: baseId ?? null,
-            slots: resolvedSlots,
-            quality,
-            omitted,
-            rawText: draftMeta.rawText,
-            locale: modLocale,
-          },
-        },
-      ]);
-      setPreview({ draft: draftMeta, slots: resolvedSlots, build, impact });
-    } catch {
-      notify(t("results.errorTitle"), "negative");
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
 
   const handleSave = () => {
-    const existingId =
-      draftMeta.id && !draftMeta.id.startsWith("draft:") && !draftMeta.id.startsWith("slot:")
-        ? draftMeta.id
-        : undefined;
-    applyDecodedSlotItem(
-      slotId,
-      baseId ?? null,
-      draftMeta.rawText,
-      resolvedSlots,
-      modLocale,
-      existingId,
-      omitted,
-    );
-    notify(t("items.saveChanges"), "positive");
-    onSaved?.();
+    const id = draftMeta.id;
+    const existing = id.startsWith("draft:") || id.startsWith("slot:") ? undefined : id;
+    if (decoded && equip(slotId, decoded, existing)) onSaved?.();
   };
-
-  const unmatchedCount = decoded.filter((d) => d.status === "unmatched").length;
 
   return (
     <div className="grid grid-cols-1 @min-[42rem]:grid-cols-[minmax(0,1.35fr)_minmax(15.5rem,0.85fr)] gap-5 items-start">
@@ -386,82 +269,17 @@ export function ItemEditor({
           original={showRawEn}
         />
 
-        {/* Live WASM Mod Decode Status */}
-        <div className="rounded-app-sm border border-border bg-bg/60 p-2.5 flex flex-col gap-2 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              {decoding ? (
-                <LoaderCircleIcon className="size-3.5 animate-spin text-primary" />
-              ) : (
-                <Badge variant="positive">
-                  <CheckCircle2Icon className="size-3" />
-                  {t("items.pasteResolved", { count: resolvedCount })}
-                </Badge>
-              )}
-              {unmatchedCount > 0 ? (
-                <Badge variant="warning">
-                  <AlertTriangleIcon className="size-3" />
-                  {t("items.pasteUnmatched", { count: unmatchedCount })}
-                </Badge>
-              ) : null}
-            </div>
-            <span className="text-[10px] text-muted">
-              {modLocale === "zh-CN"
-                ? "简体中文"
-                : modLocale === "zh-TW"
-                  ? "繁體中文"
-                  : locale === "en"
-                    ? "English"
-                    : locale === "zh-TW"
-                      ? "英文原文解析"
-                      : "英文原文解析"}
-            </span>
-          </div>
-
-          {decoded.some((d) => d.status === "ambiguous") ? (
-            <div className="flex flex-col gap-1.5 pt-1 border-t border-border">
-              {decoded.map((d, idx) =>
-                d.status === "ambiguous" ? (
-                  <div key={idx} className="flex flex-col gap-1">
-                    <div className="text-[11px] text-warning">{d.raw_line}</div>
-                    <div className="flex flex-wrap gap-1">
-                      {d.candidates.map((cand, ci) => (
-                        <button
-                          key={ci}
-                          type="button"
-                          onClick={() => setPickedAmbiguous((p) => ({ ...p, [idx]: ci }))}
-                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono cursor-pointer ${
-                            pickedAmbiguous[idx] === ci
-                              ? "border-primary bg-accent text-accent-fg"
-                              : "border-border bg-surface text-muted"
-                          }`}
-                        >
-                          {cand.stat_ids.join("+")}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : null,
-              )}
-            </div>
-          ) : null}
-        </div>
-
-        {/* Preview Delta + Save Actions */}
-        {decodeFailed && (
-          <p role="alert" className="text-xs text-negative">
-            {t("results.errorTitle")}
-          </p>
-        )}
-        {previewDelta && <ImpactSummary impact={previewDelta} omitted={omitted} />}
+        <ItemDecode decode={decode} />
+        {preview.error && <p role="alert" className="text-xs text-negative">{preview.error}</p>}
+        {preview.data && <ImpactSummary impact={preview.data[0]} omitted={decoded?.omitted} />}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="secondary"
             size="sm"
-            disabled={invalidBase || previewLoading || decoding || decodeFailed}
-            onClick={() => void handlePreviewDelta()}
+            disabled={!decoded || preview.pending}
+            onClick={() => void preview.run()}
           >
-            {previewLoading ? (
+            {preview.pending ? (
               <LoaderCircleIcon className="size-3.5 animate-spin" />
             ) : (
               <SparklesIcon className="size-3.5" />
@@ -471,7 +289,7 @@ export function ItemEditor({
           <Button
             variant="primary"
             size="sm"
-            disabled={invalidBase || decoding || decodeFailed}
+            disabled={!decoded}
             onClick={handleSave}
           >
             {t("items.saveChanges")}

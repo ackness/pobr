@@ -1,329 +1,150 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangleIcon,
-  CheckCircle2Icon,
-  ClipboardPasteIcon,
-  LoaderCircleIcon,
-} from "lucide-react";
+import { ClipboardPasteIcon, LoaderCircleIcon } from "lucide-react";
+import { ArtSprite } from "../../components/shared/ArtSprite";
+import { Button } from "../../components/ui/Button";
+import { Textarea } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
-import { detectModLocale } from "../../engine/pobXmlMeta";
-import { PAPER_SLOT_MAP, engineSlotForBase, type PaperSlotId } from "../../engine/presets";
-import type { LineDecode, SourceSlot, UiBaseItem } from "../../engine/types";
+import {
+  evaluateEquipment,
+  findItemBase,
+  parseEquipmentText,
+  replacementSlots,
+} from "../../engine/equipment";
+import type { PaperSlotId } from "../../engine/presets";
+import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
-import { ArtSprite } from "../../components/shared/ArtSprite";
-import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
-
-const METADATA_LINE_RE =
-  /^(Item Class:|Rarity:|Quality:|Armour:|Evasion Rating:|Energy Shield:|Block chance:|Physical Damage:|Elemental Damage:|Critical Hit Chance:|Attacks per Second:|Weapon Range:|Requirements:|Level:|Str:|Dex:|Int:|Sockets:|Item Level:|Corrupted|Mirrored|Unidentified|物品类别:|稀 有 度:|品质:|护甲:|闪避值:|能量护盾:|需求:|等级:|插槽:|物品等级:|已腐化|物品種類:|稀有度:|品質:)/i;
-
-function matchBaseFromPaste(
-  rawText: string,
-  bases: readonly UiBaseItem[],
-  nameMaps: { en?: Record<string, string>; "zh-CN"?: Record<string, string>; "zh-TW"?: Record<string, string> },
-): UiBaseItem | null {
-  const lines = rawText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("--------"))
-    .slice(0, 8);
-  if (lines.length === 0) return null;
-
-  // Build quick reverse lookup for candidate header lines.
-  const lineSet = new Set(lines.map((l) => l.toLowerCase()));
-  for (const b of bases) {
-    if (b.id.includes("Gamble")) continue;
-    if (lineSet.has(b.name.toLowerCase())) return b;
-    const cn = nameMaps["zh-CN"]?.[b.id];
-    if (cn && lineSet.has(cn.toLowerCase())) return b;
-    const tw = nameMaps["zh-TW"]?.[b.id];
-    if (tw && lineSet.has(tw.toLowerCase())) return b;
-  }
-  // Substring fallback for magic items (e.g. "Heavy Fortified Hammer of Skill")
-  for (const line of lines) {
-    if (METADATA_LINE_RE.test(line)) continue;
-    const low = line.toLowerCase();
-    let best: UiBaseItem | null = null;
-    let bestLen = 0;
-    for (const b of bases) {
-      if (b.id.includes("Gamble")) continue;
-      for (const cand of [b.name, nameMaps["zh-CN"]?.[b.id], nameMaps["zh-TW"]?.[b.id]]) {
-        if (cand && cand.length >= 3 && cand.length > bestLen && low.includes(cand.toLowerCase())) {
-          best = b;
-          bestLen = cand.length;
-        }
-      }
-    }
-    if (best) return best;
-  }
-  return null;
-}
+import { ImpactSummary } from "./EquipmentImpact";
+import { ItemDecode, useEquipItem, useItemDecode } from "./ItemDecode";
 
 export function ItemPasteBox({
   selectedSlot,
+  select,
   incomingPaste,
   onConsumePaste,
 }: {
   selectedSlot: PaperSlotId;
+  select: (slot: PaperSlotId) => void;
   incomingPaste?: string | null;
   onConsumePaste?: () => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const manifest = useArtManifest();
+  const engine = useBuild();
   const {
     catalog,
     localeNames,
     localizeBase,
-    decodeItemText,
-    applyDecodedSlotItem,
-    notify,
-  } = useBuild();
-
+    build,
+    slotItemIds,
+    slotItemTexts,
+    evalBatch,
+    evalSpec,
+  } = engine;
+  const equip = useEquipItem();
   const [rawText, setRawText] = useState("");
-  const [decoding, setDecoding] = useState(false);
-  const [decodeErr, setDecodeErr] = useState<string | null>(null);
-  const [decoded, setDecoded] = useState<LineDecode[] | null>(null);
-  const [pickedAmbiguous, setPickedAmbiguous] = useState<Record<number, number>>({});
-
-  const slotMeta = PAPER_SLOT_MAP.get(selectedSlot);
-  const slotLabel = slotMeta ? t(slotMeta.labelKey) : selectedSlot;
-
-  const detectedLocale = useMemo(
-    () => detectModLocale(rawText, locale),
-    [rawText, locale],
-  );
-
-  const matchedBase = useMemo(() => {
-    if (!rawText.trim() || !catalog) return null;
-    return matchBaseFromPaste(rawText, catalog.raw.bases, {
-      en: localeNames.en.base_items,
-      "zh-CN": localeNames["zh-CN"].base_items,
-      "zh-TW": localeNames["zh-TW"].base_items,
-    });
-  }, [rawText, catalog, localeNames]);
-
-  const runDecode = async (textToDecode: string) => {
-    const clean = textToDecode.trim();
-    if (!clean) {
-      setDecoded(null);
-      return;
-    }
-    setDecoding(true);
-    setDecodeErr(null);
-    try {
-      const lang = detectModLocale(clean, locale);
-      const base = catalog
-        ? matchBaseFromPaste(clean, catalog.raw.bases, {
-            en: localeNames.en.base_items,
-            "zh-CN": localeNames["zh-CN"].base_items,
-            "zh-TW": localeNames["zh-TW"].base_items,
-          })
-        : null;
-      const engSlot = base
-        ? engineSlotForBase(selectedSlot, base.id, catalog?.baseById)
-        : (slotMeta?.engineSlot ?? "weapon_main");
-      // Filter obvious non-stat header lines before sending to CSD decoder.
-      const modLines = clean
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l && !l.startsWith("--------") && !METADATA_LINE_RE.test(l))
-        .join("\n");
-      const res = modLines
-        ? await decodeItemText(modLines, lang, engSlot)
-        : [];
-      setDecoded(res);
-      setPickedAmbiguous({});
-    } catch (err) {
-      setDecodeErr(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDecoding(false);
-    }
-  };
-
+  const [submitted, setSubmitted] = useState(false);
   useEffect(() => {
-    if (incomingPaste) {
-      setRawText(incomingPaste);
-      void runDecode(incomingPaste);
-      onConsumePaste?.();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [incomingPaste]);
+    if (!incomingPaste) return;
+    setRawText(incomingPaste);
+    setSubmitted(true);
+    onConsumePaste?.();
+  }, [incomingPaste, onConsumePaste]);
 
-  const resolvedSlots: SourceSlot[] = useMemo(() => {
-    if (!decoded) return [];
-    const out: SourceSlot[] = [];
-    decoded.forEach((line, idx) => {
-      if (line.status === "resolved") {
-        out.push(...line.slots);
-      } else if (line.status === "ambiguous") {
-        const picked = pickedAmbiguous[idx];
-        if (picked !== undefined && line.candidates[picked]) {
-          out.push(...line.candidates[picked]!.slots);
-        }
-      }
-    });
-    return out;
-  }, [decoded, pickedAmbiguous]);
-
-  const resolvedCount = decoded?.filter((d) => d.status === "resolved").length ?? 0;
-  const ambiguousCount = decoded?.filter((d) => d.status === "ambiguous").length ?? 0;
-  const unmatchedCount = decoded?.filter((d) => d.status === "unmatched").length ?? 0;
-
-  const handleApply = () => {
-    if (!rawText.trim()) return;
-    applyDecodedSlotItem(
-      selectedSlot,
-      matchedBase?.id ?? null,
-      rawText.trim(),
-      resolvedSlots,
-      detectedLocale,
-    );
-    notify(
-      t("items.pasteApply", { slot: slotLabel }),
-      "positive",
-    );
-  };
-
-  const baseFrame = matchedBase
-    ? resolveItemSprite(manifest, matchedBase.id, matchedBase.name)
-    : null;
+  const item = useMemo(() => parseEquipmentText("paste", rawText.trim()), [rawText]);
+  const base = useMemo(
+    () => (item.rawText ? findItemBase(item, catalog, localeNames) : null),
+    [item, catalog, localeNames],
+  );
+  const targets = useMemo(
+    () => (base ? replacementSlots(engine, base, selectedSlot) : []),
+    [base, selectedSlot, build, catalog, slotItemIds, slotItemTexts],
+  );
+  const decode = useItemDecode(item, submitted ? targets[0]?.id : undefined, base?.id ?? null);
+  const { decoded } = decode;
+  const compare = useMemo(
+    () =>
+      decoded
+        ? (signal: AbortSignal) =>
+            evaluateEquipment(
+              engine,
+              targets.map(({ id }) => ({ slot: id, item: decoded })),
+              signal,
+            )
+        : null,
+    [decoded, targets, evalBatch, evalSpec],
+  );
+  const preview = useAnalysis(compare);
 
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <label
-          htmlFor="item-clipboard-paste"
-          className="text-xs font-semibold text-fg flex items-center gap-1.5"
-        >
-          <ClipboardPasteIcon className="size-3.5 text-primary" aria-hidden="true" />
-          {t("items.pasteTitle")}
-        </label>
-        {rawText.trim() ? (
-          <Badge variant="neutral" className="font-mono">
-            {detectedLocale}
-          </Badge>
-        ) : null}
-      </div>
-
-      <textarea
+      <label
+        htmlFor="item-clipboard-paste"
+        className="text-xs font-semibold text-fg flex items-center gap-1.5"
+      >
+        <ClipboardPasteIcon className="size-3.5 text-primary" aria-hidden="true" />
+        {t("items.pasteTitle")}
+      </label>
+      <Textarea
         id="item-clipboard-paste"
         rows={5}
         value={rawText}
-        onChange={(e) => {
-          setRawText(e.target.value);
-          setDecoded(null);
+        onValueChange={(text, { event }) => {
+          setRawText(text);
+          setSubmitted(!!event && "inputType" in event && event.inputType === "insertFromPaste");
         }}
         placeholder={t("items.pastePlaceholder")}
-        className="w-full rounded-app-sm border border-border bg-bg px-2.5 py-2 text-xs font-mono text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/50"
       />
-
-      {matchedBase ? (
-        <div className="flex items-center gap-2 rounded-app-sm border border-border bg-surface-raised/60 px-2.5 py-1.5 text-xs">
-          {baseFrame ? (
-            <ArtSprite manifest={manifest} frame={baseFrame} size={28} />
-          ) : null}
-          <span className="text-fg font-medium truncate">
-            {t("items.pasteDetectedBase", { name: localizeBase(matchedBase.id) })}
-          </span>
-        </div>
-      ) : null}
-
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {base && (
+          <>
+            <ArtSprite
+              manifest={manifest}
+              frame={resolveItemSprite(manifest, base.id, base.name)}
+              size={28}
+            />
+            <span className="text-fg font-medium truncate">
+              {t("items.pasteDetectedBase", { name: localizeBase(base.id) })}
+            </span>
+          </>
+        )}
         <Button
-          variant="secondary"
           size="sm"
-          disabled={decoding || !rawText.trim()}
-          onClick={() => void runDecode(rawText)}
+          disabled={!targets.length || decode.pending}
+          onClick={() => (submitted ? void decode.run() : setSubmitted(true))}
         >
-          {decoding ? (
-            <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden="true" />
-          ) : null}
           {t("items.pasteDecode")}
         </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={!rawText.trim() || (decoded === null && !matchedBase)}
-          onClick={handleApply}
-        >
-          {t("items.pasteApply", { slot: slotLabel })}
-        </Button>
       </div>
-
-      {decodeErr ? (
-        <p role="alert" className="text-xs text-negative">
-          {decodeErr}
+      {item.rawText && !targets.length && (
+        <p role="status" className="text-xs text-warning">
+          {!catalog ? t("overview.loadingSample") : t(base ? "items.noSlot" : "items.unknownBase")}
         </p>
-      ) : null}
-
-      {decoded ? (
-        <div className="space-y-2 rounded-app-sm border border-border bg-bg p-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="positive">
-              <CheckCircle2Icon className="size-3" aria-hidden="true" />
-              {t("items.pasteResolved", { count: resolvedCount })}
-            </Badge>
-            {ambiguousCount > 0 ? (
-              <Badge variant="warning">
-                <AlertTriangleIcon className="size-3" aria-hidden="true" />
-                {t("items.pasteAmbiguous", { count: ambiguousCount })}
-              </Badge>
-            ) : null}
-            {unmatchedCount > 0 ? (
-              <Badge variant="neutral">
-                {t("items.pasteUnmatched", { count: unmatchedCount })}
-              </Badge>
-            ) : null}
-          </div>
-
-          <ul className="p-0 list-none space-y-1 max-h-36 overflow-y-auto">
-            {decoded.map((line, i) => {
-              if (line.status === "resolved") {
-                return (
-                  <li key={i} className="text-[11px] text-positive flex items-start justify-between gap-2">
-                    <span className="truncate">{line.template}</span>
-                    <span className="font-mono text-muted shrink-0">
-                      {line.slots.map((s) => `${s.stat_id}=${s.value}`).join(", ")}
-                    </span>
-                  </li>
-                );
-              }
-              if (line.status === "ambiguous") {
-                const chosen = pickedAmbiguous[i];
-                return (
-                  <li key={i} className="text-[11px] space-y-1 py-0.5">
-                    <div className="text-warning truncate">? {line.raw_line}</div>
-                    <div className="flex flex-wrap gap-1">
-                      {line.candidates.map((cand, ci) => (
-                        <button
-                          key={ci}
-                          type="button"
-                          onClick={() =>
-                            setPickedAmbiguous((prev) => ({ ...prev, [i]: ci }))
-                          }
-                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono cursor-pointer transition-colors ${
-                            chosen === ci
-                              ? "border-primary bg-accent text-accent-fg"
-                              : "border-border bg-surface text-fg-subtle hover:border-border-strong"
-                          }`}
-                        >
-                          {cand.stat_ids.join("+")}
-                        </button>
-                      ))}
-                    </div>
-                  </li>
-                );
-              }
-              return (
-                <li key={i} className="text-[11px] text-muted truncate">
-                  · {line.raw_line}
-                </li>
-              );
-            })}
-          </ul>
+      )}
+      <ItemDecode decode={decode} detailed />
+      {preview.pending && <LoaderCircleIcon className="size-3.5 animate-spin text-primary" />}
+      {preview.error && (
+        <p role="alert" className="text-xs text-negative">
+          {preview.error}
+        </p>
+      )}
+      {targets.map(({ id, labelKey }, i) => (
+        <div key={id} className="space-y-1.5 border-t border-border pt-2.5">
+          <Button
+            variant={i === 0 ? "primary" : "outline"}
+            size="sm"
+            disabled={!decoded}
+            onClick={() => {
+              if (decoded && equip(id, decoded)) select(id);
+            }}
+          >
+            {t("items.pasteApply", { slot: t(labelKey) })}
+          </Button>
+          {preview.data?.[i] && (
+            <ImpactSummary impact={preview.data[i]} omitted={decoded?.omitted} />
+          )}
         </div>
-      ) : null}
+      ))}
     </div>
   );
 }

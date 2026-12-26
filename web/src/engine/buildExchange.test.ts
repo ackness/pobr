@@ -4,6 +4,7 @@ import { importStage } from "./importBuild";
 import { ENEMY_TIER_SCENARIOS } from "./buildEdits";
 import { parseRawItemText } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
+import { removeVaultItem } from "./useEquipment";
 import { createBlankStage } from "./workspaceStore";
 
 test("planner candidates never enter the raw BuildSpec replacement path", () => {
@@ -37,6 +38,8 @@ test("export binds the active stage, all weapon sets and socket items without sh
     id, mainActiveSkill: 1, label: "", enabled: true, gems: [],
   }));
   stage.activeSkillGroupId = "second";
+  for (const id of ["Wand", "Bow", "Ruby"]) expect(removeVaultItem(stage, id)).toBe(stage);
+  expect(removeVaultItem(stage, "Unused").vaultItems).toEqual(stage.vaultItems.slice(0, 3));
   const { meta } = buildDocument(stage, "Test");
   expect(meta.mainSocketGroup).toBe(2);
   expect(meta.notes).toBe(stage.notes);
@@ -46,6 +49,8 @@ test("export binds the active stage, all weapon sets and socket items without sh
     Helmet: raw("Helm"),
     "Jewel 344": raw("Ruby"),
   });
+  stage.weaponSetSlotIds[0] = {};
+  expect(removeVaultItem(stage, "Bow").vaultItems?.some((i) => i.id === "Bow")).toBe(false);
 });
 
 test("PoB import uses the engine's active hands, group and rewards, including an empty hand", async () => {

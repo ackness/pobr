@@ -45,6 +45,8 @@ export function ItemsPanel({
 }) {
   const { t } = useI18n();
   const {
+    activeBuildId,
+    activeStageId,
     build,
     catalog,
     localeNames,
@@ -412,7 +414,9 @@ export function ItemsPanel({
           {/* Tab 4: Clipboard Paste */}
           {activeTab === "paste" ? (
             <ItemPasteBox
+              key={`${activeBuildId}:${activeStageId}`}
               selectedSlot={selectedSlot}
+              select={setSelectedSlot}
               incomingPaste={incomingPaste}
               onConsumePaste={onConsumePaste}
             />

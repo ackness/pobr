@@ -90,15 +90,20 @@ export function parseBuildFile(text: string, filename: string): BuildSpec | null
   return obj;
 }
 
-export function buildDocument(stage: BuildStageEntry, name: string) {
-  const items: [string, string][] = [];
-  const vault = new Map(stage.vaultItems?.map((item) => [item.id, item.rawText]));
+export function equippedItems(
+  stage: Pick<
+    BuildStageEntry,
+    "activeWeaponSet" | "slotItemIds" | "slotItemTexts" | "weaponSetSlotIds" | "jewelSocketItemIds"
+  >,
+) {
+  const items = [];
   const activeWeaponSet = stage.activeWeaponSet ?? 1;
   for (const [slot, paper] of Object.entries(SLOT_NAME_TO_PAPER)) {
     let id = stage.slotItemIds?.[paper];
     let text = stage.slotItemTexts?.[paper];
+    let set: number | undefined;
     if (paper === "weapon1" || paper === "weapon2") {
-      const set = weaponSetForSlot(slot);
+      set = weaponSetForSlot(slot);
       const bound = stage.weaponSetSlotIds?.[set - 1]?.[paper];
       if (set !== activeWeaponSet) {
         id = bound;
@@ -107,18 +112,26 @@ export function buildDocument(stage: BuildStageEntry, name: string) {
         id ??= bound;
       }
     }
-    const raw = (id && vault.get(id)) || text;
-    if (raw) items.push([slot, raw]);
+    if (id || text) items.push({ slot, paper, id, text, set });
   }
   for (const [node, id] of Object.entries(stage.jewelSocketItemIds ?? {})) {
-    const raw = vault.get(id);
-    if (raw) items.push([`Jewel ${node}`, raw]);
+    items.push({ slot: `Jewel ${node}`, node, id });
+  }
+  return items;
+}
+
+export function buildDocument(stage: BuildStageEntry, name: string) {
+  const items: [string, string][] = [];
+  const vault = new Map(stage.vaultItems?.map((item) => [item.id, item.rawText]));
+  for (const { slot, id, text } of equippedItems(stage)) {
+    const raw = (id && vault.get(id)) || text;
+    if (raw) items.push([slot, raw]);
   }
   const skillGroups = stage.skillGroups ?? [];
   return {
     build: stage.build,
     meta: {
-      name, items, skillGroups, activeWeaponSet,
+      name, items, skillGroups, activeWeaponSet: stage.activeWeaponSet ?? 1,
       mainSocketGroup: Math.max(1, skillGroups.findIndex((g) => g.id === stage.activeSkillGroupId) + 1),
       ascendancyName: stage.ascendancyName,
       notes: stage.notes,

@@ -1,7 +1,9 @@
 import { useCallback } from "react";
 import type { Locale } from "../i18n/types";
+import { equippedItems } from "./buildExchange";
 import { type CatalogIndex } from "./catalog";
-import { parseRawItemText, type ParsedItemMeta, type WeaponSetHandSlots } from "./pobXmlMeta";
+import { findItemBase, fitsSlot, parseEquipmentText } from "./equipment";
+import type { ParsedItemMeta, WeaponSetHandSlots } from "./pobXmlMeta";
 import {
   clearPaperSlotBase,
   cloneBuildSpec,
@@ -21,6 +23,11 @@ import {
 import { createEntryId, type BuildStageEntry } from "./workspaceStore";
 import type { UpdateStage } from "./useWorkspace";
 import { switchWeapons } from "./weaponSets";
+
+export function removeVaultItem(stage: BuildStageEntry, itemId: string) {
+  if (equippedItems(stage).some(({ id }) => id === itemId)) return stage;
+  return { ...stage, vaultItems: stage.vaultItems?.filter(({ id }) => id !== itemId) };
+}
 
 function syncActiveWeaponSetHand(
   stage: BuildStageEntry,
@@ -62,20 +69,14 @@ export function useEquipment(
   locale: Locale,
 ) {
   const upsertVaultItem = useCallback(
-    (item: ParsedItemMeta, equipToSlot?: PaperSlotId) => {
+    (item: ParsedItemMeta) => {
       updateStage(
         (stage) => {
           const existing = stage.vaultItems ?? [];
           const nextVault = existing.some((v) => v.id === item.id)
             ? existing.map((v) => (v.id === item.id ? item : v))
             : [item, ...existing];
-          const nextSlots = { ...stage.slotItemIds };
-          if (equipToSlot) nextSlots[equipToSlot] = item.id;
-          return {
-            ...stage,
-            vaultItems: nextVault,
-            slotItemIds: nextSlots,
-          };
+          return { ...stage, vaultItems: nextVault };
         },
         { pushUndo: false },
       );
@@ -84,22 +85,8 @@ export function useEquipment(
   );
 
   const deleteVaultItem = useCallback(
-    (itemId: string) => {
-      updateStage(
-        (stage) => {
-          const nextSlots = { ...stage.slotItemIds };
-          for (const [k, v] of Object.entries(nextSlots)) {
-            if (v === itemId) delete nextSlots[k as PaperSlotId];
-          }
-          return {
-            ...stage,
-            vaultItems: (stage.vaultItems ?? []).filter((v) => v.id !== itemId),
-            slotItemIds: nextSlots,
-          };
-        },
-        { pushUndo: false },
-      );
-    },
+    (itemId: string) =>
+      updateStage((stage) => removeVaultItem(stage, itemId), { pushUndo: false }),
     [updateStage],
   );
 
@@ -134,6 +121,8 @@ export function useEquipment(
 
   const changeBase = useCallback(
     (paperSlot: PaperSlotId, baseId?: string) => {
+      const base = baseId ? catalog?.baseById.get(baseId) : undefined;
+      if (base && !fitsSlot(paperSlot, base)) return;
       updateStage((stage) => {
         const prevItemId = stage.slotItemIds?.[paperSlot];
         const slotItemIds = { ...stage.slotItemIds };
@@ -141,7 +130,6 @@ export function useEquipment(
         delete slotItemIds[paperSlot];
         delete slotItemTexts[paperSlot];
         if (baseId && (paperSlot.startsWith("squire_") || /^(ring|arm|leg|charm|flask)\d$/.test(paperSlot))) {
-          const base = catalog?.baseById.get(baseId);
           slotItemTexts[paperSlot] = `Rarity: NORMAL\n${base?.name ?? baseId}\nImplicits: 0`;
         }
         const build = baseId
@@ -187,18 +175,12 @@ export function useEquipment(
       omitted?: number,
     ) => {
       const targetItemId = existingVaultItemId ?? createEntryId("itm");
-      const parsedMeta = parseRawItemText(targetItemId, rawText);
+      const parsedMeta = parseEquipmentText(targetItemId, rawText);
+      const base = baseId
+        ? catalog?.baseById.get(baseId)
+        : findItemBase(parsedMeta, catalog, localizeBase);
+      if (base && !fitsSlot(paperSlot, base)) return false;
       parsedMeta.assignedSlot = paperSlot;
-      const inferredBaseId =
-        baseId ??
-        (parsedMeta.baseName && catalog
-          ? (catalog.raw.bases.find(
-              (b) =>
-                !b.id.includes("Gamble") &&
-                (b.name.toLowerCase() === parsedMeta.baseName.toLowerCase() ||
-                  localizeBase(b.id).toLowerCase() === parsedMeta.baseName.toLowerCase()),
-            )?.id ?? null)
-          : null);
       updateStage((stage) => {
         const prevItemId = stage.slotItemIds?.[paperSlot];
         const next = replaceSlotItem(
@@ -207,7 +189,7 @@ export function useEquipment(
           catalog?.baseById,
           prevItemId,
           {
-            baseId: inferredBaseId,
+            baseId: base?.id ?? baseId,
             rawText,
             slots,
             locale: itemLocale,
@@ -217,17 +199,11 @@ export function useEquipment(
           stage,
         );
 
-        // Preserve previously equipped item in Vault cleanly (clearing its assignedSlot) and avoid duplicates!
         const existingVault = stage.vaultItems ?? [];
         const hasTarget = existingVault.some((v) => v.id === targetItemId);
         const updatedVault = existingVault.map((v) => {
-          if (v.id === targetItemId) {
-            return { ...v, ...parsedMeta, id: targetItemId, assignedSlot: paperSlot };
-          }
-          if (v.assignedSlot === paperSlot) {
-            return { ...v, assignedSlot: undefined };
-          }
-          return v;
+          if (v.id === targetItemId) return { ...v, ...parsedMeta };
+          return v.assignedSlot === paperSlot ? { ...v, assignedSlot: undefined } : v;
         });
         const nextVault = hasTarget ? updatedVault : [parsedMeta, ...updatedVault];
 
@@ -243,6 +219,7 @@ export function useEquipment(
           slotItemTexts: { ...stage.slotItemTexts, [paperSlot]: rawText },
         };
       });
+      return true;
     },
     [catalog, localizeBase, updateStage],
   );
