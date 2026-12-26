@@ -1,0 +1,264 @@
+import { useMemo, useState } from "react";
+import {
+  Command,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@ui-sdk/react/command";
+import { CheckIcon, PlusIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import { ArtSprite } from "../../components/shared/ArtSprite";
+import { Input } from "../../components/ui/Field";
+import { cn } from "../../components/ui/cn";
+import { useBuild } from "../../engine/BuildProvider";
+import type { UiSkillEntry } from "../../engine/types";
+import { useI18n } from "../../i18n";
+import { LOCALES, type Locale } from "../../i18n/types";
+import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
+
+const SKILL_TAG_LABELS: Record<string, [string, string, string]> = {
+  Attack: ["Attack", "攻击", "攻擊"],
+  Spell: ["Spell", "法术", "法術"],
+  Melee: ["Melee", "近战", "近戰"],
+  Projectile: ["Projectile", "投射物", "投射物"],
+  Area: ["AoE", "范围", "範圍"],
+  Hit: ["Hit", "击中", "擊中"],
+  Physical: ["Physical", "物理", "物理"],
+  Fire: ["Fire", "火焰", "火焰"],
+  Cold: ["Cold", "冰霜", "冰霜"],
+  Lightning: ["Lightning", "闪电", "閃電"],
+  Chaos: ["Chaos", "混沌", "混沌"],
+  Minion: ["Minion", "召唤", "召喚"],
+  Duration: ["Duration", "持续", "持續"],
+  Channel: ["Channelling", "引导", "引導"],
+  Aura: ["Aura", "光环", "光環"],
+  Curse: ["Curse", "诅咒", "詛咒"],
+  Mark: ["Mark", "印记", "印記"],
+  Warcry: ["Warcry", "战吼", "戰吼"],
+  Banner: ["Banner", "战旗", "戰旗"],
+  Slam: ["Slam", "猛击", "猛擊"],
+  Totem: ["Totem", "图腾", "圖騰"],
+  Trap: ["Trap", "陷阱", "陷阱"],
+  Grenade: ["Grenade", "榴弹", "榴彈"],
+  Bow: ["Bow", "弓", "弓"],
+  Crossbow: ["Crossbow", "弩", "弩"],
+  Triggered: ["Triggered", "触发", "觸發"],
+  Persistent: ["Persistent", "常驻", "常駐"],
+  Buff: ["Buff", "增益", "增益"],
+  Shapeshift: ["Shapeshift", "变形", "變形"],
+  ShieldSkill: ["Shield", "盾牌", "盾牌"],
+};
+
+export function skillTags(types: string[], locale: Locale, preview = false) {
+  const index = LOCALES.indexOf(locale);
+  const tags = preview
+    ? types.slice(0, 3)
+    : types.filter((type) => Object.hasOwn(SKILL_TAG_LABELS, type)).slice(0, 8);
+  return tags.map((tag) => SKILL_TAG_LABELS[tag]?.[index] ?? tag).join(" · ");
+}
+
+export function useSkillIcon() {
+  const manifest = useArtManifest();
+  return (id: string | undefined, baseId?: string, size = 24) => (
+    <ArtSprite
+      manifest={manifest}
+      frame={resolveSkillSprite(manifest, id, baseId)}
+      size={size}
+      className="shrink-0 rounded-app-sm"
+    />
+  );
+}
+
+const PICKERS = {
+  first: ["skills.searchActive", 24],
+  group: ["skills.addGroupPlaceholder", 24],
+  socket: ["skills.searchSocketedSkill", 20],
+  support: ["skills.searchSupport", 48],
+  buff: ["skills.searchBuff", 18],
+  minion: ["skills.searchMinion", 20],
+} as const;
+
+type Option = Pick<UiSkillEntry, "id" | "name" | "base_id" | "types">;
+
+export function SkillPicker({
+  kind,
+  items,
+  selected,
+  onPick,
+}: {
+  kind: keyof typeof PICKERS;
+  items?: readonly Option[];
+  selected?: ReadonlySet<string>;
+  onPick: (id: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const { localizeSkill, localizeMinion } = useBuild();
+  const icon = useSkillIcon();
+  const [query, setQuery] = useState("");
+  const [prompt, limit] = PICKERS[kind];
+  const placeholder = t(prompt);
+  const first = kind === "first";
+  const grid = kind === "socket" || kind === "support";
+  const localize = kind === "minion" ? localizeMinion : localizeSkill;
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q && !first) return [];
+    const matches = [];
+    for (const item of items ?? []) {
+      if (!q && !item.base_id) continue;
+      const label = localize(item.id, item.name);
+      if (
+        q &&
+        !label.toLowerCase().includes(q) &&
+        !item.name.toLowerCase().includes(q) &&
+        (kind === "buff" || !item.id.toLowerCase().includes(q))
+      )
+        continue;
+      matches.push({ item, label });
+      if (matches.length === limit) break;
+    }
+    return matches;
+  }, [query, first, items, localize, kind, limit]);
+
+  return (
+    <Command
+      query={query}
+      onQueryChange={setQuery}
+      filter={false}
+      onAction={(id) => {
+        onPick(id);
+        if (kind !== "buff") setQuery("");
+      }}
+    >
+      <div className="relative">
+        <SearchIcon
+          aria-hidden="true"
+          className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted"
+        />
+        <CommandInput
+          aria-label={placeholder}
+          placeholder={placeholder}
+          className="w-full min-w-0 h-[var(--control-h)] pl-8 pr-2 rounded-app-sm border border-border-strong bg-surface-raised text-fg text-base sm:text-xs placeholder:text-muted focus:border-primary"
+        />
+      </div>
+      <CommandList
+        className={cn(
+          "mt-2 overflow-y-auto overscroll-contain empty:hidden",
+          first
+            ? "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-[26rem]"
+            : grid
+              ? "grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52"
+              : "max-h-56 divide-y divide-border rounded-app-sm border border-border bg-bg",
+        )}
+      >
+        {results.map(({ item: { id, base_id, types }, label }) => {
+          const picked = selected?.has(id);
+          return (
+            <CommandItem
+              key={id}
+              value={id}
+              label={label}
+              aria-label={
+                picked && kind === "buff"
+                  ? `${t("skills.remove")} · ${label}`
+                  : undefined
+              }
+              disabled={picked && kind !== "buff"}
+              className={cn(
+                "flex min-w-0 items-center gap-2 px-2.5 py-2 text-xs cursor-pointer hover:bg-surface-raised data-highlighted:bg-accent data-highlighted:text-accent-fg data-disabled:cursor-default data-disabled:opacity-50",
+                (first || grid) &&
+                  "rounded-app-sm border border-border bg-bg/60 data-highlighted:border-primary",
+              )}
+            >
+              {kind !== "minion" &&
+                kind !== "buff" &&
+                icon(id, base_id, first ? 26 : 20)}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{label}</span>
+                {first && types && (
+                  <span className="block truncate text-[10px] text-muted">
+                    {skillTags(types, locale, true)}
+                  </span>
+                )}
+              </span>
+              {!first &&
+                (picked ? (
+                  <CheckIcon className="size-3.5 shrink-0 text-positive" />
+                ) : (
+                  <PlusIcon className="size-3.5 shrink-0 text-primary" />
+                ))}
+            </CommandItem>
+          );
+        })}
+      </CommandList>
+    </Command>
+  );
+}
+
+const FIELDS = {
+  level: ["skills.level", 1, 40],
+  quality: ["skills.quality", 0, 30],
+  statSetIndex: ["skills.statSet", 0, 5],
+} as const;
+
+export function GemInput({
+  field,
+  value,
+  owner,
+  onChange,
+  fallback,
+}: {
+  field: keyof typeof FIELDS;
+  value: number;
+  owner?: string;
+  onChange: (value: number) => void;
+  fallback?: number;
+}) {
+  const { t } = useI18n();
+  const [key, min, max] = FIELDS[field];
+  const label = t(key);
+  return (
+    <label
+      className={
+        owner
+          ? "w-14 shrink-0"
+          : "flex min-w-0 flex-col justify-end gap-1 text-xs text-muted"
+      }
+    >
+      {!owner && <span>{label}</span>}
+      <Input
+        type="number"
+        min={min}
+        max={max}
+        value={String(value)}
+        aria-label={owner ? `${owner} · ${label}` : label}
+        title={label}
+        onValueChange={(raw) =>
+          onChange(
+            Math.max(min, Math.min(max, Number(raw) || (fallback ?? min))),
+          )
+        }
+        className="tabular-nums"
+      />
+    </label>
+  );
+}
+
+export function RemoveButton({
+  name,
+  onRemove,
+}: {
+  name: string;
+  onRemove: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      onClick={onRemove}
+      aria-label={`${t("skills.remove")} · ${name}`}
+      className="shrink-0 p-1.5 rounded-app-sm text-muted hover:text-negative cursor-pointer"
+    >
+      <Trash2Icon className="size-3.5" />
+    </button>
+  );
+}
