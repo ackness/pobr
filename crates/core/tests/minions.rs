@@ -586,7 +586,7 @@ fn codex_minion_and_pack_validation_regressions() {
         MetricId::CombinedDps,
         MetricId::MinionDps,
     ]);
-    assert!(r_iso.complete);
+    assert!(r_iso.complete, "{:?}", r_iso.coverage_gate.unsupported);
     approx(r_iso.metrics[&MetricId::CritChance], 1.0);
     approx(r_iso.metrics[&MetricId::CombinedDps], 6240.0);
 
@@ -614,7 +614,15 @@ fn codex_minion_and_pack_validation_regressions() {
     let g0 = goblin([0.0; 5]);
     let g_lit90 = goblin([0.0, 0.0, 0.0, 90.0, 0.0]);
     let g_phys90 = goblin([90.0, 0.0, 0.0, 0.0, 0.0]);
-    assert!(g0.complete && g_lit90.complete && g_phys90.complete);
+    assert!(
+        g0.complete && g_lit90.complete && g_phys90.complete,
+        "{:?}",
+        g0.coverage_gate.unsupported
+    );
+    approx(
+        g0.active_skill_stats["minion:spell_maximum_action_distance_+%"].0,
+        -50.0,
+    );
     // 12500ms cooldown -> tick-quantized to ceil(12.5/0.033)*0.033 = 12.507s -> ~0.079955 APS.
     approx(g0.metrics[&MetricId::MinionAps], 1.0 / 12.507);
     assert!(

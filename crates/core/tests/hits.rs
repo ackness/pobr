@@ -975,6 +975,13 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
     )
     .unwrap()
     .eval(&[MetricId::MainHandAvgHit]);
+    assert!(!rcc.complete);
+    assert!(
+        rcc.coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support")
+    );
     approx(
         rcc.metrics[&MetricId::MainHandAvgHit],
         rbase.metrics[&MetricId::MainHandAvgHit],
@@ -1469,7 +1476,19 @@ fn codex_recheck_regressions() {
     )
     .unwrap()
     .eval(&[MetricId::CombinedDps]);
-    assert!(lb_plain.complete && lb_xbow.complete);
+    assert!(
+        lb_plain.complete && lb_xbow.complete,
+        "{:?}",
+        lb_plain.coverage_gate.unsupported
+    );
+    approx(
+        lb_plain.active_skill_stats["active_skill_base_area_of_effect_radius"].0,
+        8.0,
+    );
+    approx(
+        lb_plain.active_skill_stats["movement_speed_+%_final_while_performing_action"].0,
+        -70.0,
+    );
     approx(
         lb_xbow.metrics[&MetricId::CombinedDps],
         lb_plain.metrics[&MetricId::CombinedDps],
@@ -2727,6 +2746,14 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
         CharmUtilityMult,
         MetricId::FlaskLifeRecoveryRateMult,
         MetricId::FlaskManaRecoveryRateMult,
+        MetricId::LifeFlaskChargesGainedMult,
+        MetricId::ManaFlaskChargesGainedMult,
+        MetricId::LifeFlaskChargesUsedMult,
+        MetricId::ManaFlaskChargesUsedMult,
+        MetricId::FlaskDurationMult,
+        MetricId::CharmChargesGainedMult,
+        MetricId::CharmChargesUsedMult,
+        MetricId::CharmDurationMult,
     ];
     let unsupported = [
         "local_charges_used_+%",
@@ -2734,14 +2761,19 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
         "local_flask_enemies_ignited_during_flask_effect_damage_taken_+%",
         "local_flask_recovery_speed_+%",
         "flasks_%_chance_to_not_consume_charges",
-        "charm_charges_gained_+%",
-        "charm_charges_used_+%",
-        "charm_duration_+%",
         "magic_charm_effect_+%",
     ];
     let r = Session::open(BuildSpec {
         packets: vec![
             passive_pkt("utility", &unsupported.map(|s| (s, 50.0))),
+            passive_pkt(
+                "charm",
+                &[
+                    ("charm_charges_gained_+%", 50.0),
+                    ("charm_charges_used_+%", -25.0),
+                    ("charm_duration_+%", 30.0),
+                ],
+            ),
             item_pkt(
                 "amount",
                 SlotKind::Flask,
@@ -2768,6 +2800,9 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
     approx(r.metrics[&FlaskRecoveryMult], 150.0);
     approx(r.metrics[&FlaskManaRecoveryMult], 115.0);
     approx(r.metrics[&CharmUtilityMult], 100.0);
+    approx(r.metrics[&MetricId::CharmChargesGainedMult], 150.0);
+    approx(r.metrics[&MetricId::CharmChargesUsedMult], 75.0);
+    approx(r.metrics[&MetricId::CharmDurationMult], 130.0);
     approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 100.0);
     approx(r.metrics[&MetricId::FlaskManaRecoveryRateMult], 100.0);
 
@@ -2782,7 +2817,16 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
     .unwrap()
     .eval(&metrics);
     assert!(!r.complete);
-    assert_eq!(r.coverage_gate.unsupported.len(), 6);
+    assert_eq!(r.coverage_gate.unsupported.len(), 1);
+    assert_eq!(
+        r.coverage_gate.unsupported[0].stat_id,
+        "guard_flask_effect_+%"
+    );
+    approx(r.metrics[&MetricId::LifeFlaskChargesGainedMult], 120.0);
+    approx(r.metrics[&MetricId::ManaFlaskChargesGainedMult], 115.0);
+    approx(r.metrics[&MetricId::LifeFlaskChargesUsedMult], 95.0);
+    approx(r.metrics[&MetricId::ManaFlaskChargesUsedMult], 91.0);
+    approx(r.metrics[&MetricId::FlaskDurationMult], 110.0);
     approx(r.metrics[&FlaskRecoveryMult], 120.0);
     approx(r.metrics[&FlaskManaRecoveryMult], 125.0);
     approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 140.0);
@@ -2881,4 +2925,80 @@ fn pattern_tails_keep_skill_tags_modes_and_unknown_qualifiers() {
     approx(r.metrics[&MetricId::MainHandAps], 2.7);
     approx(r.metrics[&MetricId::MainHandAvgHit], 150.0);
     approx(r.metrics[&MetricId::CritMult], 2.3);
+}
+
+#[test]
+fn combat_mechanics_are_never_presentation_metadata() {
+    let ids = [
+        "melee_splash",
+        "you_have_packleader_buff",
+        "local_gain_shrine_buff_on_kill",
+        "gain_arcane_surge_on_mana_flask_use",
+        "local_socketed_items_effect_+%",
+        "lose_all_rage_on_reaching_maximum_rage",
+        "remove_bleed_on_life_flask_use",
+        "support_last_gasp_duration_ms",
+        "local_ring_duplicate_other_ring",
+        "local_display_unknown_combat_stat",
+        "dodge_roll_avoid_damage",
+    ];
+    let report = Session::open(BuildSpec {
+        packets: vec![
+            passive_pkt("combat", &ids.map(|id| (id, 1.0))),
+            passive_pkt("range", &[("melee_range_+", 3.0)]),
+        ],
+        ..BuildSpec::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::MeleeRange]);
+    assert_eq!(report.coverage_gate.unsupported.len(), ids.len());
+    assert_eq!(report.coverage_gate.no_combat_slots, 0);
+    approx(report.metrics[&MetricId::MeleeRange], 3.0);
+}
+
+#[test]
+fn charge_generation_is_per_minute_and_spatial_modifiers_are_independent() {
+    use MetricId::*;
+    let r = Session::open(BuildSpec {
+        packets: vec![passive_pkt(
+            "utility",
+            &[
+                ("generate_x_charges_for_any_flask_per_minute", 60.0),
+                ("generate_x_charges_for_life_flasks_per_minute", 20.0),
+                ("generate_x_charges_for_charms_per_minute", 40.0),
+                ("life_flask_charges_gained_+%", 25.0),
+                ("charm_charges_gained_+%", 50.0),
+                ("charm_duration_+%", 40.0),
+                ("charm_possesed_by_stag_spirit_for_x_seconds_when_used", 5.0),
+                ("presence_area_+%", 40.0),
+                ("remnant_pickup_range_+%", 20.0),
+                ("dodge_roll_base_travel_distance", 5.0),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[
+        FlaskChargesPerMin,
+        LifeFlaskChargesPerMin,
+        ManaFlaskChargesPerMin,
+        CharmChargesPerMin,
+        CharmSpiritDuration,
+        PresenceAreaMult,
+        RemnantPickupRangeMult,
+        DodgeRollDistanceBonus,
+    ]);
+    assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+    for (metric, value) in [
+        (FlaskChargesPerMin, 60.0),
+        (LifeFlaskChargesPerMin, 100.0),
+        (ManaFlaskChargesPerMin, 60.0),
+        (CharmChargesPerMin, 60.0),
+        (CharmSpiritDuration, 7.0),
+        (PresenceAreaMult, 140.0),
+        (RemnantPickupRangeMult, 120.0),
+        (DodgeRollDistanceBonus, 5.0),
+    ] {
+        approx(r.metrics[&metric], value);
+    }
 }

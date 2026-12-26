@@ -100,6 +100,20 @@ pub enum MetricId {
     FlaskManaRecoveryRateMult,
     FlaskEsRecoveryMult,
     FlaskChargesPerMin,
+    LifeFlaskChargesPerMin,
+    ManaFlaskChargesPerMin,
+    CharmChargesPerMin,
+    DodgeRollDistanceBonus,
+    LifeFlaskChargesGainedMult,
+    LifeFlaskChargesUsedMult,
+    ManaFlaskChargesGainedMult,
+    ManaFlaskChargesUsedMult,
+    CharmChargesGainedMult,
+    CharmChargesUsedMult,
+    PresenceAreaMult,
+    RemnantPickupRangeMult,
+    CharmDurationMult,
+    FlaskDurationMult,
     FlaskInstantPct,
     FlaskChargeOnKillChance,
     CharmUtilityMult,
@@ -580,7 +594,12 @@ fn project_metric(
     metric: MetricId,
     build: &BuildSpec,
 ) -> Result<f64, &'static str> {
+    use crate::rules::{ModKey as K, TagMask as T, TargetSel};
     use crate::types::SlotKind as S;
+    let player = out.actors.mods.view(TargetSel::Player, &out.snapshot);
+    let mult = |key, tags| 100.0 * player.mult(key, tags);
+    let life_flask = T::FLASK | T::LIFE;
+    let mana_flask = T::FLASK | T::MANA;
     let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
     let main_hand = || hand(S::WeaponMain).or_else(|| hand(S::Shield));
     let hand_aps = |slot| {
@@ -679,7 +698,25 @@ fn project_metric(
         MetricId::FlaskLifeRecoveryRateMult => out.survival.flask_life_recovery_rate_mult,
         MetricId::FlaskManaRecoveryRateMult => out.survival.flask_mana_recovery_rate_mult,
         MetricId::FlaskEsRecoveryMult => out.survival.flask_es_recovery_mult,
-        MetricId::FlaskChargesPerMin => out.survival.flask_charges_per_min,
+        MetricId::FlaskChargesPerMin => player.eval(K::ChargesPerMinute, T::FLASK, 0.0).max(0.0),
+        MetricId::LifeFlaskChargesPerMin => {
+            player.eval(K::ChargesPerMinute, life_flask, 0.0).max(0.0)
+        }
+        MetricId::ManaFlaskChargesPerMin => {
+            player.eval(K::ChargesPerMinute, mana_flask, 0.0).max(0.0)
+        }
+        MetricId::CharmChargesPerMin => player.eval(K::ChargesPerMinute, T::CHARM, 0.0).max(0.0),
+        MetricId::DodgeRollDistanceBonus => player.base(K::DodgeRollDistance, T::NONE),
+        MetricId::LifeFlaskChargesGainedMult => mult(K::ChargesPerMinute, life_flask),
+        MetricId::LifeFlaskChargesUsedMult => mult(K::ChargesUsed, life_flask),
+        MetricId::ManaFlaskChargesGainedMult => mult(K::ChargesPerMinute, mana_flask),
+        MetricId::ManaFlaskChargesUsedMult => mult(K::ChargesUsed, mana_flask),
+        MetricId::CharmChargesGainedMult => mult(K::ChargesPerMinute, T::CHARM),
+        MetricId::CharmChargesUsedMult => mult(K::ChargesUsed, T::CHARM),
+        MetricId::PresenceAreaMult => mult(K::PresenceArea, T::NONE),
+        MetricId::RemnantPickupRangeMult => mult(K::RemnantPickupRange, T::NONE),
+        MetricId::CharmDurationMult => mult(K::ItemDuration, T::CHARM),
+        MetricId::FlaskDurationMult => mult(K::ItemDuration, T::FLASK),
         MetricId::FlaskInstantPct => out.survival.flask_instant_pct,
         MetricId::FlaskChargeOnKillChance => out.survival.flask_charge_on_kill_chance,
         MetricId::CharmUtilityMult => out.survival.charm_utility_mult,

@@ -736,9 +736,47 @@ impl<'a> ResolveCtx<'a> {
         &mut self,
         id: String,
         set: &crate::pack::SkillStatSetRecord,
-        slots: Vec<StatSlot>,
+        mut slots: Vec<StatSlot>,
         tgt: Option<u8>,
     ) {
+        // Spatial and movement parameters belong to the selected skill, not the character.
+        // Keep separate names for a minion and its owner's simultaneous active skill.
+        let minion = id.starts_with("minion_skill:");
+        if minion || id.starts_with("active_skill:") {
+            slots.retain(|s| {
+                if !matches!(
+                    s.stat_id.as_str(),
+                    "active_skill_base_area_of_effect_radius"
+                        | "active_skill_base_secondary_area_of_effect_radius"
+                        | "active_skill_base_tertiary_area_of_effect_radius"
+                        | "melee_conditional_step_distance"
+                        | "spell_maximum_action_distance_+%"
+                        | "attack_maximum_action_distance_+"
+                        | "movement_speed_+%_final_while_performing_action"
+                        | "movement_speed_acceleration_+%_per_second_while_performing_action"
+                        | "movement_speed_while_performing_action_locked_duration_%"
+                ) {
+                    return true;
+                }
+                let params = self
+                    .out
+                    .skill_set
+                    .get_or_insert_with(|| crate::SkillSetInput {
+                        effect_id: set.effect_id.clone(),
+                        set_id: set.set_id.clone(),
+                        authored_stats: vec![],
+                        inherited_stats: vec![],
+                        ignored_stats: vec![],
+                    });
+                let key = if minion {
+                    format!("minion:{}", s.stat_id)
+                } else {
+                    s.stat_id.clone()
+                };
+                params.authored_stats.push((key, s.value));
+                false
+            });
+        }
         let dom = SourceDomain::Skill {
             effect_id: set.effect_id.clone(),
             set_id: set.set_id.clone(),
@@ -2011,6 +2049,7 @@ impl<'a> ResolveCtx<'a> {
             }
             let mask = mask_of(i);
             if mask == 0 {
+                fl(self.unsup, idx, &sid, 0.0, "inapplicable_support");
                 continue;
             }
             let slots = collect_skill_slots(set, lv_stats, false);

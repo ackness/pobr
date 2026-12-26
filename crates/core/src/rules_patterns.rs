@@ -378,31 +378,12 @@ pub(crate) fn resolve_pattern_stat(
         return None;
     }
 
-    // 1. Audited pure UI / display / range / shrine-flavor metadata (never combat stats)
+    // Structural inputs and presentation markers have no direct stat contribution.
     if stat_id.starts_with("dummy_")
         || stat_id.starts_with("display_")
-        || stat_id.ends_with("_display")
-        || stat_id.contains("_display_")
-        || stat_id.starts_with("dodge_roll_")
         || stat_id.starts_with("local_can_only_socket_")
-        || stat_id.starts_with("has_unique_")
-        || stat_id.starts_with("local_gain_shrine_buff_")
-        || stat_id.starts_with("terrain_arrow_attachment_")
-        || stat_id.starts_with("can_only_spawn_")
         || stat_id.starts_with("ascendancy_disconnected_passives_")
         || stat_id.starts_with("ascendancy_oracle_can_allocate_")
-        || matches!(
-            stat_id,
-            "melee_range_+"
-                | "local_+%_weapon_range"
-                | "local_weapon_range_+"
-                | "melee_splash"
-                | "you_have_packleader_buff"
-                | "eviscerate_number_of_flickers_per_frenzy_charges_consumed"
-                | "each_arrow_fired_gains_random_perdandus_prefix"
-                | "is_source_of_chaining_lightning_damage"
-                | "link_skills_grant_random_linked_minion_rare_monster_mods_on_kill_centiseconds"
-        )
     {
         return Some(vec![EffectOp::NoCombatEffect]);
     }

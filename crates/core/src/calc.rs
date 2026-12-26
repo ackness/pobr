@@ -403,6 +403,7 @@ pub(crate) use survival::Survival;
 pub(crate) struct StageOutputs {
     pub resolved: ResolvedBuild,
     pub actors: ActorInputs,
+    pub snapshot: StatSnapshot,
     pub hits: HandHits,
     pub rates: Rates,
     pub ailments: AilmentsDot,
@@ -473,6 +474,7 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
     StageOutputs {
         resolved,
         actors,
+        snapshot: snap,
         hits,
         rates,
         ailments,

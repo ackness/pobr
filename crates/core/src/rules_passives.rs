@@ -12,7 +12,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
     for id in [
         "display_passive_attribute_text",
         "display_travellers_wisdom_extra_attribute_options",
-        "consecrated_ground_while_stationary_radius",
     ] {
         reg.register_single(id, vec![EffectOp::NoCombatEffect])?;
     }
@@ -1950,9 +1949,9 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             ),
             (
                 "skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute",
-                K::FlaskChargesPerMin,
+                K::ChargesPerMinute,
                 M::Base,
-                U::PerMinute,
+                U::Flat,
                 TM::FLASK,
             ),
             (

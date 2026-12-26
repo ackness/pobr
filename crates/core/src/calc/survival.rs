@@ -49,7 +49,6 @@ pub(crate) struct Survival {
     pub flask_life_recovery_rate_mult: f64,
     pub flask_mana_recovery_rate_mult: f64,
     pub flask_es_recovery_mult: f64,
-    pub flask_charges_per_min: f64,
     pub flask_instant_pct: f64,
     pub flask_charge_on_kill_chance: f64,
     pub charm_utility_mult: f64,
@@ -678,7 +677,6 @@ pub(super) fn evaluate_survival(
     } else {
         0.0
     };
-    let flask_charges_per_min = vu.eval(K::FlaskChargesPerMin, TM::FLASK, 0.0).max(0.0);
     let flask_instant_pct = vu
         .eval(K::FlaskInstantPct, TM::FLASK, 0.0)
         .clamp(0.0, 100.0);
@@ -699,8 +697,9 @@ pub(super) fn evaluate_survival(
         .eval(K::CharmRecovery, TM::CHARM | TM::MANA, 0.0)
         .max(0.0)
         * charm_scale;
-    let charm_spirit_duration =
-        vu.eval(K::CharmSpiritDuration, TM::CHARM, 0.0).max(0.0) * charm_scale;
+    let charm_spirit_duration = vu.eval(K::CharmSpiritDuration, TM::CHARM, 0.0).max(0.0)
+        * charm_scale
+        * vu.mult(K::ItemDuration, TM::CHARM);
     let life_on_kill = (vu.eval(K::LifeOnKillFlat, TM::LIFE, 0.0)
         + max_life * vu.eval(K::LifeOnKillPct, TM::LIFE, 0.0) / 100.0)
         .max(0.0);
@@ -785,7 +784,6 @@ pub(super) fn evaluate_survival(
             flask_mana_recovery_rate_mult: 100.0
                 * vu.mult(K::FlaskRecoveryRate, TM::FLASK | TM::MANA),
             flask_es_recovery_mult,
-            flask_charges_per_min,
             flask_instant_pct,
             flask_charge_on_kill_chance,
             charm_utility_mult,
