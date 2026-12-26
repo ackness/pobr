@@ -36,48 +36,14 @@ pub(crate) struct Survival {
     pub es_recharge_delay: f64,
     pub stun_threshold: f64,
     pub ailment_threshold: f64,
-    pub max_rage: f64,
-    pub crit_damage_reduction: f64,
-    pub life_recoup: f64,
-    pub mana_recoup: f64,
-    pub life_leech_amount: f64,
     pub max_ward: f64,
-    pub thorns_damage: f64,
-    pub reservation_efficiency: f64,
-    pub flask_instant_pct: f64,
-    pub flask_charge_on_kill_chance: f64,
-    pub charm_utility_mult: f64,
-    pub charm_life_recovery: f64,
-    pub charm_mana_recovery: f64,
-    pub charm_spirit_duration: f64,
     pub guard_pool: f64,
-    pub life_on_kill: f64,
-    pub mana_on_kill: f64,
-    pub life_on_block: f64,
-    pub mana_on_block: f64,
-    pub es_on_block: f64,
-    pub life_gain_on_hit: f64,
-    pub warcry_recovery_pct: f64,
-    pub banner_recovery_pct: f64,
     pub es_regen: f64,
     pub freeze_threshold: f64,
-    pub self_ailment_duration_mult: f64,
-    pub self_ailment_avoidance: f64,
-    pub self_immunity_count: f64,
     pub curse_effect_on_self: f64,
     pub blind_effect: f64,
-    pub rage_on_hit: f64,
-    pub glory_gen_mult: f64,
-    pub meta_energy_gen_mult: f64,
     pub remnant_effect_mult: f64,
     pub mana_remnant_gain: f64,
-    pub archon_effect_mult: f64,
-    pub parry_debuff_mult: f64,
-    pub max_frenzy_charges: f64,
-    pub max_power_charges: f64,
-    pub max_endurance_charges: f64,
-    pub charge_gen_chance: f64,
-    pub enemy_unlucky_damage_chance: f64,
 }
 
 fn phys_dr_with_overwhelm(armour: f64, hit: f64, base_pdr_pct: f64, ovw_pct: f64) -> f64 {
@@ -653,58 +619,10 @@ pub(super) fn evaluate_survival(
     let freeze_threshold = vu
         .eval(K::FreezeThreshold, TM::FREEZE, ailment_threshold)
         .max(0.0);
-    let max_rage = vu.eval(K::MaxRage, none, 30.0).max(0.0);
-    let crit_damage_reduction = if vu.flag(F::NoExtraCritDamageTaken, none) {
-        100.0
-    } else {
-        vu.eval(K::CritDamageReduction, none, 0.0).clamp(0.0, 100.0)
-    };
-    let life_recoup = vu.eval(K::LifeRecoup, TM::PHYS, 0.0).max(0.0);
-    let mana_recoup = vu.eval(K::ManaRecoup, none, 0.0).max(0.0);
-    let life_leech_amount = 100.0 * vu.mult(K::LifeLeechAmount, TM::LIFE);
     let body_ward = ((snap.body_armour + snap.body_evasion) / 5.0).floor()
         * vu.base(K::WardFromBodyDef, TM::BODY_ARMOUR).max(0.0)
         + (snap.body_es / 5.0).floor() * vu.base(K::WardFromBodyDef, TM::ES).max(0.0);
     let max_ward = vu.eval(K::Ward, none, body_ward).max(0.0);
-    let thorns_damage = vu.eval(K::Thorns, TM::THORNS, 0.0).max(0.0);
-    let reservation_efficiency = 100.0 * vu.mult(K::ReservationEfficiency, none);
-    let flask_instant_pct = vu
-        .eval(K::FlaskInstantPct, TM::FLASK, 0.0)
-        .clamp(0.0, 100.0);
-    let flask_charge_on_kill_chance = vu
-        .eval(K::FlaskChargeOnKillChance, TM::FLASK, 0.0)
-        .clamp(0.0, 100.0);
-    let charm_utility_mult = if no_charms {
-        0.0
-    } else {
-        100.0 * vu.mult(K::CharmUtility, TM::CHARM)
-    };
-    let charm_scale = charm_utility_mult / 100.0;
-    let charm_life_recovery = vu
-        .eval(K::CharmRecovery, TM::CHARM | TM::LIFE, 0.0)
-        .max(0.0)
-        * charm_scale;
-    let charm_mana_recovery = vu
-        .eval(K::CharmRecovery, TM::CHARM | TM::MANA, 0.0)
-        .max(0.0)
-        * charm_scale;
-    let charm_spirit_duration = vu.eval(K::CharmSpiritDuration, TM::CHARM, 0.0).max(0.0)
-        * charm_scale
-        * vu.mult(K::ItemDuration, TM::CHARM);
-    let life_on_kill = (vu.eval(K::LifeOnKillFlat, TM::LIFE, 0.0)
-        + max_life * vu.eval(K::LifeOnKillPct, TM::LIFE, 0.0) / 100.0)
-        .max(0.0);
-    let mana_on_kill = (vu.eval(K::ManaOnKillFlat, TM::MANA, 0.0)
-        + max_mana * vu.eval(K::ManaOnKillPct, TM::MANA, 0.0) / 100.0)
-        .max(0.0);
-    let life_on_block = vu.eval(K::BlockRecovery, TM::LIFE, 0.0).max(0.0);
-    let mana_on_block = vu.eval(K::BlockRecovery, TM::MANA, 0.0).max(0.0);
-    let es_on_block = vu.eval(K::BlockRecovery, TM::ES, 0.0).max(0.0);
-    let life_gain_on_hit = vu.eval(K::LifeGainOnHit, TM::LIFE, 0.0).max(0.0);
-    let warcry_recovery_pct = vu.eval(K::WarcryRecoveryPct, TM::WARCRY, 0.0).max(0.0);
-    let banner_recovery_pct = (vu.eval(K::BannerRecoveryPct, TM::BANNER | TM::LIFE, 0.0)
-        + vu.eval(K::BannerRecoveryPct, TM::BANNER | TM::MANA, 0.0))
-    .max(0.0);
     let es_regen = (if snap.has_cond(ConditionKey::BeenHitRecently) {
         (evasion * vu.eval(K::EsRegenFromEvasion, TM::ES, 0.0) / 100.0).max(0.0)
     } else {
@@ -714,31 +632,11 @@ pub(super) fn evaluate_survival(
     } else {
         0.0
     };
-    let self_ail_ctx =
-        TM::AILMENT | TM::CHILL | TM::FREEZE | TM::IGNITE | TM::SHOCK | TM::BLEED | TM::POISON;
-    let self_ailment_duration_mult = 100.0 * vu.mult(K::SelfAilmentDuration, TM::AILMENT);
-    let self_ailment_avoidance = vu
-        .eval(K::SelfAilmentAvoidance, TM::AILMENT | TM::ELEM, 0.0)
-        .clamp(0.0, 100.0);
-    let self_immunity_count = vu.base(K::SelfImmunity, self_ail_ctx).max(0.0);
     let curse_effect_on_self =
         100. * vu.mult_with_inc(K::CurseEffectOnSelf, none, if ground { -50. } else { 0. });
-    let rage_on_hit = vu.eval(K::RageOnHit, TM::MELEE, 0.0).max(0.0);
-    let glory_gen_mult = 100.0 * vu.mult(K::GloryGen, TM::BANNER | TM::GLORY);
-    let meta_energy_gen_mult = 100.0 * vu.mult(K::MetaEnergyGen, TM::TRIGGERED);
     let remnant_effect_mult = 100.0 * vu.mult(K::RemnantEffect, none);
     let mana_remnant_gain =
         vu.eval(K::ManaRemnantGain, TM::MANA, 0.0).max(0.0) * (remnant_effect_mult / 100.0);
-    let archon_effect_mult = 100.0 * vu.mult(K::ArchonEffect, TM::ARCHON);
-    let parry_debuff_mult = 100.0 * vu.mult(K::ParryEffect, none);
-    let max_frenzy_charges = vu.eval(K::MaxCharges, TM::FRENZY, 3.0).max(0.0);
-    let max_power_charges = vu.eval(K::MaxCharges, TM::POWER, 3.0).max(0.0);
-    let max_endurance_charges = vu.eval(K::MaxCharges, TM::ENDURANCE, 3.0).max(0.0);
-    let charge_gen_chance = vu.eval(K::ChargeGenChance, none, 0.0).max(0.0);
-    let enemy_unlucky_damage_chance = vu
-        .eval(K::EnemyUnluckyDamageChance, TM::CHARM, 0.0)
-        .clamp(0.0, 100.0);
-
     (
         Survival {
             max_life,
@@ -761,48 +659,14 @@ pub(super) fn evaluate_survival(
             es_recharge_delay,
             stun_threshold,
             ailment_threshold,
-            max_rage,
-            crit_damage_reduction,
-            life_recoup,
-            mana_recoup,
-            life_leech_amount,
             max_ward,
-            thorns_damage,
-            reservation_efficiency,
-            flask_instant_pct,
-            flask_charge_on_kill_chance,
-            charm_utility_mult,
-            charm_life_recovery,
-            charm_mana_recovery,
-            charm_spirit_duration,
             guard_pool,
-            life_on_kill,
-            mana_on_kill,
-            life_on_block,
-            mana_on_block,
-            es_on_block,
-            life_gain_on_hit,
-            warcry_recovery_pct,
-            banner_recovery_pct,
             es_regen,
             freeze_threshold,
-            self_ailment_duration_mult,
-            self_ailment_avoidance,
-            self_immunity_count,
             curse_effect_on_self,
             blind_effect,
-            rage_on_hit,
-            glory_gen_mult,
-            meta_energy_gen_mult,
             remnant_effect_mult,
             mana_remnant_gain,
-            archon_effect_mult,
-            parry_debuff_mult,
-            max_frenzy_charges,
-            max_power_charges,
-            max_endurance_charges,
-            charge_gen_chance,
-            enemy_unlucky_damage_chance,
         },
         snap,
         uses.reports,

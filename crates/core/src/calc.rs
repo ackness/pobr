@@ -351,27 +351,11 @@ pub(crate) struct SettledWeapon {
 
 #[derive(Debug, Clone)]
 pub(crate) struct HandHits {
+    pub skill_ctx: TagMask,
     pub hands: Vec<HandHit>,
     pub projectile_count: f64,
     pub shotgun_mult: f64,
-    pub area_of_effect: f64,
-    pub skill_duration: f64,
-    pub skill_duration_sec: f64,
-    pub mana_cost_efficiency: f64,
-    pub stun_buildup: f64,
     pub freeze_buildup: f64,
-    pub armour_break_amount: f64,
-    pub slow_potency: f64,
-    pub warcry_power_mult: f64,
-    pub exerted_attacks: f64,
-    pub projectile_chains: f64,
-    pub mark_effect_mult: f64,
-    pub fissure_chance: f64,
-    pub intimidate_chance: f64,
-    pub intimidate_effect_mult: f64,
-    pub combo_infusion_bonus: f64,
-    pub melee_range: f64,
-    pub cooldown_uses: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -1350,12 +1334,6 @@ fn stage3_hand_hits(
 ) -> HandHits {
     let p = actors.mods.view(TargetSel::Player, snap);
     let default_ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
-    let area_of_effect = 100.0 * p.mult(ModKey::AreaOfEffect, default_ctx);
-    let skill_duration = 100.0 * p.duration_mult(default_ctx);
-    let skill_duration_sec =
-        p.base(ModKey::SkillDuration, default_ctx).max(0.0) * (skill_duration / 100.0);
-    let mana_cost_efficiency = 100.0 * p.mult(ModKey::ManaCostEfficiency, default_ctx);
-    let stun_buildup = 100.0 * p.mult(ModKey::StunBuildup, default_ctx);
     let freeze_buildup_base = if p.flag(FlagId::CannotFreeze, default_ctx) {
         0.0
     } else {
@@ -1363,56 +1341,13 @@ fn stage3_hand_hits(
             * p.mult(ModKey::FreezeBuildup, default_ctx)
             * p.mult(ModKey::AilmentEffect, default_ctx | TagMask::FREEZE)
     };
-    let armour_break_amount = 100.0 * p.mult(ModKey::ArmourBreakAmount, default_ctx);
-    let slow_potency = p.eval(ModKey::SlowPotency, default_ctx, 100.0);
-    let warcry_power_mult = 100.0 * p.mult(ModKey::WarcryPower, default_ctx | TagMask::WARCRY);
-    let exerted_attacks = p
-        .eval(ModKey::ExertedAttacks, default_ctx | TagMask::WARCRY, 0.0)
-        .max(0.0);
-    let projectile_chains = p
-        .eval(
-            ModKey::ProjectileChains,
-            default_ctx | TagMask::PROJECTILE,
-            0.0,
-        )
-        .max(0.0);
-    let mark_effect_mult = 100.0 * p.mult(ModKey::MarkEffect, TagMask::MARK);
-    let fissure_chance = p
-        .eval(ModKey::FissureChance, default_ctx | TagMask::SLAM, 0.0)
-        .max(0.0);
-    let intimidate_chance = p
-        .eval(ModKey::IntimidateChance, default_ctx, 0.0)
-        .clamp(0.0, 100.0);
-    let intimidate_effect_mult = 100.0 * p.mult(ModKey::IntimidateEffect, TagMask::NONE);
-    let combo_infusion_bonus = p
-        .eval(ModKey::ComboInfusionBonus, default_ctx, 0.0)
-        .max(0.0);
-    let melee_range = p.eval(ModKey::MeleeRange, default_ctx, 0.0).max(0.0);
-    let cooldown_uses = p.eval(ModKey::CooldownUses, default_ctx, 1.0).max(1.0);
-
     if build.deals_no_damage {
         return HandHits {
+            skill_ctx: default_ctx,
             hands: Vec::new(),
             projectile_count: 1.0,
             shotgun_mult: 1.0,
-            area_of_effect,
-            skill_duration,
-            skill_duration_sec,
-            mana_cost_efficiency,
-            stun_buildup,
             freeze_buildup: freeze_buildup_base,
-            armour_break_amount,
-            slow_potency,
-            warcry_power_mult,
-            exerted_attacks,
-            projectile_chains,
-            mark_effect_mult,
-            fissure_chance,
-            intimidate_chance,
-            intimidate_effect_mult,
-            combo_infusion_bonus,
-            melee_range,
-            cooldown_uses,
         };
     }
 
@@ -1513,27 +1448,11 @@ fn stage3_hand_hits(
     };
 
     HandHits {
+        skill_ctx: default_ctx,
         hands,
         projectile_count,
         shotgun_mult: base_proj * aftershock_mult * barrage_mult,
-        area_of_effect,
-        skill_duration,
-        skill_duration_sec,
-        mana_cost_efficiency,
-        stun_buildup,
         freeze_buildup,
-        armour_break_amount,
-        slow_potency,
-        warcry_power_mult,
-        exerted_attacks,
-        projectile_chains,
-        mark_effect_mult,
-        fissure_chance,
-        intimidate_chance,
-        intimidate_effect_mult,
-        combo_infusion_bonus,
-        melee_range,
-        cooldown_uses,
     }
 }
 
