@@ -1,0 +1,162 @@
+import { expect, test } from "bun:test";
+import { once } from "node:events";
+import { isMainThread, Worker, workerData } from "node:worker_threads";
+import { Window } from "happy-dom";
+import { act, createElement } from "react";
+import { WORKBENCH_ROUTES } from "./engine/BuildProvider";
+import { API_BASE_STORAGE_KEY } from "./engine/httpAdapter";
+import { createBlankBuild } from "./engine/presets";
+import { createBlankStage, WORKSPACE_STORAGE_KEY } from "./engine/workspaceStore";
+import { MESSAGES, formatMessage } from "./i18n";
+
+// The SDK binds shortcuts to the document at import, and the catalog caches its first request.
+if (isMainThread) {
+  for (const scenario of ["navigation and focus", "live stats and retry"]) {
+    test(`workbench: ${scenario}`, async () => {
+      const worker = new Worker(import.meta.path, { workerData: scenario });
+      expect(await once(worker, "exit")).toEqual([0]);
+    });
+  }
+} else {
+  const window = new Window({ width: 390, height: 844, url: "https://app.test/" });
+  const { document } = window;
+  const en = MESSAGES.en;
+  const withBuild = workerData === "live stats and retry";
+  let failure = false;
+  window.localStorage.setItem(API_BASE_STORAGE_KEY, "/engine");
+  if (withBuild) {
+    const stage = createBlankStage({ ...createBlankBuild(), skill_level: ["Test", 20] });
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify({
+      activeId: "a", builds: [{ id: "a", name: "A", activeStageId: stage.id, stages: [stage] }],
+    }));
+  }
+  Object.assign(window.HTMLElement.prototype, {
+    showPopover() {}, hidePopover() {}, checkVisibility: () => true,
+    getClientRects: () => [new window.DOMRect(0, 0, 20, 20)],
+  });
+  Object.assign(globalThis, {
+    window, document, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (url: string) => {
+      if (url !== "/engine/api/eval") return new Response(null, { status: 404 });
+      if (failure) return new Response("stopped", { status: 503 });
+      return Response.json({
+        complete: false, metrics: { combined_dps: 1234, max_life: 987 },
+        coverage_gate: { unsupported: [], ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
+        active_skill_stats: {}, trigger_rates: {},
+      });
+    },
+    ...Object.fromEntries([
+      "Node", "Element", "ShadowRoot", "MutationObserver", "ResizeObserver", "KeyboardEvent", "MouseEvent", "Event",
+      "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout",
+      ...Object.keys(window).filter((key) => /^HTML\w*Element$/.test(key)),
+    ].map((key) => [key, window[key]])),
+  });
+  const { createRoot } = await import("react-dom/client");
+  const { createAgent } = await import("@ui-sdk/react/agent");
+  const { App } = await import("./App");
+  const agent = createAgent();
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(createElement(App)));
+  const find = (selector: string) => document.querySelector(selector)!;
+  const trigger = find('[data-slot="dialog-trigger"][aria-keyshortcuts]');
+  const modifier = trigger.getAttribute("aria-keyshortcuts")!.includes("Meta") ? "metaKey" : "ctrlKey";
+  const key = (key: string, mod = false, isComposing = false) => act(async () => {
+    document.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", {
+      key, [modifier]: mod, isComposing, bubbles: true, cancelable: true, composed: true,
+    }));
+  });
+  try {
+    const rail = find("aside");
+    const toggle = find('aside > [data-slot="collapsible-trigger"]');
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    if (withBuild) {
+      await act(async () => { await window.happyDOM.waitUntilComplete(); });
+      const incomplete = formatMessage("en", "topbar.coverageIncomplete", { count: 1 });
+      expect(rail.textContent).toContain(incomplete);
+      expect(rail.textContent).toContain("1,234");
+      await act(async () => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      const pin = find("aside [aria-pressed]");
+      await act(async () => pin.click());
+      expect(pin.getAttribute("aria-pressed")).toBe("true");
+      expect(rail.textContent).toContain(en["results.pinnedMetrics"]);
+      failure = true;
+      const tier = find("aside select");
+      await act(async () => {
+        tier.value = "mapping";
+        tier.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      expect(rail.textContent).toContain(en["results.evaluating"]);
+      expect(rail.textContent).not.toContain("1,234");
+      await act(async () => { await window.happyDOM.waitUntilComplete(); });
+      expect(find('aside [role="alert"]').textContent).toContain("stopped");
+      expect(rail.textContent).not.toContain(incomplete);
+      failure = false;
+      await act(async () => find('aside [role="alert"] button').click());
+      expect(rail.textContent).toContain(incomplete);
+      const field = document.body.appendChild(document.createElement("textarea"));
+      field.focus();
+      await key("z", true);
+      expect(tier.value).toBe("mapping");
+      field.blur();
+      await key("z", true);
+      expect(tier.value).toBe("boss");
+      await key("y", true);
+      expect(tier.value).toBe("mapping");
+    } else {
+      expect(rail.textContent).toContain(en["topbar.engineOffline"]);
+      const entries = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== "closed");
+      for (const entry of entries) expect(entry.label).toBeTruthy();
+      const languages = entries.find((entry) => entry.label === en["topbar.localeLabel"])!;
+      const cn = languages.items!.find((item) => item.value === "zh-CN")!;
+      trigger.focus();
+      await key("k", true);
+      await act(async () => { await import("./features/header/CommandPalette"); });
+      const input = find('[role="combobox"]');
+      expect(document.activeElement === input).toBe(true);
+      const commands = document.querySelectorAll('[data-slot="command-item"]');
+      const labels = Array.from(commands, (row) => row.querySelector('[data-slot="command-item-text"]')?.textContent);
+      expect(labels.slice(0, WORKBENCH_ROUTES.length)).toEqual(WORKBENCH_ROUTES.map((id) => en[`nav.${id}`]));
+      await key("ArrowDown");
+      await key("ArrowUp");
+      expect(input.getAttribute("aria-activedescendant")).toBe(commands[0].id);
+      await key("ArrowDown");
+      await key("Enter", false, true);
+      expect(document.activeElement === input).toBe(true);
+      await key("Enter");
+      expect(window.location.hash).toBe("#/skills");
+      expect(document.activeElement.tagName).toBe("MAIN");
+      const skip = find('a[href="#workspace-main"]');
+      skip.focus();
+      await act(async () => skip.click());
+      expect(window.location.hash).toBe("#/skills");
+      expect(document.activeElement.tagName).toBe("MAIN");
+      trigger.focus();
+      await act(async () => trigger.click());
+      await key("Escape");
+      expect(document.activeElement === trigger).toBe(true);
+      await key("k", true);
+      const search = find('[role="combobox"]');
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(search, "#/tree");
+        search.dispatchEvent(new window.InputEvent("input", { bubbles: true }));
+      });
+      expect(find('[data-highlighted]').textContent).toContain(en["nav.tree"]);
+      await key("k", true);
+      expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+      let task: ReturnType<typeof agent.act>;
+      await act(async () => {
+        task = agent.act({ steps: [{ ref: languages.ref, action: "setValue", args: [cn.value] }] });
+      });
+      expect((await task!).error).toBeUndefined();
+      expect(document.documentElement.lang).toBe("zh-CN");
+      await act(async () => window.happyDOM.setViewport({ width: 1280, height: 800 }));
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      await act(async () => window.happyDOM.setViewport({ width: 390, height: 844 }));
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    }
+  } finally {
+    await act(async () => root.unmount());
+    await window.happyDOM.close();
+  }
+}

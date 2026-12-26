@@ -5,6 +5,7 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription as SdkDialogDescription,
+  DialogShortcut,
   DialogTitle as SdkDialogTitle,
   DialogTrigger,
 } from "@ui-sdk/react/dialog";
@@ -12,7 +13,7 @@ import { XIcon } from "lucide-react";
 import { cn } from "./cn";
 
 export const Dialog = SdkDialog;
-export { DialogBackdrop, DialogClose, DialogContent, DialogTrigger };
+export { DialogBackdrop, DialogClose, DialogContent, DialogShortcut, DialogTrigger };
 
 export function DialogTitle({
   className,

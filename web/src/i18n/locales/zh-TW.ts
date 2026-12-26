@@ -4,6 +4,8 @@ export const zhTW: TranslationDict = {
   "app.title": "PoBR",
   "app.subtitle": "PoE2 流派工作台",
   "app.skipToMain": "跳至主要內容",
+  "app.panelError": "無法開啟「{panel}」。請重新整理頁面或切換到其他分區。",
+  "app.reload": "重新整理頁面",
 
   /* Navigation */
   "nav.overview": "概覽",

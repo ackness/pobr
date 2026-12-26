@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, useEffect, useRef, useState } from "react";
 import { clampWidth, ResizeHandle } from "./components/shared/ResizeHandle";
+import { AsyncPanel } from "./components/ui/AsyncPanel";
 import { looksLikePlanner } from "./engine/buildExchange";
 import { BuildProvider, useBuild } from "./engine/BuildProvider";
 import {
@@ -9,7 +10,6 @@ import {
 } from "./engine/wegameMeta";
 import { I18nProvider, useI18n } from "./i18n";
 import { ThemeProvider } from "./theme/ThemeProvider";
-import { CommandPalette } from "./features/header/CommandPalette";
 import { TopBar } from "./features/header/TopBar";
 import { OverviewPanel } from "./features/overview/OverviewPanel";
 import { ResultsRail } from "./features/results/ResultsRail";
@@ -25,15 +25,11 @@ const panels = {
   tree: lazy(() => import("./features/tree/TreePanel").then((m) => ({ default: m.TreePanel }))),
 };
 
-function isEditableTarget(el: EventTarget | null): boolean {
-  if (!(el instanceof HTMLElement)) return false;
-  const tag = el.tagName;
-  return (
-    tag === "INPUT" ||
-    tag === "TEXTAREA" ||
-    tag === "SELECT" ||
-    el.isContentEditable
-  );
+function isLocalInput({ target, defaultPrevented }: Event): boolean {
+  return defaultPrevented || (target instanceof HTMLElement && (
+    target.isContentEditable ||
+    !!target.closest('input, textarea, select, [role="textbox"], [role="dialog"], [role="alertdialog"]')
+  ));
 }
 
 function looksLikePob2Code(text: string): boolean {
@@ -49,6 +45,13 @@ const LEFT_RAIL_STORAGE_KEY = "pobr.leftRailWidth.v1";
 const LEFT_RAIL_DEFAULT = 288;
 const LEFT_RAIL_MIN = 220;
 const LEFT_RAIL_MAX = 460;
+
+const NOTICE_TONES = {
+  info: "border-border-strong text-fg",
+  positive: "border-positive/40 text-positive",
+  negative: "border-negative/40 text-negative",
+  warning: "border-warning/40 text-warning",
+};
 
 function readStoredRailWidth(): number {
   if (typeof window === "undefined") return LEFT_RAIL_DEFAULT;
@@ -68,16 +71,13 @@ function WorkbenchShell() {
     activeRoute,
     setActiveRoute,
     importBuildCode,
-    canUndo,
-    canRedo,
-    undo,
-    redo,
     toast,
     notify,
   } = useBuild();
 
   const Panel = activeRoute === "items" ? null : panels[activeRoute];
-  const [cmdOpen, setCmdOpen] = useState(false);
+  const main = useRef<HTMLElement>(null);
+  const previousRoute = useRef(activeRoute);
   const [pastedItemText, setPastedItemText] = useState<string | null>(null);
   const [leftRailWidth, setLeftRailWidth] = useState<number>(readStoredRailWidth);
 
@@ -91,33 +91,17 @@ function WorkbenchShell() {
   };
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod) return;
-      if (e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setCmdOpen((v) => !v);
-        return;
-      }
-      if (isEditableTarget(e.target)) return;
-      if (e.key.toLowerCase() === "z" && !e.shiftKey && canUndo) {
-        e.preventDefault();
-        undo();
-      } else if (
-        (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey)) &&
-        canRedo
-      ) {
-        e.preventDefault();
-        redo();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [canUndo, canRedo, undo, redo]);
+    if (previousRoute.current === activeRoute) return;
+    previousRoute.current = activeRoute;
+    window.scrollTo(0, 0);
+    if (!main.current?.contains(document.activeElement)) {
+      main.current?.focus({ preventScroll: true });
+    }
+  }, [activeRoute]);
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (isEditableTarget(e.target)) return;
+      if (isLocalInput(e)) return;
       const text = e.clipboardData?.getData("text/plain")?.trim();
       if (!text) return;
       if (
@@ -150,18 +134,22 @@ function WorkbenchShell() {
     return () => window.removeEventListener("paste", onPaste);
   }, [importBuildCode, notify, setActiveRoute, t]);
 
-  const isTreeRoute = activeRoute === "tree";
+  const panelName = t(`nav.${activeRoute}`);
 
   return (
     <div className="min-h-dvh lg:h-dvh w-full bg-bg text-fg flex flex-col lg:overflow-hidden">
       <a
         href="#workspace-main"
+        onClick={(event) => {
+          event.preventDefault();
+          main.current?.focus();
+        }}
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-2 focus:rounded-app-sm focus:bg-primary focus:text-primary-fg focus:text-xs focus:font-semibold"
       >
         {t("app.skipToMain")}
       </a>
 
-      <TopBar onOpenCommandPalette={() => setCmdOpen(true)} />
+      <TopBar />
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
         <div
@@ -182,39 +170,33 @@ function WorkbenchShell() {
         />
 
         <main
+          key={activeRoute}
+          ref={main}
           id="workspace-main"
+          aria-label={panelName}
+          tabIndex={-1}
           className={
-            isTreeRoute
-              ? "flex-1 min-w-0 min-h-0 h-[78dvh] lg:h-full overflow-hidden relative bg-bg"
-              : "flex-1 min-w-0 min-h-0 lg:overflow-y-auto px-4 sm:px-6 xl:px-8 py-5 bg-bg"
+            activeRoute === "tree"
+              ? "min-w-0 min-h-0 h-[78dvh] lg:flex-1 lg:h-full overflow-hidden relative"
+              : "flex-1 min-w-0 min-h-0 lg:overflow-y-auto px-3 sm:px-6 xl:px-8 py-4 sm:py-5"
           }
         >
-          <Suspense fallback={<div role="status" className="p-4 text-muted">{t("overview.loadingSample")}</div>}>
+          <AsyncPanel name={panelName}>
             {Panel ? <Panel /> : (
               <ItemsPanel
                 incomingPaste={pastedItemText}
                 onConsumePaste={() => setPastedItemText(null)}
               />
             )}
-          </Suspense>
+          </AsyncPanel>
         </main>
       </div>
 
-      <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
-
       {toast ? (
         <div
-          role="status"
-          aria-live="polite"
-          className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-app border px-3.5 py-2.5 text-xs font-medium shadow-[var(--shadow-md)] ${
-            toast.tone === "positive"
-              ? "border-positive/40 bg-positive-bg text-positive"
-              : toast.tone === "negative"
-                ? "border-negative/40 bg-negative-bg text-negative"
-                : toast.tone === "warning"
-                  ? "border-warning/40 bg-warning-bg text-warning"
-                  : "border-border-strong bg-surface-overlay text-fg"
-          }`}
+          key={toast.id}
+          role={toast.tone === "negative" ? "alert" : "status"}
+          className={`workspace-notice pointer-events-none fixed bottom-4 inset-x-4 sm:left-auto z-50 sm:max-w-sm wrap-anywhere rounded-app border bg-surface-overlay px-3.5 py-2.5 text-xs font-medium shadow-[var(--shadow-md)] ${NOTICE_TONES[toast.tone]}`}
         >
           {toast.message}
         </div>
