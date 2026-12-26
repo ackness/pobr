@@ -580,8 +580,12 @@ fn stage1_resolve(
             pkt_flags & PKT_PLAYER != 0
                 && (item.is_some_and(|i| flasks[i].bind(stat))
                     || flasks::bind_use(flasks, stat)
-                    || (stat.stat_id.starts_with("can_only_spawn_")
-                        && buffs.iter_mut().any(|b| b.bind_flame(stat))))
+                    || ((stat.stat_id.starts_with("can_only_spawn_")
+                        || matches!(
+                            stat.stat_id.as_str(),
+                            "max_demon_form_stacks" | "demon_form_has_no_max_stacks"
+                        ))
+                        && buffs.iter_mut().any(|b| b.bind_global(stat))))
         });
         gate.merge(pkt_gate);
         for eff in bound {

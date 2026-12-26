@@ -28,6 +28,7 @@ const BUFF_STAT_MAP: &str = concat!(
     "flask_charge_per_min:generate_x_charges_for_any_flask_per_minute|",
     "additional_maximum_all_elemental_resistances_%:additional_maximum_all_elemental_resistances_%"
 );
+pub(crate) const DEMON_DAMAGE: &str = "demon_form_spell_damage_+%_final_per_stack";
 const DIRECT_BUFF_STATS: &str = concat!(
     "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana|",
     "pyromantic_pact_all_damage_%_to_gain_as_fire_to_grant_to_non_channelling_spells_per_100_current_mana|",
@@ -110,7 +111,6 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "skill_withering_presence_frequency_ms|active_skill_ignite_proliferation_delay_ms|",
     "flamewalker_ignite_proliferation_radius|base_active_skill_buff_stack_gain_frequency_ms|",
     "active_skill_ignore_setting_aim_stance|",
-    "demon_form_life_loss_per_minute_per_stack|demon_transformation_cooldown_does_not_tick|",
     "base_osm_duration|empowered_barrage_maximum_cooldown_ms|empower_barrage_cooldown_%_of_attack_time|",
     "movement_speed_+%_final_while_performing_action|movement_speed_acceleration_+%_per_second_while_performing_action|",
     "movement_speed_while_performing_action_locked_duration_%"
@@ -2378,20 +2378,13 @@ impl<'a> ResolveCtx<'a> {
         };
 
         let has_ci_buff = packet_sum(&self.out.packets, "keystone_chaos_inoculation") > 0.0;
-        let demon_no_cap = packet_sum(&self.out.packets, "demon_form_has_no_max_stacks") > 0.0;
-        let demon_cap = packet_sum(&self.out.packets, "max_demon_form_stacks");
-
         for (eff, base_lvl) in self.out.active_buffs.clone() {
             if has_ci_buff
-                && (pack.primary_skill_set(&eff).is_some_and(|ss| {
-                    ss.constant_stats
-                        .iter()
-                        .any(|(k, _)| k == "demon_form_spell_damage_+%_final_per_stack")
-                }) || pack.find_skill_level(&eff, 0, base_lvl).is_some_and(|r| {
-                    r.level_stats
-                        .iter()
-                        .any(|(k, _)| k == "demon_form_spell_damage_+%_final_per_stack")
-                }))
+                && pack.primary_skill_set(&eff).is_some_and(|s| {
+                    s.has_stat(pack.find_skill_level(&eff, 0, base_lvl), |k| {
+                        k == DEMON_DAMAGE
+                    })
+                })
             {
                 continue;
             }
@@ -2583,17 +2576,6 @@ impl<'a> ResolveCtx<'a> {
                         && let Some(v) = self.out.scenario.vars.get_mut(&V::TrinityResonance)
                     {
                         *v = v.clamp(0.0, 300.0);
-                    }
-                    if sid == "demon_form_spell_damage_+%_final_per_stack" {
-                        let entry = self
-                            .out
-                            .scenario
-                            .vars
-                            .entry(V::DemonFlameStacks)
-                            .or_insert(10.0);
-                        if !demon_no_cap && demon_cap > 0.0 {
-                            *entry = entry.clamp(0.0, demon_cap);
-                        }
                     }
                     if val != 0.0 {
                         slots.push(global_slot(sid, val));

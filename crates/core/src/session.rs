@@ -717,7 +717,7 @@ fn project_metric(
         }
         MetricId::CritChance => main_hand().map_or(0.0, |h| h.hit.crit_chance),
         MetricId::CritMult => main_hand().map_or(2.0, |h| h.hit.crit_mult),
-        MetricId::LifeRegen => out.survival.life_regen,
+        MetricId::LifeRegen => out.survival.net_life_per_second.max(0.),
         MetricId::LifeRecoveryRateMult => mult(K::RecoveryRate, T::LIFE),
         MetricId::ManaRecoveryRateMult => mult(K::RecoveryRate, T::MANA),
         MetricId::LifeBeforeHit => out.survival.life_before_hit,

@@ -38,6 +38,8 @@ For life reservations, each group uses its own gem quality and rounds up separat
 
 The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
 
+For Demon Form, leave **Demonflame stacks** blank for the ten-stack preview, or enter 0 when first transforming. The same stack limit applies to spell damage and life loss. **Net life per second** includes passive recovery and ongoing losses, excluding hits and one-time recovery. The cooldown begins when the form ends.
+
 The linked skill details show each buff or granted skill separately. Maim, blind and knockback chances are per hit. Enable the corresponding enemy condition to model an effect already in place. A Herald's elemental hit multiplier measures the contribution of its linked supports. It does not predict how often the Herald triggers. Cast time, cooldown recovery, curse delay and skill duration are separate values. Slow magnitude is shown before enemy modifiers. A delayed remnant pays out only after the configured time since pickup reaches the support delay. Enter the number of purple flames collected together (up to 10) to include their eight-second damage buff. No stacks are assumed. When the base value is unavailable, the panel can show a multiplier alone.
 
 In **Calcs → Full DPS**, check the enabled damage groups to include. Imported PoB2 selections are preserved. Changing a checkbox leaves the calculated skill unchanged and supports undo and redo. The total sums the engine’s Combined DPS for the selected groups on the current weapon set. It excludes minion DPS and does not simulate rotations or shared ailment limits. Hit and ailment columns do not necessarily add up to Combined DPS.

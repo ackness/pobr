@@ -349,7 +349,7 @@ export type ConditionKey = (typeof CONDITION_KEYS)[number];
 
 // These inputs distinguish an explicit zero from an unspecified event or resource state.
 export const hasExplicitZero = (key: string) =>
-  key.startsWith("seconds_since_") || key === "missing_life_pct";
+  key.startsWith("seconds_since_") || key === "missing_life_pct" || key === "demon_flame_stacks";
 
 export interface ScenarioSpec {
   charm_event?: CharmEvent | null;

@@ -159,6 +159,8 @@ pub(crate) struct BuffInput {
     tags: TagMask,
     local: LocalBonuses,
     pub(super) barrage_per_charge: Option<f64>,
+    demon_loss_per_minute: Option<f64>,
+    demon_cap: Option<f64>,
     radius: Option<f64>,
     area_per_stage: f64,
     knockback_per_stage: f64,
@@ -212,6 +214,10 @@ impl BuffInput {
             .remove("base_reservation_efficiency_+%")
             .unwrap_or_default();
         let barrage_per_charge = stats.remove(BARRAGE_PER_CHARGE);
+        let demon_loss_per_minute = stats
+            .contains_key(crate::resolve::DEMON_DAMAGE)
+            .then(|| stats.remove("demon_form_life_loss_per_minute_per_stack"))
+            .flatten();
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
         // Herald explosions store their base radius on the secondary stat set.
@@ -236,7 +242,8 @@ impl BuffInput {
         let delay = stat("curse_delay_duration_ms");
         let cast_ms =
             (can_cast(set) && level.cast_time_ms > 0).then_some(f64::from(level.cast_time_ms));
-        if barrage_per_charge.is_none()
+        if demon_loss_per_minute.is_none()
+            && barrage_per_charge.is_none()
             && !remnants
             && local.count == 0
             && reservation_inc == 0.
@@ -251,6 +258,8 @@ impl BuffInput {
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             local,
             barrage_per_charge,
+            demon_loss_per_minute,
+            demon_cap: None,
             radius,
             area_per_stage: stat("wind_dancer_area_of_effect_+%_final_per_stage")
                 .unwrap_or_default(),
@@ -275,7 +284,20 @@ impl BuffInput {
         })
     }
 
-    pub(super) fn bind_flame(&mut self, slot: &StatSlot) -> bool {
+    pub(super) fn bind_global(&mut self, slot: &StatSlot) -> bool {
+        if self.demon_loss_per_minute.is_some() {
+            match slot.stat_id.as_str() {
+                "max_demon_form_stacks" if slot.value > 0. => {
+                    *self.demon_cap.get_or_insert(0.) += slot.value;
+                    return true;
+                }
+                "demon_form_has_no_max_stacks" if slot.value == 1. => {
+                    self.demon_cap = Some(f64::INFINITY);
+                    return true;
+                }
+                _ => {}
+            }
+        }
         if self.flames[2] == 0. || slot.value != 1. || self.only_flame.is_some() {
             return false;
         }
@@ -296,15 +318,27 @@ impl BuffInput {
         survival: &mut Survival,
         gate: &mut crate::CoverageGate,
     ) -> BTreeMap<String, f64> {
-        let p = mods
-            .view(TargetSel::Player, snap)
-            .for_skill(&self.local.mods);
         let tags = self.tags;
         let l = &self.local;
         let mut row = BTreeMap::new();
         let mut put = |name: &str, value| {
             row.insert(name.to_owned(), value);
         };
+        if let Some(per_minute) = self.demon_loss_per_minute {
+            let stacks = snap
+                .vars
+                .entry(crate::ScenarioVar::DemonFlameStacks)
+                .or_insert(10.);
+            *stacks = stacks.floor().clamp(0., self.demon_cap.unwrap_or(10.));
+            let loss = per_minute * *stacks / 60.;
+            put("life_loss_per_second", loss);
+            survival.net_life_per_second -= loss;
+            put("net_life_per_second", survival.net_life_per_second);
+            gate.modeled_slots += 1;
+        }
+        let p = mods
+            .view(TargetSel::Player, snap)
+            .for_skill(&self.local.mods);
         if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
             let hit = l.mods.view(TargetSel::Player, snap);
             put(
@@ -399,7 +433,13 @@ impl BuffInput {
             if let Some(ms) = self.interval
                 && rate > 0.0
             {
-                put("interval_seconds", ms / 1000.0 / rate);
+                // Demon Form only starts its cooldown when transformation ends.
+                let key = if self.demon_loss_per_minute.is_some() {
+                    "cooldown_after_form_seconds"
+                } else {
+                    "interval_seconds"
+                };
+                put(key, ms / 1000.0 / rate);
             }
         }
         if self.delay.is_some() || l.mods.contains(K::CurseDelay) {

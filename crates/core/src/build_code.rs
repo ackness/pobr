@@ -2142,22 +2142,12 @@ fn parse_skills(
                 continue;
             };
             let t = |k| has_ci(&ss.skill_types, k);
+            let level = p.find_skill_level(&eff_id, 0, gem.level);
             let is_barrage_buff = t("Buff")
                 && t("EmpowersOtherSkill")
-                && ss
-                    .constant_stats
-                    .iter()
-                    .any(|(k, _)| k == "empower_barrage_base_number_of_barrage_repeats");
-            let is_demon_form = in_demon_form
-                && (ss
-                    .constant_stats
-                    .iter()
-                    .any(|(k, _)| k == "demon_form_spell_damage_+%_final_per_stack")
-                    || p.find_skill_level(&eff_id, 0, gem.level).is_some_and(|r| {
-                        r.level_stats
-                            .iter()
-                            .any(|(k, _)| k == "demon_form_spell_damage_+%_final_per_stack")
-                    }));
+                && ss.constant("empower_barrage_base_number_of_barrage_repeats") > 0.;
+            let is_demon_form =
+                in_demon_form && ss.has_stat(level, |k| k == crate::resolve::DEMON_DAMAGE);
             let is_typed = t("Herald")
                 || t("AppliesCurse")
                 || t("Banner")
@@ -2165,10 +2155,7 @@ fn parse_skills(
                 || is_demon_form
                 || (t("Aura") && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
                 || (t("Buff") && t("Persistent") && !t("CreatesMinion") && !t("Meta"));
-            let has_stat = ss.constant_stats.iter().any(|(k, _)| is_buff_stat(k))
-                || p.find_skill_level(&eff_id, 0, gem.level)
-                    .is_some_and(|r| r.level_stats.iter().any(|(k, _)| is_buff_stat(k)));
-            if !(is_typed || has_stat) {
+            if !(is_typed || ss.has_stat(level, is_buff_stat)) {
                 if reserves_life
                     && gem.quality > 0
                     && build

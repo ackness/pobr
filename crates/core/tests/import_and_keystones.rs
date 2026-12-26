@@ -2741,7 +2741,7 @@ Implicits: 0
 
     // 2. DemonFormPlayer default 10 stacks boosts spell damage & cast speed, respects inDemonForm=false,
     //    and skips when Chaos Inoculation is allocated; TwisterPlayer uses periodic hit_rate_override.
-    let make_df = |in_df: bool, ci: bool| {
+    let make_df = |in_df: bool, ci: bool, stacks: Option<f64>| {
         let mut b = BuildSpec {
             skill_level: Some(("ArcPlayer".into(), 20)),
             active_buffs: if in_df {
@@ -2751,15 +2751,20 @@ Implicits: 0
             },
             ..Default::default()
         };
+        if let Some(n) = stacks {
+            b.scenario.vars.insert(ScenarioVar::DemonFlameStacks, n);
+            b.packets
+                .push(passive_pkt("cap", &[("max_demon_form_stacks", 10.)]));
+        }
         if ci {
             b.packets
                 .push(passive_pkt("ci", &[("keystone_chaos_inoculation", 1.0)]));
         }
         eval_pack(&pack, b, &[MetricId::MainHandAvgHit, MetricId::CombinedAps])
     };
-    let df_off = make_df(false, false);
-    let df_on = make_df(true, false);
-    let df_ci = make_df(true, true);
+    let df_off = make_df(false, false, None);
+    let df_on = make_df(true, false, None);
+    let df_ci = make_df(true, true, None);
     assert!(
         df_on.metrics[&MetricId::MainHandAvgHit] > df_off.metrics[&MetricId::MainHandAvgHit] * 1.25
     );
@@ -2768,6 +2773,23 @@ Implicits: 0
         df_ci.metrics[&MetricId::MainHandAvgHit],
         df_off.metrics[&MetricId::MainHandAvgHit],
         1e-6,
+    );
+
+    let capped = make_df(true, false, Some(15.));
+    assert_eq!(capped.metrics, df_on.metrics);
+    let form = &capped.buff_stats["DemonFormPlayer"];
+    approx(form["life_loss_per_second"], 1112. / 6., 1e-6);
+    approx(form["net_life_per_second"], -1112. / 6., 1e-6);
+    assert!(
+        !capped
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "max_demon_form_stacks")
+    );
+    assert_eq!(
+        make_df(true, false, Some(0.)).metrics[&MetricId::MainHandAvgHit],
+        df_off.metrics[&MetricId::MainHandAvgHit]
     );
 
     // TwisterPlayer periodic hit_rate_override (~1/0.66s = 1.515/s) differs from attack APS.

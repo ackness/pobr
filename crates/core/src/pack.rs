@@ -99,6 +99,15 @@ pub struct SkillStatSetRecord {
 }
 
 impl SkillStatSetRecord {
+    pub(crate) fn has_stat(
+        &self,
+        level: Option<&SkillLevelRecord>,
+        matches: impl Fn(&str) -> bool,
+    ) -> bool {
+        self.constant_stats.iter().any(|(id, _)| matches(id))
+            || level.is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| matches(id)))
+    }
+
     pub(crate) fn constant(&self, id: &str) -> f64 {
         self.constant_stats
             .iter()

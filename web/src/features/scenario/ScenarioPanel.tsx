@@ -103,6 +103,7 @@ const SCENARIO_VARS: readonly string[] = [
   "shield_wall_segment_damage",
   "endurance_charges",
   "rage",
+  "demon_flame_stacks",
   "withered_stacks",
   "critical_weakness_stacks",
   "poison_stacks_on_enemy",

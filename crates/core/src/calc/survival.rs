@@ -25,7 +25,7 @@ pub(crate) struct Survival {
     /// `[phys, fire, cold, lightning, chaos]`
     pub max_hits: [f64; 5],
     pub worst_max_hit: f64,
-    pub life_regen: f64,
+    pub net_life_per_second: f64,
     pub mana_regen: f64,
     pub evade_chance: Option<f64>,
     pub block_chance: f64,
@@ -541,12 +541,11 @@ pub(super) fn evaluate_survival(
     let mana_as_mult = if as_to_life { 1.0 } else { as_mult };
     let ground = v.flag(F::ConsecratedGround, none);
     let regen_pct = v.eval(K::LifeRegenPct, none, if ground { 5. } else { 0. });
-    let life_regen = ((v.eval(K::LifeRegen, none, 0.0)
+    let net_life_per_second = (v.eval(K::LifeRegen, none, 0.0)
         + max_life * (regen_pct / 100.0) * v.mult(K::LifeRegen, none))
         * life_as_mult
         * v.mult(K::RecoveryRate, TM::LIFE)
-        - max_life * (rage_degen_pct * cur_rage / 100.0))
-        .max(0.0);
+        - max_life * (rage_degen_pct * cur_rage / 100.0);
     let base_mr = if v.flag(F::NoInherentManaRegen, none) {
         0.0
     } else {
@@ -654,7 +653,7 @@ pub(super) fn evaluate_survival(
     } else {
         0.0
     }) + if vu.flag(F::ZealotsOath, none) {
-        life_regen
+        net_life_per_second.max(0.)
     } else {
         0.0
     };
@@ -674,7 +673,7 @@ pub(super) fn evaluate_survival(
             resists,
             max_hits,
             worst_max_hit,
-            life_regen,
+            net_life_per_second,
             mana_regen,
             evade_chance,
             block_chance,
