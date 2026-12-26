@@ -2415,3 +2415,189 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
     // expected_roll_prob(100, 700, 0.30) = 400 + 600/6*0.30 = 430; res=-50% => *1.5 = 645.
     approx(leo.metrics[&MetricId::MainHandAvgHit], 645.0);
 }
+
+#[test]
+fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_and_oasis() {
+    use pobr_core::SpellSpec;
+    let pkt = |id: &str, stats: &[(&str, f64)]| SourcePacket {
+        instance_id: SourceInstanceId(id.into()),
+        domain: SourceDomain::Passive,
+        slots: stats
+            .iter()
+            .map(|&(k, v)| StatSlot {
+                stat_id: k.into(),
+                value: v,
+                is_local: false,
+            })
+            .collect(),
+        provenance: Provenance::default(),
+    };
+
+    // 1. Tri-color jewel Exposure (gated on HasRubyEmerald + EffectiveMode), Debilitate
+    //    (HasEmeraldSapphire -> -10% damage taken), and Blind (HasRubySapphire -> -20% enemy accuracy).
+    let eval_tri = |on: bool| {
+        let mut sc = ScenarioInput {
+            enemy_accuracy: Some(1000.0),
+            enemy_resists: [0.0, 20.0, 20.0, 20.0, 0.0],
+            ..Default::default()
+        };
+        if on {
+            sc.conditions.insert(ConditionKey::HasRubyEmerald);
+            sc.conditions.insert(ConditionKey::EffectiveMode);
+            sc.conditions.insert(ConditionKey::HasEmeraldSapphire);
+            sc.conditions.insert(ConditionKey::HasRubySapphire);
+        }
+        Session::open(BuildSpec {
+            base_life: 1000.0,
+            base_evasion: 1000.0,
+            spell_base: Some(SpellSpec {
+                base_min: Some([0.0, 100.0, 0.0, 0.0, 0.0]),
+                base_max: Some([0.0, 100.0, 0.0, 0.0, 0.0]),
+                base_cast_rate: 1.0,
+                ..Default::default()
+            }),
+            packets: vec![pkt(
+                "tri",
+                &[
+                    ("apply_exposure_on_hit_while_ruby_emerald_socketed", 1.0),
+                    (
+                        "apply_debilitate_on_hit_while_emerald_sapphire_socketed",
+                        1.0,
+                    ),
+                    ("apply_blind_on_hit_while_ruby_sapphire_socketed", 1.0),
+                ],
+            )],
+            scenario: sc,
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[
+            MetricId::MainHandAvgHit,
+            MetricId::PhysMaxHit,
+            MetricId::EvadeChance,
+        ])
+    };
+    let t0 = eval_tri(false);
+    let t1 = eval_tri(true);
+    assert!(t0.complete && t1.complete);
+    approx(t0.metrics[&MetricId::MainHandAvgHit], 80.0); // 20% fire res
+    approx(t1.metrics[&MetricId::MainHandAvgHit], 100.0); // 20% - 20% exposure = 0% res
+    approx(
+        t1.metrics[&MetricId::PhysMaxHit],
+        t0.metrics[&MetricId::PhysMaxHit] / 0.90,
+    );
+    assert!(t1.metrics[&MetricId::EvadeChance] > t0.metrics[&MetricId::EvadeChance]);
+
+    // 2. Stone Skin toggle (`HasStoneSkin`) + Tailwind stacks (`TailwindStacks`, capped at 10).
+    let eval_ss_tw = |ss: bool, tw: f64| {
+        let mut sc = ScenarioInput::default();
+        if ss {
+            sc.conditions.insert(ConditionKey::HasStoneSkin);
+        }
+        sc.vars.insert(ScenarioVar::TailwindStacks, tw);
+        Session::open(BuildSpec {
+            base_life: 1000.0,
+            base_evasion: 1000.0,
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            packets: vec![pkt(
+                "ss_tw",
+                &[
+                    (
+                        "stone_skin_grants_attack_damage_+%_final_you_use_yourself",
+                        15.0,
+                    ),
+                    ("stone_skin_grants_damage_taken_+%_final", -40.0),
+                    ("gain_tailwind_stack_on_skill_use", 1.0),
+                ],
+            )],
+            scenario: sc,
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[
+            MetricId::MainHandAvgHit,
+            MetricId::CombinedAps,
+            MetricId::Evasion,
+            MetricId::PhysMaxHit,
+        ])
+    };
+    let s0 = eval_ss_tw(false, 0.0);
+    let s1 = eval_ss_tw(true, 15.0); // Tailwind clamps at 10 stacks (+20% atk speed, +100% eva)
+    assert!(s0.complete && s1.complete);
+    approx(
+        s1.metrics[&MetricId::MainHandAvgHit],
+        s0.metrics[&MetricId::MainHandAvgHit] * 1.15,
+    );
+    approx(
+        s1.metrics[&MetricId::CombinedAps],
+        s0.metrics[&MetricId::CombinedAps] * 1.20,
+    );
+    approx(s1.metrics[&MetricId::Evasion], 2000.0);
+    approx(
+        s1.metrics[&MetricId::PhysMaxHit],
+        s0.metrics[&MetricId::PhysMaxHit] / 0.60,
+    );
+
+    // 3. Soulless Form (no inherent mana regen + 6% max life/s as mana regen), Indomitable Will
+    //    (adds % max mana instead of max ES to stun threshold), Oasis (no charms + 30% more flask),
+    //    and Doryani's Prototype (enemy lightning resist equals player's; player lightning res = 0).
+    let sf = Session::open(BuildSpec {
+        base_life: 2000.0,
+        base_mana: 1000.0,
+        base_es: 500.0,
+        spell_base: Some(SpellSpec {
+            base_min: Some([0.0, 0.0, 0.0, 100.0, 0.0]),
+            base_max: Some([0.0, 0.0, 0.0, 100.0, 0.0]),
+            base_cast_rate: 1.0,
+            ..Default::default()
+        }),
+        scenario: ScenarioInput {
+            base_resistance_penalty: -60.0,
+            enemy_resists: [0.0, 0.0, 0.0, 50.0, 0.0],
+            ..Default::default()
+        },
+        packets: vec![pkt(
+            "keystones_b",
+            &[
+                ("no_inherent_mana_regeneration", 1.0),
+                ("regenerate_mana_equal_to_x%_of_life_per_minute", 360.0), // 6% of 2000 = 120/s
+                (
+                    "keystone_add_mana_to_thresholds_instead_of_energy_shield",
+                    1.0,
+                ),
+                ("add_%_maximum_energy_shield_to_stun_threshold", 50.0), // 50% of 1000 mana = +500
+                ("keystone_oasis", 1.0),
+                ("enemies_in_presence_lightning_resist_equal_to_yours", 1.0),
+                (
+                    "lightning_resistance_does_not_apply_to_lighting_damage",
+                    1.0,
+                ),
+                ("armour_+_per_1_spirit", 10.0),
+                ("local_spirit", 50.0),
+                (
+                    "hits_ignore_enemy_monster_physical_damage_reduction_%_chance",
+                    50.0,
+                ),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[
+        MetricId::ManaRegen,
+        MetricId::StunThreshold,
+        MetricId::FlaskRecoveryMult,
+        MetricId::CharmUtilityMult,
+        MetricId::Armour,
+        MetricId::LightningRes,
+        MetricId::MainHandAvgHit,
+    ]);
+    assert!(sf.complete);
+    approx(sf.metrics[&MetricId::ManaRegen], 120.0);
+    approx(sf.metrics[&MetricId::StunThreshold], 2500.0); // 2000 life + 50% of 1000 mana
+    approx(sf.metrics[&MetricId::FlaskRecoveryMult], 130.0);
+    approx(sf.metrics[&MetricId::CharmUtilityMult], 0.0);
+    approx(sf.metrics[&MetricId::Armour], 500.0); // 50 spirit * 10
+    approx(sf.metrics[&MetricId::LightningRes], 0.0); // player lightning res ignored
+    approx(sf.metrics[&MetricId::MainHandAvgHit], 160.0); // enemy lightning res = -60% => 1.6x
+}

@@ -61,7 +61,10 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "empower_barrage_number_of_barrage_repeats_per_frenzy_charge|",
     "empower_barrage_damage_-%_final_with_repeated_projectiles|",
     "demon_form_spell_damage_+%_final_per_stack|",
-    "demon_form_grants_cast_speed_+%"
+    "demon_form_grants_cast_speed_+%|",
+    "igneous_shield_gain_endurance_charge_on_block|",
+    "skill_buff_grants_jagged_edge_melee_attack_minimum_added_physical_damage|",
+    "skill_buff_grants_jagged_edge_melee_attack_maximum_added_physical_damage"
 );
 const IGNORED_BUFF_STATS: &str = concat!(
     "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
@@ -89,8 +92,20 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "skill_leylines_radius|skill_leylines_max_stages|skill_leylines_stage_gain_interval_ms|",
     "skill_leylines_density_per_myriad|skill_leylines_minimum_distance_between_leyline_ground_units|",
     "skill_leylines_respawn_time_ms|skill_leylines_reveal_radius|",
+    "skill_leylines_ward_degeneration_per_minute|",
     "skill_tracks_mana_in_chunks_of_100|skill_tracks_high_mana|",
     "skill_show_decay_indicator_when_enemies_have_X_decay|",
+    "ascendancy_cadigans_masterwork_chance_%_for_1_mod|",
+    "ascendancy_cadigans_masterwork_chance_%_for_2_mods|",
+    "ascendancy_cadigans_masterwork_chance_%_for_3_mods|",
+    "critical_chance_against_aura_apply_brittle_every_x_ms|",
+    "recovery_from_flasks_applies_to_allies_in_presence_%|",
+    "herald_of_agony_poison_spread_on_kill_radius_base_magnitude_to_grant|",
+    "hinder_chance_%_on_spreading_poioson|",
+    "skill_spreads_each_poison_X_times_across_available_targets_when_spreading_poisons|",
+    "skill_buff_grants_jagged_edge_base_buff_duration_ms|skill_buff_grants_maximum_jagged_edges_+|",
+    "temporal_rift_maximum_snapshots|temporal_rift_snapshot_interval|spell_cast_time_cannot_be_modified|skill_cannot_be_stunned|",
+    "wild_beast_energy_per_hit|wild_beast_maximum_energy|",
     "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|trinity_loss_per_hit|",
     "base_cultural_banner_initial_spawned_object_count|cultural_standard_limit|",
     "skill_withering_presence_frequency_ms|active_skill_ignite_proliferation_delay_ms|",
@@ -381,6 +396,12 @@ pub(crate) fn resolve_build_with_pack(
     {
         ctx.out.active_skill_types = set.skill_types.clone();
         ctx.out.active_minion_skill_types = set.minion_skill_types.clone();
+        if has_ci(&set.skill_types, "Shapeshift") {
+            ctx.out
+                .scenario
+                .conditions
+                .insert(crate::rules::ConditionKey::Shapeshifted);
+        }
     }
     if ctx.out.minion.is_none()
         && let Some((ref mid, _, sidx)) = build.active_minion
@@ -828,7 +849,61 @@ impl<'a> ResolveCtx<'a> {
             .filter(|(k, _)| k == "small_passives_effect_+%")
             .map(|(_, v)| f64::from(*v))
             .sum();
-        let small_mult = (1.0 + bonus_pct / 100.0).max(0.0);
+        let phylactery_pct: f64 = unique
+            .iter()
+            .filter_map(|id| {
+                by_graph_id.get(match overrides.get(id) {
+                    Some(ov) => ov.as_ref()?,
+                    None => id,
+                })
+            })
+            .flat_map(|n| &n.stats)
+            .filter(|(k, _)| k == "phylactery_jewel_socket_effect_+%")
+            .map(|(_, v)| f64::from(*v))
+            .sum();
+        // Precompute per-node Time-Lost Jewel effect bonuses (Notable/Small passives in radius).
+        let mut rad_small_bonus = BTreeMap::<u32, f64>::new();
+        let mut rad_notable_bonus = BTreeMap::<u32, f64>::new();
+        for &(sock_gid, radius, notable_only, ref sid, val) in &self.out.radius_jewel_grants {
+            if sid != "local_jewel_notable_passive_in_radius_effect_+%"
+                && sid != "local_jewel_small_passive_in_radius_effect_+%"
+            {
+                continue;
+            }
+            if !allocated_set.contains(&sock_gid) {
+                continue;
+            }
+            let Some(sock_pos) = by_graph_id.get(&sock_gid).and_then(|n| n.pos) else {
+                continue;
+            };
+            let rad_sq = i64::from(radius) * i64::from(radius);
+            for &gid in &unique {
+                if gid == sock_gid {
+                    continue;
+                }
+                let Some(node) = by_graph_id.get(&gid) else {
+                    continue;
+                };
+                if node.is_keystone || node.is_jewel_socket || node.ascendancy.is_some() {
+                    continue;
+                }
+                if node.is_notable != notable_only {
+                    continue;
+                }
+                let Some(npos) = node.pos else {
+                    continue;
+                };
+                let dx = i64::from(npos.0) - i64::from(sock_pos.0);
+                let dy = i64::from(npos.1) - i64::from(sock_pos.1);
+                if dx * dx + dy * dy <= rad_sq {
+                    if notable_only {
+                        *rad_notable_bonus.entry(gid).or_insert(0.0) += val;
+                    } else {
+                        *rad_small_bonus.entry(gid).or_insert(0.0) += val;
+                    }
+                }
+            }
+        }
 
         let mut has_tw = false;
         for gid in unique {
@@ -852,7 +927,16 @@ impl<'a> ResolveCtx<'a> {
                 && !(node.is_keystone || node.is_notable || node.is_jewel_socket)
                 && node.ascendancy.is_none()
                 && !has_s("display_passive_attribute_text");
-            let mult = if is_small { small_mult } else { 1.0 };
+            let is_notable = !is_ov && node.is_notable && node.ascendancy.is_none();
+            let mult = if is_small {
+                let b = bonus_pct + rad_small_bonus.get(&gid).copied().unwrap_or(0.0);
+                (1.0 + b / 100.0).max(0.0)
+            } else if is_notable {
+                let b = rad_notable_bonus.get(&gid).copied().unwrap_or(0.0);
+                (1.0 + b / 100.0).max(0.0)
+            } else {
+                1.0
+            };
             let slots = node
                 .stats
                 .iter()
@@ -932,7 +1016,25 @@ impl<'a> ResolveCtx<'a> {
         let j_ok = valid_sockets(&j_ids, "socket_jewel", self.unsup);
         for (gid, pkts) in self.out.socketed_jewels.clone() {
             if j_ok.contains(&gid) {
-                for p in pkts {
+                let is_asc_sock = by_graph_id
+                    .get(&gid)
+                    .is_some_and(|n| n.ascendancy.is_some());
+                let j_mult = if is_asc_sock && phylactery_pct != 0.0 {
+                    (1.0 + phylactery_pct / 100.0).max(0.0)
+                } else {
+                    1.0
+                };
+                for mut p in pkts {
+                    if (j_mult - 1.0).abs() > 1e-9 {
+                        for s in &mut p.slots {
+                            let sc = s.value * j_mult;
+                            s.value = if (s.value - s.value.round()).abs() < 1e-9 {
+                                (sc + sc.signum() * 1e-9).trunc()
+                            } else {
+                                sc
+                            };
+                        }
+                    }
                     if self.seen_ids.insert(p.instance_id.clone()) {
                         self.out.packets.push(p);
                     } else {
@@ -948,6 +1050,11 @@ impl<'a> ResolveCtx<'a> {
             let grants = self.out.radius_jewel_grants.clone();
             let mut rj_slots: Vec<StatSlot> = Vec::new();
             for (sock_gid, radius, notable_only, stat_id, val) in grants {
+                if stat_id == "local_jewel_notable_passive_in_radius_effect_+%"
+                    || stat_id == "local_jewel_small_passive_in_radius_effect_+%"
+                {
+                    continue;
+                }
                 if !j_ok.contains(&sock_gid) && !allocated_set.contains(&sock_gid) {
                     continue;
                 }
@@ -1482,6 +1589,7 @@ impl<'a> ResolveCtx<'a> {
                 .contains_key(&crate::rules::ScenarioVar::SkillLifeCost)
         {
             let mut life_instead_pct = 0.0_f64;
+            let mut gain_life_pct = 0.0_f64;
             let mut blood_magic = false;
             let mut sanguimancy = false;
             let mut cost_eff_inc = 0.0_f64;
@@ -1490,6 +1598,7 @@ impl<'a> ResolveCtx<'a> {
                 for s in &p.slots {
                     match s.stat_id.as_str() {
                         "base_skill_cost_life_instead_of_mana_%" => life_instead_pct += s.value,
+                        "base_skill_gain_life_cost_%_of_mana_cost" => gain_life_pct += s.value,
                         "keystone_blood_magic" if s.value != 0.0 => blood_magic = true,
                         "skill_cost_base_life_equal_to_base_mana" if s.value != 0.0 => {
                             sanguimancy = true
@@ -1508,8 +1617,9 @@ impl<'a> ResolveCtx<'a> {
             if blood_magic {
                 life_instead_pct = 100.0;
             }
-            let total_life_frac =
-                (life_instead_pct / 100.0).min(1.0) + if sanguimancy { 1.0 } else { 0.0 };
+            let total_life_frac = (life_instead_pct / 100.0).min(1.0)
+                + (gain_life_pct.max(0.0) / 100.0)
+                + if sanguimancy { 1.0 } else { 0.0 };
             if total_life_frac > 0.0 {
                 let mut sup_cost_mult = 1.0_f64;
                 for sup in &out.linked_supports {
@@ -2423,6 +2533,16 @@ impl<'a> ResolveCtx<'a> {
                     if eff_val != 0.0 {
                         slots.push(global_slot(sid, eff_val));
                     }
+                } else if (matches!(
+                    sid,
+                    "spell_minimum_base_cold_damage" | "spell_maximum_base_cold_damage"
+                ) && eff == "ArcticArmourPlayer")
+                    || (matches!(
+                        sid,
+                        "secondary_minimum_base_fire_damage" | "secondary_maximum_base_fire_damage"
+                    ) && eff == "FlamewalkerPlayer")
+                {
+                    // Retaliation / secondary ground hit damage of the buff skill itself, not a player buff.
                 } else if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) {
                     u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }
@@ -2432,6 +2552,8 @@ impl<'a> ResolveCtx<'a> {
             }) {
                 if is_curse {
                     c_unmod.push((inst.clone(), imp.clone(), 1.0));
+                } else if imp == "igneous_shield_gain_endurance_charge_on_block" {
+                    slots.push(global_slot(imp.as_str(), 1.0));
                 } else {
                     u.log(inst.clone(), imp, 1.0, "unmodeled_buff_stat");
                 }

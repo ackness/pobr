@@ -23,11 +23,15 @@ pub(crate) struct StatSnapshot {
     pub armour: f64,
     pub evasion: f64,
     pub block_chance: f64,
+    pub spirit: f64,
+    pub lightning_resist: f64,
     pub helmet_armour: f64,
     pub helmet_evasion: f64,
     pub helmet_es: f64,
     pub boots_armour: f64,
     pub boots_evasion: f64,
+    pub boots_es: f64,
+    pub gloves_armour: f64,
     pub body_armour: f64,
     pub body_evasion: f64,
     pub body_es: f64,
@@ -35,11 +39,13 @@ pub(crate) struct StatSnapshot {
     pub shield_evasion: f64,
     pub focus_es: f64,
     pub boots_gloves_helmet_req_str: f64,
+    pub indomitable_will: bool,
     pub minion_max_life: f64,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
     pub always_low_life: bool,
     pub flask_always_active: bool,
+    pub full_mana_on_low_mana: bool,
     pub conditions: BTreeSet<ConditionKey>,
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub enemy_distance: Option<f64>,
@@ -78,12 +84,15 @@ impl StatSnapshot {
             S::Armour => self.armour,
             S::Evasion => self.evasion,
             S::BlockChance => self.block_chance,
+            S::Spirit => self.spirit,
             S::HelmetArmour => self.helmet_armour,
             S::HelmetEvasion => self.helmet_evasion,
             S::HelmetEs => self.helmet_es,
             S::BootsArmour => self.boots_armour,
             S::BootsEvasion => self.boots_evasion,
+            S::BootsEs => self.boots_es,
             S::BootsMinArmourEvasion => self.boots_armour.min(self.boots_evasion),
+            S::GlovesArmour => self.gloves_armour,
             S::BodyArmour => self.body_armour,
             S::BodyEvasion => self.body_evasion,
             S::BodyEs => self.body_es,
@@ -92,6 +101,13 @@ impl StatSnapshot {
             S::ShieldArmourOrEvasion => self.shield_armour + self.shield_evasion,
             S::FocusEs => self.focus_es,
             S::BootsGlovesHelmetReqStr => self.boots_gloves_helmet_req_str,
+            S::ThresholdEsPool => {
+                if self.indomitable_will {
+                    self.max_mana
+                } else {
+                    self.max_es
+                }
+            }
             S::MinionMaxLife => self.minion_max_life,
         }
     }
@@ -112,6 +128,10 @@ impl StatSnapshot {
             ConditionKey::DualWielding => self.dual_wielding,
             ConditionKey::OnLowLife => {
                 self.always_low_life || self.conditions.contains(&ConditionKey::OnLowLife)
+            }
+            ConditionKey::Above90PctMana => {
+                self.conditions.contains(&ConditionKey::Above90PctMana)
+                    || (self.full_mana_on_low_mana && self.has_cond(ConditionKey::OnLowMana))
             }
             ConditionKey::DuringFlask => {
                 self.flask_always_active || self.conditions.contains(&ConditionKey::DuringFlask)

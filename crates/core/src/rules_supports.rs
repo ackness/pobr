@@ -512,6 +512,117 @@ pub(crate) fn register_conversion_and_support_families(
             C::ShieldWallSlammed,
         )],
     )?;
+    // Arc / Infusion / Spiral Volley / Chain / No-Fear / Companion / Frenzy gain supports
+    reg.register_single(
+        "arc_damage_+%_final_from_infusion_consumption",
+        vec![mc(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::SPELL,
+            C::InfusionCollected(D::Lightning),
+        )],
+    )?;
+    reg.register_single(
+        "arc_chains_gained_from_infusion_consumption",
+        vec![mc(
+            T::SupportedSkill,
+            K::ProjectileChains,
+            M::Base,
+            U::Flat,
+            TM::SPELL,
+            C::InfusionCollected(D::Lightning),
+        )],
+    )?;
+    reg.register_single(
+        "spiral_volley_damage_+%_final_when_frenzy_charges_consumed",
+        vec![mc(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::PROJECTILE,
+            C::ConsumedFrenzyChargeRecently,
+        )],
+    )?;
+    reg.register_single(
+        "spiral_volley_damage_+%_final_per_frenzy_charge_consumed",
+        vec![mt(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::PROJECTILE,
+            vec![
+                Tag::Cond(C::ConsumedFrenzyChargeRecently, false),
+                Tag::PerVar {
+                    var: V::FrenzyCharges,
+                    div: 1.0,
+                    cap: None,
+                },
+            ],
+        )],
+    )?;
+    reg.register_single(
+        "spiral_volley_X_chains_per_frenzy_charge_consumed",
+        vec![mt(
+            T::SupportedSkill,
+            K::ProjectileChains,
+            M::Base,
+            U::Flat,
+            TM::PROJECTILE,
+            vec![
+                Tag::Cond(C::ConsumedFrenzyChargeRecently, false),
+                Tag::PerVar {
+                    var: V::FrenzyCharges,
+                    div: 1.0,
+                    cap: None,
+                },
+            ],
+        )],
+    )?;
+    reg.register_single(
+        "support_trusty_companion_minion_life_+%_final",
+        vec![m(T::Minion, K::Life, M::More, U::PercentPoints, TM::MINION)],
+    )?;
+    reg.register_single(
+        "physical_damage_%_to_gain_as_fire_vs_heavy_stunned",
+        vec![EffectOp::ConvertOrGain {
+            target: T::Player,
+            req: TM::NONE,
+            exc: TM::NONE,
+            from: Some(D::Physical),
+            to: D::Fire,
+            pct_slot: 0,
+            is_gain: true,
+            tags: vec![Tag::Cond(C::EnemyImmobilised, false)],
+        }],
+    )?;
+    for (id, to) in [
+        (
+            "non_skill_base_all_damage_%_to_gain_as_fire_with_skills_that_have_consumed_frenzy_charges",
+            D::Fire,
+        ),
+        (
+            "non_skill_base_all_damage_%_to_gain_as_cold_with_skills_that_have_consumed_frenzy_charges",
+            D::Cold,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![EffectOp::ConvertOrGain {
+                target: T::Player,
+                req: TM::NONE,
+                exc: TM::NONE,
+                from: None,
+                to,
+                pct_slot: 0,
+                is_gain: true,
+                tags: vec![Tag::Cond(C::ConsumedFrenzyChargeRecently, false)],
+            }],
+        )?;
+    }
     reg.register_single(
         "frozen_monsters_take_increased_damage",
         vec![mc(

@@ -56,10 +56,20 @@ pub(super) fn compute_ailments_dot(
     let (bleed_base, bleed_inc, bleed_more) = ch3(bld_ctx);
     let raw_poison = threshold_chance(0.0, None, 0.0, ch3(psn_ctx));
     let flag = |f| p.flag(f, skill_ctx);
-    let [b2p, p2b, lit_ign, all_psn, psn_crit, no_elem, no_chaos] = [
+    let [
+        b2p,
+        p2b,
+        lit_ign,
+        chaos_shk,
+        all_psn,
+        psn_crit,
+        no_elem,
+        no_chaos,
+    ] = [
         FlagId::BleedBecomesPoison,
         FlagId::PoisonBecomesBleed,
         FlagId::LightningCanIgnite,
+        FlagId::ChaosCanShock,
         FlagId::AllDamageCanPoison,
         FlagId::PoisonOnCrit,
         FlagId::DealNoElementalDamage,
@@ -240,7 +250,12 @@ pub(super) fn compute_ailments_dot(
                 psn_cap_best = psn_cap_best.max(hand_psn);
             }
         }
-        let shk_base = h.hit.damaging_hit[3];
+        let shk_base = h.hit.damaging_hit[3]
+            + if chaos_shk {
+                h.hit.damaging_hit[4]
+            } else {
+                0.0
+            };
         if !cannot_shock && hand_aps > 0.0 && shk_base > 0.0 {
             let ch = threshold_chance(shk_base, threshold, 25.0, shock_terms);
             shk_ch = shk_ch.max(ch);

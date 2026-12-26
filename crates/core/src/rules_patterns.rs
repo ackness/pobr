@@ -175,6 +175,8 @@ fn try_condition_suffix(
         ("_when_on_low_life", ModTag::Cond(C::OnLowLife, false)),
         ("_while_on_low_life", ModTag::Cond(C::OnLowLife, false)),
         ("_on_low_life", ModTag::Cond(C::OnLowLife, false)),
+        ("_when_not_on_full_life", ModTag::Cond(C::OnFullLife, true)),
+        ("_while_not_on_full_life", ModTag::Cond(C::OnFullLife, true)),
         ("_when_on_full_life", ModTag::Cond(C::OnFullLife, false)),
         ("_while_on_full_life", ModTag::Cond(C::OnFullLife, false)),
         ("_on_full_life", ModTag::Cond(C::OnFullLife, false)),
@@ -211,6 +213,44 @@ fn try_condition_suffix(
         (
             "_if_not_been_hit_recently",
             ModTag::Cond(C::NotHitRecently, false),
+        ),
+        (
+            "_if_you_havent_been_hit_recently",
+            ModTag::Cond(C::NotHitRecently, false),
+        ),
+        (
+            "_if_have_been_hit_recently",
+            ModTag::Cond(C::BeenHitRecently, false),
+        ),
+        (
+            "_if_used_life_flask_in_past_8_seconds",
+            ModTag::Cond(C::UsedLifeFlaskRecently, false),
+        ),
+        (
+            "_if_used_life_flask_in_past_10_seconds",
+            ModTag::Cond(C::UsedLifeFlaskRecently, false),
+        ),
+        ("_while_shapeshifted", ModTag::Cond(C::Shapeshifted, false)),
+        (
+            "_if_you_dodge_rolled_recently",
+            ModTag::Cond(C::DodgeRolledRecently, false),
+        ),
+        (
+            "_while_affected_by_damaging_ailment",
+            ModTag::Cond(C::AffectedByDamagingAilment, false),
+        ),
+        ("_while_using_charm", ModTag::Cond(C::CharmActive, false)),
+        ("_while_channelling", ModTag::Cond(C::Channelling, false)),
+        ("_while_totem_active", ModTag::Cond(C::TotemActive, false)),
+        (
+            "_while_ally_in_presence",
+            ModTag::Cond(C::HasAllyInPresence, false),
+        ),
+        ("_vs_chilled_enemies", ModTag::Cond(C::EnemyChilled, false)),
+        ("_vs_ignited_enemies", ModTag::Cond(C::EnemyIgnited, false)),
+        (
+            "_against_enemies_on_high_alert",
+            ModTag::Cond(C::EnemyHighAlert, false),
         ),
         (
             "_if_used_warcry_recently",
@@ -340,8 +380,16 @@ fn try_condition_suffix(
                 .flatten()
         })
         .or_else(|| {
-            (stem == "critical_hit_damage_bonus_+%")
-                .then(|| lookup("base_critical_strike_multiplier_+"))
+            matches!(
+                stem,
+                "critical_hit_damage_bonus_+%" | "critical_damage_bonus_+"
+            )
+            .then(|| lookup("base_critical_strike_multiplier_+"))
+            .flatten()
+        })
+        .or_else(|| {
+            (stem == "armour_+%")
+                .then(|| lookup("physical_damage_reduction_rating_+%"))
                 .flatten()
         })?;
 

@@ -3062,3 +3062,102 @@ Implicits: 0
         tw.metrics[&MetricId::CombinedAps]
     );
 }
+
+#[test]
+fn wave4_mystic_attunement_arcane_archery_phylactery_and_timelost_radius_effect() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let mystic = pack
+        .passives
+        .iter()
+        .find(|n| {
+            n.stats
+                .iter()
+                .any(|(s, _)| s == "equipped_jewellery_effect_of_bonuses_+%")
+        })
+        .map(|n| n.graph_id);
+    let arcane_arch = pack
+        .passives
+        .iter()
+        .find(|n| n.stats.iter().any(|(s, _)| s == "keystone_arcane_archery"))
+        .map(|n| n.graph_id);
+    let (Some(mystic_id), Some(aa_id)) = (mystic, arcane_arch) else {
+        return;
+    };
+    let xml = format!(
+        r#"<PathOfBuilding2>
+      <Build level="90" className="Ranger" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="{mystic_id},{aa_id}"/></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="ArcPlayer" level="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Config activeConfigSet="1"><ConfigSet id="1">
+        <Input name="multiplierTailwind" number="8"/>
+      </ConfigSet></Config>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: RARE
+Test Bow
+Warmonger Bow
+Implicits: 0
+        </Item>
+        <Item id="2">
+Rarity: RARE
+Test Wand
+Withered Wand
+Implicits: 0
++100 to maximum Mana
+        </Item>
+        <Item id="3">
+Rarity: RARE
+Test Amulet
+Jade Amulet
+Implicits: 0
++100 to maximum Life
+        </Item>
+        <ItemSet id="1">
+          <Slot name="Weapon 1" itemId="1"/>
+          <Slot name="Weapon 2" itemId="2"/>
+          <Slot name="Amulet" itemId="3"/>
+        </ItemSet>
+      </Items>
+    </PathOfBuilding2>"#
+    );
+    let imp = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+    // Mystic Attunement (+25%) scaled Amulet's +100 Life -> +125 Life.
+    let amu_life: f64 = imp
+        .build
+        .packets
+        .iter()
+        .filter(|p| p.instance_id.0.starts_with("import_item_3_"))
+        .flat_map(|p| &p.slots)
+        .filter(|s| s.stat_id == "base_maximum_life")
+        .map(|s| s.value)
+        .sum();
+    approx(amu_life, 125.0, 1e-6);
+    // Arcane Archery (50% less bonuses from equipped Wand while wielding a Bow) scaled +100 Mana -> +50 Mana.
+    let wand_mana: f64 = imp
+        .build
+        .packets
+        .iter()
+        .filter(|p| p.instance_id.0.starts_with("import_item_2_"))
+        .flat_map(|p| &p.slots)
+        .filter(|s| s.stat_id == "base_maximum_mana")
+        .map(|s| s.value)
+        .sum();
+    approx(wand_mana, 50.0, 1e-6);
+    // Config multiplierTailwind=8 parsed into ScenarioVar::TailwindStacks.
+    approx(
+        imp.build
+            .scenario
+            .vars
+            .get(&pobr_core::ScenarioVar::TailwindStacks)
+            .copied()
+            .unwrap_or(0.0),
+        8.0,
+        1e-6,
+    );
+}

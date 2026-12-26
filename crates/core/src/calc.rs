@@ -442,17 +442,21 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
         + ailments.poison_dps
         + ailments.chaos_dot_dps;
     let skill_ctx = build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
-    if raw_dps > 0.0
-        && actors
-            .mods
-            .view(TargetSel::Player, &snap)
-            .flag(FlagId::CullingStrike, skill_ctx)
-    {
-        raw_dps /= if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
-            0.95
+    if raw_dps > 0.0 {
+        let p_cull = actors.mods.view(TargetSel::Player, &snap);
+        let cull_thresh = if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
+            0.05
         } else {
-            0.65
+            0.35
         };
+        if p_cull.flag(FlagId::CullingStrike, skill_ctx) {
+            raw_dps /= 1.0 - cull_thresh;
+        } else if p_cull.flag(FlagId::CritCullingStrike, skill_ctx)
+            && let Some(h) = hits.hands.first()
+            && h.hit.crit_chance > 0.0
+        {
+            raw_dps /= 1.0 - cull_thresh * h.hit.crit_chance.clamp(0.0, 1.0);
+        }
     }
     let combined_dps = if raw_dps.is_finite() {
         raw_dps
@@ -1159,29 +1163,31 @@ fn resolve_5elem_hit(
         // less Hit damage) scale actual hit damage without cutting ailment base hits.
         let hit_scaled = scaled * p.mult(ModKey::HitDamage, dt_ctx);
 
-        let fire_broken = if dt == DamageType::Fire
-            && snap.has_cond(ConditionKey::EnemyArmourBroken)
-            && p.flag(FlagId::BrokenArmourAppliesToFire, dt_ctx)
+        let broken_armour_dt = if snap.has_cond(ConditionKey::EnemyArmourBroken)
+            && (p.flag(FlagId::BrokenArmourAppliesToAll, dt_ctx)
+                || (dt == DamageType::Fire && p.flag(FlagId::BrokenArmourAppliesToFire, dt_ctx)))
         {
             20.0
         } else {
             0.0
         };
         let dt_taken_mult =
-            (1.0 + (base_dt_inc + mark_dt_inc + intim_dt_inc + fire_broken) / 100.0).max(0.0)
+            (1.0 + (base_dt_inc + mark_dt_inc + intim_dt_inc + broken_armour_dt) / 100.0).max(0.0)
                 * base_dt_more;
 
         let mitigated = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;
+            let ign_pdr = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
+            let pdr_keep = 1.0 - ign_pdr;
             if build.scenario.apply_crit_average && pre_crit > 0.0 && enemy_armour > 0.0 {
-                let nc = hit_scaled * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled));
+                let nc = hit_scaled * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled) * pdr_keep);
                 let cr = hit_scaled
                     * crit_mult
-                    * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled * crit_mult));
+                    * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled * crit_mult) * pdr_keep);
                 ((1.0 - pre_crit) * nc + pre_crit * cr) * phys_res
             } else {
                 hit_scaled
-                    * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled))
+                    * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled) * pdr_keep)
                     * phys_res
                     * crit_factor
             }
@@ -1191,13 +1197,24 @@ fn resolve_5elem_hit(
                 DamageType::Fire | DamageType::Cold | DamageType::Lightning
             );
             let exp_mult = (1.0 + p.inc(ModKey::ExposureEffect, dt_ctx) / 100.0).max(0.0);
-            let eff_exp = if build.scenario.enemy_exposures[i] < 0.0 {
-                (build.scenario.enemy_exposures[i] - p.base(ModKey::ExposureEffect, dt_ctx))
-                    * exp_mult
+            let raw_exp = if is_elem
+                && build.scenario.enemy_exposures[i] == 0.0
+                && p.flag(FlagId::ExposureOnHit, dt_ctx)
+            {
+                -20.0
             } else {
-                build.scenario.enemy_exposures[i] * exp_mult
+                build.scenario.enemy_exposures[i]
             };
-            let base_er = if is_elem && p.flag(FlagId::EnemyLowestElemRes, dt_ctx) {
+            let eff_exp = if raw_exp < 0.0 {
+                (raw_exp - p.base(ModKey::ExposureEffect, dt_ctx)) * exp_mult
+            } else {
+                raw_exp * exp_mult
+            };
+            let base_er = if dt == DamageType::Lightning
+                && p.flag(FlagId::EnemyLightningResEqualsYours, dt_ctx)
+            {
+                snap.lightning_resist
+            } else if is_elem && p.flag(FlagId::EnemyLowestElemRes, dt_ctx) {
                 lowest_elem_res
             } else {
                 build.scenario.enemy_resists[i]
