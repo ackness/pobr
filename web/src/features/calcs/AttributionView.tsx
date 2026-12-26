@@ -14,14 +14,14 @@ export function AttributionView({
   query: string;
 }) {
   const { t } = useI18n();
-  const { previewWhatIf, hasContent, evalError, build, localizeSkill } = useBuild();
+  const { evalBatch, hasContent, evalError, build, localizeSkill } = useBuild();
   const { index, report, label, reason, instanceLabel } = labels;
   const run = useMemo(
     () =>
       index && report
-        ? (signal: AbortSignal) => ablate(index.sources, report, previewWhatIf, signal)
+        ? (signal: AbortSignal) => ablate(index.sources, report, evalBatch, signal)
         : null,
-    [index, report, previewWhatIf],
+    [index, report, evalBatch],
   );
   const { data, pending, error } = useAnalysis(run);
   if (!report || !index)
@@ -77,7 +77,7 @@ export function AttributionView({
         {result && (
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5">
             {metrics.map((metric) => {
-              const delta = result.deltas.find((d) => d.metric === metric)?.delta;
+              const delta = result.deltas[metric];
               if (delta === undefined) return null;
               return (
                 <span className="text-muted" key={metric}>

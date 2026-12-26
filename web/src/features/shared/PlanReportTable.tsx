@@ -78,7 +78,9 @@ function CandidateRows({
                   ) : (
                     <Badge variant="warning">
                       <AlertTriangleIcon className="size-3" aria-hidden="true" />
-                      {t("plan.incomplete")}
+                      {row.added_unsupported_count > 0
+                        ? t("tree.addsUnsupported", { count: row.added_unsupported_count })
+                        : t("plan.incomplete")}
                     </Badge>
                   )}
                 </td>

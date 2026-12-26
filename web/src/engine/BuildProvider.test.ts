@@ -15,6 +15,7 @@ import type {
   EngineAdapter,
   EvalReport,
   PlanRequest,
+  SimulationPatch,
   WhatIfReport,
 } from "./types";
 
@@ -122,18 +123,19 @@ for (const [format, code, first, second, packet] of [
         expect(input).toBe(code);
         return imported;
       },
-      async evalBatch(_build: BuildSpec, patches: unknown[][], metric_ids: string[]) {
+      async evalBatch(_build: BuildSpec, patches: SimulationPatch[][], metric_ids: string[]) {
         return {
           metric_ids,
-          values: patches.flatMap(() =>
-            metric_ids.map((m) => (m === "combined_dps" ? 100 : 7)),
+          values: patches.flatMap((row) =>
+            metric_ids.map((m) => {
+              if (m !== "combined_dps") return 7;
+              return row.some((p) => p?.op === "remove_linked_support") ? 123.75 - 12.25 : 100;
+            }),
           ),
           complete: patches.map(() => true),
           unsupported_counts: patches.map(() => 0),
+          added_unsupported_counts: patches.map(() => 0),
         };
-      },
-      async whatIf() {
-        return { complete: true, deltas: [{ metric: "combined_dps", delta: -12.25 }] };
       },
       async eval(build: BuildSpec): Promise<EvalReport> {
         evaluated.push(build);

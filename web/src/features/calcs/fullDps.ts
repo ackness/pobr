@@ -2,7 +2,7 @@ import type { CatalogIndex } from "../../engine/catalog";
 import type { ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import { groupFields, enabledActiveGem, isBuffLikeSkill } from "../../engine/skillGroups";
 import type { useBuild } from "../../engine/BuildProvider";
-import type { BuildSpec, SimulationPatch } from "../../engine/types";
+import type { BuildSpec, MetricId, SimulationPatch } from "../../engine/types";
 
 export const DPS_COLUMNS = [
   "hit_dps",
@@ -27,21 +27,21 @@ export function damageGroups(
 
 type EvalBatch = ReturnType<typeof useBuild>["evalBatch"];
 
-export async function fullDps(
+export async function evaluateGroups(
   build: BuildSpec,
-  groups: ReturnType<typeof damageGroups>,
+  selected: ReturnType<typeof damageGroups>,
   evalBatch: EvalBatch,
   signal: AbortSignal,
+  metrics: readonly MetricId[],
 ) {
-  const selected = groups.filter(({ group }) => group.includeInFullDps);
   if (!selected.length) return null;
   const patches: SimulationPatch[][] = selected.map(({ group, gem }) => [
     { op: "set_skill_group", ...groupFields(build, group, gem) },
   ]);
-  const result = await evalBatch(patches, [...DPS_COLUMNS], signal);
+  const result = await evalBatch(patches, [...metrics], signal);
   if (!result) return null;
   const { metric_ids, values, complete, unsupported_counts } = result;
-  const positions = DPS_COLUMNS.map((m) => metric_ids.indexOf(m));
+  const positions = metrics.map((m) => metric_ids.indexOf(m));
   if (
     positions.includes(-1) ||
     values.length !== selected.length * metric_ids.length ||
@@ -50,14 +50,25 @@ export async function fullDps(
     unsupported_counts.length !== selected.length
   )
     return null;
-  const rows = selected.map(({ group }, i) => ({
+  return selected.map(({ group }, i) => ({
     id: group.id,
     complete: complete[i],
     unsupported: unsupported_counts[i],
     values: positions.map((j) => values[i * metric_ids.length + j]),
   }));
+}
+
+export async function fullDps(
+  build: BuildSpec,
+  groups: ReturnType<typeof damageGroups>,
+  evalBatch: EvalBatch,
+  signal: AbortSignal,
+) {
+  const selected = groups.filter(({ group }) => group.includeInFullDps);
+  const rows = await evaluateGroups(build, selected, evalBatch, signal, DPS_COLUMNS);
+  if (!rows) return null;
   // Combined DPS includes engine-only adjustments. Never reconstruct it from the visible components.
   const combined = DPS_COLUMNS.indexOf("combined_dps");
   const total = rows.reduce((sum, row) => sum + row.values[combined], 0);
-  return { rows, total, complete: complete.every(Boolean) };
+  return { rows, total, complete: rows.every((r) => r.complete) };
 }

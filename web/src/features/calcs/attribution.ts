@@ -9,7 +9,7 @@ import {
   PRIMARY_METRICS,
   type EvalReport,
   type SimulationPatch,
-  type WhatIfReport,
+  type MetricId,
 } from "../../engine/types";
 
 type Context = ReturnType<typeof useBuild>;
@@ -146,15 +146,26 @@ export const ATTR_METRICS = [...PRIMARY_METRICS, "minion_dps"] as const;
 export async function ablate(
   sources: Source[],
   report: EvalReport,
-  preview: Context["previewWhatIf"],
+  evalBatch: Context["evalBatch"],
   signal: AbortSignal,
 ) {
   const metrics = ATTR_METRICS.filter((m) => report.metrics[m] !== undefined);
-  const results = new Map<Source, WhatIfReport>();
-  // The WASM worker is serial. Stop queuing probes as soon as the build changes.
-  for (const s of sources) {
-    signal.throwIfAborted();
-    if (s.patches.length) results.set(s, await preview(s.patches, metrics, signal));
+  const probes = sources.filter((s) => s.patches.length);
+  const results = new Map<Source, { complete: boolean; deltas: Partial<Record<MetricId, number>> }>();
+  signal.throwIfAborted();
+  if (!probes.length || !metrics.length) return results;
+  const batch = await evalBatch(probes.map((s) => s.patches), metrics, signal);
+  signal.throwIfAborted();
+  if (!batch || batch.complete.length !== probes.length ||
+      batch.values.length !== probes.length * batch.metric_ids.length ||
+      !batch.values.every(Number.isFinite) || metrics.some((m) => !batch.metric_ids.includes(m))) {
+    return null;
   }
+  probes.forEach((source, i) => {
+    const deltas = Object.fromEntries(metrics.map((m) => [
+      m, batch.values[i * batch.metric_ids.length + batch.metric_ids.indexOf(m)] - report.metrics[m]!,
+    ]));
+    results.set(source, { complete: report.complete && batch.complete[i], deltas });
+  });
   return results;
 }

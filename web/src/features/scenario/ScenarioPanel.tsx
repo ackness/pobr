@@ -102,6 +102,15 @@ const SCENARIO_VARS: readonly string[] = [
   "trinity_resonance",
   "nearby_enemies",
   "socketed_runes",
+  "different_warcries_used_recently",
+  "warcries_used_recently",
+  "attacks_used_recently",
+  "enemies_killed_recently",
+  "enemy_hits_taken_recently",
+  "blinded_enemies_in_presence",
+  "enemies_ignited_last_eight_seconds",
+  "enemies_frozen_last_eight_seconds",
+  "missing_mana_pct",
 ];
 
 export function ScenarioPanel() {
@@ -471,11 +480,11 @@ export function ScenarioPanel() {
                     <input
                       type="number"
                       min={0}
-                      max={999}
+                      max={vKey === "missing_mana_pct" ? 100 : 999}
                       value={val}
                       onChange={(e) => {
                         const n = Math.max(0, Number(e.target.value) || 0);
-                        setScenarioVar(vKey, n);
+                        setScenarioVar(vKey, vKey === "missing_mana_pct" ? Math.min(n, 100) : n);
                       }}
                       className="w-14 h-7 rounded border border-border bg-surface px-1.5 text-right text-xs font-mono tabular-nums text-fg"
                     />

@@ -148,6 +148,8 @@ export type MetricId =
   | "reservation_efficiency"
   | "flask_recovery_mult"
   | "flask_mana_recovery_mult"
+  | "flask_life_recovery_rate_mult"
+  | "flask_mana_recovery_rate_mult"
   | "flask_es_recovery_mult"
   | "flask_charges_per_min"
   | "flask_instant_pct"

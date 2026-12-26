@@ -187,7 +187,7 @@ test("Full DPS selects the requested granted effect without reusing the parent g
   expect(damageGroups([{ ...granted, mainActiveSkill: 4 }], catalog)).toEqual([]);
 });
 
-test("source probes isolate sibling rings, preserve occupied sockets and pass through signed what-if deltas", async () => {
+test("source probes isolate sibling rings, preserve occupied sockets and preserve signed deltas in one batch", async () => {
   const { sources, byInstance } = inspectSources(
     {
       catalog: null,
@@ -240,28 +240,23 @@ test("source probes isolate sibling rings, preserve occupied sockets and pass th
   expect(buff.stats).toHaveLength(1);
   expect(buff.stats[0].reason).toBe("unmodeled_buff_support");
   expect(buff.patches).toEqual([{ op: "remove_buff", id: "Buff" }]);
-  const preview = mock(async (patches: SimulationPatch[]) => ({
-    complete: false,
-    coverage_gate: report.coverage_gate,
-    deltas: [
-      {
-        metric: "max_life",
-        before: 500,
-        after: patches === ring1.patches ? 473 : 500,
-        delta: patches === ring1.patches ? -27 : 0,
-        pct_change: patches === ring1.patches ? -5.4 : 0,
-      },
-    ],
+  const preview = mock(async (patches: SimulationPatch[][]) => ({
+    metric_ids: ["max_life", "combined_dps"],
+    values: patches.flatMap((p) => [p === ring1.patches ? 473 : 500, 333]),
+    complete: patches.map(() => true),
   }));
   const result = await ablate(sources, report, preview, signal);
-  expect(preview).toHaveBeenCalledTimes(6);
-  expect(preview).toHaveBeenCalledWith(ring1.patches, ["combined_dps", "max_life"], signal);
-  expect(result.get(ring1)?.deltas[0].delta).toBe(-27);
+  const probes = sources.filter((s) => s.patches.length).map((s) => s.patches);
+  expect(probes).toHaveLength(6);
+  expect(probes).toContain(ring1.patches);
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(preview).toHaveBeenCalledWith(probes, ["combined_dps", "max_life"], signal);
+  expect(result.get(ring1)?.deltas.max_life).toBe(-27);
   expect(result.get(ring1)?.complete).toBe(false);
   expect(result.has(byInstance.get("scenario")!)).toBe(false);
 });
 
-test("cancelling attribution stops queued probes even if an adapter finishes the first request", async () => {
+test("cancelling attribution rejects a late batch", async () => {
   const controller = new AbortController();
   const { sources } = inspectSources(
     {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangleIcon,
   ArrowRightIcon,
@@ -16,28 +16,20 @@ import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import {
-  applySkillGroupToBuild,
   useBuild,
   type WorkbenchRoute,
 } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue } from "../../engine/format";
-import { PAPER_SLOT_MAP } from "../../engine/presets";
-import type { BuildPatch, MetricId } from "../../engine/types";
+import { ablate } from "../calcs/attribution";
+import { damageGroups, evaluateGroups } from "../calcs/fullDps";
+import { useSourceLabels } from "../calcs/sourceLabels";
+import { useAnalysis } from "../calcs/useAnalysis";
+import type { MetricId } from "../../engine/types";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { isReward } from "../../engine/questRewards";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
-
-interface AblationRow {
-  key: string;
-  label: string;
-  kind: "item" | "support";
-  dpsDelta: number;
-  dpsPct: number;
-  ehpDelta: number;
-  lifeDelta: number;
-}
 
 export function OverviewPanel() {
   const { t, locale } = useI18n();
@@ -50,237 +42,62 @@ export function OverviewPanel() {
     activeBuildName,
     activeStageName,
     enemyTier,
-    evalReport,
+    activeWeaponSet,
     baseline,
     importSummary,
     skillGroups,
     activeSkillGroupId,
     selectSkillGroup,
-    vaultItems,
     notes,
     localizeAscendancy,
-    localizeBase,
     localizeSkill,
     translateName,
     evalBatch,
-    evalSpec,
     setActiveRoute,
     updatePoolStats,
     setClassName,
   } = useBuild();
 
   const [dismissBanner, setDismissBanner] = useState(false);
-  const [ablationRows, setAblationRows] = useState<AblationRow[]>([]);
-  const [ablationLoading, setAblationLoading] = useState(false);
-  const [groupDps, setGroupDps] = useState<Record<string, number>>({});
-
-  // Compute individual DPS for imported skill groups (up to 8 groups) cleanly
-  useEffect(() => {
-    if (!hasContent || skillGroups.length === 0) {
-      setGroupDps({});
-      return;
-    }
-    const ctrl = new AbortController();
-    let alive = true;
-    void (async () => {
-      const out: Record<string, number> = {};
-      for (const grp of skillGroups.slice(0, 8)) {
-        const mainGem = enabledActiveGem(grp, catalog);
-        if (!mainGem) continue;
-        const spec = applySkillGroupToBuild(build, grp, catalog);
-        try {
-          const r = await evalSpec(spec, ctrl.signal);
-          if (!alive) return;
-          const entry = catalog?.skillById.get(mainGem.skillId);
-          const isMinionSkill =
-            entry?.types?.some((ty) => ty === "Minion" || ty === "Companion") ||
-            mainGem.skillId === "SquireCompanionPlayer" ||
-            mainGem.skillId.includes("TameBeast");
-          const cDps = r.metrics.combined_dps ?? 0;
-          out[grp.id] =
-            cDps >= 1
-              ? cDps
-              : isMinionSkill
-                ? (r.metrics.minion_dps ?? 0)
-                : cDps;
-        } catch {
-          if (!alive) return;
-        }
-      }
-      if (alive) setGroupDps(out);
-    })();
-    return () => {
-      alive = false;
-      ctrl.abort();
-    };
-  }, [hasContent, skillGroups, build, catalog, evalSpec]);
-
-  // Run fast CoW removal ablation automatically when build changes
-  const runAblation = async (signal?: AbortSignal) => {
-    if (!hasContent || !evalReport) {
-      setAblationRows([]);
-      return;
-    }
-    const dpsMetric: MetricId =
-      (evalReport.metrics.combined_dps ?? 0) < 1 &&
-      (evalReport.metrics.minion_dps ?? 0) > 0
-        ? "minion_dps"
-        : "combined_dps";
-    const baseDps = evalReport.metrics[dpsMetric] ?? 0;
-    const baseEhp = evalReport.metrics.ehp ?? 0;
-    const baseLife = evalReport.metrics.max_life ?? 0;
-
-    const probes: Array<{
-      key: string;
-      label: string;
-      kind: "item" | "support";
-      patches: BuildPatch[];
-    }> = [];
-
-    // Group imported item packets by PoB2 itemId (`import_item_<id>_*`) so each equipped item
-    // is ablated as ONE cohesive piece of gear with its real name & slot label!
-    const vaultById = new Map(vaultItems.map((i) => [i.id, i]));
-    const importedGroups = new Map<string, string[]>();
-    const standalonePackets: typeof build.packets = [];
-
-    for (const pkt of build.packets ?? []) {
-      const m = pkt.instance_id.match(/^import_(?:item|named_legacy|squire)_(\d+)_/);
-      if (m) {
-        const id = m[1]!;
-        const list = importedGroups.get(id);
-        if (list) list.push(pkt.instance_id);
-        else importedGroups.set(id, [pkt.instance_id]);
-      } else if (
-        pkt.instance_id.startsWith("ui_slot:") ||
-        pkt.domain.kind === "item" ||
-        pkt.domain.kind === "clipboard"
-      ) {
-        standalonePackets.push(pkt);
-      }
-    }
-
-    const coveredSlots = new Set<string>();
-    for (const [itemId, instIds] of importedGroups.entries()) {
-      const meta = vaultById.get(itemId);
-      const slotLbl = meta?.assignedSlot
-        ? t(PAPER_SLOT_MAP.get(meta.assignedSlot)!.labelKey)
-        : "";
-      if (meta?.assignedSlot) {
-        const engSlot = PAPER_SLOT_MAP.get(meta.assignedSlot)?.engineSlot;
-        if (engSlot) coveredSlots.add(engSlot);
-      }
-      const title = meta ? translateName(meta.title) : `Item #${itemId}`;
-      const label = slotLbl ? `${title} · ${slotLbl}` : title;
-      probes.push({
-        key: `imp:${itemId}`,
-        label,
-        kind: "item",
-        patches: instIds.map((instance_id) => ({
-          op: "remove_packet",
-          instance_id,
-        })),
-      });
-    }
-
-    for (const pkt of standalonePackets.slice(0, 8)) {
-      const slotKey = pkt.instance_id.replace(/^ui_slot:/, "");
-      const metaSlot = PAPER_SLOT_MAP.get(slotKey as never);
-      const rawEntity = pkt.provenance.entity_id || slotKey;
-      const entityLabel = translateName(rawEntity);
-      const label = metaSlot
-        ? `${entityLabel} · ${t(metaSlot.labelKey)}`
-        : translateName(pkt.provenance.entity_id || pkt.instance_id);
-      probes.push({
-        key: `pkt:${pkt.instance_id}`,
-        label,
-        kind: "item",
-        patches: [{ op: "remove_packet", instance_id: pkt.instance_id }],
-      });
-    }
-
-    // Also probe equipped bases for slots without item mod packets (e.g. blank/starter gear)
-    const seenSlots = new Set<string>();
-    for (const [slot, baseId] of build.equipped_bases ?? []) {
-      if (coveredSlots.has(slot)) continue;
-      const dedupeKey = `${slot}:${baseId}`;
-      if (seenSlots.has(dedupeKey)) continue;
-      seenSlots.add(dedupeKey);
-      probes.push({
-        key: `base:${dedupeKey}`,
-        label: localizeBase(baseId),
-        kind: "item",
-        patches: [{ op: "unequip_base", slot }],
-      });
-    }
-
-    if (probes.length === 0) {
-      setAblationRows([]);
-      return;
-    }
-
-    setAblationLoading(true);
-    try {
-      const res = await evalBatch(
-        probes.map((p) => p.patches),
-        [dpsMetric, "ehp", "max_life"],
-        signal,
-      );
-      if (!res || signal?.aborted) return;
-      const stride = res.metric_ids.length;
-      const rows: AblationRow[] = probes
-        .map((p, idx) => {
-          const afterDps = res.values[idx * stride] ?? baseDps;
-          const afterEhp = res.values[idx * stride + 1] ?? baseEhp;
-          const afterLife = res.values[idx * stride + 2] ?? baseLife;
-          const dpsDelta = baseDps - afterDps;
-          const dpsPct = baseDps > 0 ? (dpsDelta / baseDps) * 100 : 0;
-          return {
-            key: p.key,
-            label: p.label,
-            kind: p.kind,
-            dpsDelta,
-            dpsPct,
-            ehpDelta: baseEhp - afterEhp,
-            lifeDelta: baseLife - afterLife,
-          };
-        })
-        .filter(
-          (r) =>
-            Math.abs(r.dpsDelta) > 0.5 ||
-            Math.abs(r.ehpDelta) > 1 ||
-            Math.abs(r.lifeDelta) > 1,
-        )
-        .sort(
-          (a, b) =>
-            Math.abs(b.dpsPct) - Math.abs(a.dpsPct) ||
-            Math.abs(b.ehpDelta) - Math.abs(a.ehpDelta),
-        )
-        .slice(0, 10);
-      setAblationRows(rows);
-    } finally {
-      if (!signal?.aborted) setAblationLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!hasContent || !evalReport) return;
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => {
-      void runAblation(ctrl.signal);
-    }, 180);
-    return () => {
-      window.clearTimeout(timer);
-      ctrl.abort();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    hasContent,
-    evalReport?.metrics.combined_dps,
-    evalReport?.metrics.minion_dps,
-    evalReport?.metrics.ehp,
-  ]);
-
+  const { index, report: evalReport, label } = useSourceLabels(true);
   const metrics = evalReport?.metrics ?? {};
+  const useMinionHero = (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0;
+  const heroMetric: MetricId = useMinionHero ? "minion_dps" : "combined_dps";
+  const heroVal = metrics[heroMetric];
+  const heroBase = baseline?.metrics[heroMetric];
+
+  const groupRequest = useMemo(() => {
+    const groups = damageGroups(skillGroups, catalog, activeWeaponSet).slice(0, 8);
+    if (!groups.length) return null;
+    return async (signal: AbortSignal) => {
+      const rows = await evaluateGroups(build, groups, evalBatch, signal, ["combined_dps", "minion_dps"]);
+      if (!rows) return {};
+      return Object.fromEntries(rows.map(({ id, values: [dps, minionDps] }, i) => {
+        const { gem } = groups[i];
+        const entry = catalog?.skillById.get(gem.skillId);
+        const minion = entry?.is_minion || entry?.types?.includes("Companion") || !!gem.skillMinion;
+        return [id, minion && dps < 1 ? minionDps : dps];
+      }));
+    };
+  }, [skillGroups, build, activeWeaponSet, catalog, evalBatch]);
+  const groupDps = useAnalysis(groupRequest).data ?? {};
+
+  const ablationRequest = useMemo(() => {
+    if (!index || !evalReport) return null;
+    const sources = index.sources.filter((s) => s.category === "gear" || s.category === "supports");
+    return (signal: AbortSignal) => ablate(sources, evalReport, evalBatch, signal);
+  }, [index, evalReport, evalBatch]);
+  const { data, pending: ablationLoading, run: runAblation, error: ablationError } = useAnalysis(ablationRequest);
+  const ablationRows = Array.from(data ?? [], ([source, { deltas, complete }]) => {
+    const dpsDelta = -(deltas[heroMetric] ?? 0);
+    return {
+      key: `${source.category}:${source.id}`, label: label(source), complete, dpsDelta,
+      dpsPct: heroVal && heroVal > 0 ? 100 * dpsDelta / heroVal : 0,
+      lifeDelta: -(deltas.max_life ?? 0), ehpDelta: -(deltas.ehp ?? 0),
+    };
+  }).filter((r) => Math.abs(r.dpsDelta) > 0.5 || Math.abs(r.ehpDelta) > 1 || Math.abs(r.lifeDelta) > 1)
+    .sort((a, b) => Math.abs(b.dpsPct) - Math.abs(a.dpsPct) || Math.abs(b.ehpDelta) - Math.abs(a.ehpDelta))
+    .slice(0, 10);
 
   const bottlenecks = useMemo(() => {
     const list: Array<{
@@ -447,12 +264,6 @@ export function OverviewPanel() {
     { done: passiveCount >= 5, label: t("overview.guideStepTree"), route: "tree" as WorkbenchRoute },
   ];
   const showBuildGuide = checklistItems.some((c) => !c.done);
-
-  const useMinionHero =
-    (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0;
-  const heroMetric: MetricId = useMinionHero ? "minion_dps" : "combined_dps";
-  const heroVal = metrics[heroMetric];
-  const heroBase = baseline?.metrics[heroMetric];
 
   // Unified skill DPS lookup used identically for sorting, bar scaling, and display
   // so clicking a skill NEVER swaps its row position!
@@ -808,6 +619,7 @@ export function OverviewPanel() {
             </Button>
           </div>
 
+          {ablationError && <p className="text-xs text-negative">{ablationError}</p>}
           {ablationRows.length === 0 ? (
             <p className="text-xs text-muted py-4">
               {ablationLoading
@@ -820,7 +632,7 @@ export function OverviewPanel() {
                 <div key={row.key} className="py-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-medium text-fg truncate">
-                      {row.label}
+                      {row.label} {!row.complete && <span className="text-warning">· {t("plan.incomplete")}</span>}
                     </span>
                     <div className="flex items-center gap-2 shrink-0 tabular-nums">
                       {Math.abs(row.dpsDelta) > 0.5 ? (

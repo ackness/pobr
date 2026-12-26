@@ -292,7 +292,6 @@ export function useEvaluation(
       evalError,
       runEval,
       evalBatch,
-      previewWhatIf,
       evalSpec,
       whatIfPatches,
       addWhatIfPatch,
