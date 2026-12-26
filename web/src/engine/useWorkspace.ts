@@ -34,7 +34,9 @@ export function useWorkspace() {
   const { t } = useI18n();
   const [initial] = useState(() => loadWorkspace(t("library.defaultStageName")));
   const synced = useRef<WorkspaceSnapshot>(initial);
-  const [{ workspace, history }, setSession] = useState({ workspace: initial.workspace, history: emptyHistory });
+  const [{ workspace, history, editorKey }, setSession] = useState({
+    workspace: initial.workspace, history: emptyHistory, editorKey: 0,
+  });
   const [saveError, setSaveError] = useState<SaveError | null>(initial.readFailed ? "read" : null);
   const { activeBuild, activeStage } = current(workspace);
   const activeStageRef = useRef(activeStage);
@@ -52,7 +54,9 @@ export function useWorkspace() {
       const after = current(next).activeStage;
       const same = next.activeId === prev.workspace.activeId &&
         before.id === after.id && before.build === after.build;
-      return { workspace: next, history: same ? prev.history : emptyHistory };
+      // Browsers also keep undo history on individual input elements.
+      return same ? { ...prev, workspace: next }
+        : { workspace: next, history: emptyHistory, editorKey: prev.editorKey + 1 };
     });
   }, []);
 
@@ -93,6 +97,7 @@ export function useWorkspace() {
       return {
         workspace: { ...prev.workspace, builds: prev.workspace.builds.map((b) => b === build ? next : b) },
         history: step.stack,
+        editorKey: prev.editorKey,
       };
     });
   }, []);
@@ -142,6 +147,7 @@ export function useWorkspace() {
     activeBuild,
     activeStage,
     activeStageRef,
+    editorKey,
     updateStage,
     commitBuild,
     workspace,
@@ -168,6 +174,7 @@ export function useLibrary(
     activeBuild,
     activeStage,
     workspace,
+    editorKey,
     setWorkspace,
     saveError,
     retrySave,
@@ -301,6 +308,7 @@ export function useLibrary(
   return {
     insertBuild,
     library: {
+      editorKey,
       saveError,
       retrySave,
       downloadWorkspace: () => downloadJson(workspaceBackup(workspace), "pobr-workspace.json"),

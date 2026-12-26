@@ -194,6 +194,19 @@ if (isMainThread) {
       await act(async () => star.click());
       expect(main.textContent).not.toContain(label);
       expect(rail.textContent).not.toContain(label);
+
+      await act(async () => {
+        window.location.hash = "#/build";
+        window.dispatchEvent(new window.Event("hashchange"));
+        await import("./features/build/BuildPage");
+      });
+      const notes = () => find(`textarea[aria-label="${en["library.notesHeading"]}"]`);
+      const previous = notes();
+      expect(previous).toBeTruthy();
+      await act(async () => [...document.querySelectorAll("main button")]
+        .find((b) => b.textContent.trim() === en["library.newStage"])!.click());
+      expect(previous.isConnected).toBe(false);
+      expect(notes()).toBeTruthy();
     } else {
       expect(rail.textContent).toContain(en["topbar.engineOffline"]);
       const entries = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== "closed");

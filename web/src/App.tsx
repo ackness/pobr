@@ -76,6 +76,7 @@ function WorkbenchShell() {
   const { t } = useI18n();
   const {
     activeRoute,
+    editorKey,
     setActiveRoute,
     importBuildCode,
     saveError,
@@ -204,7 +205,7 @@ function WorkbenchShell() {
               : "flex-1 min-w-0 min-h-0 lg:overflow-y-auto px-3 sm:px-6 xl:px-8 py-4 sm:py-5"
           }
         >
-          <AsyncPanel name={panelName}>
+          <AsyncPanel key={editorKey} name={panelName}>
             {Panel ? <Panel /> : (
               <ItemsPanel
                 incomingPaste={pastedItemText}

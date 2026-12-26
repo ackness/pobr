@@ -331,6 +331,7 @@ export function BuildPage() {
             </h2>
             <Textarea
               rows={4}
+              aria-label={t("library.notesHeading")}
               value={notes}
               onValueChange={setNotes}
               placeholder={t("library.notesPlaceholder")}

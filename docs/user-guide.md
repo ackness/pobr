@@ -14,9 +14,13 @@ With the local WASM engine, **Copy PoB2 code** shares the current stage includin
 
 ## Edit and compare
 
-The workspace saves locally. If saving fails, export important stages before closing the tab and retry after freeing space. Unreadable saved data stays intact until you confirm replacement. **Config → Custom** reports skipped lines. If no line can be decoded, the previous modifiers stay in place.
+The workspace saves in this browser. In **Builds**, choose **Back up workspace** to save every build, stage, note and item vault together. **Restore backup** accepts a complete workspace JSON file up to 16 MiB. Confirming replaces the whole library, including unsaved edits. A single build export belongs in **Import Build**.
 
-**Skills** compares support gems against the selected skill group. Removing or disabling the selected group picks another enabled skill on the current weapon set. With none left, the main skill and its links are cleared. Candidates with incomplete coverage appear separately. A warning counts newly unsupported effects even if a different unsupported effect was removed. **Items** lets you change equipment. **Tree** lets you edit passives and socket jewels. In **Config**, set the enemy, combat conditions and counts for the encounter you want to compare. For example, enter the number of recent warcries for bonuses that scale with that count.
+Changes to separate stages can merge across tabs. If two tabs edit the same stage, saving pauses on conflict. Back up that tab before reloading the saved version. If storage is full, free space and retry. Unreadable data stays intact until you confirm replacement.
+
+**Config → Custom** reports skipped lines. If no line can be decoded, the previous modifiers stay in place.
+
+**Skills** compares support gems against the selected skill group. Removing or disabling the selected group picks another enabled skill on the current weapon set. With none left, the main skill and its links are cleared. Candidates with incomplete coverage appear separately. A warning counts newly unsupported effects even if a different unsupported effect was removed. **Items → Paste Item** checks compatible slots and compares each replacement before you equip it. For a ring, compare both slots separately. **Tree** lets you edit passives and socket jewels. In **Config**, set the enemy, combat conditions and counts for the encounter you want to compare. For example, enter the number of recent warcries for bonuses that scale with that count.
 
 In **Compare**, choose a saved stage or pin the current results. The table shows current values minus the reference. Each side keeps its own coverage warning. If a target calculation fails, retry it before reading the differences. Equipment differences count duplicate bases separately.
 
