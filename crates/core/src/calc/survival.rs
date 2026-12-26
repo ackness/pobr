@@ -15,6 +15,7 @@ const PDR_CAP: f64 = 0.90;
 #[derive(Debug, Clone)]
 pub(crate) struct Survival {
     pub max_life: f64,
+    pub life_before_hit: f64,
     pub max_mana: f64,
     pub max_es: f64,
     pub armour: f64,
@@ -354,10 +355,17 @@ pub(super) fn evaluate_survival(
     } else {
         (v.eval(K::ManaBeforeLife, none, 0.0) / 100.0).clamp(0.0, 1.0)
     };
+    // Reserving life changes the spendable pool, never the maximum used to scale recovery.
+    let unreserved = max_life * (1. - build.reserved_life_pct / 100.);
+    let missing = unreserved * snap.var(crate::ScenarioVar::MissingLifePct) / 100.;
+    let before = v
+        .base(K::MissingLifeRecoveredBeforeHit, none)
+        .clamp(0., 100.);
+    let life_before_hit = unreserved - missing * (1. - before / 100.);
     let mom_pool = if mom_frac >= 1.0 {
         max_mana.max(0.0)
     } else if mom_frac > 0.0 {
-        (max_life * mom_frac / (1.0 - mom_frac)).min(max_mana.max(0.0))
+        (life_before_hit * mom_frac / (1.0 - mom_frac)).min(max_mana.max(0.0))
     } else {
         0.0
     };
@@ -369,13 +377,13 @@ pub(super) fn evaluate_survival(
     } else {
         uses.guard
     };
-    let full_pool = (max_life + eff_es + mom_pool + active_guard).max(0.0);
+    let full_pool = (life_before_hit + eff_es + mom_pool + active_guard).max(0.0);
     let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
         eff_es
     } else {
         eff_es * 0.5
     };
-    let chaos_pool = (max_life + es_chaos_cap + mom_pool + active_guard).max(0.0);
+    let chaos_pool = (life_before_hit + es_chaos_cap + mom_pool + active_guard).max(0.0);
 
     let armour_for_elem = build.scenario.armour_applies_to_elem;
     let low_res_cnt = resists[..3].iter().filter(|&&r| r < 50.0).count() as f64;
@@ -519,6 +527,7 @@ pub(super) fn evaluate_survival(
     let life_regen = ((v.eval(K::LifeRegen, none, 0.0)
         + max_life * (regen_pct / 100.0) * v.mult(K::LifeRegen, none))
         * life_as_mult
+        * v.mult(K::RecoveryRate, TM::LIFE)
         - max_life * (rage_degen_pct * cur_rage / 100.0))
         .max(0.0);
     let base_mr = if v.flag(F::NoInherentManaRegen, none) {
@@ -527,7 +536,7 @@ pub(super) fn evaluate_survival(
         max_mana * INHERENT_MANA_REGEN_FRAC_PS
     };
     let mom_m = if has_mom { 0.5 } else { 1.0 };
-    let mana_rec_rate = v.mult(K::ManaRecoveryRate, none);
+    let mana_rec_rate = v.mult(K::RecoveryRate, TM::MANA);
     let mana_degen = max_mana * (v.eval(K::ManaDegenPct, none, 0.0).max(0.0) / 100.0);
     let mana_regen = (v.eval(K::ManaRegen, none, base_mr) * mom_m * mana_as_mult * mana_rec_rate
         - mana_degen)
@@ -640,6 +649,7 @@ pub(super) fn evaluate_survival(
     (
         Survival {
             max_life,
+            life_before_hit,
             max_mana,
             max_es,
             armour,

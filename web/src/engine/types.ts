@@ -41,6 +41,10 @@ export type MetricId =
   | "crit_chance"
   | "crit_mult"
   | "life_regen"
+  | "life_recovery_rate_mult"
+  | "mana_recovery_rate_mult"
+  | "life_before_hit"
+  | "life_on_reaching_low_life"
   | "mana_regen"
   | "evade_chance"
   | "block_chance"
@@ -195,6 +199,10 @@ export const DEFENCE_METRICS = [
   "evade_chance",
   "block_chance",
   "life_regen",
+  "life_before_hit",
+  "life_on_reaching_low_life",
+  "life_recovery_rate_mult",
+  "mana_recovery_rate_mult",
   "mana_regen",
   "es_recharge_delay",
   "es_recharge_rate_mult",
@@ -338,6 +346,10 @@ export const CONDITION_KEYS = [
 ] as const;
 
 export type ConditionKey = (typeof CONDITION_KEYS)[number];
+
+// These inputs distinguish an explicit zero from an unspecified event or resource state.
+export const hasExplicitZero = (key: string) =>
+  key.startsWith("seconds_since_") || key === "missing_life_pct";
 
 export interface ScenarioSpec {
   charm_event?: CharmEvent | null;

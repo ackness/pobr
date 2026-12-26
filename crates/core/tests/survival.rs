@@ -214,6 +214,55 @@ fn life_and_mana_regen_scaling() {
 }
 
 #[test]
+fn recovery_needs_a_life_state_and_separates_rate_from_instant_events() {
+    use MetricId::*;
+    use pobr_core::ScenarioVar::*;
+    let mut b = BuildSpec {
+        packets: vec![passive_pkt(
+            "recovery",
+            &[
+                ("base_life_regeneration_rate_per_minute", 600.),
+                ("life_recovery_rate_+%_per_5%_missing_life", 3.),
+                ("missing_life_%_gained_as_life_before_hit", 25.),
+                (
+                    "recover_%_maximum_life_over_10_seconds_on_reaching_low_life_once_per_30_seconds",
+                    100.,
+                ),
+            ],
+        )],
+        ..Default::default()
+    };
+    let run = |b: &BuildSpec| {
+        Session::open(b.clone()).unwrap().eval(&[
+            LifeRegen,
+            LifeBeforeHit,
+            PhysMaxHit,
+            LifeOnReachingLowLife,
+        ])
+    };
+    assert_eq!(run(&b).coverage_gate.unsupported.len(), 2);
+    for (pct, age, regen, life, recovered) in [
+        (0., 30., 10., 1000., 1000.),
+        (24., 29.9, 11.2, 820., 0.),
+        (25., 0., 11.5, 812.5, 0.),
+    ] {
+        b.scenario
+            .vars
+            .extend([(MissingLifePct, pct), (SecondsSinceLowLifeRecovery, age)]);
+        let r = run(&b);
+        assert!(r.complete);
+        for (m, v) in [
+            (LifeRegen, regen),
+            (LifeBeforeHit, life),
+            (PhysMaxHit, life),
+            (LifeOnReachingLowLife, recovered),
+        ] {
+            approx(r.metrics[&m], v, 1e-6);
+        }
+    }
+}
+
+#[test]
 fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
     use MetricId::*;
     use pobr_core::ScenarioVar::*;

@@ -213,6 +213,8 @@ export const en = {
   "var.enemies_frozen_last_eight_seconds": "Enemies frozen in the last 8 seconds",
   "var.seconds_since_runic_influx": "Since Runic Influx began (s)",
   "var.missing_energy_shield_pct": "Missing energy shield (%)",
+  "var.missing_life_pct": "Missing unreserved life (%)",
+  "var.seconds_since_low_life_recovery": "Since last low-life recovery (s)",
   "var.missing_mana_pct": "Missing mana (%)",
   "var.rage": "Rage",
   "var.withered_stacks": "Withered Stacks",
@@ -336,6 +338,10 @@ export const en = {
   "metric.ehp": "Effective HP",
   "metric.crit_chance": "Crit Chance",
   "metric.crit_mult": "Crit Mult",
+  "metric.life_recovery_rate_mult": "Life recovery rate",
+  "metric.mana_recovery_rate_mult": "Mana recovery rate",
+  "metric.life_before_hit": "Life before enemy hit",
+  "metric.life_on_reaching_low_life": "Recovery on reaching low life",
   "metric.life_regen": "Life Regen",
   "metric.mana_regen": "Mana Regen",
   "metric.evade_chance": "Evade Chance",
@@ -1017,6 +1023,7 @@ export const en = {
   "local.mana_per_remnant": "Mana per remnant",
   "local.supported_elemental_hit_mult": "Elemental hit multiplier from supports",
   "local.prevent_elemental_ailments": "Cannot inflict elemental ailments",
+  "calcs.requiredInput": "Set {field} in Config",
   "calcs.sectionUtility": "Utility & Buildup",
 
   /* Stages & localized rarities & PoE2 Item Crafter */

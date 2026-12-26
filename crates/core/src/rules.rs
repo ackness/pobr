@@ -326,6 +326,8 @@ pub enum ScenarioVar {
     EnemiesIgnitedLastEightSeconds,
     EnemiesFrozenLastEightSeconds,
     MissingManaPct,
+    MissingLifePct,
+    SecondsSinceLowLifeRecovery,
     MissingEnergyShieldPct,
     SelfCurses,
 }
@@ -607,7 +609,9 @@ pub enum ModKey {
     LifeRegenPct,
     EsRegenFromEvasion,
     ManaRegen,
-    ManaRecoveryRate,
+    RecoveryRate,
+    MissingLifeRecoveredBeforeHit,
+    LowLifeRecovery,
     EsRechargeDelay,
     EsRechargeRate,
     LifeRecoup,
@@ -998,6 +1002,7 @@ impl CoverageGate {
 pub struct BindingRegistry {
     single: BTreeMap<String, Vec<EffectOp>>,
     multi: BTreeMap<Vec<String>, Vec<EffectOp>>,
+    required: BTreeMap<String, ScenarioVar>,
 }
 
 impl BindingRegistry {
@@ -1034,6 +1039,17 @@ impl BindingRegistry {
             .is_none()
             .ok_or_else(|| format!("duplicate single binding for `{k}`"))
     }
+    pub(crate) fn register_input(
+        &mut self,
+        id: &str,
+        var: ScenarioVar,
+        op: EffectOp,
+    ) -> Result<(), String> {
+        self.register_single(id, vec![op])?;
+        self.required.insert(id.to_owned(), var);
+        Ok(())
+    }
+
     pub fn register_multi(
         &mut self,
         stat_ids: Vec<String>,
@@ -1050,12 +1066,13 @@ impl BindingRegistry {
     /// Binds a `SourcePacket`: matches coupled multi-slot tuples first (non-overlapping),
     /// then single slots. Any unconsumed slot lands in `CoverageGate::unsupported`.
     pub fn bind_packet(&self, packet: &SourcePacket) -> (Vec<BoundEffect>, CoverageGate) {
-        self.bind_with_local(packet, |_| false)
+        self.bind_with_local(packet, &BTreeMap::new(), |_| false)
     }
 
     pub(crate) fn bind_with_local(
         &self,
         packet: &SourcePacket,
+        vars: &BTreeMap<ScenarioVar, f64>,
         mut bind: impl FnMut(&StatSlot) -> bool,
     ) -> (Vec<BoundEffect>, CoverageGate) {
         let n = packet.slots.len();
@@ -1118,7 +1135,20 @@ impl BindingRegistry {
             .enumerate()
             .filter(|&(i, _)| !consumed[i])
         {
-            if let Some(ops) = self.single.get(&slot.stat_id) {
+            if let Some(key) = self.required.get(&slot.stat_id)
+                && !vars.contains_key(key)
+            {
+                let name = serde_json::to_value(key).expect("scenario vars are strings");
+                gate.unsupported.log(
+                    id.0.clone(),
+                    &slot.stat_id,
+                    slot.value,
+                    format!(
+                        "missing_scenario_input:{}",
+                        name.as_str().unwrap_or_default()
+                    ),
+                );
+            } else if let Some(ops) = self.single.get(&slot.stat_id) {
                 emit(ops, vec![slot.clone()]);
             } else if let Some(ops) =
                 crate::rules_patterns::resolve_pattern_stat(&slot.stat_id, &self.single)

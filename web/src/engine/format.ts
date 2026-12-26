@@ -3,6 +3,7 @@ const percentagePoints = new Set([
   "movement_speed", "area_of_effect", "skill_duration", "mana_cost_efficiency",
   "crit_damage_reduction", "life_recoup", "mana_recoup", "life_leech_amount",
   "stun_buildup", "freeze_buildup", "armour_break_amount", "slow_potency",
+  "life_recovery_rate_mult", "mana_recovery_rate_mult",
   "knockback_distance_mult", "curse_delay_mult", "curse_effect_on_self",
   "es_recharge_rate_mult", "dodge_roll_speed_mult", "hit_damage_taken_mult",
   "dot_damage_taken_mult", "chaos_dot_damage_taken_mult",

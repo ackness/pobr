@@ -184,8 +184,9 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("recoup_%_elemental_damage_as_energy_shield", K::LifeRecoup, M::Base, U::PercentPoints, TM::ES | TM::ELEM),
         ("recoup_speed_+%", K::LifeRecoup, M::Inc, U::PercentPoints, TM::NONE),
         ("base_mana_leech_amount_+%", K::LifeLeechAmount, M::Inc, U::PercentPoints, TM::MANA),
-        ("life_recovery_rate_+%", K::LifeRegen, M::Inc, U::PercentPoints, TM::LIFE),
-        ("mana_recovery_rate_+%", K::ManaRecoveryRate, M::Inc, U::PercentPoints, TM::MANA),
+        ("recover_%_maximum_life_over_10_seconds_on_reaching_low_life_once_per_30_seconds", K::LowLifeRecovery, M::Base, U::PercentPoints,TM::NONE),
+        ("life_recovery_rate_+%", K::RecoveryRate, M::Inc, U::PercentPoints, TM::LIFE),
+        ("mana_recovery_rate_+%", K::RecoveryRate, M::Inc, U::PercentPoints, TM::MANA),
         ("energy_shield_gained_on_block", K::BlockRecovery, M::Base, U::Flat, TM::ES),
         ("flask_recovery_amount_%_to_recover_instantly", K::FlaskInstantPct, M::Base, U::PercentPoints, TM::FLASK),
         ("base_spirit_reservation_efficiency_+%", K::ReservationEfficiency, M::Inc, U::PercentPoints, TM::NONE),
@@ -432,7 +433,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("evasion_rating_+_when_on_low_life", K::Evasion, M::Base, U::Flat, TM::NONE, C::OnLowLife),
         ("ailment_chance_+%_vs_rare_or_unique_enemy", K::AilmentChance, M::Inc, U::PercentPoints, TM::AILMENT, C::EnemyRareOrUnique),
         ("while_curse_is_50%_expired_curse_effect_+%", K::BuffEffect, M::Inc, U::PercentPoints, TM::CURSE, C::EnemyCursed),
-        ("life_recovery_rate_while_in_presence_of_companion_+%", K::LifeRegen, M::Inc, U::PercentPoints, TM::NONE, C::HasAllyInPresence),
+        ("life_recovery_rate_while_in_presence_of_companion_+%", K::RecoveryRate, M::Inc, U::PercentPoints, TM::LIFE, C::HasAllyInPresence),
     ];
     for (id, key, mode, unit, req, cond) in rows {
         reg.register_single(id, vec![mc(T::Player, key, mode, unit, req, cond)])?;
@@ -480,6 +481,34 @@ fn positive(var: V) -> Tag {
 }
 
 fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
+    reg.register_input(
+        "life_recovery_rate_+%_per_5%_missing_life",
+        V::MissingLifePct,
+        mt(
+            T::Player,
+            K::RecoveryRate,
+            M::Inc,
+            U::PercentPoints,
+            TM::LIFE,
+            vec![Tag::PerVar {
+                var: V::MissingLifePct,
+                div: 5.,
+                cap: None,
+            }],
+        ),
+    )?;
+    reg.register_input(
+        "missing_life_%_gained_as_life_before_hit",
+        V::MissingLifePct,
+        m(
+            T::Player,
+            K::MissingLifeRecoveredBeforeHit,
+            M::Base,
+            U::PercentPoints,
+            TM::NONE,
+        ),
+    )?;
+
     let percent = |stat| Tag::PercentStat { stat, cap: None };
     let per_var = |var, div| Tag::PerVar {
         var,

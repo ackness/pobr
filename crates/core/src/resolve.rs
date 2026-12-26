@@ -553,7 +553,16 @@ pub(crate) fn resolve_build_with_pack(
                 (spirit_flat * per_spirit_pct * res_mult / (1.0 + eff / 100.0).max(0.01)).max(0.0);
             total_life_res_pct += pct;
         }
-        if total_life_res_pct > 0.0 && 100.0 - total_life_res_pct <= 35.0 {
+        ctx.out.reserved_life_pct = total_life_res_pct.clamp(0., 100.);
+        if total_life_res_pct >= 100. {
+            ctx.unsup.log(
+                "reservation",
+                "reserved_life_pct",
+                total_life_res_pct,
+                "insufficient_life_to_reserve",
+            );
+        }
+        if ctx.out.reserved_life_pct >= 65. {
             ctx.out
                 .scenario
                 .conditions

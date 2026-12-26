@@ -134,6 +134,8 @@ pub struct BuildSpec {
     pub class_name: String,
     pub base_life: f64,
     pub base_mana: f64,
+    #[serde(skip)]
+    pub reserved_life_pct: f64,
     pub base_es: f64,
     pub base_armour: f64,
     pub base_evasion: f64,
@@ -222,6 +224,7 @@ impl Default for BuildSpec {
             class_name: String::new(),
             base_life: 1000.0,
             base_mana: 300.0,
+            reserved_life_pct: 0.,
             base_es: 0.0,
             base_armour: 0.0,
             base_evasion: 0.0,
@@ -560,7 +563,7 @@ fn stage1_resolve(
         let item = flasks
             .iter()
             .position(|f| f.slot == slot && f.id == pkt.provenance.entity_id);
-        let (bound, pkt_gate) = registry.bind_with_local(pkt, |stat| {
+        let (bound, pkt_gate) = registry.bind_with_local(pkt, &build.scenario.vars, |stat| {
             pkt_flags & PKT_PLAYER != 0
                 && (item.is_some_and(|i| flasks[i].bind(stat))
                     || flasks::bind_use(flasks, stat)

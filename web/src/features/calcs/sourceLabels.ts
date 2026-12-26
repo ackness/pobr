@@ -1,3 +1,4 @@
+import type { TranslationKey } from "../../i18n/locales/en";
 import { useMemo } from "react";
 import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
@@ -55,7 +56,10 @@ export function useSourceLabels(active: boolean) {
     const s = index?.byInstance.get(id);
     return s ? label(s) : id;
   }
-  const reason = (key: string) =>
-    REASON_LABELS[key]?.[locale === "en" ? 0 : locale === "zh-CN" ? 1 : 2] ?? key;
+  function reason(key: string) {
+    const field = key.split("missing_scenario_input:")[1];
+    if (field) return t("calcs.requiredInput", { field: t(`var.${field}` as TranslationKey) ?? field });
+    return REASON_LABELS[key]?.[locale === "en" ? 0 : locale === "zh-CN" ? 1 : 2] ?? key;
+  }
   return { index, report, label, instanceLabel, reason };
 }

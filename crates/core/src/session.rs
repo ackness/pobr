@@ -56,6 +56,10 @@ pub enum MetricId {
     CritChance,
     CritMult,
     LifeRegen,
+    LifeRecoveryRateMult,
+    ManaRecoveryRateMult,
+    LifeBeforeHit,
+    LifeOnReachingLowLife,
     ManaRegen,
     EvadeChance,
     BlockChance,
@@ -711,6 +715,19 @@ fn project_metric(
         MetricId::CritChance => main_hand().map_or(0.0, |h| h.hit.crit_chance),
         MetricId::CritMult => main_hand().map_or(2.0, |h| h.hit.crit_mult),
         MetricId::LifeRegen => out.survival.life_regen,
+        MetricId::LifeRecoveryRateMult => mult(K::RecoveryRate, T::LIFE),
+        MetricId::ManaRecoveryRateMult => mult(K::RecoveryRate, T::MANA),
+        MetricId::LifeBeforeHit => out.survival.life_before_hit,
+        MetricId::LifeOnReachingLowLife => {
+            if out
+                .snapshot
+                .within(ScenarioVar::SecondsSinceLowLifeRecovery, 30.)
+            {
+                0.
+            } else {
+                out.snapshot.max_life * pct(K::LowLifeRecovery, T::NONE) / 100.
+            }
+        }
         MetricId::ManaRegen => out.survival.mana_regen,
         MetricId::EvadeChance => out.survival.evade_chance.ok_or("missing_enemy_accuracy")?,
         MetricId::BlockChance => out.survival.block_chance,

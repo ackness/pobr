@@ -16,6 +16,7 @@ import {
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import {
   CHARM_EVENTS,
+  hasExplicitZero,
   CONDITION_KEYS,
   type ScenarioPatch,
   type ConditionKey,
@@ -122,6 +123,8 @@ const SCENARIO_VARS: readonly string[] = [
   "blinded_enemies_in_presence",
   "enemies_ignited_last_eight_seconds",
   "enemies_frozen_last_eight_seconds",
+  "missing_life_pct",
+  "seconds_since_low_life_recovery",
   "missing_mana_pct",
   "missing_energy_shield_pct",
   "seconds_since_runic_influx",
@@ -170,7 +173,7 @@ export function ScenarioPanel() {
     [sc.conditions],
   );
   const vars = sc.vars ?? {};
-  const isSet = (k: string) => k.startsWith("seconds_since_") ? vars[k] != null : !!vars[k];
+  const isSet = (k: string) => hasExplicitZero(k) ? vars[k] != null : !!vars[k];
   const activeVarCount = SCENARIO_VARS.filter(isSet).length;
   const totalActive = activeConds.size + activeVarCount;
 
@@ -491,16 +494,16 @@ export function ScenarioPanel() {
             <p className="text-xs text-muted">{t("scenario.clockHint")}</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
               {SCENARIO_VARS.filter(filterVar).map((key) => {
-                const clock = key.startsWith("seconds_since_");
-                const max = key === "missing_mana_pct" ? 100 : key === "khatal_stacks" ? 8 : undefined;
+                const optional = hasExplicitZero(key);
+                const max = key.endsWith("_pct") ? 100 : key === "khatal_stacks" ? 8 : key === "purple_flames" ? 10 : undefined;
                 return (
                   <label key={key} className={`rounded-app-sm border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
                     isSet(key) ? "border-primary/45 bg-accent/40" : "border-border bg-bg/50"
                   }`}>
                     <span className="text-fg">{t(`var.${key}` as TranslationKey)}</span>
                     <input
-                      type="number" min={0} max={max} step={clock ? "any" : 1}
-                      placeholder={clock ? "—" : "0"}
+                      type="number" min={0} max={max} step={optional || key.endsWith("_pct") ? "any" : 1}
+                      placeholder={optional ? "—" : "0"}
                       value={vars[key] ?? ""}
                       onChange={({ currentTarget: input }) => {
                         const n = Math.max(0, input.valueAsNumber);

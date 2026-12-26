@@ -215,6 +215,8 @@ export const zhTW: TranslationDict = {
   "var.enemies_frozen_last_eight_seconds": "過去 8 秒冰凍的敵人數",
   "var.seconds_since_runic_influx": "符文湧動已持續（秒）",
   "var.missing_energy_shield_pct": "已損失能量護盾（%）",
+  "var.missing_life_pct": "已損失的未保留生命（%）",
+  "var.seconds_since_low_life_recovery": "距上次低血回復（秒）",
   "var.missing_mana_pct": "已損失魔力 (%)",
   "var.rage": "盛怒層數",
   "var.withered_stacks": "凋零層數",
@@ -338,6 +340,10 @@ export const zhTW: TranslationDict = {
   "metric.ehp": "有效生命",
   "metric.crit_chance": "暴擊率",
   "metric.crit_mult": "暴擊倍率",
+  "metric.life_recovery_rate_mult": "生命回復速率",
+  "metric.mana_recovery_rate_mult": "魔力回復速率",
+  "metric.life_before_hit": "敵人擊中前的生命",
+  "metric.life_on_reaching_low_life": "進入低血狀態時回復生命",
   "metric.life_regen": "生命回復",
   "metric.mana_regen": "魔力回復",
   "metric.evade_chance": "閃避率",
@@ -1019,6 +1025,7 @@ export const zhTW: TranslationDict = {
   "local.mana_per_remnant": "每個痕跡回復魔力",
   "local.supported_elemental_hit_mult": "輔助提供的元素擊中倍率",
   "local.prevent_elemental_ailments": "無法造成元素異常狀態",
+  "calcs.requiredInput": "請在設定中填寫「{field}」",
   "calcs.sectionUtility": "實用與控制積蓄",
 
   /* Stages & localized rarities & PoE2 Item Crafter */

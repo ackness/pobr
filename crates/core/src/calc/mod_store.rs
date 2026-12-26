@@ -120,7 +120,9 @@ impl StatSnapshot {
             ScenarioVar::PlayerInt => self.intelligence,
             ScenarioVar::PlayerMaxLife => self.max_life,
             ScenarioVar::PlayerMaxMana => self.max_mana,
-            ScenarioVar::MissingManaPct | ScenarioVar::MissingEnergyShieldPct => self
+            ScenarioVar::MissingLifePct
+            | ScenarioVar::MissingManaPct
+            | ScenarioVar::MissingEnergyShieldPct => self
                 .vars
                 .get(&var)
                 .copied()

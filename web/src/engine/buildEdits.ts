@@ -3,6 +3,7 @@ import type { Locale } from "../i18n/types";
 import { applyScenarioPatches, cloneBuildSpec } from "./presets";
 import { setReward } from "./questRewards";
 import {
+  hasExplicitZero,
   type BuildSpec,
   type ConditionKey,
   type EngineAdapter,
@@ -309,7 +310,7 @@ export function useBuildEdits(
       setScenarioVar: (key: string, value?: number) => {
         commitBuild((prev) => {
           const next = applyScenarioPatches(prev, [{ op: "set_scenario_var", var: key, value: value ?? 0 }]);
-          if (value == null || (value === 0 && !key.startsWith("seconds_since_"))) {
+          if (value == null || (value === 0 && !hasExplicitZero(key))) {
             delete next.scenario?.vars?.[key];
           }
           return next;

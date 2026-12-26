@@ -300,7 +300,8 @@ impl Equipped<'_> {
         let seconds = (local_time * 10.0).round() / 10.0 * duration / rate;
         let instant_pct = (r.instant + p.base(K::FlaskInstantPct, tags)).clamp(0.0, 100.0);
         let instant = instant_pct / 100.0;
-        let amount = quality * factor(r.recovery) * (instant + (1.0 - instant) * duration);
+        let over_time = duration * p.mult(K::RecoveryRate, tags);
+        let amount = quality * factor(r.recovery) * (instant + (1.0 - instant) * over_time);
         let amount = amount
             * p.flask_recovery(tags)
             * if snap.has_cond(low) {

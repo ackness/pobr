@@ -28,6 +28,8 @@ For a trial change, stage an operation in **Config** and select **Simulate What-
 
 ## Inspect damage and sources
 
+For life-dependent defences, set **Missing unreserved life (%)** in **Config**. Enter 0 for full available life. A blank value leaves modifiers requiring the missing amount unresolved. Life before a hit includes recovery triggered before that hit. Recovery on reaching low life is a separate one-time amount before the missing-life cap. Its cooldown starts after activation.
+
 **Calcs → Metrics** shows each flask or charm starting at full charges. In **Config**, choose a charm event or enter seconds since a flask use. Leave the time blank to preview a full-charge use without activating Guard or Bloodwell. Enter 0 for the instant of use. Charges gained from a skill assume an empty flask and the specified upfront life cost. Expected uses include the chance to conserve charges. Duplicate bases with indistinguishable modifiers appear in the coverage report.
 
 The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
