@@ -349,3 +349,34 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
             .any(|u| u.reason == "invalid_enemy_hit_damage")
     );
 }
+
+#[test]
+fn flask_recovery_rate_is_independent_of_amount_and_resource() {
+    use MetricId::{
+        FlaskLifeRecoveryRateMult, FlaskManaRecoveryMult, FlaskManaRecoveryRateMult,
+        FlaskRecoveryMult,
+    };
+    let r = Session::open(BuildSpec {
+        packets: vec![pkt(
+            "rates",
+            &[
+                ("flask_mana_recovery_rate_+%", 20.0),
+                ("flask_recovery_speed_+%", 10.0),
+                ("flask_life_to_recover_+%", 35.0),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[
+        FlaskRecoveryMult,
+        FlaskManaRecoveryMult,
+        FlaskLifeRecoveryRateMult,
+        FlaskManaRecoveryRateMult,
+    ]);
+    assert!(r.complete);
+    approx(r.metrics[&FlaskRecoveryMult], 135.0, 1e-9);
+    approx(r.metrics[&FlaskManaRecoveryMult], 100.0, 1e-9);
+    approx(r.metrics[&FlaskLifeRecoveryRateMult], 110.0, 1e-9);
+    approx(r.metrics[&FlaskManaRecoveryRateMult], 130.0, 1e-9);
+}

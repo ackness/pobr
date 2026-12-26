@@ -118,6 +118,12 @@ impl StatSnapshot {
             ScenarioVar::PlayerInt => self.intelligence,
             ScenarioVar::PlayerMaxLife => self.max_life,
             ScenarioVar::PlayerMaxMana => self.max_mana,
+            ScenarioVar::MissingManaPct => self
+                .vars
+                .get(&var)
+                .copied()
+                .unwrap_or(0.0)
+                .clamp(0.0, 100.0),
             other => self.vars.get(&other).copied().unwrap_or(0.0),
         }
     }

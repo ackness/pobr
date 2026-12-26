@@ -2601,3 +2601,284 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
     approx(sf.metrics[&MetricId::LightningRes], 0.0); // player lightning res ignored
     approx(sf.metrics[&MetricId::MainHandAvgHit], 160.0); // enemy lightning res = -60% => 1.6x
 }
+
+#[test]
+fn passive_counts_scale_in_whole_steps_and_require_paired_caps() {
+    use ScenarioVar as V;
+    for (attacks, missing, aps, regen) in [
+        (0.0, 0.0, 1.0, 12.0),
+        (2.0, 29.0, 1.06, 14.4),
+        (9.0, 100.0, 1.12, 24.0),
+    ] {
+        let r = Session::open(BuildSpec {
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            scenario: ScenarioInput {
+                vars: [
+                    (V::AttacksUsedRecently, attacks),
+                    (V::MissingManaPct, missing),
+                ]
+                .into(),
+                ..Default::default()
+            },
+            packets: vec![passive_pkt(
+                "steps",
+                &[
+                    ("attack_speed_+%_per_attack_used_recently_up_to_12%", 3.0),
+                    ("mana_regeneration_rate_+%_per_10%_missing_mana", 10.0),
+                ],
+            )],
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[MetricId::MainHandAps, MetricId::ManaRegen]);
+        assert!(r.complete);
+        approx(r.metrics[&MetricId::MainHandAps], aps);
+        approx(r.metrics[&MetricId::ManaRegen], regen);
+    }
+    let reg = pobr_core::build_default_registry().unwrap();
+    for stat in [
+        "sword_notable_attack_speed_+%_per_enemy_killed_recently_with_cap",
+        "sword_notable_attack_speed_+%_per_enemy_killed_recently_cap",
+        "life_recovery_rate_+%_per_5%_missing_life",
+        "missing_life_%_gained_as_life_before_hit",
+    ] {
+        let (effects, gate) = reg.bind_packet(&passive_pkt("partial", &[(stat, 5.0)]));
+        assert!(effects.is_empty());
+        assert_eq!(gate.unsupported[0].stat_id, stat);
+    }
+}
+
+#[test]
+fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
+    use ScenarioVar as V;
+    let Some(pack) = load_pack() else { return };
+    let sword = pack
+        .base_items
+        .iter()
+        .find(|b| b.weapon.is_some() && b.id.contains("Sword"))
+        .unwrap();
+    let eval = |sword_equipped, different, uses, count| {
+        let mut b = BuildSpec {
+            allocated_passives: vec![9187, 38053, 27290, 59263, 2814, 48925, 1352, 52684],
+            ..Default::default()
+        };
+        b.scenario.vars = [
+            (V::DifferentWarcriesUsedRecently, different),
+            (V::WarcriesUsedRecently, uses),
+            (V::EnemiesKilledRecently, count),
+            (V::EnemiesIgnitedLastEightSeconds, count),
+            (V::EnemiesFrozenLastEightSeconds, count),
+            (V::EnemyHitsTakenRecently, count),
+            (V::BlindedEnemiesInPresence, count),
+        ]
+        .into();
+        if sword_equipped {
+            b.equipped_bases
+                .push((SlotKind::WeaponMain, sword.id.clone()));
+        }
+        let r = Session::open_with_pack(b, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[
+                MetricId::MainHandAvgHit,
+                MetricId::MainHandAps,
+                MetricId::AreaOfEffect,
+                MetricId::SkillDuration,
+                MetricId::StunThreshold,
+            ]);
+        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        r.metrics
+    };
+    let plain = eval(false, 0.0, 0.0, 0.0);
+    approx(plain[&MetricId::MainHandAvgHit], 150.0);
+    let cries = eval(false, 2.0, 3.0, 0.0);
+    approx(cries[&MetricId::MainHandAvgHit], 246.0);
+    let no_sword = eval(false, 0.0, 0.0, 2.0);
+    approx(no_sword[&MetricId::MainHandAvgHit], 165.0);
+    approx(
+        no_sword[&MetricId::MainHandAps],
+        plain[&MetricId::MainHandAps],
+    );
+    approx(no_sword[&MetricId::AreaOfEffect], 108.0);
+    let base = eval(true, 0.0, 0.0, 0.0);
+    for (count, speed, area, duration, stun) in [
+        (2.0, 1.04, 114.0, 116.0, 1.2),
+        (15.0, 1.2, 170.0, 140.0, 2.0),
+    ] {
+        let m = eval(true, 0.0, 0.0, count);
+        approx(
+            m[&MetricId::MainHandAps],
+            base[&MetricId::MainHandAps] * speed,
+        );
+        approx(m[&MetricId::AreaOfEffect], area);
+        approx(m[&MetricId::SkillDuration], duration);
+        approx(
+            m[&MetricId::StunThreshold],
+            base[&MetricId::StunThreshold] * stun,
+        );
+    }
+}
+
+#[test]
+fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
+    use MetricId::{CharmUtilityMult, FlaskManaRecoveryMult, FlaskRecoveryMult};
+    let metrics = [
+        FlaskRecoveryMult,
+        FlaskManaRecoveryMult,
+        CharmUtilityMult,
+        MetricId::FlaskLifeRecoveryRateMult,
+        MetricId::FlaskManaRecoveryRateMult,
+    ];
+    let unsupported = [
+        "local_charges_used_+%",
+        "local_flask_duration_+%_final",
+        "local_flask_enemies_ignited_during_flask_effect_damage_taken_+%",
+        "local_flask_recovery_speed_+%",
+        "flasks_%_chance_to_not_consume_charges",
+        "charm_charges_gained_+%",
+        "charm_charges_used_+%",
+        "charm_duration_+%",
+        "magic_charm_effect_+%",
+    ];
+    let r = Session::open(BuildSpec {
+        packets: vec![
+            passive_pkt("utility", &unsupported.map(|s| (s, 50.0))),
+            item_pkt(
+                "amount",
+                SlotKind::Flask,
+                &[
+                    ("local_flask_life_to_recover_+%", 20.0, true),
+                    ("local_flask_life_to_recover_+%_final", 25.0, true),
+                    ("local_flask_mana_to_recover_+%", 15.0, true),
+                ],
+            ),
+        ],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&metrics);
+    assert!(!r.complete);
+    assert_eq!(
+        r.coverage_gate
+            .unsupported
+            .iter()
+            .map(|u| u.stat_id.as_str())
+            .collect::<Vec<_>>(),
+        unsupported
+    );
+    approx(r.metrics[&FlaskRecoveryMult], 150.0);
+    approx(r.metrics[&FlaskManaRecoveryMult], 115.0);
+    approx(r.metrics[&CharmUtilityMult], 100.0);
+    approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 100.0);
+    approx(r.metrics[&MetricId::FlaskManaRecoveryRateMult], 100.0);
+
+    let Some(pack) = load_pack() else { return };
+    let r = Session::open_with_pack(
+        BuildSpec {
+            allocated_passives: vec![16, 413, 17706, 16329, 7183, 247, 989, 1973, 17133],
+            ..Default::default()
+        },
+        pack,
+    )
+    .unwrap()
+    .eval(&metrics);
+    assert!(!r.complete);
+    assert_eq!(r.coverage_gate.unsupported.len(), 6);
+    approx(r.metrics[&FlaskRecoveryMult], 120.0);
+    approx(r.metrics[&FlaskManaRecoveryMult], 125.0);
+    approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 140.0);
+    approx(r.metrics[&MetricId::FlaskManaRecoveryRateMult], 100.0);
+}
+
+#[test]
+fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
+    let unsupported = [
+        "projectiles_fork",
+        "projectile_chance_to_fork_%",
+        "chance_to_fork_extra_projectile_%",
+        "support_fork_forked_projectile_damage_+%_final",
+        "always_pierce",
+        "base_chance_to_pierce_%",
+        "projectile_base_number_of_targets_to_pierce",
+        "arrow_base_number_of_targets_to_pierce",
+        "base_additional_chain_chance_%",
+        "local_additional_attack_chain_chance_%",
+        "projectile_chance_to_chain_1_extra_time_from_terrain_%",
+    ];
+    let r = Session::open(BuildSpec {
+        active_skill_types: vec!["Projectile".into()],
+        packets: vec![
+            passive_pkt("chains", &[("number_of_chains", 2.0)]),
+            passive_pkt("other", &unsupported.map(|s| (s, 25.0))),
+        ],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::ProjectileChains, MetricId::MainHandAvgHit]);
+    assert!(!r.complete);
+    assert_eq!(
+        r.coverage_gate
+            .unsupported
+            .iter()
+            .map(|u| u.stat_id.as_str())
+            .collect::<Vec<_>>(),
+        unsupported
+    );
+    approx(r.metrics[&MetricId::ProjectileChains], 2.0);
+    approx(r.metrics[&MetricId::MainHandAvgHit], 150.0);
+
+    let Some(pack) = load_pack() else { return };
+    let r = Session::open_with_pack(
+        BuildSpec {
+            allocated_passives: vec![9151],
+            skill_level: Some(("SparkPlayer".into(), 20)),
+            linked_supports: vec!["SupportForkPlayer".into()],
+            ..Default::default()
+        },
+        pack,
+    )
+    .unwrap()
+    .eval(&[MetricId::ProjectileChains]);
+    assert!(!r.complete);
+    approx(r.metrics[&MetricId::ProjectileChains], 0.0);
+    for id in [
+        "chance_to_fork_extra_projectile_%",
+        "projectiles_fork",
+        "support_fork_forked_projectile_damage_+%_final",
+    ] {
+        assert!(
+            r.coverage_gate.unsupported.iter().any(|u| u.stat_id == id),
+            "{:?}",
+            r.coverage_gate.unsupported
+        );
+    }
+}
+
+#[test]
+fn pattern_tails_keep_skill_tags_modes_and_unknown_qualifiers() {
+    let r = Session::open(BuildSpec {
+        active_skill_types: vec!["Projectile".into()],
+        packets: vec![passive_pkt(
+            "tails",
+            &[
+                ("projectile_attack_speed_+%", 20.0),
+                ("projectile_attack_speed_+%_final", 50.0),
+                ("projectile_cast_speed_+%", 100.0),
+                ("projectile_critical_hit_damage_+%", 30.0),
+                ("forked_projectile_damage_+%_final", 40.0),
+                ("projectile_accuracy_rating_+%_final", 10.0),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[
+        MetricId::MainHandAps,
+        MetricId::MainHandAvgHit,
+        MetricId::CritMult,
+    ]);
+    assert!(!r.complete);
+    assert_eq!(r.coverage_gate.unsupported.len(), 2);
+    approx(r.metrics[&MetricId::MainHandAps], 2.7);
+    approx(r.metrics[&MetricId::MainHandAvgHit], 150.0);
+    approx(r.metrics[&MetricId::CritMult], 2.3);
+}

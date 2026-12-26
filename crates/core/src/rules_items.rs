@@ -9,16 +9,7 @@ use crate::rules::{
 use crate::types::DamageType as D;
 
 pub(crate) fn m(target: T, key: K, mode: M, unit: U, req: TM) -> EffectOp {
-    EffectOp::Mod {
-        target,
-        key,
-        mode,
-        unit,
-        req,
-        exc: TM::NONE,
-        expr: ValueExpr::Slot(0),
-        tags: Vec::new(),
-    }
+    mt(target, key, mode, unit, req, Vec::new())
 }
 
 pub(crate) fn mt(target: T, key: K, mode: M, unit: U, req: TM, tags: Vec<Tag>) -> EffectOp {
@@ -607,9 +598,6 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_base_stun_duration_+%", K::StunBuildup, M::Inc, U::PercentPoints, TM::NONE),
         ("local_hit_damage_stun_multiplier_+%", K::StunBuildup, M::Inc, U::PercentPoints, TM::NONE),
     ])?;
-    reg.register_single("local_additional_attack_chain_chance_%", vec![
-        mt(T::Player, K::ProjectileChains, M::Base, U::Flat, TM::ATTACK | TM::PROJECTILE, vec![Tag::Scale(0.01)]),
-    ])?;
     // PoB2 already bakes socketed augment scaling into exported `{rune}` lines; avoid double-scaling.
     reg.register_single("local_socketed_items_effect_+%", vec![EffectOp::NoCombatEffect])?;
     reg.register_single("local_display_socketed_gems_damage_+%_final_while_on_low_life", vec![mc(T::SelfItem, K::Unmodeled, M::More, U::PercentPoints, TM::NONE, C::OnLowLife)])?;
@@ -728,12 +716,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("melee_attacks_number_of_additional_projectiles", K::ExtraProjectileChance, M::Base, U::Flat, TM::MELEE),
         ("grenade_skill_number_of_additional_projectiles", K::ExtraProjectileChance, M::Base, U::Flat, TM::GRENADE),
         ("spell_skills_fire_2_additional_projectiles_final_chance_%", K::ExtraProjectileChance, M::Base, U::PercentPoints, TM::SPELL),
-        ("base_chance_to_pierce_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
-        ("projectile_base_number_of_targets_to_pierce", K::ProjectileChains, M::Base, U::Flat, TM::PROJECTILE),
-        ("base_additional_chain_chance_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
-        ("projectile_chance_to_chain_1_extra_time_from_terrain_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
-        ("chance_to_fork_extra_projectile_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
-        ("projectile_chance_to_fork_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
         ("your_slam_aftershock_chance_%", K::AftershockChance, M::Base, U::PercentPoints, TM::SLAM),
         ("armour_break_amount_+%", K::ArmourBreakAmount, M::Inc, U::PercentPoints, TM::NONE),
         ("broken_armour_and_sundered_armour_debuff_effect_+%", K::ArmourBreakAmount, M::Inc, U::PercentPoints, TM::NONE),
@@ -819,8 +801,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("local_non_unique_item_explicit_prefix_mod_magnitudes_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::NONE),
         ("local_rune_effect_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::NONE),
         ("local_additional_charm_slots", K::Unmodeled, M::Base, U::Flat, TM::CHARM),
-        ("charm_charges_gained_+%", K::CharmUtility, M::Inc, U::PercentPoints, TM::CHARM),
-        ("charm_charges_used_+%", K::CharmUtility, M::Inc, U::NegatedPercent, TM::CHARM),
         ("base_avoid_chill_%", K::SelfAilmentAvoidance, M::Base, U::PercentPoints, TM::CHILL),
         ("base_avoid_freeze_%", K::SelfAilmentAvoidance, M::Base, U::PercentPoints, TM::FREEZE),
         ("base_avoid_ignite_%", K::SelfAilmentAvoidance, M::Base, U::PercentPoints, TM::IGNITE),
@@ -884,11 +864,18 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("recover_10%_of_maximum_mana_on_skill_use_%", K::Unmodeled, M::Base, U::PercentPoints, TM::MANA),
         ("mana_degeneration_%_per_minute_not_in_grace", K::ManaDegenPct, M::Base, U::PerMinute, TM::NONE),
         // Flask & Charm recovery, charges, guard & spirit mechanics
-        ("flask_life_recovery_rate_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::LIFE),
-        ("flask_mana_recovery_rate_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
+        // Recovery amount is distinct from recovery speed, charges and duration.
+        ("flask_life_to_recover_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::LIFE),
+        ("flask_mana_to_recover_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
+        ("flask_life_and_mana_to_recover_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK),
+        ("local_flask_life_to_recover_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::LIFE),
+        ("local_flask_life_to_recover_+%_final", K::FlaskRecovery, M::More, U::PercentPoints, TM::FLASK | TM::LIFE),
+        ("local_flask_mana_to_recover_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
+        ("flask_life_recovery_rate_+%", K::FlaskRecoveryRate, M::Inc, U::PercentPoints, TM::FLASK | TM::LIFE),
+        ("flask_mana_recovery_rate_+%", K::FlaskRecoveryRate, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
+        ("flask_recovery_speed_+%", K::FlaskRecoveryRate, M::Inc, U::PercentPoints, TM::FLASK),
+        ("charm_effect_+%", K::CharmUtility, M::Inc, U::PercentPoints, TM::CHARM),
         ("flask_charges_gained_+%", K::FlaskChargesPerMin, M::Inc, U::PercentPoints, TM::FLASK),
-        ("flask_charges_used_+%", K::FlaskRecovery, M::Inc, U::NegatedPercent, TM::FLASK),
-        ("local_charges_used_+%", K::FlaskRecovery, M::Inc, U::NegatedPercent, TM::FLASK),
         ("local_charges_added_+%", K::FlaskChargesPerMin, M::Inc, U::PercentPoints, TM::FLASK),
         ("local_%_chance_to_gain_flask_charge_on_kill", K::FlaskChargeOnKillChance, M::Base, U::PercentPoints, TM::FLASK),
         ("local_flask_always_drinking", K::Flag(F::FlaskAlwaysActive), M::Flag, U::Flat, TM::NONE),
@@ -964,7 +951,6 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("leech_%_blood_loss_of_target_on_kill", K::LifeLeechAmount, M::Inc, U::PercentPoints, TM::LIFE),
         ("titan_maximum_life_+%_final", K::Life, M::More, U::PercentPoints, TM::NONE),
         ("base_intimidate_effect_+%", K::IntimidateEffect, M::Inc, U::PercentPoints, TM::NONE),
-        ("arrow_base_number_of_targets_to_pierce", K::ProjectileChains, M::Base, U::Flat, TM::BOW | TM::PROJECTILE),
     ])?;
     reg.register_single(
         "resolute_technique",
@@ -1485,8 +1471,6 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "headhunter_corruption_mod_index_X_into_random_shrine_mod",
         "unique_local_flask_gain_x_charges_for_each_%_of_maximum_life_spent_on_upfront_skill_costs",
         "local_unique_flask_mana_flask_recovery_can_overcap_mana_during_flask_effect",
-        "charms_%_chance_on_use_to_use_another_charm_without_consuming_charges",
-        "flasks_%_chance_to_not_consume_charges",
         "remove_corrupted_blood_on_life_flask_use",
         "remove_bleed_on_life_flask_use",
         "remove_ignite_on_mana_flask_use",

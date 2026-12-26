@@ -1332,12 +1332,7 @@ fn stage3_hand_hits(
             default_ctx | TagMask::PROJECTILE,
             0.0,
         )
-        .max(0.0)
-        + if p.flag(FlagId::ProjectilesFork, default_ctx | TagMask::PROJECTILE) {
-            1.0
-        } else {
-            0.0
-        };
+        .max(0.0);
     let mark_effect_mult = 100.0 * p.mult(ModKey::MarkEffect, TagMask::MARK);
     let fissure_chance = p
         .eval(ModKey::FissureChance, default_ctx | TagMask::SLAM, 0.0)

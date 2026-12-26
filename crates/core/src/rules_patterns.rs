@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use crate::rules::{
     AggMode, ConditionKey, EffectOp, ModKey, ModTag, StatRef, TagMask, TargetSel, UnitKind,
-    ValueExpr,
 };
+use crate::rules_items::m;
 
 /// Protected fail-closed canaries and unmodeled test stats (NEVER pattern-matched).
 const CANARY_EXACT: &[&str] = &[
@@ -45,19 +45,6 @@ fn is_blocked_stat(s: &str) -> bool {
         || s.contains("impale")
         || s.contains("allies_in_presence_")
         || s.starts_with("support_slower_projectiles_")
-}
-
-fn m(target: TargetSel, key: ModKey, mode: AggMode, unit: UnitKind, req: TagMask) -> EffectOp {
-    EffectOp::Mod {
-        target,
-        key,
-        mode,
-        unit,
-        req,
-        exc: TagMask::NONE,
-        expr: ValueExpr::Slot(0),
-        tags: Vec::new(),
-    }
 }
 
 /// Strictly parses a qualifier prefix (everything before an orthogonal stat tail like
@@ -355,62 +342,30 @@ fn try_condition_suffix(
         .or_else(|| lookup(&format!("base_{stem}")))
         .or_else(|| stem.strip_prefix("base_").and_then(lookup))
         .or_else(|| {
-            (stem == "movement_speed_+%")
-                .then(|| lookup("base_movement_velocity_+%"))
-                .flatten()
-        })
-        .or_else(|| {
-            (stem == "area_of_effect_+%")
-                .then(|| lookup("base_skill_area_of_effect_+%"))
-                .flatten()
-        })
-        .or_else(|| {
-            (stem == "hit_damage_+%")
-                .then(|| lookup("damage_+%"))
-                .flatten()
-        })
-        .or_else(|| {
-            (stem == "life_regeneration_rate_+%")
-                .then(|| lookup("life_recovery_rate_+%"))
-                .flatten()
-        })
-        .or_else(|| {
-            (stem == "life_regeneration_rate_per_minute_%")
-                .then(|| lookup("life_regeneration_rate_per_minute_%"))
-                .flatten()
-        })
-        .or_else(|| {
-            matches!(
-                stem,
-                "critical_hit_damage_bonus_+%" | "critical_damage_bonus_+"
-            )
-            .then(|| lookup("base_critical_strike_multiplier_+"))
-            .flatten()
-        })
-        .or_else(|| {
-            (stem == "armour_+%")
-                .then(|| lookup("physical_damage_reduction_rating_+%"))
-                .flatten()
+            lookup(match stem {
+                "movement_speed_+%" => "base_movement_velocity_+%",
+                "area_of_effect_+%" => "base_skill_area_of_effect_+%",
+                "hit_damage_+%" => "damage_+%",
+                "life_regeneration_rate_+%" => "life_recovery_rate_+%",
+                "critical_hit_damage_bonus_+%" | "critical_damage_bonus_+" => {
+                    "base_critical_strike_multiplier_+"
+                }
+                "armour_+%" => "physical_damage_reduction_rating_+%",
+                _ => return None,
+            })
         })?;
 
-    if base_ops.is_empty()
-        || !base_ops
-            .iter()
-            .all(|op| matches!(op, EffectOp::Mod { key, .. } if !matches!(key, ModKey::Unmodeled)))
-    {
-        return None;
+    let mut ops = base_ops.clone();
+    for op in &mut ops {
+        let EffectOp::Mod { key, tags, .. } = op else {
+            return None;
+        };
+        if *key == ModKey::Unmodeled {
+            return None;
+        }
+        tags.push(tag.clone());
     }
-    let out: Vec<EffectOp> = base_ops
-        .iter()
-        .map(|op| {
-            let mut cloned = op.clone();
-            if let EffectOp::Mod { tags, .. } = &mut cloned {
-                tags.push(tag.clone());
-            }
-            cloned
-        })
-        .collect();
-    Some(out)
+    Some(ops)
 }
 
 /// Resolves systematic PoE2 stat patterns not explicitly listed in `BindingRegistry::single`.
@@ -445,9 +400,6 @@ pub(crate) fn resolve_pattern_stat(
                 | "you_have_packleader_buff"
                 | "eviscerate_number_of_flickers_per_frenzy_charges_consumed"
                 | "each_arrow_fired_gains_random_perdandus_prefix"
-                | "support_fork_forked_projectile_damage_+%_final"
-                | "sword_notable_attack_speed_+%_per_enemy_killed_recently_cap"
-                | "sword_notable_area_of_effect_+%_per_enemy_killed_recently_cap"
                 | "is_source_of_chaining_lightning_damage"
                 | "link_skills_grant_random_linked_minion_rare_monster_mods_on_kill_centiseconds"
         )
@@ -460,51 +412,7 @@ pub(crate) fn resolve_pattern_stat(
         return Some(ops);
     }
 
-    // 3. Orthogonal Charm & Flask percentage recovery/effect modifiers (strictly Inc/More only)
-    if (stat_id.starts_with("charm_")
-        || stat_id.starts_with("local_charm_")
-        || stat_id.contains("_charm_"))
-        && (stat_id.ends_with("_+%") || stat_id.ends_with("_+%_final"))
-        && (stat_id.contains("_effect_") || stat_id.contains("_duration_"))
-    {
-        let mode = if stat_id.ends_with("_+%_final") {
-            M::More
-        } else {
-            M::Inc
-        };
-        return Some(vec![m(
-            T::Player,
-            K::CharmUtility,
-            mode,
-            U::PercentPoints,
-            TM::CHARM,
-        )]);
-    }
-    if (stat_id.starts_with("local_flask_")
-        || stat_id.contains("_flask_recovery_")
-        || stat_id.contains("_mana_flask_")
-        || stat_id.contains("_life_flask_"))
-        && (stat_id.ends_with("_+%") || stat_id.ends_with("_+%_final"))
-        && (stat_id.contains("recover")
-            || stat_id.contains("amount")
-            || stat_id.contains("effect")
-            || stat_id.contains("duration"))
-    {
-        let mode = if stat_id.ends_with("_+%_final") {
-            M::More
-        } else {
-            M::Inc
-        };
-        return Some(vec![m(
-            T::Player,
-            K::FlaskRecovery,
-            mode,
-            U::PercentPoints,
-            TM::FLASK,
-        )]);
-    }
-
-    // 4. Standard orthogonal stat tails with STRICT whole-prefix qualifier validation
+    // 3. Standard orthogonal stat tails with STRICT whole-prefix qualifier validation
     let is_complex_scaling = stat_id.contains("_per_")
         || stat_id.contains("_from_")
         || stat_id.contains("_equal_to_")
@@ -525,197 +433,40 @@ pub(crate) fn resolve_pattern_stat(
         return None;
     }
 
-    let try_tail = |suffix: &str| -> Option<TagMask> {
-        let pfx = stat_id.strip_suffix(suffix)?;
-        strict_prefix_tags(pfx)
-    };
-
-    if let Some(req) = try_tail("_cost_efficiency_+%") {
-        return Some(vec![m(
-            T::Player,
-            K::ManaCostEfficiency,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_reservation_efficiency_+%") {
-        return Some(vec![m(
-            T::Player,
-            K::ReservationEfficiency,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_cooldown_speed_+%").or_else(|| try_tail("_cooldown_recovery_+%"))
-    {
-        return Some(vec![m(
-            T::Player,
-            K::CooldownRecovery,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_area_of_effect_+%") {
-        return Some(vec![m(
-            T::Player,
-            K::AreaOfEffect,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_area_of_effect_+%_final") {
-        return Some(vec![m(
-            T::Player,
-            K::AreaOfEffect,
-            M::More,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_duration_+%") {
-        return Some(vec![m(
-            T::Player,
-            K::SkillDuration,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_duration_+%_final") {
-        return Some(vec![m(
-            T::Player,
-            K::SkillDuration,
-            M::More,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_stun_multiplier_+%").or_else(|| try_tail("_stun_buildup_+%")) {
-        return Some(vec![m(
-            T::Player,
-            K::StunBuildup,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_freeze_multiplier_+%").or_else(|| try_tail("_freeze_buildup_+%"))
-    {
-        return Some(vec![m(
-            T::Player,
-            K::FreezeBuildup,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_armour_break_+%").or_else(|| try_tail("_armour_break_amount_+%"))
-    {
-        return Some(vec![m(
-            T::Player,
-            K::ArmourBreakAmount,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_attack_speed_+%") {
-        return Some(vec![m(
-            T::Player,
-            K::Speed,
-            M::Inc,
-            U::PercentPoints,
-            req | TM::ATTACK,
-        )]);
-    }
-    if let Some(req) = try_tail("_attack_speed_+%_final") {
-        return Some(vec![m(
-            T::Player,
-            K::Speed,
-            M::More,
-            U::PercentPoints,
-            req | TM::ATTACK,
-        )]);
-    }
-    if let Some(req) = try_tail("_cast_speed_+%") {
-        return Some(vec![m(
-            T::Player,
-            K::Speed,
-            M::Inc,
-            U::PercentPoints,
-            req | TM::SPELL,
-        )]);
-    }
-    if let Some(req) = try_tail("_cast_speed_+%_final") {
-        return Some(vec![m(
-            T::Player,
-            K::Speed,
-            M::More,
-            U::PercentPoints,
-            req | TM::SPELL,
-        )]);
-    }
-    if let Some(req) = try_tail("_skill_speed_+%") {
-        return Some(vec![m(T::Player, K::Speed, M::Inc, U::PercentPoints, req)]);
-    }
-    if let Some(req) = try_tail("_skill_speed_+%_final") {
-        return Some(vec![m(T::Player, K::Speed, M::More, U::PercentPoints, req)]);
-    }
-    if let Some(req) = try_tail("_critical_strike_chance_+%") {
-        return Some(vec![m(
-            T::Player,
-            K::CritChance,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_critical_strike_chance_+%_final") {
-        return Some(vec![m(
-            T::Player,
-            K::CritChance,
-            M::More,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_critical_strike_multiplier_+")
-        .or_else(|| try_tail("_critical_hit_damage_+%"))
-        .or_else(|| try_tail("_critical_hit_damage_bonus_+%"))
-    {
-        return Some(vec![m(
-            T::Player,
-            K::CritMult,
-            M::Base,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_accuracy_rating_+%") {
-        return Some(vec![m(
-            T::Player,
-            K::Accuracy,
-            M::Inc,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-    if let Some(req) = try_tail("_damage_+%") {
-        return Some(vec![m(T::Player, K::Damage, M::Inc, U::PercentPoints, req)]);
-    }
-    if let Some(req) = try_tail("_damage_+%_final") {
-        return Some(vec![m(
-            T::Player,
-            K::Damage,
-            M::More,
-            U::PercentPoints,
-            req,
-        )]);
-    }
-
-    None
+    // List the accepted suffixes explicitly: only some families have a More variant.
+    #[rustfmt::skip]
+    const TAILS: &[(&str, K, M, TM)] = &[
+        ("_cost_efficiency_+%", K::ManaCostEfficiency, M::Inc, TM::NONE),
+        ("_reservation_efficiency_+%", K::ReservationEfficiency, M::Inc, TM::NONE),
+        ("_cooldown_speed_+%", K::CooldownRecovery, M::Inc, TM::NONE),
+        ("_cooldown_recovery_+%", K::CooldownRecovery, M::Inc, TM::NONE),
+        ("_area_of_effect_+%", K::AreaOfEffect, M::Inc, TM::NONE),
+        ("_area_of_effect_+%_final", K::AreaOfEffect, M::More, TM::NONE),
+        ("_duration_+%", K::SkillDuration, M::Inc, TM::NONE),
+        ("_duration_+%_final", K::SkillDuration, M::More, TM::NONE),
+        ("_stun_multiplier_+%", K::StunBuildup, M::Inc, TM::NONE),
+        ("_stun_buildup_+%", K::StunBuildup, M::Inc, TM::NONE),
+        ("_freeze_multiplier_+%", K::FreezeBuildup, M::Inc, TM::NONE),
+        ("_freeze_buildup_+%", K::FreezeBuildup, M::Inc, TM::NONE),
+        ("_armour_break_+%", K::ArmourBreakAmount, M::Inc, TM::NONE),
+        ("_armour_break_amount_+%", K::ArmourBreakAmount, M::Inc, TM::NONE),
+        ("_attack_speed_+%", K::Speed, M::Inc, TM::ATTACK),
+        ("_attack_speed_+%_final", K::Speed, M::More, TM::ATTACK),
+        ("_cast_speed_+%", K::Speed, M::Inc, TM::SPELL),
+        ("_cast_speed_+%_final", K::Speed, M::More, TM::SPELL),
+        ("_skill_speed_+%", K::Speed, M::Inc, TM::NONE),
+        ("_skill_speed_+%_final", K::Speed, M::More, TM::NONE),
+        ("_critical_strike_chance_+%", K::CritChance, M::Inc, TM::NONE),
+        ("_critical_strike_chance_+%_final", K::CritChance, M::More, TM::NONE),
+        ("_critical_strike_multiplier_+", K::CritMult, M::Base, TM::NONE),
+        ("_critical_hit_damage_+%", K::CritMult, M::Base, TM::NONE),
+        ("_critical_hit_damage_bonus_+%", K::CritMult, M::Base, TM::NONE),
+        ("_accuracy_rating_+%", K::Accuracy, M::Inc, TM::NONE),
+        ("_damage_+%", K::Damage, M::Inc, TM::NONE),
+        ("_damage_+%_final", K::Damage, M::More, TM::NONE),
+    ];
+    TAILS.iter().find_map(|&(suffix, key, mode, req)| {
+        let tags = strict_prefix_tags(stat_id.strip_suffix(suffix)?)?;
+        Some(vec![m(T::Player, key, mode, U::PercentPoints, req | tags)])
+    })
 }

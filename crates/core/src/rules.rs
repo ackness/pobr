@@ -296,6 +296,15 @@ pub enum ScenarioVar {
     TailwindStacks,
     JaggedEdges,
     UniqueSpellsCastRecently,
+    DifferentWarcriesUsedRecently,
+    WarcriesUsedRecently,
+    AttacksUsedRecently,
+    EnemiesKilledRecently,
+    EnemyHitsTakenRecently,
+    BlindedEnemiesInPresence,
+    EnemiesIgnitedLastEightSeconds,
+    EnemiesFrozenLastEightSeconds,
+    MissingManaPct,
     SelfCurses,
 }
 
@@ -479,7 +488,6 @@ pub enum FlagId {
     AvatarOfFire,
     ManaRegenToManaFlask,
     LifeFlaskRecoversEs,
-    ProjectilesFork,
     CannotFreeze,
     NoExtraCritDamageTaken,
     AlwaysLowLife,
@@ -584,6 +592,7 @@ pub enum ModKey {
     RageLifeDegenPct,
     ManaDegenPct,
     FlaskRecovery,
+    FlaskRecoveryRate,
     FlaskChargesPerMin,
     FlaskInstantPct,
     FlaskChargeOnKillChance,
@@ -695,8 +704,10 @@ impl ModKey {
                             | TagMask::AURA.0
                             | TagMask::CURSE.0))
                         == 0))
-            || (matches!(self, Self::FlaskRecovery | Self::CharmUtility)
-                && !matches!(mode, AggMode::Inc | AggMode::More))
+            || (matches!(
+                self,
+                Self::FlaskRecovery | Self::FlaskRecoveryRate | Self::CharmUtility
+            ) && !matches!(mode, AggMode::Inc | AggMode::More))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
             || (matches!(self, Self::AilmentDuration) && (req.0 & TagMask::IGNITE.0) != 0)
             || (matches!(self, Self::ProjectileSpeed) && !matches!(mode, AggMode::Inc))
@@ -748,6 +759,11 @@ pub enum ValueExpr {
         slot: usize,
         factor: f64,
     },
+    CappedPerVar {
+        per_slot: usize,
+        cap_slot: usize,
+        var: ScenarioVar,
+    },
     BasePlusPerVar {
         base_slot: usize,
         per_slot: usize,
@@ -762,6 +778,11 @@ impl ValueExpr {
             Self::Slot(i) => get(i),
             Self::Const(c) => c,
             Self::Scale { slot, factor } => get(slot) * factor,
+            Self::CappedPerVar {
+                per_slot,
+                cap_slot,
+                var,
+            } => (get(per_slot) * lookup_var(var).floor().max(0.0)).min(get(cap_slot)),
             Self::BasePlusPerVar {
                 base_slot,
                 per_slot,

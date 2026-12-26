@@ -187,15 +187,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("life_recovery_rate_+%", K::LifeRegen, M::Inc, U::PercentPoints, TM::LIFE),
         ("mana_recovery_rate_+%", K::ManaRecoveryRate, M::Inc, U::PercentPoints, TM::MANA),
         ("energy_shield_gained_on_block", K::BlockRecovery, M::Base, U::Flat, TM::ES),
-        ("flask_mana_to_recover_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
-        ("flask_life_to_recover_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::LIFE),
-        ("flask_life_and_mana_to_recover_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK),
-        ("life_flask_charges_gained_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::LIFE),
-        ("mana_flask_charges_gained_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
-        ("flask_mana_charges_used_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK | TM::MANA),
-        ("flask_duration_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK),
-        ("guard_flask_effect_+%", K::FlaskRecovery, M::Inc, U::PercentPoints, TM::FLASK),
-        ("charm_effect_+%", K::CharmUtility, M::Inc, U::PercentPoints, TM::CHARM),
         ("flask_recovery_amount_%_to_recover_instantly", K::FlaskInstantPct, M::Base, U::PercentPoints, TM::FLASK),
         ("base_spirit_reservation_efficiency_+%", K::ReservationEfficiency, M::Inc, U::PercentPoints, TM::NONE),
         ("reservation_efficiency_+%_of_herald_skills", K::ReservationEfficiency, M::Inc, U::PercentPoints, TM::NONE),
@@ -282,13 +273,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("lightning_hit_and_dot_damage_%_taken_as_fire", K::PhysTakenAs, M::Base, U::PercentPoints, TM::FIRE),
         ("tactician_spirit_reservation_+%_final_for_permanent_buffs", K::ReservationEfficiency, M::More, U::PercentPoints, TM::NONE),
         ("deadeye_movement_speed_penalty_+%_final_while_performing_action", K::MovementSpeed, M::More, U::PercentPoints, TM::NONE),
-        ("mana_regeneration_rate_+%_per_10%_missing_mana", K::ManaRegen, M::Inc, U::PercentPoints, TM::NONE),
-        ("life_recovery_rate_+%_per_5%_missing_life", K::LifeRegen, M::Inc, U::PercentPoints, TM::NONE),
-        ("missing_life_%_gained_as_life_before_hit", K::LifeRegen, M::Base, U::PercentPoints, TM::NONE),
-        ("damage_+%_per_different_warcry_used_recently", K::Damage, M::Inc, U::PercentPoints, TM::NONE),
-        ("attack_speed_+%_per_attack_used_recently_up_to_12%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK),
-        ("sword_notable_attack_speed_+%_per_enemy_killed_recently_with_cap", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK | TM::SWORD),
-        ("sword_notable_area_of_effect_+%_per_enemy_killed_recently_with_cap", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::SWORD),
         ("marked_enemy_accuracy_rating_+%", K::Evasion, M::Inc, U::NegatedPercent, TM::MARK),
         ("enemies_you_blind_have_critical_strike_chance_+%", K::CritDamageReduction, M::Base, U::NegatedPercent, TM::BLIND),
         ("defend_with_%_of_armour_against_critical_hits", K::CritDamageReduction, M::Base, U::PercentPoints, TM::NONE),
@@ -1277,16 +1261,25 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             )],
         )?;
     }
-    for (id, key, req, var, div) in [
-        (
-            "physical_damage_+%_per_10_rage",
-            K::Damage,
-            TM::PHYS,
-            V::Rage,
-            10.0,
-        ),
-        ("fire_damage_+%_per_rage", K::Damage, TM::FIRE, V::Rage, 1.0),
-    ] {
+    #[rustfmt::skip]
+    let per_var = [
+        ("physical_damage_+%_per_10_rage", K::Damage, TM::PHYS, V::Rage, 10.0, None),
+        ("fire_damage_+%_per_rage", K::Damage, TM::FIRE, V::Rage, 1.0, None),
+        ("mana_regeneration_rate_+%_per_10%_missing_mana", K::ManaRegen, TM::NONE, V::MissingManaPct, 10.0, None),
+        ("damage_+%_per_different_warcry_used_recently", K::Damage, TM::NONE, V::DifferentWarcriesUsedRecently, 1.0, None),
+        ("damage_+%_per_warcry_used_recently", K::Damage, TM::NONE, V::WarcriesUsedRecently, 1.0, None),
+        ("attack_speed_+%_per_attack_used_recently_up_to_12%", K::Speed, TM::ATTACK, V::AttacksUsedRecently, 1.0, Some(12.0)),
+        ("stun_threshold_+%_for_each_time_hit_recently_up_to_100%", K::StunThreshold, TM::NONE, V::EnemyHitsTakenRecently, 1.0, Some(100.0)),
+        ("physical_damage_+%_per_blind_enemy_in_your_presence", K::Damage, TM::PHYS, V::BlindedEnemiesInPresence, 1.0, None),
+        ("attack_area_of_effect_+%_per_enemy_ignited_last_8_seconds", K::AreaOfEffect, TM::ATTACK, V::EnemiesIgnitedLastEightSeconds, 1.0, Some(40.0)),
+        ("skill_effect_duration_+%_per_enemy_frozen_last_8_seconds", K::SkillDuration, TM::NONE, V::EnemiesFrozenLastEightSeconds, 1.0, Some(40.0)),
+        ("skills_gain_damage_+%_per_sockted_or_adjacent_red_support_gem", K::Damage, TM::NONE, V::RedSupportsSocketed, 1.0, None),
+        ("skills_gain_skill_speed_+%_per_sockted_or_adjacent_green_support_gem", K::Speed, TM::NONE, V::GreenSupportsSocketed, 1.0, None),
+        ("skills_gain_critical_strike_chance_+%_per_sockted_or_adjacent_blue_support_gem", K::CritChance, TM::NONE, V::BlueSupportsSocketed, 1.0, None),
+        ("cast_speed_+%_per_num_unique_spells_cast_in_last_8_seconds", K::Speed, TM::SPELL, V::UniqueSpellsCastRecently, 1.0, None),
+        ("damage_+%_per_active_curse_on_self", K::Damage, TM::NONE, V::SelfCurses, 1.0, None),
+    ];
+    for (id, key, req, var, div, cap) in per_var {
         reg.register_single(
             id,
             vec![mt(
@@ -1295,12 +1288,32 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
                 M::Inc,
                 U::PercentPoints,
                 req,
-                vec![Tag::PerVar {
-                    var,
-                    div,
-                    cap: None,
-                }],
+                vec![Tag::PerVar { var, div, cap }],
             )],
+        )?;
+    }
+    // Both slots must come from the same packet. A lone value or cap stays unsupported.
+    for (stat, key, req) in [
+        ("attack_speed", K::Speed, TM::ATTACK | TM::SWORD),
+        ("area_of_effect", K::AreaOfEffect, TM::SWORD),
+    ] {
+        let stem = format!("sword_notable_{stat}_+%_per_enemy_killed_recently");
+        reg.register_multi(
+            vec![format!("{stem}_with_cap"), format!("{stem}_cap")],
+            vec![EffectOp::Mod {
+                target: T::Player,
+                key,
+                mode: M::Inc,
+                unit: U::PercentPoints,
+                req,
+                exc: TM::NONE,
+                expr: crate::rules::ValueExpr::CappedPerVar {
+                    var: V::EnemiesKilledRecently,
+                    per_slot: 0,
+                    cap_slot: 1,
+                },
+                tags: vec![],
+            }],
         )?;
     }
     reg.register_single(
@@ -2175,66 +2188,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             },
         ),
         (
-            "skills_gain_damage_+%_per_sockted_or_adjacent_red_support_gem",
-            K::Damage,
-            M::Inc,
-            U::PercentPoints,
-            TM::NONE,
-            Tag::PerVar {
-                var: V::RedSupportsSocketed,
-                div: 1.0,
-                cap: None,
-            },
-        ),
-        (
-            "skills_gain_skill_speed_+%_per_sockted_or_adjacent_green_support_gem",
-            K::Speed,
-            M::Inc,
-            U::PercentPoints,
-            TM::NONE,
-            Tag::PerVar {
-                var: V::GreenSupportsSocketed,
-                div: 1.0,
-                cap: None,
-            },
-        ),
-        (
-            "skills_gain_critical_strike_chance_+%_per_sockted_or_adjacent_blue_support_gem",
-            K::CritChance,
-            M::Inc,
-            U::PercentPoints,
-            TM::NONE,
-            Tag::PerVar {
-                var: V::BlueSupportsSocketed,
-                div: 1.0,
-                cap: None,
-            },
-        ),
-        (
-            "cast_speed_+%_per_num_unique_spells_cast_in_last_8_seconds",
-            K::Speed,
-            M::Inc,
-            U::PercentPoints,
-            TM::SPELL,
-            Tag::PerVar {
-                var: V::UniqueSpellsCastRecently,
-                div: 1.0,
-                cap: None,
-            },
-        ),
-        (
-            "damage_+%_per_active_curse_on_self",
-            K::Damage,
-            M::Inc,
-            U::PercentPoints,
-            TM::NONE,
-            Tag::PerVar {
-                var: V::SelfCurses,
-                div: 1.0,
-                cap: None,
-            },
-        ),
-        (
             "lich_mana_cost_+%_final_if_you_have_no_energy_shield",
             K::ManaCostEfficiency,
             M::More,
@@ -2315,14 +2268,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             Tag::Cond(C::EnemyImmobilised, false),
         ),
         (
-            "stun_threshold_+%_for_each_time_hit_recently_up_to_100%",
-            K::StunThreshold,
-            M::Inc,
-            U::PercentPoints,
-            TM::NONE,
-            Tag::Cond(C::BeenHitRecently, false),
-        ),
-        (
             "x%_of_armour_applies_to_elemental_damage_while_shapeshifted",
             K::ArmourAppliesToElem,
             M::Base,
@@ -2353,14 +2298,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             U::PercentPoints,
             TM::MELEE,
             Tag::Cond(C::EnemyCloseRange, false),
-        ),
-        (
-            "physical_damage_+%_per_blind_enemy_in_your_presence",
-            K::Damage,
-            M::Inc,
-            U::PercentPoints,
-            TM::PHYS,
-            Tag::Cond(C::EnemyBlinded, false),
         ),
         (
             "knight_damage_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence",
@@ -2395,14 +2332,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             Tag::Cond(C::OnLowLife, false),
         ),
         (
-            "damage_+%_per_warcry_used_recently",
-            K::Damage,
-            M::Inc,
-            U::PercentPoints,
-            TM::NONE,
-            Tag::Cond(C::UsedWarcryRecently, false),
-        ),
-        (
             "mana_regeneration_rate_+%_if_enemy_shocked_recently",
             K::ManaRegen,
             M::Inc,
@@ -2429,22 +2358,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             U::PercentPoints,
             TM::CURSE,
             Tag::Cond(C::EnemyCursed, false),
-        ),
-        (
-            "attack_area_of_effect_+%_per_enemy_ignited_last_8_seconds",
-            K::AreaOfEffect,
-            M::Inc,
-            U::PercentPoints,
-            TM::ATTACK,
-            Tag::Cond(C::EnemyIgnited, false),
-        ),
-        (
-            "skill_effect_duration_+%_per_enemy_frozen_last_8_seconds",
-            K::SkillDuration,
-            M::Inc,
-            U::PercentPoints,
-            TM::NONE,
-            Tag::Cond(C::EnemyFrozen, false),
         ),
         (
             "life_recovery_rate_while_in_presence_of_companion_+%",
