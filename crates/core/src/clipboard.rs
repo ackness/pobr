@@ -76,7 +76,6 @@ impl ClipboardDecoder {
         Self { by_locale }
     }
 
-    /// Builds a decoder from `GamePack` (canonical English CSD) plus validated `LocalePack`s.
     pub fn from_pack_with_locales(
         pack: &GamePack,
         locales: &[&crate::LocalePack],
@@ -95,18 +94,16 @@ impl ClipboardDecoder {
         Ok(decoder)
     }
 
-    /// Registers additional translated templates (e.g. `zh-CN` / `zh-TW`) from a locale pack.
     pub fn add_locale_templates(
         &mut self,
         locale: LocaleCode,
         records: &[CsdRecord],
         local_map: &BTreeMap<&str, bool>,
     ) {
-        let entry = self.by_locale.entry(locale).or_default();
-        let mut seen = BTreeSet::new();
-        for rec in records {
-            compile_csd_record(locale, rec, local_map, &mut seen, entry);
-        }
+        let (entry, mut seen) = (self.by_locale.entry(locale).or_default(), BTreeSet::new());
+        records
+            .iter()
+            .for_each(|r| compile_csd_record(locale, r, local_map, &mut seen, entry));
     }
 
     /// Decodes a clipboard text block under strict size/line caps.
@@ -133,10 +130,11 @@ impl ClipboardDecoder {
 
     pub fn decode_line(&self, raw_line: &str, locale: LocaleCode, slot: SlotKind) -> LineDecode {
         let norm = normalize_text(raw_line);
+        let unm = || LineDecode::Unmatched {
+            raw_line: raw_line.to_owned(),
+        };
         let Some(templates) = self.by_locale.get(&locale) else {
-            return LineDecode::Unmatched {
-                raw_line: raw_line.to_owned(),
-            };
+            return unm();
         };
 
         let (mut matches, mut seen_sig) = (Vec::new(), BTreeSet::new());
@@ -192,21 +190,19 @@ impl ClipboardDecoder {
         }
 
         if matches.is_empty() {
-            return LineDecode::Unmatched {
-                raw_line: raw_line.to_owned(),
-            };
+            return unm();
         }
         let narrow = |pred: fn(&DecodeCandidate) -> bool| -> Option<Vec<DecodeCandidate>> {
             let v: Vec<_> = matches.iter().filter(|c| pred(c)).cloned().collect();
             (!v.is_empty()).then_some(v)
         };
         let is_local_armour = |c: &DecodeCandidate| {
+            const K: &str =
+                "armour|evasion|energy_shield|physical_damage_reduction_rating|block|ward";
             c.any_local
-                && c.stat_ids.iter().all(|id| {
-                    "armour|evasion|energy_shield|physical_damage_reduction_rating|block|ward"
-                        .split('|')
-                        .any(|k| id.contains(k))
-                })
+                && c.stat_ids
+                    .iter()
+                    .all(|id| K.split('|').any(|k| id.contains(k)))
         };
         let filtered = match slot {
             SlotKind::Unknown => matches,
@@ -265,11 +261,12 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
         candidates[0].slots[0].value,
         candidates[0].any_local,
     );
-    if !candidates.iter().all(|c| {
+    let same = |c: &DecodeCandidate| {
         canonical_stem(&c.stat_ids[0]) == stem
             && c.any_local == local
             && (c.slots[0].value - val).abs() < 1e-9
-    }) {
+    };
+    if !candidates.iter().all(same) {
         return None;
     }
     let is_aux = |id: &str| {
@@ -277,14 +274,9 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
             .split('|')
             .any(|p| id.starts_with(p))
     };
-    candidates
-        .iter()
-        .find(|c| c.stat_ids[0].starts_with("additional_"))
-        .or_else(|| {
-            candidates.iter().find(|c| {
-                c.stat_ids[0].starts_with("base_") && !c.stat_ids[0].ends_with("_from_equipment")
-            })
-        })
+    let by = |f: fn(&str) -> bool| candidates.iter().find(|c| f(&c.stat_ids[0]));
+    by(|s| s.starts_with("additional_"))
+        .or_else(|| by(|s| s.starts_with("base_") && !s.ends_with("_from_equipment")))
         .or_else(|| candidates.iter().find(|c| !is_aux(&c.stat_ids[0])))
         .or_else(|| candidates.first())
         .cloned()

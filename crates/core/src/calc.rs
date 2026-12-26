@@ -149,10 +149,8 @@ pub struct BuildSpec {
     pub skill_quality: u16,
     pub skill_set_index: u8,
     pub linked_supports: Vec<String>,
-    #[serde(default)]
     pub linked_support_levels: Vec<(String, u16)>,
     pub active_buffs: Vec<(String, u16)>,
-    #[serde(default)]
     pub active_buff_qualities: Vec<(String, u16)>,
     pub skill_base_multiplier: Option<f64>,
     pub skill_attack_speed_multiplier: Option<f64>,
@@ -602,17 +600,27 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                             _ => push_unexec(bound),
                         }
                     }
-                } else if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
-                    if want_p {
-                        mods.add(TargetSel::Player, *k, *m, val, *req, *exc, tags.clone());
-                    }
-                    if want_m {
-                        mods.add(TargetSel::Minion, *k, *m, val, *req, *exc, tags.clone());
-                    }
                 } else {
-                    mods.add(*t, *k, *m, val, *req, *exc, tags.clone());
-                    if build.minion.is_some() && *t == TargetSel::AlliesInPresence {
-                        mods.add(TargetSel::Minion, *k, *m, val, *req, *exc, tags.clone());
+                    let e = mod_store::ModEntry {
+                        mode: *m,
+                        val,
+                        req: *req,
+                        exc: *exc,
+                        tags: tags.clone(),
+                    };
+                    let mut add_m = |dst| mods.add(dst, *k, e.clone());
+                    if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
+                        if want_p {
+                            add_m(TargetSel::Player);
+                        }
+                        if want_m {
+                            add_m(TargetSel::Minion);
+                        }
+                    } else {
+                        add_m(*t);
+                        if build.minion.is_some() && *t == TargetSel::AlliesInPresence {
+                            add_m(TargetSel::Minion);
+                        }
                     }
                 }
             }
@@ -810,8 +818,8 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
                 ctx |= tag;
             }
         }
-        if !["/Wands/", "/Staves/", "/Sceptres/"]
-            .iter()
+        if !"/Wands/|/Staves/|/Sceptres/"
+            .split('|')
             .any(|p| id.contains(p))
         {
             ctx |= TM::MARTIAL_WEAPON;
@@ -888,11 +896,12 @@ fn resolve_5elem_hit(
             (true, Some(src)) => conv.gains[src.idx()][c.to.idx()] += pct,
             (true, None) => conv.gain_all_as[c.to.idx()] += pct,
             (false, Some(src)) => {
-                (if c.is_skill_phase {
+                let m = if c.is_skill_phase {
                     &mut conv.skill
                 } else {
                     &mut conv.global
-                })[src.idx()][c.to.idx()] += pct;
+                };
+                m[src.idx()][c.to.idx()] += pct;
             }
             (false, None) => {}
         }
@@ -1040,7 +1049,7 @@ fn stage3_hand_hits(
         base_poison_dps: w.base_poison_dps,
     };
     let hands: Vec<HandHit> = if let Some(sp) = &build.spell_base {
-        let mid = [
+        let m = [
             sp.base_phys,
             sp.base_fire,
             sp.base_cold,
@@ -1049,8 +1058,8 @@ fn stage3_hand_hits(
         ];
         let sw = SettledWeapon {
             slot: SlotKind::WeaponMain,
-            base_min: sp.base_min.unwrap_or(mid),
-            base_max: sp.base_max.unwrap_or(mid),
+            base_min: sp.base_min.unwrap_or(m),
+            base_max: sp.base_max.unwrap_or(m),
             base_crit_pct: sp.base_crit_pct,
             local_always_hit: true,
             ..Default::default()
@@ -1158,11 +1167,10 @@ fn stage4_rates(
         }
     }
 
-    let mut trigger_rates = BTreeMap::new();
-    let mut total_trigger_rate = 0.0_f64;
+    let (mut trigger_rates, mut total_trigger_rate) = (BTreeMap::new(), 0.0_f64);
     if let Some(first) = build.triggers.first() {
         let shared = first.source_trigger_rate.max(0.0);
-        let caps: Vec<(&str, f64)> = build
+        let caps: Vec<_> = build
             .triggers
             .iter()
             .map(|t| {
@@ -1170,9 +1178,9 @@ fn stage4_rates(
                 (t.skill_id.as_str(), 1.0 / q)
             })
             .collect();
-        let sum_caps: f64 = caps.iter().map(|(_, c)| *c).sum();
-        let budget = if sum_caps > shared && sum_caps > 0.0 {
-            shared / sum_caps
+        let sum: f64 = caps.iter().map(|(_, c)| *c).sum();
+        let budget = if sum > shared && sum > 0.0 {
+            shared / sum
         } else {
             1.0
         };

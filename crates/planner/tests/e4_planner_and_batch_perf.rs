@@ -532,7 +532,7 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
         assert_eq!(rep_dl.incomplete.len(), 1);
         let mut b_dl = dup_lvl_sess.build().clone();
         b_dl.supports.push(dup_lm);
-        let direct_dl = Session::open_with_pack(b_dl, pack)
+        let direct_dl = Session::open_with_pack(b_dl, Arc::clone(&pack))
             .unwrap()
             .eval(&[MetricId::CombinedDps]);
         assert!(!direct_dl.complete);
@@ -543,6 +543,136 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                 .unsupported
                 .iter()
                 .any(|u| u.reason == "duplicate_instance_id")
+        );
+
+        // Codex 12e80eee #1: Generated `linked_support:0:...` instance_id collisions with explicit
+        //                    packets OR planner candidates must fail closed (`duplicate_instance_id`).
+        let gen_id = "linked_support:0:SupportLightningMasteryPlayer";
+        let r_gen_pkt = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                linked_supports: vec!["SupportLightningMasteryPlayer".into()],
+                packets: vec![SourcePacket {
+                    instance_id: SourceInstanceId(gen_id.into()),
+                    domain: SourceDomain::Passive,
+                    slots: vec![StatSlot {
+                        stat_id: "all_skill_gem_level_+".into(),
+                        value: 1.0,
+                        is_local: false,
+                    }],
+                    provenance: Provenance::default(),
+                }],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+        assert!(!r_gen_pkt.complete);
+        assert!((r_gen_pkt.metrics[&MetricId::CombinedDps] - 397.647_058_8).abs() < 1e-4);
+        assert!(
+            r_gen_pkt
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "duplicate_instance_id")
+        );
+
+        let lb_lm_sess = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                linked_supports: vec!["SupportLightningMasteryPlayer".into()],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let gen_cand = vec![SupportSpec {
+            id: "SupportAddedChaosDamagePlayer".into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId(gen_id.into()),
+                domain: SourceDomain::Skill {
+                    effect_id: "SupportAddedChaosDamagePlayer".into(),
+                    set_id: "SupportAddedChaosDamagePlayer".into(),
+                },
+                slots: vec![StatSlot {
+                    stat_id: "non_skill_base_all_damage_%_to_gain_as_chaos".into(),
+                    value: 20.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            },
+        }];
+        let rep_gen = rank_supports(&lb_lm_sess, &gen_cand, MetricId::CombinedDps, 5);
+        assert!(rep_gen.baseline_complete);
+        assert!(rep_gen.ranked.is_empty());
+        assert_eq!(rep_gen.incomplete.len(), 1);
+
+        // Codex 12e80eee #2: Multi-round RPN exclusion (`ProlongedDuration` enabled in round 2 by
+        //                    `Innervate`, excluded by `Hourglass`'s `Cooldown`) must emit
+        //                    `conflicting_support_types`, and an incomplete baseline must never rank.
+        let innervate_sup = SupportSpec {
+            id: "SupportInnervatePlayer".into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId("sup:innervate".into()),
+                domain: SourceDomain::Skill {
+                    effect_id: "SupportInnervatePlayer".into(),
+                    set_id: "SupportInnervatePlayer".into(),
+                },
+                slots: vec![StatSlot {
+                    stat_id: "support_innervate_buff_grant_%_added_lightning_attack_damage".into(),
+                    value: 25.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            },
+        };
+        let hourglass_sup = SupportSpec {
+            id: "SupportHourglassPlayer".into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId("sup:hourglass".into()),
+                domain: SourceDomain::Skill {
+                    effect_id: "SupportHourglassPlayer".into(),
+                    set_id: "SupportHourglassPlayer".into(),
+                },
+                slots: vec![StatSlot {
+                    stat_id: "support_hourglass_damage_+%_final".into(),
+                    value: 30.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            },
+        };
+        let rpn_base = BuildSpec {
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            linked_supports: vec!["ProlongedDurationSupportPlayerThree".into()],
+            supports: vec![innervate_sup],
+            ..Default::default()
+        };
+        let rpn_sess = Session::open_with_pack(rpn_base.clone(), Arc::clone(&pack)).unwrap();
+        let rep_rpn = rank_supports(
+            &rpn_sess,
+            std::slice::from_ref(&hourglass_sup),
+            MetricId::CombinedDps,
+            5,
+        );
+        assert!(!rep_rpn.baseline_complete);
+        assert!(rep_rpn.ranked.is_empty());
+        assert_eq!(rep_rpn.incomplete.len(), 1);
+        let mut rpn_both = rpn_base;
+        rpn_both.supports.push(hourglass_sup);
+        let r_both = Session::open_with_pack(rpn_both, pack)
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(!r_both.complete);
+        assert!(
+            r_both
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "conflicting_support_types"),
+            "expected conflicting_support_types for multi-round RPN conflict, got {:?}",
+            r_both.coverage_gate.unsupported
         );
     }
 }

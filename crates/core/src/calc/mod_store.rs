@@ -112,30 +112,24 @@ impl StatSnapshot {
 pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> Option<f64> {
     let scale_per = |v: f64, base: f64, div: f64, cap: Option<f64>| -> Option<f64> {
         (div > 0.0).then(|| {
-            let scaled = v * (base / div).floor().max(0.0);
-            cap.map_or(scaled, |c| scaled.min(c))
+            let s = v * (base / div).floor().max(0.0);
+            cap.map_or(s, |c| s.min(c))
         })
     };
     for tag in tags {
-        match tag {
-            ModTag::Cond(c, neg) if snap.has_cond(*c) == *neg => return None,
-            ModTag::VarThresh { var, op, val: thr } if !op.test(snap.var(*var), *thr) => {
-                return None;
-            }
-            ModTag::StatThresh { stat, op, val: thr } if !op.test(snap.stat(*stat), *thr) => {
-                return None;
-            }
-            ModTag::PerVar { var, div, cap } => val = scale_per(val, snap.var(*var), *div, *cap)?,
-            ModTag::PerStat { stat, div, cap } => {
-                val = scale_per(val, snap.stat(*stat), *div, *cap)?
-            }
-            ModTag::InvPerStat { stat } if val <= 0.0 => return None,
-            ModTag::InvPerStat { stat } => val = (snap.stat(*stat) / val).floor().max(0.0),
+        match *tag {
+            ModTag::Cond(c, neg) if snap.has_cond(c) == neg => return None,
+            ModTag::VarThresh { var, op, val: t } if !op.test(snap.var(var), t) => return None,
+            ModTag::StatThresh { stat, op, val: t } if !op.test(snap.stat(stat), t) => return None,
+            ModTag::PerVar { var, div, cap } => val = scale_per(val, snap.var(var), div, cap)?,
+            ModTag::PerStat { stat, div, cap } => val = scale_per(val, snap.stat(stat), div, cap)?,
+            ModTag::InvPerStat { .. } if val <= 0.0 => return None,
+            ModTag::InvPerStat { stat } => val = (snap.stat(stat) / val).floor().max(0.0),
             ModTag::PercentStat { stat, cap } => {
-                let raw = snap.stat(*stat) * (val / 100.0);
+                let raw = snap.stat(stat) * (val / 100.0);
                 val = cap.map_or(raw, |c| raw.min(c));
             }
-            ModTag::Scale(f) => val *= *f,
+            ModTag::Scale(f) => val *= f,
             ModTag::DistanceRamp {
                 near,
                 far,
@@ -143,12 +137,12 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                 far_mult,
             } => {
                 let d = snap.enemy_distance?;
-                let t = if *far > *near {
-                    ((d - *near) / (*far - *near)).clamp(0.0, 1.0)
+                let t = if far > near {
+                    ((d - near) / (far - near)).clamp(0.0, 1.0)
                 } else {
-                    f64::from(u8::from(d >= *far))
+                    f64::from(u8::from(d >= far))
                 };
-                val *= *near_mult + (*far_mult - *near_mult) * t;
+                val *= near_mult + (far_mult - near_mult) * t;
             }
             ModTag::Cond(..) | ModTag::VarThresh { .. } | ModTag::StatThresh { .. } => {}
         }
@@ -172,27 +166,8 @@ pub(crate) struct ModStore {
 }
 
 impl ModStore {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn add(
-        &mut self,
-        target: TargetSel,
-        key: ModKey,
-        mode: AggMode,
-        val: f64,
-        req: TagMask,
-        exc: TagMask,
-        tags: Vec<ModTag>,
-    ) {
-        self.entries
-            .entry((target, key))
-            .or_default()
-            .push(ModEntry {
-                mode,
-                val,
-                req,
-                exc,
-                tags,
-            });
+    pub(crate) fn add(&mut self, target: TargetSel, key: ModKey, entry: ModEntry) {
+        self.entries.entry((target, key)).or_default().push(entry);
     }
 
     fn agg(

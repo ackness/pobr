@@ -67,7 +67,7 @@ pub fn rank_candidates(
             complete: batch.complete[i],
             unsupported_count: batch.unsupported_counts[i],
         };
-        if row.complete {
+        if base_rep.complete && row.complete {
             ranked.push(row);
         } else {
             incomplete.push(row);

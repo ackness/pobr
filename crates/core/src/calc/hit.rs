@@ -62,19 +62,16 @@ pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) ->
         let sum: f64 = matrix[src]
             .iter()
             .enumerate()
-            .filter(|&(d, &p)| d != src && p > 0.0)
-            .map(|(_, &p)| p)
+            .filter_map(|(d, &p)| (d != src && p > 0.0).then_some(p))
             .sum();
         let scale = if sum > 100.0 { 100.0 / sum } else { 1.0 };
         let mut moved = 0.0;
-        for (dst, &pct) in matrix[src]
-            .iter()
-            .enumerate()
-            .filter(|&(d, &p)| d != src && p > 0.0)
-        {
-            let delta = amt * (pct * scale / 100.0);
-            out[dst] += delta;
-            moved += delta;
+        for (dst, &pct) in matrix[src].iter().enumerate() {
+            if dst != src && pct > 0.0 {
+                let delta = amt * (pct * scale / 100.0);
+                out[dst] += delta;
+                moved += delta;
+            }
         }
         out[src] += (amt - moved).max(0.0);
     }

@@ -1588,9 +1588,90 @@ Implicits: 0
         Some(&dec),
     )
     .unwrap();
-    let rep_same = Session::open_with_pack(imp_same.build, pack)
+    let rep_same = Session::open_with_pack(imp_same.build, Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::MaxLife]);
     assert!(rep_same.complete);
     approx(rep_same.metrics[&MetricId::MaxLife], 662.0, 1e-6);
+
+    // Codex 12e80eee #3: Single-quoted XML attributes with `&apos;` + `>` must decode entities
+    //                    ONLY after attribute boundaries are isolated.
+    let xml_apos_dis = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec='Bob&apos;s > gem' enabled='false'/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_ad = import_build_code(&encode_pob_xml(xml_apos_dis), Some(&pack), Some(&dec)).unwrap();
+    let rep_ad = Session::open_with_pack(imp_ad.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(rep_ad.complete);
+    approx(rep_ad.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+
+    let xml_apos_999 = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAddedChaosDamagePlayer" nameSpec='Bob&apos;s > gem' level='999'/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_a9 = import_build_code(&encode_pob_xml(xml_apos_999), Some(&pack), Some(&dec)).unwrap();
+    let rep_a9 = Session::open_with_pack(imp_a9.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(!rep_a9.complete);
+    approx(rep_a9.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    assert!(
+        rep_a9
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_support_level")
+    );
+
+    // Codex 12e80eee #4: XML comments & PIs inside `<Item>` text must NOT inject mods, and
+    //                    `<![CDATA[...]]>` / `<?...?>` inside `<Skill>` must NOT inject `<Gem>`.
+    let xml_comment_cdata = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
+        <Socket nodeId="344" itemId="1"/>
+      </Sockets></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+          <![CDATA[other > <Gem skillId="SupportAddedChaosDamagePlayer" level="1"/>]]>
+          <?pi <Gem skillId="SupportAddedChaosDamagePlayer" level="1"/> ?>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: RARE
+Commented Jewel
+Ruby
+Implicits: 0<!--
++40 to maximum Life
+Implicits: 0--><?pi +50 to maximum Life ?>
++20 to maximum Life
+        </Item>
+        <ItemSet id="1"/>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_cc =
+        import_build_code(&encode_pob_xml(xml_comment_cdata), Some(&pack), Some(&dec)).unwrap();
+    let rep_cc = Session::open_with_pack(imp_cc.build, pack)
+        .unwrap()
+        .eval(&[MetricId::CombinedDps, MetricId::MaxLife]);
+    assert!(rep_cc.complete);
+    approx(rep_cc.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    approx(rep_cc.metrics[&MetricId::MaxLife], 662.0, 1e-6);
 }

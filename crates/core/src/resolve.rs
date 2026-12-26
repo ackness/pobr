@@ -70,18 +70,6 @@ pub(crate) fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
 
 pub(crate) trait PktLog {
     fn push_src(&mut self, id: String, domain: SourceDomain, slots: Vec<StatSlot>);
-    fn push_skill(
-        &mut self,
-        id: String,
-        set: &crate::pack::SkillStatSetRecord,
-        slots: Vec<StatSlot>,
-    ) {
-        let dom = SourceDomain::Skill {
-            effect_id: set.effect_id.clone(),
-            set_id: set.set_id.clone(),
-        };
-        self.push_src(id, dom, slots);
-    }
 }
 
 impl PktLog for Vec<SourcePacket> {
@@ -256,6 +244,7 @@ struct ResolveCtx<'a> {
     out: &'a mut BuildSpec,
     pack: &'a GamePack,
     unsup: &'a mut Vec<UnsupportedEntry>,
+    seen_ids: BTreeSet<SourceInstanceId>,
 }
 
 pub(crate) fn resolve_build_with_pack(
@@ -267,24 +256,22 @@ pub(crate) fn resolve_build_with_pack(
         out: &mut out,
         pack,
         unsup: &mut unsup,
+        seen_ids: BTreeSet::new(),
     };
-    let mut seen_ids = BTreeSet::new();
-    ctx.dedup_packets(&mut seen_ids, 0);
+    let mut keep = |id: &SourceInstanceId| {
+        ctx.seen_ids.insert(id.clone()) || {
+            ctx.unsup.log0(id.0.clone(), "", "duplicate_instance_id");
+            false
+        }
+    };
+    ctx.out.packets.retain(|p| keep(&p.instance_id));
+    ctx.out.supports.retain(|s| keep(&s.packet.instance_id));
     if !build.allocated_passives.is_empty()
         || !build.passive_attribute_choices.is_empty()
         || !build.socketed_jewels.is_empty()
     {
-        let prev = ctx.out.packets.len();
         ctx.resolve_passives();
-        ctx.dedup_packets(&mut seen_ids, prev);
     }
-    ctx.out.supports.retain(|s| {
-        seen_ids.insert(s.packet.instance_id.clone()) || {
-            ctx.unsup
-                .log0(s.packet.instance_id.0.clone(), "", "duplicate_instance_id");
-            false
-        }
-    });
     if !build.equipped_bases.is_empty() {
         ctx.resolve_equipped_bases();
     }
@@ -306,9 +293,10 @@ pub(crate) fn resolve_build_with_pack(
         })
         && let Some(ss) = pack.primary_skill_set(gid)
     {
+        let dst = &mut ctx.out.active_minion_skill_types;
         for t in &ss.skill_types {
-            if !ctx.out.active_minion_skill_types.contains(t) {
-                ctx.out.active_minion_skill_types.push(t.clone());
+            if !dst.contains(t) {
+                dst.push(t.clone());
             }
         }
     }
@@ -324,12 +312,9 @@ pub(crate) fn resolve_build_with_pack(
     }
     if let Some((ref mid, lv, _)) = ctx.out.active_minion.clone() {
         if ctx.out.minion.is_some() {
-            ctx.unsup.log(
-                format!("active_minion:{mid}"),
-                mid,
-                f64::from(lv),
-                "conflicting_minion_spec",
-            );
+            let i = format!("active_minion:{mid}");
+            ctx.unsup
+                .log(i, mid, f64::from(lv), "conflicting_minion_spec");
         } else {
             ctx.resolve_minion(m_bonus);
         }
@@ -360,10 +345,10 @@ fn eval_actor_rpn(
         return (vec![!is_minion; n], vec![false; n]);
     }
     let base: BTreeSet<&str> = base_vec.iter().map(String::as_str).collect();
-    let ok = |t: &BTreeSet<&str>, s: &crate::pack::SkillStatSetRecord| {
+    let ok = |t: &BTreeSet<&str>, exc_t: &BTreeSet<&str>, s: &crate::pack::SkillStatSetRecord| {
         !(is_minion && s.ignore_minion_types)
             && eval_skill_type_rpn(t, &s.allowed_skill_types, true)
-            && !eval_skill_type_rpn(t, &s.excluded_skill_types, false)
+            && !eval_skill_type_rpn(exc_t, &s.excluded_skill_types, false)
     };
     let others = |act: &[bool], i: usize| -> BTreeSet<&str> {
         let mut t = base.clone();
@@ -380,7 +365,7 @@ fn eval_actor_rpn(
     let mut active = vec![false; n];
     loop {
         let next: Vec<bool> = (0..n)
-            .map(|i| active[i] || ok(&others(&active, i), sets[i]))
+            .map(|i| active[i] || ok(&others(&active, i), &base, sets[i]))
             .collect();
         if next == active {
             break;
@@ -388,7 +373,10 @@ fn eval_actor_rpn(
         active = next;
     }
     let matched: Vec<bool> = (0..n)
-        .map(|i| active[i] && ok(&others(&active, i), sets[i]))
+        .map(|i| {
+            let t = others(&active, i);
+            active[i] && ok(&t, &t, sets[i])
+        })
         .collect();
     let conflict = (0..n).map(|i| active[i] && !matched[i]).collect();
     (matched, conflict)
@@ -456,32 +444,48 @@ fn apply_quiver_mod_effect(out: &mut BuildSpec) {
 }
 
 impl<'a> ResolveCtx<'a> {
-    fn dedup_packets(&mut self, seen: &mut BTreeSet<SourceInstanceId>, start: usize) {
-        let mut i = 0;
-        self.out.packets.retain(|p| {
-            let keep = i < start || seen.insert(p.instance_id.clone());
-            i += 1;
-            if !keep {
-                self.unsup
-                    .log0(p.instance_id.0.clone(), "", "duplicate_instance_id");
-            }
-            keep
-        });
+    fn emit(&mut self, id: String, dom: SourceDomain, slots: Vec<StatSlot>, tgt: Option<u8>) {
+        if slots.is_empty() {
+            return;
+        }
+        if !self.seen_ids.insert(SourceInstanceId(id.clone())) {
+            return self.unsup.log0(id, "", "duplicate_instance_id");
+        }
+        if let Some(t) = tgt {
+            self.out.packet_targets.insert(id.clone(), t);
+        }
+        self.out.packets.push_src(id, dom, slots);
+    }
+
+    fn emit_skill(
+        &mut self,
+        id: String,
+        set: &crate::pack::SkillStatSetRecord,
+        slots: Vec<StatSlot>,
+        tgt: Option<u8>,
+    ) {
+        let dom = SourceDomain::Skill {
+            effect_id: set.effect_id.clone(),
+            set_id: set.set_id.clone(),
+        };
+        self.emit(id, dom, slots, tgt);
     }
 
     fn resolve_passives(&mut self) {
         let by_graph_id: BTreeMap<u32, &PassiveNodeRecord> =
             self.pack.passives.iter().map(|n| (n.graph_id, n)).collect();
-        let out = &mut *self.out;
-        let overrides: BTreeMap<u32, u32> = out.passive_variant_overrides.iter().copied().collect();
-        let allocated_set: BTreeSet<u32> = out.allocated_passives.iter().copied().collect();
+        let overrides: BTreeMap<u32, u32> =
+            self.out.passive_variant_overrides.iter().copied().collect();
+        let allocated_set: BTreeSet<u32> = self.out.allocated_passives.iter().copied().collect();
         let mut seen = BTreeSet::new();
-        let unique: Vec<u32> = out
+        let unique: Vec<u32> = self
+            .out
             .allocated_passives
             .iter()
             .copied()
             .chain(
-                out.socketed_jewel_anoints
+                self.out
+                    .socketed_jewel_anoints
                     .iter()
                     .filter(|(s, _)| {
                         allocated_set.contains(s)
@@ -503,13 +507,12 @@ impl<'a> ResolveCtx<'a> {
         for gid in unique {
             let (eff_id, is_ov) = overrides.get(&gid).map_or((gid, false), |&ov| (ov, true));
             let Some(node) = by_graph_id.get(&eff_id) else {
-                let s = format!("passive_graph_id:{eff_id}");
-                self.unsup.log(
+                let (i, s) = (
                     format!("passive:{gid}"),
-                    s,
-                    f64::from(eff_id),
-                    "unknown_passive_graph_id",
+                    format!("passive_graph_id:{eff_id}"),
                 );
+                self.unsup
+                    .log(i, s, f64::from(eff_id), "unknown_passive_graph_id");
                 continue;
             };
             let is_small = !is_ov
@@ -529,15 +532,16 @@ impl<'a> ResolveCtx<'a> {
                     global_slot(k, if mult != 1.0 { (r * mult).floor() } else { r })
                 })
                 .collect();
-            out.packets.push_src(
+            self.emit(
                 format!("passive:{gid}:{}", node.id),
                 SourceDomain::Passive,
                 slots,
+                None,
             );
         }
 
         let mut attr_slots = Vec::new();
-        for &(gid, ref choice) in &out.passive_attribute_choices {
+        for &(gid, ref choice) in &self.out.passive_attribute_choices {
             if !allocated_set.contains(&gid) {
                 continue;
             }
@@ -575,13 +579,14 @@ impl<'a> ResolveCtx<'a> {
             };
             attr_slots.push(global_slot(sid, 5.0 * f64::from(w.max(1))));
         }
-        out.packets.push_src(
+        self.emit(
             "tree_attribute_overrides".into(),
             SourceDomain::Passive,
             attr_slots,
+            None,
         );
         let mut seen_jewel_nodes = BTreeSet::new();
-        for (gid, pkts) in out.socketed_jewels.clone() {
+        for (gid, pkts) in self.out.socketed_jewels.clone() {
             let k = format!("socket_jewel:{gid}");
             let r = if !seen_jewel_nodes.insert(gid) {
                 "duplicate_jewel_socket"
@@ -589,7 +594,14 @@ impl<'a> ResolveCtx<'a> {
                 match by_graph_id.get(&gid) {
                     Some(n) if n.is_jewel_socket => {
                         if allocated_set.contains(&gid) {
-                            out.packets.extend(pkts);
+                            for p in pkts {
+                                if self.seen_ids.insert(p.instance_id.clone()) {
+                                    self.out.packets.push(p);
+                                } else {
+                                    self.unsup
+                                        .log0(p.instance_id.0, "", "duplicate_instance_id");
+                                }
+                            }
                         }
                         continue;
                     }
@@ -602,17 +614,19 @@ impl<'a> ResolveCtx<'a> {
     }
 
     fn resolve_equipped_bases(&mut self) {
-        let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
+        let pack = self.pack;
         let bases_by_id: BTreeMap<&str, &BaseItemRecord> =
             pack.base_items.iter().map(|b| (b.id.as_str(), b)).collect();
         let mods_by_id: BTreeMap<&str, &ModRecord> =
             pack.mods.iter().map(|m| (m.id.as_str(), m)).collect();
         let mut seen_weapon_slots = BTreeSet::new();
 
-        for (idx, (slot, base_id)) in out.equipped_bases.clone().into_iter().enumerate() {
-            let mut fail_base = |r| u.log0(format!("base:{idx}:{base_id}"), base_id.clone(), r);
+        let fail_base = |u: &mut Vec<UnsupportedEntry>, i, b: String, r| {
+            u.log0(format!("base:{i}:{b}"), b, r);
+        };
+        for (idx, (slot, base_id)) in self.out.equipped_bases.clone().into_iter().enumerate() {
             let Some(base) = bases_by_id.get(base_id.as_str()) else {
-                fail_base("unknown_base_item_id");
+                fail_base(self.unsup, idx, base_id, "unknown_base_item_id");
                 continue;
             };
             let id = base.id.as_str();
@@ -641,11 +655,12 @@ impl<'a> ResolveCtx<'a> {
                 SlotKind::Unknown => false,
             };
             if !slot_ok {
-                fail_base("slot_mismatch");
+                fail_base(self.unsup, idx, base_id, "slot_mismatch");
                 continue;
             }
 
-            let ov = out
+            let ov = self
+                .out
                 .item_armour_overrides
                 .iter()
                 .find_map(|(s, oid, v)| (*s == slot && oid == &base.id).then_some(*v));
@@ -661,36 +676,43 @@ impl<'a> ResolveCtx<'a> {
             }
             let [eff_arm, eff_eva, eff_es, eff_blk] = def;
             if eff_arm + eff_eva + eff_es > 0.0 {
-                out.base_armour += eff_arm;
-                out.base_evasion += eff_eva;
-                out.base_es += eff_es;
-                out.resolved_slot_defences.push((
-                    slot,
-                    base.id.clone(),
-                    [eff_arm, eff_eva, eff_es],
-                ));
+                let d = [eff_arm, eff_eva, eff_es];
+                (
+                    self.out.base_armour,
+                    self.out.base_evasion,
+                    self.out.base_es,
+                ) = (
+                    self.out.base_armour + d[0],
+                    self.out.base_evasion + d[1],
+                    self.out.base_es + d[2],
+                );
+                self.out
+                    .resolved_slot_defences
+                    .push((slot, base.id.clone(), d));
             }
             if eff_blk > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
                 let final_blk = if ov.is_some_and(|v| v[3] > 0.0) {
                     eff_blk
                 } else {
-                    let (f, i) = shield_local_slots(&out.packets).fold((0.0, 0.0), |(f, i), s| {
-                        match s.stat_id.as_str() {
+                    let (f, i) =
+                        shield_local_slots(&self.out.packets).fold((0.0, 0.0), |(f, i), s| match s
+                            .stat_id
+                            .as_str()
+                        {
                             "local_additional_block_chance_%" => (f + s.value, i),
                             "local_block_chance_+%" => (f, i + s.value),
                             _ => (f, i),
-                        }
-                    });
+                        });
                     ((eff_blk + f) * (1.0 + i / 100.0).max(0.0)).floor()
                 };
-                out.base_block_chance = out.base_block_chance.max(final_blk);
+                self.out.base_block_chance = self.out.base_block_chance.max(final_blk);
             }
 
             if let Some(wp) = base.weapon
                 && matches!(slot, SlotKind::WeaponMain | SlotKind::WeaponOff)
             {
                 if !seen_weapon_slots.insert(slot) {
-                    fail_base("duplicate_weapon_slot");
+                    fail_base(self.unsup, idx, base_id, "duplicate_weapon_slot");
                     continue;
                 }
                 let spec = WeaponSpec {
@@ -702,28 +724,28 @@ impl<'a> ResolveCtx<'a> {
                     ..Default::default()
                 };
                 if slot == SlotKind::WeaponMain && wp.reload_time_ms > 0 {
-                    out.skill_reload_time_ms = Some(f64::from(wp.reload_time_ms));
+                    self.out.skill_reload_time_ms = Some(f64::from(wp.reload_time_ms));
                 }
-                if let Some(ex) = out.weapons.iter_mut().find(|w| w.slot == slot) {
+                if let Some(ex) = self.out.weapons.iter_mut().find(|w| w.slot == slot) {
                     *ex = WeaponSpec {
                         ignore_poison_cap: ex.ignore_poison_cap,
                         base_poison_dps: ex.base_poison_dps,
                         ..spec
                     };
                 } else {
-                    out.weapons.push(spec);
+                    self.out.weapons.push(spec);
                 }
             }
-            if out.skip_base_implicits {
+            if self.out.skip_base_implicits {
                 continue;
             }
             for mod_id in &base.implicit_mods {
                 let Some(m) = mods_by_id.get(mod_id.as_str()) else {
                     let i = format!("implicit:{idx}:{base_id}:{mod_id}");
-                    u.log0(i, mod_id, "unknown_implicit_mod_id");
+                    self.unsup.log0(i, mod_id, "unknown_implicit_mod_id");
                     continue;
                 };
-                let slots: Vec<StatSlot> = m
+                let slots = m
                     .stats
                     .iter()
                     .map(|s| StatSlot {
@@ -737,7 +759,7 @@ impl<'a> ResolveCtx<'a> {
                     slot,
                     is_local_section: false,
                 };
-                out.packets.push_src(i, dom, slots);
+                self.emit(i, dom, slots, None);
             }
         }
     }
@@ -756,10 +778,7 @@ impl<'a> ResolveCtx<'a> {
         if !has_p && !has_m {
             return (0, 0, 0);
         }
-        let (p_types, m_types) = (
-            out.active_skill_types.clone(),
-            out.active_minion_skill_types.clone(),
-        );
+        let (p_types, m_types) = (&out.active_skill_types, &out.active_minion_skill_types);
         let spell =
             base_rec.is_some_and(|r| r.level_stats.iter().any(|(k, _)| k.starts_with("spell_m")));
         let ranged = out.equipped_bases.iter().any(|(s, id)| {
@@ -767,7 +786,7 @@ impl<'a> ResolveCtx<'a> {
         });
         let p_has = |t: &str| {
             if !p_types.is_empty() {
-                return has_ci(&p_types, t);
+                return has_ci(p_types, t);
             }
             matches!(
                 (t, spell, ranged),
@@ -777,8 +796,8 @@ impl<'a> ResolveCtx<'a> {
                     | ("Projectile" | "Bow", _, true)
             )
         };
-        let m_has = |t: &str| t.eq_ignore_ascii_case("minion") || has_ci(&m_types, t);
-        let active_is_minion_gem = has_ci(&p_types, "CreatesMinion") || has_ci(&p_types, "Minion");
+        let m_has = |t: &str| t.eq_ignore_ascii_case("minion") || has_ci(m_types, t);
+        let active_is_minion_gem = has_ci(p_types, "CreatesMinion") || has_ci(p_types, "Minion");
         let gem_lv_matches = |stem: &str, has: &dyn Fn(&str) -> bool| -> Option<bool> {
             const DIRECT: &str = "spell|attack|melee|projectile|minion|bow|slam|strike|curse|fire|cold|lightning|chaos|physical";
             const INNER: &str = "fire|cold|lightning|chaos|physical|minion|strike";
@@ -841,30 +860,20 @@ impl<'a> ResolveCtx<'a> {
         (p_bonus, p_q_bonus, m_bonus)
     }
 
-    fn resolve_skill_level(
-        &mut self,
-        effect_id: &str,
-        level: u16,
-        bonus_levels: i32,
-        bonus_quality: i32,
-    ) {
+    fn resolve_skill_level(&mut self, eid: &str, level: u16, bonus_lv: i32, bonus_q: i32) {
         let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
         let err = |u: &mut Vec<UnsupportedEntry>, lv: u16, v: f64, r: &str| {
-            u.log(
-                format!("skill:{effect_id}:{lv}"),
-                format!("skill_level:{effect_id}:{lv}"),
-                v,
-                r,
+            let (i, s) = (
+                format!("skill:{eid}:{lv}"),
+                format!("skill_level:{eid}:{lv}"),
             );
+            u.log(i, s, v, r);
         };
-        if pack
-            .primary_skill_set(effect_id)
-            .is_some_and(|s| s.is_support)
-        {
+        if pack.primary_skill_set(eid).is_some_and(|s| s.is_support) {
             return err(u, level, f64::from(level), "support_as_active_skill");
         }
         let set_i = out.skill_set_index;
-        let Some(base_rec) = pack.find_skill_level(effect_id, set_i, level) else {
+        let Some(base_rec) = pack.find_skill_level(eid, set_i, level) else {
             let r = if set_i > 0 {
                 "unknown_skill_set_index"
             } else {
@@ -872,23 +881,13 @@ impl<'a> ResolveCtx<'a> {
             };
             return err(u, level, f64::from(set_i), r);
         };
-        if out.active_skill_types.is_empty()
-            && let Some(set) = pack.primary_skill_set(effect_id)
-        {
-            out.active_skill_types = set.skill_types.clone();
-        }
-        let Some(target) = i32::from(level).checked_add(bonus_levels) else {
-            return err(
-                u,
-                level,
-                f64::from(bonus_levels),
-                "invalid_skill_level_bonus",
-            );
+        let Some(target) = i32::from(level).checked_add(bonus_lv) else {
+            return err(u, level, f64::from(bonus_lv), "invalid_skill_level_bonus");
         };
         let mut rec = if target <= 0 {
             return err(u, level, f64::from(target), "unknown_skill_level");
         } else if target != i32::from(level) {
-            let slice = pack.skill_level_slice(effect_id, set_i);
+            let slice = pack.skill_level_slice(eid, set_i);
             let lo = i32::from(slice.first().map_or(level, |r| r.level));
             let hi = i32::from(slice.last().map_or(level, |r| r.level));
             let cl = target.clamp(lo, hi) as u16;
@@ -899,15 +898,15 @@ impl<'a> ResolveCtx<'a> {
         } else {
             base_rec
         };
-        let mut selected_set = pack.skill_set(effect_id, set_i);
+        let mut selected_set = pack.skill_set(eid, set_i);
         let (mut spell_min, mut spell_max) = spell_base_ranges(rec, selected_set);
         if set_i == 0
             && spell_max.iter().sum::<f64>() == 0.0
             && rec.base_multiplier.unwrap_or(0) == 0
             && stat_of(rec, selected_set, "base_chaos_damage_to_deal_per_minute") == 0.0
-            && let Some(alt_rec) = pack.find_skill_level(effect_id, 1, rec.level)
+            && let Some(alt_rec) = pack.find_skill_level(eid, 1, rec.level)
         {
-            let alt_set = pack.skill_set(effect_id, 1);
+            let alt_set = pack.skill_set(eid, 1);
             let (alt_min, alt_max) = spell_base_ranges(alt_rec, alt_set);
             let alt_atk = !is_no_dmg_set(alt_set)
                 && (alt_rec.base_multiplier.is_some_and(|b| b != 0)
@@ -1024,34 +1023,29 @@ impl<'a> ResolveCtx<'a> {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
-            let total_q = i64::from(
-                i32::from(out.skill_quality)
-                    .saturating_add(bonus_quality)
-                    .max(0),
-            );
-            if total_q > 0 {
-                slots.extend(
-                    set.quality_stats
-                        .iter()
-                        .map(|(sid, pm)| (sid, (total_q * i64::from(*pm) / 1000) as f64))
-                        .filter(|&(_, qv)| qv != 0.0)
-                        .map(|(sid, qv)| global_slot(sid, qv)),
-                );
+            let q = i64::from(i32::from(out.skill_quality).saturating_add(bonus_q).max(0));
+            if q > 0 {
+                slots.extend(set.quality_stats.iter().filter_map(|(sid, pm)| {
+                    let qv = (q * i64::from(*pm) / 1000) as f64;
+                    (qv != 0.0).then(|| global_slot(sid, qv))
+                }));
             }
-            out.packets
-                .push_skill(format!("active_skill:{effect_id}:{level}"), set, slots);
+            let id = format!("active_skill:{eid}:{level}");
+            self.emit_skill(id, set, slots, None);
         }
     }
 
     fn resolve_minion(&mut self, skill_bonus_levels: i32) {
-        let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
+        let pack = self.pack;
         use crate::types::DamageType as D;
-        let Some((ref minion_id, gem_lvl, skill_idx)) = out.active_minion else {
+        let Some((minion_id, gem_lvl, skill_idx)) = self.out.active_minion.clone() else {
             return;
         };
-        let mut fail =
-            |v: f64, r: &str| u.log(format!("active_minion:{minion_id}"), minion_id, v, r);
-        let var = match find_minion_variety(pack, minion_id) {
+        let mut fail = |v: f64, r: &str| {
+            self.unsup
+                .log(format!("active_minion:{minion_id}"), &minion_id, v, r)
+        };
+        let var = match find_minion_variety(pack, &minion_id) {
             Ok(v) => v,
             Err(reason) => return fail(f64::from(gem_lvl), reason),
         };
@@ -1074,38 +1068,37 @@ impl<'a> ResolveCtx<'a> {
             return fail(f64::from(mon_lvl), "unknown_minion_level");
         };
         let ml = &pack.monster_levels[ml_idx];
-        let (ge_lv, ge_set) = if skill_idx == 0 {
-            return fail(0.0, "unknown_minion_skill_index");
-        } else if var.granted_effects.is_empty() && skill_idx == 1 {
-            (None, None)
-        } else if let Some(ge_id) = var.granted_effects.get(usize::from(skill_idx) - 1) {
-            let (set, lv) = (
-                pack.primary_skill_set(ge_id),
-                pack.find_skill_level(ge_id, 0, 1),
-            );
-            if set.is_none() && lv.is_none() {
-                return fail(f64::from(skill_idx), "unknown_minion_skill_effect");
+        let (ge_lv, ge_set) = match skill_idx
+            .checked_sub(1)
+            .and_then(|i| var.granted_effects.get(usize::from(i)))
+        {
+            Some(ge_id) => {
+                let (set, lv) = (
+                    pack.primary_skill_set(ge_id),
+                    pack.find_skill_level(ge_id, 0, 1),
+                );
+                if set.is_none() && lv.is_none() {
+                    return fail(f64::from(skill_idx), "unknown_minion_skill_effect");
+                }
+                if lv.is_none() && !pack.skill_level_slice(ge_id, 0).is_empty() {
+                    return fail(f64::from(skill_idx), "unknown_minion_skill_level");
+                }
+                (lv, set)
             }
-            if lv.is_none() && !pack.skill_level_slice(ge_id, 0).is_empty() {
-                return fail(f64::from(skill_idx), "unknown_minion_skill_level");
-            }
-            (lv, set)
-        } else {
-            return fail(f64::from(skill_idx), "unknown_minion_skill_index");
+            None if skill_idx == 1 && var.granted_effects.is_empty() => (None, None),
+            None => return fail(f64::from(skill_idx), "unknown_minion_skill_index"),
         };
         let deals_no_damage = is_no_dmg_set(ge_set);
         if let Some(set) = ge_set {
             let lv = ge_lv.map_or(&[][..], |r| r.level_stats.as_slice());
             let id = format!("minion_skill:{minion_id}:{skill_idx}");
-            out.packet_targets
-                .insert(id.clone(), PKT_MINION | PKT_SKILL_SRC);
-            out.packets
-                .push_skill(id, set, collect_skill_slots(set, lv, true));
+            let slots = collect_skill_slots(set, lv, true);
+            self.emit_skill(id, set, slots, Some(PKT_MINION | PKT_SKILL_SRC));
         }
         let skill_types = ge_set
             .map(|s| s.skill_types.clone())
             .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| out.active_minion_skill_types.clone());
+            .unwrap_or_else(|| self.out.active_minion_skill_types.clone());
         let ml1 = pack
             .monster_levels
             .first()
@@ -1142,20 +1135,24 @@ impl<'a> ResolveCtx<'a> {
             spec.base_crit_pct = f64::from(var.attack_crit_bp) / 100.0;
             spec.damage_type = Some(D::Physical);
         }
-        out.minion = Some(spec);
+        self.out.minion = Some(spec);
     }
 
     fn resolve_linked_supports(&mut self) {
-        let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
-        if out.linked_supports.is_empty() && out.supports.is_empty() {
+        let pack = self.pack;
+        if self.out.linked_supports.is_empty() && self.out.supports.is_empty() {
             return;
         }
         let fail_sup = |u: &mut Vec<UnsupportedEntry>, idx, id: String, v, r| {
             u.log(format!("linked_support:{idx}:{id}"), id, v, r);
         };
+        let fail_cand = |u: &mut Vec<UnsupportedEntry>, idx, id: &str, eff: &str, r| {
+            u.log0(format!("support:{idx}:{id}"), eff, r);
+        };
+        let (out, u) = (&mut *self.out, &mut *self.unsup);
         let mut sup_lvs = BTreeMap::new();
         for (id, lv) in &out.linked_support_levels {
-            if sup_lvs.insert(id.as_str(), *lv).is_some_and(|p| p != *lv) {
+            if sup_lvs.insert(id.clone(), *lv).is_some_and(|p| p != *lv) {
                 let i = format!("linked_support_lv:{id}");
                 u.log(i, id, f64::from(*lv), "conflicting_support_level");
             }
@@ -1176,7 +1173,7 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             }
             let slice = pack.skill_level_slice(&sup_id, 0);
-            let lv_stats: &[(String, i32)] = match sup_lvs.get(sup_id.as_str()).copied() {
+            let lv_stats: &[(String, i32)] = match sup_lvs.get(&sup_id).copied() {
                 Some(lv) => match (lv > 0)
                     .then(|| pack.find_skill_level(&sup_id, 0, lv))
                     .flatten()
@@ -1195,9 +1192,6 @@ impl<'a> ResolveCtx<'a> {
             };
             resolved_sets.push((idx, sup_id, set, lv_stats));
         }
-        let fail_cand = |u: &mut Vec<UnsupportedEntry>, idx, id: &str, eff: &str, r| {
-            u.log0(format!("support:{idx}:{id}"), eff, r);
-        };
         let (mut kept, mut pack_sups) = (Vec::with_capacity(out.supports.len()), Vec::new());
         for (idx, sup) in std::mem::take(&mut out.supports).into_iter().enumerate() {
             let by_id = pack.primary_skill_set(&sup.id);
@@ -1232,24 +1226,6 @@ impl<'a> ResolveCtx<'a> {
         let mask_of =
             |i: usize| (if pm[i] { PKT_PLAYER } else { 0 }) | (if mm[i] { PKT_MINION } else { 0 });
         let linked_n = resolved_sets.len();
-        for (i, (idx, sup_id, set, lv_stats)) in resolved_sets.into_iter().enumerate() {
-            if pc[i] || mc[i] {
-                fail_sup(u, idx, sup_id, 0.0, "conflicting_support_types");
-                continue;
-            }
-            let mask = mask_of(i);
-            if mask == 0 {
-                continue;
-            }
-            let slots = collect_skill_slots(set, lv_stats, false);
-            if slots.is_empty() {
-                fail_sup(u, idx, sup_id, 0.0, "empty_support_effect");
-                continue;
-            }
-            let id = format!("linked_support:{idx}:{sup_id}");
-            out.packet_targets.insert(id.clone(), mask | PKT_SKILL_SRC);
-            out.packets.push_skill(id, set, slots);
-        }
         for (k, (idx, sup, s)) in pack_sups.into_iter().enumerate() {
             let i = linked_n + k;
             let mask = mask_of(i);
@@ -1264,27 +1240,46 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         out.supports = kept;
+        for (i, (idx, sup_id, set, lv_stats)) in resolved_sets.into_iter().enumerate() {
+            if pc[i] || mc[i] {
+                fail_sup(self.unsup, idx, sup_id, 0.0, "conflicting_support_types");
+                continue;
+            }
+            let mask = mask_of(i);
+            if mask == 0 {
+                continue;
+            }
+            let slots = collect_skill_slots(set, lv_stats, false);
+            if slots.is_empty() {
+                fail_sup(self.unsup, idx, sup_id, 0.0, "empty_support_effect");
+                continue;
+            }
+            let id = format!("linked_support:{idx}:{sup_id}");
+            self.emit_skill(id, set, slots, Some(mask | PKT_SKILL_SRC));
+        }
     }
 
     fn resolve_active_buffs(&mut self, banner_meta: [f64; 5]) {
-        let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
+        let pack = self.pack;
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
-        if out.active_buffs.is_empty() {
+        if self.out.active_buffs.is_empty() {
             return;
         }
 
         type CurseEffect = ([f64; 5], f64, Vec<(String, String, f64)>);
         let (mut seen, mut active_curses, mut max_banner_mult) =
             (BTreeMap::new(), Vec::<CurseEffect>::new(), None::<f64>);
-        let mut qual_map: BTreeMap<&str, u16> = BTreeMap::new();
-        for (id, q) in &out.active_buff_qualities {
-            if qual_map.insert(id.as_str(), *q).is_some_and(|p| p != *q) {
+        let mut qual_map: BTreeMap<String, u16> = BTreeMap::new();
+        for (id, q) in &self.out.active_buff_qualities {
+            if qual_map.insert(id.clone(), *q).is_some_and(|p| p != *q) {
                 let i = format!("active_buff_q:{id}");
-                u.log(i, id, f64::from(*q), "conflicting_duplicate_buff");
+                self.unsup
+                    .log(i, id, f64::from(*q), "conflicting_duplicate_buff");
             }
         }
-        let banner_planted = out.scenario.conditions.contains(&C::BannerPlanted);
-        let valour = out
+        let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
+        let valour = self
+            .out
             .scenario
             .vars
             .get(&V::BannerValour)
@@ -1293,27 +1288,28 @@ impl<'a> ResolveCtx<'a> {
             .clamp(0.0, 100.0);
         let [gen_b, def_b, war_b, dread_b, banner_res_all] = banner_meta;
         let has_any = |t| {
-            out.active_buffs.iter().any(|(e, _)| {
+            self.out.active_buffs.iter().any(|(e, _)| {
                 pack.primary_skill_set(e)
                     .is_some_and(|s| has_ci(&s.skill_types, t))
             })
         };
         let aura_eff = if has_any("Aura") || has_any("Banner") {
-            strip_stat_sum(&mut out.packets, "aura_effect_+%")
+            strip_stat_sum(&mut self.out.packets, "aura_effect_+%")
         } else {
             0.0
         };
         let aura_mult = (1.0 + aura_eff / 100.0).max(0.0);
         let (curse_mult, curse_limit) = if has_any("AppliesCurse") {
-            let ce = strip_stat_sum(&mut out.packets, "curse_effect_+%");
-            let cl = strip_stat_sum(&mut out.packets, "number_of_additional_curses_allowed");
+            let ce = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
+            let cl = strip_stat_sum(&mut self.out.packets, "number_of_additional_curses_allowed");
             ((1.0 + ce / 100.0).max(0.0), (1.0 + cl).max(0.0) as usize)
         } else {
             (1.0, 1)
         };
 
-        for (eff, lvl) in out.active_buffs.clone() {
+        for (eff, lvl) in self.out.active_buffs.clone() {
             let inst = format!("active_buff:{eff}:{lvl}");
+            let u = &mut *self.unsup;
             if let Some(prev) = seen.insert(eff.clone(), lvl) {
                 if prev != lvl {
                     u.log(inst, &eff, f64::from(lvl), "conflicting_duplicate_buff");
@@ -1321,8 +1317,12 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             }
             let Some(ss) = pack.primary_skill_set(&eff) else {
-                let s = format!("active_buff:{eff}");
-                u.log(inst, s, f64::from(lvl), "unknown_active_buff");
+                u.log(
+                    inst,
+                    format!("active_buff:{eff}"),
+                    f64::from(lvl),
+                    "unknown_active_buff",
+                );
                 continue;
             };
             let Some(lv_rec) = pack.find_skill_level(&eff, 0, lvl) else {
@@ -1341,14 +1341,14 @@ impl<'a> ResolveCtx<'a> {
                 && !is_curse
                 && !ss.implicit_stats.iter().any(|s| s == "curse_apply_as_aura");
             if has_ci(&ss.skill_types, "Herald") {
-                out.scenario.conditions.insert(C::AffectedByHerald);
+                self.out.scenario.conditions.insert(C::AffectedByHerald);
                 for (ty, ck) in [
                     ("Fire", C::AffectedByHeraldAsh),
                     ("Cold", C::AffectedByHeraldIce),
                     ("Lightning", C::AffectedByHeraldThunder),
                 ] {
                     if has_ci(&ss.skill_types, ty) {
-                        out.scenario.conditions.insert(ck);
+                        self.out.scenario.conditions.insert(ck);
                     }
                 }
             }
@@ -1380,7 +1380,7 @@ impl<'a> ResolveCtx<'a> {
                 ),
             ] {
                 if let Some(&(_, val)) = ss.constant_stats.iter().find(|(k, _)| k == sid)
-                    && let Some(v) = out.scenario.vars.get_mut(&var)
+                    && let Some(v) = self.out.scenario.vars.get_mut(&var)
                 {
                     *v = v.clamp(0.0, val.max(0.0));
                 }
@@ -1389,7 +1389,7 @@ impl<'a> ResolveCtx<'a> {
             let (mut slots, mut c_res, mut c_arm, mut c_max, mut c_unmod) =
                 (Vec::new(), [0.0_f64; 5], 0.0_f64, 0.0_f64, Vec::new());
             let mut all_stats: BTreeMap<&str, f64> = BTreeMap::new();
-            let q = i64::from(qual_map.get(eff.as_str()).copied().unwrap_or(0));
+            let q = i64::from(qual_map.get(&eff).copied().unwrap_or(0));
             let mut add_s = |k: &'a str, v: f64| {
                 if v != 0.0 {
                     *all_stats.entry(k).or_insert(0.0) += v;
@@ -1405,6 +1405,7 @@ impl<'a> ResolveCtx<'a> {
                     .iter()
                     .for_each(|(k, pm)| add_s(k, (q * i64::from(*pm) / 1000) as f64));
             }
+            let u = &mut *self.unsup;
             for (sid, val) in all_stats {
                 if is_curse {
                     let sc = val.signum() * (val.abs() * curse_mult).floor();
@@ -1414,13 +1415,16 @@ impl<'a> ResolveCtx<'a> {
                         .strip_prefix("base_skill_buff_")
                         .and_then(|s| s.strip_suffix("_resistance_%_to_apply"))
                     {
-                        match stem {
-                            "all_elements" => c_res[1..=3].iter_mut().for_each(|r| *r += sc),
-                            "fire_damage" => c_res[1] += sc,
-                            "cold_damage" => c_res[2] += sc,
-                            "lightning_damage" => c_res[3] += sc,
-                            "chaos_damage" => c_res[4] += sc,
-                            _ => c_unmod.push((inst.clone(), sid.to_owned(), val)),
+                        if stem == "all_elements" {
+                            c_res[1..=3].iter_mut().for_each(|r| *r += sc);
+                        } else if let Some(i) =
+                            "fire_damage|cold_damage|lightning_damage|chaos_damage"
+                                .split('|')
+                                .position(|k| k == stem)
+                        {
+                            c_res[i + 1] += sc;
+                        } else {
+                            c_unmod.push((inst.clone(), sid.to_owned(), val));
                         }
                     } else if sid == "base_skill_buff_total_armour_-_to_grant" {
                         c_arm += sc.max(0.0);
@@ -1459,7 +1463,7 @@ impl<'a> ResolveCtx<'a> {
                     }
                 } else if DIRECT_BUFF_STATS.split('|').any(|k| k == sid) {
                     if sid == "trinity_damage_+%_final_to_grant_per_50_resonance"
-                        && let Some(v) = out.scenario.vars.get_mut(&V::TrinityResonance)
+                        && let Some(v) = self.out.scenario.vars.get_mut(&V::TrinityResonance)
                     {
                         *v = v.clamp(0.0, 300.0);
                     }
@@ -1479,24 +1483,20 @@ impl<'a> ResolveCtx<'a> {
                     u.log(inst.clone(), imp, 1.0, "unmodeled_buff_stat");
                 }
             }
-            let blocked = c_max > 0.0
-                && out
-                    .scenario
-                    .enemy_level
-                    .is_some_and(|el| f64::from(el) > c_max);
-            if is_curse && !blocked {
+            let el = self.out.scenario.enemy_level;
+            if is_curse && !(c_max > 0.0 && el.is_some_and(|l| f64::from(l) > c_max)) {
                 active_curses.push((c_res, c_arm, c_unmod));
             }
-            out.packets.push_skill(inst, ss, slots);
+            self.emit_skill(inst, ss, slots, None);
         }
 
+        let (sc, u) = (&mut self.out.scenario, &mut *self.unsup);
         for (res, arm_red, unmod) in active_curses.into_iter().take(curse_limit) {
-            out.scenario
-                .enemy_resists
+            sc.enemy_resists
                 .iter_mut()
                 .zip(res)
                 .for_each(|(d, r)| *d += r);
-            out.scenario.enemy_armour = (out.scenario.enemy_armour - arm_red).max(0.0);
+            sc.enemy_armour = (sc.enemy_armour - arm_red).max(0.0);
             unmod
                 .into_iter()
                 .for_each(|(i, s, v)| u.log(i, s, v, "unmodeled_curse_stat"));
@@ -1512,21 +1512,23 @@ impl<'a> ResolveCtx<'a> {
                 "base_resist_all_elements_%",
                 (banner_res_all * m).floor(),
             )];
-            out.packets
-                .push_src("active_buff:banner_resist_all".into(), dom, s);
+            self.emit("active_buff:banner_resist_all".into(), dom, s, None);
         }
     }
 
     fn resolve_monster_level(&mut self, level: u16) {
-        let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
-        let Ok(idx) = pack
+        let Ok(idx) = self
+            .pack
             .monster_levels
             .binary_search_by_key(&level, |m| m.level)
         else {
             let (i, s) = (format!("monster:{level}"), format!("monster_level:{level}"));
-            return u.log(i, s, f64::from(level), "unknown_monster_level");
+            return self
+                .unsup
+                .log(i, s, f64::from(level), "unknown_monster_level");
         };
-        let (m, sc): (&MonsterLevelRecord, _) = (&pack.monster_levels[idx], &mut out.scenario);
+        let (m, sc): (&MonsterLevelRecord, _) =
+            (&self.pack.monster_levels[idx], &mut self.out.scenario);
         if sc.enemy_armour == 0.0 {
             sc.enemy_armour = f64::from(m.armour.max(0));
         }

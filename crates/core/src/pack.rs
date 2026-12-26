@@ -128,18 +128,19 @@ impl GamePack {
     pub fn from_json_slice(bytes: &[u8]) -> Result<Self, String> {
         let pack: Self =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid game-pack json: {e}"))?;
-        let v = pack.meta.schema_version;
+        let m = &pack.meta;
+        let v = m.schema_version;
         (v == PACK_SCHEMA_VERSION).ok_or_else(|| {
             format!("unsupported game-pack schema_version: {v} (expected {PACK_SCHEMA_VERSION})")
         })?;
-        (!pack.meta.game_patch.is_empty()).ok_or("game-pack meta.game_patch must be non-empty")?;
-        (pack.meta.realm == "international").ok_or_else(|| {
+        (!m.game_patch.is_empty()).ok_or("game-pack meta.game_patch must be non-empty")?;
+        (m.realm == "international").ok_or_else(|| {
             format!(
                 "game-pack meta.realm must be 'international', got '{}'",
-                pack.meta.realm
+                m.realm
             )
         })?;
-        is_valid_sha256_hex(&pack.meta.facts_sha256)
+        is_valid_sha256_hex(&m.facts_sha256)
             .ok_or("game-pack meta.facts_sha256 must be a 64-char hex digest")?;
         pack.csd
             .iter()

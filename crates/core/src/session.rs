@@ -223,12 +223,10 @@ impl Session {
         let mut out = self.eval_build(&self.build);
         let mut map = BTreeMap::new();
         for &m in metrics {
-            let val = match project_metric(&out, m, &self.build)
+            let val = project_metric(&out, m, &self.build)
                 .and_then(|v| v.is_finite().then_some(v).ok_or("non_finite_metric"))
-            {
-                Ok(v) => v,
-                Err(reason) => {
-                    let inst = if reason == "non_finite_metric" {
+                .unwrap_or_else(|r| {
+                    let i = if r == "non_finite_metric" {
                         "calc"
                     } else {
                         "scenario"
@@ -236,10 +234,9 @@ impl Session {
                     out.resolved
                         .coverage_gate
                         .unsupported
-                        .log0(inst, format!("{m:?}"), reason);
+                        .log0(i, format!("{m:?}"), r);
                     0.0
-                }
-            };
+                });
             map.insert(m, val);
         }
         EvalReport {
@@ -259,8 +256,7 @@ impl Session {
         metrics: &[MetricId],
     ) -> Result<BatchEvalResult, String> {
         const MAX_BATCH_CELLS: usize = 1_000_000;
-        let n = patches.len();
-        let m = metrics.len();
+        let (n, m) = (patches.len(), metrics.len());
         let total = n
             .checked_mul(m)
             .filter(|&c| c <= MAX_BATCH_CELLS)
@@ -273,20 +269,20 @@ impl Session {
             Vec::with_capacity(n),
         );
         for patch_set in patches {
-            let mut candidate = self.build.clone();
+            let mut cand = self.build.clone();
             patch_set
                 .iter()
-                .for_each(|p| apply_patch_to_build(&mut candidate, p));
-            let out = self.eval_build(&candidate);
+                .for_each(|p| apply_patch_to_build(&mut cand, p));
+            let out = self.eval_build(&cand);
             let mut bad = 0usize;
             for &metric in metrics {
-                match project_metric(&out, metric, &candidate) {
-                    Ok(raw) if raw.is_finite() => values.push(raw),
-                    _ => {
-                        bad += 1;
-                        values.push(0.0);
-                    }
+                let raw = project_metric(&out, metric, &cand)
+                    .ok()
+                    .filter(|v| v.is_finite());
+                if raw.is_none() {
+                    bad += 1;
                 }
+                values.push(raw.unwrap_or(0.0));
             }
             complete.push(out.resolved.coverage_gate.is_complete() && bad == 0);
             unsupported_counts.push(out.resolved.coverage_gate.unsupported.len() + bad);
@@ -307,25 +303,21 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
         P::RemovePacket { instance_id } => build.packets.retain(|p| &p.instance_id != instance_id),
         P::AddSupport { support } => build.supports.push(support.clone()),
         P::RemoveSupport { id } => build.supports.retain(|s| s.id != *id),
-        P::SetCondition {
-            condition,
-            active: true,
-        } => {
-            build.scenario.conditions.insert(*condition);
-        }
-        P::SetCondition {
-            condition,
-            active: false,
-        } => {
-            build.scenario.conditions.remove(condition);
+        P::SetCondition { condition, active } => {
+            if *active {
+                build.scenario.conditions.insert(*condition);
+            } else {
+                build.scenario.conditions.remove(condition);
+            }
         }
         P::SetScenarioVar { var, value } => {
             build.scenario.vars.insert(*var, *value);
         }
-        P::AllocatePassive { graph_id } if !build.allocated_passives.contains(graph_id) => {
-            build.allocated_passives.push(*graph_id);
+        P::AllocatePassive { graph_id } => {
+            if !build.allocated_passives.contains(graph_id) {
+                build.allocated_passives.push(*graph_id);
+            }
         }
-        P::AllocatePassive { .. } => {}
         P::DeallocatePassive { graph_id } => build.allocated_passives.retain(|id| id != graph_id),
         P::EquipBase { slot, base_id } => {
             if let Some(ex) = build.equipped_bases.iter_mut().find(|(s, _)| s == slot) {

@@ -36,31 +36,36 @@ impl LocalePack {
     pub fn from_json_slice(bytes: &[u8]) -> Result<Self, String> {
         let pack: Self =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid locale-pack json: {e}"))?;
-        let v = pack.meta.schema_version;
+        let m = &pack.meta;
+        let v = m.schema_version;
         (v == LOCALE_SCHEMA_VERSION).ok_or_else(|| {
             format!(
                 "unsupported locale-pack schema_version: {v} (expected {LOCALE_SCHEMA_VERSION})"
             )
         })?;
-        (!pack.meta.lang.is_empty()).ok_or("locale-pack meta.lang must be non-empty")?;
-        (!pack.meta.game_patch.is_empty())
-            .ok_or("locale-pack meta.game_patch must be non-empty")?;
-        matches!(pack.meta.realm.as_str(), "international" | "china")
-            .ok_or_else(|| format!("unsupported locale-pack meta.realm '{}'", pack.meta.realm))?;
-        is_valid_sha256_hex(&pack.meta.facts_sha256)
+        (!m.lang.is_empty()).ok_or("locale-pack meta.lang must be non-empty")?;
+        (!m.game_patch.is_empty()).ok_or("locale-pack meta.game_patch must be non-empty")?;
+        matches!(m.realm.as_str(), "international" | "china")
+            .ok_or_else(|| format!("unsupported locale-pack meta.realm '{}'", m.realm))?;
+        is_valid_sha256_hex(&m.facts_sha256)
             .ok_or("locale-pack meta.facts_sha256 must be a 64-char hex digest")?;
         Ok(pack)
     }
 
     /// Validates that this `LocalePack` matches the given `GamePack`'s patch and facts digest.
     pub fn validate_against(&self, game: &GamePack) -> Result<(), String> {
-        let (lp, gp) = (&self.meta.game_patch, &game.meta.game_patch);
-        (lp == gp).ok_or_else(|| {
-            format!("locale-pack patch '{lp}' does not match game-pack patch '{gp}'")
+        let (l, g) = (&self.meta, &game.meta);
+        (l.game_patch == g.game_patch).ok_or_else(|| {
+            format!(
+                "locale-pack patch '{}' does not match game-pack patch '{}'",
+                l.game_patch, g.game_patch
+            )
         })?;
-        let (ls, gs) = (&self.meta.facts_sha256, &game.meta.facts_sha256);
-        (ls == gs).ok_or_else(|| {
-            format!("locale-pack facts_sha256 '{ls}' does not match game-pack '{gs}'")
+        (l.facts_sha256 == g.facts_sha256).ok_or_else(|| {
+            format!(
+                "locale-pack facts_sha256 '{}' does not match game-pack '{}'",
+                l.facts_sha256, g.facts_sha256
+            )
         })?;
         Ok(())
     }

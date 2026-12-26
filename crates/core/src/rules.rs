@@ -118,15 +118,13 @@ impl TagMask {
 
     /// Context mask for a specific `DamageType`; elemental types also set `ELEM`.
     pub const fn damage_ctx(dt: DamageType) -> Self {
-        let base = Self::element_req(dt);
-        if matches!(
-            dt,
-            DamageType::Fire | DamageType::Cold | DamageType::Lightning
-        ) {
-            base.union(Self::ELEM)
-        } else {
-            base
-        }
+        [
+            Self::PHYS,
+            Self::FIRE.union(Self::ELEM),
+            Self::COLD.union(Self::ELEM),
+            Self::LIGHTNING.union(Self::ELEM),
+            Self::CHAOS,
+        ][dt.idx()]
     }
 }
 
@@ -742,12 +740,12 @@ impl BindingRegistry {
         for (pattern, ops) in &self.multi {
             let matched: Option<Vec<usize>> = pattern
                 .iter()
-                .map(|want| {
+                .map(|w| {
                     packet
                         .slots
                         .iter()
                         .enumerate()
-                        .position(|(i, s)| !consumed[i] && s.stat_id == *want)
+                        .position(|(i, s)| !consumed[i] && s.stat_id == *w)
                 })
                 .collect();
             if let Some(idxs) = matched {

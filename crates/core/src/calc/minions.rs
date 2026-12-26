@@ -64,15 +64,16 @@ pub(super) fn evaluate_minion(
         actors.mods.view(TargetSel::Enemy, snap),
     );
     let style = if !m.skill_types.is_empty() {
-        let mut mask = super::skill_types_to_mask(&m.skill_types);
+        let mask = super::skill_types_to_mask(&m.skill_types);
         if (mask & (TagMask::ATTACK | TagMask::SPELL)).0 == 0 {
-            mask |= if m.is_spell {
+            mask | if m.is_spell {
                 TagMask::SPELL
             } else {
                 TagMask::ATTACK
-            };
+            }
+        } else {
+            mask
         }
-        mask
     } else if m.is_spell {
         TagMask::SPELL | TagMask::AREA
     } else {
@@ -136,6 +137,7 @@ pub(super) fn evaluate_minion(
         let eff_cd = ((cd_ms / 1000.0) / super::SERVER_TICK_S).ceil() * super::SERVER_TICK_S;
         aps = aps.min(1.0 / eff_cd);
     }
+    let fire_ctx = TagMask::MINION | TagMask::damage_ctx(DamageType::Fire);
     MinionSummary {
         dps: avg_hit * aps,
         max_life: mv
@@ -143,11 +145,7 @@ pub(super) fn evaluate_minion(
             .max(0.0),
         aps,
         elem_resist: mv
-            .eval(
-                ModKey::Resist,
-                TagMask::MINION | TagMask::damage_ctx(DamageType::Fire),
-                m.base_elem_resist,
-            )
+            .eval(ModKey::Resist, fire_ctx, m.base_elem_resist)
             .min(75.0),
     }
 }
