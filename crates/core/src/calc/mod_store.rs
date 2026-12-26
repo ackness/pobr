@@ -204,23 +204,6 @@ impl ModStore {
         (base, inc, more, ov)
     }
 
-    pub(crate) fn has_flag(
-        &self,
-        target: TargetSel,
-        flag: FlagId,
-        ctx: TagMask,
-        snap: &StatSnapshot,
-    ) -> bool {
-        self.entries
-            .get(&(target, ModKey::Flag(flag)))
-            .is_some_and(|list| {
-                list.iter().any(|e| {
-                    ctx.matches(e.req, e.exc)
-                        && eval_tags(e.val, &e.tags, snap).is_some_and(|v| v != 0.0)
-                })
-            })
-    }
-
     pub(crate) fn view<'a>(&'a self, target: TargetSel, snap: &'a StatSnapshot) -> ModView<'a> {
         ModView {
             store: self,
@@ -239,27 +222,35 @@ pub(crate) struct ModView<'a> {
 }
 
 impl ModView<'_> {
+    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>) {
+        self.store.agg(self.target, k, c, self.snap)
+    }
     pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base_default: f64) -> f64 {
-        let (base, inc, more, ov) = self.store.agg(self.target, key, ctx, self.snap);
+        let (base, inc, more, ov) = self.agg(key, ctx);
         ov.unwrap_or_else(|| (base_default + base) * (1.0 + inc / 100.0) * more)
     }
     pub(crate) fn mult(self, key: ModKey, ctx: TagMask) -> f64 {
-        let (_, inc, more, _) = self.store.agg(self.target, key, ctx, self.snap);
+        let (_, inc, more, _) = self.agg(key, ctx);
         (1.0 + inc / 100.0).max(0.0) * more.max(0.0)
     }
     pub(crate) fn base(self, k: ModKey, c: TagMask) -> f64 {
-        self.store.agg(self.target, k, c, self.snap).0
+        self.agg(k, c).0
     }
     pub(crate) fn inc(self, k: ModKey, c: TagMask) -> f64 {
-        self.store.agg(self.target, k, c, self.snap).1
+        self.agg(k, c).1
     }
     pub(crate) fn more(self, k: ModKey, c: TagMask) -> f64 {
-        self.store.agg(self.target, k, c, self.snap).2
-    }
-    pub(crate) fn ov(self, k: ModKey, c: TagMask) -> Option<f64> {
-        self.store.agg(self.target, k, c, self.snap).3
+        self.agg(k, c).2
     }
     pub(crate) fn flag(self, f: FlagId, c: TagMask) -> bool {
-        self.store.has_flag(self.target, f, c, self.snap)
+        self.store
+            .entries
+            .get(&(self.target, ModKey::Flag(f)))
+            .is_some_and(|list| {
+                list.iter().any(|e| {
+                    c.matches(e.req, e.exc)
+                        && eval_tags(e.val, &e.tags, self.snap).is_some_and(|v| v != 0.0)
+                })
+            })
     }
 }

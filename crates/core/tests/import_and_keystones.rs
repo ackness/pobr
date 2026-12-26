@@ -1668,10 +1668,191 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     </PathOfBuilding2>"#;
     let imp_cc =
         import_build_code(&encode_pob_xml(xml_comment_cdata), Some(&pack), Some(&dec)).unwrap();
-    let rep_cc = Session::open_with_pack(imp_cc.build, pack)
+    let rep_cc = Session::open_with_pack(imp_cc.build, Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::CombinedDps, MetricId::MaxLife]);
     assert!(rep_cc.complete);
     approx(rep_cc.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     approx(rep_cc.metrics[&MetricId::MaxLife], 662.0, 1e-6);
+
+    // Codex 9b569320 #2: Valid XML whitespace in closing tags (`</Skill >`, `</Skill\n>`) must not
+    //                    leak gems from a following disabled `<Skill>` group.
+    for close_tag in ["</Skill >", "</Skill\n>"] {
+        let xml_close_ws = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Skills>
+        <Skill>
+          <Gem skillId="LightningBoltPlayer" level="20"/>
+        {close_tag}
+        <Skill enabled="false">
+          <Gem skillId="SupportAddedChaosDamagePlayer"/>
+        </Skill>
+      </Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#
+        );
+        let imp =
+            import_build_code(&encode_pob_xml(&xml_close_ws), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(rep.complete);
+        approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    }
+
+    // Codex 9b569320 #3: Self-closing `<Item id="1"/>` must NOT steal `<Item id="2">` content.
+    let xml_self_close_item = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
+        <Socket nodeId="344" itemId="1"/>
+      </Sockets></Spec></Tree>
+      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+      <Items activeItemSet="1">
+        <Item id="1"/>
+        <Item id="2">Rarity: RARE
+Jewel
+Ruby
+Implicits: 0
++20 to maximum Life
+        </Item>
+        <ItemSet id="1"/>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_sc = import_build_code(
+        &encode_pob_xml(xml_self_close_item),
+        Some(&pack),
+        Some(&dec),
+    )
+    .unwrap();
+    let rep_sc = Session::open_with_pack(imp_sc.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+    assert!(!rep_sc.complete);
+    approx(rep_sc.metrics[&MetricId::MaxLife], 642.0, 1e-6);
+    assert!(
+        rep_sc
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "missing_item_ref")
+    );
+
+    // Codex 9b569320 #4: Unclosed XML comments, CDATA, and PIs inside `<Skill>` must return Err.
+    for unclosed in [
+        r#"<!--<Gem skillId="SupportAddedChaosDamagePlayer"/>"#,
+        r#"<![CDATA[<Gem skillId="SupportAddedChaosDamagePlayer"/>"#,
+        r#"<?pi <Gem skillId="SupportAddedChaosDamagePlayer"/>"#,
+    ] {
+        let xml_bad = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/>{unclosed}</Skill></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#
+        );
+        assert!(
+            import_build_code(&encode_pob_xml(&xml_bad), Some(&pack), Some(&dec)).is_err(),
+            "expected Err for unclosed XML construct: {unclosed}"
+        );
+    }
+
+    // Codex 9b569320 #5: Active `ItemSet` `weaponSet` must follow `activeItemSet`, not XML order.
+    for sets in [
+        r#"<ItemSet id="1" weaponSet="1"/><ItemSet id="2" weaponSet="2"/>"#,
+        r#"<ItemSet id="2" weaponSet="2"/><ItemSet id="1" weaponSet="1"/>"#,
+    ] {
+        let xml_ws = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Skills>
+        <Skill enabled="true"><Gem skillId="LightningBoltPlayer" level="20"/></Skill>
+        <Skill enabled="true" set1="false" set2="true">
+          <Gem skillId="ElementalWeaknessPlayer" level="20"/>
+        </Skill>
+      </Skills>
+      <Items activeItemSet="2">{sets}</Items>
+    </PathOfBuilding2>"#
+        );
+        let imp = import_build_code(&encode_pob_xml(&xml_ws), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(rep.complete);
+        approx(rep.metrics[&MetricId::CombinedDps], 612.15, 1e-6);
+    }
+
+    // Codex 9b569320 #6: Duplicate `<Item id="...">` (including entity-decoded `&#49;` == `1`)
+    //                    must fail closed (`duplicate_item_id`) and apply neither item in either order.
+    for pair in [
+        (r#"id="1""#, "+20", r#"id="&#49;""#, "+40"),
+        (r#"id="&#49;""#, "+40", r#"id="1""#, "+20"),
+    ] {
+        let xml_dup_id = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
+        <Socket nodeId="344" itemId="1"/>
+      </Sockets></Spec></Tree>
+      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+      <Items activeItemSet="1">
+        <Item {0}>Rarity: RARE
+Jewel A
+Ruby
+Implicits: 0
+{1} to maximum Life</Item>
+        <Item {2}>Rarity: RARE
+Jewel B
+Ruby
+Implicits: 0
+{3} to maximum Life</Item>
+        <ItemSet id="1"/>
+      </Items>
+    </PathOfBuilding2>"#,
+            pair.0, pair.1, pair.2, pair.3
+        );
+        let imp = import_build_code(&encode_pob_xml(&xml_dup_id), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::MaxLife]);
+        assert!(!rep.complete);
+        approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
+        assert!(
+            rep.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "duplicate_item_id")
+        );
+    }
+
+    // Codex 9b569320 #8: Long leading-zero decimal/hex numeric entities must decode properly, and
+    //                    invalid entities (`&bogus;`, `&#0;`) must return Err.
+    for dis in ["&#000000000000102;alse", "&#x0000000000066;alse"] {
+        let xml_ent = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Skills><Skill>
+        <Gem skillId="LightningBoltPlayer" level="20"/>
+        <Gem skillId="SupportAddedChaosDamagePlayer" enabled="{dis}"/>
+      </Skill></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#
+        );
+        let imp = import_build_code(&encode_pob_xml(&xml_ent), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(rep.complete);
+        approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    }
+    for bad_ent in ["&bogus;", "&#0;"] {
+        let xml_bad_ent = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Skills><Skill><Gem skillId="LightningBoltPlayer" nameSpec="{bad_ent}"/></Skill></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#
+        );
+        assert!(import_build_code(&encode_pob_xml(&xml_bad_ent), Some(&pack), Some(&dec)).is_err());
+    }
 }

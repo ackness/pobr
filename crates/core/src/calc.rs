@@ -386,7 +386,8 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
     if raw_dps > 0.0
         && actors
             .mods
-            .has_flag(TargetSel::Player, FlagId::CullingStrike, skill_ctx, &snap)
+            .view(TargetSel::Player, &snap)
+            .flag(FlagId::CullingStrike, skill_ctx)
     {
         raw_dps /= if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
             0.95
@@ -945,8 +946,9 @@ fn resolve_5elem_hit(
             continue;
         }
         let dt_ctx = skill_ctx | TagMask::damage_ctx(dt);
-        let common = (1.0 + (p.inc(ModKey::Damage, dt_ctx) + proj_speed_dmg_inc) / 100.0).max(0.0)
-            * p.more(ModKey::Damage, dt_ctx)
+        let (_, dmg_inc, dmg_more, _) = p.agg(ModKey::Damage, dt_ctx);
+        let common = (1.0 + (dmg_inc + proj_speed_dmg_inc) / 100.0).max(0.0)
+            * dmg_more
             * rage_more
             * skill_base_mult;
         let smin = (post_min[i] * common).max(0.0);
@@ -1004,9 +1006,8 @@ fn resolve_5elem_hit(
         let cw = snap
             .var(ScenarioVar::CriticalWeaknessStacks)
             .clamp(0.0, 10.0);
-        let scaled = base_c
-            * (1.0 + p.inc(ModKey::CritChance, skill_ctx) / 100.0)
-            * p.more(ModKey::CritChance, skill_ctx);
+        let (_, ci, cm, _) = p.agg(ModKey::CritChance, skill_ctx);
+        let scaled = base_c * (1.0 + ci / 100.0) * cm;
         ((scaled + cw) / 100.0).clamp(0.0, 1.0)
     };
     let crit_factor = if build.scenario.apply_crit_average && pre_crit > 0.0 {
@@ -1110,12 +1111,12 @@ fn stage4_rates(
 ) -> Rates {
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
-    let mut global_aps_inc = p.inc(ModKey::Speed, skill_ctx);
+    let (_, mut global_aps_inc, aps_more, _) = p.agg(ModKey::Speed, skill_ctx);
     if build.spell_base.is_some() && snap.has_cond(ConditionKey::ArcaneSurge) {
         let as_eff = (1.0 + p.inc(ModKey::BuffEffect, TagMask::ARCANE_SURGE) / 100.0).max(0.0);
         global_aps_inc += 15.0 * as_eff;
     }
-    let scale = (1.0 + global_aps_inc / 100.0).max(0.0) * p.more(ModKey::Speed, skill_ctx);
+    let scale = (1.0 + global_aps_inc / 100.0).max(0.0) * aps_more;
 
     let raw_hand_aps: Vec<f64> = hits.hands.iter().map(|h| h.local_aps * scale).collect();
     let (mut combined_aps, mut per_hand_aps) = match raw_hand_aps.as_slice() {
@@ -1148,10 +1149,8 @@ fn stage4_rates(
                     .any(|t| t == "CrossbowSkill" || t == "CrossbowAmmoSkill"));
         if uses_xbow_reload && let Some(reload_ms) = build.skill_reload_time_ms.filter(|&r| r > 0.0)
         {
-            let xb_ctx = skill_ctx | TagMask::CROSSBOW;
-            let bolts = (p.ov(ModKey::CrossbowBolts, xb_ctx).unwrap_or(1.0)
-                + p.base(ModKey::CrossbowBolts, xb_ctx))
-            .max(1.0);
+            let (b_add, _, _, b_ov) = p.agg(ModKey::CrossbowBolts, skill_ctx | TagMask::CROSSBOW);
+            let bolts = (b_ov.unwrap_or(1.0) + b_add).max(1.0);
             let reload_s = (reload_ms / 1000.0) / p.mult(ModKey::ReloadSpeed, skill_ctx).max(0.01);
             eff_aps = bolts / (bolts / eff_aps + reload_s);
         }

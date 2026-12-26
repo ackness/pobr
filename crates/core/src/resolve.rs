@@ -118,6 +118,8 @@ fn shield_local_slots(packets: &[SourcePacket]) -> impl Iterator<Item = &StatSlo
 
 pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
     !build.allocated_passives.is_empty()
+        || !build.passive_attribute_choices.is_empty()
+        || !build.socketed_jewels.is_empty()
         || !build.equipped_bases.is_empty()
         || build.skill_level.is_some()
         || !build.linked_supports.is_empty()
@@ -540,8 +542,28 @@ impl<'a> ResolveCtx<'a> {
             );
         }
 
-        let mut attr_slots = Vec::new();
+        let (mut attr_slots, mut unique_choices) =
+            (Vec::new(), BTreeMap::<u32, Option<&str>>::new());
         for &(gid, ref choice) in &self.out.passive_attribute_choices {
+            if let Some(prev) = unique_choices.get_mut(&gid) {
+                if let Some(p) = prev.take() {
+                    let r = if p == choice.as_str() {
+                        "duplicate_attribute_override"
+                    } else {
+                        "conflicting_attribute_override"
+                    };
+                    let s = format!("passive_attribute_override:{gid}");
+                    self.unsup
+                        .log(format!("attr_override:{gid}"), s, f64::from(gid), r);
+                }
+            } else {
+                unique_choices.insert(gid, Some(choice.as_str()));
+            }
+        }
+        for (gid, choice) in unique_choices
+            .into_iter()
+            .filter_map(|(g, c)| Some((g, c?)))
+        {
             if !allocated_set.contains(&gid) {
                 continue;
             }
@@ -562,7 +584,7 @@ impl<'a> ResolveCtx<'a> {
                 fail("non_attribute_passive_override");
                 continue;
             };
-            let sid = match choice.as_str() {
+            let sid = match choice {
                 "str" => "base_strength",
                 "dex" => "base_dexterity",
                 "int" => "base_intelligence",
@@ -800,17 +822,20 @@ impl<'a> ResolveCtx<'a> {
         let active_is_minion_gem = has_ci(p_types, "CreatesMinion") || has_ci(p_types, "Minion");
         let gem_lv_matches = |stem: &str, has: &dyn Fn(&str) -> bool| -> Option<bool> {
             const DIRECT: &str = "spell|attack|melee|projectile|minion|bow|slam|strike|curse|fire|cold|lightning|chaos|physical";
-            const INNER: &str = "fire|cold|lightning|chaos|physical|minion|strike";
-            if matches!(stem, "all" | "global" | "supported_active") {
+            const ELEMS: &str = "fire|cold|lightning|chaos|physical";
+            const SUP: &str = "fire|cold|lightning|chaos|physical|minion";
+            if matches!(stem, "all" | "supported_active") {
                 Some(true)
             } else if DIRECT.split('|').any(|k| k == stem) {
                 Some(has(stem))
-            } else if let Some(el) = stem.strip_suffix("_spell") {
+            } else if let Some(el) = stem
+                .strip_suffix("_spell")
+                .filter(|e| ELEMS.split('|').any(|k| k == *e))
+            {
                 Some(has("Spell") && has(el))
             } else {
-                stem.strip_prefix("all_")
-                    .or_else(|| stem.strip_prefix("supported_"))
-                    .filter(|e| INNER.split('|').any(|k| k == *e))
+                stem.strip_prefix("supported_")
+                    .filter(|e| SUP.split('|').any(|k| k == *e))
                     .map(has)
             }
         };
@@ -1390,20 +1415,28 @@ impl<'a> ResolveCtx<'a> {
                 (Vec::new(), [0.0_f64; 5], 0.0_f64, 0.0_f64, Vec::new());
             let mut all_stats: BTreeMap<&str, f64> = BTreeMap::new();
             let q = i64::from(qual_map.get(&eff).copied().unwrap_or(0));
-            let mut add_s = |k: &'a str, v: f64| {
-                if v != 0.0 {
-                    *all_stats.entry(k).or_insert(0.0) += v;
-                }
+            let qs = if q > 0 {
+                ss.quality_stats.as_slice()
+            } else {
+                &[]
             };
-            ss.constant_stats.iter().for_each(|(k, v)| add_s(k, *v));
-            lv_rec
-                .level_stats
+            for (k, v) in ss
+                .constant_stats
                 .iter()
-                .for_each(|(k, v)| add_s(k, f64::from(*v)));
-            if q > 0 {
-                ss.quality_stats
-                    .iter()
-                    .for_each(|(k, pm)| add_s(k, (q * i64::from(*pm) / 1000) as f64));
+                .map(|(k, v)| (k.as_str(), *v))
+                .chain(
+                    lv_rec
+                        .level_stats
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), f64::from(*v))),
+                )
+                .chain(
+                    qs.iter()
+                        .map(|(k, pm)| (k.as_str(), (q * i64::from(*pm) / 1000) as f64)),
+                )
+                .filter(|(_, v)| *v != 0.0)
+            {
+                *all_stats.entry(k).or_insert(0.0) += v;
             }
             let u = &mut *self.unsup;
             for (sid, val) in all_stats {

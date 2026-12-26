@@ -152,9 +152,9 @@ pub(super) fn evaluate_survival(
     );
 
     let v1 = mods.view(TargetSel::Player, &snap);
+    let (life_base, life_inc, life_more, _) = v1.agg(K::Life, none);
     let life_to_es_frac = (v1.eval(K::LifeToEsPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
-    let total_base_life =
-        (build.base_life + snap.strength.max(0.0) * 2.0 + v1.base(K::Life, none)).max(0.0);
+    let total_base_life = (build.base_life + snap.strength.max(0.0) * 2.0 + life_base).max(0.0);
     let conv_life = if !has_ci && life_to_es_frac > 0.0 {
         total_base_life * life_to_es_frac
     } else {
@@ -163,10 +163,7 @@ pub(super) fn evaluate_survival(
     let max_life = if has_ci {
         1.0
     } else {
-        ((total_base_life - conv_life)
-            * (1.0 + v1.inc(K::Life, none) / 100.0)
-            * v1.more(K::Life, none))
-        .max(1.0)
+        ((total_base_life - conv_life) * (1.0 + life_inc / 100.0) * life_more).max(1.0)
     };
     snap.max_life = max_life;
 

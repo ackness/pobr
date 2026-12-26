@@ -661,7 +661,7 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
         assert_eq!(rep_rpn.incomplete.len(), 1);
         let mut rpn_both = rpn_base;
         rpn_both.supports.push(hourglass_sup);
-        let r_both = Session::open_with_pack(rpn_both, pack)
+        let r_both = Session::open_with_pack(rpn_both, Arc::clone(&pack))
             .unwrap()
             .eval(&[MetricId::CombinedDps]);
         assert!(!r_both.complete);
@@ -673,6 +673,101 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                 .any(|u| u.reason == "conflicting_support_types"),
             "expected conflicting_support_types for multi-round RPN conflict, got {:?}",
             r_both.coverage_gate.unsupported
+        );
+
+        // Codex 9b569320 #1: Unregistered `*_spell_skill_gem_level_+` stats must fail closed
+        //                    (`unmapped_stat_id`, excluded from `ranked`), while modeled
+        //                    `lightning_spell_skill_gem_level_+` still ranks cleanly.
+        let lb_only_sess = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let mk_lv_cand = |id: &str, sid: &str| SupportSpec {
+            id: id.into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId(format!("lv:{id}")),
+                domain: SourceDomain::Passive,
+                slots: vec![StatSlot {
+                    stat_id: sid.into(),
+                    value: 1.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            },
+        };
+        let bad_lv_cands = vec![
+            mk_lv_cand("area_spell", "area_spell_skill_gem_level_+"),
+            mk_lv_cand("zzz_spell", "zzz_spell_skill_gem_level_+"),
+            mk_lv_cand("corrupted_spell", "corrupted_spell_skill_gem_level_+"),
+        ];
+        let rep_bad_lv = rank_supports(&lb_only_sess, &bad_lv_cands, MetricId::CombinedDps, 5);
+        assert!(rep_bad_lv.baseline_complete);
+        assert!(rep_bad_lv.ranked.is_empty());
+        assert_eq!(rep_bad_lv.incomplete.len(), 3);
+        let good_lv = vec![mk_lv_cand("lit_spell", "lightning_spell_skill_gem_level_+")];
+        let rep_good_lv = rank_supports(&lb_only_sess, &good_lv, MetricId::CombinedDps, 5);
+        assert_eq!(rep_good_lv.ranked.len(), 1);
+        assert!((rep_good_lv.ranked[0].after - 397.647_058_8).abs() < 1e-4);
+
+        // Codex 9b569320 #7: Direct `BuildSpec` duplicate / conflicting `passive_attribute_choices`
+        //                    must fail closed and stay order-independent (and packless fails closed).
+        let attr_eval = |choices: Vec<(u32, String)>| {
+            Session::open_with_pack(
+                BuildSpec {
+                    allocated_passives: vec![168],
+                    passive_attribute_choices: choices,
+                    ..Default::default()
+                },
+                Arc::clone(&pack),
+            )
+            .unwrap()
+            .eval(&[MetricId::MaxLife, MetricId::MaxMana])
+        };
+        let r_one = attr_eval(vec![(168, "str".into())]);
+        assert!(r_one.complete);
+        assert!((r_one.metrics[&MetricId::MaxLife] - 1010.0).abs() < 1e-6);
+        let r_dup = attr_eval(vec![(168, "str".into()), (168, "str".into())]);
+        assert!(!r_dup.complete);
+        assert!((r_dup.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
+        assert!(
+            r_dup
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "duplicate_attribute_override")
+        );
+        for pair in [
+            vec![(168, "str".into()), (168, "int".into())],
+            vec![(168, "int".into()), (168, "str".into())],
+        ] {
+            let rc = attr_eval(pair);
+            assert!(!rc.complete);
+            assert!((rc.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
+            assert!((rc.metrics[&MetricId::MaxMana] - 300.0).abs() < 1e-6);
+            assert!(
+                rc.coverage_gate
+                    .unsupported
+                    .iter()
+                    .any(|u| u.reason == "conflicting_attribute_override")
+            );
+        }
+        let r_packless_attr = Session::open(BuildSpec {
+            passive_attribute_choices: vec![(168, "str".into())],
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+        assert!(!r_packless_attr.complete);
+        assert!(
+            r_packless_attr
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "missing_game_pack")
         );
     }
 }

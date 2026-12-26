@@ -41,15 +41,12 @@ pub(super) fn compute_ailments_dot(
         [TagMask::IGNITE, TagMask::BLEED, TagMask::POISON].map(dmg_ctx);
     let shk_ctx = skill_ctx | TagMask::AILMENT | TagMask::SHOCK;
     let faster = |c| {
-        (1.0 + p.inc(ModKey::AilmentFaster, c) / 100.0).max(0.01)
-            * p.more(ModKey::AilmentFaster, c).max(0.01)
+        let (_, inc, more, _) = p.agg(ModKey::AilmentFaster, c);
+        (1.0 + inc / 100.0).max(0.01) * more.max(0.01)
     };
-    let chance_terms = |ctx| {
-        (
-            p.base(ModKey::AilmentChance, ctx),
-            p.inc(ModKey::AilmentChance, ctx),
-            p.more(ModKey::AilmentChance, ctx),
-        )
+    let chance_terms = |c| {
+        let (b, i, m, _) = p.agg(ModKey::AilmentChance, c);
+        (b, i, m)
     };
     let [ign_m, bld_m, psn_m, shk_m] =
         [ign_ctx, bld_ctx, psn_ctx, shk_ctx].map(|c| p.mult(ModKey::AilmentEffect, c));
@@ -97,10 +94,7 @@ pub(super) fn compute_ailments_dot(
     };
     let [fire_res, phys_res, chaos_res] =
         [DamageType::Fire, DamageType::Physical, DamageType::Chaos].map(res_m);
-    let (enemy_dt_inc, enemy_dt_more) = (
-        e.inc(ModKey::EnemyDamageTaken, skill_ctx),
-        e.more(ModKey::EnemyDamageTaken, skill_ctx),
-    );
+    let (_, enemy_dt_inc, enemy_dt_more, _) = e.agg(ModKey::EnemyDamageTaken, skill_ctx);
     let withered_eff = (1.0 + p.inc(ModKey::WitheredEffect, skill_ctx) / 100.0).max(0.0);
     let withered_inc =
         snap.var(ScenarioVar::WitheredStacks).clamp(0.0, 10.0) * (5.0 * withered_eff).floor();
