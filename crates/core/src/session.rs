@@ -256,6 +256,8 @@ pub struct EvalReport {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_stats: BTreeMap<String, Vec<StatSlot>>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skill_use: BTreeMap<String, f64>,
     pub trigger_rates: BTreeMap<String, f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flasks: Vec<crate::FlaskReport>,
@@ -430,6 +432,7 @@ impl Session {
             metrics: map,
             coverage_gate: out.resolved.coverage_gate,
             active_skill_stats: out.resolved.active_skill_stats,
+            skill_use: out.skill_use,
             trigger_rates: out.rates.trigger_rates,
             flasks: out.flasks,
             buff_stats: out.buff_stats,

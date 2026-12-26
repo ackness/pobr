@@ -858,6 +858,23 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         b
     };
     let r0_unslammed = eval_pack(&pack, sw_base(0, false), &[MetricId::MainHandAvgHit]);
+    for (time, own, scale) in [(0.49, false, 0.2), (0.5, false, 1.), (0., true, 2.)] {
+        let mut b = sw_base(0, own);
+        b.scenario.vars.extend([
+            (ScenarioVar::SecondsSinceShieldWallPlaced, time),
+            (ScenarioVar::ShieldWallSegmentDamage, 100.),
+        ]);
+        let r = eval_pack(&pack, b, &[MetricId::MainHandAvgHit]);
+        approx(
+            r.metrics[&MetricId::MainHandAvgHit],
+            r0_unslammed.metrics[&MetricId::MainHandAvgHit] * scale,
+        );
+        approx(
+            r.skill_use["segment_life_left"],
+            if own { 0. } else { 12614. },
+        );
+        approx(r.skill_use["max_wall_span_m"], 14.);
+    }
     let r20_unslammed = eval_pack(&pack, sw_base(20, false), &[MetricId::MainHandAvgHit]);
     let r0_slammed = eval_pack(&pack, sw_base(0, true), &[MetricId::MainHandAvgHit]);
     let r20_slammed = eval_pack(&pack, sw_base(20, true), &[MetricId::MainHandAvgHit]);
@@ -2067,10 +2084,12 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
                     vec![]
                 },
                 active_buff_supports: if heightened {
-                    vec![(
-                        "BarragePlayer".into(),
-                        "SupportHeightenedChargesPlayer".into(),
-                    )]
+                    [
+                        "SupportHeightenedChargesPlayer",
+                        "SupportPerpetualChargePlayer",
+                    ]
+                    .map(|link| ("BarragePlayer".into(), link.into()))
+                    .into()
                 } else {
                     vec![]
                 },
@@ -2096,6 +2115,10 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     approx(mult(&r_b0), 2.00);
     approx(mult(&r_b20), 2.10);
     approx(mult(&r_bf), 4.1625);
+    approx(
+        r_bf.buff_stats["BarragePlayer"]["expected_charges_left"],
+        0.75,
+    );
 
     // ShieldWallPlayer is NOT Barrageable -> Barrage must NOT multiply its DPS.
     let r_non_barrage = eval_pack(
@@ -2716,6 +2739,49 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
     approx(r.metrics[&FlaskManaRecoveryMult], 125.0);
     approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 140.0);
     approx(r.metrics[&MetricId::FlaskManaRecoveryRateMult], 100.0);
+}
+
+#[test]
+fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
+    use ScenarioVar::*;
+    let Some(pack) = load_pack() else { return };
+    for (id, charges, kills, hits) in [
+        ("FlickerStrikePlayer", 2., 0., 5.),
+        ("EvisceratePlayer", 0., 0., 0.),
+        ("EvisceratePlayer", 1., 0., 4.),
+        ("EvisceratePlayer", 2., 1., 14.),
+    ] {
+        let mut b = BuildSpec {
+            skill_level: Some((id.into(), 20)),
+            skill_quality: 20,
+            ..Default::default()
+        };
+        b.scenario.vars.extend([
+            (FrenzyCharges, charges),
+            (PowerCharges, charges),
+            (NormalKillsDuringSkill, kills),
+            (MagicKillsDuringSkill, kills),
+            (RareOrUniqueKillsDuringSkill, kills),
+        ]);
+        let r = eval_pack(&pack, b, &[MetricId::CombinedDps, MetricId::CombinedAps]);
+        if hits == 0. {
+            assert_eq!(r.metrics[&MetricId::CombinedDps], 0.);
+            assert_eq!(r.skill_use["frenzy_charges_needed"], 1.);
+        } else {
+            approx(r.skill_use["strikes_per_use"], hits);
+            approx(
+                r.skill_use["seconds_per_use"] * r.metrics[&MetricId::CombinedAps],
+                hits,
+            );
+            if id == "EvisceratePlayer" {
+                approx(
+                    r.skill_use["average_strike_damage_mult"],
+                    100. + 2.5 * (hits - 1.),
+                );
+                approx(r.skill_use["zone_radius_m"], 6. * (1. + 0.3 * kills));
+            }
+        }
+    }
 }
 
 #[test]

@@ -56,6 +56,7 @@ pub fn build_default_registry() -> Result<BindingRegistry, String> {
     register_minion_and_ally_stats(&mut reg)?;
     register_conditional_and_scaling_stats(&mut reg)?;
     register_stage1_skill_stress_bindings(&mut reg)?;
+    crate::plugins::register_actions(&mut reg)?;
     register_audited_no_combat_stats(&mut reg)?;
     crate::rules_passives::register_passive_and_defence_rules(&mut reg)?;
     crate::rules_supports::register_supports(&mut reg)?;
@@ -399,8 +400,12 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("max_frenzy_charges", K::MaxCharges, M::Base, U::Flat, TM::FRENZY),
         ("max_power_charges", K::MaxCharges, M::Base, U::Flat, TM::POWER),
         ("max_endurance_charges", K::MaxCharges, M::Base, U::Flat, TM::ENDURANCE),
-        ("charge_skip_consume_chance_%", K::ChargeGenChance, M::Base, U::PercentPoints, TM::NONE),
-        ("chance_%_to_double_effect_of_removing_charges", K::ChargeGenChance, M::Base, U::PercentPoints, TM::NONE),
+        ("charge_skip_consume_chance_%", K::ChargeRetention, M::Base, U::PercentPoints, TM::NONE),
+        ("chance_%_to_double_effect_of_removing_charges", K::ChargeDoubleEffect, M::Base, U::PercentPoints, TM::NONE),
+        ("chance_%_to_double_effect_of_removing_frenzy_charges",K::ChargeDoubleEffect,M::Base,U::PercentPoints,TM::FRENZY),
+        ("base_power_charge_skip_consume_chance_%", K::ChargeRetention,M::Base,U::PercentPoints,TM::POWER),
+        ("base_frenzy_charge_skip_consume_chance_%", K::ChargeRetention,M::Base,U::PercentPoints,TM::FRENZY),
+        ("base_endurance_charge_skip_consume_chance_%", K::ChargeRetention,M::Base,U::PercentPoints,TM::ENDURANCE),
         ("chance_to_gain_1_more_random_charge_%", K::ChargeGenChance, M::Base, U::PercentPoints, TM::NONE),
         ("add_power_charge_on_critical_strike_%", K::ChargeGenChance, M::Base, U::PercentPoints, TM::NONE),
         ("chance_to_gain_1_more_endurance_charge_%", K::ChargeGenChance, M::Base, U::PercentPoints, TM::NONE),

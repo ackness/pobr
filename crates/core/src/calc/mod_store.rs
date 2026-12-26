@@ -51,6 +51,7 @@ pub(crate) struct StatSnapshot {
     pub enemy_distance: Option<f64>,
     pub intimidate_pct: f64,
     pub gain_all_as: [f64; 5],
+    pub charged_repeats: f64,
 }
 
 impl StatSnapshot {
@@ -367,6 +368,22 @@ impl<'a> ModView<'a> {
         } else {
             scale
         }
+    }
+
+    /// One use consumes whole charges. Retention and double benefit are independent.
+    pub(crate) fn charge_use(self, kind: TagMask) -> (f64, f64, f64) {
+        let var = if kind == TagMask::POWER {
+            ScenarioVar::PowerCharges
+        } else {
+            ScenarioVar::FrenzyCharges
+        };
+        let charges = self.snap.var(var).max(0.).floor();
+        let chance = |key| (self.base(key, kind) / 100.).clamp(0., 1.);
+        (
+            charges,
+            chance(ModKey::ChargeDoubleEffect),
+            charges * chance(ModKey::ChargeRetention),
+        )
     }
 
     pub(crate) fn chance_on_hit(self, ctx: TagMask, effect: TagMask) -> f64 {

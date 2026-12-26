@@ -321,6 +321,11 @@ pub enum ScenarioVar {
     SecondsSinceManaFlaskUse,
     SecondsSinceRemnantPickup,
     SecondsSinceRunicInflux,
+    SecondsSinceShieldWallPlaced,
+    ShieldWallSegmentDamage,
+    NormalKillsDuringSkill,
+    MagicKillsDuringSkill,
+    RareOrUniqueKillsDuringSkill,
     KhatalStacks,
     BlindedEnemiesInPresence,
     EnemiesIgnitedLastEightSeconds,
@@ -646,6 +651,8 @@ pub enum ModKey {
     GuardPool,
     MaxCharges,
     ChargeGenChance,
+    ChargeRetention,
+    ChargeDoubleEffect,
     EnemyUnluckyDamageChance,
     ManaRemnantGain,
     ArchonEffect,
@@ -710,6 +717,7 @@ pub enum ModKey {
     SlowPotency,
     OnHitChance,
     KnockbackDistance,
+    WallLength,
     BlindEffect,
     CooldownRecovery,
     BuffEffect,
@@ -855,6 +863,9 @@ pub enum StageId {
 #[serde(rename_all = "snake_case")]
 pub enum PluginId {
     DarkEffigyTargetCount,
+    FrenzyStrikes,
+    PowerStrikes,
+    ShieldWall,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1013,6 +1024,10 @@ impl BindingRegistry {
     pub(crate) fn single_ops(&self, id: &str) -> Option<&[EffectOp]> {
         self.single.get(id).map(Vec::as_slice)
     }
+    pub(crate) fn coupled(&self, id: &str) -> bool {
+        self.multi.keys().any(|ids| ids.iter().any(|s| s == id))
+    }
+
     pub(crate) fn grants_player_buff(&self, id: &str) -> bool {
         matches!(
             self.single_ops(id),

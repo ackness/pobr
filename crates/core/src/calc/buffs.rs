@@ -9,6 +9,7 @@ use crate::resolve::has_ci;
 use crate::{AggMode as M, BindingRegistry, EffectOp, ModTag, StatSlot, ValueExpr};
 use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
 
+const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_frenzy_charge";
 const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
 fn can_cast(set: &SkillStatSetRecord) -> bool {
     has_ci(&set.skill_types, "Spell")
@@ -105,6 +106,9 @@ impl LocalBonuses {
                     }
                     (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
                     (K::Speed, M::Inc | M::More) => can_cast(set),
+                    (K::ChargeRetention | K::ChargeDoubleEffect, M::Base) => {
+                        set.constant(BARRAGE_PER_CHARGE) > 0.
+                    }
                     (K::SlowPotency, M::Inc) => {
                         has("AppliesCurse")
                             && pack
@@ -154,6 +158,7 @@ pub(crate) struct BuffInput {
     pub(super) id: String,
     tags: TagMask,
     local: LocalBonuses,
+    pub(super) barrage_per_charge: Option<f64>,
     radius: Option<f64>,
     area_per_stage: f64,
     knockback_per_stage: f64,
@@ -206,6 +211,7 @@ impl BuffInput {
         let reservation_inc = stats
             .remove("base_reservation_efficiency_+%")
             .unwrap_or_default();
+        let barrage_per_charge = stats.remove(BARRAGE_PER_CHARGE);
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
         // Herald explosions store their base radius on the secondary stat set.
@@ -230,7 +236,8 @@ impl BuffInput {
         let delay = stat("curse_delay_duration_ms");
         let cast_ms =
             (can_cast(set) && level.cast_time_ms > 0).then_some(f64::from(level.cast_time_ms));
-        if !remnants
+        if barrage_per_charge.is_none()
+            && !remnants
             && local.count == 0
             && reservation_inc == 0.
             && [radius, duration, interval, delay, cast_ms]
@@ -243,6 +250,7 @@ impl BuffInput {
             id: set.effect_id.clone(),
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             local,
+            barrage_per_charge,
             radius,
             area_per_stage: stat("wind_dancer_area_of_effect_+%_final_per_stage")
                 .unwrap_or_default(),
@@ -401,6 +409,12 @@ impl BuffInput {
                 put("curse_delay_seconds", ms * delay / 1000.0);
             }
         }
+        let mut charged_repeats = 0.;
+        if let Some(per) = self.barrage_per_charge {
+            let (charges, double, left) = p.charge_use(TagMask::FRENZY);
+            charged_repeats = charges * per * (1. + double);
+            put("expected_charges_left", left);
+        }
         if self.remnants {
             let effect = p.mult_with_inc(K::RemnantEffect, tags, l.remnant_effect);
             put(
@@ -462,6 +476,7 @@ impl BuffInput {
                 snap.gain_all_as[crate::DamageType::Chaos.idx()] += gain;
             }
         }
+        snap.charged_repeats += charged_repeats;
         gate.modeled_slots += l.count;
         row
     }

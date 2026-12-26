@@ -116,7 +116,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_additional_fissures_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
         ("support_additional_fissures_skill_speed_+%_final", T::SupportedSkill, K::Speed, M::More, U::PercentPoints, TM::ATTACK),
         ("elemental_damage_+%_final", T::Player, K::Damage, M::More, U::PercentPoints, TM::ELEM),
-        ("eviscerate_attack_speed_+%_final_while_flickering", T::Player, K::Speed, M::More, U::PercentPoints, TM::ATTACK),
         // Exact `[min, max]` Heft binding: scales ONLY maximum physical damage, never minimum!
         ("support_heft_maximum_physical_damage_+%_final", T::SupportedSkill, K::DamageMax, M::More, U::PercentPoints, TM::PHYS),
         // Active-skill `_final`, projectiles, chains, duration (Family 2d)
@@ -183,6 +182,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::FREEZE),
         ("support_overpower_hit_damage_stun_multiplier_+%_final", T::SupportedSkill, K::StunBuildup, M::More, U::PercentPoints, TM::NONE),
         ("support_brink_hit_damage_stun_multiplier_+%_final", T::SupportedSkill, K::StunBuildup, M::More, U::PercentPoints, TM::NONE),
+        ("wall_maximum_length_+%",T::SupportedSkill,K::WallLength,M::Inc,U::PercentPoints,TM::NONE),
         ("active_skill_knockback_distance_+%_final", T::SupportedSkill, K::KnockbackDistance, M::More, U::PercentPoints, TM::NONE),
         ("support_arms_length_knockback_distance_+%_final", T::SupportedSkill, K::KnockbackDistance, M::More, U::PercentPoints, TM::NONE),
         ("support_ritual_curse_curse_delay_+%_final", T::SupportedSkill, K::CurseDelay, M::More, U::PercentPoints, TM::CURSE),

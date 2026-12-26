@@ -17,9 +17,9 @@ mod mod_store;
 mod survival;
 
 pub use minions::MinionSpec;
-pub(crate) use mod_store::{ModStore, StatSnapshot, eval_tags};
+pub(crate) use mod_store::{ModStore, ModView, StatSnapshot, eval_tags};
 
-use crate::plugins::{PostHitInput, run_post_hit_plugin};
+use crate::plugins::{Action, PostHitInput, SkillUse, run_post_hit_plugin};
 use crate::resolve::UnsupLog;
 use crate::rules::{
     BindingRegistry, BoundEffect, ConditionKey, CoverageGate, EffectOp, FlagId, ModKey, ModTag,
@@ -296,11 +296,14 @@ impl Default for BuildSpec {
 pub(crate) const PKT_PLAYER: u8 = 1;
 pub(crate) const PKT_MINION: u8 = 2;
 pub(crate) const PKT_SKILL_SRC: u8 = 4;
+pub(crate) const PKT_ACTIVE: u8 = 8;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedBuild {
     pub effects: Vec<(SlotKind, u8, BoundEffect)>,
-    pub plugins: Vec<(StageId, PluginId)>,
+    pub post_hit: Vec<PluginId>,
+    pub action: Option<Action>,
+    charge_types: TagMask,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub coverage_gate: CoverageGate,
 }
@@ -402,6 +405,7 @@ pub(crate) use survival::Survival;
 
 #[derive(Debug, Clone)]
 pub(crate) struct StageOutputs {
+    pub skill_use: BTreeMap<String, f64>,
     pub resolved: ResolvedBuild,
     pub flasks: Vec<FlaskReport>,
     pub buff_stats: BTreeMap<String, BTreeMap<String, f64>>,
@@ -442,7 +446,14 @@ pub(crate) fn evaluate_pipeline(
         );
         buff_stats.insert(buff.id, row);
     }
-    let hits = stage3_hand_hits(build, &resolved, &actors, &snap);
+    let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+    let usage = SkillUse::new(
+        resolved.action,
+        actors.mods.view(TargetSel::Player, &snap),
+        &snap,
+        ctx,
+    );
+    let hits = stage3_hand_hits(build, &resolved, &actors, &snap, &usage, ctx);
     let rates = stage4_rates(build, &actors, &snap, &hits);
     let ailments = ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates);
     let minion = minions::evaluate_minion(build, &actors, &snap);
@@ -492,6 +503,7 @@ pub(crate) fn evaluate_pipeline(
     };
 
     StageOutputs {
+        skill_use: usage.report(rates.combined_aps),
         buff_stats,
         flasks,
         resolved,
@@ -513,7 +525,8 @@ fn stage1_resolve(
     flasks: &mut [flasks::Equipped],
     buffs: &mut [buffs::BuffInput],
 ) -> ResolvedBuild {
-    let (mut effects, mut plugins, mut gate, mut seen) = (
+    let mut action = None;
+    let (mut effects, mut post_hit, mut gate, mut seen) = (
         Vec::new(),
         Vec::new(),
         CoverageGate::default(),
@@ -573,9 +586,28 @@ fn stage1_resolve(
         gate.merge(pkt_gate);
         for eff in bound {
             if let EffectOp::Plugin { id, stage } = eff.op {
-                plugins.push((stage, id));
+                if stage == StageId::PostHit && id == PluginId::DarkEffigyTargetCount {
+                    post_hit.push(id);
+                } else if stage == StageId::PostPools
+                    && pkt_flags & PKT_ACTIVE != 0
+                    && action.is_none()
+                    && let Some(bound) = Action::bind(id, &eff.slot_values)
+                {
+                    action = Some(bound);
+                } else {
+                    gate.modeled_slots = gate.modeled_slots.saturating_sub(eff.slot_values.len());
+                    for s in &eff.slot_values {
+                        gate.unsupported.log(
+                            pkt.instance_id.0.clone(),
+                            &s.stat_id,
+                            s.value,
+                            "invalid_skill_parameters",
+                        );
+                    }
+                }
+            } else {
+                effects.push((slot, pkt_flags, eff));
             }
-            effects.push((slot, pkt_flags, eff));
         }
     }
     let mut active_skill_stats = BTreeMap::new();
@@ -594,7 +626,14 @@ fn stage1_resolve(
     }
     ResolvedBuild {
         effects,
-        plugins,
+        post_hit,
+        action,
+        charge_types: action.map_or(TagMask::NONE, Action::charges)
+            | if buffs.iter().any(|b| b.barrage_per_charge.is_some()) {
+                TagMask::FRENZY
+            } else {
+                TagMask::NONE
+            },
         active_skill_stats,
         coverage_gate: gate,
     }
@@ -683,21 +722,36 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 expr,
                 tags,
             } => {
-                let ok = match *t {
-                    TargetSel::SelfItem => has_weapon && k.is_executed_on(*t, *m, *req),
-                    TargetSel::BuffOwner => to_p && k.is_executed_on(TargetSel::Player, *m, *req),
-                    TargetSel::Player | TargetSel::SupportedSkill => {
-                        (to_p || to_m)
-                            && (!to_p || k.is_executed_on(TargetSel::Player, *m, *req))
-                            && (!to_m || k.is_executed_on(TargetSel::Minion, *m, *req))
-                            && !(to_p
-                                && !to_m
-                                && build.deals_no_damage
-                                && is_src
-                                && matches!(k, ModKey::DamageMax))
+                let applicable = match *k {
+                    ModKey::ChargeRetention | ModKey::ChargeDoubleEffect => {
+                        let kinds = if is_src {
+                            resolved.action.map_or(TagMask::NONE, Action::charges)
+                        } else {
+                            resolved.charge_types
+                        };
+                        kinds != TagMask::NONE && kinds.matches(*req, *exc)
                     }
-                    other => k.is_executed_on(other, *m, *req),
+                    ModKey::WallLength => matches!(resolved.action, Some(Action::Wall(_))),
+                    _ => true,
                 };
+                let ok = applicable
+                    && match *t {
+                        TargetSel::SelfItem => has_weapon && k.is_executed_on(*t, *m, *req),
+                        TargetSel::BuffOwner => {
+                            to_p && k.is_executed_on(TargetSel::Player, *m, *req)
+                        }
+                        TargetSel::Player | TargetSel::SupportedSkill => {
+                            (to_p || to_m)
+                                && (!to_p || k.is_executed_on(TargetSel::Player, *m, *req))
+                                && (!to_m || k.is_executed_on(TargetSel::Minion, *m, *req))
+                                && !(to_p
+                                    && !to_m
+                                    && build.deals_no_damage
+                                    && is_src
+                                    && matches!(k, ModKey::DamageMax))
+                        }
+                        other => k.is_executed_on(other, *m, *req),
+                    };
                 if !ok {
                     push_unexec(&mut unexecuted, bound);
                     continue;
@@ -1334,9 +1388,10 @@ fn stage3_hand_hits(
     resolved: &ResolvedBuild,
     actors: &ActorInputs,
     snap: &StatSnapshot,
+    usage: &SkillUse,
+    default_ctx: TagMask,
 ) -> HandHits {
     let p = actors.mods.view(TargetSel::Player, snap);
-    let default_ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
     let freeze_buildup_base = if p.flag(FlagId::CannotFreeze, default_ctx) {
         0.0
     } else {
@@ -1354,7 +1409,7 @@ fn stage3_hand_hits(
         };
     }
 
-    let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0);
+    let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0) * usage.damage;
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
     let eval_hand = |w: &SettledWeapon, is_spell: bool, mult: f64, aps: f64| HandHit {
@@ -1396,7 +1451,7 @@ fn stage3_hand_hits(
                 } else {
                     b
                 };
-                eval_hand(w, false, skill_base_mult, aps)
+                eval_hand(w, false, skill_base_mult, aps * usage.speed)
             })
             .collect()
     };
@@ -1409,10 +1464,9 @@ fn stage3_hand_hits(
     };
     let base_proj = f64::from(
         resolved
-            .plugins
+            .post_hit
             .iter()
-            .filter(|&&(s, _)| s == StageId::PostHit)
-            .filter_map(|&(_, id)| run_post_hit_plugin(id, &post_hit_in).projectile_count_override)
+            .filter_map(|&id| run_post_hit_plugin(id, &post_hit_in).projectile_count_override)
             .next_back()
             .unwrap_or(1),
     );
@@ -1427,7 +1481,7 @@ fn stage3_hand_hits(
         1.0
     };
     let barrage_mult = if crate::resolve::has_ci(&build.active_skill_types, "Barrageable") {
-        let repeats = p.base(ModKey::BarrageRepeats, default_ctx).max(0.0);
+        let repeats = (p.base(ModKey::BarrageRepeats, default_ctx) + snap.charged_repeats).max(0.0);
         if repeats > 0.0 {
             1.0 + repeats * p.more(ModKey::BarrageRepeatDamage, default_ctx).max(0.0)
         } else {

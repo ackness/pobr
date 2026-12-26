@@ -5,7 +5,7 @@ import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 
 export function LocalStats({ report, query }: { report: EvalReport; query: string }) {
-  const { localizeSkill, localizeBase } = useBuild();
+  const { build, localizeSkill, localizeBase } = useBuild();
   const { t, locale } = useI18n();
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
 
@@ -41,7 +41,11 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
     ) : null;
   }
 
+  const selected = build.skill_level?.[0];
   return <>
+    {selected && report.skill_use && section(t("local.skill_use"), [
+      [selected, localizeSkill(selected), report.skill_use],
+    ])}
     {section(t("local.flasks"), (report.flasks ?? []).map(
       ({ base_index, base_id, trigger, triggered, life, mana, instant_pct, on_use, ...stats }) => [
         `${base_index}:${base_id}`, localizeBase(base_id), {

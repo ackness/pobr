@@ -502,7 +502,7 @@ export interface CoverageGate {
   ambiguous: string[];
 }
 
-export interface EvalReport extends Pick<SdkReport, "flasks" | "buff_stats" | "self_effects"> {
+export interface EvalReport extends Pick<SdkReport, "flasks" | "buff_stats" | "self_effects" | "skill_use"> {
   complete: boolean;
   metrics: Partial<Record<MetricId, number>>;
   coverage_gate: CoverageGate;

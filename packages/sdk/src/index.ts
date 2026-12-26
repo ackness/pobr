@@ -214,6 +214,7 @@ export interface FlaskReport {
 }
 
 export interface EvalReport {
+  skill_use?: Record<string, number>;
   flasks?: FlaskReport[];
   buff_stats?: Record<string, Record<string, number>>;
   self_effects?: Record<string, Record<string, number>>;

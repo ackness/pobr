@@ -58,7 +58,6 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "gem_barrier_green_grants_evasion_rating_+%|gem_barrier_green_grants_physical_damage_reduction_rating_+%|",
     "skill_mana_degeneration_per_minute|",
     "empower_barrage_base_number_of_barrage_repeats|",
-    "empower_barrage_number_of_barrage_repeats_per_frenzy_charge|",
     "empower_barrage_damage_-%_final_with_repeated_projectiles|",
     "demon_form_spell_damage_+%_final_per_stack|",
     "demon_form_grants_cast_speed_+%|",
@@ -273,7 +272,7 @@ fn is_metadata_implicit(s: &str) -> bool {
         "summoned_monsters_are_minions|curse_apply_as_aura|inflict_decay_as_dot_child_buff|",
         "base_skill_can_be_blocked|base_skill_can_be_avoided_by_dodge_roll|",
         "active_skill_can_generate_glory_even_if_an_instance_of_this_skill_is_active|",
-        "poison_duration_is_skill_duration"
+        "poison_duration_is_skill_duration|shield_wall_segment_display_stat"
     );
     PFX.split('|').any(|p| s.starts_with(p)) || EXACT.split('|').any(|e| s == e)
 }
@@ -735,7 +734,6 @@ struct BuffBonus<'a> {
     aura: f64,
     curse: f64,
     herald_mult: f64,
-    charges: f64,
 }
 
 impl BuffBonus<'_> {
@@ -1872,56 +1870,23 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let q = i64::from(i32::from(out.skill_quality).saturating_add(bonus_q).max(0));
-            slots.extend(set.quality(q).map(|(sid, v)| global_slot(sid, v)));
-            // Stat-driven multi-flicker cadence (Eviscerate): 1 normal windup + N strikes at boosted flicker speed.
-            if slots
-                .iter()
-                .any(|s| s.stat_id == "eviscerate_attack_speed_+%_final_while_flickering")
-            {
-                let per_charge: f64 = slots
-                    .iter()
-                    .filter(|s| {
-                        s.stat_id == "eviscerate_number_of_flickers_per_frenzy_charges_consumed"
-                    })
-                    .map(|s| s.value)
-                    .sum();
-                let charges = out
-                    .scenario
-                    .vars
-                    .get(&crate::rules::ScenarioVar::FrenzyCharges)
-                    .copied()
-                    .unwrap_or(1.0)
-                    .max(1.0);
-                let charge_double_pct: f64 = out
-                    .packets
-                    .iter()
-                    .flat_map(|p| &p.slots)
-                    .filter(|s| s.stat_id == "chance_%_to_double_effect_of_removing_charges")
-                    .map(|s| s.value)
-                    .sum();
-                let eff_charges = charges * (1.0 + charge_double_pct.max(0.0) / 100.0);
-                let strikes = (per_charge.max(1.0) * eff_charges).max(1.0);
-                let mut per_flicker_dmg = 0.0_f64;
-                for sl in &mut slots {
-                    if sl.stat_id == "eviscerate_attack_speed_+%_final_while_flickering" {
-                        let flicker_mult = (1.0 + sl.value / 100.0).max(0.01);
-                        let avg_more_speed = strikes / (1.0 + strikes / flicker_mult);
-                        sl.value = (avg_more_speed - 1.0) * 100.0;
-                    } else if sl.stat_id == "skill_kill_zone_damage_+%_final_per_flicker" {
-                        per_flicker_dmg += sl.value;
-                        sl.value = 0.0;
-                    }
+            for (id, value) in set.quality(q) {
+                // A tuple has one input per field, including quality on that field.
+                if let Some(slot) = slots.iter_mut().find(|s| s.stat_id == id)
+                    && self.registry.coupled(id)
+                {
+                    slot.value += value;
+                } else {
+                    slots.push(global_slot(id, value));
                 }
-                if per_flicker_dmg > 0.0 && strikes > 1.0 {
-                    slots.push(global_slot(
-                        "active_skill_damage_+%_final",
-                        (strikes - 1.0) * per_flicker_dmg * 0.5,
-                    ));
-                }
-                slots.retain(|s| s.stat_id != "skill_kill_zone_damage_+%_final_per_flicker");
             }
             let id = format!("active_skill:{eid}:{level}");
-            self.emit_skill(id, set, slots, None);
+            self.emit_skill(
+                id,
+                set,
+                slots,
+                Some(PKT_PLAYER | PKT_SKILL_SRC | crate::calc::PKT_ACTIVE),
+            );
         }
     }
 
@@ -2305,9 +2270,6 @@ impl<'a> ResolveCtx<'a> {
                         "support_buffed_heralds_buff_effect_+%_final" if has("Herald") => {
                             bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
                         }
-                        "chance_%_to_double_effect_of_removing_charges" => {
-                            bonus.charges += v.max(0.0)
-                        }
                         "supported_active_skill_gem_quality_%" => {
                             bonus.quality = bonus.quality.saturating_add(v as u16)
                         }
@@ -2633,14 +2595,8 @@ impl<'a> ResolveCtx<'a> {
                             *entry = entry.clamp(0.0, demon_cap);
                         }
                     }
-                    let eff_val =
-                        if sid == "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" {
-                            val * (1.0 + bonus.charges / 100.0)
-                        } else {
-                            val
-                        };
-                    if eff_val != 0.0 {
-                        slots.push(global_slot(sid, eff_val));
+                    if val != 0.0 {
+                        slots.push(global_slot(sid, val));
                     }
                 } else if (matches!(
                     sid,

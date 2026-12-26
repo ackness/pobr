@@ -5,6 +5,8 @@
 use std::collections::BTreeSet;
 
 use crate::rules::PluginId;
+mod actions;
+pub(crate) use actions::{Action, SkillUse, register_actions};
 
 /// Without a clock, use the least mitigation independently for each threat.
 pub(crate) fn runic_influx(seconds: Option<f64>, dot: bool) -> f64 {
@@ -34,6 +36,7 @@ pub struct PostHitDelta {
 pub(crate) fn run_post_hit_plugin(id: PluginId, input: &PostHitInput<'_>) -> PostHitDelta {
     match id {
         PluginId::DarkEffigyTargetCount => dark_effigy_target_count(input),
+        _ => PostHitDelta::default(),
     }
 }
 
